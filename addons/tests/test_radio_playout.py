@@ -1,0 +1,121 @@
+"""Listener order under a fixed clock, slow production and station fill."""
+
+import asyncio
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import AsyncMock, patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_radio_addon import FakeVoice, MULTI_CHANNEL_TOML, _kst_ts
+from air import AirEngine
+from models import ControlCommand, LiveConfig, SegmentKind, SegmentStatus, TrackSource
+from store import RadioStore
+
+
+class PlayoutTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        cfg = root / "station.toml"
+        cfg.write_text(MULTI_CHANNEL_TOML, encoding="utf-8")
+        cfg.chmod(0o600)
+        self.now = _kst_ts(16, 15)
+        self.store = RadioStore(root / "state")
+        self.addCleanup(self.store.close)
+        self.voice = FakeVoice(self.store.audio_dir)
+        self.air = AirEngine(self.store, LiveConfig(root), self.voice, clock=lambda: self.now)
+        self.addAsyncCleanup(self.air.shutdown)
+        self.first, self.second = [
+            self.store.upsert_track(
+                track_id=key, source=TrackSource.YOUTUBE, artist="DJ", title=name, seconds=120,
+            )["id"] for key, name in (("AAAAAAAAAAA", "하나"), ("BBBBBBBBBBB", "둘"))
+        ]
+
+    async def test_rapid_intros_keep_their_tracks_in_preview_and_on_air(self):
+        pairs = [
+            await self.air.speak(actor="host-a", text="다음 곡은 {song}입니다.", track_id=tid, consent=True)
+            for tid in (self.first, self.second)
+        ]
+        expected = [p[k]["id"] for p in pairs for k in ("voice_segment", "track_segment")]
+        while expected:
+            info = self.air.public_on_air("main")
+            self.assertEqual(info["playing"]["id"], expected.pop(0))
+            self.assertEqual([s["id"] for s in info["up_next"]], expected)
+            self.now = info["playing"]["ends_at"]
+            await self.air.tick()
+
+    async def test_fifo_survives_clock_step_restart_and_cancelled_rows(self):
+        for sid, when in (("c", 20), ("b", 20), ("a", 19)):
+            self.store.enqueue_segment(seg_id=sid, kind=SegmentKind.VOICE, duration=3, now=when)
+        self.store.finish_segment("b", SegmentStatus.CANCELLED, now=20)
+        reopened = RadioStore(self.store.state_dir)
+        self.addCleanup(reopened.close)
+        self.assertEqual([s["id"] for s in reopened.queued_segments()], ["c", "a"])
+        self.assertEqual(reopened.next_queued()["id"], "c")
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment()["id"], "c")
+
+    async def test_slow_intro_is_not_overtaken_by_next_song_or_auto_dj(self):
+        started = asyncio.Event()
+        release = asyncio.Event()
+        render = self.voice.synthesize
+
+        async def slow(*args, **kwargs):
+            started.set()
+            await release.wait()
+            return await render(*args, **kwargs)
+
+        self.voice.synthesize = slow
+        await self.air.tick()
+        intro = asyncio.create_task(self.air.speak(
+            actor="host-a", text="지금 들으실 곡입니다.", consent=True, track_id=self.first,
+        ))
+        await started.wait()
+        follow = asyncio.create_task(self.air.play_track(actor="host-a", track_id=self.second))
+        await self.air.play_track(actor="host-b", channel="cinema", track_id=self.second)
+        self.now += 15
+        await self.air.tick()
+        release.set()
+        first, second = await asyncio.gather(intro, follow)
+        self.assertEqual(self.store.current_segment("cinema")["track_id"], self.second)
+        self.assertEqual(self.store.current_segment()["id"], first["voice_segment"]["id"])
+        self.assertEqual([s["id"] for s in self.store.queued_segments()],
+                         [first["track_segment"]["id"], second["track_segment"]["id"]])
+
+    async def test_auto_dj_respects_host_history_and_plays_on_monitor(self):
+        await self.air.play_track(actor="host-a", track_id=self.first)
+        self.now += 121
+        await self.air.tick()
+        self.now += 15
+        self.air.local.play_segment_async = AsyncMock()
+        with patch("air.secrets.choice", side_effect=lambda pool: next(
+            (t for t in pool if t["id"] == self.first), pool[0]
+        )):
+            await self.air.tick()
+        current = self.store.current_segment()
+        self.assertEqual(current["track_id"], self.second)
+        self.air.local.play_segment_async.assert_awaited_once_with(current, self.store.audio_dir)
+
+    async def test_stop_invalidates_queued_and_rendering_host_submissions(self):
+        started = asyncio.Event()
+        release = asyncio.Event()
+        render = self.voice.synthesize
+
+        async def slow(*args, **kwargs):
+            started.set()
+            await release.wait()
+            return await render(*args, **kwargs)
+
+        self.voice.synthesize = slow
+        pending = asyncio.create_task(self.air.speak(actor="host-a", text="첫 멘트예요.", consent=True))
+        await started.wait()
+        await self.air.control(actor="host-a", command=ControlCommand.STOP, channel="main")
+        release.set()
+        with self.assertRaises(ValueError):
+            await pending
+        self.assertIsNone(self.store.current_segment())
+        self.assertFalse(self.store.queued_segments())
+        self.assertFalse(list(self.store.audio_dir.iterdir()))

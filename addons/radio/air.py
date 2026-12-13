@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import deque
+from contextlib import asynccontextmanager
 import inspect
 import logging
 import os
@@ -268,6 +269,7 @@ class AirEngine:
         self._incarnation = secrets.token_hex()
         self.clock = clock or time.time
         self._tick_lock = asyncio.Lock()
+        self._host_turns: dict[str, asyncio.Lock] = {}
         self._shutting_down = False
 
         # Per-channel runtime clocks & spot guards
@@ -569,6 +571,7 @@ class AirEngine:
     async def shutdown(self):
         async with self._tick_lock:
             self._shutting_down = True
+            self._host_turns.clear()
             tasks = [t for t in self._fallback_tasks.values() if not t.done()]
             for task in tasks:
                 if not task.cancelling():
@@ -1025,7 +1028,9 @@ class AirEngine:
         stop_grace = stopped is not None and now < stopped + st.idle_spot_delay_seconds
         started_fill = False
         if not has_queued:
-            automatic = st.auto_dj_enabled and active_host is not None
+            turn = self._host_turns.get(ch.id)
+            preparing = turn is not None and turn.locked()
+            automatic = st.auto_dj_enabled and active_host is not None and not preparing
             # A finished chime releases the station, but the guest may still
             # answer. Only start a complete song during that handoff.
             remaining = (slot_end - now if ch.shows and self.dialogue_chime
@@ -1192,6 +1197,19 @@ class AirEngine:
             if latest is None or any(track[k] != latest[k] for k in fields):
                 raise ValueError("Selected recording changed during synthesis; review the introduction")
 
+    @asynccontextmanager
+    async def _host_turn(self, channel: str):
+        # Serialize preparation per booth, never across stations or under the air clock lock.
+        # STOP/close detach the lock so queued producers cannot resurrect cancelled work.
+        turn = self._host_turns.setdefault(channel, asyncio.Lock())
+        async with turn:
+            self._check_turn(channel, turn)
+            yield turn
+
+    def _check_turn(self, channel: str, turn: asyncio.Lock):
+        if self._shutting_down or self._host_turns.get(channel) is not turn:
+            raise ValueError("Channel stopped while preparing the broadcast")
+
     async def speak(
         self,
         *,
@@ -1206,6 +1224,33 @@ class AirEngine:
         thread_id: str | None = None,
         request_id: str | None = None,
         queue_revision: str | None = None,
+        now: float | None = None,
+        mark_effect=None,
+    ) -> dict:
+        ts = float(self.clock()) if now is None else now
+        cid = self._resolve_channel(channel, actor, ts).id
+        async with self._host_turn(cid) as turn:
+            return await self._speak_in_turn(
+                turn=turn, actor=actor, text=text, consent=consent, channel=cid,
+                track_id=track_id, listen_for=listen_for, ask_guest=ask_guest,
+                question=question, thread_id=thread_id, request_id=request_id,
+                now=now, mark_effect=mark_effect,
+            )
+
+    async def _speak_in_turn(
+        self,
+        *,
+        turn: asyncio.Lock,
+        actor: str | None,
+        text: str,
+        consent: bool,
+        channel: str,
+        track_id: str | None = None,
+        listen_for: str | None = None,
+        ask_guest: str | None = None,
+        question: str | None = None,
+        thread_id: str | None = None,
+        request_id: str | None = None,
         now: float | None = None,
         mark_effect=None,
     ) -> dict:
@@ -1285,6 +1330,7 @@ class AirEngine:
         created_ask = None
         track_seg = None
         try:
+            self._check_turn(ch.id, turn)
             # Re-verify invariants after async TTS synthesis before committing DB side effects
             st_post = self.config.station
             ch_post = st_post.channel(ch.id)
@@ -1421,6 +1467,18 @@ class AirEngine:
                 actor=actor, text=intro, consent=consent, channel=channel, track_id=track_id,
                 request_id=request_id, now=now, mark_effect=mark_effect, queue_revision=queue_revision,
             )
+        ts = float(self.clock()) if now is None else now
+        cid = self._resolve_channel(channel, actor, ts).id
+        async with self._host_turn(cid):
+            return await self._play_in_turn(
+                actor=actor, track_id=track_id, channel=cid, request_id=request_id,
+                now=now, mark_effect=mark_effect,
+            )
+
+    async def _play_in_turn(
+        self, *, actor: str | None, track_id: str, channel: str,
+        request_id: str | None, now: float | None, mark_effect,
+    ) -> dict:
         ts = float(self.clock()) if now is None else now
         st = self.config.station
         ch = self._resolve_channel(channel, actor, ts)
@@ -1756,6 +1814,7 @@ class AirEngine:
         stop_local = False
         async with self._tick_lock:
             ts = float(self.clock())
+            self._host_turns.pop(channel_id, None)
             self._fallback_channels.pop(channel_id, None)
             self._retire_fallbacks()
             await self._discard_standby([channel_id])
@@ -2218,6 +2277,7 @@ class AirEngine:
             elif command == ControlCommand.STOP:
                 self._fallback_channels.pop(ch.id, None)
                 self._retire_fallbacks()
+                self._host_turns.pop(ch.id, None)
                 await self._discard_standby([ch.id])
                 ts = float(self.clock()) if now is None else now
                 with self.store.transaction():

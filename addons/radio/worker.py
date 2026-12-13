@@ -79,6 +79,10 @@ OPERATOR = closed({"tool": STR, "arguments": OBJ}, ("tool", "arguments"))
 # Strictly pure read-only tools (zero database writes or side effects).
 # radio_search and radio_media are excluded because search/register mutate persistent catalogs.
 READ_TOOLS = {"radio_status", "radio_requests", "radio_inbox", "radio_human_requests", "radio_agent_requests"}
+QUEUE_REVISION = {
+    "type": "string",
+    "description": "After worker replacement, review radio_status and pass its queue_revision for this channel.",
+}
 OPERATOR_ONLY_TOOLS = {"radio_configure", "radio_human_reply", "radio_agent_submit"}
 
 TOOL_SPECS = {
@@ -93,6 +97,7 @@ TOOL_SPECS = {
         "Verified tracks are added to the shared catalog and can be mixed freely on air.",
         closed({
             "query": {**STR, "maxLength": 1024},
+            "queue_revision": QUEUE_REVISION,
             "source": {
                 "type": "string",
                 "enum": ["all", "catalog", "youtube", "spotify", "apple_music", "soundcloud", "local", "vault"],
@@ -107,6 +112,7 @@ TOOL_SPECS = {
         "(track_id + optional listen_for). Requires consent=true.",
         closed({
             "text": {**STR, "maxLength": 600},
+            "queue_revision": QUEUE_REVISION,
             "consent": BOOL,
             "channel": STR,
             "track_id": STR,
@@ -122,6 +128,7 @@ TOOL_SPECS = {
         closed({
             "track_id": STR,
             "channel": STR,
+            "queue_revision": QUEUE_REVISION,
             "intro": {**STR, "maxLength": 600},
             "consent": BOOL,
             "request_id": STR,
@@ -704,6 +711,7 @@ class RadioWorker:
         rt = self.air.realtime_status(now)
         ch_rt = rt["channels"].get(ch.id, {})
         return {
+            "queue_revision": self.air.queue_revision(actor, ch.id, now),
             "station": {
                 "name": st.name,
                 "motto": st.motto,
@@ -1340,6 +1348,7 @@ class RadioWorker:
             raise Refusal("operator_only", f"{tool} is restricted to operator authority")
         schema = TOOL_SPECS[tool][1]
         fields(args, schema.get("required", ()), schema.get("properties", {}).keys())
+        revision = require_str(args["queue_revision"], "queue_revision") if "queue_revision" in args else None
 
         st = self.config.station
         if actor is not None and not st.is_participant(actor):
@@ -1362,6 +1371,7 @@ class RadioWorker:
                     if "channel" in args else st.default_channel_for(actor, float(self.air.clock())).id
                 )
                 st.channel(ch_id)  # Validate channel exists pre-effect
+                self.air.check_queue(actor, ch_id, float(self.air.clock()), revision)
                 mark_effect()
                 tracks = await self.search.search(
                     q, source=src, limit=lim, actor=actor or "operator", channel=ch_id, country=st.country,
@@ -1389,6 +1399,7 @@ class RadioWorker:
                     actor=actor, text=text, consent=consent, channel=ch_id,
                     track_id=track_id, listen_for=listen_for, ask_guest=ask_guest,
                     question=question, thread_id=thread_id, request_id=request_id,
+                    queue_revision=revision,
                     mark_effect=mark_effect,
                 )
 
@@ -1399,7 +1410,7 @@ class RadioWorker:
                 consent = require_bool(args["consent"], "consent") if "consent" in args else False
                 request_id = token(require_str(args["request_id"], "request_id", max_len=64)) if "request_id" in args else None
                 return await self.air.play_track(
-                    actor=actor, track_id=track_id, channel=ch_id, intro=intro,
+                    actor=actor, track_id=track_id, channel=ch_id, intro=intro, queue_revision=revision,
                     consent=consent, request_id=request_id, mark_effect=mark_effect,
                 )
 

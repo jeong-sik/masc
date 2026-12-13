@@ -1728,9 +1728,34 @@ let shipped_signal_triggers_package_and_catalog () = with_directory (fun root pa
       check bool "signal-triggers host process needs no image receipt" true (image=None)
   | _ -> fail "installed signal-triggers manifest must be the one catalog package")
 
+let replacement_check_requires_declared_tools () = with_directory (fun _ packages _ ->
+  let path = Filename.concat packages "lane.toml" in
+  let load ~mode ~invocation tools =
+    write path (package () ^ Printf.sprintf {|
+[world.state]
+mode = %S
+[world.tools]
+invocation = %S
+export = ["status","send"]
+replacement_check = {read="status", scope="channel", revision="version", tools=%s}
+|} mode invocation tools);
+    Lane_addon_manifest.load ~path in
+  let persistent = load ~mode:"persistent" ~invocation:"host_context" in
+  let installed = persistent {|["send"]|} |> Result.map_error Lane_addon_manifest.error_to_string
+    |> function Ok p -> p | Error detail -> fail detail in
+  check bool "check is part of the execution contract" false
+    (Lane_addon_types.same_execution_package installed {installed with replacement_check=None});
+  List.iter (fun result ->
+    check bool "invalid replacement contract is refused" true (Result.is_error result))
+    [persistent {|["other"]|};persistent {|["status"]|};persistent {|["send","send"]|};
+     persistent "[]";persistent "[42]";
+     load ~mode:"ephemeral" ~invocation:"host_context" {|["send"]|};
+     load ~mode:"persistent" ~invocation:"direct" {|["send"]|}])
+
 let () = run "Lane Add-on declarative composition"
   ["configuration",
-    [test_case "webhook declaration requires the plugin's actual named Patchbay jack" `Quick webhook_connections_name_real_jacks;
+    [test_case "replacement checks require compatible declared tools" `Quick replacement_check_requires_declared_tools;
+     test_case "webhook declaration requires the plugin's actual named Patchbay jack" `Quick webhook_connections_name_real_jacks;
      test_case "webhook package installs through normal declaration and catalog" `Quick shipped_webhook_package_and_catalog;
      test_case "signal-triggers package installs through normal declaration and catalog" `Quick shipped_signal_triggers_package_and_catalog;
      test_case "Ego installation Space is typed before publication and revisioned" `Quick ego_installation_space_is_validated_and_revisioned;

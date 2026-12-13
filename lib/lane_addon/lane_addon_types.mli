@@ -69,6 +69,14 @@ type refresh_policy = Every_hint | Source_changes
 type model_access = Model_disabled | Host_sampling
 type state_storage = Ephemeral | Persistent
 type tool_invocation = Direct | Host_context
+type replacement_check = {
+  read_tool : string;
+  scope_field : string;
+  revision_field : string;
+  checked_tools : string list;
+}
+(** An installation may offer one read after a worker change. Other named
+    calls require a new decision carrying that worker's scope revision. *)
 type tool_hook = Validate_input | Validate_output
 (** A browser package's worker serves the one browser source its
     [browser_backend] names. *)
@@ -109,6 +117,7 @@ type package = {
   action_tool : string option;
   state_storage : state_storage;
   tool_invocation : tool_invocation;
+  replacement_check : replacement_check option;
   exported_tools : string list;
   (** Worker MCP tools explicitly published for this installation. Schemas come
       from the connected worker; a manifest alone does not make a tool callable. *)

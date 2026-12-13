@@ -20,6 +20,7 @@ import subprocess
 import threading
 import time
 
+from inputs import Refusal
 from models import (
     AskState,
     ChannelConfig,
@@ -253,6 +254,7 @@ class AirEngine:
         self._local_channel_override = local_channel
         self.wired_outputs: set[str] = set(wired_outputs or set())
         self.stage_active_fn = stage_active_fn
+        self._incarnation = secrets.token_hex()
         self.clock = clock or time.time
         self._tick_lock = asyncio.Lock()
         self._shutting_down = False
@@ -528,6 +530,18 @@ class AirEngine:
         if channel_id is not None:
             return st.channel(channel_id)
         return st.default_channel_for(actor, now)
+
+    def queue_revision(self, actor: str | None, channel: str, now: float) -> str:
+        st = self.config.station
+        host, _, start, end = self.effective_host(st.channel(channel), now, st.tz())
+        return identity(
+            "radio-queue-v1", self._incarnation, st.revision, self.store.mode().value,
+            actor, channel, host, start, end, self.store.playout_identity(channel),
+        )
+
+    def check_queue(self, actor: str | None, channel: str, now: float, expected: str | None):
+        if expected is not None and self.queue_revision(actor, channel, now) != expected:
+            raise Refusal("queue_changed", "Read radio_status again and review the queue before resubmitting.")
 
     def effective_host(self, ch: ChannelConfig, now: float, tz) -> tuple[str | None, dict | None, int, int]:
         """Resolve the committed/on-air DJ for the current show slot, honoring booked 2-hour shifts."""
@@ -1077,6 +1091,7 @@ class AirEngine:
         question: str | None = None,
         thread_id: str | None = None,
         request_id: str | None = None,
+        queue_revision: str | None = None,
         now: float | None = None,
         mark_effect=None,
     ) -> dict:
@@ -1086,6 +1101,7 @@ class AirEngine:
         st = self.config.station
         ch = self._resolve_channel(channel, actor, ts)
         self._check_host_authority(st, ch, actor, ts)
+        self.check_queue(actor, ch.id, ts, queue_revision)
 
         eff_host, _, _, _ = self.effective_host(ch, ts, st.tz())
         speaker = actor or eff_host or st.default_host or "station"
@@ -1185,6 +1201,7 @@ class AirEngine:
                 }
 
             with self.store.transaction():
+                self.check_queue(actor, ch_post.id, post_ts, queue_revision)
                 voice_seg = self.store.enqueue_segment(
                     channel=ch_post.id,
                     kind=SegmentKind.VOICE,
@@ -1285,13 +1302,14 @@ class AirEngine:
         intro: str | None = None,
         consent: bool = False,
         request_id: str | None = None,
+        queue_revision: str | None = None,
         now: float | None = None,
         mark_effect=None,
     ) -> dict:
         if intro is not None:
             return await self.speak(
                 actor=actor, text=intro, consent=consent, channel=channel, track_id=track_id,
-                request_id=request_id, now=now, mark_effect=mark_effect,
+                request_id=request_id, now=now, mark_effect=mark_effect, queue_revision=queue_revision,
             )
         ts = float(self.clock()) if now is None else now
         st = self.config.station
@@ -1315,9 +1333,10 @@ class AirEngine:
 
         eff_host, _, _, _ = self.effective_host(ch, ts, st.tz())
         speaker = actor or eff_host or st.default_host or "station"
-        if mark_effect is not None:
-            mark_effect()
         with self.store.transaction():
+            self.check_queue(actor, ch.id, ts, queue_revision)
+            if mark_effect is not None:
+                mark_effect()
             seg = self.store.enqueue_segment(
                 channel=ch.id,
                 kind=SegmentKind.TRACK,

@@ -393,6 +393,50 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
     async def _call_op(self, tool: str, arguments: dict) -> dict:
         return await self.worker.call("lane_operator", {"tool": tool, "arguments": arguments})
 
+    async def test_replacement_requires_a_fresh_queue_decision_and_does_not_duplicate(self):
+        async def status():
+            result = await self._call_keeper("host-a", "radio_status", {"channel": "main"})
+            self.assertFalse(result["isError"], result)
+            return result["structuredContent"]["queue_revision"]
+
+        old = await status()
+        await self.air.shutdown()
+        self.air = AirEngine(self.store, self.config, self.voice, clock=lambda: self.now)
+        self.worker = RadioWorker(self.store, self.config, self.search, self.air)
+        fresh = await status()
+        self.assertNotEqual(old, fresh)
+        self.assertNotEqual(fresh, self.air.queue_revision("host-b", "main", self.now))
+        self.assertNotEqual(fresh, self.air.queue_revision("host-a", "cinema", self.now))
+        args = {"channel": "main", "track_id": self.track["id"]}
+        for tool, request in (
+            ("radio_search", {"query": "Cinema", "source": "catalog"}),
+            ("radio_play", args),
+            ("radio_speak", {**args, "text": "Now playing", "consent": True}),
+        ):
+            refused = await self._call_keeper("host-a", tool, {**request, "queue_revision": old})
+            self.assertEqual(refused["structuredContent"]["code"], "queue_changed")
+        self.assertFalse(self.voice.calls)
+        self.assertIsNone(self.store.current_segment("main"))
+        request = {**args, "queue_revision": fresh}
+        sent = await self._call_keeper("host-a", "radio_play", request)
+        self.assertFalse(sent["isError"], sent)
+        repeat = await self._call_keeper("host-a", "radio_play", request)
+        self.assertEqual(repeat["structuredContent"]["code"], "queue_changed")
+        self.assertEqual(self.store.current_segment("main")["track_id"], self.track["id"])
+        self.assertEqual(self.store.queued_segments("main"), [])
+
+    async def test_queue_change_during_synthesis_does_not_commit_an_obsolete_intro(self):
+        revision = self.air.queue_revision("host-a", "main", self.now)
+        self.voice.on_before_finish = lambda: self.store.enqueue_segment(
+            channel="main", kind=SegmentKind.SPOT, title="Station", duration=12, now=self.now)
+        result = await self._call_keeper("host-a", "radio_play", {
+            "channel": "main", "track_id": self.track["id"], "queue_revision": revision,
+            "intro": "Now playing", "consent": True,
+        })
+        self.assertEqual(result["structuredContent"]["code"], "queue_changed")
+        self.assertEqual([item["title"] for item in self.store.queued_segments("main")], ["Station"])
+        self.assertEqual(list(self.store.audio_dir.glob("fake_*")), [])
+
     async def test_concurrent_two_channel_broadcast_and_authority(self):
         # host-a broadcasts on main, host-b broadcasts simultaneously on cinema
         r_main = await self._call_keeper("host-a", "radio_speak", {

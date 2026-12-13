@@ -5,6 +5,16 @@ val create_owner : instance_id:string -> owner
 (** Fresh identity for one host worker start, shared by its created/ready
     connection wrappers. Equal instance strings do not make equal owners. *)
 val equal_owner : owner -> owner -> bool
+val configured_owner :
+  instance_id:string -> installation_id:string -> run_id:string ->
+  source_path:string -> package:Lane_addon_types.package -> binding:Yojson.Safe.t ->
+  owner
+(** For a declared, shared operator installation only. Matching installation
+    identity never makes two owners equal. *)
+val replacement_check : owner -> Lane_addon_types.replacement_check option
+val same_installation : owner -> owner -> bool
+(** Only two enrolled workers of the same installation, run, package, source,
+    binding, hooks and replacement contract may start a fresh status read. *)
 
 type t = private
   { owner : owner; instance_id : string; tool : Mcp_protocol.Mcp_types.tool }

@@ -906,6 +906,17 @@ class RadioStore:
         ).fetchall()
         return [self._row_to_segment(r) for r in rows]
 
+    def playout_identity(self, channel: str) -> list[tuple]:
+        """Include the full queue and last insertion, even when the queue drains."""
+        rows = self.db.execute(
+            """SELECT id, status, started_at, ends_at FROM segments WHERE channel = ?
+               AND (status IN ('playing', 'queued') OR rowid = (
+                   SELECT MAX(rowid) FROM segments WHERE channel = ?))
+               ORDER BY created_at, id""",
+            (channel, channel),
+        )
+        return [tuple(row) for row in rows]
+
     def queued_segments(self, channel: str = "main", limit: int = 20) -> list[dict]:
         cid = slug(channel, "channel")
         rows = self.db.execute(

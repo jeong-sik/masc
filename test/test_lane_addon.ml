@@ -113,7 +113,7 @@ let make_backend ?observe_step () =
               deliver=(fun ~arguments:_ -> Error "the fixture lists no request")}
           else None);
         exported_tools = (fun () -> exported_tools);
-        call_exported_tool = (fun ~on_result:_ ~on_dispatch ~authorize ~principal ~name:_ ~arguments ->
+        call_exported_tool = (fun ~on_result:_ ~on_dispatch ~authorize ~principal ~name ~arguments ->
           state.principals := principal :: !(state.principals);
           state.export_arguments := arguments :: !(state.export_arguments);
           let invoke admission =
@@ -131,6 +131,10 @@ let make_backend ?observe_step () =
             else if argument_set "fail" arguments then
               Ok {(Mcp_protocol.Mcp_types.tool_result_of_text instance_id) with
                   Mcp_protocol.Mcp_types.is_error = Some true}
+            else if package.id = "studio" && name = hinted_read then
+              Ok {(Mcp_protocol.Mcp_types.tool_result_of_text instance_id) with
+                  Mcp_protocol.Mcp_types.structured_content =
+                    Some (`Assoc ["revision", `String instance_id; "queued", `List [`String "on-deck"]])}
             else if package.id = "program" then
               Ok {(Mcp_protocol.Mcp_types.tool_result_of_text instance_id) with
                   Mcp_protocol.Mcp_types.structured_content = Some arguments}
@@ -1942,6 +1946,82 @@ let test_broadcast_pending_commit_recovers_same_identity () =
       (Sys.file_exists (member "evidence" uncertain |> text "path"));
     detach config id; await_phase clock config id "detached")
 
+let test_replacement_rechecks_a_frozen_turn () = with_fixture (fun env _sw config dir state ->
+  let keeper_name = "studio-host" in
+  let directory = Filename.concat dir "declarations" in
+  Unix.mkdir directory 0o700;
+  let path = manifest dir "studio" in
+  let original = In_channel.with_open_bin path In_channel.input_all in
+  write path (original ^ {|
+[world.state]
+mode = "persistent"
+[world.tools]
+invocation = "host_context"
+export = ["fixture_hinted", "fixture_write"]
+replacement_check = {read="fixture_hinted", scope="channel", revision="revision", tools=["fixture_write"]}
+|});
+  let file = Filename.concat directory "studio.toml" in
+  let enable enabled run_id =
+    write file (Printf.sprintf {|id = "studio"
+operator_authority = true
+enabled = %b
+run_id = %S
+manifest_path = %S
+[binding]
+sources = []
+|} enabled run_id (Unix.realpath path)) in
+  let exports () = (Keeper_lane_addon_runtime.snapshot ~config ~keeper_name).exports in
+  let settle expected =
+    await (Eio.Stdenv.clock env) (fun () ->
+      ignore (unwrap (Runtime.reconcile_configuration ~config ~directory));
+      List.length (exports ()) = expected) in
+  enable true "show"; settle 2;
+  let frozen = exports () in
+  let tool name = List.find (fun (e:Runtime.tool_export) -> e.tool.name=name) frozen in
+  let snapshot = Skill_catalog_snapshot.config_unreadable ~detail:"fixture has no Skill sources" in
+  let surface tools =
+    Keeper_capability_surface.create_with_descriptors
+      ~tool_descriptors:(List.map Keeper_lane_addon_descriptor.create tools)
+      ~tool_deny:[] ~sandbox_profile:Keeper_types_profile.Docker ~skill_names:None
+      ~global_skill_catalog:Keeper_skill_catalog.empty
+      ~skill_inventory:(Keeper_skill_inventory.of_snapshot snapshot) in
+  let admitted = surface frozen in
+  let call surface name args =
+    Keeper_lane_addon_runtime.call_admitted ~config ~keeper_name ~surface ~export:(tool name)
+      ~arguments:(`Assoc args) in
+  let completed (result:Keeper_tool_execution.t) =
+    result.disposition = Tool_result.Completed () in
+  let scope = ["channel",`String "main"] in
+  let args = ("text",`String "keep private until confirmed") :: scope in
+  enable false "show"; settle 0;
+  check bool "an absent installation cannot accept a read" false
+    (completed (call admitted hinted_read scope));
+  enable true "show"; settle 2;
+  let current = (List.hd (exports ())).instance_id in
+  check bool "the fixture really replaced the worker" true ((tool hinted_read).instance_id <> current);
+  let denied = surface [tool declared_write] in
+  check bool "cannot refresh through a withheld read" false (completed (call denied declared_write args));
+  check bool "no RPC without both capabilities" true (!(state.export_arguments) = []);
+  let refused = call admitted declared_write args in
+  check bool "no automatic replay" false (completed refused);
+  check bool "only the channel crossed the boundary" true (!(state.export_arguments) = [`Assoc scope]);
+  check bool "the new queue is visible with the refusal" true
+    (Option.map (fun data -> member "queued" (member "status" data)) refused.data =
+     Some (`List [`String "on-deck"]));
+  check bool "the same turn can explicitly read again" true (completed (call admitted hinted_read scope));
+  let stale = ("revision",`String (tool hinted_read).instance_id) :: args in
+  check bool "stale decision refused" false (completed (call admitted declared_write stale));
+  let decided = ("revision",`String current) :: args in
+  check bool "fresh decision accepted" true (completed (call admitted declared_write decided));
+  check bool "only one confirmed write" true
+    (List.filter (fun a -> a <> `Assoc scope) !(state.export_arguments) = [`Assoc decided]);
+  enable false "show"; settle 0;
+  enable true "another-show"; settle 2;
+  let before = !(state.export_arguments) in
+  check bool "another run cannot take over" false (completed (call admitted hinted_read scope));
+  check bool "no call reaches a different run" true (before = !(state.export_arguments));
+  enable false "another-show"; settle 0)
+
 let test_tool_exports_bind_live_incarnations () = with_fixture (fun env sw config dir state ->
   let clock = Eio.Stdenv.clock env in
   let access = Lane_addon_sources.Operator_configuration in
@@ -2727,6 +2807,8 @@ let () = run "Lane Add-on runtime" ["optional extension", [
   test_case "a retained record is released only by its recorded engine" `Quick
     test_retained_record_is_released_only_by_its_recorded_engine;
   test_case "tool exports bind live incarnations" `Quick test_tool_exports_bind_live_incarnations;
+  test_case "a frozen Keeper turn reads a replacement before confirming a new decision"
+    `Quick test_replacement_rechecks_a_frozen_turn;
   test_case "HTTP caller marker stays out of export arguments" `Quick
     test_http_caller_marker_stays_out_of_export_arguments;
   test_case "unreadable retained bindings are isolated" `Quick test_unreadable_retained_bindings_are_isolated;

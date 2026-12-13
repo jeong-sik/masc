@@ -3026,10 +3026,16 @@ export function PatchbayRack(input: PatchbayRackProps) {
       return { state: 'skipped', reason: '입력 중인 폼이 있어 자동 케이블 연결을 건너뛰었습니다.' }
     }
     if (ctx.draft !== null && ctx.cables.some((c) => c.fromJack === fromJack && c.toJack === toJack)) {
+      const savedPatch = ctx.snapshot.patches.find((p) => p.id === ctx.draft!.id)
+      const persisted = !ctx.isNewPatch
+        && !ctx.hooksBlockSave
+        && Boolean(savedPatch?.cables.some((c) => c.fromJack === fromJack && c.toJack === toJack))
       return {
         state: 'already_wired',
         patchName: ctx.draft.name || ctx.draft.id,
-        patchEnabled: ctx.draft.enabled,
+        patchEnabled: persisted ? savedPatch!.enabled : ctx.draft.enabled,
+        unsavedDraft: !persisted,
+        hooksBlocked: ctx.hooksBlockSave,
         fromJack,
         toJack,
       }

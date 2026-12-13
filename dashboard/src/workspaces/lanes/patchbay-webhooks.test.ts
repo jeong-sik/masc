@@ -844,4 +844,309 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     expect(view.getByTestId('pb-wiz-route-preview').textContent).toContain('addon:default/webhook-hub.out.github_event')
     expect(view.getByTestId('pb-wiz-route-preview').textContent).not.toContain('alice-private')
   })
+
+  it('prefers signal-triggers manifest from package-catalog over an existing webhook declaration and surfaces catalog errors', async () => {
+    const privateWebhookOnly: WebhookDeclarationInventory = {
+      ...multiPortWebhookDecl,
+      installationId: 'alice-private',
+      packageId: 'webhook',
+      manifestPath: '/pkg/webhook/lane.toml',
+      bindings: [{
+        ...multiPortWebhookDecl.bindings[0]!,
+        id: 'alice-gh',
+        identity: { kind: 'keeper', keeper: 'alice' },
+        canProvision: false,
+      }],
+    }
+    const editedBaseTexts: string[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url === '/api/v1/lane-addons/package-catalog') {
+        return jsonResponse({
+          entries: [
+            { kind: 'package', id: 'webhook', manifest_path: '/pkg/webhook/lane.toml' },
+            { kind: 'package', id: 'signal-triggers', manifest_path: '/pkg/signal-triggers/lane.toml' },
+          ],
+        })
+      }
+      if (url === '/api/v1/lane-addons/declaration/edit' && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>
+        editedBaseTexts.push(String(body.source_text))
+        return jsonResponse({ source_text: `${String(body.source_text)}\n[[webhooks]]\nid = "udp-in"\n` })
+      }
+      if (url === '/api/v1/lane-addons/declaration' && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>
+        return jsonResponse({
+          document: {
+            file_name: 'signal-hub.toml',
+            source_path: '/cfg/lane-addons/signal-hub.toml',
+            source_text: String(body.source_text),
+            source_revision: 'e'.repeat(64),
+            installation_id: 'signal-hub',
+            enabled: true,
+            run_id: 'default',
+            binding: { sources: [] },
+            webhook_ports: [{ id: 'udp-in', direction: 'inbound', port: 'udp' }],
+            validation: { valid: true, messages: [] },
+          },
+          write: { state: 'saved', durability: 'durable', detail: null },
+        })
+      }
+      if (url === '/api/v1/lane-addons/webhook-credentials' && init?.method === 'POST') {
+        return jsonResponse({ state: 'provisioned', installation_id: 'signal-hub', binding_id: 'udp-in' })
+      }
+      return jsonResponse({}, 404)
+    }) as typeof fetch
+
+    const view = render(html`
+      <${PatchbayTriggerWizard}
+        declarations=${[privateWebhookOnly]}
+        keepers=${['maker']}
+        groups=${[]}
+        activePatchName=${null}
+        onSelectInstallation=${vi.fn()}
+        onRefreshAll=${vi.fn()}
+      />
+    `)
+
+    await act(async () => {
+      fireEvent.click(view.getByTestId('pb-wiz-choice-sig-udp'))
+    })
+    await act(async () => {
+      fireEvent.submit(view.getByTestId('pb-trigger-wizard-step2'))
+    })
+    expect(editedBaseTexts).toHaveLength(1)
+    expect(editedBaseTexts[0]).toContain('manifest_path = "/pkg/signal-triggers/lane.toml"')
+    expect(editedBaseTexts[0]).not.toContain('/pkg/webhook/lane.toml')
+
+    // When no declarations exist and package-catalog returns 500, surface the server error instead of swallowing it.
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input) === '/api/v1/lane-addons/package-catalog') {
+        return jsonResponse({ error: 'catalog backend offline' }, 500)
+      }
+      return jsonResponse({}, 404)
+    }) as typeof fetch
+
+    const errView = render(html`
+      <${PatchbayTriggerWizard}
+        declarations=${[]}
+        keepers=${['maker']}
+        groups=${[]}
+        activePatchName=${null}
+        onSelectInstallation=${vi.fn()}
+        onRefreshAll=${vi.fn()}
+      />
+    `)
+    await act(async () => {
+      fireEvent.click(errView.getByTestId('pb-wiz-choice-sig-udp'))
+    })
+    await act(async () => {
+      fireEvent.submit(errView.getByTestId('pb-trigger-wizard-step2'))
+    })
+    expect(errView.getByTestId('pb-wiz-error').textContent).toContain('catalog backend offline')
+  })
+
+  it('aborts with CAS conflict when declaration sourceRevision changed since Step 2 opened', async () => {
+    const mutatedUrls: string[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.startsWith('/api/v1/lane-addons/declaration?source_path=')) {
+        return jsonResponse({
+          file_name: 'webhook.toml',
+          source_path: '/cfg/lane-addons/webhook.toml',
+          source_text: 'id = "webhook"\nenabled = false\noperator_authority = false\n',
+          source_revision: 'f'.repeat(64),
+          installation_id: 'webhook',
+          enabled: false,
+          run_id: 'ops',
+          binding: { sources: [] },
+          webhook_ports: [],
+          validation: { valid: true, messages: [] },
+        })
+      }
+      if (init?.method === 'POST') mutatedUrls.push(url)
+      return jsonResponse({}, 404)
+    }) as typeof fetch
+
+    const onRefreshAll = vi.fn()
+    const view = render(html`
+      <${PatchbayTriggerWizard}
+        declarations=${[multiPortWebhookDecl]}
+        keepers=${['maker']}
+        groups=${[]}
+        activePatchName=${null}
+        onSelectInstallation=${vi.fn()}
+        onRefreshAll=${onRefreshAll}
+      />
+    `)
+    await act(async () => {
+      fireEvent.click(view.getByTestId('pb-wiz-choice-sig-udp'))
+    })
+    await act(async () => {
+      fireEvent.submit(view.getByTestId('pb-trigger-wizard-step2'))
+    })
+    expect(mutatedUrls).toEqual([])
+    expect(onRefreshAll).toHaveBeenCalledTimes(1)
+    expect(view.getByTestId('pb-wiz-error').textContent).toContain('그사이 바뀌었습니다')
+  })
+
+  it('refreshes parent state if wizard unmounts after declaration save, warns on unsaved already_wired drafts, and respects IME Escape', async () => {
+    let resolveKeyProvision: ((res: Response) => void) | null = null
+    globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.startsWith('/api/v1/lane-addons/declaration?source_path=')) {
+        return Promise.resolve(jsonResponse({
+          file_name: 'webhook.toml',
+          source_path: '/cfg/lane-addons/webhook.toml',
+          source_text: 'id = "webhook"\nenabled = true\noperator_authority = true\n',
+          source_revision: 'a'.repeat(64),
+          installation_id: 'webhook',
+          enabled: true,
+          run_id: 'ops',
+          binding: { sources: [] },
+          webhook_ports: [],
+          validation: { valid: true, messages: [] },
+        }))
+      }
+      if (url === '/api/v1/lane-addons/declaration/edit' && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>
+        return Promise.resolve(jsonResponse({ source_text: `${String(body.source_text)}\n[[webhooks]]\nid = "udp-in"\n` }))
+      }
+      if (url === '/api/v1/lane-addons/declaration' && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>
+        return Promise.resolve(jsonResponse({
+          document: {
+            file_name: 'webhook.toml',
+            source_path: '/cfg/lane-addons/webhook.toml',
+            source_text: String(body.source_text),
+            source_revision: 'd'.repeat(64),
+            installation_id: 'webhook',
+            enabled: true,
+            run_id: 'ops',
+            binding: { sources: [] },
+            webhook_ports: [{ id: 'udp-in', direction: 'inbound', port: 'udp' }],
+            validation: { valid: true, messages: [] },
+          },
+          write: { state: 'saved', durability: 'durable', detail: null },
+        }))
+      }
+      if (url === '/api/v1/lane-addons/webhook-credentials' && init?.method === 'POST') {
+        return new Promise<Response>((resolve) => {
+          resolveKeyProvision = resolve
+        })
+      }
+      return Promise.resolve(jsonResponse({}, 404))
+    }) as typeof fetch
+
+    const onRefreshAll = vi.fn()
+    const view = render(html`
+      <${PatchbayTriggerWizard}
+        declarations=${[multiPortWebhookDecl]}
+        keepers=${['maker']}
+        groups=${[]}
+        activePatchName=${null}
+        onSelectInstallation=${vi.fn()}
+        onRefreshAll=${onRefreshAll}
+      />
+    `)
+
+    // IME Escape must not clear the search input while composing (keyCode 229).
+    const searchInput = view.getByTestId('pb-wiz-search') as HTMLInputElement
+    await act(async () => {
+      fireEvent.input(searchInput, { target: { value: 'udp' } })
+    })
+    await act(async () => {
+      fireEvent.keyDown(searchInput, { key: 'Escape', keyCode: 229 })
+    })
+    expect(searchInput.value).toBe('udp')
+
+    await act(async () => {
+      fireEvent.click(view.getByTestId('pb-wiz-choice-sig-udp'))
+    })
+    await act(async () => {
+      fireEvent.submit(view.getByTestId('pb-trigger-wizard-step2'))
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    // Unmount wizard while Step 3 (provision) is still pending after POST /declaration saved.
+    view.unmount()
+    await act(async () => {
+      resolveKeyProvision?.(jsonResponse({ state: 'provisioned', installation_id: 'webhook', binding_id: 'udp-in' }))
+      await Promise.resolve()
+    })
+    expect(onRefreshAll).toHaveBeenCalledTimes(1)
+
+    // Unsaved already_wired draft renders honest warn banner instead of ok.
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.startsWith('/api/v1/lane-addons/declaration?source_path=')) {
+        return jsonResponse({
+          file_name: 'webhook.toml',
+          source_path: '/cfg/lane-addons/webhook.toml',
+          source_text: 'id = "webhook"\nenabled = true\noperator_authority = true\n',
+          source_revision: 'a'.repeat(64),
+          installation_id: 'webhook',
+          enabled: true,
+          run_id: 'ops',
+          binding: { sources: [] },
+          webhook_ports: [],
+          validation: { valid: true, messages: [] },
+        })
+      }
+      if (url === '/api/v1/lane-addons/declaration/edit' && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>
+        return jsonResponse({ source_text: `${String(body.source_text)}\n[[webhooks]]\nid = "udp-in"\n` })
+      }
+      if (url === '/api/v1/lane-addons/declaration' && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>
+        return jsonResponse({
+          document: {
+            file_name: 'webhook.toml',
+            source_path: '/cfg/lane-addons/webhook.toml',
+            source_text: String(body.source_text),
+            source_revision: 'd'.repeat(64),
+            installation_id: 'webhook',
+            enabled: true,
+            run_id: 'ops',
+            binding: { sources: [] },
+            webhook_ports: [{ id: 'udp-in', direction: 'inbound', port: 'udp' }],
+            validation: { valid: true, messages: [] },
+          },
+          write: { state: 'saved', durability: 'durable', detail: null },
+        })
+      }
+      if (url === '/api/v1/lane-addons/webhook-credentials' && init?.method === 'POST') {
+        return jsonResponse({ state: 'provisioned', installation_id: 'webhook', binding_id: 'udp-in' })
+      }
+      return jsonResponse({}, 404)
+    }) as typeof fetch
+
+    const draftView = render(html`
+      <${PatchbayTriggerWizard}
+        declarations=${[multiPortWebhookDecl]}
+        keepers=${['maker']}
+        groups=${[]}
+        activePatchName=${'unsaved-flow'}
+        onSelectInstallation=${vi.fn()}
+        onRefreshAll=${vi.fn()}
+        onWireCable=${async (fromJack: string, toJack: string): Promise<WizardWireOutcome> => ({
+          state: 'already_wired',
+          patchName: 'unsaved-flow',
+          patchEnabled: true,
+          unsavedDraft: true,
+          fromJack,
+          toJack,
+        })}
+      />
+    `)
+    await act(async () => {
+      fireEvent.click(draftView.getByTestId('pb-wiz-choice-sig-udp'))
+    })
+    await act(async () => {
+      fireEvent.submit(draftView.getByTestId('pb-trigger-wizard-step2'))
+    })
+    expect(draftView.getByTestId('pb-wiz-wire-status').getAttribute('data-tone')).toBe('warn')
+    expect(draftView.getByTestId('pb-wiz-wire-status').textContent).toContain('아직 저장되지 않았습니다')
+  })
 })

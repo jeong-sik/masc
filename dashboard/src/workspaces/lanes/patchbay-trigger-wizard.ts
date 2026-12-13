@@ -19,7 +19,8 @@
  */
 
 import { html } from '../../lib/html'
-import { useEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react'
+import { isImeComposing } from '../../lib/keyboard'
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type SyntheticEvent } from 'react'
 import {
   ArrowLeft,
   CheckCircle2,
@@ -431,7 +432,15 @@ export function filterWizardTriggers(
 export type WizardWireOutcome =
   | { readonly state: 'saved'; readonly patchName: string; readonly patchEnabled: boolean; readonly fromJack: string; readonly toJack: string }
   | { readonly state: 'draft_added'; readonly patchName: string; readonly hooksBlocked?: boolean; readonly fromJack: string; readonly toJack: string }
-  | { readonly state: 'already_wired'; readonly patchName: string; readonly patchEnabled: boolean; readonly fromJack: string; readonly toJack: string }
+  | {
+      readonly state: 'already_wired'
+      readonly patchName: string
+      readonly patchEnabled: boolean
+      readonly unsavedDraft?: boolean
+      readonly hooksBlocked?: boolean
+      readonly fromJack: string
+      readonly toJack: string
+    }
   | { readonly state: 'skipped'; readonly reason: string }
   | { readonly state: 'failed'; readonly message: string }
 
@@ -505,18 +514,14 @@ function buildFreshDeclarationToml(input: {
 function extractCatalogManifests(raw: unknown): { readonly webhook: string | null; readonly signalTriggers: string | null } {
   let webhook: string | null = null
   let signalTriggers: string | null = null
-  try {
-    const rec = expectWireRecord(raw, `GET ${CATALOG_PATH}`)
-    if (!Array.isArray(rec.entries)) return { webhook, signalTriggers }
-    for (const entry of rec.entries) {
-      if (typeof entry !== 'object' || entry === null) continue
-      const item = entry as Record<string, unknown>
-      if (item.kind !== 'package' || typeof item.manifest_path !== 'string') continue
-      if (item.id === 'webhook' && webhook === null) webhook = item.manifest_path
-      if (item.id === 'signal-triggers' && signalTriggers === null) signalTriggers = item.manifest_path
-    }
-  } catch {
-    return { webhook: null, signalTriggers: null }
+  const rec = expectWireRecord(raw, `GET ${CATALOG_PATH}`)
+  if (!Array.isArray(rec.entries)) return { webhook, signalTriggers }
+  for (const entry of rec.entries) {
+    if (typeof entry !== 'object' || entry === null) continue
+    const item = entry as Record<string, unknown>
+    if (item.kind !== 'package' || typeof item.manifest_path !== 'string') continue
+    if (item.id === 'webhook' && webhook === null) webhook = item.manifest_path
+    if (item.id === 'signal-triggers' && signalTriggers === null) signalTriggers = item.manifest_path
   }
   return { webhook, signalTriggers }
 }
@@ -877,6 +882,8 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
 
     setFormError(null)
     setBusyStage('1/4 트리거 모듈 준비 중...')
+    let declarationMutated = false
+    let refreshed = false
 
     try {
       let savedDoc: DeclarationDocument
@@ -884,12 +891,14 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
       let runId: string
 
       if (selectedDecl === null) {
-        // Discover package manifest_path cleanly from existing declarations or server catalog.
+        // Discover package manifest_path cleanly: prefer exact package match from
+        // existing declarations, then server catalog for preferredPkg, then fallback.
         const preferredPkg = selectedChoice.source === 'signal' ? 'signal-triggers' : 'webhook'
-        let manifestPath: string | null =
-          declarations.find((d) => d.packageId === preferredPkg && d.manifestPath !== null)?.manifestPath
-          ?? declarations.find((d) => isDynamicWebhookPackage(d.packageId) && d.manifestPath !== null)?.manifestPath
-          ?? null
+        const exactExisting =
+          declarations.find((d) => d.packageId === preferredPkg && d.manifestPath !== null)?.manifestPath ?? null
+        const fallbackExisting =
+          declarations.find((d) => isDynamicWebhookPackage(d.packageId) && d.manifestPath !== null)?.manifestPath ?? null
+        let manifestPath: string | null = exactExisting
 
         if (manifestPath === null) {
           const catRes = await apiGet<{ readonly webhook: string | null; readonly signalTriggers: string | null }>(
@@ -899,8 +908,16 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
           if (!stillActive()) return
           if (catRes.ok) {
             manifestPath = selectedChoice.source === 'signal'
-              ? (catRes.value.signalTriggers ?? catRes.value.webhook)
-              : (catRes.value.webhook ?? catRes.value.signalTriggers)
+              ? (catRes.value.signalTriggers ?? fallbackExisting ?? catRes.value.webhook)
+              : (catRes.value.webhook ?? fallbackExisting ?? catRes.value.signalTriggers)
+          } else {
+            if (catRes.error.kind === 'aborted' || catRes.error.kind === 'epoch_stale') return
+            if (fallbackExisting !== null) {
+              manifestPath = fallbackExisting
+            } else {
+              setFormError(`패키지 카탈로그 조회 실패: ${catRes.error.message}`)
+              return
+            }
           }
         }
         if (manifestPath === null) {
@@ -928,6 +945,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
           file_name: `${installId}.toml`,
           source_text: edited.value,
         }, { decode: decodeDeclarationReceipt })
+        if (createRes.ok) declarationMutated = true
         if (!stillActive()) return
         if (!createRes.ok) {
           if (createRes.error.kind === 'aborted' || createRes.error.kind === 'epoch_stale') return
@@ -952,9 +970,13 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
           return
         }
         const currentDoc = readRes.value
+        if (currentDoc.sourceRevision !== selectedDecl.sourceRevision) {
+          setFormError('선언 파일이 그사이 바뀌었습니다. 최신 상태를 확인한 뒤 다시 시도해 주세요.')
+          onRefreshAllRef.current()
+          return
+        }
         const needsEnable = !selectedDecl.enabled || currentDoc.enabled === false
         const needsAuthority = !selectedDecl.operatorAuthority
-          || !/^\s*operator_authority\s*=\s*true\b/m.test(currentDoc.sourceText)
 
         setBusyStage('2/4 트리거 잭 선언 저장 중...')
         let workingText = currentDoc.sourceText
@@ -992,6 +1014,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
           source_text: added.value,
           expected_source_revision: currentDoc.sourceRevision,
         }, { decode: decodeDeclarationReceipt })
+        if (savedRes.ok) declarationMutated = true
         if (!stillActive()) return
         if (!savedRes.ok) {
           if (savedRes.error.kind === 'aborted' || savedRes.error.kind === 'epoch_stale') return
@@ -1061,6 +1084,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
         : null
 
       onSelectInstallationRef.current(installId)
+      refreshed = true
       onRefreshAllRef.current()
 
       setCompletion({
@@ -1093,6 +1117,9 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
         keyProvisioned ? 'success' : 'info',
       )
     } finally {
+      if (declarationMutated && !refreshed && isEpochCurrent(startEpoch)) {
+        onRefreshAllRef.current()
+      }
       if (submitGenRef.current === gen) {
         submitInFlightRef.current = false
         if (mountedRef.current) setBusyStage(null)
@@ -1227,8 +1254,8 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
               value=${searchQuery}
               placeholder="트리거 검색: GitHub, Slack, Discord, UDP, 포트노크, 주파수, 블루투스, MQTT, MIDI, 크론..."
               onInput=${(e: SyntheticEvent) => setSearchQuery((e.currentTarget as HTMLInputElement).value)}
-              onKeyDown=${(e: KeyboardEvent) => {
-                if (e.key === 'Escape' && !e.isComposing && searchQuery !== '') {
+              onKeyDown=${(e: ReactKeyboardEvent) => {
+                if (e.key === 'Escape' && !isImeComposing(e) && searchQuery !== '') {
                   e.preventDefault()
                   e.stopPropagation()
                   setSearchQuery('')
@@ -1409,8 +1436,8 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
                 placeholder=${`Keeper ${keepers.length} · 그룹 ${groups.length} 검색...`}
                 disabled=${busyStage !== null}
                 onInput=${(e: SyntheticEvent) => setTargetQuery((e.currentTarget as HTMLInputElement).value)}
-                onKeyDown=${(e: KeyboardEvent) => {
-                  if (e.key === 'Escape' && !e.isComposing && targetQuery !== '') {
+                onKeyDown=${(e: ReactKeyboardEvent) => {
+                  if (e.key === 'Escape' && !isImeComposing(e) && targetQuery !== '') {
                     e.preventDefault()
                     e.stopPropagation()
                     setTargetQuery('')
@@ -1701,7 +1728,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
                   <option value="keeper">특정 Keeper 전용</option>
                 </select>
               </label>
-              ${(siblingIdentityLocked?.kind === 'keeper' || identityKind === 'keeper') && html`
+              ${(siblingIdentityLocked?.kind ?? identityKind) === 'keeper' && html`
                 <label className="pb-wiz-field">
                   <span>소유 Keeper</span>
                   <input
@@ -1781,6 +1808,14 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
           ? { tone: 'ok' as const, text: `패치 "${w.patchName}" 에 케이블 자동 연결 & 저장 완료: ${w.fromJack} → ${w.toJack}` }
           : { tone: 'warn' as const, text: `패치 "${w.patchName}" 에 케이블을 저장했지만 현재 패치가 꺼져(enabled = false) 있습니다. 상단 패치 활성화 스위치를 켜야 신호가 전달됩니다 (${w.fromJack} → ${w.toJack}).` }
       case 'already_wired':
+        if (w.unsavedDraft) {
+          return {
+            tone: 'warn' as const,
+            text: w.hooksBlocked
+              ? `초안 "${w.patchName}" 에 케이블이 있지만 아직 저장되지 않았습니다 (${w.fromJack} → ${w.toJack}). 현재 패치의 훅을 먼저 제거한 뒤 상단 저장 버튼을 눌러 반영하세요.`
+              : `초안 "${w.patchName}" 에 케이블이 있지만 아직 저장되지 않았습니다 (${w.fromJack} → ${w.toJack}). 상단 저장 버튼을 눌러야 신호가 전달됩니다.`,
+          }
+        }
         return w.patchEnabled
           ? { tone: 'ok' as const, text: `패치 "${w.patchName}" 에 이미 연결되어 있습니다: ${w.fromJack} → ${w.toJack}` }
           : { tone: 'warn' as const, text: `패치 "${w.patchName}" 에 케이블은 이미 있지만 패치가 꺼져 있습니다. 활성화 스위치를 켜 주세요 (${w.fromJack} → ${w.toJack}).` }

@@ -253,7 +253,11 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
         decode: (raw) => decodeDeclarationDocument(raw, `GET ${DECLARATION_PATH}`),
       },
     )
-    if (!mountedRef.current || ctrl.signal.aborted || !isEpochCurrent(startEpoch)) return
+    if (!mountedRef.current || ctrl.signal.aborted) return
+    if (!isEpochCurrent(startEpoch)) {
+      if (docAbortRef.current === ctrl) setDocBusy(false)
+      return
+    }
     setDocBusy(false)
     if (res.ok) {
       setDoc(res.value)
@@ -275,6 +279,7 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
     setSignalBusyId(null)
     if (!open || drawerTab === 'wizard' || pickedSourcePath === null) {
       docAbortRef.current?.abort()
+      setDocBusy(false)
       setDoc(null)
       setDocError(null)
       return

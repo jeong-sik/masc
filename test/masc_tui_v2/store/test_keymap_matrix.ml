@@ -598,6 +598,7 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
           window = Some "24h";
           from_rev = Some 1;
           to_rev = Some 3;
+          end_total = None;
           from_unix = None;
           to_unix = None;
         };
@@ -3995,6 +3996,7 @@ let test_pillar2_scroll_bounds_all_surfaces () =
           window = Some "24h";
           from_rev = Some 1;
           to_rev = Some 2;
+          end_total = None;
           from_unix = None;
           to_unix = None;
         };
@@ -5108,6 +5110,7 @@ let test_pillar2_scroll_bounds_all_surfaces () =
           window = Some "24h";
           from_rev = Some 1;
           to_rev = Some 40;
+          end_total = None;
           from_unix = None;
           to_unix = None;
         };

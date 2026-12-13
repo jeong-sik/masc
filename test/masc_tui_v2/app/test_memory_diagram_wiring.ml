@@ -1310,6 +1310,7 @@ let test_visibility_enter_refresh_and_resize () =
         {
           from_rev = Some 1;
           to_rev = Some 3;
+          end_total = None;
           from_unix = Some 1_700_000_100.0;
           to_unix = Some 1_700_000_300.0;
           window = Some "24h";

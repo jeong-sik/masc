@@ -9,7 +9,7 @@
       ([added] UP in [Efficiency] gradient; [removed] (including invalidations) /
       [retracted] DOWN in [Warm_flow] gradient).
     - [Net_total] renders a {!Chart.Spec.Time_series} Braille chart anchored
-      backward from [total_now] so stock trajectory matches observed net deltas. *)
+      backward from the server's verified [end_total]. *)
 
 open Masc_tui_core
 open Masc_tui_term
@@ -35,7 +35,7 @@ type input = {
   revisions : revision_tick list;
   from_unix : float option;
   to_unix : float option;
-  total_now : int;
+  end_total : int option;
   is_world : bool;
   window : window_kind;
 }
@@ -48,7 +48,7 @@ type built = {
 
 val build : now_unix:float -> mode:chart_mode -> input -> built
 (** Select usable revisions before computing a series. Net totals require
-    a time for every supplied change. *)
+    an end count and a time for every supplied change. *)
 
 val toggle_mode : chart_mode -> chart_mode
 val mode_label : chart_mode -> Say.t

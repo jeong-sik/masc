@@ -2226,7 +2226,7 @@ let test_memory_flow_braille_chart () =
       revisions = [];
       from_unix = Some 1795167600.0;
       to_unix = Some 1795254000.0;
-      total_now = 100;
+      end_total = Some 100;
       is_world = false;
       window = Memory_flow.Window_24h;
     }
@@ -2245,7 +2245,7 @@ let test_memory_flow_braille_chart () =
           removed = if i mod 2 = 0 then 1 else 0;
         })
   in
-  let real_in = { empty_in with revisions = real_revs; total_now = 140 } in
+  let real_in = { empty_in with revisions = real_revs; end_total = Some 140 } in
   let g_flow = Cell_grid.create ~cols:68 ~rows:7 in
   Memory_flow.draw g_flow ~rect:(Rect.make ~x:0 ~y:0 ~w:68 ~h:7) ~theme ~caps
     ~lang:Say.Lang_en ~now_unix:1795254000.0 ~mode:Memory_flow.Flow_io real_in;

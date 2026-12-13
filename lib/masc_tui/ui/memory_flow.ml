@@ -22,7 +22,7 @@ type input = {
   revisions : revision_tick list;
   from_unix : float option;
   to_unix : float option;
-  total_now : int;
+  end_total : int option;
   is_world : bool;
   window : window_kind;
 }
@@ -150,17 +150,22 @@ let build ~now_unix ~mode (inp : input) =
     | Flow_io ->
       List.filter (fun (r : revision_tick) -> finite_pos r.at_unix && in_range inp.window r) ordered, None, false
     | Net_total ->
-      match balances inp.window inp.total_now ordered with
+      match Option.bind inp.end_total (fun n -> balances inp.window n ordered) with
       | Some _ as series -> ordered, series, false
       | None -> [], None, true
   in
   let observed_count = List.length valid in
-  let window = time_window_of_kind inp.window in
+  let window = match inp.window, valid with
+    | Window_revs _, [only] ->
+      Chart.Time_window.Rev_span {from_rev = only.rev; to_rev = only.rev}
+    | (Window_revs _ | Window_24h | Window_7d | Window_30d), _ ->
+      time_window_of_kind inp.window
+  in
   let subtitle =
     match valid with
     | [] when incomplete ->
-        Some (Say.make ~ko:"시각과 증감 기록으로 총량을 확인할 수 없습니다."
-                ~en:"The dates and changes do not support a total.")
+        Some (Say.make ~ko:"구간 끝의 총량이나 변경 기록을 확인할 수 없습니다."
+                ~en:"Missing end count or incomplete changes for this window.")
     | [] ->
         Some
           (Say.make
@@ -422,7 +427,7 @@ let build_merge_velocity ~now_unix (inp : merge_velocity_input) : built =
          revisions = mapped_revs;
          from_unix = inp.from_unix;
          to_unix = inp.to_unix;
-         total_now = 0;
+         end_total = None;
          is_world = false;
          window = inp.window;
        }

@@ -1,14 +1,38 @@
 """Published clock between the private studio and the separately replaceable website."""
 
+from contextlib import contextmanager
 import hashlib
 import os
+import secrets
+import sqlite3
 import stat
+from typing import NamedTuple
 
-from exchange import assignment, packet, publish, roster, token
+from exchange import assignment, current_call, packet, publish, roster, token
 from panel_link import current_panel
 from radio_plan import SLOT, identity, slot
 
 LEASE = 10
+
+
+class Gap(NamedTuple):
+    start: int
+    host: str
+    invitation: str
+    closing: bool
+    deadline: int
+    generation: str
+
+
+@contextmanager
+def audio_file(path, size):
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(fd)
+        if (not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077 or info.st_uid != os.geteuid()
+                or info.st_size != size):
+            raise ValueError("Invalid private audio")
+        yield stream
 
 
 def cue(mode, ticket, kind, now, seconds, host, invitation, speaker, words, song, recording=None):
@@ -28,13 +52,64 @@ class Link:
         self.path = journal.root / "current.json"
         self.last = None
 
-    def send(self, now, item):
+    def source(self, now, closing):
+        start = slot(now)
+        bookings = roster(self.folder, self.plan)
+        host = assignment(bookings, start)
+        if not host or host["accepted"] > now:
+            return None
+        if closing:
+            if packet(self.folder / "microphone.json") is not None:
+                return None
+            ticket, deadline = None, start + SLOT
+        else:
+            call = current_call(self.folder, self.plan, now, bookings)
+            if not call or call["mode"] != self.mode or call["start"] != start:
+                return None
+            ticket, deadline = call["ticket"], call["deadline"]
+        return (start, host["host"], host["invitation"], closing, deadline, ticket)
+
+    def send(self, now, item, *, stopped=False, closing=False):
         record = {"updated": now, "format": self.plan.revision, "item": item}
-        if (self.last and item == self.last["item"]
-                and 0 <= now - self.last["updated"] < LEASE/3):
+        primary = self.path == self.journal.root / "current.json"
+        if primary and item is None and not stopped:
+            source = self.source(now, closing)
+            if source and (not closing or self.journal.closed_show(source[0])):
+                record.update(scope=identity(self.mode, source), closing=closing)
+        same = (self.last and item == self.last["item"] and record.get("scope") == self.last.get("scope")
+                and 0 <= now - self.last["updated"] < LEASE)
+        if same and now - self.last["updated"] < LEASE / 3:
             return
-        publish(self.path, record)
+        if "scope" in record:
+            record["generation"] = self.last["generation"] if same else secrets.token_hex(32)
+        # A stopped clock must also turn off receivers that predate gap grants.
+        inactive = primary and item is None and "scope" not in record
+        try:
+            publish(self.path, None if inactive else record)
+        except OSError:
+            self.last = None
+            if inactive:
+                self.path.unlink(missing_ok=True)
+            raise
         self.last = record
+
+    def gap(self, now, *, worker=False):
+        """Only an unbroken studio lease for this exact microphone can cover a gap."""
+        path = self.journal.root / "current.json"
+        doc = packet(path)
+        if (not doc or doc["format"] != self.plan.revision or doc["item"] is not None
+                or not doc.get("generation") or not 0 <= now - doc["updated"] < LEASE):
+            return None
+        source = self.source(now, doc["closing"])
+        if not source or doc["scope"] != identity(self.mode, source):
+            return None
+        # Provider threads read the studio's completed sign-off grant, never its SQLite handle.
+        if doc["closing"] and not worker and not self.journal.closed_show(source[0]):
+            return None
+        latest = packet(path)
+        if not isinstance(latest, dict) or latest.get("generation") != doc["generation"]:
+            return None
+        return Gap(*source[:-1], token(doc["generation"]))
 
     def read(self, now):
         try:
@@ -72,9 +147,14 @@ class Link:
                 return None
             valid = min(doc["updated"] + LEASE, item["until"], item["start"] + SLOT)
             if interval:
-                valid = min(valid, secondary["updated"] + LEASE)
+                gap = self.gap(now)
+                if not gap or item.get("generation") != gap.generation:
+                    return None
+                valid = min(valid, secondary["updated"] + LEASE, gap.deadline)
+            elif item.get("interval"):
+                return None
             return {**item, "valid_until": valid}
-        except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        except (OSError, ValueError, KeyError, TypeError, RecursionError, sqlite3.Error):
             return None
 
     def public(self, now):
@@ -99,14 +179,16 @@ class Link:
         bed = item.get("interval") == "music"
         if bed:
             source = self.journal.root.parents[1] / "intervals" / (token(item["digest"]) + ".mp3")
-        fd = os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-        with os.fdopen(fd, "rb") as f:
-            info = os.fstat(fd)
-            if (not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077 or info.st_uid != os.geteuid()
-                    or info.st_size != round((item["until"]-item["started"]) * (16000 if bed else 8000))):
-                return None
-            body = f.read(info.st_size)
-        return body if hashlib.sha256(body).hexdigest() == item["digest"] else None
+        size = round((item["until"] - item["started"]) * (16000 if bed else 8000))
+        try:
+            with audio_file(source, size) as stream:
+                body = stream.read(size)
+        except (OSError, ValueError):
+            return None
+        if hashlib.sha256(body).hexdigest() != item["digest"]:
+            return None
+        current = self.read(now)
+        return body if current and current["id"] == key else None
 
     def report(self, key, outcome, now, receipt=None):
         item = self.read(now)

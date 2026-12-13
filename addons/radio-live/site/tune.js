@@ -224,7 +224,7 @@ function show(data, air) {
   message('motto',data.motto)
   message('slot',range(first)+' KST')
   message('title',first.title)
-  message('credit',first.host ? 'DJ  '+first.host + ' · ' + (off ? '진행 수락' : '단독 진행') : '진행자 섭외 중')
+  message('credit',first.host ? 'DJ  '+first.host + ' · ' + (off ? '진행 수락' : air.panel ? '초대 패널 '+air.host : '진행 중') : '진행자 섭외 중')
   message('topic',first.topic)
   message('aim',first.aim)
   message('genre',first.sound)

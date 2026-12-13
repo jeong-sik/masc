@@ -125,10 +125,10 @@ class StudioTests(Harness, unittest.IsolatedAsyncioTestCase):
     def delay_voice_publication(self, seconds):
         send = self.link.send
 
-        def delayed(now, item):
+        def delayed(now, item, **kwargs):
             if item and item["kind"] == "voice":
                 self.advance(seconds)
-            send(now, item)
+            send(now, item, **kwargs)
 
         return patch.object(self.link, "send", delayed)
 

@@ -44,7 +44,12 @@ def current_panel(folder, plan, now):
             or not start <= data["accepted"] <= now < data["deadline"] <= start + SLOT
             or data["words"] != spoken(data["words"], 320) or data["question"] != spoken(data["question"], 180)):
         return None
-    if packet(result_path(folder, data["ticket"]).with_suffix(".veto")) is not None:
+    result = result_path(folder, data["ticket"])
+    for path in (result, result.with_suffix(".veto")):
+        try:
+            path.lstat()
+        except FileNotFoundError:
+            continue
         return None
     token(data["terms"])
     token(data["ask"])

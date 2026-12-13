@@ -4,12 +4,13 @@ A Patchbay wake is a delivery receipt. An agreement and its performance each
 need their own evidence. Only the two authenticated Keepers can make a deal.
 """
 
+from contextlib import suppress
 import json
 from pathlib import Path
 import tomllib
 
-from exchange import assignment, handle, packet, publish, slots, token
-from microphone import spoken
+from exchange import assignment, handle, packet, publish, slots, sync_folder, token
+from microphone import UNAVAILABLE, spoken
 from panel_link import appearance_id, panel_path, placed_path, result_path
 from radio_plan import SLOT, exact, identity, number, plain, slot
 
@@ -50,7 +51,14 @@ class Peers:
           CREATE TABLE IF NOT EXISTS peer_ledger(
             seq INTEGER PRIMARY KEY,ask TEXT NOT NULL REFERENCES peer_asks(id),
             at REAL NOT NULL,actor TEXT NOT NULL,event TEXT NOT NULL,evidence TEXT);
+          CREATE TABLE IF NOT EXISTS peer_vetoes(
+            ask TEXT PRIMARY KEY REFERENCES peer_asks(id),actor TEXT NOT NULL);
+          CREATE INDEX IF NOT EXISTS peer_unfinished ON peer_asks(id)
+            WHERE agreement IS NOT NULL AND finished IS NULL AND state<>'accepted';
         """)
+        self.receipt_cursor = ""
+        if self.mic.clock:
+            self.reconcile(self.mic.clock(), startup=True)
 
     def terms(self, guest):
         return identity("panel-terms-v1", self.outlet, TERMS, self.office.plan.revision, self.people.get(guest))
@@ -65,7 +73,8 @@ class Peers:
         return guest in self.people and number(start) in self.people[guest]["indexes"]
 
     def valid(self, row, now):
-        if (not row["issued"] <= now < row["deadline"] or not self.eligible(row["guest"], row["start"])
+        if (not (row["answered"] or row["asked"] or row["issued"]) <= now < row["deadline"]
+                or not self.eligible(row["guest"], row["start"])
                 or self.terms(row["guest"]) != row["terms"]):
             return False
         host = assignment(self.office.bookings(), row["start"])
@@ -132,10 +141,14 @@ class Peers:
             raise ValueError("This question belongs to another pair")
         info = {k: row[k] for k in ("id", "start", "host", "guest", "issued", "asked", "answered",
                                     "deadline", "state", "agreement", "finished")}
+        info["veto_pending"] = bool(self.db.execute("SELECT 1 FROM peer_vetoes WHERE ask=?", (key,)).fetchone())
         if actor is not None:
             info.update(question=row["question"], words=row["words"])
         info["history"] = [dict(r) for r in self.db.execute(
             "SELECT at,actor,event,evidence FROM peer_ledger WHERE ask=? ORDER BY seq", (key,))]
+        for event in info["history"]:
+            if event["actor"] not in (row["host"], row["guest"], "station"):
+                event["actor"] = "station"
         wake = self.db.execute("SELECT receipt FROM notifications WHERE ticket=? AND kind='peer'", (key,)).fetchone()
         info["delivery"] = wake[0] if wake else None
         info["patchbay"] = [dict(r) for r in self.db.execute(
@@ -194,52 +207,91 @@ class Peers:
         key = row["id"]
         self.db.execute("UPDATE peer_asks SET state=? WHERE id=?", (state, key))
         self.event(key, now, actor, state, evidence)
+        if row["agreement"]:
+            self.db.execute("INSERT INTO peer_vetoes VALUES(?,?)", (key, actor))
+
+    def revoke(self, key):
+        # A separate write lock serializes cleanup with any newer grant in this slot.
+        # The decision and retry request have already committed, even after a crash.
+        with self.office.writing():
+            row = self.db.execute("""SELECT p.start,p.agreement,v.actor FROM peer_vetoes v
+                                  JOIN peer_asks p ON p.id=v.ask WHERE v.ask=?""", (key,)).fetchone()
+            if not row:
+                return
+            veto = result_path(self.folder, row["agreement"]).with_suffix(".veto")
+            try:
+                publish(veto, {"actor": row["actor"]})
+            finally:
+                # Unlink needs no space for a new packet, and is safe to repeat.
+                path = panel_path(self.folder, row["start"])
+                grant = packet(path)
+                if isinstance(grant, dict) and grant.get("ticket") == row["agreement"]:
+                    path.unlink(missing_ok=True)
+                    sync_folder(self.folder)
+            self.db.execute("DELETE FROM peer_vetoes WHERE ask=?", (key,))
 
     def withdraw(self, actor, key, now):
         with self.office.writing():
             row = self.lookup(key)
             if actor not in (row["host"], row["guest"]):
                 raise ValueError("Only the participants can withdraw")
-            if row["state"] == "withdrawn":
-                return self.status(actor, key)
-            if row["state"] not in OPEN:
+            if row["state"] in OPEN:
+                now = self.mic.time(now)
+                finished = False
+                if row["agreement"]:
+                    with suppress(*UNAVAILABLE):
+                        finished = self.finish(row, now)
+                if not finished:
+                    self.end(row, now, "withdrawn", actor)
+            elif row["state"] != "withdrawn":
                 raise ValueError("This appearance has ended")
-            now = self.mic.time(now)
-            if row["agreement"]:
-                if self.finish(row, now):
-                    return self.status(actor, key)
-                # A persistent veto prevents recovery from republishing after a crash.
-                publish(result_path(self.folder, row["agreement"]).with_suffix(".veto"), {"actor": actor})
-            self.end(row, now, "withdrawn", actor)
+        with suppress(*UNAVAILABLE):
+            self.revoke(key)
         return self.status(actor, key)
 
     def finish(self, row, now):
         key = row["agreement"]
-        receipt = packet(result_path(self.folder, key))
-        if not receipt:
+        path = result_path(self.folder, key)
+        receipt = packet(path)
+        if receipt is None and not path.exists():
             return False
         exact(receipt, ("ticket", "started", "ended", "completed"))
+        started, ended = receipt["started"], receipt["ended"]
         if (receipt["ticket"] != key or type(receipt["completed"]) is not bool
-                or not row["answered"] <= receipt["started"] <= receipt["ended"] <= now + 1
-                or receipt["completed"] and receipt["ended"] > row["deadline"]):
+                or type(started) not in (int, float) or type(ended) not in (int, float)
+                or not row["answered"] <= started <= ended <= min(now + 1, row["deadline"])
+                or started >= row["deadline"] or receipt["completed"] and started == ended):
             raise ValueError("Invalid panel receipt")
-        self.db.execute("UPDATE peer_asks SET finished=? WHERE id=?", (receipt["ended"], row["id"]))
-        self.end(row, receipt["ended"], "performed" if receipt["completed"] else "interrupted", "station", key)
+        self.db.execute("UPDATE peer_asks SET finished=? WHERE id=?", (ended, row["id"]))
+        outcome = "performed" if receipt["completed"] else "interrupted"
+        if row["state"] in OPEN:
+            self.end(row, ended, outcome, "station", key)
+        else:
+            # Delayed playout evidence cannot supersede a withdrawal.
+            self.event(row["id"], ended, "station", outcome, key)
         return True
 
-    def sync(self, row, now):
+    def sync(self, row, now, *, startup=False):
         key = row["id"]
         if row["agreement"]:
-            if self.finish(row, now):
-                return
-            veto = packet(result_path(self.folder, row["agreement"]).with_suffix(".veto"))
-            if veto:
-                self.end(row, now, "withdrawn", veto["actor"])
+            try:
+                path = result_path(self.folder, row["agreement"]).with_suffix(".veto")
+                veto = packet(path)
+                if veto is not None or path.exists():
+                    actor = exact(veto, ("actor",))["actor"]
+                    if actor not in (row["host"], row["guest"], "station"):
+                        raise ValueError("Invalid veto")
+                    self.end(row, now, "withdrawn", actor)
+                    return
+                if self.finish(row, now):
+                    return
+            except UNAVAILABLE:
+                self.end(row, now, "cancelled", "station")
                 return
         if not self.valid(row, now):
-            if row["agreement"]:
-                publish(result_path(self.folder, row["agreement"]).with_suffix(".veto"), {"actor": "station"})
             self.end(row, now, "expired" if now >= row["deadline"] else "cancelled", "station")
+            return
+        if startup:
             return
         if row["state"] == "proposed":
             intro = packet(placed_path(self.folder, row["source"]))
@@ -254,15 +306,42 @@ class Peers:
             path = panel_path(self.folder, row["start"])
             body = self.contract(row)
             if body["ticket"] != row["agreement"]:
-                raise ValueError("The accepted panel terms changed")
+                self.end(row, now, "cancelled", "station")
+                return
             if packet(path) != body:
                 publish(path, body)
 
-    def pages(self, now):
-        if self.db.execute("SELECT 1 FROM peer_asks WHERE state IN ('proposed','asked','accepted') LIMIT 1").fetchone():
+    def reconcile(self, now, *, startup=False):
+        active = self.db.execute("SELECT id FROM peer_asks WHERE state IN ('proposed','asked','accepted')")
+        for key, in active.fetchall():
             with self.office.writing():
-                for row in self.db.execute("SELECT * FROM peer_asks WHERE state IN ('proposed','asked','accepted')").fetchall():
-                    self.sync(row, self.mic.time(now))
+                row = self.lookup(key)
+                if row["state"] in OPEN:
+                    # An unrelated, unavailable packet must not starve a veto.
+                    with suppress(*UNAVAILABLE):
+                        self.sync(row, self.mic.time(now), startup=startup)
+        for key, in self.db.execute("SELECT ask FROM peer_vetoes").fetchall():
+            with suppress(*UNAVAILABLE):
+                self.revoke(key)
+        # Check this show promptly. Older appearances might never have started,
+        # so rotate through the unfinished index instead of scanning the archive.
+        current = slot(now)
+        pending = self.db.execute("""SELECT id FROM peer_asks WHERE start=? AND agreement IS NOT NULL
+                                   AND finished IS NULL AND state<>'accepted'""", (current,)).fetchall()
+        late = self.db.execute("""SELECT id FROM peer_asks WHERE agreement IS NOT NULL AND finished IS NULL
+                                AND state<>'accepted' AND start<>? AND id>? ORDER BY id LIMIT 1""",
+                               (current, self.receipt_cursor)).fetchone()
+        self.receipt_cursor = late[0] if late else ""
+        if late:
+            pending.append(late)
+        for key, in pending:
+            with self.office.writing(), suppress(*UNAVAILABLE):
+                row = self.lookup(key)
+                if row["finished"] is None:
+                    self.finish(row, self.mic.time(now))
+
+    def pages(self, now):
+        self.reconcile(now)
         for row in self.db.execute("""SELECT n.* FROM notifications n JOIN peer_asks p ON p.id=n.ticket
             WHERE n.kind='peer' AND p.state='asked' AND p.asked<=? AND p.deadline>? AND n.receipt IS NULL
             AND (n.tried IS NULL OR n.tried<=?) ORDER BY n.issued""", (now, now, now-12)):

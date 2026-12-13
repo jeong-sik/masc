@@ -291,7 +291,7 @@ export class Receiver {
   }
   async speech(n,air) {
     $('cue').textContent=air.interval ? (air.interval==='music' ? '방송국 자작곡 · '+air.title : '방송국 안내')
-      : 'DJ  '+air.host+' · 지금 이야기'
+      : (air.panel ? '초대 패널  ' : 'DJ  ')+air.host+' · 지금 이야기'
     this.retryVoice=false
     const request=this.voice=new AbortController()
     const timeout=setTimeout(()=>request.abort(),7500)

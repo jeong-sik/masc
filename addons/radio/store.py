@@ -245,6 +245,7 @@ CREATE TABLE IF NOT EXISTS shifts (
     slot_end INTEGER NOT NULL,
     show_title TEXT NOT NULL DEFAULT '',
     roster_managed INTEGER NOT NULL DEFAULT 0,
+    programme_booking_id TEXT,
     host TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'committed',
     note TEXT NOT NULL DEFAULT '',
@@ -305,6 +306,13 @@ CREATE TABLE IF NOT EXISTS news_sources (
     verified_at REAL,
     UNIQUE(channel, url)
 );
+CREATE TABLE IF NOT EXISTS news_feed_memberships (
+    item_id TEXT NOT NULL REFERENCES news_sources(item_id) ON DELETE CASCADE,
+    source_id TEXT NOT NULL,
+    publisher TEXT NOT NULL,
+    expires_at REAL NOT NULL,
+    PRIMARY KEY (item_id, source_id)
+);
 CREATE INDEX IF NOT EXISTS idx_newsroom_ch_status ON newsroom_items(channel, status, priority DESC, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_newsroom_seg ON newsroom_items(aired_segment_id);
 CREATE TRIGGER IF NOT EXISTS close_cancelled_news AFTER UPDATE OF status ON segments
@@ -356,6 +364,7 @@ CREATE TABLE IF NOT EXISTS shift_history (
     breaks_delivered INTEGER NOT NULL, missed_breaks INTEGER NOT NULL,
     last_checkin_at REAL, created_at REAL NOT NULL, updated_at REAL NOT NULL
 );
+CREATE INDEX IF NOT EXISTS idx_shift_history_slot ON shift_history(channel, slot_start, seq);
 CREATE TRIGGER IF NOT EXISTS shift_history_transition
 BEFORE UPDATE OF id, status ON shifts
 WHEN OLD.id != NEW.id OR OLD.status != NEW.status
@@ -1237,6 +1246,14 @@ class RadioStore:
             )
             return cur1.rowcount + cur2.rowcount
 
+    def pending_work_channels(self) -> set[str]:
+        rows = self.db.execute(
+            """SELECT channel FROM segments WHERE status = ?
+               UNION SELECT channel FROM panel_asks WHERE state = ?""",
+            (SegmentStatus.QUEUED.value, AskState.OPEN.value),
+        )
+        return {row["channel"] for row in rows}
+
     def cancel_queued(self, channel: str | None = None) -> int:
         with self.transaction():
             if channel is not None:
@@ -2060,21 +2077,6 @@ class RadioStore:
         row = self.db.execute("SELECT * FROM shifts WHERE id = ?", (shift_id,)).fetchone()
         return self._row_to_shift(row)
 
-    def outstanding_shifts(self, now: float) -> list[dict]:
-        rows = self.db.execute(
-            "SELECT * FROM shifts WHERE slot_end > ? AND status IN (?, ?, ?)",
-            (now, ShiftStatus.COMMITTED.value, ShiftStatus.ON_AIR.value, ShiftStatus.INVITED.value),
-        )
-        return [dict(row) for row in rows]
-
-    def pending_work_channels(self) -> set[str]:
-        rows = self.db.execute(
-            """SELECT channel FROM segments WHERE status = ?
-               UNION SELECT channel FROM panel_asks WHERE state = ?""",
-            (SegmentStatus.QUEUED.value, AskState.OPEN.value),
-        )
-        return {row["channel"] for row in rows}
-
     def shift_released(self, row: dict, host: str) -> bool:
         """A pending or declined replacement does not undo the original release."""
         if row["status"] == ShiftStatus.RELEASED and row["host"] == host:
@@ -2094,6 +2096,13 @@ class RadioStore:
              ShiftStatus.COMMITTED.value, ShiftStatus.ON_AIR.value),
         ).fetchone()
         return prior is not None and prior["status"] == ShiftStatus.RELEASED
+
+    def outstanding_shifts(self, now: float) -> list[dict]:
+        rows = self.db.execute(
+            "SELECT * FROM shifts WHERE slot_end > ? AND status IN (?, ?, ?)",
+            (now, ShiftStatus.COMMITTED.value, ShiftStatus.ON_AIR.value, ShiftStatus.INVITED.value),
+        )
+        return [dict(row) for row in rows]
 
     def active_shift_for_host(self, host: str, now: float) -> dict | None:
         clean_host = handle(host)
@@ -2542,8 +2551,24 @@ class RadioStore:
 
     def accept_lead(self, channel: str, article: dict, now: float) -> str | None:
         with self.transaction():
-            if self.db.execute("SELECT 1 FROM news_sources WHERE channel=? AND url=?",
-                               (channel, article["url"])).fetchone():
+            existing = self.db.execute(
+                """SELECT s.*, n.status FROM news_sources s JOIN newsroom_items n ON n.id=s.item_id
+                     WHERE s.channel=? AND s.url=?""", (channel, article["url"]),
+            ).fetchone()
+            if existing:
+                # A cross-post is one lead. Retain the original publication and
+                # each observed feed's deadline, including on an upgraded DB.
+                if (existing["status"] in ("pending", "approved", "queued")
+                        and article["published_at"] == existing["published_at"]
+                        and article["source_id"] != existing["source_id"]):
+                    self.db.executemany(
+                        """INSERT OR IGNORE INTO news_feed_memberships(item_id,source_id,publisher,expires_at)
+                             VALUES (?,?,?,?)""",
+                        [(existing["item_id"], f["source_id"], f["publisher"], f["expires_at"])
+                         for f in (existing, article)],
+                    )
+                    if article["expires_at"] > existing["expires_at"]:
+                        self._select_feed(existing["item_id"], article)
                 return None
             row = self.create_newsroom_item(
                 channel=channel, kind=NewsroomKind.BULLETIN, author="station-wire",
@@ -2558,6 +2583,12 @@ class RadioStore:
             )
             return row["id"]
 
+    def _select_feed(self, item_id, feed):
+        self.db.execute(
+            "UPDATE news_sources SET source_id=?,publisher=?,expires_at=? WHERE item_id=?",
+            (feed["source_id"], feed["publisher"], feed["expires_at"], item_id),
+        )
+
     def withdraw_feeds(self, sources: dict[str, tuple[str, ...]], now: float):
         """Retain evidence but withdraw pending or queued items from retired feeds."""
         rows = self.db.execute(
@@ -2566,7 +2597,17 @@ class RadioStore:
         ).fetchall()
         with self.transaction():
             for row in rows:
-                if row["source_id"] in sources.get(row["channel"], ()):
+                allowed = sources.get(row["channel"], ())
+                if row["source_id"] in allowed:
+                    continue
+                alternate = self.db.execute(
+                    """SELECT * FROM news_feed_memberships
+                         WHERE item_id=? AND expires_at>? AND source_id IN (SELECT value FROM json_each(?))
+                         ORDER BY expires_at DESC, source_id LIMIT 1""",
+                    (row["id"], now, json.dumps(allowed)),
+                ).fetchone()
+                if alternate:
+                    self._select_feed(row["id"], alternate)
                     continue
                 self.db.execute(
                     "UPDATE newsroom_items SET status='dismissed',updated_at=? WHERE id=?", (now, row["id"]),
@@ -2594,7 +2635,7 @@ class RadioStore:
                   AND s.published_at<=? AND ?<s.expires_at
                 ORDER BY s.published_at DESC, n.id DESC LIMIT ?""", (channel, now, now, limit),
         ).fetchall()
-        return [dict(r) for r in rows]
+        return [dict(r, untrusted_content=True) for r in rows]
 
     def edition_pending(self, channel: str, items: list[str] | None, now: float) -> bool:
         if items is None:
@@ -2704,9 +2745,19 @@ class RadioStore:
     def _news_detail(row) -> dict:
         item = dict(row)
         source = {k: item.pop(k) for k in ("source_id", "publisher", "url", "published_at", "expires_at", "verified_at")}
+        if "visible_status" in item:
+            item["status"] = item.pop("visible_status")
         if source["source_id"] is not None:
             item["source"] = source
+            item["untrusted_content"] = True
         return item
+
+    # Both status and the desk list are read-only. Project expiry before
+    # filtering or limiting the result, even between two air ticks.
+    _NEWS_VIEW = """SELECT news.*, CASE
+        WHEN kind='bulletin' AND status IN ('pending','approved','queued')
+          AND coalesce(expires_at,created_at+7200)<=? THEN 'expired'
+        ELSE status END AS visible_status FROM (""" + _NEWS_QUERY + ") news"
 
     def list_newsroom_items(
         self,
@@ -2715,14 +2766,15 @@ class RadioStore:
         status: NewsroomStatus | None = None,
         kind: NewsroomKind | None = None,
         limit: int = 30,
+        now: float | None = None,
     ) -> list[dict]:
         clauses: list[str] = []
-        params: list = []
+        params = [now]
         if channel is not None:
-            clauses.append("n.channel = ?")
+            clauses.append("channel = ?")
             params.append(slug(channel, "channel"))
         if status is not None:
-            clauses.append("status = ?")
+            clauses.append("visible_status = ?")
             params.append(status.value)
         if kind is not None:
             clauses.append("kind = ?")
@@ -2730,7 +2782,7 @@ class RadioStore:
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         params.append(max(1, min(int(limit), 100)))
         rows = self.db.execute(
-            self._NEWS_QUERY + f" {where} ORDER BY priority DESC, created_at DESC LIMIT ?",
+            f"SELECT * FROM ({self._NEWS_VIEW}) {where} ORDER BY priority DESC, created_at DESC LIMIT ?",
             params,
         ).fetchall()
         return [self._news_detail(r) for r in rows]
@@ -2769,19 +2821,13 @@ class RadioStore:
                 return None
         return self.get_newsroom_item(item_id)
 
-    def pending_newsroom_count(self, channel: str | None = None) -> int:
+    def pending_newsroom_count(self, channel: str | None = None, *, now: float | None = None) -> int:
+        query = f"SELECT count(*) FROM ({self._NEWS_VIEW}) WHERE visible_status='pending'"
+        params = [now]
         if channel is not None:
-            cid = slug(channel, "channel")
-            row = self.db.execute(
-                "SELECT COUNT(*) AS c FROM newsroom_items WHERE channel = ? AND status = ?",
-                (cid, NewsroomStatus.PENDING.value),
-            ).fetchone()
-        else:
-            row = self.db.execute(
-                "SELECT COUNT(*) AS c FROM newsroom_items WHERE status = ?",
-                (NewsroomStatus.PENDING.value,),
-            ).fetchone()
-        return int(row["c"]) if row else 0
+            query += " AND channel=?"
+            params.append(slug(channel, "channel"))
+        return self.db.execute(query, params).fetchone()[0]
 
     def segment_roles(self, ids: list[str]) -> dict[str, str]:
         """Look up actual roles for a live segment or a whole page of aired scripts."""

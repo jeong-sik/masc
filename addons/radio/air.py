@@ -1137,12 +1137,13 @@ class AirEngine:
                 st = self.config.station
                 return (st.is_standby_host(seg["speaker"])
                         and seg["speaker"] not in self._unavailable_for_relief(st, now, ch.id))
-            return True
-        st = self.config.station
         if seg["kind"] in (SegmentKind.VOICE, SegmentKind.SPOT):
             news = self.store.segment_news(seg["id"])
             if news and not self._news_presenter_allowed(news, seg, ch, now):
                 return False
+        if not seg["is_panel"] and not seg["thread_id"]:
+            return True
+        st = self.config.station
         if seg["is_panel"]:
             return ((st.allow_open_hosting or st.is_panelist(seg["speaker"]))
                     and seg["speaker"] not in self.busy_hosts(st, now, ch.id))

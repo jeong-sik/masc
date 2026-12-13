@@ -846,7 +846,7 @@ class RadioWorker:
                 "panel_recap": self.store.panel_recap(ch.id, slot_start, slot_end),
                 "pending_panel_callout": pending_callout,
                 "standby_offers": self.air.standby_offers(now, channel=ch.id, limit=5),
-                "pending_newsroom_count": self.store.pending_newsroom_count(ch.id),
+                "pending_newsroom_count": self.store.pending_newsroom_count(ch.id, now=now),
                 "news": {
                     "config_error": self.air.news_config_error,
                     "refresh": self.air.news_updates.get(ch.id),
@@ -1200,7 +1200,9 @@ class RadioWorker:
             kind = NewsroomKind(require_enum(args["kind"], "kind", {k.value for k in NewsroomKind})) if "kind" in args else None
             lim = require_int(args.get("limit", 30), "limit", minimum=1, maximum=100)
             status_filter = None if status_raw == "all" else NewsroomStatus(status_raw)
-            items = self.store.list_newsroom_items(channel=ch_id, status=status_filter, kind=kind, limit=lim)
+            items = self.store.list_newsroom_items(
+                channel=ch_id, status=status_filter, kind=kind, limit=lim, now=now,
+            )
             return {"count": len(items), "items": items}
 
         if action == "submit":

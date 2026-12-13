@@ -963,7 +963,7 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
     async def test_reconfirm_and_edit_do_not_restart_the_shift_or_erase_airtime(self):
         await self.air.tick(self.now)
         start = _kst_ts(16, 0)
-        self.store.record_shift_break("cinema", start, self.now)
+        await self.air.speak(actor="host-b", text="On air", consent=True)
         self.store.record_shift_miss("cinema", start, self.now)
         original = self.store.get_shift("cinema", start)
         self.assertTrue(original["roster_managed"])

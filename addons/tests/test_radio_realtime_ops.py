@@ -1153,6 +1153,75 @@ id = "lounge"''',
         with self.assertRaises(ValueError):
             parse_feed("seoul", b"<!DOCTYPE rss>" + good, now)
 
+    async def test_combined_feed_uses_the_longer_window_without_duplicate_alerts(self):
+        from news_wire import refresh_news
+        cfg = self.data_dir / "news-feeds.json"
+        published = self.clock() - 60
+
+        async def fetch(_):
+            return self._rss(published)
+
+        for keys in (["seoul", "seoul-culture"], ["seoul-culture", "seoul"], ["seoul-culture"]):
+            cfg.write_text(json.dumps(dict(version=1, channels={"main": keys})))
+            await refresh_news(self.air, self.data_dir, fetch)
+            item, = self.store.list_newsroom_items(channel="main")
+            self.assertEqual(item["status"], "pending")
+            self.assertEqual(item["source"]["source_id"], "seoul-culture")
+            self.assertEqual(item["source"]["expires_at"], published + 72 * 3600)
+        self.assertEqual(len(self.store.unreported_leads("main", published + 86400)), 1)
+        self.assertFalse(self.store.unreported_leads("main", published + 72 * 3600))
+        self.assertEqual(await self._pump_news(), ["mic-host-a"])
+        self.assertEqual(await self._pump_news(), [])
+
+    async def test_dropping_the_longer_feed_retains_the_original_short_deadline_offline(self):
+        from news_wire import refresh_news
+        cfg = self.data_dir / "news-feeds.json"
+        published = self.clock() - 60
+
+        async def fetch(_):
+            return self._rss(published)
+
+        async def offline(_):
+            raise OSError("offline")
+
+        cfg.write_text(json.dumps(dict(version=1, channels={"main": ["seoul-culture", "seoul"]})))
+        await refresh_news(self.air, self.data_dir, fetch)
+        item, = self.store.list_newsroom_items(channel="main")
+        cfg.write_text(json.dumps(dict(version=1, channels={"main": ["seoul"]})))
+        await refresh_news(self.air, self.data_dir, offline)
+        selected = self.store.get_newsroom_item(item["id"])
+        self.assertEqual(selected["status"], "pending")
+        self.assertEqual(selected["source"]["source_id"], "seoul")
+        self.assertEqual(selected["source"]["expires_at"], published + 24 * 3600)
+        self.assertFalse(self.store.unreported_leads("main", published + 24 * 3600))
+
+    async def test_wire_leads_are_labelled_and_expire_on_read_without_a_tick(self):
+        item = await self._add_lead(10)
+
+        async def read(tool):
+            args = {"channel": "main"}
+            if tool == "radio_newsroom":
+                args["action"] = "list"
+            return (await self._keeper("host-a", tool, args))["structuredContent"]
+
+        channel = (await read("radio_status"))["channel"]
+        self.assertTrue(channel["news"]["leads"][0]["untrusted_content"])
+        self.assertTrue((await read("radio_newsroom"))["items"][0]["untrusted_content"])
+        self.clock.advance(10)
+        self.assertEqual((await read("radio_newsroom"))["count"], 0)
+        self.assertEqual((await read("radio_status"))["channel"]["pending_newsroom_count"], 0)
+        expired, = self.store.list_newsroom_items(channel="main", now=self.clock())
+        self.assertEqual((expired["id"], expired["status"]), (item["id"], "expired"))
+        # The next tick performs the actual retirement.
+        self.assertEqual(self.store.get_newsroom_item(item["id"])["status"], "pending")
+
+    async def test_status_drops_expired_news_before_next_tick(self):
+        await self._add_lead(10)
+        self.clock.advance(10)
+        status = (await self._keeper("host-a", "radio_status", {"channel": "main"}))["structuredContent"]
+        self.assertEqual(status["channel"]["pending_newsroom_count"], 0)
+        self.assertFalse(status["channel"]["news"]["leads"])
+
     async def test_wire_intake_is_private_until_verified_script_starts(self):
         item = await self._add_lead()
         signals = [s for s in self.store.due_signals(self.clock()) if s["kind"] == SignalKind.NEWSROOM_BRIEF]

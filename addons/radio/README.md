@@ -368,6 +368,9 @@ The newsroom checks the [City of Seoul feeds](https://mediahub.seoul.go.kr/stati
 at startup and every fifteen minutes. `seoul` has a 24-hour window.
 `seoul-culture` has a 72-hour window for dated cultural coverage. The publication
 time sets the deadline. A retry or worker restart cannot refresh an old item.
+The same article in both feeds produces one lead with the longer deadline.
+If you remove that feed, the other feed's original deadline applies when
+the newsroom has already seen the article there.
 Only an active channel receives leads. The desk sends one Patchbay notification
 for a batch of new articles. It uses the assigned presenter's microphone cable.
 Rehearsal holds the alert. The worker checks for changes in the live roster

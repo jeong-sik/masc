@@ -75,19 +75,30 @@ let evidence config stimulus_id =
   | Keeper_reaction_ledger.Evidence_quarantined _ -> failwith "reaction evidence quarantined"
 
 let enqueue_schedule ~base_path schedule_id =
-  let occurrence_id = "schedule-due:" ^ schedule_id in
   let due_at = Time_compat.now () in
-  let stimulus : Keeper_event_queue.stimulus =
-    { post_id = occurrence_id
-    ; urgency = Keeper_event_queue.Immediate
-    ; arrived_at = due_at
-    ; payload = Keeper_event_queue.Schedule_due
-        { occurrence_id; schedule_id; schedule_instance_id = schedule_id ^ "-instance"
-        ; due_at; payload_digest = Agent_core_sha256.(to_hex (digest_string schedule_id))
-        ; title = None; message = "Observe " ^ schedule_id; result_delivery = None
-        ; patchbay = None }
-    }
+  let message = "Observe " ^ schedule_id in
+  let payload =
+    `Assoc ["kind", `String Schedule_supported_kinds.keeper_wake;
+      "body", `Assoc ["keeper_name", `String keeper_name; "message", `String message;
+                      "urgency", `String "immediate"]]
   in
+  let actor : Schedule_domain.actor =
+    { id = "board-probe"; kind = System; display_name = None }
+  in
+  let request =
+    Schedule_domain.create_request ~schedule_id ~requested_by:actor ~scheduled_by:actor
+      ~requested_at:due_at ~due_at ~payload ~source:System_request () |> get Fun.id
+  in
+  let occurrence_id =
+    Schedule_occurrence_id.make ~schedule_id ~schedule_instance_id:request.schedule_instance_id
+      ~due_at ~payload_digest:(Schedule_domain.payload_digest request.payload)
+    |> Schedule_occurrence_id.to_string
+  in
+  let recipient, stimulus =
+    Keeper_schedule_input.for_occurrence ~request ~occurrence_id ~due_at ~arrived_at:due_at
+    |> get Fun.id
+  in
+  require (String.equal recipient keeper_name) "wrong schedule recipient";
   let module Queue = Keeper_registry_event_queue in
   (match Queue.enqueue_stimulus_durable_result ~base_path keeper_name stimulus with
    | Queue.Stimulus_enqueued -> ()
@@ -95,7 +106,16 @@ let enqueue_schedule ~base_path schedule_id =
    | Queue.Stimulus_shutdown_reserved op -> failwith (Queue.shutdown_reserved_detail op)
    | Queue.Stimulus_storage_error detail -> failwith detail);
   Keeper_reaction_ledger.record_event_queue_stimulus ~base_path ~keeper_name stimulus;
-  Keeper_reaction_ledger.stimulus_id_of_event_queue stimulus
+  let check_request texts =
+    let matches row =
+      List.for_all (fun (key, value) ->
+        Astring.String.is_infix ~affix:(Printf.sprintf "%s=%S" key value) row)
+        ["schedule_id", schedule_id; "occurrence_id", occurrence_id; "message", message]
+    in
+    require (List.exists (fun text -> List.exists matches (String.split_on_char '\n' text)) texts)
+      ("the provider did not receive the scheduled occurrence and its message: " ^ schedule_id)
+  in
+  Keeper_reaction_ledger.stimulus_id_of_event_queue stimulus, check_request
 ;;
 
 let observe_deadline (outcome : Keeper_heartbeat_loop.keepalive_turn_outcome) =
@@ -170,17 +190,22 @@ let run base_path prompt_root =
   save (Filename.concat base_path "filesystem-proof.txt") "isolated FileSystem\n";
   require (Eio.Path.load Eio.Path.(env#fs / base_path / "filesystem-proof.txt")
     = "isolated FileSystem\n") "FileSystem write/read disagree";
-  let provider_entered, signal_provider_entered = Eio.Promise.create () in
-  let release_provider, signal_release_provider = Eio.Promise.create () in
-  let first_request = ref true in
-  let on_request_before_reply () =
-    if !first_request then (
-      first_request := false;
-      Eio.Promise.resolve signal_provider_entered ();
-      Eio.Promise.await release_provider)
+  let gates = Queue.create () in
+  let hold_next_reply () =
+    let entered, signal_entered = Eio.Promise.create () in
+    let release, signal_release = Eio.Promise.create () in
+    Eio.Switch.on_release sw (fun () -> ignore (Eio.Promise.try_resolve signal_release ()));
+    Queue.add (signal_entered, release) gates;
+    entered, signal_release
   in
-  Eio.Switch.on_release sw (fun () ->
-    ignore (Eio.Promise.try_resolve signal_release_provider ()));
+  let provider_entered, signal_release_provider = hold_next_reply () in
+  let on_request_before_reply () =
+    match Queue.take_opt gates with
+    | None -> ()
+    | Some (entered, release) ->
+      Eio.Promise.resolve entered ();
+      Eio.Promise.await release
+  in
   let server = Exact_output_fixture.start_server
     ~on_request_before_reply ~sw ~net:env#net ~clock:env#clock
     (* Keeper's progress observer uses the streaming Agent Core path. *)
@@ -277,22 +302,11 @@ data: [DONE]
   ignore (Keeper_world_observation.collect_board_events ~base_path ~meta);
   require (Keeper_event_queue.to_list (queue config keeper_name) = pending)
     "advanced catchup cursor lost or duplicated the still-pending source";
-  let cancelled = "board-ack-cancel-during-turn" in
-  let cancelled_id = enqueue_schedule ~base_path cancelled in
   let second_done, signal_second_done = Eio.Promise.create () in
   Eio.Fiber.fork ~sw (fun () ->
     Eio.Promise.resolve signal_second_done (cycle meta));
   Eio.Time.with_timeout_exn env#clock Exact_output_fixture.fixture_wait_seconds
     (fun () -> Eio.Promise.await provider_entered);
-  (* The model is holding the request. A concurrent cancellation removes
-     the schedule, while the Board mention still needs its own receipt. *)
-  require (evidence config cancelled_id).turn_started_seen
-    "the schedule did not enter the same turn as the mention";
-  let withdrawn = Keeper_registry_event_queue.cancel_scheduled_wakes_result
-    ~base_path keeper_name ~applied_at:(Time_compat.now ())
-    ~schedule_ids:[cancelled] ~reason:"withdrawn during model execution"
-    |> get Fun.id in
-  require (withdrawn = 1) "the running schedule was not withdrawn";
   let operation_id = Keeper_chat_operation.Operation_id.of_string
     "kmsg-person-waiting-for-board-turn" |> get Fun.id in
   let thread_id = "keeper:" ^ keeper_name in
@@ -337,16 +351,10 @@ data: [DONE]
     (fun () -> Eio.Promise.await chat_started) in
   require (Keeper_chat_operation.Operation_id.equal started_chat operation_id)
     "another chat ran at the provider completion boundary";
-  require second.stimuli_acked "the completed turn did not settle its batch";
-  require (second.decided_channel = Some Keeper_world_observation.Reactive)
-    "the schedule displaced the Board reaction";
-  require (second.due_schedule = Keeper_heartbeat_loop.No_due_schedule_served)
-    "the cancelled occurrence advanced the self-wake";
-  require (observe_deadline second = (17., 1800.))
-    "the reaction must keep the earlier boundary after a withdrawal";
-  let withdrawn = evidence config cancelled_id in
-  require (withdrawn.event_queue_cancelled_seen && not withdrawn.event_queue_ack_seen)
-    "the cancelled schedule received a completion receipt";
+  require (second.stimuli_acked) "actual completed turn did not ACK its source";
+  require (second.decided_channel = Some Keeper_world_observation.Reactive
+           && second.due_schedule = Keeper_heartbeat_loop.No_due_schedule_served)
+    "the Board-only turn needed a schedule";
   require (queue_count config keeper_name = 0) "source remains queued after completion";
   require (Exact_output_fixture.post_count server = 1) "expected exactly one model request";
   let row = completed_record config in
@@ -494,7 +502,7 @@ data: [DONE]
     ~post_kind:Board.Human_post ~visibility:Board.Internal () |> get Board.Post_publication_failure.to_string);
   ignore (Keeper_world_observation.collect_board_events ~base_path ~meta:second.meta);
   require (queue_count config keeper_name = 5) "the mention posted while the request waited was not queued";
-  let served_id = enqueue_schedule ~base_path "board-ack-served-with-reaction" in
+  let served_id, check_served = enqueue_schedule ~base_path "board-ack-served-with-reaction" in
   require (Exact_output_fixture.post_count server = 1) "the kept request ran before the chat turn ended";
   Eio.Promise.resolve release_held ();
   let kept = within (fun () -> Eio.Promise.await kept_done) in
@@ -504,6 +512,7 @@ data: [DONE]
   require (Exact_output_fixture.post_count server = 2) "the kept request did not run its own turn";
   require (List.exists (Astring.String.is_infix ~affix:(Printf.sprintf "preview=%S" late))
     (last_request_texts ())) "the kept turn omitted the mention that arrived while it waited";
+  check_served (last_request_texts ());
   require kept.stimuli_acked "the kept turn did not ACK its sources";
   require (kept.decided_channel = Some Keeper_world_observation.Reactive)
     "the Board reaction lost its primary channel";
@@ -516,6 +525,46 @@ data: [DONE]
            && not served.event_queue_cancelled_seen)
     "the simultaneous scheduled input has no matching ACK";
   require (queue_count config keeper_name = 0) "the kept turn left sources queued";
+  (* Hold a third request after dispatch. A concurrent cancellation
+     withdraws the schedule while the Board mention still needs an ACK. *)
+  let third_content = "@" ^ keeper_name ^ " Confirm the deployment target." in
+  ignore (Board_dispatch.create_post ~author:"synthetic-user" ~content:third_content
+    ~post_kind:Board.Human_post ~visibility:Board.Internal () |> get Board.Post_publication_failure.to_string);
+  ignore (Keeper_world_observation.collect_board_events ~base_path ~meta:kept.meta);
+  let third_id = match Keeper_event_queue.to_list (queue config keeper_name) with
+    | [stimulus] -> Keeper_reaction_ledger.stimulus_id_of_event_queue stimulus
+    | _ -> failwith "expected the new Board mention before scheduling"
+  in
+  let cancelled = "board-ack-cancel-during-turn" in
+  let cancelled_id, check_cancelled = enqueue_schedule ~base_path cancelled in
+  let entered, release = hold_next_reply () in
+  let done_, finished = Eio.Promise.create () in
+  Eio.Fiber.fork ~sw (fun () -> Eio.Promise.resolve finished (cycle kept.meta));
+  within (fun () -> Eio.Promise.await entered);
+  require (evidence config cancelled_id).turn_started_seen
+    "the schedule did not enter the same turn as the mention";
+  let withdrawn = Keeper_registry_event_queue.cancel_scheduled_wakes_result
+    ~base_path keeper_name ~applied_at:(Time_compat.now ())
+    ~schedule_ids:[cancelled] ~reason:"withdrawn during model execution"
+    |> get Fun.id in
+  require (withdrawn = 1) "the running schedule was not withdrawn";
+  Eio.Promise.resolve release ();
+  let third = within (fun () -> Eio.Promise.await done_) in
+  require (Exact_output_fixture.post_count server = 3) "the cancellation retried the turn";
+  check_cancelled (last_request_texts ());
+  require (List.exists (Astring.String.is_infix ~affix:(Printf.sprintf "preview=%S" third_content))
+    (last_request_texts ())) "the withdrawn schedule's sibling was missing from the request";
+  require (third.stimuli_acked && (evidence config third_id).event_queue_ack_seen)
+    "withdrawal blocked the independent Board receipt";
+  require (third.decided_channel = Some Keeper_world_observation.Reactive
+           && third.due_schedule = Keeper_heartbeat_loop.No_due_schedule_served)
+    "the cancelled occurrence advanced the self-wake";
+  require (observe_deadline third = (17., 1800.))
+    "the reaction must keep the earlier boundary after a withdrawal";
+  let withdrawn = evidence config cancelled_id in
+  require (withdrawn.event_queue_cancelled_seen && not withdrawn.event_queue_ack_seen)
+    "the cancelled schedule received a completion receipt";
+  require (queue_count config keeper_name = 0) "the withdrawn schedule remained pending";
   (* The heartbeat loop itself: while its request waits behind a chat turn,
      its chores clock keeps publishing presence. *)
   let loop_held, release_loop_held = hold () in
@@ -531,7 +580,7 @@ data: [DONE]
   let cadence_sleeping = Atomic.make false in
   let loop_done, signal_loop_done = Eio.Promise.create () in
   Eio.Fiber.fork ~sw (fun () ->
-    Keeper_heartbeat_loop.run_heartbeat_loop ~proactive_warmup_sec:0 ~registry_entry ctx kept.meta stop
+    Keeper_heartbeat_loop.run_heartbeat_loop ~proactive_warmup_sec:0 ~registry_entry ctx third.meta stop
       ~wakeup:(Atomic.make false) ~cadence_sleeping;
     Eio.Promise.resolve signal_loop_done ());
   (* The loop's first cycle asks for its turn at once. A loop whose request
@@ -547,7 +596,7 @@ data: [DONE]
   require (not !slept) "the loop slept instead of waiting for its turn";
   require (presence () -. presence_while_waiting >= 2.0)
     "the chores clock stopped while the loop's request waited";
-  require (Exact_output_fixture.post_count server = 2) "the loop's request ran before the chat turn ended";
+  require (Exact_output_fixture.post_count server = 3) "the loop's request ran before the chat turn ended";
   Atomic.set stop true;
   Eio.Promise.resolve release_loop_held ();
   within (fun () -> Eio.Promise.await loop_done);

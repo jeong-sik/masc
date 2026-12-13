@@ -8,7 +8,7 @@ import {
 } from './connector-model'
 
 export const atlassianTemplates = [
-  ...operations('atlassian', ['searchConfluenceUsingCql', 'searchConfluence'], 'Confluence 검색', collection('results', page)),
+  ...operations('atlassian', ['searchConfluenceUsingCql', 'searchConfluence'], 'Confluence 검색', pageSearch),
   ...operations('atlassian', ['getConfluencePage'], 'Confluence 페이지', pageDetail),
   ...operations('atlassian', ['getConfluenceContent'], 'Confluence 콘텐츠', pageDetail),
   ...operations('atlassian', ['searchJiraIssuesUsingJql'], 'Jira 검색', jiraSearch),
@@ -49,7 +49,16 @@ function siteOrigin(input: Row | null) {
   return undefined
 }
 
-function pageLink(targets: unknown[], bases: unknown[]): string | null {
+function documentId(value: unknown) {
+  return asString(value) ?? nonnegativeInt(value)
+}
+
+function pageNumber(url: URL) {
+  if (/^\/(?:wiki\/)?pages\/viewpage\.action$/.test(url.pathname)) return url.searchParams.get('pageId') ?? undefined
+  return url.pathname.match(/^\/(?:wiki\/)?(?:spaces\/[^/]+\/)?pages\/(\d+)(?:\/|$)/)?.[1]
+}
+
+function pageLink(targets: unknown[], bases: unknown[], expectedId?: string): string | null {
   let root: URL | undefined
   for (const input of bases) {
     if (input == null) continue
@@ -59,49 +68,68 @@ function pageLink(targets: unknown[], bases: unknown[]): string | null {
     if (base.pathname.startsWith('//') || (root && root.origin !== base.origin)) return null
     root ??= base
   }
+  let href: string | null = null
+  let origin = root?.origin
   for (const input of targets) {
     const target = asString(input)
     if (!target) continue
-    if (!target.startsWith('/')) {
-      const web = atlassianLink(target)
-      return web && (!root || new URL(web).origin === root.origin) ? web : null
+    let absolute = target
+    if (target.startsWith('/')) {
+      if (target.startsWith('//') || target.includes('\\')) return null
+      if (!root) continue
+      const path = target.startsWith('/wiki/') ? target : root.pathname.replace(/\/$/, '') + target
+      const url = parseUrl(path, root.href)
+      if (!url) return null
+      absolute = url.href
     }
-    if (!root) continue
-    if (target.startsWith('//') || target.includes('\\')) return null
-    const path = target.startsWith('/wiki/') ? target : root.pathname.replace(/\/$/, '') + target
-    const url = parseUrl(path, root.href)
-    return url?.origin === root.origin ? atlassianLink(url.href) : null
+    const web = atlassianLink(absolute)
+    if (!web) return null
+    const url = new URL(web)
+    if (origin && url.origin !== origin) return null
+    origin ??= url.origin
+    const id = pageNumber(url)
+    if (expectedId && id && expectedId !== id) return null
+    expectedId ??= id
+    href ??= web
   }
-  return null
+  return href
 }
 
-function image(value: unknown, base?: string) {
+// Never resolve child URLs without a verified parent. An unlinked title
+// still has a readable author and filenames, and may have local images.
+function relatedLink(base: string | null, ...targets: unknown[]) {
+  if (!base) return
+  return pageLink(targets, [base]) ?? undefined
+}
+
+function image(value: unknown, base: string | null) {
   const source = asString(value)
   if (!source) return
   if (source.startsWith('data:')) return inlineRaster(source)
+  if (!base) return
   return safeLink(source, 'avatar-management--avatars.us-west-2.prod.public.atl-paas.net')
     ?? pageLink([source], [base]) ?? undefined
 }
 
-function identity(field: ConnectorPerson['field'], person: unknown, base?: string): ConnectorPerson[] {
+function identity(field: ConnectorPerson['field'], person: unknown, base: string | null): ConnectorPerson[] {
   const user = asRecord(person)
   const name = asString(user?.displayName) ?? asString(user?.publicName) ?? asString(person)
   if (!name || name === '[REDACTED]' || hasError(user)) return []
   const avatars = asRecord(user?.avatarUrls)
   const raw = avatars?.['48x48'] ?? avatars?.['32x32'] ?? avatars?.['24x24'] ?? asRecord(user?.profilePicture)?.path
   const avatar = image(raw, base)
-  const href = pageLink([user?.webUrl, asRecord(user?._links)?.webui], [base]) ?? undefined
+  const href = relatedLink(base, user?.webUrl, asRecord(user?._links)?.webui)
   return [{ field, name, avatar, href }]
 }
 
-function files(input: unknown, base?: string): ConnectorFile[] {
+function files(input: unknown, base: string | null): ConnectorFile[] {
   if (!Array.isArray(input)) return []
   return input.flatMap(raw => {
     const file = asRecord(raw)
     const name = asString(file?.filename) ?? asString(file?.title)
     if (!file || !name || hasError(file)) return []
     const links = asRecord(file._links)
-    const href = pageLink([file.content, links?.webui, links?.download], [base]) ?? undefined
+    const href = relatedLink(base, file.content, links?.webui, links?.download)
     const thumbnail = image(file.thumbnail ?? links?.thumbnail, base)
     return [{ name, href, thumbnail }]
   })
@@ -128,34 +156,44 @@ function richBody(raw: unknown, format?: unknown): ConnectorBody | undefined {
   return undefined
 }
 
-function pageDetail(value: unknown, envelope: Row | null, input?: unknown) {
-  const result = list([value], page, envelope)
-  const item = result?.items[0]
-  if (!item || item.href || !envelope) return result
-  const doc = asRecord(envelope.content) ?? envelope
-  const id = asString(doc.id)
-  // A conflicting or malformed result URL must stay unlinked.
-  if (!id || doc._links || envelope._links || envelope.webUrl || envelope.url) return result
+function pageSearch(value: unknown, envelope: Row | null, input?: unknown) {
   const args = invocation(input)
-  const href = atlassianLink(args?.contentUrl)
-  if (!href) return result
-  const url = new URL(href)
-  const site = siteOrigin(args)
-  const path = url.pathname.match(/^\/wiki\/(?:spaces\/[^/]+\/)?pages\/(\d+)(?:\/|$)/)
-  if (path?.[1] !== id || (site && site !== url.origin)) return result
-  return { ...result, items: [{ ...item, href }] }
+  return list(Array.isArray(value) ? value : envelope?.results, row => page(row, envelope, args))
 }
 
-function page(row: Row, envelope: Row | null): ConnectorItem | null {
+function pageDetail(value: unknown, envelope: Row | null, input?: unknown) {
+  return list([value], row => page(row, envelope, invocation(input)))
+}
+
+function confluenceLink(doc: Row, row: Row, envelope: Row | null, args: Row | null) {
+  const links = asRecord(doc._links)
+  const parent = asRecord(row._links)
+  const site = siteOrigin(args)
+  const requested = atlassianLink(args?.contentUrl)
+  if (args?.contentUrl && !requested) return null
+  const locator = requested ? new URL(requested) : null
+  const id = documentId(doc.id)
+  const located = locator ? pageNumber(locator) : undefined
+  const ids = [id, located, documentId(args?.pageId), documentId(args?.contentId)].filter(Boolean)
+  if (new Set(ids).size > 1) return null
+  // A call URL can stand in for an absent link, never for a conflicting one.
+  const targets = [links?.webui, parent?.webui, row.webUrl, row.url]
+  if (doc !== row) targets.push(doc.webUrl, doc.url)
+  if (id && located === id && !targets.some(value => value != null)) targets.push(requested)
+  return pageLink(targets, [
+    links?.base, parent?.base, asRecord(envelope?._links)?.base,
+    site && site + '/wiki', locator && locator.origin + '/wiki',
+  ], ids[0])
+}
+
+function page(row: Row, envelope: Row | null, args: Row | null): ConnectorItem | null {
   const doc = asRecord(row.content) ?? row
   const title = asString(doc.title) ?? asString(row.title)
   const links = asRecord(doc._links)
-  const parent = asRecord(row._links)
-  const site = asRecord(envelope?._links)?.base
-  const href = pageLink([links?.webui, parent?.webui, row.webUrl, row.url], [links?.base, parent?.base, site])
-  if (!title || !(asString(doc.id) || asString(row.url) || asString(links?.webui) || href)) return null
+  const href = confluenceLink(doc, row, envelope, args)
+  if (!title || !(documentId(doc.id) || asString(row.url) || asString(links?.webui) || href)) return null
   if (hasError(doc) || hasError(asRecord(doc.body))) return null
-  const base = href ? new URL('/wiki', href).href : undefined
+  const base = href ? new URL('/wiki', href).href : null
   const body = richBody(doc.body, doc.bodyFormat ?? doc.appliedContentFormat)
   const bodyText = body?.format === 'markdown' ? body.text : undefined
   const snippet = asString(row.excerpt)?.replaceAll('@@@hl@@@', '').replaceAll('@@@endhl@@@', '')
@@ -178,7 +216,7 @@ function page(row: Row, envelope: Row | null): ConnectorItem | null {
       author: people.find(person => person.field === 'author')?.name,
       words: nonnegativeInt(asRecord(doc.summary)?.wordCount), sections: nonnegativeInt(asRecord(doc.summary)?.sectionCount),
       views: nonnegativeInt(metadata?.totalViews),
-      updated: date(row.lastModified ?? version?.when ?? version?.createdAt ?? doc.createdAt ?? metadata?.createdAt),
+      updated: date(row.lastModified) ?? date(doc.lastModified) ?? date(version?.when) ?? date(version?.createdAt),
       version: nonnegativeInt(version?.number),
     }),
     excerpt: snippet ?? summary ?? bodyText ?? asString(doc.description),
@@ -186,41 +224,59 @@ function page(row: Row, envelope: Row | null): ConnectorItem | null {
   }
 }
 
-function jiraLink(row: Row, key: string, site?: string): string | null {
-  const direct = atlassianLink(row.webUrl) ?? atlassianLink(row.url)
+function jiraLink(row: Row, key: string, args: Row | null): string | null {
+  if (!/^[\p{L}\p{N}_]+-\d+$/u.test(key)) return null
+  const requested = documentId(args?.issueIdOrKey)
+  const id = documentId(row.id) ?? (requested && /^\d+$/.test(requested) ? requested : undefined)
+  const site = siteOrigin(args)
+  const web = atlassianLink(row.webUrl)
+  const url = atlassianLink(row.url)
   const self = atlassianLink(row.self)
-  if (site && [direct, self].some(url => url && new URL(url).origin !== site)) return null
-  if (direct) return !self || new URL(direct).origin === new URL(self).origin ? direct : null
-  if (!self && (row.webUrl || row.self || row.url)) return null
-  const root = self ?? site
-  if (!root || !/^[\p{L}\p{N}_]+-\d+$/u.test(key)) return null
-  return new URL('/browse/' + encodeURIComponent(key), root).href
+  const root = web ?? url ?? self ?? site
+  if (!root || (!web && !url && !self && (row.webUrl || row.self || row.url))) return null
+  const origin = new URL(root).origin
+  if (site && origin !== site) return null
+  const matches = (value: string) => /^\d+$/.test(value) ? !id || value === id : value.toUpperCase() === key.toUpperCase()
+  if (requested && !matches(requested)) return null
+  for (const href of [web, url, self]) {
+    if (!href) continue
+    const target = new URL(href)
+    if (target.origin !== origin) return null
+    const issue = target.pathname.match(/^\/(browse|rest\/api\/[^/]+\/issue)\/([^/]+)/)
+    if (issue?.[2]) {
+      try {
+        const value = decodeURIComponent(issue[2])
+        if (issue[1] === 'browse' ? value.toUpperCase() !== key.toUpperCase() : !matches(value)) return null
+      } catch { return null }
+    }
+  }
+  return web ?? url ?? new URL('/browse/' + encodeURIComponent(key), root).href
 }
 
 function jiraSearch(value: unknown, envelope: Row | null, input?: unknown) {
   const issues = envelope?.issues
   const group = asRecord(issues)
   if (hasError(group)) return null
-  const site = siteOrigin(invocation(input))
-  return list(Array.isArray(value) ? value : group?.nodes ?? issues, row => issue(row, envelope, site))
+  const args = invocation(input)
+  return list(Array.isArray(value) ? value : group?.nodes ?? issues, row => issue(row, envelope, args))
 }
 
 // The structured Rovo projection also wraps a single issue in issues.nodes.
 function jiraDetail(value: unknown, envelope: Row | null, input?: unknown) {
-  if (!envelope?.issues) return list([value], row => issue(row, envelope, siteOrigin(invocation(input))))
+  if (!envelope?.issues) return list([value], row => issue(row, envelope, invocation(input)))
   if (envelope.key || envelope.fields) return null
   const group = jiraSearch(value, envelope, input)
   return group?.items.length === 1 ? group : null
 }
 
-function issue(row: Row, envelope: Row | null, site?: string): ConnectorItem | null {
+function issue(row: Row, envelope: Row | null, args: Row | null): ConnectorItem | null {
   const fields = asRecord(row.fields) ?? row
   if (hasError(fields)) return null
   const key = asString(row.key)
   const summary = asString(fields.summary)
   if (!key || !summary) return null
-  const href = jiraLink(row, key, site)
-  const base = href ? new URL(href).origin : undefined
+  const href = jiraLink(row, key, args)
+  const base = href ? new URL(href).origin : null
   const people = [...identity('assignee', fields.assignee, base), ...identity('reporter', fields.reporter, base)]
   const status = asRecord(fields.status)
   const media = files(fields.attachment, base)
@@ -248,7 +304,7 @@ function reference(row: Row): ConnectorItem | null {
   const href = atlassianLink(row.url)
   if (!title || !href) return null
   const metadata = asRecord(row.metadata)
-  const people = identity('author', metadata?.author)
+  const people = identity('author', metadata?.author, new URL(href).origin)
   return {
     kind: 'reference', title, href, people,
     metadata: meta({ type: row.type, author: people[0]?.name, updated: date(metadata?.updatedAt) }),

@@ -120,7 +120,8 @@ describe('Provider response shapes', () => {
   it('uses a verified absolute URL when a Confluence page lacks a site base', () => {
     const webUrl = 'https://studio.atlassian.net/wiki/pages/2'
     const view = show('atlassian_searchConfluence', { data: { results: [
-      { title: 'Session', webUrl }, { ...hit, url: webUrl },
+      { title: 'Session', webUrl },
+      { ...hit, content: { ...hit.content, id: '2', _links: { webui: '/pages/2' } }, url: webUrl },
     ] } })
     expect(view.getAllByRole('link').map(link => link.getAttribute('href'))).toEqual([webUrl, webUrl])
   })

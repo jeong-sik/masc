@@ -79,3 +79,11 @@ Print Assumptions Generation.damaged_tail.
 Print Assumptions Generation.future_excluded.
 Print Assumptions Generation.boundary_monotone.
 Print Assumptions Generation.active_suffix.
+Print Assumptions Counters.verified_only.
+Print Assumptions Counters.orphan_without_seed.
+Print Assumptions Counters.no_unwitnessed_rebuild.
+Print Assumptions Counters.broken_header.
+Print Assumptions Counters.value.
+Print Assumptions Counters.remains_partial.
+Print Assumptions Counters.exact_iff.
+Print Assumptions Counters.saturates.

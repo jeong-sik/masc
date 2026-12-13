@@ -116,6 +116,7 @@ type retained =
   { opaque : Opaque_rows.t
   ; conflicts : Change.t list
   ; counts_match : bool
+  ; counter_failure : bool
   ; since : int option
   ; detached : bool
   ; live_only : Change.t list
@@ -171,7 +172,7 @@ type cold_row =
   | Detail of Change.t
   | Folded of folded
   | Coverage of coverage
-  | Id_counts of Memory_id_clset.t
+  | Id_counts of Memory_id_clset.row
   | Opaque of damage
   | Invalid
 
@@ -201,9 +202,9 @@ let cold_row raw =
   | `List (`String "librarian.coverage.v1" :: _) as base -> decode_coverage None base
   | `List (`String "librarian.folded.v1" :: _) as json ->
     (match folded_of_json json with Some f -> Folded f | None -> Invalid)
-  | `List (`String ("librarian.id_counts.v1" | "librarian.id_count.v1") :: _) as json ->
+  | `List (`String ("librarian.id_counts.v1" | "librarian.id_counts.v2" | "librarian.id_count.v1") :: _) as json ->
     (match Memory_id_clset.row_of_json json with
-     | Some (Header counts | Id_row counts) -> Id_counts counts
+     | Some counts -> Id_counts counts
      | None -> Invalid)
   | `List [`String "librarian.unreadable.v1"; `String origin; `Int offset;
            `Int after_seq; `String bytes] as marker
@@ -257,6 +258,11 @@ let count_change counts (c : Change.t) =
    retracted and added again leaves no row and its counts would vanish.
    The per-id counters are carried beside the rows. History folded before
    they existed seeds them from its rows and marks them a lower bound. *)
+let seed_counts rows =
+  Memory_id_clset.seed_from_removals Memory_id_clset.empty
+    (List.map (fun (e : left) -> Types.memory_id e.fact, clset_removal_kind e.removal, e.at) rows)
+;;
+
 let id_counts_through (history : history) old =
   let base =
     match history.id_counts with
@@ -271,9 +277,7 @@ let id_counts_through (history : history) old =
       (match history.folded, history.unsequenced with
        | None, [] -> Memory_id_clset.empty
        | Some (_ : folded), ([] | _ :: _) | None, _ :: _ ->
-         Memory_id_clset.seed_from_removals Memory_id_clset.empty
-           (List.map (fun (e : left) -> Types.memory_id e.fact, clset_removal_kind e.removal, e.at)
-              history.unsequenced))
+         seed_counts history.unsequenced)
   in
   List.fold_left count_change base old
 ;;
@@ -368,7 +372,8 @@ let compact_details (history : history) =
   let damage =
     not (Opaque_rows.is_empty retained.opaque && List.is_empty retained.conflicts)
   in
-  if retained.detached then Error "checkpoint would overwrite a different Memory journal"
+  if retained.counter_failure then Error "checkpoint would erase inconsistent Memory counters"
+  else if retained.detached then Error "checkpoint would overwrite a different Memory journal"
   else if not (Laws.may_fold sequence (frontier history history.folded)
             (frontier history folded) old retained.counts_match damage)
   then Error "checkpoint would hide a gap in Memory history"
@@ -534,7 +539,7 @@ let scan_unlocked path =
           count + 1, Generation.next span Damage, None)
   in
   let cold = Log_store.archive_path_of_log_path path in
-  let id_counts = ref None in
+  let counters = ref Memory_id_clset.start in
   let footer = ref None in
   let* old, versions, opaque, complete_end, after_seq, folded =
     Private_jsonl_scan.fold_decoded cold ~rows_per_read:128
@@ -548,15 +553,14 @@ let scan_unlocked path =
         | Detail c -> old, add_change versions c, opaque, next, max after_seq c.seq, folded
         | Left left -> left :: old, versions, opaque, next, after_seq, folded
         | Folded boundary -> old, versions, opaque, next, after_seq, add_folded folded boundary
-        | Id_counts counts ->
-          id_counts := Some (Option.fold ~none:counts ~some:(Memory_id_clset.join counts) !id_counts);
+        | Id_counts row ->
+          counters := Memory_id_clset.accept !counters row;
           old, versions, opaque, next, after_seq, folded
         | Coverage ({ folded_detail; _ } as summary) ->
           footer := Some (summary, next);
           let folded = Option.fold ~none:folded ~some:(add_folded folded) folded_detail in
           old, versions, opaque, next, after_seq, folded)
   in
-  let id_counts = !id_counts in
   (* A fragment in the atomically published archive is evidence of damage.
      Keep its exact bytes opaque even when those bytes alone parse as JSON. *)
   let* opaque =
@@ -641,7 +645,13 @@ let scan_unlocked path =
     not (Hashtbl.mem known (Types.memory_id e.fact, e.removal, e.at))
   in
   let unsequenced = List.rev old |> List.filter not_copied in
+  let id_counts, counter_failure =
+    match Memory_id_clset.finish !counters ~seed:(fun () -> seed_counts unsequenced) with
+    | Ok counts -> counts, false
+    | Error () -> None, true
+  in
   let exact_prefix =
+    not counter_failure &&
     match id_counts with
     | Some counts -> Memory_id_clset.has_exact_coverage counts ~through_seq:(through_seq folded)
     | None -> Option.is_none folded && List.is_empty unsequenced
@@ -678,7 +688,8 @@ let scan_unlocked path =
     if generation.first = 0 && generation.tip = 0 then None else Some generation.tip
   in
   let retained =
-    { opaque; conflicts; counts_match; since; witnessed; detached = false
+    { opaque; conflicts; counts_match = counts_match && not counter_failure
+    ; counter_failure; since; witnessed; detached = false
     ; live_only = []; live_tip; live_unreadable = unreadable }
   in
   let history = { unsequenced; changes; unreadable; live_lines; folded; id_counts; retained } in

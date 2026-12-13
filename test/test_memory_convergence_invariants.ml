@@ -337,6 +337,78 @@ let test_partial_history () =
     (Result.is_error (Archive.write_history ~archive_path overlap))
 ;;
 
+let test_verified_counter_block () =
+  let module C = Masc.Memory_id_clset in
+  with_temp_dir @@ fun dir ->
+  let log_path = Filename.concat dir "counter-check.jsonl" in
+  let archive_path = Masc.Librarian_log_store.archive_path_of_log_path log_path in
+  let read () = Result.get_ok (Archive.history log_path) in
+  let base = read () in
+  let fact = mk_fact "cold counter" in
+  let id = Types.memory_id fact in
+  let trace = change ~seq:1 ~added:[fact] () :: change ~seq:2 ~removed:[fact, retraction] ()
+              :: change ~seq:3 ~added:[fact] () ::
+              List.init Archive.max_detailed_rows (fun i -> change ~seq:(i + 4) ()) in
+  Result.get_ok (Archive.write_history ~archive_path { base with changes = trace });
+  let intact = In_channel.with_open_bin archive_path In_channel.input_lines in
+  let header, counter, detail = match intact with
+    | header :: counter :: detail -> header, counter, detail
+    | [] | [_] -> fail "expected a folded retraction with counters"
+  in
+  let count history = Archive.memory_id_counts history |> fun c -> C.find c id in
+  check int "verified retraction" 1 (count (read ())).retracted;
+  let restore rows = Fs_compat.save_file archive_path (String.concat "\n" rows ^ "\n") in
+  let damaged label rows =
+    restore (rows @ detail);
+    let before = Fs_compat.load_file archive_path in
+    let history = read () in
+    check int (label ^ " rejected count") 0 (count history).retracted;
+    check bool (label ^ " lower bound") true (Archive.memory_id_counts history).lower_bound;
+    check bool (label ^ " refuse to overwrite") true
+      (Result.is_error (Archive.write_history ~archive_path history));
+    check string (label ^ " original preserved") before (Fs_compat.load_file archive_path)
+  in
+  damaged "orphan" [counter];
+  damaged "missing row" [header];
+  damaged "duplicate header" [header; header; counter];
+  damaged "duplicate row" [header; counter; counter];
+  let changed = `List [ `String "librarian.id_count.v1"; `String id; `Int 2; `Int 2; `Int 0; `Float 2. ] in
+  damaged "same number of rows with different counts" [header; Yojson.Safe.to_string changed];
+  restore ("[\"librarian.id_counts.v1\",3,false]" :: counter :: detail);
+  let legacy = read () in
+  check int "legacy counters survive" 1 (count legacy).retracted;
+  check bool "legacy header cannot certify completeness" true (Archive.memory_id_counts legacy).lower_bound;
+  Result.get_ok (Archive.write_history ~archive_path legacy);
+  check bool "rewriting legacy data cannot erase uncertainty" true (Archive.memory_id_counts (read ())).lower_bound;
+  restore [counter];
+  let orphan = read () in
+  check bool "even without a fold marker, an orphan is not exact" true
+    (Archive.memory_id_counts orphan).lower_bound;
+  check int "no retraction credited to a bare row" 0 (count orphan).retracted
+;;
+
+let test_saturated_counters () =
+  let module C = Masc.Memory_id_clset in
+  let row = `List [ `String "librarian.id_count.v1"; `String "id"; `Int Int.max_int;
+                    `Int Int.max_int; `Int Int.max_int; `Float 1. ] in
+  let full = match C.row_of_json row with
+    | Some (Id_row counts) -> counts
+    | _ -> fail "expected a counter row"
+  in
+  let current = C.find full "id" in
+  check int "saturated length" Int.max_int (C.causal_length current);
+  check bool "odd length survives overflow" true (C.present current);
+  check bool "even length survives overflow" false (C.present { current with removed_otherwise = 0 });
+  let counts = C.record_commit full ~seq:2 ~at:2. ~added:["id"]
+      ~removed:["id", Retraction; "id", Other_removal] in
+  let final = C.find counts "id" in
+  check bool "saturated counters are lower bounds" true counts.lower_bound;
+  check int "no wrapped inserts" Int.max_int final.inserted;
+  check int "no wrapped retractions" Int.max_int final.retracted;
+  check int "no wrapped removals" Int.max_int final.removed_otherwise;
+  check (option (float 0.)) "latest time still advances" (Some 2.) final.last_retracted_at
+;;
+
 let test_clset_join_laws () =
   let module C = Masc.Memory_id_clset in
   let a = C.record_commit C.empty ~seq:1 ~at:1.0 ~added:[ "x"; "x"; "y" ] ~removed:[] in
@@ -373,6 +445,8 @@ let () =
       , [ test_case "add retract add survives compaction" `Quick
             test_add_retract_add_survives_compaction
         ; test_case "detail gap and counter overlap" `Quick test_partial_history
+        ; test_case "verified counter block" `Quick test_verified_counter_block
+        ; test_case "saturation" `Quick test_saturated_counters
         ; test_case "clset join laws" `Quick test_clset_join_laws
         ] )
     ]

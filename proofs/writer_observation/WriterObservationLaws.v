@@ -1094,3 +1094,54 @@ Proof.
   - destruct e; cbn in *; [contradiction|apply IH|apply IH].
 Qed.
 End Generation.
+
+(** Rebuilding an old sidecar may start from witnessed removals. Rows
+    without a header never establish a count on their own. *)
+Module Counters.
+Inductive header := Missing | Legacy | Sealed (matches : bool) | Duplicate.
+Inductive decision := Empty | Use | Partial | Reconstruct | Refuse.
+
+Definition decide stamp (has_rows matches_seed : bool) :=
+  match stamp with
+  | Missing =>
+    if has_rows then if matches_seed then Reconstruct else Refuse else Empty
+  | Legacy => Partial
+  | Sealed true => Use
+  | Sealed false | Duplicate => Refuse
+  end.
+
+Theorem verified_only stamp rows seed :
+  decide stamp rows seed = Use <-> stamp = Sealed true.
+Proof.
+  destruct stamp as [| |[|]|], rows, seed; cbn; intuition congruence.
+Qed.
+Theorem orphan_without_seed : decide Missing true false = Refuse.
+Proof. reflexivity. Qed.
+Theorem no_unwitnessed_rebuild stamp rows seed :
+  decide stamp rows seed = Reconstruct <->
+  stamp = Missing /\ rows = true /\ seed = true.
+Proof. destruct stamp as [| |[|]|], rows, seed; cbn; intuition congruence. Qed.
+Theorem broken_header rows seed :
+  decide (Sealed false) rows seed = Refuse /\ decide Duplicate rows seed = Refuse.
+Proof. split; reflexivity. Qed.
+
+(** Increment one field of a monotone counter. A saturated value is a
+    lower bound. Never compute a successor at the representable limit. *)
+Definition increment limit n partial :=
+  if n <? limit then (S n, partial) else (limit, true).
+
+Theorem value limit n partial :
+  fst (increment limit n partial) = Nat.min limit (S n).
+Proof. unfold increment. destruct (n <? limit) eqn:E; cbn;
+  [apply Nat.ltb_lt in E | apply Nat.ltb_ge in E]; lia. Qed.
+Theorem remains_partial limit n : snd (increment limit n true) = true.
+Proof. unfold increment. destruct (n <? limit); reflexivity. Qed.
+Theorem exact_iff limit n partial :
+  snd (increment limit n partial) = false <-> n < limit /\ partial = false.
+Proof.
+  unfold increment. destruct (n <? limit) eqn:E; cbn;
+    [apply Nat.ltb_lt in E | apply Nat.ltb_ge in E]; intuition lia.
+Qed.
+Theorem saturates limit partial : increment limit limit partial = (limit, true).
+Proof. unfold increment. now rewrite Nat.ltb_irrefl. Qed.
+End Counters.

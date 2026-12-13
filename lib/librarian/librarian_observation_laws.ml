@@ -499,3 +499,34 @@ module Generation =
   let contains s offset =
     (<=) s.first offset
  end
+
+module Counters =
+ struct
+  type header =
+  | Missing
+  | Legacy
+  | Sealed of bool
+  | Duplicate
+
+  type decision =
+  | Empty
+  | Use
+  | Partial
+  | Reconstruct
+  | Refuse
+
+  (** val decide : header -> bool -> bool -> decision **)
+
+  let decide stamp has_rows matches_seed =
+    match stamp with
+    | Missing ->
+      if has_rows then if matches_seed then Reconstruct else Refuse else Empty
+    | Legacy -> Partial
+    | Sealed matches -> if matches then Use else Refuse
+    | Duplicate -> Refuse
+
+  (** val increment : int -> int -> bool -> int * bool **)
+
+  let increment limit n partial =
+    if (<) n limit then ((Stdlib.Int.succ n), partial) else (limit, true)
+ end

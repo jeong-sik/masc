@@ -46,7 +46,7 @@ val mark_lower_bound : t -> t
 (** The counters of one id; {!zero} for an id never seen. *)
 val find : t -> string -> counter
 
-(** [inserted + retracted + removed_otherwise]. *)
+(** [inserted + retracted + removed_otherwise], saturated at [Int.max_int]. *)
 val causal_length : counter -> int
 
 (** Whether the counters say the id is held: an odd causal length. Only
@@ -70,14 +70,24 @@ val seed_from_removals : t -> (string * removal_kind * float) list -> t
 val join : t -> t -> t
 
 (** Archive rows. One header row carries [through_seq] and [lower_bound];
-    one row per id carries its counters. Reading joins every row decoded. *)
+    one row per id carries its counters. A v2 header binds the cardinality
+    and digest of the complete map. Legacy headers can supply lower bounds. *)
 val header_json : t -> Yojson.Safe.t
 
 val rows_json : t -> Yojson.Safe.t list
 
 type row =
   | Header of t
+  | Checked_header of t * int * string
   | Id_row of t
 
 (** [None] for JSON that is not one of this value's rows. *)
 val row_of_json : Yojson.Safe.t -> row option
+
+type scan
+val start : scan
+val accept : scan -> row -> scan
+
+(** Rows without a header are usable only when independently reproduced
+    by the unsequenced sidecar. Reject inconsistent or repeated headers. *)
+val finish : scan -> seed:(unit -> t) -> (t option, unit) result

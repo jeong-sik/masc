@@ -156,3 +156,23 @@ module Generation :
 
   val contains : span -> int -> bool
  end
+
+module Counters :
+ sig
+  type header =
+  | Missing
+  | Legacy
+  | Sealed of bool
+  | Duplicate
+
+  type decision =
+  | Empty
+  | Use
+  | Partial
+  | Reconstruct
+  | Refuse
+
+  val decide : header -> bool -> bool -> decision
+
+  val increment : int -> int -> bool -> int * bool
+ end

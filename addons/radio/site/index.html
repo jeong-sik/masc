@@ -150,26 +150,30 @@
 
       <aside class="sidebar">
         <section class="card">
-          <h3>Request a Song or Message</h3>
+          <h3 id="req-heading">Request a song</h3>
           <form id="request-form" class="req-form">
             <label>
-              <span>Your name</span>
-              <input id="req-listener" type="text" maxlength="40" placeholder="Listener">
+              <span id="req-name-label">Your name</span>
+              <input id="req-listener" type="text" enterkeyhint="next" maxlength="40" placeholder="Listener">
             </label>
+            <div class="song-field">
+              <label id="req-song-label" for="req-query">Song, artist, or music link</label>
+              <div class="song-query">
+                <input id="req-query" type="text" maxlength="1024" placeholder="Song title or artist" autocomplete="off" enterkeyhint="search" aria-controls="discover-results" aria-describedby="discover-status">
+                <button type="button" id="req-search" class="btn-secondary">Search</button>
+              </div>
+              <div id="discover-status" class="muted" role="status" aria-live="polite"></div>
+              <div id="discover-results" class="discover-list" hidden></div>
+            </div>
             <label>
-              <span>Song, artist, or Spotify / Apple / YouTube / SoundCloud link</span>
-              <input id="req-query" type="text" maxlength="1024" placeholder="Search tracks or paste Spotify / Apple / YouTube / SoundCloud URL" autocomplete="off">
-            </label>
-            <div id="discover-results" class="discover-list" hidden></div>
-            <label>
-              <span>Message for the host (optional)</span>
+              <span id="req-note-label">Message for the host (optional)</span>
               <textarea id="req-note" rows="2" maxlength="240" placeholder="Say hello or share a story"></textarea>
             </label>
             <input id="req-track-id" type="hidden">
             <input id="req-video" type="hidden">
             <div class="form-row">
               <button type="submit" id="request-submit" class="btn-primary">Send Request</button>
-              <span id="req-feedback" class="muted"></span>
+              <span id="req-feedback" class="muted" role="status" aria-live="polite"></span>
             </div>
           </form>
         </section>

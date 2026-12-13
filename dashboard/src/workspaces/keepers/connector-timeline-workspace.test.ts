@@ -782,6 +782,52 @@ describe('Keeper workspace connector timeline', () => {
     ])
   })
 
+  it('restores today on return from a link after midnight without losing a saved hour of zero', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(new Date(2026, 2, 31, 23, 55))
+      const key = timelinePreferenceKey(authSession.value)!
+      window.localStorage.setItem(key, JSON.stringify({
+        compact: false, webhooks: 'hidden', filters: { ...recentRange(1), hour: 0 },
+      }))
+      const activity = (url: URL) => activityPage(url.searchParams.get('webhooks') === 'hidden'
+        ? [{ ...incoming, ts: Date.now() / 1000 }] : [hook])
+      network({ roster: [{ name: 'unattached', ownership: operator }], activity })
+      resetRouterForTests(connectorTimelinePath({ kind: 'webhook', installation: 'builds' }))
+      const view = render(html`<${route} />`)
+      await view.findByText('HTTP 202')
+      vi.setSystemTime(new Date(2026, 3, 1, 0, 5))
+      fireEvent.click(view.getByRole('button', { name: '내 보기로' }))
+      fireEvent.click(view.getByRole('button', { name: /^기간/ }))
+      expect((view.getByLabelText('시작일') as HTMLInputElement).value).toBe(recentRange(1).from)
+      expect(view.getByRole('button', { name: /^00:00–00:59/, pressed: true })).toBeTruthy()
+      await view.findByText('#product-reviews')
+      expect(view.queryByText('HTTP 202')).toBeNull()
+    } finally { vi.useRealTimers() }
+  })
+
+  it('does not restore an already retired tool-only filter on return from a link', async () => {
+    network({ activity: () => activityPage([hook]) })
+    connectStudio(true)
+    resetRouterForTests('/keepers?view=connectors')
+    const view = render(html`<${route} />`)
+    await view.findByText('#1 · studio revision')
+    fireEvent.click(view.getByRole('button', { name: 'GitHub만 보기' }))
+    expect(view.getByRole('button', { name: 'GitHub 필터 해제' })).toBeTruthy()
+    connectStudio(false)
+    view.rerender(html`<${route} />`)
+    await view.findByRole('article', { name: 'art · Notion · misc' })
+    expect(view.queryByRole('button', { name: /github 필터 해제/i })).toBeNull()
+    act(() => resetRouterForTests(connectorTimelinePath({ kind: 'webhook', installation: 'builds' })))
+    await view.findByText('HTTP 202')
+    fireEvent.click(view.getByRole('button', { name: '내 보기로' }))
+    expect(view.queryByRole('button', { name: /github 필터 해제/i })).toBeNull()
+    await view.findByRole('article', { name: 'art · Notion · misc' })
+    view.unmount()
+    const again = render(html`<${route} />`)
+    await again.findByRole('article', { name: 'art · Notion · misc' })
+  })
+
   it('recomputes a saved date shortcut on the next visit while retaining an explicit hour of zero', async () => {
     const key = timelinePreferenceKey(authSession.value)!
     const old = { ...recentRange(7, new Date(2021, 11, 31)), hour: 0 }

@@ -206,7 +206,12 @@ function TimelineView({ target, sources, rows, renderResult, notice, busy, incom
   actions, onKeeper, onService, onSelection, onFilter, onResetTarget, compact, setCompact,
   preferences, directWebhook }: TimelineViewProps) {
   const [entry] = useState(() => timelineEntry(target))
-  const [filters, setFilters] = useState<TimelineFilters>(() => target ? entry.filters : preferences?.view.filters ?? empty)
+  const [filters, setFilters] = useState<TimelineFilters>(() => {
+    if (target) return entry.filters
+    // Returning from a link remounts this view without reading storage again.
+    const saved = preferences?.view.filters ?? empty
+    return saved.recentDays ? { ...saved, ...recentRange(saved.recentDays) } : saved
+  })
   const [panel, setPanel] = useState<Panel | null>(null)
   const [needle, setNeedle] = useState('')
   const [limit, setLimit] = useState(batch)
@@ -318,9 +323,12 @@ function TimelineView({ target, sources, rows, renderResult, notice, busy, incom
       || !previous.some(s => s.connections.some(c => c.providerId === id)))
     const lostService = selected?.length !== filters.services?.length
     if (lostService || keepers?.length !== filters.keepers?.length) {
-      setFilters(prev => ({ ...prev, keepers, services: selected, tool: lostService ? undefined : prev.tool }))
+      const updated = { ...filters, keepers, services: selected, tool: lostService ? undefined : filters.tool }
+      setFilters(updated)
+      // Do not resurrect a confirmed detach on the next visit or link exit.
+      if (!target) preferences?.update({ filters: updated })
     }
-  }, [sourcesReady, sources, services, keeperNames, filters.keepers, filters.services])
+  }, [sourcesReady, sources, services, keeperNames, filters, target, preferences])
   // Give the next history slot to the committed picker choice, even if the
   // list is still rendering. Only retire result reads once their rows leave.
   useLayoutEffect(() => {

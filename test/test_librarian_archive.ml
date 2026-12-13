@@ -796,7 +796,7 @@ let test_eio_concurrent_compact_log_and_archive_read () =
       !read_results)
 ;;
 
-let test_interrupted_v1_fold ?(frontier = `Current) repeat () =
+let test_v1_fold ?(frontier = `Current) ?(state = `Interrupted) repeat () =
   let module Log = Masc.Librarian_log in
   let module Codec = Masc.Librarian_log_codec in
   let place = started_place () in
@@ -861,7 +861,11 @@ let test_interrupted_v1_fold ?(frontier = `Current) repeat () =
      check bool "legacy uncertainty survives replay" true recovered.lower_bound;
      let contents =
        match frontier with
-       | `Current -> legacy counter
+       | `Current ->
+         if state = `Imported then
+           String.concat "\n"
+             (left :: "[\"librarian.id_counts.v1\",2,true]" :: counter :: details) ^ "\n"
+         else legacy counter
        | `Missing -> String.concat "\n" (left :: details) ^ "\n"
        | `Behind ->
          let first = `List [`String "librarian.id_count.v1"; `String (id_of_claim port);
@@ -871,6 +875,25 @@ let test_interrupted_v1_fold ?(frontier = `Current) repeat () =
      in
      Fs_compat.save_file archive_path contents
    | _ -> fail "expected an archive");
+  let replace seq = Fs_compat.save_file live (checkpoint seq ^ "\n") in
+  (* The old writer may already have replaced live. No Started or
+     early commits are left to replay on the first upgraded read. *)
+  if state <> `Interrupted then replace (tip + 1);
+  if state = `Completed then (
+    let original = Fs_compat.load_file archive_path in
+    let no_exits label =
+      let data, _ = Result.get_ok (Archive.read_for_ledger live ~current:[]) in
+      check int label 0 (List.length data.left)
+    in
+    replace (tip + 2);
+    no_exits "a missing checkpoint cannot back an exit";
+    replace (tip + 1);
+    let footer = List.hd (List.rev rows) in
+    Fs_compat.save_file archive_path (original ^ footer ^ "\n");
+    no_exits "two footers cannot establish coverage";
+    check bool "do not replace contradictory coverage" true
+      (Result.is_error (Archive.write_history ~archive_path (read ())));
+    Fs_compat.save_file archive_path original);
   let check_retained () =
     let history = read () in
     let counts = Archive.memory_id_counts history in
@@ -881,16 +904,19 @@ let test_interrupted_v1_fold ?(frontier = `Current) repeat () =
       (Masc.Memory_id_clset.find counts (id_of_claim port)).retracted;
     let data, journal = Result.get_ok (Archive.read_for_ledger live ~current:[]) in
     check bool "the folded suffix is accounted for" true journal.suffix_covered;
-    check (list string) "withdrawal survives" [port]
+    check bool "the old counters do not imply continuous coverage" false journal.continuous;
+    check (list string) "only a witnessed withdrawal survives"
+      (if state = `Imported then [] else [port])
       (List.map (fun (row : Archive.left) -> row.fact.claim) data.left)
   in
   check_retained ();
   publish ();
   check_retained ();
   publish ();
-  Fs_compat.save_file live (checkpoint (tip + 1) ^ "\n");
+  replace (tip + if state <> `Interrupted then 2 else 1);
   check_retained ();
-  publish ()
+  publish ();
+  check_retained ()
 ;;
 
 let test_same_time_after_inherited_checkpoint bare () =
@@ -1047,12 +1073,16 @@ let () =
   run "librarian_archive"
     [ ( "left"
       , [ test_case "ordered memory changes before and after molt" `Quick test_memory_diff_through_compaction
-        ; test_case "interrupted v1 fold can be retried" `Quick (test_interrupted_v1_fold false)
-        ; test_case "same timestamp on both sides of a fold" `Quick (test_interrupted_v1_fold true)
+        ; test_case "interrupted v1 fold can be retried" `Quick (test_v1_fold false)
+        ; test_case "same timestamp on both sides of a fold" `Quick (test_v1_fold true)
+        ; test_case "upgrade an already completed exact v1 fold" `Quick
+            (test_v1_fold ~state:`Completed false)
+        ; test_case "an imported v1 prefix cannot authorize a withdrawal" `Quick
+            (test_v1_fold ~state:`Imported false)
         ; test_case "replay beyond a legacy counter" `Quick
-            (test_interrupted_v1_fold ~frontier:`Behind false)
+            (test_v1_fold ~frontier:`Behind false)
         ; test_case "recover missing counters at a folded exit" `Quick
-            (test_interrupted_v1_fold ~frontier:`Missing false)
+            (test_v1_fold ~frontier:`Missing false)
         ; test_case "same time after inherited checkpoint" `Quick
             (test_same_time_after_inherited_checkpoint false)
         ; test_case "bare sidecar from a different observation" `Quick

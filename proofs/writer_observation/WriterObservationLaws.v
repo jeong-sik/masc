@@ -1237,3 +1237,47 @@ Theorem exact_or_partial lower :
   compare true false lower = if lower then At_most else Exact.
 Proof. reflexivity. Qed.
 End Replay.
+
+(** A completed v1 checkpoint has already replaced the original
+    journal. Its unsealed counts are still lower bounds. Preserve only
+    the explicit withdrawals backed by an intact, uncut, same-frontier
+    fold. Never promote a seeded import to complete history. *)
+Module LegacyFold.
+Definition exits {A : Type} (completed intact : bool)
+    (declared : option nat) (boundary : nat) (rows : list A) :=
+  match declared with
+  | Some last =>
+    if completed && intact && (0 <? boundary) && (last =? boundary)
+    then rows else []
+  | None => []
+  end.
+
+Theorem retained {A} completed intact declared boundary (rows : list A) :
+  exits completed intact declared boundary rows <> [] ->
+  completed = true /\ intact = true /\ 0 < boundary /\ declared = Some boundary.
+Proof.
+  destruct declared as [n|]; unfold exits; [|contradiction].
+  destruct (_ && _) eqn:E; [|contradiction].
+  rewrite !andb_true_iff, Nat.ltb_lt, Nat.eqb_eq in E.
+  destruct E as [[[C H] B] N]. subst. auto.
+Qed.
+
+Theorem complete_publication {A} n (rows : list A) :
+  0 < n -> exits true true (Some n) n rows = rows.
+Proof.
+  intro H. apply Nat.ltb_lt in H. unfold exits. now rewrite H, Nat.eqb_refl.
+Qed.
+
+Theorem never_inherit {A} completed intact boundary (rows : list A) :
+  exits completed intact None boundary rows = [].
+Proof. reflexivity. Qed.
+
+Theorem republish {A} n (rows : list A) :
+  0 < n ->
+  let kept := exits true true (Some n) n rows in
+  witnessed false (Some (length kept)) (rev rows) = rows.
+Proof.
+  intro H. rewrite complete_publication by exact H.
+  apply (discard_old_exits [] rows).
+Qed.
+End LegacyFold.

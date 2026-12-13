@@ -34,4 +34,5 @@ Extraction "librarian_observation_laws.ml"
   Generation.next Generation.contains
   Counters.decide Counters.increment
   Recovery.possible Recovery.decide Recovery.candidate
-  Replay.keep Replay.previous Replay.compare.
+  Replay.keep Replay.previous Replay.compare
+  LegacyFold.exits.

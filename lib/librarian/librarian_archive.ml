@@ -116,7 +116,7 @@ type retained =
   { opaque : Opaque_rows.t
   ; conflicts : Change.t list
   ; counts_match : bool
-  ; counter_failure : bool
+  ; invalid_metadata : bool
   ; since : int option
   ; detached : bool
   ; live_only : Change.t list
@@ -381,7 +381,7 @@ let compact_details (history : history) =
   let damage =
     not (Opaque_rows.is_empty retained.opaque && List.is_empty retained.conflicts)
   in
-  if retained.counter_failure then Error "checkpoint would erase inconsistent Memory counters"
+  if retained.invalid_metadata then Error "checkpoint would erase inconsistent Memory counters or coverage"
   else if retained.detached then Error "checkpoint would overwrite a different Memory journal"
   else if not (Laws.may_fold sequence (frontier history history.folded)
             (frontier history folded) old retained.counts_match damage)
@@ -580,7 +580,7 @@ let scan_unlocked path =
   in
   let cold = Log_store.archive_path_of_log_path path in
   let counters = ref (Some Memory_id_clset.start) in
-  let footer = ref None in
+  let footer = ref None and repeated_footer = ref false in
   let* old, versions, opaque, complete_end, after_seq, folded =
     Private_jsonl_scan.fold_decoded cold ~rows_per_read:128
       ~decode:(fun ~at raw -> at, raw, decode_cold raw)
@@ -601,6 +601,7 @@ let scan_unlocked path =
           counters := Option.map (fun c -> Memory_id_clset.accept c row) !counters;
           old, versions, opaque, next, after_seq, folded
         | Coverage ({ folded_detail; _ } as summary) ->
+          if Option.is_some !footer then repeated_footer := true;
           footer := Some (summary, next);
           let folded = Option.fold ~none:folded ~some:(add_folded folded) folded_detail in
           old, versions, opaque, next, after_seq, folded)
@@ -690,16 +691,16 @@ let scan_unlocked path =
       (Hashtbl.mem known (e.fact, e.removal, e.at))
   in
   let unsequenced = List.rev old |> List.filter not_copied in
-  let id_counts, counter_failure =
+  let id_counts, legacy, invalid_metadata =
     match !counters with
-    | None -> None, true
+    | None -> None, None, true
     | Some scan ->
       (match Memory_id_clset.finish scan ~seed:(fun () -> seed_counts unsequenced) with
-       | Ok counts -> counts, false
-       | Error () -> None, true)
+       | Ok counts -> counts, Memory_id_clset.legacy_frontier scan, !repeated_footer
+       | Error () -> None, None, true)
   in
   let exact_prefix =
-    not counter_failure &&
+    not invalid_metadata &&
     match id_counts with
     | Some counts -> Memory_id_clset.has_exact_coverage counts ~through_seq:(through_seq folded)
     | None -> Option.is_none folded && List.is_empty unsequenced
@@ -722,7 +723,18 @@ let scan_unlocked path =
   in
   let witnessed, counts_match =
     match cut with
-    | None -> [], counts_match
+    | None ->
+      (* A completed v1 fold no longer has a live prefix to replay. Its
+         unsealed ID counts remain partial. Carry its explicit exits into
+         the next witness footer without claiming an unbroken history. *)
+      let boundary = through_seq folded in
+      let completed = !checkpoint_first && !origin_known && not !broken_origin in
+      let intact = Option.is_some legacy && not invalid_metadata && counts_match
+        && unreadable = 0
+        && Option.fold ~none:false ~some:(fun (coverage, _) ->
+             Option.is_some folded && coverage.folded_detail = folded) !footer
+        && Laws.covers sequence boundary generation.tip changes in
+      Laws.LegacyFold.exits completed intact legacy boundary unsequenced, counts_match
     | Some { since; witness_count = rows; digest } ->
       let stated = Laws.witnessed false (Some rows) old in
       let valid = List.length stated = rows && String.equal digest (witness_digest since stated) in
@@ -736,8 +748,8 @@ let scan_unlocked path =
     if generation.first = 0 && generation.tip = 0 then None else Some generation.tip
   in
   let retained =
-    { opaque; conflicts; counts_match = counts_match && not counter_failure
-    ; counter_failure; since; witnessed; detached = false
+    { opaque; conflicts; counts_match = counts_match && not invalid_metadata
+    ; invalid_metadata; since; witnessed; detached = false
     ; live_only = []; live_tip; live_unreadable = unreadable }
   in
   let history = { unsequenced; changes; unreadable; live_lines; folded; id_counts; retained } in

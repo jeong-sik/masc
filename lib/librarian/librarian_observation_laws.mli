@@ -200,3 +200,8 @@ module Replay :
 
   val compare : bool -> bool -> bool -> test
  end
+
+module LegacyFold :
+ sig
+  val exits : bool -> bool -> int option -> int -> 'a1 list -> 'a1 list
+ end

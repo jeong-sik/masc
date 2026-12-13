@@ -202,6 +202,12 @@ let accept scan row =
   | Id_row counts -> { scan with counts = join scan.counts counts; rows = scan.rows + 1 }
 ;;
 
+let legacy_frontier scan =
+  match scan.header with
+  | Old_header when not scan.counts.lower_bound -> Some scan.counts.through_seq
+  | No_header | Old_header | Expected _ | Repeated -> None
+;;
+
 let finish scan ~seed =
   let module Recovery = Librarian_observation_laws.Recovery in
   let keys = By_id.cardinal scan.counts.by_id in

@@ -579,3 +579,18 @@ module Replay =
     then if lower then At_most else Exact
     else Inserts_only
  end
+
+module LegacyFold =
+ struct
+  (** val exits :
+      bool -> bool -> int option -> int -> 'a1 list -> 'a1 list **)
+
+  let exits completed intact declared boundary rows =
+    match declared with
+    | Some last ->
+      if (&&) ((&&) ((&&) completed intact) ((<) 0 boundary))
+           ((=) last boundary)
+      then rows
+      else []
+    | None -> []
+ end

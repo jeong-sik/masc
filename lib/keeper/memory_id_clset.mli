@@ -88,6 +88,10 @@ type scan
 val start : scan
 val accept : scan -> row -> scan
 
+val legacy_frontier : scan -> int option
+(** Original complete-prefix declaration of a single v1 header. Only use
+    after [finish] succeeds. Its presence cannot certify the ID counts. *)
+
 (** Rows without a header are usable only when independently reproduced
     by the unsequenced sidecar. Reject inconsistent or repeated headers. *)
 val finish : scan -> seed:(unit -> t) -> (t option, unit) result

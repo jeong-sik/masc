@@ -97,3 +97,7 @@ Print Assumptions Replay.inherited.
 Print Assumptions Replay.fresh_all.
 Print Assumptions Replay.limit_removals.
 Print Assumptions Replay.exact_or_partial.
+Print Assumptions LegacyFold.retained.
+Print Assumptions LegacyFold.complete_publication.
+Print Assumptions LegacyFold.never_inherit.
+Print Assumptions LegacyFold.republish.

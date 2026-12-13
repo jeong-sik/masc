@@ -1281,6 +1281,23 @@ id = "lounge"''',
             with self.assertRaises(ValueError):
                 article_summary(page, "Concert update", "https://mediahub.seoul.go.kr/archives/42")
 
+    def test_publisher_metadata_requires_direct_head_children(self):
+        from news_wire import article_summary
+
+        page = self._article_head()
+        url = "https://mediahub.seoul.go.kr/archives/42"
+        head, description = page.split(b'<meta property="og:description"')
+        meta = b'<meta property="og:description"' + description.split(b">", 1)[0] + b"/>"
+        for prefix in (b"<template><template></template>", b"<template><noscript></template>",
+                       b"<template><noscript><template></template>", b"<template/>", b"<noscript/>"):
+            with self.subTest(prefix=prefix), self.assertRaises(ValueError):
+                article_summary(head + prefix + meta + b"</template></head>", "Concert update", url)
+        siblings = (b"<template><template></template>"
+                    b'<meta property="og:description" content="Embedded teaser"></template>'
+                    b"<title>Concert</title><script>var test = 1</script>")
+        self.assertEqual(article_summary(head + siblings + meta + b"</head>", "Concert update", url),
+                         "Piano & strings on Saturday.")
+
     async def test_slow_publisher_cannot_stall_another_channels_panel_deadline(self):
         item = await self._add_lead()
         question = await self._keeper("host-b", "radio_speak", {

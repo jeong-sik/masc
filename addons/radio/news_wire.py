@@ -118,7 +118,7 @@ class _ArticleHead(HTMLParser):
     def __init__(self):
         super().__init__()
         self.phase = "before"
-        self.nested = None
+        self.nested: list[str] = []
         self.meta = {}
 
     def handle_data(self, data):
@@ -128,8 +128,12 @@ class _ArticleHead(HTMLParser):
     def handle_endtag(self, tag):
         if tag in ("head", "body", "html"):
             self.phase = "done"
-        elif tag == self.nested:
-            self.nested = None
+        elif self.nested and tag == self.nested[-1]:
+            self.nested.pop()
+
+    def handle_startendtag(self, tag, attrs):
+        # A slash does not close non-void HTML elements such as <template/>.
+        self.handle_starttag(tag, attrs)
 
     def handle_starttag(self, tag, attrs):
         if self.phase == "done":
@@ -144,11 +148,9 @@ class _ArticleHead(HTMLParser):
         # or accept metadata inside an embedded template or script.
         if tag not in ("title", "script", "style", "meta", "link", "base", "noscript", "template"):
             self.phase = "done"
-        elif self.nested:
-            return
         elif tag in ("title", "script", "style", "noscript", "template"):
-            self.nested = tag
-        elif tag == "meta":
+            self.nested.append(tag)
+        elif tag == "meta" and not self.nested:
             fields = dict(attrs)
             key = fields.get("property")
             if key in ("og:title", "og:url", "og:description"):

@@ -490,12 +490,28 @@ def _strict_keys(table: dict, allowed: set[str], section: str):
         raise ValueError(f"Unknown keys in {section}: {', '.join(sorted(unknown))}")
 
 
-def _day_window(now: float, tz: ZoneInfo, start_hour: int, end_hour: int) -> tuple[int, int]:
-    local = datetime.fromtimestamp(now, tz)
-    day_start = local.replace(hour=0, minute=0, second=0, microsecond=0)
-    start_dt = day_start + timedelta(hours=start_hour)
-    end_dt = day_start + timedelta(hours=end_hour)
-    return int(start_dt.timestamp()), int(end_dt.timestamp())
+def _hour_boundary(wall: datetime) -> int:
+    """Use the first occurrence of a repeated hour or the first instant after a gap."""
+    first = int(wall.timestamp())
+    other = int(wall.replace(fold=1).timestamp())
+    if first <= other:
+        return first
+    # In a gap the two offsets bracket the jump in reverse order. Rounding
+    # forward by the gap length would lose part of e.g. Chatham's 03:00 show.
+    lo, hi = other, first
+    while hi - lo > 1:
+        mid = (lo + hi) // 2
+        if datetime.fromtimestamp(mid, wall.tzinfo) < wall:
+            lo = mid
+        else:
+            hi = mid
+    return hi
+
+
+def programme_window(midnight: datetime, start_hour: int, end_hour: int) -> tuple[int, int]:
+    """One station-local occurrence. Equal boundaries mean the slot did not exist."""
+    return (_hour_boundary(midnight + timedelta(hours=start_hour)),
+            _hour_boundary(midnight + timedelta(hours=end_hour)))
 
 
 @dataclass(frozen=True)
@@ -565,12 +581,20 @@ class ChannelConfig:
         if not math.isfinite(now):
             raise ValueError("Invalid clock timestamp")
         local = datetime.fromtimestamp(now, tz)
+        day = local.replace(hour=0, minute=0, second=0, microsecond=0)
         hour = local.hour
+        # A rollback can cross an hour boundary partway through a show.
+        # Do not reopen a slot that has already handed over.
+        while local.fold and _hour_boundary(day + timedelta(hours=hour + 1)) <= now:
+            hour += 1
+            if hour == 24:
+                day += timedelta(days=1)
+                hour = 0
         for show in self.shows:
             if show.start_hour <= hour < show.end_hour:
-                st_ts, en_ts = _day_window(now, tz, show.start_hour, show.end_hour)
+                st_ts, en_ts = programme_window(day, show.start_hour, show.end_hour)
                 return show, st_ts, en_ts
-        st_ts, en_ts = _day_window(now, tz, hour, hour + 1)
+        st_ts, en_ts = programme_window(day, hour, hour + 1)
         return None, st_ts, en_ts
 
     def next_show(self, now: float, tz: ZoneInfo, credits: dict[str, str], *, for_keeper: bool = False) -> dict | None:
@@ -608,8 +632,7 @@ class ChannelConfig:
             # Walk local dates. A spring clock change can erase an entire slot.
             day = day_start
             while True:
-                st_ts = int((day + timedelta(hours=show.start_hour)).timestamp())
-                en_ts = int((day + timedelta(hours=show.end_hour)).timestamp())
+                st_ts, en_ts = programme_window(day, show.start_hour, show.end_hour)
                 if st_ts < en_ts and (st_ts if future_only else en_ts) > now:
                     break
                 day += timedelta(days=1)

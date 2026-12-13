@@ -11,7 +11,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextlib
-from datetime import datetime, timedelta
+from datetime import datetime
 import json
 import logging
 import math
@@ -57,6 +57,7 @@ from models import (
     keeper_track,
     load_spotify_toml,
     plain,
+    programme_window,
     read_private_file,
     slug,
     spoken,
@@ -1017,8 +1018,9 @@ class RadioWorker:
             grid = []
             for c in channels:
                 for show in c.shows:
-                    s_ts = int((day + timedelta(hours=show.start_hour)).timestamp())
-                    e_ts = int((day + timedelta(hours=show.end_hour)).timestamp())
+                    s_ts, e_ts = programme_window(day, show.start_hour, show.end_hour)
+                    if s_ts >= e_ts:
+                        continue
                     eff_host, row, _, _ = self.air.effective_host(c, s_ts, tz)
                     if row and row["status"] == ShiftStatus.COMPLETED and e_ts <= now:
                         eff_host = row["host"]
@@ -1069,8 +1071,9 @@ class RadioWorker:
             if show is None:
                 raise Refusal("invalid_slot", f"No show with slot_index={slot_index} on channel '{ch.id}'")
             day = _parse_day(require_str(args["date"], "date", max_len=16) if "date" in args else None)
-            s_ts = int((day + timedelta(hours=show.start_hour)).timestamp())
-            e_ts = int((day + timedelta(hours=show.end_hour)).timestamp())
+            s_ts, e_ts = programme_window(day, show.start_hour, show.end_hour)
+            if s_ts >= e_ts:
+                raise Refusal("invalid_slot", "The station clock skips this programme on the selected date")
             if e_ts <= now:
                 raise Refusal("past_slot", "Cannot book a shift that has already ended")
             note = require_str(args["note"], "note", max_len=200) if "note" in args else ""

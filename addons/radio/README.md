@@ -326,6 +326,13 @@ expected at that start, with an accepted substitute or null for an open slot.
 can be null until a booking exists. Previewing a slot neither reserves it nor
 confirms anyone's attendance. Recheck the active show and booth at the cut.
 
+The preview and `radio_shifts` use the same local programme boundaries.
+If the clock skips the start, the slot begins at the first instant after the
+jump. A wholly skipped slot is absent from the list and cannot be booked.
+A repeated hour keeps one booking from its first occurrence. After a
+timetable reload, a booking for a removed programme stops affecting the
+preview even before the next broadcast tick updates the ledger.
+
 During music, prepare one live host line with `radio_speak`. Check
 `radio_status.channel.next_break` before another task. The line must belong to
 the current host, have playable audio and fit before handover.

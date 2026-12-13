@@ -312,8 +312,9 @@ function Cards({ items, service }: { readonly items: readonly ConnectorItem[]; r
   `
 }
 
-function ConnectorResultCards({ result, showLabel = true, attachments }: {
+function ConnectorResultCards({ result, showLabel = true, attachments, hasGallery }: {
   readonly result: ConnectorResult
+  readonly hasGallery: boolean
   readonly showLabel?: boolean
   readonly attachments?: readonly AttachmentRef[]
 }) {
@@ -341,6 +342,9 @@ function ConnectorResultCards({ result, showLabel = true, attachments }: {
           <//>
         `}
       `}
+      ${!hasGallery && result.supplementalImages && html`
+        <div className="connector-companion"><${ConnectorGallery} images=${result.supplementalImages} /></div>
+      `}
     </section>
   `
   if (result.kind === 'images' || result.kind === 'attachments'
@@ -361,10 +365,8 @@ export function ConnectorOutput({ result, inChat = false, inTimeline = false, at
   const [readOriginal, setReadOriginal] = useState(false)
   return html`
     ${result && !(gallery && result.kind === 'images') && html`
-      <${ConnectorResultCards} result=${result} showLabel=${!inChat && !inTimeline} attachments=${attachments} />
-    `}
-    ${!gallery && result?.supplementalImages && html`
-      <${ConnectorGallery} images=${result.supplementalImages} />
+      <${ConnectorResultCards} result=${result} showLabel=${!inChat && !inTimeline}
+        attachments=${attachments} hasGallery=${!!gallery} />
     `}
     ${gallery && html`
       <${ToolResultGallery} gallery=${gallery} inTimeline=${inTimeline} label=${

@@ -5,7 +5,7 @@
 type absence = Absent | Appeared_regular
 
 val confirm_absence : string -> (absence, string) result
-(** After ENOENT, inspect the entry without following the leaf. An entry
+(** After ENOENT, pass the leaf without a trailing slash. An entry
     created by a concurrent writer requires a new read. *)
 
 val read : string -> (string option, string) result

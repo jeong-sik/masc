@@ -1933,13 +1933,15 @@ let test_archived_edits variant () =
       fact, Effects.Support_lost {missing = [Types.memory_id_of_claim "unrelated"]}
     | `Body, Support_lost _ -> {fact with Types.category = Constraint}, reason
     | `Primary, Retracted _ -> fact, Effects.Dropped {reason = "gone"}
-    | (`Missing | `Body | `Primary | `Source | `Added),
+    | (`Missing | `Body | `Primary | `Source | `Added | `Origin),
       (Support_lost _ | Dropped _ | Retracted _ | Molted _ | Merged_into _
       | Revised_into _ | Superseded_by _) -> fact, reason
   in
   let rewrite line =
     let encode c = Change.to_json c |> Yojson.Safe.to_string in
     match Change.of_json (Yojson.Safe.from_string line) with
+    | Ok c when c.seq = first.seq && variant = `Origin ->
+      encode {c with source = {c.source with trace_id = "another request"}}
     | Ok c when c.seq = first.seq && variant = `Added ->
       encode {c with added = List.map (fun (f : Types.fact) -> {f with category = Lesson}) c.added}
     | Ok c when c.seq = lost.seq && variant = `Source ->
@@ -2561,6 +2563,7 @@ let () =
         ; test_case "cold retraction reason" `Quick (test_archived_edits `Primary)
         ; test_case "cold source kind" `Quick (test_archived_edits `Source)
         ; test_case "cold addition payload" `Quick (test_archived_edits `Added)
+        ; test_case "cold source conflicts with origin" `Quick (test_archived_edits `Origin)
         ; test_case "support loss before a new inventory" `Quick test_post_adoption_window
         ; test_case "latest image witnesses the old fact" `Quick test_exact_pre_touch
         ; test_case "ordinary edits before adoption" `Quick (test_inventory_before_adoption `Real)

@@ -71,15 +71,16 @@ let valid_loss ((f : Types.fact), (removal : Librarian_effects.removal)) =
     true
 ;;
 
+let matches_origin expected (fact : Types.fact) =
+  (* A legacy empty origin defers attribution to the journal. *)
+  not (Types.is_ordinary fact) || String.equal fact.origin.trace_id "" ||
+  Option.exists (fun (s : Current.source) -> String.equal fact.origin.trace_id s.trace_id) expected
+;;
+
 let inspect (c : Librarian_log.commit) =
   let expected = Librarian_rewrite.source c.cause c.effects in
-  let matches_origin (fact : Types.fact) =
-    (* A legacy empty origin defers attribution to the journal. *)
-    not (Types.is_ordinary fact) || String.equal fact.origin.trace_id "" ||
-    Option.exists (fun (s : Current.source) -> String.equal fact.origin.trace_id s.trace_id) expected
-  in
   { consistent = command_matches c && List.for_all valid_loss c.effects.removed
-                 && List.for_all matches_origin c.effects.added
+                 && List.for_all (matches_origin expected) c.effects.added
   ; edit = Inventory.edit ~at:c.at ~revision:c.revision c.effects
   ; expected = Option.map source expected }
 ;;
@@ -139,7 +140,8 @@ let detail (c : Librarian_memory_change.t) =
   ; source = source c.source
   ; replacements = List.map (fun (_, r) -> Row.removal_of_effect r) ordinary.removed
   ; reasons = List.map reason ordinary.removed
-  ; valid = List.for_all valid_loss c.removed }
+  ; valid = List.for_all valid_loss c.removed
+            && List.for_all (matches_origin (Some c.source)) ordinary.added }
 ;;
 
 let plausible action family (move : string Memory_balance_laws.Stock.movement) reasons =

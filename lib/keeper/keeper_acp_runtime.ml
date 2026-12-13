@@ -2736,10 +2736,10 @@ let run_without_lifecycle
       Ok reconciled
   in
   let turn_count = claim_plan.turn_count in
-  let* tool_outbox, carrier =
-    Keeper_client_tool_outbox.run_carrier_load retained_results
-    |> Result.map_error internal_error
+  let* (results : Keeper_acp_prompt.results) =
+    retained_results prepared |> Result.map_error internal_error
   in
+  let carrier = results.start_carrier in
   let planned_fresh_rollover =
     Option.is_none official_client_continuation
     &&
@@ -2875,9 +2875,11 @@ let run_without_lifecycle
         Session_store.held_context_for_resume claim_plan ~expected:stored_session
         |> effective_held_for_resume ~resume_system_notice:system_notice
       in
+      (* A notice or handoff can make only the resume too large. Keep its
+         address decision separate in case the host needs a fresh start. *)
       let delivery =
-        Keeper_acp_prompt.resume ~keeper_name ~driver:config.driver ~carrier ~held
-          ~system_notice ~goal:goal_with_handoff prepared
+        Keeper_acp_prompt.resume ~keeper_name ~driver:config.driver ~carrier:results.resume_carrier
+          ~held ~system_notice ~goal:goal_with_handoff prepared
       in
       Some delivery.prompt, delivery.held_context)
     else None, []
@@ -3397,6 +3399,7 @@ let run_without_lifecycle
         if resumed then Host.Held_by_client_session
         else Host.Whole_input_transmitted transmitted_messages
       in
+      results.record_delivery transmitted;
       on_transmitted_model_input transmitted;
       (* Under Native_full, built-in CLI tools can perform side effects outside
          MASC's host handlers before a crash or timeout, so fence same-turn
@@ -4065,7 +4068,7 @@ let run_without_lifecycle
     let* result = turn_result in
     let produced = if !natural_completion then Option.to_list !produced_results else [] in
     on_results_ready
-      (Some (Keeper_client_tool_outbox.pending_consumption (tool_outbox :: produced)));
+      (Some (Keeper_client_tool_outbox.pending_consumption (results.snapshot :: produced)));
     Ok result
   in
   match turn_result with
@@ -4225,12 +4228,8 @@ let run
   let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
   let force_fresh_retry = ref false in
   let compacted_for_overflow = ref false in
-  (* One viewer-scoped snapshot, including its prepared media, for all
-     attempts. A retry cannot pick up new receipts or undo a switch. *)
   let retained_results =
-    Keeper_client_tool_outbox.run_carrier ~base_path ~keeper_name
-      ~artifact_reader_available:
-        (Result.is_ok (Keeper_recovery_transmission.require_reader tools))
+    Keeper_acp_prompt.results_for_run ~base_path ~keeper_name
       ~viewer:outbox_viewer ~read_media:read_retained_media
   in
   Keeper_official_client_attempt.run

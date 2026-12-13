@@ -5,6 +5,26 @@
     before the caller cuts history or refuses the message. Neither operation
     sends a prompt or acknowledges receipts. *)
 
+type results =
+  { snapshot : Keeper_client_tool_outbox.snapshot
+  ; start_carrier : Keeper_client_tool_outbox.carrier
+  ; resume_carrier : Keeper_client_tool_outbox.carrier
+  ; record_delivery : Keeper_official_client_host.transmitted_model_input -> unit
+  }
+
+val results_for_run
+  :  base_path:string
+  -> keeper_name:string
+  -> viewer:Keeper_client_tool_outbox.viewer
+  -> read_media:Keeper_client_tool_outbox.media_reader option
+  -> (Keeper_official_client_host.prepared_turn -> (results, string) result)
+(** The returned function prepares results for each successive attempt after
+    turn hooks. Load only once. The two candidates share the snapshot and
+    derived readings, but a rejected resume plan cannot shorten a fresh
+    start. Call [record_delivery] with the transmitted input so an authorized
+    capacity retry can retain the delivered form on the same tool surface.
+    Acceptance and acknowledgement remain with the caller. *)
+
 type start =
   { prompt : string
   ; system_prompt_append : string option

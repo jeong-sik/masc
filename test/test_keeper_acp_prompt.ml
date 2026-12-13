@@ -175,6 +175,77 @@ let test_next_run () =
   check bool "the pending receipt has the same digest" true (held = next.held_context)
 ;;
 
+let test_resume_fallback () =
+  with_receipt 4096 @@ fun ~base_path _ ->
+  let results =
+    Prompt.results_for_run ~base_path ~keeper_name ~viewer:Unowned_only ~read_media:None
+  in
+  let attempt = ok (results prepared) in
+  let resume system_notice =
+    Prompt.resume ~keeper_name ~driver:Antigravity ~carrier:attempt.resume_carrier
+      ~held:[] ~system_notice ~goal:"continue" prepared
+  in
+  let delta = resume None in
+  let notice = String.make (limit - String.length delta.prompt) 's' in
+  ignore (resume (Some notice));
+  check bool "only the planned resume needed an address" true
+    (Outbox.carrier_form attempt.resume_carrier = By_address);
+  let fresh = start attempt.start_carrier ~goal:"continue" prepared in
+  let message = Outbox.context_message ~read_media:None attempt.snapshot in
+  check bool "fresh start still carries the original bytes" true
+    (fresh.messages = Option.to_list message);
+  attempt.record_delivery (Host.Whole_input_transmitted fresh.messages);
+  check bool "the discarded resume cannot affect a retry" true
+    (Outbox.carrier_form (ok (results prepared)).start_carrier = Inline)
+;;
+
+let test_reader_follows_hook () =
+  with_receipt limit @@ fun ~base_path _ ->
+  let schema = Keeper_runtime_schemas_toml.artifact_read in
+  let tool =
+    let wire =
+      Agent_core.Types.tool_schema_of_input_schema ~name:schema.name
+        ~description:schema.description ~input_schema:schema.input_schema ()
+      |> Result.get_ok
+    in
+    Agent_core.Tool.of_schema
+      ~descriptor:(Agent_core.Tool.ordinary_descriptor Agent_core.Tool_contract.Concurrent)
+      wire (fun _ _ -> fail "composition must not call the tool")
+  in
+  let results =
+    Prompt.results_for_run ~base_path ~keeper_name ~viewer:Unowned_only ~read_media:None
+  in
+  let enabled = { prepared with tools = [ tool ] } in
+  let first = ok (results enabled) in
+  let sent = start first.start_carrier ~goal:"continue" enabled in
+  first.record_delivery (Host.Whole_input_transmitted sent.messages);
+  let retry = ok (results enabled) in
+  check bool "same surface retains a dispatched address" true
+    (Outbox.carrier_form retry.start_carrier = By_address);
+  let disable _ =
+    Agent_core.Hooks.AdjustParams
+      { Agent_core.Hooks.default_turn_params with tool_choice = Some None_ }
+  in
+  let hooks = { Agent_core.Hooks.empty with before_turn_params = Some disable } in
+  let disabled =
+    Host.prepare_turn ~runtime_label:"Antigravity" ~keeper_name ~turn_count:1
+      ~system_prompt:prepared.system_prompt ~tools:[ tool ] ~initial_messages:[]
+      ~model_input_projection:None ~hooks:(Some hooks) ~composed_context:None
+      ~configured_reasoning_effort:None
+    |> Result.get_ok
+  in
+  let last = ok (results disabled) in
+  ignore (start last.start_carrier ~goal:"continue" disabled);
+  let without_reader =
+    Outbox.carrier ~base_path ~artifact_reader_available:false first.snapshot
+  in
+  ignore (ok (Outbox.switch_to_address without_reader));
+  check (list string) "no inaccessible reader in the selected carrier"
+    (Outbox.carrier_context without_reader) (Outbox.carrier_context last.start_carrier);
+  check bool "the earlier reader instruction was different" true
+    (Outbox.carrier_context first.start_carrier <> Outbox.carrier_context last.start_carrier)
+;;
+
 let test_failed_write () =
   with_receipt limit @@ fun ~base_path carrier ->
   let original = Outbox.carrier_context carrier in
@@ -216,6 +287,8 @@ let () =
       ; test_case "only a measured overrun triggers a switch" `Quick test_boundaries
       ; test_case "resume uses the actual delta and settles the new digest" `Quick test_resume
       ; test_case "a fresh run reuses an address already held" `Quick test_next_run
+      ; test_case "a fresh fallback ignores an oversized resume" `Quick test_resume_fallback
+      ; test_case "the reader follows the prepared tools" `Quick test_reader_follows_hook
       ; test_case "a failed blob write keeps the results inline" `Quick test_failed_write
       ; test_case "history shrinks after results and the floor is refused" `Quick test_cuts_and_floor
       ]

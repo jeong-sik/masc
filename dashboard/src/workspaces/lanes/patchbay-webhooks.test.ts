@@ -2545,16 +2545,18 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     expect(view.getByTestId('pb-wiz-error').textContent).toContain('git_watch')
   })
 
-  it('offers a separate module for a second device and retains the canonical port on explicit reuse', () => {
+  it.each(['empty', 'stale'])('offers a separate module for a second device after inventory refresh (%s) and keeps explicit reuse', state => {
+    const previous = state === 'empty' ? [] : [{ ...multiPortWebhookDecl, bindings: [] }]
     const occupied = { ...multiPortWebhookDecl, bindings: [
       { ...multiPortWebhookDecl.bindings[0]!, id: 'git-watch', port: 'git_watch', protocol: 'masc_v1' },
     ] }
     const wizard = (loading: boolean) => html`
       <${PatchbayTriggerWizard} initialChoiceId="sig-git_watch" loading=${loading}
-        declarations=${loading ? [] : [occupied]} keepers=${['maker']} groups=${[]}
+        declarations=${loading ? previous : [occupied]} keepers=${['maker']} groups=${[]}
         onSelectInstallation=${vi.fn()} onRefreshAll=${vi.fn()} />
     `
     const view = render(wizard(true))
+    expect((view.getByTestId('pb-wiz-submit') as HTMLButtonElement).disabled).toBe(true)
     view.rerender(wizard(false))
     expect(view.getByTestId('pb-wiz-route-preview').textContent).toContain('addon:default/signal-hub.out.git_watch')
     fireEvent.change(view.getByRole('combobox', { name: '저장할 모듈' }), { target: { value: 'webhook' } })

@@ -2852,13 +2852,44 @@ let test_combined_growth () =
         Machine.decide place after ~at:221. (Declaration_changed (Some (declared [ fast ])))
       in
       check (option (pair int int)) "the same pair still qualifies" held (growth (activate ()));
-      write_file path "{";
-      check (option (pair int int)) "source failure does not discharge pending work" held
-        (growth (activate ()));
+      let oversized = Source.to_json
+          { source with facts = List.map (fun (f : Source.fact) ->
+            { f with first_seen = 1e18 }) source.facts } in
+      let int_seen =
+        match oversized with
+        | `Assoc fields ->
+          (match List.assoc "facts" fields with
+           | `List [ `Assoc fact ] ->
+             let fact = ("first_seen", `Int Int.max_int) :: List.remove_assoc "first_seen" fact in
+             `Assoc (("facts", `List [ `Assoc fact ]) :: List.remove_assoc "facts" fields)
+           | _ -> fail "missing source fact")
+        | _ -> fail "missing source snapshot"
+      in
+      List.iter (fun raw ->
+        write_file path raw;
+        check (option (pair int int)) "source failure does not discharge pending work" held
+          (growth (activate ()));
+        check bool "invalid source is reported" true
+          (Result.is_error (Source.read_budget_lines ~keepers_dir:place.memory_dir ~keeper_id)))
+        [ "{"; Yojson.Safe.to_string int_seen; Yojson.Safe.to_string oversized ];
       Sys.remove path;
       let reduced = activate () in
       check bool "the source was removed before activation" true
-        (growth reduced = None && Masc.Pending_molt_lattice.is_bottom reduced.pending_molt))
+        (growth reduced = None && Masc.Pending_molt_lattice.is_bottom reduced.pending_molt);
+      let raw = Yojson.Safe.to_string oversized in
+      write_file path raw;
+      let next, receipt =
+        Masc_test_deps.with_file_owned_values
+          [ Env_config.KeeperMemoryOs.facts_max_bytes_env_key, "500" ] (fun () ->
+            write place after ~at:222. (remember ~category:Types.Fact (String.make 520 'x')))
+      in
+      check string "a broken source cannot obscure a receipt" "written as commit 2"
+        (write_text receipt);
+      let ordinary = String.length (Render.render_facts (Store.memory (open_store next)).facts) in
+      check (option int) "ordinary bytes alone establish growth" (Some ordinary)
+        (Option.map (fun (g : Masc.Pending_molt_lattice.growth) -> g.current_bytes)
+           next.pending_molt.growth);
+      check string "the stored source is untouched" raw (Fs_compat.load_file path))
   in
   run false;
   run true

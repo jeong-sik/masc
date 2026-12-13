@@ -53,7 +53,7 @@ adapter calls `pending_stimulus_remains` only on `Inspect_pending`. The
 later tick calculation can check for pending tick work independently. [Cadence tests](../../test/test_keeper_keepalive_helpers.ml)
 exercise these effects with the default 30-minute base and monotonic
 completion times. [The RFC](../rfc/RFC-keeper-reaction-and-queue.md) describes
-the wake policy in section 4.4.
+follow-up work in section 4.3 and idle intervals in section 4.4.
 
 ## What proves schedule service?
 
@@ -92,7 +92,8 @@ incomplete. `Checkpoint.decide` classifies each eligible row before
 
 For a dispatched schedule and a bootstrap signal, a concurrent cancellation
 can withdraw the schedule while the signal gets its own ACK. The next cycle
-then checks for immediate work. When the schedule stays pending, the loop
+then checks for immediate work. If only a `Coalesce` input remains, the
+check leaves it for a later turn. When the schedule stays pending, the loop
 waits and the entry rotates for another opportunity.
 [Checkpoint tests](../../test/test_keeper_connector_attention_batch.ml)
 exercise both input orders and same-ID reinsertion. The

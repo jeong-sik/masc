@@ -546,7 +546,7 @@ let test_checkpoint_releases_a_withdrawn_schedule () =
   let module Batch = Keeper_heartbeat_source_batch in
   let module Queue = Keeper_registry_event_queue in
   let require = function Ok x -> x | Error detail -> fail detail in
-  let run schedule_first admission =
+  let run ?(immediate = true) schedule_first admission =
     with_ctx "checkpoint-schedule-settlement" (fun ~base_path ~keeper_name ~meta ~ctx ->
       let schedule = scheduled_wake_stimulus ~occurrence:1
           ~arrived_at:(if schedule_first then 1. else 2.) in
@@ -572,7 +572,10 @@ let test_checkpoint_releases_a_withdrawn_schedule () =
        | `Withdrawn -> withdrawn ()
        | `Reinserted -> withdrawn (); enqueue_exn ~base_path keeper_name schedule);
       (* A later ready source is already queued without a second wake hint. *)
-      let follow = scheduled_wake_stimulus ~occurrence:2 ~arrived_at:4. in
+      let follow =
+        if immediate then scheduled_wake_stimulus ~occurrence:2 ~arrived_at:4.
+        else board_distractor_stimulus ~post_id:"ambient-board" ~arrived_at:4.
+      in
       enqueue_exn ~base_path keeper_name follow;
       let failures = ref [] and visits = ref [] in
       let record_failure message = failures := message :: !failures in
@@ -601,7 +604,8 @@ let test_checkpoint_releases_a_withdrawn_schedule () =
           ~pending_stimulus:(fun () ->
             incr reads;
             Loop.For_testing.pending_stimulus_remains ~ctx ~keeper_name) in
-      check bool "only the released batch starts a follow-up" (admission = `Withdrawn) starts;
+      check bool "a settled batch still needs an immediate follow-up"
+        (immediate && admission = `Withdrawn) starts;
       check int "inspect the next row exactly when released"
         (if admission = `Withdrawn then 1 else 0) !reads;
       Keeper_event_queue_persistence.For_testing.reset_snapshot_cache_for_testing ();
@@ -620,7 +624,9 @@ let test_checkpoint_releases_a_withdrawn_schedule () =
         check (list string) "only the successor runs next" [follow.post_id]
           (ids (Batch.stimuli (intake ()).source_batch)))
   in
-  List.iter (fun order -> List.iter (run order) [`Withdrawn; `Retained; `Reinserted]) [true; false]
+  List.iter (fun order ->
+    List.iter (run order) [`Withdrawn; `Retained; `Reinserted];
+    run ~immediate:false order `Withdrawn) [true; false]
 ;;
 
 let test_checkpoint_after_schedule_supersession_preserves_live_sources () =

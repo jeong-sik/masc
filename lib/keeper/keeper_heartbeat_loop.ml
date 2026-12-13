@@ -1083,7 +1083,7 @@ let pending_stimulus_remains ~ctx ~keeper_name =
   | Error detail ->
     Log.Keeper.warn
       ~keeper_name
-      "event queue peek after acked cycle failed; sleeping the cadence: %s"
+      "event queue peek after settled batch failed; sleeping the cadence: %s"
       detail;
     false
 ;;

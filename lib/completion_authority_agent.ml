@@ -1859,68 +1859,72 @@ let reconcile_verification_original_r
                 ; attempts = 1
                 }))
   in
+  let check_backlog_awaiting () =
+    let* backlog =
+      Workspace_backlog.read_backlog_r config
+      |> Result.map_error (fun message ->
+        Masc_domain.System (Masc_domain.System_error.IoError message))
+    in
+    let* () =
+      if backlog.version = expected_version
+      then Ok ()
+      else
+        Error
+          (Masc_domain.Task
+             (Masc_domain.Task_error.BacklogVersionConflict
+                { expected = expected_version; actual = backlog.version }))
+    in
+    let* task = Workspace_task_lifecycle.require_for_update ~task_id backlog.tasks in
+    let* assignee, verification_id =
+      match task.task_status with
+      | Masc_domain.AwaitingVerification { assignee; verification_id; _ } ->
+        Ok (assignee, verification_id)
+      | Masc_domain.Todo
+      | Masc_domain.Claimed _
+      | Masc_domain.InProgress _
+      | Masc_domain.Done _
+      | Masc_domain.Cancelled _ ->
+        Error
+          (Masc_domain.Task
+             (Masc_domain.Task_error.InvalidState
+                (Printf.sprintf
+                   "Task %s status %s is not awaiting verification"
+                   task_id
+                   (Masc_domain.task_status_to_string task.task_status))))
+    in
+    let* () =
+      if String.equal assignee expected_assignee
+      then Ok ()
+      else
+        Error
+          (Masc_domain.Task
+             (Masc_domain.Task_error.InvalidState
+                (Printf.sprintf
+                   "Task %s assignee mismatch (expected %s, got %s)"
+                   task_id
+                   expected_assignee
+                   assignee)))
+    in
+    let* () =
+      if String.equal verification_id expected_verification_id
+      then Ok ()
+      else
+        Error
+          (Masc_domain.Task
+             (Masc_domain.Task_error.VerificationSuperseded
+                { task_id
+                ; requested = expected_verification_id
+                ; current = verification_id
+                }))
+    in
+    Ok (assignee, verification_id, backlog.version)
+  in
   let reconciled =
     Fun.protect
       ~finally:(fun () ->
         Option.iter (fun runtime -> release_review runtime key) claimed_runtime)
       (fun () ->
-         let* backlog =
-           Workspace_backlog.read_backlog_r config
-           |> Result.map_error (fun message ->
-             Masc_domain.System (Masc_domain.System_error.IoError message))
-         in
-         let* () =
-           if backlog.version = expected_version
-           then Ok ()
-           else
-             Error
-               (Masc_domain.Task
-                  (Masc_domain.Task_error.BacklogVersionConflict
-                     { expected = expected_version; actual = backlog.version }))
-         in
-         let* task = Workspace_task_lifecycle.require_for_update ~task_id backlog.tasks in
-         let* assignee, verification_id =
-           match task.task_status with
-           | Masc_domain.AwaitingVerification { assignee; verification_id; _ } ->
-             Ok (assignee, verification_id)
-           | Masc_domain.Todo
-           | Masc_domain.Claimed _
-           | Masc_domain.InProgress _
-           | Masc_domain.Done _
-           | Masc_domain.Cancelled _ ->
-             Error
-               (Masc_domain.Task
-                  (Masc_domain.Task_error.InvalidState
-                     (Printf.sprintf
-                        "Task %s status %s is not awaiting verification"
-                        task_id
-                        (Masc_domain.task_status_to_string task.task_status))))
-         in
-         let* () =
-           if String.equal assignee expected_assignee
-           then Ok ()
-           else
-             Error
-               (Masc_domain.Task
-                  (Masc_domain.Task_error.InvalidState
-                     (Printf.sprintf
-                        "Task %s assignee mismatch (expected %s, got %s)"
-                        task_id
-                        expected_assignee
-                        assignee)))
-         in
-         let* () =
-           if String.equal verification_id expected_verification_id
-           then Ok ()
-           else
-             Error
-               (Masc_domain.Task
-                  (Masc_domain.Task_error.VerificationSuperseded
-                     { task_id
-                     ; requested = expected_verification_id
-                     ; current = verification_id
-                     }))
-         in
+         let* assignee, verification_id, _initial_version = check_backlog_awaiting () in
          let store = Lane_addon_store.of_config config in
          let map_owner_error = function
            | Verifier_review_owner.Not_found ->
@@ -1995,6 +1999,11 @@ let reconcile_verification_original_r
          let* repair_detail =
            match Verifier_review_worker.diagnose_pending ~base_path:config.base_path retained with
            | Verifier_review_worker.Pending_repair_required detail -> Ok detail
+           | Pending_observation_unavailable detail ->
+             Error
+               (Masc_domain.System
+                  (Masc_domain.System_error.StorageUnavailable
+                     { store = "verifier-execution-journal"; detail }))
            | Pending_awaiting ->
              Error
                (Masc_domain.Task
@@ -2048,18 +2057,31 @@ let reconcile_verification_original_r
            ; model_absent_runtimes = []
            }
          in
-         let evidence =
+         let* evidence =
            Verifier_review_owner.operator_reconciliation_to_json reconciliation ~result
+           |> Result.map_error (fun detail ->
+             Masc_domain.System (Masc_domain.System_error.ValidationError detail))
          in
-         let* _ =
-           Verifier_review_owner.advance
-             ~store
-             retained
-             (Lane_addon_request_progress.Refused
-                { stage = Lane_addon_request_progress.Execution; evidence })
-           |> Result.map_error map_owner_error
-         in
-         Ok (assignee, verification_id, backlog.version, Verifier_review_original.attempt original, repair_detail))
+         (* Re-verify backlog version and AwaitingVerification identity under the
+            backlog lock around [Verifier_review_owner.advance] so a concurrent
+            Task transition (Done / Cancelled / superseded verification) cannot
+            race between diagnosis and durable refusal publication. *)
+         Workspace_task_observation.with_backlog_lock config (fun ~record:_ ->
+           let* assignee, verification_id, backlog_version = check_backlog_awaiting () in
+           let* _ =
+             Verifier_review_owner.advance
+               ~store
+               retained
+               (Lane_addon_request_progress.Refused
+                  { stage = Lane_addon_request_progress.Execution; evidence })
+             |> Result.map_error map_owner_error
+           in
+           Ok
+             ( assignee
+             , verification_id
+             , backlog_version
+             , Verifier_review_original.attempt original
+             , repair_detail )))
   in
   let* assignee, verification_id, backlog_version, reconciled_attempt, repair_detail = reconciled in
   let review_scheduled =

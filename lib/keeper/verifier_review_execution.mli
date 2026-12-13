@@ -59,9 +59,15 @@ val observe : base_path:string -> original:Verifier_review_original.t ->
     the original mutates no domain state and settles no report, so when every
     unsettled attempt in the tree is such a root lookup, the ended execution is
     read as ended without requiring manual repair.
-    A live or contended writer without a terminal remains [Awaiting]. Confirmed
-    writer loss without a canonical terminal is an ending like the others: its
-    tree is read as the lost writer last committed it.
+    A live or contended writer without a terminal remains [Awaiting] across
+    all recorded executions, even when another execution needs repair or its
+    observer is temporarily unavailable. Transient observer or storage
+    unavailability (uninitialized execution runtime, missing Eio filesystem
+    capability, or non-ENOENT I/O / storage failures) returns [Error] rather
+    than [Repair_required], so callers never misclassify an unobservable live
+    or verdict-settled run as repair-required. Confirmed writer loss without a
+    canonical terminal is an ending like the others: its tree is read as the
+    lost writer last committed it.
     A report answers the answer format its original asked for. When that
     format is no longer the review protocol, ended executions are [No_verdict]
     with [Answer_format_moved] whatever reports they settled: none is taken as

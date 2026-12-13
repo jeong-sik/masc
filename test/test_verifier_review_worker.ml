@@ -1413,6 +1413,92 @@ let test_operator_reconciliation_refuses_non_repair_phases () =
          | Error (Masc_domain.Task (Masc_domain.Task_error.InvalidState _)) -> ()
          | Ok _ | Error _ -> Alcotest.fail "Judged original was reconciled")))
 
+let test_operator_reconciliation_refuses_unavailable_observer_and_lock_contention () =
+  (* 1. Uninitialized execution runtime: native execution cannot be observed, so
+     reconciliation refuses with [StorageUnavailable] instead of closing a
+     potentially live or verdict-settled execution. *)
+  with_workspace_runtime (fun config store _clock ->
+    ignore (prepare_domain config);
+    let a = authority config in
+    let first = original a 0 in
+    retained (O.retain ~store ~verification_id ~attempt:0
+      ~installation_id:host_installation ~package_id:host_package first);
+    let loaded_first = loaded (O.load_retained ~store ~verification_id ~attempt:0
+      ~installation_id:host_installation ~package_id:host_package) in
+    let dispatched = loaded (O.advance ~store loaded_first P.Dispatch_intended) in
+    let native_ref = get (Masc.Verifier_review_execution.capture ~original:first
+      ~runtime_id:"fixture-native"
+      ~execution:(Types_core.Native_execution { call_id = "unobservable-native-call" })) in
+    let waiting = loaded (O.advance ~store dispatched (P.Execution_observed (P.Waiting native_ref))) in
+    (match W.diagnose_pending ~base_path:config.base_path waiting with
+     | W.Pending_observation_unavailable _ -> ()
+     | Pending_awaiting | Pending_repair_required _ | Pending_no_verdict | Pending_verdict ->
+       Alcotest.fail "uninitialized execution runtime was not classified as observation unavailable");
+    let version = (get (Workspace_backlog.read_backlog_r config)).version in
+    (match Masc.Completion_authority_agent.reconcile_verification_original_r
+             config ~operator_actor:"operator" ~task_id ~expected_assignee:producer
+             ~expected_version:version ~expected_verification_id:verification_id
+             ~reason:"offline observer must not close native execution" () with
+     | Error (Masc_domain.System (Masc_domain.System_error.StorageUnavailable { store = store_name; _ })) ->
+       Alcotest.(check string) "storage unavailable names execution journal"
+         "verifier-execution-journal" store_name
+     | Ok _ | Error _ ->
+       Alcotest.fail "unavailable execution observer did not fail with StorageUnavailable");
+    let still_pending = loaded (O.load_retained ~store ~verification_id ~attempt:0
+      ~installation_id:host_installation ~package_id:host_package) in
+    (match P.phase (O.progress still_pending) with
+     | P.Dispatch_pending _ -> ()
+     | Captured | Admission_wait _ | Judged _ | Committing _ | Commit_unknown _
+     | Finished _ | Conflicted _ | Rejected _ | Subdividing _ | Subdivided _ ->
+       Alcotest.fail "unavailable observer refusal unexpectedly mutated attempt phase"));
+  (* 2. Active completion authority holding [claim_review]: reconciliation
+     returns [LockContention] while the review is in flight. *)
+  with_workspace_runtime (fun config _store clock ->
+    ignore (prepare_domain config);
+    let output =
+      `Assoc
+        [ "completion_note", `String "lock contention fixture"
+        ; "evidence_refs", `List []
+        ; "required_artifacts", `List []
+        ; ( "submitted_evidence"
+          , `List
+              [ Store.submitted_evidence_item_to_yojson
+                  (Store.Evidence_note "fixture evidence") ] )
+        ]
+    in
+    ignore (get (Verification.create_request ~base_path:config.base_path ~task_id
+      ~worker:producer ~request_id:verification_id ~criteria:[] ~output ()));
+    let version = (get (Workspace_backlog.read_backlog_r config)).version in
+    let entered, signal_entered = Eio.Promise.create () in
+    let release, signal_release = Eio.Promise.create () in
+    let released = ref false in
+    let release_once () =
+      if not !released then (
+        released := true;
+        Eio.Promise.resolve signal_release ())
+    in
+    with_reviewer
+      (fun ~base_path:_ ?sw:_ ?execution_owner:_ ~evaluator_runtime:_ ~candidate_kind:_ ~prompt:_
+           ?system_prompt:_ ?goal_blocks:_ ~report_tool_schema:_ ~lookup:_ ~on_tool_result:_
+           ~attempt_continuation:_ ~on_runtime_attempt_error:_ () ->
+        Eio.Promise.resolve signal_entered ();
+        Eio.Promise.await release;
+        Error (Agent_core.Error.Internal "lock contention fixture release"))
+      (fun () ->
+        Eio.Switch.run (fun sw ->
+          Masc.Completion_authority_agent.start ~sw ~clock ~config;
+          Fun.protect ~finally:release_once (fun () ->
+            Eio.Time.with_timeout_exn clock 10.0 (fun () ->
+              Eio.Promise.await entered);
+            (match Masc.Completion_authority_agent.reconcile_verification_original_r
+                     config ~operator_actor:"operator" ~task_id ~expected_assignee:producer
+                     ~expected_version:version ~expected_verification_id:verification_id
+                     ~reason:"cannot reconcile while active runtime holds review" () with
+             | Error (Masc_domain.System (Masc_domain.System_error.LockContention _)) -> ()
+             | Ok _ | Error _ ->
+               Alcotest.fail "in-flight review did not refuse reconciliation with LockContention");
+            release_once ()))))
+
 let () =
   let prompts = Filename.concat (Masc_test_deps.find_project_root ()) "config/prompts" in
   Prompt_registry.set_markdown_dir prompts;
@@ -1446,4 +1532,5 @@ let () =
     Alcotest.test_case "unpublishable original cannot starve a healthy boot publication" `Quick test_one_unpublishable_original_does_not_starve_boot;
     Alcotest.test_case "missing actual observer facts refuse before domain mutation" `Quick test_missing_observer_refuses_before_domain_mutation;
     Alcotest.test_case "operator reconciliation unblocks repair-required awaiting_verification task" `Quick test_operator_reconciliation_unblocks_repair_required_task;
-    Alcotest.test_case "operator reconciliation refuses non-repair and judged phases" `Quick test_operator_reconciliation_refuses_non_repair_phases]]
+    Alcotest.test_case "operator reconciliation refuses non-repair and judged phases" `Quick test_operator_reconciliation_refuses_non_repair_phases;
+    Alcotest.test_case "operator reconciliation refuses unavailable observer and lock contention" `Quick test_operator_reconciliation_refuses_unavailable_observer_and_lock_contention]]

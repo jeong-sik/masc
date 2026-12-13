@@ -349,16 +349,6 @@ type operator_reconciliation =
 
 let operator_reconciliation_schema = "verifier_operator_reconciliation/v1"
 
-let operator_reconciliation_to_json reconciliation ~result =
-  `Assoc
-    [ "schema", `String operator_reconciliation_schema
-    ; "operator_actor", `String reconciliation.operator_actor
-    ; "reason", `String reconciliation.reason
-    ; "repair_detail", `String reconciliation.repair_detail
-    ; "reconciled_at", `Float reconciliation.reconciled_at
-    ; "result", result_to_json result
-    ]
-
 let operator_reconciliation_of_json json =
   match json with
   | `Assoc fields
@@ -394,6 +384,20 @@ let operator_reconciliation_of_json json =
        Error "operator reconciliation cannot hold a verdict or non-unavailable gate")
   | `Assoc _ | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
     Error "invalid operator reconciliation refusal"
+
+let operator_reconciliation_to_json reconciliation ~result =
+  let json =
+    `Assoc
+      [ "schema", `String operator_reconciliation_schema
+      ; "operator_actor", `String reconciliation.operator_actor
+      ; "reason", `String reconciliation.reason
+      ; "repair_detail", `String reconciliation.repair_detail
+      ; "reconciled_at", `Float reconciliation.reconciled_at
+      ; "result", result_to_json result
+      ]
+  in
+  let+ _ = operator_reconciliation_of_json json in
+  json
 
 type execution_refusal =
   | Reviewer_refusal of AR.review_result
@@ -610,7 +614,12 @@ let frontier_retained ~store ~verification_id ~installation_id ~package_id =
          && String.equal successor.request_digest digest
       then walk child tail
       else Error (Corrupt_original "verifier successor changed its question or intended input")
-    | Progress.Subdividing _, [] -> Ok (Some parent)
+    | Progress.Subdividing (refusal, _), [] ->
+      let* () =
+        successor_authorized parent.original refusal
+        |> Result.map_error (fun d -> Corrupt_original d)
+      in
+      Ok (Some parent)
     | Progress.Subdivided _, [] ->
       Error (Corrupt_original "verifier successor original is missing after parent observed its intent")
     | (Captured | Admission_wait _ | Dispatch_pending _ | Judged _ | Committing _

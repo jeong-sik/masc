@@ -38,11 +38,13 @@ val reconcile_verification_original_r
 (** Explicitly reconcile one repair-required [Dispatch_pending] verifier review
     original for an [AwaitingVerification] Task. Requires an authoritative
     backlog read matching [expected_version], [expected_assignee] and
-    [expected_verification_id], refuses live/awaiting executions or settled
-    verdicts, durably records operator reconciliation evidence on the frontier
-    attempt so the next attempt opens cleanly, and wakes the active completion
-    authority runtime when running. Never marks a Task [Done] or discards prior
-    execution evidence. *)
+    [expected_verification_id] (re-verified under the backlog lock around the
+    owner advance so no concurrent Task transition can race), refuses
+    live/awaiting executions, settled verdicts, or unavailable journal
+    observers, durably records validated operator reconciliation evidence on
+    the frontier attempt so the next attempt opens cleanly, and wakes the
+    active completion authority runtime when running. Never marks a Task [Done]
+    or discards prior execution evidence. *)
 
 module For_testing : sig
   val unless_original_publication :

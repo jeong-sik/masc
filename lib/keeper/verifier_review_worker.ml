@@ -21,12 +21,14 @@ type error =
 
 type pending_diagnosis =
   | Pending_awaiting
+  | Pending_observation_unavailable of string
   | Pending_repair_required of string
   | Pending_no_verdict
   | Pending_verdict
 
 type pending_inspection =
   | Inspected_awaiting
+  | Inspected_observation_unavailable of string
   | Inspected_repair_required of string
   | Inspected_no_verdict of
       { endings : (string * Verifier_review_ending.t) list
@@ -38,7 +40,7 @@ type pending_inspection =
 let inspect_pending ~base_path retained =
   let original = O.original retained in
   match Verifier_review_execution.observe ~base_path ~original (O.progress retained) with
-  | Error detail -> Inspected_repair_required detail
+  | Error detail -> Inspected_observation_unavailable detail
   | Ok Verifier_review_execution.Awaiting -> Inspected_awaiting
   | Ok (Repair_required detail) -> Inspected_repair_required detail
   | Ok (Verdict result) -> Inspected_verdict result
@@ -143,6 +145,7 @@ let inspect_pending ~base_path retained =
 let diagnose_pending ~base_path retained =
   match inspect_pending ~base_path retained with
   | Inspected_awaiting -> Pending_awaiting
+  | Inspected_observation_unavailable detail -> Pending_observation_unavailable detail
   | Inspected_repair_required detail -> Pending_repair_required detail
   | Inspected_no_verdict _ -> Pending_no_verdict
   | Inspected_verdict _ -> Pending_verdict
@@ -178,6 +181,7 @@ let run_attempt_with ~advance_events ?prepare_observer_registration ?on_verdict 
     match inspect_pending ~base_path retained with
     | Inspected_awaiting ->
       Error (Execution_pending "original execution has no terminal observation")
+    | Inspected_observation_unavailable detail -> Error (Persistence_unavailable detail)
     | Inspected_repair_required detail -> Error (Execution_repair_required detail)
     | Inspected_no_verdict { endings; candidate_observations; result } ->
       (* The journals settle every effect (or only read-only granted lookups

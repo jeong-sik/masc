@@ -134,6 +134,7 @@ type process_end =
   | Inside_the_report
   | Inside_the_lookup
   | Inside_ungranted_tool
+  | Inside_ungranted_lookup
   | Between_two_reports
   | After_the_report
 let lost_writer_exit = 87
@@ -159,6 +160,7 @@ let run_native ?(runtime_id=model_id) ?(refuse_publication=false) ?refuse_from ?
           ( Inside_the_report
           | Inside_the_lookup
           | Inside_ungranted_tool
+          | Inside_ungranted_lookup
           | Between_two_reports
           | After_the_report )
       | None -> ())
@@ -201,6 +203,7 @@ let run_native ?(runtime_id=model_id) ?(refuse_publication=false) ?refuse_from ?
          ( Before_any_report
          | Inside_the_lookup
          | Inside_ungranted_tool
+         | Inside_ungranted_lookup
          | Between_two_reports
          | After_the_report )
      | None -> ());
@@ -231,11 +234,14 @@ let run_native ?(runtime_id=model_id) ?(refuse_publication=false) ?refuse_from ?
          Unix._exit lost_writer_exit
        | Some Inside_ungranted_tool when String.equal name "fixture_read" ->
          Unix._exit lost_writer_exit
+       | Some Inside_ungranted_lookup when String.equal name "keeper_tasks_list" ->
+         Unix._exit lost_writer_exit
        | Some
            ( Before_any_report
            | Inside_the_report
            | Inside_the_lookup
            | Inside_ungranted_tool
+           | Inside_ungranted_lookup
            | Between_two_reports
            | After_the_report )
        | None -> ());
@@ -254,13 +260,23 @@ let run_native ?(runtime_id=model_id) ?(refuse_publication=false) ?refuse_from ?
   let built_extra_tools =
     match process_end, cancel_at with
     | Some Inside_the_lookup, _
-    | ( Some (Before_any_report | Inside_the_report | Inside_ungranted_tool | Between_two_reports | After_the_report)
+    | ( Some
+          ( Before_any_report
+          | Inside_the_report
+          | Inside_ungranted_tool
+          | Inside_ungranted_lookup
+          | Between_two_reports
+          | After_the_report )
       | None ), Some While_lookup_runs ->
       interrupting_lookup "tool_read_file" :: extra_tools
     | Some Inside_ungranted_tool,
       ( Some (While_provider_answers | Before_report_starts | While_report_runs | After_report_settles | Before_later_report_starts)
       | None ) ->
       interrupting_lookup "fixture_read" :: extra_tools
+    | Some Inside_ungranted_lookup,
+      ( Some (While_provider_answers | Before_report_starts | While_report_runs | After_report_settles | Before_later_report_starts)
+      | None ) ->
+      interrupting_lookup "keeper_tasks_list" :: extra_tools
     | ( Some (Before_any_report | Inside_the_report | Between_two_reports | After_the_report)
       | None ),
       ( Some (While_provider_answers | Before_report_starts | While_report_runs | After_report_settles | Before_later_report_starts)
@@ -296,6 +312,7 @@ let run_native ?(runtime_id=model_id) ?(refuse_publication=false) ?refuse_from ?
          | Inside_the_report
          | Inside_the_lookup
          | Inside_ungranted_tool
+         | Inside_ungranted_lookup
          | After_the_report )
      | None -> ());
     Agent_core.Hooks.Continue in
@@ -486,6 +503,7 @@ let process_ends =
   ; Inside_the_report
   ; Inside_the_lookup
   ; Inside_ungranted_tool
+  ; Inside_ungranted_lookup
   ; Between_two_reports
   ; After_the_report
   ]
@@ -494,6 +512,7 @@ let process_end_label = function
   | Inside_the_report -> "inside-the-report"
   | Inside_the_lookup -> "inside-the-lookup"
   | Inside_ungranted_tool -> "inside-ungranted-tool"
+  | Inside_ungranted_lookup -> "inside-ungranted-lookup"
   | Between_two_reports -> "between-two-reports"
   | After_the_report -> "after-the-report"
 
@@ -508,6 +527,8 @@ let lost_writer_child process_end base_path = with_runtime (fun env sw ->
       [call "tool_read_file" "lookup-1" (`Assoc ["path",`String "evidence/run.log"])]
     | Inside_ungranted_tool ->
       [call "fixture_read" "ungranted-1" (`Assoc ["path",`String "evidence/run.log"])]
+    | Inside_ungranted_lookup ->
+      [call "keeper_tasks_list" "ungranted-lookup-1" (`Assoc ["path",`String "evidence/run.log"])]
     | Between_two_reports -> [tool_call "first-report" valid;tool_call "second-report" valid] in
   ignore (run_native ~process_end env sw ~base_path ~store ~original ~current calls);
   (* Reached only when the fixture did not end the process. *)
@@ -949,6 +970,184 @@ let test_reviewer_process_ending_inside_ungranted_tool_stays_a_repair () =
        Alcotest.fail "hard exit inside an ungranted tool bypassed repair");
     check_stays_a_repair "ungranted unsettled tool authorized a retry" ~base_path ~store)
 
+(* Negative control: a tool that IS in [Verification_authority_tools.of_tool_name]
+   but was NOT granted to this original still fails closed to [Repair_required]. *)
+let test_reviewer_process_ending_inside_ungranted_declared_lookup_stays_a_repair () =
+  Alcotest.(check bool) "keeper_tasks_list is in the declared lookup vocabulary" true
+    (Option.is_some (Verification_authority_tools.of_tool_name "keeper_tasks_list"));
+  Alcotest.(check bool) "keeper_tasks_list is not granted to the fixture original" false
+    (List.mem "keeper_tasks_list" fixture_lookup.V.granted_tools);
+  after_reviewer_process_ends Inside_ungranted_lookup (fun ~base_path ~store observation ->
+    (match observation with
+     | X.Repair_required detail ->
+       Alcotest.(check string) "ungranted declared lookup stays a repair"
+         "original execution has an unsettled effect" detail
+     | Awaiting | No_verdict _ | Verdict _ ->
+       Alcotest.fail "hard exit inside an ungranted declared lookup bypassed repair");
+    check_stays_a_repair "ungranted declared lookup authorized a retry" ~base_path ~store)
+
+(* Multi-reference scanning and observer unavailability separation:
+   1. A missing locator or official session recorded BEFORE a live native
+      execution must not short-circuit [observe]; [Awaiting] still wins.
+   2. When the observer filesystem capability is unavailable, [observe]
+      returns [Error] and [diagnose_pending] returns
+      [Pending_observation_unavailable], never [Pending_repair_required]. *)
+let test_multi_reference_live_call_wins_and_unavailable_is_not_repair () =
+  with_fixture (fun env sw base_path store original current ->
+    Eio.Time.with_timeout_exn env#clock Exact_output_fixture.fixture_wait_seconds (fun () ->
+      let missing_ref =
+        X.capture ~original ~runtime_id:"missing-first"
+          ~execution:(Types_core.Native_execution { call_id = "missing-locator-call" })
+        |> get
+      in
+      let official_ref =
+        X.capture ~original ~runtime_id:"official-first"
+          ~execution:Types_core.Official_session
+        |> get
+      in
+      current := O.advance ~store !current (P.Execution_observed (Waiting missing_ref)) |> owner;
+      current := O.advance ~store !current (P.Execution_observed (Waiting official_ref)) |> owner;
+      let ready, signal = Eio.Promise.create () in
+      let release, unblock = Eio.Promise.create () in
+      let finished, complete = Eio.Promise.create () in
+      let released = ref false in
+      let release_live () =
+        if not !released then (
+          released := true;
+          Eio.Promise.resolve unblock ())
+      in
+      Eio.Fiber.fork ~sw (fun () ->
+        ignore
+          (run_native
+             ~after_scope_ready:(fun () ->
+               Eio.Promise.resolve signal ();
+               Eio.Promise.await release)
+             env sw ~base_path ~store ~original ~current []);
+        Eio.Promise.resolve complete ());
+      Fun.protect ~finally:release_live (fun () ->
+        Eio.Promise.await ready;
+        (match X.observe ~base_path ~original (O.progress !current) with
+         | Ok X.Awaiting -> ()
+         | Ok (Repair_required _ | No_verdict _ | Verdict _) | Error _ ->
+           Alcotest.fail "earlier missing/official reference hid a later live native execution");
+        Fun.protect
+          ~finally:(fun () -> Fs_compat.set_fs env#fs)
+          (fun () ->
+            Fs_compat.clear_fs ();
+            (match X.observe ~base_path ~original (O.progress !current) with
+             | Error _ -> ()
+             | Ok (Awaiting | Repair_required _ | No_verdict _ | Verdict _) ->
+               Alcotest.fail "unavailable filesystem observer returned an authoritative observation");
+            (match W.diagnose_pending ~base_path !current with
+             | W.Pending_observation_unavailable _ -> ()
+             | Pending_awaiting | Pending_repair_required _ | Pending_no_verdict | Pending_verdict ->
+               Alcotest.fail "unavailable filesystem observer was misclassified as repair or live"));
+        release_live ();
+        Eio.Promise.await finished)))
+
+(* [Completion_authority_agent.reconcile_verification_original_r] must refuse
+   live native executions ([Pending_awaiting]), settled verdicts
+   ([Pending_verdict]), and clean ended attempts ([Pending_no_verdict]). *)
+let test_reconcile_refuses_live_verdict_and_no_verdict_native_executions () =
+  let host_installation = "masc.completion-authority" in
+  let host_package = "masc.completion-authority.review" in
+  let with_host_awaiting f =
+    with_runtime (fun env sw ->
+      let base_path = Filename.temp_dir "verifier-reconcile-guard-" "" in
+      Eio.Switch.on_release sw (fun () ->
+        Fs_compat.remove_tree base_path;
+        Config_dir_resolver.reset ());
+      Masc_test_deps.with_process_env Env_config_core.base_path_env_key (Some base_path) (fun () ->
+        Masc_test_deps.with_process_env Env_config_core.config_dir_env_key
+          (Some (Filename.concat base_path ".masc/config")) (fun () ->
+            Config_dir_resolver.reset ();
+            let config = Workspace_core.default_config base_path in
+            ignore (Workspace_core.init config ~agent_name:None);
+            ignore (Workspace_core.add_task config ~title:"T" ~description:"D" ~priority:1);
+            let backlog = Workspace_backlog.read_backlog_r config |> get in
+            Workspace_core.write_backlog
+              config
+              { backlog with
+                tasks =
+                  List.map
+                    (fun (task : Masc_domain.task) ->
+                       { task with
+                         task_status =
+                           Masc_domain.AwaitingVerification
+                             { assignee = "producer"
+                             ; started_at = "2026-12-13T00:00:00Z"
+                             ; submitted_at = "2026-12-13T00:01:00Z"
+                             ; verification_id
+                             }
+                       })
+                    backlog.tasks
+              };
+            let version = (Workspace_backlog.read_backlog_r config |> get).version in
+            let store = store_of ~base_path in
+            let original = make_original () in
+            O.retain ~store ~verification_id ~attempt:0
+              ~installation_id:host_installation ~package_id:host_package original
+            |> retained;
+            let loaded =
+              O.load_retained ~store ~verification_id ~attempt:0
+                ~installation_id:host_installation ~package_id:host_package
+              |> owner
+            in
+            let current = ref (O.advance ~store loaded P.Dispatch_intended |> owner) in
+            f env sw config version base_path store original current)))
+  in
+  let expect_refused ~label config version =
+    match
+      Completion_authority_agent.reconcile_verification_original_r
+        config
+        ~operator_actor:"operator"
+        ~task_id:"task-001"
+        ~expected_assignee:"producer"
+        ~expected_version:version
+        ~expected_verification_id:verification_id
+        ~reason:"operator must not close non-repair native attempt"
+        ()
+    with
+    | Error (Masc_domain.Task (Masc_domain.Task_error.InvalidState _)) -> ()
+    | Ok _ -> Alcotest.fail (label ^ " was unexpectedly reconciled")
+    | Error err ->
+      Alcotest.failf "%s returned unexpected error: %s" label
+        (Masc_domain.masc_error_to_string err)
+  in
+  (* 1. Live open native execution ([Pending_awaiting]). *)
+  with_host_awaiting (fun env sw config version base_path store original current ->
+    Eio.Time.with_timeout_exn env#clock Exact_output_fixture.fixture_wait_seconds (fun () ->
+      let ready, signal = Eio.Promise.create () in
+      let release, unblock = Eio.Promise.create () in
+      let finished, complete = Eio.Promise.create () in
+      let released = ref false in
+      let release_live () =
+        if not !released then (
+          released := true;
+          Eio.Promise.resolve unblock ())
+      in
+      Eio.Fiber.fork ~sw (fun () ->
+        ignore
+          (run_native
+             ~after_scope_ready:(fun () ->
+               Eio.Promise.resolve signal ();
+               Eio.Promise.await release)
+             env sw ~base_path ~store ~original ~current []);
+        Eio.Promise.resolve complete ());
+      Fun.protect ~finally:release_live (fun () ->
+        Eio.Promise.await ready;
+        expect_refused ~label:"Pending_awaiting" config version;
+        release_live ();
+        Eio.Promise.await finished)));
+  (* 2. Ended native execution with settled verdict ([Pending_verdict]). *)
+  with_host_awaiting (fun env sw config version base_path store original current ->
+    ignore (run_native env sw ~base_path ~store ~original ~current [tool_call "settled-v" valid]);
+    expect_refused ~label:"Pending_verdict" config version);
+  (* 3. Ended native execution without unsettled effects or verdict ([Pending_no_verdict]). *)
+  with_host_awaiting (fun env sw config version base_path store original current ->
+    ignore (run_native env sw ~base_path ~store ~original ~current []);
+    expect_refused ~label:"Pending_no_verdict" config version)
+
 (* When a hard exit genuinely cuts inside [report_review_verdict], automatic
    observation stays [Repair_required], and explicit operator reconciliation
    closes attempt 0 with recorded provenance so attempt 1 opens cleanly. *)
@@ -964,7 +1163,7 @@ let test_operator_reconciliation_settles_unsettled_report_and_opens_next_attempt
     let repair_detail =
       match W.diagnose_pending ~base_path saved with
       | W.Pending_repair_required detail -> detail
-      | Pending_awaiting | Pending_no_verdict | Pending_verdict ->
+      | Pending_awaiting | Pending_observation_unavailable _ | Pending_no_verdict | Pending_verdict ->
         Alcotest.fail "diagnose_pending did not classify unsettled report as repair required"
     in
     let reconciliation : O.operator_reconciliation =
@@ -985,7 +1184,13 @@ let test_operator_reconciliation_settles_unsettled_report_and_opens_next_attempt
       ; model_absent_runtimes = []
       }
     in
-    let evidence = O.operator_reconciliation_to_json reconciliation ~result in
+    Alcotest.(check bool) "write-side validation rejects blank repair_detail" true
+      (Result.is_error
+         (O.operator_reconciliation_to_json { reconciliation with repair_detail = "   " } ~result));
+    Alcotest.(check bool) "write-side validation rejects non-finite timestamp" true
+      (Result.is_error
+         (O.operator_reconciliation_to_json { reconciliation with reconciled_at = Float.nan } ~result));
+    let evidence = O.operator_reconciliation_to_json reconciliation ~result |> get in
     ignore (O.advance ~store saved (P.Refused { P.stage = P.Execution; evidence }) |> owner);
     let closed = load_attempt ~store in
     (match P.phase (O.progress closed) with
@@ -1061,4 +1266,7 @@ let () =
     Alcotest.test_case "reviewer process ending inside granted lookup is reviewed again" `Quick test_reviewer_process_ending_inside_granted_lookup_is_reviewed_again;
     Alcotest.test_case "reviewer cancelled inside granted lookup is reviewed again" `Quick test_reviewer_cancelled_inside_granted_lookup_is_reviewed_again;
     Alcotest.test_case "reviewer process ending inside ungranted tool stays a repair" `Quick test_reviewer_process_ending_inside_ungranted_tool_stays_a_repair;
+    Alcotest.test_case "reviewer process ending inside ungranted declared lookup stays a repair" `Quick test_reviewer_process_ending_inside_ungranted_declared_lookup_stays_a_repair;
+    Alcotest.test_case "multi-reference live call wins over missing/official and unavailable is not repair" `Quick test_multi_reference_live_call_wins_and_unavailable_is_not_repair;
+    Alcotest.test_case "reconcile refuses live, verdict-settled, and no-verdict native executions" `Quick test_reconcile_refuses_live_verdict_and_no_verdict_native_executions;
     Alcotest.test_case "operator reconciliation settles unsettled report and opens next attempt" `Quick test_operator_reconciliation_settles_unsettled_report_and_opens_next_attempt]]

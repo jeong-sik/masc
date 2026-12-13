@@ -335,7 +335,7 @@ let catalog_rows : (string * Keeper_access_scope.column * metadata) list =
            (hidden_active
            ~allow_direct_call_when_hidden:false
            ~required_permission:Masc_domain.CanAdmin
-           "Operator-profile-only exact owner/version recovery of one Task.")) );
+           "Operator-profile-only exact owner/version recovery or awaiting_verification original reconciliation of one Task.")) );
     (* Catalog-owned permissions for split/lazily registered tool modules. *)
     ("masc_start", No_keeper, with_semantic_flags ~mcp_context_required:true init_tool);
     ("masc_task_history", No_keeper, read_state_tool);

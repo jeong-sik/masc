@@ -172,7 +172,11 @@ val operator_reconciliation_schema : string
 val operator_reconciliation_to_json :
   operator_reconciliation ->
   result:Task.Anti_rationalization.review_result ->
-  Yojson.Safe.t
+  (Yojson.Safe.t, string) result
+(** Validate and encode an explicit operator reconciliation record. Refuses
+    blank fields, non-finite timestamps, or results carrying a verdict /
+    non-[Evaluator_unavailable] gate so every encoded value decodes cleanly via
+    {!operator_reconciliation_of_json}. *)
 val operator_reconciliation_of_json :
   Yojson.Safe.t ->
   (operator_reconciliation * Task.Anti_rationalization.review_result, string) result

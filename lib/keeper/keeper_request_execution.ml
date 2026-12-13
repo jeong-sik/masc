@@ -8,23 +8,43 @@ type t =
   ; call_id : string
   }
 
+type read_error =
+  | Unavailable of string
+  | Locator_missing of string
+  | Locator_corrupt of string
+  | Projection_error of Agent.Execution_projection.error
+
+let read_error_to_string = function
+  | Unavailable detail | Locator_missing detail | Locator_corrupt detail -> detail
+  | Projection_error err -> Agent.Execution_projection.error_to_string err
+
 let call_id t = t.call_id
 
-let reopen ~base_path ~keeper_name ~call_id =
-  let* keeper = Keeper_id.Keeper_name.of_string keeper_name in
-  let* call = Keeper_id.Trace_id.of_string call_id in
+let reopen_typed ~base_path ~keeper_name ~call_id =
+  let* keeper =
+    Keeper_id.Keeper_name.of_string keeper_name
+    |> Result.map_error (fun detail -> Locator_corrupt detail)
+  in
+  let* call =
+    Keeper_id.Trace_id.of_string call_id
+    |> Result.map_error (fun detail -> Locator_corrupt detail)
+  in
   let* runtime = match Runtime_agent_execution_runtime.get () with
     | Some runtime -> Ok runtime
-    | None -> Error "native request journal runtime is unavailable" in
+    | None -> Error (Unavailable "native request journal runtime is unavailable") in
   let* fs = match Fs_compat.get_fs_opt () with
     | Some fs -> Ok fs
-    | None -> Error "native request journal filesystem is unavailable" in
+    | None -> Error (Unavailable "native request journal filesystem is unavailable") in
   let directory = Filename.concat
       (Filename.concat
         (Filename.concat (Common.keepers_runtime_dir_of_base ~base_path)
           (Keeper_id.Keeper_name.to_string keeper)) "request-executions")
       (Keeper_id.Trace_id.to_string call) in
   Ok { runtime; fs; directory; call_id }
+
+let reopen ~base_path ~keeper_name ~call_id =
+  reopen_typed ~base_path ~keeper_name ~call_id
+  |> Result.map_error read_error_to_string
 
 let locator_path t = Filename.concat t.directory "locator.json"
 let journal_dir t = Eio.Path.(t.fs / t.directory / "journal")
@@ -51,16 +71,27 @@ let prepare ?on_scope_ready:owner_scope_ready ~base_path ~keeper_name ~(config :
       ~dir:(journal_dir t) ~on_scope_ready () in
   Ok (t, { config with execution_store=Some execution_store })
 
+let projection_typed t =
+  let* bytes =
+    try Ok (Eio.Path.load Eio.Path.(t.fs / locator_path t)) with
+    | Eio.Io (Eio.Fs.E (Eio.Fs.Not_found _), _) as exn ->
+      Error (Locator_missing (Format.asprintf "%a" Eio.Exn.pp exn))
+    | Eio.Io _ as exn ->
+      Error (Unavailable (Format.asprintf "%a" Eio.Exn.pp exn))
+  in
+  let* json =
+    try Ok (Yojson.Safe.from_string bytes) with
+    | Yojson.Json_error detail -> Error (Locator_corrupt detail)
+  in
+  let* locator =
+    Agent.execution_locator_of_yojson json
+    |> Result.map_error (fun detail -> Locator_corrupt detail)
+  in
+  Agent.open_execution_projection ~runtime:t.runtime ~dir:(journal_dir t) locator
+  |> Result.map_error (fun err -> Projection_error err)
+
 let projection t =
-    let* bytes =
-      try Ok (Eio.Path.load Eio.Path.(t.fs / locator_path t)) with
-      | Eio.Io _ as exn -> Error (Format.asprintf "%a" Eio.Exn.pp exn) in
-    let* json = try Ok (Yojson.Safe.from_string bytes)
-      with Yojson.Json_error detail -> Error detail in
-    let* locator = Agent.execution_locator_of_yojson json in
-    Agent.open_execution_projection ~runtime:t.runtime
-        ~dir:(journal_dir t) locator
-      |> Result.map_error Agent.Execution_projection.error_to_string
+  projection_typed t |> Result.map_error read_error_to_string
 
 let request_evidence t =
   let read () =

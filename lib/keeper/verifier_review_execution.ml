@@ -108,6 +108,7 @@ type ended_call =
 
 type call_reading =
   | Call_awaiting
+  | Call_unavailable of string
   | Call_repair of string
   | Call_ended of ended_call
 
@@ -126,59 +127,103 @@ let is_read_only_lookup_attempt ~original
   && Option.is_some (Verification_authority_tools.of_tool_name attempt.tool_name)
   && List.mem attempt.tool_name (V.lookup_schemas original)
 
+let classify_projection_error (error : Agent.Execution_projection.error) =
+  let detail = Agent.Execution_projection.error_to_string error in
+  match error with
+  | Agent.Execution_projection.Locator_not_found _
+  | Locator_not_top_level _
+  | Semantic_failure _
+  | Storage_failure
+      ( Store_not_found
+      | Corrupt_store _
+      | Store_codec_failure _
+      | Unsupported_store_version _
+      | Store_identity_failure _
+      | Invalid_store_argument _ ) ->
+    Call_repair detail
+  | Invalid_limit _
+  | Cursor_scope_mismatch
+  | Cursor_ahead _
+  | Storage_failure
+      ( Store_io_failure _
+      | Store_initialization_incomplete
+      | Store_initialization_conflict
+      | Commit_authority_identity_changed
+      | Commit_authority_regressed _
+      | Unexpected_store_failure _ ) ->
+    Call_unavailable detail
+
+let classify_journal_error = function
+  | Keeper_request_execution.Unavailable detail -> Call_unavailable detail
+  | Locator_missing detail | Locator_corrupt detail -> Call_repair detail
+  | Projection_error error -> classify_projection_error error
+
 let read_call ~base_path ~original reference =
   match reference.execution with
   | Types_core.Official_session ->
-    Ok (Call_repair "original official-client session requires operator reconciliation")
+    Call_repair "original official-client session requires operator reconciliation"
   | Native_execution {call_id} ->
-  let* base_path = session_root ~base_path original in
-  let* journal = Keeper_request_execution.reopen ~base_path
-    ~keeper_name:reference.keeper_name ~call_id in
-  let* projection = Keeper_request_execution.projection journal in
-  let map_error result = Result.map_error Agent.Execution_projection.error_to_string result in
-  (* How the execution ended and which report calls it holds are read apart:
-     a report the handler settled stays a report whatever ended the run.
-     [Retire] means no admitted Tool attempt is left without a result, so a
-     report call that was requested and holds no result never reached its
-     handler. When an ended execution has [Operator_repair_required], it is
-     non-effecting only if every unsettled admitted Tool attempt in the tree
-     belongs directly to this root run and names a declared read-only lookup
-     tool granted to this original ({!Verification_authority_tools.of_tool_name});
-     an unsettled [report_review_verdict], ungranted tool, nested run, or empty
-     unsettled list fails closed to [Call_repair]. The requests are counted
-     from the recorded provider responses: an invocation is opened only when
-     its tool is about to run, so a second report of the same response leaves
-     no invocation when the run is cut after the first. *)
-  let ended ~recovery ending =
-    let* invocations = Agent.Execution_projection.tool_invocations projection |> map_error in
-    let settled_or_readonly =
-      match recovery, invocations.unsettled_attempts with
-      | Agent.Retire, [] -> true
-      | Agent.Retire, (_ :: _ as unsettled)
-      | Agent.Operator_repair_required Effect_outcome_unknown, (_ :: _ as unsettled) ->
-        List.for_all (is_read_only_lookup_attempt ~original) unsettled
-      | Agent.Operator_repair_required Effect_outcome_unknown, [] -> false
-    in
-    if not settled_or_readonly
-    then Ok (Call_repair "original execution has an unsettled effect")
-    else
-      let settled = invocations.settled in
-      let reports = List.filter
-        (fun (invocation : Agent.Execution_projection.settled_tool_invocation) ->
-           String.equal invocation.tool_name AR.report_tool_name) settled in
-      let requested_reports = List.length
-        (List.filter (String.equal AR.report_tool_name) invocations.requested_tool_names) in
-      Ok (Call_ended {reference; ending; settled; reports; requested_reports}) in
-  let* observation = Agent.observe_execution projection |> map_error in
-  match observation with
-  | Agent.Execution_awaiting -> Ok Call_awaiting
-  | Execution_owner_lost recovery -> ended ~recovery Verifier_review_ending.Owner_lost
-  | Execution_terminal terminal ->
-    ended ~recovery:terminal.disposition.recovery
-      (match terminal.disposition.outcome with
-       | Agent.Terminal_succeeded -> Verifier_review_ending.Succeeded
-       | Terminal_failed -> Verifier_review_ending.Failed
-       | Terminal_cancelled -> Verifier_review_ending.Cancelled)
+    match session_root ~base_path original with
+    | Error detail -> Call_repair detail
+    | Ok base_path ->
+      (match
+         Keeper_request_execution.reopen_typed
+           ~base_path
+           ~keeper_name:reference.keeper_name
+           ~call_id
+       with
+       | Error error -> classify_journal_error error
+       | Ok journal ->
+         (match Keeper_request_execution.projection_typed journal with
+          | Error error -> classify_journal_error error
+          | Ok projection ->
+            (* How the execution ended and which report calls it holds are read apart:
+               a report the handler settled stays a report whatever ended the run.
+               [Retire] means no admitted Tool attempt is left without a result, so a
+               report call that was requested and holds no result never reached its
+               handler. When an ended execution has [Operator_repair_required], it is
+               non-effecting only if every unsettled admitted Tool attempt in the tree
+               belongs directly to this root run and names a declared read-only lookup
+               tool granted to this original ({!Verification_authority_tools.of_tool_name});
+               an unsettled [report_review_verdict], ungranted tool, nested run, or empty
+               unsettled list fails closed to [Call_repair]. The requests are counted
+               from the recorded provider responses: an invocation is opened only when
+               its tool is about to run, so a second report of the same response leaves
+               no invocation when the run is cut after the first. *)
+            let ended ~recovery ending =
+              match Agent.Execution_projection.tool_invocations projection with
+              | Error error -> classify_projection_error error
+              | Ok invocations ->
+                let settled_or_readonly =
+                  match recovery, invocations.unsettled_attempts with
+                  | Agent.Retire, [] -> true
+                  | Agent.Retire, (_ :: _ as unsettled)
+                  | Agent.Operator_repair_required Effect_outcome_unknown, (_ :: _ as unsettled) ->
+                    List.for_all (is_read_only_lookup_attempt ~original) unsettled
+                  | Agent.Operator_repair_required Effect_outcome_unknown, [] -> false
+                in
+                if not settled_or_readonly
+                then Call_repair "original execution has an unsettled effect"
+                else
+                  let settled = invocations.settled in
+                  let reports = List.filter
+                    (fun (invocation : Agent.Execution_projection.settled_tool_invocation) ->
+                       String.equal invocation.tool_name AR.report_tool_name) settled in
+                  let requested_reports = List.length
+                    (List.filter (String.equal AR.report_tool_name) invocations.requested_tool_names) in
+                  Call_ended {reference; ending; settled; reports; requested_reports}
+            in
+            (match Agent.observe_execution projection with
+             | Error error -> classify_projection_error error
+             | Ok Agent.Execution_awaiting -> Call_awaiting
+             | Ok (Execution_owner_lost recovery) ->
+               ended ~recovery Verifier_review_ending.Owner_lost
+             | Ok (Execution_terminal terminal) ->
+               ended ~recovery:terminal.disposition.recovery
+                 (match terminal.disposition.outcome with
+                  | Agent.Terminal_succeeded -> Verifier_review_ending.Succeeded
+                  | Terminal_failed -> Verifier_review_ending.Failed
+                  | Terminal_cancelled -> Verifier_review_ending.Cancelled))))
 
 let verdict_of_report (report : Agent.Execution_projection.settled_tool_invocation) =
   if not (succeeded report) then Error "report invocation has no successful handler settlement"
@@ -214,28 +259,46 @@ let settled_calls ~base_path ~original progress =
       | Types_core.Official_session -> Ok (journaled, unjournaled + 1)
       | Native_execution _ ->
         (match read_call ~base_path ~original reference with
-         | Ok (Call_ended call) -> Ok (call.settled :: journaled, unjournaled)
-         | Ok Call_awaiting -> Error "original execution has not ended"
-         | Ok (Call_repair detail) -> Error detail
-         | Error detail -> Error detail)) (Ok ([], 0)) references
+         | Call_ended call -> Ok (call.settled :: journaled, unjournaled)
+         | Call_awaiting -> Error "original execution has not ended"
+         | Call_unavailable detail -> Error detail
+         | Call_repair detail -> Error detail)) (Ok ([], 0)) references
     |> Result.map (fun (journaled, unjournaled) ->
       { journaled = List.rev journaled; unjournaled })
 
 let observe ~base_path ~original progress =
   let* references = references ~original progress in
-  let* readings = List.fold_left (fun acc reference ->
-    let* readings = acc in
-    let* reading = read_call ~base_path ~original reference in
-    Ok (reading::readings)) (Ok []) references in
-  let readings = List.rev readings in
-  if List.exists (function Call_awaiting -> true | Call_repair _ | Call_ended _ -> false) readings
+  let readings = List.map (read_call ~base_path ~original) references in
+  if List.exists
+       (function Call_awaiting -> true | Call_unavailable _ | Call_repair _ | Call_ended _ -> false)
+       readings
   then Ok Awaiting
-  else match List.find_map (function Call_repair detail -> Some detail
-    | Call_awaiting | Call_ended _ -> None) readings with
-  | Some detail -> Ok (Repair_required detail)
-  | None ->
-    match List.filter_map (function Call_ended call -> Some call
-      | Call_awaiting | Call_repair _ -> None) readings with
+  else
+    match
+      List.find_map
+        (function
+          | Call_unavailable detail -> Some detail
+          | Call_awaiting | Call_repair _ | Call_ended _ -> None)
+        readings
+    with
+    | Some detail -> Error detail
+    | None ->
+      (match
+         List.find_map
+           (function
+             | Call_repair detail -> Some detail
+             | Call_awaiting | Call_unavailable _ | Call_ended _ -> None)
+           readings
+       with
+       | Some detail -> Ok (Repair_required detail)
+       | None ->
+         (match
+            List.filter_map
+              (function
+                | Call_ended call -> Some call
+                | Call_awaiting | Call_unavailable _ | Call_repair _ -> None)
+              readings
+          with
     | [] -> Ok (Repair_required "historical original has no durable execution locator")
     | first :: later as ended ->
       let ending call = call.reference.runtime_id,call.ending in
@@ -263,4 +326,4 @@ let observe ~base_path ~original progress =
              generator_runtime=V.generator_runtime original;evaluator_execution=None;
              gate=AR.Structured_tool;fallback_reason=None;retryable_runtimes=[];model_absent_runtimes=[]}))
       | [_],_ | _ :: _ :: _,_ ->
-        Ok (Repair_required "original report history cannot establish one accepted verdict")
+        Ok (Repair_required "original report history cannot establish one accepted verdict")))

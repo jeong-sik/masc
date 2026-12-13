@@ -5,6 +5,7 @@ import os
 import stat
 
 from exchange import assignment, packet, publish, roster, token
+from panel_link import current_panel
 from radio_plan import SLOT, identity, slot
 
 LEASE = 10
@@ -59,6 +60,14 @@ class Link:
                     or item["id"] != identity("air", self.mode, token(item["ticket"]),
                                                "interval" if item.get("interval") == "music" else item["kind"])):
                 return None
+            if item.get("appearance"):
+                agreement = current_panel(self.folder, self.plan, now)
+                if (self.mode != "live" or not agreement or item["kind"] != "voice" or interval
+                        or item["ticket"] != agreement["ticket"] or item["speaker"] != agreement["guest"]
+                        or item["words"] != agreement["words"] or item["until"] > agreement["deadline"]):
+                    return None
+            elif not interval and item["speaker"] != item["host"]:
+                return None
             if item["kind"] == "song" and item["song"] not in self.library.songs:
                 return None
             valid = min(doc["updated"] + LEASE, item["until"], item["start"] + SLOT)
@@ -74,6 +83,8 @@ class Link:
             return {"kind": "waiting"}
         view = {k: item[k] for k in ("id", "started", "until", "valid_until", "words", "kind")}
         view["host"] = item["speaker"]
+        if item.get("appearance"):
+            view["panel"] = True
         if item.get("interval"):
             view.update(interval=item["interval"], title=item["title"])
         if item["kind"] == "song":

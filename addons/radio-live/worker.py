@@ -21,6 +21,7 @@ from exchange import handle
 from inputs import fields
 from microphone import Microphone
 from patchbay_signal import deliver
+from peer import Peers, read_peers
 from protocol import INPUT_SCHEMA, OUTPUT_SCHEMA, stable_id, validate_json
 from radio_mcp import closed, requests, tool_description, tool_result
 from radio_plan import plain, slot
@@ -45,20 +46,34 @@ FORMS = {
     "live_radio_revoke": ("Withdraw as host, or release this booking as director or calendar desk.", {"ticket": STR}),
     "live_radio_focus": ("Editor or director. Give this show one question, never a script or playlist.",
                          {"start": NUM, "subject": STR}),
+    "keeper_peer_ask": ("Ask a panel Keeper the exact question you just submitted in your live story. "
+                        "The guest is called only after the introduction aired.", {"ticket": STR, "to": STR, "question": STR}),
+    "keeper_peer_inbox": ("Read this Keeper's own pending radio questions and disclosure terms.", {}),
+    "keeper_peer_answer": ("Answer your own panel invitation once. For accept include consent=true and spoken "
+                           "words. For decline omit both.", {"id": STR, "decision": {"type": "string",
+                           "enum": ["accept", "decline"]}, "consent": {"type": "boolean"},
+                           "words": {**STR, "maxLength": 320}}),
+    "keeper_peer_status": ("Check delivery, agreement and playout receipts for a question.", {"id": STR}),
+    "keeper_peer_withdraw": ("Either party can withdraw a pending question or accepted appearance.", {"id": STR}),
     "live_radio_speak": ("Booked presenter only. Speak this break now. For play, supply track id, link story to "
                          "literal {song} and give a specific listening point in listen_for. Use one line each. "
                          "Aim at 100-160 Korean characters for story and 30-60 for listen_for. No private data. "
-                         "consent=true authorizes the indicated use. For talk and close omit track and listen_for.",
+                         "If panel_offer is given include guest=to and question exactly as spoken in story. consent=true authorizes the indicated use. For talk and close omit track and listen_for.",
                          {"ticket": STR, "kind": {"type": "string", "enum": ["play", "talk", "close"]},
                           "story": {**STR, "maxLength": 520}, "consent": {"type": "boolean"}, "track": STR,
-                          "listen_for": {**STR, "maxLength": 175}}),
+                          "listen_for": {**STR, "maxLength": 175}, "guest": STR, "question": STR}),
 }
-OPTIONAL = {"live_radio_speak": ("track", "listen_for"), "live_radio_booking": ("ticket", "request"),
+OPTIONAL = {"keeper_peer_answer": ("words", "consent"),
+            "live_radio_speak": ("track", "listen_for", "guest", "question"), "live_radio_booking": ("ticket", "request"),
             "live_radio_invite": ("since",)}
 
 
-def binding(name):
-    return "live-desk-" + handle(name)
+def binding(name, peer=False):
+    return ("peer-" if peer else "live-desk-") + handle(name)
+
+
+def ledger_binding(name):
+    return "agreements-" + handle(name)
 
 
 def schema(tool):
@@ -75,17 +90,18 @@ class Worker:
         *(tool_description(k, v[0], schema(k), k in READ) for k, v in FORMS.items()),
     ]
 
-    def __init__(self, office, clock=time.time):
+    def __init__(self, office, clock=time.time, peers=None):
         self.office = office
         self.clock = clock
         self.mic = Microphone(office, clock=lambda: int(self.clock()))
+        self.peers = Peers(self.mic, peers or read_peers())
 
     def snapshot(self, args):
         fields(args, INPUT_SCHEMA["required"])
         now = int(self.clock())
         slots = self.office.grid(now)["rows"]
         reading = {"confirmed": sum(row["host"] is not None for row in slots),
-                   "microphone": "closed", "pending": 0}
+                   "microphone": "closed", "pending": 0, "appearance": self.peers.reading(now)}
         reading["pending"] = sum(len(self.office.pending(name)) for name in self.office.guests)
         try:
             call = self.mic.peek(now)
@@ -103,7 +119,8 @@ class Worker:
     def dispatch(self, actor, tool, args):
         if tool not in FORMS:
             raise ValueError("Unknown radio tool")
-        if actor is not None and actor not in MANAGERS and actor not in self.office.guests:
+        if (actor is not None and actor not in MANAGERS and actor not in self.office.guests
+                and not (tool.startswith("keeper_peer_") and actor in self.peers.people)):
             raise ValueError("Not a station participant")
         shape = schema(tool)
         fields(args, shape["required"], shape["properties"])
@@ -136,12 +153,46 @@ class Worker:
                 return self.office.revoke(actor, **args, now=now)
             case "live_radio_focus":
                 return self.office.note(actor, **args, now=now)
+            case "keeper_peer_inbox":
+                return self.peers.inbox(actor, now)
+            case "keeper_peer_answer":
+                return self.peers.answer(actor, args["id"], args["decision"], now, consent=args.get("consent", False),
+                                         words=args.get("words"))
+            case "keeper_peer_status":
+                return self.peers.status(actor, args["id"])
+            case "keeper_peer_withdraw":
+                return self.peers.withdraw(actor, args["id"], now)
+            case "keeper_peer_ask":
+                with self.office.writing():
+                    key = self.peers.propose(actor, args["ticket"], args["to"], args["question"], self.mic.time(now))
+                return self.peers.status(actor, key)
             case "live_radio_desk":
-                return self.mic.desk(actor, now)
+                result = self.mic.desk(actor, now)
+                mic = result["microphone"]
+                if mic and mic["mode"] == "live" and "play" in mic["context"]["allow"]:
+                    candidate = self.peers.candidate(mic["programme"]["start"], now)
+                    if candidate:
+                        mic["panel_offer"] = candidate
+                return result
             case "live_radio_speak":
                 form = dict(args)
                 key = form.pop("ticket")
-                return self.mic.answer(actor, key, form, now)
+                guest, question = form.pop("guest", None), form.pop("question", None)
+                if ("guest" in args) != ("question" in args):
+                    raise ValueError("Specify guest and question together")
+                def ask(at):
+                    return self.peers.propose(actor, key, guest, question, at)
+                if "guest" not in args:
+                    return self.mic.answer(actor, key, form, now)
+                if self.mic.answered(key):
+                    prior = self.office.db.execute("SELECT id FROM peer_asks WHERE source=?", (key,)).fetchone()
+                    if not prior:
+                        raise ValueError("Use keeper_peer_ask to attach a new question")
+                    with self.office.writing():
+                        ask(self.mic.time(now))
+                receipt = self.mic.answer(actor, key, form, now, propose=ask)
+                receipt["ask"] = self.office.db.execute("SELECT id FROM peer_asks WHERE source=?", (key,)).fetchone()[0]
+                return receipt
 
     def call(self, name, args):
         operator = name == "lane_operator"
@@ -183,10 +234,14 @@ async def page(worker, workspace, port):
         try:
             now = int(worker.clock())
             message = next(worker.mic.pages(now), None)
+            if not message:
+                message = next(worker.peers.pages(now), None)
             if message:
                 with db:
                     db.execute("UPDATE notifications SET tried=? WHERE id=?", (now, message["id"]))
-                ack = await deliver(workspace, port, NAME, binding(message["host"]),
+                key = (ledger_binding(message["host"]) if message["kind"].startswith("agreement_") else
+                       binding(message["host"], message["kind"] == "peer"))
+                ack = await deliver(workspace, port, NAME, key,
                                     message["id"], "live_radio_" + message["kind"])
                 if ack:
                     with db:

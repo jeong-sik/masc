@@ -3,6 +3,7 @@
 import asyncio
 from dataclasses import dataclass
 import hashlib
+import os
 from pathlib import Path
 import tempfile
 
@@ -41,7 +42,9 @@ class Recording:
         target = folder / (token(key) + ".mp3")
         with tempfile.TemporaryDirectory(dir=folder) as tmp:
             part = Path(tmp) / "one.mp3"
-            part.write_bytes(self.body)
+            with part.open("xb") as stream:
+                os.fchmod(stream.fileno(), 0o600)
+                stream.write(self.body)
             part.replace(target)
 
 
@@ -57,6 +60,10 @@ class Voice:
         async with asyncio.timeout(45):
             wav = await pipe(self.speak, words.encode())
             audio = await pipe(self.encode, wav)
+        return self.check(audio)
+
+    @staticmethod
+    def check(audio):
         # 64 kbit/s CBR at 24 kHz. MPEG-2 Layer III frames span 24 ms.
         if (not audio or len(audio) % 192
                 or any(audio[i:i+2] != b"\xff\xf3" or audio[i+2] & 0xfe != 0x84

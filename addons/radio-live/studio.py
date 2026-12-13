@@ -1,0 +1,230 @@
+#!/usr/bin/env python3
+"""Run the clock and the real microphone independently of every listener."""
+
+import argparse
+import asyncio
+import contextlib
+from datetime import datetime
+import logging
+import os
+from pathlib import Path
+import signal
+import sqlite3
+import sys
+import time
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from air_link import Link, cue
+from exchange import directory
+from journal import Journal
+from radio_plan import KST, SLOT, Plan, slot
+from selection import Library
+from speech_service import Voices
+from stage import Stage, exclusive
+
+LOG = logging.getLogger("studio")
+# The DJ has one present-tense question, at most until this show's end.
+REPLY_WINDOW = 300
+VOICE_LEAD = 25
+NEXT_BREAK = 175
+
+
+class Studio:
+    def __init__(self, stage, journal, library, voices):
+        if stage.mode != journal.mode:
+            raise ValueError("Live and rehearsal cannot share an archive")
+        self.stage = stage
+        self.j = journal
+        self.library = library
+        self.voices = voices
+        self.link = Link(journal, stage.plan, stage.folder, library)
+        self.plan = stage.plan
+        self.on = None
+        self.pending = None
+        self.answer = None
+        self.render = None
+        self.retry = 0
+        self.latest = 0
+        self.show = None
+        self.signed_off = False
+        self.clock = stage.clock
+
+    def begin(self, now):
+        self.stage.close()
+        self.j.interrupted(now)
+        self.link.send(now, None)
+        self.j.note(now, "studio_open")
+
+    def cancel(self, reason):
+        pending, task = self.pending, self.render
+        self.pending = self.answer = self.render = None
+        if task:
+            task.cancel()
+            task.add_done_callback(lambda job: None if job.cancelled() else job.exception())
+        if pending:
+            try:
+                self.stage.close()
+            finally:
+                self.j.cancel(pending["ticket"], self.clock(), reason)
+        elif self.stage.call:
+            self.stage.close()
+
+    def cut(self, reason):
+        item, self.on = self.on, None
+        now = self.clock()
+        self.link.send(now, None)
+        if item:
+            self.j.cut(item["ticket"], now, reason)
+        self.cancel(reason)
+
+    def question(self, now, start):
+        recent = self.j.conversation(now)
+        remaining = start + SLOT - max(now, self.on["until"] if self.on else now)
+        songs = self.library.choices(previous=self.j.recent(now), requests=self.j.requests(now),
+                                     blocked=set(), remaining=remaining - 65)
+        closing = not songs and remaining < 160
+        formats = ["close"] if closing else ["play"] if songs else ["talk"]
+        instruction = (
+            "지금 방송에서 직접 할 말만. 이번 주제의 구체적인 장면이나 질문에 자기 생각을 보태고 농담은 자연스러울 때만. "
+            "직전 멘트와 연결하되 반복·가상 사연·가상 패널은 금지. 사실을 꾸며내지 마세요. "
+            "실제 요청은 requests 수로만 표시. 지금 방송에 맞으면 신청곡을 살려요. "
+            "play는 story 100~160자에 {song} 한 번, listen_for 30~60자로 구체적인 감상 포인트. "
+            "곡은 이 소개가 끝나야 시작합니다. talk는 짧은 이야기, close는 논의 결과와 열린 질문, 인사입니다.")
+        return {"allow": formats, "opening": not recent, "kst": datetime.fromtimestamp(now, KST).strftime("%m월 %d일 %H시 %M분"),
+                "recent": recent, "reactions": self.j.votes(now), "songs": songs, "direction": instruction}
+
+    def ask(self, now, start):
+        if self.signed_off or now < self.retry or self.pending or not self.stage.offered(start):
+            return
+        if self.on and (self.on["kind"] != "song" or self.on["until"] - now > NEXT_BREAK):
+            return
+        if start + SLOT - now < 12:
+            return
+        context = self.question(now, start)
+        call = self.stage.open(context, seconds=REPLY_WINDOW, expected_start=start)
+        self.pending = call
+        self.j.begin(call, self.plan.brief(start))
+        LOG.info("microphone %s %s requested=%d", call["host"], context["allow"],
+                 sum(row["requests"] for row in context["songs"]))
+
+    def advance(self, now):
+        item = self.on
+        if not item or now < item["until"]:
+            return
+        key = item["ticket"]
+        if item["kind"] == "song":
+            self.j.end_music(key, now)
+            self.on = None
+        else:
+            song = self.library.songs.get(item["song"]) if item["song"] else None
+            self.j.finish(key, now, song)
+            self.on = None
+            if song:
+                self.on = cue(self.stage.mode, key, "song", now, song.seconds, item["host"],
+                              item["invitation"], item["speaker"], item["words"], song)
+                LOG.info("song %s %s for %ds", song.artist, song.title, song.seconds)
+
+    def take(self, now):
+        if not self.pending:
+            return
+        if not self.stage.authorized():
+            self.cancel("microphone_closed")
+            return
+        if self.answer is None:
+            reply = self.stage.receive()
+            if reply is None:
+                return
+            self.j.submit(reply)
+            self.answer = reply
+            LOG.info("answer %s %s after %.1fs", reply["host"], reply["kind"], now-reply["issued"])
+        if self.render is None:
+            if self.on and self.on["until"] - now > VOICE_LEAD:
+                return
+            self.render = asyncio.create_task(self.voices.produce(self.answer["host"], self.answer["words"]))
+        if not self.render.done() or self.on:
+            return
+        recording = self.render.result()
+        reply = self.answer
+        key, host = reply["ticket"], reply["host"]
+        song = self.library.songs[reply["next"]["id"]] if reply["next"] else None
+        if not self.stage.authorized() or self.stage.receive() != reply:
+            self.cancel("consent_changed")
+            return
+        now = self.clock()
+        if now + recording.seconds + (song.seconds if song else 0) + 1 >= reply["start"] + SLOT:
+            self.cancel("outside_programme")
+            return
+        recording.save(self.j.audio, key)
+        if not self.stage.authorized():
+            self.cancel("late_render")
+            return
+        now = self.clock()
+        self.j.announce(key, now, recording.seconds, recording.digest, len(recording.body))
+        self.on = cue(self.stage.mode, key, "voice", now, recording.seconds, host,
+                      reply["invitation"], host, reply["words"], song, recording)
+        self.pending = self.answer = self.render = None
+        self.stage.close()
+        self.signed_off = reply["kind"] == "close"
+        self.j.note(now, "voice_" + self.voices.provider, key)
+        LOG.info("voice %s %s %.1fs", host, self.voices.provider, recording.seconds)
+
+    def tick(self):
+        now = self.clock()
+        start = slot(now)
+        if now < self.latest:
+            self.cut("wall_clock_rollback")
+            return
+        self.latest = now
+        if start != self.show:
+            self.cut("programme_change")
+            self.show, self.signed_off = start, False
+        if self.on:
+            host = self.stage.offered(start)
+            if not host or host["invitation"] != self.on["invitation"] or host["host"] != self.on["host"]:
+                self.cut("booking_withdrawn")
+            else:
+                self.advance(now)
+        self.take(now)
+        self.link.send(self.clock(), self.on)
+        self.ask(now, start)
+
+    async def run(self):
+        self.begin(self.clock())
+        try:
+            while True:
+                try:
+                    self.tick()
+                except (OSError, ValueError, sqlite3.Error, KeyError, TypeError, RecursionError) as exc:
+                    LOG.warning("turn unavailable %s", type(exc).__name__)
+                    self.cancel("turn_unavailable")
+                    self.retry = self.clock() + 3
+                    if self.on and self.clock() >= self.on["until"]:
+                        self.cut("clock_expired")
+                await asyncio.sleep(.25)
+        finally:
+            self.cut("studio_closed")
+            self.stage.close()
+
+
+async def run(args):
+    home = directory(args.home)
+    folder = directory(home / "exchange")
+    loop = asyncio.get_running_loop()
+    loop.add_signal_handler(signal.SIGTERM, asyncio.current_task().cancel)
+    with exclusive(folder), contextlib.closing(Journal(directory(home / "records"), args.mode)) as journal:
+        stage = Stage(folder, Plan.load(), args.mode)
+        voices = Voices(home, args.ffmpeg, key=os.environ.pop("ELEVENLABS_API_KEY", None))
+        await Studio(stage, journal, Library(), voices).run()
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--home", type=Path, required=True)
+    parser.add_argument("--mode", required=True, choices=("rehearsal","live"))
+    parser.add_argument("--ffmpeg", type=Path, required=True)
+    logging.basicConfig(format="%(asctime)s %(message)s", level=logging.INFO)
+    with contextlib.suppress(asyncio.CancelledError):
+        asyncio.run(run(parser.parse_args()))

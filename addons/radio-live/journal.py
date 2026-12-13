@@ -46,6 +46,8 @@ class Journal:
           CREATE TABLE IF NOT EXISTS feedback(
             id TEXT PRIMARY KEY, start INTEGER NOT NULL, at REAL NOT NULL, vote TEXT NOT NULL);
           CREATE INDEX IF NOT EXISTS by_vote ON feedback(start,vote);
+          CREATE TABLE IF NOT EXISTS play_receipts(
+            id TEXT PRIMARY KEY, ticket TEXT NOT NULL REFERENCES music(ticket), outcome TEXT NOT NULL);
           CREATE TABLE IF NOT EXISTS transitions(
             seq INTEGER PRIMARY KEY, at REAL NOT NULL, start INTEGER NOT NULL,
             ticket TEXT, action TEXT NOT NULL);
@@ -219,15 +221,24 @@ class Journal:
                 if tuple(prior) != (start, choice):
                     raise ValueError("Vote identifier already used")
 
-    def report(self, now, key, outcome):
+    def report(self, now, key, outcome, receipt=None):
         if outcome not in ("started", "unavailable"):
             raise ValueError("Unknown playback result")
         with self.db:
-            self.db.execute("""UPDATE music SET starts=starts+?,failures=failures+?
+            if receipt:
+                seen = self.db.execute("SELECT ticket,outcome FROM play_receipts WHERE id=?", (token(receipt),)).fetchone()
+                if seen:
+                    if tuple(seen) != (key, outcome):
+                        raise ValueError("Playback receipt already used")
+                    return True
+            row = self.db.execute("""UPDATE music SET starts=starts+?,failures=failures+?
                                WHERE ticket=? AND start=? AND placed<=? AND until>? AND until<=start+?
                                AND ticket IN (SELECT ticket FROM active_music)""",
                             (int(outcome == "started"), int(outcome == "unavailable"),
                              token(key), slot(now), now, now, SLOT))
+            if receipt and row.rowcount:
+                self.db.execute("INSERT INTO play_receipts VALUES(?,?,?)", (token(receipt), key, outcome))
+            return bool(row.rowcount)
 
     def requests(self, now):
         return dict(self.db.execute("""SELECT selection,count(*) FROM choices WHERE start<=? AND (? - start) % ? = 0

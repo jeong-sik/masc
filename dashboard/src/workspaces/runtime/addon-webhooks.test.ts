@@ -987,7 +987,12 @@ describe('AddonWebhooksPanel and KeeperWebhooksCard UI flows', () => {
     expect(posted).toHaveLength(1)
     expect(posted[0]?.installation_id).toBe('signal-hub')
     expect(posted[0]?.binding_id).toBe('udp-in')
-    expect(view.getByTestId('webhook-poke-receipt-udp-in').textContent).toContain('evt-poke-42')
+    const receiptRow = view.getByTestId('webhook-poke-receipt-udp-in')
+    expect(receiptRow.textContent).toContain('evt-poke-42')
+    expect(receiptRow.textContent).toContain('신호 접수')
+    const activityPath = '#/keepers?view=connectors&installation=signal-hub&binding=udp-in'
+    expect(receiptRow.querySelector('a')?.getAttribute('href')).toBe(activityPath)
+    expect(view.getByRole('link', { name: 'udp-in 활동 보기' }).getAttribute('href')).toBe(activityPath)
     await act(async () => { fireEvent.submit(view.getByTestId('webhook-poke-form-udp-in')) })
     expect(posted).toHaveLength(2)
     expect(view.queryByTestId('webhook-poke-receipt-udp-in')).toBeNull()

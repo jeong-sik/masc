@@ -19,6 +19,7 @@ import {
 import type { ViewProvenance } from '../core/observer'
 import type { WorkspaceId } from '../workspaces/types'
 import {
+  CONNECTOR_VIEW, connectorTimelinePath,
   entityPath,
   KEEPER_ENTITY_TABS,
   keeperPath,
@@ -84,11 +85,10 @@ export interface ResolvedRoute {
 export { KEEPER_ENTITY_TABS, type KeeperEntityTab }
 
 // Keep this a query on the fleet. /keepers/connectors is a valid Keeper.
-const connectorView = 'connectors'
 export const KEEPER_TIMELINE = {
-  id: connectorView,
+  id: CONNECTOR_VIEW,
   label: '커넥터 타임라인',
-  path: routeAddress({ path: ROUTE.keepers, query: { view: connectorView } }),
+  path: connectorTimelinePath(),
   access: 'admin',
 } as const
 

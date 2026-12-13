@@ -294,9 +294,9 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     expect(nav.queryByText('Storage · 공유 폴더')).toBeNull()
     expect(nav.queryAllByRole('button')).toHaveLength(0)
 
-    // Flow compare links OAuth card to #/keepers
-    const flow = within(view.getByTestId('connectors-flow-compare'))
-    expect(flow.getByRole('link', { name: '이동 →' }).getAttribute('href')).toBe(`#${ROUTE.keepers}`)
+    const links = within(view.getByRole('navigation', { name: '연결 바로가기' }))
+    expect(links.getByRole('link', { name: 'Keeper 외부 도구' }).getAttribute('href')).toBe(`#${ROUTE.keepers}`)
+    expect(links.queryByRole('link', { name: /활동|Webhook/ })).toBeNull()
   })
 
   it('renders admin view with connectorsTab above storageTab, switches all 4 messenger tabs, and syncs URL query', async () => {
@@ -365,11 +365,21 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     expect(telegramTab.textContent).toContain('봇 토큰 미설정')
     expect(imessageTab.textContent).toContain('macOS 전용 · 꺼짐')
 
+    const links = within(view.getByRole('navigation', { name: '연결 바로가기' }))
+    expect(links.getByRole('link', { name: 'Slack 활동' }).getAttribute('href'))
+      .toBe('#/keepers?view=connectors&service=slack&keeper=sangsu')
+    expect(links.getByRole('link', { name: 'Webhook·기기 연결' }).getAttribute('href'))
+      .toBe('#/lanes?view=patchbay&triggers=wizard')
+    expect(links.getByRole('link', { name: 'Keeper 외부 도구' }).getAttribute('href'))
+      .toBe('#/keepers/sangsu/config?section=oauth')
+
     // Switch to Discord -> updates active panel & preserves keeper query
     fireEvent.click(discordTab)
     expect(discordTab.getAttribute('aria-selected')).toBe('true')
     expect(view.getByTestId('connector-detail-discord')).toBeTruthy()
     expect(onNavigate).toHaveBeenCalledWith('/settings/connectors?connector=discord&keeper=sangsu')
+    expect(links.getByRole('link', { name: 'Discord 활동' }).getAttribute('href'))
+      .toBe('#/keepers?view=connectors&service=discord&keeper=sangsu')
 
     // Switch to Telegram & iMessage
     fireEvent.click(telegramTab)

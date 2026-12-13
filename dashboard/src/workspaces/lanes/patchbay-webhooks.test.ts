@@ -539,7 +539,7 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     `)
 
     const pokeBtn = view.getByTestId('pb-canvas-poke-webhook-gh-pr')
-    expect(pokeBtn.textContent).toContain('지금 찌르기')
+    expect(pokeBtn.textContent).toContain('테스트 신호 보내기')
     await act(async () => {
       fireEvent.click(pokeBtn)
     })
@@ -839,6 +839,8 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     // Disabled patch surfaces honest warn guidance instead of claiming live delivery.
     expect(view.getByTestId('pb-wiz-wire-status').getAttribute('data-tone')).toBe('warn')
     expect(view.getByTestId('pb-wiz-wire-status').textContent).toContain('현재 패치가 꺼져')
+    expect(view.getByRole('link', { name: /이 연결의 타임라인/ }).getAttribute('href'))
+      .toBe('#/keepers?view=connectors&installation=webhook-hub&binding=alert-discord')
     expect(view.getByTestId('pb-trigger-wizard-done').textContent).toContain('서명 키 등록이 필요합니다')
     expect(view.getByTestId('pb-trigger-wizard-done').textContent).toContain('temporary keystore lock')
 

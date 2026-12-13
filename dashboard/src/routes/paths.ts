@@ -173,6 +173,44 @@ export function keeperPath(name: string, tab: KeeperEntityTab): string {
   return `${ROUTE.keepers}/${encodeURIComponent(name)}/${tab}`
 }
 
+export const CONNECTOR_VIEW = 'connectors'
+
+export type ConnectorTimelineTarget =
+  | { kind: 'service'; service: string; keeper?: string }
+  | { kind: 'tools'; keeper: string }
+  | { kind: 'webhook'; installation: string; binding?: string }
+  | { kind: 'patch'; id: string }
+
+/** Only record identifiers travel between the settings and timeline routes. */
+export function connectorTimelinePath(target?: ConnectorTimelineTarget): string {
+  const params = new URLSearchParams({ view: CONNECTOR_VIEW })
+  switch (target?.kind) {
+    case 'service':
+      params.set('service', target.service)
+      if (target.keeper) params.set('keeper', target.keeper)
+      break
+    case 'tools':
+      params.set('tools', target.keeper)
+      break
+    case 'webhook':
+      params.set('installation', target.installation)
+      if (target.binding) params.set('binding', target.binding)
+      break
+    case 'patch':
+      params.set('patch', target.id)
+      break
+  }
+  return `${ROUTE.keepers}?${params}`
+}
+
+export function connectorTimelineTarget(query: Readonly<Record<string, string>>): ConnectorTimelineTarget | undefined {
+  if (query.installation) return { kind: 'webhook', installation: query.installation, binding: query.binding }
+  if (query.patch) return { kind: 'patch', id: query.patch }
+  if (query.tools) return { kind: 'tools', keeper: query.tools }
+  if (query.service) return { kind: 'service', service: query.service, keeper: query.keeper }
+  return undefined
+}
+
 export function keeperToolsPath(keeper: string, provider?: string): string {
   const params = new URLSearchParams({ section: 'oauth' })
   if (provider) params.set('provider', provider)

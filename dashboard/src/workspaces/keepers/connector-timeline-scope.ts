@@ -7,6 +7,7 @@ export const scopeGroups = {
   tenant: '워크스페이스 · 서버',
   project: '프로젝트',
   installation: 'Webhook 설치',
+  binding: 'Webhook 연결',
   task: 'Task',
   patch: '패치',
 } as const
@@ -20,12 +21,22 @@ export interface ActivityScope {
 
 // A human-readable name isn't an identity. In particular T1, T10 and a
 // server on another provider called T1 must stay independent of fuzzy search.
-export function activityScope(group: ActivityScope['group'], label: string, service?: string): ActivityScope {
+export function activityScope(group: Exclude<ActivityScope['group'], 'binding'>, label: string, service?: string): ActivityScope {
   return { group, label, service, key: JSON.stringify([group, service, label]) }
 }
 
+export function webhookScope(installation: string, binding?: string | null): ActivityScope {
+  return binding
+    ? { group: 'binding', key: JSON.stringify(['binding', installation, binding]), label: installation + ' / ' + binding }
+    : activityScope('installation', installation)
+}
+
 export function receiptScopes(receipt: Receipt): ActivityScope[] {
-  if (receipt.service === 'webhook') return [activityScope('installation', receipt.installation)]
+  if (receipt.service === 'webhook') {
+    const scopes = [webhookScope(receipt.installation)]
+    if (receipt.label) scopes.push(webhookScope(receipt.installation, receipt.label))
+    return scopes
+  }
   return receipt.tenantId ? [activityScope('tenant', receipt.tenantId, receipt.service)] : []
 }
 

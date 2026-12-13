@@ -7,6 +7,7 @@ import { resetObserverStateForTests } from '../../core/observer'
 import { observedLoading, observedValue, resourceCache } from '../../core/resource-cache'
 import { releaseAllViewStreams } from '../../core/view-stream-slot'
 import { currentRoute, resetRouterForTests } from '../../routes/router'
+import { connectorTimelinePath } from '../../routes/paths'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { KeepersWorkspace } from './index'
 import { loadKeeperRosterSource, readKeeperRosterSources } from './keepers-api'
@@ -439,6 +440,47 @@ describe('Keeper workspace connector timeline', () => {
     expect(patchbay).toHaveBeenCalledTimes(2)
   })
 
+  it('opens only the selected installation and binding even when its first receipt is on an older page', async () => {
+    const target = { kind: 'webhook', installation: 'show + blue', binding: 'review' } as const
+    const activity = vi.fn((url: URL) => url.searchParams.has('before')
+      ? activityPage([{ ...hook, id: 'e'.repeat(64), ts: 100, installation: target.installation, label: 'review', http_status: 204 }])
+      : activityPage([
+          { ...hook, label: 'review', installation: 'other' },
+          { ...hook, id: 'd'.repeat(64), ts: 200, label: 'review-2', installation: target.installation },
+        ], 'd'.repeat(64)))
+    network({ roster: [], activity })
+    resetRouterForTests(connectorTimelinePath(target))
+    const view = render(html`<${route} />`)
+    const more = await view.findByRole('button', { name: '이전 수발신 더 보기' })
+    expect(view.queryByRole('article')).toBeNull()
+    expect(view.getByRole('button', { name: 'Webhook 연결 · show + blue / review 필터 해제' })).toBeTruthy()
+    fireEvent.click(more)
+    await view.findByText('HTTP 204')
+    expect(view.getAllByRole('article')).toHaveLength(1)
+    fireEvent.click(view.getByRole('button', { name: '필터 초기화' }))
+    await waitFor(() => expect(view.getAllByRole('article')).toHaveLength(3))
+    expect(activity).toHaveBeenCalledTimes(2)
+  })
+
+  it('changes between a messenger and Keeper tool history without restarting either source', async () => {
+    const activity = vi.fn(() => activityPage([incoming, hook]))
+    const { calls } = network({ activity })
+    const messenger = connectorTimelinePath({ kind: 'service', service: 'slack', keeper: 'unattached' })
+    resetRouterForTests(messenger)
+    const view = render(html`<${route} />`)
+    const settings = await view.findByRole('link', { name: 'Slack · unattached 메신저 설정' })
+    expect(settings.getAttribute('href')).toBe('#/settings/connectors?connector=slack&keeper=unattached')
+    await waitFor(() => expect(calls).toHaveLength(3))
+    expect(view.getAllByRole('article')).toHaveLength(1)
+    act(() => resetRouterForTests(connectorTimelinePath({ kind: 'tools', keeper: 'studio' })))
+    await view.findByText('#1 · studio revision')
+    expect(view.getAllByRole('article')).toHaveLength(1)
+    expect(view.getByRole('link', { name: 'GitHub · studio 도구 설정' }).getAttribute('href'))
+      .toBe('#/keepers/studio/config?section=oauth&provider=github')
+    expect(activity).toHaveBeenCalledTimes(1)
+    expect(calls).toHaveLength(3)
+  })
+
   it('links only webhook receipts to their own installation, independent of Keeper and binding', async () => {
     const activity = vi.fn(() => activityPage([
       incoming,
@@ -453,7 +495,9 @@ describe('Keeper workspace connector timeline', () => {
     await view.findByText('HTTP 202')
     expect(link('radio-live').getAttribute('href')).toBe('#/lanes/addons/radio-live?view=settings')
     expect(link('builds').getAttribute('href')).toBe('#/lanes/addons/builds?view=settings')
-    expect(view.getByText('#product-reviews').closest('article')?.querySelector('a')).toBeNull()
+    const conversation = view.getByText('#product-reviews').closest('article')
+    expect(conversation?.querySelector('a[href*="/lanes/addons"]')).toBeNull()
+    expect(conversation?.querySelector('a')?.getAttribute('href')).toBe('#/settings/connectors?connector=slack&keeper=unattached')
     fireEvent.click(view.getByRole('button', { name: '수신' }))
     await waitFor(() => expect(view.queryByText('HTTP 202')).toBeNull())
     expect(link('radio-live').getAttribute('href')).toBe('#/lanes/addons/radio-live?view=settings')

@@ -15,6 +15,7 @@ import {
   authSession,
   canAccessAdmin,
   canAccessMemberWorkspace,
+  canManageWorkspaceContent,
   currentSessionEpoch,
   isEpochCurrent,
   sessionEpoch,
@@ -22,7 +23,7 @@ import {
 import { resourceCache } from '../../core/resource-cache'
 import { html } from '../../lib/html'
 import { focusNavigationControl } from '../../lib/keyboard'
-import { ROUTE, settingsConnectorsPath } from '../../routes/paths'
+import { connectorTimelinePath, keeperToolsPath, patchbayTriggersPath, ROUTE, settingsConnectorsPath } from '../../routes/paths'
 import { useStreamRefresh } from '../provider-credentials/stream-refresh'
 import { DiscordConnectorSection, isDiscordDisabled } from './connector-discord-section'
 import { isSimpleConnectorDisabled, SimpleConnectorSection } from './connector-simple-section'
@@ -469,32 +470,19 @@ export function ConnectorsPanel({
         </div>
       `}
 
-      <div className="flow-compare" data-testid="connectors-flow-compare">
-        <div className="flow-box is-here">
-          <div className="wka-h">
-            <strong>이 화면 · 메신저 커넥터 (대화방 연결)</strong>
-            <span className="kp-pill" data-tone="info">현재 위치</span>
-          </div>
-          <div className="flow-diagram">
-            <span className="flow-node">Slack · Discord 채팅방</span>
-            <span className="flow-arrow" aria-hidden="true">⇄ 대화 · 승인 ⇄</span>
-            <span className="flow-node">Keeper</span>
-          </div>
-          <span className="conn-muted">사람이 채팅방에서 Keeper에게 말을 걸고 답변을 받습니다.</span>
-        </div>
-        <div className="flow-box">
-          <div className="wka-h">
-            <strong>Keeper 설정 → OAuth 연결 (외부 도구용)</strong>
-            <a className="btn-ghost btn-sm" href=${`#${ROUTE.keepers}`}>이동 →</a>
-          </div>
-          <div className="flow-diagram">
-            <span className="flow-node">Keeper</span>
-            <span className="flow-arrow" aria-hidden="true">── 도구 호출 ─▶</span>
-            <span className="flow-node">GitHub · Slack API</span>
-          </div>
-          <span className="conn-muted">Keeper가 작업 도중 외부 서비스의 데이터를 읽거나 검색합니다.</span>
-        </div>
-      </div>
+      <nav className="conn-shortcuts" aria-label="연결 바로가기">
+        <span>대화방에서 Keeper와 메시지를 주고받습니다.</span>
+        ${canAdmin && html`
+          <a href=${'#' + connectorTimelinePath({ kind: 'service', service: activeTile.id, keeper: preselectedKeeper })}>
+            ${activeTile.displayName} 활동
+          </a>
+        `}
+        ${canManageWorkspaceContent(session) && html`
+          <a href=${'#' + patchbayTriggersPath()}>Webhook·기기 연결</a>
+        `}
+        <a href=${'#' + (preselectedKeeper && keeperNames.includes(preselectedKeeper)
+          ? keeperToolsPath(preselectedKeeper) : ROUTE.keepers)}>Keeper 외부 도구</a>
+      </nav>
 
       <div
         className="conn-strip"

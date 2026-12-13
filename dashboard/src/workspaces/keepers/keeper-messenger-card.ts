@@ -14,7 +14,7 @@ import { authSession, canAccessAdmin, canAccessMemberWorkspace } from '../../cor
 import { RETAINED_VALUE_NOTE } from '../../core/resource-cache'
 import { html } from '../../lib/html'
 import { readFailureMessage } from '../../lib/read-failure'
-import { settingsConnectorsPath } from '../../routes/paths'
+import { connectorTimelinePath, settingsConnectorsPath } from '../../routes/paths'
 import {
   channelBindingsFailure,
   channelsOf,
@@ -179,6 +179,11 @@ export function KeeperMessengerCard({ keeperName }: KeeperMessengerCardProps): R
                         <div className="ap-service-note">${describeChannelBinding(ch)}</div>
                       </div>
                       <div className="ap-service-actions">
+                        ${canAccessAdmin(authSession.value) && html`
+                          <a className="btn-ghost btn-sm"
+                            href=${'#' + connectorTimelinePath({ kind: 'service', service: ch.connectorId, keeper: keeperName })}
+                            aria-label=${ch.displayName + ' 활동 보기'}>활동 보기</a>
+                        `}
                         <a
                           className="btn-ghost btn-sm"
                           href=${`#${settingsConnectorsPath({ connector: ch.connectorId, keeper: keeperName })}`}

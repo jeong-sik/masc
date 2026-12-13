@@ -8,6 +8,7 @@
  */
 
 import { html } from '../../lib/html'
+import { connectorTimelinePath } from '../../routes/paths'
 import {
   useCallback,
   useEffect,
@@ -3198,6 +3199,11 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
         `}
       </div>
 
+      <a className="pb-wiz-history"
+        href=${'#' + connectorTimelinePath({ kind: 'webhook', installation: completion.installationId, binding: completion.bindingId })}>
+        이 연결의 타임라인 열기 →
+      </a>
+
       ${completion.direction === 'inbound' && completion.keyProvisioned && html`
         <span id="pb-wiz-test-note" className="pb-wiz-hint">
           테스트 신호도 활성 패치에 전달되며 연결된 Keeper가 작업을 시작할 수 있습니다.
@@ -3294,7 +3300,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
                   onOpenAdvancedTab('logs')
                 }}
               >
-                실시간 로그 탭 →
+                수발신 기록 →
               </button>
             `}
           </div>

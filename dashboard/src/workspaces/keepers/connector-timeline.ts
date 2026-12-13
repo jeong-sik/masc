@@ -3,10 +3,11 @@ import {
   type ChangeEvent, type ReactNode,
 } from 'react'
 import {
-  ArrowDownLeft, ArrowUpRight, ArrowDownWideNarrow, Cable, Check, ChevronDown, Clock3, Copy, FileCode2, Layers3, List, ListFilter, PanelsTopLeft, Search, Users, Webhook, Wrench, X,
+  ArrowDownLeft, ArrowUpRight, ArrowDownWideNarrow, Cable, Check, ChevronDown, Clock3, Copy, FileCode2, Layers3, List, ListFilter, PanelsTopLeft, Search, Settings2, Users, Webhook, Wrench, X,
 } from 'lucide-react'
 import { html } from '../../lib/html'
-import { addonSettingsPath, entityPath, patchbayPath, ROUTE } from '../../routes/paths'
+import { addonSettingsPath, entityPath, keeperToolsPath, patchbayPath, ROUTE, settingsConnectorsPath, type ConnectorTimelineTarget } from '../../routes/paths'
+import { isOperatorKeeper } from './keeper-access'
 import { IdentityMark } from '../../components/common/identity-mark'
 import {
   ACTIVITY_DETAIL_LABELS,
@@ -14,6 +15,7 @@ import {
   type WebhookReceiptEvidence,
 } from './external-activity'
 import { calendarDay, receiptStatus, rowKeeper, timelineOptions, type TimelineOutcome, type TimelineCall, type TimelineRow, type TimelineFilters, type TimelineSource } from './connector-timeline-model'
+import { activityScope, webhookScope, type ActivityScope } from './connector-timeline-scope'
 import { HourPicker, hourLabel, scopeIcons, scopeIndex, scopeName, ScopePicker } from './connector-timeline-facets'
 import './connector-timeline.css'
 
@@ -39,6 +41,7 @@ const dateLabel = new Intl.DateTimeFormat('ko-KR', { year: 'numeric', month: 'lo
 const clock = new Intl.DateTimeFormat('ko-KR', { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' })
 type RenderResult = (row: TimelineCall) => ReactNode
 interface TimelineProps {
+  readonly target?: ConnectorTimelineTarget
   readonly sources: readonly TimelineSource[]
   readonly rows: readonly TimelineRow[]
   readonly renderResult: RenderResult
@@ -143,6 +146,22 @@ function toggle(items: readonly string[] = [], id: string) {
 
 type Panel = 'keepers' | 'services' | 'scopes' | 'date'
 const empty: TimelineFilters = {}
+
+// Keep a link's exact selection visible while its first matching page is
+// loading, and when it has no matches in the current history window.
+function timelineEntry(target?: ConnectorTimelineTarget): { filters: TimelineFilters; scope?: ActivityScope } {
+  switch (target?.kind) {
+    case 'service': return { filters: { services: [target.service], keepers: target.keeper ? [target.keeper] : [] } }
+    case 'tools': return { filters: { flow: 'tool', keepers: [target.keeper] } }
+    case 'patch':
+    case 'webhook': {
+      const scope = target.kind === 'patch' ? activityScope('patch', target.id) : webhookScope(target.installation, target.binding)
+      return { scope, filters: { scopes: [scope.key] } }
+    }
+    default: return { filters: empty }
+  }
+}
+
 const batch = 12
 
 function useExpandedRows() {
@@ -156,9 +175,10 @@ function useExpandedRows() {
   return [openRows, toggleRow] as const
 }
 
-export function ConnectorTimeline({ sources, rows, renderResult, notice, busy, incomplete, moreReceipts, sourcesReady,
+export function ConnectorTimeline({ target, sources, rows, renderResult, notice, busy, incomplete, moreReceipts, sourcesReady,
   actions, onKeeper, onService, onSelection, onFilter }: TimelineProps) {
-  const [filters, setFilters] = useState<TimelineFilters>(empty)
+  const [entry] = useState(() => timelineEntry(target))
+  const [filters, setFilters] = useState<TimelineFilters>(entry.filters)
   const [panel, setPanel] = useState<Panel | null>(null)
   const [needle, setNeedle] = useState('')
   const [limit, setLimit] = useState(batch)
@@ -254,7 +274,11 @@ export function ConnectorTimeline({ sources, rows, renderResult, notice, busy, i
     onSelection?.({ keepers: filters.keepers, services: filters.services })
   }, [filters.keepers, filters.services, onSelection])
   const later = useDeferredValue(filters)
-  const scopes = useMemo(() => scopeIndex(rows), [rows])
+  const scopes = useMemo(() => {
+    const index = scopeIndex(rows)
+    if (entry.scope && !index.has(entry.scope.key)) index.set(entry.scope.key, { scope: entry.scope, count: 0 })
+    return index
+  }, [rows, entry])
   const { results, counts, tools, total, directions, hours } = useMemo(() => timelineOptions(rows, later), [rows, later])
   const shown = useMemo(() => results.slice(0, limit), [results, limit])
   const lastChoice = useRef({ later, compact, openTools })
@@ -301,7 +325,7 @@ export function ConnectorTimeline({ sources, rows, renderResult, notice, busy, i
     && (!filters.outcome || ['succeeded', 'failed', 'unsettled'].includes(filters.outcome))
     && (!filters.scopes?.length || filters.scopes.some(key => {
       const group = scopes.get(key)?.scope.group
-      return group === 'tenant' || group === 'installation'
+      return group === 'tenant' || group === 'installation' || group === 'binding'
     }))
   const reversedDates = filters.from && filters.to && filters.from > filters.to
   const active = filters.flow || filters.keepers?.length || filters.services?.length || filters.scopes?.length || hasDates || hasHour || !!filters.outcome
@@ -442,6 +466,10 @@ export function ConnectorTimeline({ sources, rows, renderResult, notice, busy, i
           const keeper = rowKeeper(row)
           const receipt = row.flow === 'in' || row.flow === 'out' ? row.receipt : null
           const label = connection.providerLabel
+          const settings = row.flow === 'tool' && isOperatorKeeper(row.source.ownership)
+            ? keeperToolsPath(row.source.name, connection.providerId)
+            : receipt && receipt.service !== 'webhook'
+              ? settingsConnectorsPath({ connector: receipt.service, keeper: receipt.keeper }) : null
           const state = row.flow === 'tool'
             ? switches.get(row.entry.keeper)?.find(c => c.providerId === connection.providerId)?.state : null
           const status = receipt ? receiptStatus[receipt.state] : row.flow === 'patch' ? row.status : outcomes[outcome]
@@ -472,13 +500,11 @@ export function ConnectorTimeline({ sources, rows, renderResult, notice, busy, i
                   <button className="ct-ref" type="button" key=${scope.key} aria-label=${scopeName(scope, services) + ' 범위만 보기'}
                     title=${scopeName(scope, services) + ' 범위만 보기'}
                     onClick=${() => patch({ scopes: [scope.key] })}>
-                    <${scopeIcons[scope.group]} size=${14} aria-hidden="true" /><bdi>${scope.label}</bdi>
+                    ${scope.group !== 'binding' && html`<${scopeIcons[scope.group]} size=${14} aria-hidden="true" />`}
+                    <bdi>${scope.group === 'binding' ? receipt?.label : scope.label}</bdi>
                   </button>`)}
-                ${receipt?.label && html`
-                  <span className="ct-destination">
-                    ${receipt.service === 'webhook' ? html`<bdi>${receipt.label}</bdi>`
-                      : html`<bdi>#${receipt.label}</bdi>`}
-                  </span>`}
+                ${receipt?.label && receipt.service !== 'webhook' && html`
+                  <span className="ct-destination"><bdi>#${receipt.label}</bdi></span>`}
                 ${row.flow === 'patch' && html`<bdi className="ct-destination">${row.cableId}</bdi>`}
                 ${outcome !== 'signal' && html`<span className="ct-outcome" data-state=${outcome}>${status}</span>`}
                 ${row.flow === 'patch' && (row.patch.kind === 'stored'
@@ -509,6 +535,11 @@ export function ConnectorTimeline({ sources, rows, renderResult, notice, busy, i
                 ${compact && row.flow === 'tool' && html`
                   <button type="button" className="ct-go" aria-expanded=${openTools.has(row.id)}
                     onClick=${() => toggleTool(row.id)}>${openTools.has(row.id) ? '결과 닫기' : '결과 보기'}</button>`}
+                ${settings && html`<a className="ct-settings" href=${'#' + settings}
+                  aria-label=${label + ' · ' + keeper + (row.flow === 'tool' ? ' 도구 설정' : ' 메신저 설정')}
+                  title=${row.flow === 'tool' ? '도구 설정' : '메신저 설정'}>
+                  <${Settings2} size=${15} aria-hidden="true" />
+                </a>`}
                 ${onKeeper && keeper !== null && html`<button type="button" className="ct-go" onClick=${() => onKeeper(keeper)}>대화 열기</button>`}
                 ${onService && row.flow === 'tool' && html`<button type="button" className="ct-go" onClick=${() => onService(row)}>서비스별 보기</button>`}
               </div>

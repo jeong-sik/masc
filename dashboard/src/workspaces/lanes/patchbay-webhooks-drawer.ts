@@ -1,19 +1,8 @@
-/**
- * Patchbay inline Signal Triggers & Webhook Connector Drawer (`#/lanes?view=patchbay`).
- *
- * Two integrated views right inside Patchbay:
- * 1. Webhook 커넥터 (9종): GitHub, Stripe, Slack, Discord, Linear, Standard,
- *    HMAC-SHA256, Bearer/GitLab, MASC + 1-click ⚡ 지금 찌르기 (Poke).
- * 2. 소켓 · 하드웨어 · 주파수 · 개발/시스템 트리거 (22종): UDP/WoL, 포트 노킹,
- *    TCP, Unix Socket, Wi-Fi/Net, WebSocket, MQTT, SSE, Audio Hz/DTMF/Peak, OSC,
- *    MIDI, Bluetooth, Thunderbolt/USB, Serial/UART, Filesystem Watch,
- *    Call/Twilio/Poke, Cron/Pulse, Git 감시, 로그/파이프, HTTP 감시, 프로세스 감시,
- *    전원/배터리 — with 1-click Patchbay jack provisioning, live Poke, category
- *    filters, single-trigger `bridge.py`/`hub.py` commands, and 1-click multi-route
- *    bundle execution.
- */
+/** One Patchbay drawer for guided setup, Webhook bindings, device signals
+ * and the delivery history for the selected installation. */
 
 import { html } from '../../lib/html'
+import { connectorTimelinePath } from '../../routes/paths'
 import { useCallback, useEffect, useRef, useState, type SyntheticEvent } from 'react'
 import { Activity, Copy, Plus, Radio, RefreshCw, Sparkles, Webhook, X, Zap } from 'lucide-react'
 import { apiGet, apiMutate } from '../../core'
@@ -576,9 +565,13 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
           </span>
         </div>
         <div className="pb-wh-drawer-head-actions">
-          <a className="pb-btn pb-btn--sm pb-btn--quiet" href="#/keepers?view=connectors">
-            타임라인 열기
-          </a>
+          ${drawerTab !== 'logs' && html`<a className="pb-btn pb-btn--sm pb-btn--quiet"
+            href=${'#' + connectorTimelinePath(drawerTab === 'wizard' && props.wirePatch?.kind === 'saved'
+              ? { kind: 'patch', id: props.wirePatch.id }
+              : drawerTab !== 'wizard' && picked ? { kind: 'webhook', installation: picked.installationId }
+                : { kind: 'service', service: 'webhook' })}>
+            ${drawerTab === 'wizard' && props.wirePatch?.kind === 'saved' ? '패치 활동' : 'Webhook 활동'}
+          </a>`}
           <button
             type="button"
             className="pb-btn pb-btn--sm pb-btn--quiet"
@@ -700,7 +693,7 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
 
       ${drawerTab === 'webhooks' && html`
         <div className="pb-wh-protocol-strip" aria-label="지원 Webhook 프로토콜">
-          <span className="pb-wh-strip-label">지원 프로토콜 9종</span>
+          <span className="pb-wh-strip-label">지원 프로토콜 ${WEBHOOK_PROTOCOLS.length}종</span>
           ${WEBHOOK_PROTOCOLS.map((proto) => {
             const info = WEBHOOK_PROTOCOL_INFO[proto]
             return html`
@@ -824,14 +817,14 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
 
       ${drawerTab !== 'wizard' && drawerTab !== 'logs' && !props.loading && visibleDecls.length === 0 && !createOpen && html`
         <div className="pb-wh-empty" data-testid="pb-wh-drawer-empty">
-          설치된 Webhook/트리거 모듈이 없습니다. <strong>빠른 연결 마법사</strong>에서 3단계로 자동 생성·배선하거나, 오른쪽 위 <strong>+ 새 Webhook / 트리거 설치</strong>를 눌러 직접 만드세요.
+          설치된 모듈이 없습니다. 빠른 연결에서 신호와 대상을 고르면 모듈을 함께 만들 수 있습니다.
           <div style=${{ marginTop: 'var(--sp-2)' }}>
             <button
               type="button"
               className="pb-btn pb-btn--sm pb-btn--primary"
               onClick=${() => switchDrawerTab('wizard')}
             >
-              <${Sparkles} size=${14} aria-hidden="true" /> 빠른 연결 마법사로 바로 시작
+              <${Sparkles} size=${14} aria-hidden="true" /> 빠른 연결 열기
             </button>
           </div>
         </div>
@@ -892,6 +885,7 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
             <span>
               <code className="mono">${picked.installationId}</code>에서 잭을 추가하거나 연결별 실행 조건을 정하세요.
               조건은 이 화면에서만 유지됩니다. 복사한 명령에 각 연결의 키를 넣어 실행하세요.
+              테스트 신호도 활성 패치에 연결된 Keeper의 작업을 시작할 수 있습니다.
             </span>
             ${bundled.length >= 2 && html`
               <button

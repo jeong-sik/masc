@@ -11,8 +11,8 @@
 
 import { html } from '../../lib/html'
 import { useCallback, useEffect, useRef, useState, type SyntheticEvent } from 'react'
-import { currentSessionEpoch, isEpochCurrent } from '../../core/auth'
-import { patchbayTriggersPath } from '../../routes/paths'
+import { authSession, canAccessAdmin, canManageWorkspaceContent, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
+import { connectorTimelinePath, patchbayTriggersPath } from '../../routes/paths'
 import { pushShellToast } from '../../shell/shell-state'
 import type { WebhookPort } from './addon-declaration'
 import type { DeclarationEditChange, WebhookProtocol } from './addon-inputs'
@@ -447,6 +447,8 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
     ? [...new Set([...portChoices, ...DYNAMIC_INBOUND_PORT_SUGGESTIONS])]
     : [...new Set([...portChoices, ...DYNAMIC_OUTBOUND_PORT_SUGGESTIONS])]
 
+  const session = authSession.value
+  const canSetup = !props.hidePatchbayLink && canManageWorkspaceContent(session)
   const anyInboundLocalhost = bindings !== null
     && bindings.some((b) => b.endpointPath !== null && isLocalhostUrl(fullEndpointUrl(b.endpointPath)))
 
@@ -461,17 +463,17 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
             : html` · <span className="rack-wh-pill" data-tone="err">키 점검 필요 ${unreadyCount}건</span>`)}
         </div>
         <div className="rack-webhooks-head-actions">
-          ${!props.hidePatchbayLink && html`
+          ${canSetup && html`
             <a
               className="btn-primary"
               data-testid="addon-webhook-open-wizard"
               href=${`#${patchbayTriggersPath('wizard', props.installationId)}`}
-            >✨ 빠른 연결 마법사</a>
+            >빠른 연결</a>
             <a
               className="btn-ghost"
               data-testid="addon-webhook-open-logs"
               href=${`#${patchbayTriggersPath('logs', props.installationId)}`}
-            >실시간 로그</a>
+            >수발신 기록</a>
           `}
           ${props.inventoryState !== 'legacy' && html`
             <button
@@ -486,10 +488,10 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
         </div>
       </div>
 
-      ${!props.hidePatchbayLink && allowDynamicPorts && html`
+      ${canSetup && allowDynamicPorts && html`
         <div className="rack-wh-banner" data-tone="info" role="note">
           <span>
-            오른쪽 위 <strong>빠른 연결 마법사</strong>에서 웹훅 ${WEBHOOK_PROTOCOLS.length}종과 개발·시스템·장치 신호 ${SIGNAL_TRIGGER_TRANSPORTS.length}종을 Keeper나 그룹에 연결하세요.
+            <strong>빠른 연결</strong>에서 Webhook ${WEBHOOK_PROTOCOLS.length}종과 개발·시스템·기기 신호 ${SIGNAL_TRIGGER_TRANSPORTS.length}종 중 하나를 고르고 Keeper와 연결할 패치를 확인하세요.
           </span>
         </div>
       `}
@@ -559,6 +561,9 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
           ${bindings.map((binding) => {
             const statusInfo = WEBHOOK_CREDENTIAL_STATUS_INFO[binding.credentialStatus]
             const protoInfo = WEBHOOK_PROTOCOL_INFO[binding.protocol]
+            const activityLink = canAccessAdmin(session) && inventory
+              ? '#' + connectorTimelinePath({ kind: 'webhook', installation: inventory.installationId, binding: binding.id })
+              : null
             const keyOpen = keyTargetId === binding.id
             const curlOpen = curlOpenId === binding.id
             const canSaveKeyNow = binding.canProvision && inventory !== null && inventory.enabled && inventory.operatorAuthority
@@ -617,6 +622,8 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
                 </div>
 
                 <div className="rack-wh-actions">
+                  ${activityLink && html`<a className="btn-ghost" href=${activityLink}
+                    aria-label=${binding.id + ' 활동 보기'}>활동 보기</a>`}
                   ${canSaveKeyNow && html`
                     <button
                       type="button"
@@ -645,7 +652,7 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
                         setPokeReceipt(null)
                         setPokeOpenId((cur) => cur === binding.id ? null : binding.id)
                       }}
-                    >${pokeOpenId === binding.id ? '찌르기 닫기' : '⚡ 지금 찌르기'}</button>
+                    >${pokeOpenId === binding.id ? '테스트 닫기' : '신호 테스트'}</button>
                   `}
                   ${!binding.canProvision && binding.identity.kind === 'keeper' && html`
                     <a
@@ -690,7 +697,7 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
                     onSubmit=${(event: SyntheticEvent) => void handlePokeBinding(binding, event)}
                   >
                     <div className="rack-wh-key-head">
-                      <strong>⚡ ${binding.id} 즉시 찌르기 (out.${binding.port})</strong>
+                      <strong>${binding.id} 신호 테스트 (out.${binding.port})</strong>
                       <span className="rack-wh-key-note">실제 신호를 보냅니다. 접수 후 Keeper가 깨어날지는 활성 패치와 케이블 설정에 달려 있습니다. 통과 기록은 Patchbay에서 확인하세요. 입력을 비워 두면 기본 <code className="mono">call_poke</code> 페이로드로 전송합니다.</span>
                     </div>
                     <div className="rack-wh-key-row">
@@ -711,11 +718,12 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
                         className="btn-primary"
                         data-testid=${`webhook-poke-submit-${binding.id}`}
                         disabled=${pokeBusy}
-                      >${pokeBusy ? '전송 중...' : '신호 보내기'}</button>
+                      >${pokeBusy ? '전송 중...' : '테스트 신호 보내기'}</button>
                     </div>
                     ${pokeReceipt !== null && html`
                       <div className="rack-wh-key-note" data-testid=${`webhook-poke-receipt-${binding.id}`}>
-                        마지막 요청 · ${pokeReceiptLabel(pokeReceipt)} · <code className="mono">${pokeReceipt.eventId}</code> · <a href="#/keepers?view=connectors">커넥터 타임라인에서 원문 보기 →</a>
+                        마지막 요청 · ${pokeReceiptLabel(pokeReceipt)} · <code className="mono">${pokeReceipt.eventId}</code>
+                        ${activityLink && html`<a href=${activityLink}>이 연결의 타임라인 열기 →</a>`}
                       </div>
                     `}
                     ${pokeError !== null && html`<div className="ap-error" role="alert">${pokeError}</div>`}

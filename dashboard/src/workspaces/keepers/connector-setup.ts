@@ -157,7 +157,7 @@ export function ConnectorSetup({ operators, onClose }: SetupProps) {
                   </a>`
                 : html`<button type="button" disabled>도구 설정 <${ArrowRight} size=${14} aria-hidden="true" /></button>`}
             </div>
-            ${activeKeeper && (group === 'tools' || tokens.length > 0) && html`
+            ${activeKeeper && (keeper !== '' || group === 'tools' || tokens.length > 0) && html`
               <${ToolChoices} key=${activeKeeper} keeper=${activeKeeper} tokens=${tokens} />
             `}
           </section>

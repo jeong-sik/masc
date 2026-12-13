@@ -22,7 +22,7 @@ export function scopeName(scope: ActivityScope, services: ReadonlyMap<string, st
 }
 
 export const scopeIcons = {
-  tenant: Layers3, project: FolderGit2, installation: Webhook, task: ListTodo, patch: Cable,
+  tenant: Layers3, project: FolderGit2, installation: Webhook, binding: Webhook, task: ListTodo, patch: Cable,
 } satisfies Record<ActivityScope['group'], typeof Layers3>
 
 interface ScopePickerProps {

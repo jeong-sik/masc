@@ -832,9 +832,10 @@ class RadioStore:
         *,
         limit: int = 30,
         before: float | None = None,
+        before_id: str | None = None,
         kind: str | None = None,
     ) -> list[dict]:
-        """Return chronological (newest-first) broadcast script history for voice & spot segments."""
+        """Read newest scripts first. Use the segment ID to continue within ties."""
         cid = slug(channel, "channel")
         lim = max(1, min(int(limit), 100))
         if kind == SegmentKind.VOICE.value:
@@ -849,7 +850,12 @@ class RadioStore:
             f"channel = ? AND kind IN ({placeholders}) "
             "AND started_at IS NOT NULL AND TRIM(COALESCE(text, '')) != ''"
         )
-        if before is not None:
+        if before_id is not None:
+            if before is None or not before_id:
+                raise ValueError("before_id requires a timestamp and a non-empty segment ID")
+            where += " AND (started_at, id) < (?, ?)"
+            params.extend((float(before), before_id))
+        elif before is not None:
             where += " AND started_at < ?"
             params.append(float(before))
         params.append(lim)

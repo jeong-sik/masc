@@ -1007,12 +1007,13 @@ def build_app(
         st = config.station
         rows = store.script_history(
             cid,
-            limit=limit,
+            limit=limit + 1,
             before=before,
+            before_id=request.query.get("before_id"),
             kind=None if kind == "all" else kind,
         )
         items = []
-        for seg in rows:
+        for seg in rows[:limit]:
             items.append({
                 "id": seg["id"],
                 "channel": seg["channel"],
@@ -1025,12 +1026,13 @@ def build_app(
                 "duration": float(seg["duration"]),
                 "thread_id": seg["thread_id"],
             })
-        next_before = items[-1]["started_at"] if items else None
+        cursor = items[-1] if len(rows) > limit else None
         return web.json_response({
             "channel": cid,
             "kind": kind,
             "items": items,
-            "next_before": next_before,
+            "next_before": cursor["started_at"] if cursor else None,
+            "next_before_id": cursor["id"] if cursor else None,
         })
 
     async def handle_songs(request: web.Request) -> web.Response:

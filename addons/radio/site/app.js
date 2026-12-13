@@ -16,7 +16,7 @@
   let onAirSeq = 0;
   let stationSeq = 0;
   let playlistSeq = 0;
-  let scriptSeq = 0;
+  let scriptRequest = null;
   let discoverSeq = 0;
   let activeAbort = null;
   let onAirAbort = null;
@@ -30,7 +30,7 @@
   let playlistItems = [];
   let playlistNextBefore = null;
   let scriptItems = [];
-  let scriptNextBefore = null;
+  let scriptCursor = null;
   let scriptFilter = "all";
   let discoverTimer = null;
   let handoverTimer = null;
@@ -120,7 +120,6 @@
     onAirSeq += 1;
     stationSeq += 1;
     playlistSeq += 1;
-    scriptSeq += 1;
     onAirFailures = 0;
     for (const ctrl of [activeAbort, onAirAbort, stationAbort]) {
       if (ctrl) {
@@ -140,8 +139,7 @@
     currentSlotStart = null;
     playlistItems = [];
     playlistNextBefore = null;
-    scriptItems = [];
-    scriptNextBefore = null;
+    resetScripts();
     lastShowsKey = "";
     if (window.RadioPlayer) window.RadioPlayer.stop();
     stopSpotifyIfEnabled(prevChannel);
@@ -310,23 +308,23 @@
     if (moreBtn) moreBtn.hidden = !playlistNextBefore;
   }
 
-  function renderScripts(items, append) {
+  function resetScripts() {
+    scriptRequest = null;
+    scriptItems = [];
+    scriptCursor = null;
+    const list = $("script-log");
+    if (list) list.textContent = "";
+    const more = $("scripts-more");
+    if (more) {
+      more.hidden = true;
+      more.disabled = false;
+    }
+  }
+
+  function renderScripts() {
     const list = $("script-log");
     const moreBtn = $("scripts-more");
     if (!list) return;
-    if (append) {
-      const existingIds = new Set(scriptItems.map((x) => x.id));
-      for (const item of items) {
-        if (!existingIds.has(item.id)) scriptItems.push(item);
-      }
-    } else if (scriptItems.length > 0) {
-      const known = new Set(items.map((x) => x.id));
-      const tail = scriptItems.filter((x) => !known.has(x.id));
-      scriptItems = [...items, ...tail];
-    } else {
-      scriptItems = [...items];
-    }
-
     const liveId = (lastOnAir && lastOnAir.state === "live" && lastOnAir.playing)
       ? lastOnAir.playing.id
       : null;
@@ -380,7 +378,7 @@
 
         const timeEl = document.createElement("time");
         timeEl.className = "script-time";
-        timeEl.textContent = item.started_at
+        timeEl.textContent = Number.isFinite(item.started_at)
           ? new Date(item.started_at * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
           : "";
         meta.appendChild(timeEl);
@@ -394,7 +392,7 @@
         list.appendChild(li);
       }
     }
-    if (moreBtn) moreBtn.hidden = !scriptNextBefore;
+    if (moreBtn) moreBtn.hidden = scriptCursor === null;
   }
 
   function updateProgress() {
@@ -510,6 +508,7 @@
   }
 
   function renderOnAir(data, forceResync) {
+    const firstObservation = lastOnAir === null;
     lastOnAir = data;
     lastOnAirReceivedAt = Date.now();
 
@@ -696,18 +695,9 @@
     if (nextSegId !== lastPlayingSegId) {
       const hadPrev = lastPlayingSegId !== null;
       lastPlayingSegId = nextSegId;
-      if (hadPrev) {
-        if (data.playing && (data.playing.kind === "voice" || data.playing.kind === "spot")) {
-          refreshScripts(null);
-        } else if (data.playing && data.playing.kind === "track") {
-          refreshPlaylist(null);
-          refreshScripts(null);
-        } else if (scriptItems.length) {
-          renderScripts(scriptItems, false);
-        }
-      } else if (scriptItems.length) {
-        renderScripts(scriptItems, false);
-      }
+      if (scriptItems.length) renderScripts();
+      if (hadPrev && data.playing && data.playing.kind === "track") refreshPlaylist(null);
+      if (!firstObservation && nextSegId !== null) refreshScripts(null);
     }
   }
 
@@ -827,28 +817,65 @@
     } catch (_) {}
   }
 
-  async function refreshScripts(before) {
-    const mySeq = channelSeq;
-    const myFilter = scriptFilter;
-    const myScriptSeq = before ? scriptSeq : (scriptSeq += 1);
+  async function refreshScripts(cursor) {
+    // Coalesce repeated More clicks. A timer tick during pagination can
+    // refresh the head as soon as that page has been appended.
+    if (scriptRequest && scriptRequest.cursor) {
+      if (!cursor) scriptRequest.refreshAgain = true;
+      return;
+    }
+    // If More displaces a head request, repeat that refresh after pagination.
+    const request = { cursor, refreshAgain: Boolean(cursor && scriptRequest) };
+    scriptRequest = request;
+    const more = $("scripts-more");
+    if (more) more.disabled = Boolean(cursor);
     const sig = activeAbort ? activeAbort.signal : undefined;
     try {
       const q = new URLSearchParams();
       if (activeChannel) q.set("ch", activeChannel);
       q.set("limit", String(SCRIPT_PAGE_SIZE));
-      if (myFilter && myFilter !== "all") q.set("kind", myFilter);
-      if (before) q.set("before", String(before));
-      const data = await fetchJson(`/scripts?${q.toString()}`, sig);
-      if (mySeq !== channelSeq || myFilter !== scriptFilter || (!before && myScriptSeq !== scriptSeq)) return;
-      const hasMore = Array.isArray(data.items) && data.items.length >= SCRIPT_PAGE_SIZE && Boolean(data.next_before);
-      if (before) {
-        scriptNextBefore = hasMore ? data.next_before : null;
-        renderScripts(data.items, true);
-      } else {
-        if (!scriptItems.length) scriptNextBefore = hasMore ? data.next_before : null;
-        renderScripts(data.items, false);
+      if (scriptFilter !== "all") q.set("kind", scriptFilter);
+      if (cursor) {
+        q.set("before", String(cursor.time));
+        if (cursor.id) q.set("before_id", cursor.id);
       }
-    } catch (_) {}
+      const data = await fetchJson(`/scripts?${q.toString()}`, sig);
+      if (request !== scriptRequest) return;
+      if (!Array.isArray(data.items)) throw new Error("Invalid scripts page");
+      const items = data.items;
+      const next = Number.isFinite(data.next_before) && items.length >= SCRIPT_PAGE_SIZE
+        ? { time: data.next_before, id: data.next_before_id }
+        : null;
+      if (cursor) {
+        const existing = new Set(scriptItems.map((item) => item.id));
+        for (const item of items) {
+          if (!existing.has(item.id)) scriptItems.push(item);
+        }
+        scriptCursor = next;
+      } else {
+        // Keep expanded pages only when the new page meets the old list.
+        // Otherwise its own cursor must bridge the gap after a long absence.
+        const oldest = items[items.length - 1];
+        const overlap = next ? scriptItems.findIndex((item) => item.id === oldest.id) : -1;
+        if (overlap >= 0 && overlap + 1 < scriptItems.length) {
+          scriptItems = [...items, ...scriptItems.slice(overlap + 1)];
+        } else {
+          scriptItems = items;
+          scriptCursor = next;
+        }
+      }
+      renderScripts();
+    } catch (err) {
+      if (request !== scriptRequest || (err && err.name === "AbortError")) return;
+      const list = $("script-log");
+      if (list && !scriptItems.length) list.textContent = "Could not load scripts. Retrying shortly.";
+    } finally {
+      if (request === scriptRequest) {
+        scriptRequest = null;
+        if (more) more.disabled = false;
+        if (request.refreshAgain) refreshScripts(null);
+      }
+    }
   }
 
   async function refreshAll() {
@@ -1053,7 +1080,7 @@
   const scriptsMoreBtn = $("scripts-more");
   if (scriptsMoreBtn) {
     scriptsMoreBtn.addEventListener("click", () => {
-      if (scriptNextBefore) refreshScripts(scriptNextBefore);
+      if (scriptCursor) refreshScripts(scriptCursor);
     });
   }
 
@@ -1062,9 +1089,7 @@
       const nextFilter = btn.getAttribute("data-script-filter") || "all";
       if (nextFilter === scriptFilter) return;
       scriptFilter = nextFilter;
-      scriptSeq += 1;
-      scriptItems = [];
-      scriptNextBefore = null;
+      resetScripts();
       document.querySelectorAll("[data-script-filter]").forEach((b) => {
         const active = (b.getAttribute("data-script-filter") || "all") === scriptFilter;
         b.classList.toggle("is-selected", active);

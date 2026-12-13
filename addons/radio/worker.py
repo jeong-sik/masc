@@ -1803,7 +1803,7 @@ async def _deliver_one_signal(
 ) -> None:
     try:
         receipt, terminal = await deliver(
-            workspace, port, installation, sig["binding"], sig["id"], sig["kind"]
+            workspace, port, installation, sig.get("return_binding") or sig["binding"], sig["id"], sig["kind"]
         )
     except asyncio.CancelledError:
         raise
@@ -1842,8 +1842,8 @@ async def pump_signals_once(
         return 0
     first_per_binding: dict[str, dict] = {}
     for sig in due:
-        if sig["binding"] not in first_per_binding:
-            first_per_binding[sig["binding"]] = sig
+        destination = sig.get("return_binding") or sig["binding"]
+        first_per_binding.setdefault(destination, sig)
     sem = asyncio.Semaphore(max(1, max_concurrency))
 
     async def _run_one(item: dict) -> None:

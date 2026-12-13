@@ -234,16 +234,69 @@ class RadioRealtimeOpsTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.air.realtime_status()["channels"]["main"]["idle_seconds"], 0)
         self.assertFalse(self.store.open_standby_offers(channel="main"))
 
+    async def test_one_delivery_with_the_original_wire_across_reinstalls(self):
+        from models import binding_id
+        mic = binding_id("mic", "host-a")
+        urgent = binding_id("return", "host-a")
+        active = {mic, urgent}
+        for initial, through, final, target in (
+            (active, {mic}, active, urgent),
+            ({mic}, active, {mic}, mic),
+        ):
+            def send(store, outputs):
+                store.configure_returns(self.config.station, outputs)
+                return store.enqueue_signal(
+                    binding=mic, kind=SignalKind.BREAK_DUE, dedup_key=f"come-back:{target}",
+                    payload={"channel": "main", "host": "host-a", "reason": "prepare_script"},
+                    now=self.clock(),
+                )
+            event = send(self.store, initial)
+            self.store.fail_signal(event, self.clock())
+            self.clock.advance(3)
+            reopened = RadioStore(self.state_dir)
+            try:
+                self.assertEqual(send(reopened, through), event)
+                row, = reopened.due_signals(self.clock())
+                self.assertEqual(row["attempts"], 1)
+                self.assertEqual(row["binding"], mic)
+                self.assertEqual(send(reopened, final), event)
+                with patch("worker.deliver", return_value=("webhook:receipt", False)) as deliver:
+                    await pump_signals_once(reopened, self.root, 8935, "radio", now=self.clock())
+                    self.assertEqual([c.args[3:5] for c in deliver.call_args_list], [(target, event)])
+                    self.assertEqual(send(reopened, through), event)
+                    self.assertFalse(reopened.due_signals(self.clock()))
+            finally:
+                reopened.close()
+
+    async def test_active_return_does_not_redirect_editorial_or_listener_work(self):
+        self.store.configure_returns(self.config.station, {"mic-host-a", "return-host-a", "panel-guest-c"})
+        for kind, reason, expected in (
+            (SignalKind.BREAK_REMINDER, "pre_break_reminder", "return-host-a"),
+            (SignalKind.BREAK_DUE, "idle", "mic-host-a"),
+            (SignalKind.BREAK_DUE, "station_fill", "mic-host-a"),
+            (SignalKind.BREAK_DUE, "panel_timeout", "return-host-a"),
+            (SignalKind.BREAK_DUE, "panel_unavailable", "return-host-a"),
+            (SignalKind.SHIFT_INVITE, "invite", "mic-host-a"),
+            (SignalKind.NEWSROOM_BRIEF, "news_review", "mic-host-a"),
+            (SignalKind.LISTENER_REQUEST, "request", "mic-host-a"),
+        ):
+            self.store.enqueue_signal(binding="mic-host-a", kind=kind, dedup_key=reason,
+                                      payload={"host": "host-a", "reason": reason}, now=self.clock())
+            with patch("worker.deliver", return_value=("webhook:ok", False)) as deliver:
+                await pump_signals_once(self.store, self.root, 8935, "radio", now=self.clock())
+                self.assertEqual([c.args[3] for c in deliver.call_args_list], [expected])
+
     async def test_onair_cable_targets_only_the_presenter_and_guest_with_live_work(self):
         self.air.wired_outputs = {
             "return-host-a", "mic-host-a", "mic-host-b", "return-guest-c", "panel-guest-c",
             "desk-news-ed", "requests",
         }
+        self.store.configure_returns(self.config.station, self.air.wired_outputs)
         await self.air.tick()
         signals = self.store.due_signals(self.clock(), limit=50)
-        starts = {row["binding"] for row in signals if row["kind"] == SignalKind.SHIFT_START}
+        starts = {row["return_binding"] or row["binding"] for row in signals if row["kind"] == SignalKind.SHIFT_START}
         self.assertEqual(starts, {"return-host-a", "mic-host-b"})
-        self.assertFalse(any(row["binding"].startswith("return-") for row in signals
+        self.assertFalse(any(row["return_binding"] for row in signals
                              if row["kind"] == SignalKind.BREAK_DUE))
         asked = await self._keeper("host-a", "radio_speak", {
             "channel": "main", "text": "Your thoughts?", "consent": True,
@@ -253,7 +306,7 @@ class RadioRealtimeOpsTests(unittest.IsolatedAsyncioTestCase):
         await self.air.tick()
         invitations = [row for row in self.store.due_signals(self.clock(), limit=50)
                        if row["kind"] == SignalKind.PANEL_ASK]
-        self.assertEqual([row["binding"] for row in invitations], ["return-guest-c"])
+        self.assertEqual([row["return_binding"] for row in invitations], ["return-guest-c"])
         reply = await self._keeper("guest-c", "radio_panel_reply", {
             "ask_id": asked["structuredContent"]["panel_ask"]["ask_id"],
             "decision": "decline", "reason": "Unavailable",
@@ -261,7 +314,7 @@ class RadioRealtimeOpsTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(reply.get("isError"), reply)
         replies = [row for row in self.store.due_signals(self.clock(), limit=50)
                    if row["kind"] == SignalKind.PANEL_REPLY]
-        self.assertEqual([row["binding"] for row in replies], ["return-host-a"])
+        self.assertEqual([row["return_binding"] for row in replies], ["return-host-a"])
 
     async def test_panel_timeout_gives_the_presenter_the_full_relief_window(self):
         asked = await self._keeper("host-a", "radio_speak", {

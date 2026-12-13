@@ -262,6 +262,7 @@ class AirEngine:
         self.local = local_playback or LocalPlayback(enabled=False)
         self._local_channel_override = local_channel
         self.wired_outputs: set[str] = set(wired_outputs or set())
+        self.store.configure_returns(self.config.station, self.wired_outputs)
         self.stage_active_fn = stage_active_fn
         self.vault = vault
         self._incarnation = secrets.token_hex()
@@ -436,13 +437,6 @@ class AirEngine:
         if not self.wired_outputs or specific in self.wired_outputs:
             return specific
         return "cue"
-
-    def _return_binding(self, participant: str, *, panel: bool = False) -> str:
-        """Use a separate cable only for a live handover or an open conversation."""
-        cue = binding_id("return", participant)
-        if cue in self.wired_outputs:
-            return cue
-        return self._panel_binding(participant) if panel else self._host_binding(participant)
 
     def _requests_binding(self, host: str | None) -> str:
         if not self.wired_outputs or "requests" in self.wired_outputs:
@@ -799,7 +793,7 @@ class AirEngine:
                 self._last_shift_start_key[ch.id] = skey
                 handover = self.store.previous_show_handover(ch.id, slot_start)
                 self.store.enqueue_signal(
-                    binding=self._return_binding(active_host),
+                    binding=self._host_binding(active_host),
                     kind=SignalKind.SHIFT_START,
                     payload={
                         "channel": ch.id,
@@ -824,7 +818,7 @@ class AirEngine:
                 if self._last_shift_closing_key.get(ch.id) != ckey:
                     self._last_shift_closing_key[ch.id] = ckey
                     self.store.enqueue_signal(
-                        binding=self._return_binding(active_host),
+                        binding=self._host_binding(active_host),
                         kind=SignalKind.SHIFT_CLOSING,
                         payload={
                             "channel": ch.id,
@@ -870,7 +864,7 @@ class AirEngine:
             self._pending_wake_at[(ch.id, active_host)] = (slot_start, now)
             last_exp = expired_asks[-1]
             self.store.enqueue_signal(
-                binding=self._return_binding(active_host),
+                binding=self._host_binding(active_host),
                 kind=SignalKind.BREAK_DUE,
                 payload={
                     "channel": ch.id,
@@ -934,7 +928,7 @@ class AirEngine:
                     self._pending_wake_at.setdefault((ch.id, active_host), (slot_start, now))
                     self._host_silent_since.setdefault(ch.id, (active_host, slot_start, now))
                     self.store.enqueue_signal(
-                        binding=self._return_binding(active_host),
+                        binding=self._host_binding(active_host),
                         kind=SignalKind.BREAK_DUE,
                         payload={
                             "channel": ch.id,
@@ -958,7 +952,7 @@ class AirEngine:
                             and self._reminder_sent_key.get(ch.id) != rkey):
                         self._reminder_sent_key[ch.id] = rkey
                         self.store.enqueue_signal(
-                            binding=self._return_binding(active_host),
+                            binding=self._host_binding(active_host),
                             kind=SignalKind.BREAK_REMINDER,
                             payload={
                                 "channel": ch.id,
@@ -1303,7 +1297,7 @@ class AirEngine:
                         now=post_ts,
                     )
                     self.store.enqueue_signal(
-                        binding=self._return_binding(clean_guest, panel=True),
+                        binding=self._panel_binding(clean_guest),
                         kind=SignalKind.PANEL_ASK,
                         payload={
                             "channel": ch_post.id,
@@ -1474,7 +1468,7 @@ class AirEngine:
                 if not ok:
                     raise ValueError("Panel ask is no longer open")
                 self.store.enqueue_signal(
-                    binding=self._return_binding(ask["host"]),
+                    binding=self._host_binding(ask["host"]),
                     kind=SignalKind.PANEL_REPLY,
                     payload={
                         "channel": ch_id,
@@ -1602,7 +1596,7 @@ class AirEngine:
                         ),
                     })
                 self.store.enqueue_signal(
-                    binding=self._return_binding(ask["host"]),
+                    binding=self._host_binding(ask["host"]),
                     kind=SignalKind.PANEL_REPLY,
                     payload=reply_payload,
                     dedup_key=f"reply:{aid}:accept",

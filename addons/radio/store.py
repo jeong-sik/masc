@@ -43,6 +43,7 @@ from models import (
     StationConfig,
     TrackSource,
     apple_song_id,
+    binding_id,
     directory,
     handle,
     https_url,
@@ -326,11 +327,26 @@ class RadioStore:
 
         self._close_callbacks: list = []
         self._signal_listeners: list = []
+        self._return_outputs: dict[str, str] = {}
 
     def _migrate_schema(self):
         cols = {row["name"] for row in self.db.execute("PRAGMA table_info(tracks)").fetchall()}
         if "fallback_video" not in cols:
             self.db.execute("ALTER TABLE tracks ADD COLUMN fallback_video TEXT")
+
+        if "return_binding" not in {r["name"] for r in self.db.execute("PRAGMA table_info(signals)")}:
+            self.db.execute("ALTER TABLE signals ADD COLUMN return_binding TEXT")
+
+    def configure_returns(self, station: StationConfig, outputs: set[str]):
+        """A named return line may be shared by a host and panelist with the same handle."""
+        self._return_outputs.clear()
+        hosts, panelists = station.all_participants()
+        for prefix, names in (("mic", [*hosts, *station.all_standby_hosts()]), ("panel", panelists)):
+            for name in names:
+                normal = binding_id(prefix, name)
+                target = binding_id("return", name)
+                if normal in outputs and target in outputs:
+                    self._return_outputs[normal] = target
 
     def register_close(self, callback) -> None:
         self._close_callbacks.append(callback)
@@ -2288,6 +2304,16 @@ class RadioStore:
                 (sig_id, binding, kind.value, prio, coalesce_key, json.dumps(payload, ensure_ascii=False), ts, ts),
             )
             inserted = cur.rowcount == 1
+            # Signal identity always includes the original role. Save the wire
+            # in this transaction once, even if a future installer toggles steer.
+            target = self._return_outputs.get(binding)
+            if inserted and target and (
+                kind in (SignalKind.SHIFT_START, SignalKind.SHIFT_CLOSING, SignalKind.PANEL_ASK,
+                         SignalKind.PANEL_REPLY, SignalKind.BREAK_REMINDER)
+                or (kind == SignalKind.BREAK_DUE and payload.get("reason") in
+                    ("prepare_script", "pre_break", "panel_timeout", "panel_unavailable"))
+            ):
+                self.db.execute("UPDATE signals SET return_binding=? WHERE id=?", (target, sig_id))
         if inserted:
             self._notify_signal_listeners()
         return sig_id

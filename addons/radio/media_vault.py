@@ -672,21 +672,38 @@ class MediaVault:
             raise Refusal("invalid_asset_kind", f"Asset '{asset_id}' is {row['kind']}, expected {', '.join(allowed_kinds)}")
         return self._row_to_asset(row)
 
-    def file_path(self, asset_id: str) -> Path | None:
-        meta = self.lookup_file_meta(asset_id)
-        if meta is None:
-            return None
-        filename, _mime, expected_bytes = meta
+    def verify_file_path(self, filename: str, expected_bytes: int, asset_id: str) -> Path | None:
+        """Verify vault file permissions/inode/SHA-256 off-loop (no SQLite access) and return Path."""
         opened = self._open_vault_fd(filename, expected_bytes)
         if opened is None:
             with self._cache_lock:
                 self._verified_cache.pop(asset_id, None)
             return None
         fd, stamp = opened
-        with os.fdopen(fd, "rb") as stream:
-            if not self._verify_stream_and_cache(stream, stamp, expected_bytes, asset_id):
-                return None
+        try:
+            with os.fdopen(fd, "rb") as stream:
+                if not self._verify_stream_and_cache(stream, stamp, expected_bytes, asset_id):
+                    return None
+        except OSError:
+            with self._cache_lock:
+                self._verified_cache.pop(asset_id, None)
+            return None
         return self.root / filename
+
+    def file_path(self, asset_id: str) -> Path | None:
+        meta = self.lookup_file_meta(asset_id)
+        if meta is None:
+            return None
+        filename, _mime, expected_bytes = meta
+        return self.verify_file_path(filename, expected_bytes, asset_id)
+
+    async def file_path_async(self, asset_id: str) -> Path | None:
+        """Query SQLite on the caller thread, then verify SHA-256 off-loop."""
+        meta = self.lookup_file_meta(asset_id)
+        if meta is None:
+            return None
+        filename, _mime, expected_bytes = meta
+        return await asyncio.to_thread(self.verify_file_path, filename, expected_bytes, asset_id)
 
     def lookup_file_meta(self, asset_id: str) -> tuple[str, str, int] | None:
         if not isinstance(asset_id, str) or not HEX64_RE.fullmatch(asset_id):

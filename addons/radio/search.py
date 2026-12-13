@@ -952,6 +952,9 @@ class TrackSearcher:
             if cached_v and now - cached_v[0] <= DISCOVER_CACHE_TTL:
                 if cached_v[1] or is_explicit_yt_url:
                     return [dict(item) for item in cached_v[1]]
+            elif not self.allow_live_network:
+                if is_explicit_yt_url:
+                    return []
             else:
                 meta = await asyncio.to_thread(self._verify_youtube_oembed_sync, direct_vid)
                 if meta:
@@ -987,6 +990,8 @@ class TrackSearcher:
             cached_sp = self._discover_cache.get(sp_key)
             if cached_sp and now - cached_sp[0] <= DISCOVER_CACHE_TTL:
                 return [dict(item) for item in cached_sp[1]]
+            if not self.allow_live_network:
+                return []
             meta = await asyncio.to_thread(self._verify_spotify_oembed_sync, direct_sp)
             out_sp: list[dict] = []
             if meta:
@@ -1016,6 +1021,8 @@ class TrackSearcher:
             cached_ap = self._discover_cache.get(ap_key)
             if cached_ap and now - cached_ap[0] <= DISCOVER_CACHE_TTL:
                 return [dict(item) for item in cached_ap[1]]
+            if not self.allow_live_network:
+                return []
             meta = await asyncio.to_thread(self._verify_apple_lookup_sync, direct_ap, safe_cc)
             out_ap: list[dict] = []
             if meta:
@@ -1047,6 +1054,8 @@ class TrackSearcher:
             cached_sc = self._discover_cache.get(sc_key)
             if cached_sc and now - cached_sc[0] <= DISCOVER_CACHE_TTL:
                 return [dict(item) for item in cached_sc[1]]
+            if not self.allow_live_network:
+                return []
             meta = await asyncio.to_thread(self._verify_soundcloud_oembed_sync, direct_sc)
             out_sc: list[dict] = []
             if meta:
@@ -1081,7 +1090,7 @@ class TrackSearcher:
                 if proj:
                     results.append(proj)
 
-        if len(results) < lim:
+        if len(results) < lim and self.allow_live_network:
             itunes = await asyncio.to_thread(self._discover_itunes_sync, q, lim - len(results), safe_cc)
             for item in itunes:
                 k = normalize_text(f"{item['artist']} {item['title']}")

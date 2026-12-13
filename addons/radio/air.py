@@ -9,6 +9,7 @@ with concurrent web streams.
 from __future__ import annotations
 
 import asyncio
+import inspect
 import logging
 import os
 from pathlib import Path
@@ -113,6 +114,8 @@ class LocalPlayback:
 
     def _stop_sync(self, gen: int):
         with self._op_lock:
+            if gen != self._current_gen():
+                return
             self._stop_proc_locked()
             if self.spotify_sync is not None and gen == self._current_gen():
                 try:
@@ -199,7 +202,8 @@ class LocalPlayback:
             return
         if tr and tr.get("source") == TrackSource.VAULT and self.vault_root and self.vault_file_fn:
             asset_id = str(tr["id"]).removeprefix("vault:")
-            vpath = self.vault_file_fn(asset_id)
+            res = self.vault_file_fn(asset_id)
+            vpath = await res if inspect.isawaitable(res) else res
             if vpath is not None:
                 gen = self._bump_gen(ch_id)
                 await asyncio.to_thread(self._start_file_sync, gen, vpath, self.vault_root)

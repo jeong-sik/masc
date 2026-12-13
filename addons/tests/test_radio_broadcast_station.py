@@ -2090,6 +2090,192 @@ main().then(() => console.log("APP_STAGE_OK")).catch((e) => { console.error(e); 
         )
         self.assertIn("APP_STAGE_OK", proc2.stdout)
 
+    async def test_cr_403cc4_p2_and_p3_fixes_direct_audio_ffprobe_gen_stop_soloist_shutdown(self):
+        import worker as radio_worker
+
+        # 1. P2: _mirror_asset_to_catalog probes REAL on-disk vault path off-loop (never Path("/media/<sha256>"))
+        mp3_file = self.media_dir / "short-jingle.mp3"
+        mp3_file.write_bytes(b"ID3SHORTJINGLEBYTES" * 16)
+        os.chmod(mp3_file, 0o600)
+        probed_paths: list[Path] = []
+
+        def _fake_probe(_ffprobe, path: Path) -> int:
+            probed_paths.append(path)
+            self.assertTrue(path.is_file(), f"expected real on-disk vault file, got {path}")
+            return 42
+
+        with patch.object(radio_worker, "_probe_duration_sync", side_effect=_fake_probe):
+            reg = await self._keeper("host-a", "radio_media", {
+                "action": "register", "title": "Short Jingle", "file_path": str(mp3_file),
+            })
+        self.assertFalse(reg.get("isError"))
+        self.assertEqual(len(probed_paths), 1)
+        self.assertEqual(probed_paths[0].parent, self.hub.vault.root)
+        self.assertEqual(reg["structuredContent"]["track"]["seconds"], 42)
+
+        # 2. P2: LocalPlayback._stop_sync ignores stale stop generation so newer afplay is never killed
+        lp = LocalPlayback(enabled=True)
+        terminated: list[int] = []
+
+        class _DummyProc:
+            def poll(self):
+                return None
+
+            def terminate(self):
+                terminated.append(1)
+
+            def wait(self, timeout=None):
+                return 0
+
+        lp._gen = 2
+        lp._proc = _DummyProc()  # type: ignore[assignment]
+        lp._stop_sync(1)  # stale generation -> must NOT stop proc!
+        self.assertEqual(terminated, [])
+        self.assertIsNotNone(lp._proc)
+        lp._stop_sync(2)  # current generation -> stops cleanly
+        self.assertEqual(terminated, [1])
+        self.assertIsNone(lp._proc)
+
+        # 3. P2: worker.serve() stops SpotifySync in finally even when --local-audio is False
+        native_dir = self.root / "native-soloist-shutdown"
+        native_dir.mkdir(mode=0o700)
+        (native_dir / "data").mkdir(mode=0o700)
+        (native_dir / "cache").mkdir(mode=0o700)
+        sb = native_dir / "soloist"
+        sb.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        os.chmod(sb, 0o700)
+
+        stop_calls: list[int] = []
+        orig_sp_stop = SpotifySync.stop
+
+        def _spy_sp_stop(self_sp):
+            stop_calls.append(1)
+            return orig_sp_stop(self_sp)
+
+        async def _noop_requests(*_a, **_kw):
+            return None
+
+        serve_args = radio_worker.build_parser().parse_args([
+            "--state-dir", str(self.root / "serve-state"),
+            "--data-dir", str(self.data_dir),
+            "--spotify-soloist", str(native_dir),
+        ])
+        self.assertFalse(serve_args.local_audio)
+        with patch.object(radio_worker, "requests", side_effect=_noop_requests), \
+             patch.object(SpotifySync, "stop", _spy_sp_stop):
+            await radio_worker.serve(serve_args)
+        self.assertGreaterEqual(len(stop_calls), 1)
+
+        # 4. P3: Soloist & installer reject dangling symlink at cache/
+        from inputs import Refusal
+        bad_solo = self.root / "bad-soloist-dangling"
+        bad_solo.mkdir(mode=0o700)
+        (bad_solo / "data").mkdir(mode=0o700)
+        bsb = bad_solo / "soloist"
+        bsb.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        os.chmod(bsb, 0o700)
+        (bad_solo / "cache").symlink_to(self.root / "missing-target")
+        with self.assertRaises(Refusal):
+            Soloist(bad_solo)
+        installer = _load_script("install-radio.py")
+        with self.assertRaises(ValueError):
+            installer._validate_soloist_dir(bad_solo)
+
+        # 5. P3: discover_public respects allow_live_network=False (makes zero outbound calls)
+        with patch.object(self.search, "_verify_apple_lookup_sync", side_effect=AssertionError("must not call network")), \
+             patch.object(self.search, "_discover_itunes_sync", side_effect=AssertionError("must not call network")):
+            self.assertEqual(
+                await self.search.discover_public("https://music.apple.com/us/song/1440857781"),
+                [],
+            )
+            self.assertEqual(await self.search.discover_public("no-such-local-track-xyz"), [])
+
+        # 6. P2: player.js pre-Tune In mute/volume does not leave directAudio muted/attenuated after Tune In + unmute
+        node = shutil.which("node")
+        if node is not None:
+            direct_harness = r"""
+const fs = require("fs");
+const vm = require("vm");
+const assert = require("assert");
+
+(async () => {
+  const els = new Map();
+  const makeEl = (id) => {
+    const el = {
+      id, hidden: true, src: "", muted: false, volume: 1, paused: true,
+      readyState: 1, duration: 60, currentTime: 0, textContent: "",
+      width: 240, height: 20, children: [],
+      classList: { toggle() {}, remove() {}, add() {} },
+      getContext: () => ({ clearRect() {}, fillRect() {}, fillStyle: "" }),
+      play() { this.paused = false; return Promise.resolve(); },
+      pause() { this.paused = true; },
+      removeAttribute(k) { if (k === "src") this.src = ""; },
+      load() {}, addEventListener() {}, removeEventListener() {},
+      appendChild(c) { this.children.push(c); return c; },
+    };
+    els.set(id, el);
+    return el;
+  };
+  ["vu-meter", "vu-mode", "vu-db", "yt-stage", "yt-player", "embed-stage", "hear", "tune", "vault-video", "direct-audio"].forEach(makeEl);
+
+  let gainValue = 1;
+  class FakeAudioContext {
+    get state() { return "running"; }
+    get currentTime() { return 0; }
+    createGain() {
+      return {
+        gain: {
+          get value() { return gainValue; },
+          set value(v) { gainValue = v; },
+          setValueAtTime(v) { gainValue = v; },
+        },
+        connect() {},
+      };
+    }
+    createAnalyser() { return { fftSize: 256, smoothingTimeConstant: 0.65, connect() {}, getByteTimeDomainData() {} }; }
+    createMediaElementSource() { return { connect() {} }; }
+    resume() { return Promise.resolve(); }
+  }
+
+  const ctx = {
+    window: null,
+    document: { getElementById: (id) => els.get(id) || null, createElement: () => ({}), head: { appendChild() {} } },
+    performance: { now: () => 1000 },
+    AbortController, Uint8Array, Math, Number, Promise, Error,
+    AudioContext: FakeAudioContext,
+    setTimeout, clearTimeout, requestAnimationFrame: () => 0, addEventListener() {},
+    location: { origin: "https://radio.example.org" },
+  };
+  ctx.window = ctx;
+  vm.runInNewContext(fs.readFileSync(process.argv[1], "utf8"), ctx);
+
+  const P = ctx.window.RadioPlayer;
+  const da = els.get("direct-audio");
+
+  // Mute and lower volume BEFORE Tune In (before directAudioConnected becomes true)
+  P.setVolume(25);
+  assert.strictEqual(P.toggleMute(), true);
+  assert.strictEqual(da.muted, true);
+  assert.strictEqual(da.volume, 0.25);
+
+  // Now Tune In (connects MediaElementSource) and unmute + restore volume
+  assert.strictEqual(P.toggleTune(), true);
+  assert.strictEqual(da.muted, false, "connecting directAudio to WebAudio must clear pre-tune muted=true");
+  assert.strictEqual(da.volume, 1, "connecting directAudio to WebAudio must reset directAudio.volume=1");
+  assert.strictEqual(P.toggleMute(), false);
+  P.setVolume(80);
+  assert.strictEqual(da.muted, false);
+  assert.strictEqual(da.volume, 1, "applyVolume must keep directAudio.volume=1 once WebAudio gain controls output");
+  assert.strictEqual(gainValue, 0.8);
+  console.log("DIRECT_AUDIO_OK");
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+            proc_da = subprocess.run(
+                [node, "-e", direct_harness, str(RADIO_DIR / "site" / "player.js")],
+                check=True, capture_output=True, text=True, timeout=15,
+            )
+            self.assertIn("DIRECT_AUDIO_OK", proc_da.stdout)
+
 
 @unittest.skipIf(TestClient is None, "aiohttp not installed")
 class BroadcastStationHttpTests(unittest.IsolatedAsyncioTestCase):
@@ -2666,6 +2852,50 @@ class BroadcastStationHttpTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(synth._load_voices(), {})
         os.chmod(vfile, 0o600)
         self.assertEqual(synth._load_voices(), {"host-a": "VoiceId12345678"})
+
+    async def test_discover_long_apple_url_and_dynamic_apple_csp_recovery(self):
+        hdrs = {"Host": "radio.example.org"}
+        # 1. P2: /discover preserves >160-char Apple Music URLs ending in ?i=<song_id>
+        long_slug = "kpop-" * 36
+        long_apple = f"https://music.apple.com/kr/album/{long_slug}/1559667891?i=1559667895"
+        self.assertGreater(len(long_apple), 190)
+        seen_ids: list[str] = []
+
+        def _fake_apple_lookup(sid: str, _cc: str) -> dict:
+            seen_ids.append(sid)
+            return {
+                "id": f"apple:{sid}",
+                "artist": "Long URL Artist",
+                "title": "Long URL Song",
+                "seconds": 210,
+                "url": f"https://music.apple.com/us/song/{sid}",
+            }
+
+        orig_net = self.search.allow_live_network
+        try:
+            self.search.allow_live_network = True
+            with patch.object(self.search, "_verify_apple_lookup_sync", side_effect=_fake_apple_lookup):
+                from urllib.parse import quote
+                r_disc = await self.pub_client.get(f"/discover?q={quote(long_apple, safe='')}", headers=hdrs)
+            self.assertEqual(r_disc.status, 200)
+            body = await r_disc.json()
+            self.assertEqual(seen_ids, ["1559667895"])
+            self.assertEqual(len(body["items"]), 1)
+            self.assertEqual(body["items"][0]["ref"], "https://music.apple.com/us/song/1559667895")
+        finally:
+            self.search.allow_live_network = orig_net
+
+        # 2. P3: CSP updates dynamically when apple-music.jwt permissions loosen and recover after boot
+        r_csp_ok = await self.pub_client.get("/station", headers=hdrs)
+        self.assertIn("https://js-cdn.music.apple.com", r_csp_ok.headers.get("Content-Security-Policy", ""))
+        os.chmod(self.apple_jwt_file, 0o644)
+        try:
+            r_csp_drop = await self.pub_client.get("/station", headers=hdrs)
+            self.assertNotIn("https://js-cdn.music.apple.com", r_csp_drop.headers.get("Content-Security-Policy", ""))
+        finally:
+            os.chmod(self.apple_jwt_file, 0o600)
+        r_csp_back = await self.pub_client.get("/station", headers=hdrs)
+        self.assertIn("https://js-cdn.music.apple.com", r_csp_back.headers.get("Content-Security-Policy", ""))
 
 if __name__ == "__main__":
     unittest.main()

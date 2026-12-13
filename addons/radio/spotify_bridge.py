@@ -50,6 +50,8 @@ class Soloist:
         native_bin = self.dir / "soloist"
         native_data = self.dir / "data"
         bin_dir = self.dir / "bin"
+        if native_bin.is_symlink() or native_data.is_symlink():
+            raise Refusal("invalid_soloist", "Spotify Soloist entries must not be symlinks")
         if native_bin.exists() and native_data.exists():
             _check_owner_file(native_bin, "soloist")
             _check_owner_dir(native_data, "data")
@@ -57,7 +59,7 @@ class Soloist:
             self.cli = native_bin
             self.data_dir = native_data
             self.cache_dir = self.dir / "cache"
-            if self.cache_dir.exists():
+            if self.cache_dir.is_symlink() or self.cache_dir.exists():
                 _check_owner_dir(self.cache_dir, "cache")
         else:
             _check_owner_dir(bin_dir, "bin")

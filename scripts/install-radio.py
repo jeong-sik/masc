@@ -162,17 +162,26 @@ def _validate_soloist_dir(path: Path) -> Path:
     resolved = path.resolve(strict=True)
     native_bin = resolved / "soloist"
     native_data = resolved / "data"
+    native_cache = resolved / "cache"
+    if native_bin.is_symlink() or native_data.is_symlink() or native_cache.is_symlink():
+        raise ValueError("spotify-soloist soloist/data/cache entries must not be symlinks")
     if native_bin.exists() and native_data.exists():
-        if native_bin.is_symlink() or not native_bin.is_file() or not os.access(native_bin, os.X_OK):
+        if not native_bin.is_file() or not os.access(native_bin, os.X_OK):
             raise ValueError("spotify-soloist soloist binary must be an executable regular file")
         cinfo = native_bin.lstat()
         if not stat.S_ISREG(cinfo.st_mode) or cinfo.st_uid != os.geteuid() or cinfo.st_mode & 0o022:
             raise ValueError("spotify-soloist soloist binary must be an owner-controlled regular file")
-        if native_data.is_symlink() or not native_data.is_dir():
+        if not native_data.is_dir():
             raise ValueError("spotify-soloist data/ must be a non-symlink directory")
         dinfo = native_data.lstat()
         if dinfo.st_uid != os.geteuid() or dinfo.st_mode & 0o022:
             raise ValueError("spotify-soloist data/ directory must be owner-controlled")
+        if native_cache.exists():
+            if not native_cache.is_dir():
+                raise ValueError("spotify-soloist cache/ must be a non-symlink directory")
+            cache_info = native_cache.lstat()
+            if cache_info.st_uid != os.geteuid() or cache_info.st_mode & 0o022:
+                raise ValueError("spotify-soloist cache/ directory must be owner-controlled")
         return resolved
     bin_dir = resolved / "bin"
     if bin_dir.is_symlink() or not bin_dir.is_dir():

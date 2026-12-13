@@ -725,8 +725,16 @@
           b.textContent = item.store ? `${label} [${item.store}]` : label;
           b.addEventListener("click", () => {
             discoverSeq += 1;
-            $("req-query").value = label;
-            $("req-track-id").value = item.provider === "catalog" && item.id ? item.id : "";
+            const isCatalog = item.provider === "catalog" && item.id;
+            const directRef = !isCatalog && (
+              item.provider === "spotify"
+              || item.provider === "apple_music"
+              || item.provider === "soundcloud"
+            ) && typeof item.ref === "string" && item.ref.trim()
+              ? item.ref.trim()
+              : "";
+            $("req-query").value = directRef || label;
+            $("req-track-id").value = isCatalog ? item.id : "";
             $("req-video").value = item.video && VIDEO_RE.test(item.video) ? item.video : "";
             box.hidden = true;
           });

@@ -312,8 +312,30 @@ def build_app(
     spotify: SpotifySync | None = None,
 ) -> web.Application:
     origin_norm = _normalize_origin(allowed_origin)
-    apple_ready_at_boot = apple_token_file is not None and _read_apple_token_safe(apple_token_file) is not None
-    effective_csp = CSP_WITH_APPLE if apple_ready_at_boot else CSP
+    apple_csp_cache: dict[str, object] = {"stamp": None, "csp": CSP}
+
+    def current_csp() -> str:
+        if apple_token_file is None:
+            return CSP
+        try:
+            st = apple_token_file.lstat()
+            pst = apple_token_file.parent.lstat()
+            stamp = (
+                st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size,
+                st.st_mode, st.st_uid, st.st_nlink,
+                pst.st_ino, pst.st_mode, pst.st_uid,
+            )
+        except OSError:
+            apple_csp_cache["stamp"] = None
+            apple_csp_cache["csp"] = CSP
+            return CSP
+        if stamp == apple_csp_cache["stamp"]:
+            return str(apple_csp_cache["csp"])
+        csp_val = CSP_WITH_APPLE if _read_apple_token_safe(apple_token_file) is not None else CSP
+        apple_csp_cache["stamp"] = stamp
+        apple_csp_cache["csp"] = csp_val
+        return csp_val
+
     spotify_active = bool(local_only and spotify is not None)
     parsed_allowed = urlsplit(origin_norm)
     allowed_hosts: set[str] = set()
@@ -418,17 +440,17 @@ def build_app(
                 exc.force_close()
                 raise exc
             resp = await handler(request)
-            return _apply_security_headers(resp, csp=effective_csp)
+            return _apply_security_headers(resp, csp=current_csp())
         except web.HTTPException as exc:
-            _apply_security_headers(exc, csp=effective_csp)
+            _apply_security_headers(exc, csp=current_csp())
             raise
         except (ValueError, UnicodeDecodeError, RecursionError) as exc:
             resp = web.json_response({"error": str(exc)[:180]}, status=400)
-            return _apply_security_headers(resp, csp=effective_csp)
+            return _apply_security_headers(resp, csp=current_csp())
         except Exception:
             LOG.exception("Unhandled error on %s %s", request.method, request.path)
             resp = web.json_response({"error": "Internal server error"}, status=500)
-            return _apply_security_headers(resp, csp=effective_csp)
+            return _apply_security_headers(resp, csp=current_csp())
 
     app = web.Application(middlewares=[security_middleware], client_max_size=MAX_AGENT_BODY * 2)
 
@@ -600,7 +622,7 @@ def build_app(
                 "Content-Length": str(length),
                 **resp_headers,
             })
-            _apply_security_headers(head_resp, csp=effective_csp)
+            _apply_security_headers(head_resp, csp=current_csp())
             try:
                 await asyncio.wait_for(head_resp.prepare(request), timeout=MEDIA_WRITE_TIMEOUT)
                 await asyncio.wait_for(head_resp.write_eof(), timeout=MEDIA_WRITE_TIMEOUT)
@@ -641,7 +663,7 @@ def build_app(
             "Content-Length": str(length),
             **resp_headers,
         })
-        _apply_security_headers(stream_resp, csp=effective_csp)
+        _apply_security_headers(stream_resp, csp=current_csp())
         try:
             await asyncio.wait_for(stream_resp.prepare(request), timeout=MEDIA_WRITE_TIMEOUT)
             await asyncio.wait_for(stream_resp.write(first), timeout=MEDIA_WRITE_TIMEOUT)
@@ -964,9 +986,18 @@ def build_app(
         ip = client_ip(request)
         if not discover_limiter.allow(ip):
             return web.json_response({"error": "Too many discovery requests"}, status=429)
-        q = request.query.get("q", "").strip()[:160]
-        if not q:
+        raw_q = request.query.get("q", "").strip()[:1024]
+        if not raw_q:
             return web.json_response({"items": []})
+        if (
+            video_id(raw_q)
+            or spotify_track_uri(raw_q)
+            or apple_song_id(raw_q)
+            or soundcloud_track_url(raw_q)
+        ):
+            q = raw_q
+        else:
+            q = raw_q[:160]
         try:
             limit = max(1, min(int(request.query.get("limit", "8")), 12))
         except ValueError:

@@ -380,7 +380,7 @@ class RadioWorker:
             self.store.register_close(self._hub.close)
         return self._hub
 
-    def _mirror_asset_to_catalog(self, asset: dict, actor: str | None) -> dict | None:
+    async def _mirror_asset_to_catalog(self, asset: dict, actor: str | None) -> dict | None:
         """Mirror playable vault audio or external track assets into the shared tracks catalog."""
         def _clean_ws(val: object, fallback: str) -> str:
             if not isinstance(val, str):
@@ -402,7 +402,11 @@ class RadioWorker:
                 artist = _clean_ws(explicit_artist or asset.get("creator"), "Station")
                 sec = explicit_dur
                 if sec is None:
-                    sec = _probe_duration_sync(self.search.ffprobe, Path(asset["media_path"]))
+                    vault_path = await self.hub.vault.file_path_async(asset["asset_id"])
+                    if vault_path is not None:
+                        sec = await asyncio.to_thread(_probe_duration_sync, self.search.ffprobe, vault_path)
+                    else:
+                        sec = 180
                 return self.store.upsert_track(
                     track_id=f"vault:{asset['asset_id']}",
                     source=TrackSource.VAULT,
@@ -914,7 +918,7 @@ class RadioWorker:
                 asset = await self.hub.vault.register_existing_async(
                     actor or "operator", reg_args, allow_any_path=(actor is None), mark_effect=mark_effect,
                 )
-                mirrored = self._mirror_asset_to_catalog(asset, actor or "operator")
+                mirrored = await self._mirror_asset_to_catalog(asset, actor or "operator")
                 out = {"asset": asset}
                 if mirrored is not None:
                     out["track"] = keeper_track(mirrored)
@@ -930,7 +934,7 @@ class RadioWorker:
                     gen_args["channel"] = ch_obj.id
                 self.air._check_host_authority(st, ch_obj, actor, now)
                 asset = await self.hub.vault.generate_async(actor or "operator", gen_args, mark_effect=mark_effect)
-                mirrored = self._mirror_asset_to_catalog(asset, actor or "operator")
+                mirrored = await self._mirror_asset_to_catalog(asset, actor or "operator")
                 out = {"asset": asset}
                 if mirrored is not None:
                     out["track"] = keeper_track(mirrored)
@@ -1156,6 +1160,7 @@ async def serve(args):
     tasks: list[asyncio.Task] = []
     web_shutdown = None
     air: AirEngine | None = None
+    spotify: SpotifySync | None = None
     try:
         if args.mode:
             store.set_mode(PlaybackMode(args.mode))
@@ -1202,7 +1207,7 @@ async def serve(args):
             enabled=args.local_audio,
             music_dir=args.music_dir,
             vault_root=hub.vault.root,
-            vault_file_fn=hub.vault.file_path,
+            vault_file_fn=hub.vault.file_path_async,
             spotify_sync=spotify if args.local_audio else None,
         )
         air = AirEngine(
@@ -1257,6 +1262,11 @@ async def serve(args):
             await web_shutdown()
         if air is not None:
             await air.shutdown()
+        if spotify is not None:
+            try:
+                await asyncio.to_thread(spotify.stop)
+            except Exception as exc:
+                LOG.warning("Spotify Soloist shutdown stop failed: %s", exc)
         store.close()
 
 

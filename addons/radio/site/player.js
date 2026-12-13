@@ -138,6 +138,8 @@
       try {
         const mediaNode = audioCtx.createMediaElementSource(directAudio);
         mediaNode.connect(gainNode);
+        directAudio.muted = false;
+        directAudio.volume = 1;
         directAudioConnected = true;
       } catch (_) {}
     }
@@ -760,10 +762,15 @@
     if (gainNode && audioCtx) {
       gainNode.gain.setValueAtTime(eff, audioCtx.currentTime);
     }
-    if (directAudio && !directAudioConnected) {
+    if (directAudio) {
       try {
-        directAudio.volume = volume;
-        directAudio.muted = muted;
+        if (directAudioConnected) {
+          directAudio.volume = 1;
+          directAudio.muted = false;
+        } else {
+          directAudio.volume = volume;
+          directAudio.muted = muted;
+        }
       } catch (_) {}
     }
     if (vaultVideo) {

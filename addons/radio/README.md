@@ -201,6 +201,36 @@ receipt proves publication on disk. Check the active worker and the live
 queue separately before sending a new segment. To roll back, revert the
 change on main and publish the reviewed revision through the same path.
 
+### Short exchanges between hosts and guests
+
+To give panel conversations a dedicated voice provider, add one
+`--dialogue-model` option to the installation command. Omitting it keeps
+the station's normal synthesis chain. Intros outside a thread and station
+spots retain their existing profiles.
+
+| Option | How each turn is rendered |
+| --- | --- |
+| `--dialogue-model runtime` | Use `masc voice-render --agent <speaker>` first. The [workspace TTS configuration](../../docs/VOICE-RUNBOOK.md) selects the voice for each Keeper, including OpenAI-compatible endpoints. The worker needs `masc` on its PATH and access to the workspace server. |
+| `--dialogue-model eleven_flash_v2_5` | Use the [ElevenLabs streaming TTS endpoint](https://elevenlabs.io/docs/api-reference/text-to-speech/stream) and the station language. |
+| `--dialogue-model eleven_v4_turbo` | Use the [ElevenLabs dialogue WebSocket](https://elevenlabs.io/docs/eleven-api/guides/how-to/websockets/realtime-tdd). Install `aiohttp` in the worker's Python environment. |
+
+Both ElevenLabs options use the existing key and speaker mappings in
+`voices.json`. They can incur usage charges. Each request carries a single
+consented line from the host or guest. The station buffers a complete clip
+before scheduling it, so the queue has a known duration. Turbo gets five
+seconds to start returning audio and 25 seconds total. Flash uses a
+five-second socket timeout. If the provider
+fails, the configured fallback chain can render the full line. No partial
+WebSocket clip is queued. A failed render leaves the turn uncommitted
+and an open invitation available for retry. Rehearsal cannot publish a
+reply to a live invitation. Use `--runtime-tts` to include the workspace
+fallback for direct ElevenLabs calls.
+
+For several quick turns, send the first question with `ask_guest`, continue
+on the returned `thread_id`, and attach the song to the closing line. Each
+guest still decides whether to reply. A reply ready by the question's end
+can follow it directly even when the host has already cued the song.
+
 Inspect the shipped Patchbay preset template (`11 · 방송국 운영`) with this command.
 
 ```bash

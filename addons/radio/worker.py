@@ -67,7 +67,7 @@ from search import TrackSearcher, _probe_duration_sync
 from spotify_bridge import Soloist, SpotifySync
 from stage import CUE_MODES
 from store import MAX_SEED_BYTES, RadioStore
-from voice import VoiceSynthesizer
+from voice import DialogueModel, VoiceSynthesizer
 
 LOG = logging.getLogger("radio.worker")
 
@@ -1915,8 +1915,8 @@ async def serve(args):
             d for d in (((args.data_dir / "intervals") if args.data_dir else None), args.music_dir)
             if d is not None
         )
-        voice = VoiceSynthesizer(
-            store.audio_dir,
+        voice_options = dict(
+            audio_dir=store.audio_dir,
             voices_path=config.voices_path,
             elevenlabs_key_file=args.elevenlabs_key_file,
             voice_python=args.voice_python,
@@ -1926,6 +1926,11 @@ async def serve(args):
             base_path=args.base_path,
             masc_port=args.masc_port,
             bgm_dirs=bgm_dirs,
+        )
+        voice = VoiceSynthesizer(**voice_options)
+        dialogue_model = getattr(args, "dialogue_model", None)
+        dialogue_voice = (
+            VoiceSynthesizer(**voice_options, dialogue_model=dialogue_model) if dialogue_model else None
         )
         allowed_roots = tuple(r for r in (args.music_dir, args.media_dir) if r is not None)
         hub = BroadcastHub(
@@ -1952,6 +1957,7 @@ async def serve(args):
             store,
             config,
             voice,
+            dialogue_voice=dialogue_voice,
             local_playback=local,
             vault=hub.vault,
             local_channel=args.local_channel,
@@ -2033,6 +2039,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--mode", choices=("live", "rehearsal", "off"), default=None)
     parser.add_argument("--ffmpeg", type=str)
     parser.add_argument("--elevenlabs-key-file", type=Path)
+    parser.add_argument("--dialogue-model", choices=list(DialogueModel),
+                        help="Use workspace TTS or a dedicated ElevenLabs model for panel conversations")
     parser.add_argument("--runtime-tts", action="store_true", help="Enable MASC runtime TTS fallback (masc voice-render)")
     parser.add_argument("--voice-python", type=str, help="Optional Python binary with local Supertonic TTS installed")
     parser.add_argument("--voice-model-dir", type=Path, help="Optional local Supertonic ONNX model directory")

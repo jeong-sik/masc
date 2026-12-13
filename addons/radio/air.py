@@ -242,6 +242,7 @@ class AirEngine:
         config: LiveConfig,
         voice: VoiceSynthesizer,
         *,
+        dialogue_voice: VoiceSynthesizer | None = None,
         local_playback: LocalPlayback | None = None,
         local_channel: str | None = None,
         wired_outputs: set[str] | None = None,
@@ -254,6 +255,7 @@ class AirEngine:
         self.config = config
         self.voice = voice
         self.search = search
+        self.dialogue_voice = dialogue_voice if dialogue_voice is not None else voice
         self.local = local_playback or LocalPlayback(enabled=False)
         self._local_channel_override = local_channel
         self.wired_outputs: set[str] = set(wired_outputs or set())
@@ -1100,7 +1102,8 @@ class AirEngine:
 
         # Only the broadcast clock schedules lookups for committed segments.
         audio_key = f"speak:{ch.id}:{speaker}:{ts}:{os.urandom(6).hex()}"
-        audio_file, dur = await self.voice.synthesize(speaker, words, key=audio_key, language=st.language)
+        synth = self.dialogue_voice if effective_thread_id is not None else self.voice
+        audio_file, dur = await synth.synthesize(speaker, words, key=audio_key, language=st.language)
         post_ts = float(self.clock()) if now is None else now
 
         created_ask = None
@@ -1128,6 +1131,8 @@ class AirEngine:
                     "ask_guest": clean_guest,
                 }
 
+            if effective_thread_id is not None and not audio_file:
+                raise ValueError("Host dialogue audio unavailable. Please retry this turn.")
             with self.store.transaction():
                 self.check_queue(actor, ch_post.id, post_ts, queue_revision)
                 voice_seg = self.store.enqueue_segment(
@@ -1323,6 +1328,8 @@ class AirEngine:
         if not ch.enabled:
             raise ValueError(f"Channel '{ch_id}' is disabled")
 
+        if self.store.mode() == PlaybackMode.REHEARSAL:
+            raise ValueError("Live panel replies cannot be recorded in rehearsal")
         if decision == ReplyDecision.DECLINE:
             if consent is True or text is not None or callout_guest is not None:
                 raise ValueError("Declining a panel ask must not include consent=true, spoken text, or callout_guest")
@@ -1381,7 +1388,7 @@ class AirEngine:
                 raise ValueError(f"'{clean_callout}' is not an available co-panelist on channel '{ch_id}'")
 
         audio_key = f"panel-reply:{aid}:{os.urandom(8).hex()}"
-        audio_file, dur = await self.voice.synthesize(speaker, words, key=audio_key, language=st.language)
+        audio_file, dur = await self.dialogue_voice.synthesize(speaker, words, key=audio_key, language=st.language)
         post_ts = float(self.clock()) if now is None else now
 
         try:
@@ -1399,6 +1406,10 @@ class AirEngine:
                 }
                 if clean_callout not in eligible_post:
                     raise ValueError(f"'{clean_callout}' is no longer available as a co-panelist on channel '{ch_id}'")
+            if self.store.mode() == PlaybackMode.REHEARSAL:
+                raise ValueError("Rehearsal started while rendering the panel reply")
+            if not audio_file:
+                raise ValueError("Panel audio unavailable. Please retry the open invitation.")
             with self.store.transaction():
                 seg = self.store.enqueue_segment(
                     channel=ch_id,

@@ -418,7 +418,78 @@ let test_overlapping_publications ~cancel () =
    escaping the cleanup. Run this case under the child process watchdog. *)
 module Fresh = Masc_test_deps.Fresh_process
 
-let pipe_cases =
+let compaction_observers () =
+  with_writer_pair @@ fun ~keeper_id ~left ~right:_ ~active ~stopped ~save:_ ->
+  let module C = Masc.Keeper_compaction in
+  let keepers_dir = (Host.binding ~base_path:left.base_path).keepers_dir in
+  let local = ref [] in
+  let local_error = ref None in
+  let compact turn =
+    let open Agent_core.Types in
+    let message role metadata text =
+      { origin = Conversation; role; content = [ Text text ]; name = None; tool_call_id = None; metadata }
+    in
+    let metadata =
+      (Masc.Keeper_turn_ref_metadata.canonical_key, `String turn)
+      :: Masc.Keeper_input_speaker.(metadata (Person Owner))
+    in
+    let messages = [ message User metadata "question"; message Assistant [] "reply" ] in
+    C.compact_evicted_messages ~keepers_dir ~keeper_id ~messages ~frame:Message_history
+      ~trigger:(Explicit_hard_limit { capacity_bytes = 64_000; observed_bytes = 70_000 })
+      ~eviction:{ prefix = 2; later = [] }
+      ~on_epoch_committed:(fun anchor ->
+         Eio.Fiber.check ();
+         local := anchor.epoch_id :: !local;
+         Option.iter raise !local_error)
+      ()
+  in
+  check_raises "the first observer cancels the committing fiber" (Eio.Cancel.Cancelled Exit)
+    (fun () -> Eio.Cancel.sub @@ fun cc ->
+       C.set_on_canonical_epoch_committed (Some (fun ~keepers_dir:_ ~keeper_id:_ _ ->
+         Eio.Cancel.cancel cc Exit;
+         Eio.Fiber.check ()));
+       ignore (compact "notice#1"));
+  let count () =
+    match C.inspect_stats ~keepers_dir ~keeper_id with
+    | Ok stats -> stats.epoch_count
+    | Error err -> fail (C.store_error_to_string err)
+  in
+  check int "the SQLite epoch was committed" 1 (count ());
+  check (list int) "the per-call observer received the epoch" [ 1 ] !local;
+  ignore (Writers.resume active keeper_id : Machine.act_answer);
+  (match List.assoc_opt keeper_id (Writers.held active) with
+   | Some (Held state) ->
+     check (option int) "the registered workspace received the epoch" (Some 1)
+       state.pending_molt.compaction_epoch
+   | _ -> fail "no structural notice");
+  check bool "no delivery to the other workspace" true (List.is_empty (Writers.statuses stopped));
+  let wrapped = Eio.Exn.Multiple
+      [ (Eio.Cancel.Cancelled Exit, Printexc.get_callstack 2); (Exit, Printexc.get_callstack 2) ] in
+  C.set_on_canonical_epoch_committed (Some (fun ~keepers_dir:_ ~keeper_id:_ _ -> raise wrapped));
+  C.set_on_epoch_committed (Some (fun ~keepers_dir:_ ~keeper_id:_ _ -> raise Sys.Break));
+  (match compact "notice#2" with
+   | exception Eio.Exn.Multiple [ (first, _); (Sys.Break, _) ] when first == wrapped -> ()
+   | _ -> fail "the two reserved errors must propagate in observer order");
+  check int "two real commits" 2 (count ());
+  check (list int) "both commits notified once" [ 2; 1 ] !local;
+  C.set_on_canonical_epoch_committed (Some (fun ~keepers_dir:_ ~keeper_id:_ _ -> failwith "offline"));
+  C.set_on_epoch_committed None;
+  (match compact "notice#3" with
+   | Ok (Some anchor) -> check int "an ordinary failure leaves the result intact" 3 anchor.epoch_id
+   | _ -> fail "expected the third epoch");
+  (match compact "notice#3" with
+   | Ok None -> ()
+   | _ -> fail "a duplicate did not stay a no-op");
+  check (list int) "no notification for a no-op" [ 3; 2; 1 ] !local;
+  C.set_on_canonical_epoch_committed None;
+  local_error := Some Exit;
+  check_raises "a local observer still propagates its own failure" Exit
+    (fun () -> ignore (compact "notice#4"));
+  check int "the local error cannot roll back the epoch" 4 (count ());
+  check (list int) "one attempt per committed epoch" [ 4; 3; 2; 1 ] !local
+;;
+
+let isolated_cases =
   let recheck () =
     with_writer_pair @@ fun ~keeper_id ~left ~right:_ ~active ~stopped:_ ~save ->
     let module Events = Masc.Keeper_memory_commit_notifications in
@@ -460,6 +531,16 @@ let pipe_cases =
     (match save left 600 with
      | Error (Source.Store_write_failed _) -> ()
      | _ -> fail "expected a typed acquisition failure");
+    let attempts = ref 0 in
+    let release = Source.install_commit_observer (fun ~keepers_dir:_ ~keeper_id:_ ->
+      incr attempts;
+      raise (Eio.Cancel.Cancelled Exit)) in
+    Fun.protect ~finally:release (fun () ->
+      match save left 600 with
+      | exception Eio.Exn.Multiple
+          [ (Unix.Unix_error (Unix.ENXIO, _, _), _); (Eio.Cancel.Cancelled Exit, _) ] -> ()
+      | _ -> fail "both acquisition and notification failures must propagate");
+    check int "one final observer" 1 !attempts;
     check bool "no source was published" false (Sys.file_exists path);
     check (list int) "no source notification" [] !seen;
     check bool "no growth notification" true (List.is_empty (Writers.statuses active));
@@ -471,9 +552,11 @@ let pipe_cases =
     check int "first publication" 1 saved.revision;
     check (list int) "only the installed snapshot notified" [ 1 ] !seen
   in
-  { Fresh.all = [ `Recheck; `Lock ]
-  ; name = (function `Recheck -> "source-recheck-fifo" | `Lock -> "source-lock-fifo")
-  ; run = (function `Recheck -> recheck () | `Lock -> source_lock ())
+  { Fresh.all = [ `Recheck; `Lock; `Epoch ]
+  ; name = (function `Recheck -> "source-recheck-fifo" | `Lock -> "source-lock-fifo"
+                     | `Epoch -> "compaction-observers")
+  ; run = (function `Recheck -> recheck () | `Lock -> source_lock ()
+                    | `Epoch -> compaction_observers ())
   }
 ;;
 
@@ -1260,7 +1343,7 @@ let test_context_status_writer_change_outcomes () =
 ;;
 
 let () =
-  Fresh.run_requested_case pipe_cases;
+  Fresh.run_requested_case isolated_cases;
   run "keeper_memory_writers"
     [ ( "table"
       , [ test_case "lives with its switch" `Quick test_table_lives_with_its_switch
@@ -1272,11 +1355,14 @@ let () =
         ; test_case "cancel after overlapping publications" `Quick
             (test_overlapping_publications ~cancel:true)
         ; test_case "FIFO replacing ordinary snapshot after source publication" `Quick (fun () ->
-            Fresh.check pipe_cases `Recheck ~within_s:5.0
+            Fresh.check isolated_cases `Recheck ~within_s:5.0
               ~contract:"a source recheck must not wait on a pipe or reverse the save")
         ; test_case "unavailable source lock before save" `Quick (fun () ->
-            Fresh.check pipe_cases `Lock ~within_s:5.0
+            Fresh.check isolated_cases `Lock ~within_s:5.0
               ~contract:"a source lock failure must return before publication")
+        ; test_case "committed epochs reach remaining observers" `Quick (fun () ->
+            Fresh.check isolated_cases `Epoch ~within_s:10.
+              ~contract:"an observer interruption hid a committed compaction epoch")
         ; test_case "recheck after the confirmed save" `Quick test_after_save_recheck
         ; test_case "one growth receiver" `Quick test_source_notifies_only_its_workspace
         ; test_case "source wake on callback failure" `Quick test_source_wake_survives_callback_failure

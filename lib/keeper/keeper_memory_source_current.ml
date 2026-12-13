@@ -557,33 +557,20 @@ let trace_id meta = Keeper_id.Trace_id.to_string meta.Keeper_meta_contract.runti
 
 module Revision = Keeper_memory_budget_laws.Revision
 
-let update_locked ?clock ~store_error ~keepers_dir ~keeper_id ~on_commit build =
-  Fs_compat.mkdir_p keepers_dir;
+let update_locked ~store_error ~keepers_dir ~keeper_id ~on_commit build =
   let path = path_for_keepers_dir ~keepers_dir ~keeper_id in
-  let entered = ref false in
-  let update () =
-    entered := true;
-    let* previous =
-      Result.map_error store_error (read_for_keepers_dir ~keepers_dir ~keeper_id)
-    in
-    let* change, outcome = build previous in
-    let prior = match previous with None -> 0 | Some snapshot -> snapshot.revision in
-    match Revision.plan Int.max_int prior change with
-    | Unchanged current -> Ok (current, outcome)
-    | Exhausted -> Error (store_error "source-bound memory revision exhausted")
-    | Save next ->
-      let+ snapshot = Result.map_error store_error (save_snapshot path next) in
-      on_commit snapshot outcome;
-      snapshot, outcome
+  let* previous =
+    Result.map_error store_error (read_for_keepers_dir ~keepers_dir ~keeper_id)
   in
-  (* A callback or release can raise after publication. Its failure
-     must never be described as a refusal to acquire the lock. *)
-  match File_lock_eio.with_lock ?clock path update with
-  | result -> result
-  | exception ((Unix.Unix_error _ | Sys_error _) as exn) when not !entered ->
-    Error (store_error ("source memory lock unavailable: " ^ Printexc.to_string exn))
-  | exception File_lock_eio.Flock_timeout _ when not !entered ->
-    Error (store_error "source memory lock acquisition timed out")
+  let* change, outcome = build previous in
+  let prior = match previous with None -> 0 | Some snapshot -> snapshot.revision in
+  match Revision.plan Int.max_int prior change with
+  | Unchanged current -> Ok (current, outcome)
+  | Exhausted -> Error (store_error "source-bound memory revision exhausted")
+  | Save next ->
+    let+ snapshot = Result.map_error store_error (save_snapshot path next) in
+    on_commit snapshot outcome;
+    snapshot, outcome
 ;;
 
 type commit_observer = keepers_dir:string -> keeper_id:string -> unit
@@ -614,7 +601,9 @@ let with_cleanup work cleanup =
   | Threw failures -> raise (Eio.Exn.Multiple failures)
 ;;
 
-let with_commit_notification ?(on_saved = ignore) ~keepers_dir ~keeper_id write =
+let with_commit_notification
+      ?clock ?(on_saved = ignore) ~lock_error ~keepers_dir ~keeper_id write
+  =
   Fs_compat.mkdir_p keepers_dir;
   let keepers_dir = Unix.realpath keepers_dir in
   let committed = ref Publication.Not_written in
@@ -645,7 +634,21 @@ let with_commit_notification ?(on_saved = ignore) ~keepers_dir ~keeper_id write 
   let on_commit (snapshot : t) outcome =
     committed := Publication.Saved (snapshot.revision, outcome)
   in
-  with_cleanup (fun () -> write ~keepers_dir on_commit) notify_after_write
+  let entered = ref false in
+  let acquire () =
+    let path = path_for_keepers_dir ~keepers_dir ~keeper_id in
+    File_lock_eio.with_lock ?clock path (fun () ->
+      entered := true;
+      write ~keepers_dir on_commit)
+  in
+  (* Classify a lone acquisition failure only after joining both outcomes.
+     A callback or release can raise after publication. *)
+  match with_cleanup acquire notify_after_write with
+  | result -> result
+  | exception ((Unix.Unix_error _ | Sys_error _) as exn) when not !entered ->
+    Error (lock_error ("source memory lock unavailable: " ^ Printexc.to_string exn))
+  | exception File_lock_eio.Flock_timeout _ when not !entered ->
+    Error (lock_error "source memory lock acquisition timed out")
 ;;
 
 let upsert_file_fact
@@ -774,11 +777,12 @@ let upsert_file_fact
           Keeper_memory_budget_laws.Crossing.confirm maximum_bytes previous total_bytes read
           |> Option.iter notify
       in
-      with_commit_notification ~on_saved ~keepers_dir ~keeper_id (fun ~keepers_dir on_commit ->
-        let location : Keeper_memory_os_render.location =
-          { base_path = config.Workspace.base_path; keepers_dir }
-        in
-        update_locked ?clock ~store_error ~keepers_dir ~keeper_id ~on_commit (build location))
+      with_commit_notification ?clock ~on_saved ~lock_error:store_error ~keepers_dir ~keeper_id
+        (fun ~keepers_dir on_commit ->
+           let location : Keeper_memory_os_render.location =
+             { base_path = config.Workspace.base_path; keepers_dir }
+           in
+           update_locked ~store_error ~keepers_dir ~keeper_id ~on_commit (build location))
       |> Result.map fst
 ;;
 
@@ -828,10 +832,9 @@ let revalidate ?(scope = All_sources) ?clock ~config ~meta ~keepers_dir ~now () 
       "source-bound memory timestamp must be non-negative and in the RFC 3339 range"
   else
     let+ snapshot, (unverified_paths, invalidated_sources) =
-      with_commit_notification
+      with_commit_notification ?clock ~lock_error:Fun.id
         ~keepers_dir ~keeper_id:meta.Keeper_meta_contract.name (fun ~keepers_dir on_commit ->
       update_locked ~store_error:Fun.id
-        ?clock
         ~keepers_dir
         ~keeper_id:meta.Keeper_meta_contract.name
         ~on_commit
@@ -966,9 +969,8 @@ let retire_delivered_invalidations ?clock ~keepers_dir ~keeper_id ~delivered () 
   | [] -> Ok 0
   | _ :: _ ->
     let+ _snapshot, retired_count =
-      with_commit_notification ~keepers_dir ~keeper_id (fun ~keepers_dir on_commit ->
+      with_commit_notification ?clock ~lock_error:Fun.id ~keepers_dir ~keeper_id (fun ~keepers_dir on_commit ->
         update_locked ~store_error:Fun.id
-          ?clock
           ~keepers_dir
           ~keeper_id
           ~on_commit

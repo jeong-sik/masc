@@ -79,7 +79,10 @@ val store_error_to_string : store_error -> string
 (** Register a process-wide callback notified whenever a new immutable
     compaction epoch commits (used by {!Keeper_memory_writers} to drive
     structural Librarian molting without a module cycle). Carries [keepers_dir]
-    so multi-workspace hosts notify only the matching workspace. *)
+    so multi-workspace hosts notify only the matching workspace. The watermark,
+    structural and per-call observers run in that order after commit. Global
+    observer failures are logged. Reserved exceptions and any per-call failure
+    propagate in order after all observers have been attempted. *)
 val set_on_epoch_committed :
   (keepers_dir:string -> keeper_id:string -> compaction_anchor -> unit) option -> unit
 

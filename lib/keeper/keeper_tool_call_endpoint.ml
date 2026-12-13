@@ -178,6 +178,7 @@ let handler_settles_endpoint = function
   | Descriptor.Tool_surface_post
   | Descriptor.Tool_surface_react
   | Descriptor.Tool_surface_start_thread
+  | Descriptor.Tool_surface_slack_session
   | Descriptor.Tool_ide_annotate
   | Descriptor.Tool_voice_dispatch
   | Descriptor.Tool_task_dispatch

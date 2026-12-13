@@ -247,8 +247,8 @@ let reply_details ?(turn_outcome = Masc.Keeper_turn_outcome.Visible_reply) reply
   Masc.Keeper_chat_events.Reply_details
     { reply; turn_outcome; turn_ref = answer_turn; terminal_stream_scope = None }
 
-let run_adapter ?on_visible_reply ?stream_transport ?set_activity_status events ~send_plain
-    ~send_blocks =
+let run_adapter ?on_visible_reply ?stream_transport ?set_activity_status
+    ?session_closed ?now events ~send_plain ~send_blocks =
   Eio_main.run @@ fun _env ->
   let stream = Masc.Keeper_chat_events.create () in
   List.iter (Masc.Keeper_chat_events.publish stream) events;
@@ -256,7 +256,7 @@ let run_adapter ?on_visible_reply ?stream_transport ?set_activity_status events 
   Masc.Keeper_chat_events.close stream;
   let outcomes = ref [] in
   S.adapter_loop ~keeper_name:feedback_keeper ~events:stream ~send_plain ~send_blocks
-    ?stream_transport ?set_activity_status
+    ?stream_transport ?set_activity_status ?session_closed ?now
     ?on_visible_reply
     ~on_send_result:(fun result -> outcomes := result :: !outcomes)
     ();
@@ -568,6 +568,7 @@ let session_status_name = function
   | Masc.Keeper_chat_slack.Session_processing -> "processing"
   | Masc.Keeper_chat_slack.Session_active -> "active"
   | Masc.Keeper_chat_slack.Session_suspended -> "suspended"
+  | Masc.Keeper_chat_slack.Session_closed -> "closed"
 
 let test_native_activity_failure_does_not_affect_delivery () =
   let statuses = ref [] in
@@ -741,6 +742,7 @@ let chunk_line = function
   | Slack_chat_stream.Markdown_text text -> "text " ^ text
   | Slack_chat_stream.Task_update { id; title; status } ->
     Printf.sprintf "card %s %s %s" id title (task_status_name status)
+  | Slack_chat_stream.Plan_update { title } -> "plan " ^ title
 
 let chunks_line chunks = String.concat " | " (List.map chunk_line chunks)
 
@@ -762,12 +764,12 @@ let stream_calls_of_run
     ?(start = fun ~chunks:_ -> Ok ())
     ?(append = fun ~ts:_ -> Ok ())
     ?(stop = fun ~ts:_ ~chunks:_ ~blocks:_ -> Ok ())
-    ?(settles = Ok ()) events =
+    ?(settles = Ok ()) ?session_closed ?now events =
   let calls = ref [] in
   let note call = calls := call :: !calls in
   let started = ref 0 in
   let outcomes =
-    run_adapter
+    run_adapter ?session_closed ?now
       ~stream_transport:
         { S.start_stream =
             (fun ~chunks ->
@@ -803,17 +805,29 @@ let stream_calls_of_run
   check bool "the run settles once" true (outcomes = [ settles ]);
   List.rev !calls
 
-(* RFC §8 step 4: a turn that calls three tools shows three cards that end
-   complete or error, and its narration never shows. *)
+(* RFC §8 step 4 + Layer 5 live streaming: pre-tool narration streams live
+   while open and is discarded (stop + delete) the moment each tool call
+   starts, carrying completed cards onto the replacement plan stream so zero
+   narration survives in the final message. *)
 let test_three_tool_calls_end_as_three_cards_above_the_answer () =
-  check (list string) "cards, then the answer"
-    [ "start: card tool-0-1 Read in_progress"
-    ; "append s1: card tool-0-1 Read complete"
-    ; "append s1: card tool-1-1 Grep in_progress"
-    ; "append s1: card tool-1-1 Grep error"
-    ; "append s1: card tool-2-1 Bash in_progress"
-    ; "append s1: card tool-2-1 Bash complete"
-    ; "stop s1 active: text The answer is 42. +1 blocks"
+  check (list string) "narration discarded on each tool start; final plan holds all cards and answer"
+    [ "start: text Let me read the file first."
+    ; "stop s1 processing: "
+    ; "delete: s1"
+    ; "start: plan Working on tools | card tool-0-1 Read in_progress"
+    ; "append s2: card tool-0-1 Read complete"
+    ; "append s2: plan Completed | text Now grep."
+    ; "stop s2 processing: "
+    ; "delete: s2"
+    ; "start: plan Working on tools | card tool-0-1 Read complete | card tool-1-1 Grep in_progress"
+    ; "append s3: card tool-1-1 Grep error"
+    ; "append s3: plan Completed | text And run it."
+    ; "stop s3 processing: "
+    ; "delete: s3"
+    ; "start: plan Working on tools | card tool-0-1 Read complete | card tool-1-1 Grep error | card tool-2-1 Bash in_progress"
+    ; "append s4: card tool-2-1 Bash complete"
+    ; "append s4: plan Completed | text The answer is 42."
+    ; "stop s4 active:  +1 blocks"
     ]
     (stream_calls_of_run
        ([ said 0 "Let me read the file first. " ]
@@ -877,11 +891,14 @@ let test_a_code_block_that_fits_a_piece_starts_the_next_message () =
     (stream_calls_of_run [ reply_details (before ^ code); run_finished ])
 
 let test_a_settled_external_effect_deletes_the_stream () =
-  check (list string) "the message and its cards go"
-    [ "start: card tool-0-1 keeper_surface_post in_progress"
-    ; "append s1: card tool-0-1 keeper_surface_post complete"
-    ; "stop s1 active: "
+  check (list string) "the narration and card streams both go"
+    [ "start: text I'll post it in the thread."
+    ; "stop s1 processing: "
     ; "delete: s1"
+    ; "start: plan Working on tools | card tool-0-1 keeper_surface_post in_progress"
+    ; "append s2: card tool-0-1 keeper_surface_post complete"
+    ; "stop s2 active: "
+    ; "delete: s2"
     ]
     (stream_calls_of_run
        ([ said 0 "I'll post it in the thread. " ]
@@ -894,9 +911,10 @@ let test_a_settled_external_effect_deletes_the_stream () =
           ]))
 
 (* The effect delivered the turn, so what the turn produced on the way stays
-   out of this channel too. *)
+   out of this channel too; any live preview stream is deleted. *)
 let test_a_settled_external_effect_keeps_its_blocks_out () =
-  check (list string) "nothing goes out" []
+  check (list string) "preview deleted and no link block goes out"
+    [ "start: text Posting the link."; "stop s1 active: "; "delete: s1" ]
     (stream_calls_of_run
        [ said 0 "Posting the link. "
        ; link_block
@@ -908,7 +926,7 @@ let test_a_settled_external_effect_keeps_its_blocks_out () =
 
 let test_a_tool_only_turn_leaves_no_message () =
   check (list string) "the cards show while it works, then go"
-    [ "start: card tool-0-1 Read in_progress"
+    [ "start: plan Working on tools | card tool-0-1 Read in_progress"
     ; "append s1: card tool-0-1 Read complete"
     ; "stop s1 active: "
     ; "delete: s1"
@@ -921,16 +939,23 @@ let test_a_tool_only_turn_leaves_no_message () =
 
 let test_a_run_without_an_answer_deletes_its_stream () =
   check (list string) "a cancelled run leaves no message"
-    [ "start: card tool-0-1 Read in_progress"; "stop s1 active: "; "delete: s1" ]
+    [ "start: text Let me read."
+    ; "stop s1 processing: "
+    ; "delete: s1"
+    ; "start: plan Working on tools | card tool-0-1 Read in_progress"
+    ; "stop s2 active: "
+    ; "delete: s2"
+    ]
     (stream_calls_of_run [ said 0 "Let me read. "; tool_started 0 "Read"; run_finished ]);
-  check (list string) "text alone never reached Slack" []
+  check (list string) "live preview without Reply_details is deleted"
+    [ "start: text half an answer"; "stop s1 active: "; "delete: s1" ]
     (stream_calls_of_run [ said 0 "half an answer "; run_finished ])
 
 let test_blocks_of_a_turn_without_an_answer_still_go_out () =
   check (list string) "the link ends the stream"
-    [ "start: card tool-0-1 Read in_progress"
+    [ "start: plan Working on tools | card tool-0-1 Read in_progress"
     ; "append s1: card tool-0-1 Read complete"
-    ; "stop s1 active:  +1 blocks"
+    ; "stop s1 active: plan Completed +1 blocks"
     ]
     (stream_calls_of_run
        (tool_call 0 "Read"
@@ -974,9 +999,9 @@ let test_the_answer_carries_feedback_buttons () =
 let test_a_checkpoint_with_a_post_receipt_keeps_its_status () =
   let stopped_blocks = ref [] in
   check (list string) "the status ends the stream under the card"
-    [ "start: card tool-0-1 keeper_surface_post in_progress"
+    [ "start: plan Working on tools | card tool-0-1 keeper_surface_post in_progress"
     ; "append s1: card tool-0-1 keeper_surface_post complete"
-    ; "stop s1 active:  +1 blocks"
+    ; "stop s1 active: plan Completed +1 blocks"
     ]
     (stream_calls_of_run
        ~stop:(fun ~ts:_ ~chunks:_ ~blocks ->
@@ -998,9 +1023,12 @@ let test_a_checkpoint_with_a_post_receipt_keeps_its_status () =
 (* Without text or media the server ends the turn with an error after
    Reply_details. *)
 let test_an_error_fails_the_open_cards_and_ends_the_stream () =
-  check (list string) "the notice ends the stream"
-    [ "start: card tool-0-1 Read in_progress"
-    ; "stop s1 active: card tool-0-1 Read error | text Keeper error: The Keeper turn failed."
+  check (list string) "the notice ends the stream without narration"
+    [ "start: text thinking out loud"
+    ; "stop s1 processing: "
+    ; "delete: s1"
+    ; "start: plan Working on tools | card tool-0-1 Read in_progress"
+    ; "stop s2 active: card tool-0-1 Read error | text Keeper error: The Keeper turn failed."
     ]
     (stream_calls_of_run
        [ said 0 "thinking out loud "
@@ -1008,8 +1036,12 @@ let test_an_error_fails_the_open_cards_and_ends_the_stream () =
        ; reply_details ~turn_outcome:Masc.Keeper_turn_outcome.No_visible_reply ""
        ; Masc.Keeper_chat_events.Event_error { message = "no visible reply" }
        ]);
-  check (list string) "without a stream the notice is a message"
-    [ "send: Keeper error: The Keeper turn failed." ]
+  check (list string) "pre-error streamed preview is deleted before sending notice"
+    [ "start: text first step"
+    ; "stop s1 processing: "
+    ; "delete: s1"
+    ; "send: Keeper error: The Keeper turn failed."
+    ]
     (stream_calls_of_run
        [ said 0 "first step "
        ; Masc.Keeper_chat_events.Text_message_end
@@ -1020,9 +1052,13 @@ let test_an_error_fails_the_open_cards_and_ends_the_stream () =
    next attempt's answer still ends the stream. *)
 let test_a_restarted_attempt_fails_its_open_cards () =
   check (list string) "the card fails, the answer follows"
-    [ "start: card tool-0-1 Read in_progress"
-    ; "append s1: card tool-0-1 Read error"
-    ; "stop s1 active: text Done. +1 blocks"
+    [ "start: text Let me read."
+    ; "stop s1 processing: "
+    ; "delete: s1"
+    ; "start: plan Working on tools | card tool-0-1 Read in_progress"
+    ; "append s2: card tool-0-1 Read error"
+    ; "append s2: plan Completed | text Done."
+    ; "stop s2 active:  +1 blocks"
     ]
     (stream_calls_of_run
        [ said 0 "Let me read. "
@@ -1041,12 +1077,12 @@ let test_a_restarted_attempt_fails_its_open_cards () =
        ])
 
 let test_a_new_run_deletes_the_stale_stream_and_drops_failed_attempt_blocks () =
-  check (list string) "the prior run's stream goes; the answer streams alone"
-    [ "start: card tool-0-1 Read in_progress"
+  check (list string) "the prior run's stream goes; the answer streams live then appends suffix"
+    [ "start: plan Working on tools | card tool-0-1 Read in_progress"
     ; "stop s1 active: "
     ; "delete: s1"
-    ; "start: text clean failover"
-    ; "stop s2 active: "
+    ; "start: text clean"
+    ; "stop s2 active: text  failover"
     ]
     (stream_calls_of_run
        [ tool_started 0 "Read"
@@ -1069,7 +1105,13 @@ let test_a_new_run_deletes_the_stale_stream_and_drops_failed_attempt_blocks () =
    stream does not stay in the channel. *)
 let test_a_closed_bus_deletes_the_stream () =
   check (list string) "the stream goes when the bus closes"
-    [ "start: card tool-0-1 Read in_progress"; "stop s1 active: "; "delete: s1" ]
+    [ "start: text Half an answer"
+    ; "stop s1 processing: "
+    ; "delete: s1"
+    ; "start: plan Working on tools | card tool-0-1 Read in_progress"
+    ; "stop s2 active: "
+    ; "delete: s2"
+    ]
     (stream_calls_of_run
        ~settles:
          (Error
@@ -1090,12 +1132,12 @@ let ended_after_one_append () =
 
 let test_an_ended_stream_carries_its_cards_on () =
   check (list string) "a new message takes the open and the just-closed cards"
-    [ "start: card tool-0-1 Read in_progress"
+    [ "start: plan Working on tools | card tool-0-1 Read in_progress"
     ; "append s1: card tool-1-1 Grep in_progress"
     ; "append s1: card tool-0-1 Read complete"
-    ; "start: card tool-1-1 Grep in_progress | card tool-0-1 Read complete"
+    ; "start: plan Working on tools | card tool-1-1 Grep in_progress | card tool-0-1 Read complete"
     ; "append s2: card tool-1-1 Grep complete"
-    ; "stop s2 active: text Done. +1 blocks"
+    ; "stop s2 active: plan Completed | text Done. +1 blocks"
     ]
     (stream_calls_of_run ~append:(ended_after_one_append ())
        [ tool_started 0 "Read"
@@ -1108,10 +1150,10 @@ let test_an_ended_stream_carries_its_cards_on () =
 
 let test_a_run_without_an_answer_deletes_every_stream_it_made () =
   check (list string) "the ended message goes too"
-    [ "start: card tool-0-1 Read in_progress"
+    [ "start: plan Working on tools | card tool-0-1 Read in_progress"
     ; "append s1: card tool-1-1 Grep in_progress"
     ; "append s1: card tool-0-1 Read complete"
-    ; "start: card tool-1-1 Grep in_progress | card tool-0-1 Read complete"
+    ; "start: plan Working on tools | card tool-1-1 Grep in_progress | card tool-0-1 Read complete"
     ; "stop s2 active: "
     ; "delete: s1"
     ; "delete: s2"
@@ -1127,9 +1169,9 @@ let test_a_run_without_an_answer_deletes_every_stream_it_made () =
 (* An append that failed is carried again by the message's last call. *)
 let test_a_card_slack_did_not_take_goes_with_the_answer () =
   check (list string) "the final stop carries the card"
-    [ "start: card tool-0-1 Read in_progress"
+    [ "start: plan Working on tools | card tool-0-1 Read in_progress"
     ; "append s1: card tool-0-1 Read complete"
-    ; "stop s1 active: card tool-0-1 Read complete | text Done. +1 blocks"
+    ; "stop s1 active: card tool-0-1 Read complete | plan Completed | text Done. +1 blocks"
     ]
     (stream_calls_of_run
        ~append:(fun ~ts:_ ->
@@ -1149,7 +1191,7 @@ let test_a_quarantined_call_ends_its_card_as_error () =
     }
   in
   check (list string) "the card fails"
-    [ "start: card tool-0-1 Read in_progress"
+    [ "start: plan Working on tools | card tool-0-1 Read in_progress"
     ; "append s1: card tool-0-1 Read error"
     ; "send: Keeper stream protocol: "
       ^ Masc.Keeper_chat_events.stream_protocol_error_summary
@@ -1159,7 +1201,7 @@ let test_a_quarantined_call_ends_its_card_as_error () =
                 (Masc.Keeper_chat_events.public_protocol_error_message_of_kind
                    quarantined.kind)
           }
-    ; "stop s1 active: text Done. +1 blocks"
+    ; "stop s1 active: plan Completed | text Done. +1 blocks"
     ]
     (stream_calls_of_run
        [ tool_started 0 "Read"
@@ -1180,10 +1222,10 @@ let test_past_fifty_cards_a_new_message_takes_the_open_card () =
        @ [ reply_details "Done."; run_finished ])
   in
   check (list string) "the 51st card opens a second message"
-    [ "start: card tool-0-1 t0 in_progress"
+    [ "start: plan Working on tools | card tool-0-1 t0 in_progress"
     ; "stop s1 processing: "
-    ; "start: card tool-50-1 t50 in_progress"
-    ; "stop s2 active: text Done. +1 blocks"
+    ; "start: plan Working on tools | card tool-50-1 t50 in_progress"
+    ; "stop s2 active: plan Completed | text Done. +1 blocks"
     ]
     (List.filter
        (fun call ->
@@ -1199,7 +1241,7 @@ let refuse_what_is_not_cards ~ts:_ ~chunks ~blocks =
     List.exists
       (function
         | Slack_chat_stream.Markdown_text _ -> true
-        | Slack_chat_stream.Task_update _ -> false)
+        | Slack_chat_stream.Task_update _ | Slack_chat_stream.Plan_update _ -> false)
       chunks
   in
   match carries_text, blocks with
@@ -1209,9 +1251,9 @@ let refuse_what_is_not_cards ~ts:_ ~chunks ~blocks =
 
 let test_a_refused_stream_sends_the_answer_as_a_message () =
   check (list string) "a refused stop"
-    [ "start: card tool-0-1 Read in_progress"
+    [ "start: plan Working on tools | card tool-0-1 Read in_progress"
     ; "append s1: card tool-0-1 Read complete"
-    ; "stop s1 active: text Done. +1 blocks"
+    ; "stop s1 active: plan Completed | text Done. +1 blocks"
     ; "stop s1 active (no wait): "
     ; "send blocks: Done."
     ]
@@ -1227,16 +1269,16 @@ let test_a_refused_stream_sends_the_answer_as_a_message () =
     [ "start: text Hi."; "send blocks: Hi." ]
     (stream_calls_of_run ~start:refuse [ reply_details "Hi."; run_finished ]);
   check (list string) "a refused start of the cards"
-    [ "start: card tool-0-1 Read in_progress"; "send blocks: Done." ]
+    [ "start: plan Working on tools | card tool-0-1 Read in_progress"; "send blocks: Done." ]
     (stream_calls_of_run ~start:refuse
        (tool_call 0 "Read" @ [ reply_details "Done."; run_finished ]))
 
 (* Slack may have applied part of the call, and the answer is not sent twice. *)
 let test_a_stop_slack_may_have_applied_is_not_sent_again () =
   check (list string) "no second message"
-    [ "start: card tool-0-1 Read in_progress"
+    [ "start: plan Working on tools | card tool-0-1 Read in_progress"
     ; "append s1: card tool-0-1 Read complete"
-    ; "stop s1 active: text Done. +1 blocks"
+    ; "stop s1 active: plan Completed | text Done. +1 blocks"
     ]
     (stream_calls_of_run
        ~stop:(fun ~ts:_ ~chunks:_ ~blocks:_ ->
@@ -1251,9 +1293,9 @@ let test_a_stop_slack_may_have_applied_is_not_sent_again () =
    stops the stream. *)
 let test_a_stream_the_person_stopped_takes_no_more_cards () =
   check (list string) "one refused append, then the answer"
-    [ "start: card tool-0-1 Read in_progress"
+    [ "start: plan Working on tools | card tool-0-1 Read in_progress"
     ; "append s1: card tool-0-1 Read complete"
-    ; "stop s1 active: text Done. +1 blocks"
+    ; "stop s1 active: plan Completed | text Done. +1 blocks"
     ]
     (stream_calls_of_run
        ~append:(fun ~ts:_ -> Error Slack_chat_stream.Stopped_by_user)
@@ -1305,7 +1347,7 @@ let test_an_interrupted_turn_stops_its_stream () =
    | () -> fail "the interrupted turn's switch did not fail"
    | exception Exit -> ());
   check (list string) "the open card fails as the stream stops"
-    [ "start: card tool-0-1 Read in_progress"
+    [ "start: plan Working on tools | card tool-0-1 Read in_progress"
     ; "stop s1 active (no wait): card tool-0-1 Read error"
     ]
     (List.rev !calls);
@@ -1496,7 +1538,165 @@ let test_stream_plan_mode_and_session_title_builders () =
        (count_utf8_codepoints truncated);
      check bool "truncated Hangul ends with ellipsis" true
        (String.ends_with ~suffix:"…" truncated)
-   | None -> fail "expected truncated Hangul title")
+   | None -> fail "expected truncated Hangul title");
+  let prompts_body =
+    Slack_chat_stream.build_set_suggested_prompts_body ~channel_id:"D123"
+      ~title:"무엇을 도와드릴까요?"
+      ~prompts:
+        [ { title = "요약"; message = "최근 대화를 요약해줘" }
+        ; { title = "  "; message = "blank title dropped" }
+        ; { title = "이슈"; message = "열린 이슈를 정리해줘" }
+        ; { title = "배포"; message = "배포 체크리스트 확인해줘" }
+        ; { title = "리뷰"; message = "PR 리뷰해줘" }
+        ; { title = "초과"; message = "5번째는 잘린다" }
+        ]
+      ()
+    |> Yojson.Safe.to_string
+  in
+  check bool "suggested prompts encodes channel_id and title" true
+    (contains prompts_body "\"channel_id\":\"D123\""
+     && contains prompts_body "\"title\":\"무엇을 도와드릴까요?\"");
+  check bool "suggested prompts omits thread_ts per agent_view docs" false
+    (contains prompts_body "\"thread_ts\"");
+  check bool "suggested prompts drops blank entries and caps at 4" true
+    (contains prompts_body "PR 리뷰해줘"
+     && not (contains prompts_body "blank title dropped")
+     && not (contains prompts_body "5번째는 잘린다"))
+
+(* Layer 5: live Text_delta streaming coalesces bursts on cadence and appends
+   only the remaining suffix + feedback buttons in chat.stopStream. *)
+let test_live_text_delta_streaming_coalesces_and_appends_suffix () =
+  let times = ref [ 0.0; 0.2; 1.1; 1.2 ] in
+  let now () =
+    match !times with
+    | t :: rest ->
+      times := rest;
+      t
+    | [] -> 2.0
+  in
+  check (list string) "first word starts stream, burst coalesces, cadence flushes, stop appends suffix"
+    [ "start: text Hello"
+    ; "append s1: text  brave new"
+    ; "stop s1 active: text  world. +1 blocks"
+    ]
+    (stream_calls_of_run ~now
+       [ said 0 "Hello "
+       ; said 0 "brave "
+       ; said 0 "new "
+       ; said 0 "world."
+       ; reply_details "Hello brave new world."
+       ; run_finished
+       ])
+
+(* Layer 5: if Reply_details.reply diverges from live streamed prefix, the
+   diverged stream is stopped and deleted and replaced cleanly. *)
+let test_live_text_divergence_replaces_stream_cleanly () =
+  check (list string) "diverged prefix is deleted and replaced with canonical final"
+    [ "start: text Draft prefix"
+    ; "stop s1 processing: "
+    ; "delete: s1"
+    ; "start: text Canonical final answer."
+    ; "stop s2 active:  +1 blocks"
+    ]
+    (stream_calls_of_run
+       [ said 0 "Draft prefix "
+       ; reply_details "Canonical final answer."
+       ; run_finished
+       ])
+
+(* Layer 5: Native_tool_start after streamed pre-tool narration also discards
+   the narration stream so zero pre-tool text survives. *)
+let test_native_tool_start_discards_streamed_narration () =
+  let occ = tool_occurrence 0 in
+  check (list string) "narration deleted before native tool card opens"
+    [ "start: text Let me search"
+    ; "stop s1 processing: "
+    ; "delete: s1"
+    ; "start: plan Working on tools | card tool-0-1 WebSearch in_progress"
+    ; "append s2: card tool-0-1 WebSearch complete"
+    ; "stop s2 active: plan Completed | text Found it. +1 blocks"
+    ]
+    (stream_calls_of_run
+       [ said 0 "Let me search "
+       ; Masc.Keeper_chat_events.Native_tool_start
+           { occurrence = occ; tool_call_id = Some "nt-1"; tool_call_name = Some "WebSearch" }
+       ; Masc.Keeper_chat_events.Native_tool_end
+           ( { occurrence = occ; tool_call_id = Some "nt-1"; tool_call_name = Some "WebSearch" }
+           , { Runtime_native_tools.outcome = Runtime_native_tools.Completion_reported
+             ; exit_code = Some 0
+             } )
+       ; reply_details "Found it."
+       ; run_finished
+       ])
+
+(* Layer 5: Task_display_plan stream emits live Plan_update titles across tool
+   start, approval wait, approval resume, and completion before final text. *)
+let test_plan_update_emitted_across_tool_and_approval_lifecycle () =
+  check (list string) "plan transitions Working -> Waiting for approval -> Working -> Completed"
+    [ "start: plan Working on tools | card tool-0-1 Bash in_progress"
+    ; "append s1: plan Waiting for approval"
+    ; "append s1: plan Working on tools"
+    ; "append s1: card tool-0-1 Bash complete"
+    ; "append s1: plan Completed | text All checks passed."
+    ; "stop s1 active:  +1 blocks"
+    ]
+    (stream_calls_of_run
+       [ tool_started 0 "Bash"
+       ; Masc.Keeper_chat_events.Tool_approval_requested
+           { tool_call_id = "Bash-call"
+           ; approval_id = "ap-plan-1"
+           ; tool_call_name = "Bash"
+           ; args = "{}"
+           ; question = "run?"
+           ; because = "policy"
+           }
+       ; Masc.Keeper_chat_events.Tool_approval_settled
+           { tool_call_id = "Bash-call"
+           ; approval_id = "ap-plan-1"
+           ; outcome = Masc.Keeper_chat_events.Answered_approve
+           }
+       ; tool_result 0 "Bash"
+       ; said 1 "All checks passed. "
+       ; reply_details "All checks passed."
+       ; run_finished
+       ])
+
+(* Layer 5: when the Keeper explicitly closes the active Slack session during a
+   turn, stopStream preserves session_status=closed instead of reopening it. *)
+let test_explicit_session_close_preserves_closed_terminal_status () =
+  let closed = ref false in
+  check (list string) "stopStream sends session_status=closed"
+    [ "start: text Goodbye."; "stop s1 closed:  +1 blocks" ]
+    (closed := true;
+     stream_calls_of_run ~session_closed:(fun () -> !closed)
+       [ reply_details "Goodbye."; run_finished ])
+
+(* Layer 5: once start_stream fails after narration replacement (stream becomes
+   Unavailable), a subsequent Event_error delivers via send_plain directly
+   without retrying start_stream. *)
+let test_unavailable_stream_error_notice_goes_plain_without_restarting () =
+  let starts = ref 0 in
+  let start ~chunks:_ =
+    incr starts;
+    if !starts = 1 then Ok ()
+    else Error (Slack_chat_stream.Rejected { error = "not_allowed" })
+  in
+  check (list string) "Unavailable stream sends plain notice without retrying start_stream"
+    [ "start: plan Working on tools | card tool-0-1 Read in_progress"
+    ; "append s1: card tool-0-1 Read complete"
+    ; "append s1: plan Completed | text Narration"
+    ; "stop s1 processing: "
+    ; "delete: s1"
+    ; "start: plan Working on tools | card tool-0-1 Read complete | card tool-1-1 Grep in_progress"
+    ; "send: Keeper error: The Keeper turn failed."
+    ]
+    (stream_calls_of_run ~start
+       (tool_call 0 "Read"
+        @ [ said 1 "Narration "
+          ; tool_started 1 "Grep"
+          ; Masc.Keeper_chat_events.Event_error { message = "boom" }
+          ]));
+  check int "start_stream not retried after becoming Unavailable" 2 !starts
 
 let test_fifty_card_rollover_preserves_suspended_status_and_syncs_activity () =
   let tool scope =
@@ -1582,10 +1782,10 @@ let test_fifty_card_rollover_preserves_suspended_status_and_syncs_activity () =
          ])
   in
   check (list string) "rollover while approval open stops s1 as suspended"
-    [ "start: card tool-0-1 t0 in_progress"
+    [ "start: plan Working on tools | card tool-0-1 t0 in_progress"
     ; "stop s1 suspended: "
-    ; "start: card tool-50-1 t50 in_progress"
-    ; "stop s2 active: text Done. +1 blocks"
+    ; "start: plan Waiting for approval | card tool-50-1 t50 in_progress"
+    ; "stop s2 active: plan Completed | text Done. +1 blocks"
     ]
     primary_calls;
   check (list string)
@@ -1604,11 +1804,11 @@ let test_fifty_card_rollover_preserves_suspended_status_and_syncs_activity () =
          ])
   in
   check (list string) "rejected primary rollover fallback also stops s1 as suspended"
-    [ "start: card tool-0-1 t0 in_progress"
+    [ "start: plan Working on tools | card tool-0-1 t0 in_progress"
     ; "stop s1 suspended: "
     ; "stop s1 suspended (no wait): "
-    ; "start: card tool-50-1 t50 in_progress"
-    ; "stop s2 active: text Done. +1 blocks"
+    ; "start: plan Waiting for approval | card tool-50-1 t50 in_progress"
+    ; "stop s2 active: plan Completed | text Done. +1 blocks"
     ]
     fallback_calls;
   check (list string) "fallback rollover keeps last_activity_status synced for settle"
@@ -1873,6 +2073,18 @@ let () =
             test_stream_plan_mode_and_session_title_builders
         ; test_case "production wiring selects plan mode, consumes initial title once, and derives root DM title" `Quick
             test_production_wiring_task_display_mode_initial_title_and_dm_derivation
+        ; test_case "live Text_delta streaming coalesces and appends suffix" `Quick
+            test_live_text_delta_streaming_coalesces_and_appends_suffix
+        ; test_case "diverged final reply replaces live stream cleanly" `Quick
+            test_live_text_divergence_replaces_stream_cleanly
+        ; test_case "Native_tool_start discards streamed narration" `Quick
+            test_native_tool_start_discards_streamed_narration
+        ; test_case "Plan_update tracks tool start, approval wait, and completion" `Quick
+            test_plan_update_emitted_across_tool_and_approval_lifecycle
+        ; test_case "explicit session close preserves closed terminal status" `Quick
+            test_explicit_session_close_preserves_closed_terminal_status
+        ; test_case "Unavailable stream delivers error notice plainly without restarting" `Quick
+            test_unavailable_stream_error_notice_goes_plain_without_restarting
         ] )
     ; ( "thread-routing"
       , [ test_case "deferred reply keeps thread_ts" `Quick

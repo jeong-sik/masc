@@ -79,6 +79,7 @@ let test_keeper_prefixed_tools_take_their_declared_label () =
     ; "keeper_surface_post", "write"
     ; "keeper_surface_react", "write"
     ; "keeper_surface_start_thread", "write"
+    ; "keeper_surface_slack_session", "write"
     ]
 ;;
 

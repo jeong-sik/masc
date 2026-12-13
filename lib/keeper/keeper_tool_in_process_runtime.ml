@@ -2412,6 +2412,182 @@ let handle_surface_start_thread_with_outcome
             { Keeper_surface_thread.channel_id; message_id; name }))
 ;;
 
+let slack_stream_disposition = function
+  | Slack_chat_stream.Not_in_streaming_state
+  | Slack_chat_stream.Stopped_by_user
+  | Slack_chat_stream.Streaming_mode_mismatch
+  | Slack_chat_stream.Rate_limited _
+  | Slack_chat_stream.Rejected _ ->
+    Tool_result.Proven_pre_effect
+  | Slack_chat_stream.Server_error _
+  | Slack_chat_stream.Transport _ ->
+    Tool_result.Effect_outcome_unknown
+;;
+
+let slack_session_thread_ts ?continuation_channel ~channel_id requested =
+  match requested with
+  | Some thread_ts ->
+    let trimmed = String.trim thread_ts in
+    if String.equal trimmed "" then Error "thread_ts must not be empty"
+    else Ok trimmed
+  | None ->
+    (match continuation_channel with
+     | Some
+         (Keeper_continuation_channel.Slack
+            { channel_id = cont_channel_id; thread_ts = Some cont_thread_ts; _ })
+       when String.equal cont_channel_id channel_id
+            && not (String.equal (String.trim cont_thread_ts) "") ->
+       Ok cont_thread_ts
+     | Some
+         ( Keeper_continuation_channel.Slack _
+         | Keeper_continuation_channel.Dashboard _
+         | Keeper_continuation_channel.Discord _
+         | Keeper_continuation_channel.Telegram _
+         | Keeper_continuation_channel.Imessage _
+         | Keeper_continuation_channel.Gate _
+         | Keeper_continuation_channel.Keeper _
+         | Keeper_continuation_channel.Unrouted _ )
+     | None ->
+       Error
+         "thread_ts is required when not acting on the active Slack session thread")
+;;
+
+let default_slack_session_exec ~token (control : Keeper_surface_slack_session.session_control) =
+  let clock = Eio_context.get_clock_opt () in
+  match control.action with
+  | Keeper_surface_slack_session.Rename { title } ->
+    Slack_chat_stream.rename_session ?clock ~wait:Slack_chat_stream.Wait_once
+      ~token ~channel_id:control.channel_id ~thread_ts:control.thread_ts ~title ()
+  | Keeper_surface_slack_session.Close ->
+    Slack_chat_stream.set_session_status ?clock ~wait:Slack_chat_stream.Wait_once
+      ~token ~channel_id:control.channel_id ~thread_ts:control.thread_ts
+      ~status:Slack_chat_stream.Session_closed ()
+;;
+
+let replay_connector_slack_session_impl
+      ~config
+      ~(meta : keeper_meta)
+      ?continuation_channel
+      ?gate_context
+      ?gate_grant
+      ?(exec = default_slack_session_exec)
+      (control : Keeper_surface_slack_session.session_control)
+  =
+  let fail ~class_ ~effect_disposition message =
+    Keeper_tool_execution.failure
+      ~class_
+      ~effect_disposition
+      (Keeper_surface_post.error_json message)
+  in
+  with_external_gate_execution
+    ~config
+    ~meta
+    ?continuation_channel
+    ?gate_context
+    ?gate_grant
+    ~operation:Keeper_gate.connector_slack_session_gate_operation
+    ~input:(Keeper_surface_slack_session.gate_input control)
+    ~call_summary:(Some (Keeper_surface_slack_session.call_summary control))
+  @@ fun () ->
+  (* Re-check channel reachability after Gate approval so a channel or DM
+     unbound while approval waited gets no Slack session mutation. *)
+  match slack_reaction_channel ~meta ?continuation_channel (Some control.channel_id) with
+  | Error selection_error -> channel_selection_refusal selection_error
+  | Ok (_ : string) ->
+    (match Slack_apps.bot_token_for ~keeper_name:meta.name with
+     | Error token_error ->
+       fail
+         ~class_:Tool_result.Runtime_failure
+         ~effect_disposition:Tool_result.Proven_pre_effect
+         ("slack session control failed: no Slack bot token: "
+          ^ Slack_app.token_error_to_string token_error)
+     | Ok token ->
+       (match exec ~token control with
+        | Ok () ->
+          (match control.action with
+           | Keeper_surface_slack_session.Close ->
+             Keeper_chat_slack.mark_session_closed ~keeper_name:meta.name
+               ~channel_id:control.channel_id ~thread_ts:control.thread_ts
+           | Keeper_surface_slack_session.Rename _ -> ());
+          Keeper_tool_execution.success
+            (Keeper_surface_slack_session.result_json control)
+        | Error stream_error ->
+          let detail =
+            Format.asprintf "%a" Slack_chat_stream.pp_error stream_error
+          in
+          fail
+            ~class_:Tool_result.Runtime_failure
+            ~effect_disposition:(slack_stream_disposition stream_error)
+            ("slack session control failed: " ^ detail)))
+;;
+
+let replay_connector_slack_session_with_outcome
+      ~config
+      ~meta
+      ?continuation_channel
+      ?gate_context
+      ?gate_grant
+      control
+  =
+  replay_connector_slack_session_impl
+    ~config
+    ~meta
+    ?continuation_channel
+    ?gate_context
+    ?gate_grant
+    control
+;;
+
+let handle_surface_slack_session_with_outcome
+      ~config
+      ~(meta : keeper_meta)
+      ?continuation_channel
+      ?gate_context
+      ?gate_grant
+      ~args
+      ()
+  =
+  let refuse ~class_ message =
+    Keeper_tool_execution.failure
+      ~class_
+      ~effect_disposition:Tool_result.Proven_pre_effect
+      (Keeper_surface_post.error_json message)
+  in
+  let redact_action = function
+    | Keeper_surface_slack_session.Close -> Ok Keeper_surface_slack_session.Close
+    | Keeper_surface_slack_session.Rename { title } ->
+      let redaction =
+        Keeper_secret_redaction.snapshot
+          ~base_path:config.Workspace.base_path
+          ~keeper_name:meta.name
+      in
+      Result.map
+        (fun title -> Keeper_surface_slack_session.Rename { title })
+        (Keeper_surface_slack_session.normalize_title
+           (Keeper_secret_redaction.redact_text redaction title))
+  in
+  match Keeper_surface_slack_session.request_of_args args with
+  | Error message -> refuse ~class_:Tool_result.Policy_rejection message
+  | Ok { Keeper_surface_slack_session.channel_id; thread_ts; action } ->
+    (match
+       ( redact_action action
+       , slack_reaction_channel ~meta ?continuation_channel channel_id )
+     with
+     | Error message, _ -> refuse ~class_:Tool_result.Policy_rejection message
+     | Ok _, Error selection_error -> channel_selection_refusal selection_error
+     | Ok action, Ok channel_id ->
+       (match slack_session_thread_ts ?continuation_channel ~channel_id thread_ts with
+        | Error message -> refuse ~class_:Tool_result.Policy_rejection message
+        | Ok thread_ts ->
+          replay_connector_slack_session_with_outcome
+            ~config
+            ~meta
+            ?continuation_channel
+            ?gate_context
+            ?gate_grant
+            { Keeper_surface_slack_session.channel_id; thread_ts; action }))
+;;
+
 let handle_surface_post_with_outcome
       ~config
       ~(meta : keeper_meta)
@@ -3560,5 +3736,20 @@ module For_testing = struct
       ?discord_send
       ?slack_send
       replay
+  ;;
+
+  let replay_connector_slack_session_with_exec
+        ~config
+        ~meta
+        ?continuation_channel
+        ~exec
+        control
+    =
+    replay_connector_slack_session_impl
+      ~config
+      ~meta
+      ?continuation_channel
+      ~exec
+      control
   ;;
 end

@@ -81,6 +81,13 @@ module For_testing : sig
     ?team_id:string ->
     ?user_directory:Slack_user_directory.t ->
     ?bot_user_id:string ->
+    ?context_cache:Slack_context_cache.t ->
+    ?set_suggested_prompts:
+      (token:string ->
+       channel_id:string ->
+       title:string option ->
+       prompts:Slack_chat_stream.suggested_prompt list ->
+       (unit, Slack_chat_stream.error) result) ->
     Connector_ingress_lane.t ->
     dispatch_for_delivery:
       (Gate_keeper_backend.connector_delivery -> Channel_gate.dispatch_fn) ->
@@ -94,6 +101,7 @@ module For_testing : sig
     ?binding:chosen_keeper ->
     ?team_id:string -> ?user_directory:Slack_user_directory.t ->
     ?bot_user_id:string ->
+    ?context_cache:Slack_context_cache.t ->
     Connector_ingress_lane.t ->
     dispatch_for_delivery:(Gate_keeper_backend.connector_delivery -> Channel_gate.dispatch_fn) ->
     clock:_ Eio.Time.clock -> base_dir:string -> Slack_gateway_state.slack_event ->
@@ -106,12 +114,22 @@ module For_testing : sig
     ?deliver:(unit -> unit) ->
     ?team_id:string -> ?user_directory:Slack_user_directory.t ->
     ?bot_user_id:string ->
+    ?context_cache:Slack_context_cache.t ->
     Connector_ingress_lane.t ->
     dispatch_for_delivery:(Gate_keeper_backend.connector_delivery -> Channel_gate.dispatch_fn) ->
     clock:_ Eio.Time.clock -> base_dir:string -> Slack_gateway_state.slack_event ->
     (Slack_gateway_state.ingress_receipt, Slack_gateway_state.ingress_refusal) result
   (** A person's channel thread reply the trigger policy left to the host:
       a turn in a thread the Keeper joined, ambient otherwise. *)
+
+  val suggested_prompts_for_keeper :
+    keeper_name:string ->
+    context_entities:Slack_gateway_state.app_context_entity list ->
+    current_task_id:string option ->
+    board_interests:string list ->
+    string * Slack_chat_stream.suggested_prompt list
+  (** Pure builder for Keeper-tailored [assistant.threads.setSuggestedPrompts]
+      starters, exposed for unit tests. *)
 
   val resolve_event_identity :
     ?user_directory:Slack_user_directory.t ->

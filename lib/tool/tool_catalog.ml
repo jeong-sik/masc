@@ -547,6 +547,7 @@ let catalog_rows : (string * Keeper_access_scope.column * metadata) list =
     ("keeper_surface_post", Own_keepers, keeper_shard_write);
     ("keeper_surface_react", Own_keepers, keeper_shard_write);
     ("keeper_surface_start_thread", Own_keepers, keeper_shard_write);
+    ("keeper_surface_slack_session", Own_keepers, keeper_shard_write);
     ("keeper_ide_annotate", Own_keepers, keeper_shard_write);
     ("keeper_voice_speak", Own_keepers, keeper_shard_write);
     ("keeper_voice_listen", Own_keepers, keeper_shard_write);

@@ -184,11 +184,14 @@ type slack_event =
       (** A user opened the app's Messages or Home tab ([app_home_opened]).
           Observational: logged and counted, starts no turn. *)
   | App_context_changed of
-      { context_entities : app_context_entity list
+      { user_id : string option
+          (** Optional Slack user id from [event.user] or a non-bot
+              [authorizations[0].user_id]. [None] when Slack omits it. *)
+      ; context_entities : app_context_entity list
       ; team_id : string option
       }
       (** The user's active viewing context changed ([app_context_changed]).
-          Observational: logged and counted, starts no turn. *)
+          Updates the viewing-context cache; starts no turn. *)
   | Agent_session_title_changed of
       { channel_id : string
       ; thread_ts : string

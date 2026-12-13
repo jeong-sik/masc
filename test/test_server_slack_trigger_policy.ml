@@ -1709,6 +1709,7 @@ let test_own_app_keeper_posts_by_id_and_refuses_names () =
 let test_viewing_context_metadata_and_observational_agent_events () =
   with_bound_slack @@ fun env sw base ->
   bind_direct_messages ~team_id:"T123" ~keeper_name:"sol";
+  let context_cache = Slack_context_cache.create () in
   let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
   let seen_metadata = ref [] in
   let dispatch ~channel ~channel_user_id:_ ~channel_user_name:_
@@ -1717,7 +1718,8 @@ let test_viewing_context_metadata_and_observational_agent_events () =
     queued_receipt ~channel ~keeper_name ~idempotency_key
   in
   let submit ev =
-    G.For_testing.submit_event ~app:G.Shared_gateway ~deliver:(fun () -> ()) ingress
+    G.For_testing.submit_event ~app:G.Shared_gateway ~deliver:(fun () -> ())
+      ~context_cache ingress
       ~dispatch_for_delivery:(fun _ -> dispatch)
       ~clock:(Eio.Stdenv.clock env) ~base_dir:base ev
   in
@@ -1769,7 +1771,8 @@ let test_viewing_context_metadata_and_observational_agent_events () =
           ; context_entities = []; team_id = Some "T123" } )
     ; ( "app_context_changed"
       , Gw.App_context_changed
-          { context_entities =
+          { user_id = None
+          ; context_entities =
               [ Gw.Channel_context { channel_id = "C999"; team_id = Some "T123" } ]
           ; team_id = Some "T123" } )
     ; ( "agent_session_title_changed"
@@ -1777,6 +1780,244 @@ let test_viewing_context_metadata_and_observational_agent_events () =
           { channel_id = "D777"; thread_ts = "1710000033.000001"
           ; title = "채널 검토"; team_id = Some "T123" } )
     ]
+
+let test_viewing_context_cache_populated_and_consulted_on_inbound () =
+  with_bound_slack @@ fun env sw base ->
+  bind_direct_messages ~team_id:"T123" ~keeper_name:"sol";
+  let context_cache = Slack_context_cache.create () in
+  let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
+  let latest_metadata = ref None in
+  let dispatch ~channel ~channel_user_id:_ ~channel_user_name:_
+      ~channel_workspace_id:_ ~keeper_name ~idempotency_key ~metadata ~content:_ =
+    latest_metadata := Some metadata;
+    queued_receipt ~channel ~keeper_name ~idempotency_key
+  in
+  let submit ev =
+    G.For_testing.submit_event ~app:G.Shared_gateway ~deliver:(fun () -> ())
+      ~context_cache ingress
+      ~dispatch_for_delivery:(fun _ -> dispatch)
+      ~clock:(Eio.Stdenv.clock env) ~base_dir:base ev
+  in
+  let expect_observed label ev =
+    match submit ev with
+    | Ok (Gw.Intentionally_ignored Gw.Observational_event) -> ()
+    | Ok _ | Error _ -> fail (label ^ " must ACK as Observational_event")
+  in
+  let send_dm ~user_id ~ts ?(context_entities = []) () =
+    latest_metadata := None;
+    expect_ingress
+      (submit
+         (Gw.Message_create
+            { channel_id = "D777"; thread_ts = None; user_id
+            ; user_name = Some "operator"; text = "확인해줘"; ts
+            ; parent_user_id = None; mentioned_user_ids = []
+            ; mentions_bot = false; bot_id = None; files = []
+            ; conversation = Some Gw.Direct_message; team_id = Some "T123"
+            ; context_entities
+            }));
+    match !latest_metadata with
+    | Some metadata -> metadata
+    | None -> fail "expected dispatch metadata"
+  in
+  expect_observed "team-fallback app_context_changed"
+    (Gw.App_context_changed
+       { user_id = None
+       ; context_entities = [ Gw.Channel_context { channel_id = "C111"; team_id = Some "T123" } ]
+       ; team_id = Some "T123"
+       });
+  let m1 = send_dm ~user_id:"U123" ~ts:"1710000040.000001" () in
+  check (option string) "team fallback populates viewing_context when message omits entities"
+    (Some "channel:C111(team:T123)") (List.assoc_opt "viewing_context" m1);
+  check (option string) "team fallback populates slack.viewing_context"
+    (Some "channel:C111(team:T123)") (List.assoc_opt "slack.viewing_context" m1);
+  expect_observed "app_home_opened updates per-user cache"
+    (Gw.App_home_opened
+       { channel_id = "D777"; user_id = "U123"; tab = "messages"
+       ; context_entities = [ Gw.Channel_context { channel_id = "C222"; team_id = Some "T123" } ]
+       ; team_id = Some "T123"
+       });
+  let m2 = send_dm ~user_id:"U123" ~ts:"1710000040.000002" () in
+  check (option string) "user-scoped entry wins over team fallback"
+    (Some "channel:C222(team:T123)") (List.assoc_opt "viewing_context" m2);
+  expect_observed "app_home_opened on home tab preserves cached viewing context"
+    (Gw.App_home_opened
+       { channel_id = "D777"; user_id = "U123"; tab = "home"
+       ; context_entities = []; team_id = Some "T123"
+       });
+  let m2_after_home = send_dm ~user_id:"U123" ~ts:"1710000040.000025" () in
+  check (option string) "home tab with empty entities does not wipe user viewing_context"
+    (Some "channel:C222(team:T123)") (List.assoc_opt "viewing_context" m2_after_home);
+  latest_metadata := None;
+  expect_ingress
+    (submit
+       (Gw.Message_create
+          { channel_id = "C123"; thread_ts = None; user_id = "U123"
+          ; user_name = Some "operator"; text = "공개 채널 질문"; ts = "1710000040.000026"
+          ; parent_user_id = None; mentioned_user_ids = [ "UBOT" ]
+          ; mentions_bot = true; bot_id = None; files = []
+          ; conversation = Some Gw.Public_channel; team_id = Some "T123"
+          ; context_entities = []
+          }));
+  let pub_meta =
+    match !latest_metadata with
+    | Some metadata -> metadata
+    | None -> fail "expected public channel dispatch metadata"
+  in
+  check (option string) "public channel message never inherits cached DM viewing_context"
+    None (List.assoc_opt "viewing_context" pub_meta);
+  check (option string) "public channel message never inherits cached slack.viewing_context"
+    None (List.assoc_opt "slack.viewing_context" pub_meta);
+  let m3 = send_dm ~user_id:"U999" ~ts:"1710000040.000003" () in
+  check (option string) "another user still reads team fallback"
+    (Some "channel:C111(team:T123)") (List.assoc_opt "viewing_context" m3);
+  let m4 =
+    send_dm ~user_id:"U123" ~ts:"1710000040.000004"
+      ~context_entities:[ Gw.Channel_context { channel_id = "C333"; team_id = Some "T123" } ]
+      ()
+  in
+  check (option string) "explicit message context_entities overrides cache"
+    (Some "channel:C333(team:T123)") (List.assoc_opt "viewing_context" m4);
+  expect_observed "empty user app_context_changed clears user slot"
+    (Gw.App_context_changed { user_id = Some "U123"; context_entities = []; team_id = Some "T123" });
+  expect_observed "empty team app_context_changed clears team fallback slot"
+    (Gw.App_context_changed { user_id = None; context_entities = []; team_id = Some "T123" });
+  let m5 = send_dm ~user_id:"U123" ~ts:"1710000040.000005" () in
+  check (option string) "cleared cache emits no viewing_context" None
+    (List.assoc_opt "viewing_context" m5)
+
+let test_app_home_opened_sets_suggested_prompts_best_effort () =
+  let has_substring ~needle haystack =
+    let nlen = String.length needle and hlen = String.length haystack in
+    let rec scan i =
+      if i + nlen > hlen then false
+      else if String.sub haystack i nlen = needle then true
+      else scan (i + 1)
+    in
+    scan 0
+  in
+  let pure_title, pure_prompts =
+    G.For_testing.suggested_prompts_for_keeper
+      ~keeper_name:"sol"
+      ~context_entities:[ Gw.Channel_context { channel_id = "C999"; team_id = Some "T123" } ]
+      ~current_task_id:(Some "task-42")
+      ~board_interests:[ "ops"; "release"; "qa" ]
+  in
+  check bool "title names keeper" true (has_substring ~needle:"sol" pure_title);
+  check int "prompts capped at Slack limit (4)"
+    Slack_chat_stream.max_suggested_prompts (List.length pure_prompts);
+  (match pure_prompts with
+   | [ p1; p2; p3; p4 ] ->
+     check bool "first prompt mentions active task" true
+       (has_substring ~needle:"task-42" p1.Slack_chat_stream.message);
+     check string "second prompt offers viewing channel summary" "보고 있는 채널 요약"
+       p2.Slack_chat_stream.title;
+     check bool "third prompt tailored to first board interest" true
+       (has_substring ~needle:"ops" p3.Slack_chat_stream.title);
+     check bool "fourth prompt tailored to second board interest" true
+       (has_substring ~needle:"release" p4.Slack_chat_stream.title)
+   | _ -> fail "expected 4 suggested prompts");
+  with_temp_base @@ fun () ->
+  with_env "SLACK_BOT_TOKEN" "xoxb-shared-prompts" @@ fun () ->
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  Fun.protect ~finally:Fs_compat.clear_fs @@ fun () ->
+  Eio.Switch.run @@ fun sw ->
+  let requested = Env_config_core.base_path () in
+  Fs_compat.mkdir_p requested;
+  Eio.Switch.on_release sw (fun () -> rm_rf requested);
+  let config = Workspace_core.default_config requested in
+  ignore (Workspace_core.init config ~agent_name:(Some "test"));
+  let base = config.Workspace_utils_backend_setup.base_path in
+  bind_direct_messages ~team_id:"T123" ~keeper_name:"sol";
+  let sol_meta =
+    match
+      Masc_test_deps.meta_of_json_fixture
+        (`Assoc
+           [ "name", `String "sol"
+           ; "current_task_id", `String "task-77"
+           ])
+    with
+    | Ok meta -> meta
+    | Error detail -> fail detail
+  in
+  (match Keeper_meta_store.replace_snapshot config sol_meta with
+   | Ok () -> ()
+   | Error detail -> fail detail);
+  let failures = ref 0 in
+  let ingress =
+    Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> incr failures) ()
+  in
+  let context_cache = Slack_context_cache.create () in
+  let home_called = ref false in
+  let shared_done, resolve_shared = Eio.Promise.create () in
+  let dispatch ~channel ~channel_user_id:_ ~channel_user_name:_
+      ~channel_workspace_id:_ ~keeper_name ~idempotency_key ~metadata:_ ~content:_ =
+    queued_receipt ~channel ~keeper_name ~idempotency_key
+  in
+  (match
+     G.For_testing.submit_event ~app:G.Shared_gateway ~context_cache
+       ~set_suggested_prompts:(fun ~token:_ ~channel_id:_ ~title:_ ~prompts:_ ->
+         home_called := true;
+         Ok ())
+       ingress ~dispatch_for_delivery:(fun _ -> dispatch)
+       ~clock:(Eio.Stdenv.clock env) ~base_dir:base
+       (Gw.App_home_opened
+          { channel_id = "D777"; user_id = "U123"; tab = "home"
+          ; context_entities = []; team_id = Some "T123"
+          })
+   with
+   | Ok (Gw.Intentionally_ignored Gw.Observational_event) -> ()
+   | Ok _ | Error _ -> fail "tab=home must ACK as Observational_event");
+  check bool "tab=home does not set suggested prompts" false !home_called;
+  (match
+     G.For_testing.submit_event ~app:G.Shared_gateway ~context_cache
+       ~set_suggested_prompts:(fun ~token ~channel_id ~title ~prompts ->
+         Eio.Promise.resolve resolve_shared (token, channel_id, title, prompts);
+         Ok ())
+       ingress ~dispatch_for_delivery:(fun _ -> dispatch)
+       ~clock:(Eio.Stdenv.clock env) ~base_dir:base
+       (Gw.App_home_opened
+          { channel_id = "D777"; user_id = "U123"; tab = "messages"
+          ; context_entities = [ Gw.Channel_context { channel_id = "C999"; team_id = Some "T123" } ]
+          ; team_id = Some "T123"
+          })
+   with
+   | Ok (Gw.Intentionally_ignored Gw.Observational_event) -> ()
+   | Ok _ | Error _ -> fail "tab=messages must ACK as Observational_event");
+  let token, channel_id, title, prompts = Eio.Promise.await shared_done in
+  check string "shared app bot token used" "xoxb-shared-prompts" token;
+  check string "DM channel_id passed" "D777" channel_id;
+  check bool "title names sol" true
+    (match title with Some t -> has_substring ~needle:"sol" t | None -> false);
+  check int "4 prompts sent" 4 (List.length prompts);
+  check bool "first prompt reads persisted current_task_id" true
+    (has_substring ~needle:"task-77" (List.hd prompts).Slack_chat_stream.message);
+  (* Best-effort error tolerance on Keeper's own app: Slack rejection never
+     blocks ACK or fails the ingress lane. *)
+  let own_done, resolve_own = Eio.Promise.create () in
+  let own_app =
+    G.Keeper_gateway
+      { keeper_name = "luna"; team_id = "T999"; bot_token = "xoxb-luna-own" }
+  in
+  (match
+     G.For_testing.submit_event ~app:own_app ~context_cache
+       ~set_suggested_prompts:(fun ~token ~channel_id ~title:_ ~prompts:_ ->
+         Eio.Promise.resolve resolve_own (token, channel_id);
+         Error (Slack_chat_stream.Rejected { error = "missing_scope" }))
+       ingress ~dispatch_for_delivery:(fun _ -> dispatch)
+       ~clock:(Eio.Stdenv.clock env) ~base_dir:base
+       (Gw.App_home_opened
+          { channel_id = "D888"; user_id = "U456"; tab = "messages"
+          ; context_entities = []; team_id = Some "T999"
+          })
+   with
+   | Ok (Gw.Intentionally_ignored Gw.Observational_event) -> ()
+   | Ok _ | Error _ -> fail "Own_app app_home_opened must ACK even when prompts fail");
+  let own_token, own_channel = Eio.Promise.await own_done in
+  check string "own app bot token used" "xoxb-luna-own" own_token;
+  check string "own app DM channel passed" "D888" own_channel;
+  check int "best-effort suggested prompts failure never triggers ingress on_failure"
+    0 !failures
 
 (* RFC a-slack-app-is-one-keepers-agent §3.3: the stop button of an agent
    session stops that thread's work and nothing else. Driven through
@@ -2035,6 +2276,10 @@ let () =
             test_own_app_keeper_posts_by_id_and_refuses_names
         ; test_case "viewing context metadata and observational agent_view events" `Quick
             test_viewing_context_metadata_and_observational_agent_events
+        ; test_case "viewing context cache populated by app_context_changed/app_home_opened and consulted on inbound" `Quick
+            test_viewing_context_cache_populated_and_consulted_on_inbound
+        ; test_case "app_home_opened sets Keeper-tailored suggested prompts best-effort" `Quick
+            test_app_home_opened_sets_suggested_prompts_best_effort
         ; test_case "a feedback click is counted" `Quick test_a_feedback_click_is_counted
         ; test_case "the stop button stops only its thread's work" `Quick
             test_the_stop_button_stops_only_its_threads_work

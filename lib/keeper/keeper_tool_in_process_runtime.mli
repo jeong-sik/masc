@@ -213,6 +213,28 @@ val replay_connector_thread_with_outcome :
 (** Spend the approved grant and start exactly the approved thread, after
     checking again that the channel is bound. *)
 
+val replay_connector_slack_session_with_outcome :
+  config:Workspace.config ->
+  meta:keeper_meta ->
+  ?continuation_channel:Keeper_continuation_channel.t ->
+  ?gate_context:(unit -> Keeper_gate.causal_context) ->
+  ?gate_grant:Keeper_gate.cycle_grant ->
+  Keeper_surface_slack_session.session_control ->
+  Keeper_tool_execution.t
+(** Spend the approved grant and apply exactly the approved Slack session
+    rename or close, after checking again that the channel is reachable. *)
+
+val handle_surface_slack_session_with_outcome
+  :  config:Workspace.config
+  -> meta:keeper_meta
+  -> ?continuation_channel:Keeper_continuation_channel.t
+  -> ?gate_context:(unit -> Keeper_gate.causal_context)
+  -> ?gate_grant:Keeper_gate.cycle_grant
+  -> args:Yojson.Safe.t
+  -> unit
+  -> Keeper_tool_execution.t
+(** Rename or close a Slack agent session ([keeper_surface_slack_session]). *)
+
 val handle_surface_start_thread_with_outcome
   :  config:Workspace.config
   -> meta:keeper_meta
@@ -526,5 +548,16 @@ module For_testing : sig
        mention_user_ids:string list ->
        (unit, Keeper_chat_slack.error) result) ->
     connector_post_replay ->
+    Keeper_tool_execution.t
+
+  val replay_connector_slack_session_with_exec :
+    config:Workspace.config ->
+    meta:keeper_meta ->
+    ?continuation_channel:Keeper_continuation_channel.t ->
+    exec:
+      (token:string ->
+       Keeper_surface_slack_session.session_control ->
+       (unit, Slack_chat_stream.error) result) ->
+    Keeper_surface_slack_session.session_control ->
     Keeper_tool_execution.t
 end

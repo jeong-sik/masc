@@ -110,6 +110,7 @@ type runtime_handler =
   | Tool_surface_post
   | Tool_surface_react
   | Tool_surface_start_thread
+  | Tool_surface_slack_session
   | Tool_ide_annotate
   | Tool_voice_dispatch
   | Tool_task_dispatch

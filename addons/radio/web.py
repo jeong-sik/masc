@@ -39,7 +39,6 @@ from models import (
     TrackSource,
     apple_song_id,
     plain,
-    playing_at,
     public_track,
     read_private_file,
     slug,
@@ -520,9 +519,7 @@ def build_app(
             eff_host, _, _, _ = air.effective_host(ch, now, tz)
             has_schedule = bool(ch.shows)
             on_schedule = (show is not None) if has_schedule else True
-            cur = store.current_segment(ch.id) if is_live else None
-            if not playing_at(cur, now):
-                cur = None
+            cur = air.current_air(ch, now) if is_live else None
             stage = hub.stage.active_cue(ch.id, now=now) if (is_live and cur is None and hub is not None) else None
             ch_state = (
                 "live" if (is_live and (cur is not None or stage is not None))
@@ -610,9 +607,9 @@ def build_app(
         for ch in config.station.channels:
             if not ch.enabled:
                 continue
-            seg = store.current_segment(ch.id)
+            seg = air.current_air(ch, now)
             if seg:
-                if seg.get("track") and seg["ends_at"] and seg["ends_at"] > now:
+                if seg.get("track"):
                     yield seg["id"], seg["track"], seg["duration"]
             elif hub:
                 cue = hub.stage.active_cue(ch.id, now=now)
@@ -700,7 +697,7 @@ def build_app(
         live_count = 0
         if is_live:
             for ch in enabled:
-                if playing_at(store.current_segment(ch.id), now) or (
+                if air.current_air(ch, now) or (
                     hub is not None and hub.stage.active_cue(ch.id, now=now) is not None
                 ):
                     live_count += 1
@@ -1020,7 +1017,7 @@ def build_app(
             raise ValueError("key must be a non-empty string up to 128 chars")
         if raw_uri is None:
             cid = resolve_channel_id(body.get("channel"), require_enabled=True)
-            cur = store.current_segment(cid)
+            cur = air.current_air(config.station.channel(cid), float(air.clock()))
             tr = cur.get("track") if cur else None
             if tr and tr.get("source") == "spotify":
                 raw_uri = tr.get("id")
@@ -1397,13 +1394,7 @@ def build_app(
         return web.Response(body=data, content_type="application/octet-stream")
 
     def voice_active(name: str) -> bool:
-        if store.mode() != PlaybackMode.LIVE:
-            return False
-        enabled = {ch.id for ch in config.station.channels if ch.enabled}
-        return any(
-            seg.get("audio_file") == name and seg["channel"] in enabled and playing_at(seg, float(air.clock()))
-            for seg in store.playing_segments()
-        )
+        return any(seg.get("audio_file") == name for seg in air.playing_now())
 
     async def handle_voice(request: web.Request) -> web.StreamResponse:
         name = request.match_info.get("name", "")

@@ -812,8 +812,12 @@ class AirEngine:
         host, _, start, _ = self.effective_host(ch, now, st.tz())
         if not st.allow_open_hosting and not st.is_panelist(ask["guest"]):
             raise ValueError("The guest is no longer on the panel roster")
+        origin = self.store.get_segment(ask["ask_segment_id"]) if ask.get("ask_segment_id") else None
         if ((ch.shows and ask["created_at"] < start) or (host and host != ask["host"])
-                or (ch.shows and not host)):
+                or (ch.shows and not host)
+                or (origin and (origin["status"] in (SegmentStatus.CANCELLED, SegmentStatus.FAILED,
+                                                     SegmentStatus.SKIPPED)
+                               or not self._matches_programme(origin, ch, self._programme_key(ch, now), now)))):
             raise ValueError("The inviting host's programme has ended")
         if ask["guest"] in self.busy_hosts(st, now, ch.id):
             raise ValueError("The guest is now hosting another channel")
@@ -970,7 +974,7 @@ class AirEngine:
             # invitation authorized it. A current host track can continue.
             host, _, start, _ = self.effective_host(ch, now, self.config.station.tz())
             if ((ch.shows and seg["created_at"] < start) or seg["is_panel"]
-                    or (host and seg["speaker"] not in (host, "station", None))):
+                    or ((ch.shows or ch.default_host or host) and seg["speaker"] not in (host, "station", None))):
                 return False
         if seg["is_panel"]:
             return seg["speaker"] not in self.busy_hosts(self.config.station, now, ch.id)
@@ -979,6 +983,29 @@ class AirEngine:
     def _idle_notice(self, seg: dict) -> bool:
         return (seg["kind"] == SegmentKind.SPOT and seg["speaker"] == "station"
                 and self.store.segment_role(seg["id"]) != "newsroom")
+
+    def current_air(self, ch: ChannelConfig, now: float) -> dict | None:
+        if self.store.mode() != PlaybackMode.LIVE:
+            return None
+        cur = self.store.current_segment(ch.id)
+        if (playing_at(cur, now)
+                and self._matches_programme(cur, ch, self._programme_key(ch, now), now)):
+            return cur
+        return None
+
+    def playing_now(self):
+        """Apply the same clock and ownership checks to every public media route."""
+        now = float(self.clock())
+        for ch in self.config.station.channels:
+            if ch.enabled and (cur := self.current_air(ch, now)):
+                yield cur
+
+    def queued_air(self, ch: ChannelConfig, now: float, limit: int) -> list[dict]:
+        key = self._programme_key(ch, now)
+        if key is None:
+            return []
+        return [seg for seg in self.store.queued_segments(ch.id, limit=100)
+                if self._matches_programme(seg, ch, key, now)][:limit]
 
     def _next_air(self, ch: ChannelConfig, key: str | None, now: float, end: int,
                   host: str | None, start: int) -> dict | None:
@@ -2476,13 +2503,8 @@ class AirEngine:
         show, slot_start, slot_end = ch.current_show(ts, tz)
         eff_host, _, _, _ = self.effective_host(ch, ts, tz)
         mode = self.store.mode()
-        cur = self.store.current_segment(ch.id)
-        key = self._programme_key(ch, ts)
-        if cur and (not self._matches_programme(cur, ch, key, ts)
-                    or not playing_at(cur, ts)):
-            cur = None
-        queued = [seg for seg in self.store.queued_segments(ch.id, limit=5)
-                  if self._matches_programme(seg, ch, key, ts)]
+        cur = self.current_air(ch, ts)
+        queued = self.queued_air(ch, ts, limit=5)
 
         has_schedule = bool(ch.shows)
         on_schedule = (show is not None) if has_schedule else True

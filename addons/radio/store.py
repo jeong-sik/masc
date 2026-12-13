@@ -960,6 +960,8 @@ class RadioStore:
         if row is None:
             return None
         seg = dict(row)
+        if seg["started_at"] is not None and seg["ends_at"] is not None:
+            seg["duration"] = max(0.0, seg["ends_at"] - seg["started_at"])
         seg["is_panel"] = bool(seg["is_panel"])
         if seg.get("track_id"):
             seg["track"] = self.get_track(seg["track_id"])

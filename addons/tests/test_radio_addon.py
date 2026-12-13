@@ -1208,6 +1208,67 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.store.current_segment("main"))
         self.assertFalse(self.store.queued_segments("main"))
 
+    async def test_an_already_reserved_or_mismatched_request_is_refused_before_tts(self):
+        other = self.store.upsert_track(
+            track_id="M7lc1UVf-VE", source=TrackSource.YOUTUBE, artist="Other", title="Other track",
+            seconds=169, channel="Another Channel", added_by="host-b",
+        )
+        req = self.store.add_listener_request(
+            channel="cinema", listener_name="L", query_text="OST", track_id=self.track["id"], now=self.now,
+        )
+        args = {"request_id": req["id"], "track_id": self.track["id"]}
+        mismatch = await self._call_keeper("host-b", "radio_play", {**args, "track_id": other["id"]})
+        self.assertTrue(mismatch["isError"])
+        self.assertIsNone(self.store.current_segment("cinema"))
+        await self.air.speak(actor="host-b", text="Before the request", consent=True)
+        self.assertFalse((await self._call_keeper("host-b", "radio_play", args))["isError"])
+        queue, = self.store.queued_segments("cinema")
+        listed = await self._call_keeper("host-b", "radio_requests", {"channel": "cinema"})
+        self.assertEqual(listed["structuredContent"]["requests"][0]["queued_segment_id"], queue["id"])
+        self.assertEqual(self.store.count_pending_requests("cinema"), 0)
+        for call in (args, {**args, "intro": "Again", "consent": True}):
+            duplicate = await self._call_keeper("host-b", "radio_play", call)
+            self.assertTrue(duplicate["isError"])
+            self.assertEqual(duplicate["_meta"]["io.github.jeong-sik/masc.lane.failure"]["effect"],
+                             "proven_pre_effect")
+        self.assertEqual(len(self.voice.calls), 1)
+        self.store.cancel_queued("cinema")
+        self.assertEqual(self.store.count_pending_requests("cinema"), 1)
+
+    async def test_new_roster_first_line_survives_reconciliation_before_next_tick(self):
+        self._add_substitute()
+        await self.air.tick(self.now)
+        self.cfg_path.write_text(self.cfg_path.read_text().replace('host = "host-b"', 'host = "guest-c"'))
+        self.config.reload_strict()
+        await self.air.speak(actor="guest-c", text="Opening line", consent=True)
+        self.assertEqual(self.store.current_segment("cinema")["speaker"], "guest-c")
+
+    async def test_migrated_queue_does_not_bypass_a_release(self):
+        await self.air.tick(self.now)
+        row = self.air.active_shift("host-b", self.now)
+        legacy = self.store.enqueue_segment(
+            channel="cinema", kind=SegmentKind.VOICE, speaker="host-b", duration=12, now=self.now,
+        )
+        await self._call_op("radio_shifts", {"action": "release", "shift_id": row["id"]})
+        self.air.reconcile_on_boot(self.now)
+        await self.air.tick(self.now)
+        self.assertEqual(self.store.get_segment(legacy["id"])["status"], "cancelled")
+
+    async def test_continuous_channel_panel_ask_does_not_survive_new_presenter(self):
+        self.now = _kst_ts(14, 59) + 55
+        config = MULTI_CHANNEL_TOML.split("  [[channels.shows]]", 1)[0]
+        self.cfg_path.write_text(config)
+        self.config.reload_strict()
+        result = await self.air.speak(actor="host-a", text="Your view?", consent=True, ask_guest="guest-c")
+        self.now += 6
+        await self.air.tick(self.now)
+        self.assertTrue(self.store.open_panel_asks(channel="main"))
+        self.cfg_path.write_text(config.replace('default_host = "host-a"', 'default_host = "host-b"'))
+        self.config.reload_strict()
+        await self.air.tick(self.now)
+        ask = self.store.get_panel_ask(result["panel_ask"]["ask_id"])
+        self.assertEqual(ask["state"], "withdrawn")
+
     async def test_panel_duty_change_closes_question_and_wakes_original_host(self):
         self.now = _kst_ts(16, 0) - 7
         original = await self._call_keeper("host-a", "radio_speak", {

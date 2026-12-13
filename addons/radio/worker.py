@@ -671,9 +671,11 @@ class RadioWorker:
         revision, count = self.air.queue_snapshot(actor, ch.id, now, st)
         queued = self.store.queued_segments(ch.id, limit=10, offset=min(offset, count))
         next_offset = offset + len(queued)
+        key = self.air._programme_key(ch, now)
+        queued = [s for s in queued if self.air._matches_programme(s, ch, key, now)]
         show, slot_start, slot_end = ch.current_show(now, tz)
         active_host, shift_row, _, _ = self.air.effective_host(ch, now, tz)
-        cur = self.store.current_segment(ch.id)
+        cur = self.air.current_air(ch, now)
         remaining_track = None
         if cur and cur["kind"] == "track" and cur.get("ends_at"):
             remaining_track = max(0, int(round(float(cur["ends_at"]) - now)))
@@ -730,7 +732,7 @@ class RadioWorker:
         for c in st.channels:
             c_show, _, _ = c.current_show(now, tz)
             c_host, _, _, _ = self.air.effective_host(c, now, tz)
-            c_cur = self.store.current_segment(c.id)
+            c_cur = self.air.current_air(c, now)
             channels_summary.append({
                 "id": c.id,
                 "name": c.name,
@@ -740,7 +742,7 @@ class RadioWorker:
                 "active_host": c_host,
                 "show_title": c_show.title if c_show else c.name,
                 "playing_kind": c_cur["kind"] if c_cur else "idle",
-                "queued_count": self.store.count_segments(SegmentStatus.QUEUED, c.id),
+                "queued_count": len(self.air.queued_air(c, now, limit=100)),
             })
 
         recently = self.store.recently_played_track_ids(ch.id, now=now)
@@ -1641,6 +1643,7 @@ class RadioWorker:
                             "channel": r["channel"],
                             "listener_name": r["listener_name"],
                             "query_text": r["query_text"],
+                            "queued_segment_id": r["queued_segment_id"],
                             "note": r["note"],
                             "status": r["status"],
                             "queued_segment_id": r["queued_segment_id"],

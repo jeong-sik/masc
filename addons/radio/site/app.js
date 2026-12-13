@@ -217,15 +217,6 @@
     return resp.json();
   }
 
-  function stopSpotifyIfEnabled(channelId) {
-    if (!stationCapabilities.spotify_soloist) return;
-    const ch = typeof channelId === "string" ? channelId : activeChannel;
-    if (stationCapabilities.local_channel && ch && ch !== stationCapabilities.local_channel) {
-      return;
-    }
-    window.RadioPlayer?.stopSoloist(ch);
-  }
-
   function extLinkLabel(urlStr) {
     if (typeof urlStr !== "string") return "Open link";
     try {
@@ -260,7 +251,6 @@
 
   function switchChannel(chId) {
     if (chId === activeChannel) return;
-    const prevChannel = activeChannel;
     channelSeq += 1;
     onAirSeq += 1;
     stationSeq += 1;
@@ -288,7 +278,6 @@
     resetScripts();
     lastShowsKey = "";
     if (window.RadioPlayer) window.RadioPlayer.stop();
-    stopSpotifyIfEnabled(prevChannel);
     closeEvents();
     clearChannelDisplay();
     refreshAll();
@@ -620,18 +609,7 @@
     const headlineEl = $("chyron-headline");
     const tickerEl = $("chyron-ticker");
     const stripEl = $("speaker-strip");
-    const spotifyBtn = $("spotify-sync-btn");
     const stage = (data && data.state === "live") ? data.stage : null;
-
-    if (spotifyBtn) {
-      const segTrack = data && data.playing ? data.playing.track : null;
-      const hasSpotify = Boolean(
-        stationCapabilities.spotify_soloist
-        && data && data.state === "live"
-        && ((segTrack && segTrack.spotify_uri) || (stage && stage.spotify_uri))
-      );
-      spotifyBtn.hidden = !hasSpotify;
-    }
 
     if (!stageWrap) return;
     if (!stage) {
@@ -1138,8 +1116,6 @@
         window.RadioPlayer.sync(lastOnAir, drift);
         if (drift > 2.5) refreshOnAir();
       }
-    } else if (!isNowTuned) {
-      stopSpotifyIfEnabled();
     }
   });
 

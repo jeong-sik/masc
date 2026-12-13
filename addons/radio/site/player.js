@@ -99,8 +99,7 @@
   let spApiUnavailable = false;
   let spPlaying = false;
   let spotifyRequest = null;
-  let spSoloistOwned = false;
-  let spSyncPending = false;
+  let spSoloist = null;
   let spCommands = Promise.resolve();
 
   let mkApiPromise = null;
@@ -124,6 +123,7 @@
   const vuDbEl = document.getElementById("vu-db");
   const ytStage = document.getElementById("yt-stage");
   const spotifyStage = document.getElementById("spotify-stage");
+  const spotifySync = document.getElementById("spotify-sync-btn");
   const embedStage = document.getElementById("embed-stage");
   const directAudio = document.getElementById("direct-audio");
   const vaultVideo = document.getElementById("vault-video");
@@ -178,13 +178,6 @@
       voiceTailTimer = null;
     }
     pendingAfterVoice = null;
-  }
-
-  function isHostSpotifyActive() {
-    return Boolean(
-      capabilities.spotify_soloist
-      && (!capabilities.local_channel || !activeChannelId || activeChannelId === capabilities.local_channel)
-    );
   }
 
   function isAppleMusicReady() {
@@ -549,7 +542,7 @@
           credentials: "same-origin",
           signal: abort.signal,
           body: JSON.stringify(payload),
-        }).then(response => response.ok ? response.json() : null));
+        }).then(response => response.ok ? response.json() : false));
       } catch (_) {
         abort.abort();
         return false;
@@ -558,8 +551,30 @@
     return spCommands;
   }
 
-  function stopSoloist(channel) {
-    return sendSoloist("/spotify/stop", channel ? { channel } : {});
+  function canUseDesktop() {
+    return Boolean(capabilities.spotify_soloist
+      && (!capabilities.local_channel || !activeChannelId || activeChannelId === capabilities.local_channel));
+  }
+
+  function setDesktopOwner(owner) {
+    spSoloist = owner;
+    if (spotifySync) spotifySync.hidden = !owner;
+    if (spotifyStage) spotifyStage.inert = Boolean(owner);
+  }
+
+  function syncDesktop(owner, force) {
+    const { channel, uri, key, clock, current } = owner;
+    owner.pending = (owner.pending || 0) + 1;
+    return sendSoloist("/spotify/sync", { uri, key, force }, () => {
+      // A queued click may outlive both the selected recording and the channel.
+      if (owner !== spSoloist || !current() || !canUseDesktop()
+          || activeChannelId !== channel || clock.position() >= clock.end) return false;
+      owner.sent = true;
+      return true;
+    }).then(result => {
+      if (owner === spSoloist && current()) spPlaying = result?.synced === true && result.uri === uri;
+      return result;
+    }).finally(() => { owner.pending -= 1; });
   }
 
   function discardSpotifyController(ctrl) {
@@ -578,12 +593,11 @@
   }
 
   function stopSpotify() {
-    const shouldStopSoloist = spSoloistOwned && capabilities.spotify_soloist;
-    spSoloistOwned = false;
-    spSyncPending = false;
+    const owner = spSoloist;
+    setDesktopOwner(null);
     clearSpotifyFrame();
     if (spotifyStage) spotifyStage.hidden = true;
-    if (shouldStopSoloist) stopSoloist(activeChannelId);
+    if (owner?.sent) sendSoloist("/spotify/stop", owner.channel ? { channel: owner.channel } : {});
   }
 
   function stopAppleMusic() {
@@ -984,21 +998,17 @@
       return;
     }
     const uri = `spotify:track:${spotifyId}`;
-    const desktop = isHostSpotifyActive();
-    if (spSoloistOwned && !desktop) stopSpotify();
+    const desktop = allowDesktop && canUseDesktop();
+    if (spSoloist && !desktop) stopSpotify();
     else clearSpotifyFrame();
     if (spotifyStage) spotifyStage.hidden = false;
 
     if (desktop) {
-      spSoloistOwned = true;
-      spSyncPending = true;
+      const owner = { channel: activeChannelId, uri, key: syncKey || uri, clock, current, sent: Boolean(spSoloist?.sent) };
+      setDesktopOwner(owner);
       mountSpotifyFallbackIframe(spotifyId);
-      const result = await sendSoloist("/spotify/sync", { uri, key: syncKey || uri }, current);
-      if (mySeq === seq && spSoloistOwned) {
-        spSyncPending = false;
-        spPlaying = current() && result?.synced === true && result.uri === uri;
-      }
-      if (result === false && current()) retryPlayer(mySeq);
+      const result = await syncDesktop(owner, false);
+      if (result === false && spSoloist === owner && current()) retryPlayer(mySeq);
       return;
     }
 
@@ -1366,7 +1376,7 @@
     }
     if (outputSilent()) {
       discardNextVoice();
-      if (activeSource === "spotify" || spPlaying || spSoloistOwned) {
+      if (activeSource === "spotify" || spPlaying || spSoloist) {
         stopSpotify();
       }
       if (embedStage && !embedStage.hidden) {
@@ -1378,7 +1388,7 @@
   function providerStalled() {
     // The selected URI, ownership of a desktop sync and confirmed playback
     // are different states. Leave an unobservable manual iframe alone.
-    if (activeSource === "spotify") return Boolean(spotifyRequest || spSoloistOwned) && !spPlaying && !spSyncPending;
+    if (activeSource === "spotify") return Boolean(spotifyRequest || spSoloist) && !spPlaying && !spSoloist?.pending;
     if (activeSource === "youtube") return !ytPlaying;
     if (activeSource === "apple_music") {
       return Boolean(mkInitPromise) || (mkOwner !== null && (!mkPlaying || mkInstance?.isPlaying === false));
@@ -1985,9 +1995,9 @@
     isTuned() {
       return tuned;
     },
-    stopSoloist,
     syncSoloist(channel) {
-      return sendSoloist("/spotify/sync", { channel, force: true }, () => !outputSilent());
+      if (!spSoloist || (channel && channel !== spSoloist.channel)) return Promise.resolve(false);
+      return syncDesktop(spSoloist, true);
     },
     reselect() {
       if (!tuned || !listening?.slot(lastSyncOnAir)?.track || activeKind !== "track") return;
@@ -2014,6 +2024,10 @@
           spotify_soloist: Boolean(caps.spotify_soloist),
           local_channel: typeof caps.local_channel === "string" ? caps.local_channel : null,
         };
+        if (spSoloist && !canUseDesktop()) {
+          stopSpotify();
+          window.RadioPlayer.reselect();
+        }
       }
     },
     async connectAppleMusic() {
@@ -2047,7 +2061,7 @@
       // Initialization promises may still be reused by the next live item.
       // A pending desktop sync owns a separate player. Let it settle, then
       // retry a confirmed failure only on the fresh station response.
-      const retryProvider = !spSoloistOwned && providerStalled();
+      const retryProvider = !spSoloist && providerStalled();
       // A tab may already have resumed Web Audio after a long freeze.
       // Compare elapsed clocks, independent of the speech catch-up rate.
       const missedAudio = voiceClock && audioCtx &&
@@ -2230,8 +2244,7 @@
       const route = listening?.choose(seg, {
         failedFallbackVideos,
         apple: Boolean(capabilities.apple_music && mkInstance?.isAuthorized),
-        soloist: Boolean(capabilities.spotify_soloist
-          && (!capabilities.local_channel || !activeChannelId || activeChannelId === capabilities.local_channel)),
+        soloist: canUseDesktop(),
       });
       const tr = seg && seg.kind === "track" ? route?.track || seg.track : null;
       listening?.render(seg);
@@ -2244,7 +2257,7 @@
           || (route?.substitute && INTERVAL_PATH_RE.test(tr.audio_url)))
         ? tr.audio_url
         : null;
-      const useSpotifyFallbackYt = Boolean(spId && !isHostSpotifyActive() && fallbackYt);
+      const useSpotifyFallbackYt = Boolean(spId && !canUseDesktop() && fallbackYt);
       const useAppleFallbackYt = Boolean(apId && fallbackYt
         && (!isAppleMusicReady() || failedAppleSegId === seg.id));
       const segHasAudio = Boolean(

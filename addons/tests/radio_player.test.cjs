@@ -44,7 +44,7 @@ function receiver(overrides = {}, options = {}) {
     "vu-meter": { getContext: () => led, width: 240, height: 20 },
     "vu-db": {}, "vu-mode": {},
     "direct-audio": audio, "vault-video": video, "embed-stage": embed,
-    "spotify-stage": mount(), "spotify-player": mount(), "yt-player": mount(),
+    "spotify-sync-btn": mount(), "spotify-stage": mount(), "spotify-player": mount(), "yt-player": mount(),
   };
   const decodes = [];
   const starts = [];
@@ -2678,6 +2678,70 @@ test("a resolved video participates in selection without overriding an explicit 
     assert.equal(listening.choose(playing, { soloist: true, apple: true }).provider, provider);
     radio.stop();
   }
+});
+
+test("desktop Spotify controls follow the chosen player, not a scheduled Spotify URI", async () => {
+  const calls = [];
+  const { radio, listening, elements, audio, advance } = receiver({
+    fetch: async (path, options) => { calls.push([path, JSON.parse(options.body)]); return { ok: true }; },
+  });
+  const local = { spotify_soloist: true, local_channel: "main" };
+  radio.setCapabilities(local);
+  const scheduled = { ...withOriginal(spotify("A")), channel: { id: "main" } };
+  listening.select("station");
+  radio.sync(scheduled);
+  const button = elements["spotify-sync-btn"];
+  assert.equal(button.hidden, true);
+  assert.equal(audio.src, original.audio_url);
+  await radio.syncSoloist("main");
+  radio.toggleTune();
+  await flush();
+  assert.deepEqual(calls, []);
+  radio.toggleTune();
+  radio.sync(scheduled);
+  listening.select("spotify");
+  await flush();
+  assert.equal(button.hidden, false);
+  assert.equal(elements["spotify-stage"].inert, true);
+  await radio.syncSoloist("other");
+  await radio.syncSoloist("main");
+  assert.deepEqual(calls.map(([path, body]) => [path, body.key, body.force]), [
+    ["/spotify/sync", "seg:A", false], ["/spotify/sync", "seg:A", true],
+  ]);
+  assert.equal(calls[1][1].uri, "spotify:track:" + "A".repeat(22));
+  advance(119);
+  await radio.syncSoloist("main");
+  radio.setCapabilities({ ...local, local_channel: "other" });
+  await flush();
+  assert.equal(button.hidden, true);
+  assert.deepEqual(calls.slice(2), [["/spotify/stop", { channel: "main" }]]);
+  radio.toggleTune();
+});
+
+test("a queued desktop resync cannot start over a new station recording", async () => {
+  let release;
+  const calls = [];
+  const { radio, listening, elements, audio } = receiver({
+    fetch: async (path, options) => {
+      calls.push(path);
+      if (path === "/spotify/sync" && !JSON.parse(options.body).force) {
+        await new Promise(resolve => { release = resolve; });
+      }
+      return { ok: true };
+    },
+  });
+  radio.setCapabilities({ spotify_soloist: true, local_channel: "main" });
+  radio.sync({ ...withOriginal(spotify("A")), channel: { id: "main" } });
+  await flush();
+  const click = radio.syncSoloist("main");
+  listening.select("station");
+  assert.equal(elements["spotify-sync-btn"].hidden, true);
+  assert.equal(audio.src, original.audio_url);
+  release();
+  await click;
+  await flush();
+  assert.deepEqual(calls, ["/spotify/sync", "/spotify/stop"]);
+  radio.toggleTune();
 });
 
 test("disconnected listeners follow consecutive music slots without launching another app", () => {

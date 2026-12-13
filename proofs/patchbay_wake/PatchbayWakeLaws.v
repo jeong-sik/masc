@@ -8,6 +8,8 @@
       canonical finite enumerations.
     - [decide]: the total 4 x 2 x 2 x 4 = 64-cell decision table, with no
       catch-all over a constructor.
+    - [Selection.order] and [Selection.combine]: pick the first strongest
+      wake and retain secondary contributors including passive carries.
     - [hold_update_of], [pending_after], and [progress_of]: transition and
       content-comparison functions for the abstract model below. Extraction
       does not establish that the engine uses these helpers to update its

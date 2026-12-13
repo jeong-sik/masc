@@ -893,5 +893,5 @@ cursor:
 현재 엔진과의 대응은 다음과 같다.
 
 - `check_sample_hold`는 케이블과 실제 수신자를 통해 모든 원인 리비전이 되돌아왔는지 확인한다. 독립 업무는 subject와 Goal phase의 보관 값으로 비교한다. 이미 알린 값은 엔진 상태에서 읽는다.
-- 엔진이 추출본에서 호출하는 함수는 `decide`다. `hold_update_of`, `pending_after`, `progress_of`는 단일 저장 칸 모델에서 갱신 규칙을 설명한다.
+- 엔진은 `decide`로 케이블을 판정한다. 같은 Keeper와 사건에 겹치는 깨움은 `Selection.order`로 강도가 가장 높은 첫 경로를 고른다. `Selection.combine`으로 나머지 경로 전체와 그중 능동 경로를 각각 모은다. `hold_update_of`, `pending_after`, `progress_of`는 단일 저장 칸 모델에서 갱신 규칙을 설명한다.
 - 같은 입력을 고른 여러 케이블의 출처는 실제 수신 영수증 한 건에 남는다. 서로 다른 업무, 읽지 못한 입력과 실패한 턴의 전달 의무는 각각 보존한다. 실물 큐, 그룹 구성 변경과 재시작에서 이 동작을 확인한다. [수신 영수증 실행 사례](../../test/test_schedule_consumer_dispatch.ml)

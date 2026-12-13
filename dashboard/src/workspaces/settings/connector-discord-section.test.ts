@@ -195,10 +195,12 @@ import {
   buildDiscordInviteUrl,
   DISCORD_AGENT_PERMISSIONS_INT,
   DiscordConnectorSection,
+  isDiscordDisabled,
 } from './connector-discord-section'
 import {
   extractIMessageChatIdentifier,
   IMESSAGE_CHAT_LOOKUP_CMD,
+  isSimpleConnectorDisabled,
   SimpleConnectorSection,
 } from './connector-simple-section'
 
@@ -629,7 +631,6 @@ describe('DiscordConnectorSection', () => {
     await Promise.resolve()
     expect(onMutated).not.toHaveBeenCalled()
   })
-
   it('builds & copies Agent 7-permission invite URL, blocks search Enter submit, reloads ready directory, and clears stale custom keeper', async () => {
     expect(buildDiscordInviteUrl('12345')).toBeNull()
     expect(buildDiscordInviteUrl('123456789012345678')).toBe(
@@ -684,6 +685,233 @@ describe('DiscordConnectorSection', () => {
     fireEvent.click(view.getByTestId('discord-keeper-custom-toggle'))
     expect((view.getByTestId('discord-bind-submit') as HTMLButtonElement).disabled).toBe(true)
   })
+
+  it('shows disabled callout, preserves co-occurring errors, enables in 1 click, and requires 2-step confirm to disable Discord', async () => {
+    const requests: { readonly url: string; readonly method: string; readonly body: unknown }[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      requests.push({
+        url: String(input),
+        method: init?.method ?? 'GET',
+        body: init?.body ? JSON.parse(String(init.body)) : null,
+      })
+      return jsonResponse({ ok: true }, 200)
+    }) as typeof fetch
+
+    const base = sampleDiscordRow()
+    const disabledRow: GateConnectorRow = {
+      ...base,
+      enabled: false,
+      status: 'offline',
+      connected: false,
+      error: 'Discord connector disabled by [discord] enabled=false',
+      gateway: { ...base.gateway!, enabled: false, gateway_state: 'disconnected' },
+    }
+    expect(isDiscordDisabled(disabledRow)).toBe(true)
+    expect(isDiscordDisabled({ ...base, enabled: true })).toBe(false)
+
+    const onMutated = vi.fn()
+    const view = render(
+      html`
+        <${DiscordConnectorSection}
+          row=${disabledRow}
+          canAdmin=${true}
+          keeperNames=${['alpha']}
+          refreshNonce=${0}
+          onMutated=${onMutated}
+        />
+      `,
+    )
+
+    expect(view.getByTestId('discord-gateway-pill').textContent?.trim()).toBe('꺼짐 (설정에서 비활성화됨)')
+    expect(view.getByTestId('discord-gateway-pill').getAttribute('data-tone')).toBe('warn')
+    expect(view.getByTestId('discord-disabled-callout').textContent).toContain('Discord 커넥터가 꺼져 있습니다')
+    expect(view.queryByTestId('discord-status-error')).toBeNull()
+    expect(view.queryByTestId('discord-disable-btn')).toBeNull()
+
+    fireEvent.click(view.getByTestId('discord-enable-btn'))
+    await waitFor(() => expect(onMutated).toHaveBeenCalledTimes(1))
+    expect(requests).toEqual([
+      {
+        url: '/api/v1/gate/connector/discord/enabled',
+        method: 'POST',
+        body: { enabled: true },
+      },
+    ])
+
+    // Compound error suppresses only redundant disabled message while keeping co-occurring error visible.
+    view.rerender(
+      html`
+        <${DiscordConnectorSection}
+          row=${{ ...disabledRow, error: 'binding store unreadable; Discord connector disabled by [discord] enabled=false' }}
+          canAdmin=${false}
+          keeperNames=${[]}
+          refreshNonce=${0}
+          onMutated=${onMutated}
+        />
+      `,
+    )
+    expect(view.getByTestId('discord-status-error').textContent?.trim()).toBe('binding store unreadable')
+    expect(view.queryByTestId('discord-enable-btn')).toBeNull()
+    expect(view.getByTestId('discord-disabled-readonly-note')).toBeTruthy()
+
+    // Enabled state -> 2-step disable confirmation.
+    requests.length = 0
+    view.rerender(
+      html`
+        <${DiscordConnectorSection}
+          row=${sampleDiscordRow({ enabled: true })}
+          canAdmin=${true}
+          keeperNames=${['alpha']}
+          refreshNonce=${0}
+          onMutated=${onMutated}
+        />
+      `,
+    )
+    fireEvent.click(view.getByTestId('discord-disable-btn'))
+    expect(requests).toHaveLength(0)
+    expect(view.getByTestId('discord-disable-confirm-bar')).toBeTruthy()
+    fireEvent.click(view.getByTestId('discord-disable-cancel-btn'))
+    expect(view.queryByTestId('discord-disable-confirm-bar')).toBeNull()
+
+    fireEvent.click(view.getByTestId('discord-disable-btn'))
+    fireEvent.click(view.getByTestId('discord-disable-confirm-btn'))
+    await waitFor(() => expect(onMutated).toHaveBeenCalledTimes(2))
+    expect(requests).toEqual([
+      {
+        url: '/api/v1/gate/connector/discord/enabled',
+        method: 'POST',
+        body: { enabled: false },
+      },
+    ])
+  })
+
+  it('manages Discord bot token registration, rotation, 2-step file deletion, RBAC, and sessionEpoch wipe', async () => {
+    const requests: { readonly url: string; readonly method: string; readonly body: unknown }[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      requests.push({
+        url: String(input),
+        method: init?.method ?? 'GET',
+        body: init?.body ? JSON.parse(String(init.body)) : null,
+      })
+      return jsonResponse({ ok: true }, 200)
+    }) as typeof fetch
+
+    const base = sampleDiscordRow()
+    const missingTokenRow: GateConnectorRow = {
+      ...base,
+      connected: false,
+      status: 'disconnected',
+      credential_source: 'none',
+      gateway: { ...base.gateway!, bot_token_present: false, gateway_state: 'disconnected' },
+    }
+
+    const onMutated = vi.fn()
+    const view = render(
+      html`
+        <${DiscordConnectorSection}
+          row=${missingTokenRow}
+          canAdmin=${true}
+          keeperNames=${['alpha']}
+          refreshNonce=${0}
+          onMutated=${onMutated}
+        />
+      `,
+    )
+
+    expect(view.getByTestId('discord-credential-pill').textContent?.trim()).toBe('봇 토큰 미설정')
+    const tokenInput = view.getByTestId('discord-bot-token-input') as HTMLInputElement
+    expect(tokenInput.type).toBe('password')
+    expect(tokenInput.getAttribute('autocomplete')).toBe('new-password')
+
+    // Reject whitespace without echoing input
+    fireEvent.change(tokenInput, { target: { value: 'bad token whitespace' } })
+    fireEvent.submit(view.getByTestId('discord-token-form'))
+    const errFeedback = await view.findByTestId('discord-token-feedback')
+    expect(errFeedback.getAttribute('role')).toBe('alert')
+    expect(errFeedback.textContent).not.toContain('bad token whitespace')
+    expect(requests).toHaveLength(0)
+
+    // Register valid token
+    const syntheticToken = ['discord', 'synthetic', 'token', '001'].join('-')
+    fireEvent.change(tokenInput, { target: { value: syntheticToken } })
+    fireEvent.submit(view.getByTestId('discord-token-form'))
+    await waitFor(() => expect(onMutated).toHaveBeenCalledTimes(1))
+    expect(requests[0]).toEqual({
+      url: '/api/v1/gate/connector/discord/credentials',
+      method: 'POST',
+      body: { bot_token: syntheticToken },
+    })
+    expect(tokenInput.value).toBe('')
+    expect(view.container.textContent).not.toContain(syntheticToken)
+
+    // File-backed token shows rotate toggle + 2-step delete
+    view.rerender(
+      html`
+        <${DiscordConnectorSection}
+          row=${sampleDiscordRow({ credential_source: 'file' })}
+          canAdmin=${true}
+          keeperNames=${['alpha']}
+          refreshNonce=${0}
+          onMutated=${onMutated}
+        />
+      `,
+    )
+    expect(view.getByTestId('discord-credential-pill').textContent?.trim()).toBe('토큰 설정됨 (파일)')
+    expect(view.queryByTestId('discord-token-form')).toBeNull()
+
+    // Open rotate form and verify sessionEpoch wipes entered token
+    fireEvent.click(view.getByTestId('discord-token-rotate-toggle'))
+    const rotateInput = view.getByTestId('discord-bot-token-input') as HTMLInputElement
+    fireEvent.change(rotateInput, { target: { value: 'temp-rotate-token' } })
+    act(() => {
+      bumpSessionEpoch()
+    })
+    await waitFor(() => expect(view.queryByTestId('discord-token-form')).toBeNull())
+
+    // 2-step delete saved file token
+    requests.length = 0
+    fireEvent.click(view.getByTestId('discord-token-delete-btn'))
+    expect(requests).toHaveLength(0)
+    expect(view.getByTestId('discord-token-delete-confirm-bar')).toBeTruthy()
+    fireEvent.click(view.getByTestId('discord-token-delete-confirm'))
+    await waitFor(() => expect(onMutated).toHaveBeenCalledTimes(2))
+    expect(requests[0]).toEqual({
+      url: '/api/v1/gate/connector/discord/credentials',
+      method: 'DELETE',
+      body: {},
+    })
+
+    // Env-backed token hides delete button; non-admin sees provenance pill only
+    view.rerender(
+      html`
+        <${DiscordConnectorSection}
+          row=${sampleDiscordRow({ credential_source: 'env' })}
+          canAdmin=${true}
+          keeperNames=${['alpha']}
+          refreshNonce=${0}
+          onMutated=${onMutated}
+        />
+      `,
+    )
+    expect(view.getByTestId('discord-credential-pill').textContent?.trim()).toBe('토큰 설정됨 (환경변수)')
+    expect(view.queryByTestId('discord-token-delete-btn')).toBeNull()
+    expect(view.getByTestId('discord-token-rotate-toggle')).toBeTruthy()
+
+    view.rerender(
+      html`
+        <${DiscordConnectorSection}
+          row=${sampleDiscordRow({ credential_source: 'env' })}
+          canAdmin=${false}
+          keeperNames=${[]}
+          refreshNonce=${0}
+          onMutated=${onMutated}
+        />
+      `,
+    )
+    expect(view.getByTestId('discord-credential-pill').textContent?.trim()).toBe('토큰 설정됨 (환경변수)')
+    expect(view.queryByTestId('discord-credential-card')).toBeNull()
+    expect(view.queryByTestId('discord-token-form')).toBeNull()
+  })
 })
 
 describe('SimpleConnectorSection', () => {
@@ -728,7 +956,7 @@ describe('SimpleConnectorSection', () => {
     const guideText = view.getByTestId('simple-setup-guide').textContent ?? ''
     expect(guideText).toContain('@BotFather')
     expect(guideText).toContain('/newbot')
-    expect(guideText).toContain('TELEGRAM_BOT_TOKEN')
+    expect(view.getByTestId('telegram-token-form')).toBeTruthy()
 
     // Unbind existing Telegram chat
     fireEvent.click(view.getByTestId('simple-unbind-btn'))
@@ -1019,5 +1247,232 @@ describe('SimpleConnectorSection', () => {
     expect(view.getByTestId('simple-status-pill').textContent).toBe('끊김')
     expect(view.getByTestId('simple-setup-guide').textContent).toContain('Signal 연결 안내')
     expect((view.getByTestId('simple-channel-id-input') as HTMLInputElement).value).toBe('')
+  })
+
+  it('handles Telegram enable/disable toggle and @BotFather credentials CRUD with provenance and RBAC', async () => {
+    const requests: { readonly url: string; readonly method: string; readonly body: unknown }[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      requests.push({
+        url: String(input),
+        method: init?.method ?? 'GET',
+        body: init?.body ? JSON.parse(String(init.body)) : null,
+      })
+      return jsonResponse({ ok: true }, 200)
+    }) as typeof fetch
+
+    const disabledTelegram = sampleTelegramRow({
+      enabled: false,
+      credential_source: 'none',
+      bot_token_present: false,
+      error: 'binding unreadable; Telegram connector disabled by [telegram] enabled=false',
+    })
+    expect(isSimpleConnectorDisabled(disabledTelegram)).toBe(true)
+
+    const onMutated = vi.fn()
+    const view = render(
+      html`
+        <${SimpleConnectorSection}
+          row=${disabledTelegram}
+          canAdmin=${true}
+          keeperNames=${['alpha']}
+          refreshNonce=${0}
+          onMutated=${onMutated}
+        />
+      `,
+    )
+
+    expect(view.getByTestId('simple-status-pill').textContent?.trim()).toBe('꺼짐 (설정에서 비활성화됨)')
+    expect(view.getByTestId('telegram-credential-pill').textContent?.trim()).toBe('미설정')
+    expect(view.getByTestId('simple-status-error').textContent?.trim()).toBe('binding unreadable')
+
+    // 1-click enable Telegram
+    fireEvent.click(view.getByTestId('simple-enable-btn'))
+    await waitFor(() => expect(onMutated).toHaveBeenCalledTimes(1))
+    expect(requests[0]).toEqual({
+      url: '/api/v1/gate/connector/telegram/enabled',
+      method: 'POST',
+      body: { enabled: true },
+    })
+
+    // Register Telegram bot token
+    const syntheticTgToken = ['tg', 'synthetic', 'bot', 'token'].join('-')
+    const tgInput = view.getByTestId('telegram-bot-token-input') as HTMLInputElement
+    expect(tgInput.type).toBe('password')
+    expect(tgInput.getAttribute('autocomplete')).toBe('new-password')
+    fireEvent.change(tgInput, { target: { value: syntheticTgToken } })
+    fireEvent.submit(view.getByTestId('telegram-token-form'))
+    await waitFor(() => expect(onMutated).toHaveBeenCalledTimes(2))
+    expect(requests[1]).toEqual({
+      url: '/api/v1/gate/connector/telegram/credentials',
+      method: 'POST',
+      body: { bot_token: syntheticTgToken },
+    })
+    expect(tgInput.value).toBe('')
+    expect(view.container.textContent).not.toContain(syntheticTgToken)
+
+    // Enabled + file-backed -> 2-step disable and 2-step token delete
+    requests.length = 0
+    view.rerender(
+      html`
+        <${SimpleConnectorSection}
+          row=${sampleTelegramRow({
+            enabled: true,
+            status: 'connected',
+            connected: true,
+            error: '',
+            bot_token_present: true,
+            credential_source: 'file',
+          })}
+          canAdmin=${true}
+          keeperNames=${['alpha']}
+          refreshNonce=${0}
+          onMutated=${onMutated}
+        />
+      `,
+    )
+    expect(view.getByTestId('telegram-credential-pill').textContent?.trim()).toBe('파일 저장됨')
+    fireEvent.click(view.getByTestId('telegram-token-delete-btn'))
+    fireEvent.click(view.getByTestId('telegram-token-delete-confirm'))
+    await waitFor(() => expect(onMutated).toHaveBeenCalledTimes(3))
+    expect(requests[0]).toEqual({
+      url: '/api/v1/gate/connector/telegram/credentials',
+      method: 'DELETE',
+      body: {},
+    })
+
+    fireEvent.click(view.getByTestId('simple-disable-btn'))
+    fireEvent.click(view.getByTestId('simple-disable-confirm-btn'))
+    await waitFor(() => expect(onMutated).toHaveBeenCalledTimes(4))
+    expect(requests[1]).toEqual({
+      url: '/api/v1/gate/connector/telegram/enabled',
+      method: 'POST',
+      body: { enabled: false },
+    })
+
+    // Non-admin member sees env provenance pill only without mutation controls
+    view.rerender(
+      html`
+        <${SimpleConnectorSection}
+          row=${sampleTelegramRow({ enabled: true, bot_token_present: true, credential_source: 'env', error: '' })}
+          canAdmin=${false}
+          keeperNames=${[]}
+          refreshNonce=${0}
+          onMutated=${onMutated}
+        />
+      `,
+    )
+    expect(view.getByTestId('telegram-credential-pill').textContent?.trim()).toBe('환경변수')
+    expect(view.queryByTestId('telegram-credential-card')).toBeNull()
+    expect(view.queryByTestId('telegram-token-form')).toBeNull()
+    expect(view.queryByTestId('simple-disable-btn')).toBeNull()
+  })
+
+  it('handles iMessage enable/disable toggle, runtime.toml config validation & submit, and read-only view', async () => {
+    const requests: { readonly url: string; readonly method: string; readonly body: unknown }[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      requests.push({
+        url: String(input),
+        method: init?.method ?? 'GET',
+        body: init?.body ? JSON.parse(String(init.body)) : null,
+      })
+      return jsonResponse({ ok: true }, 200)
+    }) as typeof fetch
+
+    const imessageRow = sampleIMessageRow({
+      enabled: false,
+      error: 'iMessage connector disabled by [imessage] enabled=false',
+      imessage_config: {
+        reply_mode: 'self-chat',
+        poll_interval_sec: 2,
+        chat_db_path: '',
+        self_chat_guid: '',
+        cursor_path: '',
+      },
+    })
+
+    const onMutated = vi.fn()
+    const view = render(
+      html`
+        <${SimpleConnectorSection}
+          row=${imessageRow}
+          canAdmin=${true}
+          keeperNames=${['alpha']}
+          refreshNonce=${0}
+          onMutated=${onMutated}
+        />
+      `,
+    )
+
+    expect(view.getByTestId('simple-status-pill').textContent?.trim()).toBe('꺼짐 (설정에서 비활성화됨)')
+    expect(view.queryByTestId('simple-status-error')).toBeNull()
+
+    // 1-click enable iMessage
+    fireEvent.click(view.getByTestId('simple-enable-btn'))
+    await waitFor(() => expect(onMutated).toHaveBeenCalledTimes(1))
+    expect(requests[0]).toEqual({
+      url: '/api/v1/gate/connector/imessage/enabled',
+      method: 'POST',
+      body: { enabled: true },
+    })
+
+    // Verify backend-aligned reply_mode options (self-chat, source-chat) and poll_interval_sec bounds
+    const replySelect = view.getByTestId('imessage-reply-mode-select') as HTMLSelectElement
+    expect(Array.from(replySelect.options).map((opt) => opt.value)).toEqual(['', 'self-chat', 'source-chat'])
+
+    const pollInput = view.getByTestId('imessage-poll-interval-input') as HTMLInputElement
+    fireEvent.change(pollInput, { target: { value: '0.1' } })
+    fireEvent.submit(view.getByTestId('imessage-config-form'))
+    const rangeErr = await view.findByTestId('imessage-config-feedback')
+    expect(rangeErr.getAttribute('role')).toBe('alert')
+    expect(requests).toHaveLength(1)
+
+    // Submit valid iMessage config with advanced paths
+    fireEvent.change(replySelect, { target: { value: 'source-chat' } })
+    fireEvent.change(pollInput, { target: { value: '3.5' } })
+    fireEvent.change(view.getByTestId('imessage-chat-db-path-input'), { target: { value: '/custom/chat.db' } })
+    fireEvent.change(view.getByTestId('imessage-self-chat-guid-input'), { target: { value: 'iMessage;-;self' } })
+    fireEvent.change(view.getByTestId('imessage-cursor-path-input'), { target: { value: '/custom/cursor.json' } })
+    fireEvent.submit(view.getByTestId('imessage-config-form'))
+    await waitFor(() => expect(onMutated).toHaveBeenCalledTimes(2))
+    expect(requests[1]).toEqual({
+      url: '/api/v1/gate/connector/imessage/config',
+      method: 'POST',
+      body: {
+        reply_mode: 'source-chat',
+        poll_interval_sec: 3.5,
+        chat_db_path: '/custom/chat.db',
+        self_chat_guid: 'iMessage;-;self',
+        cursor_path: '/custom/cursor.json',
+      },
+    })
+
+    // Non-admin renders read-only iMessage config summary without form
+    view.rerender(
+      html`
+        <${SimpleConnectorSection}
+          row=${sampleIMessageRow({
+            enabled: true,
+            connected: true,
+            status: 'connected',
+            imessage_config: {
+              reply_mode: 'source-chat',
+              poll_interval_sec: 5,
+              chat_db_path: '/custom/chat.db',
+              self_chat_guid: '',
+              cursor_path: '',
+            },
+          })}
+          canAdmin=${false}
+          keeperNames=${[]}
+          refreshNonce=${0}
+          onMutated=${onMutated}
+        />
+      `,
+    )
+    expect(view.queryByTestId('imessage-config-form')).toBeNull()
+    const readonlyBlock = view.getByTestId('imessage-config-readonly')
+    expect(readonlyBlock.textContent).toContain('source-chat')
+    expect(readonlyBlock.textContent).toContain('5초')
+    expect(readonlyBlock.textContent).toContain('/custom/chat.db')
   })
 })

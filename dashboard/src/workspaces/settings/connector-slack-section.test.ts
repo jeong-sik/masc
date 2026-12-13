@@ -1313,4 +1313,154 @@ describe('SlackConnectorSection', () => {
       body: { target_kind: 'direct_messages', target_id: 'T0123ABC', keeper_name: 'luna' },
     })
   })
+
+  it('manages Slack shared bot credentials CRUD with provenance pills, prefix checks, 2-step delete, RBAC, and sessionEpoch wipe', async () => {
+    const requests: { readonly url: string; readonly method: string; readonly body: unknown }[] = []
+    let nextResponse: () => Response = () => jsonResponse({ ok: true }, 200)
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      requests.push({
+        url: String(input),
+        method: init?.method ?? 'GET',
+        body: init?.body ? JSON.parse(String(init.body)) : null,
+      })
+      return nextResponse()
+    }) as typeof fetch
+
+    const base = sampleSlackRow()
+    const missingSharedRow: GateConnectorRow = {
+      ...base,
+      credential_source: 'none',
+      gateway: {
+        ...base.gateway!,
+        app_token_present: false,
+        bot_token_present: false,
+      },
+    }
+
+    const onMutated = vi.fn()
+    const view = render(
+      html`
+        <${SlackConnectorSection}
+          row=${missingSharedRow}
+          canAdmin=${true}
+          keeperNames=${['alpha']}
+          refreshNonce=${0}
+          onMutated=${onMutated}
+        />
+      `,
+    )
+
+    fireEvent.click(view.getByTestId('slack-tab-shared'))
+    expect(view.getByTestId('slack-shared-credential-pill').textContent?.trim()).toBe('공용 토큰 미설정')
+
+    const appInput = view.getByTestId('slack-shared-app-token-input') as HTMLInputElement
+    const botInput = view.getByTestId('slack-shared-bot-token-input') as HTMLInputElement
+    expect(appInput.type).toBe('password')
+    expect(botInput.type).toBe('password')
+    expect(appInput.getAttribute('autocomplete')).toBe('new-password')
+    expect(botInput.getAttribute('autocomplete')).toBe('new-password')
+
+    const syntheticAppToken = ['xapp', '1', 'shared-synthetic'].join('-')
+    const syntheticBotToken = ['xoxb', 'shared-synthetic'].join('-')
+
+    // Bad prefix rejected before network call without echoing input
+    fireEvent.change(appInput, { target: { value: 'bad-prefix-value' } })
+    fireEvent.change(botInput, { target: { value: syntheticBotToken } })
+    fireEvent.submit(view.getByTestId('slack-shared-cred-form'))
+    const badAlert = await view.findByTestId('slack-shared-cred-feedback')
+    expect(badAlert.getAttribute('role')).toBe('alert')
+    expect(badAlert.textContent).not.toContain('bad-prefix-value')
+    expect(requests).toHaveLength(0)
+
+    // Valid submit posts to /api/v1/gate/connector/slack/shared-credentials and wipes inputs
+    fireEvent.change(appInput, { target: { value: syntheticAppToken } })
+    fireEvent.submit(view.getByTestId('slack-shared-cred-form'))
+    await waitFor(() => expect(onMutated).toHaveBeenCalledTimes(1))
+    expect(requests[0]).toEqual({
+      url: '/api/v1/gate/connector/slack/shared-credentials',
+      method: 'POST',
+      body: { app_token: syntheticAppToken, bot_token: syntheticBotToken },
+    })
+    expect(appInput.value).toBe('')
+    expect(botInput.value).toBe('')
+    expect(view.container.textContent).not.toContain(syntheticAppToken)
+    expect(view.container.textContent).not.toContain(syntheticBotToken)
+
+    // File-backed provenance shows rotate toggle + 2-step delete; sessionEpoch wipes draft tokens
+    view.rerender(
+      html`
+        <${SlackConnectorSection}
+          row=${sampleSlackRow({ credential_source: 'file' })}
+          canAdmin=${true}
+          keeperNames=${['alpha']}
+          refreshNonce=${0}
+          onMutated=${onMutated}
+        />
+      `,
+    )
+    expect(view.getByTestId('slack-shared-credential-pill').textContent?.trim()).toBe('공용 토큰 설정됨 (파일)')
+    expect(view.queryByTestId('slack-shared-cred-form')).toBeNull()
+
+    fireEvent.click(view.getByTestId('slack-shared-cred-toggle'))
+    fireEvent.change(view.getByTestId('slack-shared-app-token-input'), { target: { value: syntheticAppToken } })
+    act(() => {
+      bumpSessionEpoch()
+    })
+    await waitFor(() => expect(view.queryByTestId('slack-shared-cred-form')).toBeNull())
+
+    // 2-step delete saved shared credentials file
+    requests.length = 0
+    fireEvent.click(view.getByTestId('slack-shared-cred-delete-btn'))
+    expect(requests).toHaveLength(0)
+    expect(view.getByTestId('slack-shared-cred-delete-confirm-bar')).toBeTruthy()
+    fireEvent.click(view.getByTestId('slack-shared-cred-delete-confirm'))
+    await waitFor(() => expect(onMutated).toHaveBeenCalledTimes(2))
+    expect(requests[0]).toEqual({
+      url: '/api/v1/gate/connector/slack/shared-credentials',
+      method: 'DELETE',
+      body: {},
+    })
+
+    // 409 conflict error surfaced honestly without calling onMutated
+    requests.length = 0
+    nextResponse = () => jsonResponse({ ok: false, error: 'token collides with dedicated keeper app' }, 409)
+    fireEvent.click(view.getByTestId('slack-shared-cred-toggle'))
+    fireEvent.change(view.getByTestId('slack-shared-app-token-input'), { target: { value: syntheticAppToken } })
+    fireEvent.change(view.getByTestId('slack-shared-bot-token-input'), { target: { value: syntheticBotToken } })
+    fireEvent.submit(view.getByTestId('slack-shared-cred-form'))
+    const conflictErr = await view.findByTestId('slack-shared-cred-feedback')
+    expect(conflictErr.getAttribute('role')).toBe('alert')
+    expect(conflictErr.textContent).toContain('token collides with dedicated keeper app')
+    expect(onMutated).toHaveBeenCalledTimes(2)
+
+    // Env-backed hides delete button; non-admin sees provenance pill only
+    view.rerender(
+      html`
+        <${SlackConnectorSection}
+          row=${sampleSlackRow({ credential_source: 'env' })}
+          canAdmin=${true}
+          keeperNames=${['alpha']}
+          refreshNonce=${0}
+          onMutated=${onMutated}
+        />
+      `,
+    )
+    expect(view.getByTestId('slack-shared-credential-pill').textContent?.trim()).toBe('공용 토큰 설정됨 (환경변수)')
+    expect(view.queryByTestId('slack-shared-cred-delete-btn')).toBeNull()
+
+    view.rerender(
+      html`
+        <${SlackConnectorSection}
+          row=${sampleSlackRow({ credential_source: 'env' })}
+          canAdmin=${false}
+          keeperNames=${[]}
+          refreshNonce=${0}
+          onMutated=${onMutated}
+        />
+      `,
+    )
+    expect(view.getByTestId('slack-shared-credential-pill').textContent?.trim()).toBe('공용 토큰 설정됨 (환경변수)')
+    expect(view.queryByTestId('slack-shared-cred-toggle')).toBeNull()
+    expect(view.queryByTestId('slack-shared-cred-form')).toBeNull()
+  })
 })

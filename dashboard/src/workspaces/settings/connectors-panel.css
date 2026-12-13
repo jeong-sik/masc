@@ -666,6 +666,40 @@
   gap: var(--sp-2);
 }
 
+.conn-form-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--sp-2);
+}
+
+.conn-kv-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.conn-kv-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--sp-2);
+}
+
+.conn-kv-item {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-0);
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-1);
+  background: var(--bg-1);
+  font-size: var(--fs-12);
+  min-width: 0;
+}
+
+.conn-kv-item strong {
+  color: var(--fg-1);
+}
+
 .conn-field,
 .conn-panel .field {
   display: flex;
@@ -705,7 +739,8 @@
 
 @media (max-width: 900px) {
   .conn-strip,
-  .conn-form-grid {
+  .conn-form-grid,
+  .conn-kv-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 }

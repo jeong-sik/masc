@@ -177,21 +177,68 @@ describe('parseGateConnectorsResponse', () => {
     ).toThrow(GateConnectorsSchemaDriftError)
   })
 
-  it('parses optional gateway.enabled for true, false, and omitted, and rejects non-boolean values', () => {
+  it('parses optional enabled, bot_token_present, credential_source, and imessage_config across connectors', () => {
+    const imessageConfig = {
+      reply_mode: 'source-chat',
+      poll_interval_sec: 1.5,
+      chat_db_path: '/tmp/chat.db',
+      self_chat_guid: 'iMessage;-;+821012345678',
+      cursor_path: '/tmp/cursor.json',
+    }
     const { connectors } = parseGateConnectorsResponse({
       connectors: [
-        { ...slackRow, enabled: true },
-        { ...slackRow, status: 'offline', connected: false, gateway_state: 'disconnected', enabled: false },
+        { ...slackRow, enabled: true, credential_source: 'file' },
+        { ...discordRow, enabled: false, status: 'offline', connected: false, gateway_state: 'disconnected', credential_source: 'env' },
+        { ...telegramRow, enabled: true, bot_token_present: true, credential_source: 'file' },
+        {
+          ...baseRow,
+          connector_id: 'imessage',
+          display_name: 'iMessage',
+          channel: 'imessage',
+          enabled: false,
+          status: 'offline',
+          connected: false,
+          credential_source: 'none',
+          imessage_config: imessageConfig,
+        },
         slackRow,
         discordRow,
       ],
     })
+    expect(connectors[0]?.enabled).toBe(true)
     expect(connectors[0]?.gateway?.enabled).toBe(true)
+    expect(connectors[0]?.credential_source).toBe('file')
+    expect(connectors[1]?.enabled).toBe(false)
     expect(connectors[1]?.gateway?.enabled).toBe(false)
-    expect(connectors[2]?.gateway?.enabled).toBeUndefined()
-    expect(connectors[3]?.gateway?.enabled).toBeUndefined()
+    expect(connectors[1]?.credential_source).toBe('env')
+    expect(connectors[2]?.enabled).toBe(true)
+    expect(connectors[2]?.bot_token_present).toBe(true)
+    expect(connectors[2]?.credential_source).toBe('file')
+    expect(connectors[2]?.gateway).toBeNull()
+    expect(connectors[3]?.enabled).toBe(false)
+    expect(connectors[3]?.credential_source).toBe('none')
+    expect(connectors[3]?.imessage_config).toEqual(imessageConfig)
+    expect(connectors[4]?.enabled).toBeUndefined()
+    expect(connectors[4]?.gateway?.enabled).toBeUndefined()
+    expect(connectors[4]?.credential_source).toBeUndefined()
+    expect(connectors[5]?.gateway?.enabled).toBeUndefined()
     expect(() =>
       parseGateConnectorsResponse({ connectors: [{ ...slackRow, enabled: 'false' }] }),
+    ).toThrow(GateConnectorsSchemaDriftError)
+    expect(() =>
+      parseGateConnectorsResponse({ connectors: [{ ...telegramRow, credential_source: 'vault' }] }),
+    ).toThrow(GateConnectorsSchemaDriftError)
+    expect(() =>
+      parseGateConnectorsResponse({ connectors: [{ ...telegramRow, bot_token_present: 'yes' }] }),
+    ).toThrow(GateConnectorsSchemaDriftError)
+    expect(() =>
+      parseGateConnectorsResponse({
+        connectors: [{
+          ...telegramRow,
+          connector_id: 'imessage',
+          imessage_config: { ...imessageConfig, poll_interval_sec: '2' },
+        }],
+      }),
     ).toThrow(GateConnectorsSchemaDriftError)
   })
   it.each([

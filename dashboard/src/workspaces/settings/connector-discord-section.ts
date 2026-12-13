@@ -7,7 +7,12 @@ import {
   type ReactElement,
   type SyntheticEvent,
 } from 'react'
-import type { DirectoryState, GateConnectorTarget, GatewayState } from '../../api/schemas/gate-connectors'
+import type {
+  DirectoryState,
+  GateConnectorRow,
+  GateConnectorTarget,
+  GatewayState,
+} from '../../api/schemas/gate-connectors'
 import type { GateConnectorNameMapping } from '../../api/schemas/gate-connector-names'
 import { copyToClipboard } from '../../components/common/copyable-code'
 import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
@@ -37,6 +42,7 @@ import {
 type DiscordScope = GateConnectorTarget['target_kind']
 type DiscordSubTab = 'bindings' | 'audit'
 type PillTone = 'ok' | 'warn' | 'bad' | 'info'
+type FeedbackBanner = { readonly kind: 'ok' | 'err'; readonly text: string }
 
 interface StatusBadge {
   readonly label: string
@@ -44,6 +50,45 @@ interface StatusBadge {
 }
 
 const DISCORD_CONNECTOR_ID = 'discord'
+const DISCORD_DISABLED_LEGACY_ERROR = '[discord] enabled=false'
+
+export function isDiscordDisabled(row: GateConnectorRow): boolean {
+  if (row.enabled === false || row.gateway?.enabled === false) return true
+  if (row.enabled === true || row.gateway?.enabled === true) return false
+  return row.status === 'offline' && row.error.includes(DISCORD_DISABLED_LEGACY_ERROR)
+}
+
+function visibleDiscordRowError(error: string, discordDisabled: boolean): string {
+  const trimmed = error.trim()
+  if (!trimmed) return ''
+  if (!discordDisabled) return trimmed
+  return trimmed
+    .split(';')
+    .map((part) => part.trim())
+    .filter((part) => part !== '' && !part.includes(DISCORD_DISABLED_LEGACY_ERROR))
+    .join('; ')
+}
+
+function discordCredentialBadgeOf(row: GateConnectorRow): StatusBadge {
+  switch (row.credential_source) {
+    case 'file':
+      return { label: '토큰 설정됨 (파일)', tone: 'ok' }
+    case 'env':
+      return { label: '토큰 설정됨 (환경변수)', tone: 'info' }
+    case 'none':
+      return { label: '봇 토큰 미설정', tone: 'warn' }
+    case undefined: {
+      const present = Boolean(row.gateway?.bot_token_present ?? row.bot_token_present)
+      return present
+        ? { label: '토큰 설정됨', tone: 'ok' }
+        : { label: '봇 토큰 미설정', tone: 'warn' }
+    }
+  }
+}
+
+function hasWhitespace(value: string): boolean {
+  return /\s/.test(value)
+}
 
 // Required Discord Bot permissions for MASC Agent Keepers (docs/CONNECTOR-CONFIG-SCHEMA.md):
 // View Channels (1024) + Send Messages (2048) + Send Messages in Threads (274877906944)
@@ -122,11 +167,15 @@ function parseTriggerChoice(raw: string): TriggerChoice | null {
 }
 
 function gatewayBadgeOf(
+  discordDisabled: boolean,
   gatewayState: GatewayState | null,
   botTokenPresent: boolean,
   botUserName: string,
   rowConnected: boolean,
 ): StatusBadge {
+  if (discordDisabled) {
+    return { label: '꺼짐 (설정에서 비활성화됨)', tone: 'warn' }
+  }
   if (gatewayState === null) {
     return rowConnected ? { label: '연결됨', tone: 'ok' } : { label: '미설정', tone: 'warn' }
   }
@@ -275,11 +324,25 @@ export function DiscordConnectorSection({
   const inFlightRef = useRef(false)
   const mutationSeqRef = useRef(0)
   const lastEpochRef = useRef(epoch)
+  const toggleBusyRef = useRef(false)
+  const toggleFlightRef = useRef(0)
+  const tokenBusyRef = useRef(false)
+  const tokenFlightRef = useRef(0)
 
   const [subTab, setSubTab] = useState<DiscordSubTab>('bindings')
   const [inviteClientId, setInviteClientId] = useState('')
   const [inviteCopyState, setInviteCopyState] = useState<'idle' | 'copied' | 'failed'>('idle')
   const inviteCopyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const [toggleBusy, setToggleBusy] = useState(false)
+  const [confirmDisableDiscord, setConfirmDisableDiscord] = useState(false)
+  const [toggleError, setToggleError] = useState<string | null>(null)
+
+  const [botTokenInput, setBotTokenInput] = useState('')
+  const [showTokenForm, setShowTokenForm] = useState(false)
+  const [confirmDeleteToken, setConfirmDeleteToken] = useState(false)
+  const [tokenSaving, setTokenSaving] = useState(false)
+  const [tokenDeleting, setTokenDeleting] = useState(false)
+  const [tokenFeedback, setTokenFeedback] = useState<FeedbackBanner | null>(null)
   const [targetKind, setTargetKind] = useState<DiscordScope>('channel')
   const [searchQuery, setSearchQuery] = useState('')
   const [manualMode, setManualMode] = useState(false)
@@ -293,12 +356,18 @@ export function DiscordConnectorSection({
   const [unbindingKey, setUnbindingKey] = useState<string | null>(null)
   const [mutationError, setMutationError] = useState<string | null>(null)
 
+  const discordDisabled = isDiscordDisabled(row)
+
   useEffect(() => {
     mountedRef.current = true
     return () => {
       mountedRef.current = false
       mutationSeqRef.current += 1
       inFlightRef.current = false
+      toggleFlightRef.current += 1
+      toggleBusyRef.current = false
+      tokenFlightRef.current += 1
+      tokenBusyRef.current = false
       if (inviteCopyTimerRef.current !== null) {
         clearTimeout(inviteCopyTimerRef.current)
         inviteCopyTimerRef.current = null
@@ -320,6 +389,19 @@ export function DiscordConnectorSection({
     if (canAdmin && !epochChanged) return
     mutationSeqRef.current += 1
     inFlightRef.current = false
+    toggleFlightRef.current += 1
+    toggleBusyRef.current = false
+    tokenFlightRef.current += 1
+    tokenBusyRef.current = false
+    setToggleBusy(false)
+    setConfirmDisableDiscord(false)
+    setToggleError(null)
+    setBotTokenInput('')
+    setShowTokenForm(false)
+    setConfirmDeleteToken(false)
+    setTokenSaving(false)
+    setTokenDeleting(false)
+    setTokenFeedback(null)
     setSubmitting(false)
     setUnbindingKey(null)
     setMutationError(null)
@@ -334,6 +416,17 @@ export function DiscordConnectorSection({
       setCustomKeeper(false)
     }
   }, [canAdmin, epoch, preselectedKeeper])
+
+  useEffect(() => {
+    setConfirmDisableDiscord(false)
+    setToggleError(null)
+  }, [discordDisabled])
+
+  useEffect(() => {
+    if (row.credential_source !== 'file') {
+      setConfirmDeleteToken(false)
+    }
+  }, [row.credential_source])
 
   const targets: readonly GateConnectorTarget[] = row.targets ?? []
 
@@ -394,15 +487,35 @@ export function DiscordConnectorSection({
     [activeDirectory.mappings, searchQuery],
   )
 
+  const credentialSource = row.credential_source
+  const tokenPresent =
+    credentialSource === 'file' || credentialSource === 'env'
+      ? true
+      : credentialSource === 'none'
+        ? false
+        : Boolean(gateway?.bot_token_present ?? row.bot_token_present)
+  const credentialBadge = discordCredentialBadgeOf(row)
   const gatewayBadge = gatewayBadgeOf(
+    discordDisabled,
     gateway?.gateway_state ?? null,
-    gateway?.bot_token_present ?? false,
+    tokenPresent,
     directory?.bot_user_name ?? '',
     row.connected,
   )
-  const directoryBadge = directory
+  const directoryBadge = !discordDisabled && directory
     ? directoryBadgeOf(directory.guild_count, directory.directory_state)
     : null
+  const visibleRowError = visibleDiscordRowError(row.error, discordDisabled)
+  const tokenBusy = tokenSaving || tokenDeleting
+  let discordSourceDesc = '설정된 Discord 봇 토큰을 사용 중입니다.'
+  if (credentialSource === 'file') {
+    discordSourceDesc = '서버 전용 보호 파일(0600)에 저장된 토큰을 사용 중입니다.'
+  } else if (credentialSource === 'env') {
+    discordSourceDesc = '환경변수 토큰을 사용 중입니다. 새 토큰을 등록하면 보호 파일(0600)이 우선 적용됩니다.'
+  }
+  let discordTokenSubmitLabel = '봇 토큰 등록 · 즉시 적용'
+  if (tokenSaving) discordTokenSubmitLabel = '저장 중…'
+  else if (tokenPresent) discordTokenSubmitLabel = '토큰 교체 · 즉시 적용'
 
   const directoryAlerts: readonly { readonly key: string; readonly text: string }[] = directory
     ? [
@@ -476,6 +589,141 @@ export function DiscordConnectorSection({
   const selectedHiddenLabel = selectedMapping
     ? `${selectedMapping.name} (${selectedMapping.id})`
     : trimmedTargetId
+
+  const handleSetDiscordEnabled = async (nextEnabled: boolean) => {
+    if (!canAdmin || toggleBusyRef.current) return
+    const startEpoch = currentSessionEpoch()
+    const flightId = ++toggleFlightRef.current
+    toggleBusyRef.current = true
+    setToggleBusy(true)
+    setToggleError(null)
+    try {
+      const res = await apiMutate<{ readonly ok?: boolean; readonly error?: string }>(
+        'POST',
+        '/api/v1/gate/connector/discord/enabled',
+        { enabled: nextEnabled },
+      )
+      if (!mountedRef.current || !isEpochCurrent(startEpoch) || toggleFlightRef.current !== flightId) return
+      if (!res.ok) {
+        setToggleError(
+          nextEnabled
+            ? `Discord 켜기 실패: ${res.error.message}`
+            : `Discord 끄기 실패: ${res.error.message}`,
+        )
+        return
+      }
+      if (res.value && typeof res.value === 'object' && res.value.ok === false) {
+        const detail = typeof res.value.error === 'string' && res.value.error.trim()
+          ? res.value.error.trim()
+          : '서버가 요청을 완료하지 못했습니다.'
+        setToggleError(
+          nextEnabled
+            ? `Discord 켜기 실패: ${detail}`
+            : `Discord 끄기 실패: ${detail}`,
+        )
+        return
+      }
+      setConfirmDisableDiscord(false)
+      setToggleError(null)
+      pushShellToast(
+        nextEnabled ? 'Discord 커넥터를 켜고 즉시 적용했습니다.' : 'Discord 커넥터를 껐습니다.',
+        'success',
+      )
+      onMutated()
+    } finally {
+      if (mountedRef.current && isEpochCurrent(startEpoch) && toggleFlightRef.current === flightId) {
+        toggleBusyRef.current = false
+        setToggleBusy(false)
+      }
+    }
+  }
+
+  const handleTokenSubmit = async (ev: SyntheticEvent) => {
+    ev.preventDefault()
+    if (!canAdmin || tokenBusyRef.current) return
+    const trimmed = botTokenInput.trim()
+    if (!trimmed || hasWhitespace(trimmed)) {
+      setTokenFeedback({ kind: 'err', text: 'Discord 봇 토큰은 공백 없이 입력해 주세요.' })
+      return
+    }
+    const startEpoch = currentSessionEpoch()
+    const flightId = ++tokenFlightRef.current
+    tokenBusyRef.current = true
+    setTokenSaving(true)
+    setTokenFeedback(null)
+    try {
+      const res = await apiMutate<{ readonly ok?: boolean; readonly error?: string }>(
+        'POST',
+        '/api/v1/gate/connector/discord/credentials',
+        { bot_token: trimmed },
+      )
+      if (!mountedRef.current || !isEpochCurrent(startEpoch) || tokenFlightRef.current !== flightId) return
+      if (!res.ok) {
+        setTokenFeedback({ kind: 'err', text: `Discord 봇 토큰 저장 실패: ${res.error.message}` })
+        return
+      }
+      if (res.value && typeof res.value === 'object' && res.value.ok === false) {
+        const detail = typeof res.value.error === 'string' && res.value.error.trim()
+          ? res.value.error.trim()
+          : '서버가 요청을 완료하지 못했습니다.'
+        setTokenFeedback({ kind: 'err', text: `Discord 봇 토큰 저장 실패: ${detail}` })
+        return
+      }
+      setBotTokenInput('')
+      setShowTokenForm(false)
+      setConfirmDeleteToken(false)
+      setTokenFeedback({
+        kind: 'ok',
+        text: 'Discord 봇 토큰을 보호 파일(0600)에 저장하고 즉시 적용했습니다.',
+      })
+      pushShellToast('Discord 봇 토큰을 저장하고 바로 연결을 갱신했습니다.', 'success')
+      onMutated()
+    } finally {
+      if (mountedRef.current && isEpochCurrent(startEpoch) && tokenFlightRef.current === flightId) {
+        tokenBusyRef.current = false
+        setTokenSaving(false)
+      }
+    }
+  }
+
+  const handleTokenDelete = async () => {
+    if (!canAdmin || tokenBusyRef.current) return
+    const startEpoch = currentSessionEpoch()
+    const flightId = ++tokenFlightRef.current
+    tokenBusyRef.current = true
+    setTokenDeleting(true)
+    setTokenFeedback(null)
+    try {
+      const res = await apiMutate<{ readonly ok?: boolean; readonly error?: string }>(
+        'DELETE',
+        '/api/v1/gate/connector/discord/credentials',
+        {},
+      )
+      if (!mountedRef.current || !isEpochCurrent(startEpoch) || tokenFlightRef.current !== flightId) return
+      setConfirmDeleteToken(false)
+      if (!res.ok) {
+        setTokenFeedback({ kind: 'err', text: `저장된 토큰 삭제 실패: ${res.error.message}` })
+        return
+      }
+      if (res.value && typeof res.value === 'object' && res.value.ok === false) {
+        const detail = typeof res.value.error === 'string' && res.value.error.trim()
+          ? res.value.error.trim()
+          : '서버가 요청을 완료하지 못했습니다.'
+        setTokenFeedback({ kind: 'err', text: `저장된 토큰 삭제 실패: ${detail}` })
+        return
+      }
+      setBotTokenInput('')
+      setShowTokenForm(false)
+      setTokenFeedback({ kind: 'ok', text: '저장된 Discord 봇 토큰 파일을 삭제했습니다.' })
+      pushShellToast('저장된 Discord 봇 토큰을 삭제했습니다.', 'success')
+      onMutated()
+    } finally {
+      if (mountedRef.current && isEpochCurrent(startEpoch) && tokenFlightRef.current === flightId) {
+        tokenBusyRef.current = false
+        setTokenDeleting(false)
+      }
+    }
+  }
 
   const handleScopeChange = (nextRaw: string) => {
     const next = parseDiscordScope(nextRaw)
@@ -579,24 +827,108 @@ export function DiscordConnectorSection({
             <span className="kp-pill" data-tone=${gatewayBadge.tone} data-testid="discord-gateway-pill">
               ${gatewayBadge.label}
             </span>
+            <span className="kp-pill" data-tone=${credentialBadge.tone} data-testid="discord-credential-pill">
+              ${credentialBadge.label}
+            </span>
             ${directoryBadge && html`
               <span className="kp-pill" data-tone=${directoryBadge.tone} data-testid="discord-directory-pill">
                 ${directoryBadge.label}
               </span>
             `}
-            ${gateway && !gateway.bot_token_present && gateway.gateway_state !== 'disconnected' && html`
-              <span className="kp-pill" data-tone="bad">봇 토큰 미설정</span>
-            `}
           </div>
+          ${!discordDisabled && canAdmin && html`
+            <div className="conn-row-actions">
+              <button
+                type="button"
+                className="btn-ghost btn-sm"
+                data-testid="discord-disable-btn"
+                aria-expanded=${confirmDisableDiscord}
+                disabled=${toggleBusy}
+                onClick=${() => {
+                  setConfirmDisableDiscord(true)
+                  setToggleError(null)
+                }}
+              >
+                Discord 끄기
+              </button>
+            </div>
+          `}
         </div>
+
+        ${!discordDisabled && canAdmin && confirmDisableDiscord && html`
+          <div className="conn-confirm-bar" role="region" aria-label="Discord 끄기 확인" data-testid="discord-disable-confirm-bar">
+            <span className="conn-confirm-text">
+              Discord 커넥터를 끄면 연결된 Discord 봇이 즉시 중단됩니다.
+            </span>
+            <div className="conn-row-actions">
+              <button
+                type="button"
+                className="btn-danger btn-sm"
+                data-testid="discord-disable-confirm-btn"
+                disabled=${toggleBusy}
+                onClick=${() => void handleSetDiscordEnabled(false)}
+              >
+                ${toggleBusy ? '끄는 중…' : '끄기 확인'}
+              </button>
+              <button
+                type="button"
+                className="btn-ghost btn-sm"
+                data-testid="discord-disable-cancel-btn"
+                disabled=${toggleBusy}
+                onClick=${() => {
+                  setConfirmDisableDiscord(false)
+                  setToggleError(null)
+                }}
+              >
+                취소
+              </button>
+            </div>
+          </div>
+        `}
+
+        ${discordDisabled && html`
+          <div className="conn-disabled-callout" data-testid="discord-disabled-callout">
+            <div className="conn-disabled-callout-body">
+              <strong className="conn-disabled-callout-title">Discord 커넥터가 꺼져 있습니다</strong>
+              <p className="conn-disabled-callout-desc">
+                서버 설정(<code>[discord] enabled = false</code>)에서 Discord 연동이 꺼져 있습니다. 아래 버튼으로 바로 켤 수 있으며 서버를 재시작할 필요는 없습니다.
+              </p>
+            </div>
+            ${canAdmin
+              ? html`
+                  <div className="conn-row-actions">
+                    <button
+                      type="button"
+                      className="btn-primary btn-sm"
+                      data-testid="discord-enable-btn"
+                      disabled=${toggleBusy}
+                      onClick=${() => void handleSetDiscordEnabled(true)}
+                    >
+                      ${toggleBusy ? '켜는 중…' : 'Discord 커넥터 켜기 (즉시 적용)'}
+                    </button>
+                  </div>
+                `
+              : html`
+                  <p className="conn-muted" data-testid="discord-disabled-readonly-note">
+                    관리자가 이 화면 또는 Settings → 워크스페이스 설정에서 Discord 커넥터를 켤 수 있습니다.
+                  </p>
+                `}
+          </div>
+        `}
+
+        ${toggleError !== null && html`
+          <div role="alert" className="ap-error" data-testid="discord-toggle-error">
+            ${toggleError}
+          </div>
+        `}
 
         <p className="conn-desc">
           Discord 봇이 초대된 서버와 채널 목록을 자동으로 읽어옵니다. 긴 숫자 ID를 외우지 않고 이름으로 검색해 Keeper를 연결할 수 있어요.
         </p>
 
-        ${row.error.trim() !== '' && html`
+        ${visibleRowError !== '' && html`
           <div role="alert" className="ap-error" data-testid="discord-status-error">
-            ${row.error}
+            ${visibleRowError}
           </div>
         `}
 
@@ -605,6 +937,143 @@ export function DiscordConnectorSection({
             ${item.text}
           </div>
         `)}
+
+        ${canAdmin && html`
+          ${tokenPresent && html`
+            <div className="conn-row" data-testid="discord-credential-card">
+              <div className="conn-row-main">
+                <div className="conn-row-head">
+                  <strong>Discord 봇 토큰</strong>
+                  <span className="kp-pill" data-tone=${credentialBadge.tone}>${credentialBadge.label}</span>
+                </div>
+                <span className="conn-muted">${discordSourceDesc}</span>
+              </div>
+              <div className="conn-row-actions">
+                <button
+                  type="button"
+                  className="btn-ghost btn-sm"
+                  data-testid="discord-token-rotate-toggle"
+                  aria-expanded=${showTokenForm}
+                  disabled=${tokenBusy}
+                  onClick=${() => {
+                    setShowTokenForm((prev) => {
+                      if (prev) setBotTokenInput('')
+                      return !prev
+                    })
+                    setConfirmDeleteToken(false)
+                    setTokenFeedback(null)
+                  }}
+                >
+                  ${showTokenForm ? '닫기' : '토큰 교체'}
+                </button>
+                ${credentialSource === 'file' && html`
+                  <button
+                    type="button"
+                    className="btn-danger btn-sm"
+                    data-testid="discord-token-delete-btn"
+                    disabled=${tokenBusy}
+                    onClick=${() => {
+                      setConfirmDeleteToken(true)
+                      setShowTokenForm(false)
+                      setBotTokenInput('')
+                      setTokenFeedback(null)
+                    }}
+                  >
+                    저장된 토큰 삭제
+                  </button>
+                `}
+              </div>
+            </div>
+          `}
+
+          ${tokenPresent && credentialSource === 'file' && confirmDeleteToken && html`
+            <div
+              className="conn-confirm-bar"
+              role="region"
+              aria-label="저장된 Discord 봇 토큰 삭제 확인"
+              data-testid="discord-token-delete-confirm-bar"
+            >
+              <span className="conn-confirm-text">
+                저장된 Discord 봇 토큰 파일(0600)을 삭제합니다. 환경변수에 토큰이 없으면 Discord 연결이 중단됩니다.
+              </span>
+              <div className="conn-row-actions">
+                <button
+                  type="button"
+                  className="btn-danger btn-sm"
+                  data-testid="discord-token-delete-confirm"
+                  disabled=${tokenBusy}
+                  onClick=${() => void handleTokenDelete()}
+                >
+                  ${tokenDeleting ? '삭제 중…' : '삭제 확인'}
+                </button>
+                <button
+                  type="button"
+                  className="btn-ghost btn-sm"
+                  data-testid="discord-token-delete-cancel"
+                  disabled=${tokenBusy}
+                  onClick=${() => {
+                    setConfirmDeleteToken(false)
+                    setTokenFeedback(null)
+                  }}
+                >
+                  취소
+                </button>
+              </div>
+            </div>
+          `}
+
+          ${tokenFeedback !== null && html`
+            <div
+              role=${tokenFeedback.kind === 'err' ? 'alert' : 'status'}
+              className=${tokenFeedback.kind === 'err' ? 'ap-error' : 'conn-muted'}
+              data-testid="discord-token-feedback"
+            >
+              ${tokenFeedback.text}
+            </div>
+          `}
+
+          ${(!tokenPresent || showTokenForm) && html`
+            <form
+              className="conn-form"
+              data-testid="discord-token-form"
+              onSubmit=${(ev: SyntheticEvent) => void handleTokenSubmit(ev)}
+            >
+              <strong style=${{ fontSize: 'var(--fs-12)' }}>
+                ${tokenPresent ? 'Discord 봇 토큰 교체' : '+ Discord 봇 토큰 등록'}
+              </strong>
+              <p className="conn-muted">
+                Discord Developer Portal → Bot → Reset Token에서 발급한 토큰을 넣으세요. 서버 전용 보호 파일(0600)에 저장되며 재시작 없이 바로 연결됩니다.
+              </p>
+              <div className="conn-field">
+                <label htmlFor="discord-bot-token-input">Discord 봇 토큰</label>
+                <input
+                  id="discord-bot-token-input"
+                  type="password"
+                  autoComplete="new-password"
+                  className="ap-input mono"
+                  aria-label="Discord 봇 토큰"
+                  data-testid="discord-bot-token-input"
+                  placeholder="Discord Bot Token 입력"
+                  value=${botTokenInput}
+                  disabled=${tokenBusy}
+                  onChange=${(e: SyntheticEvent) =>
+                    setBotTokenInput((e.currentTarget as HTMLInputElement).value)
+                  }
+                />
+              </div>
+              <div className="conn-form-foot">
+                <button
+                  type="submit"
+                  className="btn-primary btn-sm"
+                  data-testid="discord-token-submit"
+                  disabled=${tokenBusy || botTokenInput.trim() === ''}
+                >
+                  ${discordTokenSubmitLabel}
+                </button>
+              </div>
+            </form>
+          `}
+        `}
 
         <details className="ap-disclosure" data-testid="discord-setup-checklist">
           <summary className="ap-disclosure-trigger">

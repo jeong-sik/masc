@@ -249,6 +249,10 @@ class Journal:
         return dict(self.db.execute("""SELECT vote,count(*) FROM feedback WHERE start=? AND at<=?
                                       GROUP BY vote""", (slot(now), now)))
 
+    def closed_show(self, start):
+        return self.db.execute("SELECT 1 FROM breaks WHERE start=? AND status='finished' AND kind='close'",
+                               (start,)).fetchone() is not None
+
     def recent(self, now):
         # No repeat within a show, including late joins and an engine restart.
         return [r[0] for r in self.db.execute("SELECT video FROM music WHERE start=? ORDER BY placed DESC",

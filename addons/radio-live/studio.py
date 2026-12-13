@@ -45,6 +45,7 @@ class Studio:
         self.pending = None
         self.answer = None
         self.render = None
+        self.retiring = set()
         self.retry = 0
         self.latest = 0
         self.show = None
@@ -62,6 +63,8 @@ class Studio:
         self.pending = self.answer = self.render = None
         if task:
             task.cancel()
+            self.retiring.add(task)
+            task.add_done_callback(self.retiring.discard)
             task.add_done_callback(lambda job: None if job.cancelled() else job.exception())
         if pending:
             try:
@@ -74,10 +77,14 @@ class Studio:
     def cut(self, reason):
         item, self.on = self.on, None
         now = self.clock()
-        self.link.send(now, None)
-        if item:
-            self.j.cut(item["ticket"], now, reason)
-        self.cancel(reason)
+        try:
+            self.link.send(now, None)
+        finally:
+            try:
+                if item:
+                    self.j.cut(item["ticket"], now, reason)
+            finally:
+                self.cancel(reason)
 
     def question(self, now, start):
         recent = self.j.conversation(now)
@@ -126,6 +133,17 @@ class Studio:
                               item["invitation"], item["speaker"], item["words"], song)
                 LOG.info("song %s %s for %ds", song.artist, song.title, song.seconds)
 
+    async def synthesize(self, call, reply):
+        def authorized():
+            return (self.pending is call and self.answer is reply and reply["mode"] == self.j.mode
+                    and self.clock() >= self.latest and self.stage.matches(call, reply))
+
+        if not authorized():
+            return None
+        if reply["mode"] == "live":
+            return await self.voices.produce(reply["host"], reply["words"], live=authorized)
+        return await self.voices.produce(reply["host"], reply["words"])
+
     def take(self, now):
         if not self.pending:
             return
@@ -142,10 +160,13 @@ class Studio:
         if self.render is None:
             if self.on and self.on["until"] - now > VOICE_LEAD:
                 return
-            self.render = asyncio.create_task(self.voices.produce(self.answer["host"], self.answer["words"]))
+            self.render = asyncio.create_task(self.synthesize(self.pending, self.answer))
         if not self.render.done() or self.on:
             return
-        recording = self.render.result()
+        recording = None if self.render.cancelled() else self.render.result()
+        if recording is None:
+            self.cancel("consent_changed")
+            return
         reply = self.answer
         key, host = reply["ticket"], reply["host"]
         song = self.library.songs[reply["next"]["id"]] if reply["next"] else None
@@ -156,12 +177,18 @@ class Studio:
         if now + recording.seconds + (song.seconds if song else 0) + 1 >= reply["start"] + SLOT:
             self.cancel("outside_programme")
             return
-        recording.save(self.j.audio, key)
-        if not self.stage.authorized():
-            self.cancel("late_render")
-            return
-        now = self.clock()
-        self.j.announce(key, now, recording.seconds, recording.digest, len(recording.body))
+        announced = False
+        try:
+            recording.save(self.j.audio, key)
+            if not self.stage.authorized() or self.stage.receive() != reply:
+                self.cancel("late_render")
+                return
+            now = self.clock()
+            self.j.announce(key, now, recording.seconds, recording.digest, len(recording.body))
+            announced = True
+        finally:
+            if not announced:
+                (self.j.audio / (key + ".mp3")).unlink(missing_ok=True)
         self.on = cue(self.stage.mode, key, "voice", now, recording.seconds, host,
                       reply["invitation"], host, reply["words"], song, recording)
         self.pending = self.answer = self.render = None
@@ -174,12 +201,14 @@ class Studio:
         now = self.clock()
         start = slot(now)
         if now < self.latest:
-            self.cut("wall_clock_rollback")
+            if self.on or self.pending:
+                self.cut("wall_clock_rollback")
             return
         self.latest = now
         if start != self.show:
             self.cut("programme_change")
-            self.show, self.signed_off = start, False
+            self.show = start
+            self.signed_off = self.j.closed_show(start)
         if self.on:
             host = self.stage.offered(start)
             if not host or host["invitation"] != self.on["invitation"] or host["host"] != self.on["host"]:
@@ -191,8 +220,8 @@ class Studio:
         self.ask(now, start)
 
     async def run(self):
-        self.begin(self.clock())
         try:
+            self.begin(self.clock())
             while True:
                 try:
                     self.tick()
@@ -204,8 +233,13 @@ class Studio:
                         self.cut("clock_expired")
                 await asyncio.sleep(.25)
         finally:
-            self.cut("studio_closed")
-            self.stage.close()
+            try:
+                self.cut("studio_closed")
+            finally:
+                try:
+                    self.stage.close()
+                finally:
+                    await asyncio.gather(*self.retiring, return_exceptions=True)
 
 
 async def run(args):
@@ -215,7 +249,8 @@ async def run(args):
     loop.add_signal_handler(signal.SIGTERM, asyncio.current_task().cancel)
     with exclusive(folder), contextlib.closing(Journal(directory(home / "records"), args.mode)) as journal:
         stage = Stage(folder, Plan.load(), args.mode)
-        voices = Voices(home, args.ffmpeg, key=os.environ.pop("ELEVENLABS_API_KEY", None))
+        key = os.environ.pop("ELEVENLABS_API_KEY", None)
+        voices = Voices(home, args.ffmpeg, key=key if args.mode == "live" else None)
         await Studio(stage, journal, Library(), voices).run()
 
 

@@ -5,6 +5,7 @@ import http.client
 import json
 from contextlib import closing
 import re
+from threading import Event
 import time
 
 from voice_output import Voice, pipe
@@ -30,11 +31,17 @@ class Voices:
         self.blocked_until = 0
         self.provider = None
 
-    def eleven(self, voice, words):
+    def eleven(self, voice, words, allowed):
+        if not allowed():
+            return None
         with closing(http.client.HTTPSConnection("api.elevenlabs.io", timeout=12)) as connection:
             headers = {"xi-api-key": self.key, "Content-Type": "application/json", "Accept": "audio/mpeg"}
             body = json.dumps({"text": words, "model_id": "eleven_flash_v2_5", "language_code": "ko"},
                               ensure_ascii=False).encode()
+            # The executor queue, DNS and TLS handshake may outlive a turn.
+            connection.connect()
+            if not allowed():
+                return None
             connection.request("POST", "/v1/text-to-speech/" + voice + "?output_format=mp3_44100_128",
                                body=body, headers=headers)
             with connection.getresponse() as response:
@@ -42,12 +49,20 @@ class Voices:
                     raise ProviderUnavailable("Speech service unavailable")
                 return response.read()
 
-    async def produce(self, speaker, words, *, panel=False):
+    async def produce(self, speaker, words, *, panel=False, live=None):
         local = self.local["M1" if panel else "F2"]
-        if speaker in self.profiles and time.monotonic() >= self.blocked_until:
+        # Only an active live turn supplies this permission. Rehearsals stay local.
+        if live is not None and speaker in self.profiles and time.monotonic() >= self.blocked_until:
+            abandoned = Event()
+
+            def allowed():
+                return not abandoned.is_set() and live() and not abandoned.is_set()
+
             try:
                 async with asyncio.timeout(20):
-                    mp3 = await asyncio.to_thread(self.eleven, self.profiles[speaker], words)
+                    mp3 = await asyncio.to_thread(self.eleven, self.profiles[speaker], words, allowed)
+                    if mp3 is None or not allowed():
+                        return None
                     audio = await pipe(tuple("mp3" if arg == "wav" else arg for arg in local.encode), mp3)
                     result = local.check(audio)
                 self.provider = "elevenlabs"
@@ -56,5 +71,10 @@ class Voices:
                 # Never retry a possibly billed utterance. Use a new local
                 # synthesis of that same current answer during the cooldown.
                 self.blocked_until = time.monotonic() + 600
+            finally:
+                # Cancelling to_thread does not stop its worker.
+                abandoned.set()
+        if live is not None and not live():
+            return None
         self.provider = "local"
         return await local.produce(words)

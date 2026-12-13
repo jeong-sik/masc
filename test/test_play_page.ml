@@ -397,7 +397,8 @@ let with_dos_worker ~env ~sw ~base_path f =
         let controller = Some {Machine_controller_contract.observed_holder=holder;
           release=None;handoff_target=(if name="masc_dos_pass" then Some "minsu" else None)} in
         let authority : Lane_addon_call_context.mediation =
-          fun ~release_controller:_ ~snapshot:_ ~invoke -> invoke controller in
+          fun ~release_controller:_ ~snapshot:_ ~invoke ->
+            invoke (Option.map (fun c -> Lane_addon_call_context.Controller c) controller) in
         match Masc.Lane_addon_runtime.call_exported_tool_with_authority
           ~on_complete:(fun () -> ()) ~on_result:(fun _ -> ()) ~authorize:(Some authority)
           ~principal:(Some (Lane_addon_call_context.Host_actor "operator"))

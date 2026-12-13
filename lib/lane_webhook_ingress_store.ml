@@ -262,6 +262,32 @@ let owned_body ~config ~access ~event_id =
   | Operator_configuration -> authorized_body ~config ~operator:true ~can_read_keeper:(fun _ -> false) ~event_id
   | Keeper keeper -> authorized_body ~config ~operator:false ~can_read_keeper:(String.equal keeper) ~event_id
 
+let recipient_admission ~config ~principal ~input_schema ~arguments =
+  let module C = Lane_addon_call_context in
+  let requested = match input_schema with
+    | `Assoc fields ->
+        List.assoc_opt "x-io.github.jeong-sik/masc.webhook-recipient" fields = Some (`Bool true)
+    | _ -> false in
+  let event_ids = match arguments with
+    | `Assoc fields when requested ->
+        List.filter_map (function "webhook_event_id", value -> Some value | _ -> None) fields
+    | _ -> [] in
+  let refuse () = Error (C.Rejected "This Keeper has no delivery for the requested webhook") in
+  match event_ids with
+  | [] -> Ok None
+  | [`String event_id] when is_event_id event_id ->
+      (match principal with
+       | C.Keeper keeper ->
+           (match owned_body ~config ~access:(Lane_addon_sources.Keeper keeper) ~event_id with
+            | Error _ -> Error (C.Unavailable "Webhook delivery records unavailable")
+            | Ok None -> refuse ()
+            | Ok (Some (row, _)) ->
+                (match row.origin.identity with
+                 | Lane_webhook_config.Installation -> Ok (Some (C.Webhook_recipient event_id))
+                 | Keeper _ -> refuse ()))
+       | C.Authenticated_agent _ | Host_actor _ | Operator | Anonymous -> refuse ())
+  | _ :: _ -> refuse ()
+
 let evidence ~decode ~config ~access ~event_id =
   let* found = owned_body ~config ~access ~event_id in
   match found with None -> Ok None | Some (row,body) ->

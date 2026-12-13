@@ -357,6 +357,10 @@ sources=[]
         if Schedule_payload_projection.wake_keeper_name schedule <> Some "active-target" then None else
         Schedule_payload_projection.patchbay_wake_receipt schedule |> disk)
       |> List.filter (fun (receipt:Patchbay_engine.wake_receipt) -> receipt.event.event_id=event_id) in
+    let solicited = `Assoc ["x-io.github.jeong-sik/masc.webhook-recipient", `Bool true] in
+    let grant principal input_schema =
+      Store.recipient_admission ~config ~principal ~input_schema
+        ~arguments:(`Assoc ["webhook_event_id", `String event_id]) in
     (* Refuse exactly the recipient grant, leaving the verified source, engine,
        and both receiver stores healthy. No unrelated reader is authorized. *)
     recover ();
@@ -364,6 +368,8 @@ sources=[]
     check int "a failed grant publishes no active wake" 0 (List.length (active_receipts ()));
     check bool "the recipient cannot read before the failed grant is repaired" true
       (Store.owned_body ~config ~access:(Keeper target) ~event_id |> disk = None);
+    check bool "no host admission before the cable grant" true
+      (Result.is_error (grant (Keeper target) solicited));
     routes true;
     Masc_test_rbac_fixture.create_person_keeper fx ~owner:fx.worker_user_id
       ~keeper_id:"registered-after-webhook" ~engine_name:future_keeper;
@@ -414,6 +420,20 @@ sources=[]
          check string "signed body is already readable at the instant the active wake becomes visible" body (snd current));
     recover (); recover ();
     let row,raw = Store.owned_body ~config ~access:(Keeper target) ~event_id |> disk |> Option.get in
+    check bool "an unrelated export gets no extra fields" true (grant (Keeper target) (`Assoc []) = Ok None);
+    check bool "an installation owner is not a Keeper delivery" true
+      (Result.is_error (grant Operator solicited));
+    check bool "a different Keeper does not inherit the cable" true
+      (Result.is_error (grant (Keeper future_keeper) solicited));
+    let principal = Lane_addon_call_context.Keeper target in
+    let admission = match grant principal solicited with
+      | Ok admission -> admission
+      | Error _ -> fail "the original concrete recipient was refused" in
+    let envelope = Lane_addon_call_context.to_json_with_admission ~admission
+        ~tool:"review" ~principal ~arguments:(`Assoc []) in
+    let decoded = Lane_addon_call_context.of_json envelope |> disk in
+    check (option string) "the private envelope pins the delivered event" (Some event_id)
+      decoded.webhook_event_id;
     let event = Store.envelope row |> disk in
     (match protocol,active_receipts () with
      | Config.Masc_v1,[] -> ()

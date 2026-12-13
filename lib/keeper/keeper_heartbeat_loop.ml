@@ -252,8 +252,8 @@ type keepalive_turn_outcome = {
   meta : keeper_meta;
   cycle_status : keepalive_cycle_status;
   stimuli_acked : bool;
-      (** The cycle admitted at least one event-queue stimulus and acked
-          every entry of that batch on completion. *)
+      (** A nonempty batch settled, counting both committed receipts and
+          confirmed withdrawals. Only the queue check uses this flag. *)
   after_failure : after_failure option;
       (** What the cycle's turn failure or provider rest leaves the next
           cycle; [None] keeps the plain cadence. *)
@@ -840,8 +840,7 @@ let checkpoint_withdrawals ~base_path ~keeper_name selections =
           "turn exit: checkpoint continuation retention failed event_id=%s keeper=%s: %s"
           post_id keeper_name detail;
         post_id ^ ": " ^ detail) failures in
-      Error (String.concat "
-" details)
+      Error (String.concat "\n" details)
 ;;
 
 let settle_checkpoint_batch ~base_path ~keeper_name ~record_failure ~complete selections =
@@ -1154,9 +1153,8 @@ let pending_at_tick_stimulus_remains ~ctx ~keeper_name =
 
 (* A serving deferred suffix is the failed turn's unfinished input, so it
    starts the next cycle without an Event Queue row. A path wait and the
-   plain cadence start one only when the cycle acked its batch and more
-   stimuli are pending; a wake does not cut a resting path's wait short
-   (#34653). *)
+   plain cadence require a settled batch and more immediate work. A wake
+   does not cut a resting path's wait short (#34653). *)
 let rolled_over = function Turn_was_rolled_over -> true | No_rollover -> false
 
 let next_cycle_starts_now ~after_failure ~rollover ~stimuli_acked ~pending_stimulus =
@@ -2201,11 +2199,11 @@ let run_heartbeat_loop
            turn evaluator can distinguish a broadcast wakeup ([Woken]) from this
            keeper's configured cadence ([Timeout]).
 
-           A cycle that acked its stimulus batch and left more entries pending
-           does not sleep the cadence: the queue is the wake signal, and the
-           next cycle dispatches as [Woken]. A checkpointed, failed, or busy
-           cycle keeps the cadence so a turn that made no progress is not
-           re-run back to back.
+           A nonempty batch can settle at a checkpoint if every admitted
+           source has a receipt or a confirmed withdrawal. The queue can
+           then supply the next [Woken] input. Any retained source keeps
+           that path closed so the loop does not repeat unfinished work
+           back to back.
 
            A failed cycle follows [turn_outcome.after_failure]
            (RFC-provider-path-rest). When the driver deferred the input to a

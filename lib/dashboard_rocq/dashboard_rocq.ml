@@ -53,32 +53,48 @@ let number = function
   | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ -> Error Invalid_report
 ;;
 
-let result_row (suite : suite) json =
+module Evidence = Verification_report_laws
+
+let descriptor (suite : suite) =
+  Evidence.{ suite_name = suite.name; logical_name = suite.namespace;
+             proof_path = suite.proof; extraction_path = suite.extraction;
+             listed = suite.listed }
+;;
+
+let result_row json =
   let* get = fields ["suite"; "namespace"; "proof"; "extraction"; "listed"; "closed"] json in
+  let path key =
+    match get key with
+    | `String s -> Ok s
+    | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null ->
+      Error Inventory_changed
+  in
+  let* suite_name = path "suite" in
+  let* logical_name = path "namespace" in
+  let* proof_path = path "proof" in
+  let* extraction_path = path "extraction" in
   let* listed = number (get "listed") in
   let* closed = number (get "closed") in
-  let* () = require (listed > 0 && listed <= closed && closed <= 2_147_483_647) in
-  if get "suite" = `String suite.name && get "namespace" = `String suite.namespace
-     && get "proof" = `String suite.proof && get "extraction" = `String suite.extraction
-     && listed = suite.listed
-  then Ok (suite, closed)
-  else Error Inventory_changed
+  Ok (Evidence.{ suite_name; logical_name; proof_path; extraction_path; listed }, closed)
 ;;
 
-let rec rows acc suites entries =
-  match suites, entries with
-  | [], [] -> Ok (List.rev acc)
-  | s :: rest, item :: more ->
-    let* row = result_row s item in
-    rows (row :: acc) rest more
-  | [], _ :: _ | _ :: _, [] -> Error Inventory_changed
+let rec rows acc = function
+  | [] -> Ok (List.rev acc)
+  | item :: rest ->
+    let* row = result_row item in
+    rows (row :: acc) rest
 ;;
 
-let decode ~now suites json =
+let verify ~now ~compare_inputs suites raw =
+  let* json =
+    match Yojson.Safe.from_string raw with
+    | exception (Yojson.Json_error _ | Stack_overflow) -> Error Invalid_report
+    | body -> Ok body
+  in
   let* get = fields ["schema"; "verified_at"; "inputs_sha256"; "coqc"; "ocaml"; "suites"] json in
   let* () = require (get "schema" = `String "masc.rocq.verification.v1") in
   let* at = number (get "verified_at") in
-  let* () = require (at > 0 && Float.of_int at <= now) in
+  let* () = require (Float.is_finite now && at > 0 && Float.of_int at <= now) in
   let* verified_at = Time_codec.rfc3339_of_unix_checked (Float.of_int at)
     |> Result.map_error (fun _ -> Invalid_report) in
   let* coqc = text (get "coqc") in
@@ -86,23 +102,26 @@ let decode ~now suites json =
   let* inputs_sha256 = text (get "inputs_sha256") in
   let* () = require (String.length inputs_sha256 = 64
     && String.for_all (function '0' .. '9' | 'a' .. 'f' -> true | _ -> false) inputs_sha256) in
-  let* results = match get "suites" with
-    | `List entries -> rows [] suites entries
+  let* entries = match get "suites" with
+    | `List entries -> rows [] entries
     | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `Null | `String _ -> Error Invalid_report in
-  Ok { verified_at; coqc; ocaml; inputs_sha256; results }
+  match Evidence.review String.equal descriptor 2_147_483_647 suites entries raw
+          (fun () -> compare_inputs inputs_sha256) with
+  | Accept results -> Ok { verified_at; coqc; ocaml; inputs_sha256; results }
+  | Reject Bad_report -> Error Invalid_report
+  | Reject Unreadable -> Error Unreadable_source
+  | Reject Different_inventory -> Error Inventory_changed
+  | Reject Different_inputs -> Error Inputs_changed
 ;;
 
-let verify ~root ~registry ~now suites raw =
-  let* run =
-    match Yojson.Safe.from_string raw with
-    | exception (Yojson.Json_error _ | Stack_overflow) -> Error Invalid_report
-    | json -> decode ~now suites json
-  in
-  match Rocq_inputs.verify ~root ~registry suites ~digest:run.inputs_sha256 with
-  | Ok () -> Ok run
-  | Error Unreadable -> Error Unreadable_source
-  | Error Inventory -> Error Inventory_changed
-  | Error Changed -> Error Inputs_changed
+let compare_source ~after_hash ~root ~registry ~report suites digest =
+  match Rocq_inputs.verify ~root ~registry suites ~digest with
+  | Error Unreadable -> Evidence.Source_unreadable
+  | Error Inventory -> Evidence.Inventory_drift
+  | Error Changed -> Evidence.Digest_drift
+  | Ok () ->
+    after_hash ();
+    Evidence.Compared (Rocq_inputs.report ~root report |> Result.value ~default:None)
 ;;
 
 (* Resolve leading parent components against the physical working
@@ -126,7 +145,7 @@ let observe f =
 
 let directory path = Filename.dirname (Filename.concat (absolute path) "proofs")
 
-let read ~root ~report ~now =
+let read_with ~after_hash ~root ~report ~now =
   observe @@ fun () ->
   let root = directory root and report = absolute report in
   match Rocq_inputs.registry ~root with
@@ -140,10 +159,17 @@ let read ~root ~report ~now =
        | Ok None -> Not_run suites
        | Error () -> Stale (suites, Invalid_report)
        | Ok (Some raw) ->
-         match verify ~root ~registry ~now suites raw with
+         let compare_inputs = compare_source ~after_hash ~root ~registry ~report suites in
+         match verify ~now ~compare_inputs suites raw with
          | Ok run -> Verified run
          | Error reason -> Stale (suites, reason))
 ;;
+
+module For_testing = struct
+  let read = read_with
+end
+
+let read = read_with ~after_hash:Fun.id
 
 let configured name ~default =
   match Sys.getenv_opt name with

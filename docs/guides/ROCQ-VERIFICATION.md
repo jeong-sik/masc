@@ -69,7 +69,16 @@ compiler-indexed proofs, definitions and instances checked for assumptions.
 Those counts overlap. Only a matching report provides `closed`, run time,
 toolchain and digest. A malformed file cannot supply partial success.
 
+The reader compares every report row with the corresponding registry
+entry in order. The name, namespace, proof, extraction and listed count
+must match. Each closed count must be at least the listed count and fit
+a GraphQL integer. A report with a future timestamp or an unusable
+observation clock is stale.
+
 The reader checks file identities and the roster again after hashing.
+It reads the report again before returning counts. If publication
+changed the bytes, removed the file or made it unreadable, the result
+is `STALE` with `INVALID_REPORT`. Refresh to read the new report.
 A checkout can change during or after a read. Use an immutable checkout
 when comparing a release candidate. External TLA+ and TLC inputs, when
 configured, have separate entries and never supply Rocq results.

@@ -14,6 +14,7 @@ import inspect
 import logging
 import os
 from pathlib import Path
+import re
 import secrets
 import shutil
 import subprocess
@@ -1094,6 +1095,49 @@ class AirEngine:
 
     # ---- Broadcast Mutations ----
 
+    def _preceding_track(self, channel: str) -> dict:
+        # Only a track already on air with nothing queued can immediately
+        # precede this announcement. A presenter's last pick may be older.
+        current = self.store.current_segment(channel)
+        if (not current or current["kind"] != SegmentKind.TRACK or not current["title"]
+                or current["started_at"] is None or self.store.next_queued(channel)):
+            raise ValueError("{previous_song} needs a playing track and an empty queue")
+        return current
+
+    def _prepare_intro(
+        self, channel: str, text: str, track_id: str | None, listen_for: str | None,
+    ) -> tuple[str, dict | None, str | None, str | None]:
+        track = self.store.get_track(track_id) if track_id is not None else None
+        if track_id is not None and track is None:
+            raise ValueError("Track not found in verified catalog; call radio_search first")
+        point = spoken(listen_for, 180) if listen_for is not None else None
+        if point is not None and track is None:
+            raise ValueError("listen_for requires track_id")
+
+        labels = {}
+        previous_id = None
+        if "{song}" in text:
+            if track is None:
+                raise ValueError("{song} placeholder requires track_id")
+            labels["{song}"] = speech_label(f"{track['artist']} - {track['title']}")
+        if "{previous_song}" in text:
+            previous = self._preceding_track(channel)
+            previous_id = previous["id"]
+            labels["{previous_song}"] = speech_label(previous["title"])
+        # Expand only the host's placeholders, never braces inside a title.
+        words = re.sub(r"\{(?:previous_)?song\}", lambda m: labels[m[0]], text)
+        return spoken(words, 600), track, point, previous_id
+
+    def _check_intro(self, channel: str, track: dict | None, previous_id: str | None) -> None:
+        """Recheck inside the enqueue transaction after asynchronous synthesis."""
+        if previous_id is not None and self._preceding_track(channel)["id"] != previous_id:
+            raise ValueError("{previous_song} changed during synthesis; refresh the introduction")
+        if track is not None:
+            latest = self.store.get_track(track["id"])
+            fields = ("source", "artist", "title", "seconds", "url", "local_path")
+            if latest is None or any(track[k] != latest[k] for k in fields):
+                raise ValueError("Selected recording changed during synthesis; review the introduction")
+
     async def speak(
         self,
         *,
@@ -1123,22 +1167,9 @@ class AirEngine:
         speaker = actor or eff_host or st.default_host or "station"
         speaker_name = st.participant_credit(speaker)
 
-        track = None
-        if track_id is not None:
-            track = self.store.get_track(track_id)
-            if track is None:
-                raise ValueError("Track not found in verified catalog; call radio_search first")
-        clean_listen_for = spoken(listen_for, 180) if listen_for is not None else None
-        if clean_listen_for is not None and track is None:
-            raise ValueError("listen_for requires track_id")
-
-        raw_text = text
-        if "{song}" in raw_text:
-            if track is None:
-                raise ValueError("{song} placeholder requires track_id")
-            song_phrase = speech_label(f"{track['artist']} - {track['title']}")
-            raw_text = raw_text.replace("{song}", song_phrase)
-        words = spoken(raw_text, 600)
+        words, track, clean_listen_for, previous_id = self._prepare_intro(
+            ch.id, text, track_id, listen_for,
+        )
 
         clean_guest: str | None = None
         clean_prompt: str | None = None
@@ -1226,6 +1257,7 @@ class AirEngine:
                 raise ValueError("Host dialogue audio unavailable. Please retry this turn.")
             with self.store.transaction():
                 self.check_queue(actor, ch_post.id, post_ts, queue_revision)
+                self._check_intro(ch.id, track, previous_id)
                 voice_seg = self.store.enqueue_segment(
                     channel=ch_post.id,
                     kind=SegmentKind.VOICE,
@@ -1746,21 +1778,9 @@ class AirEngine:
         if speaker in busy_elsewhere:
             raise ValueError(f"'{speaker}' is currently hosting another channel")
 
-        track = None
-        if track_id is not None:
-            track = self.store.get_track(track_id)
-            if track is None:
-                raise ValueError("Track not found in verified catalog; call radio_search first")
-        clean_listen_for = spoken(listen_for, 180) if listen_for is not None else None
-        if clean_listen_for is not None and track is None:
-            raise ValueError("listen_for requires track_id")
-
-        raw_text = text
-        if "{song}" in raw_text:
-            if track is None:
-                raise ValueError("{song} placeholder requires track_id")
-            raw_text = raw_text.replace("{song}", speech_label(f"{track['artist']} - {track['title']}"))
-        words = spoken(raw_text, 600)
+        words, track, clean_listen_for, previous_id = self._prepare_intro(
+            ch_id, text, track_id, listen_for,
+        )
         speaker_name = st.participant_credit(speaker)
 
         audio_key = f"standby:{oid}:{os.urandom(6).hex()}"
@@ -1787,6 +1807,7 @@ class AirEngine:
             if latest is None or latest["state"] != StandbyState.OPEN.value or post_ts >= float(latest["expires_at"]):
                 raise ValueError("Standby offer is no longer open (primary host may have returned)")
             with self.store.transaction():
+                self._check_intro(ch_id, track, previous_id)
                 voice_seg = self.store.enqueue_segment(
                     channel=ch_id,
                     kind=SegmentKind.VOICE,

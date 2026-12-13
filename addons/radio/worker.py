@@ -116,7 +116,8 @@ TOOL_SPECS = {
         "Speak live on air as host. Optionally invite a panel guest (ask_guest + question, continuing "
         "a multi-turn dialogue via thread_id without forcing a song) and/or queue a verified track "
         "(track_id + optional listen_for). A guest reply ready when the question ends plays before the track. "
-        "For sustained conversation, save the track for your wrap-up. Requires consent=true.",
+        "For sustained conversation, save the track for your wrap-up. Use {song} for that track "
+        "and {previous_song} only when following the current track with an empty queue. Requires consent=true.",
         closed({
             "text": {**STR, "maxLength": 600},
             "queue_revision": QUEUE_REVISION,
@@ -131,7 +132,8 @@ TOOL_SPECS = {
         }, ("text", "consent")),
     ),
     "radio_play": (
-        "Queue a verified track directly from the shared catalog. If intro text is provided, consent=true is required.",
+        "Queue a verified track directly from the shared catalog. An intro accepts {song} and "
+        "{previous_song} as in radio_speak and requires consent=true.",
         closed({
             "track_id": STR,
             "channel": STR,
@@ -165,7 +167,8 @@ TOOL_SPECS = {
     ),
     "radio_standby_reply": (
         "Standby relief tool: accept or decline a 1-break relief failover offer when the primary host is temporarily silent. "
-        "Accept requires explicit consent=true and spoken text (plus optional track_id). Decline forbids consent=true and text.",
+        "Accept requires explicit consent=true and spoken text (plus optional track_id). Use {song} "
+        "and {previous_song} as in radio_speak. Decline forbids consent=true and text.",
         closed({
             "offer_id": STR,
             "decision": {"type": "string", "enum": ["accept", "decline"]},

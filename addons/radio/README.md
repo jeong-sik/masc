@@ -52,6 +52,15 @@ participating Keepers through Patchbay cables.
   leaves the official controls for that recording available. A loaded iframe
   alone does not light the playback signal. On the host, the Spotify indicator
   reports Soloist sync for the selected URI.
+  For a transition such as `You just heard {previous_song}. Here is {song}.`,
+  submit the line while the preceding track is still playing with an empty
+  channel queue, and supply the next recording's `track_id`. The host and
+  standby tools check the selection again after speech synthesis. If the
+  preceding track or queue has changed, refresh the channel before rewriting.
+  Catalog refreshes keep the existing entry while it is queued or playing on
+  any channel. Track IDs and file paths do not verify the contents of a file
+  replaced in place. Literal artist and song names in free text remain the
+  presenter's responsibility.
 - **Multi-turn host ↔ panelist conversations**: Hosts can invite available
   panel Keepers (`ask_guest`, `question`, `thread_id`) for multi-turn banter
   before deciding when to play music or video. Prepare the question during

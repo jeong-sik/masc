@@ -157,6 +157,8 @@ CREATE INDEX IF NOT EXISTS idx_segments_recent_status
 CREATE INDEX IF NOT EXISTS idx_segments_airtime ON segments(channel, kind, started_at DESC)
     WHERE started_at IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_segments_started ON segments(channel, started_at) WHERE started_at IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_segments_active_track ON segments(track_id)
+    WHERE status IN ('queued', 'playing');
 CREATE INDEX IF NOT EXISTS idx_segments_thread ON segments(thread_id, created_at);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_segments_one_playing ON segments(channel) WHERE status = 'playing';
 
@@ -685,6 +687,12 @@ class RadioStore:
                     local_path = COALESCE(excluded.local_path, tracks.local_path),
                     fallback_video = COALESCE(excluded.fallback_video, tracks.fallback_video),
                     tags_json = CASE WHEN excluded.tags_json != '[]' THEN excluded.tags_json ELSE tracks.tags_json END
+                -- Queued and playing segments resolve the catalog by ID. Keep
+                -- their recording stable until every channel has released it.
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM segments
+                    WHERE track_id = excluded.id AND status IN ('queued', 'playing')
+                )
                 """,
                 (
                     clean_id, source.value, clean_artist, clean_title, seconds,

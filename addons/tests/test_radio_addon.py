@@ -557,6 +557,96 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([item["title"] for item in self.store.queued_segments("main")], ["Station"])
         self.assertEqual(list(self.store.audio_dir.glob("fake_*")), [])
 
+    def _station_track(self, title, channel="main"):
+        row = self.store.enqueue_segment(
+            channel=channel, kind=SegmentKind.TRACK, duration=180, speaker="station",
+            title=title, track_id=self.track["id"], now=self.now,
+        )
+        return self.store.start_segment(row["id"], self.now)
+
+    async def test_back_announcement_uses_the_last_aired_recording_on_this_channel(self):
+        first = self._station_track("Host choice")
+        self.store.finish_segment(first["id"], now=self.now + 180)
+        self.now += 180
+        self._station_track("Station choice [Audio]")
+        self._station_track("Another show", "cinema")
+        intro = await self.air.play_track(
+            actor="host-a", channel="main", track_id=self.track["id"],
+            intro="방금 {previous_song}, 다음은 {song}입니다.", consent=True,
+        )
+        self.assertEqual(self.voice.calls, [(
+            "host-a", "방금 Station choice Audio, 다음은 Ennio Morricone - Cinema Paradiso Official Audio입니다.",
+        )])
+        self.assertEqual(intro["track_segment"]["track"]["id"], self.track["id"])
+        with self.assertRaisesRegex(ValueError, "previous_song"):
+            await self.air.speak(actor="host-a", text="방금 {previous_song}이었습니다.", consent=True)
+        self.assertEqual(len(self.voice.calls), 1)
+
+    async def test_intervening_auto_track_during_synthesis_discards_the_stale_recording(self):
+        first = self._station_track("Host choice")
+        def auto_dj():
+            self.store.finish_segment(first["id"], now=self.now + 180)
+            self.now += 180
+            self._station_track("Station choice")
+        self.voice.on_before_finish = auto_dj
+        with self.assertRaisesRegex(ValueError, "previous_song"):
+            await self.air.speak(
+                actor="host-a", text="방금 {previous_song}, 다음은 {song}입니다.",
+                track_id=self.track["id"], consent=True,
+            )
+        self.assertEqual(self.store.queued_segments("main"), [])
+        self.assertEqual(self.store.current_segment("main")["title"], "Station choice")
+        self.assertEqual(list(self.store.audio_dir.glob("*.mp3")), [])
+
+    async def test_track_changed_during_host_or_standby_synthesis_is_not_queued(self):
+        for standby in (False, True):
+            with self.subTest(standby=standby):
+                def replace_track():
+                    self.store.upsert_track(
+                        track_id=self.track["id"], source=TrackSource.YOUTUBE,
+                        artist="Other", title="New recording" if standby else "Different mix", seconds=184,
+                    )
+                self.voice.on_before_finish = replace_track
+                args = dict(text="다음은 {song}입니다.", track_id=self.track["id"], consent=True)
+                if standby:
+                    _, start, _ = self.config.station.channel("main").current_show(self.now, self.config.station.tz())
+                    offer = self.store.create_standby_offer(
+                        channel="main", slot_start=start, primary_host="host-a",
+                        relief_host="guest-c", expires_at=self.now + 120, now=self.now,
+                    )
+                with self.assertRaisesRegex(ValueError, "recording"):
+                    if standby:
+                        await self.air.standby_reply(
+                            actor="guest-c", offer_id=offer["id"], decision=ReplyDecision.ACCEPT, **args,
+                        )
+                    else:
+                        await self.air.speak(actor="host-a", **args)
+                if standby:
+                    self.assertEqual(self.store.get_standby_offer(offer["id"])["state"], "open")
+                self.assertEqual(self.store.queued_segments("main"), [])
+                self.assertIsNone(self.store.current_segment("main"))
+                self.assertEqual(list(self.store.audio_dir.glob("*.mp3")), [])
+
+    async def test_refresh_cannot_retarget_a_local_recording_while_queued_or_playing(self):
+        def register(name):
+            return self.store.upsert_track(
+                track_id="local:" + "a" * 64, source=TrackSource.LOCAL, artist="Band",
+                title=name, local_path=f"{name}.mp3", seconds=180 if name == "Live" else 240,
+            )
+        track = register("Live")
+        intro = await self.air.speak(
+            actor="host-a", text="이어서 {song}입니다.", track_id=track["id"], consent=True,
+        )
+        key = intro["track_segment"]["id"]
+        self.assertEqual(register("Cover"), track)
+        self.now += 6
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment("main")["id"], key)
+        self.assertEqual(register("Cover"), track)
+        self.assertEqual(self.store.get_segment(key)["track"]["local_path"], "Live.mp3")
+        self.store.finish_segment(key, now=self.now + 180)
+        self.assertEqual(register("Cover")["title"], "Cover")
+
     async def test_concurrent_two_channel_broadcast_and_authority(self):
         # host-a broadcasts on main, host-b broadcasts simultaneously on cinema
         r_main = await self._call_keeper("host-a", "radio_speak", {

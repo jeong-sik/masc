@@ -399,6 +399,10 @@ def _spawn_route(
         def run_guarded() -> None:
             try:
                 target()
+                # Only piped input has a natural end. A closed serial device,
+                # audio subprocess or listener is a lost route.
+                if kind != "stdin_pipe" and not stop.is_set():
+                    raise RuntimeError(f"{kind} stopped unexpectedly")
             except Exception as exc:
                 on_error(route.id, exc)
                 sys.stderr.write(f"[signal-hub:{route.id}] worker failed: {exc}\n")

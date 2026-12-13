@@ -229,6 +229,18 @@ class SignalWatchersTest(unittest.TestCase):
             self.assertEqual(run_hub_routes(routes, env={"KEY": "test"}, stop=stop), 1)
         self.assertTrue(peer_stopped.is_set())
 
+    def test_audio_exit_is_a_failure_unless_shutdown_was_requested(self) -> None:
+        route = HubRouteSpec("audio", "audio_freq", "http://localhost/hook", "masc_v1", "KEY", "1000")
+        for request_stop, expected_code in ((False, 1), (True, 0)):
+            stop = threading.Event()
+
+            def audio(*, stop: threading.Event, **_kwargs) -> None:
+                if request_stop:
+                    stop.set()
+
+            with self.subTest(request_stop=request_stop), patch("hub._bridge.run_audio_frequency_watcher", audio):
+                self.assertEqual(run_hub_routes([route], env={"KEY": "test"}, stop=stop), expected_code)
+
     def test_stdin_stop_between_records_in_same_read(self) -> None:
         read_fd, write_fd = os.pipe()
         stop = threading.Event()

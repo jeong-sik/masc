@@ -262,7 +262,10 @@ def run_stdin_pattern_watcher(
             sel.register(fd, selectors.EVENT_READ)
         except (OSError, ValueError):
             sel.close()
-            fd = None
+            # Some kernels cannot register character devices with epoll.
+            # Never fall back to blocking readline on an idle pipe or socket.
+            if not stat.S_ISCHR(os.fstat(fd).st_mode):
+                raise
         else:
             decoder = codecs.getincrementaldecoder("utf-8")("replace")
             buf: list[str] = []

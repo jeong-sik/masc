@@ -92,6 +92,7 @@
   let mkPlaying = false;
   let mkQueueChange = null;
   let mkOwner = null;
+  let failedAppleSegId = null;
 
   let scApiPromise = null;
   let scWidget = null;
@@ -173,6 +174,12 @@
     return Boolean(capabilities.apple_music && mkInstance && mkInstance.isAuthorized);
   }
 
+  function fallbackVideo(track) {
+    const id = track?.fallback_video;
+    return typeof id === "string" && VIDEO_RE.test(id)
+      && !Object.prototype.hasOwnProperty.call(failedFallbackVideos, id) ? id : null;
+  }
+
   function remainingVoiceTailSec(onAir) {
     if (!tuned || !onAir || onAir.state !== "live") return null;
     const seg = onAir.playing || null;
@@ -202,7 +209,7 @@
     activeFallbackMeta = null;
     const drift = (performance.now() - lastSyncAt) / 1000 + lastSyncExtraDrift;
     if (expiredTrack(seg, drift)) {
-      retireAudio();
+      retireAudio(awaitingHandoff(lastSyncOnAir, true));
       return;
     }
     markFallbackVideoFailed(fallback.videoId);
@@ -924,6 +931,22 @@
     return mkInitPromise;
   }
 
+  // A grant can arrive while the matching video is already playing. Select
+  // the original provider using the newest broadcast clock, without treating
+  // the video as failed or restarting another source.
+  function resumeAuthorizedApple(mySeq) {
+    if (mySeq !== seq || !tuned || outputSilent() || !lastSyncOnAir || pendingAfterVoice
+        || !isAppleMusicReady() || mkPlaying || mkOwner === mySeq) return;
+    const embed = activeSource === "apple_music";
+    const seg = lastSyncOnAir.playing;
+    if (!embed && !(activeSource === "youtube" && activeFallbackMeta?.appleSong
+        && activeFallbackMeta.segId === seg?.id && seg.track?.apple_song === activeFallbackMeta.appleSong
+        && failedAppleSegId !== seg.id)) return;
+    const drift = (performance.now() - lastSyncAt) / 1000 + lastSyncExtraDrift;
+    window.RadioPlayer.sync(lastSyncOnAir, drift, { force: embed });
+    return true;
+  }
+
   function mountAppleEmbedIframe(songId) {
     if (!embedStage || outputSilent()) return;
     embedStage.textContent = "";
@@ -958,7 +981,7 @@
       if (!current()) return;
     }
     mkPlaying = false;
-    if (isAppleMusicReady()) {
+    if (isAppleMusicReady() && failedAppleSegId !== activeSegId) {
       mkOwner = mySeq;
       const superseded = () => {
         if (current()) return false;
@@ -994,6 +1017,16 @@
       } catch (_) {
         if (superseded()) return;
         stopAppleMusic();
+        // Authorization does not guarantee playback for this recording.
+        // Keep using the matching video on later polls until a new selection
+        // or an explicit reconnect, without bouncing between failed players.
+        const seg = lastSyncOnAir?.playing;
+        if (seg?.id === activeSegId && seg.track?.apple_song === songId && fallbackVideo(seg.track)) {
+          failedAppleSegId = seg.id;
+          const drift = (performance.now() - lastSyncAt) / 1000 + lastSyncExtraDrift;
+          window.RadioPlayer.sync(lastSyncOnAir, drift);
+          return;
+        }
       }
     }
     if (current()) {
@@ -1122,7 +1155,9 @@
 
   function updateOutput(wasSilent) {
     applyVolume();
-    if (wasSilent && !outputSilent() && tuned && lastSyncOnAir
+    if (wasSilent && activeFallbackMeta?.appleSong) {
+      resumeAuthorizedApple(seq);
+    } else if (wasSilent && !outputSilent() && tuned && lastSyncOnAir
         && (activeSource === "spotify" || activeSource === "apple_music" || activeSource === "soundcloud")) {
       const drift = ((performance.now() - lastSyncAt) / 1000) + lastSyncExtraDrift;
       window.RadioPlayer.sync(lastSyncOnAir, drift, { force: true });
@@ -1157,11 +1192,11 @@
   // A poll from onended can reach the server between the last sample and
   // the clock committing its successor. Retain only the sealed bytes of the
   // same candidate, never the expired playing state or an old decryption key.
-  function awaitingHandoff(onAir) {
+  function awaitingHandoff(onAir, expired = false) {
     if (!onAir || !nextVoice || !nextVoice.data || outputSilent() || !onAir.channel
         || onAir.channel.id !== nextVoice.channel || performance.now() > nextVoice.until) return false;
     if (onAir.state !== "waiting" && !(onAir.state === "live" && onAir.playing
-        && onAir.playing.id === nextVoice.after && onAir.playing.remaining === 0)) return false;
+        && onAir.playing.id === nextVoice.after && (expired || onAir.playing.remaining === 0))) return false;
     const first = onAir.up_next && onAir.up_next[0];
     return first ? first.id === nextVoice.id : nextVoice.station;
   }
@@ -1402,7 +1437,7 @@
     if (mySeq !== seq || !tuned || activeSource !== "youtube") return;
     const offset = clock.position();
     if (offset >= clock.end) {
-      retireAudio();
+      retireAudio(awaitingHandoff(lastSyncOnAir, true));
       return;
     }
     applyVolume();
@@ -1594,19 +1629,18 @@
       }
     },
     async connectAppleMusic() {
+      const mySeq = seq;
       const inst = await ensureMusicKitConfigured();
       await inst.authorize();
-      if (tuned && activeSource === "apple_music" && inst.isAuthorized
-          && !mkPlaying && lastSyncOnAir && !pendingAfterVoice) {
-        const drift = ((performance.now() - lastSyncAt) / 1000) + lastSyncExtraDrift;
-        window.RadioPlayer.sync(lastSyncOnAir, drift, { force: true });
-      }
+      if (mySeq === seq && inst.isAuthorized) failedAppleSegId = null;
+      resumeAuthorizedApple(mySeq);
       return Boolean(inst.isAuthorized);
     },
     toggleTune() {
       tuned = !tuned;
       if (tuned) {
         spApiUnavailable = false;
+        failedAppleSegId = null;
         ensureAudioContext();
         startMeterLoop();
       } else {
@@ -1645,12 +1679,13 @@
         const drift = ((performance.now() - lastSyncAt) / 1000) + lastSyncExtraDrift;
         const clock = playbackClock(lastSyncOnAir.playing || lastSyncOnAir.stage);
         if (clock.position() >= clock.end) {
-          retireAudio();
+          retireAudio(awaitingHandoff(lastSyncOnAir, true));
           return;
         }
         if (activeStageVideoId && vaultVideo && vaultVideo.paused) {
           activeStageVideoId = null;
         }
+        if (activeFallbackMeta?.appleSong && resumeAuthorizedApple(resumeSeq)) return;
         if (activeSource === "youtube" && ytPlayer && ytPlaying) {
           if (lastSyncOnAir.stage && lastSyncOnAir.stage.visual_kind === "video") {
             window.RadioPlayer.sync(lastSyncOnAir, drift);
@@ -1719,11 +1754,7 @@
       );
       const tr = seg && seg.kind === "track" ? seg.track : null;
       const segHasYouTube = Boolean(tr && tr.video && VIDEO_RE.test(tr.video));
-      const fallbackYt = tr && typeof tr.fallback_video === "string"
-        && VIDEO_RE.test(tr.fallback_video)
-        && !Object.prototype.hasOwnProperty.call(failedFallbackVideos, tr.fallback_video)
-        ? tr.fallback_video
-        : null;
+      const fallbackYt = fallbackVideo(tr);
       const spId = tr ? extractSpotifyId(tr.spotify_id || tr.spotify_uri) : null;
       const apId = tr && typeof tr.apple_song === "string" && APPLE_SONG_RE.test(tr.apple_song) ? tr.apple_song : null;
       const scUrl = tr ? safeSoundCloudUrl(tr.soundcloud_url || tr.url) : null;
@@ -1731,7 +1762,8 @@
         ? tr.audio_url
         : null;
       const useSpotifyFallbackYt = Boolean(spId && !isHostSpotifyActive() && fallbackYt);
-      const useAppleFallbackYt = Boolean(apId && !isAppleMusicReady() && fallbackYt);
+      const useAppleFallbackYt = Boolean(apId && fallbackYt
+        && (!isAppleMusicReady() || failedAppleSegId === seg.id));
       const segHasAudio = Boolean(
         segHasVoice || segHasYouTube || spId || apId || scUrl || directUrl
       );
@@ -1848,7 +1880,7 @@
 
       if (expiredTrack(seg, lastSyncExtraDrift)) {
         // A forced resync may use a stale response while the next poll is pending.
-        retireAudio(awaitingHandoff(onAir));
+        retireAudio(awaitingHandoff(onAir, true));
         return;
       }
 
@@ -1901,8 +1933,12 @@
         playYouTube(tr.video, clock, mySeq).catch(clearOnError);
       } else if (useSpotifyFallbackYt || useAppleFallbackYt) {
         activeSource = "youtube";
-        activeFallbackMeta = { segId: seg.id, videoId: fallbackYt };
+        const appleSong = useAppleFallbackYt && !useSpotifyFallbackYt ? apId : null;
+        activeFallbackMeta = { segId: seg.id, videoId: fallbackYt, appleSong };
         playYouTube(fallbackYt, clock, mySeq).catch(() => useOriginalTrack(mySeq));
+        if (appleSong && capabilities.apple_music && !mkInstance) {
+          ensureMusicKitConfigured().then(() => resumeAuthorizedApple(mySeq), () => {});
+        }
       } else if (spId) {
         activeSource = "spotify";
         playSpotify(spId, clock, mySeq, `seg:${seg.id}`);

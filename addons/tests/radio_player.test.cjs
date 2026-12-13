@@ -1099,3 +1099,139 @@ test("a late Apple authorization leaves the live Spotify controller alone", asyn
   await flush();
   assert.deepEqual(events, [["play", "spotify:track:" + "A".repeat(22)]]);
 });
+
+async function appleWithVideo(overrides = {}) {
+  let grant;
+  const events = [];
+  const state = receiver({
+    location: { origin: "http://localhost" },
+    fetch: async () => ({ ok: true, json: async () => ({ token: "fixture" }) }),
+    MusicKit: { configure: () => new Promise(resolve => { grant = authorized => resolve({
+      isAuthorized: authorized,
+      authorize() { events.push("connect"); this.isAuthorized = true; },
+      setQueue({ song }) { events.push(song); },
+      play() { events.push("play"); },
+      seekToTime(time) { events.push(time); },
+      ...overrides,
+    }); }) },
+    YT: { Player: class {
+      constructor(el, options) { setImmediate(() => options.events.onReady()); }
+      loadVideoById({ videoId }) { events.push(videoId); }
+      playVideo() {}
+      stopVideo() { events.push("stop video"); }
+    } },
+  });
+  state.radio.setCapabilities({ apple_music: true });
+  state.radio.sync(track("intro", { apple_song: "111", fallback_video: "a".repeat(11) }));
+  await flush();
+  await flush();
+  assert.deepEqual(events, ["a".repeat(11)]);
+  assert.ok(grant);
+  return { ...state, events, grant };
+}
+
+test("an existing Apple grant takes over from the same video at live time without a poll", async () => {
+  const { radio, advance, grant, events } = await appleWithVideo();
+  advance(3);
+  grant(true);
+  await flush();
+  assert.deepEqual(events, ["a".repeat(11), "stop video", "111", "play", 5]);
+  radio.stop();
+});
+
+test("only explicit Apple Connect can authorize and replace the current fallback", async () => {
+  const { radio, grant, events } = await appleWithVideo();
+  grant(false);
+  await flush();
+  assert.deepEqual(events, ["a".repeat(11)]);
+  assert.equal(await radio.connectAppleMusic(), true);
+  await flush();
+  assert.deepEqual(events, ["a".repeat(11), "connect", "stop video", "111", "play", 2]);
+  radio.stop();
+});
+
+test("a delayed Apple grant leaves another song, silence, and an expired segment alone", async () => {
+  for (const interrupt of [
+    ({ radio }) => radio.sync({ state: "live", playing: song(1) }),
+    ({ radio }) => radio.toggleTune(),
+    ({ radio }) => radio.toggleMute(),
+    ({ radio }) => radio.setVolume(0),
+    ({ advance }) => advance(119),
+  ]) {
+    const state = await appleWithVideo();
+    interrupt(state);
+    state.grant(true);
+    await flush();
+    assert.ok(!state.events.includes("111"));
+    state.radio.stop();
+  }
+});
+
+test("unmuting restores an Apple grant with the newest broadcast position", async () => {
+  for (const restore of [r => r.toggleMute(), r => r.unmuteNow()]) {
+    const { radio, grant, events, advance } = await appleWithVideo();
+    radio.toggleMute();
+    const latest = track("intro", { apple_song: "111", fallback_video: "a".repeat(11) });
+    latest.playing.elapsed = 39;
+    radio.sync(latest);
+    grant(true);
+    await flush();
+    assert.deepEqual(events, ["a".repeat(11)]);
+    advance(2);
+    restore(radio);
+    await flush();
+    assert.deepEqual(events, ["a".repeat(11), "stop video", "111", "play", 41]);
+    radio.stop();
+  }
+});
+
+test("a fallback error after airtime retains the sealed next intro for its scheduled handoff", async () => {
+  const { key, wire } = await encryptedIntro();
+  const requests = [];
+  let events, decoded;
+  const ready = new Promise(resolve => { decoded = resolve; });
+  const { radio, advance, decodes } = receiver({
+    crypto: webcrypto, TextEncoder, location: { origin: "http://localhost" },
+    async fetch(url) { requests.push(url); return { ok: true, arrayBuffer: async () => wire }; },
+    YT: { Player: class {
+      constructor(el, options) { events = options.events; }
+      loadVideoById() {}
+      stopVideo() {}
+    } },
+  }, decoded);
+  const snapshot = track("short", { apple_song: "123", fallback_video: "a".repeat(11) });
+  snapshot.playing.remaining = 0.25;
+  radio.sync({ ...beforeVoice(), ...snapshot, up_next: [{ id: nextId, kind: "voice" }] });
+  await flush();
+  events.onReady();
+  await flush();
+  advance(0.5);
+  events.onError({ data: 150 });
+  assert.equal(decodes.length, 0);
+  radio.sync(liveVoice(key));
+  assert.equal(Buffer.from(await ready).toString(), "the broadcast intro");
+  assert.deepEqual(requests, [`/voice-buffer/${nextId}?ch=main`]);
+  radio.stop();
+});
+
+test("an unavailable authorized Apple recording resumes its video once, then allows Connect to retry", async () => {
+  for (const method of ["setQueue", "play"]) {
+    let calls = 0;
+    const { radio, events, grant } = await appleWithVideo({
+      async [method]() { if (++calls === 1) throw Error("unavailable"); },
+    });
+    grant(true);
+    await flush();
+    const current = track("intro", { apple_song: "111", fallback_video: "a".repeat(11) });
+    radio.sync(current);
+    radio.sync(current);
+    await flush();
+    assert.equal(calls, 1);
+    assert.equal(events.filter(x => x === "a".repeat(11)).length, 2);
+    assert.equal(await radio.connectAppleMusic(), true);
+    await flush();
+    assert.equal(calls, 2);
+    assert.equal(events.at(-1), 2);
+    radio.stop();
+  }
+});

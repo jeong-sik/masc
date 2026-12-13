@@ -38,14 +38,17 @@ participating Keepers through Patchbay cables.
   Calling `radio_search(query=..., source="all")` interleaves live results round-robin across available sources while keeping queues, requests, reactions, and `recently_played` deduplication per-channel.
   For an artist and full title, mixed searches surface matching station audio
   and artist Topic uploads before other services within each recent-play group.
-  These are suggestions. Confirm the uploader and version before selection.
+  Local and vault audio must pass file checks before they can displace another
+  result. Confirm the uploader and recording version before selection.
   Explicit provider searches and supported direct lookups keep their selected
   source. Search does not change requests or scheduled recordings.
   After **Tune In**, the receiver waits for the selected Spotify or SoundCloud
   player to become ready, then seeks to the current broadcast position. MusicKit
   reuses a listener's existing grant when the station has configured Apple Music.
-  Only **Connect Apple Music** asks for authorization. An embed can still require
-  a click or a subscription. If the provider SDK is unavailable, the receiver
+  When a matching video is available, it can play while the receiver checks for
+  that grant. If MusicKit cannot start this recording, the receiver returns to
+  the video for this segment. Only **Connect Apple Music** asks for authorization.
+  An embed can still require a click or a subscription. If the provider SDK is unavailable, the receiver
   leaves the official controls for that recording available. A loaded iframe
   alone does not light the playback signal. On the host, the Spotify indicator
   reports Soloist sync for the selected URI.

@@ -1398,6 +1398,7 @@ class RadioWorker:
                 mark_effect()
                 tracks = await self.search.search(
                     q, source=src, limit=lim, actor=actor or "operator", channel=ch_id, country=st.country,
+                    vault=self.hub.vault if src == "all" else None,
                 )
                 return {
                     "query": q,

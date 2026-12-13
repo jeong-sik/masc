@@ -25,7 +25,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from audio_files import LOCAL_TRACK_MIME, read_local_track_slice_safe
+from audio_files import LOCAL_TRACK_ID_RE, LOCAL_TRACK_MIME, read_local_track_slice_safe
+from media_vault import MediaVault
 from models import (
     APPLE_SONG_RE,
     VIDEO_RE,
@@ -755,16 +756,24 @@ class TrackSearcher:
                     continue
         return out
 
-    def _mixed_catalog(self, rows: list[dict], label: str, shortlist: int) -> list[dict]:
-        """Probe local candidates off the event loop using the receiver's file checks."""
-        rows.sort(key=lambda row: _suggestion_rank(label, row))
+    async def _mixed_catalog(
+        self, rows: list[dict], label: str, shortlist: int, vault: MediaVault | None,
+    ) -> list[dict]:
+        """Verify station audio before truncating. Keep vault DB reads on their owning thread."""
+        await asyncio.to_thread(rows.sort, key=lambda row: _suggestion_rank(label, row))
         kept = []
         for row in rows:
             if len(kept) >= shortlist and not _matches_label(label, row):
                 break
             if row["source"] == TrackSource.LOCAL:
                 path = row.get("local_path")
-                if not self.music_dir or not path or read_local_track_slice_safe(self.music_dir, path) is None:
+                if not self.music_dir or not path or not LOCAL_TRACK_ID_RE.fullmatch(row["id"]):
+                    continue
+                if not await asyncio.to_thread(read_local_track_slice_safe, self.music_dir, path):
+                    continue
+            elif row["source"] == TrackSource.VAULT:
+                asset = row["id"].removeprefix("vault:")
+                if vault is None or not await vault.file_path_async(asset) or not vault.audio_ready(asset):
                     continue
             kept.append(row)
             if len(kept) == 40:
@@ -780,6 +789,7 @@ class TrackSearcher:
         actor: str | None = None,
         channel: str = "main",
         allow_live_youtube: bool = True,
+        vault: MediaVault | None = None,
         country: str = "US",
     ) -> list[dict]:
         lim = max(1, min(int(limit), 20))
@@ -871,7 +881,7 @@ class TrackSearcher:
         shortlist = min(lim * 2, 40)
         mixed = source == "all"
         if mixed:
-            catalog = await asyncio.to_thread(self._mixed_catalog, self.store.matching_tracks(q), norm_q, shortlist)
+            catalog = await self._mixed_catalog(self.store.matching_tracks(q), norm_q, shortlist, vault)
         else:
             catalog = self.store.list_tracks(query=q, source=src_filter, limit=shortlist)
         full_query = mixed and (

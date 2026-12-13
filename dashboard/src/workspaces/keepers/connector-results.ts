@@ -22,11 +22,11 @@ const templates = new Map<string, Template>([
   ...operations('github', ['search_issues'], '이슈 검색', githubSearch(githubIssue)),
   ...operations('github', ['list_issues'], '이슈 목록', collection('items', githubIssue)),
   ...operations('github', ['issue_read'], '이슈 조회', single(githubIssue)),
-  ...operations('github', ['fetch_issue'], '이슈 조회', (_, row) => list([row?.issue], githubIssue)),
+  ...operations('github', ['fetch_issue'], '이슈 조회', githubFetch('issue')),
   ...operations('github', ['search_pull_requests', 'search_prs'], 'PR 검색', githubSearch(githubPull)),
   ...operations('github', ['list_pull_requests'], 'PR 목록', collection('items', githubPull)),
   ...operations('github', ['pull_request_read', 'get_pr_info'], 'PR 조회', single(githubPull)),
-  ...operations('github', ['fetch_pr'], 'PR 조회', (_, row) => list([row?.pull_request], githubPull)),
+  ...operations('github', ['fetch_pr'], 'PR 조회', githubFetch('pull_request')),
   ...operations('googledrive', ['search_files', 'list_recent_files'], '파일 검색', collection('files', driveFile)),
   ...operations('googledrive', ['get_file_metadata'], '파일 정보', single(driveFile)),
   ...workspaceTemplates,
@@ -75,7 +75,70 @@ function githubPeople(field: 'reviewer' | 'assignee', entries: unknown) {
   return entries.flatMap(entry => githubPerson(field, entry) ?? [])
 }
 
-function githubItem(row: Row, kind: 'issue' | 'pull_request'): ConnectorItem | null {
+// Cards and table cells use bylines. Chart groups use the recorded logins,
+// including when a person changed their display name between results.
+function githubLogin(person: ConnectorPerson) {
+  return person.handle ?? person.name
+}
+
+function githubLogins(people: ConnectorPerson[]) {
+  return [...new Set(people.map(githubLogin))].sort().join(', ')
+}
+
+function githubFetch(field: 'issue' | 'pull_request'): Template['decode'] {
+  return (_, wrapper, input) => {
+    if (!wrapper) return null
+    let args = asRecord(input)
+    if (typeof input === 'string') {
+      try { args = asRecord(JSON.parse(input)) } catch { /* No recorded coordinates. */ }
+    }
+    return list([wrapper[field]], row => {
+      const kind = asRecord(row.pull_request) ? 'pull_request' : field
+      return githubItem(row, kind, githubFetchLink(row, wrapper, args, field))
+    })
+  }
+}
+
+// In fetch results the nested URL can be an API endpoint. It corroborates
+// the identity but only an observed browser URL can become the destination.
+function githubFetchLink(row: Row, wrapper: Row, args: Row | null, field: 'issue' | 'pull_request') {
+  const number = row.number ?? row.issue_number
+  const requested = field === 'issue' ? args?.issue_number : args?.pr_number
+  if ([requested, row.issue_number, row.pr_number, wrapper.number, wrapper.issue_number, wrapper.pr_number].some(value =>
+    value != null && value !== number && value !== String(number))) return null
+  const base = asRecord(asRecord(row.base)?.repo) ?? asRecord(row.repository)
+  const repos = [args?.repo_full_name, args?.repository_full_name, row.repo_full_name, row.repository_full_name,
+    base?.full_name, wrapper.repo_full_name, wrapper.repository_full_name]
+  const owner = asString(args?.owner)
+  const repo = asString(args?.repo)
+  if (owner && repo) repos.push(owner + '/' + repo)
+  if (args?.repository_id != null && base?.id != null && args.repository_id !== base.id) return null
+  for (const raw of [args?.repository_url, row.repository_url]) {
+    if (raw == null) continue
+    const url = serviceLink(raw, 'github.com', 'api.github.com')
+    const slug = url?.match(/^https:\/\/(?:github\.com|api\.github\.com\/repos)\/([\w.-]+\/[\w.-]+)(?:[/?#]|$)/)?.[1]
+    if (!slug) return null
+    repos.push(slug)
+  }
+  let href: string | null = null
+  for (const raw of [row.html_url, row.display_url, wrapper.display_url, row.url, wrapper.url]) {
+    const url = serviceLink(raw, 'github.com', 'api.github.com')
+    if (!url) continue
+    const { hostname, pathname } = new URL(url)
+    const browser = hostname === 'github.com'
+    const match = browser ? pathname.match(/^\/([\w.-]+\/[\w.-]+)\/(pull|issues)\/(\d+)\/?$/)
+      : pathname.match(/^\/repos\/([\w.-]+\/[\w.-]+)\/(pulls|issues)\/(\d+)\/?$/)
+    if (!match) continue
+    if (match[3] !== String(number)) return null
+    repos.push(match[1])
+    const compatible = match[2] === 'issues' ? field === 'issue' : field === 'pull_request' || !!asRecord(row.pull_request)
+    if (browser && compatible) href ??= url
+  }
+  return new Set(repos.flatMap(value => asString(value)?.toLowerCase() ?? [])).size === 1 ? href : null
+}
+
+function githubItem(row: Row, kind: 'issue' | 'pull_request',
+  href = serviceLink(row.html_url ?? row.display_url ?? row.url, 'github.com')): ConnectorItem | null {
   const title = asString(row.title)
   const number = row.number ?? row.issue_number
   if (!title || !Number.isSafeInteger(number) || Number(number) <= 0) return null
@@ -87,7 +150,6 @@ function githubItem(row: Row, kind: 'issue' | 'pull_request'): ConnectorItem | n
   const author = githubPerson('author', row.user) ?? githubPerson('author', row.author)
   const reviewers = kind === 'pull_request' ? githubPeople('reviewer', row.requested_reviewers) : []
   const assignees = githubPeople('assignee', row.assignees ?? [row.assignee])
-  const href = serviceLink(row.html_url ?? row.display_url ?? row.url, 'github.com')
   const repository = href && new URL(href).pathname.match(/^\/([^/]+\/[^/]+)\/(?:pull|issues)\/\d+\/?$/)?.[1]
   const pull = kind === 'pull_request'
   const merged = row.merged === true || date(row.merged_at) || date(asRecord(row.pull_request)?.merged_at)
@@ -98,9 +160,8 @@ function githubItem(row: Row, kind: 'issue' | 'pull_request'): ConnectorItem | n
     href, tags,
     people: [...(author ? [author] : []), ...reviewers, ...assignees],
     metadata: meta({
-      status, author: author?.name, project: repository,
-      reviewer: reviewers.map(person => person.name).join(', '),
-      assignee: assignees.map(person => person.name).join(', '),
+      status, author: author && githubLogin(author), project: repository,
+      reviewer: githubLogins(reviewers), assignee: githubLogins(assignees),
       updated: date(row.updated_at ?? row.updatedAt), labels: tags.join(', '),
       comments: nonnegativeInt(row.comments), files: nonnegativeInt(row.changed_files),
       head: ref(row.head), base: ref(row.base),

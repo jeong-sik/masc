@@ -210,6 +210,7 @@ export function PatchbayTriggerLogsPanel(props: PatchbayTriggerLogsPanelProps) {
       let lastTs: number | null = null
       let scanned = 0
       let pagesFetched = 0
+      let scanError: string | null = null
 
       // Scan up to MAX_INITIAL_EMPTY_PAGES when chat channel activity dominates page 1.
       while (pagesFetched < MAX_INITIAL_EMPTY_PAGES) {
@@ -230,10 +231,13 @@ export function PatchbayTriggerLogsPanel(props: PatchbayTriggerLogsPanelProps) {
             setError(res.error.message || '실시간 수발신 기록을 불러오지 못했습니다.')
             return
           }
+          scanError = res.error.message || '이전 기록을 불러오지 못했습니다.'
           break
         }
         const page = res.value
         if (lastTs !== null && page.entries.some((entry) => entry.ts > lastTs! || seen.has(entry.id))) {
+          scanError = '기록 페이지 순서가 어긋났습니다. 상단 새로고침으로 최신 목록을 다시 불러와 주세요.'
+          cursor = null
           break
         }
         for (const entry of page.entries) {
@@ -252,7 +256,7 @@ export function PatchbayTriggerLogsPanel(props: PatchbayTriggerLogsPanelProps) {
       setLastRawTs(lastTs)
       setSeenRawIds(seen)
       setScannedRawCount(scanned)
-      setError(null)
+      setError(scanError)
     } finally {
       if (listGenRef.current === gen) {
         listInFlightRef.current = 'idle'

@@ -2091,4 +2091,160 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     expect(pageCalls).toBe(3)
     expect(drawerView.getByTestId('pb-log-load-more')).not.toBeNull()
   })
+
+  it('surfaces follow-up page HTTP errors and order drift during initial log scan instead of showing an empty state', async () => {
+    const cursor1 = 'a'.repeat(64)
+    let pageCalls = 0
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url === '/api/v1/external-activity') {
+        pageCalls += 1
+        return jsonResponse({
+          schema: 'masc.external_activity.v1',
+          entries: [{
+            id: cursor1,
+            ts: 1_760_000_500,
+            service: 'slack',
+            kind: 'message',
+            state: 'received',
+            installation: null,
+            label: '#chat',
+            keeper: 'maker',
+            http_status: null,
+          }],
+          next: cursor1,
+        })
+      }
+      if (url === `/api/v1/external-activity?before=${cursor1}`) {
+        pageCalls += 1
+        return jsonResponse({ error: 'external activity unavailable' }, 503)
+      }
+      return jsonResponse({}, 404)
+    }) as typeof fetch
+
+    const errDrawer = render(html`
+      <${PatchbayWebhooksDrawer}
+        open=${true}
+        initialTab="logs"
+        declarations=${[multiPortWebhookDecl]}
+        loading=${false}
+        error=${null}
+        selectedInstallationId=${null}
+        onSelectInstallation=${vi.fn()}
+        onClose=${vi.fn()}
+        onRefreshAll=${vi.fn()}
+      />
+    `)
+    await vi.waitFor(() => {
+      expect(errDrawer.getByTestId('pb-log-error').textContent).toContain('external activity unavailable')
+    })
+    expect(pageCalls).toBe(2)
+    expect(errDrawer.queryByTestId('pb-log-empty')).toBeNull()
+    expect(errDrawer.getByTestId('pb-log-load-more')).not.toBeNull()
+    errDrawer.unmount()
+
+    // Order drift on page 2 surfaces explicit order-drift error and clears broken cursor.
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url === '/api/v1/external-activity') {
+        return jsonResponse({
+          schema: 'masc.external_activity.v1',
+          entries: [{
+            id: cursor1,
+            ts: 1_760_000_500,
+            service: 'slack',
+            kind: 'message',
+            state: 'received',
+            installation: null,
+            label: '#chat',
+            keeper: 'maker',
+            http_status: null,
+          }],
+          next: cursor1,
+        })
+      }
+      if (url === `/api/v1/external-activity?before=${cursor1}`) {
+        return jsonResponse({
+          schema: 'masc.external_activity.v1',
+          entries: [{
+            id: 'b'.repeat(64),
+            ts: 1_760_000_999,
+            service: 'slack',
+            kind: 'message',
+            state: 'received',
+            installation: null,
+            label: '#chat',
+            keeper: 'maker',
+            http_status: null,
+          }],
+          next: 'b'.repeat(64),
+        })
+      }
+      return jsonResponse({}, 404)
+    }) as typeof fetch
+
+    const driftDrawer = render(html`
+      <${PatchbayWebhooksDrawer}
+        open=${true}
+        initialTab="logs"
+        declarations=${[multiPortWebhookDecl]}
+        loading=${false}
+        error=${null}
+        selectedInstallationId=${null}
+        onSelectInstallation=${vi.fn()}
+        onClose=${vi.fn()}
+        onRefreshAll=${vi.fn()}
+      />
+    `)
+    await vi.waitFor(() => {
+      expect(driftDrawer.getByTestId('pb-log-error').textContent).toContain('기록 페이지 순서가 어긋났습니다')
+    })
+    expect(driftDrawer.queryByTestId('pb-log-empty')).toBeNull()
+    expect(driftDrawer.queryByTestId('pb-log-load-more')).toBeNull()
+  })
+
+  it('keeps CREATE_NEW_INSTALLATION and reconcile notice when selected installation disappears while another exists', async () => {
+    const secondDecl: WebhookDeclarationInventory = {
+      ...multiPortWebhookDecl,
+      installationId: 'webhook-secondary',
+      runId: 'alt',
+      enabled: false,
+      operatorAuthority: false,
+      bindings: [],
+    }
+    const view = render(html`
+      <${PatchbayTriggerWizard}
+        declarations=${[multiPortWebhookDecl, secondDecl]}
+        loading=${false}
+        keepers=${['maker']}
+        groups=${[]}
+        activePatchName=${null}
+        onSelectInstallation=${vi.fn()}
+        onRefreshAll=${vi.fn()}
+      />
+    `)
+    await act(async () => {
+      fireEvent.click(view.getByTestId('pb-wiz-choice-wh-github'))
+    })
+    // Initially picked multiPortWebhookDecl ("webhook").
+    expect(view.getByTestId('pb-wiz-route-preview').textContent).toContain('addon:ops/webhook.out.github_event')
+
+    // Remove "webhook" while "webhook-secondary" remains -> must stay on fresh module creation with notice, never silently jump to webhook-secondary.
+    view.rerender(html`
+      <${PatchbayTriggerWizard}
+        declarations=${[secondDecl]}
+        loading=${false}
+        keepers=${['maker']}
+        groups=${[]}
+        activePatchName=${null}
+        onSelectInstallation=${vi.fn()}
+        onRefreshAll=${vi.fn()}
+      />
+    `)
+    await vi.waitFor(() => {
+      expect(view.container.textContent).toContain('선택했던 설치 모듈이 목록에서 사라져 새 모듈 자동 생성으로 전환했습니다.')
+    })
+    expect(view.getByTestId('pb-wiz-route-preview').textContent).toContain('addon:default/webhook-hub.out.github_event')
+    expect(view.getByTestId('pb-wiz-route-preview').textContent).not.toContain('webhook-secondary')
+  })
 })

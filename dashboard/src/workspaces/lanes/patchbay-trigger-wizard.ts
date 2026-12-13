@@ -644,6 +644,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
   const [advancedOpen, setAdvancedOpen] = useState(false)
   const [targetInstallId, setTargetInstallId] = useState<string>(CREATE_NEW_INSTALLATION)
   const [userPickedInstall, setUserPickedInstall] = useState(false)
+  const [awaitingInitialDecls, setAwaitingInitialDecls] = useState(false)
   const [installReconcileNotice, setInstallReconcileNotice] = useState<string | null>(null)
   const [bindingId, setBindingId] = useState('')
   const [portName, setPortName] = useState('')
@@ -741,46 +742,47 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
   // Reconcile if the selected installation disappears while the user is on Step 2,
   // or if declarations finish loading after a cold deep-link started on CREATE_NEW_INSTALLATION.
   useEffect(() => {
-    if (step !== 2 || selectedChoice === null) return
+    if (step !== 2 || selectedChoice === null || busyStage !== null) return
     if (targetInstallId === CREATE_NEW_INSTALLATION) {
-      if (!userPickedInstall && dynamicDecls.length > 0) {
-        const preferredPkg = selectedChoice.source === 'signal' ? 'signal-triggers' : 'webhook'
-        const eligible = dynamicDecls.filter((d) => d.bindings.length === 0 || d.bindings[0]!.identity.kind === 'installation')
-        const explicit = props.preferredInstallationId
-          ? eligible.find((d) => d.installationId === props.preferredInstallationId)
-          : undefined
-        const score = (d: WebhookDeclarationInventory) =>
-          (d.packageId === preferredPkg ? 4 : 0) + (d.enabled ? 2 : 0) + (d.operatorAuthority ? 1 : 0)
-        const best = explicit ?? eligible.slice().sort((a, b) => score(b) - score(a))[0]
-        if (best !== undefined) {
-          setTargetInstallId(best.installationId)
-          setInstallReconcileNotice(null)
-          const existingIds = new Set(best.bindings.map((b) => b.id))
-          const existingOutPorts = new Set(
-            best.bindings.filter((b) => b.direction === 'outbound').map((b) => b.port),
-          )
-          setBindingId((cur) => (cur === '' || existingIds.has(cur) ? uniqueId(cur || selectedChoice.defaultBindingId, existingIds) : cur))
-          if (direction === 'outbound') {
-            setPortName((cur) => (cur === '' || existingOutPorts.has(cur) ? uniquePort(cur || selectedChoice.defaultPort, existingOutPorts) : cur))
-          }
-          const siblingIdentity = best.bindings[0]?.identity ?? null
-          if (siblingIdentity?.kind === 'keeper') {
-            setIdentityKind('keeper')
-            setIdentityKeeper(siblingIdentity.keeper)
-          } else {
+      if (awaitingInitialDecls && !userPickedInstall) {
+        if (dynamicDecls.length > 0) {
+          const preferredPkg = selectedChoice.source === 'signal' ? 'signal-triggers' : 'webhook'
+          const eligible = dynamicDecls.filter((d) => d.bindings.length === 0 || d.bindings[0]!.identity.kind === 'installation')
+          const explicit = props.preferredInstallationId
+            ? eligible.find((d) => d.installationId === props.preferredInstallationId)
+            : undefined
+          const score = (d: WebhookDeclarationInventory) =>
+            (d.packageId === preferredPkg ? 4 : 0) + (d.enabled ? 2 : 0) + (d.operatorAuthority ? 1 : 0)
+          const best = explicit ?? eligible.slice().sort((a, b) => score(b) - score(a))[0]
+          setAwaitingInitialDecls(false)
+          if (best !== undefined) {
+            setTargetInstallId(best.installationId)
+            setInstallReconcileNotice(null)
+            const existingIds = new Set(best.bindings.map((b) => b.id))
+            const existingOutPorts = new Set(
+              best.bindings.filter((b) => b.direction === 'outbound').map((b) => b.port),
+            )
+            setBindingId((cur) => (cur === '' || existingIds.has(cur) ? uniqueId(cur || selectedChoice.defaultBindingId, existingIds) : cur))
+            if (direction === 'outbound') {
+              setPortName((cur) => (cur === '' || existingOutPorts.has(cur) ? uniquePort(cur || selectedChoice.defaultPort, existingOutPorts) : cur))
+            }
             setIdentityKind('installation')
           }
+        } else if (!props.loading) {
+          setAwaitingInitialDecls(false)
         }
       }
       return
     }
     if (!dynamicDecls.some((d) => d.installationId === targetInstallId)) {
+      setAwaitingInitialDecls(false)
+      setUserPickedInstall(true)
       setTargetInstallId(CREATE_NEW_INSTALLATION)
       setIdentityKind('installation')
       setIdentityKeeper(keepers[0] ?? '')
       setInstallReconcileNotice('선택했던 설치 모듈이 목록에서 사라져 새 모듈 자동 생성으로 전환했습니다.')
     }
-  }, [step, selectedChoice, targetInstallId, userPickedInstall, dynamicDecls, props.preferredInstallationId, direction, keepers])
+  }, [step, selectedChoice, busyStage, targetInstallId, awaitingInitialDecls, userPickedInstall, props.loading, dynamicDecls, props.preferredInstallationId, direction, keepers])
 
   /**
    * Prefer an installation-owned (or empty) dynamic module that is already
@@ -858,6 +860,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
     setSelectedChoice(choice)
     setTargetInstallId(installId)
     setUserPickedInstall(false)
+    setAwaitingInitialDecls(Boolean(props.loading && declarations.length === 0))
     setInstallReconcileNotice(null)
     applyDefaultsForChoiceAndDirection(choice, choice.defaultDirection, installId, true)
     setSignalArg(choice.argDefault ?? '')
@@ -905,6 +908,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
     clearEphemeralSecrets()
     setSelectedChoice(null)
     setUserPickedInstall(false)
+    setAwaitingInitialDecls(false)
     setTargetQuery('')
     setInstallReconcileNotice(null)
     setFormError(null)
@@ -1544,6 +1548,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
               className="pb-btn pb-btn--sm pb-btn--primary"
               disabled=${busyStage !== null}
               onClick=${() => {
+                setAwaitingInitialDecls(false)
                 setUserPickedInstall(true)
                 setTargetInstallId(CREATE_NEW_INSTALLATION)
                 applyDefaultsForChoiceAndDirection(selectedChoice, direction, CREATE_NEW_INSTALLATION)
@@ -1838,6 +1843,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
                   disabled=${busyStage !== null}
                   onChange=${(e: SyntheticEvent) => {
                     const nextId = (e.currentTarget as HTMLSelectElement).value
+                    setAwaitingInitialDecls(false)
                     setUserPickedInstall(true)
                     setTargetInstallId(nextId)
                     setInstallReconcileNotice(null)

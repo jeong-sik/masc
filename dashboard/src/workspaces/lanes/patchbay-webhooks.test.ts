@@ -2950,7 +2950,7 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     expect(view.getByTestId('pb-wiz-command').textContent).not.toContain('trycloudflare.com')
   })
 
-  it('auto-registers a GitHub webhook from Step 3 without sending secret or URL from the browser', async () => {
+  function renderRemoteWizard(active = true) {
     const baseDoc = {
       file_name: 'webhook.toml',
       source_path: '/cfg/lane-addons/webhook.toml',
@@ -2964,6 +2964,7 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
       webhook_ports: [],
     }
     const registerPayloads: Record<string, unknown>[] = []
+    let secondTeamReads = 0
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
       const method = (init?.method ?? 'GET').toUpperCase()
@@ -3005,6 +3006,18 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
           ],
         })
       }
+      if (method === 'GET' && url.includes('webhook-remote/targets?protocol=linear_v1')) {
+        const second = url.includes('keeper=bob')
+        if (second && ++secondTeamReads === 1) return jsonResponse({ error: 'unavailable' }, 503)
+        return jsonResponse({
+          supported: true, provider: 'linear', protocol: 'linear_v1',
+          public_origin: 'https://webhooks.example.test', repositories: [],
+          credentials: ['alice', 'bob'].map((keeper) => ({ kind: 'keeper', keeper, label: keeper })),
+          default_events: ['Issue'], available_events: ['Issue', 'Comment'],
+          teams: [{ id: second ? 'team-2' : 'team-1', name: 'Demo', key: 'D' }],
+          teams_error: null,
+        })
+      }
       if (method === 'GET' && url.startsWith('/api/v1/lane-addons/webhook-remote/targets?protocol=github_v1')) {
         return jsonResponse({
           supported: true,
@@ -3028,7 +3041,7 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
           target_label: 'jeong-sik/masc',
           endpoint_url: 'https://auto-gh-42.trycloudflare.com/api/v1/lane-webhooks/webhook/github-events',
           events: ['push', 'pull_request', 'issues'],
-          active: true,
+          active,
           manage_url: 'https://github.com/jeong-sik/masc/settings/hooks/778899',
         }, 201)
       }
@@ -3049,6 +3062,50 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
       />
     `)
 
+    return { view, registerPayloads }
+  }
+
+  it.each(['register', 'replace'] as const)('serializes Step 3 mutations when %s starts first', async first => {
+    const { view } = renderRemoteWizard()
+    await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-quick-wh-github')) })
+    await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-replace-secret-toggle')) })
+    await act(async () => {
+      fireEvent.input(view.getByTestId('pb-wiz-replace-secret-input'), { target: { value: 'synthetic-fixture-only' } })
+    })
+
+    const calls: string[] = []
+    const respond = globalThis.fetch
+    let finish!: () => void
+    const pause = new Promise<void>(resolve => { finish = resolve })
+    globalThis.fetch = vi.fn<typeof fetch>(async (input, init) => {
+      if (init?.method === 'POST') {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+        calls.push(url.endsWith('/register') ? 'register' : 'replace')
+        await pause
+      }
+      return respond(input, init)
+    })
+    const register = view.getByTestId('pb-wiz-remote-submit') as HTMLButtonElement
+    const replace = view.getByTestId('pb-wiz-replace-secret-form').querySelector<HTMLButtonElement>('button[type="submit"]')!
+    const buttons = first === 'register' ? [register, replace] : [replace, register]
+    try {
+      await act(async () => {
+        // Submit twice and try the other action before React re-renders.
+        for (const button of [...buttons, buttons[0]!]) fireEvent.submit(button.form!)
+      })
+      expect(calls).toEqual([first])
+      expect(register.disabled).toBe(true)
+      expect(replace.disabled).toBe(true)
+      expect((view.getByTestId('pb-wiz-add-another') as HTMLButtonElement).disabled).toBe(true)
+    } finally {
+      await act(async () => { finish(); await pause })
+    }
+    expect((view.getByTestId('pb-wiz-add-another') as HTMLButtonElement).disabled).toBe(false)
+    expect(first === 'register' ? replace.disabled : register.disabled).toBe(false)
+  })
+
+  it('auto-registers a GitHub webhook from Step 3 without sending secret or URL from the browser', async () => {
+    const { view, registerPayloads } = renderRemoteWizard()
     await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-quick-wh-github')) })
     expect(view.getByTestId('pb-wiz-remote-register')).not.toBeNull()
     expect((view.getByTestId('pb-wiz-remote-repo') as HTMLInputElement).value).toBe('jeong-sik/masc')
@@ -3061,5 +3118,42 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     expect(registerPayloads[0]?.secret).toBeUndefined()
     expect(registerPayloads[0]?.url).toBeUndefined()
     expect(view.getByTestId('pb-wiz-remote-receipt').textContent).toContain('#778899')
+    await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-remote-submit')) })
+    expect(registerPayloads).toHaveLength(1)
+    await act(async () => {
+      fireEvent.input(view.getByTestId('pb-wiz-remote-repo'), { target: { value: 'other/demo' } })
+    })
+    expect((view.getByTestId('pb-wiz-remote-submit') as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  it('distinguishes a created but inactive remote webhook from a working registration', async () => {
+    const { view } = renderRemoteWizard(false)
+    await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-quick-wh-github')) })
+    await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-remote-submit')) })
+    const receipt = view.getByTestId('pb-wiz-remote-receipt')
+    expect(receipt.getAttribute('data-tone')).toBe('warn')
+    expect(receipt.textContent).toContain('비활성')
+    expect(receipt.textContent).toContain('#778899')
+  })
+
+  it('does not reuse a previous Linear team list after a failed change of Keeper', async () => {
+    const { view, registerPayloads } = renderRemoteWizard()
+    await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-cat-http_webhook')) })
+    await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-quick-wh-linear')) })
+    await act(async () => { fireEvent.click(view.getByText('특정 팀 선택')) })
+    expect((view.getByTestId('pb-wiz-remote-team-select') as HTMLSelectElement).value).toBe('team-1')
+    await act(async () => {
+      fireEvent.change(view.getByTestId('pb-wiz-remote-credential'), { target: { value: 'keeper:bob' } })
+    })
+    await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-remote-submit')) })
+    expect(registerPayloads).toHaveLength(0)
+    expect(view.queryByTestId('pb-wiz-remote-team-select')).toBeNull()
+    await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-remote-retry')) })
+    expect((view.getByTestId('pb-wiz-remote-team-select') as HTMLSelectElement).value).toBe('')
+    expect((view.getByTestId('pb-wiz-remote-submit') as HTMLButtonElement).disabled).toBe(true)
+    await act(async () => {
+      fireEvent.change(view.getByTestId('pb-wiz-remote-team-select'), { target: { value: 'team-2' } })
+    })
+    expect((view.getByTestId('pb-wiz-remote-submit') as HTMLButtonElement).disabled).toBe(false)
   })
 })

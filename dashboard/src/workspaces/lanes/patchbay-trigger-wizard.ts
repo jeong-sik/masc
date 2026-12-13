@@ -767,7 +767,9 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
   const [remoteEvents, setRemoteEvents] = useState<readonly string[]>([])
   const [remoteBusy, setRemoteBusy] = useState(false)
   const [remoteError, setRemoteError] = useState<string | null>(null)
-  const [remoteReceipt, setRemoteReceipt] = useState<RemoteWebhookRegistrationReceipt | null>(null)
+  const [remoteReceipt, setRemoteReceipt] = useState<
+    (RemoteWebhookRegistrationReceipt & { readonly requestKey: string }) | null
+  >(null)
 
   const epoch = sessionEpoch.value
   const lastEpochRef = useRef(epoch)
@@ -1062,6 +1064,11 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
     const gen = ++remoteLoadGenRef.current
     setRemoteLoading(true)
     setRemoteLoadError(null)
+    if (linearKeeper) {
+      // Team IDs belong to the selected Keeper's workspace.
+      setRemoteTargets((current) => current ? { ...current, teams: [], teamsError: null } : null)
+      setRemoteTeamId('')
+    }
     try {
       const res = await fetchRemoteWebhookTargets(protocol, {
         keeper: linearKeeper ?? undefined,
@@ -1093,15 +1100,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
         })
       }
       if (res.value.provider === 'linear') {
-        if (res.value.teams.length === 0) {
-          setRemoteTeamId('')
-          setRemoteAllPublicTeams(true)
-        } else {
-          setRemoteTeamId((cur) => {
-            if (cur !== '' && res.value.teams.some((t) => t.id === cur)) return cur
-            return res.value.teams[0]?.id ?? ''
-          })
-        }
+        setRemoteTeamId((cur) => res.value.teams.some((team) => team.id === cur) ? cur : '')
       }
       setRemoteEvents((cur) => {
         const valid = cur.filter((ev) => res.value.availableEvents.includes(ev))
@@ -1154,6 +1153,29 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
     })
   }
 
+  const registrationOrigin = tunnelStatus !== null
+    ? tunnelStatus.effectivePublicOrigin
+    : remoteTargets?.publicOrigin ?? null
+  const remoteRequestKey = JSON.stringify([
+    registrationOrigin,
+    remoteTargets?.provider === 'github' ? remoteRepoSlug.trim().toLowerCase() : remoteCredKey,
+    remoteAllPublicTeams ? null : remoteTeamId,
+    [...remoteEvents].sort(),
+  ])
+  const sameRegistration = remoteReceipt?.requestKey === remoteRequestKey
+  // These writes use the same binding. Check the refs in handlers too,
+  // since two form submits can arrive before React disables the controls.
+  const bindingWriteBusy = remoteBusy || replaceSecretBusy || retryKeyBusy
+  const bindingWriteInFlight = () =>
+    remoteSubmitInFlightRef.current || credentialWriteInFlightRef.current
+  const canSubmitRemote = remoteTargets !== null && remoteTargets.supported
+    && registrationOrigin !== null && remoteTargets.credentials.length > 0
+    && !sameRegistration && !remoteLoading && !bindingWriteBusy && !tunnelBusy
+    && remoteLoadError === null
+    && (remoteTargets.provider === 'github'
+      ? /^[^/\s]+\/[^/\s]+$/.test(remoteRepoSlug.trim())
+      : remoteAllPublicTeams || remoteTargets.teams.some((team) => team.id === remoteTeamId))
+
   const handleSubmitRemoteRegister = async (event: SyntheticEvent) => {
     event.preventDefault()
     if (
@@ -1161,9 +1183,9 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
       || remoteTargets === null
       || !completion.keyProvisioned
       || !isEpochCurrent(completion.createdEpoch)
-      || remoteLoading
-      || remoteSubmitInFlightRef.current
-      || remoteBusy
+      || !canSubmitRemote
+      || bindingWriteInFlight()
+      || tunnelMutInFlightRef.current
     ) return
     const selectedCred = remoteTargets.credentials.find((c) => remoteCredKeyOf(c) === remoteCredKey) ?? null
     if (selectedCred === null) {
@@ -1208,15 +1230,17 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
         }
         return
       }
-      setRemoteReceipt(res.value)
+      setRemoteReceipt({ ...res.value, requestKey: remoteRequestKey })
       if (completion.protocol === 'linear_v1') {
         setReplaceSecretOpen(false)
         setReplaceSecretInput('')
         setReplaceSecretVisible(false)
       }
       pushShellToast(
-        `${res.value.targetLabel} 에 Webhook #${res.value.remoteId} 자동 등록 완료!`,
-        'success',
+        res.value.active
+          ? `${res.value.targetLabel}에 Webhook #${res.value.remoteId} 등록 완료`
+          : `${res.value.targetLabel}의 Webhook #${res.value.remoteId}이 비활성 상태입니다.`,
+        res.value.active ? 'success' : 'warning',
       )
     } finally {
       if (remoteSubmitGenRef.current === gen) {
@@ -1395,6 +1419,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
   }
 
   const handleResetToStep1 = () => {
+    if (bindingWriteInFlight()) return
     // Cancel any in-flight Step 2/3 async effects so stale resolutions cannot touch the next trigger.
     pokeEvidenceAbortRef.current?.abort()
     tunnelAbortRef.current?.abort()
@@ -1958,7 +1983,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
     if (
       completion === null
       || !isEpochCurrent(completion.createdEpoch)
-      || credentialWriteInFlightRef.current
+      || bindingWriteInFlight()
     ) return
     const trimmed = replaceSecretInput.trim()
     if (trimmed === '') {
@@ -2079,7 +2104,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
       completion === null
       || !isEpochCurrent(completion.createdEpoch)
       || !completion.keyCanRetry
-      || credentialWriteInFlightRef.current
+      || bindingWriteInFlight()
       || cleanKey === ''
     ) return
     credentialWriteInFlightRef.current = true
@@ -3115,7 +3140,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
               <button
                 type="button"
                 className="pb-btn pb-btn--sm pb-btn--primary"
-                disabled=${retryKeyBusy || replaceSecretBusy}
+                disabled=${bindingWriteBusy}
                 onClick=${() => void handleRetryProvisionKey()}
               >${retryKeyBusy ? '재시도 중...' : '서명 키 다시 저장'}</button>
             `}
@@ -3380,18 +3405,11 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
 
       ${supportsRemoteAutoRegister && !remoteLegacyUnsupported && (remoteTargets !== null || remoteLoading || remoteLoadError !== null) && (() => {
         const providerName = completion.protocol === 'github_v1' ? 'GitHub' : 'Linear'
-        const effectiveOrigin = tunnelStatus !== null ? activePublicOrigin : (remoteTargets?.publicOrigin ?? null)
-        const hasPublicHttps = effectiveOrigin !== null
+        const hasPublicHttps = registrationOrigin !== null
         const hasCreds = (remoteTargets?.credentials.length ?? 0) > 0
-        const canSubmitRemote =
-          hasPublicHttps
-          && hasCreds
-          && !remoteLoading
-          && !remoteBusy
-          && !tunnelBusy
-          && (completion.protocol === 'github_v1'
-            ? /^[^/\s]+\/[^/\s]+$/.test(remoteRepoSlug.trim())
-            : remoteAllPublicTeams || remoteTeamId.trim() !== '')
+        const endpointChanged = remoteReceipt !== null
+          && !remoteReceipt.endpointUrl.startsWith(`${registrationOrigin}/`)
+        const registrationActive = remoteReceipt?.active === true && !endpointChanged
         return html`
           <div className="pb-wiz-box pb-wiz-remote-box" data-testid="pb-wiz-remote-register">
             <div className="pb-wiz-box-head">
@@ -3401,13 +3419,30 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
               ${remoteLoading && html`<span className="pb-wiz-hint">대상 불러오는 중...</span>`}
             </div>
             ${remoteLoadError !== null && html`
-              <div className="ap-error" role="alert">${remoteLoadError}</div>
+              <div className="ap-error" role="alert">
+                ${remoteLoadError}
+                <button
+                  type="button"
+                  className="pb-btn pb-btn--sm"
+                  data-testid="pb-wiz-remote-retry"
+                  onClick=${() => void loadRemoteTargets(
+                    completion.protocol,
+                    completion.protocol === 'linear_v1' && remoteCredKey.startsWith('keeper:')
+                      ? remoteCredKey.slice('keeper:'.length) : null,
+                  )}
+                >대상 다시 불러오기</button>
+              </div>
             `}
             ${remoteReceipt !== null && html`
-              <div className="pb-wiz-status-banner" data-tone="ok" role="status" data-testid="pb-wiz-remote-receipt">
+              <div className="pb-wiz-status-banner" data-tone=${registrationActive ? 'ok' : 'warn'} role="status" data-testid="pb-wiz-remote-receipt">
                 <span>
-                  <${CheckCircle2} size=${13} aria-hidden="true" />
-                  ${remoteReceipt.targetLabel} 에 Webhook <code className="mono">#${remoteReceipt.remoteId}</code> 자동 등록 완료!
+                  ${registrationActive && html`<${CheckCircle2} size=${13} aria-hidden="true" />`}
+                  ${remoteReceipt.targetLabel} · Webhook <code className="mono">#${remoteReceipt.remoteId}</code>
+                  ${!remoteReceipt.active
+                    ? '비활성 상태입니다. 외부 서비스에서 활성화하세요.'
+                    : endpointChanged
+                      ? '등록된 주소와 현재 수신 주소가 다릅니다.'
+                      : '등록 완료'}
                 </span>
                 ${remoteReceipt.manageUrl !== null && html`
                   <a
@@ -3515,6 +3550,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
                               setRemoteError(null)
                             }}
                           >
+                            ${remoteTeamId === '' && html`<option disabled value="">팀 선택</option>`}
                             ${remoteTargets.teams.map((t) => html`
                               <option key=${t.id} value=${t.id}>${t.key} · ${t.name}</option>
                             `)}
@@ -3537,8 +3573,6 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
                           setRemoteCredKey(nextKey)
                           setRemoteError(null)
                           if (completion.protocol === 'linear_v1' && nextKey.startsWith('keeper:')) {
-                            setRemoteTeamId('')
-                            setRemoteAllPublicTeams(true)
                             void loadRemoteTargets('linear_v1', nextKey.slice('keeper:'.length))
                           }
                         }}
@@ -3582,7 +3616,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
                       disabled=${!canSubmitRemote}
                     >
                       <${Zap} size=${13} aria-hidden="true" />
-                      ${remoteBusy ? `${providerName}에 등록 중...` : `${providerName}에 바로 등록`}
+                      ${sameRegistration ? '이미 등록됨' : remoteBusy ? `${providerName}에 등록 중...` : `${providerName}에 바로 등록`}
                     </button>
                   </div>
                   ${remoteError !== null && html`
@@ -3632,7 +3666,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
                   className="pb-btn pb-btn--sm pb-btn--quiet"
                   data-testid="pb-wiz-replace-secret-toggle"
                   aria-expanded=${replaceSecretOpen}
-                  disabled=${replaceSecretBusy || retryKeyBusy}
+                  disabled=${bindingWriteBusy}
                   onClick=${() => {
                     if (replaceSecretOpen) {
                       setReplaceSecretOpen(false)
@@ -3671,7 +3705,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
                   value=${replaceSecretInput}
                   placeholder=${WEBHOOK_PROTOCOL_INFO[completion.protocol].keyPlaceholder}
                   autoComplete="new-password"
-                  disabled=${replaceSecretBusy}
+                  disabled=${bindingWriteBusy}
                   onInput=${(e: SyntheticEvent) => {
                     setReplaceSecretInput((e.currentTarget as HTMLInputElement).value)
                     setReplaceSecretError(null)
@@ -3680,7 +3714,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
                 <button
                   type="button"
                   className="pb-btn pb-btn--sm pb-btn--quiet"
-                  disabled=${replaceSecretBusy}
+                  disabled=${bindingWriteBusy}
                   onClick=${() => setReplaceSecretVisible((v) => !v)}
                 >
                   <${replaceSecretVisible ? EyeOff : Eye} size=${13} aria-hidden="true" />
@@ -3690,7 +3724,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
                   type="submit"
                   className="pb-btn pb-btn--sm pb-btn--primary"
                   data-testid="pb-wiz-replace-secret-submit"
-                  disabled=${replaceSecretBusy || retryKeyBusy || replaceSecretInput.trim() === ''}
+                  disabled=${bindingWriteBusy || replaceSecretInput.trim() === ''}
                 >${replaceSecretBusy ? '교체 중...' : '시크릿 교체'}</button>
               </div>
               ${replaceSecretError !== null && html`
@@ -3742,7 +3776,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
           type="button"
           className="pb-btn pb-btn--sm pb-btn--quiet"
           data-testid="pb-wiz-add-another"
-          disabled=${pokeBusy || retryKeyBusy}
+          disabled=${pokeBusy || bindingWriteBusy}
           onClick=${handleResetToStep1}
         >
           다른 트리거 또 추가하기
@@ -3751,7 +3785,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
           <button
             type="button"
             className="pb-btn pb-btn--sm pb-btn--quiet"
-            disabled=${pokeBusy || retryKeyBusy}
+            disabled=${pokeBusy || bindingWriteBusy}
             onClick=${() => {
               clearEphemeralSecrets()
               onOpenAdvancedTab(completion.choice.source === 'signal' ? 'signals' : 'webhooks')

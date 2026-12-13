@@ -480,13 +480,14 @@ let caller_mutable_keepers config =
         Server_auth_context.visible_keeper_names ~state:authz caller
     | None ->
         if Server_auth.request_credential_standing () = Server_auth.Operator_credential then
-          let persisted =
-            match Keeper_meta_store.keeper_names_result config with
-            | Ok names -> names
-            | Error _ -> []
-          in
-          let configured = Keeper_meta_store.configured_keeper_names config in
-          List.sort_uniq String.compare (persisted @ configured)
+          Systhread_host.run ~label:"webhook-keeper-inventory" (fun () ->
+            let persisted =
+              match Keeper_meta_store.keeper_names_result config with
+              | Ok names -> names
+              | Error _ -> []
+            in
+            let configured = Keeper_meta_store.configured_keeper_names config in
+            List.sort_uniq String.compare (persisted @ configured))
         else []
   in
   List.filter can_mutate_keeper candidates

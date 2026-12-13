@@ -151,45 +151,6 @@ let is_safe_webhook_component value =
        value
 ;;
 
-let is_dns_label label =
-  let len = String.length label in
-  len >= 1
-  && len <= 63
-  && label.[0] <> '-'
-  && label.[len - 1] <> '-'
-  && String.for_all
-       (function
-         | 'a' .. 'z' | '0' .. '9' | '-' -> true
-         | _ -> false)
-       label
-;;
-
-let is_all_digits s =
-  String.length s > 0
-  && String.for_all
-       (function
-         | '0' .. '9' -> true
-         | _ -> false)
-       s
-;;
-
-let is_public_dns_host host =
-  let lower = String.lowercase_ascii host in
-  not (Host_address.is_loopback_host lower)
-  && not (Host_address.is_unspecified_host lower)
-  &&
-  match Ipaddr.of_string lower with
-  | Ok _ -> false
-  | Error _ ->
-    let labels = String.split_on_char '.' lower in
-    (match List.rev labels with
-     | last :: _ :: _ ->
-       not (String.equal last "localhost")
-       && not (is_all_digits last)
-       && List.for_all is_dns_label labels
-     | [] | [ _ ] -> false)
-;;
-
 let build_public_webhook_url ~public_origin ~installation_id ~binding_id =
   if not (is_safe_webhook_component installation_id)
   then Error "installation_id contains invalid characters"
@@ -199,7 +160,7 @@ let build_public_webhook_url ~public_origin ~installation_id ~binding_id =
     let trimmed = Host_address.trim_trailing_slashes (String.trim public_origin) in
     match Server_request_authority.parse_serialized_origin trimmed with
     | Ok ({ Http_origin.scheme = Http_origin.Https; authority } as origin)
-      when authority.port <> Some 0 && is_public_dns_host authority.host ->
+      when authority.port <> Some 0 && Server_request_authority.is_public_dns_host authority.host ->
       let canonical = Server_request_authority.serialized_origin_to_string origin in
       Ok
         (Printf.sprintf
@@ -932,10 +893,11 @@ let register_github ?(http_post = default_http_post) ~config ~installation_id
          ~body:resp.body)
   | Keeper_identity keeper_name ->
     (match
-       Keeper_github_login_lane.credential
-         ~config
-         ~keeper_name
-         ~hostname:Server_repository_pulls.default_github_host
+       Systhread_host.run ~label:"webhook-github-selection" (fun () ->
+         Keeper_github_login_lane.credential
+           ~config
+           ~keeper_name
+           ~hostname:Server_repository_pulls.default_github_host)
      with
      | Ok (Keeper_github_login_lane.Host_token token) ->
        register_github_direct
@@ -977,10 +939,11 @@ let register_linear ?(http_post = default_http_post) ~config ~installation_id
         ~expected_protocol:Lane_webhook_config.Linear_v1
     in
     match
-      projected_keeper_env_value
-        ~base_path:config.Workspace.base_path
-        ~keeper_name:request.keeper
-        ~name:linear_access_token_env
+      Systhread_host.run ~label:"webhook-linear-selection" (fun () ->
+        projected_keeper_env_value
+          ~base_path:config.Workspace.base_path
+          ~keeper_name:request.keeper
+          ~name:linear_access_token_env)
     with
     | None ->
       Error
@@ -1018,6 +981,8 @@ let targets_json ?(http_post = default_http_post) ~config ~protocol ~keepers
   let sorted_keepers = List.sort_uniq String.compare keepers in
   match protocol with
   | Lane_webhook_config.Github_v1 ->
+    (* Batch the local inventory on one worker. No provider call runs here. *)
+    Systhread_host.run ~label:"webhook-github-targets" @@ fun () ->
     let repos =
       match Repo_store.load_all ~base_path:config.Workspace.base_path with
       | Error _ -> []
@@ -1082,17 +1047,18 @@ let targets_json ?(http_post = default_http_post) ~config ~protocol ~keepers
       ]
   | Lane_webhook_config.Linear_v1 ->
     let keeper_tokens =
-      List.filter_map
-        (fun keeper_name ->
-           match
-             projected_keeper_env_value
-               ~base_path:config.Workspace.base_path
-               ~keeper_name
-               ~name:linear_access_token_env
-           with
-           | Some token -> Some (keeper_name, token)
-           | None -> None)
-        sorted_keepers
+      Systhread_host.run ~label:"webhook-linear-targets" (fun () ->
+        List.filter_map
+          (fun keeper_name ->
+             match
+               projected_keeper_env_value
+                 ~base_path:config.Workspace.base_path
+                 ~keeper_name
+                 ~name:linear_access_token_env
+             with
+             | Some token -> Some (keeper_name, token)
+             | None -> None)
+          sorted_keepers)
     in
     let credentials =
       List.map

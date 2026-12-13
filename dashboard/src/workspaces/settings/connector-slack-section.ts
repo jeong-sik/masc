@@ -128,9 +128,48 @@ function slackAppPhaseView(app: SlackAppRow): PhaseView {
 const SLACK_DISABLED_LEGACY_ERROR = '[slack] enabled=false'
 
 export function isSlackDisabled(row: GateConnectorRow): boolean {
-  if (row.gateway?.enabled === false) return true
-  if (row.gateway?.enabled === true) return false
+  if (row.enabled === false || row.gateway?.enabled === false) return true
+  if (row.enabled === true || row.gateway?.enabled === true) return false
   return row.status === 'offline' && row.error.includes(SLACK_DISABLED_LEGACY_ERROR)
+}
+
+function isPartialEnvSharedToken(row: GateConnectorRow): boolean {
+  if (row.credential_source !== 'env' || isSlackDisabled(row) || row.gateway === null) {
+    return false
+  }
+  const hasApp = Boolean(row.gateway.app_token_present)
+  const hasBot = Boolean(row.gateway.bot_token_present)
+  return hasApp !== hasBot
+}
+
+function slackSharedCredentialBadgeOf(row: GateConnectorRow): {
+  readonly label: string
+  readonly tone: PillTone
+} {
+  switch (row.credential_source) {
+    case 'file':
+      return { label: '공용 토큰 설정됨 (파일)', tone: 'ok' }
+    case 'env':
+      return isPartialEnvSharedToken(row)
+        ? { label: '공용 토큰 일부 설정됨 (환경변수)', tone: 'warn' }
+        : { label: '공용 토큰 설정됨 (환경변수)', tone: 'info' }
+    case 'none':
+      return { label: '공용 토큰 미설정', tone: 'warn' }
+    case undefined: {
+      const hasApp = Boolean(row.gateway?.app_token_present)
+      const hasBot = Boolean(row.gateway?.bot_token_present)
+      if (hasApp && hasBot) return { label: '공용 토큰 설정됨', tone: 'ok' }
+      if (hasApp || hasBot) return { label: '공용 토큰 일부 설정됨', tone: 'warn' }
+      return { label: '공용 토큰 미설정', tone: 'warn' }
+    }
+  }
+}
+
+function isSharedTokenConfigured(row: GateConnectorRow): boolean {
+  if (row.credential_source === 'file') return true
+  if (row.credential_source === 'env') return !isPartialEnvSharedToken(row)
+  if (row.credential_source === 'none') return false
+  return Boolean(row.gateway?.app_token_present && row.gateway?.bot_token_present)
 }
 
 function visibleSlackRowError(error: string, slackDisabled: boolean): string {
@@ -282,6 +321,15 @@ export function SlackConnectorSection({
   const [unbindingKey, setUnbindingKey] = useState<string | null>(null)
   const [sharedFeedback, setSharedFeedback] = useState<FeedbackBanner | null>(null)
 
+  // Shared bot credentials card state
+  const [sharedAppToken, setSharedAppToken] = useState('')
+  const [sharedBotToken, setSharedBotToken] = useState('')
+  const [showSharedCredForm, setShowSharedCredForm] = useState(false)
+  const [confirmDeleteSharedCred, setConfirmDeleteSharedCred] = useState(false)
+  const [sharedCredSaving, setSharedCredSaving] = useState(false)
+  const [sharedCredDeleting, setSharedCredDeleting] = useState(false)
+  const [sharedCredFeedback, setSharedCredFeedback] = useState<FeedbackBanner | null>(null)
+
   // Always call shared hooks unconditionally (Rules of Hooks).
   const channelDirectory = useConnectorNameDirectory(
     'slack',
@@ -329,6 +377,8 @@ export function SlackConnectorSection({
   const mutationSeqRef = useRef(0)
   const toggleBusyRef = useRef(false)
   const toggleFlightRef = useRef(0)
+  const sharedCredBusyRef = useRef(false)
+  const sharedCredFlightRef = useRef(0)
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const lastEpochRef = useRef(epoch)
   const lastPreselectedRef = useRef(normalizedPreselected)
@@ -342,6 +392,8 @@ export function SlackConnectorSection({
       inFlightRef.current = false
       toggleFlightRef.current += 1
       toggleBusyRef.current = false
+      sharedCredFlightRef.current += 1
+      sharedCredBusyRef.current = false
       if (copyTimerRef.current !== null) {
         clearTimeout(copyTimerRef.current)
         copyTimerRef.current = null
@@ -365,6 +417,8 @@ export function SlackConnectorSection({
     }
     toggleFlightRef.current += 1
     toggleBusyRef.current = false
+    sharedCredFlightRef.current += 1
+    sharedCredBusyRef.current = false
     setToggleBusy(false)
     setConfirmDisableSlack(false)
     setToggleError(null)
@@ -381,6 +435,13 @@ export function SlackConnectorSection({
     setBindSubmitting(false)
     setUnbindingKey(null)
     setSharedFeedback(null)
+    setSharedAppToken('')
+    setSharedBotToken('')
+    setShowSharedCredForm(false)
+    setConfirmDeleteSharedCred(false)
+    setSharedCredSaving(false)
+    setSharedCredDeleting(false)
+    setSharedCredFeedback(null)
   }, [canAdmin, epoch, normalizedPreselected])
 
   // Clear stale confirmation/error UI when the connector's enabled state transitions externally.
@@ -388,6 +449,12 @@ export function SlackConnectorSection({
     setConfirmDisableSlack(false)
     setToggleError(null)
   }, [slackDisabled])
+
+  useEffect(() => {
+    if (row.credential_source !== 'file') {
+      setConfirmDeleteSharedCred(false)
+    }
+  }, [row.credential_source])
 
   // Sync deep-link ?keeper=... when it changes without leaking entered tokens across targets.
   useEffect(() => {
@@ -419,6 +486,12 @@ export function SlackConnectorSection({
       setAppToken('')
       setBotToken('')
       setConfirmDeleteKeeper(null)
+    }
+    if (nextTab !== 'shared') {
+      setSharedAppToken('')
+      setSharedBotToken('')
+      setShowSharedCredForm(false)
+      setConfirmDeleteSharedCred(false)
     }
     setActiveTab(nextTab)
   }
@@ -815,7 +888,135 @@ export function SlackConnectorSection({
     }
   }
 
+  const handleSharedCredentialsUpsert = async (ev: SyntheticEvent) => {
+    ev.preventDefault()
+    if (!canAdmin || sharedCredBusyRef.current) return
+    const trimmedApp = sharedAppToken.trim()
+    const trimmedBot = sharedBotToken.trim()
+    if (!isValidSlackToken(trimmedApp, 'xapp-')) {
+      setSharedCredFeedback({ kind: 'err', text: '앱 연결 토큰은 공백·제어문자 없이 xapp- 뒤에 실제 값이 있어야 합니다.' })
+      return
+    }
+    if (!isValidSlackToken(trimmedBot, 'xoxb-')) {
+      setSharedCredFeedback({ kind: 'err', text: '봇 토큰은 공백·제어문자 없이 xoxb- 뒤에 실제 값이 있어야 합니다.' })
+      return
+    }
+    const startEpoch = currentSessionEpoch()
+    const flightId = ++sharedCredFlightRef.current
+    sharedCredBusyRef.current = true
+    setSharedCredSaving(true)
+    setSharedCredFeedback(null)
+    try {
+      const res = await apiMutate<{ readonly ok?: boolean; readonly error?: string }>(
+        'POST',
+        '/api/v1/gate/connector/slack/shared-credentials',
+        { app_token: trimmedApp, bot_token: trimmedBot },
+      )
+      if (!isEpochCurrent(startEpoch)) return
+      const active = mountedRef.current && sharedCredFlightRef.current === flightId
+      if (!res.ok) {
+        if (res.error.status === 503) {
+          onMutated()
+        }
+        if (!active) return
+        if (res.error.status === 503) {
+          setSharedAppToken('')
+          setSharedBotToken('')
+        }
+        setSharedCredFeedback({ kind: 'err', text: `공용 봇 토큰 저장 실패: ${res.error.message}` })
+        return
+      }
+      if (res.value && typeof res.value === 'object' && res.value.ok === false) {
+        if (!active) return
+        const detail = typeof res.value.error === 'string' && res.value.error.trim()
+          ? res.value.error.trim()
+          : '서버가 요청을 완료하지 못했습니다.'
+        setSharedCredFeedback({ kind: 'err', text: `공용 봇 토큰 저장 실패: ${detail}` })
+        return
+      }
+      onMutated()
+      if (!active) return
+      setSharedAppToken('')
+      setSharedBotToken('')
+      setShowSharedCredForm(false)
+      setConfirmDeleteSharedCred(false)
+      setSharedCredFeedback({
+        kind: 'ok',
+        text: '공용 Slack 봇 토큰을 보호 파일(0600)에 저장하고 즉시 적용했습니다.',
+      })
+      pushShellToast('공용 Slack 봇 토큰을 저장하고 바로 연결을 갱신했습니다.', 'success')
+    } finally {
+      if (mountedRef.current && isEpochCurrent(startEpoch) && sharedCredFlightRef.current === flightId) {
+        sharedCredBusyRef.current = false
+        setSharedCredSaving(false)
+      }
+    }
+  }
+
+  const handleSharedCredentialsDelete = async () => {
+    if (!canAdmin || sharedCredBusyRef.current) return
+    const startEpoch = currentSessionEpoch()
+    const flightId = ++sharedCredFlightRef.current
+    sharedCredBusyRef.current = true
+    setSharedCredDeleting(true)
+    setSharedCredFeedback(null)
+    try {
+      const res = await apiMutate<{ readonly ok?: boolean; readonly error?: string }>(
+        'DELETE',
+        '/api/v1/gate/connector/slack/shared-credentials',
+        {},
+      )
+      if (!isEpochCurrent(startEpoch)) return
+      const active = mountedRef.current && sharedCredFlightRef.current === flightId
+      if (!res.ok) {
+        if (!active) return
+        setConfirmDeleteSharedCred(false)
+        setSharedCredFeedback({ kind: 'err', text: `저장된 공용 토큰 삭제 실패: ${res.error.message}` })
+        return
+      }
+      if (res.value && typeof res.value === 'object' && res.value.ok === false) {
+        if (!active) return
+        setConfirmDeleteSharedCred(false)
+        const detail = typeof res.value.error === 'string' && res.value.error.trim()
+          ? res.value.error.trim()
+          : '서버가 요청을 완료하지 못했습니다.'
+        setSharedCredFeedback({ kind: 'err', text: `저장된 공용 토큰 삭제 실패: ${detail}` })
+        return
+      }
+      onMutated()
+      if (!active) return
+      setConfirmDeleteSharedCred(false)
+      setSharedAppToken('')
+      setSharedBotToken('')
+      setShowSharedCredForm(false)
+      setSharedCredFeedback({ kind: 'ok', text: '저장된 공용 Slack 봇 토큰 파일을 삭제했습니다.' })
+      pushShellToast('저장된 공용 Slack 봇 토큰을 삭제했습니다.', 'success')
+    } finally {
+      if (mountedRef.current && isEpochCurrent(startEpoch) && sharedCredFlightRef.current === flightId) {
+        sharedCredBusyRef.current = false
+        setSharedCredDeleting(false)
+      }
+    }
+  }
+
   const connectionStatus = slackConnectionSummary(row, keeperApps)
+  const sharedCredBadge = slackSharedCredentialBadgeOf(row)
+  const sharedTokenConfigured = isSharedTokenConfigured(row)
+  const sharedCredBusy = sharedCredSaving || sharedCredDeleting
+  const canSubmitSharedCred = !sharedCredBusy && sharedAppToken.trim() !== '' && sharedBotToken.trim() !== ''
+  let sharedSourceDesc = '공용 Slack 봇 토큰이 아직 등록되지 않았습니다.'
+  if (row.credential_source === 'file') {
+    sharedSourceDesc = '서버 전용 보호 파일(0600)에 저장된 공용 토큰을 사용 중입니다.'
+  } else if (row.credential_source === 'env') {
+    sharedSourceDesc = isPartialEnvSharedToken(row)
+      ? '환경변수에 xapp- 또는 xoxb- 중 하나만 설정되어 있습니다. 두 토큰을 모두 등록하면 보호 파일(0600)이 우선 적용됩니다.'
+      : '환경변수 공용 토큰을 사용 중입니다. 새 토큰을 등록하면 보호 파일(0600)이 우선 적용됩니다.'
+  } else if (sharedTokenConfigured) {
+    sharedSourceDesc = '설정된 공용 Slack 봇 토큰을 사용 중입니다.'
+  }
+  let sharedCredSubmitLabel = '공용 토큰 등록 · 즉시 적용'
+  if (sharedCredSaving) sharedCredSubmitLabel = '저장 중…'
+  else if (sharedTokenConfigured) sharedCredSubmitLabel = '공용 토큰 교체 · 즉시 적용'
   let copyButtonLabel = '앱 설정 템플릿 복사'
   if (copyState === 'copied') copyButtonLabel = '템플릿 복사됨'
   else if (copyState === 'failed') copyButtonLabel = '복사 실패'
@@ -1359,6 +1560,168 @@ export function SlackConnectorSection({
             <p className="conn-desc" data-testid="slack-mode-desc">
               공용 Slack 앱 1개를 두고 채널이나 워크스페이스 DM마다 담당 Keeper를 연결하는 방식입니다.
             </p>
+
+            <div className="conn-row" data-testid="slack-shared-credential-card">
+              <div className="conn-row-main">
+                <div className="conn-row-head">
+                  <strong>공용 Slack 봇 토큰</strong>
+                  <span
+                    className="kp-pill"
+                    data-testid="slack-shared-credential-pill"
+                    data-tone=${sharedCredBadge.tone ?? undefined}
+                  >
+                    ${sharedCredBadge.label}
+                  </span>
+                </div>
+                <span className="conn-muted">${sharedSourceDesc}</span>
+              </div>
+              ${canAdmin && sharedTokenConfigured && html`
+                <div className="conn-row-actions">
+                  <button
+                    type="button"
+                    className="btn-ghost btn-sm"
+                    data-testid="slack-shared-cred-toggle"
+                    aria-expanded=${showSharedCredForm}
+                    disabled=${sharedCredBusy}
+                    onClick=${() => {
+                      setShowSharedCredForm((prev) => {
+                        if (prev) {
+                          setSharedAppToken('')
+                          setSharedBotToken('')
+                        }
+                        return !prev
+                      })
+                      setConfirmDeleteSharedCred(false)
+                      setSharedCredFeedback(null)
+                    }}
+                  >
+                    ${showSharedCredForm ? '닫기' : '토큰 교체'}
+                  </button>
+                  ${row.credential_source === 'file' && html`
+                    <button
+                      type="button"
+                      className="btn-danger btn-sm"
+                      data-testid="slack-shared-cred-delete-btn"
+                      disabled=${sharedCredBusy}
+                      onClick=${() => {
+                        setConfirmDeleteSharedCred(true)
+                        setShowSharedCredForm(false)
+                        setSharedAppToken('')
+                        setSharedBotToken('')
+                        setSharedCredFeedback(null)
+                      }}
+                    >
+                      저장된 토큰 삭제
+                    </button>
+                  `}
+                </div>
+              `}
+            </div>
+
+            ${canAdmin && row.credential_source === 'file' && confirmDeleteSharedCred && html`
+              <div
+                className="conn-confirm-bar"
+                role="region"
+                aria-label="저장된 공용 Slack 봇 토큰 삭제 확인"
+                data-testid="slack-shared-cred-delete-confirm-bar"
+              >
+                <span className="conn-confirm-text">
+                  저장된 공용 Slack 봇 토큰 파일(0600)을 삭제합니다. 환경변수에 공용 토큰이 없으면 공용 봇 연결이 중단됩니다.
+                </span>
+                <div className="conn-row-actions">
+                  <button
+                    type="button"
+                    className="btn-danger btn-sm"
+                    data-testid="slack-shared-cred-delete-confirm"
+                    disabled=${sharedCredBusy}
+                    onClick=${() => void handleSharedCredentialsDelete()}
+                  >
+                    ${sharedCredDeleting ? '삭제 중…' : '삭제 확인'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-ghost btn-sm"
+                    data-testid="slack-shared-cred-delete-cancel"
+                    disabled=${sharedCredBusy}
+                    onClick=${() => {
+                      setConfirmDeleteSharedCred(false)
+                      setSharedCredFeedback(null)
+                    }}
+                  >
+                    취소
+                  </button>
+                </div>
+              </div>
+            `}
+
+            ${canAdmin && sharedCredFeedback !== null && html`
+              <div
+                role=${sharedCredFeedback.kind === 'err' ? 'alert' : 'status'}
+                className=${sharedCredFeedback.kind === 'err' ? 'ap-error' : 'conn-muted'}
+                data-testid="slack-shared-cred-feedback"
+              >
+                ${sharedCredFeedback.text}
+              </div>
+            `}
+
+            ${canAdmin && (!sharedTokenConfigured || showSharedCredForm) && html`
+              <form
+                className="conn-form"
+                data-testid="slack-shared-cred-form"
+                onSubmit=${(ev: SyntheticEvent) => void handleSharedCredentialsUpsert(ev)}
+              >
+                <div className="wka-h">
+                  <strong>${sharedTokenConfigured ? '공용 Slack 봇 토큰 교체' : '+ 공용 Slack 봇 토큰 등록'}</strong>
+                  <span className="conn-muted">토큰은 서버 전용 보호 파일(0600)에 저장되며 다시 표시되지 않습니다.</span>
+                </div>
+                <div className="conn-form-grid">
+                  <div className="conn-field">
+                    <label htmlFor=${`${idPrefix}-shared-xapp-token`}>앱 연결 토큰 (<code>xapp-...</code>)</label>
+                    <input
+                      id=${`${idPrefix}-shared-xapp-token`}
+                      type="password"
+                      autoComplete="new-password"
+                      className="ap-input mono"
+                      data-testid="slack-shared-app-token-input"
+                      placeholder="xapp-1-..."
+                      value=${sharedAppToken}
+                      disabled=${sharedCredBusy}
+                      onChange=${(ev: SyntheticEvent) =>
+                        setSharedAppToken((ev.currentTarget as HTMLInputElement).value)
+                      }
+                    />
+                    <small>Basic Information → App-Level Tokens</small>
+                  </div>
+                  <div className="conn-field">
+                    <label htmlFor=${`${idPrefix}-shared-xoxb-token`}>봇 토큰 (<code>xoxb-...</code>)</label>
+                    <input
+                      id=${`${idPrefix}-shared-xoxb-token`}
+                      type="password"
+                      autoComplete="new-password"
+                      className="ap-input mono"
+                      data-testid="slack-shared-bot-token-input"
+                      placeholder="xoxb-..."
+                      value=${sharedBotToken}
+                      disabled=${sharedCredBusy}
+                      onChange=${(ev: SyntheticEvent) =>
+                        setSharedBotToken((ev.currentTarget as HTMLInputElement).value)
+                      }
+                    />
+                    <small>OAuth & Permissions → Bot User OAuth Token</small>
+                  </div>
+                </div>
+                <div style=${FORM_SUBMIT_ROW_STYLE}>
+                  <button
+                    type="submit"
+                    className="btn-primary btn-sm"
+                    data-testid="slack-shared-cred-submit"
+                    disabled=${!canSubmitSharedCred}
+                  >
+                    ${sharedCredSubmitLabel}
+                  </button>
+                </div>
+              </form>
+            `}
 
             ${row.bindings.kind === 'unreadable' && html`
               <div role="alert" className="ap-error" data-testid="slack-bindings-unreadable">

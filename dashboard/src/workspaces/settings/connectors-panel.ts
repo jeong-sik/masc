@@ -24,8 +24,8 @@ import { html } from '../../lib/html'
 import { focusNavigationControl } from '../../lib/keyboard'
 import { ROUTE, settingsConnectorsPath } from '../../routes/paths'
 import { useStreamRefresh } from '../provider-credentials/stream-refresh'
-import { DiscordConnectorSection } from './connector-discord-section'
-import { SimpleConnectorSection } from './connector-simple-section'
+import { DiscordConnectorSection, isDiscordDisabled } from './connector-discord-section'
+import { isSimpleConnectorDisabled, SimpleConnectorSection } from './connector-simple-section'
 import { isSlackDisabled, SlackConnectorSection } from './connector-slack-section'
 import {
   fetchGateConnectorsApi,
@@ -129,6 +129,9 @@ function summarizeConnectorTile(
   }
 
   if (row.connector_id === 'discord') {
+    if (isDiscordDisabled(row)) {
+      return { id, displayName, tone: 'warn', meta: '설정에서 꺼짐', row }
+    }
     // Gateway connectivity does not imply that the connector can read its targets.
     if (row.bindings.kind === 'unreadable') {
       return { id, displayName, tone: 'warn', meta: '연결 목록 확인 필요', row }
@@ -140,9 +143,14 @@ function summarizeConnectorTile(
     const guildCount = row.gateway?.directory?.guild_count ?? 0
     const targetCount = row.targets?.length ?? row.bindings.rows.length
     const isConnected = row.status === 'connected'
+    const hasToken = row.credential_source === 'file' || row.credential_source === 'env'
+      ? true
+      : row.credential_source === 'none'
+        ? false
+        : Boolean(row.gateway?.bot_token_present ?? row.bot_token_present)
     const tone: ConnectorDotTone = isConnected
       ? 'ok'
-      : row.gateway?.bot_token_present || row.error.trim()
+      : hasToken || row.error.trim()
         ? 'warn'
         : 'idle'
 
@@ -151,7 +159,7 @@ function summarizeConnectorTile(
       meta = `서버 ${guildCount}곳 · 연결 ${targetCount}개`
     } else if (isConnected) {
       meta = `연결됨 · 연결 ${targetCount}개`
-    } else if (row.gateway && !row.gateway.bot_token_present) {
+    } else if (!hasToken) {
       meta = '봇 토큰 미설정'
     } else if (targetCount > 0) {
       meta = `끊김 · 연결 ${targetCount}개`
@@ -162,16 +170,25 @@ function summarizeConnectorTile(
   }
 
   if (row.connector_id === 'telegram') {
+    if (isSimpleConnectorDisabled(row)) {
+      return { id, displayName, tone: 'warn', meta: '설정에서 꺼짐', row }
+    }
     const bindCount = row.bindings.kind === 'read' ? row.bindings.rows.length : 0
     const healthyConnected = row.status === 'connected'
+    const hasToken = row.credential_source === 'file' || row.credential_source === 'env'
+      ? true
+      : row.credential_source === 'none'
+        ? false
+        : Boolean(row.bot_token_present)
     const trimmedError = row.error.trim()
     const isMissingTelegramToken =
       row.binding_store_read_ok
+      && !hasToken
       && (trimmedError === '' || /TELEGRAM_BOT_TOKEN.*not configured/i.test(trimmedError))
     const hasOperationalError = !row.binding_store_read_ok || (trimmedError !== '' && !isMissingTelegramToken)
     const tone: ConnectorDotTone = healthyConnected
       ? 'ok'
-      : hasOperationalError || row.connected || row.status === 'disconnected' || row.status === 'stale'
+      : hasOperationalError || hasToken || row.connected || row.status === 'disconnected' || row.status === 'stale'
         ? 'warn'
         : 'idle'
     const meta = healthyConnected
@@ -186,11 +203,16 @@ function summarizeConnectorTile(
             ? '응답 불가 · 확인 필요'
             : hasOperationalError
               ? '확인 필요'
-              : '봇 토큰 미설정'
+              : hasToken
+                ? '끊김'
+                : '봇 토큰 미설정'
     return { id, displayName, tone, meta, row }
   }
 
   if (row.connector_id === 'imessage') {
+    if (isSimpleConnectorDisabled(row)) {
+      return { id, displayName, tone: 'warn', meta: '설정에서 꺼짐', row }
+    }
     const bindCount = row.bindings.kind === 'read' ? row.bindings.rows.length : 0
     const healthyConnected = row.status === 'connected'
     const hasWarn = !healthyConnected
@@ -214,6 +236,10 @@ function summarizeConnectorTile(
               ? '권한·설정 확인 필요'
               : 'macOS 전용 · 꺼짐'
     return { id, displayName, tone, meta, row }
+  }
+
+  if (row.enabled === false) {
+    return { id, displayName, tone: 'warn', meta: '설정에서 꺼짐', row }
   }
 
   const bindCount = row.bindings.kind === 'read' ? row.bindings.rows.length : 0

@@ -52,6 +52,17 @@ const DirectMessagesRowSchema = object({
   keeper_name: NonBlankString,
 })
 
+const ConnectorCredentialSourceSchema = picklist(['file', 'env', 'none'])
+
+const ImessageConfigSchema = object({
+  reply_mode: string(),
+  poll_interval_sec: number(),
+  chat_db_path: string(),
+  self_chat_guid: string(),
+  self_chat_guid_configured: optional(boolean()),
+  cursor_path: string(),
+})
+
 const ConnectorRowSchema = object({
   connector_id: NonBlankString,
   display_name: NonBlankString,
@@ -60,6 +71,10 @@ const ConnectorRowSchema = object({
   connected: boolean(),
   error: string(),
   binding_store_read_ok: boolean(),
+  enabled: optional(boolean()),
+  bot_token_present: optional(boolean()),
+  credential_source: optional(ConnectorCredentialSourceSchema),
+  imessage_config: optional(ImessageConfigSchema),
 })
 
 const ReadBindingsSchema = object({ configured_bindings: array(ConnectorBindingSchema) })
@@ -81,8 +96,8 @@ const GatewayStateSchema = picklist([
 ])
 
 const GatewaySchema = object({
-  // Slack only: whether `[slack] enabled` is active in runtime config.
-  // Omitted for connectors without a toggle (Discord) or older servers.
+  // Whether `[<connector>] enabled` is active in runtime config (Slack, Discord).
+  // Omitted by older servers.
   enabled: optional(boolean()),
   gateway_state: GatewayStateSchema,
   bot_token_present: boolean(),
@@ -135,6 +150,8 @@ const ConnectorsEnvelopeSchema = object({
   connectors: array(record(string(), unknown())),
 })
 
+export type ConnectorCredentialSource = InferOutput<typeof ConnectorCredentialSourceSchema>
+export type ImessageConfig = InferOutput<typeof ImessageConfigSchema>
 export type GateConnectorBinding = InferOutput<typeof ConnectorBindingSchema>
 export type GateConnectorTarget = InferOutput<typeof ConnectorTargetSchema>
 export type GateConnectorDirectMessagesRow = InferOutput<typeof DirectMessagesRowSchema>

@@ -25,4 +25,7 @@ Extraction "patchbay_wake_laws.ml"
   progress_of
   Selection.order Selection.combine
   Delivery.cue Delivery.bound Delivery.plan Delivery.replay
-  Occurrence.accepts.
+  Occurrence.accepts
+  Cue.intake Cue.current Cue.marked Cue.notice Cue.arrival
+  Issuance.original
+  History.original History.queued.

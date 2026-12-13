@@ -92,3 +92,45 @@ module Occurrence :
  sig
   val accepts : ('a1 -> bool) -> ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 -> bool
  end
+
+module Cue :
+ sig
+  type 'r admission =
+  | Detached
+  | Attached of 'r
+  | Wrong_cable
+  | Wrong_schedule
+
+  val intake :
+    ('a2 -> 'a2 -> bool) -> ('a1 -> 'a2) -> ('a1 -> bool) -> bool -> bool ->
+    'a2 -> 'a1 option -> 'a1 admission
+
+  val current : ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 -> 'a1 -> bool
+
+  val marked : bool -> 'a1 option -> 'a1 option
+
+  val notice : bool -> (unit -> bool) -> 'a1 option -> 'a1 option
+
+  val arrival : 'a1 option -> 'a2 option -> 'a2 -> 'a2
+ end
+
+module Issuance :
+ sig
+  val original :
+    ('a1 -> bool) -> ('a1 -> 'a1 -> bool) -> bool -> bool -> 'a1 -> 'a1 ->
+    bool
+ end
+
+module History :
+ sig
+  type 'a evidence =
+  | Legacy
+  | Issued of 'a
+
+  val original : bool -> 'a1 option -> 'a1 evidence option
+
+  val queued :
+    ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> ('a3 -> 'a3 -> bool) ->
+    'a1 evidence -> 'a2 -> 'a3 -> 'a3 -> 'a1 option -> 'a2 -> 'a3 -> 'a3 ->
+    'a3 -> bool
+ end

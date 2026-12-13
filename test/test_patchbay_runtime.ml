@@ -460,6 +460,29 @@ let test_scheduled_cable_wakes () =
   let edited = {request with schedule_instance_id = "edited"; prior_instance_ids = [schedule_instance_id]} in
   Alcotest.(check (list string)) "a content edit retains the previous pending occurrence"
     ["current"; "shared"] (queued ~ledger:{state with schedules = [edited]} 300.);
+  (* Replacing an old system definition can keep its requester while
+     removing its routing receipt. Only a real prior dispatch names cables. *)
+  let rerouted keeper_name =
+    let payload = Schedule_domain.payload_of_yojson
+        (`Assoc ["kind", `String Schedule_supported_kinds.keeper_wake;
+                 "body", `Assoc ["keeper_name", `String keeper_name; "message", `String "now direct"]])
+      |> Result.get_ok in
+    { edited with payload; requested_by = {actor with kind=System};
+      source=System_request; edited_at=Some 350. } in
+  let direct = rerouted "alpha" in
+  let ledger = {state with schedules=[direct]} in
+  Alcotest.(check (list string)) "a new system definition keeps accepted earlier routes"
+    ["current"; "shared"] (queued ~ledger 300.);
+  let history_count ledger cable_id =
+    (Cable_wakes.wakes_of_state ~readable:(fun _ -> true) ledger ~patch_id:"p" ~cable_id ~limit:10).total in
+  Alcotest.(check int) "the old requester is no evidence" 0 (history_count ledger "spoof");
+  Alcotest.(check int) "the accepted dispatch is evidence" 1 (history_count ledger "current");
+  Alcotest.(check (list string)) "the edited request itself has no cable" []
+    (Cable_wakes.cable_requester_ids direct);
+  Alcotest.(check int) "unreadable prior dispatches have no visible history" 0
+    (Cable_wakes.wakes_of_state ~readable:(fun _ -> false) ledger ~patch_id:"p" ~cable_id:"current" ~limit:10).total;
+  Alcotest.(check int) "editing the target drops other recipients"
+    0 (history_count {state with schedules=[rerouted "beta"]} "current");
   (* The queue persisted before settlement and there is no time to retry. *)
   let expired = {request with status = Expired; expires_at = Some 401.} in
   let pending due_at =
@@ -540,6 +563,9 @@ let test_queued_wakes_follow_the_keeper_queue () =
   in
   let cable c = Patchbay_runtime.wake_requester_id ~patch_id:"p" ~cable_id:c in
   let waiting = request ~schedule_id:"s-waiting" ~requester:(cable "c") ~keeper:"alpha" () in
+  let edited = { waiting with schedule_instance_id = "edited"; edited_at = Some 1_700_000_101. } in
+  Alcotest.(check (list string)) "an edited definition cannot reuse the old requester" []
+    (Cable_wakes.cable_requester_ids edited);
   let longer = request ~schedule_id:"s-longer" ~requester:(cable "c2") ~keeper:"alpha" () in
   let taken = request ~schedule_id:"s-taken" ~requester:(cable "c") ~keeper:"alpha" () in
   let withdrawn =
@@ -560,13 +586,14 @@ let test_queued_wakes_follow_the_keeper_queue () =
   let ledger : Schedule_store.state =
     { version = 1
     ; updated_at = 0.0
-    ; schedules = [ waiting; longer; taken; withdrawn; unsaved; by_person; unread ]
+    ; schedules = [ waiting; edited; longer; taken; withdrawn; unsaved; by_person; unread ]
     ; wakes = []
     }
   in
   let alpha_queue =
     List.fold_left Keeper_event_queue.enqueue Keeper_event_queue.empty
       [ pending waiting ~arrived_at:1_700_000_200.0
+      ; pending edited ~arrived_at:1_700_000_050.0
       ; pending longer ~arrived_at:1_700_000_100.0
         (* The same public id under another instance is not [taken]'s wake. *)
       ; pending taken ~instance:"another-instance" ~arrived_at:1_700_000_300.0
@@ -847,11 +874,6 @@ let enqueue_causal_schedule ~base_path ~keeper_name (request : Schedule_domain.s
     | Stimulus_storage_error detail -> Alcotest.fail detail
 
 
-(* Four events reach the Keeper before it turns. None of them makes a turn or
-   a schedule. The one next turn carries all four, in arrival order, and a
-   turn that did its work consumes them as it finishes. The settle runs on the
-   finishing turn's fiber, so it needs no patchbay routing running: this test
-   sets no root switch. *)
 let test_steer_is_a_property_of_the_selected_output () =
   let module Arrived = Masc.Keeper_arrived_stimuli in
   let module Q = Keeper_event_queue in
@@ -873,25 +895,79 @@ let test_steer_is_a_property_of_the_selected_output () =
   Alcotest.(check int) "one durable request per recipient" 2 (List.length requests);
   let find name = List.find (fun request ->
       Schedule_payload_projection.wake_keeper_name request = Some name) requests in
-  let stimulus (request : Schedule_domain.schedule_request) =
+  let intake ?deadline (request : Schedule_domain.schedule_request) =
+    let due_at = Option.value deadline ~default:request.due_at in
     let occurrence_id = Schedule_occurrence_id.make
         ~schedule_id:request.schedule_id ~schedule_instance_id:request.schedule_instance_id
-        ~due_at:request.due_at ~payload_digest:(Schedule_domain.payload_digest request.payload)
+        ~due_at ~payload_digest:(Schedule_domain.payload_digest request.payload)
       |> Schedule_occurrence_id.to_string in
-    let _, row = Masc.Keeper_schedule_input.for_occurrence ~request ~occurrence_id
-        ~due_at:request.due_at ~arrived_at:(t0 +. 0.5) |> Result.get_ok in
+    Masc.Keeper_schedule_input.for_occurrence ~request ~occurrence_id ~due_at ~arrived_at:(t0 +. 0.5)
+  in
+  let stimulus request =
+    let _, row = Result.get_ok (intake request) in
     Q.stimulus_to_yojson row |> Q.stimulus_of_yojson |> Result.get_ok
   in
   let mode row = Arrived.inbound_mode_of_stimulus row |> Arrived.inbound_queue_mode_to_string in
   let host = find "host" in
   Alcotest.(check (float 0.001)) "due immediately" t0 host.due_at;
-  Alcotest.(check string) "a routed cue survives queue recovery" "steer" (mode (stimulus host));
+  let row = stimulus host in
+  Alcotest.(check string) "a routed cue survives queue recovery" "steer" (mode row);
+  let queued rows =
+    let read_queue _ = Ok (List.fold_left Q.enqueue Q.empty rows) in
+    let ledger = Result.get_ok (Schedule_store.read_state_result config) in
+    let result = Queued_wakes.queued_of_state ~readable:(fun _ -> true)
+        ~cables:["live", "host"] ~read_queue ledger in
+    List.map (fun (w : Queued_wakes.queued_wake) -> w.queued_at) result.queued in
+  let check = Alcotest.(check (list (float 0.))) in
+  check "the original queued cue belongs to its cable" [row.arrived_at] (queued [row]);
+  let old = { row with post_id = "different"; arrived_at = t0 -. 30. } in
+  check "a stale post is not a pending wake" [] (queued [old]);
+  check "an earlier stale post cannot move the pending time" [row.arrived_at] (queued [old; row]);
+  let wake = Option.get (Q.scheduled_wake row) in
+  let changed (w : Q.scheduled_wake) =
+    let occurrence_id = Schedule_occurrence_id.make ~schedule_id:w.schedule_id
+        ~schedule_instance_id:w.schedule_instance_id ~due_at:w.due_at ~payload_digest:w.payload_digest
+      |> Schedule_occurrence_id.to_string in
+    {row with post_id=occurrence_id; payload=Q.Schedule_due {w with occurrence_id}} in
+  check "a different receipt" [] (queued [changed {wake with patchbay=None}]);
+  check "even a consistent ID must use the original digest" []
+    (queued [changed {wake with payload_digest="replaced"}]);
+  check "even a consistent ID must use the original deadline" []
+    (queued [changed {wake with due_at=t0 +. 1.}]);
+  Alcotest.(check bool) "intake cannot move a cue to a different occurrence" true
+    (Result.is_error (intake ~deadline:(t0 +. 1.) host));
   let normal = stimulus (find "producer") in
   Alcotest.(check string) "immediate priority alone remains a follow-up" "follow_up"
     (mode { normal with urgency = Q.Immediate });
-  Alcotest.(check string) "a copied operator payload has no cable authority" "follow_up"
-    (mode (stimulus { host with source = Operator_request }))
+  let external_copy request =
+    Alcotest.(check string) "a copied external payload has no cable authority" "follow_up"
+      (mode (stimulus request));
+    Alcotest.(check (list string)) "no cable attributed in history" []
+      (Cable_wakes.cable_requester_ids request)
+  in
+  List.iter external_copy
+    [ { host with source = Operator_request }; { host with source = Automated_request };
+      { host with requested_by = { host.requested_by with kind = Human_operator } };
+      { host with requested_by = { host.requested_by with kind = Automated_actor } } ];
+  let conflict label request =
+    Alcotest.(check bool) label true (Result.is_error (intake request));
+    Alcotest.(check (list string)) "history refuses the same conflicting receipt" []
+      (Cable_wakes.cable_requester_ids request)
+  in
+  Alcotest.(check (list string)) "the original cable is attributed" [host.requested_by.id]
+    (Cable_wakes.cable_requester_ids host);
+  conflict "a different cable" { host with requested_by = (find "producer").requested_by };
+  conflict "the same requester under a different schedule"
+    { host with schedule_id = (find "producer").schedule_id };
+  conflict "a delayed cue inside the same due second" { host with due_at = host.due_at +. 0.125 };
+  conflict "a recurring request cannot replay one cue"
+    { host with recurrence = Interval {interval_sec = 60} }
 
+(* Four events reach the Keeper before it turns. None of them makes a turn or
+   a schedule. The one next turn carries all four, in arrival order, and a
+   turn that did its work consumes them as it finishes. The settle runs on the
+   finishing turn's fiber, so it needs no patchbay routing running: this test
+   sets no root switch. *)
 let test_carry_receipts_ride_one_turn () =
   with_workspace @@ fun ~base_path:_ ~config_root ~config ->
   write_carry_patch ~config_root ~name:"carry" [ task_carry_cable ];

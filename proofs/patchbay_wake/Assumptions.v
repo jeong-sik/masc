@@ -44,3 +44,16 @@ Print Assumptions Delivery.plan_replays.
 Print Assumptions Delivery.stable_tick.
 Print Assumptions Occurrence.window_iff.
 Print Assumptions Occurrence.selected_in_window.
+Print Assumptions Cue.attached_iff.
+Print Assumptions Cue.foreign_detached.
+Print Assumptions Cue.system_conflict.
+Print Assumptions Cue.current_iff.
+Print Assumptions Cue.notice_iff.
+Print Assumptions Cue.arrival_changed.
+Print Assumptions Cue.visible_origin.
+Print Assumptions Issuance.original_iff.
+Print Assumptions Issuance.steering_handoff.
+Print Assumptions History.legacy_iff.
+Print Assumptions History.issued_iff.
+Print Assumptions History.queued_iff.
+Print Assumptions History.observed_receipt.

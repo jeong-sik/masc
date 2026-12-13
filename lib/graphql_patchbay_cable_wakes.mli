@@ -37,17 +37,19 @@ type outcome =
 val cable_requester_ids : Schedule_domain.schedule_request -> string list
 (** Requester IDs for a system wake. A receipt must belong to the
     system schedule's actual primary requester. Each contributing cable shares
-    the schedule. A system request without a receipt names only its requester. *)
+    the schedule. Only an unedited legacy request without a receipt can name
+    its requester without routing evidence. *)
 
 type contribution =
-  | System_wake
+  | System_wake of Patchbay_engine.wake_receipt Patchbay_wake_laws.History.evidence
   | Scheduled_occurrences of { ids : string list; latest : wake }
 
 val contributors :
   readable:(Schedule_domain.schedule_request -> bool) ->
   Schedule_store.state -> Schedule_domain.schedule_request -> (string * contribution) list
 (** Each contributing cable's requester ID once. [System_wake] matches a
-    pending wake of the same schedule instance. [Scheduled_occurrences] lists
+    pending wake of the same schedule instance with the same evidence. An
+    issued wake also needs the exact occurrence. [Scheduled_occurrences] lists
     only the occurrence IDs whose accepted dispatch named that cable. [latest]
     describes the most recent accepted occurrence on this cable. *)
 

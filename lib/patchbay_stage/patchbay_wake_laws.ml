@@ -156,22 +156,22 @@ module Selection =
 
   (** val outranks : wake_mode -> wake_mode -> bool **)
 
-  let outranks incoming current =
+  let outranks incoming current0 =
     match incoming with
     | Wake_steer ->
-      (match current with
+      (match current0 with
        | Wake_steer -> false
        | Wake_now -> true
        | Wake_at_tick -> true
        | Wake_carry -> true)
     | Wake_now ->
-      (match current with
+      (match current0 with
        | Wake_steer -> false
        | Wake_now -> false
        | Wake_at_tick -> true
        | Wake_carry -> true)
     | Wake_at_tick ->
-      (match current with
+      (match current0 with
        | Wake_steer -> false
        | Wake_now -> false
        | Wake_at_tick -> false
@@ -274,4 +274,95 @@ module Occurrence =
 
   let accepts valid no_later start wake =
     (&&) ((&&) (valid start) (valid wake)) (no_later start wake)
+ end
+
+module Cue =
+ struct
+  type 'r admission =
+  | Detached
+  | Attached of 'r
+  | Wrong_cable
+  | Wrong_schedule
+
+  (** val intake :
+      ('a2 -> 'a2 -> bool) -> ('a1 -> 'a2) -> ('a1 -> bool) -> bool -> bool
+      -> 'a2 -> 'a1 option -> 'a1 admission **)
+
+  let intake same primary matches system actor requester raw =
+    if (&&) system actor
+    then (match raw with
+          | Some row ->
+            if same requester (primary row)
+            then if matches row then Attached row else Wrong_schedule
+            else Wrong_cable
+          | None -> Detached)
+    else Detached
+
+  (** val current : ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 -> 'a1 -> bool **)
+
+  let current same post recorded expected =
+    (&&) (same post recorded) (same recorded expected)
+
+  (** val marked : bool -> 'a1 option -> 'a1 option **)
+
+  let marked steer committed =
+    if steer then committed else None
+
+  (** val notice : bool -> (unit -> bool) -> 'a1 option -> 'a1 option **)
+
+  let notice immediate exact = function
+  | Some o -> if (&&) immediate (exact ()) then Some o else None
+  | None -> None
+
+  (** val arrival : 'a1 option -> 'a2 option -> 'a2 -> 'a2 **)
+
+  let arrival cue0 observed original0 =
+    match cue0 with
+    | Some _ -> (match observed with
+                 | Some t -> t
+                 | None -> original0)
+    | None -> original0
+ end
+
+module Issuance =
+ struct
+  (** val original :
+      ('a1 -> bool) -> ('a1 -> 'a1 -> bool) -> bool -> bool -> 'a1 -> 'a1 ->
+      bool **)
+
+  let original valid same once matched planned due =
+    (&&) ((&&) ((&&) ((&&) once matched) (valid planned)) (valid due))
+      (same planned due)
+ end
+
+module History =
+ struct
+  type 'a evidence =
+  | Legacy
+  | Issued of 'a
+
+  (** val original : bool -> 'a1 option -> 'a1 evidence option **)
+
+  let original edited = function
+  | Some row -> Some (Issued row)
+  | None -> if edited then None else Some Legacy
+
+  (** val queued :
+      ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> ('a3 -> 'a3 -> bool) ->
+      'a1 evidence -> 'a2 -> 'a3 -> 'a3 -> 'a1 option -> 'a2 -> 'a3 -> 'a3 ->
+      'a3 -> bool **)
+
+  let queued same_receipt same_time same_id origin due digest expected row at_time payload post occurrence =
+    match origin with
+    | Legacy -> (match row with
+                 | Some _ -> false
+                 | None -> true)
+    | Issued r ->
+      (match row with
+       | Some x ->
+         (&&)
+           ((&&) ((&&) (same_time due at_time) (same_id digest payload))
+             (Cue.current same_id post occurrence expected))
+           (same_receipt r x)
+       | None -> false)
  end

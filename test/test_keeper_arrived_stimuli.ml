@@ -505,13 +505,17 @@ let test_backdated_schedule_arriving_during_a_turn () =
     let receipt : Patchbay_engine.wake_receipt =
       { primary = { ref_patch_id = "live"; ref_cable_id = "return" };
         steer; event; also_via = []; active_via = [] } in
+    let schedule_id = "one" and schedule_instance_id = "request-1" and due_at = 990. in
+    let payload_digest = "digest" in
+    let occurrence_id = Schedule_occurrence_id.make ~schedule_id ~schedule_instance_id ~due_at ~payload_digest
+      |> Schedule_occurrence_id.to_string in
     let wake : Queue.scheduled_wake =
-      { occurrence_id = "post-1"; schedule_id = "one"; schedule_instance_id = "request-1";
-        due_at = 990.; title = None; message = "Do not copy the body"; result_delivery = None;
-        patchbay = Some receipt; payload_digest = "digest" } in
+      { occurrence_id; schedule_id; schedule_instance_id; due_at;
+        title = None; message = "Do not copy the body"; result_delivery = None;
+        patchbay = Some receipt; payload_digest } in
     let row = payload_selection ~arrival:1L ~arrived_at:990. ~urgency:Queue.Immediate
         (Queue.Schedule_due wake) in
-    { row with first_admitted_at = admitted_at }
+    { row with first_admitted_at = admitted_at; source = { row.source with post_id = occurrence_id } }
   in
   let tracker = Arrived.create_tracker ~run_started_at in
   let quiet row = Alcotest.check int64_list "old or ordinary work" [] (arrivals (Arrived.next tracker [row])) in
@@ -519,6 +523,21 @@ let test_backdated_schedule_arriving_during_a_turn () =
   quiet (selection ~steer:true ~admitted_at:(Some run_started_at));
   quiet (selection ~steer:false ~admitted_at:(Some 1002.));
   let row = selection ~steer:true ~admitted_at:(Some 1002.) in
+  let wake = Option.get (Queue.scheduled_wake row.source) in
+  let stale ?(post_id=row.source.post_id) ?(urgency=Queue.Immediate) wake =
+    let source = { row.source with post_id; urgency; payload = Queue.Schedule_due wake } in
+    Alcotest.(check string) "unverified cue remains a scheduled follow-up" "follow_up"
+      (Arrived.inbound_mode_of_stimulus source |> Arrived.inbound_queue_mode_to_string);
+    quiet { row with source } in
+  stale ~post_id:"another post" wake;
+  stale ~post_id:"" { wake with occurrence_id = "" };
+  stale ~post_id:"copied" { wake with occurrence_id = "copied" };
+  stale { wake with schedule_id = "two" };
+  stale { wake with schedule_instance_id = "request-2" };
+  stale { wake with due_at = 991. };
+  stale { wake with payload_digest = "edited" };
+  stale ~urgency:Queue.Normal wake;
+  stale ~urgency:Queue.Low wake;
   let round = Arrived.next tracker [row] in
   Alcotest.check int64_list "queued after this turn began" [1L] (arrivals round);
   let cue = List.hd round.listed in

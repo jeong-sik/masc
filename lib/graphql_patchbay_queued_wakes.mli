@@ -7,6 +7,10 @@
     patches' cables that are still in the queue of the Keeper they name, at the
     time of the call. The Keeper's queue determines whether the wake is pending.
 
+    For a system-issued receipt the matching queue row has to carry that
+    receipt, deadline, payload digest and both occurrence IDs. A legacy request
+    with no receipt matches an unmarked row only before a definition edit.
+
     An enqueue may survive an interrupted or retryable dispatch whose
     schedule expires before another attempt. For that exact occurrence the
     queue's routing receipt identifies the cables. The wake remains pending

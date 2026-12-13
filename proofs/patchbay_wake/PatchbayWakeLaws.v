@@ -12,6 +12,11 @@
       wake and retain secondary contributors including passive carries.
     - [Delivery.plan], [Delivery.bound], [Delivery.cue] and [Delivery.replay]:
       plan the deadline and recover each Keeper offer from the frozen row.
+    - [Occurrence.accepts] checks the scheduled window. [Issuance.original]
+      and [Cue.intake] check receipt attachment. [Cue.current], [Cue.marked],
+      [Cue.notice] and [Cue.arrival] govern the active-turn preview.
+    - [History.original] and [History.queued] distinguish legacy system
+      requests, edited definitions and exact issued queue rows.
     - [hold_update_of], [pending_after], and [progress_of]: transition and
       content-comparison functions for the abstract model below. Extraction
       does not establish that the engine uses these helpers to update its
@@ -1408,3 +1413,228 @@ Proof.
 Qed.
 End Window.
 End Occurrence.
+
+(** A schedule receipt is attached at intake. A pending occurrence can be
+    displayed during an active turn, but the display never acknowledges it. *)
+Module Cue.
+Inductive admission (R : Type) :=
+| Detached
+| Attached (row : R)
+| Wrong_cable
+| Wrong_schedule.
+Arguments Detached {R}.
+Arguments Attached {R} _.
+Arguments Wrong_cable {R}.
+Arguments Wrong_schedule {R}.
+
+Section Request.
+Context {R I : Type}.
+Variable same : I -> I -> bool.
+Variable primary : R -> I.
+Variable matches : R -> bool.
+
+Definition intake (system actor : bool) (requester : I) (raw : option R) :=
+  if system && actor then
+    match raw with
+    | None => Detached
+    | Some row =>
+        if same requester (primary row) then
+          if matches row then Attached row else Wrong_schedule
+        else Wrong_cable
+    end
+  else Detached.
+
+Theorem attached_iff system actor requester raw row :
+  intake system actor requester raw = Attached row <->
+  system = true /\ actor = true /\ raw = Some row /\
+  same requester (primary row) = true /\ matches row = true.
+Proof.
+  unfold intake. destruct system, actor, raw as [r|]; cbn; try intuition congruence.
+  destruct (same requester (primary r)) eqn:?, (matches r) eqn:?; intuition congruence.
+Qed.
+
+Theorem foreign_detached requester raw :
+  intake false true requester raw = Detached /\
+  intake true false requester raw = Detached /\
+  intake false false requester raw = Detached.
+Proof. repeat split. Qed.
+
+Theorem system_conflict requester row :
+  (intake true true requester (Some row) = Wrong_cable <->
+    same requester (primary row) = false) /\
+  (intake true true requester (Some row) = Wrong_schedule <->
+    same requester (primary row) = true /\ matches row = false).
+Proof.
+  unfold intake. cbn. destruct (same requester (primary row)), (matches row);
+    intuition congruence.
+Qed.
+End Request.
+
+Definition current {I : Type} (same : I -> I -> bool) (post recorded expected : I) :=
+  same post recorded && same recorded expected.
+
+Theorem current_iff {I} (same : I -> I -> bool) post recorded expected :
+  (forall a b, same a b = true <-> a = b) ->
+  (current same post recorded expected = true <->
+    post = expected /\ recorded = expected).
+Proof.
+  intros E. unfold current. rewrite andb_true_iff, E, E. intuition congruence.
+Qed.
+
+Definition marked {A : Type} (steer : bool) (committed : option A) :=
+  if steer then committed else None.
+
+(** Hash the occurrence only when a cue could actually be shown. *)
+Definition notice {A : Type} (immediate : bool) (exact : unit -> bool) (output : option A) :=
+  match output with
+  | Some o => if immediate && exact tt then Some o else None
+  | None => None
+  end.
+
+Theorem notice_iff {A} immediate exact steer (event : option A) output :
+  notice immediate exact (marked steer event) = Some output <->
+  immediate = true /\ exact tt = true /\ steer = true /\ event = Some output.
+Proof.
+  destruct immediate, steer, event; cbn [notice marked];
+    destruct (exact tt); cbn; intuition congruence.
+Qed.
+
+Definition arrival {A T : Type} (cue : option A) (observed : option T) (original : T) :=
+  match cue, observed with
+  | Some _, Some t => t
+  | None, _ | Some _, None => original
+  end.
+
+Theorem arrival_changed {A T} (cue : option A) (observed : option T) original :
+  arrival cue observed original <> original <->
+  exists o t, cue = Some o /\ observed = Some t /\ t <> original.
+Proof.
+  destruct cue as [o|], observed as [t|]; cbn [arrival].
+  - split; [intros H; exists o, t; auto | intros [x [y [H [G N]]]]; congruence].
+  - split; [congruence|intros [x [y [H [G N]]]]; congruence].
+  - split; [congruence|intros [x [y [H [G N]]]]; congruence].
+  - split; [congruence|intros [x [y [H [G N]]]]; congruence].
+Qed.
+
+(** Chain the handoff marker and intake to what a running turn sees.
+    The queue adapter must preserve the attached row and its marker. *)
+Theorem visible_origin {T R I A} (finite : T -> bool) same leq mode direct active now due t steer
+    (id_eq : I -> I -> bool) primary matches system actor requester raw (row : R)
+    immediate exact (event : option A) output :
+  Delivery.replay finite same leq mode direct active now due = Some (Delivery.Scheduled t steer) ->
+  intake id_eq primary matches system actor requester raw = Attached row ->
+  notice immediate exact (marked steer event) = Some output ->
+  mode = Wake_steer /\ direct = true /\ same now t = true /\
+  system = true /\ actor = true /\ raw = Some row /\
+  id_eq requester (primary row) = true /\ matches row = true /\
+  immediate = true /\ exact tt = true /\ event = Some output.
+Proof.
+  intros plan request cue.
+  apply attached_iff in request. apply notice_iff in cue.
+  destruct cue as [H [E [-> F]]]. apply Delivery.steer_bound in plan. tauto.
+Qed.
+End Cue.
+
+(** The stable wake schedule ID uses the due second. The original subsecond
+    plan time still matters when the request claims a steering cue. *)
+Module Issuance.
+Section Identity.
+Context {T : Type}.
+Variable valid : T -> bool.
+Variable same : T -> T -> bool.
+
+Definition original (once matched : bool) (planned due : T) :=
+  once && matched && valid planned && valid due && same planned due.
+
+Theorem original_iff once matched planned due :
+  original once matched planned due = true <->
+  once = true /\ matched = true /\ valid planned = true /\ valid due = true /\
+  same planned due = true.
+Proof. unfold original. rewrite !andb_true_iff. tauto. Qed.
+
+Theorem steering_handoff no_later mode direct active planned due :
+  Delivery.replay valid same no_later mode direct active planned (Some due) =
+    Some (Delivery.Scheduled due true) ->
+  original true true planned due = true.
+Proof.
+  intros H. apply original_iff. apply Delivery.scheduled_iff in H.
+  destruct mode; cbn [Delivery.cue] in *; intuition congruence.
+Qed.
+End Identity.
+End Issuance.
+
+(** Cable history has to distinguish the absence of a receipt on a legacy
+    request from the absence of routing evidence after an edit. *)
+Module History.
+Inductive evidence (A : Type) :=
+| Legacy
+| Issued (receipt : A).
+Arguments Legacy {A}.
+Arguments Issued {A} _.
+
+Definition original {A : Type} (edited : bool) (receipt : option A) :=
+  match receipt with
+  | Some row => Some (Issued row)
+  | None => if edited then None else Some Legacy
+  end.
+
+Theorem legacy_iff {A} edited (receipt : option A) :
+  original edited receipt = Some Legacy <-> edited = false /\ receipt = None.
+Proof. destruct edited, receipt; cbn; intuition congruence. Qed.
+
+Theorem issued_iff {A} edited (receipt : option A) row :
+  original edited receipt = Some (Issued row) <-> receipt = Some row.
+Proof. destruct edited, receipt; cbn; intuition congruence. Qed.
+
+Section Match.
+Context {R T I : Type}.
+Variable same_receipt : R -> R -> bool.
+Variable same_time : T -> T -> bool.
+Variable same_id : I -> I -> bool.
+
+(** Same-instance candidates only. A legacy schedule has no original routing
+    receipt and cannot vouch for an attached one. For an issued wake, compare
+    with the schedule's digest and deadline as well as both occurrence IDs. *)
+Definition queued (origin : evidence R) (due : T) (digest expected : I)
+    (row : option R) (at_time : T) (payload post occurrence : I) :=
+  match origin, row with
+  | Legacy, None => true
+  | Issued r, Some x =>
+      same_time due at_time && same_id digest payload &&
+      Cue.current same_id post occurrence expected && same_receipt r x
+  | Legacy, Some _ | Issued _, None => false
+  end.
+
+Hypothesis receipt_eq : forall x y, same_receipt x y = true <-> x = y.
+Hypothesis time_eq : forall x y, same_time x y = true <-> x = y.
+Hypothesis id_eq : forall x y, same_id x y = true <-> x = y.
+
+Theorem queued_iff origin due digest expected row at_time payload post occurrence :
+  queued origin due digest expected row at_time payload post occurrence = true <->
+  (origin = Legacy /\ row = None) \/
+  (exists r, origin = Issued r /\ row = Some r /\
+    due = at_time /\ digest = payload /\ post = expected /\ occurrence = expected).
+Proof.
+  destruct origin as [|r], row as [x|]; cbn [queued].
+  - split; [discriminate|intros [[_ H]|[? [H _]]]; discriminate].
+  - intuition.
+  - rewrite !andb_true_iff, time_eq, id_eq, receipt_eq, Cue.current_iff by assumption.
+    split.
+    + intros [[[D G] [P O]] E]. right. exists r. intuition congruence.
+    + intros [[H _]|[y [H [J Remainder]]]]; [discriminate|].
+      intuition congruence.
+  - split; [discriminate|intros [[H _]|[? [_ [H _]]]]; discriminate].
+Qed.
+
+Theorem observed_receipt edited receipt origin due digest expected row at_time payload post occurrence :
+  original edited receipt = Some origin ->
+  queued origin due digest expected row at_time payload post occurrence = true ->
+  row = receipt /\ (edited = true -> exists r, row = Some r).
+Proof.
+  intros O Q. apply queued_iff in Q.
+  destruct Q as [[-> ->]|[r [-> [-> _]]]].
+  - apply legacy_iff in O. intuition congruence.
+  - apply issued_iff in O. split; [congruence | intros _; exists r; reflexivity].
+Qed.
+End Match.
+End History.

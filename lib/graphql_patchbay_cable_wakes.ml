@@ -26,20 +26,28 @@ let newest_first (a : wake) (b : wake) =
 let requester_id (cable : Patchbay_engine.cable_ref) =
   Patchbay_runtime.wake_requester_id ~patch_id:cable.ref_patch_id ~cable_id:cable.ref_cable_id
 
-let cable_requester_ids (request : Schedule_domain.schedule_request) =
+type contribution =
+  | System_wake of Patchbay_engine.wake_receipt Patchbay_wake_laws.History.evidence
+  | Scheduled_occurrences of { ids : string list; latest : wake }
+
+let system_contributors ~prior (request : Schedule_domain.schedule_request) =
+  let module H = Patchbay_wake_laws.History in
   match request.source, request.requested_by.kind with
   | Schedule_domain.System_request, System ->
-      (match Schedule_payload_projection.patchbay_wake_receipt request with
-       | Ok None -> [request.requested_by.id]
-       | Ok (Some receipt) when String.equal request.requested_by.id (requester_id receipt.primary) ->
-           List.map requester_id (receipt.primary :: receipt.also_via)
-       | Ok (Some _) | Error _ -> [])
+      let edited = Option.is_some request.edited_at || request.prior_instance_ids <> [] in
+      (match Keeper_schedule_input.original_receipt request with
+       | Error _ -> []
+       | Ok receipt ->
+           match H.original edited receipt with
+           | Some H.Legacy -> [request.requested_by.id, System_wake H.Legacy]
+           | Some (H.Issued receipt as origin) ->
+               List.map (fun cable -> requester_id cable, System_wake origin)
+                 (receipt.primary :: receipt.also_via)
+           | None -> Lazy.force prior)
   | (Operator_request | Automated_request), _
   | System_request, (Human_operator | Automated_actor) -> []
 
-type contribution =
-  | System_wake
-  | Scheduled_occurrences of { ids : string list; latest : wake }
+let cable_requester_ids request = List.map fst (system_contributors ~prior:(lazy []) request)
 
 module String_map = Map.Make (String)
 
@@ -97,9 +105,11 @@ let contributors ~readable state (request : Schedule_domain.schedule_request) =
       else []
   | Ok (Queue_route | Receipt_route _) ->
       match request.source, request.requested_by.kind, request.prior_instance_ids with
-      | System_request, System, _ ->
+      | System_request, System, prior ->
+          (* A definition edit keeps the system actor. Earlier accepted
+             Patchbay occurrences still belong to the same Keeper. *)
           if readable request then
-            List.map (fun id -> id, System_wake) (cable_requester_ids request)
+            system_contributors ~prior:(lazy (scheduled_contributors state request prior)) request
           else []
       | (Operator_request | Automated_request), _, (_ :: _ as prior) ->
           if readable request then scheduled_contributors state request prior else []
@@ -114,7 +124,7 @@ let wakes_of_state ~readable (state : Schedule_store.state) ~patch_id ~cable_id 
         match List.assoc_opt requester (contributors ~readable state request) with
         | None -> None
         | Some (Scheduled_occurrences { latest; _ }) -> Some latest
-        | Some System_wake ->
+        | Some (System_wake _) ->
           Some
             { schedule_id = request.schedule_id
             ; keeper_name = Schedule_payload_projection.wake_keeper_name request

@@ -55,23 +55,26 @@ let arrivals_by_instance (queue : Keeper_event_queue.t) =
     Instance_map.empty
     (Keeper_event_queue.to_list queue)
 
-let exact_occurrence (stimulus : Keeper_event_queue.stimulus)
-    (wake : Keeper_event_queue.scheduled_wake) =
-  String.equal stimulus.post_id wake.occurrence_id
-  && String.equal wake.occurrence_id
-       (Schedule_occurrence_id.make ~schedule_id:wake.schedule_id
-          ~schedule_instance_id:wake.schedule_instance_id ~due_at:wake.due_at
-          ~payload_digest:wake.payload_digest |> Schedule_occurrence_id.to_string)
+let issued_occurrence (request : Schedule_domain.schedule_request) =
+  let digest = Schedule_domain.payload_digest request.payload in
+  let expected = Schedule_occurrence_id.make ~schedule_id:request.schedule_id
+      ~schedule_instance_id:request.schedule_instance_id ~due_at:request.due_at
+      ~payload_digest:digest |> Schedule_occurrence_id.to_string in
+  request.due_at, digest, expected
 
-let queued_at_for (source : Graphql_patchbay_cable_wakes.contribution) arrivals =
+let queued_at_for ~issued (source : Graphql_patchbay_cable_wakes.contribution) arrivals =
   List.fold_left
     (fun earliest ((stimulus : Keeper_event_queue.stimulus),
                    (wake : Keeper_event_queue.scheduled_wake)) ->
       let matches =
         match source with
-        | System_wake -> true
+        | System_wake evidence ->
+            let due, digest, expected = Lazy.force issued in
+            Patchbay_wake_laws.History.queued ( = ) Float.equal String.equal
+              evidence due digest expected wake.patchbay wake.due_at wake.payload_digest
+              stimulus.post_id wake.occurrence_id
         | Scheduled_occurrences { ids; _ } ->
-            List.mem wake.occurrence_id ids && exact_occurrence stimulus wake
+            List.mem wake.occurrence_id ids && Keeper_stimulus_wake_policy.exact_occurrence stimulus wake
       in
       if matches then
         Some (Float.min stimulus.arrived_at (Option.value earliest ~default:stimulus.arrived_at))
@@ -126,7 +129,7 @@ let add_unsettled_arrivals (occurrence_id, event) arrivals by_cable =
       match wake.patchbay with
       | Some receipt when receipt.event = event
           && String.equal wake.occurrence_id occurrence_id
-          && exact_occurrence stimulus wake ->
+          && Keeper_stimulus_wake_policy.exact_occurrence stimulus wake ->
           List.fold_left (fun times (ref_ : Patchbay_engine.cable_ref) ->
             let id = Patchbay_runtime.wake_requester_id
                 ~patch_id:ref_.ref_patch_id ~cable_id:ref_.ref_cable_id in
@@ -181,12 +184,13 @@ let queued_of_state ~readable ~cables ~read_queue (state : Schedule_store.state)
             Instance_map.find_opt (request.schedule_id, instance) by_instance
             |> Option.value ~default:[] in
           let current = arrivals request.schedule_instance_id in
+          let issued = lazy (issued_occurrence request) in
           let retained = lazy (current @ List.concat_map arrivals request.prior_instance_ids) in
           let times = List.fold_left (fun acc (id, source) ->
             let candidates = match source with
-              | Graphql_patchbay_cable_wakes.System_wake -> current
+              | Graphql_patchbay_cable_wakes.System_wake _ -> current
               | Scheduled_occurrences _ -> Lazy.force retained in
-            match queued_at_for source candidates with
+            match queued_at_for ~issued source candidates with
             | None -> acc
             | Some time -> String_map.add id time acc) String_map.empty contributors in
           let times = match unsettled with

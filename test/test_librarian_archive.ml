@@ -796,6 +796,68 @@ let test_eio_concurrent_compact_log_and_archive_read () =
       !read_results)
 ;;
 
+let test_interrupted_v1_fold repeat () =
+  let module Log = Masc.Librarian_log in
+  let module Codec = Masc.Librarian_log_codec in
+  let place = started_place () in
+  Fun.protect ~finally:(fun () ->
+    Fs_compat.remove_tree place.memory_dir; Fs_compat.remove_tree place.turns_dir)
+  @@ fun () ->
+  let live = log_path place in
+  let archive_path = Log_store.archive_path_of_log_path live in
+  let initial = Machine.booted place ~at:100. ~lane:None ~last_ask:0 (Machine.boot place ~at:100.) in
+  let holding = write place initial ~at:101. (remember port) in
+  let withdraw state = write place state ~at:102.
+      (Direct.Retract { id = id_of_claim port; reason = "folded exit" }) in
+  let gone = withdraw holding in
+  if repeat then ignore (withdraw (write place gone ~at:102. (remember port)) : Machine.t);
+  let last = match Log_store.read_tail live with
+    | Ok (Written { last = Committed c; _ }) -> c
+    | _ -> fail "withdrawal was not recorded"
+  in
+  let checkpoint seq = Log.Committed
+    { last with seq; at = 102. +. Float.of_int seq; basis = last.after; effects = Effects.empty;
+      cause = Checkpoint { compacted_lines = 1; archived_entries = 1; formation_segment = None } }
+    |> Codec.to_json |> Yojson.Safe.to_string
+  in
+  let tip = Archive.max_detailed_rows + 2 in
+  Out_channel.with_open_gen [ Open_wronly; Open_append; Open_binary ] 0o600 live (fun oc ->
+    for seq = last.seq + 1 to tip do output_string oc (checkpoint seq ^ "\n") done);
+  let read () = Result.get_ok (Archive.history live) in
+  let publish () =
+    match Archive.write_history ~archive_path (read ()) with
+    | Ok () -> () | Error reason -> fail reason
+  in
+  publish ();
+  let rows = In_channel.with_open_bin archive_path In_channel.input_lines in
+  (match rows with
+   | left :: header :: details ->
+     (match Yojson.Safe.from_string header with
+      | `List [`String "librarian.id_counts.v2"; `Int 2; `Bool false; `Int 1; _] -> ()
+      | _ -> fail "expected the first two changes to be folded");
+     Fs_compat.save_file archive_path
+       (String.concat "\n" (left :: "[\"librarian.id_counts.v1\",2,false]" :: details) ^ "\n")
+   | _ -> fail "expected an archive");
+  let check_retained () =
+    let history = read () in
+    let counts = Archive.memory_id_counts history in
+    check bool "legacy counters stay partial" true counts.lower_bound;
+    check int "both sides of the fold count" (if repeat then 2 else 1)
+      (Masc.Memory_id_clset.find counts (id_of_claim port)).retracted;
+    let data, journal = Result.get_ok (Archive.read_for_ledger live ~current:[]) in
+    check bool "the folded suffix is accounted for" true journal.suffix_covered;
+    check (list string) "withdrawal survives" [port]
+      (List.map (fun (row : Archive.left) -> row.fact.claim) data.left)
+  in
+  check_retained ();
+  publish ();
+  check_retained ();
+  publish ();
+  Fs_compat.save_file live (checkpoint (tip + 1) ^ "\n");
+  check_retained ();
+  publish ()
+;;
+
 let test_witness_after_an_imported_fold () =
   let module Log = Masc.Librarian_log in
   let module Codec = Masc.Librarian_log_codec in
@@ -863,6 +925,8 @@ let () =
   run "librarian_archive"
     [ ( "left"
       , [ test_case "ordered memory changes before and after molt" `Quick test_memory_diff_through_compaction
+        ; test_case "interrupted v1 fold can be retried" `Quick (test_interrupted_v1_fold false)
+        ; test_case "same timestamp on both sides of a fold" `Quick (test_interrupted_v1_fold true)
         ; test_case "inherited and witnessed removal across folded overlap" `Quick
             test_witness_after_an_imported_fold
         ; test_case "what left and why" `Quick test_what_left_and_why

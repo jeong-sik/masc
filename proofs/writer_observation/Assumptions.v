@@ -87,3 +87,8 @@ Print Assumptions Counters.value.
 Print Assumptions Counters.remains_partial.
 Print Assumptions Counters.exact_iff.
 Print Assumptions Counters.saturates.
+Print Assumptions Recovery.accepted.
+Print Assumptions Recovery.headerless.
+Print Assumptions Recovery.inserted_at_most_once.
+Print Assumptions Recovery.retry.
+Print Assumptions Recovery.inherited.

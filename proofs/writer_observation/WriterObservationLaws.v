@@ -1145,3 +1145,56 @@ Qed.
 Theorem saturates limit partial : increment limit limit partial = (limit, true).
 Proof. unfold increment. now rewrite Nat.ltb_irrefl. Qed.
 End Counters.
+
+(** Only one row per id can be a snapshot. Even a legacy lower
+    bound cannot count more insertions than the commits it covers.
+    Removal counts may also contain exits inherited at sequence zero. *)
+Module Recovery.
+Definition possible (through inserted : nat) := inserted <=? through.
+
+Definition decide rows keys possible_rows stamp seed :=
+  if (rows =? keys) && possible_rows
+  then Counters.decide stamp (0 <? rows) seed
+  else Counters.Refuse.
+
+Theorem accepted rows keys possible_rows stamp seed :
+  decide rows keys possible_rows stamp seed <> Counters.Refuse ->
+  rows = keys /\ possible_rows = true.
+Proof.
+  unfold decide. destruct (_ && _) eqn:E; [|contradiction].
+  apply andb_true_iff in E. now rewrite Nat.eqb_eq in E.
+Qed.
+
+Theorem headerless rows keys valid seed :
+  0 < rows ->
+  decide rows keys valid Counters.Missing seed = Counters.Reconstruct
+    <-> rows = keys /\ valid = true /\ seed = true.
+Proof.
+  intros H. apply Nat.ltb_lt in H. unfold decide. rewrite H.
+  destruct (rows =? keys) eqn:E; [apply Nat.eqb_eq in E|apply Nat.eqb_neq in E];
+    destruct valid, seed; cbn; intuition congruence.
+Qed.
+
+Theorem inserted_at_most_once through prior (seen : bool) :
+  possible through prior = true ->
+  possible (S through) (if seen then S prior else prior) = true.
+Proof. unfold possible. rewrite !Nat.leb_le. destruct seen; lia. Qed.
+
+(** Only a fresh journal still holding the whole prefix can replay
+    a legacy fold without a witness footer. The caller checks that
+    the candidate is identical to the replay before publication. *)
+Definition candidate {A : Type} (fresh cut : bool) boundary
+  (stated removed : list A) :=
+  if fresh && negb cut && (0 <? boundary) then removed else stated.
+
+Theorem retry {A} boundary (prior removed : list A) :
+  0 < boundary ->
+  candidate true false boundary prior removed = removed /\
+  candidate true true boundary removed prior = removed.
+Proof. intro H. apply Nat.ltb_lt in H. unfold candidate. rewrite H. auto. Qed.
+
+Theorem inherited {A} boundary cut (prior removed : list A) :
+  candidate false cut boundary prior removed = prior /\
+  candidate true cut 0 prior removed = prior.
+Proof. destruct cut; split; reflexivity. Qed.
+End Recovery.

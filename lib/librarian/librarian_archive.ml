@@ -194,18 +194,12 @@ let decode_coverage cut = function
      | _ -> Invalid)
   | _ -> Invalid
 
-let cold_row raw =
-  match Yojson.Safe.from_string raw with
-  | exception Yojson.Json_error _ -> Invalid
+let non_counter = function
   | `List [`String "librarian.coverage.v2"; `Int since; `Int rows; `String digest; base]
     when since >= 0 && rows >= 0 -> decode_coverage (Some { since; witness_count = rows; digest }) base
   | `List (`String "librarian.coverage.v1" :: _) as base -> decode_coverage None base
   | `List (`String "librarian.folded.v1" :: _) as json ->
     (match folded_of_json json with Some f -> Folded f | None -> Invalid)
-  | `List (`String ("librarian.id_counts.v1" | "librarian.id_counts.v2" | "librarian.id_count.v1") :: _) as json ->
-    (match Memory_id_clset.row_of_json json with
-     | Some counts -> Id_counts counts
-     | None -> Invalid)
   | `List [`String "librarian.unreadable.v1"; `String origin; `Int offset;
            `Int after_seq; `String bytes] as marker
     when offset >= 0 && after_seq >= 0 ->
@@ -217,6 +211,21 @@ let cold_row raw =
   | `Assoc fields as json when List.mem_assoc "seq" fields ->
     (match Change.of_json json with Ok c -> Detail c | Error _ -> Invalid)
   | json -> (match left_of_json json with Ok left -> Left left | Error _ -> Invalid)
+
+(* An invalid counter must not become an ordinary opaque row: the
+   surviving rows could then be sealed as a consistent set. *)
+let decode_cold raw =
+  match Yojson.Safe.from_string raw with
+  | exception Yojson.Json_error _ -> Ok Invalid
+  | `List (`String tag :: _) as json
+    when String.starts_with ~prefix:"librarian.id_counts." tag
+         || String.starts_with ~prefix:"librarian.id_count." tag ->
+    (match Memory_id_clset.row_of_json json with
+     | Some counts -> Ok (Id_counts counts)
+     | None -> Error `Malformed_counter)
+  | json -> Ok (non_counter json)
+
+let cold_row raw = Result.value (decode_cold raw) ~default:Invalid
 
 let record_left seen (entry : left) =
   { gone = By_id.add (Types.memory_id entry.fact) (seen.removals, entry) seen.gone
@@ -539,14 +548,18 @@ let scan_unlocked path =
           count + 1, Generation.next span Damage, None)
   in
   let cold = Log_store.archive_path_of_log_path path in
-  let counters = ref Memory_id_clset.start in
+  let counters = ref (Some Memory_id_clset.start) in
   let footer = ref None in
   let* old, versions, opaque, complete_end, after_seq, folded =
     Private_jsonl_scan.fold_decoded cold ~rows_per_read:128
-      ~decode:(fun ~at raw -> at, raw, cold_row raw)
+      ~decode:(fun ~at raw -> at, raw, decode_cold raw)
       ~init:([], By_seq.empty, Opaque_rows.empty, 0, 0, None)
       ~f:(fun (old, versions, opaque, _, after_seq, folded) (at, raw, row) ->
         let next = at + String.length raw + 1 in
+        let row = match row with
+          | Error `Malformed_counter -> counters := None; Invalid
+          | Ok value -> value
+        in
         match row with
         | Invalid -> old, versions, remember_raw ~origin:Cold_archive ~at ~after_seq raw opaque, next, after_seq, folded
         | Opaque marker -> old, versions, Opaque_rows.add marker opaque, next, after_seq, folded
@@ -554,7 +567,7 @@ let scan_unlocked path =
         | Left left -> left :: old, versions, opaque, next, after_seq, folded
         | Folded boundary -> old, versions, opaque, next, after_seq, add_folded folded boundary
         | Id_counts row ->
-          counters := Memory_id_clset.accept !counters row;
+          counters := Option.map (fun c -> Memory_id_clset.accept c row) !counters;
           old, versions, opaque, next, after_seq, folded
         | Coverage ({ folded_detail; _ } as summary) ->
           footer := Some (summary, next);
@@ -642,13 +655,18 @@ let scan_unlocked path =
     List.iter (fun (fact, removal) -> Hashtbl.replace known (Types.memory_id fact, removal, c.at) ())
       c.removed) changes;
   let not_copied (e : left) =
-    not (Hashtbl.mem known (Types.memory_id e.fact, e.removal, e.at))
+    (* Detail after a fold is strictly newer than every folded Left.
+       An id may have been reinserted and retracted at the same time. *)
+    Option.is_some folded || not (Hashtbl.mem known (Types.memory_id e.fact, e.removal, e.at))
   in
   let unsequenced = List.rev old |> List.filter not_copied in
   let id_counts, counter_failure =
-    match Memory_id_clset.finish !counters ~seed:(fun () -> seed_counts unsequenced) with
-    | Ok counts -> counts, false
-    | Error () -> None, true
+    match !counters with
+    | None -> None, true
+    | Some scan ->
+      (match Memory_id_clset.finish scan ~seed:(fun () -> seed_counts unsequenced) with
+       | Ok counts -> counts, false
+       | Error () -> None, true)
   in
   let exact_prefix =
     not counter_failure &&
@@ -680,6 +698,13 @@ let scan_unlocked path =
       let valid = List.length stated = rows && String.equal digest (witness_digest since stated) in
       List.filter not_copied stated, counts_match && valid
   in
+  (* A v1 fold has no cut. While the original journal is still present,
+     compare its entire folded prefix with the removal rows. Keep that
+     witness through another interrupted publication. A bare inherited
+     sidecar (no fold) supplies no evidence of a new withdrawal. *)
+  let witnessed = Laws.Recovery.candidate
+      (!started && not !broken_origin) (Option.is_some cut)
+      (through_seq folded) witnessed unsequenced in
   (* An undecodable final line invalidates [last] for ledger matching.
      Its presence does not erase the last known sequence of this start. *)
   (* Damage alone supplies no competing generation. Keep it available

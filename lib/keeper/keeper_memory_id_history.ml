@@ -33,22 +33,28 @@ let read ~keepers_dir ~keeper_id ~memory_id =
   | Error error -> Error (Private_jsonl_scan.error_to_string error)
 ;;
 
-let to_json t =
+let to_json t last_retracted_at =
   `Assoc
     ([ "inserted", `Int t.inserted
      ; "retracted", `Int t.retracted
      ; "removed_otherwise", `Int t.removed_otherwise
-     ; ( "last_retracted_at"
-       , match t.last_retracted_at with
-         | Some at -> `String (Masc_domain.iso8601_of_unix_seconds at)
-         | None -> `Null )
+     ; "last_retracted_at", last_retracted_at
      ]
      @ (if t.unreadable = 0 then [] else [ "unreadable_log_lines", `Int t.unreadable ])
      @ (if t.lower_bound then [ "counts_lower_bound", `Bool true ] else [])
      @ if t.folded then [ "older_history_folded", `Bool true ] else [])
 ;;
 
-let receipt_field = function
-  | Ok t -> "memory_id_history", to_json t
-  | Error detail -> "memory_id_history_unavailable", `String detail
+let receipt_field result =
+  let unavailable detail = "memory_id_history_unavailable", `String detail in
+  match result with
+  | Error detail -> unavailable detail
+  | Ok t ->
+    let history at = "memory_id_history", to_json t at in
+    (match t.last_retracted_at with
+     | None -> history `Null
+     | Some at ->
+       (match Time_codec.rfc3339_of_unix_checked at with
+        | Ok rendered -> history (`String rendered)
+        | Error _ -> unavailable "last_retracted_at is outside the RFC 3339 range"))
 ;;

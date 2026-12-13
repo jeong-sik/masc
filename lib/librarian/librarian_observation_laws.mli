@@ -176,3 +176,13 @@ module Counters :
 
   val increment : int -> int -> bool -> int * bool
  end
+
+module Recovery :
+ sig
+  val possible : int -> int -> bool
+
+  val decide :
+    int -> int -> bool -> Counters.header -> bool -> Counters.decision
+
+  val candidate : bool -> bool -> int -> 'a1 list -> 'a1 list -> 'a1 list
+ end

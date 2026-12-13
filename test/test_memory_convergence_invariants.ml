@@ -368,10 +368,32 @@ let test_verified_counter_block () =
       (Result.is_error (Archive.write_history ~archive_path history));
     check string (label ^ " original preserved") before (Fs_compat.load_file archive_path)
   in
+  let old_header = "[\"librarian.id_counts.v1\",3,false]" in
+  let row n at = Yojson.Safe.to_string
+    (`List [`String "librarian.id_count.v1"; `String id; `Int n; `Int 1; `Int 0; `Float at]) in
+  damaged "more inserts than commits" [old_header; row 4 2.];
+  let forged = match C.row_of_json (Yojson.Safe.from_string (row 4 2.)) with
+    | Some (Id_row counts) -> C.record_commit counts ~seq:3 ~at:3. ~added:[] ~removed:[]
+    | _ -> fail "counter fixture"
+  in
+  damaged "valid digest does not justify impossible counts"
+    [Yojson.Safe.to_string (C.header_json forged); row 4 2.];
+  damaged "legacy duplicate" [old_header; counter; counter];
+  let seed = C.seed_from_removals C.empty [id, Retraction, 2.] in
+  let scan = List.fold_left (fun current raw ->
+    C.accept current (Option.get (C.row_of_json (Yojson.Safe.from_string raw))))
+    C.start [row 0 2.; row 0 1.]
+  in
+  check bool "a join cannot erase conflicting headerless rows" true
+    (Result.is_error (C.finish scan ~seed:(fun () -> seed)));
   damaged "orphan" [counter];
   damaged "missing row" [header];
   damaged "duplicate header" [header; header; counter];
   damaged "duplicate row" [header; counter; counter];
+  damaged "malformed extra row" [header; counter; row (-1) 2.];
+  let zero = C.accept C.start (Option.get (C.row_of_json (C.header_json seed))) in
+  check bool "an empty block cannot discard inherited removals" true
+    (Result.is_error (C.finish zero ~seed:(fun () -> seed)));
   let changed = `List [ `String "librarian.id_count.v1"; `String id; `Int 2; `Int 2; `Int 0; `Float 2. ] in
   damaged "same number of rows with different counts" [header; Yojson.Safe.to_string changed];
   restore ("[\"librarian.id_counts.v1\",3,false]" :: counter :: detail);

@@ -530,3 +530,25 @@ module Counters =
   let increment limit n partial =
     if (<) n limit then ((Stdlib.Int.succ n), partial) else (limit, true)
  end
+
+module Recovery =
+ struct
+  (** val possible : int -> int -> bool **)
+
+  let possible through inserted =
+    (<=) inserted through
+
+  (** val decide :
+      int -> int -> bool -> Counters.header -> bool -> Counters.decision **)
+
+  let decide rows keys possible_rows stamp seed =
+    if (&&) ((=) rows keys) possible_rows
+    then Counters.decide stamp ((<) 0 rows) seed
+    else Counters.Refuse
+
+  (** val candidate :
+      bool -> bool -> int -> 'a1 list -> 'a1 list -> 'a1 list **)
+
+  let candidate fresh cut boundary stated removed =
+    if (&&) ((&&) fresh (negb cut)) ((<) 0 boundary) then removed else stated
+ end

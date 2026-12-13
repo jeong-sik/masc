@@ -203,21 +203,31 @@ let accept scan row =
 ;;
 
 let finish scan ~seed =
+  let module Recovery = Librarian_observation_laws.Recovery in
+  let keys = By_id.cardinal scan.counts.by_id in
+  let possible = By_id.for_all (fun _ c ->
+    Recovery.possible scan.counts.through_seq c.inserted) scan.counts.by_id in
   let matches_seed () = equal (mark_lower_bound scan.counts) (seed ()) in
   let stamp : Counters.header =
     match scan.header with
     | No_header -> Missing
-    | Old_header when scan.counts.through_seq = 0 && scan.rows > 0 ->
-      (* Old, unsequenced rows can be regenerated from the sidecar. *)
-      Sealed (scan.counts.lower_bound && matches_seed ())
     | Old_header -> Legacy
     | Expected (rows, hash) ->
-      Sealed (rows = scan.rows && rows = By_id.cardinal scan.counts.by_id
-              && String.equal hash (digest scan.counts))
+      Sealed (rows = scan.rows && String.equal hash (digest scan.counts))
     | Repeated -> Duplicate
   in
+  (* No commit could have contributed at frontier zero. Even a
+     completely missing block of rows has to agree with the sidecar. *)
+  let possible =
+    possible &&
+    match scan.header with
+    | No_header -> true
+    | Old_header | Expected _ | Repeated ->
+      scan.counts.through_seq > 0
+      || ((scan.rows = 0 || scan.counts.lower_bound) && matches_seed ())
+  in
   let witnessed = scan.header = No_header && scan.rows > 0 && matches_seed () in
-  match Counters.decide stamp (scan.rows > 0) witnessed with
+  match Recovery.decide scan.rows keys possible stamp witnessed with
   | Empty -> Ok None
   | Reconstruct | Partial -> Ok (Some (mark_lower_bound scan.counts))
   | Use -> Ok (Some scan.counts)

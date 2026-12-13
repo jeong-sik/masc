@@ -4183,7 +4183,28 @@ let test_alternating_write_and_retract_receipts_carry_the_id_history () =
     (Yojson.Safe.from_string third_raw);
   Alcotest.(check string) "the history stays out of the answer the repeat guard reads"
     (fingerprint first_raw) (fingerprint third_raw);
-  ignore (fingerprint second_raw)
+  ignore (fingerprint second_raw);
+  ignore (retract id : Yojson.Safe.t);
+  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  let path = Masc.Librarian_log_store.path_for_keepers_dir ~keepers_dir ~keeper_id:meta.name in
+  let archive = Masc.Librarian_log_store.archive_path_of_log_path path in
+  let old = `List [`String "librarian.id_count.v1"; `String id; `Int 0;
+                   `Int 1; `Int 0; `Float 1e18] in
+  let left = List.hd (Result.get_ok (Masc.Librarian_archive.read path ~current:[])).left in
+  let sidecar = `Assoc
+    [ "fact", Masc.Keeper_memory_os_types.fact_to_json left.fact
+    ; "removal", Masc.Librarian_log_codec.removal_to_json left.removal
+    ; "at", `Float 1e18
+    ; "line_at", `Int left.line_at ]
+  in
+  Fs_compat.save_file archive
+    (Yojson.Safe.to_string sidecar ^ "\n[\"librarian.id_counts.v1\",0,true]\n"
+     ^ Yojson.Safe.to_string old ^ "\n");
+  let committed = Yojson.Safe.from_string (write ()) in
+  Alcotest.(check string) "the successful insert survives an invalid historical date"
+    "inserted" (string_field "identity_disposition" committed);
+  Alcotest.(check bool) "only the history is unavailable" true
+    (String.length (string_field "memory_id_history_unavailable" committed) > 0)
 ;;
 
 (* A folded log keeps only the last removal per id, so retractions can vanish
@@ -4227,6 +4248,11 @@ let test_of_history_marks_folded_history_as_lower_bounds () =
   check_folded "sidecar left row only" ~retracted:1 { base with unsequenced = [left] };
   check_folded "compaction marker alone" ~retracted:0
     { base with folded = Some folded_marker };
+  let old = Masc.Keeper_memory_id_history.of_history ~memory_id:id
+      { base with unsequenced = [{ left with at = 1e18 }] } in
+  (match Masc.Keeper_memory_id_history.receipt_field (Ok old) with
+   | "memory_id_history_unavailable", `String reason when String.length reason > 0 -> ()
+   | _ -> Alcotest.fail "invalid archive time should affect only the history field");
   let plain = Masc.Keeper_memory_id_history.of_history ~memory_id:id base in
   Alcotest.(check bool) "unfolded log: folded flag clear" false plain.folded;
   (match Masc.Keeper_memory_id_history.receipt_field (Ok plain) with

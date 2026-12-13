@@ -987,7 +987,7 @@ def build_app(
         return web.json_response({"channel": cid, "items": items, "next_before": next_before})
 
     async def handle_scripts(request: web.Request) -> web.Response:
-        cid = resolve_channel_id(request.query.get("ch"))
+        cid = resolve_channel_id(request.query.get("ch"), require_enabled=True)
         limit_raw = request.query.get("limit", "25")
         try:
             limit = max(1, min(int(limit_raw), 60))

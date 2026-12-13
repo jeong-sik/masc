@@ -1175,6 +1175,8 @@ class MultiChannelWebReceiverTests(unittest.IsolatedAsyncioTestCase):
         os.utime(cfg, ns=(st_stat.st_atime_ns, st_stat.st_mtime_ns + 2_000_000_000))
         self.assertEqual((await self.client.get("/station?ch=cinema")).status, 400)
         self.assertEqual((await self.client.get("/on-air?ch=cinema")).status, 400)
+        self.assertEqual((await self.client.get("/scripts?ch=cinema")).status, 400)
+        self.assertEqual((await self.client.get("/scripts?ch=main")).status, 200)
         self.assertEqual((await self.client.get(cin_voice)).status, 404)
 
         # Spoofed Host header rejected (DNS rebinding guard)
@@ -1520,8 +1522,58 @@ class MultiChannelWebReceiverTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.client.get("/scripts?before_id=b")).status, 400)
 
 
+class RadioScriptHistoryStoreTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.store = RadioStore(Path(directory.name))
+        self.addCleanup(self.store.close)
+
+    def test_script_kinds_merge_in_cursor_order_and_reject_unknown_filters(self):
+        for sid, kind, started in (
+            ("a", SegmentKind.VOICE, 2),
+            ("b", SegmentKind.SPOT, 2),
+            ("c", SegmentKind.VOICE, 2),
+            ("d", SegmentKind.SPOT, 1),
+        ):
+            self.store.enqueue_segment(kind=kind, duration=1, seg_id=sid, text=sid, now=started)
+            self.store.start_segment(sid, started)
+            self.store.finish_segment(sid, now=started + 1)
+
+        def ids(**kwargs):
+            return [row["id"] for row in self.store.script_history(**kwargs)]
+
+        self.assertEqual(ids(), ["c", "b", "a", "d"])
+        self.assertEqual(ids(kind="all", limit=2), ["c", "b"])
+        self.assertEqual(ids(before=2, before_id="b"), ["a", "d"])
+        self.assertEqual(ids(before=2), ["d"])
+        self.assertEqual(ids(kind="voice"), ["c", "a"])
+        self.assertEqual(ids(kind="spot"), ["b", "d"])
+        for kind in ("", "track", "other"):
+            with self.subTest(kind=kind), self.assertRaisesRegex(ValueError, "kind"):
+                ids(kind=kind)
+
+    def test_script_pages_use_the_ordered_index_without_a_temporary_sort(self):
+        queries = []
+        self.store.db.set_trace_callback(queries.append)
+        try:
+            self.store.script_history()
+            self.store.script_history(kind="all", before=2, before_id="b")
+            self.store.script_history(kind="voice", before=2)
+            self.store.script_history(kind="spot")
+        finally:
+            self.store.db.set_trace_callback(None)
+        self.assertEqual(len(queries), 4)
+        for query in queries:
+            with self.subTest(query=query):
+                plan = [row["detail"] for row in self.store.db.execute("EXPLAIN QUERY PLAN " + query)]
+                self.assertIn("idx_segments_channel_kind_started", " ".join(plan))
+                self.assertNotIn("TEMP B-TREE", " ".join(plan))
+
+
 class RadioScriptHistoryUiTests(unittest.TestCase):
     def test_scripts_follow_filter_channel_and_cursor(self):
+        self.assertIn('id="scripts-latest"', (RADIO_DIR / "site" / "index.html").read_text(encoding="utf-8"))
         node = shutil.which("node")
         if node is None:
             self.skipTest("Node.js is not installed")
@@ -1565,7 +1617,7 @@ async function run() {
     return el;
   };
   [
-    "channels", "shows", "schedule-heading", "playlist", "more", "script-log", "scripts-more",
+    "channels", "shows", "schedule-heading", "playlist", "more", "script-log", "scripts-more", "scripts-latest",
     "progress-fill", "time-elapsed", "time-total", "live-pill", "live-state", "channel-freq",
     "show-title", "show-meta", "rc-enjoy", "rc-music", "rc-talk", "ext-link", "np-text",
     "np-kind", "np-speaker", "np-title", "up-next-wrap", "up-next", "station-name",
@@ -1727,6 +1779,47 @@ async function run() {
   await poll();
   await requests.shift().respond(page(143));
   assert.ok(log.children[0].className.includes("is-live"));
+
+  // Overlapping updates must keep a bounded list and point More at its actual oldest row.
+  const latest = els.get("scripts-latest");
+  for (let top = 162; top <= 295; top += 19) {
+    head();
+    await requests.shift().respond(page(top));
+    assert.ok(log.children.length <= 200);
+  }
+  assert.deepStrictEqual(values(), expected(295, 200));
+  assert.ok(latest.hidden);
+  more.click();
+  const beyond = requests.shift();
+  assert.strictEqual(beyond.params.get("before"), "96");
+  assert.strictEqual(beyond.params.get("before_id"), "voice-96");
+  head();
+  await beyond.respond(page(95));
+  assert.deepStrictEqual(values(), expected(275, 200));
+  assert.ok(!latest.hidden);
+  assert.strictEqual(requests.length, 0, "a queued refresh must not displace older scripts");
+
+  // Follow the moving window to the beginning, even across a live segment change.
+  playingId = "voice-296";
+  await poll();
+  head();
+  assert.strictEqual(requests.length, 0);
+  for (const top of [75, 55, 35, 15]) {
+    more.click();
+    const olderPage = requests.shift();
+    assert.strictEqual(olderPage.params.get("before_id"), "voice-" + (top + 1));
+    await olderPage.respond(page(top, Math.min(top, 20)));
+    assert.ok(log.children.length <= 200);
+  }
+  assert.deepStrictEqual(values(), expected(200, 200));
+  assert.ok(more.hidden);
+  latest.click();
+  await requests.shift().respond(page(296));
+  assert.deepStrictEqual(values(), expected(296, 20));
+  assert.ok(latest.hidden && !more.hidden);
+  head();
+  await requests.shift().respond(page(297));
+  assert.deepStrictEqual(values(), expected(297, 21));
 
   more.click();
   const previousChannel = requests.shift();

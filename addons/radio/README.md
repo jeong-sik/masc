@@ -62,12 +62,15 @@ participating Keepers through Patchbay cables.
   Music Embed, SoundCloud Widget, and range-streamed local/vault `<audio>`),
   loopback-only Spotify Soloist (`POST /spotify/sync`, `POST /spotify/stop`),
   live discovery, requests, and reactions.
-- **Broadcast script history**: `GET /scripts?ch=main&kind=all&limit=20` lists aired
+- **Broadcast script history**: For an enabled channel, `GET /scripts?ch=main&kind=all&limit=20` lists aired
   speech and spots, newest first. Use `kind=voice` or `kind=spot` to filter.
   For the next page, pass `next_before` as `before` and `next_before_id` as
   `before_id` together with the same channel and filter. Stop when both are
   null. Passing only `before` still selects strictly earlier timestamps and
-  skips other segments that started at the same time.
+  skips other segments that started at the same time. The receiver shows up
+  to 200 entries. **Load Older Scripts** moves this window further back and
+  pauses script updates when the newest entries leave the window. Select
+  **Back to Latest Scripts** to resume live updates.
 - **Shipped MASC Patchbay Preset (`11 · 방송국 운영`)**: `config/patch-templates/preset-broadcast-station.toml`
   wires external Agent and human requests, media generation, stage cues, live host
   speech, panel wakes, director QC switch (`approve` → `addon:radio/radio.in.refresh`,

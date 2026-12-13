@@ -7,6 +7,7 @@
   const MEDIA_PATH_RE = /^\/media\/[0-9a-f]{64}$/;
   const PLAYLIST_PAGE_SIZE = 20;
   const SCRIPT_PAGE_SIZE = 20;
+  const SCRIPT_WINDOW_SIZE = 200;
   const ON_AIR_FAIL_STOP_THRESHOLD = 2;
 
   const params = new URLSearchParams(window.location.search);
@@ -31,6 +32,7 @@
   let playlistNextBefore = null;
   let scriptItems = [];
   let scriptCursor = null;
+  let browsingOlderScripts = false;
   let scriptFilter = "all";
   let discoverTimer = null;
   let handoverTimer = null;
@@ -306,8 +308,14 @@
     scriptRequest = null;
     scriptItems = [];
     scriptCursor = null;
+    browsingOlderScripts = false;
+    const latest = $("scripts-latest");
+    if (latest) latest.hidden = true;
     const list = $("script-log");
-    if (list) list.textContent = "";
+    if (list) {
+      list.textContent = "";
+      list.scrollTop = 0;
+    }
     const more = $("scripts-more");
     if (more) {
       more.hidden = true;
@@ -387,6 +395,8 @@
       }
     }
     if (moreBtn) moreBtn.hidden = scriptCursor === null;
+    const latest = $("scripts-latest");
+    if (latest) latest.hidden = !browsingOlderScripts;
   }
 
   function updateProgress() {
@@ -689,7 +699,7 @@
     if (nextSegId !== lastPlayingSegId) {
       const hadPrev = lastPlayingSegId !== null;
       lastPlayingSegId = nextSegId;
-      if (scriptItems.length) renderScripts();
+      if (scriptItems.length && !browsingOlderScripts) renderScripts();
       if (hadPrev && data.playing && data.playing.kind === "track") refreshPlaylist(null);
       if (!firstObservation && nextSegId !== null) refreshScripts(null);
     }
@@ -812,6 +822,8 @@
   }
 
   async function refreshScripts(cursor) {
+    // Once More moves past the live window, keep the reader's place until they return.
+    if (!cursor && browsingOlderScripts) return;
     // Coalesce repeated More clicks. A timer tick during pagination can
     // refresh the head as soon as that page has been appended.
     if (scriptRequest && scriptRequest.cursor) {
@@ -846,6 +858,10 @@
           if (!existing.has(item.id)) scriptItems.push(item);
         }
         scriptCursor = next;
+        if (scriptItems.length > SCRIPT_WINDOW_SIZE) {
+          scriptItems = scriptItems.slice(-SCRIPT_WINDOW_SIZE);
+          browsingOlderScripts = true;
+        }
       } else {
         // Keep expanded pages only when the new page meets the old list.
         // Otherwise its own cursor must bridge the gap after a long absence.
@@ -853,6 +869,12 @@
         const overlap = next ? scriptItems.findIndex((item) => item.id === oldest.id) : -1;
         if (overlap >= 0 && overlap + 1 < scriptItems.length) {
           scriptItems = [...items, ...scriptItems.slice(overlap + 1)];
+          if (scriptItems.length > SCRIPT_WINDOW_SIZE) {
+            scriptItems.length = SCRIPT_WINDOW_SIZE;
+            // More must resume just before the retained tail, including timestamp ties.
+            const tail = scriptItems[SCRIPT_WINDOW_SIZE - 1];
+            scriptCursor = { time: tail.started_at, id: tail.id };
+          }
         } else {
           scriptItems = items;
           scriptCursor = next;
@@ -1063,6 +1085,14 @@
   $("more").addEventListener("click", () => {
     if (playlistNextBefore) refreshPlaylist(playlistNextBefore);
   });
+
+  const scriptsLatestBtn = $("scripts-latest");
+  if (scriptsLatestBtn) {
+    scriptsLatestBtn.addEventListener("click", () => {
+      resetScripts();
+      refreshScripts(null);
+    });
+  }
 
   const scriptsMoreBtn = $("scripts-more");
   if (scriptsMoreBtn) {

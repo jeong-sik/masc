@@ -28,7 +28,11 @@ import {
   type WebhookBindingInventory,
   type WebhookDeclarationInventory,
 } from '../runtime/addon-webhooks'
-import { PatchbayWebhooksDrawer } from './patchbay-webhooks-drawer'
+import {
+  PatchbayWebhooksDrawer,
+  type PatchbayWebhooksDrawerTab,
+} from './patchbay-webhooks-drawer'
+import type { WizardWireOutcome } from './patchbay-trigger-wizard'
 import type { PatchbayPractice } from '../../routes/paths'
 import {
   useCallback,
@@ -882,7 +886,10 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const [webhookError, setWebhookError] = useState<string | null>(null)
   const [webhookDrawerOpen, setWebhookDrawerOpen] = useState(false)
   const [webhookDrawerTarget, setWebhookDrawerTarget] = useState<string | null>(null)
+  const [webhookDrawerTab, setWebhookDrawerTab] = useState<PatchbayWebhooksDrawerTab>('wizard')
+  const [webhookDrawerReqSeq, setWebhookDrawerReqSeq] = useState(0)
   const webhookAbortRef = useRef<AbortController | null>(null)
+  const savingInFlightRef = useRef(false)
 
   const refreshWebhookInventory = useCallback(async () => {
     if (!props.isAdmin || practice !== null) return
@@ -949,9 +956,11 @@ export function PatchbayRack(input: PatchbayRackProps) {
     return { installationCount: relevant.length, bindingsCount, unreadyCount }
   }, [webhookDecls])
 
-  const openWebhookDrawer = useCallback((installationId?: string) => {
+  const openWebhookDrawer = useCallback((installationId?: string, tab?: PatchbayWebhooksDrawerTab) => {
     if (!props.isAdmin || practice !== null) return
     setWebhookDrawerTarget(installationId ?? null)
+    setWebhookDrawerTab(tab ?? (installationId !== undefined ? 'webhooks' : 'wizard'))
+    setWebhookDrawerReqSeq((n) => n + 1)
     setWebhookDrawerOpen(true)
     if (props.initialWebhookDeclarations === undefined) {
       void refreshWebhookInventory()
@@ -2534,16 +2543,22 @@ export function PatchbayRack(input: PatchbayRackProps) {
   /** A successful write permits leaving only if the same draft and the
    *  reader's original choice to move are both still current. */
   const handleSavePatch = async (move?: PendingMove): Promise<boolean> => {
-    if (draft === null || isReadOnly || inWalkthrough || saving || keepFormBeforeMove()) return false
+    if (draft === null || isReadOnly || inWalkthrough || saving || savingInFlightRef.current || keepFormBeforeMove()) return false
     if (hooksBlockSave) {
       setNotice({ kind: 'hooks_block_save' })
       return false
     }
+    savingInFlightRef.current = true
     setOpenPopover(null)
     setSaving(true)
     setOpError(null)
     const toml = renderPatchToml(draft)
-    const res = await transport.savePatch(draft.id, toml, isNewPatch)
+    let res
+    try {
+      res = await transport.savePatch(draft.id, toml, isNewPatch)
+    } finally {
+      savingInFlightRef.current = false
+    }
     if (!mountedRef.current) return false
     setSaving(false)
     if (!res.ok) {
@@ -2949,6 +2964,206 @@ export function PatchbayRack(input: PatchbayRackProps) {
     waveSeqRef.current += 1
     triggerWave(traceCablePulse(id, nextCables, utilities, { waveId: waveSeqRef.current, gateContext }))
     return true
+  }
+
+  // Live snapshot of Patchbay state so async wizard wiring never reads stale render closures.
+  const latestWizardWireCtxRef = useRef({
+    draft,
+    dirty,
+    saving,
+    isNewPatch,
+    hasFormInput,
+    hooksBlockSave,
+    takenPatchIds,
+    peerEnabledPatches,
+    utilities,
+    cables,
+    isLocked,
+    inWalkthrough,
+    activePreset,
+    loading,
+    snapshot,
+    canWrite: props.canWrite,
+    isAdmin: props.isAdmin,
+    practice,
+    gateContext,
+  })
+  latestWizardWireCtxRef.current = {
+    draft,
+    dirty,
+    saving,
+    isNewPatch,
+    hasFormInput,
+    hooksBlockSave,
+    takenPatchIds,
+    peerEnabledPatches,
+    utilities,
+    cables,
+    isLocked,
+    inWalkthrough,
+    activePreset,
+    loading,
+    snapshot,
+    canWrite: props.canWrite,
+    isAdmin: props.isAdmin,
+    practice,
+    gateContext,
+  }
+
+  /** Wires a cable created by the guided Trigger Setup Wizard into the live Patchbay patch. */
+  const handleWizardWireCable = async (fromJack: string, toJack: string): Promise<WizardWireOutcome> => {
+    const ctx = latestWizardWireCtxRef.current
+    if (ctx.loading || ctx.snapshot === null) {
+      return { state: 'skipped', reason: 'Patchbay 목록을 아직 불러오는 중이라 자동 케이블 연결을 건너뛰었습니다.' }
+    }
+    if (!ctx.canWrite || ctx.isLocked || ctx.inWalkthrough || ctx.activePreset !== null || ctx.practice !== null) {
+      return { state: 'skipped', reason: '읽기 전용 또는 미리보기 상태라 자동 케이블 연결을 건너뛰었습니다.' }
+    }
+    if (ctx.saving || savingInFlightRef.current) {
+      return { state: 'failed', message: '다른 패치 저장이 진행 중입니다. 잠시 뒤 다시 시도해 주세요.' }
+    }
+    if (ctx.draft === null && ctx.hasFormInput) {
+      return { state: 'skipped', reason: '입력 중인 폼이 있어 자동 케이블 연결을 건너뛰었습니다.' }
+    }
+    if (ctx.draft !== null && ctx.cables.some((c) => c.fromJack === fromJack && c.toJack === toJack)) {
+      return {
+        state: 'already_wired',
+        patchName: ctx.draft.name || ctx.draft.id,
+        patchEnabled: ctx.draft.enabled,
+        fromJack,
+        toJack,
+      }
+    }
+    const check = canConnectJacks(fromJack, toJack, ctx.utilities, ctx.cables, 'any', {
+      isAdmin: ctx.isAdmin,
+      peerEnabledPatches: ctx.peerEnabledPatches,
+    })
+    if (!check.ok) {
+      return { state: 'failed', message: rejectReasonCode(check.reason) }
+    }
+    const id = nextUniqueSlug('cable', ctx.cables.map((c) => c.id))
+    const newCable: PatchbayCable = {
+      id,
+      fromJack,
+      toJack,
+      wake: 'NOW',
+      whenFilter: 'any',
+      excludeActor: toJack.includes('.in.dispatch_one') || toJack.includes('.in.route_owner'),
+      gate: null,
+      lastDigest: null,
+      lastSubjectKey: null,
+      lastFiredAt: null,
+    }
+    const nextCables = [...ctx.cables, newCable]
+
+    // Never silently save unrelated unsaved edits or hook-blocked drafts.
+    if (ctx.draft !== null && (ctx.dirty || ctx.hooksBlockSave || ctx.isNewPatch || ctx.hasFormInput)) {
+      mutateDraft((prev) => ({ ...prev, cables: [...prev.cables, newCable] }))
+      setSelectedCableId(id)
+      setPinnedFlowId(null)
+      waveSeqRef.current += 1
+      triggerWave(traceCablePulse(id, nextCables, ctx.utilities, { waveId: waveSeqRef.current, gateContext: ctx.gateContext }))
+      return {
+        state: 'draft_added',
+        patchName: ctx.draft.name || ctx.draft.id,
+        hooksBlocked: ctx.hooksBlockSave,
+        fromJack,
+        toJack,
+      }
+    }
+
+    const creatingNew = ctx.draft === null
+    const baseDraft = ctx.draft
+    const candidate: PatchbayPatch = creatingNew
+      ? (() => {
+          const slug = nextUniqueSlug('trigger-flow', ctx.takenPatchIds)
+          const empty = createEmptyPatch(slug, slug)
+          return {
+            ...empty,
+            enabled: true,
+            cables: [newCable],
+            operatorAuthority: patchRequiresOperatorAuthority({ ...empty, cables: [newCable] }),
+          }
+        })()
+      : (() => {
+          const cloned = clonePatch(ctx.draft!)
+          const appended = [...cloned.cables, newCable]
+          return {
+            ...cloned,
+            cables: appended,
+            operatorAuthority: patchRequiresOperatorAuthority({ ...cloned, cables: appended }),
+          }
+        })()
+
+    savingInFlightRef.current = true
+    const startEpoch = currentSessionEpoch()
+    setSaving(true)
+    setOpError(null)
+    try {
+      const toml = renderPatchToml(candidate)
+      const res = await transport.savePatch(candidate.id, toml, creatingNew)
+      if (!mountedRef.current || !isEpochCurrent(startEpoch)) {
+        return { state: 'failed', message: '세션이 변경되어 케이블 저장 결과를 반영하지 않았습니다.' }
+      }
+      if (!res.ok) {
+        return { state: 'failed', message: res.error.message }
+      }
+      switch (res.value.kind) {
+        case 'saved': {
+          const saved = res.value.patch
+          forgetUnwiredHidden(saved)
+          setSnapshot((prev) => {
+            if (prev === null) return prev
+            const exists = prev.patches.some((p) => p.id === saved.id)
+            const nextPatches = exists
+              ? prev.patches.map((p) => (p.id === saved.id ? saved : p))
+              : [...prev.patches, saved]
+            return { ...prev, patches: nextPatches }
+          })
+          if (latestEditor.current.draft === baseDraft) {
+            const fresh = clonePatch(saved)
+            laidOutDraftRef.current = fresh
+            setDraft(fresh)
+            setSelectedPatchId(saved.id)
+            setIsNewPatch(false)
+            setDirty(false)
+            setSelectedCableId(id)
+            setPinnedFlowId(null)
+            waveSeqRef.current += 1
+            triggerWave(traceCablePulse(id, saved.cables, saved.utilities, {
+              waveId: waveSeqRef.current,
+              gateContext: latestWizardWireCtxRef.current.gateContext,
+            }))
+          }
+          return {
+            state: 'saved',
+            patchName: saved.name || saved.id,
+            patchEnabled: saved.enabled,
+            fromJack,
+            toJack,
+          }
+        }
+        case 'already_exists': {
+          rereads.restart(0)
+          return {
+            state: 'failed',
+            message: `패치 ID "${res.value.id}" 가 이미 존재해 목록을 새로고침했습니다. 패치베이에서 직접 연결해 주세요.`,
+          }
+        }
+        case 'validation_failure':
+        case 'authority_denied':
+          return { state: 'failed', message: res.value.reason }
+        case 'storage_failure':
+          return { state: 'failed', message: storageFailureMessage(res.value.reason) }
+        default: {
+          const unhandled: never = res.value
+          return unhandled
+        }
+      }
+    } finally {
+      savingInFlightRef.current = false
+      if (mountedRef.current) setSaving(false)
+    }
   }
 
   const handleClickInJack = (toJack: string) => {
@@ -3744,7 +3959,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
                 data-testid=${`pb-webhook-manage-${addon.installationId}`}
                 onClick=${(e: ReactMouseEvent<HTMLButtonElement>) => {
                   e.stopPropagation()
-                  openWebhookDrawer(addon.installationId)
+                  openWebhookDrawer(addon.installationId, 'webhooks')
                 }}
               >
                 Webhook 관리
@@ -5822,7 +6037,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
                 onClick=${(e: ReactMouseEvent<HTMLButtonElement>) => {
                   e.stopPropagation()
                   if (webhookDrawerOpen) setWebhookDrawerOpen(false)
-                  else openWebhookDrawer()
+                  else openWebhookDrawer(undefined, 'wizard')
                 }}
               >
                 <${Webhook} size=${14} aria-hidden="true" />
@@ -5859,11 +6074,17 @@ export function PatchbayRack(input: PatchbayRackProps) {
       ${props.isAdmin && practice === null && html`
         <${PatchbayWebhooksDrawer}
           open=${webhookDrawerOpen}
+          initialTab=${webhookDrawerTab}
+          tabRequestSeq=${webhookDrawerReqSeq}
           declarations=${webhookDecls}
           loading=${webhookLoading}
           error=${webhookError}
           selectedInstallationId=${webhookDrawerTarget}
+          keepers=${workspaceKeeperNames}
+          groups=${liveGroups.map((g) => ({ id: g.id, name: g.name }))}
+          activePatchName=${activePreset === null && !inWalkthrough && draft !== null ? (draft.name || draft.id) : null}
           onSelectInstallation=${(id: string) => setWebhookDrawerTarget(id)}
+          onWireCable=${handleWizardWireCable}
           onClose=${() => setWebhookDrawerOpen(false)}
           onRefreshAll=${() => {
             void refreshWebhookInventory()
@@ -6213,7 +6434,9 @@ export function PatchbayRack(input: PatchbayRackProps) {
           reseat=${transport.reseat}
           seatOccupants=${seatOccupants}
           webhookByAddress=${webhookDeclByKey}
-          onOpenWebhookDrawer=${props.isAdmin && practice === null ? openWebhookDrawer : undefined}
+          onOpenWebhookDrawer=${props.isAdmin && practice === null
+            ? (installationId: string) => openWebhookDrawer(installationId, 'webhooks')
+            : undefined}
           onPokeWebhook=${props.isAdmin && practice === null ? handleCanvasPoke : undefined}
           pokingWebhookKey=${canvasPokeBusyKey}
           connectBlockedReason=${editBlockedReason

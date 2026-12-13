@@ -13,7 +13,7 @@
 
 import { html } from '../../lib/html'
 import { useCallback, useEffect, useRef, useState, type SyntheticEvent } from 'react'
-import { Copy, Plus, Radio, RefreshCw, Webhook, X, Zap } from 'lucide-react'
+import { Copy, Plus, Radio, RefreshCw, Sparkles, Webhook, X, Zap } from 'lucide-react'
 import { apiGet, apiMutate } from '../../core'
 import { currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import { pushShellToast } from '../../shell/shell-state'
@@ -45,17 +45,30 @@ import {
   type WebhookDeclarationInventory,
 } from '../runtime/addon-webhooks'
 import { AddonWebhooksPanel } from '../runtime/addon-webhooks-panel'
+import {
+  PatchbayTriggerWizard,
+  type WizardGroupOption,
+  type WizardWireOutcome,
+} from './patchbay-trigger-wizard'
 
 const DECLARATION_PATH = '/api/v1/lane-addons/declaration'
 const CATALOG_PATH = '/api/v1/lane-addons/package-catalog'
 
+export type PatchbayWebhooksDrawerTab = 'wizard' | 'webhooks' | 'signals'
+
 export interface PatchbayWebhooksDrawerProps {
   readonly open: boolean
+  readonly initialTab?: PatchbayWebhooksDrawerTab
+  readonly tabRequestSeq?: number
   readonly declarations: readonly WebhookDeclarationInventory[]
   readonly loading: boolean
   readonly error: string | null
   readonly selectedInstallationId: string | null
+  readonly keepers?: readonly string[]
+  readonly groups?: readonly WizardGroupOption[]
+  readonly activePatchName?: string | null
   readonly onSelectInstallation: (installationId: string) => void
+  readonly onWireCable?: (fromJack: string, toJack: string) => Promise<WizardWireOutcome>
   readonly onClose: () => void
   readonly onRefreshAll: () => void
 }
@@ -126,7 +139,7 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
   const picked = visibleDecls.find((d) => d.installationId === selectedInstallationId) ?? visibleDecls[0] ?? null
   const firstDynamicDecl = visibleDecls.find((d) => d.allowDynamicPorts) ?? null
 
-  const [drawerTab, setDrawerTab] = useState<'webhooks' | 'signals'>('webhooks')
+  const [drawerTab, setDrawerTab] = useState<PatchbayWebhooksDrawerTab>(props.initialTab ?? 'webhooks')
   const [doc, setDoc] = useState<DeclarationDocument | null>(null)
   const [docBusy, setDocBusy] = useState(false)
   const [docError, setDocError] = useState<string | null>(null)
@@ -164,18 +177,34 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
   useEffect(() => {
     if (!open) return
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !event.isComposing) {
-        event.preventDefault()
-        onClose()
+      if (event.defaultPrevented || event.key !== 'Escape' || event.isComposing || event.keyCode === 229) return
+      const activeEl = document.activeElement
+      if (
+        activeEl instanceof HTMLInputElement
+        && activeEl.type === 'search'
+        && activeEl.value !== ''
+      ) {
+        return
       }
+      event.preventDefault()
+      onClose()
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
   }, [open, onClose])
 
-  const switchDrawerTab = (nextTab: 'webhooks' | 'signals') => {
+  useEffect(() => {
+    if (open && props.initialTab !== undefined) {
+      setDrawerTab(props.initialTab)
+      setCreateOpen(false)
+      setCreateManifest('')
+    }
+  }, [open, props.initialTab, props.tabRequestSeq])
+
+  const switchDrawerTab = (nextTab: PatchbayWebhooksDrawerTab) => {
     if (nextTab === drawerTab) return
     setDrawerTab(nextTab)
+    if (nextTab === 'wizard') setCreateOpen(false)
     setCreateManifest('')
   }
 
@@ -244,13 +273,14 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
     signalGenRef.current += 1
     signalInFlightRef.current = false
     setSignalBusyId(null)
-    if (!open || pickedSourcePath === null) {
+    if (!open || drawerTab === 'wizard' || pickedSourcePath === null) {
+      docAbortRef.current?.abort()
       setDoc(null)
       setDocError(null)
       return
     }
     void loadDocument(pickedSourcePath)
-  }, [open, pickedSourcePath, pickedRevision, loadDocument])
+  }, [open, drawerTab, pickedSourcePath, pickedRevision, loadDocument])
 
   if (!open) return null
 
@@ -479,6 +509,18 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
         <button
           type="button"
           role="tab"
+          aria-selected=${drawerTab === 'wizard'}
+          className="pb-wh-tab"
+          data-active=${drawerTab === 'wizard' ? 'true' : 'false'}
+          data-testid="pb-wh-mode-wizard"
+          onClick=${() => switchDrawerTab('wizard')}
+        >
+          <${Sparkles} size=${14} aria-hidden="true" />
+          <span>빠른 연결 마법사 (3단계 · 자동 배선)</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
           aria-selected=${drawerTab === 'webhooks'}
           className="pb-wh-tab"
           data-active=${drawerTab === 'webhooks' ? 'true' : 'false'}
@@ -486,7 +528,7 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
           onClick=${() => switchDrawerTab('webhooks')}
         >
           <${Webhook} size=${14} aria-hidden="true" />
-          <span>HTTP Webhook 프로토콜 (9종) + 즉시 찌르기</span>
+          <span>HTTP Webhook 관리 (9종)</span>
         </button>
         <button
           type="button"
@@ -503,9 +545,27 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
           }}
         >
           <${Radio} size=${14} aria-hidden="true" />
-          <span>소켓 · 포트노크 · WS · MQTT · 주파수(Hz) · MIDI · 하드웨어 · Call (${SIGNAL_TRIGGER_TRANSPORTS.length}종)</span>
+          <span>소켓 · 하드웨어 · 주파수 (${SIGNAL_TRIGGER_TRANSPORTS.length}종)</span>
         </button>
       </div>
+
+      ${drawerTab === 'wizard' && html`
+        <div className="pb-wh-drawer-body">
+          ${props.error !== null && html`
+            <div className="ap-error" role="alert">목록을 불러오지 못했습니다: ${props.error}</div>
+          `}
+          <${PatchbayTriggerWizard}
+            declarations=${declarations}
+            keepers=${props.keepers ?? []}
+            groups=${props.groups ?? []}
+            activePatchName=${props.activePatchName ?? null}
+            onSelectInstallation=${onSelectInstallation}
+            onRefreshAll=${onRefreshAll}
+            onWireCable=${props.onWireCable}
+            onOpenAdvancedTab=${(tab: 'webhooks' | 'signals') => switchDrawerTab(tab)}
+          />
+        </div>
+      `}
 
       ${drawerTab === 'webhooks' && html`
         <div className="pb-wh-protocol-strip" aria-label="지원 Webhook 프로토콜">
@@ -525,6 +585,7 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
         </div>
       `}
 
+      ${drawerTab !== 'wizard' && html`
       <div className="pb-wh-tabs-bar">
         <div className="pb-wh-tabs" role="tablist" aria-label="설치된 트리거/Webhook 모듈">
           ${visibleDecls.map((decl) => {
@@ -571,8 +632,9 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
           ${createOpen ? '생성 취소' : '새 Webhook / 트리거 설치'}
         </button>
       </div>
+      `}
 
-      ${createOpen && html`
+      ${drawerTab !== 'wizard' && createOpen && html`
         <form
           className="pb-wh-create-form"
           data-testid="pb-wh-create-form"
@@ -625,13 +687,22 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
         </form>
       `}
 
-      ${props.error !== null && html`
+      ${drawerTab !== 'wizard' && props.error !== null && html`
         <div className="ap-error" role="alert">목록을 불러오지 못했습니다: ${props.error}</div>
       `}
 
-      ${!props.loading && visibleDecls.length === 0 && !createOpen && html`
+      ${drawerTab !== 'wizard' && !props.loading && visibleDecls.length === 0 && !createOpen && html`
         <div className="pb-wh-empty" data-testid="pb-wh-drawer-empty">
-          설치된 Webhook/트리거 모듈이 없습니다. 오른쪽 위 <strong>+ 새 Webhook / 트리거 설치</strong>를 눌러 첫 모듈을 만드세요.
+          설치된 Webhook/트리거 모듈이 없습니다. <strong>빠른 연결 마법사</strong>에서 3단계로 자동 생성·배선하거나, 오른쪽 위 <strong>+ 새 Webhook / 트리거 설치</strong>를 눌러 직접 만드세요.
+          <div style=${{ marginTop: 'var(--sp-2)' }}>
+            <button
+              type="button"
+              className="pb-btn pb-btn--sm pb-btn--primary"
+              onClick=${() => switchDrawerTab('wizard')}
+            >
+              <${Sparkles} size=${14} aria-hidden="true" /> 빠른 연결 마법사로 바로 시작
+            </button>
+          </div>
         </div>
       `}
 

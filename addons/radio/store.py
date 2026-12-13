@@ -402,6 +402,10 @@ class RadioStore:
                 (key, value),
             )
 
+    def stopped_at(self, channel: str) -> float | None:
+        value = self.get_meta(f"stopped_at:{channel}")
+        return None if value is None else float(value)
+
     def mode(self) -> PlaybackMode:
         raw = self.get_meta("mode", PlaybackMode.LIVE.value)
         try:
@@ -936,7 +940,7 @@ class RadioStore:
     def start_segment(self, seg_id: str, now: float) -> dict | None:
         with self.transaction():
             row = self.db.execute(
-                "SELECT duration, status FROM segments WHERE id = ?", (seg_id,)
+                "SELECT channel, duration, status FROM segments WHERE id = ?", (seg_id,)
             ).fetchone()
             if row is None or row["status"] != SegmentStatus.QUEUED.value:
                 return None
@@ -951,6 +955,7 @@ class RadioStore:
                 return None
             if cur.rowcount != 1:
                 return None
+            self.db.execute("DELETE FROM meta WHERE key = ?", (f"stopped_at:{row['channel']}",))
         return self.get_segment(seg_id)
 
     def finish_segment(self, seg_id: str, status: SegmentStatus = SegmentStatus.FINISHED, now: float | None = None):

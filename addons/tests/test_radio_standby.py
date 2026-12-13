@@ -338,3 +338,56 @@ class StandbyTests(unittest.IsolatedAsyncioTestCase):
         fills = [item for item in signals if item.get("reason") == "station_fill"]
         self.assertEqual([item["host"] for item in fills], ["host-a"])
         self.assertEqual(self.air.realtime_status()["channels"]["main"]["idle_seconds"], 0)
+
+    async def test_stop_invalidates_empty_queue_and_outstanding_offers_across_an_opening(self):
+        self.now = _kst_ts(15, 59) + 55
+        self.track()
+        offer = self.store.create_standby_offer(channel="cinema", slot_start=int(self.now),
+                                                primary_host="host-b", relief_host="guest-c",
+                                                expires_at=self.now + 120, now=self.now)
+        before = self.air.queue_revision("host-b", "cinema", self.now)
+        await self.air.control(actor=None, command=ControlCommand.STOP, channel="cinema")
+        self.assertNotEqual(before, self.air.queue_revision("host-b", "cinema", self.now))
+        self.assertEqual(self.store.get_standby_offer(offer["id"])["state"], "cancelled")
+        self.assertIsNone(await self.tick(channel="cinema"))
+        self.assertIsNone(await self.tick(5, "cinema"))
+        self.assertIsNone(await self.tick(9, "cinema"))
+        self.assertIsNotNone(await self.tick(1, "cinema"))
+        self.assertIsNone(self.store.stopped_at("cinema"))
+
+    async def test_two_returns_in_one_minute_have_distinct_host_wakes(self):
+        self.cue(duration=3)
+        await self.tick()
+        await self.rendered()
+        first = await self.tick(3)
+        await self.air.speak(actor="host-a", channel="main", text="Back again", consent=True)
+        self.assertEqual((await self.tick(6))["speaker"], "host-a")
+        pending = self.air._standby["main"].pending
+        if pending:
+            await pending
+        second = await self.tick(6)
+        await self.tick(1)
+        signals = [json.loads(row["payload_json"]) for row in self.store.due_signals(self.now)]
+        self.assertEqual([item["segment_id"] for item in signals if item.get("reason") == "station_fill"],
+                         [first["id"], second["id"]])
+
+    async def test_prepared_local_does_not_repeat_a_late_host_selection(self):
+        self.write("spots.json", "[]")
+        self.air.local.music_dir = self.root
+        file = self.root / "selected.mp3"
+        file.write_bytes(b"ID3file")
+        local = self.store.upsert_track(
+            track_id="local:" + "c" * 64, source=TrackSource.LOCAL,
+            artist="Local", title="DJ pick", seconds=30, local_path=str(file),
+        )
+        alternate = self.store.upsert_track(
+            track_id="apple:1440857781", source=TrackSource.APPLE_MUSIC,
+            artist="Apple Artist", title="Next", seconds=60,
+        )
+        self.cue()
+        await self.tick()
+        await self.air._standby["main"].track_task
+        self.store.enqueue_segment(kind=SegmentKind.TRACK, duration=30, speaker="host-a",
+                                   track_id=local["id"], now=self.now)
+        self.assertEqual((await self.tick(10))["track_id"], local["id"])
+        self.assertEqual((await self.tick(30))["track_id"], alternate["id"])

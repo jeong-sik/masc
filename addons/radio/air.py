@@ -470,11 +470,7 @@ class AirEngine:
                 if current["kind"] == SegmentKind.TRACK and current["speaker"] == "station":
                     self._auto_dj_segment_ids.append(current["id"])
             else:
-                stopped = self.store.get_meta(f"stopped_at:{ch.id}")
-                if stopped is not None and ts < float(stopped) + st.idle_spot_delay_seconds:
-                    self._idle_since[ch.id] = min(ts, float(stopped))
-                else:
-                    buffer.at_boundary = True
+                buffer.at_boundary = True
         return recovered
 
     def _buffer(self, channel: str) -> Standby:
@@ -574,7 +570,7 @@ class AirEngine:
         entries = self.store.playout_identity(channel)
         revision = identity(
             "radio-queue-v1", self._incarnation, st.revision, self.store.mode().value,
-            actor, channel, host, start, end, entries,
+            actor, channel, host, start, end, self.store.stopped_at(channel), entries,
         )
         return revision, sum(status == SegmentStatus.QUEUED for _, status, _, _ in entries)
 
@@ -778,6 +774,9 @@ class AirEngine:
             buffer.spot_streak = 0
         self._active_slot_state[ch.id] = slot_state
         on_schedule = not ch.shows or show is not None
+        if cur and cur["ends_at"] is not None:
+            if self._next_boundary is None or cur["ends_at"] < self._next_boundary:
+                self._next_boundary = cur["ends_at"]
         if not on_schedule:
             self._reset_host_wait(ch.id)
             buffer.clear()
@@ -887,15 +886,17 @@ class AirEngine:
                             now=now,
                         )
 
+        stopped = self.store.stopped_at(ch.id) if cur is None else None
+        stop_grace = stopped is not None and now < stopped + st.idle_spot_delay_seconds
         started_fill = False
         if not has_queued:
             automatic = st.auto_dj_enabled and active_host is not None
             buffer.prepare(cur, st, now, automatic=automatic)
             if cur is None:
-                idle_start = self._idle_since.setdefault(ch.id, now)
-                # A user stop and a newly opened channel keep their configured
-                # grace period. A natural ending never waits for that timer.
-                if buffer.at_boundary or now - idle_start >= st.idle_spot_delay_seconds:
+                idle_start = self._idle_since.setdefault(ch.id, stopped if stopped is not None else now)
+                # A natural ending bypasses ordinary idle time. A STOP survives
+                # schedule changes, cue releases, PAUSE and worker replacement.
+                if not stop_grace and (buffer.at_boundary or now - idle_start >= st.idle_spot_delay_seconds):
                     cur = buffer.take(st, now, automatic=automatic, until=slot_end if ch.shows else None)
                     if cur:
                         started_fill = True
@@ -909,16 +910,17 @@ class AirEngine:
                         if ch.id == self.local_channel:
                             local_action = ("play", cur)
 
-        if cur and cur["ends_at"] is not None:
-            if self._next_boundary is None or cur["ends_at"] < self._next_boundary:
-                self._next_boundary = cur["ends_at"]
+        if started_fill and (self._next_boundary is None or cur["ends_at"] < self._next_boundary):
+            self._next_boundary = cur["ends_at"]
+        if stop_grace:
+            return local_action
         needs_host = started_fill and ch.id not in self._host_silent_since
         if (cur is None or needs_host) and not has_queued:
             idle_start = self._idle_since.get(ch.id, now)
             if active_host and not expired_asks:
                 reason = "station_fill" if started_fill else "idle"
-                bucket = int(now // 60)
-                ikey = f"{reason}:{ch.id}:{active_host}:{slot_start}:{bucket}"
+                episode = cur["id"] if started_fill else int(now // 60)
+                ikey = f"{reason}:{ch.id}:{active_host}:{slot_start}:{episode}"
                 if self._last_idle_key.get(ch.id) != ikey:
                     self._last_idle_key[ch.id] = ikey
                     self._pending_wake_at.setdefault((ch.id, active_host), (slot_start, now))
@@ -932,12 +934,13 @@ class AirEngine:
                             "channel": ch.id,
                             "host": active_host,
                             "reason": reason,
+                            **({"segment_id": cur["id"]} if started_fill else {}),
                             "shift_remaining_minutes": shift_remaining_min,
                             "duty_mode": "committed_shift",
                             "tools": ["radio_status", "radio_search", "radio_speak"],
                         },
                         dedup_key=ikey,
-                        coalesce_key=f"idle:{ch.id}:{active_host}",
+                        coalesce_key=None if started_fill else f"idle:{ch.id}:{active_host}",
                         now=now,
                     )
 
@@ -1996,16 +1999,18 @@ class AirEngine:
                 self._fallback_channels.pop(ch.id, None)
                 self._retire_fallbacks()
                 await self._discard_standby([ch.id])
-                self._idle_since[ch.id] = ts
-                self.store.set_meta(f"stopped_at:{ch.id}", str(ts))
-                cancelled = self.store.cancel_queued(ch.id)
+                ts = float(self.clock()) if now is None else now
+                with self.store.transaction():
+                    self.store.set_meta(f"stopped_at:{ch.id}", str(ts))
+                    cancelled = self.store.cancel_queued(ch.id)
+                    self.store.cancel_open_standby_offers(ch.id, reason="stopped", now=ts)
+                    cur = self.store.current_segment(ch.id)
+                    if cur is not None:
+                        self.store.finish_segment(cur["id"], SegmentStatus.SKIPPED, ts)
+                        if ch.id == self.local.playing_channel:
+                            local_action = ("stop", None)
                 self._reset_host_wait(ch.id)
-                self.store.cancel_open_standby_offers(ch.id, reason="stopped", now=ts)
-                cur = self.store.current_segment(ch.id)
-                if cur is not None:
-                    self.store.finish_segment(cur["id"], SegmentStatus.SKIPPED, ts)
-                    if ch.id == self.local.playing_channel:
-                        local_action = ("stop", None)
+                self._idle_since[ch.id] = ts
                 result = {"channel": ch.id, "stopped": cur["id"] if cur else None, "cancelled_queued": cancelled}
         if result is None:
             raise ValueError(f"Unknown control command: {command}")

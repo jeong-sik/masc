@@ -78,8 +78,13 @@ class Standby:
         self.track = self.alternate = None
         self._planned_for = None
         self._track_retry_at = 0.0
-        if self.track_task and not self.track_task.done():
-            self.track_task.cancel()
+        if self.track_task:
+            if not self.track_task.done():
+                self.track_task.cancel()
+            else:
+                task, self.track_task = self.track_task, None
+                if not task.cancelled() and task.exception():
+                    LOG.warning("Discarding failed file check for %s", self.channel)
 
     def _candidates(self, avoid: str | None):
         repeat = None

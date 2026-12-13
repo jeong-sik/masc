@@ -393,21 +393,47 @@ let test_malformed_answer () =
   check int "missing answers are not successful absence" 3 (List.length (rows "deferred" output));
   check int "no irrelevant verdict invented" 0 (integer "not_needed_count" output);
   check bool "explicit incomplete" true (member "incomplete" output=`Bool true)
-type source_mutation = Unchanged | Bytes_changed | Claim_replaced | Other_table
+type source_mutation =
+  | Unchanged
+  | Bytes_changed
+  | Claim_replaced
+  | Other_table
+  | Other_table_during_recheck
 let test_source_freshness mode () =
+  let module Events = Masc.Keeper_memory_commit_notifications in
   with_fixture @@ fun ~config ~meta ~keepers_dir ~keeper_id ~observed ~reply ~dispatch ->
   let root=Masc.Keeper_sandbox.host_root_abs_of_meta ~config meta in
   Fs_compat.mkdir_p root;
   let host_path=Filename.concat root "approval.txt" in
   Fs_compat.save_file_atomic_strict host_path "original source bytes" |> require;
-  let write claim =
+  let write_path source_path claim =
     match Source.upsert_file_fact
       ~ordinary_facts:(fun ~keepers_dir -> Ok (snapshot ~keepers_dir ~keeper_id).facts)
-      ~config ~meta ~keepers_dir ~now:(Time_compat.now ()) ~claim ~source_path:"approval.txt" () with
+      ~config ~meta ~keepers_dir ~now:(Time_compat.now ()) ~claim ~source_path () with
     | Ok _ -> Ok ()
     | Error failure -> Error (Source.write_error_to_string failure) in
+  let write claim = write_path "approval.txt" claim in
   write "Original file-bound approval statement" |> require;
   Eio.Switch.run @@ fun sw ->
+  let start_other_table () =
+    let elsewhere = Filename.concat config.base_path "different-config" in
+    Masc_test_deps.with_process_env Env_config_core.config_dir_env_key (Some elsewhere)
+      (fun () ->
+         ignore (Masc.Keeper_memory_writers.start ~sw ~config
+           ~ask:Masc_test_deps.never_asks ~ask_room:Masc_test_deps.never_makes_room
+           ~start_turn_log:(fun _ -> Error "selection must not start a writer")))
+  in
+  let arm_recheck_replace = ref false in
+  let stop_events =
+    Events.subscribe (fun event ->
+      if !arm_recheck_replace
+         && event.Events.store = Events.Source_bound
+         && String.equal event.keeper_id keeper_id
+      then (
+        arm_recheck_replace := false;
+        start_other_table ()))
+  in
+  Fun.protect ~finally:stop_events @@ fun () ->
   let mutation=ref (Ok ()) in
   reply:=(fun body ->
     mutation:=(match mode with
@@ -415,13 +441,14 @@ let test_source_freshness mode () =
       | Bytes_changed -> Fs_compat.save_file_atomic_strict host_path "changed bytes"
       | Claim_replaced -> write "Replacement claim over exactly the same bytes"
       | Other_table ->
-        let elsewhere = Filename.concat config.base_path "different-config" in
-        Masc_test_deps.with_process_env Env_config_core.config_dir_env_key (Some elsewhere)
-          (fun () ->
-             ignore (Masc.Keeper_memory_writers.start ~sw ~config
-               ~ask:Masc_test_deps.never_asks ~ask_room:Masc_test_deps.never_makes_room
-               ~start_turn_log:(fun _ -> Error "selection must not start a writer")));
-        Ok ());
+        start_other_table ();
+        Ok ()
+      | Other_table_during_recheck ->
+        let extra_path = Filename.concat root "extra.txt" in
+        Result.bind (Fs_compat.save_file_atomic_strict extra_path "extra source bytes") (fun () ->
+          Result.bind (write_path "extra.txt" "Extra file-bound claim") (fun () ->
+            Result.map (fun () -> arm_recheck_replace := true)
+              (Fs_compat.save_file_atomic_strict host_path "changed bytes"))));
     response ~choose:(fun _ -> "current_decision") body);
   let output=dispatch () in
   require !mutation;
@@ -439,12 +466,17 @@ let test_source_freshness mode () =
     let events=match Masc.Keeper_memory_os_events.read ~keepers_dir ~keeper_id with
       | Ok rows -> rows | Error _ -> fail "events unreadable" in
     check int "source-bound result does not manufacture ordinary Retrieved identity" 3 (List.length events)
-  | Other_table ->
+  | Other_table | Other_table_during_recheck ->
+    check bool "recheck table switch actually fired" false !arm_recheck_replace;
     check int "no answer about the previous table" 0 (List.length (rows "selected" output));
     check string "previous writer status withheld" "writer_changed" (text "state" (member "memory_writer" output));
     check int "all old verdicts withheld" 4 (List.length (rows "deferred" output));
     check bool "the new owner has not been assessed" true (member "incomplete" output = `Bool true);
-    check bool "no superseded snapshot advertised" true (member "snapshot_revision" output = `Null)
+    check bool "no superseded snapshot advertised" true (member "snapshot_revision" output = `Null);
+    check bool "memory_store_changed reported" true
+      (List.exists (fun row -> text "kind" row = "memory_store_changed") (rows "unavailable" output));
+    check bool "no superseded newly visible candidates leaked" false
+      (List.exists (fun row -> text "kind" row = "unassessed_current_candidate") (rows "unavailable" output))
   | Bytes_changed | Claim_replaced ->
     check int "changed source claim cannot be delivered from old decision" 0 (List.length source_selected);
     check bool "changed file or same-byte claim is unresolved" true (member "incomplete" output=`Bool true);
@@ -582,6 +614,7 @@ let () = run "personal memory select descriptor HTTP"
     test_case "Keeper exclusion never dispatches" `Quick (test_unavailable ~enabled:true ~excluded:true);
     test_case "verified file-bound claim preserves its source identity" `Quick (test_source_freshness Unchanged);
     test_case "a new table with another store withholds all decisions" `Quick (test_source_freshness Other_table);
+    test_case "a table switch during recheck leaks no superseded candidates" `Quick (test_source_freshness Other_table_during_recheck);
     test_case "source bytes changed during HTTP cannot publish" `Quick (test_source_freshness Bytes_changed);
     test_case "same-byte claim replacement cannot publish old decision" `Quick (test_source_freshness Claim_replaced);
     test_case "unreadable source is withheld and remains unresolved" `Quick test_source_read_failure;

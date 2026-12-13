@@ -332,11 +332,14 @@ let handle ?turn_ref ~clock ~config ~(meta : Keeper_meta_contract.keeper_meta) ~
             | None -> selected
             | Some limit -> List.take limit selected
           in
-          let initial_ids = List.map (fun row -> row.choice.id) before.candidates in
           let newly_visible =
-            List.filter
-              (fun row -> not (List.mem row.choice.id initial_ids))
-              after.candidates
+            if same_store
+            then
+              let initial_ids = List.map (fun row -> row.choice.id) before.candidates in
+              List.filter
+                (fun row -> not (List.mem row.choice.id initial_ids))
+                after.candidates
+            else []
           in
           let unavailable =
             before.unavailable

@@ -965,8 +965,28 @@ let keeper_memory_search_with_outcome
           [ "source", source_label; "outcome", memory_search_outcome_to_string outcome ]
         ()
     in
+    let store_changed { Keeper_memory_search_verification.removals; artifacts; _ } =
+      record_search_outcome Store_unavailable;
+      (* Revalidation may already have changed the old file. Do not record
+         retrieval or publish either matches or absence for another table. *)
+      Keeper_tool_execution.failure
+        ~class_:Tool_result.Dependency_unavailable
+        ~effect_disposition:(match removals with
+          | [] -> Tool_result.Effect_outcome_unknown
+          | _ :: _ -> Tool_result.Proven_post_effect)
+        (error_json
+           ~fields:([ "error_kind", `String "memory_store_changed"; "source", `String source_label ] @ removals)
+           "The memory store changed during the search. Search the current store again.")
+      |> Keeper_tool_execution.with_retained_artifacts artifacts
+    in
     match result with
-    | Error error ->
+    | Error (Cursor_stale verification)
+      when not (Keeper_memory_writers.current ~base_path:config.base_path binding) ->
+      store_changed (report verification)
+    | Error
+        (( Cursor_invalid | Cursor_stale _ | Cursor_scope_unsupported
+         | Snapshot_read_failed _ | Source_revalidate_failed _
+         | Memory_log_read_failed _ ) as error) ->
       let rejection = match error with
         | Cursor_invalid | Cursor_stale _ | Cursor_scope_unsupported -> true
         | Snapshot_read_failed _ | Source_revalidate_failed _
@@ -994,20 +1014,9 @@ let keeper_memory_search_with_outcome
            (if rejection then "keeper_memory_search refused the page cursor"
             else "keeper_memory_search could not read the durable memory store"))
       |> Keeper_tool_execution.with_retained_artifacts artifacts
-    | Ok { verification_report = { removals; artifacts; _ }; _ }
+    | Ok { verification_report; _ }
       when source <> History && not (Keeper_memory_writers.current ~base_path:config.base_path binding) ->
-      record_search_outcome Store_unavailable;
-      (* Revalidation may already have changed the old file. Do not record
-         retrieval or publish either matches or absence for another table. *)
-      Keeper_tool_execution.failure
-        ~class_:Tool_result.Dependency_unavailable
-        ~effect_disposition:(match removals with
-          | [] -> Tool_result.Effect_outcome_unknown
-          | _ :: _ -> Tool_result.Proven_post_effect)
-        (error_json
-           ~fields:([ "error_kind", `String "memory_store_changed"; "source", `String source_label ] @ removals)
-           "The memory store changed during the search. Search the current store again.")
-      |> Keeper_tool_execution.with_retained_artifacts artifacts
+      store_changed verification_report
     | Ok { output = result; match_count; durable_candidates; read_errors; matched_memory_ids
          ; verification_report = { artifacts = retained_artifacts; _ }
          ; observed_search } ->

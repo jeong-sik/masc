@@ -47,6 +47,7 @@ from models import (
     SegmentStatus,
     ShiftStatus,
     SignalKind,
+    StandbyState,
     StationConfig,
     TrackSource,
     apple_song_id,
@@ -1947,7 +1948,8 @@ SIGNAL_POLL_SECONDS = 0.15
 
 
 async def _deliver_one_signal(
-    store: RadioStore, workspace: Path, port: int, installation: str, sig: dict
+    store: RadioStore, workspace: Path, port: int, installation: str, sig: dict,
+    *, context: dict | None = None, clock=time.time,
 ) -> None:
     # An earlier delivery may have yielded to a cancellation or a revision.
     if not store.signal_pending(sig["id"]):
@@ -1957,7 +1959,7 @@ async def _deliver_one_signal(
     if sig.get("return_binding"):
         sig = dict(sig, binding=sig["return_binding"])
     try:
-        options = {}
+        options = {"context": context} if context is not None else {}
         if sig["kind"] in (SignalKind.SCRIPT_REVIEW, SignalKind.SCRIPT_CHANGES, SignalKind.SCRIPT_QUEUED):
             options["script_ref"] = json.loads(sig["payload_json"])
         receipt, terminal = await deliver(
@@ -1967,15 +1969,15 @@ async def _deliver_one_signal(
         raise
     except Exception as exc:
         LOG.warning("Patchbay signal %s delivery error (%s)", sig["id"][:12], type(exc).__name__)
-        store.fail_signal(sig["id"], time.time())
+        store.fail_signal(sig["id"], clock())
         return
 
     if receipt:
-        store.mark_signal_delivered(sig["id"], receipt, time.time())
+        store.mark_signal_delivered(sig["id"], receipt, clock())
     elif terminal:
-        store.fail_signal(sig["id"], time.time(), terminal="rejected_or_unconfigured")
+        store.fail_signal(sig["id"], clock(), terminal="rejected_or_unconfigured")
     else:
-        store.fail_signal(sig["id"], time.time())
+        store.fail_signal(sig["id"], clock())
 
 
 async def pump_signals_once(
@@ -1997,9 +1999,8 @@ async def pump_signals_once(
     """
     clock = air.clock if air is not None else time.time
     ts = float(clock()) if now is None else now
-    due = store.due_signals(ts, limit=limit)
-    if air is not None and store.mode() != PlaybackMode.LIVE:
-        due = [s for s in due if s["kind"] not in LIVE_CUES]
+    paused = air is not None and store.mode() != PlaybackMode.LIVE
+    due = store.due_signals(ts, limit=limit, exclude=LIVE_CUES if paused else frozenset())
     if not due:
         return 0
     first_per_binding: dict[str, dict] = {}
@@ -2021,11 +2022,7 @@ async def pump_signals_once(
                     store.hold_return(item["id"], when, expired=ready is False)
                     return
             if air is not None:
-                try:
-                    await deliver_signal(air, workspace, port, installation, item)
-                except Exception as exc:
-                    LOG.warning("Delivery interrupted: %s", type(exc).__name__)
-                    store.fail_signal(item["id"], time.time())
+                await deliver_signal(air, workspace, port, installation, item)
             else:
                 await _deliver_one_signal(store, workspace, port, installation, item)
 
@@ -2040,7 +2037,7 @@ async def pump_signals_once(
 async def deliver_signal(air: AirEngine, workspace: Path, port: int, installation: str, sig: dict):
     store = air.store
     if sig["kind"] in (SignalKind.SCRIPT_REVIEW, SignalKind.SCRIPT_CHANGES, SignalKind.SCRIPT_QUEUED):
-        return await _deliver_one_signal(store, workspace, port, installation, sig)
+        return await _deliver_one_signal(store, workspace, port, installation, sig, clock=air.clock)
     if not store.signal_pending(sig["id"]):
         return
     if store.mode() != PlaybackMode.LIVE and sig["kind"] in LIVE_CUES:
@@ -2048,16 +2045,13 @@ async def deliver_signal(air: AirEngine, workspace: Path, port: int, installatio
     now = float(air.clock())
     payload = json.loads(sig["payload_json"])
     if not air.signal_current(sig, payload, now):
-        store.fail_signal(sig["id"], now, terminal="superseded")
+        with store.transaction():
+            if sig["kind"] == SignalKind.STANDBY_OFFER:
+                store.resolve_standby_offer(payload["offer_id"], StandbyState.CANCELLED,
+                                            decline_reason="assignment_changed", now=now)
+            store.fail_signal(sig["id"], now, terminal="superseded")
         return
-    receipt, terminal = await deliver(
-        workspace, port, installation, sig.get("return_binding") or sig["binding"], sig["id"], sig["kind"], context=payload,
-    )
-    if receipt:
-        store.mark_signal_delivered(sig["id"], receipt, float(air.clock()))
-    else:
-        store.fail_signal(sig["id"], float(air.clock()),
-                          terminal="rejected_or_unconfigured" if terminal else None)
+    await _deliver_one_signal(store, workspace, port, installation, sig, context=payload, clock=air.clock)
 
 
 async def signal_loop(air: AirEngine, workspace: Path | None, port: int | None, installation: str):

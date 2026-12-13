@@ -2575,14 +2575,15 @@ class RadioStore:
         ).fetchone()
         return int(row["c"]) if row else 0
 
-    def due_signals(self, now: float, limit: int = 20) -> list[dict]:
+    def due_signals(self, now: float, limit: int = 20, *, exclude: frozenset[SignalKind] = frozenset()) -> list[dict]:
         rows = self.db.execute(
             """
             SELECT * FROM signals
             WHERE delivered_at IS NULL AND terminal_error IS NULL AND next_attempt_at <= ?
+              AND kind NOT IN (SELECT value FROM json_each(?))
             ORDER BY priority DESC, created_at ASC LIMIT ?
             """,
-            (now, max(1, min(int(limit), 50))),
+            (now, json.dumps(sorted(exclude)), max(1, min(int(limit), 50))),
         ).fetchall()
         return [dict(r) for r in rows]
 

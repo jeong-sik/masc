@@ -945,6 +945,11 @@ class AirEngine:
             if offer["channel"] not in enabled_ids:
                 self.store.cancel_open_standby_offers(offer["channel"], reason="channel_disabled", now=ts)
                 self._clear_channel_wakes(offer["channel"])
+            elif (not st.is_standby_host(offer["relief_host"])
+                  or offer["relief_host"] in self.busy_hosts(st, ts, offer["channel"])
+                  or self.effective_host(st.channel(offer["channel"]), ts, st.tz())[0] != offer["primary_host"]):
+                self.store.resolve_standby_offer(offer["id"], StandbyState.CANCELLED,
+                                                 decline_reason="assignment_changed", now=ts)
         # Close out any lingering PLAYING rows for channels disabled or removed via hot-reload
         for lingering in self.store.playing_segments():
             if lingering["channel"] not in enabled_ids:
@@ -1618,7 +1623,7 @@ class AirEngine:
                 cooldown_since = max(silent_info[2], now - 600.0)
                 excluded = (
                     {active_host}
-                    | self.store.active_shift_hosts(now, exclude_channel=ch.id)
+                    | self.busy_hosts(st, now, ch.id)
                     | self.store.open_panel_guests({c.id for c in st.channels if c.enabled}, panel_cutoff)
                     | self.store.open_standby_relief_hosts(now=now)
                     | self.store.recent_standby_relief_hosts(ch.id, cooldown_since)

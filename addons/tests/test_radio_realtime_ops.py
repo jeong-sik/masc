@@ -1294,17 +1294,50 @@ id = "lounge"''',
                 self.assertEqual(response["structuredContent"]["status"], "failed_before_effect")
                 self.assertNotIn("main", self.store.list_channel_slots())
 
+    async def test_paused_pages_cannot_hide_work_behind_the_delivery_limit(self):
+        self.store.set_mode(PlaybackMode.OFF)
+        for i in range(20):
+            self.store.enqueue_signal(binding="panel-guest-c", kind=SignalKind.PANEL_ASK,
+                                      payload={"channel": "main"}, dedup_key=f"panel-{i}", now=self.clock())
+        self.store.enqueue_signal(binding="requests", kind=SignalKind.EXTERNAL_AGENT_REQUEST,
+                                  payload={"channel": "main"}, dedup_key="external", now=self.clock())
+        with patch("worker.deliver", return_value=("webhook:request", False)) as send:
+            count = await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air, now=self.clock())
+        self.assertEqual(count, 1)
+        self.assertEqual(send.call_args.args[5], SignalKind.EXTERNAL_AGENT_REQUEST)
+        self.assertEqual(self.store.pending_signals_count(), 20)
+
+    async def test_late_standby_page_releases_the_offer_when_relief_host_is_booked_elsewhere(self):
+        from worker import deliver_signal
+        await self.air.tick()
+        self.clock.advance(95)
+        await self.air.tick()
+        offer, = self.store.open_standby_offers(channel="main")
+        sig = next(s for s in self.store.due_signals(self.clock()) if s["kind"] == SignalKind.STANDBY_OFFER
+                   and json.loads(s["payload_json"])["offer_id"] == offer["id"])
+        _, start, end = self.config.station.channel("lounge").current_show(self.clock(), self.config.station.tz())
+        self.store.upsert_shift(channel="lounge", slot_start=start, slot_end=end, show_title="Lounge Hour",
+                                host=offer["relief_host"], now=self.clock())
+        with patch("worker.deliver") as send:
+            await deliver_signal(self.air, self.root, 8935, "radio", sig)
+            send.assert_not_called()
+        self.assertEqual(self.store.get_standby_offer(offer["id"])["state"], "cancelled")
+        self.clock.advance(1)
+        await self.air.tick()
+        replacement, = self.store.open_standby_offers(channel="main")
+        self.assertNotEqual(replacement["relief_host"], offer["relief_host"])
+
     async def test_signal_loop_waits_before_retrying_unrecorded_delivery(self):
         for outcome in ("sent", "rejected", "error"):
             with self.subTest(outcome=outcome):
-                self.store.enqueue_signal(binding="mic-host-a", kind=SignalKind.BREAK_DUE,
-                                          payload={}, dedup_key=outcome, now=1)
+                self.store.enqueue_signal(binding="mic-host-a", kind=SignalKind.HUMAN_REPLY,
+                                          payload={"channel": "main"}, dedup_key=outcome, now=1)
                 attempts = []
                 retried = asyncio.Event()
                 method = "mark_signal_delivered" if outcome == "sent" else "fail_signal"
                 record = getattr(self.store, method)
 
-                async def deliver(*args):
+                async def deliver(*args, **kwargs):
                     attempts.append(asyncio.get_running_loop().time())
                     if len(attempts) > 1:
                         retried.set()

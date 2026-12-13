@@ -317,6 +317,12 @@ module For_testing : sig
       retries until one of its writes is confirmed; a retry after that writes
       nothing. *)
 
+  val load_selections_with_contention :
+    on_contention:(string -> unit) ->
+    base_path:string -> string list -> selections_with_errors list
+  (** Notify the calling fiber when a worker handed it a contested name,
+      before the cancellable wait. No owner lock is held by the reader. *)
+
   val load_state_with_read_interleave
     : after_read:(unit -> unit)
     -> base_path:string

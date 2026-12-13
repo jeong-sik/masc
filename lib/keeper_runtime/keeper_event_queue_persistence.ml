@@ -1199,7 +1199,7 @@ let load_selections_with_errors ~base_path ~keeper_name =
 (* Never park the batch worker on a queue owner. Return the unread suffix
    at the first contested lock so the calling fiber can wait cooperatively.
    Check cancellation between owners, never in the middle of WAL retirement. *)
-let load_selections_for_keepers ~base_path names =
+let load_selections_with_contention ~on_contention ~base_path names =
   let try_read keeper_name =
     match resolve_owner ~base_path ~keeper_name with
     | Error _ as error -> Some error
@@ -1231,11 +1231,17 @@ let load_selections_for_keepers ~base_path names =
       in
       (match remaining with
        | [] -> List.rev rev
-       | keeper_name :: rest -> collect (one keeper_name :: rev) rest)
+       | keeper_name :: rest ->
+         on_contention keeper_name;
+         collect (one keeper_name :: rev) rest)
   in
   match Eio_guard.execution_context () with
   | Non_eio -> List.map one names
   | Eio_fiber -> collect [] names
+;;
+
+let load_selections_for_keepers ~base_path names =
+  load_selections_with_contention ~on_contention:ignore ~base_path names
 ;;
 
 let observe_state_result_with ~between_samples ~base_path ~keeper_name =
@@ -2165,6 +2171,8 @@ module For_testing = struct
       ~after_commit:ignore ~base_path ~keeper_name stimulus
     |> Result.map (fun _ -> ())
   ;;
+
+  let load_selections_with_contention = load_selections_with_contention
 
   let load_state_with_read_interleave ~after_read ~base_path ~keeper_name =
     match resolve_owner ~base_path ~keeper_name with

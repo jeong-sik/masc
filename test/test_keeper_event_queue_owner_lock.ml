@@ -329,10 +329,16 @@ let test_cancel_batch_behind_owner () =
     let keeper_name = "held" in
     let entered = Atomic.make false and release = Atomic.make false in
     let names = [ "free"; keeper_name; "later" ] in
-    let batch () = Persistence.load_selections_for_keepers ~base_path names in
-    let reads = Persistence.For_testing.snapshot_cache_reads in
-    let rec wait_for_prefix before =
-      if reads () = before then (Eio.Fiber.yield (); wait_for_prefix before)
+    let reader () =
+      let busy, signal = Eio.Promise.create () in
+      let batch () =
+        Persistence.For_testing.load_selections_with_contention
+          ~on_contention:(Eio.Promise.resolve signal) ~base_path names
+      in
+      let await_busy () =
+        Alcotest.(check string) "contested owner" keeper_name (Eio.Promise.await busy)
+      in
+      batch, await_busy
     in
     Persistence.update_result ~base_path ~keeper_name:"later" (fun queue ->
       Queue.enqueue queue (stimulus ~post_id:"suffix" ~arrived_at:6.0))
@@ -351,27 +357,32 @@ let test_cancel_batch_behind_owner () =
           require_ok "batch writer" (Domain.join writer))
         (fun () ->
            await_atomic entered;
-           let before = reads () in
+           let batch, await_busy = reader () in
            let cancelled =
              Eio.Fiber.first
                (fun () -> ignore (batch ()); false)
-               (fun () -> wait_for_prefix before; true)
+               (fun () -> await_busy (); true)
            in
            Alcotest.(check bool) "cancel while the writer holds the queue" true cancelled;
-           let before = reads () in
+           let batch, await_busy = reader () in
            let rows, () =
              Eio.Fiber.pair batch (fun () ->
-               wait_for_prefix before;
+               await_busy ();
+               Persistence.update_result ~base_path ~keeper_name:"free" (fun queue ->
+                 Queue.enqueue queue (stimulus ~post_id:"after-prefix" ~arrived_at:7.0))
+               |> require_ok "update the already observed prefix";
                Atomic.set release true)
            in
            rows)
     in
-    let expected =
-      List.map (fun keeper_name ->
-        Persistence.load_selections_with_errors ~base_path ~keeper_name) names
+    let posts (row : Persistence.selections_with_errors) =
+      Alcotest.(check bool) "successful read" true (row.read_errors = []);
+      List.map (fun (entry : Keeper_event_queue_state.pending_selection) ->
+        entry.source.post_id) row.pending
     in
-    Alcotest.(check bool) "resumed read includes the commit and the suffix"
-      true (rows = expected))
+    Alcotest.(check (list (list string)))
+      "keep the prefix and resume with the commit and suffix"
+      [ []; [ "committed" ]; [ "suffix" ] ] (List.map posts rows))
 ;;
 
 let test_exception_does_not_poison_owner_or_other_lane () =

@@ -70,22 +70,43 @@ const WorkspaceSchema = object({ workspace_id: nullable(NonBlankString) })
 const DirectMessagesSchema = object({ configured_direct_messages: array(DirectMessagesRowSchema) })
 const UnreadableDirectMessagesSchema = object({ direct_messages_error: NonBlankString })
 
+const GatewayStateSchema = picklist([
+  'disconnected',
+  'awaiting_hello',
+  'identifying',
+  'resuming',
+  'connected',
+  'reconnect_pending',
+  'failed',
+])
+
 const GatewaySchema = object({
-  gateway_state: picklist([
-    'disconnected',
-    'awaiting_hello',
-    'identifying',
-    'resuming',
-    'connected',
-    'reconnect_pending',
-    'failed',
-  ]),
+  gateway_state: GatewayStateSchema,
   bot_token_present: boolean(),
   // Slack only: its Socket Mode connection also needs an app token.
   app_token_present: optional(boolean()),
   trigger_policy: NonBlankString,
   // "" until the gateway has reported READY.
   last_ready_at: string(),
+})
+
+const SlackAppRowSchema = object({
+  kind: picklist(['shared', 'keeper']),
+  keeper_name: nullable(NonBlankString),
+  phase: picklist(['not_configured', 'verifying', 'open', 'closed', 'rows_remain', 'refused']),
+  connected: boolean(),
+  gateway_state: GatewayStateSchema,
+  bot_user_id: nullable(NonBlankString),
+  workspace_id: nullable(NonBlankString),
+  error: nullable(NonBlankString),
+  remaining_channels: array(NonBlankString),
+  remaining_direct_messages: array(NonBlankString),
+})
+
+const SlackAppsSchema = object({
+  apps: array(SlackAppRowSchema),
+  stray_files: array(NonBlankString),
+  folder_error: nullable(NonBlankString),
 })
 
 const ServerDirectorySchema = object({
@@ -108,6 +129,9 @@ export type GateConnectorDirectMessagesRow = InferOutput<typeof DirectMessagesRo
 export type GatewayState = InferOutput<typeof GatewaySchema>['gateway_state']
 export type ServerDirectory = InferOutput<typeof ServerDirectorySchema>
 export type DirectoryState = ServerDirectory['directory_state']
+export type SlackAppRow = InferOutput<typeof SlackAppRowSchema>
+export type SlackAppPhase = SlackAppRow['phase']
+export type SlackAppsStatus = InferOutput<typeof SlackAppsSchema>
 
 export type GateConnectorBindings =
   | { readonly kind: 'read'; readonly rows: readonly GateConnectorBinding[] }
@@ -123,6 +147,7 @@ export type GateConnectorDirectMessages = {
 
 export type GateConnectorGateway = InferOutput<typeof GatewaySchema> & {
   readonly directory: ServerDirectory | null
+  readonly slackApps: SlackAppsStatus | null
 }
 
 export type GateConnectorRow = InferOutput<typeof ConnectorRowSchema> & {
@@ -180,6 +205,9 @@ function parseConnectorRow(raw: Record<string, unknown>): GateConnectorRow {
         ...parseOrThrow(GateConnectorsSchemaDriftError, GatewaySchema, raw),
         directory: 'directory_state' in raw
           ? parseOrThrow(GateConnectorsSchemaDriftError, ServerDirectorySchema, raw)
+          : null,
+        slackApps: 'slack_apps' in raw
+          ? parseOrThrow(GateConnectorsSchemaDriftError, SlackAppsSchema, raw.slack_apps)
           : null,
       }
     : null

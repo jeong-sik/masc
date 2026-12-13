@@ -48,10 +48,56 @@ describe('parseGateConnectorsResponse', () => {
     expect(connectors[0]?.gateway?.gateway_state).toBe('resuming')
     expect(connectors[0]?.gateway?.directory?.directory_permission_denied).toEqual(['channels'])
     expect(connectors[1]?.gateway?.directory).toBeNull()
+    expect(connectors[1]?.gateway?.slackApps).toBeNull()
     expect(connectors[1]?.gateway?.app_token_present).toBe(false)
     expect(connectors[0]?.gateway?.app_token_present).toBeUndefined()
     expect(connectors[2]?.gateway).toBeNull()
     expect(connectors[2]?.bindings).toEqual({ kind: 'read', rows: [{ channel_id: '1001', keeper_name: 'alpha' }] })
+  })
+
+  it('reads Slack per-app status rows and rejects drifted Slack app phases', () => {
+    const slackApps = {
+      apps: [
+        {
+          kind: 'shared',
+          keeper_name: null,
+          phase: 'not_configured',
+          connected: false,
+          gateway_state: 'disconnected',
+          bot_user_id: null,
+          workspace_id: null,
+          error: 'SLACK_APP_TOKEN is unset or empty',
+          remaining_channels: [],
+          remaining_direct_messages: [],
+        },
+        {
+          kind: 'keeper',
+          keeper_name: 'sangsu',
+          phase: 'open',
+          connected: true,
+          gateway_state: 'connected',
+          bot_user_id: 'USANGSU',
+          workspace_id: 'T1',
+          error: null,
+          remaining_channels: [],
+          remaining_direct_messages: [],
+        },
+      ],
+      stray_files: ['ghost.toml'],
+      folder_error: null,
+    }
+    const { connectors } = parseGateConnectorsResponse({
+      connectors: [{ ...slackRow, slack_apps: slackApps }],
+    })
+    expect(connectors[0]?.gateway?.slackApps).toEqual(slackApps)
+    expect(() =>
+      parseGateConnectorsResponse({
+        connectors: [{
+          ...slackRow,
+          slack_apps: { ...slackApps, apps: [{ ...slackApps.apps[1], phase: 'paused' }] },
+        }],
+      }),
+    ).toThrow(GateConnectorsSchemaDriftError)
   })
 
   // RFC a-slack-app-is-one-keepers-agent §3.1: Slack lists its direct-messages

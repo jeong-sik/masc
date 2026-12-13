@@ -279,8 +279,8 @@ module `lib/gate/channel_gate_slack_state.{ml,mli}`; env reads live in
 
 | Env var | Required | Notes |
 |---|---|---|
-| `SLACK_APP_TOKEN` | **yes** | `xapp-…` app-level token for `apps.connections.open`. If unset the gateway does not start; the rest of the server boots normally. |
-| `SLACK_BOT_TOKEN` | **yes** | `xoxb-…` bot token for outbound `chat.postMessage`. Read at call time, so rotation does not require a restart. If unset the gateway connects but every reply fails, and the connector reports `available:false`. |
+| `SLACK_APP_TOKEN` | **shared app** | `xapp-…` app-level token for `apps.connections.open` on the shared app. Optional on a per-Keeper-app-only server (`.masc/connectors/slack/apps/<keeper>.toml`); if neither the shared app nor any Keeper app starts, the gateway stays offline while the rest of the server boots normally. |
+| `SLACK_BOT_TOKEN` | **shared app** | `xoxb-…` bot token for outbound Web API calls on the shared app. Read at call time, so rotation does not require a restart. If `SLACK_APP_TOKEN` is set without `SLACK_BOT_TOKEN`, the shared app connects but every shared reply fails (`refused`). Optional on a per-Keeper-app-only server. |
 
 The Slack trigger policy is not an env var either: `[slack].trigger_policy` in
 the resolved `runtime.toml` is the only configured plane. Closed sum:
@@ -319,12 +319,57 @@ is the same as `{"channel_id":"C…"}`. Slack refuses `trigger` and
 `direct_messages_error`; `workspace_id` is the workspace the app last saw. In
 GraphQL the row is a target of kind `DIRECT_MESSAGES` whose id is the team id.
 
-Slack-specific setup:
+Slack supports two app modes, which can run side by side (each Keeper uses one
+or the other):
 
-1. https://api.slack.com/apps → Create New App → From scratch.
+1. **Shared app (`SLACK_APP_TOKEN` + `SLACK_BOT_TOKEN`)**: one Slack app routed
+   to Keepers through channel bindings (`bindings.json`) and workspace DM
+   bindings (`direct_messages.json`). Manage bindings in the Dashboard at
+   **Observability → Tools · 도구와 연동 → Gate 커넥터**
+   (`#/observability/tools?section=connectors`).
+2. **Per-Keeper dedicated app (`.masc/connectors/slack/apps/<keeper>.toml`)**:
+   one Slack app per Keeper (`chmod 600`), read at server startup:
+
+```toml
+app_token = "xapp-..."
+bot_token = "xoxb-..."
+```
+
+   Every event the Keeper's own app receives goes straight to that Keeper with
+   no binding row. Remove any shared-app binding row pointing at that Keeper
+   before restarting (remaining rows keep the app `rows_remain` and
+   `POST /api/v1/gate/connector/bind?name=slack` refuses `409 Conflict` for an
+   `Own_app` Keeper). `keeper_surface_post` and `keeper_surface_react` reach
+   every channel or DM the app belongs to by Slack channel/DM ID (`C…`, `G…`,
+   `D…`), while `keeper_surface_read` reads the Keeper's persisted local Slack
+   transcript (`surface: "slack"`) without requiring a shared binding row. A
+   Keeper-app-only server with no `SLACK_APP_TOKEN`/`SLACK_BOT_TOKEN` still
+   reports `available: true` once at least one Keeper app opens, and per-app
+   status rows appear in `GET /api/v1/gate/connectors` (`slack_apps`), GraphQL
+   (`GateConnectorGateway.slackApps`), and the Dashboard's Gate 커넥터 card and
+   Keeper marks.
+
+Slack-specific setup (`features.agent_view`):
+
+1. https://api.slack.com/apps → **Create New App → From a manifest** (use
+   `features.agent_view`, not deprecated `assistant_view`):
+   - `features.agent_view`: `agent_description` and up to 4 `suggested_prompts`.
+   - `features.app_home`: `messages_tab_enabled: true`, `messages_tab_read_only_enabled: false`.
 2. **Socket Mode** → enable → generate App-Level Token with `connections:write` → `xapp-…`.
-3. **OAuth & Permissions** → Bot Token Scopes: `chat:write`, `app_mentions:read`, `im:history`, `im:read`, `reactions:write`, `users:read` → install → `xoxb-…`. `reactions:write` lets `keeper_surface_react` call `reactions.add`; an app installed without it answers `missing_scope` until it is reinstalled. `users:read` lets the gateway call `users.info` to show the Keeper a message author's Slack name and the names behind `<@U…>` mentions in the text; without it the lookup fails and the Keeper sees raw user ids (`Slack_user_directory`).
-4. **Event Subscriptions** → enable → subscribe bot events: `app_mention`, `message.im`, `agent_session_stopped`.
+3. **OAuth & Permissions** → Bot Token Scopes: `assistant:write`, `chat:write`,
+   `app_mentions:read`, `im:history`, `im:read`, `channels:history`,
+   `channels:read`, `groups:history`, `groups:read`, `reactions:read`,
+   `reactions:write`, `users:read` → install → `xoxb-…`. Omit `chat:write.public` unless the bot
+   should post to public channels it was not invited to; add `im:write` only if
+   the Keeper should open new DMs. `reactions:read` authorizes the `reaction_added`
+   bot event, `reactions:write` lets `keeper_surface_react`
+   call `reactions.add`, and `users:read` lets the gateway call `bots.info` (app ID
+   verification for per-Keeper apps) and `users.info` (`Slack_user_directory`).
+4. **Event Subscriptions** → enable → subscribe bot events: `app_mention`,
+   `message.im`, `message.channels`, `message.groups`, `reaction_added`,
+   `agent_session_stopped`, `app_home_opened`, `app_context_changed`,
+   `agent_session_title_changed`. (`message.channels` and `message.groups` are
+   required for joined-thread replies and ambient channel messages.)
 5. **Interactivity & Shortcuts** → enable. Over Socket Mode no request URL is needed. Feedback button clicks arrive as `interactive` envelopes.
 
 A Slack turn marks its reply's agent session `processing` with

@@ -105,14 +105,29 @@ let verify ~root ~registry ~now suites raw =
   | Error Changed -> Error Inputs_changed
 ;;
 
-(* Normalise trailing separators before applying ownership boundaries. *)
+(* Resolve leading parent components against the physical working
+   directory. Do not follow links or collapse "name/.." across one. *)
 let absolute path =
-  if Filename.is_relative path then Filename.concat (Sys.getcwd ()) path else path
+  let rec resolve dir = function
+    | [] -> dir
+    | ("" | ".") :: rest -> resolve dir rest
+    | ".." :: rest -> resolve (Filename.dirname dir) rest
+    | names -> List.fold_left Filename.concat dir names
+  in
+  if Filename.is_relative path then resolve (Sys.getcwd ()) (String.split_on_char '/' path)
+  else path
+;;
+
+let observe f =
+  match f () with
+  | result -> result
+  | exception (Sys_error _ | Unix.Unix_error _) -> Unavailable Unreadable_source
 ;;
 
 let directory path = Filename.dirname (Filename.concat (absolute path) "proofs")
 
 let read ~root ~report ~now =
+  observe @@ fun () ->
   let root = directory root and report = absolute report in
   match Rocq_inputs.registry ~root with
   | Ok None -> Unavailable No_registry
@@ -141,6 +156,7 @@ let source_root () = directory (configured "MASC_LAUNCH_SOURCE_ROOT" ~default:Sy
 let report_path ~root = Filename.concat root "artifacts/rocq/verified.json"
 
 let snapshot () =
+  observe @@ fun () ->
   let root = source_root () in
   read ~root ~report:(report_path ~root) ~now:(Time_compat.now ())
 ;;

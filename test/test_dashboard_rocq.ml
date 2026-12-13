@@ -55,8 +55,11 @@ let available () =
   let cwd = Sys.getcwd () in
   Fun.protect ~finally:(fun () -> Sys.chdir cwd) (fun () ->
     Sys.chdir root;
-    match R.read ~root:"." ~report:"report.json" ~now:101. with
-    | R.Verified _ -> () | _ -> fail "relative paths from the launch directory");
+    (match R.read ~root:"." ~report:"report.json" ~now:101. with
+     | R.Verified _ -> () | _ -> fail "relative paths from the launch directory");
+    Sys.chdir "proofs";
+    match R.read ~root:".." ~report:"../report.json" ~now:101. with
+    | R.Verified _ -> () | _ -> fail "report relative to the parent of the launch directory");
   (match R.read ~root ~report:(file "report.json") ~now:101. with
    | R.Verified _ -> () | _ -> fail "trailing slash on the source root");
   match read () with

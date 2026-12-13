@@ -15,6 +15,7 @@ module Gate = Masc.Keeper_gate
 module Gate_mode = Masc.Keeper_gate_mode
 module Secret_projection = Masc.Keeper_secret_projection
 module Identity_tools = Masc.Keeper_identity_tools
+module Switch = Masc.Keeper_identity_switch
 module Client_store = Keeper_oauth_client_store
 module OAuth_pending = Keeper_oauth_pending
 
@@ -488,16 +489,44 @@ let test_purge_removes_secrets_and_identity_and_retires_pending_oauth () =
   in
   let purged_attachment, purged_publication = seed_keeper purged in
   let kept_attachment, _kept_publication = seed_keeper kept in
-  check int "before purge Keeper offers attached tool" 1
+  check int "before switch-off Keeper offers attached tool" 1
     (List.length (Identity_tools.for_turn ~base_path ~keeper_name:purged).offered);
+  (* Operator switches Atlassian off for [purged] and another provider off for
+     [kept]. Purging [purged] must clear [purged]'s off-switch so a recreated
+     Keeper with the same name does not inherit a disabled service on re-attach,
+     while leaving [kept]'s switch row intact. *)
+  (match
+     Switch.set config ~actor:"test-operator" ~keeper_name:purged
+       ~provider_id ~enabled:false
+   with
+   | Ok () -> ()
+   | Error detail -> failf "disable purged provider: %s" detail);
+  (match
+     Switch.set config ~actor:"test-operator" ~keeper_name:kept
+       ~provider_id:"kept-other-provider" ~enabled:false
+   with
+   | Ok () -> ()
+   | Error detail -> failf "disable kept provider: %s" detail);
+  check int "while switched off Keeper offers no tools" 0
+    (List.length (Identity_tools.for_turn ~base_path ~keeper_name:purged).offered);
+  (match Switch.is_disabled ~base_path ~keeper_name:purged ~provider_id with
+   | Ok disabled -> check bool "before purge switch is off" true disabled
+   | Error detail -> failf "is_disabled before purge: %s" detail);
   purge_exn config purged;
-  (* Recreated Keeper with the same name sees no secrets, no catalogs, no client bindings. *)
+  (* Recreated Keeper with the same name sees no secrets, no catalogs, no
+     client bindings, and no inherited off-switches. *)
   check bool "purged secrets directory removed" false
     (Sys.file_exists (Secret_projection.secret_root ~base_path ~keeper_name:purged));
   check bool "purged identity catalogs directory removed" false
     (Sys.file_exists (Identity_tools.catalogs_dir ~base_path ~keeper_name:purged));
   check bool "purged identity clients directory removed" false
     (Sys.file_exists (Identity_tools.clients_dir ~base_path ~keeper_name:purged));
+  (match Switch.is_disabled ~base_path ~keeper_name:purged ~provider_id with
+   | Ok disabled -> check bool "purged Keeper off-switch was cleared" false disabled
+   | Error detail -> failf "is_disabled after purge: %s" detail);
+  (match Switch.disabled_providers_for_keeper ~base_path ~keeper_name:purged with
+   | Ok rows -> check (list string) "purged Keeper has no disabled switch rows" [] rows
+   | Error detail -> failf "disabled_providers_for_keeper purged: %s" detail);
   let recreated_offering = Identity_tools.for_turn ~base_path ~keeper_name:purged in
   check int "recreated Keeper gets no offered tools" 0
     (List.length recreated_offering.offered);
@@ -583,6 +612,57 @@ let test_purge_removes_secrets_and_identity_and_retires_pending_oauth () =
    | Ok (Some app) -> check string "shared operator app stays intact" "shared-install-app" app.client_id
    | Ok None -> fail "shared operator app was deleted"
    | Error detail -> failf "load_app: %s" detail);
+  (match
+     Switch.disabled_providers_for_keeper ~base_path ~keeper_name:kept
+   with
+   | Ok rows ->
+     check (list string) "other Keeper keeps its identity switch row"
+       [ "kept-other-provider" ]
+       rows
+   | Error detail -> failf "disabled_providers_for_keeper kept: %s" detail);
+  purge_exn config purged;
+  (* Recreating the same-named Keeper and attaching Atlassian fresh offers the
+     tool immediately instead of inheriting the deleted Keeper's off-switch. *)
+  let pending = OAuth_pending.for_base_path base_path in
+  let fresh_attachment =
+    OAuth_pending.capture_attachment pending ~keeper:purged ~provider_id
+  in
+  let fresh_publication =
+    match OAuth_pending.begin_catalog fresh_attachment with
+    | Some publication -> publication
+    | None -> fail "fresh post-purge catalog publication superseded"
+  in
+  (match
+     Identity_tools.save ~publication:fresh_publication
+       { Identity_tools.provider_id
+       ; provider_label = provider.Keeper_oauth_provider.label
+       ; discovered_at = 300.0
+       ; tools = [ sample_tool ]
+       }
+   with
+   | OAuth_pending.Published () -> ()
+   | OAuth_pending.Publication_superseded -> fail "fresh post-purge save superseded"
+   | OAuth_pending.Publication_failed detail -> failf "fresh post-purge save failed: %s" detail);
+  check int "recreated Keeper attaching fresh is not blocked by old off-switch" 1
+    (List.length (Identity_tools.for_turn ~base_path ~keeper_name:purged).offered)
+;;
+
+(* An unreadable identity/disabled.json stops the purge loudly instead of
+   silently leaving corrupt switch state behind for a same-name successor. *)
+let test_purge_stops_on_an_unreadable_identity_switch_store () =
+  with_base_path @@ fun config base_path ->
+  let path = Switch.path ~base_path in
+  let corrupt = "{not a list" in
+  write path corrupt;
+  (match purge config purged with
+   | Ok () -> fail "the purge passed an unreadable identity/disabled.json"
+   | Error detail ->
+     check bool "the error identifies the identity switch store" true
+       (contains ~sub:"identity switch store" detail));
+  check string "corrupt identity/disabled.json is not silently overwritten"
+    corrupt
+    (In_channel.with_open_bin path In_channel.input_all);
+  Sys.remove path;
   purge_exn config purged
 ;;
 
@@ -698,6 +778,10 @@ let () =
             "removes secrets, identity records, and retires pending OAuth scopes"
             `Quick
             test_purge_removes_secrets_and_identity_and_retires_pending_oauth
+        ; test_case
+            "stops on an unreadable identity switch store"
+            `Quick
+            test_purge_stops_on_an_unreadable_identity_switch_store
         ; test_case
             "preserves shared base secrets and MASC_SECRET_DIR"
             `Quick

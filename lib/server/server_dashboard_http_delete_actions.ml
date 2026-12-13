@@ -503,12 +503,19 @@ let purge_keeper_approval_rules config keeper_name =
     Ok ()
 ;;
 
-(* Attached external-service catalogs, OAuth client bindings, and the
-   workspace-scoped secret directory form one credential/tool pair: leaving
-   either side lets a same-name successor inherit external credentials or see
-   tools it cannot authenticate. Retiring the Keeper's OAuth pending scopes
-   holds the per-workspace publication lock across the local removals so no
-   in-flight callback, token renewal, or catalog refresh can land behind them.
+(* Attached external-service catalogs, OAuth client bindings, per-Keeper switch
+   rows in [identity/disabled.json], and the workspace-scoped secret directory
+   form one credential/tool bundle: leaving credentials or catalogs behind lets
+   a same-name successor inherit external credentials or broken tools, and
+   leaving [identity/disabled.json] rows behind makes a recreated Keeper inherit
+   its predecessor's off-switch when re-attaching a service.
+   Retiring the Keeper's OAuth pending scopes holds the per-workspace
+   publication lock across the local directory removals so no in-flight
+   callback, token renewal, or catalog refresh can land behind them.
+   Switch rows are cleared only after local credentials and catalogs are gone
+   (and outside the OAuth pending lock, since [with_file_lock_r] may yield on a
+   distributed lease) so a failed directory removal never drops an operator's
+   off-switch while tools remain on disk.
    Provider-side RFC 7009 token revocation is intentionally not attempted here
    because artifact purge has no clock and performs no network I/O. *)
 let purge_keeper_identity_and_secrets config keeper_name =
@@ -532,10 +539,29 @@ let purge_keeper_identity_and_secrets config keeper_name =
       []
   in
   let paths = secret_paths @ [ clients_dir; catalogs_dir ] in
-  Keeper_oauth_pending.retire_keeper
-    (Keeper_oauth_pending.for_base_path base_path)
-    ~keeper:keeper_name
-    ~local_delete:(fun () -> remove_paths_strict paths)
+  match
+    Keeper_oauth_pending.retire_keeper
+      (Keeper_oauth_pending.for_base_path base_path)
+      ~keeper:keeper_name
+      ~local_delete:(fun () -> remove_paths_strict paths)
+  with
+  | Error _ as error -> error
+  | Ok () ->
+    (match
+       Keeper_identity_switch.delete_rows_for_keeper
+         config
+         ~actor:keeper_purge_actor
+         ~keeper_name
+     with
+     | Error _ as error -> error
+     | Ok removed ->
+       if removed <> []
+       then
+         Log.Keeper.info
+           "dashboard Keeper purge removed %d identity switch row(s): keeper=%s"
+           (List.length removed)
+           keeper_name;
+       Ok ())
 ;;
 
 let purge_keeper_root_logs config keeper_name =

@@ -70,9 +70,10 @@ type dashboard_purge_artifact =
           receipts stay intact. *)
   | Keeper_identity_and_secrets_artifact
       (** Attached external-service tool catalogs, OAuth client bindings,
-          process-local OAuth pending scopes, and the workspace-scoped
-          [secrets/<keeper>/] directory removed as one coupled step so a
-          same-name successor inherits neither credentials nor tools. The
+          per-Keeper switch rows in [identity/disabled.json], process-local
+          OAuth pending scopes, and the workspace-scoped [secrets/<keeper>/]
+          directory removed as one coupled step so a same-name successor
+          inherits neither credentials, tools, nor prior off-switches. The
           shared [secrets/base] scope and an external [MASC_SECRET_DIR] are
           preserved. *)
   | Agent_artifact_bundle of string list

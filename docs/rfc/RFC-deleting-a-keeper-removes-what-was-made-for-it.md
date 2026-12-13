@@ -124,6 +124,8 @@ related: ["a-keeper-keeps-its-sandbox-and-names-another-endpoint-per-call", "sto
 | `keeper_ask/<keeper>.jsonl` | 질문 상태 조회, 답이 왔을 때 Keeper 를 깨우는 길, 대시보드 | 그렇다. 옛 질문이 자기 것으로 보이고, 옛 질문에 답이 오면 깨어난다 | 지운다 |
 | `keepers/tool_usage/<keeper>.json` | Keeper 를 띄울 때 도구 사용 횟수를 되살린다. 이름만 견준다 | 그렇다 | 지운다 |
 | `identity/catalogs/<keeper>/`, `identity/clients/<keeper>/` | 턴마다 외부 도구를 내놓을 때 catalog 를 읽고, 토큰 갱신 때 client 기록을 읽는다 | 그렇다. 옛 Keeper 가 붙인 도구와 client 기록이 다시 나온다 | `secrets/<keeper>/` 와 한 묶음으로 지우고 프로세스 안의 진행 중 OAuth 스코프(`Keeper_oauth_pending`)도 함께 닫는다. 한쪽만 지우면 새 Keeper 에게 도구는 보이는데 호출이 실패한다. 삭제 길에는 clock 과 네트워크 호출이 없어 provider 쪽 RFC 7009 토큰 폐기(`Server_keeper_oauth.disconnect`)는 하지 않는다 |
+| 외부 서비스 스위치(`identity/disabled.json` 안의 그 Keeper 행) | 턴마다 외부 도구 제공 여부(`Keeper_identity_tools.for_turn`)와 대시보드 연결 화면(`keeperIdentityConnections`)이 읽는다 | 그렇다. 새 Keeper 가 같은 이름으로 서비스를 다시 붙여도 옛 off 스위치가 남아 도구가 숨겨진다 | `secrets/<keeper>/`, `identity/{catalogs,clients}/<keeper>/` 가 지워진 뒤 `Keeper_identity_switch.delete_rows_for_keeper` 로 그 Keeper 행만 원자적으로 지운다. 파일을 읽지 못하면 삭제를 멈춘다 |
+| `identity/disconnects/<keeper>/` | 읽는 코드가 없다. 운영자 연결 해제 영수증이다 | 아니다 | 남긴다(§3.1 삭제·해제 기록 기준) |
 | `config/keepers/<keeper>.compaction.db` 와 곁 파일 | 턴을 시작할 때 압축 기준점을 이름으로 읽는다 | 기준점이 붙는 조건일 때 그렇다(§7) | 지운다 |
 | `config/keepers/<keeper>.memory-archive.jsonl` | Memory 도구, Memory log 압축, 대시보드 Memory 화면. Keeper id 로 읽는다 | 그렇다 | 지운다. Memory log 와 같이 |
 | 도구 승인 방식(`gate/tool-approval-modes.json` 의 행과 프로세스 안의 표) | 턴마다 프로세스 안의 표에서 이름으로 읽는다 | 그렇다. 옛 Keeper 가 승인 없이 돌도록 정해져 있었으면 새 Keeper 도 그렇게 돈다 | `set` 으로 기본값(`Auto`)으로 돌린다. 행과 표가 같이 지워진다. 파일의 행만 지우면 서버를 다시 띄울 때까지 표에 남는다 |
@@ -257,7 +259,7 @@ D1 이 "지운다"이면 기록 넷은 L1 에 든다. D4 는 L1 에 든다.
 - L1 물려받기: Keeper 를 지우고 서버를 다시 띄우지 않은 채 같은 이름으로 다시 만든다. 다음이 모두 참이면 통과다.
   - 질문 목록이 비어 있다.
   - 도구 사용 횟수가 0 이다.
-  - 외부 도구가 나오지 않고, 외부 서비스 토큰과 client 기록이 없다.
+  - 외부 도구가 나오지 않고, 외부 서비스 토큰과 client 기록·외부 서비스 off 스위치가 없다.
   - 도구 승인 방식이 기본값이고, 「항상 허용」 규칙으로 승인 없이 지나가지 않는다.
   - 압축 기준점, 바깥 채널 주의 기록, Memory 보관 파일이 없다.
   - 임시 첨부의 pin 이 없다.

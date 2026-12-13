@@ -856,6 +856,21 @@ id = "lounge"''',
         self.assertEqual(clr_ghost["structuredContent"]["status"], "confirmed")
         self.assertEqual(clr_ghost["structuredContent"]["result"]["cleared_slots"], 1)
 
+    async def test_stage_only_displaces_automatic_notices_and_keeps_an_editor_spot(self):
+        cue = await self._keeper("host-a", "radio_cue", {
+            "channel": "main", "mode": "talk_show", "title": "At the festival", "duration": 110,
+        })
+        self.assertFalse(cue.get("isError"), cue)
+        issued = await self._keeper("news-ed", "radio_newsroom", {
+            "action": "submit", "channel": "main", "kind": "spot",
+            "title": "Now on stage", "body": "Welcome to the festival.", "air_now": True, "consent": True,
+        })
+        self.assertFalse(issued.get("isError"), issued)
+        current = self.store.current_segment("main")
+        self.assertIsNotNone(current)
+        self.assertEqual(current["id"], issued["structuredContent"]["segment"]["id"])
+        self.assertEqual(self.store.segment_role(current["id"]), "newsroom")
+
     async def test_newsroom_patchbay_submit_consent_and_live_airing(self):
         # Panelist without newsroom/host role cannot submit
         unauth = await self._keeper("guest-c", "radio_newsroom", {

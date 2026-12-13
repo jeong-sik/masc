@@ -736,10 +736,14 @@ class AirEngine:
             nxt = self.store.next_queued(ch.id)
             # A live cue or a slot boundary can supersede an idle notice
             # between admission and playout. Keep presenter cues in order.
-            while nxt and nxt["kind"] == SegmentKind.SPOT:
-                fits = not ch.shows or (show and slot_start <= nxt["created_at"]
-                                         and now + nxt["duration"] <= slot_end)
+            idle_notice = False
+            while (nxt and nxt["kind"] == SegmentKind.SPOT and nxt["speaker"] == "station"
+                   and self.store.segment_role(nxt["id"]) != "newsroom"):
+                fits = not ch.shows or (
+                    show is not None and slot_start <= nxt["created_at"] and now + nxt["duration"] <= slot_end
+                )
                 if not stage_active and fits:
+                    idle_notice = True
                     break
                 self.store.finish_segment(nxt["id"], SegmentStatus.CANCELLED, now)
                 nxt = self.store.next_queued(ch.id)
@@ -748,7 +752,7 @@ class AirEngine:
                 if started is not None:
                     self._idle_since.pop(ch.id, None)
                     self._last_idle_key.pop(ch.id, None)
-                    buffer.on_start(started)
+                    buffer.on_start(started, idle_notice=idle_notice)
                     self.notify_change(ch.id, "segment_start")
                     if ch.id == self.local_channel:
                         local_action = ("play", started)

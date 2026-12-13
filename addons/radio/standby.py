@@ -70,10 +70,13 @@ class Standby:
         elif self.pending:
             self.pending = None
 
-    def on_start(self, segment: dict):
+    def on_start(self, segment: dict, *, idle_notice: bool):
         self.at_boundary = False
         self._reset_track()
-        self.spot_streak = self.spot_streak + 1 if segment["kind"] == SegmentKind.SPOT else 0
+        if idle_notice:
+            self.spot_streak += 1
+        elif segment["kind"] != SegmentKind.SPOT:
+            self.spot_streak = 0
 
     def _reset_track(self):
         self.track = self.alternate = None
@@ -247,7 +250,7 @@ class Standby:
             started = self.store.start_segment(seg["id"], now)
             if started is None:
                 raise RuntimeError("Station segment did not acquire the channel")
-        self.on_start(started)
+        self.on_start(started, idle_notice=track is None)
         if track:
             self.source_index = (ROTATION.index(track["source"]) + 1) % len(ROTATION)
             self.recent_tracks = (self.recent_tracks + [track["id"]])[-16:]

@@ -19,6 +19,7 @@ import {
   isEpochCurrent,
   sessionEpoch,
 } from '../../core/auth'
+import { resourceCache } from '../../core/resource-cache'
 import { html } from '../../lib/html'
 import { focusNavigationControl } from '../../lib/keyboard'
 import { ROUTE, settingsConnectorsPath } from '../../routes/paths'
@@ -129,16 +130,19 @@ function summarizeConnectorTile(id: string, row: GateConnectorRow | null): Conne
 
   if (row.connector_id === 'telegram') {
     const bindCount = row.bindings.kind === 'read' ? row.bindings.rows.length : 0
-    const tone: ConnectorDotTone = row.connected
-      ? 'ok'
-      : row.error.trim() || row.status === 'disconnected' || row.status === 'stale'
-        ? 'warn'
-        : 'idle'
-    const meta = row.connected
+    const isConnected = row.status === 'connected'
+    const needsAttention = !isConnected
+      && (row.connected
+        || row.bindings.kind === 'unreadable'
+        || Boolean(row.error.trim())
+        || row.status === 'disconnected'
+        || row.status === 'stale')
+    const tone: ConnectorDotTone = isConnected ? 'ok' : needsAttention ? 'warn' : 'idle'
+    const meta = isConnected
       ? bindCount > 0
         ? `연결됨 · 대화방 ${bindCount}개`
         : '연결됨 · 대화방 없음'
-      : row.error.trim()
+      : needsAttention
         ? '확인 필요'
         : '봇 토큰 미설정'
     return { id, displayName, tone, meta, row }
@@ -146,18 +150,38 @@ function summarizeConnectorTile(id: string, row: GateConnectorRow | null): Conne
 
   if (row.connector_id === 'imessage') {
     const bindCount = row.bindings.kind === 'read' ? row.bindings.rows.length : 0
-    const tone: ConnectorDotTone = row.connected ? 'ok' : row.error.trim() ? 'warn' : 'idle'
-    const meta = row.connected
+    const isConnected = row.status === 'connected'
+    const needsAttention = !isConnected
+      && (row.connected
+        || row.bindings.kind === 'unreadable'
+        || Boolean(row.error.trim())
+        || row.status === 'disconnected'
+        || row.status === 'stale')
+    const tone: ConnectorDotTone = isConnected ? 'ok' : needsAttention ? 'warn' : 'idle'
+    const meta = isConnected
       ? bindCount > 0
         ? `연결됨 · 대화방 ${bindCount}개`
         : '연결됨'
-      : 'macOS 전용 · 꺼짐'
+      : needsAttention
+        ? '확인 필요'
+        : 'macOS 전용 · 꺼짐'
     return { id, displayName, tone, meta, row }
   }
 
   const bindCount = row.bindings.kind === 'read' ? row.bindings.rows.length : 0
-  const tone: ConnectorDotTone = row.connected ? 'ok' : row.error.trim() ? 'warn' : 'idle'
-  const meta = row.connected ? `연결됨 · 연결 ${bindCount}개` : row.status
+  const isConnected = row.status === 'connected'
+  const needsAttention = !isConnected
+    && (row.connected
+      || row.bindings.kind === 'unreadable'
+      || Boolean(row.error.trim())
+      || row.status === 'disconnected'
+      || row.status === 'stale')
+  const tone: ConnectorDotTone = isConnected ? 'ok' : needsAttention ? 'warn' : 'idle'
+  const meta = isConnected
+    ? `연결됨 · 연결 ${bindCount}개`
+    : needsAttention
+      ? '확인 필요'
+      : row.status
   return { id, displayName, tone, meta, row }
 }
 
@@ -171,7 +195,7 @@ function renderConnectorDetail(sectionProps: ConnectorSectionProps): ReactElemen
       body = html`<${DiscordConnectorSection} ...${sectionProps} />`
       break
     default:
-      body = html`<${SimpleConnectorSection} ...${sectionProps} />`
+      body = html`<${SimpleConnectorSection} key=${sectionProps.row.connector_id} ...${sectionProps} />`
       break
   }
   return html`
@@ -326,6 +350,7 @@ export function ConnectorsPanel({
   }
 
   const handleMutated = useCallback(() => {
+    resourceCache.invalidateTopics(['gate_connector_changed'])
     void loadConnectors({ bumpNonce: true })
   }, [loadConnectors])
 

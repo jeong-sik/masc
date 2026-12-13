@@ -524,4 +524,83 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     })
     expect(dirView.queryByRole('button', { name: 'more' })).toBeNull()
   })
+
+  it('keys SimpleConnectorSection across switches, flags Connected_unavailable tiles as warn, and invalidates resourceCache on mutation', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin', csrfToken: 'csrf-admin' })
+    resetRouterForTests('/settings/connectors?connector=telegram')
+    const invalidateSpy = vi.spyOn(resourceCache, 'invalidateTopics')
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url === '/api/v1/gate/connectors') {
+        return jsonResponse({
+          connectors: [
+            {
+              connector_id: 'telegram',
+              display_name: 'Telegram',
+              channel: 'telegram',
+              status: 'connected',
+              connected: true,
+              error: '',
+              binding_store_read_ok: true,
+              configured_bindings: [{ channel_id: '-1001', keeper_name: 'sangsu' }],
+            },
+            {
+              connector_id: 'imessage',
+              display_name: 'iMessage',
+              channel: 'imessage',
+              status: 'offline',
+              connected: true,
+              error: 'self-chat target unresolved',
+              binding_store_read_ok: true,
+              configured_bindings: [],
+            },
+          ],
+        })
+      }
+      if (url === '/api/v1/gate/keepers') {
+        return jsonResponse({ keepers: [{ name: 'sangsu' }] })
+      }
+      if (url.startsWith('/api/v1/gate/connector/status')) {
+        return jsonResponse({ audit: [] })
+      }
+      if (url.startsWith('/api/v1/gate/connector/unbind')) {
+        return jsonResponse({ ok: true })
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+
+    const view = render(
+      html`<${SettingsWorkspace} subroute="connectors" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+    )
+
+    await waitFor(() => {
+      expect(view.getByTestId('connector-detail-telegram')).toBeTruthy()
+    })
+    const tablist = within(view.getByRole('tablist', { name: '메신저 선택' }))
+    const imessageTab = tablist.getByRole('tab', { name: /iMessage/ })
+    const telegramTab = tablist.getByRole('tab', { name: /Telegram/ })
+    expect(imessageTab.textContent).toContain('확인 필요')
+    expect(imessageTab.textContent).not.toContain('연결됨')
+
+    // Open Telegram setup guide <details>, then switch to iMessage: keyed remount must not leak open state.
+    const telegramGuide = view.getByTestId('simple-setup-guide')
+    telegramGuide.setAttribute('open', '')
+    expect(telegramGuide.hasAttribute('open')).toBe(true)
+
+    fireEvent.click(imessageTab)
+    await waitFor(() => {
+      expect(view.getByTestId('connector-detail-imessage')).toBeTruthy()
+    })
+    expect(view.getByTestId('simple-setup-guide').hasAttribute('open')).toBe(false)
+
+    // Switch back to Telegram and unbind -> handleMutated must invalidate 'gate_connector_changed' topic.
+    fireEvent.click(telegramTab)
+    const unbindBtn = await view.findByTestId('simple-unbind-btn')
+    fireEvent.click(unbindBtn)
+    await waitFor(() => {
+      expect(invalidateSpy).toHaveBeenCalledWith(['gate_connector_changed'])
+    })
+    invalidateSpy.mockRestore()
+  })
 })

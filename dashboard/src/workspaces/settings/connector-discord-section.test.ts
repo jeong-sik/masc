@@ -276,7 +276,7 @@ function sampleIMessageRow(overrides: Partial<GateConnectorRow> = {}): GateConne
     binding_store_read_ok: true,
     bindings: {
       kind: 'read',
-      rows: [{ channel_id: 'iMessage;-;+821012345678', keeper_name: 'luna' }],
+      rows: [{ channel_id: '+821012345678', keeper_name: 'luna' }],
     },
     targets: null,
     directMessages: null,
@@ -688,8 +688,184 @@ describe('SimpleConnectorSection', () => {
 
     expect(view.queryByTestId('simple-bind-form')).toBeNull()
     expect(view.queryAllByTestId('simple-unbind-btn')).toHaveLength(0)
-    expect(view.getByTestId('simple-binding-row').textContent).toContain('iMessage;-;+821012345678')
+    expect(view.getByTestId('simple-binding-row').textContent).toContain('+821012345678')
     expect(view.getByTestId('simple-binding-row').textContent).toContain('luna')
+  })
+
+  it('uses chat_identifier placeholder for iMessage and distinguishes Connected_unavailable/stale/unreadable store states', () => {
+    const view = render(
+      html`
+        <${SimpleConnectorSection}
+          row=${sampleIMessageRow({ status: 'offline', connected: true, error: 'self-chat target unresolved' })}
+          canAdmin=${true}
+          keeperNames=${['luna']}
+          refreshNonce=${0}
+          onMutated=${vi.fn()}
+        />
+      `,
+    )
+
+    const input = view.getByTestId('simple-channel-id-input') as HTMLInputElement
+    expect(input.placeholder).toContain('+821012345678')
+    expect(input.placeholder).not.toContain('iMessage;-;')
+
+    // Connected_unavailable (connected=true, status='offline') must show warn '확인 필요', not green '연결됨'.
+    const pill = view.getByTestId('simple-status-pill')
+    expect(pill.textContent).toBe('확인 필요')
+    expect(pill.getAttribute('data-tone')).toBe('warn')
+
+    // Stale with connected=true must show warn '응답 지연', not green '연결됨'.
+    view.rerender(
+      html`
+        <${SimpleConnectorSection}
+          row=${sampleTelegramRow({ status: 'stale', connected: true, error: '' })}
+          canAdmin=${true}
+          keeperNames=${['luna']}
+          refreshNonce=${0}
+          onMutated=${vi.fn()}
+        />
+      `,
+    )
+    expect(view.getByTestId('simple-status-pill').textContent).toBe('응답 지연')
+    expect(view.getByTestId('simple-status-pill').getAttribute('data-tone')).toBe('warn')
+
+    // Telegram with unreadable binding store must show '확인 필요' and unreadable tab label instead of '봇 토큰 미설정' / '(0)'.
+    view.rerender(
+      html`
+        <${SimpleConnectorSection}
+          row=${sampleTelegramRow({
+            status: 'offline',
+            connected: false,
+            error: '',
+            binding_store_read_ok: false,
+            bindings: { kind: 'unreadable', error: 'corrupt json' },
+          })}
+          canAdmin=${true}
+          keeperNames=${['luna']}
+          refreshNonce=${0}
+          onMutated=${vi.fn()}
+        />
+      `,
+    )
+    expect(view.getByTestId('simple-status-pill').textContent).toBe('확인 필요')
+    expect(view.getByTestId('simple-subtab-bindings').textContent).toBe('연결 목록 (확인 필요)')
+  })
+
+  it('guards against A->B->A stale mutation settlement, same-tick double submit, and hidden custom keeper values', async () => {
+    let resolveFirst!: (res: Response) => void
+    const calls: string[] = []
+    globalThis.fetch = vi.fn((input: RequestInfo | URL) => {
+      const url = String(input)
+      calls.push(url)
+      if (calls.length === 1) {
+        return new Promise<Response>((resolve) => {
+          resolveFirst = resolve
+        })
+      }
+      return Promise.resolve(jsonResponse({ ok: true }))
+    }) as typeof fetch
+
+    const onMutated = vi.fn()
+    const view = render(
+      html`
+        <${SimpleConnectorSection}
+          row=${sampleTelegramRow({ status: 'connected', connected: true, error: '' })}
+          canAdmin=${true}
+          keeperNames=${['sangsu']}
+          refreshNonce=${0}
+          onMutated=${onMutated}
+        />
+      `,
+    )
+
+    // Custom keeper toggled off must clear non-roster keeper and disable submit.
+    fireEvent.change(view.getByTestId('simple-channel-id-input'), { target: { value: '-100111' } })
+    fireEvent.click(view.getByTestId('simple-keeper-custom-toggle'))
+    fireEvent.change(view.getByTestId('simple-keeper-input'), { target: { value: 'unlisted-keeper' } })
+    expect((view.getByTestId('simple-bind-submit') as HTMLButtonElement).disabled).toBe(false)
+    fireEvent.click(view.getByTestId('simple-keeper-custom-toggle'))
+    expect((view.getByTestId('simple-bind-submit') as HTMLButtonElement).disabled).toBe(true)
+
+    // Select a roster keeper and fire two same-tick submits -> only 1 POST dispatched.
+    fireEvent.change(view.getByTestId('simple-keeper-select'), { target: { value: 'sangsu' } })
+    const form = view.getByTestId('simple-bind-form')
+    fireEvent.submit(form)
+    fireEvent.submit(form)
+    expect(calls).toHaveLength(1)
+
+    // Switch Telegram -> iMessage -> Telegram before Request #1 resolves, type new draft.
+    view.rerender(
+      html`
+        <${SimpleConnectorSection}
+          row=${sampleIMessageRow()}
+          canAdmin=${true}
+          keeperNames=${['sangsu']}
+          refreshNonce=${0}
+          onMutated=${onMutated}
+        />
+      `,
+    )
+    view.rerender(
+      html`
+        <${SimpleConnectorSection}
+          row=${sampleTelegramRow({ status: 'connected', connected: true, error: '' })}
+          canAdmin=${true}
+          keeperNames=${['sangsu']}
+          refreshNonce=${0}
+          onMutated=${onMutated}
+        />
+      `,
+    )
+    fireEvent.change(view.getByTestId('simple-channel-id-input'), { target: { value: '-100222' } })
+
+    // Resolve stale Request #1: must not wipe new draft or trigger onMutated.
+    resolveFirst(jsonResponse({ ok: true }))
+    await new Promise((r) => setTimeout(r, 20))
+    expect(onMutated).not.toHaveBeenCalled()
+    expect((view.getByTestId('simple-channel-id-input') as HTMLInputElement).value).toBe('-100222')
+  })
+
+  it('reloads Discord directories when refreshNonce increments and offers reload when ready-but-empty', () => {
+    const channelReload = vi.fn()
+    const serverReload = vi.fn()
+    useConnectorNameDirectorySpy.mockImplementation((_id, scope) => ({
+      status: 'ready',
+      mappings: [],
+      error: null,
+      hasMore: false,
+      loadMore: vi.fn(),
+      reload: scope === 'server' ? serverReload : channelReload,
+    }))
+
+    const view = render(
+      html`
+        <${DiscordConnectorSection}
+          row=${sampleDiscordRow({ bindings: { kind: 'unreadable', error: 'disk io' }, targets: [] })}
+          canAdmin=${true}
+          keeperNames=${['sangsu']}
+          refreshNonce=${0}
+          onMutated=${vi.fn()}
+        />
+      `,
+    )
+
+    expect(view.getByTestId('discord-subtab-bindings').textContent).toBe('연결 목록 (확인 필요)')
+    fireEvent.click(view.getByTestId('discord-dir-reload'))
+    expect(channelReload).toHaveBeenCalledTimes(1)
+
+    view.rerender(
+      html`
+        <${DiscordConnectorSection}
+          row=${sampleDiscordRow()}
+          canAdmin=${true}
+          keeperNames=${['sangsu']}
+          refreshNonce=${1}
+          onMutated=${vi.fn()}
+        />
+      `,
+    )
+    expect(channelReload).toHaveBeenCalledTimes(2)
+    expect(serverReload).toHaveBeenCalledTimes(1)
   })
 
   it('surfaces server errors honestly on bind failure without calling onMutated', async () => {

@@ -38,7 +38,7 @@ function simpleConnectorKindOf(connectorId: string): SimpleConnectorKind {
 }
 
 function simpleStatusBadgeOf(row: GateConnectorRow, kind: SimpleConnectorKind): StatusBadge {
-  if (row.connected || row.status === 'connected') {
+  if (row.status === 'connected') {
     return { label: '연결됨', tone: 'ok' }
   }
   switch (row.status) {
@@ -47,6 +47,9 @@ function simpleStatusBadgeOf(row: GateConnectorRow, kind: SimpleConnectorKind): 
     case 'disconnected':
       return { label: '끊김', tone: 'warn' }
     case 'offline':
+      if (row.connected || row.bindings.kind === 'unreadable') {
+        return { label: '확인 필요', tone: 'warn' }
+      }
       switch (kind) {
         case 'telegram':
           return { label: '봇 토큰 미설정', tone: 'warn' }
@@ -63,7 +66,7 @@ function channelPlaceholderOf(kind: SimpleConnectorKind): string {
     case 'telegram':
       return '예: -1001234567890 또는 사용자 채팅 ID'
     case 'imessage':
-      return '예: iMessage;-;+821012345678'
+      return '예: +821012345678 또는 friend@example.com'
     case 'generic':
       return '대화방(채널) ID'
   }
@@ -126,7 +129,7 @@ function renderSetupGuide(kind: SimpleConnectorKind, displayName: string): React
                 이 Mac의 <strong>메시지</strong> 앱이 Apple 계정에 로그인된 상태를 유지하세요.
               </li>
               <li>
-                커넥터가 켜지면 아래 <strong>2. 연결된 대화방 · Keeper 관리</strong>에서 대화방 ID와 담당 Keeper를 연결할 수 있습니다.
+                커넥터가 켜지면 아래 <strong>2. 연결된 대화방 · Keeper 관리</strong>에서 <code>chat_identifier</code>(전화번호 <code>+821012345678</code>, 이메일, 또는 그룹 <code>chat42</code> — <code>iMessage;-;</code> 접두사 제외)와 담당 Keeper를 연결하세요. 기본 응답 모드는 <code>self-chat</code>입니다.
               </li>
             </ol>
           </div>
@@ -211,6 +214,8 @@ export function SimpleConnectorSection({
   const lastEpochRef = useRef(epoch)
   const activeConnectorRef = useRef(row.connector_id)
   activeConnectorRef.current = row.connector_id
+  const mutationGenRef = useRef(0)
+  const inFlightRef = useRef(false)
 
   const [subTab, setSubTab] = useState<SimpleSubTab>('bindings')
   const [channelId, setChannelId] = useState('')
@@ -226,6 +231,8 @@ export function SimpleConnectorSection({
     mountedRef.current = true
     return () => {
       mountedRef.current = false
+      mutationGenRef.current += 1
+      inFlightRef.current = false
     }
   }, [])
 
@@ -233,6 +240,8 @@ export function SimpleConnectorSection({
   useEffect(() => {
     if (lastConnectorIdRef.current === row.connector_id) return
     lastConnectorIdRef.current = row.connector_id
+    mutationGenRef.current += 1
+    inFlightRef.current = false
     setSubTab('bindings')
     setChannelId('')
     setSubmitting(false)
@@ -254,6 +263,8 @@ export function SimpleConnectorSection({
     const epochChanged = lastEpochRef.current !== epoch
     lastEpochRef.current = epoch
     if (canAdmin && !epochChanged) return
+    mutationGenRef.current += 1
+    inFlightRef.current = false
     setSubmitting(false)
     setUnbindingKey(null)
     setMutationError(null)
@@ -281,13 +292,17 @@ export function SimpleConnectorSection({
     return [...names].sort((a, b) => a.localeCompare(b))
   }, [keeperNames, preselectedKeeper])
 
+  const effectiveKeeperName = availableKeepers.length > 0 && !customKeeper
+    ? (availableKeepers.includes(keeperName) ? keeperName : '')
+    : keeperName
+
   const bindForm: BindForm = {
     connectorId: row.connector_id,
     shape: 'channel_only',
     workspaceId: null,
     targetKind: 'channel',
     targetId: channelId,
-    keeperName,
+    keeperName: effectiveKeeperName,
     trigger: '',
     triggerUserId: '',
     unmentioned: 'passive',
@@ -297,13 +312,15 @@ export function SimpleConnectorSection({
 
   const handleBindSubmit = async (ev: SyntheticEvent) => {
     ev.preventDefault()
-    if (!canSubmit) return
+    if (!canSubmit || inFlightRef.current) return
     const startEpoch = currentSessionEpoch()
     const startConnectorId = row.connector_id
     const startDisplayName = row.display_name
     const submittedChannel = channelId.trim()
-    const submittedKeeper = keeperName.trim()
+    const submittedKeeper = effectiveKeeperName.trim()
     const body = bindRequestBody(bindForm)
+    const gen = ++mutationGenRef.current
+    inFlightRef.current = true
     setSubmitting(true)
     setMutationError(null)
     try {
@@ -316,6 +333,7 @@ export function SimpleConnectorSection({
         !mountedRef.current
         || !isEpochCurrent(startEpoch)
         || activeConnectorRef.current !== startConnectorId
+        || mutationGenRef.current !== gen
       ) {
         return
       }
@@ -334,18 +352,22 @@ export function SimpleConnectorSection({
         mountedRef.current
         && isEpochCurrent(startEpoch)
         && activeConnectorRef.current === startConnectorId
+        && mutationGenRef.current === gen
       ) {
+        inFlightRef.current = false
         setSubmitting(false)
       }
     }
   }
 
   const handleUnbind = async (binding: GateConnectorBinding) => {
-    if (!canAdmin || busy) return
+    if (!canAdmin || busy || inFlightRef.current) return
     const rowKey = `${binding.channel_id}:${binding.keeper_name}`
     const startEpoch = currentSessionEpoch()
     const startConnectorId = row.connector_id
     const startDisplayName = row.display_name
+    const gen = ++mutationGenRef.current
+    inFlightRef.current = true
     setUnbindingKey(rowKey)
     setMutationError(null)
     try {
@@ -358,6 +380,7 @@ export function SimpleConnectorSection({
         !mountedRef.current
         || !isEpochCurrent(startEpoch)
         || activeConnectorRef.current !== startConnectorId
+        || mutationGenRef.current !== gen
       ) {
         return
       }
@@ -375,7 +398,9 @@ export function SimpleConnectorSection({
         mountedRef.current
         && isEpochCurrent(startEpoch)
         && activeConnectorRef.current === startConnectorId
+        && mutationGenRef.current === gen
       ) {
+        inFlightRef.current = false
         setUnbindingKey(null)
       }
     }
@@ -420,7 +445,9 @@ export function SimpleConnectorSection({
               aria-checked=${subTab === 'bindings'}
               onClick=${() => setSubTab('bindings')}
             >
-              연결 목록 (${bindingRows.length})
+              ${row.bindings.kind === 'unreadable'
+                ? '연결 목록 (확인 필요)'
+                : `연결 목록 (${bindingRows.length})`}
             </button>
             <button
               type="button"
@@ -521,7 +548,15 @@ export function SimpleConnectorSection({
                         className="btn-ghost btn-sm"
                         data-testid="simple-keeper-custom-toggle"
                         disabled=${busy}
-                        onClick=${() => setCustomKeeper((prev) => !prev)}
+                        onClick=${() => {
+                          setCustomKeeper((prev) => {
+                            const next = !prev
+                            if (!next && !availableKeepers.includes(keeperName)) {
+                              setKeeperName('')
+                            }
+                            return next
+                          })
+                        }}
                       >
                         ${customKeeper ? '목록에서 선택' : '직접 입력'}
                       </button>

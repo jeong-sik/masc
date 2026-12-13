@@ -252,6 +252,9 @@ export function DiscordConnectorSection({
   const epoch = sessionEpoch.value
   const mountedRef = useRef(true)
   const lastEpochRef = useRef(epoch)
+  const mutationGenRef = useRef(0)
+  const inFlightRef = useRef(false)
+  const lastDirRefreshNonceRef = useRef(refreshNonce)
 
   const [subTab, setSubTab] = useState<DiscordSubTab>('bindings')
   const [targetKind, setTargetKind] = useState<DiscordScope>('channel')
@@ -271,6 +274,8 @@ export function DiscordConnectorSection({
     mountedRef.current = true
     return () => {
       mountedRef.current = false
+      mutationGenRef.current += 1
+      inFlightRef.current = false
     }
   }, [])
 
@@ -286,6 +291,8 @@ export function DiscordConnectorSection({
     const epochChanged = lastEpochRef.current !== epoch
     lastEpochRef.current = epoch
     if (canAdmin && !epochChanged) return
+    mutationGenRef.current += 1
+    inFlightRef.current = false
     setSubmitting(false)
     setUnbindingKey(null)
     setMutationError(null)
@@ -307,6 +314,13 @@ export function DiscordConnectorSection({
   const channelDirectory = useConnectorNameDirectory(DISCORD_CONNECTOR_ID, 'channel', true)
   const serverDirectory = useConnectorNameDirectory(DISCORD_CONNECTOR_ID, 'server', true)
   const audit = useConnectorAudit(DISCORD_CONNECTOR_ID, refreshNonce)
+
+  useEffect(() => {
+    if (lastDirRefreshNonceRef.current === refreshNonce) return
+    lastDirRefreshNonceRef.current = refreshNonce
+    channelDirectory.reload()
+    serverDirectory.reload()
+  }, [refreshNonce, channelDirectory.reload, serverDirectory.reload])
 
   const channelNameById = useMemo(() => {
     const map = new Map<string, string>()
@@ -376,13 +390,17 @@ export function DiscordConnectorSection({
       ]
     : []
 
+  const effectiveKeeperName = availableKeepers.length > 0 && !customKeeper
+    ? (availableKeepers.includes(keeperName) ? keeperName : '')
+    : keeperName
+
   const bindForm: BindForm = {
     connectorId: DISCORD_CONNECTOR_ID,
     shape: 'discord',
     workspaceId: null,
     targetKind,
     targetId,
-    keeperName,
+    keeperName: effectiveKeeperName,
     trigger,
     triggerUserId,
     unmentioned,
@@ -410,12 +428,14 @@ export function DiscordConnectorSection({
 
   const handleBindSubmit = async (ev: SyntheticEvent) => {
     ev.preventDefault()
-    if (!canSubmit) return
+    if (!canSubmit || inFlightRef.current) return
     const startEpoch = currentSessionEpoch()
     const body = bindRequestBody(bindForm)
     const submittedKind = targetKind
     const submittedId = trimmedTargetId
-    const submittedKeeper = keeperName.trim()
+    const submittedKeeper = effectiveKeeperName.trim()
+    const gen = ++mutationGenRef.current
+    inFlightRef.current = true
     setSubmitting(true)
     setMutationError(null)
     try {
@@ -424,7 +444,7 @@ export function DiscordConnectorSection({
         `/api/v1/gate/connector/bind?name=${encodeURIComponent(DISCORD_CONNECTOR_ID)}`,
         body,
       )
-      if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
+      if (!mountedRef.current || !isEpochCurrent(startEpoch) || mutationGenRef.current !== gen) return
       if (!res.ok) {
         setMutationError(`Discord 연결 추가 실패: ${res.error.message}`)
         return
@@ -436,21 +456,25 @@ export function DiscordConnectorSection({
         ? formatResolvedTargetName(submittedKind, resolved)
         : `${scopeWordKo(submittedKind)} ${submittedId}`
       setTargetId('')
+      setTrigger('')
       setTriggerUserId('')
       setSearchQuery('')
       pushShellToast(`Discord ${label} → ${submittedKeeper} 연결을 추가했습니다.`, 'success')
       onMutated()
     } finally {
-      if (mountedRef.current && isEpochCurrent(startEpoch)) {
+      if (mountedRef.current && isEpochCurrent(startEpoch) && mutationGenRef.current === gen) {
+        inFlightRef.current = false
         setSubmitting(false)
       }
     }
   }
 
   const handleUnbind = async (target: GateConnectorTarget, displayLabel: string) => {
-    if (!canAdmin || busy) return
+    if (!canAdmin || busy || inFlightRef.current) return
     const rowKey = `${target.target_kind}:${target.target_id}`
     const startEpoch = currentSessionEpoch()
+    const gen = ++mutationGenRef.current
+    inFlightRef.current = true
     setUnbindingKey(rowKey)
     setMutationError(null)
     try {
@@ -459,7 +483,7 @@ export function DiscordConnectorSection({
         `/api/v1/gate/connector/unbind?name=${encodeURIComponent(DISCORD_CONNECTOR_ID)}`,
         unbindRequestBody(target),
       )
-      if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
+      if (!mountedRef.current || !isEpochCurrent(startEpoch) || mutationGenRef.current !== gen) return
       if (!res.ok) {
         setMutationError(`Discord 연결 해제 실패: ${res.error.message}`)
         return
@@ -467,7 +491,8 @@ export function DiscordConnectorSection({
       pushShellToast(`Discord ${displayLabel} 연결을 해제했습니다.`, 'success')
       onMutated()
     } finally {
-      if (mountedRef.current && isEpochCurrent(startEpoch)) {
+      if (mountedRef.current && isEpochCurrent(startEpoch) && mutationGenRef.current === gen) {
+        inFlightRef.current = false
         setUnbindingKey(null)
       }
     }
@@ -561,7 +586,9 @@ export function DiscordConnectorSection({
               aria-checked=${subTab === 'bindings'}
               onClick=${() => setSubTab('bindings')}
             >
-              연결 목록 (${targets.length})
+              ${row.bindings.kind === 'unreadable'
+                ? '연결 목록 (확인 필요)'
+                : `연결 목록 (${targets.length})`}
             </button>
             <button
               type="button"
@@ -775,6 +802,17 @@ export function DiscordConnectorSection({
                           <span className="conn-muted">
                             읽어온 ${scopeWord} 목록이 없습니다. [ID 직접 입력]으로 숫자 ID를 입력할 수 있어요.
                           </span>
+                          <div>
+                            <button
+                              type="button"
+                              className="btn-ghost btn-sm"
+                              data-testid="discord-dir-reload"
+                              disabled=${busy}
+                              onClick=${activeDirectory.reload}
+                            >
+                              목록 다시 불러오기
+                            </button>
+                          </div>
                         `}
 
                         ${activeDirectory.status === 'error' && html`
@@ -805,7 +843,15 @@ export function DiscordConnectorSection({
                         className="btn-ghost btn-sm"
                         data-testid="discord-keeper-custom-toggle"
                         disabled=${busy}
-                        onClick=${() => setCustomKeeper((prev) => !prev)}
+                        onClick=${() => {
+                          setCustomKeeper((prev) => {
+                            const next = !prev
+                            if (!next && !availableKeepers.includes(keeperName)) {
+                              setKeeperName('')
+                            }
+                            return next
+                          })
+                        }}
                       >
                         ${customKeeper ? '목록에서 선택' : '직접 입력'}
                       </button>

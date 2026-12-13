@@ -173,6 +173,7 @@ describe('KeeperMessengerCard', () => {
       expect(within(card).getByTestId('keeper-messenger-notice').textContent)
         .toContain('메신저 연결 조회 실패: gateway down')
     })
+    expect(within(card).getByTestId('keeper-messenger-notice').getAttribute('role')).toBe('alert')
     expect(within(card).getByText('조회 실패').getAttribute('data-tone')).toBe('warn')
     expect(within(card).queryByText('미연결')).toBeNull()
     expect(within(card).queryByTestId('keeper-messenger-empty')).toBeNull()
@@ -279,5 +280,31 @@ describe('KeeperMessengerCard', () => {
       .toContain('sangsu가 작업 중 GitHub·Slack 등 외부 서비스를 도구로 호출할 때 쓰는 계정 연결입니다.')
     expect(within(messengerCard).getByRole('link', { name: '관리 →' }).getAttribute('href'))
       .toBe('#/settings/connectors?connector=slack&keeper=sangsu')
+  })
+
+  it('uses read-only CTA wording for non-admin worker sessions and swaps bindings cleanly across keeperName changes', async () => {
+    authSession.value = makeSignedInSession({ role: 'worker', csrfToken: 'csrf-worker' })
+    answerConnectors([
+      connector('discord', 'Discord', 'CONNECTED', [{ kind: 'CHANNEL', keeperName: 'sangsu' }]),
+    ])
+
+    const view = render(html`<${KeeperMessengerCard} keeperName="sangsu" />`)
+    const card = view.getByRole('region', { name: '메신저 연결 (채팅방 대화용)' })
+
+    await waitFor(() => {
+      expect(within(card).getByRole('group', { name: 'Discord' })).toBeTruthy()
+    })
+    expect(within(card).queryByRole('link', { name: '관리 →' })).toBeNull()
+    expect(within(card).getByRole('link', { name: '상태 보기 →' }).getAttribute('href'))
+      .toBe('#/settings/connectors?connector=discord&keeper=sangsu')
+
+    // Switching keeperName immediately swaps to empty read-only worker copy without admin CTA.
+    view.rerender(html`<${KeeperMessengerCard} keeperName="sol" />`)
+    await waitFor(() => {
+      expect(within(card).getByTestId('keeper-messenger-empty')).toBeTruthy()
+    })
+    expect(within(card).queryByRole('link', { name: '메신저 연결하러 가기 →' })).toBeNull()
+    expect(within(card).getByRole('link', { name: '커넥터 상태 보기 →' }).getAttribute('href'))
+      .toBe('#/settings/connectors?keeper=sol')
   })
 })

@@ -10,7 +10,7 @@
 import type { ReactElement } from 'react'
 import { IdentityMark } from '../../components/common/identity-mark'
 import { RefreshButton } from '../../components/primitives/refresh-button'
-import { authSession, canAccessMemberWorkspace } from '../../core/auth'
+import { authSession, canAccessAdmin, canAccessMemberWorkspace } from '../../core/auth'
 import { RETAINED_VALUE_NOTE } from '../../core/resource-cache'
 import { html } from '../../lib/html'
 import { readFailureMessage } from '../../lib/read-failure'
@@ -60,7 +60,9 @@ function describeChannelBinding(ch: KeeperChannel): string {
 }
 
 export function KeeperMessengerCard({ keeperName }: KeeperMessengerCardProps): ReactElement {
-  const canRead = canAccessMemberWorkspace(authSession.value)
+  const session = authSession.value
+  const canRead = canAccessMemberWorkspace(session)
+  const canAdmin = canAccessAdmin(session)
   useKeeperChannelBindings(canRead)
 
   const read = readKeeperChannelBindings()
@@ -117,7 +119,12 @@ export function KeeperMessengerCard({ keeperName }: KeeperMessengerCardProps): R
           `
         : html`
             ${notices.length > 0 && html`
-              <div className="kp-notice kp-identity-unread" data-tone="warn" role="status" data-testid="keeper-messenger-notice">
+              <div
+                className="kp-notice kp-identity-unread"
+                data-tone="warn"
+                role=${failure !== null ? 'alert' : 'status'}
+                data-testid="keeper-messenger-notice"
+              >
                 <span>${notices.join(' · ')}</span>
                 <${RefreshButton}
                   targetLabel="메신저 연결"
@@ -165,7 +172,7 @@ export function KeeperMessengerCard({ keeperName }: KeeperMessengerCardProps): R
                           className="btn-ghost btn-sm"
                           href=${`#${settingsConnectorsPath({ connector: ch.connectorId, keeper: keeperName })}`}
                         >
-                          관리 →
+                          ${canAdmin ? '관리 →' : '상태 보기 →'}
                         </a>
                       </div>
                     </div>
@@ -177,10 +184,12 @@ export function KeeperMessengerCard({ keeperName }: KeeperMessengerCardProps): R
             ${read.kind === 'value' && channels.length === 0 && unreadConnectors.length === 0 && html`
               <div className="kp-empty kp-messenger-empty" data-testid="keeper-messenger-empty">
                 <p>
-                  아직 연결된 메신저가 없습니다. Slack 전용 봇이나 Discord 채널을 연결하면 채팅방에서 바로 대화할 수 있어요.
+                  ${canAdmin
+                    ? '아직 연결된 메신저가 없습니다. Slack 전용 봇이나 Discord 채널을 연결하면 채팅방에서 바로 대화할 수 있어요.'
+                    : '아직 연결된 메신저가 없습니다. 메신저 연결 추가·변경은 관리자가 설정할 수 있어요.'}
                 </p>
                 <a className="btn-ghost btn-sm" href=${allConnectorsHref}>
-                  메신저 연결하러 가기 →
+                  ${canAdmin ? '메신저 연결하러 가기 →' : '커넥터 상태 보기 →'}
                 </a>
               </div>
             `}

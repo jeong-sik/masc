@@ -1544,7 +1544,8 @@
     // An embed owns its output. The listener's volume slider says nothing
     // about decoded audio, preview availability or provider playback.
     const source = ({
-      youtube: "YouTube", spotify: "Spotify", apple_music: "Apple Music", soundcloud: "SoundCloud",
+      youtube: ytPlaying && "YouTube", spotify: spPlaying && "Spotify",
+      apple_music: mkPlaying && "Apple Music", soundcloud: scPlaying && "SoundCloud",
     })[activeSource] || (direct && !directAudioConnected ? "Audio" : null)
       || (activeStageVideoId && vaultVideo && !vaultVideo.muted ? "Video" : null);
     const modeText = !tuned ? "VU OFF" : measured ? "VU LIVE"

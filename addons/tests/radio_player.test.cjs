@@ -1363,7 +1363,7 @@ test("only analysed samples drive the decibel meter and LEDs", async () => {
   await flush();
   for (const volume of [25, 100]) {
     radio.setVolume(volume);
-    assert.deepEqual(readMeter(0.9), { mode: "Spotify", value: "EXTERNAL", lit: 0 });
+    assert.deepEqual(readMeter(0.9), { mode: "VU IDLE", value: "—", lit: 0 });
   }
   radio.toggleTune();
   assert.deepEqual(readMeter(0.6), { mode: "VU OFF", value: "—", lit: 0 });

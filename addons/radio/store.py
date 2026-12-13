@@ -1167,23 +1167,35 @@ class RadioStore:
         ).fetchall()
         return [self._row_to_segment(r) for r in rows]
 
-    def finished_voice_id(self, channel: str) -> str | None:
-        """Only the immediate predecessor can finish at a tuned receiver."""
-        row = self.db.execute(
+    def finished_voice_ids(self, channel: str) -> list[str]:
+        """Certify only the current tail and one adjacent reply, newest first."""
+        cid = slug(channel, "channel")
+        rows = self.db.execute(
             """SELECT id, status, kind, audio_file FROM segments
                WHERE channel=? AND started_at IS NOT NULL AND status!=?
-               ORDER BY rowid DESC LIMIT 1""",
-            (slug(channel, "channel"), SegmentStatus.PLAYING),
-        ).fetchone()
-        if (row and row["status"] == SegmentStatus.FINISHED and row["audio_file"]
-                and row["kind"] in (SegmentKind.VOICE, SegmentKind.SPOT)
-                and self.get_meta(f"stopped_voice:{channel}") != row["id"]):
-            return row["id"]
-        return None
+               ORDER BY rowid DESC LIMIT 2""",
+            (cid, SegmentStatus.PLAYING),
+        )
+        barrier = self.get_meta(f"stopped_voice:{cid}")
+        allowed = []
+        for row in rows:
+            # Never bridge a song, skip, withdrawn reply or explicit stop.
+            if (row["status"] != SegmentStatus.FINISHED or not row["audio_file"]
+                    or row["kind"] not in (SegmentKind.VOICE, SegmentKind.SPOT)
+                    or row["id"] == barrier):
+                break
+            name = row["audio_file"]
+            try:
+                if Path(name).name != name or not stat.S_ISREG((self.audio_dir / name).lstat().st_mode):
+                    break
+            except OSError:
+                break
+            allowed.append(row["id"])
+        return allowed
 
     def stop_handoff(self, channel: str):
-        if previous := self.finished_voice_id(channel):
-            self.set_meta(f"stopped_voice:{channel}", previous)
+        if previous := self.finished_voice_ids(channel):
+            self.set_meta(f"stopped_voice:{channel}", previous[0])
 
     def recent_segments(self, channel: str = "main", limit: int = 10) -> list[dict]:
         cid = slug(channel, "channel")

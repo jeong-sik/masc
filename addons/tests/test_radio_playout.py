@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, patch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_radio_addon import FakeVoice, MULTI_CHANNEL_TOML, _kst_ts
 from air import AirEngine
-from models import ControlCommand, LiveConfig, SegmentKind, SegmentStatus, TrackSource
+from models import ControlCommand, LiveConfig, ReplyDecision, SegmentKind, SegmentStatus, TrackSource
 from store import RadioStore
 
 
@@ -50,18 +50,18 @@ class PlayoutTests(unittest.IsolatedAsyncioTestCase):
     async def test_only_a_naturally_finished_adjacent_voice_may_drain(self):
         pair = await self.air.speak(actor="host-a", text="오늘 첫 곡이에요.", track_id=self.first, consent=True)
         sid = pair["voice_segment"]["id"]
-        self.assertIsNone(self.air.public_on_air("main")["finished_voice_id"])
+        self.assertFalse(self.air.public_on_air("main")["finished_voice_ids"])
         self.now += 6
         await self.air.tick()
         info = self.air.public_on_air("main")
-        self.assertEqual(info["finished_voice_id"], sid)
+        self.assertEqual(info["finished_voice_ids"], [sid])
         self.assertEqual(info["playing"]["kind"], "track")
-        self.assertIsNone(self.air.public_on_air("cinema")["finished_voice_id"])
+        self.assertFalse(self.air.public_on_air("cinema")["finished_voice_ids"])
         await self.air.speak(actor="host-a", text="다시 만나요.", consent=True)
         await self.air.control(actor="host-a", channel="main", command=ControlCommand.SKIP)
-        self.assertIsNone(self.air.public_on_air("main")["finished_voice_id"])
+        self.assertFalse(self.air.public_on_air("main")["finished_voice_ids"])
         await self.air.control(actor="host-a", channel="main", command=ControlCommand.SKIP)
-        self.assertIsNone(self.air.public_on_air("main")["finished_voice_id"])
+        self.assertFalse(self.air.public_on_air("main")["finished_voice_ids"])
 
     async def test_idle_stop_revokes_tail_and_clock_rollback_keeps_last_actual_voice(self):
         for correction in (0, -120):
@@ -69,9 +69,35 @@ class PlayoutTests(unittest.IsolatedAsyncioTestCase):
             pair = await self.air.speak(actor="host-a", text="잠시 후에 만나요.", consent=True)
             self.now += 6
             await self.air.tick()
-            self.assertEqual(self.air.public_on_air("main")["finished_voice_id"], pair["voice_segment"]["id"])
+            self.assertEqual(self.air.public_on_air("main")["finished_voice_ids"][0], pair["voice_segment"]["id"])
         await self.air.control(actor="host-a", channel="main", command=ControlCommand.STOP)
-        self.assertIsNone(self.air.public_on_air("main")["finished_voice_id"])
+        self.assertFalse(self.air.public_on_air("main")["finished_voice_ids"])
+
+    async def test_retired_audio_does_not_authorize_a_late_handoff(self):
+        await self.air.speak(actor="host-a", text="곧 다시 만나요.", consent=True)
+        self.now += 6
+        await self.air.tick()
+        self.assertTrue(self.air.public_on_air("main")["finished_voice_ids"])
+        newest = max(path.stat().st_mtime for path in self.store.audio_dir.glob("*.mp3"))
+        self.store.retire_expired_audio(max_age_seconds=1, now=newest + 2)
+        self.assertEqual(self.air.public_on_air("main")["finished_voice_ids"], [])
+
+    async def test_retracting_a_previous_guest_revokes_their_tail_after_the_next_voice(self):
+        prompt = await self.air.speak(actor="host-a", text="어떤 소리가 들리세요?", consent=True,
+                                      ask_guest="guest-c", question="어떤 소리가 들리세요?")
+        ask = prompt["panel_ask"]["ask_id"]
+        guest = await self.air.panel_reply(actor="guest-c", ask_id=ask, consent=True,
+                                           decision=ReplyDecision.ACCEPT, text="종소리가 들려요.")
+        reply = await self.air.speak(actor="host-a", text="저도 들었어요.", consent=True)
+        for _ in (prompt, guest, reply):
+            self.now += 6
+            await self.air.tick()
+        self.assertEqual(self.air.public_on_air("main")["finished_voice_ids"],
+                         [reply["voice_segment"]["id"], guest["segment"]["id"]])
+        await self.air.panel_withdraw(actor="guest-c", ask_id=ask)
+        self.assertEqual(self.air.public_on_air("main")["finished_voice_ids"], [reply["voice_segment"]["id"]])
+        await self.air.close_channel_runtime("main")
+        self.assertEqual(self.air.public_on_air("main")["finished_voice_ids"], [])
 
     async def test_fifo_survives_clock_step_restart_and_cancelled_rows(self):
         for sid, when in (("c", 20), ("b", 20), ("a", 19)):

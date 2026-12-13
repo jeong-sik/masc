@@ -196,7 +196,7 @@ test("a short panel reply survives a delayed decode only on a recoverable live h
 const station = (now, part, finished = null, ch = "main") => ({
   state: part ? "live" : "waiting", channel: { id: ch }, now,
   playing: part ? { ...part, started_at: now - part.elapsed } : null,
-  finished_voice_id: finished,
+  finished_voice_ids: Array.isArray(finished) ? finished : (finished ? [finished] : []),
 });
 
 test("tuned listeners hear a quiet first word and finish a short intro before joining the song", async () => {
@@ -306,7 +306,7 @@ test("decode before the transition poll waits for proof, skip and stop never rep
 });
 
 test("buffer a short panel reply only while active and require the matching natural end", async () => {
-  for (const outcome of ["finished", "withdrawn"]) {
+  for (const outcome of ["finished", "withdrawn", "previous-withdrawn"]) {
     const urls = [];
     const { radio, decodes, starts, audio, advance } = receiver({
       fetch: async url => {
@@ -326,7 +326,8 @@ test("buffer a short panel reply only while active and require the matching natu
     assert.equal(radio.sync(reply), "deferred");
     assert.deepEqual(urls, ["/voice/voice_sample01.mp3", "/voice/voice_reply002.mp3"]);
     advance(2);
-    const next = station(17, { ...song(0), remaining: 30 }, outcome === "finished" ? "reply" : null);
+    const proof = outcome === "finished" ? ["reply", "intro"] : outcome === "previous-withdrawn" ? ["reply"] : [];
+    const next = station(17, { ...song(0), remaining: 30 }, proof);
     radio.sync(next);
     if (outcome === "finished") {
       starts[0].source.onended();
@@ -358,6 +359,10 @@ test("a failed attempt preserves the opening and a resumed decoder renews the ta
   radio.sync(station(10, voice(5, 0)));
   await flush();
   advance(4);
+  const [retry] = timers.keys();
+  retry();
+  await flush();
+  assert.equal(requests, 2);
   radio.sync(station(14, voice(5, 4)));
   await flush();
   advance(1);
@@ -371,6 +376,87 @@ test("a failed attempt preserves the opening and a resumed decoder renews the ta
   assert.ok(!timers.has(before[0]));
   assert.equal(timers.size, 1);
   starts[0].source.onended();
+  assert.equal(timers.size, 0);
+});
+
+test("an automatic resync in trailing silence leaves completed speech alone", async () => {
+  const { radio, starts, decodes, advance } = receiver();
+  radio.sync(station(9, null));
+  radio.sync(station(10, voice(5, 0)));
+  await flush();
+  decodes.shift()(speech(5));
+  await flush();
+  advance(4.3);
+  starts[0].source.onended();
+  radio.unmuteNow();
+  radio.sync(station(14.3, voice(5, 4.3)), 0, { force: true });
+  await flush();
+  assert.equal(decodes.length, 0);
+  assert.equal(starts.length, 1);
+});
+
+test("an active voice can recover before the next event, but expiry and stopping retire the retry", async () => {
+  for (const outcome of ["retry", "stop", "expire", "failed"]) {
+    const timers = new Set();
+    let attempts = 0;
+    const { radio, starts, decodes, advance } = receiver({
+      fetch: async () => ({ ok: ++attempts > 1 && outcome !== "failed", arrayBuffer: async () => new ArrayBuffer(1) }),
+      setTimeout(fn) { timers.add(fn); return fn; },
+      clearTimeout(fn) { timers.delete(fn); },
+    });
+    radio.sync(station(9, null));
+    radio.sync(station(10, voice(5, 0)));
+    await flush();
+    assert.equal(timers.size, 1);
+    if (outcome === "stop") radio.toggleTune();
+    advance(outcome === "expire" ? 5.1 : 0.3);
+    for (const fn of [...timers]) { timers.delete(fn); fn(); }
+    await flush();
+    assert.equal(attempts, ["retry", "failed"].includes(outcome) ? 2 : 1);
+    assert.equal(timers.size, 0);
+    if (outcome === "retry") {
+      decodes.shift()(speech(5));
+      await flush();
+      assert.ok(starts[0].offset < 1);
+    } else {
+      assert.equal(decodes.length, 0);
+    }
+  }
+});
+
+test("a short adjacent reply retries its own fetch even when the previous voice is past its slot", async () => {
+  const timers = new Map();
+  let requests = 0;
+  const { radio, advance, starts, decodes } = receiver({
+    fetch: async () => ({ ok: ++requests !== 2, arrayBuffer: async () => new ArrayBuffer(1) }),
+    setTimeout(fn, ms) { timers.set(fn, ms); return fn; },
+    clearTimeout(fn) { timers.delete(fn); },
+  });
+  radio.sync(station(10, null));
+  const intro = station(14, voice(5, 4));
+  radio.sync(intro);
+  await flush();
+  decodes.shift()(speech(5));
+  await flush();
+  advance(1);
+  const reply = station(15, { ...voice(2, 0), id: "reply", remaining: 2,
+                            audio_url: "/voice/voice_reply002.mp3" }, "intro");
+  radio.sync(reply);
+  await flush();
+  advance(0.3);
+  const retry = [...timers].sort((a, b) => a[1] - b[1])[0][0];
+  retry();
+  await flush();
+  assert.equal(requests, 3);
+  radio.sync(intro, 1.3, { force: true });
+  advance(1.7);
+  radio.sync(station(17, { ...song(0), remaining: 30 }, ["reply", "intro"]));
+  starts[0].source.onended();
+  await flush();
+  decodes.shift()(speech(2));
+  await flush();
+  assert.equal(starts.length, 2);
+  starts[1].source.onended();
   assert.equal(timers.size, 0);
 });
 

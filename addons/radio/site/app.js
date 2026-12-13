@@ -1126,11 +1126,15 @@
     const btn = $("tune");
     btn.textContent = isNowTuned ? "Stop" : "Tune In";
     btn.classList.toggle("is-tuned", isNowTuned);
-    if (isNowTuned && lastOnAir) {
+    if (isNowTuned) {
       const drift = (Date.now() - lastOnAirReceivedAt) / 1000;
-      window.RadioPlayer.sync(lastOnAir, drift);
-      if (drift > 2.5) {
+      const part = lastOnAir?.playing || lastOnAir?.stage;
+      // A deferred handoff may still be displaying a finished voice.
+      if (!lastOnAir || (Number.isFinite(part?.remaining) && drift >= part.remaining)) {
         refreshOnAir();
+      } else {
+        window.RadioPlayer.sync(lastOnAir, drift);
+        if (drift > 2.5) refreshOnAir();
       }
     } else if (!isNowTuned) {
       stopSpotifyIfEnabled();

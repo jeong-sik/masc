@@ -49,6 +49,7 @@
   let voiceClock = null;
   let observation = null;
   let continuousVoice = null;
+  let completedVoiceSeq = null;
   let onHandoffCb = null;
   let voiceData = null;
   let voiceAbort = null;
@@ -321,12 +322,14 @@
         || audioCtx?.state !== "running" || outputSilent()) return false;
     const snapshot = { data, received: performance.now(), drift: Math.max(0, Number(extra) || 0) };
     const previous = turn.next;
-    if (previous?.download && data.finished_voice_id === previous.data.playing.id) {
-      // The short reply itself finished naturally while its introduction was draining.
+    const [last, before] = Array.isArray(data.finished_voice_ids) ? data.finished_voice_ids : [];
+    if (previous?.download && last === previous.data.playing.id) {
+      // Both voices need fresh confirmation. Either participant can retract.
+      if (before !== turn.id) return false;
       previous.after = snapshot;
       return true;
     }
-    if (data.finished_voice_id !== turn.id) return false;
+    if (last !== turn.id) return false;
     const seg = data.playing;
     const reuse = previous?.download && previous.data.playing.id === seg?.id
       && previous.data.playing.audio_url === seg.audio_url;
@@ -334,7 +337,9 @@
     // A voice is downloadable only while it is actually on air. Hold at most
     // one adjacent reply, never touch queued or withdrawn recordings.
     if (seg && (seg.kind === "voice" || seg.kind === "spot") && VOICE_PATH_RE.test(seg.audio_url)) {
-      snapshot.download = reuse ? previous.download : downloadVoice(seg.audio_url);
+      snapshot.download = reuse ? previous.download
+        : downloadVoice(seg.audio_url, playbackClock(seg, snapshot.received, snapshot.drift),
+            updateVoiceBuffer(data, seg, snapshot.drift));
     }
     turn.next = snapshot;
     if (turn.confirm) turn.confirm(true);
@@ -357,10 +362,9 @@
 
   // Capture this response's airtime. Later polls can arrive before metadata or
   // decoding finishes and must not reset the clock for an in-flight start.
-  function playbackClock(part) {
-    const at = lastSyncAt;
+  function playbackClock(part, at = lastSyncAt, drift = lastSyncExtraDrift) {
     const elapsed = Math.max(0, Number(part.elapsed) || 0);
-    const initial = elapsed + lastSyncExtraDrift;
+    const initial = elapsed + drift;
     const end = Number.isFinite(part.remaining) ? elapsed + part.remaining
       : Number.isFinite(part.duration) ? part.duration : Infinity;
     return { end, position: () => initial + (performance.now() - at) / 1000 };
@@ -1382,7 +1386,7 @@
     return first ? first.id === nextVoice.id : nextVoice.station;
   }
 
-  function updateVoiceBuffer(onAir, seg) {
+  function updateVoiceBuffer(onAir, seg, drift = lastSyncExtraDrift) {
     const channel = onAir.channel && onAir.channel.id;
     const eligible = channel && seg && !outputSilent() && window.crypto && window.crypto.subtle
       && !(window.navigator && window.navigator.connection && window.navigator.connection.saveData);
@@ -1395,7 +1399,7 @@
       discardNextVoice();
     }
     if (!nextVoice && typeof id === "string" && /^[a-f0-9]{64}$/.test(id) && id !== seg.id) {
-      const remaining = Math.max(0, (Number(seg.remaining) || 0) - lastSyncExtraDrift);
+      const remaining = Math.max(0, (Number(seg.remaining) || 0) - drift);
       nextVoice = {
         id, channel, after: seg.id, station: Array.isArray(onAir.up_next) && !onAir.up_next.length,
         until: performance.now() + (remaining + 2) * 1000,
@@ -1415,13 +1419,40 @@
     }, key, new Uint8Array(entry.data, 12));
   }
 
-  function downloadVoice(url) {
+  function downloadVoice(url, clock, buffered) {
     const controller = new AbortController();
-    const timer = window.setTimeout(() => controller.abort(), VOICE_FETCH_TIMEOUT_MS);
-    const bytes = fetch(url, { credentials: "same-origin", signal: controller.signal })
-      .then(resp => resp.ok ? resp.arrayBuffer() : null)
-      .catch(() => null)
-      .finally(() => window.clearTimeout(timer));
+    const { signal } = controller;
+    async function read() {
+      const timer = window.setTimeout(() => controller.abort(), VOICE_FETCH_TIMEOUT_MS);
+      try {
+        const response = await fetch(url, { credentials: "same-origin", signal });
+        if (response.ok) return await response.arrayBuffer();
+        if (response.status >= 400 && response.status < 500) controller.abort();
+      } catch (_) {
+        // A short network interruption can recover before the next live event.
+      } finally {
+        window.clearTimeout(timer);
+      }
+      return null;
+    }
+    const active = () => !signal.aborted && tuned && clock.position() < clock.end;
+    const first = buffered
+      ? openVoice(buffered).catch(() => signal.aborted ? null : read())
+      : read();
+    const bytes = first.then(async result => {
+      if (result || !active()) return result;
+      // Include a prefetched reply in this one retry, using its own airtime.
+      await new Promise(resolve => {
+        const timer = window.setTimeout(done, 250);
+        function done() {
+          signal.removeEventListener("abort", done);
+          window.clearTimeout(timer);
+          resolve();
+        }
+        signal.addEventListener("abort", done, { once: true });
+      });
+      return active() ? read() : null;
+    });
     return { controller, bytes };
   }
 
@@ -1436,7 +1467,7 @@
     const cacheKey = `${activeSegId}:${url}`;
     let decoded = getCachedVoiceBuffer(cacheKey);
     if (!decoded) {
-      const download = prepared || downloadVoice(url);
+      const download = prepared || downloadVoice(url, clock, buffered);
       voiceAbort = download.controller;
       const buf = await download.bytes;
       if (voiceAbort === download.controller) voiceAbort = null;
@@ -1549,6 +1580,7 @@
     src.connect(gainNode);
     src.onended = () => {
       if (voiceSource === src) {
+        completedVoiceSeq = mySeq;
         voiceSource = null;
         if (finishHandoff(turn)) return;
         voiceSpeechEndsAt = null;
@@ -1981,7 +2013,7 @@
         if (flushPendingAfterVoice(resumeSeq)) return;
         if (!lastSyncOnAir || lastSyncOnAir.state !== "live") return;
         if (!lastSyncOnAir.playing && !lastSyncOnAir.stage) return;
-        if (activeSource === "voice" && (voiceSource || continuousVoice)) return;
+        if (activeSource === "voice" && (voiceSource || continuousVoice || completedVoiceSeq === seq)) return;
         const drift = ((performance.now() - lastSyncAt) / 1000) + lastSyncExtraDrift;
         const clock = playbackClock(lastSyncOnAir.playing || lastSyncOnAir.stage);
         if (clock.position() >= clock.end) {
@@ -2055,8 +2087,8 @@
       }
       const seg = onAir.playing || null;
       const buffered = updateVoiceBuffer(onAir, seg);
-      const witnessed = Boolean(previous && stamp && previous.channel === stamp.channel
-        && (previous.id === seg?.id ? previous.witnessed : previous.now <= seg?.started_at));
+      const witnessed = Boolean(opts?.download || (previous && stamp && previous.channel === stamp.channel
+        && (previous.id === seg?.id ? previous.witnessed : previous.now <= seg?.started_at)));
       observation = stamp && { ...stamp, witnessed };
       const stage = onAir.stage || null;
       const restoring = fresh && awaitingFirstSnapshot;
@@ -2217,9 +2249,9 @@
         return;
       }
 
-      // A successful reconnect must not seek through a voice already being heard.
-      if (segHasVoice && seg.id === activeSegId && (voiceSource || continuousVoice)
-          && activeChannelId === previous?.channel) return;
+      // Reconnects can arrive in the trailing silence after natural completion.
+      if (segHasVoice && seg.id === activeSegId && activeChannelId === previous?.channel
+          && (voiceSource || continuousVoice || completedVoiceSeq === seq)) return;
       if (expiredTrack(seg, lastSyncExtraDrift)) {
         // A forced resync may use a stale response while the next poll is pending.
         retireAudio(awaitingHandoff(onAir, true));

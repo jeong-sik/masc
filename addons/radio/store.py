@@ -270,6 +270,7 @@ CREATE TABLE IF NOT EXISTS radio_scripts (
     context_json TEXT NOT NULL,
     revision INTEGER NOT NULL,
     state TEXT NOT NULL,
+    cancellation_reason TEXT,
     voice_segment_id TEXT REFERENCES segments(id),
     track_segment_id TEXT REFERENCES segments(id)
 );

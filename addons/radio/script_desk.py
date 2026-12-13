@@ -9,7 +9,8 @@ import secrets
 from typing import TYPE_CHECKING
 
 from models import (
-    PlaybackMode, RequestStatus, SegmentStatus, SignalKind, binding_id, identity, plain, spoken, token,
+    AIR_TICK_SECONDS, PlaybackMode, RequestStatus, SegmentStatus, SignalKind,
+    binding_id, identity, plain, spoken, token,
 )
 from patchbay_signal import event_id
 
@@ -152,7 +153,7 @@ class ScriptDesk:
     def _summary(self, row: dict) -> dict:
         out = {key: row[key] for key in (
             "script_id", "revision", "author", "channel", "state",
-            "voice_segment_id", "track_segment_id",
+            "voice_segment_id", "track_segment_id", "cancellation_reason",
         )}
         out["delivery"] = self._delivery(row)
         out["track_id"] = json.loads(row["copy_json"])["track_id"]
@@ -319,8 +320,9 @@ class ScriptDesk:
             self._wake_next(row["programme"], float(self.air.clock()))
             return self._summary(self._get(script_id))
 
-    def _withdraw(self, row: dict):
-        self.db.execute("UPDATE radio_scripts SET state=? WHERE script_id=?", (State.CANCELLED, row["script_id"]))
+    def _withdraw(self, row: dict, reason: str = "withdrawn"):
+        self.db.execute("UPDATE radio_scripts SET state=?, cancellation_reason=? WHERE script_id=?",
+                        (State.CANCELLED, reason, row["script_id"]))
         self.db.execute(
             """UPDATE signals SET delivered_at=?, receipt_id='superseded'
                WHERE coalesce_key=? AND delivered_at IS NULL AND terminal_error IS NULL""",
@@ -333,7 +335,7 @@ class ScriptDesk:
                 "SELECT script_id FROM radio_scripts WHERE channel=? AND state IN (?, ?)",
                 (channel, State.REVIEW, State.CHANGES),
             ).fetchall():
-                self._withdraw(row)
+                self._withdraw(row, "channel_stopped")
 
     def check_unreserved(self, channel: str, track_id: str, now: float):
         if track_id in self.reserved_tracks(channel, now):
@@ -344,22 +346,36 @@ class ScriptDesk:
             raise ValueError("The listener request has already been handled")
 
     def reconcile(self, channel: str, now: float):
-        # Also retire approvals waiting on a disconnected cable when their show ends.
+        # A rewrite cannot change the recording, request or programme.
         rows = self.db.execute(
             """SELECT s.*, v.copy_json FROM radio_scripts s JOIN radio_script_versions v USING(script_id,revision)
                WHERE s.channel=? AND s.state IN (?,?)""", (channel, State.REVIEW, State.CHANGES),
         ).fetchall()
         stale = []
         for row in rows:
-            request = json.loads(row["copy_json"])["request_id"]
-            if not self._current(row, now) or (request and not self._request_pending(request)):
-                stale.append(row)
+            if reason := self._stale_reason(row, json.loads(row["copy_json"]), now):
+                stale.append((row, reason))
         if stale:
             with self.store.transaction():
-                for row in stale:
-                    self._withdraw(row)
-                for programme in {r["programme"] for r in stale}:
+                for row, reason in stale:
+                    self._withdraw(row, reason)
+                for programme in {r["programme"] for r, _ in stale}:
                     self._wake_next(programme, now)
+
+    def _stale_reason(self, row: dict, copy: dict, now: float) -> str | None:
+        if not self._current(row, now):
+            return "programme_changed"
+        if self._track(copy) != copy["recording"]:
+            return "recording_changed"
+        if copy["request_id"] and not self._request_pending(copy["request_id"]):
+            return "request_handled"
+        return None
+
+    @staticmethod
+    def _fits_intro(row: dict, voice: dict, now: float) -> bool:
+        # Leave one air tick for the actual handoff. A continuous channel has no deadline.
+        deadline = json.loads(row["context_json"]).get("end")
+        return deadline is None or now + voice["duration"] + AIR_TICK_SECONDS < deadline
 
     def _request_pending(self, request_id: str) -> bool:
         request = self.store.get_listener_request(request_id)
@@ -380,18 +396,19 @@ class ScriptDesk:
                 guest = copy["ask_guest"]
                 station = self.air.config.station
                 request = copy["request_id"]
-                if (not self._current(row, now) or self._track(copy) != copy["recording"]
-                        or (request and not self._request_pending(request))
-                        or (voice and guest and (
-                            (not station.is_panelist(guest) and not station.allow_open_hosting)
-                            or guest in station.busy_hosts(now, exclude_channel=channel)
-                        ))):
+                reason = self._stale_reason(row, copy, now)
+                if voice and row["track_segment_id"] and not self._fits_intro(row, seg, now):
+                    reason = reason or "intro_too_late"
+                if voice and guest and ((not station.is_panelist(guest) and not station.allow_open_hosting)
+                                        or guest in station.busy_hosts(now, exclude_channel=channel)):
+                    reason = reason or "guest_unavailable"
+                if reason:
                     self.db.execute(
                         "UPDATE segments SET status=?, ends_at=? WHERE id IN (?,?) AND status=?",
                         (SegmentStatus.CANCELLED, now, row["voice_segment_id"], row["track_segment_id"],
                          SegmentStatus.QUEUED),
                     )
-                    self._withdraw(row)
+                    self._withdraw(row, reason)
                     continue
                 started = self.store.start_segment(seg["id"], now)
                 if started and voice:
@@ -457,6 +474,8 @@ class ScriptDesk:
                 or voice["text"] != copy["text"] or _recording(track["track"] if track else None) != copy["recording"]
                 or (track["text"] if track else None) != copy["listen_for"]):
             raise ValueError("The programme, recording or approved copy changed")
+        if track and not self._fits_intro(row, voice, now):
+            raise ValueError("There is no room to introduce this song in the current programme.")
         if copy["request_id"]:
             self._check_request(copy["request_id"])
         self.db.execute(

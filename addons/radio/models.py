@@ -38,6 +38,7 @@ PRIVATE_RE = re.compile(r"(?i)(?:https?://|www\.|://|/Users/|/home/|(?:\d[ -]?){
 BRACKET_RE = re.compile(r"[\[\]<>]")
 
 MAX_CONFIG_BYTES = 512 * 1024
+AIR_TICK_SECONDS = 0.2
 
 
 class TrackSource(StrEnum):

@@ -35,6 +35,7 @@ from human_bridge import DECISIONS, REQUEST_KINDS, STATUSES as HUMAN_STATUSES
 from inputs import Refusal, fields, require_bool, require_enum, require_int, require_str
 from media_vault import ASSET_KINDS, ORIGINS
 from models import (
+    AIR_TICK_SECONDS,
     ControlCommand,
     Delivery,
     LiveConfig,
@@ -1873,7 +1874,7 @@ async def air_loop(air: AirEngine):
             raise
         except Exception as exc:
             LOG.warning("Air tick error (%s): %s", type(exc).__name__, exc)
-        await asyncio.sleep(air.next_tick_delay(0.2))
+        await asyncio.sleep(air.next_tick_delay(AIR_TICK_SECONDS))
 
 
 SIGNAL_BATCH_CONCURRENCY = 8

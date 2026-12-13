@@ -81,7 +81,10 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
                                rejected=rejected, **ref)
 
     async def draft(self, **kwargs):
-        item = await self.call("host-a", "radio_speak", **{**self.speech, **kwargs})
+        args = {**self.speech, **kwargs}
+        if args["track_id"] is None:
+            del args["track_id"]
+        item = await self.call("host-a", "radio_speak", **args)
         return {"script_id": item["script_id"], "revision": item["revision"]}
 
     async def test_edit_loop_persists_revisions_consent_original_song_and_queue_receipt(self):
@@ -209,6 +212,38 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((status["voice_status"], status["track_status"]), ("cancelled", "cancelled"))
         self.assertFalse(self.store.open_panel_asks(channel="main"))
         self.assertEqual(self.store.get_listener_request(rid)["status"], "pending")
+
+    async def test_intro_needs_room_for_the_song_handoff_but_a_closing_remark_does_not(self):
+        self.now = _kst_ts(23, 59) + 58
+        ref = await self.draft(ask_guest="guest-c")
+        await self.review(EDITOR, **ref, decision="approve", rejected=True)
+        self.assertFalse(self.store.current_segment())
+        self.assertFalse(self.store.queued_segments())
+        self.assertFalse(self.store.open_panel_asks(channel="main"))
+        await self.call("host-a", "radio_script_cancel", **ref)
+        close = await self.draft(track_id=None, text="오늘은 여기까지예요. 편안한 밤 보내세요.")
+        await self.review(EDITOR, **close, decision="approve")
+        self.assertEqual(self.store.current_segment()["kind"], "voice")
+
+    async def test_recheck_intro_after_waiting_and_retire_unrecoverable_recording_change(self):
+        self.now = _kst_ts(23, 59) + 50
+        await self.call("host-a", "radio_speak", text=REVISION, delivery="ad_lib", consent=True)
+        ref = await self.draft(ask_guest="guest-c")
+        await self.review(EDITOR, **ref, decision="approve")
+        self.now += 6
+        await self.air.tick()
+        item = await self.call(None, "radio_scripts", script_id=ref["script_id"])
+        self.assertEqual(item["cancellation_reason"], "intro_too_late")
+        self.assertEqual((item["voice_status"], item["track_status"]), ("cancelled", "cancelled"))
+        self.assertFalse(self.store.open_panel_asks(channel="main"))
+        stale = await self.draft()
+        good = await self.draft(track_id=None, text=REVISION)
+        self.store.upsert_track(track_id=self.track["id"], source=TrackSource.YOUTUBE,
+                                artist="다른 가수", title="다른 곡", seconds=181)
+        await self.air.tick()
+        item = await self.call(None, "radio_scripts", script_id=stale["script_id"])
+        self.assertEqual(item["cancellation_reason"], "recording_changed")
+        self.assertIsNotNone(self.event(good))
 
     async def test_no_second_claim_and_later_external_resolution_releases_queue(self):
         rid = self.request()

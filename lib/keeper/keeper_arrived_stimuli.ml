@@ -158,7 +158,9 @@ let next_round ~run_started_at ~shown selections =
   let unseen =
     selections
     |> List.filter (fun (selection : Keeper_event_queue_state.pending_selection) ->
-      not (List.exists (Int64.equal selection.arrival) shown))
+      (selection.source.arrived_at > run_started_at ||
+       Option.fold ~none:false ~some:(fun t -> t > run_started_at) selection.first_admitted_at)
+      && not (List.exists (Int64.equal selection.arrival) shown))
     |> List.filter_map (row_after ~run_started_at)
     |> List.sort compare_arrival
   in

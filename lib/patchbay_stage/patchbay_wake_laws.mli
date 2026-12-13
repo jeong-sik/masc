@@ -120,3 +120,17 @@ module Issuance :
     ('a1 -> bool) -> ('a1 -> 'a1 -> bool) -> bool -> bool -> 'a1 -> 'a1 ->
     bool
  end
+
+module History :
+ sig
+  type 'a evidence =
+  | Legacy
+  | Issued of 'a
+
+  val original : bool -> 'a1 option -> 'a1 evidence option
+
+  val queued :
+    ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> ('a3 -> 'a3 -> bool) ->
+    'a1 evidence -> 'a2 -> 'a3 -> 'a3 -> 'a1 option -> 'a2 -> 'a3 -> 'a3 ->
+    'a3 -> bool
+ end

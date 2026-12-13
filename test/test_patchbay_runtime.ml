@@ -540,6 +540,9 @@ let test_queued_wakes_follow_the_keeper_queue () =
   in
   let cable c = Patchbay_runtime.wake_requester_id ~patch_id:"p" ~cable_id:c in
   let waiting = request ~schedule_id:"s-waiting" ~requester:(cable "c") ~keeper:"alpha" () in
+  let edited = { waiting with schedule_instance_id = "edited"; edited_at = Some 1_700_000_101. } in
+  Alcotest.(check (list string)) "an edited definition cannot reuse the old requester" []
+    (Cable_wakes.cable_requester_ids edited);
   let longer = request ~schedule_id:"s-longer" ~requester:(cable "c2") ~keeper:"alpha" () in
   let taken = request ~schedule_id:"s-taken" ~requester:(cable "c") ~keeper:"alpha" () in
   let withdrawn =
@@ -560,13 +563,14 @@ let test_queued_wakes_follow_the_keeper_queue () =
   let ledger : Schedule_store.state =
     { version = 1
     ; updated_at = 0.0
-    ; schedules = [ waiting; longer; taken; withdrawn; unsaved; by_person; unread ]
+    ; schedules = [ waiting; edited; longer; taken; withdrawn; unsaved; by_person; unread ]
     ; wakes = []
     }
   in
   let alpha_queue =
     List.fold_left Keeper_event_queue.enqueue Keeper_event_queue.empty
       [ pending waiting ~arrived_at:1_700_000_200.0
+      ; pending edited ~arrived_at:1_700_000_050.0
       ; pending longer ~arrived_at:1_700_000_100.0
         (* The same public id under another instance is not [taken]'s wake. *)
       ; pending taken ~instance:"another-instance" ~arrived_at:1_700_000_300.0
@@ -868,13 +872,13 @@ let test_steer_is_a_property_of_the_selected_output () =
   Alcotest.(check int) "one durable request per recipient" 2 (List.length requests);
   let find name = List.find (fun request ->
       Schedule_payload_projection.wake_keeper_name request = Some name) requests in
-  let intake (request : Schedule_domain.schedule_request) =
+  let intake ?deadline (request : Schedule_domain.schedule_request) =
+    let due_at = Option.value deadline ~default:request.due_at in
     let occurrence_id = Schedule_occurrence_id.make
         ~schedule_id:request.schedule_id ~schedule_instance_id:request.schedule_instance_id
-        ~due_at:request.due_at ~payload_digest:(Schedule_domain.payload_digest request.payload)
+        ~due_at ~payload_digest:(Schedule_domain.payload_digest request.payload)
       |> Schedule_occurrence_id.to_string in
-    Masc.Keeper_schedule_input.for_occurrence ~request ~occurrence_id
-      ~due_at:request.due_at ~arrived_at:(t0 +. 0.5)
+    Masc.Keeper_schedule_input.for_occurrence ~request ~occurrence_id ~due_at ~arrived_at:(t0 +. 0.5)
   in
   let stimulus request =
     let _, row = Result.get_ok (intake request) in
@@ -883,7 +887,32 @@ let test_steer_is_a_property_of_the_selected_output () =
   let mode row = Arrived.inbound_mode_of_stimulus row |> Arrived.inbound_queue_mode_to_string in
   let host = find "host" in
   Alcotest.(check (float 0.001)) "due immediately" t0 host.due_at;
-  Alcotest.(check string) "a routed cue survives queue recovery" "steer" (mode (stimulus host));
+  let row = stimulus host in
+  Alcotest.(check string) "a routed cue survives queue recovery" "steer" (mode row);
+  let queued rows =
+    let read_queue _ = Ok (List.fold_left Q.enqueue Q.empty rows) in
+    let ledger = Result.get_ok (Schedule_store.read_state_result config) in
+    let result = Queued_wakes.queued_of_state ~readable:(fun _ -> true)
+        ~cables:["live", "host"] ~read_queue ledger in
+    List.map (fun (w : Queued_wakes.queued_wake) -> w.queued_at) result.queued in
+  let check = Alcotest.(check (list (float 0.))) in
+  check "the original queued cue belongs to its cable" [row.arrived_at] (queued [row]);
+  let old = { row with post_id = "different"; arrived_at = t0 -. 30. } in
+  check "a stale post is not a pending wake" [] (queued [old]);
+  check "an earlier stale post cannot move the pending time" [row.arrived_at] (queued [old; row]);
+  let wake = Option.get (Q.scheduled_wake row) in
+  let changed (w : Q.scheduled_wake) =
+    let occurrence_id = Schedule_occurrence_id.make ~schedule_id:w.schedule_id
+        ~schedule_instance_id:w.schedule_instance_id ~due_at:w.due_at ~payload_digest:w.payload_digest
+      |> Schedule_occurrence_id.to_string in
+    {row with post_id=occurrence_id; payload=Q.Schedule_due {w with occurrence_id}} in
+  check "a different receipt" [] (queued [changed {wake with patchbay=None}]);
+  check "even a consistent ID must use the original digest" []
+    (queued [changed {wake with payload_digest="replaced"}]);
+  check "even a consistent ID must use the original deadline" []
+    (queued [changed {wake with due_at=t0 +. 1.}]);
+  Alcotest.(check bool) "intake cannot move a cue to a different occurrence" true
+    (Result.is_error (intake ~deadline:(t0 +. 1.) host));
   let normal = stimulus (find "producer") in
   Alcotest.(check string) "immediate priority alone remains a follow-up" "follow_up"
     (mode { normal with urgency = Q.Immediate });

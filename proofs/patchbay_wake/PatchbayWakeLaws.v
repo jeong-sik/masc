@@ -15,6 +15,8 @@
     - [Occurrence.accepts] checks the scheduled window. [Issuance.original]
       and [Cue.intake] check receipt attachment. [Cue.current], [Cue.marked],
       [Cue.notice] and [Cue.arrival] govern the active-turn preview.
+    - [History.original] and [History.queued] distinguish legacy system
+      requests, edited definitions and exact issued queue rows.
     - [hold_update_of], [pending_after], and [progress_of]: transition and
       content-comparison functions for the abstract model below. Extraction
       does not establish that the engine uses these helpers to update its
@@ -1560,3 +1562,79 @@ Proof.
 Qed.
 End Identity.
 End Issuance.
+
+(** Cable history has to distinguish the absence of a receipt on a legacy
+    request from the absence of routing evidence after an edit. *)
+Module History.
+Inductive evidence (A : Type) :=
+| Legacy
+| Issued (receipt : A).
+Arguments Legacy {A}.
+Arguments Issued {A} _.
+
+Definition original {A : Type} (edited : bool) (receipt : option A) :=
+  match receipt with
+  | Some row => Some (Issued row)
+  | None => if edited then None else Some Legacy
+  end.
+
+Theorem legacy_iff {A} edited (receipt : option A) :
+  original edited receipt = Some Legacy <-> edited = false /\ receipt = None.
+Proof. destruct edited, receipt; cbn; intuition congruence. Qed.
+
+Theorem issued_iff {A} edited (receipt : option A) row :
+  original edited receipt = Some (Issued row) <-> receipt = Some row.
+Proof. destruct edited, receipt; cbn; intuition congruence. Qed.
+
+Section Match.
+Context {R T I : Type}.
+Variable same_receipt : R -> R -> bool.
+Variable same_time : T -> T -> bool.
+Variable same_id : I -> I -> bool.
+
+(** Same-instance candidates only. A legacy schedule has no original routing
+    receipt and cannot vouch for an attached one. For an issued wake, compare
+    with the schedule's digest and deadline as well as both occurrence IDs. *)
+Definition queued (origin : evidence R) (due : T) (digest expected : I)
+    (row : option R) (at_time : T) (payload post occurrence : I) :=
+  match origin, row with
+  | Legacy, None => true
+  | Issued r, Some x =>
+      same_time due at_time && same_id digest payload &&
+      Cue.current same_id post occurrence expected && same_receipt r x
+  | Legacy, Some _ | Issued _, None => false
+  end.
+
+Hypothesis receipt_eq : forall x y, same_receipt x y = true <-> x = y.
+Hypothesis time_eq : forall x y, same_time x y = true <-> x = y.
+Hypothesis id_eq : forall x y, same_id x y = true <-> x = y.
+
+Theorem queued_iff origin due digest expected row at_time payload post occurrence :
+  queued origin due digest expected row at_time payload post occurrence = true <->
+  (origin = Legacy /\ row = None) \/
+  (exists r, origin = Issued r /\ row = Some r /\
+    due = at_time /\ digest = payload /\ post = expected /\ occurrence = expected).
+Proof.
+  destruct origin as [|r], row as [x|]; cbn [queued].
+  - split; [discriminate|intros [[_ H]|[? [H _]]]; discriminate].
+  - intuition.
+  - rewrite !andb_true_iff, time_eq, id_eq, receipt_eq, Cue.current_iff by assumption.
+    split.
+    + intros [[[D G] [P O]] E]. right. exists r. intuition congruence.
+    + intros [[H _]|[y [H [J Remainder]]]]; [discriminate|].
+      intuition congruence.
+  - split; [discriminate|intros [[H _]|[? [_ [H _]]]]; discriminate].
+Qed.
+
+Theorem observed_receipt edited receipt origin due digest expected row at_time payload post occurrence :
+  original edited receipt = Some origin ->
+  queued origin due digest expected row at_time payload post occurrence = true ->
+  row = receipt /\ (edited = true -> exists r, row = Some r).
+Proof.
+  intros O Q. apply queued_iff in Q.
+  destruct Q as [[-> ->]|[r [-> [-> _]]]].
+  - apply legacy_iff in O. intuition congruence.
+  - apply issued_iff in O. split; [congruence | intros _; exists r; reflexivity].
+Qed.
+End Match.
+End History.

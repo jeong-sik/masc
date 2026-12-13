@@ -334,3 +334,35 @@ module Issuance =
     (&&) ((&&) ((&&) ((&&) once matched) (valid planned)) (valid due))
       (same planned due)
  end
+
+module History =
+ struct
+  type 'a evidence =
+  | Legacy
+  | Issued of 'a
+
+  (** val original : bool -> 'a1 option -> 'a1 evidence option **)
+
+  let original edited = function
+  | Some row -> Some (Issued row)
+  | None -> if edited then None else Some Legacy
+
+  (** val queued :
+      ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> ('a3 -> 'a3 -> bool) ->
+      'a1 evidence -> 'a2 -> 'a3 -> 'a3 -> 'a1 option -> 'a2 -> 'a3 -> 'a3 ->
+      'a3 -> bool **)
+
+  let queued same_receipt same_time same_id origin due digest expected row at_time payload post occurrence =
+    match origin with
+    | Legacy -> (match row with
+                 | Some _ -> false
+                 | None -> true)
+    | Issued r ->
+      (match row with
+       | Some x ->
+         (&&)
+           ((&&) ((&&) (same_time due at_time) (same_id digest payload))
+             (Cue.current same_id post occurrence expected))
+           (same_receipt r x)
+       | None -> false)
+ end

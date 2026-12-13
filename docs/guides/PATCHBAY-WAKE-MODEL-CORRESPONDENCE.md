@@ -86,8 +86,19 @@ receipt check. A system request by a system actor must name the primary
 cable. A cue must belong to the one-shot schedule for that Keeper, cable,
 event and due second. The exact request and due times must also match.
 A conflicting system receipt is rejected. External requests receive no cable
-attribution. A system request without a receipt can still be found by its
-legacy requester ID in cable history.
+attribution. A legacy system request without a receipt can still be found
+by its requester ID if it has no edit timestamp or prior instance. A
+replacement definition can retain the old requester without retaining
+any cable evidence.
+
+[Pending wakes](../../lib/graphql_patchbay_queued_wakes.ml) are filtered to
+the Keeper and current schedule instance for a system wake. A legacy entry
+can match only a queue row without a receipt. An issued entry needs the same
+receipt, due time and payload digest. Both IDs must also match the occurrence
+computed from the schedule. A row with an internally consistent but
+different deadline or payload cannot move the displayed arrival earlier.
+An existing recurring schedule routed through Patchbay uses its per-occurrence
+dispatch history, including outstanding rows from earlier instances.
 
 [Queue selection](../../lib/keeper/keeper_arrived_stimuli.ml) verifies both
 the post ID and the occurrence ID against the runner's computation over the
@@ -202,6 +213,8 @@ extraction, and byte parity with the committed `lib/patchbay_stage` files.
 | `turn_bearing_carry_never_coalesces_or_announces` | Turn-bearing carry never coalesces or announces and ignores `pending`. |
 | `turnless_never_coalesces_and_reads_only_the_hold` | A turnless target never coalesces; `wake` and `pending` do not change its decision. |
 | `hold_update_of_laws`, `pending_after_laws`, `progress_of_skips_only_same_content` | What the caller writes back after a decision, and that only content equal to the last digest is not progress. |
+| `History.legacy_iff`, `History.issued_iff` | Only a request without receipt or edit evidence can fall back to the legacy requester. |
+| `History.queued_iff`, `History.observed_receipt` | The queue must preserve receipt presence and identity. Issued wakes must match the scheduled occurrence. |
 | `Cue.visible_origin` | Given the same receipt and marker across handoff and intake, a visible cue requires an immediate direct steering offer, attributed system request and current occurrence. |
 | `Cue.attached_iff`, `Cue.foreign_detached`, `Cue.system_conflict` | Receipt attachment, external copies and conflicting system requests are distinguished. |
 | `Cue.current_iff`, `Cue.notice_iff`, `Cue.arrival_changed` | A cue needs both IDs, priority, a marker and a committed output. Only a cue with a recorded observation can change the preview time. |

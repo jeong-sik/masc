@@ -53,3 +53,7 @@ Print Assumptions Cue.arrival_changed.
 Print Assumptions Cue.visible_origin.
 Print Assumptions Issuance.original_iff.
 Print Assumptions Issuance.steering_handoff.
+Print Assumptions History.legacy_iff.
+Print Assumptions History.issued_iff.
+Print Assumptions History.queued_iff.
+Print Assumptions History.observed_receipt.

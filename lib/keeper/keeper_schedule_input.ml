@@ -103,9 +103,14 @@ let for_routed_occurrence
     ; title; message; result_delivery
     }
   in
-  Ok (keeper_name,
-      { Keeper_event_queue.post_id = occurrence_id; urgency; arrived_at
-      ; payload = Keeper_event_queue.Schedule_due wake })
+  let stimulus : Keeper_event_queue.stimulus =
+    { post_id = occurrence_id; urgency; arrived_at; payload = Schedule_due wake } in
+  match patchbay with
+  | Some receipt when receipt.steer &&
+      not (Float.equal due_at request.due_at &&
+           Keeper_stimulus_wake_policy.exact_occurrence stimulus wake) ->
+      Error "patchbay steering cue does not match its scheduled occurrence"
+  | Some _ | None -> Ok (keeper_name, stimulus)
 ;;
 
 let for_occurrence = for_routed_occurrence ~patchbay_route:None

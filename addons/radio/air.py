@@ -527,8 +527,8 @@ class AirEngine:
         """Recheck delayed Patchbay wakes against the current speaker and slot."""
         kind = sig["kind"]
         if kind not in (SignalKind.SHIFT_START, SignalKind.SHIFT_CLOSING, SignalKind.SHIFT_INVITE,
-                        SignalKind.BREAK_DUE, SignalKind.PANEL_ASK, SignalKind.PANEL_REPLY,
-                        SignalKind.LISTENER_REQUEST):
+                        SignalKind.BREAK_DUE, SignalKind.BREAK_REMINDER, SignalKind.PANEL_ASK, SignalKind.PANEL_REPLY,
+                        SignalKind.STANDBY_OFFER, SignalKind.LISTENER_REQUEST):
             return True
         st = self.config.station
         ch = next((c for c in st.channels if c.id == payload.get("channel") and c.enabled), None)
@@ -539,10 +539,17 @@ class AirEngine:
         if kind == SignalKind.SHIFT_INVITE:
             row = self.store.get_shift_by_id(payload["shift_id"])
             if (not row or row["status"] != ShiftStatus.INVITED or row["slot_start"] <= now
-                    or not st.is_host(row["host"]) or sig["binding"] != self._host_binding(row["host"])):
+                    or not st.can_host_shift(row["host"]) or sig["binding"] != self._host_binding(row["host"])):
                 return False
             return self.effective_host(ch, row["slot_start"], st.tz())[1] == row
         host, row, start, end = self.effective_host(ch, now, st.tz())
+        if kind == SignalKind.STANDBY_OFFER:
+            offer = self.store.get_standby_offer(payload["offer_id"])
+            return bool(offer and offer["channel"] == ch.id and offer["state"] == StandbyState.OPEN
+                        and offer["expires_at"] > now and offer["slot_start"] == start
+                        and host == offer["primary_host"] and st.is_standby_host(offer["relief_host"])
+                        and sig["binding"] == self._relief_binding(offer["relief_host"], st)
+                        and offer["relief_host"] not in self.busy_hosts(st, now, ch.id))
         if kind in (SignalKind.PANEL_ASK, SignalKind.PANEL_REPLY):
             ask = self.store.get_panel_ask(payload["ask_id"])
             if not ask or ask["channel"] != ch.id:
@@ -565,9 +572,9 @@ class AirEngine:
                 or payload.get("slot_start", start) != start or payload.get("slot_end", end) != end
                 or payload.get("shift_id", row["id"]) != row["id"]):
             return False
-        if kind != SignalKind.BREAK_DUE:
+        if kind not in (SignalKind.BREAK_DUE, SignalKind.BREAK_REMINDER):
             return True
-        if payload.get("reason") in ("prepare_script", "pre_break", "idle"):
+        if payload.get("reason") in ("prepare_script", "pre_break", "pre_break_reminder", "idle"):
             cur = self.current_air(ch, now)
             if payload.get("track_segment_id") and (not cur or cur["id"] != payload["track_segment_id"]):
                 return False
@@ -1469,9 +1476,10 @@ class AirEngine:
                 bkey = f"{reason}:{ch.id}:{key}:{cur['id']}"
                 if self._last_break_key.get(ch.id) != bkey:
                     self._last_break_key[ch.id] = bkey
-                    self._pre_break_sent[ch.id] = (cur["id"], now)
-                    self._pending_wake_at.setdefault((ch.id, active_host), (slot_start, now))
-                    self._host_silent_since.setdefault(ch.id, (active_host, slot_start, now))
+                    if reason == "pre_break":
+                        self._pre_break_sent[ch.id] = (cur["id"], now)
+                        self._pending_wake_at.setdefault((ch.id, active_host), (slot_start, now))
+                        self._host_silent_since.setdefault(ch.id, (active_host, slot_start, now))
                     self.store.enqueue_signal(
                         binding=self._host_binding(active_host),
                         kind=SignalKind.BREAK_DUE,
@@ -1505,6 +1513,8 @@ class AirEngine:
                             kind=SignalKind.BREAK_REMINDER,
                             payload={
                                 "channel": ch.id,
+                                "slot_start": slot_start, "slot_end": slot_end,
+                                "shift_id": shift_row["id"], "track_segment_id": cur["id"],
                                 "host": active_host,
                                 "reason": "pre_break_reminder",
                                 "remaining_seconds": int(remaining),

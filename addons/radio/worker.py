@@ -1937,6 +1937,11 @@ async def air_loop(air: AirEngine):
         await asyncio.sleep(air.next_tick_delay(AIR_TICK_SECONDS))
 
 
+LIVE_CUES = frozenset({
+    SignalKind.BREAK_DUE, SignalKind.BREAK_REMINDER, SignalKind.STANDBY_OFFER,
+    SignalKind.SHIFT_START, SignalKind.SHIFT_CLOSING, SignalKind.PANEL_ASK,
+    SignalKind.PANEL_REPLY, SignalKind.LISTENER_REQUEST,
+})
 SIGNAL_BATCH_CONCURRENCY = 8
 SIGNAL_POLL_SECONDS = 0.15
 
@@ -1994,8 +1999,7 @@ async def pump_signals_once(
     ts = float(clock()) if now is None else now
     due = store.due_signals(ts, limit=limit)
     if air is not None and store.mode() != PlaybackMode.LIVE:
-        due = [s for s in due if s["kind"] not in (SignalKind.BREAK_DUE, SignalKind.SHIFT_START,
-            SignalKind.SHIFT_CLOSING, SignalKind.PANEL_ASK, SignalKind.PANEL_REPLY, SignalKind.LISTENER_REQUEST)]
+        due = [s for s in due if s["kind"] not in LIVE_CUES]
     if not due:
         return 0
     first_per_binding: dict[str, dict] = {}
@@ -2039,10 +2043,7 @@ async def deliver_signal(air: AirEngine, workspace: Path, port: int, installatio
         return await _deliver_one_signal(store, workspace, port, installation, sig)
     if not store.signal_pending(sig["id"]):
         return
-    if store.mode() != PlaybackMode.LIVE and sig["kind"] in (
-        SignalKind.BREAK_DUE, SignalKind.SHIFT_START, SignalKind.SHIFT_CLOSING, SignalKind.PANEL_ASK,
-        SignalKind.PANEL_REPLY, SignalKind.LISTENER_REQUEST,
-    ):
+    if store.mode() != PlaybackMode.LIVE and sig["kind"] in LIVE_CUES:
         return
     now = float(air.clock())
     payload = json.loads(sig["payload_json"])

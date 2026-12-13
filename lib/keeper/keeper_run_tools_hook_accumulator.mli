@@ -1,6 +1,14 @@
 (** Hook accumulator for Agent_core.Agent.run callbacks. The hooks write it
     during the run; the turn reads its fields after the run returns. *)
 
+type delivered_source_invalidations =
+  { keepers_dir : string
+    (** Exact memory store directory captured when automatic recall delivered
+        [invalidations]. Turn-end settlement retires against this directory
+        even if a symlink or writer table changes during the turn. *)
+  ; invalidations : Keeper_memory_source_current.invalidation list
+  }
+
 type hook_accumulator =
   { mutable meta : Keeper_meta_contract.keeper_meta
   ; mutable tool_calls : Keeper_agent_result.tool_call_detail list
@@ -30,10 +38,11 @@ type hook_accumulator =
   ; mutable wire_prompt_tokens : Keeper_agent_result.wire_prompt_tokens option
     (** Sum of the turn's provider responses' wire [cache_n] / [prompt_n]. *)
   ; mutable delivered_source_invalidations :
-      Keeper_memory_source_current.invalidation list
+      delivered_source_invalidations option
     (** Source-bound invalidations rendered into the winning runtime attempt's
-        first-round prompt. Overwritten per runtime attempt and retired only
-        after the turn and its receipt have committed. *)
+        first-round prompt, paired with the exact directory from which they
+        were read. Overwritten per runtime attempt and retired only after the
+        turn and its receipt have committed. *)
   ; mutable meter : Keeper_turn_meter.t
     (** This turn's Agent Core responses and the time it began, for the
         {!Prompt_block_id.Meter} line. *)
@@ -47,11 +56,18 @@ val create :
 (** Begin a new invocation with no executed calls. [turn_started] is a
     monotonic reading taken when the Keeper turn began. *)
 
+val clear_delivered_source_invalidations : hook_accumulator -> unit
+(** Clear delivered source-bound invalidations when starting a new candidate
+    attempt or when automatic recall produced nothing. *)
+
 val set_delivered_source_invalidations :
-  hook_accumulator -> Keeper_memory_source_current.invalidation list -> unit
+  hook_accumulator ->
+  keepers_dir:string ->
+  Keeper_memory_source_current.invalidation list ->
+  unit
 (** Overwrite the delivered source-bound invalidations for the active runtime
-    attempt (pass [[]] when starting a new candidate attempt or when recall
-    produced no invalidations). *)
+    attempt alongside the exact [keepers_dir] from which they were read
+    (clears to [None] when [invalidations] is empty). *)
 
 val extra_system_context_receipt :
   hook_accumulator -> Keeper_context_assembly.receipt option

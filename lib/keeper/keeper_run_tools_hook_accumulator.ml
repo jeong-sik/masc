@@ -12,6 +12,11 @@ open Keeper_types_profile
 open Keeper_agent_tool_surface
 open Keeper_agent_result
 
+type delivered_source_invalidations =
+  { keepers_dir : string
+  ; invalidations : Keeper_memory_source_current.invalidation list
+  }
+
 type hook_accumulator =
   { mutable meta : Keeper_meta_contract.keeper_meta
   ; mutable tool_calls : tool_call_detail list
@@ -44,10 +49,11 @@ type hook_accumulator =
     (* Sum of the turn's provider responses' wire [cache_n] / [prompt_n],
        written by the after_turn hook. *)
   ; mutable delivered_source_invalidations :
-      Keeper_memory_source_current.invalidation list
+      delivered_source_invalidations option
     (* Source-bound invalidations rendered into the active runtime attempt's
-       first-round prompt; overwritten per attempt and retired strictly after
-       committed receipt settlement. *)
+       first-round prompt paired with the exact directory they came from;
+       overwritten per attempt and retired strictly after committed receipt
+       settlement. *)
   ; mutable meter : Keeper_turn_meter.t
     (* This turn's Agent Core responses and its start, written by the
        response-usage hook and read when a request is assembled. *)
@@ -68,13 +74,20 @@ let create ~meta ~tool_surface ~turn_started =
   ; issued_ordinary_digest = None
   ; issued_world_recall = None
   ; wire_prompt_tokens = None
-  ; delivered_source_invalidations = []
+  ; delivered_source_invalidations = None
   ; meter = Keeper_turn_meter.start ~started:turn_started
   }
 ;;
 
-let set_delivered_source_invalidations (acc : hook_accumulator) invalidations =
-  acc.delivered_source_invalidations <- invalidations
+let clear_delivered_source_invalidations (acc : hook_accumulator) =
+  acc.delivered_source_invalidations <- None
+;;
+
+let set_delivered_source_invalidations (acc : hook_accumulator) ~keepers_dir invalidations =
+  acc.delivered_source_invalidations <-
+    match invalidations with
+    | [] -> None
+    | _ :: _ -> Some { keepers_dir; invalidations }
 ;;
 
 let extra_system_context_receipt (acc : hook_accumulator) =

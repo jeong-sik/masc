@@ -2755,15 +2755,12 @@ let run_turn
            | Ok _, Error _ | Error _, _ -> Keeper_memory_os_recall.Turn_not_committed
          in
          match settlement, acc.Keeper_run_tools_hook_accumulator.delivered_source_invalidations with
-         | Keeper_memory_os_recall.Turn_committed, (_ :: _ as delivered) ->
-           let memory_os_keepers_dir =
-             Config_dir_resolver.keepers_dir_for_base_path
-               ~base_path:config.Workspace.base_path
-           in
+         | ( Keeper_memory_os_recall.Turn_committed
+           , Some { Keeper_run_tools_hook_accumulator.keepers_dir; invalidations = (_ :: _ as delivered) } ) ->
            (match
               Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
                 Keeper_memory_os_recall.retire_after_turn_settlement
-                  ~keepers_dir:memory_os_keepers_dir
+                  ~keepers_dir
                   ~keeper_id:meta.name
                   ~settlement
                   ~delivered
@@ -2774,8 +2771,9 @@ let run_turn
               Log.Keeper.warn ~keeper_name:meta.name
                 "source-bound invalidation retirement failed after committed turn: %s"
                 detail)
-         | Keeper_memory_os_recall.Turn_committed, []
-         | Keeper_memory_os_recall.Turn_not_committed, _ -> ());
+         | ( Keeper_memory_os_recall.Turn_committed
+           , (None | Some { Keeper_run_tools_hook_accumulator.keepers_dir = _; invalidations = [] }) )
+         | Keeper_memory_os_recall.Turn_not_committed, (None | Some _) -> ());
         (* Project the same record onto the ambient
            turn span. Both turn drivers (unified "invoke_agent <keeper>"
            and direct "keeper_turn") keep their span open across this

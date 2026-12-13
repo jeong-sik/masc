@@ -345,7 +345,8 @@ let save_cached_sync path (d : digest) =
        Log.Keeper.warn "keeper_memory_digest save failed path=%s: %s" path msg)
 ;;
 
-let load_or_compile_with_emitted_facts ~keepers_dir ~keeper_id ~revision ~facts =
+let load_or_compile_with_emitted_facts ?(should_cache = fun () -> true)
+      ~keepers_dir ~keeper_id ~revision ~facts =
   let path = path_for_keepers_dir ~keepers_dir ~keeper_id in
   Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
     let digest, emitted =
@@ -357,9 +358,12 @@ let load_or_compile_with_emitted_facts ~keepers_dir ~keeper_id ~revision ~facts 
        which formatted rows fit, so return both observations from that render.
        The rows are this read's facts, so their versions are the ones the
        prompt showed. *)
-    (match load_cached_sync path with
-     | Some (cached, true) when cached = digest -> ()
-     | Some _ | None -> save_cached_sync path digest);
+    if should_cache ()
+    then (
+      match load_cached_sync path with
+      | Some (cached, true) when cached = digest -> ()
+      | Some _ | None ->
+        if should_cache () then save_cached_sync path digest);
     digest, emitted)
 ;;
 

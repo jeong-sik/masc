@@ -220,10 +220,13 @@ let read_keeper ~base_path ~keepers_dir ~journals keeper_id =
   }
 
 let collect ~base_path =
-  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  let binding = Keeper_memory_writers.binding ~base_path in
+  let keepers_dir = binding.keepers_dir in
   let* ids, journals = discover ~keepers_dir in
   let keepers = List.map (read_keeper ~base_path ~keepers_dir ~journals) ids in
-  Ok { observed_at = Time_compat.now (); keepers }
+  if Keeper_memory_writers.current ~base_path binding
+  then Ok { observed_at = Time_compat.now (); keepers }
+  else Error "memory_store_changed"
 
 let keepers t = t.keepers
 (* Different departures can have identical counts and current facts.

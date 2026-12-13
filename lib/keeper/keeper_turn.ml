@@ -604,9 +604,8 @@ let run_keeper_invocation_turn_admitted_inner
                 match scoped with
                 | None -> Ok None
                 | Some request ->
-                  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path
-                      ~base_path:ctx.config.base_path in
-                  Keeper_connector_memory_recall.render ~keepers_dir ~keeper_id:meta.name request))
+                  Keeper_connector_memory_recall.render_for_workspace
+                    ~base_path:ctx.config.base_path ~keeper_id:meta.name request))
         | _ -> Ok None
       in
       let deferred_lane = ref None in

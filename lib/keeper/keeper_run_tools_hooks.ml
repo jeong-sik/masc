@@ -278,7 +278,7 @@ let assemble_hooks
   let compute_tool_surface = ctx.compute_tool_surface in
   let record_tool_assignment = ctx.record_tool_assignment in
   let config = ctx.config in
-  let memory_os_keepers_dir =
+  let working_context_keepers_dir =
     Config_dir_resolver.keepers_dir_for_base_path
       ~base_path:config.Workspace.base_path
   in
@@ -410,7 +410,7 @@ let assemble_hooks
     in
     let on_runtime_attempt (attempt : Keeper_turn_driver.runtime_attempt) =
       host_memory := None;
-      Keeper_run_tools_hook_accumulator.set_delivered_source_invalidations acc [];
+      Keeper_run_tools_hook_accumulator.clear_delivered_source_invalidations acc;
       active_tool_surface_enabled := attempt.tool_surface_enabled;
       active_checkpoint_owner := Some attempt.checkpoint_owner;
       request_only_context := attempt.supports_request_only_context;
@@ -754,7 +754,7 @@ let assemble_hooks
                      Keeper_librarian_context_recall.render ~base_path:config.base_path
                        ~artifact_reader_available:
                          (recall_tool_available Keeper_runtime_schemas_toml.artifact_read.name)
-                       ~keepers_dir:memory_os_keepers_dir ~keeper_name:meta.name ())
+                       ~keepers_dir:working_context_keepers_dir ~keeper_name:meta.name ())
                  else Ok None in
                 (if not post_tool_round && recall_permitted
                  then
@@ -773,7 +773,7 @@ let assemble_hooks
                         concurrent first-round assemblies serialize at that
                         file instead of starving the main Eio domain. *)
                      Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-                       Keeper_memory_os_recall.render_if_enabled_with_delivered
+                       Keeper_memory_os_recall.render_if_enabled_for_workspace_with_delivered
                          ~memory_select_route:(Keeper_request_tool_access.route personal_recall_access
                            ~name:"keeper_memory_select")
                          ~memory_search_available:(recall_tool_available "keeper_memory_search")
@@ -781,17 +781,17 @@ let assemble_hooks
                            (recall_tool_available Keeper_runtime_schemas_toml.artifact_read.name)
                          ~config
                          ~meta
-                         ~keepers_dir:memory_os_keepers_dir
                          ~keeper_id:meta.name
                          ~now:(Time_compat.now ())
                          ()) in
                    match ordinary_recall with
                    | None ->
-                     Keeper_run_tools_hook_accumulator.set_delivered_source_invalidations acc []
-                   | Some rendered ->
+                     Keeper_run_tools_hook_accumulator.clear_delivered_source_invalidations acc
+                   | Some (keepers_dir, rendered) ->
                      ordinary_recall_evidence := Some rendered;
                      Keeper_run_tools_hook_accumulator.set_delivered_source_invalidations
                        acc
+                       ~keepers_dir
                        rendered.Keeper_memory_os_recall.delivered_invalidations;
                      record_block Prompt_block_id.Memory_os_recall rendered.text);
                 (* The Librarian index changes independently of ordinary facts.

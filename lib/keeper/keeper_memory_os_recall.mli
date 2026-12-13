@@ -53,7 +53,8 @@ type turn_settlement_status =
   | Turn_not_committed
 
 val render_demand_notice
-  :  memory_select_route:Keeper_request_tool_access.route
+  :  ?writer_current:(unit -> bool)
+  -> memory_select_route:Keeper_request_tool_access.route
   -> memory_search_available:bool
   -> config:Workspace.config
   -> keepers_dir:string
@@ -62,7 +63,8 @@ val render_demand_notice
   -> rendered_recall
 
 val render_if_enabled_with_delivered
-  :  ?artifact_reader_available:bool
+  :  ?writer_current:(unit -> bool)
+  -> ?artifact_reader_available:bool
   -> ?memory_search_available:bool
   -> ?memory_select_route:Keeper_request_tool_access.route
   -> config:Workspace.config
@@ -73,8 +75,26 @@ val render_if_enabled_with_delivered
   -> unit
   -> rendered_recall option
 
-val render_if_enabled
+(** Bind once to {!Keeper_memory_writers.binding} for [config.base_path],
+    render automatic recall from that pinned [keepers_dir], guard digest cache
+    writes and pin retirement against writer replacement via
+    {!Keeper_memory_writers.current}, and return the captured [keepers_dir]
+    alongside the rendered recall so turn-end settlement retires delivered
+    invalidations in the exact directory from which they were delivered. *)
+val render_if_enabled_for_workspace_with_delivered
   :  ?artifact_reader_available:bool
+  -> ?memory_search_available:bool
+  -> ?memory_select_route:Keeper_request_tool_access.route
+  -> config:Workspace.config
+  -> meta:Keeper_meta_contract.keeper_meta
+  -> keeper_id:string
+  -> now:float
+  -> unit
+  -> (string * rendered_recall) option
+
+val render_if_enabled
+  :  ?writer_current:(unit -> bool)
+  -> ?artifact_reader_available:bool
   -> ?memory_search_available:bool
   -> ?memory_select_route:Keeper_request_tool_access.route
   -> config:Workspace.config

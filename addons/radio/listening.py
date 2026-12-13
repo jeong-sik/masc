@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import tzinfo
 from functools import lru_cache
 import hashlib
 import json
@@ -13,6 +14,7 @@ from pathlib import Path
 import stat
 
 from models import identity, plain, read_private_file, token
+from station_breaks import Rotation
 
 # The station interval format is a 128 kbit/s CBR MP3, without tags or a Xing header.
 _BYTES_PER_SECOND = 16_000
@@ -49,20 +51,34 @@ def _verified(folder: Path, digest: str, stamp: tuple) -> bool:
 
 
 @dataclass(frozen=True)
+class MusicSlot:
+    channel: str
+    id: str
+    start: float
+    end: float
+    tz: tzinfo
+
+
+@dataclass(frozen=True)
 class Interval:
     folder: Path
     digest: str
     title: str
     stamp: tuple
     approval: bytes
+    music_after: float | None = None
+    manual_only: bool = False
 
     @property
     def size(self) -> int:
         return self.stamp[0]
 
     def public(self) -> dict:
-        return {"title": self.title, "seconds": self.size / _BYTES_PER_SECOND,
+        item = {"title": self.title, "seconds": self.size / _BYTES_PER_SECOND,
                 "audio_url": f"/interval/{self.digest}.mp3"}
+        if self.music_after is not None:
+            item.update(music_after=self.music_after, manual_only=self.manual_only)
+        return item
 
     def read_slice(self, start: int, end: int) -> bytes | None:
         try:
@@ -79,7 +95,11 @@ class Interval:
             return None
 
 
-def station_interval(data_dir: Path | None, segment_id: str) -> Interval | None:
+_MASTER_FIELDS = {"key", "title", "genre", "seconds", "digest"}
+_CALENDAR = {"months", "channels", "starts_at", "ends_at"}
+
+
+def station_interval(data_dir: Path | None, slot: MusicSlot) -> Interval | None:
     """Resolve a stable selection off the event loop, rechecking approval and file identity."""
     if not data_dir:
         return None
@@ -92,22 +112,42 @@ def station_interval(data_dir: Path | None, segment_id: str) -> Interval | None:
     if not isinstance(rows, list) or not rows:
         return None
     # The owner chooses the entire pool. A title or a filename alone confers no approval.
-    first = int(identity("radio-interval", segment_id), 16) % len(rows)
-    for row in rows[first:] + rows[:first]:
+    eligible = []
+    for row in rows:
         try:
-            if not isinstance(row, dict) or set(row) != {"key", "title", "genre", "seconds", "digest"}:
+            if not isinstance(row, dict) or not _MASTER_FIELDS.issubset(row):
                 continue
             digest = token(row["digest"])
             title = plain(row["title"], 180)
             seconds = row["seconds"]
             if type(seconds) not in (int, float) or not 0 < seconds <= _MAX_BYTES / _BYTES_PER_SECOND:
                 continue
+            after, manual = None, False
+            if set(row) != _MASTER_FIELDS:
+                if set(row) - _MASTER_FIELDS - _CALENDAR - {"music_after", "manual_only"}:
+                    continue
+                after, manual = row.get("music_after"), row.get("manual_only")
+                if (type(after) not in (int, float) or type(manual) is not bool
+                        or not 0 < after < min(seconds, slot.end - slot.start)):
+                    continue
+                rule = Rotation.parse({"kind": "original", **{k: row[k] for k in row.keys() & _CALENDAR}})
+                if not rule.eligible(slot.channel, slot.start, slot.tz, slot.end - slot.start):
+                    continue
+            eligible.append((digest, title, seconds, after, manual))
+        except (ValueError, OverflowError):
+            continue
+    if not eligible:
+        return None
+    # Out-of-season releases must neither bias nor reshuffle today's draw.
+    first = int(identity("radio-interval", slot.id), 16) % len(eligible)
+    for digest, title, seconds, after, manual in eligible[first:] + eligible[:first]:
+        try:
             with _master(folder, digest) as stream:
                 stamp = _stamp(stream)
             if not math.isclose(stamp[0] / _BYTES_PER_SECOND, seconds, abs_tol=1 / _BYTES_PER_SECOND):
                 continue
             if _verified(folder, digest, stamp):
-                return Interval(folder, digest, title, stamp, hashlib.sha256(catalog).digest())
+                return Interval(folder, digest, title, stamp, hashlib.sha256(catalog).digest(), after, manual)
         except (ValueError, OSError):
             continue
     return None

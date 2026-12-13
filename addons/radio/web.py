@@ -30,7 +30,7 @@ from external_intake import AgentAuthenticator
 from hub import BroadcastHub
 from inputs import Refusal
 from media_vault import HEX64_RE
-from listening import LocalMaster, station_interval
+from listening import LocalMaster, MusicSlot, station_interval
 from models import (
     LiveConfig,
     PlaybackMode,
@@ -600,6 +600,11 @@ def build_app(
                             yield other, group.local_sha256.get(tid)
                 return
 
+    def music_slot(channel: str, item: dict) -> MusicSlot:
+        start, end = ((item["started_at"], item["ends_at"]) if "started_at" in item
+                      else (item["started"], item["until"]))
+        return MusicSlot(channel, item["id"], start, end, config.station.tz())
+
     def active_music():
         if store.mode() != PlaybackMode.LIVE:
             return
@@ -610,22 +615,22 @@ def build_app(
             seg = air.current_air(ch, now)
             if seg:
                 if seg.get("track"):
-                    yield seg["id"], seg["track"], seg["duration"]
+                    yield music_slot(ch.id, seg), seg["track"], seg["duration"]
             elif hub:
                 cue = hub.stage.active_cue(ch.id, now=now)
                 if tr := stage_track(cue):
-                    yield cue["id"], tr, tr.get("seconds")
+                    yield music_slot(ch.id, cue), tr, tr.get("seconds")
 
     def active_recordings():
         for _, track, seconds in active_music():
             yield track, None
             yield from other_recordings(track["id"], seconds)
 
-    async def selected_interval(segment_id: str):
-        if not config.station.station_music or not config.data_dir:
+    async def selected_interval(slot: MusicSlot):
+        if not config.station.station_music or config.last_error or not config.data_dir:
             return None
         async with media_sem:
-            return await asyncio.to_thread(station_interval, config.data_dir, segment_id)
+            return await asyncio.to_thread(station_interval, config.data_dir, slot)
 
     def snapshot(cid: str):
         payload = air.public_on_air(cid)
@@ -646,7 +651,8 @@ def build_app(
         cid = resolve_channel_id(request.query.get("ch"), require_enabled=True)
         payload, slot = snapshot(cid)
         if slot:
-            interval = await selected_interval(slot["id"])
+            window = music_slot(cid, slot)
+            interval = await selected_interval(window)
             # The slot or its authority can change during the disk read.
             payload, current = snapshot(cid)
             if current:
@@ -655,8 +661,11 @@ def build_app(
                 alternatives = [public_track(candidate) for candidate, _ in other_recordings(track["id"], seconds)]
                 if alternatives:
                     track["alternatives"] = alternatives
-                if interval and slot["id"] == current["id"] and config.station.station_music:
-                    current["station_music"] = interval.public()
+                if (interval and window == music_slot(cid, current)
+                        and config.station.station_music and not config.last_error):
+                    # Older receivers seek into station_music at the live song offset.
+                    key = "announced_interval" if interval.music_after is not None else "station_music"
+                    current[key] = interval.public()
         voice_buffer.describe(cid, payload)
         return web.json_response(payload)
 
@@ -908,12 +917,13 @@ def build_app(
         digest = request.match_info["digest"]
         if not HEX64_RE.fullmatch(digest) or store.mode() != PlaybackMode.LIVE:
             raise web.HTTPNotFound()
-        for sid, _, _ in list(active_music()):
-            interval = await selected_interval(sid)
+        for window, _, _ in list(active_music()):
+            interval = await selected_interval(window)
             if not interval or interval.digest != digest:
                 continue
-            def current(slot_id=sid):
-                return config.station.station_music and any(slot == slot_id for slot, _, _ in active_music())
+            def current(expected=window):
+                return (config.station.station_music and not config.last_error
+                        and any(slot == expected for slot, _, _ in active_music()))
             if not current():
                 continue
             return await _stream_ranged_file(

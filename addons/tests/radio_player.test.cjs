@@ -3179,6 +3179,111 @@ test("operator-provided renditions and saved preferences reselect at live time w
   second.radio.stop();
 });
 
+test("a manual station break waits for the listener and starts at its announcement", async () => {
+  const { radio, audio, listening, advance, embed } = receiver();
+  const state = apple("111");
+  state.playing.announced_interval = { ...original, manual_only: true, music_after: 6 };
+  radio.sync(state);
+  assert.deepEqual(audio.plays, []);
+  assert.ok(embed.children.length);
+  advance(35);
+  listening.select("station");
+  await flush();
+  assert.equal(audio.src, original.audio_url);
+  assert.deepEqual(audio.plays, [0]);
+  assert.equal(audio.currentTime, 0);
+  audio.readyState = 4;
+  advance(12);
+  audio.currentTime = 12;
+  radio.onVisible();
+  radio.sync({ ...state, playing: { ...state.playing, elapsed: 49, remaining: 71 } });
+  assert.equal(audio.currentTime, 12);
+  assert.deepEqual(audio.plays, [0]);
+  radio.sync({ state: "live", playing: voice(10, 0) });
+  assert.equal(audio.loop, false);
+  radio.stop();
+});
+
+test("an approved outage recording announces itself only after the equivalent song fails", async () => {
+  const { audio, radio, advance } = receiver();
+  const state = apple("111");
+  state.playing.announced_interval = { ...original, manual_only: false, music_after: 6 };
+  state.playing.track.alternatives = [{ audio_url: "/track/local:" + "f".repeat(64) }];
+  radio.sync(state);
+  await flush();
+  assert.notEqual(audio.src, original.audio_url);
+  advance(12);
+  audio.onerror();
+  await flush();
+  assert.equal(audio.src, original.audio_url);
+  assert.deepEqual(audio.plays, [2, 0]);
+  assert.equal(audio.currentTime, 0);
+  radio.stop();
+});
+
+test("a late arrival cannot cut off the disclosure or replace the next programme", async () => {
+  const { audio, radio, listening } = receiver();
+  const state = apple("111");
+  state.playing.announced_interval = { ...original, manual_only: true, music_after: 6 };
+  listening.select("station");
+  radio.sync({ ...state, playing: { ...state.playing, remaining: 5, elapsed: 115 } });
+  await flush();
+  assert.deepEqual(audio.plays, []);
+  radio.stop();
+});
+
+test("incomplete disclosures and players without announcement support leave the original selected", () => {
+  const { radio, listening, audio } = receiver();
+  const state = apple("111");
+  const interval = { ...original, manual_only: false, music_after: 5 };
+  state.playing.announced_interval = interval;
+  assert.equal(listening.choose(state.playing, {}).provider, "apple_music");
+  for (const bad of [{ manual_only: "false" }, { music_after: null }, { seconds: "180" }]) {
+    state.playing.announced_interval = { ...interval, ...bad };
+    radio.sync(state);
+    assert.deepEqual(audio.plays, []);
+  }
+  radio.stop();
+});
+
+test("a slow player cannot cut the announcement at the next handoff", async () => {
+  const { radio, advance, audio } = receiver();
+  const state = apple("111");
+  state.playing.announced_interval = { ...original, manual_only: false, music_after: 6 };
+  let release;
+  audio.play = () => new Promise(resolve => { release = resolve; });
+  radio.sync({ ...state, playing: { ...state.playing, remaining: 8, elapsed: 112 } });
+  advance(3);
+  release();
+  await flush();
+  assert.equal(audio.loop, false);
+  assert.equal(audio.onended, null);
+  radio.stop();
+});
+
+test("only the instrumental repeats and no part continues after the song", async t => {
+  const { radio, advance, audio } = receiver();
+  t.after(() => radio.stop());
+  const state = apple("111");
+  state.playing.announced_interval = { ...original, seconds: 90, manual_only: false, music_after: 6 };
+  audio.duration = 90;
+  radio.sync({ ...state, playing: { ...state.playing, remaining: 118 } });
+  await flush();
+  assert.equal(audio.loop, false);
+  assert.deepEqual(audio.plays, [0]);
+  const end = audio.onended;
+  advance(90);
+  audio.currentTime = 90;
+  end();
+  await flush();
+  assert.deepEqual(audio.plays, [0, 6]);
+  advance(29);
+  audio.currentTime = 90;
+  end();
+  await flush();
+  assert.deepEqual(audio.plays, [0, 6]);
+});
+
 test("one failed rendition falls through to station music without retrying every poll", () => {
   const { audio, radio, advance } = receiver();
   const state = withOriginal(apple("111"));

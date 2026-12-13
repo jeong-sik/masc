@@ -694,6 +694,15 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.store.get_panel_ask(aid)["state"], AskState.OPEN)
             self.assertEqual(set(self.store.audio_dir.iterdir()), before)
 
+        signals = self.store.due_signals(self.now)
+        with self.assertRaises(ValueError):
+            await self.air.panel_reply(actor="guest-c", ask_id=aid, decision=ReplyDecision.DECLINE)
+        self.assertEqual(self.store.get_panel_ask(aid)["state"], AskState.OPEN)
+        self.assertEqual(self.store.due_signals(self.now), signals)
+        self.store.set_mode(PlaybackMode.LIVE)
+        await self.air.panel_reply(actor="guest-c", ask_id=aid, decision=ReplyDecision.DECLINE)
+        self.assertEqual(self.store.get_panel_ask(aid)["state"], AskState.DECLINED)
+
     async def test_each_consent_stays_with_its_question_across_restart_and_channels(self):
         await self.air.play_track(actor="host-a", channel="main", track_id=self.track["id"])
         self.now += 1.0

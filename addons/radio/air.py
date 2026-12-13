@@ -1328,6 +1328,8 @@ class AirEngine:
         if not ch.enabled:
             raise ValueError(f"Channel '{ch_id}' is disabled")
 
+        if self.store.mode() == PlaybackMode.REHEARSAL:
+            raise ValueError("Live panel replies cannot be recorded in rehearsal")
         if decision == ReplyDecision.DECLINE:
             if consent is True or text is not None or callout_guest is not None:
                 raise ValueError("Declining a panel ask must not include consent=true, spoken text, or callout_guest")
@@ -1385,8 +1387,6 @@ class AirEngine:
             if clean_callout not in eligible_co:
                 raise ValueError(f"'{clean_callout}' is not an available co-panelist on channel '{ch_id}'")
 
-        if self.store.mode() == PlaybackMode.REHEARSAL:
-            raise ValueError("Live panel replies cannot be recorded in rehearsal")
         audio_key = f"panel-reply:{aid}:{os.urandom(8).hex()}"
         audio_file, dur = await self.dialogue_voice.synthesize(speaker, words, key=audio_key, language=st.language)
         post_ts = float(self.clock()) if now is None else now

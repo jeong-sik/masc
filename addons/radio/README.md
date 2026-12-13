@@ -217,7 +217,9 @@ spots retain their existing profiles.
 Both ElevenLabs options use the existing key and speaker mappings in
 `voices.json`. They can incur usage charges. Each request carries a single
 consented line from the host or guest. The station buffers a complete clip
-before scheduling it, so the queue has a known duration. If the provider
+before scheduling it, so the queue has a known duration. Turbo gets five
+seconds to start returning audio and 25 seconds total. Flash uses a
+five-second socket timeout. If the provider
 fails, the configured fallback chain can render the full line. No partial
 WebSocket clip is queued. A failed render leaves the turn uncommitted
 and an open invitation available for retry. Rehearsal cannot publish a

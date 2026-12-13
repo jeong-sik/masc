@@ -1,5 +1,6 @@
 """Offline contract tests for the panel conversation renderers."""
 
+import asyncio
 import base64
 import http.client
 import io
@@ -45,6 +46,38 @@ def dialogue_socket(connect, frames):
     return ws
 
 
+class RuntimeWithoutFFmpegTests(unittest.IsolatedAsyncioTestCase):
+    async def test_uses_native_keeper_mapping_and_validates_variable_rate_audio(self):
+        # 64 and 80 kbps frames with 24 kHz sampling and a padding byte on the second frame.
+        runtime_mp3 = b"\xff\xf3\x84\xc0" + bytes(188) + b"\xff\xf3\x96\xc0" + bytes(237)
+        for model in (DialogueModel.RUNTIME, DialogueModel.FLASH):
+            with self.subTest(model=model), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                synth = VoiceSynthesizer(root, dialogue_model=model, base_path=root,
+                                         runtime_tts=model == DialogueModel.FLASH)
+                synth.ffmpeg = synth.ffprobe = None
+                with (
+                    patch.object(synth, "_elevenlabs_key", return_value=None) as key,
+                    patch.object(synth, "_resolve_runtime_tts_bin", return_value="masc"),
+                    patch("voice.subprocess.run", return_value=MagicMock(returncode=0, stdout=runtime_mp3)) as run,
+                ):
+                    filename, _ = await synth.synthesize("guest", LINE)
+                    self.assertEqual((root / filename).read_bytes(), runtime_mp3)
+                    self.assertEqual(run.call_args.args[0][-2:], ["--agent", "guest"])
+                    self.assertEqual(run.call_args.kwargs["input"], LINE.encode())
+                    if model == DialogueModel.RUNTIME:
+                        key.assert_not_called()
+                for data in (runtime_mp3[:-1], b"ID3" + b"x" * 150):
+                    synth = VoiceSynthesizer(root, dialogue_model=model, base_path=root, runtime_tts=True)
+                    synth.ffmpeg = synth.ffprobe = None
+                    with (
+                        patch.object(synth, "_resolve_runtime_tts_bin", return_value="masc"),
+                        patch("voice.subprocess.run", return_value=MagicMock(returncode=0, stdout=data)),
+                    ):
+                        self.assertFalse(synth._synth_runtime_tts_sync("guest", LINE, root / "bad.mp3"))
+                        self.assertFalse((root / "bad.mp3").exists())
+
+
 class DialogueTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -60,13 +93,6 @@ class DialogueTests(unittest.IsolatedAsyncioTestCase):
         synth = VoiceSynthesizer(self.audio, dialogue_model=model, base_path=self.audio)
         synth.ffmpeg = synth.ffprobe = None
         return synth
-
-    async def test_runtime_passes_speaker_and_text_without_direct_provider_lookup(self):
-        synth = self.renderer("runtime")
-        self.assertTrue(synth.runtime_tts)
-        await synth.synthesize("guest", LINE)
-        self.key.assert_not_called()
-        self.assertEqual(self.fallback.call_args.args[:2], ("guest", LINE))
 
     async def test_flash_uses_speakers_voice_and_its_own_cache(self):
         with patch("voice.urllib.request.urlopen", side_effect=[response(), response()]) as post:
@@ -126,6 +152,21 @@ class DialogueTests(unittest.IsolatedAsyncioTestCase):
             {"close_socket": True},
         ])
         self.fallback.assert_not_called()
+
+    @unittest.skipUnless(aiohttp, "aiohttp unavailable")
+    async def test_turbo_cannot_keep_a_turn_waiting_with_empty_frames(self):
+        async def stalled():
+            yield aiohttp.WSMessage(aiohttp.WSMsgType.TEXT, '{"audio":""}', "")
+            await asyncio.Event().wait()
+
+        with patch.object(aiohttp.ClientSession, "ws_connect") as connect:
+            ws = dialogue_socket(connect, [])
+            ws.__aiter__.side_effect = stalled
+            with patch.object(voice, "DIALOGUE_FIRST_AUDIO_TIMEOUT", 0.05):
+                async with asyncio.timeout(2):
+                    filename, _ = await self.renderer(DialogueModel.TURBO).synthesize("guest", LINE)
+        self.assertIsNone(filename)
+        self.fallback.assert_called_once()
 
     @unittest.skipUnless(aiohttp, "aiohttp unavailable")
     async def test_turbo_bad_or_interrupted_stream_never_publishes_partial_voice(self):

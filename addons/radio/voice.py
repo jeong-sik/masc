@@ -40,7 +40,7 @@ VOICE_ID_RE = re.compile(r"[A-Za-z0-9]{10,48}")
 MAX_MP3_BYTES = 16 * 1024 * 1024
 ELEVENLABS_BASE = "https://api.elevenlabs.io/v1/text-to-speech"
 DEFAULT_ELEVENLABS_MODEL = "eleven_multilingual_v2"
-DIALOGUE_FRAME_BYTES = 144 * 128000 // 44100  # mp3_44100_128 without the padding byte
+DIALOGUE_FIRST_AUDIO_TIMEOUT = 5.0
 SUPERTONIC_STYLES = ("F1", "M1", "F2", "M2")
 
 
@@ -50,8 +50,28 @@ class DialogueModel(StrEnum):
     TURBO = "eleven_v4_turbo"
 
 
-def _check_dialogue_mp3(audio: bytes) -> bytes:
-    """Check the requested mp3_44100_128 frames, including a short final read."""
+def _layer3_frame_bytes(audio: bytes, pos: int, *, fixed: bool) -> int:
+    """Read an MPEG 1, 2 or 2.5 Layer III frame header, including VBR runtime audio."""
+    if pos + 4 > len(audio) or audio[pos] != 0xFF or audio[pos + 1] & 0xE6 != 0xE2:
+        raise ValueError("Invalid dialogue frame")
+    version = (audio[pos + 1] >> 3) & 3
+    rate = audio[pos + 2] >> 4
+    sample = (audio[pos + 2] >> 2) & 3
+    padding = (audio[pos + 2] >> 1) & 1
+    if version == 1 or rate in (0, 15) or sample == 3:
+        raise ValueError("Invalid MPEG version, bitrate or sampling rate")
+    if fixed and (version, rate, sample) != (3, 9, 0):
+        raise ValueError("Expected mp3_44100_128")
+    hz = (44100, 48000, 32000)[sample]
+    if version == 3:
+        kbps = (32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320)[rate - 1]
+        return 144000 * kbps // hz + padding
+    kbps = (8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160)[rate - 1]
+    return 72000 * kbps // (hz // (2 if version == 2 else 4)) + padding
+
+
+def _check_dialogue_mp3(audio: bytes, *, fixed: bool = True) -> bytes:
+    """Reject incomplete streams before mastering, including a short final read."""
     start = 0
     if audio.startswith(b"ID3"):
         if len(audio) < 10 or any(b & 0x80 for b in audio[6:10]):
@@ -61,11 +81,12 @@ def _check_dialogue_mp3(audio: bytes) -> bytes:
         start += 10
         if audio[3] == 4 and audio[5] & 0x10:
             start += 10  # Optional ID3v2.4 footer
-    pos = start
-    if pos + 4 > len(audio):
-        raise ValueError("Missing dialogue frames")
-    # A CBR encoder may declare the full stream size in its first Info frame.
-    info = start + 4 + (17 if audio[start + 3] >> 6 == 3 else 32)
+    pos = start + _layer3_frame_bytes(audio, start, fixed=fixed)
+    # Some encoders declare the full stream size before the first audio frame.
+    mono = audio[start + 3] >> 6 == 3
+    mpeg1 = audio[start + 1] & 0x18 == 0x18
+    side_info = (17 if mono else 32) if mpeg1 else (9 if mono else 17)
+    info = start + 4 + side_info
     if audio[info:info + 4] in (b"Info", b"Xing"):
         flags = int.from_bytes(audio[info + 4:info + 8], "big")
         if flags & 2:
@@ -73,14 +94,10 @@ def _check_dialogue_mp3(audio: bytes) -> bytes:
             declared = int.from_bytes(audio[offset:offset + 4], "big")
             if declared and declared != len(audio) - start:
                 raise ValueError("Incomplete dialogue stream")
-        if len(audio) - start <= DIALOGUE_FRAME_BYTES + ((audio[start + 2] >> 1) & 1):
+        if len(audio) <= pos:
             raise ValueError("Missing dialogue frames after metadata")
     while pos < len(audio):
-        # MPEG-1 Layer III at 128 kbps, 44.1 kHz. Each frame can add a padding byte.
-        if (pos + 4 > len(audio) or audio[pos] != 0xFF
-                or audio[pos + 1] & 0xFE != 0xFA or audio[pos + 2] & 0xFC != 0x90):
-            raise ValueError("Invalid dialogue frame")
-        pos += DIALOGUE_FRAME_BYTES + ((audio[pos + 2] >> 1) & 1)
+        pos += _layer3_frame_bytes(audio, pos, fixed=fixed)
     if pos != len(audio):
         raise ValueError("Truncated dialogue frame")
     return audio
@@ -94,7 +111,11 @@ async def _turbo_dialogue(api_key: str, voice_id: str, words: str) -> bytes:
            f"?model_id={DialogueModel.TURBO}&output_format=mp3_44100_128")
     audio = bytearray()
     try:
-        async with asyncio.timeout(25), aiohttp.ClientSession() as client:
+        async with (
+            asyncio.timeout(25),
+            asyncio.timeout(DIALOGUE_FIRST_AUDIO_TIMEOUT) as first_audio,
+            aiohttp.ClientSession() as client,
+        ):
             async with client.ws_connect(url, headers={"xi-api-key": api_key}) as ws:
                 await ws.send_json({"voices": [voice_id]})
                 await ws.send_json({"inputs": [{"voice_id": voice_id, "text": words, "new_turn": False}]})
@@ -109,7 +130,10 @@ async def _turbo_dialogue(api_key: str, voice_id: str, words: str) -> bytes:
                     if chunk is not None:
                         if not isinstance(chunk, str):
                             raise ValueError("Invalid dialogue audio")
-                        audio.extend(base64.b64decode(chunk, validate=True))
+                        data = base64.b64decode(chunk, validate=True)
+                        if data and not audio:
+                            first_audio.reschedule(None)
+                        audio.extend(data)
                         if len(audio) > MAX_MP3_BYTES:
                             raise ValueError("Oversized dialogue audio")
                     if frame.get("is_final") is True:
@@ -429,7 +453,7 @@ class VoiceSynthesizer:
             method="POST",
         )
         try:
-            with urllib.request.urlopen(req, timeout=25.0) as resp:
+            with urllib.request.urlopen(req, timeout=DIALOGUE_FIRST_AUDIO_TIMEOUT if flash else 25.0) as resp:
                 if getattr(resp, "status", 200) != 200:
                     return False
                 data = resp.read(MAX_MP3_BYTES + 1)
@@ -496,6 +520,8 @@ class VoiceSynthesizer:
             if proc.returncode != 0 or not proc.stdout or len(proc.stdout) > MAX_MP3_BYTES:
                 self._runtime_cooldown_until = time.time() + 60.0
                 return False
+            if self.dialogue_model is not None and not spot_kind and not self.ffmpeg:
+                _check_dialogue_mp3(proc.stdout, fixed=False)
             _atomic_write_mp3(
                 dest,
                 self._master_audio_bytes(proc.stdout, ".mp3", spot_kind=spot_kind, spot_mood=spot_mood),

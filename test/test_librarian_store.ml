@@ -1593,9 +1593,10 @@ let test_window_inconsistent_effects () =
   check_missing "intermediate addition after known empty start" [r1; touched; r3]
 ;;
 
-let test_answer_window_effects () =
+let test_answer_window_effects compact () =
   with_balance_store @@ fun place read ->
   let one, r1 = committed (booted place) ~at:201. (remember port) in
+  let one = if compact then Result.get_ok (Store.compact_log one ~at:201.5) |> fst else one in
   let prefix = file_bytes (log_path place) in
   let plan =
     answer_plan one ~at:202. ~working_state:Keep
@@ -1616,8 +1617,25 @@ let test_answer_window_effects () =
   check_total "answer contradicts the last snapshot change" None (read range);
   write_file (log_path place) original;
   let _, r3 = committed two ~at:203. (remember "third") in
+  check_total "earlier stock survives two later writes" (Some 1) (read range);
   alter [r3];
-  check_total "an empty origin cannot contain a leftover ID" None (read range)
+  check_total "an empty origin cannot contain a leftover ID" None (read range);
+  check_total "a wrong middle change cannot validate the whole range" None
+    (read (revisions r1.revision r3.revision))
+;;
+
+let test_imported_window () =
+  with_balance_store @@ fun place read ->
+  let imported = with_clock_store (fun scratch ->
+      let _, _ = committed (booted scratch) ~at:151. (remember "imported") in
+      file_bytes (snapshot_path scratch)) in
+  write_file (snapshot_path place) imported;
+  let one, r1 = committed (booted place) ~at:201. (remember port) in
+  let two, r2 = committed one ~at:202. (remember owner) in
+  let _, r3 = committed two ~at:203. (remember "third") in
+  check_total "the reconstructed prior includes the imported fact" (Some 2)
+    (read (revisions r1.revision r1.revision));
+  check_total "latest view after import" (Some 4) (read (revisions r2.revision r3.revision))
 ;;
 
 let test_window_footer () =
@@ -2058,7 +2076,9 @@ let () =
       , [ test_case "recorded endpoint across compaction" `Quick test_window_end
         ; test_case "prefix timestamps before the selected range" `Quick test_window_prefix
         ; test_case "snapshot disagrees with effects" `Quick test_window_inconsistent_effects
-        ; test_case "answer effects need independent evidence" `Quick test_answer_window_effects
+        ; test_case "answer effects need independent evidence" `Quick (test_answer_window_effects false)
+        ; test_case "same evidence after compaction" `Quick (test_answer_window_effects true)
+        ; test_case "an imported initial snapshot" `Quick test_imported_window
         ; test_case "archive footer is part of the evidence" `Quick test_window_footer
         ; test_case "past withdrawals and an empty count" `Quick test_window_undo_removal
         ; test_case "inconsistent snapshot or successor" `Quick test_window_rejects_mismatch

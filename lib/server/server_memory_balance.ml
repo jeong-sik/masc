@@ -100,8 +100,9 @@ let fact_ids facts =
 (* The snapshot's change is relative to the last rewrite, even when
    later commits only move the reader. Reobserving a fact may change its
    payload: its ID is then in both snapshot lists with no stock change. *)
+let changed (c : Row.commit) = not (same_digest c.basis c.after)
+
 let agrees_with_change (snapshot : Keeper_memory_os_current.t) newest =
-  let changed (c : Row.commit) = not (same_digest c.basis c.after) in
   match List.find_opt changed newest with
   | None -> true
   | Some c ->
@@ -109,6 +110,54 @@ let agrees_with_change (snapshot : Keeper_memory_os_current.t) newest =
     let gained = fact_ids snapshot.change.added and lost = fact_ids snapshot.change.removed in
     Ids.equal (Ids.diff added removed) (Ids.diff gained lost)
     && Ids.equal (Ids.diff removed added) (Ids.diff lost gained)
+;;
+
+(* A current snapshot independently names the immediately preceding stock
+   through its change. Crossing more rewrites needs the hash at the cut.
+   An imported start is never presumed empty. A retained initial fact
+   offers a candidate only, which the historical hash must confirm. *)
+let check_boundary ~current ~starts_empty ~prefix ~opening ~newest ~coordinates ~ticks ~last_seq ~result =
+  let subsequent = List.filter (fun (c : Row.commit) -> c.seq > last_seq && changed c) newest in
+  let* initial_ids = match starts_empty, prefix with
+    | true, Some earlier ->
+      let* start = List.fold_left undo (Some opening) earlier in
+      let* () = require (Ids.is_empty start) in
+      Some start
+    | false, Some earlier -> List.fold_left undo (Some opening) earlier
+    | _, None -> Some opening
+  in
+  let prior = Option.value ~default:[] prefix in
+  let initial = lazy (
+    let facts = List.filter (fun f -> Ids.mem (Types.memory_id f) initial_ids) current in
+    let* () = require (List.length facts = Ids.cardinal initial_ids) in
+    Some facts)
+  in
+  (* Archived starts lack the original clock and turn-log identifier.
+     Recovered IDs left over before a series of edits need a second
+     source: the digest of the first rewrite must include those facts. *)
+  let* () = match List.filter changed newest with
+    | _ :: _ :: _ when not (Ids.is_empty initial_ids) ->
+      let* initial = Lazy.force initial in
+      let* rewrite = List.find_opt changed (List.rev_append prior (List.rev newest)) in
+      let* detail = List.find_opt (fun (t : Change.t) -> t.seq = rewrite.seq) coordinates in
+      let expected = List.length initial - List.length rewrite.removed + List.length rewrite.added in
+      require (Librarian_history_snapshot.matches ~initial ~earlier:[] ~rewrite ~detail ~expected)
+    | _ -> Some ()
+  in
+  match subsequent with
+  | [] | [_] -> Some ()
+  | _ :: _ :: _ ->
+    let* initial = Lazy.force initial in
+    let rec verify = function
+      | [] -> None
+      | (c : Row.commit) :: rest when c.seq > last_seq || not (changed c) -> verify rest
+      | rewrite :: earlier ->
+        let* detail = List.find_opt (fun (t : Change.t) -> t.seq = rewrite.seq) ticks in
+        let earlier = List.rev_append prior (List.rev earlier) in
+        require (Librarian_history_snapshot.matches ~initial ~earlier ~rewrite ~detail
+                   ~expected:result)
+    in
+    verify newest
 ;;
 
 let uncons = function [] -> None | x :: xs -> Some (x, xs)
@@ -160,11 +209,8 @@ let keeper ~snapshot ~range ~history ~(diff : Librarian_history_diff.t) ~formati
     let ids = fact_ids current.facts in
     let* () = require (Ids.cardinal ids = state.count) in
     let* opening = List.fold_left undo (Some ids) newest in
-    let* () = match starts_empty, prefix with
-      | true, Some earlier ->
-        let* start = List.fold_left undo (Some opening) earlier in
-        require (Ids.is_empty start)
-      | false, _ | true, None -> Some ()
-    in
+    let* (last_entry : Window.entry), _ = uncons selected in
+    let* () = check_boundary ~current:current.facts ~starts_empty ~prefix ~opening ~newest
+        ~coordinates:history.changes ~ticks:diff.ticks ~last_seq:last_entry.number ~result in
     Some result
 ;;

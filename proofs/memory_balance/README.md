@@ -67,6 +67,15 @@ by revision alone. A live direct write must name the IDs it affects.
 The cold summary must match the last observed cold sequence even when
 the live head has advanced.
 
+An unverified initial set with remaining IDs and several rewrites needs
+a matching first rewrite digest. After two or more later rewrites, the
+reader also reconstructs the last rewrite in the selected window and
+checks its digest. It replays ordinary additions, touches and withdrawals
+in store order. Only those boundary candidates are serialized. If private
+content or missing earlier bodies prevent an exact match, the total
+stays unknown. This does not authenticate each intermediate payload
+against a coordinated alteration of multiple journal entries.
+
 The response exposes a nullable `range.end_total`. Lost detail, missing
 proof, output truncation or no selected changes leaves it null. The
 timeline and the separately named current count still describe what

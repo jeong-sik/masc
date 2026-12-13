@@ -97,22 +97,32 @@ def _mp3_frame_duration(audio: bytes, *, fixed: bool = True) -> float:
     mpeg1 = audio[start + 1] & 0x18 == 0x18
     side_info = (17 if mono else 32) if mpeg1 else (9 if mono else 17)
     info = start + 4 + side_info
+    # CRC-protected files can place the tag two bytes later. Some encoders
+    # still write it at the unprotected offset.
+    if not audio[start + 1] & 1 and audio[info + 2:info + 6] in (b"Info", b"Xing"):
+        info += 2
+    declared = 0
     if audio[info:info + 4] in (b"Info", b"Xing"):
         seconds = 0.0
+        if info + 8 > pos:
+            raise ValueError("Invalid dialogue metadata")
         flags = int.from_bytes(audio[info + 4:info + 8], "big")
         if flags & 2:
             offset = info + (12 if flags & 1 else 8)
+            if offset + 4 > pos:
+                raise ValueError("Invalid dialogue metadata")
             declared = int.from_bytes(audio[offset:offset + 4], "big")
-            if declared and declared != len(audio) - start:
-                raise ValueError("Incomplete dialogue stream")
-        if len(audio) <= pos:
-            raise ValueError("Missing dialogue frames after metadata")
     while pos < len(audio):
+        # ID3v1 is exactly 128 bytes and must start at a frame boundary.
+        if len(audio) - pos == 128 and audio.startswith(b"TAG", pos):
+            break
         size, duration = _layer3_frame(audio, pos, fixed=fixed)
         pos += size
         seconds += duration
-    if pos != len(audio):
+    if pos > len(audio):
         raise ValueError("Truncated dialogue frame")
+    if seconds == 0 or (declared and declared != pos - start):
+        raise ValueError("Incomplete dialogue stream")
     return seconds
 
 
@@ -480,6 +490,8 @@ class VoiceSynthesizer:
                     return False
                 data = resp.read(MAX_MP3_BYTES + 1)
                 if not data or len(data) > MAX_MP3_BYTES:
+                    if flash:
+                        raise ValueError("Empty or oversized dialogue audio")
                     LOG.warning("ElevenLabs returned empty or oversized audio (%d bytes)", len(data))
                     return False
                 if flash:

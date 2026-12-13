@@ -133,7 +133,7 @@ test("catch up from the first syllable only when the spoken tail still fits", as
 });
 
 test("a short panel reply survives a delayed decode only on a recoverable live handoff", async () => {
-  for (const scenario of ["handoff", "after song", "right only", "right first", "late join", "resync",
+  for (const scenario of ["handoff", "after song", "after spot", "right only", "right first", "late join", "resync",
                           "non-panel", "tail occupied", "expired"]) {
     const { radio, starts, decodes, advance } = receiver();
     const reply = {
@@ -143,7 +143,8 @@ test("a short panel reply survives a delayed decode only on a recoverable live h
     if (scenario === "after song") {
       radio.sync({ state: "live", playing: song(20) });
     } else if (scenario !== "late join") {
-      radio.sync({ state: "live", playing: scenario === "resync" ? reply : voice(8, 0) });
+      const intro = scenario === "after spot" ? { ...voice(8, 0), kind: "spot" } : voice(8, 0);
+      radio.sync({ state: "live", playing: scenario === "resync" ? reply : intro });
       await flush();
       decodes.shift()(speech(8));
       await flush();
@@ -161,7 +162,7 @@ test("a short panel reply survives a delayed decode only on a recoverable live h
     });
     await flush();
     if (scenario === "expired") assert.deepEqual(starts, []);
-    else if (["handoff", "after song", "right only", "right first"].includes(scenario)) {
+    else if (["handoff", "after song", "after spot", "right only", "right first"].includes(scenario)) {
       assert.ok(starts[0].offset <= 0.3, "keep the full reply before the silence");
       assert.deepEqual(starts[0].rates, [], "no speed change needed");
     } else assert.equal(starts[0].offset, 0.55, scenario);

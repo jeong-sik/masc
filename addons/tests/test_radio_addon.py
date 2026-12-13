@@ -1922,7 +1922,8 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.now = _kst_ts(16, 30)
         await self.air.tick(self.now)
         self.assertEqual(self.store.current_segment("main")["title"], "Station notice")
-        self.assertFalse(self.worker._status_payload("host-a", "main")["channel"]["station_breaks_ready"])
+        status = await self._call_keeper("host-a", "radio_status", {"channel": "main"})
+        self.assertFalse(status["structuredContent"]["channel"]["station_breaks_ready"])
         index.write_text("updated")
         self._with_campaign()
         second, self.air.breaks = self.air.breaks, first
@@ -1931,8 +1932,9 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNotNone(rev)
             self.assertIs(self.air.breaks, second)
             self.assertFalse(self.air.breaks_error)
-            self.assertEqual(self.worker._status_payload("host-a", "main")["channel"]
-                             ["station_calendar"]["eligible"]["campaign"], 1)
+            status = await self._call_keeper("host-a", "radio_status", {"channel": "main"})
+            calendar = status["structuredContent"]["channel"]["station_calendar"]
+            self.assertEqual(calendar["eligible"]["campaign"], 1)
             await reload_station_breaks(self.air, self.data_dir, rev)
             load.assert_called_once()
 

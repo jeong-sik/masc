@@ -68,27 +68,45 @@ let global_on_canonical_epoch_committed
 
 let set_on_canonical_epoch_committed cb = Atomic.set global_on_canonical_epoch_committed cb
 
-let notify_global_epoch_committed ~keepers_dir ~keeper_id anchor =
-  (match Atomic.get global_on_canonical_epoch_committed with
-   | None -> ()
-   | Some cb ->
-     (try cb ~keepers_dir ~keeper_id anchor with
-      | Eio.Cancel.Cancelled _ as exn -> raise exn
-      | exn ->
-        Log.Keeper.warn
-          ~keeper_name:keeper_id
-          "compaction canonical watermark observer failed: %s"
-          (Printexc.to_string exn)));
-  match Atomic.get global_on_epoch_committed with
-  | None -> ()
-  | Some cb ->
-    (try cb ~keepers_dir ~keeper_id anchor with
-     | Eio.Cancel.Cancelled _ as exn -> raise exn
-     | exn ->
-       Log.Keeper.warn
-         ~keeper_name:keeper_id
-         "compaction on_epoch_committed listener failed: %s"
-         (Printexc.to_string exn))
+let notify_epoch_committed ?on_epoch_committed ~keepers_dir ~keeper_id anchor =
+  let module Notices = Keeper_memory_budget_laws.Notices in
+  let run ~propagate label pending work =
+    match work () with
+    | () -> pending
+    | exception exn ->
+      let failure = exn, Printexc.get_raw_backtrace () in
+      (match Notices.remember (fun (exn, _) -> propagate exn) pending failure with
+       | Defer all -> all
+       | Log ->
+         Log.Keeper.warn ~keeper_name:keeper_id "compaction %s failed: %s"
+           label (Printexc.to_string exn);
+         pending)
+  in
+  let global observer label pending =
+    match Atomic.get observer with
+    | None -> pending
+    | Some cb ->
+      run ~propagate:Llm_provider.Reserved_exn.contains_reserved label pending
+        (fun () -> cb ~keepers_dir ~keeper_id anchor)
+  in
+  let pending = global global_on_canonical_epoch_committed "canonical watermark observer" [] in
+  (* SQLite committed. Even if the watermark observer cancelled its caller,
+     attempt the structural wake and the per-call notification before raising. *)
+  let remaining () =
+    let pending = global global_on_epoch_committed "on_epoch_committed listener" pending in
+    match on_epoch_committed with
+    | None -> pending
+    | Some cb -> run ~propagate:(fun _ -> true) "per-call observer" pending (fun () -> cb anchor)
+  in
+  let pending =
+    match Fs_compat.execution_context () with
+    | Eio_fiber -> Eio.Cancel.protect remaining
+    | Non_eio -> remaining ()
+  in
+  match Notices.deliver pending with
+  | Complete -> ()
+  | Single (exn, trace) -> Printexc.raise_with_backtrace exn trace
+  | Multiple failures -> raise (Eio.Exn.Multiple failures)
 ;;
 
 (* --- Strict JSON codecs --- *)
@@ -1476,8 +1494,7 @@ let compact_evicted_messages
     (match committed with
      | None -> Ok None
      | Some anchor ->
-       notify_global_epoch_committed ~keepers_dir ~keeper_id anchor;
-       Option.iter (fun cb -> cb anchor) on_epoch_committed;
+       notify_epoch_committed ?on_epoch_committed ~keepers_dir ~keeper_id anchor;
        Ok (Some anchor))
 ;;
 

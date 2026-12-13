@@ -253,11 +253,12 @@ val run_call :
     connection for the turn. Bound calls read the current catalog and check
     its schema and hint against the approval before sending a tool request.
 
-    Two refusals rewrite this Keeper's written catalog from a fresh listing
-    on the same session: that check failing, and a -32601 for a tool the
-    written catalog lists. The next turn then offers what the service lists
-    now. The refused call still fails and is not sent again; a call against
-    the new schema is a new request with its own Gate decision.
+    Three refusals rewrite this Keeper's written catalog from a fresh listing
+    on the same session: a schema/hint mismatch before send, a bound pre-check
+    finding a catalogued tool absent from the live catalog, and a -32601 after
+    send for a tool the written catalog lists. The next turn then offers what
+    the service lists now. The refused call still fails and is not sent again;
+    a call against the new schema is a new request with its own Gate decision.
 
     What it buys: a token refreshed mid-turn is picked up, an expired
     session heals by itself, and two concurrent tool calls have no shared

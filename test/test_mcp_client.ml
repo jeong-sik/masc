@@ -366,12 +366,23 @@ let test_forbidden_is_not_a_refreshable_401 () =
   in
   match Mcp_client.connect ~post:(bounded refusing) ~url:"https://mcp.example.com"
           ~access_token:"token" () with
-  | Error (Mcp_client.Http { status; bearer_error; required_scope; resource_metadata; www_authenticate; _ }) ->
+  | Error (Mcp_client.Http { status; bearer_error; required_scope; resource_metadata; www_authenticate; _ } as err) ->
       check Alcotest.int "forbidden stays distinguishable" 403 status;
       check (Alcotest.option str) "bearer error retained" (Some "insufficient_scope") bearer_error;
       check (Alcotest.option str) "required scope retained" (Some "read write") required_scope;
       check (Alcotest.option str) "metadata retained" (Some "https://example.com/meta") resource_metadata;
-      check Alcotest.int "challenges retained" 2 (List.length www_authenticate)
+      check Alcotest.int "challenges retained" 2 (List.length www_authenticate);
+      check (Alcotest.option str) "insufficient_scope helper extracts scope"
+        (Some "read write")
+        (Option.bind (Mcp_client.insufficient_scope_challenge err) (fun c -> c.Mcp_client.required_scope));
+      check Alcotest.bool "helper does not unwrap Before_tool_call" true
+        (Option.is_none (Mcp_client.insufficient_scope_challenge (Mcp_client.Before_tool_call err)));
+      check Alcotest.bool "plain 403 without bearer error is not insufficient_scope" true
+        (Option.is_none
+           (Mcp_client.insufficient_scope_challenge
+              (Mcp_client.Http
+                 { status = 403; body = ""; www_authenticate = []; bearer_error = None
+                 ; required_scope = None; resource_metadata = None })))
   | Error err -> Alcotest.failf "wrong failure: %s" (Mcp_client.error_to_string err)
   | Ok _ -> Alcotest.fail "accepted a forbidden request"
 
@@ -816,6 +827,13 @@ let test_legacy_bound_call_checks_the_live_catalog () =
    | Error error -> Alcotest.failf "matching legacy authority failed: %s" (Mcp_client.error_to_string error));
   check (Alcotest.list str) "matching authority sends the call once"
     [ "server/discover"; "initialize"; "notifications/initialized"; "tools/list"; "tools/call" ]
+    (List.map method_of (sent_bodies sent));
+  (match Mcp_client.call_tool ~post ~catalog_authority:binding client ~name:"removed" ~arguments:(`Assoc []) with
+   | Error (Mcp_client.Before_tool_call Mcp_client.Tool_not_in_catalog) -> ()
+   | Error error -> Alcotest.failf "wrong absent-tool error: %s" (Mcp_client.error_to_string error)
+   | Ok _ -> Alcotest.fail "legacy bound call accepted a tool absent from the catalog");
+  check (Alcotest.list str) "absent tool sends no tool call"
+    [ "server/discover"; "initialize"; "notifications/initialized"; "tools/list"; "tools/call" ]
     (List.map method_of (sent_bodies sent))
 
 let test_all_tool_pages_are_read_with_opaque_cursors () =
@@ -919,14 +937,18 @@ let test_expired_catalog_is_not_cached_or_sent_as_a_tool () =
    | Error (Mcp_client.Before_tool_call (Mcp_client.Transport _)) -> ()
    | Error error -> Alcotest.fail (Mcp_client.error_to_string error)
    | Ok _ -> Alcotest.fail "partial catalog authorized a call");
+  check Alcotest.bool "expired partial listing is not cached" true
+    (Option.is_none (Mcp_client.cached_tools client));
   let before = List.length !sent in
   answer := (fun body -> response (Printf.sprintf
       {|{"jsonrpc":"2.0","id":%d,"result":{"resultType":"complete","tools":[],"ttlMs":0,"cacheScope":"private"}}|}
       (request_id body)));
   (match Mcp_client.call_tool ~post client ~name:"partial" ~arguments:(`Assoc []) with
-   | Error (Mcp_client.Before_tool_call (Mcp_client.Malformed _)) -> ()
+   | Error (Mcp_client.Before_tool_call Mcp_client.Tool_not_in_catalog) -> ()
    | Error error -> Alcotest.fail (Mcp_client.error_to_string error)
    | Ok _ -> Alcotest.fail "a partial tool was cached");
+  check Alcotest.bool "completed empty catalog is cached" true
+    (Mcp_client.cached_tools client = Some []);
   check Alcotest.int "a new operation rediscovers the catalog" (before + 1) (List.length !sent);
   check Alcotest.bool "no tool request was sent" true
     (List.for_all (fun (_, _, body) -> method_of body <> "tools/call") !sent)

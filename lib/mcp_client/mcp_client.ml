@@ -43,6 +43,7 @@ type error =
       ; request_state : string option
       }
   | Tool_schema_changed
+  | Tool_not_in_catalog
   | Before_tool_call of error
   | Malformed of string
 
@@ -68,10 +69,21 @@ let rec error_to_string = function
     "the server requires additional input; the operation has not completed"
   | Tool_schema_changed ->
     "the tool schema changed since approval (input schema or read-only status)"
+  | Tool_not_in_catalog ->
+    "the tool is absent from the current catalog"
   | Before_tool_call error ->
     "the tool request was not sent: " ^ error_to_string error
   | Malformed detail ->
     Printf.sprintf "the server's answer could not be read: %s" detail
+
+type scope_challenge = { required_scope : string option }
+
+let insufficient_scope_challenge = function
+  | Http { status = 403; bearer_error = Some "insufficient_scope"; required_scope; _ } ->
+    Some { required_scope }
+  | Transport _ | Unsent _ | Unsendable _ | Unauthorized _ | Http _ | Rpc _
+  | Input_required _ | Tool_schema_changed | Tool_not_in_catalog
+  | Before_tool_call _ | Malformed _ -> None
 
 type post = {
   deadline_s : float;
@@ -139,6 +151,7 @@ type t = {
 
 let negotiated_protocol_version t = t.protocol_version
 let session_id t = t.session
+let cached_tools t = Atomic.get t.tools
 
 open Result.Syntax
 
@@ -342,10 +355,10 @@ let rpc ?deadline ~extra_headers ~post t ~include_protocol_version ~id ~method_ 
                || (status = 404 && code = -32601) ->
           Error (Rpc { code; message; data; http_status = Some status })
         | Ok _ | Error (Transport _ | Unsent _ | Unsendable _ | Unauthorized _ | Http _ | Rpc _
-                        | Input_required _ | Tool_schema_changed | Before_tool_call _ | Malformed _) -> Error original)
+                        | Input_required _ | Tool_schema_changed | Tool_not_in_catalog | Before_tool_call _ | Malformed _) -> Error original)
      | exception Yojson.Json_error _ -> Error original)
   | Error ((Transport _ | Unsent _ | Unsendable _ | Unauthorized _ | Http _ | Rpc _
-           | Input_required _ | Tool_schema_changed | Before_tool_call _ | Malformed _) as error) -> Error error
+           | Input_required _ | Tool_schema_changed | Tool_not_in_catalog | Before_tool_call _ | Malformed _) as error) -> Error error
 
 let notify ~post t ~method_ =
   let body =
@@ -455,7 +468,7 @@ let connect_with ~post ~url ~authorization () =
     (* An unsent probe is not a refusal of the probe: asking again in the
        older handshake would meet the same endpoint failure. *)
     | Error ((Transport _ | Unsent _ | Unsendable _ | Unauthorized _ | Http _ | Input_required _
-             | Tool_schema_changed | Before_tool_call _) as error) -> Error error
+             | Tool_schema_changed | Tool_not_in_catalog | Before_tool_call _) as error) -> Error error
     in
     probe initial_version [ initial_version ]
 
@@ -732,7 +745,7 @@ let call_tool_internal ~post ~deadline ~catalog_authority ~claim_send ~request_s
         | true, (Some _ | None) | false, None -> list_tools_with_deadline ~post ~deadline t
       in
       (match List.find_opt (fun tool -> String.equal tool.name name) tools with
-       | None -> Error (Malformed "the tool is absent from the current catalog")
+       | None -> Error Tool_not_in_catalog
        | Some tool ->
          let* () =
            match catalog_authority with
@@ -843,7 +856,7 @@ let state_only_step ~deadline ~client ~name ~arguments ~catalog_authority = func
      | Modern, (Unbound | Bound None) -> Error (Malformed "the original tool schema was not observed")
      | Legacy, (Unbound | Bound _) -> Error error)
   | Error (Transport _ | Unsent _ | Unsendable _ | Unauthorized _ | Http _ | Rpc _ | Input_required _
-          | Tool_schema_changed | Before_tool_call _ | Malformed _ as error) -> Error error
+          | Tool_schema_changed | Tool_not_in_catalog | Before_tool_call _ | Malformed _ as error) -> Error error
 
 let start_tool_with_continuation ~post ?(catalog_authority = Unbound) client ~name ~arguments =
   let deadline = operation_deadline post in

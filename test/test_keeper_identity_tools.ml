@@ -1004,6 +1004,202 @@ let test_a_schema_change_after_approval_is_still_refused () =
   check schema_json "the catalog follows the second change too" changed_again
     (single_offered ~base_path).Identity_tools.remote_input_schema
 
+let catalog_listing_transport live_names =
+  let calls = ref 0 in
+  let lists = ref 0 in
+  let post ~url:_ ~headers:_ ~body =
+    let request = Yojson.Safe.from_string body in
+    let id = Yojson.Safe.Util.member "id" request in
+    let reply result =
+      Yojson.Safe.to_string
+        (`Assoc [ ("jsonrpc", `String "2.0"); ("id", id); ("result", result) ])
+    in
+    let answer =
+      match Yojson.Safe.Util.member "method" request with
+      | `String "server/discover" ->
+        Yojson.Safe.to_string
+          (`Assoc
+             [ ("jsonrpc", `String "2.0"); ("id", id);
+               ( "error",
+                 `Assoc [ ("code", `Int (-32601)); ("message", `String "Method not found") ] )
+             ])
+      | `String "notifications/initialized" -> "{}"
+      | `String "initialize" ->
+        reply
+          (`Assoc
+             [ ("protocolVersion", `String Mcp_transport_protocol.default_protocol_version);
+               ("capabilities", `Assoc [])
+             ])
+      | `String "tools/list" ->
+        incr lists;
+        let rows =
+          List.map
+            (fun name ->
+              `Assoc
+                [ ("name", `String name);
+                  ("description", `String ("does " ^ name));
+                  ("inputSchema", string_properties [ "key" ]);
+                  ("annotations", `Assoc [ ("readOnlyHint", `Bool true) ])
+                ])
+            live_names
+        in
+        reply (`Assoc [ ("tools", `List rows) ])
+      | `String "tools/call" ->
+        incr calls;
+        reply (`Assoc [ ("content", `List []) ])
+      | `String _ | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _ ->
+        Alcotest.failf "the fixture was asked something it does not answer: %s" body
+    in
+    Ok
+      { Masc_http_client.status = 200
+      ; headers = [ ("content-type", "application/json") ]
+      ; body = answer
+      }
+  in
+  (post, lists, calls)
+
+let test_an_absent_tool_in_bound_call_rewrites_the_catalog () =
+  (* A server upgrade (such as Atlassian MCP v1 -> v2) renames tools before
+     any operator refreshes the catalog. A bound call checks the live catalog
+     before sending, refuses with [Tool_not_in_catalog], and reconciles the
+     written catalog so the next turn sees the new names. *)
+  let base_path = temp_base () in
+  write_catalog ~base_path ~keeper_name:"acme-daycare"
+    [ tool ~read_only:true "getConfluencePage"; tool ~read_only:true "getJiraIssue" ];
+  project_token ~base_path;
+  let post, lists, calls =
+    catalog_listing_transport [ "getConfluenceContent"; "getJiraIssue" ]
+  in
+  let old_page =
+    match
+      List.find_opt
+        (fun (o : Identity_tools.offered_tool) ->
+          String.equal o.Identity_tools.remote_name "getConfluencePage")
+        (Identity_tools.for_turn ~base_path ~keeper_name:"acme-daycare").Identity_tools.offered
+    with
+    | Some offered -> offered
+    | None -> Alcotest.fail "getConfluencePage was not offered from the written catalog"
+  in
+  let call_result =
+    call_approved_as ~post ~base_path ~approval:(approved_as old_page) old_page
+  in
+  (match call_result with
+   | Error
+       (Identity_tools.Mcp
+          { phase = Identity_tools.Tool_call
+          ; error = Mcp_client.Before_tool_call Mcp_client.Tool_not_in_catalog
+          ; _
+          } as error) ->
+     check Alcotest.bool "preflight proves no tool request" true
+       (Identity_tools.effect_disposition_of_call_error error = Tool_result.Proven_pre_effect);
+     let projected =
+       Identity_tools.tool_result_of_call ~base_path ~retain_artifacts:ignore
+         ~accepts_image_input:false
+         ~inline_ceiling_bytes:Common.max_tool_result_wire_bytes call_result
+     in
+     (match projected.Identity_tools.tool_result with
+      | Error err ->
+        check Alcotest.bool "missing tool is not auto-retried" false err.Agent_core.Types.recoverable;
+        check Alcotest.bool "classified deterministic" true
+          (err.Agent_core.Types.error_class = Some Agent_core.Types.Deterministic)
+      | Ok _ -> Alcotest.fail "missing tool projected as success")
+   | Error other ->
+     Alcotest.failf "expected Tool_not_in_catalog, got: %s"
+       (Identity_tools.call_error_to_string other)
+   | Ok _ -> Alcotest.fail "an absent tool unexpectedly succeeded");
+  check Alcotest.int "the refused request was not sent" 0 !calls;
+  check Alcotest.int "reconciliation reused the pre-check listing without a second tools/list"
+    1 !lists;
+  match
+    Identity_tools.load ~base_path ~keeper_name:"acme-daycare" ~provider_id:"atlassian"
+  with
+  | Ok (Some catalog) ->
+    let names =
+      List.map (fun (t : Mcp_client.tool) -> t.Mcp_client.name) catalog.Identity_tools.tools
+    in
+    check (Alcotest.list str) "the written catalog caught up to the live names"
+      [ "getConfluenceContent"; "getJiraIssue" ] names
+  | Ok None | Error _ -> Alcotest.fail "no catalog after absent-tool rediscovery"
+
+let test_absent_tool_rediscovery_cannot_reattach_after_disconnect () =
+  let base_path = temp_base () in
+  let keeper_name = "acme-daycare" in
+  let p = provider () in
+  write_catalog ~base_path ~keeper_name
+    [ tool ~read_only:true "getConfluencePage"; tool ~read_only:true "getJiraIssue" ];
+  project_token ~base_path;
+  let old_page =
+    match
+      List.find_opt
+        (fun (o : Identity_tools.offered_tool) ->
+          String.equal o.Identity_tools.remote_name "getConfluencePage")
+        (Identity_tools.for_turn ~base_path ~keeper_name).Identity_tools.offered
+    with
+    | Some offered -> offered
+    | None -> Alcotest.fail "getConfluencePage was not offered"
+  in
+  let normal_post, lists, calls =
+    catalog_listing_transport [ "getConfluenceContent"; "getJiraIssue" ]
+  in
+  let post ~url ~headers ~body =
+    if Yojson.Safe.Util.member "method" (Yojson.Safe.from_string body) = `String "tools/list" then
+      (match Identity_tools.detach_local ~base_path ~keeper_name ~provider:p with
+       | Ok _ -> ()
+       | Error message -> Alcotest.fail message);
+    normal_post ~url ~headers ~body
+  in
+  (match call_approved_as ~post ~base_path ~approval:(approved_as old_page) old_page with
+   | Error
+       (Identity_tools.Mcp
+          { error = Mcp_client.Before_tool_call Mcp_client.Tool_not_in_catalog; _ }) -> ()
+   | Error other ->
+     Alcotest.failf "expected Tool_not_in_catalog, got: %s"
+       (Identity_tools.call_error_to_string other)
+   | Ok _ -> Alcotest.fail "absent tool succeeded");
+  check Alcotest.int "no tool call sent" 0 !calls;
+  check Alcotest.int "single tools/list" 1 !lists;
+  match Identity_tools.load ~base_path ~keeper_name ~provider_id:p.id with
+  | Ok None -> ()
+  | Ok (Some _) -> Alcotest.fail "absent-tool rediscovery restored the detached catalog"
+  | Error message -> Alcotest.fail message
+
+let test_an_absent_tool_never_in_catalog_does_not_rediscover () =
+  let base_path = temp_base () in
+  write_catalog ~base_path ~keeper_name:"acme-daycare" [ tool ~read_only:true "getJiraIssue" ];
+  project_token ~base_path;
+  let post, lists, calls =
+    catalog_listing_transport [ "getConfluenceContent"; "getJiraIssue" ]
+  in
+  let approval =
+    Mcp_client.Bound
+      (Some { Mcp_client.input_schema = string_properties [ "key" ]; read_only = Some true })
+  in
+  (match
+     Identity_tools.run_call ~transports:(transports_of_post post)
+       ~config:(Masc.Workspace.default_config base_path) ~keeper_name:"acme-daycare"
+       ~provider:(provider ()) ~remote_name:"neverOffered"
+       ~arguments:(`Assoc []) ~catalog_authority:approval ()
+   with
+   | Error
+       (Identity_tools.Mcp
+          { phase = Identity_tools.Tool_call
+          ; error = Mcp_client.Before_tool_call Mcp_client.Tool_not_in_catalog
+          ; _
+          }) -> ()
+   | Error other ->
+     Alcotest.failf "expected Tool_not_in_catalog, got: %s"
+       (Identity_tools.call_error_to_string other)
+   | Ok _ -> Alcotest.fail "an unoffered tool unexpectedly succeeded");
+  check Alcotest.int "no tool call sent" 0 !calls;
+  check Alcotest.int "only the bound pre-check listed tools (no rediscovery)" 1 !lists;
+  match
+    Identity_tools.load ~base_path ~keeper_name:"acme-daycare" ~provider_id:"atlassian"
+  with
+  | Ok (Some catalog) ->
+    check (Alcotest.float 0.0) "catalog timestamp unchanged" 1786000000.0
+      catalog.Identity_tools.discovered_at
+  | Ok None | Error _ -> Alcotest.fail "catalog disappeared"
+
 (* ── the approval policy ─────────────────────────────────────────────── *)
 
 module Policy = Masc.Keeper_tool_approval_policy
@@ -1755,6 +1951,130 @@ let test_a_request_the_post_did_not_send_proves_no_effect () =
     ; Identity_tools.Tool_call, Mcp_client.Before_tool_call (Mcp_client.Unsendable endpoint_fault), false
     ; Identity_tools.Tool_call, Mcp_client.Before_tool_call (Mcp_client.Unsent endpoint_deadline), true ]
 
+let test_insufficient_scope_reports_reattach_and_preserves_effect_proof () =
+  let scope_err ?required_scope () =
+    Mcp_client.Http
+      { status = 403
+      ; body = {|{"error":"insufficient_scope"}|}
+      ; www_authenticate = [ {|Bearer error="insufficient_scope"|} ]
+      ; bearer_error = Some "insufficient_scope"
+      ; required_scope
+      ; resource_metadata = None
+      }
+  in
+  let has_substring ~needle haystack =
+    match Str.search_forward (Str.regexp_string needle) haystack 0 with
+    | _ -> true
+    | exception Not_found -> false
+  in
+  let session_err =
+    Identity_tools.Mcp
+      { phase = Identity_tools.Session_open
+      ; error = scope_err ~required_scope:"read:jira:agent-interface" ()
+      ; credential = Identity_tools.This_host
+      }
+  in
+  check Alcotest.bool "session 403 insufficient_scope proves no effect" true
+    (Identity_tools.effect_disposition_of_call_error session_err = Tool_result.Proven_pre_effect);
+  (match small_answer_view (Error session_err) with
+   | Error result ->
+     check Alcotest.bool "not retryable without re-attach" false result.Agent_core.Types.recoverable;
+     check Alcotest.bool "deterministic error class" true
+       (result.Agent_core.Types.error_class = Some Agent_core.Types.Deterministic);
+     check Alcotest.bool "asks to attach again" true
+       (has_substring ~needle:"attach it again" result.Agent_core.Types.message);
+     check Alcotest.bool "names required scope" true
+       (has_substring ~needle:"read:jira:agent-interface" result.Agent_core.Types.message)
+   | Ok _ -> Alcotest.fail "insufficient_scope became success");
+  let preflight_err =
+    Identity_tools.Mcp
+      { phase = Identity_tools.Tool_call
+      ; error = Mcp_client.Before_tool_call (scope_err ~required_scope:"   " ())
+      ; credential = Identity_tools.This_host
+      }
+  in
+  check Alcotest.bool "preflight 403 insufficient_scope proves no effect" true
+    (Identity_tools.effect_disposition_of_call_error preflight_err = Tool_result.Proven_pre_effect);
+  (match small_answer_view (Error preflight_err) with
+   | Error result ->
+     check Alcotest.bool "preflight scope error not retryable" false result.Agent_core.Types.recoverable;
+     check Alcotest.bool "preflight asks to attach again" true
+       (has_substring ~needle:"attach it again" result.Agent_core.Types.message);
+     check Alcotest.bool "blank scope omits empty parenthetical" false
+       (has_substring ~needle:"required scope:" result.Agent_core.Types.message)
+   | Ok _ -> Alcotest.fail "preflight insufficient_scope became success");
+  let endpoint_err =
+    Identity_tools.Mcp
+      { phase = Identity_tools.Session_open
+      ; error = scope_err ()
+      ; credential = Identity_tools.Keeper_endpoint
+      }
+  in
+  (match small_answer_view (Error endpoint_err) with
+   | Error result ->
+     check Alcotest.bool "endpoint scope error not retryable" false result.Agent_core.Types.recoverable;
+     check Alcotest.bool "endpoint names remote login" true
+       (has_substring ~needle:"log in again on that endpoint" result.Agent_core.Types.message)
+   | Ok _ -> Alcotest.fail "endpoint insufficient_scope became success");
+  let oversized_scope = String.make 200 's' in
+  let oversized_err =
+    Identity_tools.Mcp
+      { phase = Identity_tools.Session_open
+      ; error = scope_err ~required_scope:oversized_scope ()
+      ; credential = Identity_tools.This_host
+      }
+  in
+  let spilled =
+    Identity_tools.tool_result_of_call ~base_path:(temp_base ())
+      ~retain_artifacts:ignore ~accepts_image_input:false
+      ~inline_ceiling_bytes:120 (Error oversized_err)
+  in
+  check Alcotest.bool "oversized required_scope spills to artifact" true
+    (Option.is_some spilled.Identity_tools.model_artifact);
+  (match spilled.Identity_tools.tool_result with
+   | Error result ->
+     check Alcotest.bool "spilled scope failure stays non-recoverable" false
+       result.Agent_core.Types.recoverable;
+     check Alcotest.bool "spilled preview keeps re-attach guidance" true
+       (has_substring ~needle:"attach it again" result.Agent_core.Types.message)
+   | Ok _ -> Alcotest.fail "oversized scope became success");
+  let post_send_err =
+    Identity_tools.Mcp
+      { phase = Identity_tools.Tool_call
+      ; error = scope_err ~required_scope:"write:jira:agent-interface" ()
+      ; credential = Identity_tools.This_host
+      }
+  in
+  check Alcotest.bool "post-send 403 leaves effect unknown" true
+    (Identity_tools.effect_disposition_of_call_error post_send_err = Tool_result.Effect_outcome_unknown);
+  (match small_answer_view (Error post_send_err) with
+   | Error result ->
+     check Alcotest.bool "post-send 403 not retryable" false result.Agent_core.Types.recoverable;
+     check Alcotest.bool "post-send 403 error class is Unknown" true
+       (result.Agent_core.Types.error_class = Some Agent_core.Types.Unknown);
+     check Alcotest.bool "post-send 403 warns effect is unknown" true
+       (has_substring ~needle:"whether it applied is unknown" result.Agent_core.Types.message);
+     check Alcotest.bool "post-send 403 also asks to attach again" true
+       (has_substring ~needle:"attach it again" result.Agent_core.Types.message);
+     check Alcotest.bool "post-send 403 names required scope" true
+       (has_substring ~needle:"write:jira:agent-interface" result.Agent_core.Types.message)
+   | Ok _ -> Alcotest.fail "post-send 403 became success");
+  let plain_forbidden =
+    Identity_tools.Mcp
+      { phase = Identity_tools.Session_open
+      ; error =
+          Mcp_client.Http
+            { status = 403; body = "forbidden"; www_authenticate = []; bearer_error = None
+            ; required_scope = None; resource_metadata = None }
+      ; credential = Identity_tools.This_host
+      }
+  in
+  match small_answer_view (Error plain_forbidden) with
+  | Error result ->
+    check Alcotest.bool "plain 403 at Session_open keeps existing retryability" true
+      result.Agent_core.Types.recoverable
+  | Ok _ -> Alcotest.fail "plain 403 became success"
+
 let () =
   Alcotest.run "keeper_identity_tools"
     [ ( "the on/off switch",
@@ -1857,5 +2177,13 @@ let () =
             `Quick test_a_schema_refusal_rewrites_the_catalog_the_next_turn_reads;
           Alcotest.test_case "a schema change after approval is still refused"
             `Quick test_a_schema_change_after_approval_is_still_refused;
+          Alcotest.test_case "an absent tool in a bound call rewrites the catalog"
+            `Quick test_an_absent_tool_in_bound_call_rewrites_the_catalog;
+          Alcotest.test_case "absent-tool rediscovery cannot reattach after disconnect"
+            `Quick test_absent_tool_rediscovery_cannot_reattach_after_disconnect;
+          Alcotest.test_case "an absent tool never in the catalog does not rediscover"
+            `Quick test_an_absent_tool_never_in_catalog_does_not_rediscover;
+          Alcotest.test_case "insufficient_scope asks to re-attach and preserves effect proof"
+            `Quick test_insufficient_scope_reports_reattach_and_preserves_effect_proof;
         ] );
     ]

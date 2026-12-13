@@ -6,7 +6,9 @@ val inspect : Librarian_log.commit -> t
     Store only the ordinary premise IDs needed to prove loss of support. *)
 
 val valid : t -> before:Set_util.StringSet.t -> after:Set_util.StringSet.t -> bool
-(** A lost fact needs a derivation before the change and none afterwards.
+(** Each withdrawn derivation must follow from earlier stock outside
+    the withdrawn derivations, including any explicitly retracted one.
+    Support loss additionally requires no surviving alternative.
     The missing IDs must be exactly the ones absent from the new stock. *)
 
 type entry

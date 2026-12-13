@@ -41,37 +41,79 @@ module Row = Librarian_formation_row
 module Stock = Memory_balance_laws.Stock
 module Support = Keeper_memory_os_support_core
 
-type loss = { id : string; rules : Types.derivation list; missing : string list }
-type t = Invalid | Checked of loss list
+module Rules = Set_util.StringMap
+
+type withdrawal =
+  { id : string
+  ; rules : Types.derivation list
+  ; missing : string list option
+  }
+
+type t = Invalid | Checked of withdrawal list
+
+let withdrawals removed =
+  let rec collect acc = function
+    | [] -> Checked acc
+    | ((fact : Types.fact), (reason : Librarian_effects.removal)) :: rest ->
+      let missing = match reason with
+        | Support_lost { missing } -> Some missing
+        | Dropped _ | Merged_into _ | Revised_into _ | Superseded_by _ | Retracted _ | Molted _ ->
+          None
+      in
+      match fact.basis with
+      | Observed _ -> if Option.is_some missing then Invalid else collect acc rest
+      | Derived rules ->
+        collect ({ id = Types.memory_id fact; rules; missing } :: acc) rest
+  in
+  collect [] removed
+;;
 
 let inspect (c : Librarian_log.commit) =
-  let rec collect losses = function
-    | [] -> Checked losses
-    | ((fact : Types.fact), (reason : Librarian_effects.removal)) :: rest ->
-      match reason with
-      | Support_lost { missing } ->
-        (match fact.basis with
-         | Observed _ -> Invalid
-         | Derived rules ->
-           let id = Types.memory_id fact in
-           collect ({ id; rules; missing } :: losses) rest)
-      | Dropped _ | Merged_into _ | Revised_into _ | Superseded_by _ | Retracted _ | Molted _ ->
-        collect losses rest
+  if command_matches c then withdrawals c.effects.removed else Invalid
+;;
+
+let fold_premises f acc { rules; _ } =
+  List.fold_left (fun acc (rule : Types.derivation) ->
+    List.fold_left f acc rule.premise_ids) acc rules
+;;
+
+(* Do not seed the queue with a conclusion we are trying to justify.
+   A direct retraction can itself be a derived fact in the same cycle.
+   Only inspect the referenced IDs, without scanning the whole stock. *)
+let grounded before removed =
+  let index = List.fold_left (fun map {id; rules; _} ->
+    Rules.add id (List.map (fun (r : Types.derivation) -> r.premise_ids) rules) map)
+      Rules.empty removed in
+  let seed acc key =
+    if Ids.mem key before && not (Rules.mem key index) then Ids.add key acc else acc
   in
-  if command_matches c then collect [] c.effects.removed else Invalid
+  let seeds = List.fold_left (fold_premises seed) Ids.empty removed in
+  let rules = Rules.fold (fun id options acc ->
+    List.fold_left (fun acc ps -> (id, ps) :: acc) acc options) index [] in
+  let order = ref [] in
+  let on_derived id = order := id :: !order in
+  let (_ : Ids.t) = Keeper_memory_support_queue.close ~seeds ~rules ~on_derived in
+  let alternatives key = Option.value ~default:[] (Rules.find_opt key index) in
+  Memory_support_laws.certify Ids.mem Ids.add alternatives seeds
+    (List.map (fun w -> w.id) removed) (List.rev !order)
 ;;
 
 let valid evidence ~before ~after =
   match evidence with
   | Invalid -> false
-  | Checked losses ->
+  | Checked [] -> true
+  | Checked removed ->
     List.for_all (fun { id; rules; missing } ->
-      let alternatives = List.map (fun (r : Types.derivation) -> r.premise_ids) rules in
-      let expected = Support.missing_premises_for after rules in
-      Memory_balance_laws.Support.justified (List.equal String.equal)
-        (fun key -> Ids.mem key before) (fun key -> Ids.mem key after)
-        id alternatives expected missing)
-      losses
+      match missing with
+      | None -> Ids.mem id before
+      | Some reported ->
+        let alternatives = List.map (fun (r : Types.derivation) -> r.premise_ids) rules in
+        let expected = Support.missing_premises_for after rules in
+        Memory_balance_laws.Support.justified (List.equal String.equal)
+          (fun key -> Ids.mem key before) (fun key -> Ids.mem key after)
+          id alternatives expected reported)
+      removed
+    && grounded before removed
 ;;
 
 type entry = { row : Row.t; evidence : t; starts_empty : bool }
@@ -121,7 +163,7 @@ let older_segment entries =
   check None (List.rev entries)
 ;;
 
-(* Without a loss of support there is no need to reconstruct an inventory
+(* Without a derived withdrawal there is no need to reconstruct an inventory
    here. The window reader independently checks the requested chain. *)
 let project ~current entries =
   let requires_stock item =

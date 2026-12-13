@@ -220,18 +220,50 @@ let test_fabricated_support_loss h =
   expect "answers cannot invalidate observations either" h [1; 2]
 ;;
 
+let test_unfounded_cycle h =
+  let base = Result.get_ok (Store.compact_log (reopen h) ~at:14500.) |> fst in
+  let id = Types.memory_id_of_claim "first observation" in
+  let after, removed = commit_write base 18100. (Direct.Retract {id; reason = "withdrawn"}) in
+  let _, later = commit after 21700. "third observation" in
+  let x, y = Types.memory_id absent, Types.memory_id_of_claim "another" in
+  let lost claim premise_ids =
+    let fact = { absent with claim; basis = Derived [{rule_id = "cycle"; premise_ids}] } in
+    fact, Masc.Librarian_effects.Support_lost {missing = List.sort String.compare premise_ids}
+  in
+  let exercise forged =
+    let effects = {removed.effects with removed = removed.effects.removed @ forged} in
+    write_log h.journal [Store.tail base; Committed {removed with effects}; Committed later];
+    expect "reconstructed IDs cannot justify their own loss" h [1; 2]
+  in
+  exercise [lost absent.claim [x]];
+  exercise [lost absent.claim [x; id]];
+  exercise [lost absent.claim [y]; lost "another" [x]]
+;;
+
+let add_derived store at claim rules =
+  let derivation i premise_ids : Types.derivation =
+    {rule_id = "alternative-" ^ string_of_int i; premise_ids} in
+  let basis = Types.Derived (List.mapi derivation rules) in
+  fst (commit_write store at (Direct.Remember {claim; category = Lesson; basis}))
+;;
+
+let test_rooted_cycle h =
+  let id = Types.memory_id_of_claim "first observation" in
+  let first = Types.memory_id_of_claim "rooted" and second = Types.memory_id_of_claim "child" in
+  let d = add_derived (reopen h) 14500. "rooted" [[first]; [second]; [id]] in
+  let e = add_derived d 18100. "child" [[first]] in
+  let base = Result.get_ok (Store.compact_log e ~at:21700.) |> fst in
+  let after, _ = commit_write base 25300. (Direct.Retract {id; reason = "gone"}) in
+  let _, _ = commit after 28900. "later" in
+  expect "an external observation grounded both facts" h [4; 1; 2]
+;;
+
 let test_alternative_support h =
   let a = Types.memory_id_of_claim "first observation" in
   let b = Types.memory_id_of_claim "second observation" in
   let x = Types.memory_id absent in
-  let add store at claim rules =
-    let derivation i premise_ids : Types.derivation =
-      {rule_id = "alternative-" ^ string_of_int i; premise_ids} in
-    let basis = Types.Derived (List.mapi derivation rules) in
-    fst (commit_write store at (Direct.Remember {claim; category = Lesson; basis}))
-  in
-  let d = add (reopen h) 14500. "alternative" [[x]; [a; b]] in
-  let e = add d 18100. "chain" [[Types.memory_id_of_claim "alternative"]] in
+  let d = add_derived (reopen h) 14500. "alternative" [[x]; [a; b]] in
+  let e = add_derived d 18100. "chain" [[Types.memory_id_of_claim "alternative"]] in
   let base = Result.get_ok (Store.compact_log e ~at:21700.) |> fst in
   let after, removed = commit_write base 25300. (Direct.Retract {id = b; reason = "gone"}) in
   let _, added = commit after 28900. "later" in
@@ -383,6 +415,8 @@ let () =
       ; case "different successor delta" test_contradictory_successor
       ; case "substitution and reobservation" test_replace
       ; case "support loss and zero" test_support_loss
+      ; case "unfounded cycles" test_unfounded_cycle
+      ; case "externally grounded cycles" test_rooted_cycle
       ; case "alternative and transitive support" test_alternative_support
       ; case "fabricated support loss" test_fabricated_support_loss
       ; case "wrong direct claim" test_wrong_direct

@@ -33,60 +33,16 @@ let missing_premises_for current_ids derivations =
 ;;
 
 let support_closure_ids facts =
-  let rules =
-    List.concat_map
-      (fun fact ->
-         match fact.basis with
-         | Observed _ -> []
-         | Derived derivations ->
-           List.map
-             (fun derivation -> memory_id fact, derivation.premise_ids)
-             derivations)
-      facts
-    |> Array.of_list
+  let seeds, rules =
+    List.fold_left (fun (seeds, rules) fact ->
+      let id = memory_id fact in
+      match fact.basis with
+      | Observed _ -> Set_util.StringSet.add id seeds, rules
+      | Derived derivations ->
+        seeds, List.fold_left (fun acc d -> (id, d.premise_ids) :: acc) rules derivations)
+      (Set_util.StringSet.empty, []) facts
   in
-  let remaining = Array.map (fun (_, premise_ids) -> List.length premise_ids) rules in
-  let dependents, _ =
-    Array.fold_left
-      (fun (dependents, rule_index) (_, premise_ids) ->
-         let dependents =
-           List.fold_left
-             (fun acc premise_id ->
-                let current =
-                  Identity_map.find_opt premise_id acc |> Option.value ~default:[]
-                in
-                Identity_map.add premise_id (rule_index :: current) acc)
-             dependents
-             premise_ids
-         in
-         dependents, rule_index + 1)
-      (Identity_map.empty, 0)
-      rules
-  in
-  let current = ref Set_util.StringSet.empty in
-  let pending = Queue.create () in
-  let activate identity =
-    if not (Set_util.StringSet.mem identity !current)
-    then (
-      current := Set_util.StringSet.add identity !current;
-      Queue.add identity pending)
-  in
-  List.iter
-    (fun fact ->
-       match fact.basis with
-       | Observed _ -> activate (memory_id fact)
-       | Derived _ -> ())
-    facts;
-  while not (Queue.is_empty pending) do
-    let identity = Queue.take pending in
-    Identity_map.find_opt identity dependents
-    |> Option.value ~default:[]
-    |> List.iter (fun rule_index ->
-      remaining.(rule_index) <- remaining.(rule_index) - 1;
-      if remaining.(rule_index) = 0
-      then activate (fst rules.(rule_index)))
-  done;
-  !current
+  Keeper_memory_support_queue.close ~seeds ~rules ~on_derived:ignore
 ;;
 
 let map_facts facts =

@@ -78,6 +78,25 @@ class RuntimeWithoutFFmpegTests(unittest.IsolatedAsyncioTestCase):
                         self.assertFalse((root / "bad.mp3").exists())
 
 
+class RuntimeMasteringTests(unittest.TestCase):
+    def test_runtime_rejects_a_partial_frame_before_mastering(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        synth = VoiceSynthesizer(root, dialogue_model=DialogueModel.RUNTIME, base_path=root, runtime_tts=True)
+        synth.ffmpeg = "ffmpeg"
+        frame = b"\xff\xf3\x84\xc0" + bytes(188)
+        dest = root / "partial.mp3"
+        with (
+            patch.object(synth, "_resolve_runtime_tts_bin", return_value="masc"),
+            patch("voice.subprocess.run", return_value=MagicMock(returncode=0, stdout=frame + frame[:-1])),
+            patch.object(synth, "_master_audio_bytes", return_value=frame) as master,
+        ):
+            self.assertFalse(synth._synth_runtime_tts_sync("guest", LINE, dest))
+            master.assert_not_called()
+            self.assertFalse(dest.exists())
+
+
 class DialogueTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -128,13 +147,60 @@ class DialogueTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(filename)
         self.assertEqual(list(self.audio.iterdir()), [])
 
+    async def test_flash_cools_down_after_empty_or_oversized_audio(self):
+        for data in (b"", MP3 + b"x"):
+            synth = self.renderer(DialogueModel.FLASH)
+            self.fallback.reset_mock()
+            with patch.object(voice, "MAX_MP3_BYTES", len(MP3)), \
+                    patch("voice.urllib.request.urlopen", side_effect=lambda *a, **kw: response(data)) as post:
+                for key in ("a", "b"):
+                    self.assertIsNone((await synth.synthesize("guest", LINE, key=key))[0])
+            post.assert_called_once()
+            self.assertEqual(self.fallback.call_count, 2)
+
+    def test_runtime_xing_crc_and_trailing_id3v1_preserve_complete_frames(self):
+        tag = b"TAG" + bytes(125)
+        for marker in (21, 23):
+            first = bytearray(MP3)
+            first[1] = 0xFA
+            first[marker:marker + 12] = b"Xing" + (2).to_bytes(4, "big") + len(MP3).to_bytes(4, "big")
+            audio = bytes(first)
+            self.assertAlmostEqual(voice._mp3_frame_duration(audio + tag, fixed=False), 2 * 1152 / 44100)
+            for corrupt in (audio[:-1] + tag, audio + tag[:-1], audio[:-417] + tag):
+                with self.assertRaises(ValueError):
+                    voice._mp3_frame_duration(corrupt, fixed=False)
+
+    async def test_question_and_reply_cannot_reuse_each_others_padding(self):
+        synth = self.renderer(DialogueModel.FLASH)
+        with patch("voice.urllib.request.urlopen", side_effect=[response(), response()]):
+            question, _ = await synth.synthesize("guest", LINE, timing=voice.SpeechTiming.QUESTION)
+            reply, _ = await synth.synthesize("guest", LINE, timing=voice.SpeechTiming.REPLY)
+        self.assertNotEqual(question, reply)
+        self.assertEqual((self.audio / question).read_bytes(), MP3)
+        self.assertEqual((self.audio / reply).read_bytes(), MP3)
+
+    async def test_short_reply_duration_uses_samples_on_render_and_cache_hit_without_ffprobe(self):
+        synth = self.renderer(DialogueModel.FLASH)
+        frames = MP3 * 18
+        with patch("voice.urllib.request.urlopen", return_value=response(frames)) as post:
+            for _ in range(2):
+                _, seconds = await synth.synthesize("guest", LINE, timing=voice.SpeechTiming.REPLY)
+                self.assertAlmostEqual(seconds, 54 * 1152 / 44100)
+        post.assert_called_once()
+
     def test_declared_stream_length_detects_eof_between_complete_frames(self):
         # A mono Info frame declares its total byte count including the Info frame.
         stream = MP3[:21] + b"Info" + (2).to_bytes(4, "big") + len(MP3).to_bytes(4, "big") + MP3[33:]
         tagged = b"ID3\x04\0\0\0\0\0\x02ok" + stream
-        self.assertEqual(voice._check_dialogue_mp3(tagged), tagged)
+        self.assertAlmostEqual(voice._mp3_frame_duration(tagged), 2 * 1152 / 44100)
         with self.assertRaises(ValueError):
-            voice._check_dialogue_mp3(tagged[:-417])
+            voice._mp3_frame_duration(tagged[:-417])
+
+    def test_frame_count_only_xing_detects_missing_whole_frame(self):
+        sample = MP3[:21] + b"Xing" + (1).to_bytes(4, "big") + (2).to_bytes(4, "big") + MP3[33:]
+        self.assertAlmostEqual(voice._mp3_frame_duration(sample), 2 * 1152 / 44100)
+        with self.assertRaises(ValueError):
+            voice._mp3_frame_duration(sample[:-417])
 
     @unittest.skipUnless(aiohttp, "aiohttp unavailable")
     async def test_turbo_one_utterance_commits_audio_only_after_final(self):

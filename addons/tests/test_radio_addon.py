@@ -42,7 +42,7 @@ import radio_mcp
 from search import TrackSearcher
 from stdio_fixture import run_stdio
 from store import RadioStore
-from voice import VoiceSynthesizer
+from voice import SpeechTiming, VoiceSynthesizer
 from worker import OPERATOR_ONLY_TOOLS, READ_TOOLS, RadioWorker
 
 
@@ -99,10 +99,13 @@ class FakeVoice(VoiceSynthesizer):
     def __init__(self, audio_dir: Path, *, on_before_finish=None):
         super().__init__(audio_dir)
         self.calls: list[tuple[str, str]] = []
+        self.timings: list[SpeechTiming] = []
         self.on_before_finish = on_before_finish
 
-    async def synthesize(self, speaker: str, words: str, *, key: str = "", language: str = "ko") -> tuple[str | None, float]:
+    async def synthesize(self, speaker: str, words: str, *, key: str = "", language: str = "ko",
+                         timing: SpeechTiming = SpeechTiming.NORMAL) -> tuple[str | None, float]:
         self.calls.append((speaker, words))
+        self.timings.append(timing)
         fname = f"fake_{len(self.calls)}_{os.urandom(4).hex()}.mp3"
         p = self.audio_dir / fname
         p.write_bytes(b"ID3FAKEAUDIO")
@@ -637,6 +640,38 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.finish_current())["id"], song)
         self.assertIsNone(self.store.next_queued("main"))
 
+    async def test_question_queued_during_a_song_keeps_its_reply_window(self):
+        await self.air.play_track(actor="host-a", channel="main", track_id=self.track["id"])
+        self.now += 1
+        turn = await self.ask_before_music()
+        ask_id = turn["panel_ask"]["ask_id"]
+        self.now += self.config.station.panel_ask_timeout_seconds + 1
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment("main")["kind"], SegmentKind.TRACK)
+        self.assertEqual(self.store.get_panel_ask(ask_id)["state"], AskState.OPEN)
+        self.assertEqual((await self.finish_current())["id"], turn["voice_segment"]["id"])
+        self.now += 1
+        reply = await self.answer_panel(turn)
+        self.assertEqual((await self.finish_current())["id"], reply["id"])
+        self.assertEqual((await self.finish_current())["id"], turn["track_segment"]["id"])
+
+    async def test_expiry_of_started_cancelled_and_legacy_questions(self):
+        def ask(segment=None):
+            return self.store.create_panel_ask(
+                channel="main", host="host-a", guest="guest-c", prompt="Any thoughts?",
+                ask_segment_id=segment["id"] if segment else None, now=self.now,
+            )["id"]
+
+        first = self.store.enqueue_segment(kind=SegmentKind.VOICE, duration=6, now=self.now)
+        second = self.store.enqueue_segment(kind=SegmentKind.VOICE, duration=6, now=self.now)
+        spoken, cancelled, legacy = ask(first), ask(second), ask()
+        self.store.start_segment(first["id"], self.now + 20)
+        self.store.cancel_queued("main")
+        expired = self.store.expire_stale_panel_asks("main", self.now, now=self.now + 120)
+        self.assertEqual({a["id"] for a in expired}, {cancelled, legacy})
+        expired = self.store.expire_stale_panel_asks("main", self.now + 20, now=self.now + 140)
+        self.assertEqual([a["id"] for a in expired], [spoken])
+
     async def test_dialogue_voice_follows_thread_and_requires_consent(self):
         dialogue = FakeVoice(self.store.audio_dir)
         self.air.dialogue_voice = dialogue
@@ -651,7 +686,17 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
         await self.air.speak(actor="host-a", text="Regular show.", consent=True, channel="main")
         self.assertEqual([actor for actor, _ in dialogue.calls], ["host-a", "guest-c", "host-a"])
         self.assertEqual(dialogue.calls[1][1], "I hear the bass.")
+        self.assertEqual(dialogue.timings, [SpeechTiming.QUESTION, SpeechTiming.REPLY, SpeechTiming.NORMAL])
         self.assertEqual(self.voice.calls, [("host-a", "Regular show.")])
+
+    async def test_reply_after_the_song_starts_keeps_full_lead_in(self):
+        dialogue = FakeVoice(self.store.audio_dir)
+        self.air.dialogue_voice = dialogue
+        turn = await self.ask_before_music()
+        await self.finish_current()
+        await self.answer_panel(turn)
+        self.assertEqual(dialogue.timings, [SpeechTiming.QUESTION, SpeechTiming.NORMAL])
+        self.assertEqual(self.store.current_segment("main")["id"], turn["track_segment"]["id"])
 
     async def test_failed_dialogue_render_never_confirms_a_silent_turn(self):
         self.air.dialogue_voice = FakeVoice(self.store.audio_dir)

@@ -1278,17 +1278,20 @@ class RadioStore:
         *,
         now: float | None = None,
     ) -> list[dict]:
-        """Expire unanswered OPEN panel asks older than cutoff_ts so a silent guest never deadlocks air."""
+        """Count the reply window from playout. Only a still-queued question can wait indefinitely."""
         cid = slug(channel_id, "channel")
         ts = time.time() if now is None else now
         with self.transaction():
             rows = self.db.execute(
                 """
-                SELECT * FROM panel_asks
-                WHERE channel = ? AND state = ? AND created_at <= ?
-                ORDER BY created_at ASC
+                SELECT a.* FROM panel_asks AS a
+                LEFT JOIN segments AS s ON s.id = a.ask_segment_id AND s.channel = a.channel
+                WHERE a.channel = ? AND a.state = ?
+                  AND (s.id IS NULL OR s.status != ?)
+                  AND COALESCE(s.started_at, a.created_at) <= ?
+                ORDER BY a.created_at ASC
                 """,
-                (cid, AskState.OPEN.value, float(cutoff_ts)),
+                (cid, AskState.OPEN.value, SegmentStatus.QUEUED.value, float(cutoff_ts)),
             ).fetchall()
             if not rows:
                 return []

@@ -54,7 +54,7 @@ from models import (
 from search import YOUTUBE_CACHE_TTL
 from standby import Standby
 from store import RadioStore
-from voice import VoiceSynthesizer
+from voice import SpeechTiming, VoiceSynthesizer
 
 LOG = logging.getLogger("radio.air")
 
@@ -255,7 +255,7 @@ class AirEngine:
         self.config = config
         self.voice = voice
         self.search = search
-        self.dialogue_voice = dialogue_voice if dialogue_voice is not None else voice
+        self.dialogue_voice = dialogue_voice
         self.local = local_playback or LocalPlayback(enabled=False)
         self._local_channel_override = local_channel
         self.wired_outputs: set[str] = set(wired_outputs or set())
@@ -1102,8 +1102,13 @@ class AirEngine:
 
         # Only the broadcast clock schedules lookups for committed segments.
         audio_key = f"speak:{ch.id}:{speaker}:{ts}:{os.urandom(6).hex()}"
-        synth = self.dialogue_voice if effective_thread_id is not None else self.voice
-        audio_file, dur = await synth.synthesize(speaker, words, key=audio_key, language=st.language)
+        if self.dialogue_voice and effective_thread_id is not None:
+            audio_file, dur = await self.dialogue_voice.synthesize(
+                speaker, words, key=audio_key, language=st.language,
+                timing=SpeechTiming.QUESTION if clean_guest else SpeechTiming.NORMAL,
+            )
+        else:
+            audio_file, dur = await self.voice.synthesize(speaker, words, key=audio_key, language=st.language)
         post_ts = float(self.clock()) if now is None else now
 
         created_ask = None
@@ -1388,7 +1393,18 @@ class AirEngine:
                 raise ValueError(f"'{clean_callout}' is not an available co-panelist on channel '{ch_id}'")
 
         audio_key = f"panel-reply:{aid}:{os.urandom(8).hex()}"
-        audio_file, dur = await self.dialogue_voice.synthesize(speaker, words, key=audio_key, language=st.language)
+        if self.dialogue_voice:
+            question = self.store.get_segment(ask["ask_segment_id"]) if ask.get("ask_segment_id") else None
+            adjacent = question and (
+                question["status"] == SegmentStatus.QUEUED
+                or (question["status"] == SegmentStatus.PLAYING and (question["ends_at"] or 0) > ts)
+            )
+            audio_file, dur = await self.dialogue_voice.synthesize(
+                speaker, words, key=audio_key, language=st.language,
+                timing=SpeechTiming.REPLY if adjacent else SpeechTiming.NORMAL,
+            )
+        else:
+            audio_file, dur = await self.voice.synthesize(speaker, words, key=audio_key, language=st.language)
         post_ts = float(self.clock()) if now is None else now
 
         try:

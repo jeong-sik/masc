@@ -231,6 +231,13 @@ on the returned `thread_id`, and attach the song to the closing line. Each
 guest still decides whether to reply. A reply ready by the question's end
 can follow it directly even when the host has already cued the song.
 
+With a dedicated dialogue model and FFmpeg, the station adds a 120 ms
+tail to a question and a 300 ms lead to a reply that starts rendering
+while its question is queued or playing. The question keeps its full
+lead and the reply keeps its full tail. Later replies, closing lines
+and ordinary song introductions get the normal padding. The provider's
+own pauses, playout clock and network also affect the audible gap.
+
 Inspect the shipped Patchbay preset template (`11 · 방송국 운영`) with this command.
 
 ```bash

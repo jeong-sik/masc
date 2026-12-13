@@ -132,6 +132,47 @@ test("catch up from the first syllable only when the spoken tail still fits", as
   }
 });
 
+test("a short panel reply survives a delayed decode only on a recoverable live handoff", async () => {
+  for (const scenario of ["handoff", "after song", "after spot", "right only", "right first", "late join", "resync",
+                          "non-panel", "tail occupied", "expired"]) {
+    const { radio, starts, decodes, advance } = receiver();
+    const reply = {
+      ...voice(1.4, 0.15), id: "reply", audio_url: "/voice/guest_reply01.mp3", is_panel: scenario !== "non-panel",
+      remaining: scenario === "expired" ? 0.3 : 1.25,
+    };
+    if (scenario === "after song") {
+      radio.sync({ state: "live", playing: song(20) });
+    } else if (scenario === "resync") {
+      // Force the same segment while its original audio is still loading.
+      // Once decoded, a repeated URL would use the receiver's cached buffer.
+      radio.sync({ state: "live", playing: reply });
+    } else if (scenario !== "late join") {
+      const intro = scenario === "after spot" ? { ...voice(8, 0), kind: "spot" } : voice(8, 0);
+      radio.sync({ state: "live", playing: intro });
+      await flush();
+      decodes.shift()(speech(8));
+      await flush();
+      starts.length = 0;
+    }
+    radio.sync({ state: "live", playing: reply }, 0, { force: scenario === "resync" });
+    await flush();
+    advance(0.4);
+    const line = new Float32Array(1400).fill(0.2, 300, 480);
+    const first = scenario === "right only" ? new Float32Array(1400)
+      : scenario === "right first" ? new Float32Array(1400).fill(0.2, 510, 540) : line;
+    const other = scenario === "tail occupied" ? new Float32Array(1400).fill(0.2, 1150) : line;
+    decodes.shift()({
+      duration: 1.4, sampleRate: 1000, numberOfChannels: 2, getChannelData: ch => ch ? other : first,
+    });
+    await flush();
+    if (scenario === "expired") assert.deepEqual(starts, []);
+    else if (["handoff", "after song", "after spot", "right only", "right first"].includes(scenario)) {
+      assert.ok(starts[0].offset <= 0.3, "keep the full reply before the silence");
+      assert.deepEqual(starts[0].rates, [], "no speed change needed");
+    } else assert.equal(starts[0].offset, 0.55, scenario);
+  }
+});
+
 const track = (id, details) => ({
   state: "live", playing: { id, kind: "track", elapsed: 2, duration: 120, track: details },
 });

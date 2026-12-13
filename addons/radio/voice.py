@@ -50,7 +50,15 @@ class DialogueModel(StrEnum):
     TURBO = "eleven_v4_turbo"
 
 
-def _layer3_frame_bytes(audio: bytes, pos: int, *, fixed: bool) -> int:
+class SpeechTiming(StrEnum):
+    """Synthetic silence only. Preserve the provider's entire recording."""
+
+    NORMAL = "adelay=1000:all=1,apad=pad_dur=0.9"
+    QUESTION = "adelay=1000:all=1,apad=pad_dur=0.12"
+    REPLY = "adelay=300:all=1,apad=pad_dur=0.9"
+
+
+def _layer3_frame(audio: bytes, pos: int, *, fixed: bool) -> tuple[int, float]:
     """Read an MPEG 1, 2 or 2.5 Layer III frame header, including VBR runtime audio."""
     if pos + 4 > len(audio) or audio[pos] != 0xFF or audio[pos + 1] & 0xE6 != 0xE2:
         raise ValueError("Invalid dialogue frame")
@@ -65,13 +73,14 @@ def _layer3_frame_bytes(audio: bytes, pos: int, *, fixed: bool) -> int:
     hz = (44100, 48000, 32000)[sample]
     if version == 3:
         kbps = (32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320)[rate - 1]
-        return 144000 * kbps // hz + padding
+        return 144000 * kbps // hz + padding, 1152 / hz
     kbps = (8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160)[rate - 1]
-    return 72000 * kbps // (hz // (2 if version == 2 else 4)) + padding
+    hz //= 2 if version == 2 else 4
+    return 72000 * kbps // hz + padding, 576 / hz
 
 
-def _check_dialogue_mp3(audio: bytes, *, fixed: bool = True) -> bytes:
-    """Reject incomplete streams before mastering, including a short final read."""
+def _mp3_frame_duration(audio: bytes, *, fixed: bool = True) -> float:
+    """Sum the complete audio frames, rejecting truncated encodings before mastering."""
     start = 0
     if audio.startswith(b"ID3"):
         if len(audio) < 10 or any(b & 0x80 for b in audio[6:10]):
@@ -81,26 +90,50 @@ def _check_dialogue_mp3(audio: bytes, *, fixed: bool = True) -> bytes:
         start += 10
         if audio[3] == 4 and audio[5] & 0x10:
             start += 10  # Optional ID3v2.4 footer
-    pos = start + _layer3_frame_bytes(audio, start, fixed=fixed)
+    size, seconds = _layer3_frame(audio, start, fixed=fixed)
+    pos = start + size
     # Some encoders declare the full stream size before the first audio frame.
     mono = audio[start + 3] >> 6 == 3
     mpeg1 = audio[start + 1] & 0x18 == 0x18
     side_info = (17 if mono else 32) if mpeg1 else (9 if mono else 17)
     info = start + 4 + side_info
+    # CRC-protected files can place the tag two bytes later. Some encoders
+    # still write it at the unprotected offset.
+    if not audio[start + 1] & 1 and audio[info + 2:info + 6] in (b"Info", b"Xing"):
+        info += 2
+    declared_bytes = declared_frames = 0
+    frames = 1
     if audio[info:info + 4] in (b"Info", b"Xing"):
+        frames = 0
+        seconds = 0.0
+        if info + 8 > pos:
+            raise ValueError("Invalid dialogue metadata")
         flags = int.from_bytes(audio[info + 4:info + 8], "big")
+        offset = info + 8
+        if flags & 1:
+            if offset + 4 > pos:
+                raise ValueError("Invalid dialogue metadata")
+            declared_frames = int.from_bytes(audio[offset:offset + 4], "big")
+            offset += 4
         if flags & 2:
-            offset = info + (12 if flags & 1 else 8)
-            declared = int.from_bytes(audio[offset:offset + 4], "big")
-            if declared and declared != len(audio) - start:
-                raise ValueError("Incomplete dialogue stream")
-        if len(audio) <= pos:
-            raise ValueError("Missing dialogue frames after metadata")
+            if offset + 4 > pos:
+                raise ValueError("Invalid dialogue metadata")
+            declared_bytes = int.from_bytes(audio[offset:offset + 4], "big")
     while pos < len(audio):
-        pos += _layer3_frame_bytes(audio, pos, fixed=fixed)
-    if pos != len(audio):
+        # ID3v1 is exactly 128 bytes and must start at a frame boundary.
+        if len(audio) - pos == 128 and audio.startswith(b"TAG", pos):
+            break
+        size, duration = _layer3_frame(audio, pos, fixed=fixed)
+        pos += size
+        seconds += duration
+        frames += 1
+    if pos > len(audio):
         raise ValueError("Truncated dialogue frame")
-    return audio
+    if not frames or (declared_frames and declared_frames != frames) or (
+        declared_bytes and declared_bytes != pos - start
+    ):
+        raise ValueError("Incomplete dialogue stream")
+    return seconds
 
 
 async def _turbo_dialogue(api_key: str, voice_id: str, words: str) -> bytes:
@@ -137,13 +170,15 @@ async def _turbo_dialogue(api_key: str, voice_id: str, words: str) -> bytes:
                         if len(audio) > MAX_MP3_BYTES:
                             raise ValueError("Oversized dialogue audio")
                     if frame.get("is_final") is True:
-                        return _check_dialogue_mp3(bytes(audio))
+                        result = bytes(audio)
+                        _mp3_frame_duration(result)
+                        return result
     except aiohttp.ClientError as exc:
         raise OSError("Dialogue connection failed") from exc
     raise ValueError("Incomplete dialogue audio")
 
 
-def _probe_mp3_duration(ffprobe: str | None, path: Path) -> float:
+def _probe_mp3_duration(ffprobe: str | None, path: Path, *, dialogue: bool = False) -> float:
     if ffprobe:
         try:
             proc = subprocess.run(
@@ -161,6 +196,11 @@ def _probe_mp3_duration(ffprobe: str | None, path: Path) -> float:
             pass
     try:
         size = path.stat().st_size
+        if dialogue and size <= MAX_MP3_BYTES:
+            try:
+                return _mp3_frame_duration(path.read_bytes(), fixed=False)
+            except ValueError:
+                pass
         # Fallback estimate assuming ~96kbps (~12 KB/s)
         return max(2.0, min(180.0, size / 12000.0))
     except OSError:
@@ -280,10 +320,11 @@ class VoiceSynthesizer:
         raw: bytes,
         suffix: str,
         *,
+        timing: SpeechTiming = SpeechTiming.NORMAL,
         spot_kind: str | None = None,
         spot_mood: str | None = None,
     ) -> bytes:
-        """Master voice audio with 1.0s/0.9s padding, or full CM jingle + ducked BGM mix for spots."""
+        """Pad speech for the transition, or master a full jingle and ducked BGM for spots."""
         strict = self.dialogue_model is not None and not spot_kind
         if strict and len(raw) < 64:
             raise ValueError("Empty dialogue input")
@@ -316,7 +357,7 @@ class VoiceSynthesizer:
                     [
                         self.ffmpeg, "-y", "-v", "error", "-nostdin",
                         *(["-xerror"] if strict else []), "-i", str(src),
-                        "-af", "adelay=1000:all=1,apad=pad_dur=0.9",
+                        "-af", timing.value,
                         "-ar", "44100", "-codec:a", "libmp3lame", "-b:a", "128k", str(out),
                     ],
                     capture_output=True, timeout=20, check=False,
@@ -396,6 +437,7 @@ class VoiceSynthesizer:
         dest: Path,
         language: str,
         *,
+        timing: SpeechTiming = SpeechTiming.NORMAL,
         spot_kind: str | None = None,
         spot_mood: str | None = None,
     ) -> bool:
@@ -413,7 +455,7 @@ class VoiceSynthesizer:
             try:
                 # The synchronous provider chain runs in a worker thread.
                 data = asyncio.run(_turbo_dialogue(api_key, vid, words))
-                _atomic_write_mp3(dest, self._master_audio_bytes(data, ".mp3"))
+                _atomic_write_mp3(dest, self._master_audio_bytes(data, ".mp3", timing=timing))
                 return True
             except (ImportError, OSError, ValueError) as exc:
                 self._cooldown_until = time.time() + _parse_retry_after(None)
@@ -458,16 +500,18 @@ class VoiceSynthesizer:
                     return False
                 data = resp.read(MAX_MP3_BYTES + 1)
                 if not data or len(data) > MAX_MP3_BYTES:
+                    if flash:
+                        raise ValueError("Empty or oversized dialogue audio")
                     LOG.warning("ElevenLabs returned empty or oversized audio (%d bytes)", len(data))
                     return False
                 if flash:
                     declared = resp.headers.get("Content-Length")
                     if declared is not None and int(declared) != len(data):
                         raise ValueError("Incomplete dialogue audio")
-                    _check_dialogue_mp3(data)
+                    _mp3_frame_duration(data)
                 _atomic_write_mp3(
                     dest,
-                    self._master_audio_bytes(data, ".mp3", spot_kind=spot_kind, spot_mood=spot_mood),
+                    self._master_audio_bytes(data, ".mp3", timing=timing, spot_kind=spot_kind, spot_mood=spot_mood),
                 )
                 return True
         except urllib.error.HTTPError as exc:
@@ -498,6 +542,7 @@ class VoiceSynthesizer:
         words: str,
         dest: Path,
         *,
+        timing: SpeechTiming = SpeechTiming.NORMAL,
         spot_kind: str | None = None,
         spot_mood: str | None = None,
     ) -> bool:
@@ -520,11 +565,11 @@ class VoiceSynthesizer:
             if proc.returncode != 0 or not proc.stdout or len(proc.stdout) > MAX_MP3_BYTES:
                 self._runtime_cooldown_until = time.time() + 60.0
                 return False
-            if self.dialogue_model is not None and not spot_kind and not self.ffmpeg:
-                _check_dialogue_mp3(proc.stdout, fixed=False)
+            if self.dialogue_model is not None and not spot_kind:
+                _mp3_frame_duration(proc.stdout, fixed=False)
             _atomic_write_mp3(
                 dest,
-                self._master_audio_bytes(proc.stdout, ".mp3", spot_kind=spot_kind, spot_mood=spot_mood),
+                self._master_audio_bytes(proc.stdout, ".mp3", timing=timing, spot_kind=spot_kind, spot_mood=spot_mood),
             )
             return True
         except (OSError, subprocess.SubprocessError, ValueError) as exc:
@@ -539,6 +584,7 @@ class VoiceSynthesizer:
         dest: Path,
         language: str,
         *,
+        timing: SpeechTiming = SpeechTiming.NORMAL,
         spot_kind: str | None = None,
         spot_mood: str | None = None,
     ) -> bool:
@@ -590,7 +636,7 @@ class VoiceSynthesizer:
                 enc = subprocess.run(
                     [
                         self.ffmpeg, "-y", "-v", "error", "-nostdin", "-i", str(wav_path),
-                        "-af", "adelay=1000:all=1,apad=pad_dur=0.9",
+                        "-af", timing.value,
                         "-ar", "44100", "-codec:a", "libmp3lame", "-b:a", "128k", str(mp3_tmp),
                     ],
                     capture_output=True, timeout=20, check=False,
@@ -608,6 +654,7 @@ class VoiceSynthesizer:
         words: str,
         dest: Path,
         *,
+        timing: SpeechTiming = SpeechTiming.NORMAL,
         spot_kind: str | None = None,
         spot_mood: str | None = None,
     ) -> bool:
@@ -647,7 +694,7 @@ class VoiceSynthesizer:
                 enc = subprocess.run(
                     [
                         self.ffmpeg, "-y", "-v", "error", "-nostdin", "-i", str(aiff_path),
-                        "-af", "adelay=1000:all=1,apad=pad_dur=0.9",
+                        "-af", timing.value,
                         "-ar", "44100", "-codec:a", "libmp3lame", "-b:a", "128k", str(mp3_tmp),
                     ],
                     capture_output=True, timeout=20, check=False,
@@ -667,6 +714,7 @@ class VoiceSynthesizer:
         key: str,
         language: str,
         *,
+        timing: SpeechTiming = SpeechTiming.NORMAL,
         spot_kind: str | None = None,
         spot_mood: str | None = None,
     ) -> tuple[str | None, float]:
@@ -677,8 +725,9 @@ class VoiceSynthesizer:
         elif self.dialogue_model is not None:
             resolved_kind = None
             resolved_mood = None
-            filename = f"{identity('radio-dialogue-v1', self.dialogue_model, speaker, key, words, language)}.mp3"
+            filename = f"{identity('radio-dialogue-v1', self.dialogue_model, timing, speaker, key, words, language)}.mp3"
         else:
+            timing = SpeechTiming.NORMAL
             resolved_kind = None
             resolved_mood = None
             filename = f"{identity('radio-voice-v2', speaker, key, words)}.mp3"
@@ -688,23 +737,24 @@ class VoiceSynthesizer:
                 os.utime(dest, None)
             except OSError:
                 pass
-            return filename, _probe_mp3_duration(self.ffprobe, dest)
+            return filename, _probe_mp3_duration(self.ffprobe, dest, dialogue=self.dialogue_model is not None)
+        options = dict(timing=timing, spot_kind=resolved_kind, spot_mood=resolved_mood)
         for backend in (
             lambda: self._synth_elevenlabs_sync(
-                speaker, words, dest, language, spot_kind=resolved_kind, spot_mood=resolved_mood,
+                speaker, words, dest, language, **options,
             ),
             lambda: self._synth_runtime_tts_sync(
-                speaker, words, dest, spot_kind=resolved_kind, spot_mood=resolved_mood,
+                speaker, words, dest, **options,
             ),
             lambda: self._synth_supertonic_sync(
-                speaker, words, dest, language, spot_kind=resolved_kind, spot_mood=resolved_mood,
+                speaker, words, dest, language, **options,
             ),
             lambda: self._synth_macos_say_sync(
-                words, dest, spot_kind=resolved_kind, spot_mood=resolved_mood,
+                words, dest, **options,
             ),
         ):
             if backend():
-                return filename, _probe_mp3_duration(self.ffprobe, dest)
+                return filename, _probe_mp3_duration(self.ffprobe, dest, dialogue=self.dialogue_model is not None)
         return None, max(3.0, min(60.0, len(words) / 8.5))
 
     async def synthesize(
@@ -714,8 +764,9 @@ class VoiceSynthesizer:
         *,
         key: str = "",
         language: str = "ko",
+        timing: SpeechTiming = SpeechTiming.NORMAL,
     ) -> tuple[str | None, float]:
-        return await asyncio.to_thread(self._synthesize_sync, speaker, words, key, language)
+        return await asyncio.to_thread(self._synthesize_sync, speaker, words, key, language, timing=timing)
 
     async def synthesize_spot(
         self,

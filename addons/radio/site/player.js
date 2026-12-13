@@ -1803,7 +1803,7 @@
 
       if (!force && seg.id === activeSegId && stageYtKey === activeStageYtId && desiredDeckKey === activeDeckKey) return;
 
-      const panelHandoff = seg.is_panel === true && activeKind === "voice"
+      const panelHandoff = seg.is_panel === true && (activeKind === "voice" || activeKind === "track")
         && activeSegId !== null && seg.id !== activeSegId;
       seq += 1;
       const mySeq = seq;

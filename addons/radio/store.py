@@ -122,7 +122,8 @@ CREATE TABLE IF NOT EXISTS tracks (
     added_by TEXT,
     added_at REAL NOT NULL
 );
-CREATE INDEX IF NOT EXISTS idx_tracks_source ON tracks(source);
+CREATE INDEX IF NOT EXISTS idx_tracks_added ON tracks(added_at DESC);
+CREATE INDEX IF NOT EXISTS idx_tracks_source_added ON tracks(source, added_at DESC);
 
 CREATE TABLE IF NOT EXISTS segments (
     id TEXT PRIMARY KEY,
@@ -143,10 +144,18 @@ CREATE TABLE IF NOT EXISTS segments (
     ends_at REAL
 );
 CREATE INDEX IF NOT EXISTS idx_segments_channel_status ON segments(channel, status, created_at, id);
-CREATE INDEX IF NOT EXISTS idx_segments_channel_track ON segments(channel, track_id, started_at);
 CREATE INDEX IF NOT EXISTS idx_segments_channel_kind_started
     ON segments(channel, kind, started_at DESC, id DESC)
     WHERE started_at IS NOT NULL AND TRIM(COALESCE(text, '')) != '';
+-- Keep station-wide counts and audio cleanup proportional to active playout.
+CREATE INDEX IF NOT EXISTS idx_segments_active ON segments(status)
+    WHERE status = 'queued' OR status = 'playing';
+-- Equal channel keys are ordered by rowid, including insertions with an older clock.
+CREATE INDEX IF NOT EXISTS idx_segments_channel ON segments(channel);
+CREATE INDEX IF NOT EXISTS idx_segments_recent_status
+    ON segments(channel, COALESCE(started_at, created_at) DESC, status);
+CREATE INDEX IF NOT EXISTS idx_segments_airtime ON segments(channel, kind, started_at DESC)
+    WHERE started_at IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_segments_thread ON segments(thread_id, created_at);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_segments_one_playing ON segments(channel) WHERE status = 'playing';
 
@@ -912,12 +921,17 @@ class RadioStore:
 
     def playout_identity(self, channel: str) -> list[tuple]:
         """Include the full queue and last insertion, even when the queue drains."""
+        # Look up both sets of rowids separately. IN includes an active last
+        # insertion only once, without walking finished history on every check.
         rows = self.db.execute(
-            """SELECT id, status, started_at, ends_at FROM segments WHERE channel = ?
-               AND (status IN ('playing', 'queued') OR rowid = (
-                   SELECT MAX(rowid) FROM segments WHERE channel = ?))
+            """SELECT id, status, started_at, ends_at FROM segments
+               WHERE rowid IN (
+                   SELECT rowid FROM segments WHERE channel = ?1 AND status IN ('playing', 'queued')
+                   UNION ALL
+                   SELECT MAX(rowid) FROM segments WHERE channel = ?1
+               )
                ORDER BY created_at, id""",
-            (channel, channel),
+            (channel,),
         )
         return [tuple(row) for row in rows]
 
@@ -1003,12 +1017,13 @@ class RadioStore:
     def playlist(self, channel: str = "main", *, limit: int = 40, before: float | None = None) -> list[dict]:
         cid = slug(channel, "channel")
         lim = max(1, min(int(limit), 100))
+        # Keep the previous channel/track index order when airtimes tie.
         if before is not None:
             rows = self.db.execute(
                 """
                 SELECT * FROM segments
                 WHERE channel = ? AND kind = ? AND started_at IS NOT NULL AND started_at < ?
-                ORDER BY started_at DESC LIMIT ?
+                ORDER BY started_at DESC, track_id, rowid LIMIT ?
                 """,
                 (cid, SegmentKind.TRACK.value, before, lim),
             ).fetchall()
@@ -1017,7 +1032,7 @@ class RadioStore:
                 """
                 SELECT * FROM segments
                 WHERE channel = ? AND kind = ? AND started_at IS NOT NULL
-                ORDER BY started_at DESC LIMIT ?
+                ORDER BY started_at DESC, track_id, rowid LIMIT ?
                 """,
                 (cid, SegmentKind.TRACK.value, lim),
             ).fetchall()
@@ -1064,11 +1079,13 @@ class RadioStore:
 
     def recent_segments(self, channel: str = "main", limit: int = 10) -> list[dict]:
         cid = slug(channel, "channel")
+        # History and handover used to visit equal airtimes in channel/status
+        # index order. Keep that order even when SQLite uses a time index.
         rows = self.db.execute(
             """
             SELECT * FROM segments
             WHERE channel = ? AND status IN (?, ?, ?)
-            ORDER BY COALESCE(started_at, created_at) DESC LIMIT ?
+            ORDER BY COALESCE(started_at, created_at) DESC, status, created_at, id LIMIT ?
             """,
             (
                 cid,
@@ -1083,14 +1100,18 @@ class RadioStore:
     def recently_played_track_ids(self, channel: str = "main", *, hours: float = 12.0, now: float | None = None) -> set[str]:
         cid = slug(channel, "channel")
         cutoff = (time.time() if now is None else now) - hours * 3600.0
+        # The queue has no time limit. Read it independently of the recent
+        # airtime range and let the result set deduplicate overlapping tracks.
         rows = self.db.execute(
             """
-            SELECT DISTINCT track_id FROM segments
-            WHERE channel = ? AND kind = ? AND track_id IS NOT NULL
-              AND (status IN (?, ?) OR (started_at IS NOT NULL AND started_at >= ?))
+            SELECT track_id FROM segments
+            WHERE channel = ?1 AND kind = ?2 AND status IN (?3, ?4)
+            UNION ALL
+            SELECT track_id FROM segments
+            WHERE channel = ?1 AND kind = ?2 AND started_at >= ?5
             """,
             (cid, SegmentKind.TRACK.value, SegmentStatus.QUEUED.value, SegmentStatus.PLAYING.value, cutoff),
-        ).fetchall()
+        )
         return {r["track_id"] for r in rows if r["track_id"]}
 
     def count_segments(self, status: SegmentStatus, channel: str | None = None) -> int:
@@ -1763,7 +1784,7 @@ class RadioStore:
             """
             SELECT speaker, speaker_name, text, started_at FROM segments
             WHERE channel = ? AND kind = ? AND status IN (?, ?) AND started_at < ?
-            ORDER BY started_at DESC LIMIT 1
+            ORDER BY started_at DESC, status, created_at, id LIMIT 1
             """,
             (cid, SegmentKind.VOICE.value, SegmentStatus.FINISHED.value, SegmentStatus.PLAYING.value, before_ts),
         ).fetchone()
@@ -1771,7 +1792,7 @@ class RadioStore:
             """
             SELECT title, started_at FROM segments
             WHERE channel = ? AND kind = ? AND status IN (?, ?) AND started_at < ?
-            ORDER BY started_at DESC LIMIT 1
+            ORDER BY started_at DESC, status, created_at, id LIMIT 1
             """,
             (cid, SegmentKind.TRACK.value, SegmentStatus.FINISHED.value, SegmentStatus.PLAYING.value, before_ts),
         ).fetchone()
@@ -2163,9 +2184,9 @@ class RadioStore:
                              *, protected: set[str] | None = None) -> int:
         ts = time.time() if now is None else now
         active_rows = self.db.execute(
-            "SELECT DISTINCT audio_file FROM segments WHERE audio_file IS NOT NULL AND status IN (?, ?)",
-            (SegmentStatus.QUEUED.value, SegmentStatus.PLAYING.value),
-        ).fetchall()
+            """SELECT audio_file FROM segments WHERE audio_file IS NOT NULL
+               AND (status = 'queued' OR status = 'playing')"""
+        )
         active_names = {r["audio_file"] for r in active_rows if r["audio_file"]}
         if protected:
             active_names.update(protected)

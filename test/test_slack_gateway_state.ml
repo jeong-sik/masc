@@ -1434,6 +1434,278 @@ let test_context_cache_lru_eviction_and_bounds () =
   check (list string) "cleared cache returns []" []
     (fmt (Slack_context_cache.lookup cache ~app ~team_id:(Some "T1") ~user_id:"U1"))
 
+let test_slack_tool_approval_codec_and_blocks () =
+  let module A = Slack_tool_approval in
+  check string "approve wire" "approve" (A.decision_to_string A.Approve);
+  check string "deny wire" "deny" (A.decision_to_string A.Deny);
+  check bool "decision_of_string approve" true
+    (A.decision_of_string "approve" = Some A.Approve);
+  check bool "decision_of_string deny" true
+    (A.decision_of_string "deny" = Some A.Deny);
+  check bool "decision_of_string rejects unknown" true
+    (A.decision_of_string "yes" = None && A.decision_of_string "APPROVE" = None);
+  check bool "distinct button action_ids" true
+    (not (String.equal A.approve_action_id A.deny_action_id));
+  check bool "classify approve action_id" true
+    (A.button_kind_of_action_id A.approve_action_id = Some A.Approve_button);
+  check bool "classify deny action_id" true
+    (A.button_kind_of_action_id A.deny_action_id = Some A.Deny_button);
+  check bool "reject unknown action_id" true
+    (A.button_kind_of_action_id "masc_tool_approval_other" = None);
+  let blocks =
+    match
+      A.prompt_blocks ~keeper_name:"sol" ~approval_id:"ap-1"
+        ~tool_call_name:"keeper_shell"
+        ~args:{|{"cmd":"deploy","api_key":"sk-live-secret1234567890","note":"```inject``` <@UALL>"}|}
+        ~question:"Run deploy command?"
+        ~because:"shell mutation policy"
+    with
+    | Some bs -> bs
+    | None -> fail "expected prompt blocks"
+  in
+  check int "section + actions" 2 (List.length blocks);
+  let section_json = List.nth blocks 0 in
+  let actions_json = List.nth blocks 1 in
+  let section_text =
+    Yojson.Safe.Util.(section_json |> member "text" |> member "text" |> to_string)
+  in
+  let has needle =
+    let nlen = String.length needle and hlen = String.length section_text in
+    let rec scan i =
+      if i + nlen > hlen then false
+      else if String.sub section_text i nlen = needle then true
+      else scan (i + 1)
+    in
+    scan 0
+  in
+  check bool "tool name rendered" true (has "keeper_shell");
+  check bool "secret api_key value redacted" false (has "sk-live-secret1234567890");
+  check bool "raw mention escaped" false (has "<@UALL>");
+  check bool "embedded fence escaped" false (has "```inject```");
+  let elements = Yojson.Safe.Util.(actions_json |> member "elements" |> to_list) in
+  check int "two buttons" 2 (List.length elements);
+  let approve_btn = List.nth elements 0 in
+  let deny_btn = List.nth elements 1 in
+  check string "approve action_id" A.approve_action_id
+    Yojson.Safe.Util.(approve_btn |> member "action_id" |> to_string);
+  check string "approve style" "primary"
+    Yojson.Safe.Util.(approve_btn |> member "style" |> to_string);
+  check string "deny action_id" A.deny_action_id
+    Yojson.Safe.Util.(deny_btn |> member "action_id" |> to_string);
+  check string "deny style" "danger"
+    Yojson.Safe.Util.(deny_btn |> member "style" |> to_string);
+  let approve_val = Yojson.Safe.Util.(approve_btn |> member "value" |> to_string) in
+  let deny_val = Yojson.Safe.Util.(deny_btn |> member "value" |> to_string) in
+  (match A.of_value approve_val with
+   | Ok { keeper_name = "sol"; approval_id = "ap-1"; decision = A.Approve } -> ()
+   | Ok _ | Error _ -> fail "approve value round-trip failed");
+  (match A.of_value deny_val with
+   | Ok { keeper_name = "sol"; approval_id = "ap-1"; decision = A.Deny } -> ()
+   | Ok _ | Error _ -> fail "deny value round-trip failed");
+  (* Strict value parser rejects malformed / extra / duplicate / empty fields. *)
+  List.iter
+    (fun bad ->
+       match A.of_value bad with
+       | Error _ -> ()
+       | Ok _ -> failf "expected strict rejection for %S" bad)
+    [ "not-json"
+    ; "[]"
+    ; {|{"keeper":"sol","approval_id":"ap-1","decision":"maybe"}|}
+    ; {|{"keeper":"","approval_id":"ap-1","decision":"approve"}|}
+    ; {|{"keeper":"sol","approval_id":"  ","decision":"approve"}|}
+    ; {|{"keeper":"sol","approval_id":"ap-1","decision":"approve","extra":"1"}|}
+    ; {|{"keeper":"sol","keeper":"luna","approval_id":"ap-1","decision":"approve"}|}
+    ; {|{"keeper":"sol","decision":"approve"}|}
+    ];
+  (* Oversized value past 2,000 bytes returns None. *)
+  check bool "oversized approval_id rejected" true
+    (Option.is_none
+       (A.prompt_blocks ~keeper_name:"sol"
+          ~approval_id:(String.make 2001 'x')
+          ~tool_call_name:"t" ~args:"{}" ~question:"q" ~because:"b"));
+  (* Settled blocks remove actions and safely render actor. *)
+  let settled_mention =
+    A.settled_blocks ~tool_call_name:"keeper_shell" ~outcome_label:"승인됨"
+      ~actor:(Some "U09L0RHPW7P")
+  in
+  check int "settled is one section block" 1 (List.length settled_mention);
+  let settled_wire = Yojson.Safe.to_string (`List settled_mention) in
+  check bool "settled has no actions block" false
+    (String.contains settled_wire 'a'
+     &&
+     let needle = "\"actions\"" in
+     let nlen = String.length needle and hlen = String.length settled_wire in
+     let rec scan i =
+       if i + nlen > hlen then false
+       else if String.sub settled_wire i nlen = needle then true
+       else scan (i + 1)
+     in
+     scan 0);
+  check bool "valid Slack user id rendered as mention" true
+    (let needle = "<@U09L0RHPW7P>" in
+     let nlen = String.length needle and hlen = String.length settled_wire in
+     let rec scan i =
+       if i + nlen > hlen then false
+       else if String.sub settled_wire i nlen = needle then true
+       else scan (i + 1)
+     in
+     scan 0);
+  let settled_inject =
+    A.settled_blocks ~tool_call_name:"keeper_shell" ~outcome_label:"거절됨"
+      ~actor:(Some "<!channel>")
+    |> fun bs -> Yojson.Safe.to_string (`List bs)
+  in
+  check bool "channel mention injection is escaped" true
+    (let needle = "&lt;!channel&gt;" in
+     let nlen = String.length needle and hlen = String.length settled_inject in
+     let rec scan i =
+       if i + nlen > hlen then false
+       else if String.sub settled_inject i nlen = needle then true
+       else scan (i + 1)
+     in
+     scan 0);
+  (* Authorization guard matrix. *)
+  check bool "matching requester authorized" true
+    (A.authorize_actor ~only_user_id:None ~requester_user_id:(Some "U_REQ")
+       ~clicking_user_id:"U_REQ" = A.Authorized);
+  (match
+     A.authorize_actor ~only_user_id:None ~requester_user_id:(Some "U_REQ")
+       ~clicking_user_id:"U_BYSTANDER"
+   with
+   | A.Unauthorized _ -> ()
+   | A.Authorized -> fail "bystander must be unauthorized");
+  (match
+     A.authorize_actor ~only_user_id:None ~requester_user_id:None
+       ~clicking_user_id:"U_ANY"
+   with
+   | A.Unauthorized _ -> ()
+   | A.Authorized -> fail "missing requester must fail closed");
+  check bool "user_only operator authorized" true
+    (A.authorize_actor ~only_user_id:(Some "U_OP") ~requester_user_id:None
+       ~clicking_user_id:"U_OP" = A.Authorized);
+  (match
+     A.authorize_actor ~only_user_id:(Some "U_OP")
+       ~requester_user_id:(Some "U_OTHER") ~clicking_user_id:"U_OTHER"
+   with
+   | A.Unauthorized _ -> ()
+   | A.Authorized -> fail "non-operator must be unauthorized under User_only")
+
+let test_tool_approval_interactive_decode_and_routing () =
+  let module A = Slack_tool_approval in
+  let button_value decision =
+    match
+      A.prompt_blocks ~keeper_name:"sol" ~approval_id:"ap-99"
+        ~tool_call_name:"keeper_shell" ~args:"{}" ~question:"q" ~because:"b"
+    with
+    | None -> fail "expected prompt blocks"
+    | Some blocks ->
+      let idx = match decision with A.Approve -> 0 | A.Deny -> 1 in
+      Yojson.Safe.Util.(
+        List.nth blocks 1 |> member "elements" |> index idx |> member "value"
+        |> to_string)
+  in
+  List.iter
+    (fun (decision, action_id) ->
+       let wire =
+         wire_interactive ~action_id ~action_type:"button"
+           ~value:(button_value decision) ()
+       in
+       (match S.parse_envelope ~bot_user_id:None wire with
+        | Ok
+            { S.event =
+                Some
+                  (S.Tool_approval_action
+                     { channel_id = "D1"
+                     ; message_ts = "1700000020.000100"
+                     ; thread_ts = Some "1700000000.000700"
+                     ; user_id = "U9"
+                     ; keeper_name = "sol"
+                     ; approval_id = "ap-99"
+                     ; decision = got_decision
+                     ; team_id = Some "T1"
+                     })
+            ; _ } ->
+          check string "decision decoded"
+            (A.decision_to_string decision)
+            (A.decision_to_string got_decision)
+        | Ok _ -> fail "expected Tool_approval_action"
+        | Error e -> failf "unexpected parse error: %s" e);
+       check (list string) "approval click reaches host under any policy"
+         [ "emit_event" ]
+         (step_wire ~policy:(S.User_only "UOWNER") wire))
+    [ A.Approve, A.approve_action_id; A.Deny, A.deny_action_id ];
+  (* thread_ts falls back to payload.message.thread_ts when container omits it. *)
+  let payload_msg_thread =
+    `Assoc
+      [ "type", `String "block_actions"
+      ; "user", `Assoc [ "id", `String "U9" ]
+      ; "team", `Assoc [ "id", `String "T1" ]
+      ; ( "container"
+        , `Assoc
+            [ "type", `String "message"
+            ; "message_ts", `String "1700000020.000100"
+            ; "channel_id", `String "C1"
+            ] )
+      ; "message", `Assoc [ "thread_ts", `String "1700000000.000500" ]
+      ; ( "actions"
+        , `List
+            [ `Assoc
+                [ "type", `String "button"
+                ; "action_id", `String A.approve_action_id
+                ; "value", `String (button_value A.Approve)
+                ]
+            ] )
+      ]
+  in
+  (match S.decode_interactive payload_msg_thread with
+   | S.Tool_approval_action { thread_ts = Some "1700000000.000500"; _ } -> ()
+   | S.Tool_approval_action _ | S.Message_create _ | S.App_mention _
+   | S.Reaction_added _ | S.Agent_session_stopped _ | S.Feedback_given _
+   | S.App_home_opened _ | S.App_context_changed _
+   | S.Agent_session_title_changed _ | S.Ignored_event _ ->
+     fail "expected thread_ts fallback from payload.message");
+  (* Mismatched action_id vs decision is rejected as Ignored_event. *)
+  let mismatched =
+    wire_interactive ~action_id:A.approve_action_id ~action_type:"button"
+      ~value:(button_value A.Deny) ()
+  in
+  check (list string) "mismatched action_id/decision is ACKed and ignored"
+    [ "send_ack"; "log" ] (step_wire ~policy:S.All mismatched);
+  (* Malformed value is ACKed and ignored. *)
+  let bad_value =
+    wire_interactive ~action_id:A.approve_action_id ~action_type:"button"
+      ~value:"{not-json" ()
+  in
+  check (list string) "malformed value is ACKed and ignored"
+    [ "send_ack"; "log" ] (step_wire ~policy:S.All bad_value);
+  (* Missing user.id is ACKed and ignored. *)
+  let no_user =
+    `Assoc
+      [ "type", `String "block_actions"
+      ; ( "container"
+        , `Assoc
+            [ "type", `String "message"
+            ; "message_ts", `String "1700000020.000100"
+            ; "channel_id", `String "C1"
+            ] )
+      ; ( "actions"
+        , `List
+            [ `Assoc
+                [ "type", `String "button"
+                ; "action_id", `String A.approve_action_id
+                ; "value", `String (button_value A.Approve)
+                ]
+            ] )
+      ]
+  in
+  match S.decode_interactive no_user with
+  | S.Ignored_event _ -> ()
+  | S.Message_create _ | S.App_mention _ | S.Reaction_added _
+  | S.Agent_session_stopped _ | S.Feedback_given _ | S.Tool_approval_action _
+  | S.App_home_opened _ | S.App_context_changed _
+  | S.Agent_session_title_changed _ ->
+    fail "missing user object must decode as Ignored_event"
+
 let () =
   run "Slack_gateway_state"
     [ "trigger_policy"
@@ -1556,6 +1828,10 @@ let () =
             test_decode_agent_view_events_and_context_entities
         ; test_case "decode app_context_changed user_id and authorization fallback" `Quick
             test_decode_app_context_changed_user_id
+        ; test_case "Slack_tool_approval codec, redaction, blocks, and auth" `Quick
+            test_slack_tool_approval_codec_and_blocks
+        ; test_case "Tool_approval_action interactive decode and routing" `Quick
+            test_tool_approval_interactive_decode_and_routing
         ]
     ; ( "context cache"
       , [ test_case "per-app/team/user keys, fallback, clear and isolation" `Quick

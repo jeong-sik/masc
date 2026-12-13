@@ -2151,6 +2151,173 @@ let test_local_media_uploads_and_fallback () =
        check int "other keeper ephemeral attachment is never uploaded" 0
          !other_uploads)
 
+let test_tool_approval_prompt_post_and_settle_updates_message () =
+  let posted = ref [] in
+  let updated = ref [] in
+  let statuses = ref [] in
+  let approval_req =
+    Masc.Keeper_chat_events.Tool_approval_requested
+      { tool_call_id = "tc-10"
+      ; approval_id = "ap-10"
+      ; tool_call_name = "keeper_shell"
+      ; args = {|{"cmd":"echo ok","token":"xoxb-secret-999999999999"}|}
+      ; question = "Run shell command?"
+      ; because = "policy requires confirmation"
+      }
+  in
+  let approval_settled =
+    Masc.Keeper_chat_events.Tool_approval_settled
+      { tool_call_id = "tc-10"
+      ; approval_id = "ap-10"
+      ; outcome = Masc.Keeper_chat_events.Answered_approve
+      }
+  in
+  Eio_main.run @@ fun _env ->
+  let stream = Masc.Keeper_chat_events.create () in
+  List.iter (Masc.Keeper_chat_events.publish stream)
+    [ Masc.Keeper_chat_events.Run_started { run_id = "run-ap"; thread_id = "t" }
+    ; approval_req
+    ; approval_settled
+    ; reply_details "done after approval"
+    ; Masc.Keeper_chat_events.Run_finished { run_id = "run-ap" }
+    ];
+  Masc.Keeper_chat_events.close stream;
+  S.adapter_loop ~keeper_name:feedback_keeper ~events:stream
+    ~send_plain:(fun ~content:_ -> Ok ())
+    ~send_blocks:(fun ~content:_ ~blocks:_ -> Ok ())
+    ~post_approval:(fun ~content ~blocks ->
+      posted := (content, blocks) :: !posted;
+      Ok "1700000100.000001")
+    ~update_approval:(fun ~ts ~content ~blocks ->
+      updated := (ts, content, blocks) :: !updated;
+      Ok ())
+    ~set_activity_status:(fun ~status ->
+      statuses := status :: !statuses;
+      Ok ())
+    ();
+  check (list string) "session transitions processing -> suspended -> processing -> active"
+    [ "processing"; "suspended"; "processing"; "active" ]
+    (List.rev_map session_status_name !statuses);
+  (match !posted with
+   | [ (_content, blocks) ] ->
+     let wire = json_string (`List blocks) in
+     check bool "prompt includes approve action_id" true
+       (contains wire Slack_tool_approval.approve_action_id);
+     check bool "prompt includes deny action_id" true
+       (contains wire Slack_tool_approval.deny_action_id);
+     check bool "prompt redacts secret token" false
+       (contains wire "xoxb-secret-999999999999")
+   | _ -> fail "expected one posted approval prompt");
+  match !updated with
+  | [ (ts, _content, blocks) ] ->
+    check string "chat.update targets exact posted message ts"
+      "1700000100.000001" ts;
+    let wire = json_string (`List blocks) in
+    check bool "settled update removes actions block" false
+      (contains wire "\"actions\"");
+    check bool "settled update shows approval outcome" true
+      (contains wire "승인됨")
+  | _ -> fail "expected one chat.update on settlement"
+
+let test_tool_approval_stale_buttons_cleared_on_error_close_restart_and_interrupt () =
+  let make_req id =
+    Masc.Keeper_chat_events.Tool_approval_requested
+      { tool_call_id = "tc-" ^ id
+      ; approval_id = "ap-" ^ id
+      ; tool_call_name = "keeper_shell"
+      ; args = "{}"
+      ; question = "Allow?"
+      ; because = "policy"
+      }
+  in
+  let run_and_count_updates ~events =
+    let updates = ref [] in
+    let seq = ref 0 in
+    Eio_main.run @@ fun _env ->
+    let stream = Masc.Keeper_chat_events.create () in
+    List.iter (Masc.Keeper_chat_events.publish stream) events;
+    Masc.Keeper_chat_events.close stream;
+    S.adapter_loop ~keeper_name:feedback_keeper ~events:stream
+      ~send_plain:(fun ~content:_ -> Ok ())
+      ~send_blocks:(fun ~content:_ ~blocks:_ -> Ok ())
+      ~post_approval:(fun ~content:_ ~blocks:_ ->
+        incr seq;
+        Ok (Printf.sprintf "1700000200.%06d" !seq))
+      ~update_approval:(fun ~ts ~content:_ ~blocks ->
+        updates := (ts, blocks) :: !updates;
+        Ok ())
+      ();
+    List.rev !updates
+  in
+  (* 1. Event_error clears open approval message. *)
+  let err_updates =
+    run_and_count_updates
+      ~events:
+        [ Masc.Keeper_chat_events.Run_started { run_id = "r-err"; thread_id = "t" }
+        ; make_req "err"
+        ; Masc.Keeper_chat_events.Event_error { message = "boom" }
+        ]
+  in
+  check int "Event_error updates stale approval prompt" 1
+    (List.length err_updates);
+  check bool "Event_error update removes actions" false
+    (contains (json_string (`List (snd (List.hd err_updates)))) "\"actions\"");
+  (* 2. Bus Closed without terminal clears open approval message. *)
+  let closed_updates =
+    run_and_count_updates
+      ~events:
+        [ Masc.Keeper_chat_events.Run_started { run_id = "r-close"; thread_id = "t" }
+        ; make_req "closed"
+        ]
+  in
+  check int "Closed bus updates stale approval prompt" 1
+    (List.length closed_updates);
+  (* 3. Second Run_started clears stale approval from previous run. *)
+  let restart_updates =
+    run_and_count_updates
+      ~events:
+        [ Masc.Keeper_chat_events.Run_started { run_id = "r-1"; thread_id = "t" }
+        ; make_req "stale-1"
+        ; Masc.Keeper_chat_events.Run_started { run_id = "r-2"; thread_id = "t" }
+        ; reply_details "fresh run"
+        ; Masc.Keeper_chat_events.Run_finished { run_id = "r-2" }
+        ]
+  in
+  check int "Run_started clears leftover approval prompt" 1
+    (List.length restart_updates);
+  (* 4. Interrupted fiber (close_interrupted) clears open approval message. *)
+  let interrupted_updates = ref [] in
+  Eio_main.run @@ fun _env ->
+  let stream = Masc.Keeper_chat_events.create () in
+  let posted_p, posted_r = Eio.Promise.create () in
+  (match
+     Eio.Switch.run @@ fun turn_sw ->
+     Eio.Fiber.fork ~sw:turn_sw (fun () ->
+       S.adapter_loop ~keeper_name:feedback_keeper ~events:stream
+         ~send_plain:(fun ~content:_ -> Ok ())
+         ~send_blocks:(fun ~content:_ ~blocks:_ -> Ok ())
+         ~post_approval:(fun ~content:_ ~blocks:_ ->
+           Eio.Promise.resolve posted_r ();
+           Ok "1700000300.000001")
+         ~update_approval:(fun ~ts ~content:_ ~blocks ->
+           interrupted_updates := (ts, blocks) :: !interrupted_updates;
+           Ok ())
+         ());
+     Masc.Keeper_chat_events.publish stream
+       (Masc.Keeper_chat_events.Run_started { run_id = "r-int"; thread_id = "t" });
+     Masc.Keeper_chat_events.publish stream (make_req "int");
+     Eio.Promise.await posted_p;
+     Eio.Switch.fail turn_sw Exit
+   with
+   | exception Exit -> ()
+   | () -> fail "expected turn switch to fail with Exit");
+  check int "close_interrupted updates stale approval prompt" 1
+    (List.length !interrupted_updates);
+  check string "close_interrupted targeted posted ts" "1700000300.000001"
+    (fst (List.hd !interrupted_updates));
+  check bool "close_interrupted update removes actions" false
+    (contains (json_string (`List (snd (List.hd !interrupted_updates)))) "\"actions\"")
+
 let () =
   run "keeper_chat_slack"
     [
@@ -2294,6 +2461,10 @@ let () =
             test_stream_plan_mode_and_session_title_builders
         ; test_case "production wiring selects plan mode, consumes initial title once, and derives root DM title" `Quick
             test_production_wiring_task_display_mode_initial_title_and_dm_derivation
+        ; test_case "tool approval posts interactive buttons and updates on settlement" `Quick
+            test_tool_approval_prompt_post_and_settle_updates_message
+        ; test_case "stale tool approval buttons are cleared on error, close, restart, and interrupt" `Quick
+            test_tool_approval_stale_buttons_cleared_on_error_close_restart_and_interrupt
         ; test_case "live Text_delta streaming coalesces and appends suffix" `Quick
             test_live_text_delta_streaming_coalesces_and_appends_suffix
         ; test_case "diverged final reply replaces live stream cleanly" `Quick

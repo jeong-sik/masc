@@ -517,6 +517,73 @@ let send_message ?clock ?timeout_sec ?thread_ts ~token ~channel ~content () =
   send_message_with_blocks ?clock ?timeout_sec ?thread_ts
     ~token ~channel ~content ~blocks:[] ()
 
+let post_message_with_blocks_ts ?clock
+    ?(timeout_sec = Masc_http_client.default_request_timeout_sec)
+    ?thread_ts ~token ~channel ~content ~blocks () =
+  let content =
+    redact content |> escape_mrkdwn_text |> fun s ->
+    truncate_to_limit s slack_message_limit
+  in
+  let blocks = limit_blocks_for_slack blocks in
+  let body_json = build_message_body ~channel ~content ~blocks ?thread_ts () in
+  match
+    Masc_http_client.post_sync ?clock ~timeout_sec
+      ~url:"https://slack.com/api/chat.postMessage"
+      ~headers:
+        [ ("Authorization", "Bearer " ^ token)
+        ; ("Content-Type", "application/json")
+        ]
+      ~body:body_json ()
+  with
+  | Error err ->
+      Log.Keeper.warn "keeper_chat_slack: approval prompt post failed: %s" err;
+      Error (Network err)
+  | Ok (code, response_body) when code < 200 || code >= 300 ->
+      Log.Keeper.warn "keeper_chat_slack: approval prompt HTTP %d: %s" code
+        response_body;
+      Error (Http_status { code; body = response_body })
+  | Ok (_, response_body) ->
+      (match Yojson.Safe.from_string response_body with
+       | exception Yojson.Json_error msg ->
+           Log.Keeper.warn
+             "keeper_chat_slack: approval prompt JSON parse error: %s" msg;
+           Error (Other ("JSON parse error: " ^ msg))
+       | json ->
+           (match Json_util.get_bool json "ok" with
+            | Some true ->
+                (match Json_util.get_string json "ts" with
+                 | Some ts when not (String.equal (String.trim ts) "") -> Ok ts
+                 | Some _ | None ->
+                     Log.Keeper.warn
+                       "keeper_chat_slack: approval prompt ok=true missing ts";
+                     Error (Other "ok=true but missing 'ts'"))
+            | Some false ->
+                (match Json_util.get_string json "error" with
+                 | Some err ->
+                     Log.Keeper.warn
+                       "keeper_chat_slack: approval prompt Slack API error: %s"
+                       err;
+                     Error (Slack_api { error = err })
+                 | None ->
+                     Log.Keeper.warn
+                       "keeper_chat_slack: approval prompt Slack ok=false";
+                     Error (Other "Slack ok=false"))
+            | None ->
+                Log.Keeper.warn
+                  "keeper_chat_slack: approval prompt missing ok in response";
+                Error (Other "missing ok in response")))
+
+let edit_message_with_blocks ?clock
+    ?(timeout_sec = Masc_http_client.default_request_timeout_sec)
+    ~token ~channel ~ts ~content ~blocks () =
+  let content =
+    redact content |> fun s -> truncate_to_limit s slack_message_limit
+  in
+  let blocks = limit_blocks_for_slack blocks in
+  Slack_rest_client.edit_message ?clock ~timeout_sec ~token ~channel_id:channel
+    ~ts ~text:content ~blocks ()
+  |> Result.map_error error_of_slack_rest
+
 let delete_message ?clock
     ?(timeout_sec = Masc_http_client.default_request_timeout_sec)
     ~token ~channel ~message_id () =
@@ -1019,6 +1086,29 @@ let load_local_audio_clip ~base_path ~keeper_name ~message_text token =
      | Some _ | None -> None)
   | None -> load_local_attachment ~base_path ~keeper_name ~title token
 
+module String_map = Map.Make (String)
+
+type approval_context =
+  { channel_id : string
+  ; thread_ts : string option
+  ; requester_user_id : string option
+  }
+
+type posted_approval =
+  { ts : string
+  ; tool_call_name : string
+  }
+
+let approval_settlement_label = function
+  | Keeper_chat_events.Answered_approve -> "승인됨"
+  | Keeper_chat_events.Answered_deny -> "거절됨"
+  | Keeper_chat_events.Remembered_approve -> "이전 승인으로 자동 승인됨"
+  | Keeper_chat_events.Remembered_deny -> "이전 거절로 자동 거절됨"
+  | Keeper_chat_events.Timed_out -> "시간 초과로 거절됨"
+  | Keeper_chat_events.Displaced -> "대체되어 취소됨"
+  | Keeper_chat_events.Cancelled -> "취소됨"
+  | Keeper_chat_events.Failed -> "실패로 중단됨"
+
 let adapter_loop_with_transport
     ~keeper_name
     ~(events : Keeper_chat_events.t)
@@ -1026,6 +1116,9 @@ let adapter_loop_with_transport
     ~(send_plain : content:string -> (unit, error) result)
     ~(send_blocks :
        content:string -> blocks:Yojson.Safe.t list -> (unit, error) result)
+    ?post_approval
+    ?update_approval
+    ?approval_context
     ?set_activity_status
     ?(session_closed = fun () -> false)
     (* NDT-OK: wall time only paces live [chat.appendStream] coalescing;
@@ -1120,9 +1213,66 @@ let adapter_loop_with_transport
   let settled_by_effect = ref false in
   let awaiting_approval = ref false in
   let open_approvals = ref [] in
-  let clear_approval_waits () =
+  let approval_messages : posted_approval String_map.t ref =
+    ref String_map.empty
+  in
+  let registered_approval_ids : string list ref = ref [] in
+  let update_posted_approval ~ts ~tool_call_name ~outcome_label ~actor =
+    match update_approval with
+    | None -> ()
+    | Some update ->
+      let blocks =
+        Slack_tool_approval.settled_blocks ~tool_call_name ~outcome_label ~actor
+      in
+      let content =
+        Slack_tool_approval.settled_fallback_text ~tool_call_name ~outcome_label
+          ~actor
+      in
+      (match update ~ts ~content ~blocks with
+       | Ok () -> ()
+       | Error error ->
+         Log.Keeper.warn
+           "keeper_chat_slack: approval message chat.update failed ts=%s: %s" ts
+           (Format.asprintf "%a" pp_error error))
+  in
+  let settle_open_approval_messages ~outcome_label () =
+    let pending_messages = String_map.bindings !approval_messages in
+    approval_messages := String_map.empty;
+    open_approvals := [];
+    let remaining_registered = !registered_approval_ids in
+    registered_approval_ids := [];
+    List.iter
+      (fun (approval_id, { ts; tool_call_name }) ->
+         let global_prompt =
+           match approval_context with
+           | Some _ -> Slack_tool_approval.take_prompt ~approval_id
+           | None -> None
+         in
+         let skip_update, effective_label, actor =
+           match global_prompt with
+           | Some
+               { Slack_tool_approval.settlement =
+                   Settled_via_slack
+                     { actor; outcome_label = slack_label; message_updated }
+               ; _ } ->
+             (message_updated, slack_label, Some actor)
+           | Some { Slack_tool_approval.settlement = Open; _ } | None ->
+             (false, outcome_label, None)
+         in
+         if not skip_update then
+           update_posted_approval ~ts ~tool_call_name
+             ~outcome_label:effective_label ~actor)
+      pending_messages;
+    (match approval_context with
+     | Some _ ->
+       List.iter
+         (fun approval_id -> Slack_tool_approval.remove_prompt ~approval_id)
+         remaining_registered
+     | None -> ())
+  in
+  let clear_approval_waits ~outcome_label () =
     awaiting_approval := false;
-    open_approvals := []
+    settle_open_approval_messages ~outcome_label ()
   in
   let terminal_session_status () =
     if session_closed () then Session_closed
@@ -2002,7 +2152,7 @@ let adapter_loop_with_transport
      Nothing here waits out a rate limit: each call ends within its request
      timeout. *)
   let close_interrupted () =
-    clear_approval_waits ();
+    clear_approval_waits ~outcome_label:"중단됨" ();
     let final_status = terminal_session_status () in
     (match stream_transport, current_stream () with
      | Some transport, Some (ts, card_ids) ->
@@ -2026,7 +2176,7 @@ let adapter_loop_with_transport
            reply to deliver, so the stream goes away, and the turn layer is
            waiting on this result. The settlement names the missing terminal
            whatever the cleanup returns; a failed cleanup is logged. *)
-        clear_approval_waits ();
+        clear_approval_waits ~outcome_label:"연결 종료로 취소됨" ();
         (match discard_streams () with
          | Ok () -> ()
          | Error error ->
@@ -2107,6 +2257,7 @@ let adapter_loop_with_transport
         answer_turn := Some details.turn_ref;
         loop ()
     | Run_finished { run_id = _ } ->
+        settle_open_approval_messages ~outcome_label:"실행 종료로 취소됨" ();
         let media_fallbacks, uploaded_media =
           if !settled_by_effect then (
             acc_media := [];
@@ -2161,14 +2312,14 @@ let adapter_loop_with_transport
            leaves its status here. *)
         loop ()
     | Event_error { message } ->
-        clear_approval_waits ();
+        clear_approval_waits ~outcome_label:"오류로 취소됨" ();
         let result = deliver_notice (Keeper_chat_run_signal.failure_notice message) in
         on_send_result result;
         on_visible_reply result;
         end_activity ();
         Keeper_chat_events.reader_gone events
     | Run_started { run_id = _; thread_id = _ } ->
-        clear_approval_waits ();
+        clear_approval_waits ~outcome_label:"새 실행으로 취소됨" ();
         (match discard_streams () with
          | Ok () -> ()
          | Error error ->
@@ -2192,7 +2343,7 @@ let adapter_loop_with_transport
     | Agent_core_runtime_attempt_started _ ->
         (* The interrupted attempt's text and blocks are dropped; its open
            cards ended as errors above. *)
-        clear_approval_waits ();
+        clear_approval_waits ~outcome_label:"재시도로 취소됨" ();
         (match !last_activity_status with
          | Some Session_suspended -> update_activity Session_processing
          | Some (Session_processing | Session_active | Session_closed) | None -> ());
@@ -2278,19 +2429,99 @@ let adapter_loop_with_transport
     | Native_tool_progress _ ->
         (* The task cards took these above. *)
         loop ()
-    (* An approval prompt is answered on the operator's own surface, never by
-       posting a y/n prompt into the Slack room. While the turn is parked
-       waiting on an operator decision, move Slack's agent session to
-       [suspended] and resume [processing] once every open approval settles. *)
-    | Tool_approval_requested { approval_id; _ } ->
+    (* Post an interactive Approve/Deny Block Kit prompt into the Slack thread
+       (bound to the turn's requester so bystanders cannot settle it), move the
+       agent session to [suspended], and replace the buttons via [chat.update]
+       once the wait settles before returning to [processing]. *)
+    | Tool_approval_requested
+        { tool_call_id; approval_id; tool_call_name; args; question; because } ->
         if not (List.mem approval_id !open_approvals) then
           open_approvals := approval_id :: !open_approvals;
         emit_plan_update Plan_awaiting_approval;
+        if not (String_map.mem approval_id !approval_messages) then begin
+          match post_approval with
+          | None -> ()
+          | Some post ->
+            let redacted_args = redact args in
+            let redacted_question = redact question in
+            let redacted_because = redact because in
+            (match
+               Slack_tool_approval.prompt_blocks ~keeper_name ~approval_id
+                 ~tool_call_name ~args:redacted_args ~question:redacted_question
+                 ~because:redacted_because
+             with
+             | None ->
+               Log.Keeper.warn
+                 "keeper_chat_slack: approval prompt omitted (value passes Slack limit) approval_id=%s"
+                 approval_id
+             | Some blocks ->
+               (match approval_context with
+                | Some { channel_id; thread_ts; requester_user_id } ->
+                  Slack_tool_approval.register_prompt ~approval_id ~tool_call_id
+                    ~keeper_name ~tool_call_name ~channel_id ?thread_ts
+                    ?requester_user_id ();
+                  registered_approval_ids :=
+                    approval_id :: !registered_approval_ids
+                | None -> ());
+               let content =
+                 Slack_tool_approval.prompt_fallback_text ~tool_call_name
+                   ~question:redacted_question
+               in
+               (match post ~content ~blocks with
+                | Ok ts ->
+                  approval_messages :=
+                    String_map.add approval_id { ts; tool_call_name }
+                      !approval_messages;
+                  (match approval_context with
+                   | Some _ ->
+                     Slack_tool_approval.attach_message_ts ~approval_id
+                       ~message_ts:ts
+                   | None -> ())
+                | Error error ->
+                  (match approval_context with
+                   | Some _ ->
+                     Slack_tool_approval.remove_prompt ~approval_id;
+                     registered_approval_ids :=
+                       List.filter
+                         (fun id -> not (String.equal id approval_id))
+                         !registered_approval_ids
+                   | None -> ());
+                  Log.Keeper.warn
+                    "keeper_chat_slack: failed to post tool approval prompt approval_id=%s: %s"
+                    approval_id (Format.asprintf "%a" pp_error error)))
+        end;
         update_activity Session_suspended;
         loop ()
-    | Tool_approval_settled { approval_id; _ } ->
+    | Tool_approval_settled { tool_call_id = _; approval_id; outcome } ->
         open_approvals :=
           List.filter (fun id -> not (String.equal id approval_id)) !open_approvals;
+        let global_prompt =
+          match approval_context with
+          | Some _ ->
+            registered_approval_ids :=
+              List.filter
+                (fun id -> not (String.equal id approval_id))
+                !registered_approval_ids;
+            Slack_tool_approval.take_prompt ~approval_id
+          | None -> None
+        in
+        (match String_map.find_opt approval_id !approval_messages with
+         | None -> ()
+         | Some { ts; tool_call_name } ->
+           approval_messages := String_map.remove approval_id !approval_messages;
+           let skip_update, outcome_label, actor =
+             match global_prompt with
+             | Some
+                 { Slack_tool_approval.settlement =
+                     Settled_via_slack
+                       { actor; outcome_label; message_updated }
+                 ; _ } ->
+               (message_updated, outcome_label, Some actor)
+             | Some { Slack_tool_approval.settlement = Open; _ } | None ->
+               (false, approval_settlement_label outcome, None)
+           in
+           if not skip_update then
+             update_posted_approval ~ts ~tool_call_name ~outcome_label ~actor);
         (match !open_approvals with
          | [] ->
            emit_plan_update Plan_working;
@@ -2400,8 +2631,8 @@ let make_initial_title_status_sender ?initial_session_title ~send () =
     send ?title ~status ()
 
 let adapter_loop ~clock ~token ~channel ?thread_ts ?recipient
-    ?initial_session_title ~keeper_name ~events ?base_path ?base_url
-    ?on_visible_reply ?on_send_result () =
+    ?initial_session_title ?requester_user_id ~keeper_name ~events ?base_path
+    ?base_url ?on_visible_reply ?on_send_result () =
   let session_closed, clear_closed =
     match thread_ts with
     | Some thread_ts ->
@@ -2466,6 +2697,11 @@ let adapter_loop ~clock ~token ~channel ?thread_ts ?recipient
         send_message ~clock ?thread_ts ~token ~channel ~content ())
       ~send_blocks:(fun ~content ~blocks ->
         send_message_with_blocks ~clock ?thread_ts ~token ~channel ~content ~blocks ())
+      ~post_approval:(fun ~content ~blocks ->
+        post_message_with_blocks_ts ~clock ?thread_ts ~token ~channel ~content ~blocks ())
+      ~update_approval:(fun ~ts ~content ~blocks ->
+        edit_message_with_blocks ~clock ~token ~channel ~ts ~content ~blocks ())
+      ~approval_context:{ channel_id = channel; thread_ts; requester_user_id }
       ~keeper_name ~events ?set_activity_status ~session_closed
       ?base_path ?upload_file ?base_url ?on_visible_reply ?on_send_result ())
 
@@ -2504,5 +2740,12 @@ module For_testing = struct
   let is_session_closed = is_session_closed
   let clear_session_closed = clear_session_closed
 
-  let adapter_loop = adapter_loop_with_transport
+  let adapter_loop ~keeper_name ~events ?stream_transport ~send_plain
+      ~send_blocks ?post_approval ?update_approval ?set_activity_status
+      ?session_closed ?now ?base_path ?upload_file ?base_url
+      ?on_visible_reply ?on_send_result () =
+    adapter_loop_with_transport ~keeper_name ~events ?stream_transport
+      ~send_plain ~send_blocks ?post_approval ?update_approval
+      ?set_activity_status ?session_closed ?now ?base_path ?upload_file
+      ?base_url ?on_visible_reply ?on_send_result ()
 end

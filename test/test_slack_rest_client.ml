@@ -468,6 +468,60 @@ let test_upload_step3_complete_builder_and_parser () =
    | Error (R.Slack_api { error = "channel_not_found" }) -> ()
    | Ok _ | Error _ -> fail "ok=false must be Slack_api")
 
+let test_edit_message_request_and_response () =
+  let blocks =
+    Slack_tool_approval.settled_blocks ~tool_call_name:"keeper_shell"
+      ~outcome_label:"승인됨" ~actor:(Some "U12345")
+  in
+  let url, headers, body =
+    R.build_edit_message_request ~token:"xoxb-secret" ~channel_id:"C123"
+      ~ts:"1700000020.000100" ~text:"keeper_shell — 승인됨" ~blocks ()
+  in
+  check string "chat.update url" "https://slack.com/api/chat.update" url;
+  check string "Authorization" "Bearer xoxb-secret"
+    (header_value headers "Authorization");
+  check string "Content-Type" "application/json"
+    (header_value headers "Content-Type");
+  let json = Yojson.Safe.from_string body in
+  check string "channel" "C123"
+    Yojson.Safe.Util.(json |> member "channel" |> to_string);
+  check string "ts" "1700000020.000100"
+    Yojson.Safe.Util.(json |> member "ts" |> to_string);
+  check int "blocks included" 1
+    Yojson.Safe.Util.(json |> member "blocks" |> to_list |> List.length);
+  (match R.parse_edit_message_response ~status:200 ~body:{|{"ok":true,"ts":"1700000020.000100"}|} with
+   | Ok () -> ()
+   | Error e -> failf "expected Ok (), got %a" R.pp_error e);
+  (match R.parse_edit_message_response ~status:200 ~body:{|{"ok":false,"error":"message_not_found"}|} with
+   | Error (R.Slack_api { error = "message_not_found" }) -> ()
+   | Ok () | Error _ -> fail "expected Slack_api message_not_found");
+  (match R.parse_edit_message_response ~status:500 ~body:"err" with
+   | Error (R.Http_status { code = 500; _ }) -> ()
+   | Ok () | Error _ -> fail "expected Http_status 500")
+
+let test_post_ephemeral_request_and_response () =
+  let url, headers, body =
+    R.build_post_ephemeral_request ~token:"xoxb-secret" ~channel_id:"C123"
+      ~user_id:"U999" ~text:"unauthorized" ~thread_ts:"1700000000.000001" ()
+  in
+  check string "chat.postEphemeral url"
+    "https://slack.com/api/chat.postEphemeral" url;
+  check string "Authorization" "Bearer xoxb-secret"
+    (header_value headers "Authorization");
+  let json = Yojson.Safe.from_string body in
+  check string "channel" "C123"
+    Yojson.Safe.Util.(json |> member "channel" |> to_string);
+  check string "user" "U999"
+    Yojson.Safe.Util.(json |> member "user" |> to_string);
+  check string "thread_ts" "1700000000.000001"
+    Yojson.Safe.Util.(json |> member "thread_ts" |> to_string);
+  (match R.parse_post_ephemeral_response ~status:200 ~body:{|{"ok":true,"message_ts":"1700000021.000001"}|} with
+   | Ok () -> ()
+   | Error e -> failf "expected Ok (), got %a" R.pp_error e);
+  (match R.parse_post_ephemeral_response ~status:200 ~body:{|{"ok":false,"error":"user_not_in_channel"}|} with
+   | Error (R.Slack_api { error = "user_not_in_channel" }) -> ()
+   | Ok () | Error _ -> fail "expected Slack_api user_not_in_channel")
+
 let () =
   run "Slack_rest_client"
     [
@@ -538,5 +592,12 @@ let () =
             test_parse_users_info_blank_names_are_absent;
           test_case "failures are typed" `Quick
             test_parse_users_info_failures_are_typed;
+        ] );
+      ( "edit_and_ephemeral",
+        [
+          test_case "chat.update request and response" `Quick
+            test_edit_message_request_and_response;
+          test_case "chat.postEphemeral request and response" `Quick
+            test_post_ephemeral_request_and_response;
         ] );
     ]

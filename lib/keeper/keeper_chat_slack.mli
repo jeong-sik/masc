@@ -102,6 +102,7 @@ val adapter_loop :
   ?thread_ts:string ->
   ?recipient:Slack_chat_stream.recipient ->
   ?initial_session_title:string ->
+  ?requester_user_id:string ->
   keeper_name:string ->
   events:Keeper_chat_events.t ->
   ?base_path:string ->
@@ -132,6 +133,15 @@ val adapter_loop :
     The answer carries feedback buttons under it ({!Slack_feedback}) naming
     [keeper_name] and the turn Reply_details names. A status, a notice or a
     turn without an answer carries none.
+
+    When a mid-turn [Tool_approval_requested] arrives, the adapter posts an
+    interactive Block Kit Approve/Deny prompt ({!Slack_tool_approval}) in the
+    thread, binds it to [requester_user_id] so bystanders in shared channels
+    cannot settle it, and moves the session to [suspended]. When
+    [Tool_approval_settled] arrives — or when the run ends, errors, restarts,
+    closes, or is interrupted — the adapter updates any open approval prompt
+    via [chat.update] to remove its buttons and resumes [processing] once all
+    waits settle.
 
     Rich events ([Link_block], [Image_block], [Audio_block]) are rendered as
     Slack Block Kit sections under the answer. They go out on their own when
@@ -249,6 +259,10 @@ module For_testing : sig
     ?stream_transport:stream_transport ->
     send_plain:(content:string -> (unit, error) result) ->
     send_blocks:(content:string -> blocks:Yojson.Safe.t list -> (unit, error) result) ->
+    ?post_approval:
+      (content:string -> blocks:Yojson.Safe.t list -> (string, error) result) ->
+    ?update_approval:
+      (ts:string -> content:string -> blocks:Yojson.Safe.t list -> (unit, error) result) ->
     ?set_activity_status:(status:session_status -> (unit, error) result) ->
     ?session_closed:(unit -> bool) ->
     ?now:(unit -> float) ->

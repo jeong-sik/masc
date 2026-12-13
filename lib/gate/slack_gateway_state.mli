@@ -181,6 +181,26 @@ type slack_event =
           {!Slack_feedback.action_id}). The click starts no turn; the host
           counts it when the channel still belongs to the Keeper the button
           names. *)
+  | Tool_approval_action of
+      { channel_id : string
+      ; message_ts : string  (** The approval prompt message's [ts]. *)
+      ; thread_ts : string option
+          (** Thread containing the prompt, when present in [container] or
+              [message]. *)
+      ; user_id : string  (** Clicking Slack user id ([user.id]). *)
+      ; keeper_name : string
+      ; approval_id : string
+      ; decision : Slack_tool_approval.decision
+      ; team_id : string option
+          (** The workspace the payload names ([team.id]); [None] for an
+              org-wide install. *)
+      }
+      (** A person clicked an Approve or Deny button on a Keeper's tool
+          approval prompt ([block_actions] with a [button] carrying
+          {!Slack_tool_approval.approve_action_id} or
+          {!Slack_tool_approval.deny_action_id}). Starts no turn; the host
+          verifies app ownership, prompt binding, and user authorization before
+          settling the pending wait. *)
   | App_home_opened of
       { channel_id : string
       ; user_id : string
@@ -403,3 +423,8 @@ val decode_event :
   payload:Yojson.Safe.t -> (slack_event, string) result
 (** Decode an [events_api] event by [event.type]. Unknown types return
     [Ok (Ignored_event name)] — known unknowns, not a silent swallow. *)
+
+val decode_interactive : Yojson.Safe.t -> slack_event
+(** Decode an [interactive] [block_actions] payload into {!Feedback_given},
+    {!Tool_approval_action}, or {!Ignored_event}. Unknown or malformed payloads
+    become {!Ignored_event} so the gateway ACKs them cleanly. *)

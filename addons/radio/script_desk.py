@@ -372,13 +372,17 @@ class ScriptDesk:
             (float(self.air.clock()), f"script:{row['script_id']}"),
         )
 
-    def cancel_channel(self, channel: str):
+    def cancel_channel_queue(self, channel: str) -> int:
+        """Retire unsent copy and the queue atomically. Keep actual appearances."""
         with self.store.transaction():
             for row in self.db.execute(
-                "SELECT script_id FROM radio_scripts WHERE channel=? AND state IN (?, ?)",
-                (channel, State.REVIEW, State.CHANGES),
+                """SELECT s.script_id FROM radio_scripts s
+                   LEFT JOIN segments v ON v.id=s.voice_segment_id
+                   WHERE s.channel=? AND (s.state IN (?, ?) OR (s.state=? AND v.status=? AND v.started_at IS NULL))""",
+                (channel, State.REVIEW, State.CHANGES, State.QUEUED, SegmentStatus.QUEUED),
             ).fetchall():
                 self._withdraw(row, "channel_stopped")
+            return self.store.cancel_queued(channel)
 
     def check_unreserved(self, channel: str, track_id: str, now: float):
         if track_id in self.reserved_tracks(channel, now):

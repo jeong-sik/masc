@@ -466,6 +466,33 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         await self.call("host-a", "radio_speak", **self.speech)
         self.assertEqual(len(self.voice.calls), 1)
 
+    async def test_stopping_a_channel_withdraws_only_unstarted_script_receipts(self):
+        self.enable_newsroom()
+        for stop in ("stop", "close"):
+            with self.subTest(stop=stop):
+                playing = await self.draft(track_id=None, text="잠시 후 공연 소식도 전해 드릴게요.")
+                aired = await self.review(EDITOR, **playing, decision="approve")
+                self.assertEqual(aired["voice_status"], "playing")
+                item = await self.call("writer", "radio_newsroom", action="submit", kind="bulletin",
+                                       title="공지", body="오늘 공연은 일곱 시에 시작해요.", channel="main",
+                                       consent=True, air_now=True)
+                queued = await self.review(EDITOR, script_id=item["script_id"], revision=1, decision="approve")
+                self.assertEqual(queued["voice_status"], "queued")
+                if stop == "stop":
+                    await self.call("host-a", "radio_control", command="stop", channel="main")
+                else:
+                    await self.air.close_channel_runtime("main")
+                cancelled = await self.call(None, "radio_scripts", script_id=item["script_id"])
+                self.assertEqual((cancelled["state"], cancelled["voice_status"]), ("cancelled", "cancelled"))
+                self.assertEqual(cancelled["cancellation_reason"], "channel_stopped")
+                self.assertEqual(cancelled["delivery"]["status"], "withdrawn")
+                self.assertIsNone(cancelled["newsroom_item_id"])
+                due = [json.loads(row["payload_json"])["script_id"] for row in self.store.due_signals(self.now)
+                       if row["kind"] == SignalKind.SCRIPT_QUEUED]
+                self.assertIn(playing["script_id"], due)
+                self.assertNotIn(item["script_id"], due)
+                self.now += 1
+
     async def test_stop_and_show_change_during_synthesis_cancel_release(self):
         ref = await self.draft()
         self.voice.on_before_finish = lambda: setattr(self, "now", self.now + 86400)

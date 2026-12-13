@@ -43,6 +43,7 @@ describe('Timeline output provenance', () => {
     const scope = new AbortController()
     const active = new Map<string, AbortSignal>()
     const reader = timelinePageReader(scope.signal, async (_keeper, executionId, _bytes, signal) => {
+      if (!signal) throw new Error('Missing cancellation signal for a tool result')
       active.set(executionId, signal)
       if (executionId === 'rev5') {
         const content = JSON.stringify({ number: 73, title: 'Selected', state: 'open' })

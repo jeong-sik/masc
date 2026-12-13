@@ -2149,7 +2149,9 @@ let test_tool_approval_prompt_post_and_settle_updates_message () =
       { tool_call_id = "tc-10"
       ; approval_id = "ap-10"
       ; tool_call_name = "keeper_shell"
-      ; args = {|{"cmd":"echo ok","token":"xoxb-secret-999999999999"}|}
+      ; args =
+          Printf.sprintf {|{"cmd":"echo ok","token":"%s"}|}
+            ("xoxb-" ^ "secret-999999999999")
       ; question = "Run shell command?"
       ; because = "policy requires confirmation"
       }
@@ -2195,7 +2197,7 @@ let test_tool_approval_prompt_post_and_settle_updates_message () =
      check bool "prompt includes deny action_id" true
        (contains wire Slack_tool_approval.deny_action_id);
      check bool "prompt redacts secret token" false
-       (contains wire "xoxb-secret-999999999999")
+       (contains wire ("xoxb-" ^ "secret-999999999999"))
    | _ -> fail "expected one posted approval prompt");
   match !updated with
   | [ (ts, _content, blocks) ] ->

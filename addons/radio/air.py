@@ -284,6 +284,7 @@ class AirEngine:
         self._shutting_down = False
 
         # Per-channel runtime clocks & spot guards
+        self._programme_keys: dict[str, str] = {}
         self._idle_since: dict[str, float] = {}
         self._standby: dict[str, Standby] = {}
         self._next_boundary: float | None = None
@@ -942,50 +943,71 @@ class AirEngine:
             _safe_unlink(path)
         return started
 
+    def _programme_key(self, ch: ChannelConfig, now: float) -> str | None:
+        """Identify a real occurrence, including a confirmed substitution.
+
+        A continuous channel has synthetic hourly clock ticks. Its unchanged
+        presenter and current track can continue across those ticks.
+        """
+        tz = self.config.station.tz()
+        show, start, end = ch.current_show(now, tz)
+        if not ch.enabled or (ch.shows and show is None):
+            return None
+        host, row, _, _ = self.effective_host(ch, now, tz)
+        booking = (row["id"] if row and not row["roster_managed"] and
+                   row["status"] in (ShiftStatus.ON_AIR, ShiftStatus.COMMITTED) else None)
+        occurrence = (show.title, start, end) if show else None
+        return identity("programme-v1", ch.id, occurrence, host, booking)
+
+    def _matches_programme(self, seg: dict, ch: ChannelConfig, key: str | None, now: float) -> bool:
+        if key is None:
+            return False
+        if seg["programme_key"] is not None:
+            if seg["programme_key"] != key:
+                return False
+        else:
+            # Before the migration, no guest segment can prove whose
+            # invitation authorized it. A current host track can continue.
+            host, _, start, _ = self.effective_host(ch, now, self.config.station.tz())
+            if ((ch.shows and seg["created_at"] < start) or seg["is_panel"]
+                    or (host and seg["speaker"] not in (host, "station", None))):
+                return False
+        if seg["is_panel"]:
+            return seg["speaker"] not in self.busy_hosts(self.config.station, now, ch.id)
+        return True
+
+    def _idle_notice(self, seg: dict) -> bool:
+        return (seg["kind"] == SegmentKind.SPOT and seg["speaker"] == "station"
+                and self.store.segment_role(seg["id"]) != "newsroom")
+
+    def _next_air(self, ch: ChannelConfig, key: str | None, now: float, end: int,
+                  host: str | None, start: int) -> dict | None:
+        with self.store.transaction():
+            while (seg := self.store.next_queued(ch.id)) is not None:
+                stale_notice = self._idle_notice(seg) and (
+                    (self.stage_active_fn and self.stage_active_fn(ch.id, now))
+                    or (ch.shows and (seg["created_at"] < start or now + seg["duration"] > end))
+                )
+                if stale_notice or not self._matches_programme(seg, ch, key, now):
+                    self.store.finish_segment(seg["id"], SegmentStatus.CANCELLED, now)
+                    continue
+                started = self.scripts.start_item(seg, now, until=end if ch.shows else None)
+                if not started and self.store.get_segment(seg["id"])["status"] == SegmentStatus.CANCELLED:
+                    continue
+                if (started and host and started["speaker"] == host and not started["is_panel"]
+                        and started["kind"] == SegmentKind.VOICE and started.get("audio_file")):
+                    self.store.record_shift_break(ch.id, start, now)
+                return started
+        return None
+
     async def _tick_channel(self, ch: ChannelConfig, st: StationConfig, now: float) -> tuple[str, dict | None] | None:
         local_action: tuple[str, dict | None] | None = None
         buffer = self._buffer(ch.id)
         ended = None
         reviewing_host = self.scripts.reconcile(ch.id, now)
-        cur = self.store.current_segment(ch.id)
-        if cur is not None and cur["ends_at"] is not None and now >= cur["ends_at"]:
-            ended = cur
-            self.store.finish_segment(cur["id"], SegmentStatus.FINISHED, now)
-            self._pre_break_sent.pop(ch.id, None)
-            self.notify_change(ch.id, "segment_end")
-            buffer.at_boundary = True
-            if ch.id == self.local.playing_channel:
-                local_action = ("stop", None)
-            cur = None
-
         tz = st.tz()
         show, slot_start, slot_end = ch.current_show(now, tz)
         stage_active = self.stage_active_fn is not None and self.stage_active_fn(ch.id, now)
-        if cur is None and self.store.mode() == PlaybackMode.LIVE:
-            if self.store.next_queued(ch.id) is not None:
-                def idle_notice(seg: dict) -> bool:
-                    return (seg["kind"] == SegmentKind.SPOT and seg["speaker"] == "station"
-                            and self.store.segment_role(seg["id"]) != "newsroom")
-
-                def can_start(seg: dict) -> bool:
-                    # Script review may retire an entire pair before picking the next cue.
-                    if not idle_notice(seg):
-                        return True
-                    fits = not ch.shows or (
-                        show is not None and slot_start <= seg["created_at"] and now + seg["duration"] <= slot_end
-                    )
-                    return not stage_active and fits
-
-                started = self.scripts.start_next(ch.id, now, can_start=can_start)
-                if started is not None:
-                    self._idle_since.pop(ch.id, None)
-                    self._last_idle_key.pop(ch.id, None)
-                    buffer.on_start(started, idle_notice=idle_notice(started))
-                    self.notify_change(ch.id, "segment_start")
-                    if ch.id == self.local_channel:
-                        local_action = ("play", started)
-                    cur = started
-
         self.store.complete_expired_shifts(ch.id, now)
         active_host, shift_row, _, _ = self.effective_host(ch, now, tz)
         shift_remaining_sec = max(0, int(slot_end - now))
@@ -1010,14 +1032,47 @@ class AirEngine:
                     )
                 except ValueError as exc:
                     LOG.warning("Could not materialize shift on %s for %s: %s", ch.id, active_host, exc)
-                    return local_action
+                    active_host = None
             elif shift_row["status"] == ShiftStatus.COMMITTED.value:
                 try:
                     shift_row = self.store.transition_shift(shift_row["id"], ShiftStatus.ON_AIR, now=now)
                 except ValueError as exc:
                     LOG.warning("Could not promote shift %s to on_air: %s", shift_row["id"], exc)
-                    return local_action
+                    active_host = None
 
+        key = self._programme_key(ch, now)
+        if key != self._programme_keys.get(ch.id) or key is None:
+            for state in (self._idle_since, self._last_idle_key, self._last_break_key):
+                state.pop(ch.id, None)
+            self._programme_keys.pop(ch.id, None)
+            if key is not None:
+                self._programme_keys[ch.id] = key
+
+        cur = self.store.current_segment(ch.id)
+        if cur is not None:
+            elapsed = cur["ends_at"] is not None and now >= cur["ends_at"]
+            if elapsed or not self._matches_programme(cur, ch, key, now):
+                ended = cur if elapsed else None
+                buffer.at_boundary = True
+                status = SegmentStatus.FINISHED if elapsed else SegmentStatus.SKIPPED
+                self.store.finish_segment(cur["id"], status, now)
+                self._pre_break_sent.pop(ch.id, None)
+                self.notify_change(ch.id, "segment_end")
+                if ch.id == self.local.playing_channel:
+                    local_action = ("stop", None)
+                cur = None
+
+        if cur is None and self.store.next_queued(ch.id) is not None:
+            cur = self._next_air(ch, key, now, slot_end, active_host, slot_start)
+            if cur is not None:
+                self.notify_change(ch.id, "segment_start")
+                self._idle_since.pop(ch.id, None)
+                self._last_idle_key.pop(ch.id, None)
+                buffer.on_start(cur, idle_notice=self._idle_notice(cur))
+                if ch.id == self.local_channel:
+                    local_action = ("play", cur)
+
+        if active_host and shift_row:
             # Wake the committed DJ once when their 2-hour shift begins (with previous show baton handover)
             skey = f"shift-start:{shift_row['id']}"
             if self._last_shift_start_key.get(ch.id) != skey:
@@ -1131,6 +1186,9 @@ class AirEngine:
                 coalesce_key=f"break:{ch.id}:{active_host}",
                 now=now,
             )
+
+        if key is None:
+            return local_action
 
         if cur is not None and cur.get("track"):
             self._schedule_fallback_bg(ch.id, cur["track"])
@@ -1475,7 +1533,8 @@ class AirEngine:
         self._check_host_authority(st, ch, actor, ts)
         self.check_queue(actor, ch.id, ts, queue_revision)
 
-        eff_host, _, issued_start, issued_end = self.effective_host(ch, ts, st.tz())
+        eff_host, _, _, _ = self.effective_host(ch, ts, st.tz())
+        issued = self._programme_key(ch, ts)
         speaker = actor or eff_host or st.default_host or "station"
         speaker_name = st.participant_credit(speaker)
 
@@ -1566,7 +1625,7 @@ class AirEngine:
             st_post = self.config.station
             ch_post = st_post.channel(ch.id)
             self._check_host_authority(st_post, ch_post, actor, post_ts)
-            if ch.shows and ch_post.current_show(post_ts, st_post.tz())[1:] != (issued_start, issued_end):
+            if issued is None or self._programme_key(ch_post, post_ts) != issued:
                 raise ValueError("Programme changed during speech synthesis")
             if clean_guest is not None and clean_guest in self.busy_hosts(st_post, post_ts, ch_post.id):
                 raise ValueError(f"'{clean_guest}' is now hosting another channel")
@@ -1589,6 +1648,7 @@ class AirEngine:
                 self._check_intro(ch.id, track, previous_id, now=post_ts)
                 voice_seg = self.store.enqueue_segment(
                     channel=ch_post.id,
+                    programme_key=issued,
                     kind=SegmentKind.VOICE,
                     duration=dur,
                     speaker=speaker,
@@ -1603,6 +1663,7 @@ class AirEngine:
                 if track is not None:
                     track_seg = self.store.enqueue_segment(
                         channel=ch_post.id,
+                        programme_key=issued,
                         kind=SegmentKind.TRACK,
                         duration=float(track["seconds"]),
                         speaker=speaker,
@@ -1629,8 +1690,7 @@ class AirEngine:
 
         if mark_effect is not None:
             mark_effect()
-        _, slot_s, _ = ch_post.current_show(post_ts, st_post.tz())
-        self.record_host_response(ch_post.id, speaker, post_ts, slot_start=slot_s)
+        self.record_host_response(ch_post.id, speaker, post_ts, slot_start=ch_post.current_show(post_ts, st_post.tz())[1])
         self._pre_break_sent.pop(ch_post.id, None)
         self._host_silent_since.pop(ch_post.id, None)
         self.store.cancel_open_standby_offers(ch_post.id, reason="primary_returned", now=post_ts)
@@ -1694,8 +1754,6 @@ class AirEngine:
                 dedup_key=f"ask:{created_ask['id']}",
                 now=post_ts,
             )
-        _, slot_s, _ = self.config.station.channel(channel).current_show(post_ts, self.config.station.tz())
-        self.store.record_shift_break(channel, slot_s, post_ts)
         return created_ask
 
     async def play_track(
@@ -1757,10 +1815,9 @@ class AirEngine:
             self.check_queue(actor, ch.id, ts, queue_revision)
             if req_row:
                 self.scripts.check_request_available(ch.id, req_row["id"], ts)
-            if mark_effect is not None:
-                mark_effect()
             seg = self.store.enqueue_segment(
                 channel=ch.id,
+                programme_key=self._programme_key(ch, ts),
                 kind=SegmentKind.TRACK,
                 duration=float(track["seconds"]),
                 speaker=speaker,
@@ -1769,13 +1826,11 @@ class AirEngine:
                 track_id=track["id"],
                 now=ts,
             )
-            _, slot_s, _ = ch.current_show(ts, st.tz())
-            self.store.record_shift_break(ch.id, slot_s, ts)
             if req_row is not None:
                 self.store.attach_listener_request(req_row["id"], seg)
         if mark_effect is not None:
             mark_effect()
-        self.record_host_response(ch.id, speaker, ts, slot_start=slot_s)
+        self.record_host_response(ch.id, speaker, ts, slot_start=ch.current_show(ts, st.tz())[1])
         self._pre_break_sent.pop(ch.id, None)
         self._host_silent_since.pop(ch.id, None)
         self.store.cancel_open_standby_offers(ch.id, reason="primary_returned", now=ts)
@@ -1877,6 +1932,7 @@ class AirEngine:
             if clean_callout not in eligible_co:
                 raise ValueError(f"'{clean_callout}' is not an available co-panelist on channel '{ch_id}'")
 
+        issued = self._programme_key(ch, ts)
         audio_key = f"panel-reply:{aid}:{os.urandom(8).hex()}"
         if self.dialogue_voice:
             question = self.store.get_segment(ask["ask_segment_id"]) if ask.get("ask_segment_id") else None
@@ -1904,6 +1960,8 @@ class AirEngine:
             st_post = self.config.station
             ch_post = st_post.channel(ch_id)
             self._check_guest_duty(st_post, ch_post, ask, post_ts)
+            if issued is None or self._programme_key(ch_post, post_ts) != issued:
+                raise ValueError("Programme changed during panel speech synthesis")
             if not ch_post.enabled:
                 raise ValueError(f"Channel '{ch_id}' was disabled while synthesizing")
             if clean_callout is not None:
@@ -1924,6 +1982,7 @@ class AirEngine:
                     raise ValueError("Panel ask expired or closed while synthesizing")
                 seg = self.store.enqueue_segment(
                     channel=ch_id,
+                    programme_key=issued,
                     kind=SegmentKind.VOICE,
                     duration=dur,
                     speaker=speaker,
@@ -2418,9 +2477,12 @@ class AirEngine:
         eff_host, _, _, _ = self.effective_host(ch, ts, tz)
         mode = self.store.mode()
         cur = self.store.current_segment(ch.id)
-        if not playing_at(cur, ts):
+        key = self._programme_key(ch, ts)
+        if cur and (not self._matches_programme(cur, ch, key, ts)
+                    or not playing_at(cur, ts)):
             cur = None
-        queued = self.store.queued_segments(ch.id, limit=5)
+        queued = [seg for seg in self.store.queued_segments(ch.id, limit=5)
+                  if self._matches_programme(seg, ch, key, ts)]
 
         has_schedule = bool(ch.shows)
         on_schedule = (show is not None) if has_schedule else True
@@ -2451,7 +2513,7 @@ class AirEngine:
                 "text": cur["text"],
                 "started_at": started,
                 "ends_at": ends,
-                "duration": float(cur["duration"]),
+                "duration": max(0.0, ends - started),
                 "elapsed": round(elapsed, 2),
                 "remaining": round(remaining, 2),
                 "audio_url": f"/voice/{cur['audio_file']}" if cur.get("audio_file") else None,

@@ -139,6 +139,7 @@ CREATE TABLE IF NOT EXISTS segments (
     track_id TEXT REFERENCES tracks(id) ON DELETE SET NULL,
     thread_id TEXT,
     duration REAL NOT NULL,
+    programme_key TEXT,
     created_at REAL NOT NULL,
     started_at REAL,
     ends_at REAL
@@ -200,6 +201,7 @@ CREATE TABLE IF NOT EXISTS listener_requests (
     created_at REAL NOT NULL,
     updated_at REAL NOT NULL
 );
+CREATE INDEX IF NOT EXISTS idx_req_reply_segment ON listener_requests(reply_segment_id);
 CREATE INDEX IF NOT EXISTS idx_req_channel_status ON listener_requests(channel, status, created_at);
 
 CREATE TABLE IF NOT EXISTS reactions (
@@ -375,6 +377,8 @@ class RadioStore:
             columns = {row["name"] for row in self.db.execute("PRAGMA table_info(panel_asks)")}
             if "callout_guest" not in columns:
                 self.db.execute("ALTER TABLE panel_asks ADD COLUMN callout_guest TEXT")
+            if "programme_key" not in {c["name"] for c in self.db.execute("PRAGMA table_info(segments)")}:
+                self.db.execute("ALTER TABLE segments ADD COLUMN programme_key TEXT")
             if "roster_managed" not in {c["name"] for c in self.db.execute("PRAGMA table_info(shifts)")}:
                 # Legacy notes are free text. Preserve existing assignments as
                 # explicit until they expire, even when their note says "scheduled".
@@ -978,6 +982,7 @@ class RadioStore:
         track_id: str | None = None,
         thread_id: str | None = None,
         seg_id: str | None = None,
+        programme_key: str | None = None,
         now: float | None = None,
     ) -> dict:
         cid = slug(channel, "channel")
@@ -988,13 +993,13 @@ class RadioStore:
                 """
                 INSERT INTO segments(
                     id, channel, kind, status, speaker, speaker_name, is_panel,
-                    text, title, audio_file, track_id, thread_id, duration, created_at
-                ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    text, title, audio_file, track_id, thread_id, duration, created_at, programme_key
+                ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     sid, cid, kind.value, SegmentStatus.QUEUED.value, speaker, speaker_name,
                     1 if is_panel else 0, text, title, audio_file, track_id,
-                    thread_id, max(1.0, float(duration)), ts,
+                    thread_id, max(1.0, float(duration)), ts, programme_key,
                 ),
             )
         return self.get_segment(sid)
@@ -1066,7 +1071,7 @@ class RadioStore:
     def next_queued(self, channel: str = "main") -> dict | None:
         return next(iter(self.queued_segments(channel, limit=1)), None)
 
-    def start_segment(self, seg_id: str, now: float) -> dict | None:
+    def start_segment(self, seg_id: str, now: float, *, until: float | None = None) -> dict | None:
         with self.transaction():
             row = self.db.execute(
                 "SELECT channel, duration, status, kind, speaker FROM segments WHERE id = ?", (seg_id,)
@@ -1074,6 +1079,10 @@ class RadioStore:
             if row is None or row["status"] != SegmentStatus.QUEUED.value:
                 return None
             ends_at = now + max(1.0, float(row["duration"]))
+            if until is not None:
+                if until <= now:
+                    return None
+                ends_at = min(ends_at, until)
             try:
                 cur = self.db.execute(
                     "UPDATE segments SET status = ?, started_at = ?, ends_at = ? "
@@ -2128,6 +2137,7 @@ class RadioStore:
             """
             SELECT speaker, speaker_name, text, started_at FROM segments
             WHERE channel = ? AND kind = ? AND status IN (?, ?) AND started_at < ?
+              AND is_panel = 0 AND audio_file IS NOT NULL AND speaker != 'station'
             ORDER BY started_at DESC, status, created_at, id LIMIT 1
             """,
             (cid, SegmentKind.VOICE.value, SegmentStatus.FINISHED.value, SegmentStatus.PLAYING.value, before_ts),

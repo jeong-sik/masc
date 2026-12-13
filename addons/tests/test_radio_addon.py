@@ -1130,6 +1130,84 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn(original, [s["id"] for s in status["structuredContent"]["channel"]["upcoming_shifts"]])
             await self.air.tick(self.now)
 
+    async def test_show_end_retires_intro_and_track_before_the_next_occurrence(self):
+        self.now = _kst_ts(17, 59) + 56
+        await self.air.tick(self.now)
+        req = self.store.add_listener_request(
+            channel="cinema", listener_name="L", query_text="OST", now=self.now,
+        )
+        mark = await self._call_keeper("host-b", "radio_request_reply", {
+            "status": "played", "request_id": req["id"],
+        })
+        self.assertEqual(mark["structuredContent"]["code"], "not_played")
+        await self.air.speak(actor="host-b", text="Theme from the film", track_id=self.track["id"],
+                             consent=True, request_id=req["id"])
+        booked = self.air.active_shift("host-b", self.now)
+        current = self.store.current_segment("cinema")
+        self.assertEqual(current["ends_at"], _kst_ts(18, 0))
+        self.assertEqual(self.air.public_on_air("cinema")["playing"]["duration"], 4)
+        queued, = self.store.queued_segments("cinema")
+        self.assertEqual(self.store.get_listener_request(req["id"])["status"], "pending")
+        self.now += 4
+        self.assertEqual(self.air.public_on_air("cinema")["state"], "off_schedule")
+        self.assertFalse(self.air.public_on_air("cinema")["up_next"])
+        await self.air.tick(self.now)
+        self.assertFalse(self.store.current_segment("cinema"))
+        self.assertFalse(self.store.playlist("cinema"))
+        self.assertEqual(self.store.get_segment(queued["id"])["status"], "cancelled")
+        self.assertEqual(self.store.get_listener_request(req["id"])["status"], "pending")
+        self.assertEqual(self.store.get_shift_by_id(booked["id"])["status"], "completed")
+        self.now = _kst_ts(16, 0) + 86400
+        await self.air.tick(self.now)
+        self.assertEqual(self.air.active_shift("host-b", self.now)["missed_breaks"], 0)
+        await self.air.speak(actor="host-b", text="Back on air", consent=True, request_id=req["id"],
+                             track_id=self.track["id"])
+        self.assertEqual(self.store.get_listener_request(req["id"])["status"], "pending")
+        self.now += 6
+        await self.air.tick(self.now)
+        played = self.store.get_listener_request(req["id"])
+        self.assertEqual(played["status"], "played")
+        self.assertEqual(played["reply_segment_id"], self.store.current_segment("cinema")["id"])
+
+    async def test_replacement_cannot_inherit_pending_speech_or_its_checkin(self):
+        self._add_substitute()
+        await self.air.speak(actor="host-b", text="Now", consent=True)
+        await self.air.speak(actor="host-b", text="Queued", consent=True)
+        current = self.store.current_segment("cinema")
+        queued, = self.store.queued_segments("cinema")
+        self.assertEqual(self.air.active_shift("host-b", self.now)["breaks_delivered"], 1)
+        self.now += 1
+        await self._call_op("radio_shifts", {
+            "action": "book", "channel": "cinema", "host": "guest-c", "slot_index": 0,
+        })
+        await self.air.speak(actor="guest-c", text="Taking over", consent=True)
+        await self.air.tick(self.now)
+        self.assertEqual(self.store.get_segment(current["id"])["status"], "skipped")
+        self.assertEqual(self.store.get_segment(queued["id"])["status"], "cancelled")
+        self.assertEqual(self.store.current_segment("cinema")["speaker"], "guest-c")
+        self.assertEqual(self.air.active_shift("guest-c", self.now)["breaks_delivered"], 1)
+
+    async def test_guest_reply_queued_when_the_guest_becomes_a_host_is_never_broadcast(self):
+        self.now = _kst_ts(16, 0) - 4
+        original = await self.air.speak(actor="host-a", text="A question", ask_guest="host-b", consent=True)
+        await self.air.panel_reply(actor="host-b", ask_id=original["panel_ask"]["ask_id"],
+                                   decision=ReplyDecision.ACCEPT, text="My answer", consent=True)
+        reply, = self.store.queued_segments("main")
+        self.now += 6
+        await self.air.tick(self.now)
+        self.assertEqual(self.store.get_segment(reply["id"])["status"], "cancelled")
+        self.assertIsNone(self.store.current_segment("main"))
+        self.assertEqual(self.air.active_shift("host-b", self.now)["channel"], "cinema")
+
+    async def test_missing_speech_does_not_generate_a_fake_break_or_voice(self):
+        await self.air.tick(self.now)
+        with patch.object(self.voice, "synthesize", return_value=(None, 6.0)):
+            with self.assertRaisesRegex(ValueError, "synthesis unavailable"):
+                await self.air.speak(actor="host-a", text="No voice", consent=True, track_id=self.track["id"])
+        self.assertEqual(self.air.active_shift("host-a", self.now)["breaks_delivered"], 0)
+        self.assertIsNone(self.store.current_segment("main"))
+        self.assertFalse(self.store.queued_segments("main"))
+
     async def test_panel_duty_change_closes_question_and_wakes_original_host(self):
         self.now = _kst_ts(16, 0) - 7
         original = await self._call_keeper("host-a", "radio_speak", {

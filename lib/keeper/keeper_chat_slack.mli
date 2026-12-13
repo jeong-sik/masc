@@ -20,7 +20,6 @@ type session_status = Slack_chat_stream.session_status =
   | Session_processing
   | Session_active
   | Session_suspended
-  | Session_closed
 
 type error =
   | Network of string
@@ -67,6 +66,18 @@ val stream_recipient :
     direct-messages row or a Keeper's own app, names nobody. A
     channel message names its sender and workspace; with either missing
     there is no stream. *)
+
+val initial_session_title_of_turn :
+  direct_messages_team_id:string option ->
+  thread_ts:string option ->
+  external_message_id:string option ->
+  prompt:string ->
+  string option
+(** Derive an initial agent session title only for a newly opened root DM
+    thread ([direct_messages_team_id = Some _] and
+    [thread_ts = external_message_id]). Thread replies, channel messages, and
+    blank prompts return [None] so existing session titles are never
+    overwritten. *)
 
 val adapter_loop :
   clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
@@ -169,6 +180,18 @@ module For_testing : sig
     string
   (** Pure agents.sessions.setStatus JSON builder used to prove session status
       and optional initial session title encoding. *)
+
+  val task_display_mode_of_chunks :
+    Slack_chat_stream.chunk list -> Slack_chat_stream.task_display_mode option
+  (** Production [chat.startStream] task_display_mode selection helper. *)
+
+  val make_initial_title_status_sender :
+    ?initial_session_title:string ->
+    send:(?title:string -> status:session_status -> unit -> (unit, error) result) ->
+    unit ->
+    (status:session_status -> (unit, error) result)
+  (** Production once-only initial session title consumption wrapper used by
+      {!adapter_loop}. *)
 
   val build_message_body :
     channel:string ->

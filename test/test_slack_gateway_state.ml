@@ -1240,6 +1240,10 @@ let test_decode_agent_view_events_and_context_entities () =
   (match S.decode_event ~bot_user_id:None ~team_id:(Some "T123") ~event_type:"app_home_opened" ~payload:payload_home with
    | Ok (S.App_home_opened { channel_id = "D123"; user_id = "U123"; tab = "messages"; _ }) -> ()
    | Ok _ | Error _ -> fail "expected App_home_opened");
+  (match S.decode_event ~bot_user_id:None ~team_id:(Some "T123") ~event_type:"app_home_opened"
+           ~payload:(`Assoc [ "channel", `String " "; "user", `String "U123" ]) with
+   | Error _ -> ()
+   | Ok _ -> fail "blank channel in app_home_opened must be rejected");
   let payload_title =
     `Assoc
       [ "channel", `String "D123"
@@ -1247,9 +1251,13 @@ let test_decode_agent_view_events_and_context_entities () =
       ; "title", `String "배포 점검"
       ]
   in
-  match S.decode_event ~bot_user_id:None ~team_id:(Some "T123") ~event_type:"agent_session_title_changed" ~payload:payload_title with
-  | Ok (S.Agent_session_title_changed { channel_id = "D123"; thread_ts = "1710000001.000100"; title = "배포 점검"; _ }) -> ()
-  | Ok _ | Error _ -> fail "expected Agent_session_title_changed"
+  (match S.decode_event ~bot_user_id:None ~team_id:(Some "T123") ~event_type:"agent_session_title_changed" ~payload:payload_title with
+   | Ok (S.Agent_session_title_changed { channel_id = "D123"; thread_ts = "1710000001.000100"; title = "배포 점검"; _ }) -> ()
+   | Ok _ | Error _ -> fail "expected Agent_session_title_changed");
+  match S.decode_event ~bot_user_id:None ~team_id:(Some "T123") ~event_type:"agent_session_title_changed"
+          ~payload:(`Assoc [ "channel", `String "D123"; "thread_ts", `String "" ]) with
+  | Error _ -> ()
+  | Ok _ -> fail "blank thread_ts in agent_session_title_changed must be rejected"
 
 let () =
   run "Slack_gateway_state"

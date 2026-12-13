@@ -3286,14 +3286,11 @@ let operation_executor ~state ~clock : Keeper_owner.operation_executor =
                (match Slack_apps.await_delivery_token ~keeper_name ~shared_target with
                 | Ok token ->
                   let initial_session_title =
-                    match
-                      direct_messages_team_id,
-                      thread_ts,
-                      operation_payload.source.external_message_id
-                    with
-                    | Some _, Some t_ts, Some msg_ts when String.equal t_ts msg_ts ->
-                      Slack_chat_stream.session_title_of_prompt payload.message
-                    | (Some _ | None), (Some _ | None), (Some _ | None) -> None
+                    Keeper_chat_slack.initial_session_title_of_turn
+                      ~direct_messages_team_id
+                      ~thread_ts
+                      ~external_message_id:operation_payload.source.external_message_id
+                      ~prompt:payload.message
                   in
                   fork_adapter (fun () ->
                     Keeper_chat_slack.adapter_loop

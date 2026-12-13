@@ -4,20 +4,16 @@ type session_status =
   | Session_processing
   | Session_active
   | Session_suspended
-  | Session_closed
 
 let session_status_wire = function
   | Session_processing -> "processing"
   | Session_active -> "active"
   | Session_suspended -> "suspended"
-  | Session_closed -> "closed"
 
 type task_display_mode =
-  | Task_display_timeline
   | Task_display_plan
 
 let task_display_mode_wire = function
-  | Task_display_timeline -> "timeline"
   | Task_display_plan -> "plan"
 
 type task_status = Task_in_progress | Task_complete | Task_error
@@ -27,7 +23,6 @@ type task = { id : string; title : string; status : task_status }
 type chunk =
   | Markdown_text of string
   | Task_update of task
-  | Plan_update of { title : string }
 
 type recipient =
   | Direct_message
@@ -73,8 +68,6 @@ let chunk_json = function
       ; "title", `String title
       ; "status", `String (task_status_wire status)
       ]
-  | Plan_update { title } ->
-    `Assoc [ "type", `String "plan_update"; "title", `String title ]
 
 let chunks_field = function
   | [] -> []
@@ -168,11 +161,6 @@ let start_fields ~channel_id ~thread_ts ~recipient ?task_display_mode ~chunks ()
   @ task_display_mode_field task_display_mode
   @ chunks_field chunks
 
-let build_start_body ~channel_id ~thread_ts ~recipient ?task_display_mode
-    ~chunks () =
-  `Assoc
-    (start_fields ~channel_id ~thread_ts ~recipient ?task_display_mode ~chunks ())
-
 let start ?clock ?timeout_sec ~wait ~token ~channel_id ~thread_ts ~recipient
     ?task_display_mode ~chunks () =
   let fields =
@@ -212,21 +200,6 @@ let stop ?clock ?timeout_sec ~wait ~token ~channel_id ~ts ~chunks ~blocks
   Result.map ignore
     (call ?clock ?timeout_sec ~wait ~token ~meth:"chat.stopStream" fields)
 
-let rename_session_fields ~channel_id ~thread_ts ~title =
-  [ "channel_id", `String channel_id
-  ; "thread_ts", `String thread_ts
-  ; "title", `String title
-  ]
-
-let build_rename_session_body ~channel_id ~thread_ts ~title =
-  `Assoc (rename_session_fields ~channel_id ~thread_ts ~title)
-
-let rename_session ?clock ?timeout_sec ~wait ~token ~channel_id ~thread_ts
-    ~title () =
-  let fields = rename_session_fields ~channel_id ~thread_ts ~title in
-  Result.map ignore
-    (call ?clock ?timeout_sec ~wait ~token ~meth:"agents.sessions.rename" fields)
-
 let session_title_max_codepoints = 80
 
 let truncate_utf8_codepoints text max_codepoints =
@@ -265,3 +238,10 @@ let session_title_of_prompt text =
       in
       Some (String.trim prefix ^ "…")
     else Some title
+
+module For_testing = struct
+  let build_start_body ~channel_id ~thread_ts ~recipient ?task_display_mode
+      ~chunks () =
+    `Assoc
+      (start_fields ~channel_id ~thread_ts ~recipient ?task_display_mode ~chunks ())
+end

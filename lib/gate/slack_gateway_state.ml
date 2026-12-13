@@ -676,7 +676,10 @@ let decode_event ~bot_user_id ~team_id ~event_type ~payload =
     let user_id = string_field "user" payload in
     let tab = string_field "tab" payload in
     let context_entities = decode_context_entities payload in
-    Ok (App_home_opened { channel_id; user_id; tab; context_entities; team_id })
+    if String.equal (String.trim channel_id) "" || String.equal (String.trim user_id) "" then
+      Error "app_home_opened event missing channel/user"
+    else
+      Ok (App_home_opened { channel_id; user_id; tab; context_entities; team_id })
   | "app_context_changed" ->
     let context_entities = decode_context_entities payload in
     Ok (App_context_changed { context_entities; team_id })
@@ -684,7 +687,10 @@ let decode_event ~bot_user_id ~team_id ~event_type ~payload =
     let channel_id = string_field "channel" payload in
     let thread_ts = string_field "thread_ts" payload in
     let title = string_field "title" payload in
-    Ok (Agent_session_title_changed { channel_id; thread_ts; title; team_id })
+    if String.equal (String.trim channel_id) "" || String.equal (String.trim thread_ts) "" then
+      Error "agent_session_title_changed event missing channel/thread_ts"
+    else
+      Ok (Agent_session_title_changed { channel_id; thread_ts; title; team_id })
   | other -> Ok (Ignored_event other)
 ;;
 

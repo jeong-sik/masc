@@ -48,11 +48,36 @@ stage, first reaction time and activity since the previous self-wake.
 An actual reactive turn counts even on failure, crash or interruption.
 A turn that never started cannot create that activity. A failed reaction
 retries at the pulled boundary. A resumed path or ordinary rollover runs
-immediately. The adapter reads pending queue state only if `next_cycle`
-returns `Inspect_pending`. [Cadence tests](../../test/test_keeper_keepalive_helpers.ml)
+immediately. To decide whether to start another cycle right away, the
+adapter calls `pending_stimulus_remains` only on `Inspect_pending`. The
+later tick calculation can check for pending tick work independently. [Cadence tests](../../test/test_keeper_keepalive_helpers.ml)
 exercise these effects with the default 30-minute base and monotonic
 completion times. [The RFC](../rfc/RFC-keeper-reaction-and-queue.md) describes
 the wake policy in section 4.4.
+
+## What proves schedule service?
+
+Dispatch revalidates the admitted sources. A selection withdrawn before
+that check leaves the batch. Once dispatched, each selection has its own
+terminal. The loop visits every eligible source, even after an earlier
+failure. `Receipt.summarize` then makes two separate decisions.
+
+| Final admitted batch | May look for more queued work | Schedule service |
+| --- | --- | --- |
+| Empty, retained row, missing continuation or write error | No | No |
+| All settled, at least one withdrawal | Yes | No |
+| Receipt committed but a follow-up failed, all rows settled | Yes | No, the loop records the queue failure |
+| All receipts committed or replayed successfully | Yes | Only on success with at least one schedule |
+
+The historical `stimuli_acked` field controls the queue check. A withdrawn
+row requires no redelivery and contributes no acknowledgement. A schedule
+can advance the periodic boundary only when every admitted row has a
+confirmed receipt. A simultaneous reaction or periodic wake still has its
+own timing rules. [Scheduler tests](../../test/test_schedule_consumer_dispatch.ml)
+cover cancellation before and after dispatch, supersession, retirement and
+both orders of a mixed batch. Projection can retire an older turn receipt.
+The loop retains the outcome of each call as it completes this batch.
+A later replay can count a receipt only if the queue still confirms it.
 
 ## Boundaries of the proof
 

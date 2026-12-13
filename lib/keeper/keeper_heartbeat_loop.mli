@@ -203,9 +203,9 @@ type keepalive_turn_outcome = {
   meta : keeper_meta;
   cycle_status : keepalive_cycle_status;
   stimuli_acked : bool;
-      (** The cycle admitted at least one event-queue stimulus and acked
-          every entry of that batch on completion. The loop reads it to
-          skip the cadence sleep while more entries are pending. *)
+      (** The nonempty batch settled. This historical field also counts
+          entries withdrawn while the turn ran. It controls the next queue
+          check. Only confirmed receipts can establish [due_schedule]. *)
   after_failure : after_failure option;
       (** What the cycle's turn failure or provider rest leaves the next
           cycle; [None] keeps the plain cadence. A rested cycle carries the
@@ -251,6 +251,7 @@ val handle_cycle_exception :
 type turn_terminal_settlement =
   { settled : bool
   ; queue_failure : string option
+  ; terminal : Keeper_cycle_laws.Receipt.terminal
   }
 
 val turn_terminal_settlement :
@@ -261,7 +262,25 @@ val turn_terminal_settlement :
     when a receipt committed or replayed, or when the entry was withdrawn
     while the turn ran ([Turn_selection_withdrawn] is neither a failure nor a
     reason to deliver it again). [queue_failure] carries the detail the loop
-    records as an event-queue failure. *)
+    records as an event-queue failure. [terminal] distinguishes withdrawals
+    and failing follow-ups from confirmed delivery to the turn. *)
+
+type batch_settlement
+
+val settle_turn_batch :
+  complete:(Keeper_event_queue_state.pending_selection -> turn_terminal_settlement option) ->
+  Keeper_event_queue_state.pending_selection list -> batch_settlement
+(** Visit each admitted source once in order. [None] retains a source
+    (including checkpoint continuations). An earlier incomplete terminal
+    does not prevent a later source from committing its own receipt. *)
+
+val batch_settled : batch_settlement -> bool
+(** A nonempty batch with no remaining selections may check the next row. *)
+
+val due_schedule_service_of_batch :
+  cycle_status:keepalive_cycle_status -> batch_settlement -> due_schedule_service
+(** A successful turn must have every receipt, including at least one due
+    schedule. A concurrent withdrawal cannot supply a receipt. *)
 
 type batch_disposition =
   | Batch_ack_completed

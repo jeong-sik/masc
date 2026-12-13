@@ -1691,7 +1691,7 @@ let check_turn_acked label = function
    nothing, and leaves the transition outbox free for the next ACK. The
    heartbeat loop reads that outcome as settled and records no queue
    failure, so the cycle is not marked crashed. *)
-let check_turn_terminal_finds_withdrawn ~base_path ~keeper_name result =
+let check_turn_terminal_finds_withdrawn ~base_path ~keeper_name ~selection result =
   (match result with
    | Ok Keeper_registry_event_queue.Turn_selection_withdrawn -> ()
    | Ok (Keeper_registry_event_queue.Turn_source_acked _) ->
@@ -1704,6 +1704,12 @@ let check_turn_terminal_finds_withdrawn ~base_path ~keeper_name result =
     settlement.Keeper_heartbeat_loop.settled;
   check (option string) "the heartbeat records no queue failure" None
     settlement.Keeper_heartbeat_loop.queue_failure;
+  let module Loop = Keeper_heartbeat_loop in
+  let batch = Loop.settle_turn_batch ~complete:(fun _ -> Some settlement) [selection] in
+  check bool "the queue can inspect the next entry" true (Loop.batch_settled batch);
+  check bool "withdrawal supplies no schedule receipt" true
+    (Loop.due_schedule_service_of_batch ~cycle_status:Loop.Turn_cycle_turn_succeeded batch
+     = Loop.No_due_schedule_served);
   match Keeper_event_queue_persistence.load_state_result ~base_path ~keeper_name with
   | Error detail -> fail detail
   | Ok state ->
@@ -1759,7 +1765,7 @@ let test_supersede_withdraws_the_wake_a_failed_turn_left_pending () =
      |> Keeper_event_queue.to_list
      |> List.map (fun (stimulus : Keeper_event_queue.stimulus) -> stimulus.post_id));
   complete_turn ~base_path ~keeper_name ~applied_at:262.0 failed_selection
-  |> check_turn_terminal_finds_withdrawn ~base_path ~keeper_name;
+  |> check_turn_terminal_finds_withdrawn ~base_path ~keeper_name ~selection:failed_selection;
   pending_selection_exn ~base_path ~keeper_name
   |> complete_turn ~base_path ~keeper_name ~applied_at:263.0
   |> check_turn_acked "the current occurrence settles";
@@ -2428,11 +2434,11 @@ let test_schedule_cancel_mid_turn_withdraws_the_running_turns_wake () =
     (Keeper_registry_event_queue.snapshot ~base_path keeper_name
      |> Keeper_event_queue.length);
   complete_turn ~base_path ~keeper_name ~applied_at:262.0 selection
-  |> check_turn_terminal_finds_withdrawn ~base_path ~keeper_name;
+  |> check_turn_terminal_finds_withdrawn ~base_path ~keeper_name ~selection;
   (* A repeated terminal for the same entry answers the same way and never
      turns into an error. *)
   complete_turn ~base_path ~keeper_name ~applied_at:263.0 selection
-  |> check_turn_terminal_finds_withdrawn ~base_path ~keeper_name;
+  |> check_turn_terminal_finds_withdrawn ~base_path ~keeper_name ~selection;
   check int "the queue stays empty after the turn's terminal" 0
     (Keeper_registry_event_queue.snapshot ~base_path keeper_name
      |> Keeper_event_queue.length);
@@ -2476,7 +2482,7 @@ let test_retirement_cancel_withdraws_the_wake_a_failed_turn_left_pending () =
     (Keeper_registry_event_queue.snapshot ~base_path keeper_name
      |> Keeper_event_queue.length);
   complete_turn ~base_path ~keeper_name ~applied_at:202.0 selection
-  |> check_turn_terminal_finds_withdrawn ~base_path ~keeper_name;
+  |> check_turn_terminal_finds_withdrawn ~base_path ~keeper_name ~selection;
   match Schedule_store.get_schedule config ~schedule_id:request.schedule_id with
   | None -> fail "cancelled schedule missing"
   | Some stored ->
@@ -2484,11 +2490,8 @@ let test_retirement_cancel_withdraws_the_wake_a_failed_turn_left_pending () =
       (Schedule_domain.schedule_status_to_string stored.status)
 ;;
 
-(* A turn's batch is checked again right before its provider call. A
-   schedule wake cancelled between intake and that call leaves the batch the
-   turn settles, and the other wake stays admitted and settles normally: the
-   turn is not failed because one of its sources was withdrawn. *)
-let test_dispatch_drops_a_wake_withdrawn_after_intake () =
+(* The same two wakes can be withdrawn before or after the dispatch check. *)
+let with_two_schedule_wakes test =
   with_workspace
   @@ fun config ->
   let keeper_name = "schedule-keeper" in
@@ -2535,18 +2538,27 @@ let test_dispatch_drops_a_wake_withdrawn_after_intake () =
     | Error detail -> fail detail
   in
   check int "intake admits both wakes" 2 (List.length selections);
-  let batch = Keeper_heartbeat_source_batch.of_selections selections in
-  (match
+  test ~base_path ~keeper_name selections
+;;
+
+let cancel_one_wake ~base_path ~keeper_name =
+  match
      Keeper_registry_event_queue.cancel_scheduled_wakes_result
        ~base_path
        keeper_name
        ~applied_at:202.0
        ~schedule_ids:[ "cancelled-schedule" ]
-       ~reason:"cancelled between intake and provider dispatch"
+       ~reason:"cancelled after intake"
    with
    | Ok 1 -> ()
    | Ok n -> failf "expected one wake withdrawn, got %d" n
-   | Error detail -> fail detail);
+   | Error detail -> fail detail
+;;
+
+let test_dispatch_drops_a_wake_withdrawn_after_intake () =
+  with_two_schedule_wakes @@ fun ~base_path ~keeper_name selections ->
+  let batch = Keeper_heartbeat_source_batch.of_selections selections in
+  cancel_one_wake ~base_path ~keeper_name;
   let admitted, withdrawn =
     match
       Keeper_heartbeat_source_batch.validate
@@ -2569,14 +2581,162 @@ let test_dispatch_drops_a_wake_withdrawn_after_intake () =
     (post_ids withdrawn);
   check (list string) "the other wake stays admitted" [ "kept-occurrence" ]
     (post_ids (Keeper_heartbeat_source_batch.selections admitted));
-  List.iter
-    (fun selection ->
-       complete_turn ~base_path ~keeper_name ~applied_at:203.0 selection
-       |> check_turn_acked "the admitted wake settles")
-    (Keeper_heartbeat_source_batch.selections admitted);
+  let module Loop = Keeper_heartbeat_loop in
+  let complete selection =
+    let result = complete_turn ~base_path ~keeper_name ~applied_at:203.0 selection in
+    check_turn_acked "the admitted wake settles" result;
+    Some (Loop.turn_terminal_settlement ~label:"dispatch" result)
+  in
+  let batch = Loop.settle_turn_batch ~complete (Keeper_heartbeat_source_batch.selections admitted) in
+  check bool "the final admitted batch has every receipt" true
+    (Loop.due_schedule_service_of_batch ~cycle_status:Loop.Turn_cycle_turn_succeeded batch
+     = Loop.Due_schedule_served);
   check int "nothing stays pending" 0
     (Keeper_registry_event_queue.snapshot ~base_path keeper_name
      |> Keeper_event_queue.length)
+;;
+
+(* Both entries were present at dispatch. A concurrent cancellation then
+   settles one without a receipt, while its sibling commits normally. *)
+let test_withdrawal_after_dispatch_keeps_the_next_boundary () =
+  let module Loop = Keeper_heartbeat_loop in
+  let module Queue = Keeper_registry_event_queue in
+  let post_id (s : Keeper_event_queue_state.pending_selection) = s.source.post_id in
+  let run order =
+    with_two_schedule_wakes @@ fun ~base_path ~keeper_name selections ->
+    let selections = order selections in
+    let admitted, withdrawn =
+      match Keeper_heartbeat_source_batch.validate ~diagnostic:None
+              ~standing:(fun selection ->
+                Keeper_registry_event_queue.admitted_selection_standing_result
+                  ~base_path keeper_name ~selection)
+              (Keeper_heartbeat_source_batch.of_selections selections) with
+      | Ok checked -> checked
+      | Error detail -> fail detail
+    in
+    check int "both dispatched before cancellation" 0 (List.length withdrawn);
+    let admitted = Keeper_heartbeat_source_batch.selections admitted in
+    check (list string) "dispatch keeps both identities"
+      (List.map post_id selections) (List.map post_id admitted);
+    cancel_one_wake ~base_path ~keeper_name;
+    let visits = ref [] in
+    let complete selection =
+      let id = post_id selection in
+      visits := id :: !visits;
+      let result = complete_turn ~base_path ~keeper_name ~applied_at:203.0 selection in
+      (match result with
+       | Ok Queue.Turn_selection_withdrawn -> check string "withdrawn" "cancelled-occurrence" id
+       | Ok (Queue.Turn_source_acked _) ->
+         check string "confirmed" "kept-occurrence" id;
+         check_turn_acked "other wake gets its own receipt" result
+       | Error detail -> fail detail);
+      Some (Loop.turn_terminal_settlement ~label:"mixed" result)
+    in
+    let batch = Loop.settle_turn_batch ~complete admitted in
+    check (list string) "each terminal called exactly once"
+      (List.map post_id admitted) (List.rev !visits);
+    check bool "no withdrawn row is retried" true (Loop.batch_settled batch);
+    let service = Loop.due_schedule_service_of_batch
+        ~cycle_status:Loop.Turn_cycle_turn_succeeded batch in
+    check bool "a partial set of receipts cannot serve the boundary" true
+      (service = Loop.No_due_schedule_served);
+    let module Signal = Keeper_keepalive_signal in
+    let idle = Signal.adaptive_idle_init ~now:0. ~warmup_sec:220. in
+    let after channel =
+      Loop.For_testing.adaptive_idle_after_cycle
+        ~wake:Keeper_world_observation.Attention_wake
+        ~cycle_status:Loop.Turn_cycle_turn_succeeded ~decided_channel:(Some channel)
+        ~due_schedule:service ~now:203. idle
+    in
+    check bool "the pending boundary remains" true
+      (after Keeper_world_observation.Scheduled_autonomous = idle);
+    check (float 0.) "a real reaction cannot postpone the pending boundary" 17.
+      (Signal.adaptive_idle_remaining ~now:203. ~base_interval_sec:1800.
+         (after Keeper_world_observation.Reactive));
+    check int "neither row needs redelivery" 0
+      (Keeper_registry_event_queue.snapshot ~base_path keeper_name |> Keeper_event_queue.length)
+  in
+  run Fun.id;
+  run List.rev
+;;
+
+let test_schedule_receipts_and_incomplete_terminals () =
+  with_two_schedule_wakes @@ fun ~base_path ~keeper_name selections ->
+  let module Loop = Keeper_heartbeat_loop in
+  let module Queue = Keeper_registry_event_queue in
+  let classify result = Loop.turn_terminal_settlement ~label:"completed" result in
+  let service batch =
+    Loop.due_schedule_service_of_batch ~cycle_status:Loop.Turn_cycle_turn_succeeded batch
+  in
+  let verify label ~settled ~served batch =
+    check bool (label ^ " queue check") settled (Loop.batch_settled batch);
+    check bool (label ^ " cadence") served (service batch = Loop.Due_schedule_served)
+  in
+  let finish selection =
+    let result = complete_turn ~base_path ~keeper_name ~applied_at:203.0 selection in
+    check_turn_acked "the selected occurrence has a receipt" result;
+    result
+  in
+  let terminal selection = Some (classify (finish selection)) in
+  verify "empty" ~settled:false ~served:false (Loop.settle_turn_batch ~complete:terminal []);
+  let saved = ref [] in
+  let capture selection =
+    let result = finish selection in
+    (match result with
+     | Ok (Queue.Turn_source_acked (Queue.Acked receipt)) -> saved := receipt :: !saved
+     | Ok (Queue.Turn_source_acked (Queue.Already_acked _ | Queue.Ack_committed_followup_failed _))
+     | Ok Queue.Turn_selection_withdrawn | Error _ -> fail "expected a fresh receipt");
+    Some (classify result)
+  in
+  verify "new receipts" ~settled:true ~served:true
+    (Loop.settle_turn_batch ~complete:capture selections);
+  let replay selection =
+    match finish selection with
+    | Ok (Queue.Turn_source_acked (Queue.Already_acked receipt)) -> receipt
+    | Ok (Queue.Turn_source_acked (Queue.Acked _ | Queue.Ack_committed_followup_failed _))
+    | Ok Queue.Turn_selection_withdrawn | Error _ -> fail "expected an idempotent terminal"
+  in
+  let first, sibling = match selections with
+    | [a; b] -> a, b
+    | _ -> fail "expected a two-entry batch"
+  in
+  (* Projection retires a displaced turn receipt with no standing asker
+     (#38527). The summary for the original batch retained both ACKs.
+     A later call can still replay the newest receipt. It has no receipt
+     for the older row and must not certify that batch a second time. *)
+  let receipt = match !saved with
+    | [latest; earlier] ->
+      check bool "latest receipt replayed exactly" true (latest = replay sibling);
+      earlier
+    | _ -> fail "expected independent receipts"
+  in
+  verify "current receipt" ~settled:true ~served:true
+    (Loop.settle_turn_batch ~complete:terminal [sibling]);
+  let after_projection selection =
+    let result = complete_turn ~base_path ~keeper_name ~applied_at:204.0 selection in
+    Some (classify result)
+  in
+  verify "displaced receipt" ~settled:true ~served:false
+    (Loop.settle_turn_batch ~complete:after_projection selections);
+  let check_partial label ~settled missing =
+    let visits = ref 0 in
+    let complete selection =
+      incr visits;
+      if !visits = 1 then missing else terminal selection
+    in
+    verify label ~settled ~served:false (Loop.settle_turn_batch ~complete [first; sibling]);
+    check int "a missing ACK never short-circuits its sibling" 2 !visits
+  in
+  check_partial "retained" ~settled:false None;
+  let write_error = classify (Error "write failed") in
+  check bool "a write failure is reported" true (Option.is_some write_error.queue_failure);
+  check_partial "unwritten" ~settled:false (Some write_error);
+  List.iter (fun stage ->
+    let failed = classify (Ok (Queue.Turn_source_acked
+        (Queue.Ack_committed_followup_failed { receipt; stage; detail = "follow-up" }))) in
+    check bool "a failed follow-up is reported" true (Option.is_some failed.queue_failure);
+    check_partial "receipt with failed follow-up" ~settled:true (Some failed))
+    [ `Checkpoint; `Wal_compaction; `Projection ]
 ;;
 
 (* A withdrawal reads the pending list once and then cancels entry by entry,
@@ -5893,6 +6053,10 @@ let () =
             test_retirement_cancel_withdraws_the_wake_a_failed_turn_left_pending
         ; test_case "dispatch drops a wake withdrawn after intake" `Quick
             test_dispatch_drops_a_wake_withdrawn_after_intake
+        ; test_case "a mid-turn withdrawal preserves the boundary in either batch order" `Quick
+            test_withdrawal_after_dispatch_keeps_the_next_boundary
+        ; test_case "only confirmed receipts can serve a schedule" `Quick
+            test_schedule_receipts_and_incomplete_terminals
         ; test_case "withdrawal skips an entry a turn settled first" `Quick
             test_withdrawal_skips_an_entry_a_turn_settled_first
         ; test_case "shutdown fence rejects schedule intake before enqueue" `Quick

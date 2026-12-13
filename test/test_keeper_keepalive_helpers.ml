@@ -2142,23 +2142,25 @@ let test_adaptive_idle_backs_off_quiet_self_wakes_and_resets_on_reactions () =
     (KKS.adaptive_idle_stage after_schedule = KKS.Idle_30m);
   check bool "a schedule alone does not manufacture a reaction" true
     (KKS.adaptive_idle_stage (self_wake ~now:6800.0 after_schedule) = KKS.Idle_1h);
-  List.iter (fun wake ->
+  List.iter (fun (wake, now) ->
+    let next_at = now +. 1800.0 and after_at = now +. 3600.0 in
     let combined =
       step ~wake ~decided_channel:(Some WO.Reactive)
-        ~due_schedule:L.Due_schedule_served ~now:5000.0 idle_2h_state
+        ~due_schedule:L.Due_schedule_served ~now idle_2h_state
     in
-    check (float 0.01) "serving both consumes the schedule boundary" 6800.0
+    check (float 0.01) "serving both consumes the schedule boundary" next_at
       (adaptive_due_at combined);
-    let next = self_wake ~now:6800.0 combined in
+    let next = self_wake ~now:next_at combined in
     check bool "the next self-wake sees the simultaneous reaction" true
       (KKS.adaptive_idle_stage next = KKS.Idle_30m);
-    check (float 0.01) "the second quiet opportunity is still 30m away" 8600.0
+    check (float 0.01) "the second quiet opportunity is still 30m away" after_at
       (adaptive_due_at next);
     check bool "one self-wake consumes the reaction" true
-      (KKS.adaptive_idle_stage (self_wake ~now:8600.0 next) = KKS.Idle_1h))
-    [ WO.Attention_wake; WO.Periodic_tick
-    ; WO.Deferred_runtime_lane { periodic_due = true }
-    ; WO.Deferred_runtime_lane { periodic_due = false } ];
+      (KKS.adaptive_idle_stage (self_wake ~now:after_at next) = KKS.Idle_1h))
+    [ WO.Attention_wake, 5000.0
+    ; WO.Periodic_tick, 10800.0
+    ; WO.Deferred_runtime_lane { periodic_due = true }, 10800.0
+    ; WO.Deferred_runtime_lane { periodic_due = false }, 5000.0 ];
   let early_mixed =
     step ~wake:WO.Attention_wake ~decided_channel:(Some WO.Reactive)
       ~due_schedule:L.Due_schedule_served ~now:14500.0 reacted

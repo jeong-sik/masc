@@ -10,6 +10,7 @@ open Keeper_types_profile
 open Keeper_keepalive_signal
 module Cycle = Keeper_heartbeat_loop_cycle
 module Cadence = Keeper_cycle_laws.Cadence
+module Receipt = Keeper_cycle_laws.Receipt
 
 (* Presence/identity sync extracted to
    [Keeper_heartbeat_loop_presence] (godfile decomp). *)
@@ -722,6 +723,7 @@ let handle_cycle_exception
 type turn_terminal_settlement =
   { settled : bool
   ; queue_failure : string option
+  ; terminal : Receipt.terminal
   }
 
 (* How one admitted entry's turn-end terminal leaves the batch. A withdrawn
@@ -730,15 +732,18 @@ type turn_terminal_settlement =
    supersede, a transfer, another terminal, or a removal that writes no
    receipt). Nothing is left for this turn to settle, nothing re-delivers it
    because it is not pending, and it is not a queue failure. *)
-let turn_terminal_settlement ~label = function
-  | Error message -> { settled = false; queue_failure = Some message }
-  | Ok Keeper_registry_event_queue.Turn_selection_withdrawn ->
-    { settled = true; queue_failure = None }
+let turn_terminal_settlement ~label result =
+  let finish ?queue_failure terminal =
+    { settled = Receipt.resolved terminal; queue_failure; terminal }
+  in
+  match result with
+  | Error message -> finish ~queue_failure:message Receipt.Retained
+  | Ok Keeper_registry_event_queue.Turn_selection_withdrawn -> finish Withdrawn
   | Ok
       (Keeper_registry_event_queue.Turn_source_acked
          ( Keeper_registry_event_queue.Acked _
          | Keeper_registry_event_queue.Already_acked _ )) ->
-    { settled = true; queue_failure = None }
+    finish Confirmed
   | Ok
       (Keeper_registry_event_queue.Turn_source_acked
          (Keeper_registry_event_queue.Ack_committed_followup_failed
@@ -749,15 +754,38 @@ let turn_terminal_settlement ~label = function
       | `Wal_compaction -> "wal_compaction"
       | `Projection -> "projection"
     in
-    { settled = true
-    ; queue_failure =
-        Some
-          (Printf.sprintf
-             "%s receipt committed but %s follow-up failed: %s"
-             label
-             stage
-             detail)
-    }
+    finish Followup_failed
+      ~queue_failure:(Printf.sprintf "%s receipt committed but %s follow-up failed: %s"
+                        label stage detail)
+;;
+
+type batch_settlement =
+  { receipts : Receipt.batch
+  ; has_schedule : bool
+  }
+
+let settle_turn_batch ~complete selections =
+  (* [complete] writes the receipts. Finish every eligible sibling before
+     the pure summary, even when an earlier row was retained or withdrawn. *)
+  let terminals =
+    List.map (fun selection ->
+      match complete selection with
+      | None -> Receipt.Retained
+      | Some settlement -> settlement.terminal)
+      selections
+  in
+  { receipts = Receipt.summarize terminals
+  ; has_schedule = batch_has_due_schedule selections
+  }
+;;
+
+let batch_settled batch = Receipt.settled batch.receipts
+
+let due_schedule_service_of_batch ~cycle_status batch =
+  due_schedule_service_of_cycle
+    ~cycle_status
+    ~stimuli_acked:(Receipt.complete batch.receipts)
+    ~batch_has_due_schedule:batch.has_schedule
 ;;
 
 (* The queue records attention that a Keeper must observe, not provider health.
@@ -1284,8 +1312,6 @@ let run_keepalive_unified_turn
     let diagnostic_selection = ref None in
     let cycle_outcome_ref = ref None in
     let hitl_resolutions_for_cycle = ref [] in
-    let selection_acked = ref false in
-    let stimuli_acked = ref false in
     let event_queue_failed = ref false in
     (* At most one pulse entry per autonomous cycle: once [run_keeper_cycle] or
        an earlier queue/crash failure has counted this cycle in
@@ -1653,13 +1679,12 @@ let run_keepalive_unified_turn
          | Ok (Keeper_registry_event_queue.Turn_source_acked _) | Error _ -> ());
         let settlement = turn_terminal_settlement ~label result in
         Option.iter record_event_queue_failure settlement.queue_failure;
-        if settlement.settled then selection_acked := true;
-        settlement.settled
+        Some settlement
       in
       let terminalize_completed_selection ~selection =
         match Stimulus_intake.complete_selected_source ~config:ctx.config
                 ~keeper_name:meta_after_triage.name ~selection with
-        | Ok None -> false
+        | Ok None -> None
         | Ok (Some result) -> record_terminal_selection_result ~label:"turn completion" ~selection (Ok result)
         | Error _ as error -> record_terminal_selection_result ~label:"turn completion" ~selection error
       in
@@ -1684,45 +1709,32 @@ let run_keepalive_unified_turn
          completed turn acknowledges delivered members; each HITL member
          additionally needs its own continuation receipt. Failed turns retain
          their existing quarantine/defer/preserve disposition. *)
-      (match Keeper_heartbeat_source_batch.selections !source_batch with
-       | [] -> ()
-       | (_ :: _) as selections ->
-           let remove_completed_selections ~should_ack =
-             let should_ack selection =
-               should_ack selection
-               && hitl_selection_has_recorded_continuation
-                    ~projections selection
-             in
-             let selections_to_ack, retained_selections =
-               List.partition should_ack selections
-             in
-             let all_acked =
-               List.fold_left
-                 (fun all_acked selection ->
-                    let acked = terminalize_completed_selection ~selection in
-                    all_acked && acked)
-                 true
-                 selections_to_ack
-             in
-             stimuli_acked := all_acked && List.is_empty retained_selections
-           in
-           match disposition with
-           | Batch_ack_completed ->
-             remove_completed_selections ~should_ack:(fun _ -> true)
-           | Batch_ack_attention_only ->
-             (match retain_checkpoint_continuations
-                ~base_path:ctx.config.base_path
-                ~keeper_name:meta_after_triage.name selections with
-              | Ok () -> ()
-              | Error detail -> record_event_queue_failure
-                  ("checkpoint continuation retention failed: " ^ detail));
-             (* Source policy is shared with retention: a failed rotation
-                cannot turn an unread result/message into delivered attention. *)
-             remove_completed_selections
-               ~should_ack:(fun selection ->
-                 checkpoint_source_may_ack
-                   selection.Keeper_event_queue_state.source.payload)
-           | Batch_no_action -> ());
+      let selections = Keeper_heartbeat_source_batch.selections !source_batch in
+      let batch =
+        let complete_if should_ack selection =
+          if should_ack selection
+             && hitl_selection_has_recorded_continuation ~projections selection
+          then terminalize_completed_selection ~selection
+          else None
+        in
+        match disposition with
+        | Batch_ack_completed ->
+          settle_turn_batch ~complete:(complete_if (fun _ -> true)) selections
+        | Batch_ack_attention_only ->
+          (match retain_checkpoint_continuations
+             ~base_path:ctx.config.base_path
+             ~keeper_name:meta_after_triage.name selections with
+           | Ok () -> ()
+           | Error detail -> record_event_queue_failure
+               ("checkpoint continuation retention failed: " ^ detail));
+          (* A failed rotation cannot authorize an ACK. *)
+          let may_ack (selection : Keeper_event_queue_state.pending_selection) =
+            checkpoint_source_may_ack selection.source.payload
+          in
+          settle_turn_batch ~complete:(complete_if may_ack) selections
+        | Batch_no_action ->
+          settle_turn_batch ~complete:(fun _ -> None) selections
+      in
       let cycle_status =
         if !event_queue_failed
         then Turn_cycle_crashed
@@ -1742,18 +1754,12 @@ let run_keepalive_unified_turn
       in
       { meta = meta_after_cycle
       ; cycle_status
-      ; stimuli_acked = !stimuli_acked
+      ; stimuli_acked = batch_settled batch
       ; after_failure =
           after_failure_of_cycle_outcome
             ~now:(Time_compat.now ())
             !cycle_outcome_ref
-      ; due_schedule =
-          due_schedule_service_of_cycle
-            ~cycle_status
-            ~stimuli_acked:!stimuli_acked
-            ~batch_has_due_schedule:
-              (batch_has_due_schedule
-                 (Keeper_heartbeat_source_batch.selections !source_batch))
+      ; due_schedule = due_schedule_service_of_batch ~cycle_status batch
       ; decided_channel = !decided_channel
       ; wake
       ; rollover =

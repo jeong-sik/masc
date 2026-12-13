@@ -30,22 +30,24 @@ type contribution =
   | System_wake of Patchbay_engine.wake_receipt Patchbay_wake_laws.History.evidence
   | Scheduled_occurrences of { ids : string list; latest : wake }
 
-let system_contributors (request : Schedule_domain.schedule_request) =
+let system_contributors ~prior (request : Schedule_domain.schedule_request) =
   let module H = Patchbay_wake_laws.History in
   match request.source, request.requested_by.kind with
   | Schedule_domain.System_request, System ->
       let edited = Option.is_some request.edited_at || request.prior_instance_ids <> [] in
-      let receipt = Keeper_schedule_input.original_receipt request |> Result.to_option in
-      (match Option.bind receipt (H.original edited) with
-       | Some H.Legacy -> [request.requested_by.id, System_wake H.Legacy]
-       | Some (H.Issued receipt as origin) ->
-           List.map (fun cable -> requester_id cable, System_wake origin)
-             (receipt.primary :: receipt.also_via)
-       | None -> [])
+      (match Keeper_schedule_input.original_receipt request with
+       | Error _ -> []
+       | Ok receipt ->
+           match H.original edited receipt with
+           | Some H.Legacy -> [request.requested_by.id, System_wake H.Legacy]
+           | Some (H.Issued receipt as origin) ->
+               List.map (fun cable -> requester_id cable, System_wake origin)
+                 (receipt.primary :: receipt.also_via)
+           | None -> Lazy.force prior)
   | (Operator_request | Automated_request), _
   | System_request, (Human_operator | Automated_actor) -> []
 
-let cable_requester_ids request = List.map fst (system_contributors request)
+let cable_requester_ids request = List.map fst (system_contributors ~prior:(lazy []) request)
 
 module String_map = Map.Make (String)
 
@@ -103,9 +105,11 @@ let contributors ~readable state (request : Schedule_domain.schedule_request) =
       else []
   | Ok (Queue_route | Receipt_route _) ->
       match request.source, request.requested_by.kind, request.prior_instance_ids with
-      | System_request, System, _ ->
+      | System_request, System, prior ->
+          (* A definition edit keeps the system actor. Earlier accepted
+             Patchbay occurrences still belong to the same Keeper. *)
           if readable request then
-            system_contributors request
+            system_contributors ~prior:(lazy (scheduled_contributors state request prior)) request
           else []
       | (Operator_request | Automated_request), _, (_ :: _ as prior) ->
           if readable request then scheduled_contributors state request prior else []

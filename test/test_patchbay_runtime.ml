@@ -460,6 +460,29 @@ let test_scheduled_cable_wakes () =
   let edited = {request with schedule_instance_id = "edited"; prior_instance_ids = [schedule_instance_id]} in
   Alcotest.(check (list string)) "a content edit retains the previous pending occurrence"
     ["current"; "shared"] (queued ~ledger:{state with schedules = [edited]} 300.);
+  (* Replacing an old system definition can keep its requester while
+     removing its routing receipt. Only a real prior dispatch names cables. *)
+  let rerouted keeper_name =
+    let payload = Schedule_domain.payload_of_yojson
+        (`Assoc ["kind", `String Schedule_supported_kinds.keeper_wake;
+                 "body", `Assoc ["keeper_name", `String keeper_name; "message", `String "now direct"]])
+      |> Result.get_ok in
+    { edited with payload; requested_by = {actor with kind=System};
+      source=System_request; edited_at=Some 350. } in
+  let direct = rerouted "alpha" in
+  let ledger = {state with schedules=[direct]} in
+  Alcotest.(check (list string)) "a new system definition keeps accepted earlier routes"
+    ["current"; "shared"] (queued ~ledger 300.);
+  let history_count ledger cable_id =
+    (Cable_wakes.wakes_of_state ~readable:(fun _ -> true) ledger ~patch_id:"p" ~cable_id ~limit:10).total in
+  Alcotest.(check int) "the old requester is no evidence" 0 (history_count ledger "spoof");
+  Alcotest.(check int) "the accepted dispatch is evidence" 1 (history_count ledger "current");
+  Alcotest.(check (list string)) "the edited request itself has no cable" []
+    (Cable_wakes.cable_requester_ids direct);
+  Alcotest.(check int) "unreadable prior dispatches have no visible history" 0
+    (Cable_wakes.wakes_of_state ~readable:(fun _ -> false) ledger ~patch_id:"p" ~cable_id:"current" ~limit:10).total;
+  Alcotest.(check int) "editing the target drops other recipients"
+    0 (history_count {state with schedules=[rerouted "beta"]} "current");
   (* The queue persisted before settlement and there is no time to retry. *)
   let expired = {request with status = Expired; expires_at = Some 401.} in
   let pending due_at =

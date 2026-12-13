@@ -470,11 +470,14 @@ export class Receiver {
     tell('')
   }
   async original(n,request,stream,receive) {
-    // Station masters are 128 kbit/s CBR. The first 192 KiB yield about
-    // twelve seconds. A slow link may need a longer prefix before EOF.
+    // Station masters are verified as 128 kbit/s CBR (air_link.py / intervals.py).
+    // The first 192 KiB yield about twelve seconds. A slow link may need a
+    // longer prefix before EOF.
     const reader=stream.getReader()
     const parts=[]
     let size=0, next=192*1024, decodedBytes=0
+    let pending
+    const read=()=>receive(()=>reader.read())
     const data=()=>{
       const buffer=new Uint8Array(size)
       let cursor=0
@@ -483,14 +486,36 @@ export class Receiver {
     }
     try {
       while (this.active(n) && !request.signal.aborted) {
-        const {done,value}=await receive(()=>reader.read())
+        const {done,value}=await (pending ?? read())
+        pending=null
         if (done) return size && size===decodedBytes ? null : data()
         if (!this.active(n) || request.signal.aborted) break
         parts.push(value)
         size+=value.byteLength
         if (size<next || size>=Math.round(this.length*16000)) continue
         const offset=this.elapsed()
-        if (size/16000<offset+4 || (this.source && this.source.buffer.duration>offset+4)) continue
+        if (size/16000<offset+4) continue
+        // A whole burst can arrive while the current prefix still has room.
+        // Decode what we already have before it runs out, even on a quiet link.
+        const wait=this.source ? this.source.buffer.duration-offset-4 : 0
+        if (wait>0) {
+          let timer, stop
+          try {
+            const refresh=new Promise(resolve=>{
+              stop=()=>resolve()
+              timer=setTimeout(stop,Math.ceil(wait*1000))
+              request.signal.addEventListener('abort',stop,{once:true})
+            })
+            // Reuse this same read on the next iteration whichever wins.
+            pending=read()
+            pending.catch(()=>{})
+            if (await Promise.race([pending,refresh])) continue
+          } finally {
+            clearTimeout(timer)
+            request.signal.removeEventListener('abort',stop)
+          }
+          if (!this.active(n) || request.signal.aborted) break
+        }
         let decoded
         try {
           decoded=await this.context.decodeAudioData(data())
@@ -505,6 +530,9 @@ export class Receiver {
         // for twice as many bytes can exhaust the playable part.
         next=size+2*16000
       }
+      // A pending read can time out after the refresh timer wins, while
+      // the decoder is still busy. Route that failure through speech's retry.
+      request.signal.throwIfAborted()
       request.abort()
       return null
     } finally {

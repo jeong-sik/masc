@@ -698,11 +698,11 @@ async function stationAudio({interval='music',offset=0,decode}={}) {
   const s=scenario(), starts=[], requests=[], decoded=[]
   let stream, done
   Object.assign(s.air,{kind:'voice',interval:interval || undefined,title:'방송국 연주',host:'DJ'})
-  const body=new ReadableStream({start(controller){stream=controller}})
   Object.assign(s.context,{
     AbortController,Blob,
     async fetch(path,options) {
       requests.push({path,signal:options.signal})
+      const body=new ReadableStream({start(controller){stream=controller}})
       return new Response(body,{headers:{'Content-Type':'audio/mpeg'}})
     }
   })
@@ -844,4 +844,60 @@ test('a 128 kbit/s original continues without gaps at 24000 bytes per second',as
     const end=Math.min(source.until,72)
     assert.ok(source.buffer.duration>=end,`audio runs out at ${source.buffer.duration}s before ${end}s`)
   }
+})
+
+test('an already received prefix keeps playing while the next network read is pending',async()=>{
+  const audio=await stationAudio()
+  await audio.s.through(1)
+  await audio.send(192*1024)
+  await audio.s.through(8)
+  await audio.send(192*1024)
+  // The first prefix ends at 12.288s. The second contains audio through 24.576s
+  // but there will be no more network data until 15s.
+  await audio.s.through(15)
+  const [first,current]=audio.starts
+  assert.ok(current && current.buffer.duration>15)
+  assert.ok(first.until<=first.buffer.duration)
+  await audio.send(192*1024)
+  await audio.finish()
+  assert.equal(audio.starts.at(-1).buffer.duration,3*192*1024/16000)
+  assert.equal(audio.requests.length,1)
+})
+
+test('switching cues cancels a pending extension of an instrumental',async()=>{
+  const audio=await stationAudio()
+  await audio.s.through(1)
+  await audio.send(192*1024)
+  await audio.s.through(6)
+  await audio.send(192*1024)
+  audio.s.receiver.clear()
+  const before=audio.starts.length
+  await audio.s.through(12)
+  await audio.finish()
+  assert.ok(audio.requests[0].signal.aborted)
+  assert.equal(audio.starts.length,before)
+  assert.equal(audio.starts.at(-1).until,6)
+})
+
+test('a read timeout during a prefix decode retries only on a fresh clock',async()=>{
+  let release
+  const audio=await stationAudio({decode:data=>{
+    if (data.byteLength===384*1024) return new Promise(resolve=>{release=resolve})
+    return {duration:data.byteLength/16000}
+  }})
+  await audio.s.through(1)
+  await audio.send(192*1024)
+  await audio.s.through(2)
+  await audio.send(192*1024)
+  await audio.s.through(10)
+  assert.ok(audio.requests[0].signal.aborted)
+  release({duration:384*1024/16000})
+  await new Promise(setImmediate)
+  assert.equal(audio.starts.length,1)
+  assert.equal(audio.requests.length,1)
+  await audio.s.through(11.1)
+  assert.equal(audio.requests.length,2)
+  await audio.send(392*1024)
+  await audio.finish()
+  assert.equal(audio.starts.at(-1).position,11.1)
 })

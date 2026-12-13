@@ -956,9 +956,10 @@ class AirEngine:
         """A host who has spoken in the closing window can leave the remaining cut to the station."""
         return bool(ch.shows and row and row["status"] == ShiftStatus.ON_AIR
                     and row["last_checkin_at"] is not None
-                    and row["slot_end"] - HANDOVER_SECONDS <= row["last_checkin_at"] <= now < row["slot_end"]
+                    and row["slot_end"] - HANDOVER_SECONDS <= now < row["slot_end"]
                     and current and self._idle_notice(current)
-                    and self.store.finished_host_line(row, current["programme_key"])
+                    and self.store.finished_host_line(row, current["programme_key"],
+                                                      since=row["slot_end"] - HANDOVER_SECONDS, now=now)
                     and not self.store.count_pending_requests(ch.id)
                     and not self._has_live_question(ch.id, now))
 

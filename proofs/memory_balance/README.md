@@ -85,3 +85,34 @@ retained detail limit plus one predecessor. A deployment can therefore
 have a readable timeline without enough evidence for a total. Trust
 still rests on the local writer, the retention summary and content
 digests. A coordinated rewrite of every store is outside this model.
+
+## World claims in a SQLite read transaction
+
+`World.contribution_iff` classifies the possible changes in active
+public claims. A new active claim adds one. Editing an active claim
+does not change the count. A withdrawal of an active claim removes
+one. A change that stays private can advance the sequence without
+exposing a tick. `World.public_stock` and `World.lifted_transition`
+connect a single claim's contribution to the shared stock calculation.
+An unobserved predecessor or a crossing between public and private
+versions does not authorize counting the change as zero.
+
+`Server_world_balance.counts` takes both the retained event tail and the
+snapshot from `read_balance_snapshot`. It checks versions in descending
+sequence order against the fact's current claim, visibility, lifecycle
+and revision. Every in-scope or later fact write needs evidence.
+The ordinary history response can still show an event when this check
+cannot establish the balance. For a time window a pruned prefix could
+contain later dates, so the server withholds the total. For a revision
+window starting inside the retained suffix it can use the contiguous
+suffix alone.
+
+The same read transaction checks the allocation cursor against the
+tail of the feed. It compares public writes with `world_fact_history`,
+including dates, actor, lifecycle, claim, scope and previous scope.
+A retained predecessor can also witness a private version. A prior
+public record can only substitute for a pruned entry at that exact
+revision. A contradictory version or scope withholds the affected
+claim changes. Legacy data without corroboration cannot certify a
+total. A backfill from the feed cannot independently check what
+happened before migration. The database itself remains trusted.

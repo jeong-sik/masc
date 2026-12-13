@@ -1556,6 +1556,52 @@ let shared_change_of_snapshot (snapshot : consistent_snapshot) =
     | (Index_upserted | Digest_committed), Some _ -> Missing_change_evidence
 ;;
 
+type balance_snapshot =
+  { inventory : consistent_snapshot
+  ; changes : (change_event * shared_change) list
+  ; observed_rev : int
+  ; verified : bool
+  }
+
+let read_balance_snapshot ~base_path =
+  let module Evidence = World_memory_history_check in
+  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+    let* res = open_db ~create_if_missing:false ~base_path (fun db ->
+      with_read_tx db (fun db ->
+        let* inventory = read_snapshot_on_db ~include_inactive:true db in
+        let* events, observed_rev = read_changes_on_db db ~page:Tail ~limit:max_change_log_rows in
+        let next_seq =
+          with_stmt db "SELECT next_seq FROM world_meta WHERE id=1" (fun stmt ->
+            if Sqlite3.step stmt = Sqlite3.Rc.ROW then Ok (Sqlite3.column_int stmt 0)
+            else Error (sqlite_err db "read change cursor"))
+          |> Result.to_option
+        in
+        let witnesses = match events, schema_table_present db "world_fact_history" with
+          | first :: _, Ok true ->
+            select_history_rows db Evidence.select
+              (Sqlite3.Data.INT (Int64.of_int first.seq) :: retained_fact_kind_params)
+              (fun stmt -> Ok (Some (Evidence.witness stmt)))
+            |> Result.to_option
+          | [], _ | _ :: _, (Ok false | Error _) -> None
+        in
+        let report = Evidence.check ~facts:inventory.facts ~events ~head:observed_rev
+            ~next_seq ~witnesses in
+        let classify = shared_change_of_snapshot inventory in
+        let changes = List.map (fun event ->
+          let change = match classify event with
+            | (Claim_added _ | Claim_updated _ | Claim_retracted _) as claim ->
+              if Evidence.disputed report event then Missing_change_evidence else claim
+            | (Private_change | Missing_change_evidence | Shared_edge _ | Shared_index
+              | Shared_digest) as other -> other
+          in
+          event, change) events
+        in
+        Ok { inventory; changes; observed_rev; verified = Evidence.complete report }))
+    in
+    Ok (Option.value res ~default:
+      { inventory = empty_consistent_snapshot; changes = []; observed_rev = 0; verified = false }))
+;;
+
 (* The two endpoint rows remain visible even when a fact has many more
    revisions than fit beside the captured version. *)
 let nearby_fact_history_rows = 12

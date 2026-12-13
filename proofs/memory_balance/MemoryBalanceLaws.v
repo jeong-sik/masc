@@ -348,3 +348,74 @@ Theorem cut_unique cap s future selected edge initial :
   end_total cap true true s future selected = Some (count edge).
 Proof. intros. rewrite cut_iff. eauto 8. Qed.
 End Window.
+
+Module World.
+(** Classify one fact event by the change it actually makes to the active
+    public inventory. Auxiliary rows occupy a sequence without affecting
+    that inventory. A visibility crossing is not a public delta. *)
+Inductive visibility := Absent | Private | Active | Retired.
+Inductive operation := Insert | Update | Retract | Hidden | Auxiliary | Unresolved.
+
+Definition stock v :=
+  match v with Active => 1 | Absent | Private | Retired => 0 end.
+
+Definition contribution op old new : option (nat * nat) :=
+  match op, old, new with
+  | Insert, Absent, Active => Some (1, 0)
+  | Update, Active, Active => Some (0, 0)
+  | Retract, Active, Retired => Some (0, 1)
+  | Hidden, Absent, Private | Hidden, Private, Private
+  | Auxiliary, Absent, Absent => Some (0, 0)
+  | _, _, _ => None
+  end.
+
+Inductive accounted : operation -> visibility -> visibility -> nat -> nat -> Prop :=
+| New : accounted Insert Absent Active 1 0
+| Edit : accounted Update Active Active 0 0
+| Retire : accounted Retract Active Retired 0 1
+| Local : accounted Hidden Absent Private 0 0
+| Still_local : accounted Hidden Private Private 0 0
+| Other : accounted Auxiliary Absent Absent 0 0.
+
+Theorem contribution_iff op old new a r :
+  contribution op old new = Some (a, r) <-> accounted op old new a r.
+Proof.
+  split.
+  - destruct op, old, new; cbn; try discriminate; intro H; inversion H; constructor.
+  - intro H. now inversion H.
+Qed.
+
+Theorem public_stock op old new a r :
+  contribution op old new = Some (a, r) ->
+  r <= stock old /\ stock old + a = stock new + r.
+Proof. rewrite contribution_iff. intro H. inversion H; cbn; lia. Qed.
+
+Theorem lifted_transition op old new a r cap others n placed :
+  contribution op old new = Some (a, r) ->
+  others + stock old <= cap -> others + stock new <= cap ->
+  before_count cap (others + stock new) (Build_change n placed a r) =
+    Some (others + stock old).
+Proof.
+  intro H. apply public_stock in H. rewrite before_iff.
+  unfold transition; cbn. lia.
+Qed.
+
+Theorem hidden_neutral old new a r :
+  contribution Hidden old new = Some (a, r) ->
+  a = 0 /\ r = 0 /\ stock old = 0 /\ stock new = 0.
+Proof. rewrite contribution_iff. intro H. inversion H; auto. Qed.
+
+Theorem changed_visibility op :
+  contribution op Active Private = None /\
+  contribution op Private Active = None /\
+  contribution op Private Retired = None /\
+  contribution op Retired Private = None.
+Proof. destruct op; repeat split. Qed.
+
+Theorem missing_version op new :
+  (op = Update \/ op = Retract) -> contribution op Absent new = None.
+Proof. intros [->| ->]; reflexivity. Qed.
+
+Theorem unknown_denied old new : contribution Unresolved old new = None.
+Proof. reflexivity. Qed.
+End World.

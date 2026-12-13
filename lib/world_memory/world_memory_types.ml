@@ -601,7 +601,7 @@ let change_event_to_json (ev : change_event) =
     ; "target_id", `String ev.target_id
     ; "summary", `String ev.summary
     ; "actor", `String ev.actor
-    ; "recorded_at", `Float ev.recorded_at
+    ; "recorded_at", (if Float.is_finite ev.recorded_at then `Float ev.recorded_at else `Null)
     ; "evidence", Option.fold ~none:`Null ~some:change_evidence_to_json ev.evidence
     ]
 ;;

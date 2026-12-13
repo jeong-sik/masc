@@ -6,6 +6,7 @@ module Recovery = Librarian_recovery_laws
 module Current = Keeper_memory_os_current_types
 module Types = Keeper_memory_os_types
 module Stock = Balance.Stock
+module Series = Balance.Series
 module Ids = Set.Make (String)
 
 (* Do not retain historical payloads or personal IDs in the scan. *)
@@ -105,43 +106,42 @@ let inventory (image : Current.t) =
 
 let agrees (a, n) (b, m) = n = m && Ids.equal a b
 
-(* The snapshot records the last rewrite. A payload-only update can put
-   an ID in both change lists while the journal only records a touch.
-   Undo both descriptions and compare their resulting inventories. *)
-let undo image stock entry =
-  let prior = update stock (Stock.reverse entry.movement) in
-  match image, entry.rewritten with
-  | None, _ | Some _, false -> Option.map (fun s -> image, s) prior
-  | Some (snap : Current.t), true ->
-    let change : string Stock.movement =
-      { at_revision = snap.revision; dated = entry.movement.dated
-      ; gains = ordinary_ids snap.change.added; losses = ordinary_ids snap.change.removed
-      ; touches = [] }
-    in
-    match prior, update stock (Stock.reverse change) with
-    | Some s, Some expected when agrees s expected -> Some (None, s)
-    | Some _, (None | Some _) | None, _ -> None
+(* An unchanged line leaves the latest rewrite's image available.
+   During replay we have both the resulting image and its predecessor. *)
+let undo images stock entry =
+  let previous = update stock (Stock.reverse entry.movement) in
+  match images, entry.rewritten with
+  | [], _ | _ :: _, false -> Option.map (fun s -> images, s) previous
+  | snap :: rest, true ->
+    if Librarian_snapshot_change.agrees snap entry.movement
+    then Option.map (fun s -> rest, s) previous
+    else None
+;;
+
+let link images entry =
+  match images, entry.rewritten with
+  | _, false -> Series.Stable
+  | (image : Current.t) :: _, true -> Series.Image (Float.equal entry.at image.updated_at)
+  | [], true -> Series.Indirect
 ;;
 
 let add_point entry count points =
   if entry.movement.dated then (entry.at, count) :: points else points
 ;;
 
-(* The snapshot or linked successor certifies the last point. Retain
-   it even when a contradictory opening count invalidates the prefix. *)
-let backward t image closing =
-  let rec walk image ((ids, n) as stock) points = function
-    | [] ->
-      if t.zero && not (Ids.is_empty ids) then
-        match t.newest with [] -> [] | last :: _ -> add_point last (snd closing) []
-      else points
+(* A contradiction invalidates earlier candidate counts all the way
+   back to the last independently witnessed stock. *)
+let backward t images closing =
+  let rec walk images ((ids, n) as stock) series = function
+    | [] -> Series.finish (not t.zero || Ids.is_empty ids) series
     | entry :: rest ->
-      let points = add_point entry n points in
-      match undo image stock entry with
-      | None -> points
-      | Some (remaining, previous) -> walk remaining previous points rest
+      let point = if entry.movement.dated then Some (entry.at, n) else None in
+      let series = Series.push series (link images entry) point in
+      match undo images stock entry with
+      | None -> Series.finish false series
+      | Some (remaining, previous) -> walk remaining previous series rest
   in
-  walk image closing [] t.newest
+  walk images closing Series.start t.newest
 ;;
 
 let rec forward stock points = function
@@ -159,7 +159,7 @@ let replay t snap commit entry =
     let stock = inventory image in
     let counts = Stock.counts entry.movement in
     (match Balance.Pending.confirm Int.max_int (snd before) counts (Some (snd stock)) with
-     | Some _ when agrees changed stock -> backward t (Some image) stock
+     | Some _ when agrees changed stock -> backward t [image; snap] stock
      | Some _ | None -> [])
   | None, _ | Some _, None -> []
 ;;
@@ -172,15 +172,15 @@ let points t ~snapshot ~successor =
     match Hour.choose t.zero c.revision (observe c file), file with
     | From_zero, _ -> forward (Ids.empty, 0) [] (List.rev t.newest)
     | Uncertain, _ | (Snapshot | Apply_tail | Inspect_successor), None -> []
-    | Snapshot, Some (snap, _) -> backward t (Some snap) (inventory snap)
+    | Snapshot, Some (snap, _) -> backward t [snap] (inventory snap)
     | Apply_tail, Some (snap, _) -> replay t snap c last
     | Inspect_successor, Some (snap, _) ->
       match successor () with
       | Some next when
           Projection.successor (c.seq, c.revision) (observe next file)
             (reset next.cause) (edge t.last next) ->
-        (match undo (Some snap) (inventory snap) (row next) with
-         | Some (_, previous) -> backward t None previous
+        (match undo [snap] (inventory snap) (row next) with
+         | Some (_, previous) -> backward t [] previous
          | None -> [])
       | Some _ | None -> []
 ;;

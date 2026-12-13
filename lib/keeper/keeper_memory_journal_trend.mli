@@ -15,6 +15,7 @@ val points
     Only when a newer snapshot might anchor an otherwise unknown segment
     do we ask for a fresh tail. [None] then means no successor can be
     confirmed. Never include that later observation in the scanned series.
-    Move ordinary IDs through each change. A failed reverse step retains
-    the independently known balance after that step. A failed calculation
-    from an empty opening does not supply a closing count. *)
+    On a contradiction the reverse walk keeps only points independently
+    confirmed by the available images. A conflicting rewrite timestamp
+    suppresses its point. The change still affects adjacent counts.
+    A failed walk from zero does not supply a closing count. *)

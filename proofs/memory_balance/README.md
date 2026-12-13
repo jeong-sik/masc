@@ -152,7 +152,8 @@ writer and health reader call `Librarian_snapshot_replay.verified`
 on the full image, including personal facts, after the same basis
 check. The reader checks the resulting ordinary count against
 `Pending.confirm` and writes nothing. `Projection.inverse` checks
-the two directions of the bounded stock calculation. The adapter supplies decoded commits,
+the two directions of the bounded stock calculation. The adapter
+supplies decoded commits,
 compares the exact stored bytes through their SHA-256 digest and
 projects effects onto ordinary facts. It assumes the journal owner
 writes truthful effects and the digest identifies the bytes. Reading
@@ -169,9 +170,22 @@ transition. The OCaml adapter supplies `Set.Make(String)`.
 
 The newest rewritten snapshot records differences in payload. A
 reobservation can place one ID in both change lists. The adapter
-reverses the snapshot change and the journal movement separately
-and compares the resulting sets. Skips and checkpoints make no
-rewrite. The reader keeps only ordinary IDs and coordinates from
-earlier rows. It retains the full tail for possible replay. An
-unsupported reverse step cuts the earlier series. The balance
-after that step can still be known from a newer image.
+compares net ID changes and checks that the journal accounts for
+each changed payload. A touch leaves all fields intact except
+`last_seen`, which is the maximum of its old value and the observation
+time. An equal or older observation may leave the payload unchanged.
+Skips and checkpoints make no rewrite. The reader keeps only ordinary
+IDs and coordinates from earlier rows. It retains the full tail for
+possible replay.
+
+`Series.closing_series`
+relates the complete output and the fallback to their respective
+prefixes in reverse traversal order. On a contradiction, the fallback
+contains only the points witnessed through available images. An
+observed rewrite witnesses the immediately preceding stock after its
+change passes validation. An unchanged row keeps the same evidence.
+A pending replay supplies two images. A dated rewrite that disagrees
+with its image's update time loses its placement in both outputs.
+The separate latest success time still reports the journal observation.
+An internally consistent false history without independent evidence
+is outside this guarantee.

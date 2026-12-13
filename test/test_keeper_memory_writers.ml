@@ -418,8 +418,8 @@ let test_overlapping_publications ~cancel () =
    escaping the cleanup. Run this case under the child process watchdog. *)
 module Fresh = Masc_test_deps.Fresh_process
 
-let recheck_pipe =
-  let run () =
+let pipe_cases =
+  let recheck () =
     with_writer_pair @@ fun ~keeper_id ~left ~right:_ ~active ~stopped:_ ~save ->
     let module Events = Masc.Keeper_memory_commit_notifications in
     let dir = (Host.binding ~base_path:left.base_path).keepers_dir in
@@ -443,7 +443,38 @@ let recheck_pipe =
     | Io_unreadable _ -> ()
     | No_snapshot | Undecodable _ | Readable _ -> fail "expected an I/O error"
   in
-  { Fresh.all = [ () ]; name = (fun () -> "source-recheck-fifo"); run }
+  let source_lock () =
+    with_writer_pair @@ fun ~keeper_id ~left ~right:_ ~active ~stopped:_ ~save ->
+    let module Events = Masc.Keeper_memory_commit_notifications in
+    let dir = (Host.binding ~base_path:left.base_path).keepers_dir in
+    let path = Source.path_for_keepers_dir ~keepers_dir:dir ~keeper_id in
+    let lock = File_lock_eio.lock_file_path path in
+    Fs_compat.mkdir_p dir;
+    Unix.mkfifo lock 0o600;
+    let seen = ref [] in
+    let stop = Events.subscribe (fun event ->
+      if event.store = Source_bound && String.equal event.keeper_id keeper_id then
+        seen := event.revision :: !seen)
+    in
+    Fun.protect ~finally:stop @@ fun () ->
+    (match save left 600 with
+     | Error (Source.Store_write_failed _) -> ()
+     | _ -> fail "expected a typed acquisition failure");
+    check bool "no source was published" false (Sys.file_exists path);
+    check (list int) "no source notification" [] !seen;
+    check bool "no growth notification" true (List.is_empty (Writers.statuses active));
+    Unix.unlink lock;
+    let failure = Unix.Unix_error (Unix.EIO, "provider", "ordinary snapshot") in
+    check_raises "a body exception is independent of acquisition" failure
+      (fun () -> ignore (save ~ordinary_facts:(fun ~keepers_dir:_ -> raise failure) left 600));
+    let saved = must_save (save left 600) in
+    check int "first publication" 1 saved.revision;
+    check (list int) "only the installed snapshot notified" [ 1 ] !seen
+  in
+  { Fresh.all = [ `Recheck; `Lock ]
+  ; name = (function `Recheck -> "source-recheck-fifo" | `Lock -> "source-lock-fifo")
+  ; run = (function `Recheck -> recheck () | `Lock -> source_lock ())
+  }
 ;;
 
 let test_after_save_recheck () =
@@ -1229,7 +1260,7 @@ let test_context_status_writer_change_outcomes () =
 ;;
 
 let () =
-  Fresh.run_requested_case recheck_pipe;
+  Fresh.run_requested_case pipe_cases;
   run "keeper_memory_writers"
     [ ( "table"
       , [ test_case "lives with its switch" `Quick test_table_lives_with_its_switch
@@ -1241,8 +1272,11 @@ let () =
         ; test_case "cancel after overlapping publications" `Quick
             (test_overlapping_publications ~cancel:true)
         ; test_case "FIFO replacing ordinary snapshot after source publication" `Quick (fun () ->
-            Fresh.check recheck_pipe () ~within_s:5.0
+            Fresh.check pipe_cases `Recheck ~within_s:5.0
               ~contract:"a source recheck must not wait on a pipe or reverse the save")
+        ; test_case "unavailable source lock before save" `Quick (fun () ->
+            Fresh.check pipe_cases `Lock ~within_s:5.0
+              ~contract:"a source lock failure must return before publication")
         ; test_case "recheck after the confirmed save" `Quick test_after_save_recheck
         ; test_case "one growth receiver" `Quick test_source_notifies_only_its_workspace
         ; test_case "source wake on callback failure" `Quick test_source_wake_survives_callback_failure

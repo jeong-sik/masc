@@ -121,7 +121,11 @@ let ensure_lock_file path =
   Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
     match
       Fs_compat.mkdir_p (Filename.dirname path);
-      Unix.close (Unix.openfile path [ O_WRONLY; O_CREAT; O_CLOEXEC ] lock_file_permissions)
+      (* Create only a missing lock. The existing descriptor must be
+         opened and checked by the nonblocking liveness operation. *)
+      (match Unix.openfile path [ O_WRONLY; O_CREAT; O_EXCL; O_CLOEXEC ] lock_file_permissions with
+       | fd -> Unix.close fd
+       | exception Unix.Unix_error (Unix.EEXIST, _, _) -> ())
     with
     | () -> Ok ()
     | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn

@@ -826,6 +826,26 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
         return await self.air.speak(actor="host-a", channel="main", text="What happened there?",
                                     ask_guest="guest-c", consent=True)
 
+    def disable_auto_dj(self):
+        self.cfg_path.write_text(self.cfg_path.read_text().replace(
+            "[station]", "[station]\nauto_dj_enabled = false", 1))
+
+    async def queued_idle_notice(self, channel):
+        # Stations upgraded from the queue-based publisher may have pending notices.
+        filename, duration = await self.voice.synthesize("station", "Stay tuned.")
+        return self.store.enqueue_segment(
+            channel=channel, kind=SegmentKind.SPOT, duration=duration, speaker="station",
+            title="Notice", text="Stay tuned.", audio_file=filename, now=self.now,
+        )
+
+    async def prepared_notice(self, channel):
+        pending = self.air._standby[channel].pending
+        self.assertIsNotNone(pending)
+        notice = await pending
+        self.assertIsNotNone(notice)
+        self.assertIsNone(self.store.next_queued(channel))
+        return notice
+
     async def test_one_station_id_bridges_a_reply_ready_during_the_chime(self):
         self.air.dialogue_voice = FakeVoice(self.store.audio_dir)
         self.air.dialogue_chime = DialogueChime(b"station-id", 3.0)
@@ -836,13 +856,15 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((self.store.audio_dir / cue["audio_file"]).read_bytes(), b"station-id")
         self.assertEqual(self.store.count_open_panel_asks(), 1)
         self.now += 2.47
+        self.assertAlmostEqual(self.air.next_tick_delay(1), 0.53, places=5)
         answer = await self.answer_panel(turn)
         self.assertEqual(self.air.dialogue_voice.timings[-1], SpeechTiming.REPLY)
         self.assertEqual(self.store.current_segment("main")["id"], cue["id"])
         self.assertEqual((await self.finish_current())["id"], answer["id"])
-        self.assertIsNone(await self.finish_current())
+        self.assertEqual((await self.finish_current())["kind"], SegmentKind.TRACK)
 
     async def test_chime_does_not_loop_or_cover_unrelated_speech(self):
+        self.disable_auto_dj()
         self.air.dialogue_chime = DialogueChime(b"station-id", 3.0)
         await self.ask_without_track()
         self.assertEqual((await self.finish_current())["kind"], SegmentKind.SPOT)
@@ -855,10 +877,7 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.air.dialogue_chime = DialogueChime(b"station-id", 3.0)
         turn = await self.ask_without_track()
         self.assertEqual((await self.finish_current())["kind"], SegmentKind.SPOT)
-        self.assertIsNone(await self.finish_current())
-        self.now += self.config.station.idle_spot_delay_seconds
-        await self.air.tick()
-        track = self.store.current_segment("main")
+        track = await self.finish_current()
         self.assertEqual(track["kind"], SegmentKind.TRACK)
         self.assertEqual(self.store.count_open_panel_asks("main"), 1)
         reply = await self.answer_panel(turn)
@@ -871,53 +890,57 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
         spots.chmod(0o600)
 
     async def test_spot_after_chime_rechecks_the_exact_pending_turn(self):
+        self.disable_auto_dj()
+        self.install_notice()
         self.air.dialogue_chime = DialogueChime(b"station-id", 3.0)
         await self.ask_without_track()
         await self.finish_current()
-        await self.finish_current()
-        self.install_notice()
-        render = await self.voice.synthesize("station", "Stay tuned.")
-        with patch.object(self.voice, "synthesize_spot", return_value=render):
-            await self.air._enqueue_spot("main")
-            self.assertEqual(self.store.next_queued("main")["kind"], SegmentKind.SPOT)
-            self.store.cancel_queued("main")
-            await self.ask_without_track()
-            self.assertEqual(self.store.count_open_panel_asks("main"), 2)
-            self.air.stage_active_fn = lambda channel, now: channel == "main"
-            self.assertIsNone(await self.finish_current())
-            self.air.stage_active_fn = None
-            await self.air._enqueue_spot("main")
-            self.assertIsNone(self.store.next_queued("main"))
+        self.assertIsNone(await self.finish_current())
+        prepared = await self.prepared_notice("main")
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment("main")["id"], prepared.segment_id)
+        await self.ask_without_track()
+        self.assertEqual(self.store.count_open_panel_asks("main"), 2)
+        self.assertEqual((await self.finish_current())["kind"], SegmentKind.VOICE)
+        self.air.stage_active_fn = lambda channel, now: channel == "main"
+        self.assertIsNone(await self.finish_current())
+        self.air.stage_active_fn = None
+        pending = self.air._standby["main"].pending
+        if pending:
+            await asyncio.gather(pending, return_exceptions=True)
+            self.assertTrue(pending.cancelled())
+        await self.air.tick()
+        self.assertIsNone(self.store.current_segment("main"))
+        self.assertIsNone(self.air._standby["main"].pending)
 
-    async def test_notice_after_chime_cannot_cross_into_the_next_show_or_off_air(self):
+    async def check_notice_crossing_boundary(self, channel, host, closing):
+        self.disable_auto_dj()
         self.install_notice()
         self.air.dialogue_chime = DialogueChime(b"station-id", 3.0)
+        self.now = _kst_ts(closing, 59) + 39
+        await self.air.speak(actor=host, channel=channel, text="What happened?",
+                             ask_guest="guest-c", consent=True)
+        self.assertEqual((await self.finish_current(channel))["kind"], SegmentKind.SPOT)
+        self.assertIsNone(await self.finish_current(channel))
+        notice = await self.prepared_notice(channel)
+        self.now += 14
+        await self.air.tick()
+        self.assertIsNone(self.store.get_segment(notice.segment_id))
+        self.assertIsNone(self.store.current_segment(channel))
 
-        async def slow_notice(*args, **kwargs):
-            self.now += 4
-            return await self.voice.synthesize("station", "Stay tuned.")
+    async def test_notice_after_chime_cannot_cross_into_the_next_show(self):
+        await self.check_notice_crossing_boundary("main", "host-a", 23)
 
-        for channel, host, closing in (("cinema", "host-b", 17), ("main", "host-a", 23)):
-            self.now = _kst_ts(closing, 59) + 39
-            await self.air.speak(actor=host, channel=channel, text="What happened?",
-                                 ask_guest="guest-c", consent=True)
-            self.assertEqual((await self.finish_current(channel))["kind"], SegmentKind.SPOT)
-            self.assertIsNone(await self.finish_current(channel))
-            self.now += self.config.station.idle_spot_delay_seconds
-            with patch.object(self.voice, "synthesize_spot", side_effect=slow_notice):
-                await self.air._enqueue_spot(channel)
-            self.assertIsNone(self.store.next_queued(channel))
+    async def test_notice_after_chime_cannot_start_off_air(self):
+        await self.check_notice_crossing_boundary("cinema", "host-b", 17)
 
     async def test_stage_started_after_render_displaces_the_queued_notice(self):
-        self.install_notice()
+        self.disable_auto_dj()
         self.air.dialogue_chime = DialogueChime(b"station-id", 3.0)
         turn = await self.ask_without_track()
         await self.finish_current()
         await self.finish_current()
-        render = await self.voice.synthesize("station", "Stay tuned.")
-        with patch.object(self.voice, "synthesize_spot", return_value=render):
-            await self.air._enqueue_spot("main")
-        queued = self.store.next_queued("main")
+        queued = await self.queued_idle_notice("main")
         self.air.stage_active_fn = lambda channel, now: channel == "main"
         await self.air.tick()
         self.assertIsNone(self.store.current_segment("main"))
@@ -930,27 +953,21 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
     async def test_cancelled_notice_does_not_force_a_song_on_a_continuous_channel(self):
         self.install_notice()
         self.cfg_path.write_text(MULTI_CHANNEL_TOML.split("[[channels.shows]]", 1)[0])
-        render = await self.voice.synthesize("station", "Stay tuned.")
-        with patch.object(self.voice, "synthesize_spot", return_value=render):
-            await self.air._enqueue_spot("main")
-            self.air.stage_active_fn = lambda channel, now: True
-            await self.air.tick()
-            self.assertIsNone(self.store.current_segment("main"))
-            self.air.stage_active_fn = None
-            await self.air.tick()
-            self.now += self.config.station.idle_spot_delay_seconds
-            await self.air.tick()
-            await asyncio.gather(*self.air._spot_tasks.values())
-            await self.air.tick()
-            self.assertEqual(self.store.current_segment("main")["kind"], SegmentKind.SPOT)
+        queued = await self.queued_idle_notice("main")
+        self.air.stage_active_fn = lambda channel, now: True
+        await self.air.tick()
+        self.assertIsNone(self.store.current_segment("main"))
+        self.assertEqual(self.store.get_segment(queued["id"])["status"], SegmentStatus.CANCELLED)
+        self.assertEqual(self.air._standby["main"].spot_streak, 0)
+        self.air.stage_active_fn = None
+        await self.air.speak(actor="host-a", channel="main", text="Welcome back.", consent=True)
+        ready = await self.prepared_notice("main")
+        self.assertEqual((await self.finish_current())["id"], ready.segment_id)
 
     async def test_queued_notice_cannot_start_in_a_later_slot(self):
         self.install_notice()
         self.now = _kst_ts(17, 59) + 50
-        render = await self.voice.synthesize("station", "Stay tuned.")
-        with patch.object(self.voice, "synthesize_spot", return_value=render):
-            await self.air._enqueue_spot("cinema")
-        queued = self.store.next_queued("cinema")
+        queued = await self.queued_idle_notice("cinema")
         self.now += 11
         await self.air.tick()
         self.assertIsNone(self.store.current_segment("cinema"))
@@ -965,11 +982,9 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
         await self.finish_current("cinema")
         await self.finish_current("cinema")
         self.now += self.config.station.idle_spot_delay_seconds
-        render = await self.voice.synthesize("station", "Stay tuned.")
-        with patch.object(self.voice, "synthesize_spot", return_value=render):
-            await self.air.tick()
-            await asyncio.gather(*self.air._spot_tasks.values())
-        self.assertIsNone(self.store.next_queued("cinema"))
+        await self.prepared_notice("cinema")
+        await self.air.tick()
+        self.assertIsNone(self.store.current_segment("cinema"))
         self.now += 0.5
         await self.air.tick()
         self.assertIsNone(self.store.current_segment("cinema"))
@@ -986,16 +1001,12 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.cfg_path.write_text(MULTI_CHANNEL_TOML.split("[[channels.shows]]", 1)[0])
         self.assertEqual(self.config.station.channel("main").schedule_mode(), "continuous")
         self.now = _kst_ts(17, 59) + 58
-
-        async def slow_notice(*args, **kwargs):
-            self.now += 4
-            return await self.voice.synthesize("station", "Stay tuned.")
-
-        with patch.object(self.voice, "synthesize_spot", side_effect=slow_notice):
-            await self.air._enqueue_spot("main")
-        self.assertEqual(self.store.next_queued("main")["kind"], SegmentKind.SPOT)
+        await self.air.speak(actor="host-a", channel="main", text="Stay with us.", consent=True)
+        prepared = await self.prepared_notice("main")
+        self.assertEqual((await self.finish_current())["id"], prepared.segment_id)
 
     async def test_no_chime_for_declined_stage_or_off_air_turns(self):
+        self.disable_auto_dj()
         self.air.dialogue_chime = DialogueChime(b"station-id", 3.0)
         turn = await self.ask_without_track()
         await self.air.panel_reply(actor="guest-c", decision=ReplyDecision.DECLINE,

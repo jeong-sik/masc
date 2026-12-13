@@ -842,6 +842,11 @@ class AirEngine:
             self.store.cancel_open_standby_offers(ch.id, reason="slot_changed", now=now)
             self._reset_host_wait(ch.id)
             buffer.spot_streak = 0
+            if ch.shows:
+                # An announcement rendered for the last show expires with it.
+                # A continuous channel has hourly clock slots, but no show change.
+                buffer.clear()
+                buffer.at_boundary = True
         self._active_slot_state[ch.id] = slot_state
         on_schedule = not ch.shows or show is not None
         if cur and cur["ends_at"] is not None:
@@ -903,6 +908,8 @@ class AirEngine:
             if cur is None and not has_queued and ended and active_host and self.dialogue_chime:
                 started = self._start_reply_chime(ch, st, ended, active_host, slot_start, slot_end, now)
                 if started is not None:
+                    if self._next_boundary is None or started["ends_at"] < self._next_boundary:
+                        self._next_boundary = started["ends_at"]
                     self.notify_change(ch.id, "segment_start")
                     return ("play", started) if ch.id == self.local_channel else local_action
             return local_action

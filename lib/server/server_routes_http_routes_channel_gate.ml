@@ -1006,24 +1006,42 @@ let handle_bind_for_connector ~sw ~clock state request reqd ~connector_name
               respond_json_value_with_cors ~status:`Not_found request reqd
                 (Channel_gate.error_json ("unknown keeper: " ^ keeper_name))
           | Ok true -> (
-              let actor_name =
-                sanitized_dashboard_actor_for_request request
-                |> Option.value ~default:"dashboard"
-                |> String.trim
-              in
-              match bind_with_connector connector bind_request ~actor_name with
-              | Ok payload ->
-                  if
-                    String.equal connector_name
-                      Channel_gate_discord_state.connector_id
-                  then
-                    Server_discord_in_process_gateway.request_directory_refresh
-                      ~sw ~clock
-                      ~base_dir:(Mcp_server.workspace_config state).base_path;
-                  respond_json_value_with_cors ~status:`OK request reqd payload
-              | Error err ->
-                  respond_json_value_with_cors ~status:`Internal_server_error
-                    request reqd (Channel_gate.error_json err)))))
+              match
+                String.equal connector_name Channel_gate_slack_state.connector_id,
+                Slack_apps.discovery_pending (),
+                Slack_apps.keeper_route ~keeper_name
+              with
+              | true, true, (Slack_app.Own_app | Slack_app.Shared_rows) ->
+                respond_json_value_with_cors ~status:`Service_unavailable request reqd
+                  (Channel_gate.error_json
+                     "Slack app discovery has not finished yet; retry after startup completes")
+              | true, false, Slack_app.Own_app ->
+                respond_json_value_with_cors ~status:`Conflict request reqd
+                  (Channel_gate.error_json
+                     (Printf.sprintf
+                        "keeper %s uses its own Slack app; remove its app file \
+                         and restart the server before binding shared-app rows"
+                        keeper_name))
+              | false, (true | false), (Slack_app.Own_app | Slack_app.Shared_rows)
+              | true, false, Slack_app.Shared_rows ->
+                let actor_name =
+                  sanitized_dashboard_actor_for_request request
+                  |> Option.value ~default:"dashboard"
+                  |> String.trim
+                in
+                match bind_with_connector connector bind_request ~actor_name with
+                | Ok payload ->
+                    if
+                      String.equal connector_name
+                        Channel_gate_discord_state.connector_id
+                    then
+                      Server_discord_in_process_gateway.request_directory_refresh
+                        ~sw ~clock
+                        ~base_dir:(Mcp_server.workspace_config state).base_path;
+                    respond_json_value_with_cors ~status:`OK request reqd payload
+                | Error err ->
+                    respond_json_value_with_cors ~status:`Internal_server_error
+                      request reqd (Channel_gate.error_json err)))))
 
 (** Shared unbind handler: parse body, dispatch to connector. *)
 let handle_unbind_for_connector state request reqd ~connector_name

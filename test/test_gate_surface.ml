@@ -23,6 +23,8 @@ let surface_pp fmt (s : Surface.t) =
       Format.fprintf fmt "Slack{ws=%s;ch=%s}"
         (Option.value workspace_id ~default:"-")
         (Option.value channel_id ~default:"-")
+  | Surface.Slack_app { workspace_id } ->
+      Format.fprintf fmt "Slack_app{ws=%s}" workspace_id
   | Surface.Gate { channel; channel_id } ->
       Format.fprintf fmt "Gate{%s;ch=%s}" channel
         (Option.value channel_id ~default:"-")
@@ -41,6 +43,7 @@ let test_current_variant_labels () =
     [ Surface.Dashboard, "dashboard"
     ; Surface.Discord { workspace_id = None; channel_id = Some "d1" }, "discord"
     ; Surface.Slack { workspace_id = None; channel_id = Some "s1" }, "slack"
+    ; Surface.Slack_app { workspace_id = "T1" }, "slack"
     ; Surface.Gate { channel = "openclaw"; channel_id = Some "g1" }, "openclaw"
     ]
   in
@@ -229,10 +232,52 @@ let test_direct_messages_row_listed_as_a_workspace_surface () =
         (List.exists
            (fun (p : Surface.surface_presence) ->
               match p.surface with
-              | Surface.Slack _ -> true
+              | Surface.Slack _ | Surface.Slack_app _ -> true
               | Surface.Dashboard | Surface.Discord _ | Surface.Gate _ -> false)
            (Surface.connected_surfaces_for_keeper ~keeper_name:"other-keeper")
              .surfaces))
+
+(* RFC a-keeper-has-its-own-slack-app §3.6: an Own_app Keeper surfaces its
+   own Slack app with liveness from its own app's socket, not the shared one. *)
+let test_own_slack_app_listed_with_own_liveness () =
+  Channel_gate_connector.register (module Channel_gate_slack_state);
+  Slack_apps.set_keeper_apps ~folder_problems:[]
+    [ "own-keeper", Slack_apps.Starting { bot_token = "xoxb-own" } ];
+  Fun.protect
+    ~finally:(fun () ->
+      Slack_apps.set_keeper_apps ~folder_problems:[] [])
+    (fun () ->
+      (* While verifying, no Slack surface is exposed yet. *)
+      let verifying = Surface.connected_surfaces_for_keeper ~keeper_name:"own-keeper" in
+      check bool "verifying own app is not listed" false
+        (List.exists
+           (fun (p : Surface.surface_presence) ->
+              match p.surface with
+              | Surface.Slack_app _ -> true
+              | Surface.Dashboard | Surface.Discord _ | Surface.Slack _ | Surface.Gate _ -> false)
+           verifying.surfaces);
+      let bot : Slack_app.bot_identity =
+        { bot_user_id = "UOWN"; team_id = "T999"; bot_app_id = "A999" }
+      in
+      (match Slack_apps.claim_keeper_hello ~keeper_name:"own-keeper" ~bot ~app_id:(Some "A999") with
+       | Ok () -> ()
+       | Error _ -> fail "expected hello claim to succeed");
+      let opened = Surface.connected_surfaces_for_keeper ~keeper_name:"own-keeper" in
+      check bool "open own app surface is alive" true
+        (List.mem
+           { Surface.surface = Surface.Slack_app { workspace_id = "T999" }
+           ; alive = true
+           }
+           opened.surfaces);
+      Slack_apps.set_connection (Slack_app.Keeper_app { keeper_name = "own-keeper" })
+        Slack_gateway_state.Disconnected;
+      let dropped = Surface.connected_surfaces_for_keeper ~keeper_name:"own-keeper" in
+      check bool "disconnected own app surface is offline" true
+        (List.mem
+           { Surface.surface = Surface.Slack_app { workspace_id = "T999" }
+           ; alive = false
+           }
+           dropped.surfaces))
 
 let test_discord_not_connected_without_run_loop () =
   check bool "no gateway => not connected" false
@@ -259,5 +304,7 @@ let () =
             test_discord_not_connected_without_run_loop;
           test_case "a Slack DM row is a workspace surface" `Quick
             test_direct_messages_row_listed_as_a_workspace_surface;
+          test_case "an Own_app Keeper lists its Slack app with own liveness" `Quick
+            test_own_slack_app_listed_with_own_liveness;
         ] );
     ]

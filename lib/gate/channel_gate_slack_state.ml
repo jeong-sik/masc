@@ -419,6 +419,42 @@ let bound_direct_messages ~keeper_name =
           if String.equal row.keeper_name keeper_name then Some row.team_id
           else None))
 
+type reach =
+  | Through_rows of {
+      channels : string list;
+      direct_messages : string list;
+      app_not_started : Slack_app.not_started option;
+    }
+  | Through_own_app of { team_id : string }
+  | Unreachable of Slack_app.unreachable
+
+let of_keeper ?(read_direct_messages = true) ~keeper_name () =
+  if Slack_apps.discovery_pending () then
+    Ok (Unreachable Slack_app.App_verifying)
+  else
+  match Slack_apps.keeper_app ~keeper_name with
+  | Some (Slack_app.Started (Slack_app.Open { bot; connected = _ })) ->
+    Ok (Through_own_app { team_id = bot.Slack_app.team_id })
+  | Some (Slack_app.Started Slack_app.Verifying) ->
+    Ok (Unreachable Slack_app.App_verifying)
+  | Some (Slack_app.Started (Slack_app.Closed reason)) ->
+    Ok (Unreachable (Slack_app.App_closed reason))
+  | (Some (Slack_app.Not_started _) | None) as entry ->
+    let app_not_started =
+      match entry with
+      | Some (Slack_app.Not_started reason) -> Some reason
+      | Some (Slack_app.Started _) | None -> None
+    in
+    Result.bind (bound_channels ~keeper_name) (fun channels ->
+      let dm_result =
+        if read_direct_messages then bound_direct_messages ~keeper_name
+        else Ok []
+      in
+      Result.map
+        (fun direct_messages ->
+           Through_rows { channels; direct_messages; app_not_started })
+        dm_result)
+
 let connected () =
   (* The in-process gateway is the only Slack transport; its run
      loop publishes the typed connection state. Same definition [status_json]

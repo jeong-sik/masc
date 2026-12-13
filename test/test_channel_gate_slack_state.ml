@@ -180,6 +180,37 @@ let test_a_changed_startup_error_announces_once () =
   Channel_gate_slack_state.clear_startup_error ();
   check int "clearing it announces" (before + 2) !heard
 
+let test_of_keeper_reach_tracks_own_app_lifecycle () =
+  with_temp_base (fun () ->
+    Fun.protect
+      ~finally:(fun () -> Slack_apps.set_keeper_apps ~folder_problems:[] [])
+      (fun () ->
+         Slack_apps.begin_keeper_app_load ();
+         (match State.of_keeper ~keeper_name:"sol" () with
+          | Ok (State.Unreachable Slack_app.App_verifying) -> ()
+          | _ -> fail "expected sol to be Unreachable App_verifying while discovery is pending");
+         Slack_apps.set_keeper_apps ~folder_problems:[]
+           [ "sol", Slack_apps.Starting { bot_token = "xoxb-sol" }
+           ; ( "luna"
+             , Slack_apps.Not_starting
+                 (Slack_app.Refused (Slack_app.Missing_token Slack_app.Bot_token)) )
+           ];
+         (match State.of_keeper ~keeper_name:"sol" () with
+          | Ok (State.Unreachable Slack_app.App_verifying) -> ()
+          | _ -> fail "expected sol to be Unreachable App_verifying");
+         let bot : Slack_app.bot_identity =
+           { bot_user_id = "USOL"; team_id = "TSOL"; bot_app_id = "ASOL" }
+         in
+         (match Slack_apps.claim_keeper_hello ~keeper_name:"sol" ~bot ~app_id:(Some "ASOL") with
+          | Ok () -> ()
+          | Error _ -> fail "expected hello claim to open sol");
+         (match State.of_keeper ~keeper_name:"sol" () with
+          | Ok (State.Through_own_app { team_id = "TSOL" }) -> ()
+          | _ -> fail "expected sol to be Through_own_app TSOL");
+         (match State.of_keeper ~keeper_name:"luna" () with
+          | Ok (State.Through_rows { channels = []; direct_messages = []; app_not_started = Some _ }) -> ()
+          | _ -> fail "expected luna to be Through_rows with app_not_started")))
+
 let () =
   run "channel_gate_slack_state"
     [ ( "availability"
@@ -200,6 +231,10 @@ let () =
     ; ( "announcements"
       , [ test_case "a changed startup error announces once" `Quick
             test_a_changed_startup_error_announces_once
+        ] )
+    ; ( "reach"
+      , [ test_case "of_keeper tracks own app lifecycle and not-started reason" `Quick
+            test_of_keeper_reach_tracks_own_app_lifecycle
         ] )
     ]
 ;;

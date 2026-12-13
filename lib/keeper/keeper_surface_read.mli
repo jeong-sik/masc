@@ -38,10 +38,9 @@ val normalize_limit : int -> int
     lanes (dashboard/agent/broadcast/webhook) always pass; absent
     bindings keep the projection pure and unverified. *)
 type connector_bindings =
-  { slack : string list
-  ; slack_direct_messages : string list
-        (** Workspaces whose direct-messages row names the Keeper: a Keeper
-            bound only that way still has Slack lanes to read. *)
+  { slack : Channel_gate_slack_state.reach
+        (** How the Keeper reaches Slack ({!Channel_gate_slack_state.of_keeper}):
+            shared channel/DM rows, its own Slack app, or an unreachable own app. *)
   ; discord : string list
   ; discord_servers : string list
         (** Server rows: a Keeper bound only to a server still has Discord

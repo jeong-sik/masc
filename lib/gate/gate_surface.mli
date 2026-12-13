@@ -17,6 +17,10 @@ type t =
   | Slack of { workspace_id : string option; channel_id : string option }
       (** A direct-messages row is [workspace_id = Some team_id] with no
           channel: the Keeper hears every DM to the app in that workspace. *)
+  | Slack_app of { workspace_id : string }
+      (** The Keeper's own Slack app in [workspace_id]: it reaches every
+          channel it is a member of and every DM to that app (RFC
+          a-keeper-has-its-own-slack-app §3.6). *)
   | Gate of { channel : string; channel_id : string option }
       (** Any other connector speaking the generic gate protocol;
           [channel] is the connector's registered label, verbatim.

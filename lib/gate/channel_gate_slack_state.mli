@@ -70,6 +70,30 @@ val bound_direct_messages :
 (** The workspaces whose direct-messages row names [keeper_name], read on
     every call. *)
 
+(** How a Keeper reaches Slack, decided from its {!Slack_apps} entry and,
+    only when {!Slack_app.Shared_rows}, the binding stores (RFC
+    a-keeper-has-its-own-slack-app §3.6). *)
+type reach =
+  | Through_rows of {
+      channels : string list;
+      direct_messages : string list;
+      app_not_started : Slack_app.not_started option;
+          (** Set when an app file existed for this Keeper at startup but did
+              not start, so a missing-binding tool error can explain why. *)
+    }
+  | Through_own_app of { team_id : string }
+  | Unreachable of Slack_app.unreachable
+
+val of_keeper :
+  ?read_direct_messages:bool ->
+  keeper_name:string ->
+  unit ->
+  (reach, Channel_gate_binding_store.binding_store_error) result
+(** Binding files are read only for a {!Slack_app.Shared_rows} Keeper. Passing
+    [~read_direct_messages:false] skips [direct_messages.json] (and returns
+    [direct_messages = []]) so a corrupt DM file never blocks a channel-row
+    post or reaction. *)
+
 val read_bindings_result :
   unit ->
   (Channel_gate_binding_store.binding list,

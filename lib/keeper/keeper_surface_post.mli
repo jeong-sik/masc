@@ -44,6 +44,12 @@ val slack_turn_direct_message :
     (the workspaces whose direct-messages row names the Keeper) is the
     workspace that routed it. RFC a-slack-app-is-one-keepers-agent §3.1. *)
 
+val valid_slack_channel_id : string -> bool
+(** Whether a trimmed string has Slack's conversation-id shape ([C…], [D…],
+    [G…] of ASCII uppercase letters and digits). Used when a Keeper posts
+    through its own Slack app, which requires ids rather than channel names
+    (RFC a-keeper-has-its-own-slack-app §3.6). *)
+
 val max_user_mentions : int
 
 val max_rich_blocks : int
@@ -170,6 +176,7 @@ val resolve_target :
   ?bound_discord_channels:string list ->
   ?bound_slack_channels:string list ->
   ?bound_slack_direct_messages:string list ->
+  ?slack_reach:Channel_gate_slack_state.reach ->
   unit ->
   (post_target, string) result
 (** Deterministic lane resolution:

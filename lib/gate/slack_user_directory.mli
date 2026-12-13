@@ -70,12 +70,19 @@ type self = Connector_self_mention.t =
   | Bot_user_id_unknown
   | Bound_keeper of { bot_user_id : string; keeper_name : string }
 
-val rewrite_mentions : t -> self:self -> string -> string
+val rewrite_mentions :
+  t ->
+  self:self ->
+  ?known_keeper_of_bot:(string -> string option) ->
+  string ->
+  string
 (** Rewrites [<@U…>] and [<@U…|label>] mention escapes to [@label]. A
     mention whose id equals [self]'s [bot_user_id] renders as
-    [@keeper_name] instead of the bot's Slack name. Channel, special and link
-    escapes ([<#…>], [<!…>], [<http…>]) pass through unchanged, as does any
-    other mention whose id cannot be resolved. *)
+    [@keeper_name], then [known_keeper_of_bot] maps other open Keeper apps'
+    bots to their Keeper names (RFC a-keeper-has-its-own-slack-app §3.4),
+    before falling back to Slack's supplied label or [users.info]. Channel,
+    special and link escapes ([<#…>], [<!…>], [<http…>]) pass through
+    unchanged, as does any other mention whose id cannot be resolved. *)
 
 val label_of_user_info : Slack_rest_client.user_info_ok -> string option
 (** Display precedence over one [users.info] record, exposed for unit

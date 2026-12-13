@@ -69,6 +69,12 @@ val set_keeper_apps : folder_problems:folder_problem list -> (string * keeper_st
 (** Once, when the server starts, by Keeper name. Replaces every Keeper entry
     and the folder problems, and announces. *)
 
+val discovery_pending : unit -> bool
+(** [true] while the Slack connector is enabled and {!begin_keeper_app_load}
+    has not yet been settled by {!set_keeper_apps}. Callers outside the
+    delivery-wait path use this to avoid treating an undiscovered Keeper as
+    {!Slack_app.Shared_rows}. *)
+
 val keeper_app : keeper_name:string -> Slack_app.keeper_app_entry option
 (** [None] when the Keeper had no app file at startup. *)
 
@@ -99,6 +105,15 @@ val bot_of_another_app : Slack_app.t -> user_id:string -> bool
 (** Whether [user_id] is the bot of an app other than this one: the shared
     app's bot once its [auth.test] answered, or an [Open] Keeper app's bot
     (RFC a-keeper-has-its-own-slack-app §3.5). *)
+
+val keeper_name_of_bot_user_id : user_id:string -> string option
+(** The Keeper whose [Open] own app owns [user_id], if any (RFC
+    a-keeper-has-its-own-slack-app §3.4 mention rewriting). *)
+
+val connected_for_keeper : keeper_name:string -> bool
+(** Whether the Slack app [keeper_name] reaches is currently connected: its
+    own app when {!Slack_app.Own_app} (only once [Open]), else the shared
+    app's socket (RFC a-keeper-has-its-own-slack-app §3.6). *)
 
 val bot_token_for : keeper_name:string -> (string, Slack_app.token_error) result
 (** The bot token a Keeper writes with (RFC a-keeper-has-its-own-slack-app

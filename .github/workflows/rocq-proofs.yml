@@ -13,6 +13,7 @@ on:
   pull_request:
     paths:
       - 'proofs/**'
+      - 'scripts/ci/tests/test_rocq_*.py'
       - 'lib/**/*_laws.ml'
       - 'lib/**/*_laws.mli'
       - '.github/workflows/rocq-proofs.yml'
@@ -49,4 +50,4 @@ jobs:
             printf '%s\n%s\n' "$proof_files" "$law_files" | sed '/^$/d' >&2
             exit 1
           fi
-          bash proofs/verify.sh
+          bash proofs/verify.sh --with-tests

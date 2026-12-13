@@ -10,17 +10,18 @@ OCaml via `ExtrOcamlBasic`.
   builds never require a Coq/Rocq toolchain.
 - Extracted zero-dependency OCaml modules are committed beside their callers
   under `lib/` (for example `lib/goal/goal_phase_laws.{ml,mli}`).
-- `bash proofs/verify.sh` enforces five gates on every suite using a pinned
-  Debian trixie container (`Coq 8.20.1` + `OCaml 5.3.0`) so local runs and CI
-  produce identical extraction bytes:
-  1. Zero `Admitted`, `admit`, `Axiom`, `Parameter`, or `Conjecture` tokens in
-     proof sources (outside comments).
+- `bash proofs/verify.sh` performs five checks for each suite. The reference
+  container uses Debian trixie, Coq 8.20.1 and OCaml 5.3.0. Direct mode uses
+  the compilers on PATH. The JSON report records their actual versions.
+  1. Check sources for unfinished proofs and declared assumptions, including
+     `Admitted`, `admit`, `give_up`, axioms, parameters and conjectures.
   2. The compiler index identifies every named proof in the decision
      module and its optional `Composition.v`. The verifier checks the
      explicit `Assumptions.v` list, then generates a separate file of
-     fully qualified queries for all declarations indexed as `prf`. Only
-     this generated file supplies the closure verdict. Its compiled names
-     must equal the entire set and each proof must report
+     fully qualified queries for proofs, definitions (including examples),
+     and instances in the compiler index. The generated file supplies the
+     closure verdict. Its compiled names must equal the entire set and each
+     declaration must report
      `Closed under the global context`. Missing
      suites, unregistered proof sources or extraction files, duplicate
      queries, and references outside the suite fail verification.
@@ -31,10 +32,17 @@ OCaml via `ExtrOcamlBasic`.
 
 ## Suites
 
-The last column counts the explicit checks in `Assumptions.v`. Each verification
-also reports the full count, including helper lemmas discovered by the compiler.
-The scope is named proof declarations. OCaml callers and operating system behavior
-require separate evidence.
+The last column counts the explicit theorem checks in `Assumptions.v`. Each run
+also reports the number of checked declarations, including helper lemmas and
+extracted functions. A section parameter can be generalized by the compiler.
+An axiom record in any compiled unit fails the run. OCaml callers and operating
+system behavior require separate evidence.
+
+Use `bash proofs/verify.sh --with-tests` for the same verification
+and integration tests as the path-filtered Rocq workflow. The verifier uses regular
+files and directories under `proofs/` and `lib/`. The extraction unit writes its
+declared pair into the suite directory. Compiler startup files and ambient Python
+module paths are excluded from the run.
 
 | Suite | Proof source | Committed extraction | Wired consumer | Listed checks |
 | --- | --- | --- | --- | --- |
@@ -554,7 +562,54 @@ CAS to a removal and losing it to a second writer have different witnesses.
 The byte-level tests exercise listing failure, rotation with a fragment,
 and refusal of raw line breaks before the commit callback.
 
+## Recording a verification run
+
+`proofs/suites.tsv` is the ordered registry shared by verification and its
+readers. Each tab-separated line gives the proof directory, Rocq namespace,
+decision file, extraction basename, destination directory and number of
+curated checks. Composition units may use earlier entries.
+
+A read-only run can emit `masc.rocq.verification.v1` JSON on stdout. Diagnostic
+output goes to stderr. Publish only after the command succeeds. For example,
+run these commands from the checkout root.
+
+```sh
+(
+  set -e
+  mkdir -p artifacts/rocq
+  receipt=$(mktemp artifacts/rocq/run.XXXXXXXX)
+  trap 'rm -f "$receipt"' EXIT
+  bash proofs/verify.sh --json >"$receipt"
+  mv "$receipt" artifacts/rocq/verified.json
+)
+```
+
+The verifier runs the copied script against a private snapshot. It checks
+the original digest before compilation and again before publishing, along
+with proof declarations, closure counts, tool versions and extraction bytes.
+A later change in the checkout leaves the historical result intact. A reader
+must verify the current inventory in both directions before comparing hashes.
+An extra proof or unregistered extraction invalidates the comparison. The report records the tool versions, UTC
+completion time in Unix seconds, counts per suite and the SHA-256 of the input
+manifest. Each line of the manifest consists of a repository-relative path,
+a tab, the lowercase hex SHA-256 of that file and a newline. Paths are sorted
+by byte order. They include the registry, verifier scripts, each suite's
+decision, optional composition, assumptions and extraction directives, and
+the two destination files. A change to any of them invalidates a match.
+
+Keep the report in a trusted location. A matching digest detects different
+inputs. It provides no signature, deployment identity, or evidence of service
+behavior outside the extracted decisions. A concurrent checkout edit can
+make the result historical immediately. Run `--bless` separately before
+collecting evidence for changed extractions.
+
 ## Regenerating After a Proof Edit
+
+Use a stable checkout during regeneration. The command checks every suite
+and every destination before installing outputs. Each file is replaced
+separately so a hard link cannot truncate another file. An interrupted
+installation can leave a mixture of old and new files. Rerun regeneration
+and verify the resulting checkout before using it.
 
 ```sh
 bash proofs/verify.sh --bless

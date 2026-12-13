@@ -11,7 +11,8 @@ import { html } from '../../lib/html'
 import { useCallback, useEffect, useRef, useState, type SyntheticEvent } from 'react'
 import { Webhook } from 'lucide-react'
 import { RefreshButton } from '../../components/primitives/refresh-button'
-import { currentSessionEpoch, isEpochCurrent } from '../../core/auth'
+import { authSession, canManageWorkspaceContent, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
+import { patchbayTriggersPath } from '../../routes/paths'
 import { pushShellToast } from '../../shell/shell-state'
 import {
   fetchKeeperWebhooks,
@@ -30,6 +31,7 @@ import {
 export interface KeeperWebhooksCardProps {
   readonly keeperName: string
   readonly canManage: boolean
+  readonly canOpenWizard?: boolean
 }
 
 async function copyText(label: string, text: string): Promise<void> {
@@ -156,6 +158,8 @@ export function KeeperWebhooksCard(props: KeeperWebhooksCardProps) {
 
   if (!canManage) return null
 
+  const canOpenWizard = props.canOpenWizard ?? canManageWorkspaceContent(authSession.value)
+  const showQuickConnect = canOpenWizard && state !== 'forbidden' && state !== 'legacy'
   const connections = payload?.connections ?? []
   const unreadyCount = connections.filter((c) => c.credentialStatus !== 'ready').length
 
@@ -212,12 +216,21 @@ export function KeeperWebhooksCard(props: KeeperWebhooksCardProps) {
             ? html`<span className="rack-wh-pill" data-tone="ok">준비됨 ${connections.length}</span>`
             : html`<span className="rack-wh-pill" data-tone="err">승인 필요 ${unreadyCount}</span>`)}
         </h3>
-        <${RefreshButton}
-          targetLabel="Webhook 자격 증명"
-          label="새로고침"
-          reading=${state === 'loading'}
-          onRefresh=${load}
-        />
+        <div style=${{ display: 'inline-flex', alignItems: 'center', gap: 'var(--sp-1)' }}>
+          ${showQuickConnect && html`
+            <a
+              className="btn-primary"
+              data-testid="keeper-webhooks-quick-connect"
+              href=${`#${patchbayTriggersPath('wizard', null, keeperName)}`}
+            >+ Webhook 연결</a>
+          `}
+          <${RefreshButton}
+            targetLabel="Webhook 자격 증명"
+            label="새로고침"
+            reading=${state === 'loading'}
+            onRefresh=${load}
+          />
+        </div>
       </div>
 
       ${state === 'loading' && payload === null && html`
@@ -248,10 +261,23 @@ export function KeeperWebhooksCard(props: KeeperWebhooksCardProps) {
 
       ${state === 'ready' && connections.length === 0 && html`
         <p className="kp-roster-sub kp-wrap-text" data-testid="keeper-webhooks-empty">
-          이 Keeper 전용으로 선언된 Webhook 연결이 없습니다.
-          <a href="#/lanes/addons" style=${{ color: 'var(--info-fg)', textDecoration: 'underline', marginLeft: '4px' }}>Add-ons</a>에서
-          <span className="mono"> identity = { kind = "keeper", keeper = "${keeperName}" } </span>
-          연결을 선언하면 여기서 서명 키를 승인할 수 있습니다.
+          이 Keeper 전용으로 선언된 Webhook 연결이 아직 없습니다.
+          ${showQuickConnect
+            ? html`
+                <a
+                  href=${`#${patchbayTriggersPath('wizard', null, keeperName)}`}
+                  style=${{ color: 'var(--info-fg)', textDecoration: 'underline', marginLeft: '4px', marginRight: '4px' }}
+                >+ Webhook 연결</a>
+                으로 GitHub·Slack·Discord·Linear 등을 두 번 클릭해 바로 연결하거나,
+                <a href="#/lanes/addons" style=${{ color: 'var(--info-fg)', textDecoration: 'underline', marginLeft: '4px' }}>Add-ons</a>에서
+                <span className="mono"> identity = { kind = "keeper", keeper = "${keeperName}" } </span>
+                연결을 직접 선언할 수 있습니다.
+              `
+            : html`
+                관리자가 Add-ons에서
+                <span className="mono"> identity = { kind = "keeper", keeper = "${keeperName}" } </span>
+                연결을 선언하면 여기서 서명 키를 승인할 수 있습니다.
+              `}
         </p>
       `}
 

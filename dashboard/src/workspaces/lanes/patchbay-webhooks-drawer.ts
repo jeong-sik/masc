@@ -57,6 +57,8 @@ import { PatchbayTriggerLogsPanel } from './patchbay-trigger-logs'
 import {
   PatchbayTriggerWizard,
   type WizardGroupOption,
+  type WizardPatchActionOutcome,
+  type WizardPatchActionTarget,
   type WizardWireOutcome,
 } from './patchbay-trigger-wizard'
 import type { PatchbayTriggersTab } from '../../routes/paths'
@@ -74,11 +76,14 @@ export interface PatchbayWebhooksDrawerProps {
   readonly loading: boolean
   readonly error: string | null
   readonly selectedInstallationId: string | null
+  readonly preferredKeeper?: string | null
   readonly keepers?: readonly string[]
   readonly groups?: readonly WizardGroupOption[]
   readonly activePatchName?: string | null
   readonly onSelectInstallation: (installationId: string) => void
   readonly onWireCable?: (fromJack: string, toJack: string) => Promise<WizardWireOutcome>
+  readonly onSaveDraftPatch?: (target: WizardPatchActionTarget) => Promise<WizardPatchActionOutcome>
+  readonly onActivatePatch?: (target: WizardPatchActionTarget) => Promise<WizardPatchActionOutcome>
   readonly onClose: () => void
   readonly onRefreshAll: () => void
 }
@@ -650,6 +655,7 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
             declarations=${declarations}
             loading=${props.loading}
             preferredInstallationId=${selectedInstallationId}
+            preferredKeeper=${props.preferredKeeper ?? null}
             keepers=${props.keepers ?? []}
             groups=${props.groups ?? []}
             activePatchName=${props.activePatchName ?? null}
@@ -659,6 +665,8 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
               setLogsRefreshSeq((n) => n + 1)
             }}
             onWireCable=${props.onWireCable}
+            onSaveDraftPatch=${props.onSaveDraftPatch}
+            onActivatePatch=${props.onActivatePatch}
             onSignalConfigured=${rememberSignal}
             onOpenAdvancedTab=${(tab: 'webhooks' | 'signals' | 'logs') => switchDrawerTab(tab)}
           />

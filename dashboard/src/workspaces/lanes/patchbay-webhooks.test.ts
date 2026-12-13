@@ -1869,6 +1869,12 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
       tab: 'wizard',
       installationId: 'signal-hub',
     })
+    expect(patchbayTriggersPath('wizard', null, 'builder')).toBe('/lanes?view=patchbay&triggers=wizard&keeper=builder')
+    expect(patchbayTriggersOf({ view: 'patchbay', triggers: 'wizard', keeper: 'builder' })).toEqual({
+      tab: 'wizard',
+      installationId: null,
+      keeper: 'builder',
+    })
     expect(patchbayTriggersOf({ view: 'patchbay', triggers: 'logs', install: '  ' })).toEqual({
       tab: 'logs',
       installationId: null,
@@ -2569,5 +2575,205 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     } finally {
       rectSpy.mockRestore()
     }
+  })
+
+  it('supports 1-click quick connect on Step 1 with preferredKeeper, inline secret replace, and inline patch activation', async () => {
+    const provisionedKeys: string[] = []
+    const baseDoc = {
+      file_name: 'webhook.toml',
+      source_path: multiPortWebhookDecl.sourcePath,
+      source_revision: multiPortWebhookDecl.sourceRevision,
+      source_text: 'id = "webhook"\nrun_id = "ops"\nmanifest_path = "packages/webhook-0.1.0/lane.toml"\nenabled = true\noperator_authority = true\n',
+      installation_id: 'webhook',
+      enabled: true,
+      run_id: 'ops',
+      binding: { sources: [] },
+      validation: { valid: true, messages: [] },
+      webhook_ports: [],
+    }
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+      const method = (init?.method ?? 'GET').toUpperCase()
+      if (method === 'GET' && url.includes('/api/v1/lane-addons/declaration?')) {
+        return jsonResponse(baseDoc)
+      }
+      if (method === 'POST' && url.includes('/api/v1/lane-addons/declaration/edit')) {
+        return jsonResponse({ source_text: baseDoc.source_text + '\n[[webhooks]]\n' })
+      }
+      if (method === 'POST' && url.endsWith('/api/v1/lane-addons/declaration')) {
+        return jsonResponse({
+          document: { ...baseDoc, source_revision: 'rev-2' },
+          write: { state: 'saved', durability: 'durable', detail: null },
+        })
+      }
+      if (method === 'POST' && url.endsWith('/api/v1/lane-addons/webhook-credentials')) {
+        const body = JSON.parse(String(init?.body ?? '{}')) as {
+          key: string
+          expected_source_revision: string
+          installation_id: string
+          binding_id: string
+        }
+        provisionedKeys.push(`${body.expected_source_revision}:${body.key}`)
+        return jsonResponse({
+          state: 'provisioned',
+          installation_id: body.installation_id,
+          binding_id: body.binding_id,
+        })
+      }
+      return jsonResponse({}, 404)
+    }) as typeof fetch
+
+    const wired: Array<{ fromJack: string; toJack: string }> = []
+    const onActivatePatch = vi.fn(async () => ({ ok: true as const, patchName: 'ops-flow', patchEnabled: true }))
+    const view = render(html`
+      <${PatchbayTriggerWizard}
+        declarations=${[multiPortWebhookDecl]}
+        loading=${false}
+        preferredInstallationId="webhook"
+        preferredKeeper="bob"
+        keepers=${['alice', 'bob']}
+        groups=${[]}
+        activePatchName="ops-flow"
+        onSelectInstallation=${vi.fn()}
+        onRefreshAll=${vi.fn()}
+        onWireCable=${async (fromJack: string, toJack: string) => {
+          wired.push({ fromJack, toJack })
+          return { state: 'saved', patchName: 'ops-flow', patchEnabled: false, fromJack, toJack }
+        }}
+        onActivatePatch=${onActivatePatch}
+      />
+    `)
+
+    // Step 1 pre-selects preferredKeeper ("bob") and keeps a manual override when user switches target.
+    expect(view.getByTestId('pb-wiz-quick-target-keeper-bob').getAttribute('aria-checked')).toBe('true')
+    await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-quick-target-keeper-alice')) })
+    expect(view.getByTestId('pb-wiz-quick-target-keeper-alice').getAttribute('aria-checked')).toBe('true')
+    await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-quick-target-keeper-bob')) })
+    expect(view.getByTestId('pb-wiz-quick-target-keeper-bob').getAttribute('aria-checked')).toBe('true')
+    const quickBtn = view.getByTestId('pb-wiz-quick-wh-github')
+    expect(quickBtn.textContent).toContain('@bob')
+
+    // Click 1 inside wizard -> skips Step 2 and finishes in Step 3 wired directly to @bob.
+    await act(async () => { fireEvent.click(quickBtn) })
+    expect(view.getByTestId('pb-trigger-wizard-done')).not.toBeNull()
+    expect(wired).toEqual([
+      { fromJack: 'addon:ops/webhook.out.github_event', toJack: 'keeper:bob.in.inbox' },
+    ])
+    expect(provisionedKeys).toHaveLength(1)
+
+    // Wire banner offers 1-click patch activation because patchEnabled was false.
+    expect(view.getByTestId('pb-wiz-wire-status').getAttribute('data-tone')).toBe('warn')
+    await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-activate-patch')) })
+    expect(onActivatePatch).toHaveBeenCalledTimes(1)
+    expect(view.getByTestId('pb-wiz-wire-status').getAttribute('data-tone')).toBe('ok')
+
+    // Inline external secret replace updates key against the same sourceRevision.
+    await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-replace-secret-toggle')) })
+    await act(async () => {
+      fireEvent.input(view.getByTestId('pb-wiz-replace-secret-input'), { target: { value: 'gh_vendor_secret_123456' } })
+    })
+    await act(async () => { fireEvent.submit(view.getByTestId('pb-wiz-replace-secret-form')) })
+    expect(provisionedKeys).toHaveLength(2)
+    expect(provisionedKeys[1]).toBe('rev-2:gh_vendor_secret_123456')
+  })
+
+  it('hides redundant signing-key input for URL-token outbound webhooks (Discord) and auto-opens secret replace for Stripe inbound', async () => {
+    const baseDoc = {
+      file_name: 'webhook.toml',
+      source_path: multiPortWebhookDecl.sourcePath,
+      source_revision: multiPortWebhookDecl.sourceRevision,
+      source_text: 'id = "webhook"\nrun_id = "ops"\nmanifest_path = "packages/webhook-0.1.0/lane.toml"\nenabled = true\noperator_authority = true\n',
+      installation_id: 'webhook',
+      enabled: true,
+      run_id: 'ops',
+      binding: { sources: [] },
+      validation: { valid: true, messages: [] },
+      webhook_ports: [],
+    }
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+      const method = (init?.method ?? 'GET').toUpperCase()
+      if (method === 'GET' && url.includes('/api/v1/lane-addons/declaration?')) {
+        return jsonResponse(baseDoc)
+      }
+      if (method === 'POST' && url.includes('/api/v1/lane-addons/declaration/edit')) {
+        return jsonResponse({ source_text: baseDoc.source_text + '\n[[webhooks]]\n' })
+      }
+      if (method === 'POST' && url.endsWith('/api/v1/lane-addons/declaration')) {
+        return jsonResponse({
+          document: { ...baseDoc, source_revision: 'rev-2' },
+          write: { state: 'saved', durability: 'durable', detail: null },
+        })
+      }
+      if (method === 'POST' && url.endsWith('/api/v1/lane-addons/webhook-credentials')) {
+        const body = JSON.parse(String(init?.body ?? '{}')) as {
+          installation_id: string
+          binding_id: string
+        }
+        return jsonResponse({
+          state: 'provisioned',
+          installation_id: body.installation_id,
+          binding_id: body.binding_id,
+        })
+      }
+      return jsonResponse({}, 404)
+    }) as typeof fetch
+
+    const view = render(html`
+      <${PatchbayTriggerWizard}
+        declarations=${[multiPortWebhookDecl]}
+        loading=${false}
+        preferredInstallationId="webhook"
+        keepers=${['alice']}
+        groups=${[]}
+        activePatchName="ops-flow"
+        onSelectInstallation=${vi.fn()}
+        onRefreshAll=${vi.fn()}
+        onWireCable=${async (fromJack: string, toJack: string) => ({ state: 'saved', patchName: 'ops-flow', patchEnabled: true, fromJack, toJack })}
+      />
+    `)
+
+    // Discord outbound hides pb-wiz-secret from Step 2 main body and connects with only the URL.
+    await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-choice-wh-discord')) })
+    expect(view.queryByTestId('pb-wiz-secret')).toBeNull()
+    expect(view.getByTestId('pb-wiz-url-token-note')).not.toBeNull()
+    await act(async () => {
+      fireEvent.input(view.getByTestId('pb-wiz-destination'), { target: { value: 'https://discord.com/api/webhooks/123456/tok' } })
+    })
+    await act(async () => { fireEvent.submit(view.getByTestId('pb-trigger-wizard-step2')) })
+    expect(view.getByTestId('pb-trigger-wizard-done')).not.toBeNull()
+    expect(view.queryByTestId('pb-wiz-clear-secret')).toBeNull()
+
+    // Reset and quick-connect Stripe inbound -> Step 3 auto-opens external Signing Secret replace form.
+    await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-add-another')) })
+    await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-cat-http_webhook')) })
+    await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-quick-wh-stripe')) })
+    expect(view.getByTestId('pb-wiz-replace-secret-form')).not.toBeNull()
+  })
+
+  it('routes 1-click quick connect to Step 2 instead of silently escalating a disabled declaration', async () => {
+    const mutated: string[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if ((init?.method ?? 'GET').toUpperCase() === 'POST') mutated.push(String(input))
+      return jsonResponse({}, 404)
+    }) as typeof fetch
+
+    const disabledDecl = { ...multiPortWebhookDecl, enabled: false, operatorAuthority: false }
+    const view = render(html`
+      <${PatchbayTriggerWizard}
+        declarations=${[disabledDecl]}
+        loading=${false}
+        preferredInstallationId="webhook"
+        keepers=${['alice']}
+        groups=${[]}
+        activePatchName="ops-flow"
+        onSelectInstallation=${vi.fn()}
+        onRefreshAll=${vi.fn()}
+      />
+    `)
+
+    await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-quick-wh-github')) })
+    expect(view.getByTestId('pb-trigger-wizard-step2')).not.toBeNull()
+    expect(mutated).toEqual([])
   })
 })

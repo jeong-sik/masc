@@ -421,7 +421,28 @@ let test_upload_step2_binary_request_builder () =
   check bool "rejects non-Slack upload_url" true
     (Result.is_error
        (R.build_upload_binary_request
-          ~upload_url:"https://attacker.invalid/upload" ~bytes ()))
+          ~upload_url:"https://attacker.invalid/upload" ~bytes ()));
+  (match
+     R.build_upload_binary_request
+       ~upload_url:"https://files.slack.com/upload/v1/tok123"
+       ~content_type:"" ~bytes ()
+   with
+   | Ok (_, headers, _) ->
+     check string "blank content_type defaults to octet-stream"
+       "application/octet-stream" (header_value headers "Content-Type")
+   | Error err -> failf "unexpected error: %a" R.pp_error err);
+  List.iter
+    (fun bad_ct ->
+       check bool ("rejects invalid content_type " ^ bad_ct) true
+         (Result.is_error
+            (R.build_upload_binary_request
+               ~upload_url:"https://files.slack.com/upload/v1/tok123"
+               ~content_type:bad_ct ~bytes ())))
+    [ "image/png\r\nX-Injected: 1"
+    ; "image/png; charset=utf-8"
+    ; "not-a-mime"
+    ; "/png"
+    ]
 
 let test_upload_step3_complete_builder_and_parser () =
   let url, headers, body =

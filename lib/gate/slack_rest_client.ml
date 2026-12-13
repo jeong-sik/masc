@@ -897,23 +897,46 @@ let parse_get_upload_url_response ~status ~body =
          | Some _, (Some _ | None) | None, (Some _ | None) ->
            Error (Other "ok=true but missing 'upload_url' or 'file_id'"))
 
+let media_type_name_max_length = 127
+
+let is_restricted_media_type_char = function
+  | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' -> true
+  | '!' | '#' | '$' | '&' | '-' | '^' | '_' | '.' | '+' -> true
+  | _ -> false
+
+let is_restricted_media_type_name name =
+  let length = String.length name in
+  length > 0
+  && length <= media_type_name_max_length
+  && (match name.[0] with
+      | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' -> true
+      | _ -> false)
+  && String.for_all is_restricted_media_type_char name
+
+let validate_upload_content_type value =
+  let trimmed = String.trim value in
+  if String.equal trimmed "" then Ok "application/octet-stream"
+  else
+    match String.split_on_char '/' trimmed with
+    | [ type_name; subtype_name ]
+      when is_restricted_media_type_name type_name
+           && is_restricted_media_type_name subtype_name ->
+      Ok trimmed
+    | [] | [ _ ] | _ :: _ :: _ ->
+      Error "Slack upload content_type must be type/subtype (RFC 6838)"
+
 let build_upload_binary_request ~upload_url
     ?(content_type = "application/octet-stream") ~bytes () =
   match validate_slack_file_url upload_url with
   | Error reason -> Error (Other ("invalid upload_url: " ^ reason))
   | Ok validated_url ->
-    let content_type =
-      let trimmed = String.trim content_type in
-      if String.equal trimmed ""
-         || String.contains trimmed '\r'
-         || String.contains trimmed '\n'
-      then "application/octet-stream"
-      else trimmed
-    in
-    let headers =
-      [ ("Content-Type", content_type); ("User-Agent", user_agent) ]
-    in
-    Ok (validated_url, headers, bytes)
+    (match validate_upload_content_type content_type with
+     | Error reason -> Error (Other ("invalid content_type: " ^ reason))
+     | Ok validated_content_type ->
+       let headers =
+         [ ("Content-Type", validated_content_type); ("User-Agent", user_agent) ]
+       in
+       Ok (validated_url, headers, bytes))
 
 let build_complete_upload_request ~token ~files ~channel_id ?thread_ts
     ?initial_comment () =
@@ -999,7 +1022,10 @@ let validate_upload_spec (spec : upload_file_spec) =
     Error
       (Other
          (Printf.sprintf "Slack file upload %S must not be empty" spec.filename))
-  else Ok ()
+  else
+    match validate_upload_content_type spec.content_type with
+    | Ok _ -> Ok ()
+    | Error reason -> Error (Other ("invalid content_type: " ^ reason))
 
 let upload_files ?clock ?(timeout_sec = default_http_timeout_sec) ~token
     ~channel_id ?thread_ts ?initial_comment ~files () =

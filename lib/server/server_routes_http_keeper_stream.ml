@@ -691,35 +691,48 @@ let connector_input ~base_path ~clock ~keeper_name ~operation_id
                       (unavailable "attachment is missing from the local store" :: warnings)
                       rest
                   | Ok (Some (meta : Attachment_store.meta)) ->
-                    (match meta.kind with
-                     | Attachment_store.Image ->
-                       (match Attachment_store.get_bytes att_store ~id:meta.id with
-                        | Ok (Some _) ->
-                          let attachment : Keeper_chat_store.attachment =
-                            { id = meta.id
-                            ; att_type = meta.kind
-                            ; name = Option.value meta.filename ~default:meta.id
-                            ; size = meta.bytes
-                            ; mime_type = meta.mime_type
-                            ; data = Attachment_store.url_of_id meta.id
-                            ; width = meta.width
-                            ; height = meta.height
-                            }
-                          in
-                          collect (attachment :: images) warnings rest
-                        | Ok None ->
-                          collect images
-                            (unavailable "attachment payload is missing" :: warnings)
-                            rest
-                        | Error err ->
-                          collect images
-                            (unavailable (Attachment_store.get_error_to_string err) :: warnings)
-                            rest)
-                     | Attachment_store.Audio | Attachment_store.Video
-                     | Attachment_store.Document ->
+                    (match
+                       Attachment_store.can_keeper_read att_store
+                         ~keeper:keeper_name ~id_or_sha256:meta.id
+                     with
+                     | Error err ->
                        collect images
-                         (unavailable "attachment is not a supported image" :: warnings)
-                         rest))
+                         (unavailable (Attachment_store.get_error_to_string err) :: warnings)
+                         rest
+                     | Ok false ->
+                       collect images
+                         (unavailable "keeper is not permitted to read attachment" :: warnings)
+                         rest
+                     | Ok true ->
+                       (match meta.kind with
+                        | Attachment_store.Image ->
+                          (match Attachment_store.get_bytes att_store ~id:meta.id with
+                           | Ok (Some _) ->
+                             let attachment : Keeper_chat_store.attachment =
+                               { id = meta.id
+                               ; att_type = meta.kind
+                               ; name = Option.value meta.filename ~default:meta.id
+                               ; size = meta.bytes
+                               ; mime_type = meta.mime_type
+                               ; data = Attachment_store.url_of_id meta.id
+                               ; width = meta.width
+                               ; height = meta.height
+                               }
+                             in
+                             collect (attachment :: images) warnings rest
+                           | Ok None ->
+                             collect images
+                               (unavailable "attachment payload is missing" :: warnings)
+                               rest
+                           | Error err ->
+                             collect images
+                               (unavailable (Attachment_store.get_error_to_string err) :: warnings)
+                               rest)
+                        | Attachment_store.Audio | Attachment_store.Video
+                        | Attachment_store.Document ->
+                          collect images
+                            (unavailable "attachment is not a supported image" :: warnings)
+                            rest)))
              in
              collect [] [] slack_ids)
        in
@@ -746,31 +759,65 @@ let connector_input ~base_path ~clock ~keeper_name ~operation_id
          let blob_store = Tool_blob_store.create ~base_path in
          let att_store = Attachment_store.create ~base_path in
          let admitted_count = List.length source.connector_attachments in
+         let has_discord_in_source =
+           List.exists
+             (function
+               | Keeper_chat_operation_payload.Discord_image _ -> true
+               | Keeper_chat_operation_payload.Slack_image _ -> false)
+             source.connector_attachments
+         in
          let rec rehydrate acc = function
            | [] -> Ok (List.rev acc)
            | (image : Keeper_chat_store.attachment) :: rest ->
-             if Result.is_ok (Attachment_store.parse_id (String.trim image.id)) then (
+             let trimmed_id = String.trim image.id in
+             if Result.is_ok (Attachment_store.parse_id trimmed_id) then (
                if List.length acc >= admitted_count
-               then Error "Accepted Discord image count exceeds original operation"
+               then
+                 Error
+                   (if has_discord_in_source then
+                      "Accepted Discord image count exceeds original operation"
+                    else
+                      "Accepted Slack image count exceeds original operation")
                else
-                 match Attachment_store.get_meta att_store ~id:(String.trim image.id) with
-                 | Ok (Some { kind = Attachment_store.Video; id; _ }) ->
-                   (* Never base64-inline raw video binaries into LLM prompts; keep the URL ref. *)
-                   rehydrate ({ image with data = Attachment_store.url_of_id id } :: acc) rest
-                 | Ok (Some { kind = Attachment_store.Image | Attachment_store.Audio | Attachment_store.Document; _ }) ->
-                   (match Attachment_store.get_bytes att_store ~id:(String.trim image.id) with
-                    | Ok (Some raw_bytes) ->
-                      rehydrate ({ image with data = Base64.encode_string raw_bytes } :: acc) rest
-                    | Ok None -> Error "Accepted Discord image payload is missing"
-                    | Error err -> Error (Attachment_store.get_error_to_string err))
-                 | Ok None -> Error "Accepted Discord image payload is missing"
-                 | Error err -> Error (Attachment_store.get_error_to_string err)
+                 let* () =
+                   if has_discord_in_source then Ok ()
+                   else if
+                     List.exists
+                       (function
+                         | Keeper_chat_operation_payload.Slack_image { attachment_id } ->
+                           String.equal attachment_id trimmed_id
+                         | Keeper_chat_operation_payload.Discord_image _ -> false)
+                       source.connector_attachments
+                   then Ok ()
+                   else Error "Accepted Slack image was not admitted on the original operation"
+                 in
+                 let* readable =
+                   Attachment_store.can_keeper_read att_store ~keeper:keeper_name
+                     ~id_or_sha256:trimmed_id
+                   |> Result.map_error Attachment_store.get_error_to_string
+                 in
+                 if not readable then
+                   Error "Accepted connector image is not readable by this keeper"
+                 else
+                   match Attachment_store.get_meta att_store ~id:trimmed_id with
+                   | Ok (Some { kind = Attachment_store.Video; id; _ }) ->
+                     (* Never base64-inline raw video binaries into LLM prompts; keep the URL ref. *)
+                     rehydrate ({ image with data = Attachment_store.url_of_id id } :: acc) rest
+                   | Ok (Some { kind = Attachment_store.Image | Attachment_store.Audio | Attachment_store.Document; _ }) ->
+                     (match Attachment_store.get_bytes att_store ~id:trimmed_id with
+                      | Ok (Some raw_bytes) ->
+                        rehydrate ({ image with data = Base64.encode_string raw_bytes } :: acc) rest
+                      | Ok None -> Error "Accepted connector image payload is missing"
+                      | Error err -> Error (Attachment_store.get_error_to_string err))
+                   | Ok None -> Error "Accepted connector image payload is missing"
+                   | Error err -> Error (Attachment_store.get_error_to_string err)
              ) else (
                let* () =
                  if List.exists (function
-                      | Keeper_chat_operation_payload.Discord_image { attachment_id }
-                      | Keeper_chat_operation_payload.Slack_image { attachment_id } ->
-                        String.equal attachment_id image.id) source.connector_attachments
+                      | Keeper_chat_operation_payload.Discord_image { attachment_id } ->
+                        String.equal attachment_id image.id
+                      | Keeper_chat_operation_payload.Slack_image _ -> false)
+                      source.connector_attachments
                  then Ok () else Error "Accepted Discord image was not admitted on the original operation"
                in
                let* reference =

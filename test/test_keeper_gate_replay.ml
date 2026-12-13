@@ -931,6 +931,28 @@ let test_slack_connector_post_retains_attachment_ids () =
   | Error detail -> Alcotest.fail detail
 ;;
 
+let test_slack_connector_post_rejects_blocks_with_attachment_ids () =
+  let att_id = "att_" ^ String.make 64 'c' in
+  let input =
+    `Assoc
+      [ "connector", `String "slack"
+      ; "channel_id", `String "C-exact"
+      ; "content", `String "chart attached"
+      ; "blocks", `List [ `Assoc [ "type", `String "divider" ] ]
+      ; "mention_user_ids", `List []
+      ; "attachment_ids", `List [ `String att_id ]
+      ]
+  in
+  match
+    Masc.Keeper_tool_in_process_runtime.connector_post_replay_of_gate_input
+      input
+  with
+  | Error _ -> ()
+  | Ok _ ->
+    Alcotest.fail
+      "approved Slack connector_post combining blocks with attachment_ids must fail"
+;;
+
 let test_connector_post_replay_retains_terminal_target () =
   let open Masc.Keeper_tool_in_process_runtime in
   let input =
@@ -1648,6 +1670,10 @@ let () =
             "slack connector request retains attachment_ids"
             `Quick
             test_slack_connector_post_retains_attachment_ids
+        ; Alcotest.test_case
+            "slack connector request rejects blocks with attachment_ids"
+            `Quick
+            test_slack_connector_post_rejects_blocks_with_attachment_ids
         ; Alcotest.test_case
             "connector replay retains terminal target"
             `Quick

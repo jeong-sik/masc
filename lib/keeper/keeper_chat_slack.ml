@@ -951,49 +951,178 @@ type pending_media_upload =
   }
 
 let local_media_url_prefix = "/api/v1/media/"
+let max_pending_media_uploads = Slack_rest_client.max_files_per_upload
+let max_pending_media_bytes = Attachment_store.default_max_video_bytes
 
-let is_local_media_origin ?base_url uri =
+let is_valid_audio_token token =
+  let len = String.length token in
+  len > 0 && len <= 128
+  && String.for_all
+       (function
+         | 'A' .. 'Z' | 'a' .. 'z' | '0' .. '9' | '_' | '-' -> true
+         | _ -> false)
+       token
+
+let load_bounded_regular_file ~max_bytes path =
+  let rec stat_fd fd =
+    match Unix.fstat fd with
+    | stat -> Some stat
+    | exception Unix.Unix_error (Unix.EINTR, _, _) -> stat_fd fd
+    | exception Unix.Unix_error (_, _, _) -> None
+  in
+  match
+    Fs_compat.with_regular_file_opt path (fun fd ->
+      match stat_fd fd with
+      | None -> None
+      | Some stat ->
+        if stat.Unix.st_size <= 0 || stat.Unix.st_size > max_bytes then None
+        else
+          let buf = Buffer.create stat.Unix.st_size in
+          let chunk = Bytes.create (min 65536 (max 1 (max_bytes + 1))) in
+          let rec drain total =
+            let remaining = max_bytes + 1 - total in
+            if remaining <= 0 then None
+            else
+              let to_read = min (Bytes.length chunk) remaining in
+              match Unix.read fd chunk 0 to_read with
+              | 0 -> if total = 0 then None else Some (Buffer.contents buf)
+              | n ->
+                if total + n > max_bytes then None
+                else (
+                  Buffer.add_subbytes buf chunk 0 n;
+                  drain (total + n))
+              | exception Unix.Unix_error (Unix.EINTR, _, _) -> drain total
+              | exception Unix.Unix_error (_, _, _) -> None
+          in
+          drain 0)
+  with
+  | Ok (Some (Some bytes)) -> Some bytes
+  | Ok (Some None) | Ok None | Error _ -> None
+
+let resolved_env_base_url_opt () =
+  match Env_config_core.masc_http_base_url_result () with
+  | Ok env_base when String.trim env_base <> "" -> Some (String.trim env_base)
+  | Ok _ | Error _ -> None
+  | exception Env_config_core.Config_error _ -> None
+
+let resolved_base_url_opt ?base_url () =
+  match base_url with
+  | Some b when String.trim b <> "" -> Some (String.trim b)
+  | Some _ | None -> resolved_env_base_url_opt ()
+
+let fallback_audio_block_opt ~base_url ~token ~message_text =
+  let trimmed = String.trim token in
+  if (not (is_valid_audio_token trimmed))
+     || Result.is_ok (Attachment_store.parse_id trimmed)
+  then None
+  else
+    match resolved_base_url_opt ?base_url () with
+    | Some resolved ->
+      Some
+        (audio_block_json ~base_url:(Some resolved) ~token:trimmed ~message_text)
+    | None -> None
+
+let effective_port uri =
+  match Uri.port uri with
+  | Some _ as p -> p
+  | None ->
+    (match Option.map String.lowercase_ascii (Uri.scheme uri) with
+     | Some "http" -> Some 80
+     | Some "https" -> Some 443
+     | Some _ | None -> None)
+
+let opt_string_ci_eq a b =
+  match a, b with
+  | Some x, Some y ->
+    String.equal (String.lowercase_ascii x) (String.lowercase_ascii y)
+  | Some _, None | None, (Some _ | None) -> false
+
+let same_url_origin a b =
+  opt_string_ci_eq (Uri.scheme a) (Uri.scheme b)
+  && opt_string_ci_eq (Uri.host a) (Uri.host b)
+  &&
+  match effective_port a, effective_port b with
+  | Some pa, Some pb -> Int.equal pa pb
+  | Some _, None | None, (Some _ | None) -> false
+
+let is_https_url url =
+  let uri = Uri.of_string (String.trim url) in
   match Uri.scheme uri, Uri.host uri with
-  | None, None -> true
   | Some scheme, Some host ->
-    (match base_url with
-     | Some base when String.trim base <> "" ->
-       let base_uri = Uri.of_string (String.trim base) in
-       let lower_opt = Option.map String.lowercase_ascii in
-       Option.equal String.equal (Some (String.lowercase_ascii scheme))
-         (lower_opt (Uri.scheme base_uri))
-       && Option.equal String.equal (Some (String.lowercase_ascii host))
-            (lower_opt (Uri.host base_uri))
-       && Option.equal Int.equal (Uri.port uri) (Uri.port base_uri)
-     | Some _ | None -> false)
-  | Some _, None | None, Some _ -> false
+    String.equal (String.lowercase_ascii scheme) "https"
+    && String.trim host <> ""
+  | (Some _ | None), (Some _ | None) -> false
+
+let resolve_https_image_url ~base_url raw_url =
+  let trimmed = String.trim raw_url in
+  let candidate =
+    if String.starts_with ~prefix:"/" trimmed
+       && not (String.starts_with ~prefix:"//" trimmed)
+    then
+      match resolved_base_url_opt ?base_url () with
+      | Some base ->
+        let base = Env_config_core.strip_trailing_slashes base in
+        if String.equal base "" then None else Some (base ^ trimmed)
+      | None -> None
+    else Some trimmed
+  in
+  Option.bind candidate (fun url ->
+    match redacted_http_url_opt url with
+    | Some safe_url when is_https_url safe_url -> Some safe_url
+    | Some _ | None -> None)
+
+let fallback_image_block_opt ~base_url ~url ~caption =
+  Option.map
+    (fun url -> image_block_json ~url ~caption)
+    (resolve_https_image_url ~base_url url)
 
 let extract_local_media_token_from_url ?base_url raw_url =
-  let uri = Uri.of_string (String.trim raw_url) in
-  if not (is_local_media_origin ?base_url uri) then None
+  let trimmed = String.trim raw_url in
+  if String.equal trimmed "" then None
   else
-    let path = Uri.path uri in
-    let strip_prefix prefix =
-      if String.starts_with ~prefix path then
-        let rest =
-          String.sub path (String.length prefix)
-            (String.length path - String.length prefix)
-        in
-        let segment =
-          match String.index_opt rest '/' with
-          | Some idx -> String.sub rest 0 idx
-          | None -> rest
-        in
-        Some (String.trim segment)
-      else None
+    let uri = Uri.of_string trimmed in
+    let origin_allowed =
+      match Uri.scheme uri, Uri.host uri with
+      | None, None ->
+        String.starts_with ~prefix:"/" trimmed
+        && not (String.starts_with ~prefix:"//" trimmed)
+      | Some _, Some _ ->
+        (match resolved_base_url_opt ?base_url () with
+         | Some raw_base ->
+           let normalized_uri =
+             Uri.of_string (Host_address.normalize_loopback_base_url trimmed)
+           in
+           let normalized_base =
+             Uri.of_string (Host_address.normalize_loopback_base_url raw_base)
+           in
+           same_url_origin uri (Uri.of_string raw_base)
+           || same_url_origin normalized_uri normalized_base
+         | None -> false)
+      | Some _, None | None, Some _ -> false
     in
-    match strip_prefix Attachment_store.url_prefix with
-    | Some token when Result.is_ok (Attachment_store.parse_id token) -> Some token
-    | Some _ | None ->
-      (match strip_prefix local_media_url_prefix with
-       | Some token when Result.is_ok (Attachment_store.parse_id_or_sha256 token) ->
-         Some token
-       | Some _ | None -> None)
+    if not origin_allowed then None
+    else
+      let path = Uri.path uri in
+      let strip_exact_segment prefix =
+        if String.starts_with ~prefix path then
+          let rest =
+            String.sub path (String.length prefix)
+              (String.length path - String.length prefix)
+          in
+          if String.contains rest '/' then None
+          else
+            let token = String.trim rest in
+            if String.equal token "" then None else Some token
+        else None
+      in
+      match strip_exact_segment Attachment_store.url_prefix with
+      | Some token when Result.is_ok (Attachment_store.parse_id token) ->
+        Some token
+      | Some _ | None ->
+        (match strip_exact_segment local_media_url_prefix with
+         | Some token when Result.is_ok (Attachment_store.parse_id_or_sha256 token) ->
+           Some token
+         | Some _ | None -> None)
 
 let load_local_attachment ~base_path ~keeper_name ~title token =
   match Attachment_store.parse_id_or_sha256 (String.trim token) with
@@ -1002,41 +1131,48 @@ let load_local_attachment ~base_path ~keeper_name ~title token =
     let store = Attachment_store.create ~base_path in
     (match Attachment_store.get_meta_by_sha256 store ~sha256 with
      | Ok (Some (meta : Attachment_store.meta)) ->
-       (* Enforce per-keeper ephemeral attachment ownership before reading
-          bytes so a cross-keeper reference never uploads another Keeper's
-          ephemeral capture. Do not fall through to legacy media storage when
-          Attachment_store holds the blob and denies access. *)
-       (match
-          Attachment_store.can_keeper_read store ~keeper:keeper_name
-            ~id_or_sha256:meta.sha256
-        with
-        | Ok true ->
-          (match Attachment_store.get_bytes_by_sha256 store ~sha256:meta.sha256 with
-           | Ok (Some bytes) when String.length bytes > 0 ->
-             let filename =
-               match meta.filename with
-               | Some name when String.trim name <> "" -> name
-               | Some _ | None ->
-                 meta.sha256 ^ "."
-                 ^ Keeper_chat_media_store.ext_of_media_type meta.mime_type
-             in
-             Some
-               { dedup_key = "att:" ^ meta.sha256
-               ; filename
-               ; title
-               ; content_type = meta.mime_type
-               ; bytes
-               ; fallback_block = None
-               }
-           | Ok (Some _ | None) | Error _ -> None)
-        | Ok false | Error _ -> None)
+       (* Implicit reply-stream uploads may only ship model-generated artifacts
+          readable by this keeper. Tool captures, user uploads, and inbound
+          connector images stay behind explicit gated [connector_post] calls so
+          private screenshots and inbound images are never silently uploaded. *)
+       (match meta.origin with
+        | Attachment_store.User_upload
+        | Attachment_store.Tool_capture
+        | Attachment_store.Connector_inbound -> None
+        | Attachment_store.Model_generated ->
+          if meta.bytes <= 0 || meta.bytes > max_pending_media_bytes then None
+          else
+            (match
+               Attachment_store.can_keeper_read store ~keeper:keeper_name
+                 ~id_or_sha256:meta.sha256
+             with
+           | Ok true ->
+             (match Attachment_store.get_bytes_by_sha256 store ~sha256:meta.sha256 with
+              | Ok (Some bytes) when String.length bytes > 0 ->
+                let filename =
+                  match meta.filename with
+                  | Some name when String.trim name <> "" -> name
+                  | Some _ | None ->
+                    meta.sha256 ^ "."
+                    ^ Keeper_chat_media_store.ext_of_media_type meta.mime_type
+                in
+                Some
+                  { dedup_key = "att:" ^ meta.sha256
+                  ; filename
+                  ; title
+                  ; content_type = meta.mime_type
+                  ; bytes
+                  ; fallback_block = None
+                  }
+              | Ok (Some _ | None) | Error _ -> None)
+           | Ok false | Error _ -> None))
      | Error _ -> None
      | Ok None ->
        (match Keeper_chat_media_store.file_path_of_token ~base_dir:base_path ~token:sha256 with
         | None -> None
         | Some path ->
-          (match Fs_compat.load_file_opt path with
-           | Some bytes when String.length bytes > 0 ->
+          (match load_bounded_regular_file ~max_bytes:(Attachment_store.max_bytes ()) path with
+           | Some bytes ->
              Some
                { dedup_key = "att:" ^ sha256
                ; filename = Filename.basename path
@@ -1045,46 +1181,35 @@ let load_local_attachment ~base_path ~keeper_name ~title token =
                ; bytes
                ; fallback_block = None
                }
-           | Some _ | None -> None)))
-
-let is_safe_audio_clip_token token =
-  let len = String.length token in
-  len > 0 && len <= 128
-  && String.for_all
-       (function
-         | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_' | '-' -> true
-         | _ -> false)
-       token
+           | None -> None)))
 
 let load_local_audio_clip ~base_path ~keeper_name ~message_text token =
-  let title =
-    let trimmed = String.trim message_text in
-    if String.equal trimmed "" then None else Some (redact trimmed)
-  in
-  let dir =
-    Filename.concat
-      (Common.masc_dir_from_base_path ~base_path)
-      Voice_bridge_core.audio_dirname
-  in
-  let clip_opt =
-    if is_safe_audio_clip_token token then
-      Voice_bridge_core.find_clip ~dir ~token
-    else None
-  in
-  match clip_opt with
-  | Some (path, format) ->
-    (match Fs_compat.load_file_opt path with
-     | Some bytes when String.length bytes > 0 ->
-       Some
-         { dedup_key = "audio:" ^ token
-         ; filename = Filename.basename path
-         ; title
-         ; content_type = Voice_bridge_core.clip_content_type format
-         ; bytes
-         ; fallback_block = None
-         }
-     | Some _ | None -> None)
-  | None -> load_local_attachment ~base_path ~keeper_name ~title token
+  let token = String.trim token in
+  if not (is_valid_audio_token token) then None
+  else
+    let title =
+      let trimmed = String.trim message_text in
+      if String.equal trimmed "" then None else Some (redact trimmed)
+    in
+    let dir =
+      Filename.concat
+        (Common.masc_dir_from_base_path ~base_path)
+        Voice_bridge_core.audio_dirname
+    in
+    match Voice_bridge_core.find_clip ~dir ~token with
+    | Some (path, format) ->
+      (match load_bounded_regular_file ~max_bytes:(Attachment_store.max_bytes ()) path with
+       | Some bytes ->
+         Some
+           { dedup_key = "audio:" ^ token
+           ; filename = Filename.basename path
+           ; title
+           ; content_type = Voice_bridge_core.clip_content_type format
+           ; bytes
+           ; fallback_block = None
+           }
+       | None -> None)
+    | None -> load_local_attachment ~base_path ~keeper_name ~title token
 
 module String_map = Map.Make (String)
 
@@ -1174,22 +1299,64 @@ let adapter_loop_with_transport
            else existing)
         !acc_media
     in
-    acc_media := if !found then updated else item :: !acc_media
+    if !found then acc_media := updated
+    else
+      let current_bytes =
+        List.fold_left
+          (fun acc (existing : pending_media_upload) ->
+             acc + String.length existing.bytes)
+          0 !acc_media
+      in
+      let next_bytes = current_bytes + String.length item.bytes in
+      if
+        List.length !acc_media >= max_pending_media_uploads
+        || next_bytes > max_pending_media_bytes
+      then (
+        Log.Keeper.warn
+          "keeper_chat_slack: skipping queued media %s (count=%d bytes=%d)"
+          item.filename (List.length !acc_media) next_bytes;
+        Option.iter
+          (fun block -> acc_blocks := add_block !acc_blocks block)
+          item.fallback_block)
+      else acc_media := item :: !acc_media
+  in
+  let queue_or_emit_media_url ~url ~title ~fallback_block =
+    match extract_local_media_token_from_url ?base_url url with
+    | None ->
+      Option.iter
+        (fun block -> acc_blocks := add_block !acc_blocks block)
+        fallback_block
+    | Some token ->
+      (match base_path with
+       | Some bp ->
+         (match load_local_attachment ~base_path:bp ~keeper_name ~title token with
+          | Some item ->
+            (match upload_file with
+             | Some _ -> queue_media { item with fallback_block }
+             | None ->
+               Option.iter
+                 (fun block -> acc_blocks := add_block !acc_blocks block)
+                 fallback_block)
+          | None -> ())
+       | None ->
+         Option.iter
+           (fun block -> acc_blocks := add_block !acc_blocks block)
+           fallback_block)
   in
   let flush_pending_media () =
     let items = List.rev !acc_media in
     acc_media := [];
     match upload_file, items with
-    | None, _ | Some _, [] -> ([], false)
+    | None, _ | Some _, [] -> ([], false, None)
     | Some upload, _ :: _ ->
-      let rev_fallbacks, uploaded_any =
+      let rev_fallbacks, uploaded_any, first_error =
         List.fold_left
-          (fun (fallbacks, uploaded_any) (item : pending_media_upload) ->
+          (fun (fallbacks, uploaded_any, first_error) (item : pending_media_upload) ->
              match
                upload ~filename:item.filename ~title:item.title
                  ~content_type:item.content_type ~bytes:item.bytes
              with
-             | Ok _ -> (fallbacks, true)
+             | Ok _ -> (fallbacks, true, first_error)
              | Error err ->
                Log.Keeper.warn
                  "keeper_chat_slack: file upload failed for %s (%s); falling \
@@ -1200,10 +1367,15 @@ let adapter_loop_with_transport
                  | Some block -> add_block fallbacks block
                  | None -> fallbacks
                in
-               (fallbacks, uploaded_any))
-          ([], false) items
+               let first_error =
+                 match first_error with
+                 | Some _ -> first_error
+                 | None -> Some err
+               in
+               (fallbacks, uploaded_any, first_error))
+          ([], false, None) items
       in
-      (List.rev rev_fallbacks, uploaded_any)
+      (List.rev rev_fallbacks, uploaded_any, first_error)
   in
   let ownership = ref (Keeper_chat_response_ownership.create ()) in
   (* Reply_details said an external effect settled the turn: the effect
@@ -2255,10 +2427,10 @@ let adapter_loop_with_transport
         loop ()
     | Run_finished { run_id = _ } ->
         settle_open_approval_messages ~outcome_label:"실행 종료로 취소됨" ();
-        let media_fallbacks, uploaded_media =
+        let media_fallbacks, uploaded_media, first_media_error =
           if !settled_by_effect then (
             acc_media := [];
-            ([], false))
+            ([], false, None))
           else flush_pending_media ()
         in
         let event_blocks = List.rev !acc_blocks @ media_fallbacks in
@@ -2284,16 +2456,27 @@ let adapter_loop_with_transport
                own. *)
             deliver_blocks ~blocks:(event_blocks @ [ status_block_json status ]), true
           | Some Keeper_chat_blocks.Connector_no_visible_reply | None ->
-            (match !settled_by_effect, event_blocks, uploaded_media with
-             | false, _ :: _, _ ->
+            (match !settled_by_effect, event_blocks, uploaded_media, first_media_error with
+             | false, _ :: _, _, _ ->
                (* Links, images and audio the turn produced still go out,
                   as Discord sends them when they arrive. *)
                deliver_blocks ~blocks:event_blocks, true
-             | false, [], true ->
+             | false, [], true, _ ->
                (* Local media files were already uploaded directly into the
                   thread; remove any empty tool-card stream. *)
                discard_streams (), true
-             | true, _, _ | false, [], false ->
+             | false, [], false, Some err ->
+               (* Every queued media upload failed with no fallback block and no
+                  reply text: clean up any open stream and propagate the upload
+                  failure instead of silently settling [Ok ()]. *)
+               (match discard_streams () with
+                | Ok () -> ()
+                | Error cleanup_err ->
+                  Log.Keeper.warn
+                    "keeper_chat_slack: stream cleanup failed after media upload error: %s"
+                    (Format.asprintf "%a" pp_error cleanup_err));
+               Error err, true
+             | true, _, _, _ | false, [], false, None ->
                (* The turn left no answer here: an external effect
                   delivered it, the Keeper chose silence, or the run ended
                   without one. The stream messages and their cards go away. *)
@@ -2375,35 +2558,13 @@ let adapter_loop_with_transport
         let fallback_block =
           match Keeper_chat_media_store.category_of_media_type media_type with
           | Keeper_chat_media_store.Image ->
-            let url =
-              if String.starts_with ~prefix:"/" media_ref
-              then
-                match base_url with
-                | Some base when String.trim base <> "" ->
-                  String.trim base ^ media_ref
-                | Some _ | None -> media_ref
-              else media_ref
-            in
-            Some (image_block_json ~url ~caption:None)
+            fallback_image_block_opt ~base_url ~url:media_ref ~caption:None
           | Keeper_chat_media_store.Audio
           | Keeper_chat_media_store.Midi
           | Keeper_chat_media_store.Document
           | Keeper_chat_media_store.Other -> None
         in
-        let local_item =
-          match upload_file, base_path with
-          | Some _, Some bp ->
-            Option.bind
-              (extract_local_media_token_from_url ?base_url media_ref)
-              (load_local_attachment ~base_path:bp ~keeper_name ~title:None)
-          | Some _, None | None, (Some _ | None) -> None
-        in
-        (match local_item with
-         | Some item -> queue_media { item with fallback_block }
-         | None ->
-           Option.iter
-             (fun block -> acc_blocks := add_block !acc_blocks block)
-             fallback_block);
+        queue_or_emit_media_url ~url:media_ref ~title:None ~fallback_block;
         loop ()
     | Agent_core_stream_protocol_error error ->
         (* This is an interim diagnostic, not the terminal queued-message
@@ -2547,8 +2708,8 @@ let adapter_loop_with_transport
         loop ()
     | Attachment_emitted { attachment_id; role; tool_call_id = _; caption } ->
         (match role with
-         | Keeper_chat_events.Attachment_user -> ()
-         | Keeper_chat_events.Attachment_tool
+         | Keeper_chat_events.Attachment_user
+         | Keeper_chat_events.Attachment_tool -> ()
          | Keeper_chat_events.Attachment_assistant ->
            (match upload_file, base_path with
             | Some _, Some bp ->
@@ -2562,19 +2723,9 @@ let adapter_loop_with_transport
             | Some _, None | None, (Some _ | None) -> ()));
         loop ()
     | Image_block { url; caption } ->
-        let fallback_block = image_block_json ~url ~caption in
-        let local_item =
-          match upload_file, base_path with
-          | Some _, Some bp ->
-            let title = Option.map redact caption in
-            Option.bind
-              (extract_local_media_token_from_url ?base_url url)
-              (load_local_attachment ~base_path:bp ~keeper_name ~title)
-          | Some _, None | None, (Some _ | None) -> None
-        in
-        (match local_item with
-         | Some item -> queue_media { item with fallback_block = Some fallback_block }
-         | None -> acc_blocks := add_block !acc_blocks fallback_block);
+        let fallback_block = fallback_image_block_opt ~base_url ~url ~caption in
+        let title = Option.map redact caption in
+        queue_or_emit_media_url ~url ~title ~fallback_block;
         loop ()
     | Status_block { kind = _ } ->
         (* The server sends a status block only after Reply_details with the
@@ -2582,7 +2733,9 @@ let adapter_loop_with_transport
            {!Keeper_chat_blocks.connector_projection}. *)
         loop ()
     | Audio_block { token; mime = _; message_text; duration_sec = _ } ->
-        let fallback_block = audio_block_json ~base_url ~token ~message_text in
+        let fallback_block =
+          fallback_audio_block_opt ~base_url ~token ~message_text
+        in
         let local_item =
           match upload_file, base_path with
           | Some _, Some bp ->
@@ -2590,8 +2743,11 @@ let adapter_loop_with_transport
           | Some _, None | None, (Some _ | None) -> None
         in
         (match local_item with
-         | Some item -> queue_media { item with fallback_block = Some fallback_block }
-         | None -> acc_blocks := add_block !acc_blocks fallback_block);
+         | Some item -> queue_media { item with fallback_block }
+         | None ->
+           Option.iter
+             (fun block -> acc_blocks := add_block !acc_blocks block)
+             fallback_block);
         loop ()
     | Tool_context_block _ -> loop ()
   in

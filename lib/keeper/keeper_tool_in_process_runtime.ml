@@ -3088,9 +3088,10 @@ let handle_surface_post_with_outcome
            (Keeper_surface_post.error_json message)
        | Ok () ->
          let slack_blocks =
-           match blocks with
-           | Some blocks -> blocks
-           | None ->
+           match slack_files, blocks with
+           | Keeper_surface_post.Slack_files _, (Some _ | None) -> []
+           | Keeper_surface_post.Slack_text_only, Some blocks -> blocks
+           | Keeper_surface_post.Slack_text_only, None ->
              Keeper_chat_slack.message_blocks_of_text ~mention_user_ids safe_content
          in
          let input =

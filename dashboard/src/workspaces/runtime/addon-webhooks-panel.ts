@@ -30,6 +30,7 @@ import {
   provisionKeeperWebhookKey,
   validateWebhookDraft,
   validateWebhookKey,
+  SIGNAL_TRIGGER_TRANSPORTS,
   WEBHOOK_CREDENTIAL_STATUS_INFO,
   WEBHOOK_PROTOCOL_INFO,
   WEBHOOK_PROTOCOLS,
@@ -485,7 +486,7 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
       ${!props.hidePatchbayLink && allowDynamicPorts && html`
         <div className="rack-wh-banner" data-tone="info" role="note">
           <span>
-            웹훅 9종과 UDP·포트노크·WebSocket·MQTT·주파수(Hz)·MIDI·블루투스·USB·크론 등 17종 시그널 트리거를 Keeper 케이블까지 한 번에 연결하려면 오른쪽 위 <strong>✨ 빠른 연결 마법사</strong>를 사용하세요.
+            웹훅 9종과 UDP·포트노크·WebSocket·MQTT·주파수(Hz)·MIDI·크론·Git 감시 등 ${SIGNAL_TRIGGER_TRANSPORTS.length}종 시그널 트리거를 Keeper 케이블까지 한 번에 연결하려면 오른쪽 위 <strong>✨ 빠른 연결 마법사</strong>를 사용하세요.
           </span>
         </div>
       `}

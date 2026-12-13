@@ -17,7 +17,7 @@ import { html } from '../../lib/html'
 import { useCallback, useEffect, useRef, useState, type SyntheticEvent } from 'react'
 import { Activity, Copy, Plus, Radio, RefreshCw, Sparkles, Webhook, X, Zap } from 'lucide-react'
 import { apiGet, apiMutate } from '../../core'
-import { currentSessionEpoch, isEpochCurrent } from '../../core/auth'
+import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { pushShellToast } from '../../shell/shell-state'
 import { expectWireRecord } from '../../lib/wire-decode'
 import {
@@ -37,6 +37,8 @@ import {
   isDynamicWebhookPackage,
   isSafeWebhookComponent,
   pokeInboundWebhook,
+  signalArgumentError,
+  signalTransportForBinding,
   SIGNAL_TRIGGER_CATEGORIES,
   SIGNAL_TRIGGER_TRANSPORTS,
   WEBHOOK_CREDENTIAL_STATUS_INFO,
@@ -46,6 +48,7 @@ import {
   type SignalTriggerCategory,
   type SignalTriggerKind,
   type SignalTriggerTransportInfo,
+  type WebhookBindingInventory,
   type WebhookDeclarationInventory,
 } from '../runtime/addon-webhooks'
 import { AddonWebhooksPanel } from '../runtime/addon-webhooks-panel'
@@ -133,6 +136,46 @@ async function copyText(label: string, text: string): Promise<void> {
   pushShellToast('클립보드에 복사하지 못했습니다. 직접 선택해 복사해 주세요.', 'info')
 }
 
+interface SignalSetting {
+  readonly kind: SignalTriggerKind
+  readonly value: string
+}
+
+function settingKey(installationId: string, bindingId: string, port: string): string {
+  return JSON.stringify([installationId, bindingId, port])
+}
+
+// Classify each binding once. Multiple routes can share the same output jack.
+function signalCards(decl: WebhookDeclarationInventory, settings: Readonly<Record<string, SignalSetting>>) {
+  const byKind = new Map<SignalTriggerKind, WebhookBindingInventory[]>()
+  for (const binding of decl.bindings) {
+    if (binding.direction !== 'inbound') continue
+    const saved = settings[settingKey(decl.installationId, binding.id, binding.port)]
+    const kind = saved?.kind ?? signalTransportForBinding(binding)?.id
+    if (kind === undefined) continue
+    const group = byKind.get(kind) ?? []
+    group.push(binding)
+    byKind.set(kind, group)
+  }
+  return SIGNAL_TRIGGER_TRANSPORTS.flatMap((tr) => {
+    const matches = byKind.get(tr.id)
+    const slots: readonly (WebhookBindingInventory | null)[] = matches ?? [null]
+    return slots.map((bound) => {
+      const argKey = bound === null ? tr.id : settingKey(decl.installationId, bound.id, bound.port)
+      const argVal = settings[argKey]?.value ?? tr.defaultArgValue
+      const error = signalArgumentError(tr.id, argVal)
+      const route: SignalHubBundleRoute | null = bound?.endpointPath ? {
+        id: bound.id,
+        kind: tr.id,
+        endpointUrl: fullEndpointUrl(bound.endpointPath),
+        protocol: bound.protocol,
+        arg: argVal,
+      } : null
+      return { tr, bound, argKey, argVal, error, route }
+    })
+  })
+}
+
 export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
   const { open, declarations, selectedInstallationId, onSelectInstallation, onClose, onRefreshAll } = props
 
@@ -166,7 +209,24 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
   const [createError, setCreateError] = useState<string | null>(null)
 
   const [signalCategory, setSignalCategory] = useState<'all' | SignalTriggerCategory>('all')
-  const [signalArgs, setSignalArgs] = useState<Readonly<Record<string, string>>>({})
+  const [signalArgs, setSignalArgs] = useState<Readonly<Record<string, SignalSetting>>>({})
+  const rememberSignal = (installationId: string, bindingId: string, port: string, kind: SignalTriggerKind, value: string) => {
+    const key = settingKey(installationId, bindingId, port)
+    setSignalArgs((current) => ({ ...current, [key]: { kind, value } }))
+  }
+  useEffect(() => {
+    let epoch = currentSessionEpoch()
+    const clear = () => setSignalArgs({})
+    const unsubscribe = sessionEpoch.subscribe((next) => {
+      if (next !== epoch) clear()
+      epoch = next
+    })
+    window.addEventListener('pagehide', clear)
+    return () => {
+      unsubscribe()
+      window.removeEventListener('pagehide', clear)
+    }
+  }, [])
   const [signalBusyId, setSignalBusyId] = useState<string | null>(null)
 
   const mountedRef = useRef(true)
@@ -476,6 +536,12 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
     }
   }
 
+  const cards = picked !== null && drawerTab === 'signals' ? signalCards(picked, signalArgs) : []
+  const boundCards = cards.filter(({ bound }) => bound !== null)
+  const routes = cards.flatMap(({ route }) => route === null ? [] : [route])
+  const bundled = routes.filter(({ kind }) => kind !== 'stdin_pipe')
+  const invalidBundle = boundCards.some(({ tr, error, route }) => tr.id !== 'stdin_pipe' && (error !== null || route === null))
+
   const lockedReason = docBusy
     ? '선언 문서를 읽는 중입니다...'
     : docError !== null
@@ -494,7 +560,7 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
           <${Webhook} size=${18} aria-hidden="true" />
           <h3>Patchbay 트리거 & Webhook 허브</h3>
           <span className="pb-wh-drawer-sub">
-            웹훅 9종 + 소켓·포트노크·WebSocket·MQTT·SSE·주파수(Hz)·MIDI·하드웨어·Call·Cron 등 ${SIGNAL_TRIGGER_TRANSPORTS.length}종 시그널을 한 화면에서 Patchbay에 연결
+            웹훅 9종과 개발·시스템·장치 신호 ${SIGNAL_TRIGGER_TRANSPORTS.length}종을 Keeper나 그룹에 연결하세요.
           </span>
         </div>
         <div className="pb-wh-drawer-head-actions">
@@ -565,7 +631,7 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
           }}
         >
           <${Radio} size=${14} aria-hidden="true" />
-          <span>소켓 · 하드웨어 · 주파수 (${SIGNAL_TRIGGER_TRANSPORTS.length}종)</span>
+          <span>개발 · 장치 신호 (${SIGNAL_TRIGGER_TRANSPORTS.length}종)</span>
         </button>
         <button
           type="button"
@@ -599,6 +665,7 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
               setLogsRefreshSeq((n) => n + 1)
             }}
             onWireCable=${props.onWireCable}
+            onSignalConfigured=${rememberSignal}
             onOpenAdvancedTab=${(tab: 'webhooks' | 'signals' | 'logs') => switchDrawerTab(tab)}
           />
         </div>
@@ -807,62 +874,23 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
           `}
           <div className="rack-wh-banner" data-tone="info" role="note">
             <span>
-              선택된 <code className="mono">${picked.installationId}</code> 모듈에 각 프로토콜 전용 Patchbay 잭(<code className="mono">out.udp</code>, <code className="mono">out.git_watch</code>, <code className="mono">out.stdin_pipe</code>, <code className="mono">out.mqtt</code>, <code className="mono">out.audio_freq</code>, <code className="mono">out.midi</code> 등 총 ${SIGNAL_TRIGGER_TRANSPORTS.length}종)을 1클릭으로 추가하고, <code className="mono">bridge.py</code>/<code className="mono">hub.py</code> 또는 <strong>⚡ 즉시 찌르기</strong>로 연결된 Keeper·그룹을 바로 깨우세요.
+              <code className="mono">${picked.installationId}</code>에서 잭을 추가하거나 연결별 실행 조건을 정하세요.
+              조건은 이 화면에서만 유지됩니다. 복사한 명령에 각 연결의 키를 넣어 실행하세요.
             </span>
-            ${(() => {
-              const nonStdin = SIGNAL_TRIGGER_TRANSPORTS.filter((tr) => tr.id !== 'stdin_pipe')
-              const matchedByKind = new Map<SignalTriggerKind, WebhookDeclarationInventory['bindings'][number]>()
-              const usedBindingIds = new Set<string>()
-              // Pass 1: exact port matches across all transports so a binding's explicit port
-              // always wins over another transport's defaultBindingId fallback.
-              for (const tr of nonStdin) {
-                const byPort = picked.bindings.find(
-                  (b) => b.direction === 'inbound' && b.port === tr.defaultPort && !usedBindingIds.has(b.id),
-                )
-                if (byPort && byPort.endpointPath !== null) {
-                  matchedByKind.set(tr.id, byPort)
-                  usedBindingIds.add(byPort.id)
-                }
-              }
-              // Pass 2: fallback match by defaultBindingId for transports without an exact port match.
-              for (const tr of nonStdin) {
-                if (matchedByKind.has(tr.id)) continue
-                const byId = picked.bindings.find(
-                  (b) => b.direction === 'inbound' && b.id === tr.defaultBindingId && !usedBindingIds.has(b.id),
-                )
-                if (byId && byId.endpointPath !== null) {
-                  matchedByKind.set(tr.id, byId)
-                  usedBindingIds.add(byId.id)
-                }
-              }
-              const bundleRoutes: SignalHubBundleRoute[] = []
-              for (const tr of nonStdin) {
-                const bound = matchedByKind.get(tr.id)
-                if (!bound || bound.endpointPath === null) continue
-                const argKey = `${picked.installationId}:${tr.id}`
-                const trimmedArg = (signalArgs[argKey] ?? '').trim()
-                bundleRoutes.push({
-                  id: bound.id,
-                  kind: tr.id,
-                  endpointUrl: fullEndpointUrl(bound.endpointPath),
-                  protocol: bound.protocol,
-                  arg: trimmedArg !== '' ? trimmedArg : tr.defaultArgValue,
-                })
-              }
-              if (bundleRoutes.length < 2) return null
-              const bundleCmd = buildSignalHubBundleCommand(bundleRoutes)
-              return html`
-                <button
-                  type="button"
-                  className="pb-btn pb-btn--sm pb-btn--primary"
-                  data-testid="pb-sig-copy-bundle"
-                  onClick=${() => void copyText(`묶음 실행 스크립트 (${bundleRoutes.length}종)`, bundleCmd)}
-                >
-                  <${Copy} size=${13} aria-hidden="true" />
-                  연결된 ${bundleRoutes.length}종 한 번에 실행 복사
-                </button>
-              `
-            })()}
+            ${bundled.length >= 2 && html`
+              <button
+                type="button"
+                className="pb-btn pb-btn--sm pb-btn--primary"
+                data-testid="pb-sig-copy-bundle"
+                disabled=${invalidBundle}
+                onClick=${() => void copyText(`묶음 실행 스크립트 (${bundled.length}개)`, buildSignalHubBundleCommand(routes))}
+              >
+                <${Copy} size=${13} aria-hidden="true" />
+                묶음 실행 명령 복사 (${bundled.length}개)
+              </button>
+            `}
+            ${invalidBundle && html`<span role="alert">연결별 설정과 수신 주소를 확인하세요.</span>`}
+            ${routes.length !== bundled.length && html`<span>로그 파이프는 개별 실행 명령을 사용하세요.</span>`}
           </div>
           <div className="pb-sig-filters" role="tablist" aria-label="시그널 트리거 카테고리 필터">
             <button
@@ -895,22 +923,13 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
               `
             })}
             <span className="pb-sig-filter-count">
-              연결됨 ${SIGNAL_TRIGGER_TRANSPORTS.filter((tr) =>
-                picked.bindings.some((b) => b.direction === 'inbound' && (b.port === tr.defaultPort || b.id === tr.defaultBindingId)),
-              ).length} / ${SIGNAL_TRIGGER_TRANSPORTS.length}
+              연결 ${boundCards.length}개 · ${new Set(boundCards.map(({ tr }) => tr.id)).size} / ${SIGNAL_TRIGGER_TRANSPORTS.length}종
             </span>
           </div>
           <div className="pb-sig-grid">
-            ${SIGNAL_TRIGGER_TRANSPORTS.filter((tr) => signalCategory === 'all' || tr.category === signalCategory).map((tr) => {
-              const bound =
-                picked.bindings.find((b) => b.direction === 'inbound' && b.port === tr.defaultPort)
-                ?? picked.bindings.find((b) => b.direction === 'inbound' && b.id === tr.defaultBindingId)
-                ?? null
-              const argKey = `${picked.installationId}:${tr.id}`
-              const argVal = signalArgs[argKey] ?? tr.defaultArgValue
-              const endpointUrl = bound?.endpointPath ? fullEndpointUrl(bound.endpointPath) : null
-              const bridgeCmd = endpointUrl !== null && bound !== null
-                ? buildSignalBridgeCommand(tr.id, endpointUrl, bound.protocol, argVal)
+            ${cards.filter(({ tr }) => signalCategory === 'all' || tr.category === signalCategory).map(({ tr, bound, argKey, argVal, error, route }) => {
+              const bridgeCmd = route !== null && error === null
+                ? buildSignalBridgeCommand(tr.id, route.endpointUrl, route.protocol, argVal)
                 : null
               const anySignalBusy = signalBusyId !== null
               const thisBusy = signalBusyId === tr.id || (bound !== null && signalBusyId === `poke:${bound.id}`)
@@ -933,11 +952,12 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
                       ? `잭 준비됨 · out.${bound.port}`
                       : `${statusInfo?.label ?? '점검 필요'} · out.${bound.port}`
               return html`
-                <article key=${tr.id} className="pb-sig-card" data-testid=${`pb-sig-card-${tr.id}`}>
+                <article key=${argKey} className="pb-sig-card" data-binding-id=${bound?.id} data-testid=${`pb-sig-card-${tr.id}`}>
                   <div className="pb-sig-head">
                     <div>
                       <span className="pb-wh-proto-tag">${tr.category}</span>
                       <h4>${tr.label}</h4>
+                      ${bound !== null && html`<code className="mono">${bound.id}</code>`}
                     </div>
                     <span className="pb-wh-badge" data-tone=${badgeTone}>${badgeLabel}</span>
                   </div>
@@ -968,13 +988,15 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
                             type="text"
                             className="mono"
                             value=${argVal}
+                            aria-invalid=${error !== null}
                             placeholder=${tr.defaultArgValue || '비워 두면 전체 감지'}
                             onInput=${(e: SyntheticEvent) => {
                               const next = (e.currentTarget as HTMLInputElement).value
-                              setSignalArgs((cur) => ({ ...cur, [argKey]: next }))
+                              rememberSignal(picked.installationId, bound.id, bound.port, tr.id, next)
                             }}
                           />
                         </label>
+                        ${error !== null && html`<span className="ap-error" role="alert">${error}</span>`}
                         ${bridgeCmd !== null && html`
                           <pre className="pb-sig-cmd"><code>${bridgeCmd}</code></pre>
                         `}
@@ -989,7 +1011,7 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
                                   onClick=${() => void handleQuickPokeSignal(bound.id, tr.id)}
                                 >
                                   <${Zap} size=${13} aria-hidden="true" />
-                                  ${thisBusy ? '전송 중...' : '지금 찌르기'}
+                                  ${thisBusy ? '전송 중...' : '테스트 신호 보내기'}
                                 </button>
                               `
                             : !bound.canProvision && bound.identity.kind === 'keeper'

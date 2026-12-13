@@ -839,7 +839,23 @@ describe('AddonWebhooksPanel and KeeperWebhooksCard UI flows', () => {
     expect(view.getByTestId('addon-webhook-editor-form').textContent).toContain('Discord')
   })
 
-  it('decodes poke receipt, builds safe bridge commands for all 17 signal transports, and pokes ready inbound bindings', async () => {
+  it('rejects invalid launch inputs consistently and preserves significant log filter whitespace', () => {
+    const url = 'http://localhost/api/v1/lane-webhooks/signals/demo'
+    for (const [kind, arg] of [
+      ['power_battery', '100'], ['cron_pulse', '0.5'], ['http_poll', 'not a URL'],
+      ['http_poll', 'https:status.example.com/health'], ['http_poll', 'https:///host/path'],
+      ['sse', 'http://@host/path'], ['sse', 'http://localhost:0/events'],
+      ['serial_uart', '/dev/ttyS0@invalid'], ['audio_freq', 'not a tone'],
+    ] as const) {
+      expect(() => buildSignalBridgeCommand(kind, url, 'masc_v1', arg)).toThrow()
+      expect(() => buildSignalHubBundleCommand([{ id: 'demo', kind, endpointUrl: url, protocol: 'masc_v1', arg }])).toThrow()
+    }
+    expect(buildSignalBridgeCommand('stdin_pipe', url, 'masc_v1', ' ERROR ')).toContain("--stdin-pattern=' ERROR '")
+    const mqtt = buildSignalBridgeCommand('mqtt', url, 'masc_v1', 'localhost:1883 room/a room/b')
+    expect(mqtt).toContain("--mqtt-topic 'room/a' --mqtt-topic 'room/b'")
+  })
+
+  it('decodes poke receipts, builds commands for the signal catalog, and pokes ready inbound bindings', async () => {
     expect(isDynamicWebhookPackage('webhook')).toBe(true)
     expect(isDynamicWebhookPackage('signal-triggers')).toBe(true)
     expect(isDynamicWebhookPackage('radio-dj')).toBe(false)

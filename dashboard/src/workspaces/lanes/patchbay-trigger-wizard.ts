@@ -10,7 +10,7 @@
  *   3. One click atomically creates/updates the declaration with the binding,
  *      provisions the signing key against the fresh `sourceRevision`, auto-wires
  *      the real Patchbay cable via live `onWireCable`, and unlocks an immediate
- *      `⚡ 지금 바로 찔러서 깨우기` test button + copyable setup guide.
+ *      `⚡ 테스트 신호 보내기` test button + copyable setup guide.
  *
  * Security hygiene: generated/pasted signing keys and local bridge tokens stay
  * strictly in ephemeral component memory, default to placeholders in displayed
@@ -47,6 +47,7 @@ import {
 import { apiGet, apiMutate } from '../../core'
 import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { isImeComposing } from '../../lib/keyboard'
+import { splitJackMarker } from './patchbay-model'
 import { pushShellToast } from '../../shell/shell-state'
 import { expectWireRecord } from '../../lib/wire-decode'
 import {
@@ -62,6 +63,7 @@ import {
 } from '../runtime/addon-inputs'
 import {
   buildSignalBridgeCommand,
+  signalArgumentError,
   buildWebhookCurlExample,
   DEFAULT_STANDARD_TOLERANCE_SECONDS,
   fullEndpointUrl,
@@ -377,7 +379,7 @@ const SIGNAL_SETUP_STEPS: Readonly<Record<SignalTriggerKind, readonly string[]>>
     '폴더에 파일이 추가·수정·삭제되면 즉시 Patchbay 이벤트가 발생합니다.',
   ],
   call_poke: [
-    '당장 테스트하려면 위 `⚡ 지금 바로 찔러서 깨우기` 버튼을 누르세요 (외부 도구 불필요).',
+    '당장 테스트하려면 위 `⚡ 테스트 신호 보내기` 버튼을 누르세요 (외부 도구 불필요).',
     'Apple 단축어·Siri·Twilio 전화/SMS와 연결하려면 아래 로컬 HTTP 브리지 명령을 실행하면 됩니다.',
   ],
   cron_pulse: [
@@ -385,12 +387,12 @@ const SIGNAL_SETUP_STEPS: Readonly<Record<SignalTriggerKind, readonly string[]>>
     '정기 브리핑·주기 점검 Keeper를 손쉽게 자동 기상시킬 수 있습니다.',
   ],
   git_watch: [
-    '아래 명령을 프로젝트 폴더에서 실행하면 새 커밋·브랜치 전환·태그 생성을 2초 간격으로 감지합니다.',
-    '외부 GitHub 웹훅이나 터널 없이도 로컬 작업을 즉시 Keeper에게 알릴 수 있습니다.',
+    'MASC 저장소 루트에서 실행하세요. 기본값 .은 MASC를 감시합니다. 다른 저장소는 절대 경로를 입력하세요.',
+    '커밋·브랜치·태그 변경을 2초마다 확인해 연결된 Patchbay 잭으로 보냅니다.',
   ],
   stdin_pipe: [
     '아래 명령처럼 `tail -f` 나 서버 실행 출력을 파이프(`|`)로 연결하세요.',
-    '지정한 정규식 패턴(예: `ERROR|FATAL`)이 로그에 찍히는 즉시 Keeper가 깨어나 대응합니다.',
+    '정규식(예: `ERROR|FATAL`)과 일치하는 줄을 순서대로 보냅니다. 파이프는 묶음 실행과 별도로 실행하세요.',
   ],
   http_poll: [
     '감시할 웹·API·RSS URL을 지정하고 아래 명령을 실행하면 상태 코드(다운/복구)와 본문 SHA-256 변화를 추적합니다.',
@@ -492,6 +494,7 @@ export interface PatchbayTriggerWizardProps {
   readonly onSelectInstallation: (installationId: string) => void
   readonly onRefreshAll: () => void
   readonly onWireCable?: (fromJack: string, toJack: string) => Promise<WizardWireOutcome>
+  readonly onSignalConfigured?: (installation: string, binding: string, port: string, kind: SignalTriggerKind, value: string) => void
   readonly onOpenAdvancedTab?: (tab: 'webhooks' | 'signals' | 'logs') => void
 }
 
@@ -974,6 +977,14 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
     event.preventDefault()
     if (selectedChoice === null || submitInFlightRef.current || busyStage !== null || Boolean(props.loading && declarations.length === 0)) return
 
+    if (selectedChoice.signalKind !== undefined) {
+      const error = signalArgumentError(selectedChoice.signalKind, signalArg)
+      if (error !== null) {
+        setFormError(error)
+        return
+      }
+    }
+
     const trimmedKey = ephemeralSecret.trim()
     if (/[\x00-\x1f\x7f]/.test(trimmedKey)) {
       setFormError('서명 키에 줄바꿈이나 제어문자가 포함되어 있습니다. 공백·줄바꿈을 제거한 키를 입력해 주세요.')
@@ -1222,6 +1233,9 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
         ? `/api/v1/lane-webhooks/${encodeURIComponent(installId)}/${encodeURIComponent(draftCheck.value.webhookId)}`
         : null
 
+      if (selectedChoice.signalKind !== undefined) {
+        props.onSignalConfigured?.(installId, draftCheck.value.webhookId, finalPort, selectedChoice.signalKind, signalArg)
+      }
       onSelectInstallationRef.current(installId)
       refreshed = true
       onRefreshAllRef.current()
@@ -1333,6 +1347,12 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
     pokeInFlightRef.current = true
     const gen = ++pokeGenRef.current
     const startEpoch = completion.createdEpoch
+    pokeEvidenceAbortRef.current?.abort()
+    pokeEvidenceGenRef.current += 1
+    setPokeEvidenceBusy(false)
+    setPokeEvidence(null)
+    setPokeEvidenceError(null)
+    setPokeReceipt(null)
     setPokeBusy(true)
     setPokeError(null)
     try {
@@ -1352,11 +1372,6 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
         return
       }
       setPokeReceipt(res.value)
-      pokeEvidenceAbortRef.current?.abort()
-      pokeEvidenceGenRef.current += 1
-      setPokeEvidenceBusy(false)
-      setPokeEvidence(null)
-      setPokeEvidenceError(null)
       pushShellToast(`⚡ ${completion.bindingId} 테스트 신호를 Patchbay로 보냈습니다!`, 'success')
       onRefreshAllRef.current()
     } finally {
@@ -2072,6 +2087,12 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
         )
     : null
 
+  const wire = completion.wireOutcome
+  const from = 'fromJack' in wire ? splitJackMarker(wire.fromJack, '.out.') : null
+  const to = 'toJack' in wire ? splitJackMarker(wire.toJack, '.in.') : null
+  const canRoute = (wire.state === 'saved' && wire.patchEnabled)
+    || (wire.state === 'already_wired' && wire.patchEnabled && !wire.unsavedDraft && !wire.hooksBlocked)
+
   const wireSummary = (() => {
     const w = completion.wireOutcome
     switch (w.state) {
@@ -2130,7 +2151,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
             onClick=${() => void handleTestPokeNow()}
           >
             <${Zap} size=${14} aria-hidden="true" />
-            ${pokeBusy ? '신호 전송 중...' : '지금 바로 찔러서 깨우기'}
+            ${pokeBusy ? '신호 전송 중...' : '테스트 신호 보내기'}
           </button>
         `}
       </div>
@@ -2163,24 +2184,22 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
         <span>${wireSummary.text}</span>
       </div>
 
-      ${(completion.wireOutcome.state === 'saved'
-        || completion.wireOutcome.state === 'already_wired'
-        || completion.wireOutcome.state === 'draft_added') && renderWizardWireStage({
+      ${from !== null && to !== null && 'fromJack' in wire && renderWizardWireStage({
         dir: completion.direction,
-        leftTitle: completion.direction === 'inbound' ? completion.choice.shortLabel : completion.wireOutcome.fromJack.split('.out.')[0]!,
-        leftSub: completion.direction === 'inbound' ? `out.${completion.port}` : completion.wireOutcome.fromJack.split('.out.')[1] ?? 'out',
-        rightTitle: completion.direction === 'inbound' ? completion.wireOutcome.toJack.split('.in.')[0]! : completion.choice.shortLabel,
-        rightSub: completion.direction === 'inbound' ? `in.${completion.wireOutcome.toJack.split('.in.')[1] ?? 'inbox'}` : `in.act:${completion.port}`,
-        fromJack: completion.wireOutcome.fromJack,
-        toJack: completion.wireOutcome.toJack,
-        patchLabel: completion.wireOutcome.patchName,
-        pulsing: pokeBusy || pokeReceipt !== null,
+        leftTitle: completion.direction === 'inbound' ? completion.choice.shortLabel : from[0],
+        leftSub: `out.${from[1]}`,
+        rightTitle: completion.direction === 'inbound' ? to[0] : completion.choice.shortLabel,
+        rightSub: `in.${to[1]}`,
+        fromJack: wire.fromJack,
+        toJack: wire.toJack,
+        patchLabel: wire.patchName,
+        pulsing: canRoute && pokeBusy,
       })}
 
       ${pokeReceipt !== null && html`
         <div className="pb-wiz-status-banner" data-tone="ok" role="status" data-testid="pb-wiz-poke-receipt">
           <span>
-            ⚡ 테스트 신호 전달됨! (event <code className="mono">${pokeReceipt.eventId}</code> · delivery <code className="mono">${pokeReceipt.deliveryId}</code>)
+            ⚡ 신호를 접수했습니다. Keeper 실행 여부는 별도로 확인하세요. (event <code className="mono">${pokeReceipt.eventId}</code> · delivery <code className="mono">${pokeReceipt.deliveryId}</code>)
           </span>
           <div className="pb-wiz-key-btns">
             <button

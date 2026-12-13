@@ -4828,7 +4828,8 @@ wake = "now"
     Activity_unrecorded (read queued renamed);
   Alcotest.check reading_testable "saving the same wiring again keeps its record"
     (on_wiring old_input 100.0) (read queued resaved);
-  let take st =
+  let original_jacks = Some ((cable_of original).from_jack, (cable_of original).to_jack) in
+  let take ?(jacks = original_jacks) st =
     match
       Patchbay_engine.drain_group_on_member_idle ~group_id:pending
         ~keeper_name:"rev-1" ~now_unix:200.0 st
@@ -4837,8 +4838,8 @@ wake = "now"
         Alcotest.(check string) "the queued input is the one taken" "ev-old"
           envelope.event_id;
         Alcotest.(check string) "it goes to the group member" "rev-1" keeper_name;
-        Alcotest.(check bool) "it keeps the group jack it was routed over" true
-          (endpoints = Some ((cable_of original).from_jack, (cable_of original).to_jack));
+        Alcotest.(check bool) "delivery preserves the queued item's jacks" true
+          (endpoints = jacks);
         st'
     | _, (Some _ | None) -> Alcotest.fail "expected the queued input to wake rev-1"
   in
@@ -4860,11 +4861,31 @@ wake = "now"
     (on_wiring new_input 300.0) (read late rewired);
   Alcotest.check reading_testable "and is not shown as the original wiring's activity either"
     Activity_on_other_wiring (read late original);
-  let restored =
-    match Patchbay_engine.state_of_yojson (Patchbay_engine.state_to_yojson late) with
+  let restore json =
+    match Patchbay_engine.state_of_yojson json with
     | Ok st -> st
     | Error msg -> Alcotest.failf "state round-trip failed: %s" msg
   in
+  (* Older state files omitted the jack pair from queued inputs and activity. *)
+  let rec without_jacks (json : Yojson.Safe.t) =
+    match json with
+    | `Assoc fields ->
+        `Assoc (List.filter_map (function
+          | ("from_jack" | "to_jack"), _ -> None
+          | key, value -> Some (key, without_jacks value)) fields)
+    | `List rows -> `List (List.map without_jacks rows)
+    | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ -> json
+  in
+  let legacy = restore (without_jacks (Patchbay_engine.state_to_yojson queued)) in
+  Alcotest.check reading_testable "a legacy take still updates unlabelled activity"
+    (on_wiring old_input 200.0) (read (take ~jacks:None legacy) original);
+  let rerouted, _ = step ~patch:rewired ~now:150.0 legacy new_input in
+  let drained = take ~jacks:None rerouted in
+  Alcotest.check reading_testable "a legacy take cannot replace known wiring"
+    (on_wiring new_input 150.0) (read drained rewired);
+  Alcotest.check reading_testable "the new record stays specific to its wiring"
+    Activity_on_other_wiring (read drained original);
+  let restored = restore (Patchbay_engine.state_to_yojson late) in
   Alcotest.check reading_testable "the recorded wiring survives a save"
     (on_wiring new_input 300.0) (read restored rewired);
   Alcotest.check reading_testable "the original wiring stays separate after a save"

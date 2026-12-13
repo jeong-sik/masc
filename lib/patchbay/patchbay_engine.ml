@@ -1535,7 +1535,10 @@ let record_cable_activity st ~(patch_id : string) ~(cable_id : string)
           match wiring, Cable_map.find_opt key st.cable_activity with
           | Some carried, Some { wiring = Some recorded; _ } ->
               not (equal_cable_endpoints carried recorded)
-          | None, _ | Some _, None | Some _, Some { wiring = None; _ } -> false
+          (* A restored input with no jack pair cannot identify the
+             wiring whose activity it would otherwise overwrite. *)
+          | None, Some { wiring = Some _; _ } -> true
+          | _, None | _, Some { wiring = None; _ } -> false
         in
         (wiring, other_wiring_recorded)
   in

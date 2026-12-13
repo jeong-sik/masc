@@ -500,11 +500,10 @@ val drain_group_on_member_idle :
   state * dispatched_effect option
 (** When [keeper_name] in [group_id] transitions to [Member_idle], pop the
     oldest [group_inbox_item] whose [exclude_actor <> Some keeper_name] and
-    return [Some (Wake_keeper _)]. When [?now_unix] is [Some ts], updates
-    {!cable_last_activity} for [(item.patch_id, item.cable_id)] to [Some ts];
-    otherwise preserves existing activity unchanged. The item keeps the jack
-    pair it was routed over; when the cable id already records another pair,
-    that record is kept and the taken item records nothing. *)
+    return [Some (Wake_keeper _)]. A finite [now_unix] records the take on
+    the original jack pair. If the cable id already records a known pair,
+    only a take on that same pair can replace its activity. An older item
+    restored without jacks is still delivered. *)
 
 val state_version : int
 (** The [version] {!state_to_yojson} writes and the only one

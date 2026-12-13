@@ -72,6 +72,18 @@ let available () =
   | _ -> fail "expected a verified result"
 ;;
 
+let deleted_directory () =
+  fixture @@ fun file _ _ ->
+  let dir = file "vanishing" and saved = Sys.getcwd () in
+  Unix.mkdir dir 0o700;
+  Fun.protect ~finally:(fun () -> Sys.chdir saved) @@ fun () ->
+  Sys.chdir dir;
+  Unix.rmdir dir;
+  match R.read ~root:"." ~report:"report.json" ~now:101. with
+  | R.Unavailable Unreadable_source -> ()
+  | _ -> fail "relative paths from an unlinked working directory"
+;;
+
 let malformed_registry () =
   let second = "proofs/two\tOther\tDemo.v\tother_laws\tlib/demo\t1\n" in
   check bool "no trailing newline" true
@@ -171,6 +183,7 @@ let non_regular () =
 let () =
   Alcotest.run "dashboard_rocq"
     [ "read", [test_case "registry, missing report and matching receipt" `Quick available
+             ; test_case "deleted launch directory" `Quick deleted_directory
              ; test_case "registry shape and unique paths" `Quick malformed_registry
              ; test_case "incomplete results cannot grant a verdict" `Quick malformed_report
              ; test_case "both directions of the manifest" `Quick changed

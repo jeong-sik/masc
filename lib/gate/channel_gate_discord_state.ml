@@ -414,6 +414,7 @@ let snapshot_of_status (status : status) : Channel_gate_connector.snapshot =
               ; errors = status.directory.errors
               ; updated_at = status.directory.updated_at
               }
+        ; slack_apps = None
         }
   ; details =
       [ "status_source", `String "in_process_gateway"

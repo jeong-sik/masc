@@ -261,8 +261,13 @@ function ResultRow({ item, service, index }: {
         ${item.reactions.map(({ name, count }, i) => html`<span key=${i} title=${':' + name + ':'}>
           ${reactionEmoji.get(name) ?? ':' + name + ':'} ${count}</span>`)}
       </div>`}
-      ${!!item.files?.length && html`<${ConnectorFiles} files=${open ? item.files : item.files.slice(0, 3)} />`}
-      ${(item.excerpt || item.bodyText || metadata.length > 0 || item.timestamp || (item.files?.length ?? 0) > 3)
+      ${!!item.files?.length && html`
+        <${ConnectorFiles} files=${open ? item.files : item.files.slice(0, PREVIEW_ROWS)} />
+        ${!open && item.files.length > PREVIEW_ROWS && html`<small className="cr-more-files">
+          첨부 ${item.files.length}개 중 ${PREVIEW_ROWS}개 표시 · 여기서 보기로 모두 열기
+        </small>`}
+      `}
+      ${(item.excerpt || item.bodyText || metadata.length > 0 || item.timestamp || (item.files?.length ?? 0) > PREVIEW_ROWS)
         && item.kind !== 'video' && html`
         <button type="button" className="connector-local" aria-expanded=${open}
           aria-label=${item.title + (open ? ' 접기' : ' 여기서 보기')} onClick=${() => setOpen(!open)}>

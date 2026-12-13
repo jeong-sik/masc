@@ -36,11 +36,15 @@ function slackMessage(row: Row, envelope: Row | null): ConnectorItem | null {
   const room = row.channel ?? envelope?.channel
   const channel = asString(asRecord(room)?.name) ?? asString(room)
   if ((!text && !files.length) || !(author || channel || asString(row.ts))) return null
+  const timestamp = sentAt(row.ts)
   return {
     kind: 'message', title: author ?? '메시지', href: serviceLink(row.permalink, '.slack.com'),
     people: author ? [{ field: 'sender', name: author, avatar }] : [], files, reactions,
-    metadata: meta({ channel: channel && '#' + channel.replace(/^#/, ''), updated: date(row.timestamp), replies: nonnegativeInt(row.reply_count) }),
-    excerpt: text, timestamp: sentAt(row.ts),
+    metadata: meta({
+      channel: channel && '#' + channel.replace(/^#/, ''), updated: timestamp ? undefined : date(row.timestamp),
+      replies: nonnegativeInt(row.reply_count), attachments: files.length ? String(files.length) : undefined,
+    }),
+    excerpt: text, timestamp,
   }
 }
 

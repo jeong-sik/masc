@@ -47,10 +47,30 @@ describe('Workspace connector projections', () => {
     expect(view.container.querySelector('time')?.dateTime).toBe('2024-01-01T00:00:00.000123Z')
   })
 
+  it('keeps all Slack files when drilling from the chart into an otherwise empty message', () => {
+    const file = (name: string) => ({ name, permalink: 'https://demo.slack.com/files/' + name })
+    const common = { user: 'Mina', channel: 'builds', ts: '1704150000.000123', timestamp: '2024-01-01T23:00:00Z' }
+    const view = preview('slack_search_messages', { messages: { matches: [
+      { ...common, files: ['one', 'two', 'three', 'four'].map(file) },
+      { ...common, files: [file('five')], ts: '1704150002.000123' },
+    ] } })
+    expect(view.queryByText('2024-01-01')).toBeNull()
+    expect(view.getByText(/첨부 4개 중 3개/)).toBeTruthy()
+    expect(view.queryByRole('link', { name: 'four' })).toBeNull()
+    fireEvent.click(view.getAllByRole('button', { name: /Mina 여기서 보기/ })[0]!)
+    expect(view.getByRole('link', { name: 'four' })).toBeTruthy()
+    fireEvent.click(view.getByRole('radio', { name: '차트' }))
+    fireEvent.click(view.getByRole('button', { name: '“#builds” 2건 표로 보기' }))
+    const table = within(view.getByRole('table'))
+    expect(table.getByRole('link', { name: 'four' }).getAttribute('href')).toBe(file('four').permalink)
+    expect(table.getByRole('link', { name: 'five' })).toBeTruthy()
+  })
+
   it('links a PR and its author independently and keeps the exact edit totals', () => {
     const view = preview('github_get_pr_info', {
       number: 31, title: 'Schedules', state: 'open', html_url: 'https://github.com/team/shows/pull/31',
-      user: { login: 'mira', html_url: 'https://github.com/mira', avatar_url: 'https://avatars.githubusercontent.com/u/8' },
+      user: { id: 157, html_url: 'https://github.com/unknown' },
+      author: { login: 'mira', url: 'https://github.com/mira', avatar_url: 'https://avatars.githubusercontent.com/u/8' },
       labels: [{ name: 'preview' }, { name: 'scheduling' }], additions: 0, deletions: 2,
     })
     expect(view.getByRole('link', { name: 'mira' }).getAttribute('href')).toBe('https://github.com/mira')

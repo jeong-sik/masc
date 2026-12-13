@@ -39,6 +39,14 @@ function columns(fields: readonly Dimension[], items: readonly ConnectorItem[]):
     ...(items.some(item => item.excerpt) ? [{
       id: 'excerpt', header: '내용', width: '20rem', sortable: true, accessor: (item: ConnectorItem) => item.excerpt,
     }] : []),
+    ...(items.some(item => item.files?.length) ? [{
+      id: 'fileNames', header: '파일 이름', width: '14rem', sortable: true,
+      accessor: (item: ConnectorItem) => item.files?.map(file => file.name).join(', '),
+      cell: (item: ConnectorItem) => item.files?.map((file, i) => html`<div key=${i}>
+        ${file.href ? html`<a href=${file.href} rel="noopener noreferrer" target="_blank"><bdi>${file.name}</bdi></a>`
+          : html`<bdi>${file.name}</bdi>`}
+      </div>`),
+    }] : []),
     ...(items.some(item => item.timestamp) ? [{
       id: 'timestamp', header: '시각 (UTC)', width: '12rem', sortable: true, accessor: (item: ConnectorItem) => item.timestamp,
     }] : []),

@@ -64,7 +64,7 @@ function githubItem(row: Row, kind: 'issue' | 'pull_request'): ConnectorItem | n
   const deleted = nonnegativeInt(row.deletions)
   const tags = Array.isArray(row.labels)
     ? row.labels.map(v => asString(asRecord(v)?.name ?? v)).filter((label): label is string => !!label) : []
-  const account = asRecord(row.user) ?? asRecord(row.author)
+  const account = [asRecord(row.user), asRecord(row.author)].find(candidate => asString(candidate?.login))
   const author = asString(account?.login)
   const avatar = resultImage(account?.avatar_url ?? account?.avatarUrl, 'avatars.githubusercontent.com')
   const profile = serviceLink(account?.html_url ?? account?.url, 'github.com') ?? undefined

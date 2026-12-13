@@ -299,6 +299,12 @@ body. Click a thumbnail to enlarge it. For an external photo, click initials
 marked with a camera or **이미지 불러오기** to contact the image host. Initials
 and file names remain available if the host denies access.
 
+**Slack** messages show the sender, channel, local time and reactions.
+Open **여기서 보기** for attachments beyond the first three. The table
+retains file names, links and precise UTC timestamps. **GitHub** pull
+requests show their author and the share of added and deleted lines.
+**Drive** cards use readable file sizes with exact byte counts in details.
+
 **Native MCP images** also work for services without a dedicated view. As an
 administrator, expand a successful call in chat or open the inspector and look
 for **도구 이미지**. The gallery uses images recorded for that execution and

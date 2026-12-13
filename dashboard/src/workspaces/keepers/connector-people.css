@@ -57,7 +57,8 @@ button.cr-avatar, .cr-thumb, .cr-reveal { cursor: pointer; }
   font-size: var(--fs-16);
 }
 .connector-row[data-kind="message"] > .cr-avatar svg { width: 14px; height: 14px; }
-.connector-row .cr-reactions, .connector-row .cr-files { grid-column: 2 / -1; }
+.connector-row .cr-more-files { color: var(--fg-2); font-size: var(--fs-12); }
+.connector-row :is(.cr-reactions, .cr-files, .cr-more-files) { grid-column: 2 / -1; }
 .connector-row .cr-reactions, .connector-row .cr-labels { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
 .cr-reactions > span, .cr-labels > span {
   border-radius: 999px;
@@ -88,5 +89,5 @@ button.cr-avatar, .cr-thumb, .cr-reveal { cursor: pointer; }
   padding: 1px 5px;
 }
 @container connector-list (max-width: 31rem) {
-  .connector-row .cr-reactions, .connector-row .cr-files { grid-column: 1 / -1; }
+  .connector-row :is(.cr-reactions, .cr-files, .cr-more-files) { grid-column: 1 / -1; }
 }

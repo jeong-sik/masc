@@ -90,7 +90,8 @@ OPERATOR_ONLY_TOOLS = {"radio_configure", "radio_human_reply", "radio_agent_subm
 TOOL_SPECS = {
     "radio_status": (
         "Read live on-air state across channels, active show/host, available panelists, "
-        "active stage cue, recent segments, open panel asks, reactions, and pending request counts.",
+        "active stage cue, recent segments, open panel asks, panel_recap with the latest aired "
+        "exchange, reactions, and pending request counts.",
         closed({"channel": STR, "queue_offset": {
             "type": "integer", "minimum": 0,
             "description": "Continue at channel.next_queue_offset while queue_revision is unchanged.",
@@ -637,6 +638,9 @@ class RadioWorker:
 
         shift_remaining_min = max(0, int((slot_end - now + 59) // 60)) if slot_end > now else 0
         handover = self.store.previous_show_handover(ch.id, slot_start)
+        if handover is not None:
+            _, prior_start, prior_end = ch.current_show(slot_start - 1, tz)
+            handover["panel_recap"] = self.store.panel_recap(ch.id, prior_start, prior_end)
         active_shift = {
             "id": shift_row["id"] if shift_row else None,
             "channel": ch.id,
@@ -699,7 +703,9 @@ class RadioWorker:
 
         extra_busy = self.store.active_shift_hosts(now, exclude_channel=ch.id)
         avail_panelists = st.active_panelists(ch.id, now, exclude=actor, extra_busy=extra_busy)
-        open_asks = self.store.open_panel_asks(channel=ch.id, limit=20)
+        open_asks = self.store.open_panel_asks(
+            channel=ch.id, limit=20, cutoff_ts=now - st.panel_ask_timeout_seconds,
+        )
         raw_callout = (
             self.store.latest_panel_callout(ch.id, host=active_host, since=slot_start)
             if (active_host and not open_asks) else None
@@ -773,6 +779,7 @@ class RadioWorker:
                     }
                 ),
                 "available_panelists": avail_panelists,
+                "panel_recap": self.store.panel_recap(ch.id, slot_start, slot_end),
                 "pending_panel_callout": pending_callout,
                 "standby_offers": self.store.open_standby_offers(channel=ch.id, active_at=now, limit=5),
                 "pending_newsroom_count": self.store.pending_newsroom_count(ch.id),
@@ -807,7 +814,9 @@ class RadioWorker:
         tz = st.tz()
         now = float(self.air.clock())
         cid = slug(channel_id, "channel") if channel_id else None
-        asks = self.store.open_panel_asks(channel=cid, guest=actor, limit=25)
+        asks = self.store.open_panel_asks(
+            channel=cid, guest=actor, limit=25, cutoff_ts=now - st.panel_ask_timeout_seconds,
+        )
         items = []
         for ask in asks:
             try:

@@ -1303,3 +1303,33 @@ test("an unavailable authorized Apple recording resumes its video once, then all
     radio.stop();
   }
 });
+
+test("SoundCloud retires an active widget when progress reaches the broadcast cut", async () => {
+  const { radio, signal, instances, advance } = soundCloudSetup();
+  const idle = signal();
+  radio.sync(soundCloud("first"));
+  await flush();
+  const { handlers, events } = instances[0];
+  handlers.ready();
+  handlers.progress();
+  assert.notEqual(signal(), idle);
+  advance(118);
+  handlers.progress();
+  assert.deepEqual(events.at(-1), ["pause"]);
+  assert.equal(signal(), idle);
+});
+
+test("Spotify clears a confirmed signal on a late pause at the broadcast cut", async () => {
+  const { radio, signal, handlers, activate, advance } = deferredSpotify();
+  const idle = signal();
+  const playingURI = "spotify:track:" + "A".repeat(22);
+  radio.sync(spotify("A"));
+  await flush();
+  activate();
+  await flush();
+  handlers.playback_started({ data: { playingURI } });
+  assert.notEqual(signal(), idle);
+  advance(118);
+  handlers.playback_update({ data: { playingURI, isPaused: true } });
+  assert.equal(signal(), idle);
+});

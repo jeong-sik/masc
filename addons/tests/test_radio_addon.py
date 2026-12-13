@@ -614,6 +614,23 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
             await self.air.speak(actor="host-a", text="방금 {previous_song}이었습니다.", consent=True)
         self.assertEqual(len(self.voice.calls), 1)
 
+    async def test_previous_song_uses_the_live_clock_even_before_the_next_tick(self):
+        segment = self._station_track("Over")
+        self.now = segment["ends_at"]
+        with self.assertRaisesRegex(ValueError, "previous_song"):
+            await self.air.speak(actor="host-a", text="We heard {previous_song}", consent=True)
+        self.assertFalse(self.voice.calls)
+        self.assertEqual(self.store.queued_segments("main"), [])
+
+    async def test_previous_song_expires_during_synthesis_without_a_tick(self):
+        segment = self._station_track("Almost over")
+        self.now = segment["ends_at"] - 0.1
+        self.voice.on_before_finish = lambda: setattr(self, "now", segment["ends_at"])
+        with self.assertRaisesRegex(ValueError, "previous_song"):
+            await self.air.speak(actor="host-a", text="We heard {previous_song}", consent=True)
+        self.assertEqual(self.store.queued_segments("main"), [])
+        self.assertFalse(list(self.store.audio_dir.glob("*.mp3")))
+
     async def test_intervening_auto_track_during_synthesis_discards_the_stale_recording(self):
         first = self._station_track("Host choice")
         def auto_dj():
@@ -791,6 +808,76 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
         reply = await self.answer_panel(turn)
         self.assertEqual((await self.finish_current())["id"], reply["id"])
         self.assertEqual((await self.finish_current())["id"], turn["track_segment"]["id"])
+
+    async def test_standby_keeps_a_guest_reserved_from_queue_until_the_broadcast_reply_deadline(self):
+        await self.air.play_track(actor="host-a", channel="main", track_id=self.track["id"])
+        turn = await self.ask_before_music()
+        timeout = self.config.station.panel_ask_timeout_seconds
+        guest = turn["panel_ask"]["guest"]
+
+        def reserved():
+            return self.store.open_panel_guests({"main"}, self.now - timeout)
+
+        self.now += timeout + 1
+        await self.air.tick()
+        self.assertIn(guest, reserved())
+        question = await self.finish_current()
+        self.assertEqual(question["id"], turn["voice_segment"]["id"])
+        self.now = question["started_at"] + timeout - 1
+        self.assertIn(guest, reserved())
+        self.now += 1
+        self.assertNotIn(guest, reserved())
+        await self.air.tick()
+        self.assertEqual(self.store.get_panel_ask(turn["panel_ask"]["ask_id"])["state"], AskState.EXPIRED)
+
+    async def test_panel_deadline_applies_before_the_next_tick(self):
+        turn = await self.ask_before_music()
+        aid = turn["panel_ask"]["ask_id"]
+        deadline = self.store.current_segment("main")["started_at"] + self.config.station.panel_ask_timeout_seconds
+        await self.finish_current()
+        self.now = deadline
+        calls = len(self.voice.calls)
+        for decision in ({"decision": "accept", "consent": True, "text": "Too late."}, {"decision": "decline"}):
+            reply = await self._call_keeper("guest-c", "radio_panel_reply", {"ask_id": aid, **decision})
+            self.assertTrue(reply["isError"], reply)
+        self.assertEqual(len(self.voice.calls), calls)
+        inbox = await self._call_keeper("guest-c", "radio_inbox", {})
+        self.assertEqual(inbox["structuredContent"]["questions"], [])
+        status = await self._call_keeper("host-a", "radio_status", {"channel": "main"})
+        self.assertEqual(status["structuredContent"]["channel"]["open_panel_asks"], [])
+        await self.air.tick()
+        self.assertEqual(self.store.get_panel_ask(aid)["state"], AskState.EXPIRED)
+        status = await self._call_keeper("host-a", "radio_status", {"channel": "main"})
+        recap = status["structuredContent"]["channel"]["panel_recap"]
+        self.assertEqual((recap["expired"], recap["answers_queued"], recap["declined"]), (1, 0, 0))
+
+    async def test_panel_deadline_is_rechecked_after_synthesis(self):
+        turn = await self.ask_before_music()
+        deadline = self.store.current_segment("main")["started_at"] + self.config.station.panel_ask_timeout_seconds
+        await self.finish_current()
+        self.now = deadline - 0.1
+        files = set(self.store.audio_dir.iterdir())
+        self.voice.on_before_finish = lambda: setattr(self, "now", deadline + 0.1)
+        reply = await self._call_keeper("guest-c", "radio_panel_reply", {
+            "ask_id": turn["panel_ask"]["ask_id"], "decision": "accept", "consent": True, "text": "Too late.",
+        })
+        self.assertTrue(reply["isError"], reply)
+        self.assertEqual(set(self.store.audio_dir.iterdir()), files)
+        self.assertFalse(any(s["is_panel"] for s in self.store.queued_segments("main")))
+
+    async def test_panel_timeout_retires_only_the_expired_guest_cue(self):
+        first = await self.ask_before_music()
+        self.now += 1
+        second = await self.ask_before_music(channel="cinema")
+        self.now += self.config.station.panel_ask_timeout_seconds - 1
+        await self.air.tick()
+        signals = self.store.due_signals(self.now, limit=50)
+        asks = [json.loads(s["payload_json"])["ask_id"] for s in signals if s["kind"] == SignalKind.PANEL_ASK]
+        self.assertEqual(asks, [second["panel_ask"]["ask_id"]])
+        reminders = [json.loads(s["payload_json"]) for s in signals if s["kind"] == SignalKind.BREAK_DUE]
+        self.assertEqual([r["panel_missed"]["ask_id"] for r in reminders if r.get("reason") == "panel_timeout"],
+                         [first["panel_ask"]["ask_id"]])
+        self.assertEqual(self.store.get_panel_ask(first["panel_ask"]["ask_id"])["state"], AskState.EXPIRED)
 
     async def test_expiry_of_started_cancelled_and_legacy_questions(self):
         def ask(segment=None):
@@ -1193,6 +1280,132 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(result["isError"], result)
         self.assertEqual((await self.finish_current())["id"], turn["track_segment"]["id"])
         self.assertIsNone(self.store.next_queued("main"))
+
+    async def test_panel_recap_tracks_aired_words_not_the_prompt_or_a_queued_answer(self):
+        async def status(channel="cinema"):
+            reply = await self._call_keeper("host-b", "radio_status", {"channel": channel})
+            return reply["structuredContent"]["channel"]
+
+        self.assertIsNone((await status())["panel_recap"])
+        ask = await self._call_keeper("host-b", "radio_speak", {
+            "channel": "cinema", "text": "어떤 소리가 남았어요?", "consent": True,
+            "ask_guest": "guest-c", "question": "Internal planning note",
+        })
+        info = ask["structuredContent"]["panel_ask"]
+        await self._call_keeper("guest-c", "radio_panel_reply", {
+            "ask_id": info["ask_id"], "decision": "accept", "consent": True,
+            "text": "발걸음이 멎은 순간이요.",
+        })
+        pending = (await status())["panel_recap"]
+        self.assertEqual(pending["questions_started"], 1)
+        self.assertEqual(pending["answers_queued"], 1)
+        self.assertEqual(pending["answers_started"], 0)
+        self.assertIsNone(pending["last_exchange"])
+        self.now += 9
+        await self.air.tick()
+        aired = (await status())["panel_recap"]
+        self.assertEqual(aired["answers_started"], 1)
+        self.assertEqual(aired["answers_queued"], 0)
+        pair = aired["last_exchange"]
+        self.assertEqual(pair["thread_id"], info["thread_id"])
+        self.assertEqual(pair["question"], "어떤 소리가 남았어요?")
+        self.assertEqual(pair["answer"], "발걸음이 멎은 순간이요.")
+        self.assertEqual(pair["gap_seconds"], 3)
+        self.assertTrue(pair["answer_playing"])
+        self.assertIsNone((await status("main"))["panel_recap"])
+
+        self.now += 6
+        await self.air.tick()
+        for i in range(10):
+            self.now += 5
+            row = self.store.enqueue_segment(
+                channel="cinema", kind=SegmentKind.SPOT, duration=5, speaker="station", now=self.now,
+            )
+            self.store.start_segment(row["id"], self.now)
+            self.store.finish_segment(row["id"], now=self.now + 5)
+        self.assertTrue(all(not s["is_panel"] for s in (await status())["recent"]))
+        completed = {**pair, "answer_playing": False}
+        self.assertEqual((await status())["panel_recap"]["last_exchange"], completed)
+        self.now = _kst_ts(18, 1)
+        next_slot = await status()
+        self.assertIsNone(next_slot["panel_recap"])
+        previous = next_slot["active_shift"]["previous_show_handover"]
+        self.assertEqual(previous["panel_recap"]["last_exchange"], completed)
+        await self.air.panel_withdraw(actor="guest-c", ask_id=info["ask_id"])
+        redacted = (await status())["active_shift"]["previous_show_handover"]["panel_recap"]
+        self.assertEqual((redacted["questions_started"], redacted["answers_started"]), (1, 0))
+        self.assertIsNone(redacted["last_exchange"])
+
+    async def test_panel_recap_excludes_failed_voice_synthesis(self):
+        asked = await self.air.speak(
+            actor="host-a", channel="main", text="어떤 소리죠?", consent=True, ask_guest="guest-c",
+        )
+        aid = asked["panel_ask"]["ask_id"]
+        with patch.object(self.voice, "synthesize", return_value=(None, 6.0)):
+            with self.assertRaises(ValueError):
+                await self.air.panel_reply(
+                    actor="guest-c", ask_id=aid,
+                    decision=ReplyDecision.ACCEPT, consent=True, text="빗소리요.",
+                )
+            with self.assertRaises(ValueError):
+                await self.air.speak(
+                    actor="host-b", channel="cinema", text="두 번째 질문", consent=True, ask_guest="guest-c",
+                )
+        self.assertEqual(self.store.get_panel_ask(aid)["state"], AskState.OPEN)
+        self.assertEqual(self.store.count_open_panel_asks("cinema"), 0)
+        self.now += 7
+        await self.air.tick()
+        recap = self.store.panel_recap("main", self.now - 30, self.now + 30)
+        self.assertEqual((recap["questions_started"], recap["answers_started"]), (1, 0))
+        self.assertIsNone(recap["last_exchange"])
+        self.assertIsNone(self.store.panel_recap("cinema", self.now - 30, self.now + 30))
+
+    async def test_panel_recap_separates_slot_boundary_queue_and_interrupted_audio(self):
+        start = self.now
+        asked = await self.air.speak(
+            actor="host-a", channel="main", text="어떤 소리죠?", consent=True, ask_guest="guest-c",
+        )
+        self.now += 2
+        answer = await self.air.panel_reply(
+            actor="guest-c", ask_id=asked["panel_ask"]["ask_id"],
+            decision=ReplyDecision.ACCEPT, consent=True, text="빗소리요. 그리고 발소리도 있어요.",
+        )
+        self.assertEqual(self.store.panel_recap("main", start, start + 2)["answers_queued"], 0)
+        self.now += 4
+        await self.air.tick()
+        self.assertEqual(self.store.panel_recap("main", start, self.now)["answers_started"], 0)
+        self.now += 1
+        self.store.finish_segment(answer["segment"]["id"], SegmentStatus.SKIPPED, self.now)
+        result = self.store.panel_recap("main", start, self.now + 10)
+        self.assertEqual(result["answers_started"], 1)
+        self.assertEqual(result["answers_interrupted"], 1)
+        self.assertIsNone(result["last_exchange"])
+        other = await self.air.speak(
+            actor="host-b", channel="cinema", text="다른 소리도 들렸나요?", consent=True, ask_guest="guest-c",
+        )
+        self.store.finish_segment(other["voice_segment"]["id"], SegmentStatus.SKIPPED, self.now + 1)
+        interrupted = self.store.panel_recap("cinema", start, self.now + 10)
+        self.assertEqual((interrupted["questions_started"], interrupted["questions_interrupted"]), (1, 1))
+
+    async def test_panel_recap_keeps_missed_questions_separate_from_unstarted_copy(self):
+        await self.air.speak(actor="host-a", channel="main", text="오프닝", consent=True)
+        await self.air.speak(
+            actor="host-a", channel="main", text="효과음을 빼 볼까요?", consent=True, ask_guest="guest-c",
+        )
+
+        async def recap():
+            result = await self._call_keeper("host-a", "radio_status", {"channel": "main"})
+            self.assertFalse(result["isError"], result)
+            return result["structuredContent"]["channel"]["panel_recap"]
+
+        self.assertIsNone(await recap())
+        self.now += 6
+        await self.air.tick()
+        self.now += self.config.station.panel_ask_timeout_seconds + 1
+        await self.air.tick()
+        result = await recap()
+        self.assertEqual((result["questions_started"], result["expired"], result["answers_started"]), (1, 1, 0))
+        self.assertIsNone(result["last_exchange"])
 
     async def test_multi_turn_panel_dialogue_and_toctou_withdrawal_race(self):
         # Turn 1: host-b asks guest-c on cinema (no song yet)

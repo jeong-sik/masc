@@ -65,8 +65,8 @@ participating Keepers through Patchbay cables.
   standby tools check the selection again after speech synthesis. If the
   preceding track or queue has changed, refresh the channel before rewriting.
   Catalog refreshes keep the existing entry while it is queued or playing on
-  any channel. Queue pages and playout use insertion order so a second
-  selection cannot split an introduction from its recording. Use the opaque
+  any channel. Queue pages and playout keep each introduction with its
+  recording, including a timely panel reply as described below. Use the opaque
   queue revision only to detect changes between reads. When the
   artist, title, or duration changes, the station drops the previous fallback
   video and ignores late lookups for that earlier version.
@@ -81,6 +81,30 @@ participating Keepers through Patchbay cables.
   the end of that question plays directly after it, before the song.
   A late answer keeps its original queue position. Music continues if
   the guest declines or withdraws.
+  The [radio skill](skills/radio/SKILL.md) describes how the guest and desk
+  check a source, challenge an angle and review the live exchange.
+  New standby offers skip guests with an open question on any enabled
+  channel, including questions still queued behind music. The reply window
+  starts when the question starts playing. Once the deadline passes,
+  the question leaves the guest inbox and a late reply cannot be queued,
+  even if synthesis started in time. The next station tick retires the
+  pending guest notification and informs the active host of the timeout.
+  Stopping a channel withdraws its open questions along with the cancelled queue, so a late
+  answer cannot go on air by itself.
+  `radio_status.channel.panel_recap` is null until the first question starts
+  in the current slot. It counts started questions, queued and started
+  replies, declines and expirations separately. Both speakers need generated
+  audio for their own turn to count. Queued answers must have been registered
+  during the slot. A skipped clip that started counts as both started and
+  interrupted. Withdrawn answers disappear from the recap. `last_exchange`
+  pairs the two spoken segments of the same ask once both have started in
+  the slot, even after they scroll out of `recent`. It omits interrupted
+  pairs and flags an in-progress reply with `answer_playing`.
+  Its `gap_seconds` measures the interval from
+  the end of the question to the start of the answer, including interludes.
+  A started clip gives no guarantee of playback on a listener's device.
+  A handover in `channel.active_shift.previous_show_handover` also includes
+  the preceding slot's `panel_recap` for review.
 - **Keeper ↔ Human operator bridge (`radio_ask_human`, `radio_human_requests`, `radio_human_reply`)**:
   Autonomous Keepers can request editorial approvals, rights clearances, custom
   assets, or live answers from the human operator; replies are strictly gated to

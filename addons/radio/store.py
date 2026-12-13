@@ -182,6 +182,8 @@ CREATE INDEX IF NOT EXISTS idx_asks_channel_guest ON panel_asks(channel, guest, 
 CREATE INDEX IF NOT EXISTS idx_asks_host ON panel_asks(host, state, created_at);
 CREATE INDEX IF NOT EXISTS idx_asks_thread ON panel_asks(thread_id, turn_index);
 CREATE INDEX IF NOT EXISTS idx_asks_reply ON panel_asks(reply_segment_id) WHERE reply_segment_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_asks_segment ON panel_asks(ask_segment_id);
+CREATE INDEX IF NOT EXISTS idx_asks_open_guest ON panel_asks(created_at, channel, guest) WHERE state = 'open';
 
 CREATE TABLE IF NOT EXISTS listener_requests (
     id TEXT PRIMARY KEY,
@@ -1227,6 +1229,15 @@ class RadioStore:
         )
         return [row["ask_segment_id"] for row in rows]
 
+    # A queued question has no deadline yet. Reads and writes can arrive
+    # between ticks, before the clock records expiry and notifies the host.
+    _OPEN_PANEL_SQL = """
+        FROM panel_asks AS a
+        LEFT JOIN segments AS s ON s.id = a.ask_segment_id AND s.channel = a.channel
+        WHERE a.state = 'open'
+          AND (:cutoff IS NULL OR s.status = 'queued' OR COALESCE(s.started_at, a.created_at) > :cutoff)
+    """
+
     def open_panel_asks(
         self,
         *,
@@ -1234,24 +1245,31 @@ class RadioStore:
         guest: str | None = None,
         host: str | None = None,
         limit: int = 50,
+        cutoff_ts: float | None = None,
     ) -> list[dict]:
-        clauses = ["state = ?"]
-        params: list = [AskState.OPEN.value]
+        query = "SELECT a.* " + self._OPEN_PANEL_SQL
+        params: dict[str, object] = {"cutoff": cutoff_ts, "limit": max(1, min(int(limit), 100))}
         if channel is not None:
-            clauses.append("channel = ?")
-            params.append(slug(channel, "channel"))
+            query += " AND a.channel = :channel"
+            params["channel"] = slug(channel, "channel")
         if guest is not None:
-            clauses.append("guest = ?")
-            params.append(guest)
+            query += " AND a.guest = :guest"
+            params["guest"] = guest
         if host is not None:
-            clauses.append("host = ?")
-            params.append(host)
-        params.append(max(1, min(int(limit), 100)))
-        rows = self.db.execute(
-            f"SELECT * FROM panel_asks WHERE {' AND '.join(clauses)} ORDER BY created_at ASC LIMIT ?",
-            params,
-        ).fetchall()
+            query += " AND a.host = :host"
+            params["host"] = host
+        rows = self.db.execute(query + " ORDER BY a.created_at ASC LIMIT :limit", params)
         return [dict(r) for r in rows]
+
+    def panel_reply_allowed(self, ask_id: str, cutoff_ts: float) -> bool:
+        return self.db.execute(
+            "SELECT 1 " + self._OPEN_PANEL_SQL + " AND a.id = :id",
+            {"cutoff": cutoff_ts, "id": ask_id},
+        ).fetchone() is not None
+
+    def open_panel_guests(self, enabled_channels: set[str], cutoff_ts: float) -> set[str]:
+        rows = self.db.execute("SELECT a.channel, a.guest " + self._OPEN_PANEL_SQL, {"cutoff": cutoff_ts})
+        return {row["guest"] for row in rows if row["channel"] in enabled_channels}
 
     def count_open_panel_asks(self, channel: str | None = None) -> int:
         if channel is not None:
@@ -1302,6 +1320,14 @@ class RadioStore:
                 "WHERE channel = ? AND state = ?",
                 (AskState.WITHDRAWN.value, reason, ts, cid, AskState.OPEN.value),
             )
+            # An undelivered panel cue for a stopped channel would wake the
+            # guest after release. Leave existing delivery receipts intact.
+            self.db.execute(
+                """UPDATE signals SET terminal_error = 'panel_withdrawn'
+                   WHERE delivered_at IS NULL AND terminal_error IS NULL AND kind = ?
+                     AND json_extract(payload_json, '$.channel') = ?""",
+                (SignalKind.PANEL_ASK.value, cid),
+            )
             return cur.rowcount
 
     def expire_stale_panel_asks(
@@ -1334,6 +1360,12 @@ class RadioStore:
                 f"UPDATE panel_asks SET state = ?, decline_reason = ?, updated_at = ? "
                 f"WHERE id IN ({placeholders}) AND state = ?",
                 (AskState.EXPIRED.value, "timeout", ts, *ids, AskState.OPEN.value),
+            )
+            self.db.execute(
+                f"""UPDATE signals SET terminal_error = 'panel_expired'
+                    WHERE delivered_at IS NULL AND terminal_error IS NULL AND kind = ?
+                      AND json_extract(payload_json, '$.ask_id') IN ({placeholders})""",
+                (SignalKind.PANEL_ASK.value, *ids),
             )
         expired: list[dict] = []
         for r in rows:
@@ -1837,6 +1869,70 @@ class RadioStore:
                 """,
                 (now, cid, int(slot_start), ShiftStatus.COMMITTED.value, ShiftStatus.ON_AIR.value),
             )
+
+    def panel_recap(self, channel: str, start: int, end: int) -> dict | None:
+        """Summarize the channel's aired exchanges, even after many intervening spots."""
+        rows = self.db.execute(
+            """
+            SELECT a.id, a.thread_id, a.turn_index, a.host, a.guest, a.state,
+                   q.text AS question, q.status AS question_status, q.started_at AS asked_at, q.ends_at,
+                   r.text AS answer, r.status AS reply_status, r.started_at AS replied_at
+            FROM panel_asks a
+            JOIN segments q ON q.id = a.ask_segment_id AND q.channel = a.channel
+                AND q.kind = 'voice' AND q.speaker = a.host AND q.thread_id = a.thread_id
+                AND NULLIF(TRIM(q.audio_file), '') IS NOT NULL AND q.text IS NOT NULL
+            LEFT JOIN segments r ON r.id = a.reply_segment_id AND a.state = 'answered'
+                AND r.channel = a.channel AND r.thread_id = a.thread_id
+                AND r.kind = 'voice' AND r.is_panel = 1 AND r.speaker = a.guest
+                AND NULLIF(TRIM(r.audio_file), '') IS NOT NULL AND r.text IS NOT NULL
+                AND (
+                    (r.status = 'queued' AND r.started_at IS NULL
+                        AND r.created_at >= :start AND r.created_at < :end)
+                    OR (r.status IN ('playing', 'finished', 'skipped')
+                        AND r.started_at >= q.started_at AND r.started_at < :end)
+                )
+            WHERE q.channel = :channel AND q.status IN ('playing', 'finished', 'skipped')
+                AND q.started_at >= :start AND q.started_at < :end
+            ORDER BY r.started_at DESC, a.turn_index DESC
+            """,
+            {"channel": slug(channel, "channel"), "start": start, "end": end},
+        )
+        questions = queued = started = expired = declined = 0
+        interrupted_questions = interrupted_answers = 0
+        exchange = None
+        for row in rows:
+            questions += 1
+            interrupted_questions += row["question_status"] == SegmentStatus.SKIPPED
+            queued += row["reply_status"] == SegmentStatus.QUEUED
+            expired += row["state"] == AskState.EXPIRED
+            declined += row["state"] == AskState.DECLINED
+            if row["replied_at"] is None:
+                continue
+            started += 1
+            if row["reply_status"] == SegmentStatus.SKIPPED:
+                interrupted_answers += 1
+                continue
+            if row["question_status"] == SegmentStatus.SKIPPED:
+                continue
+            if exchange is None:
+                exchange = {
+                    "ask_id": row["id"], "thread_id": row["thread_id"], "turn_index": row["turn_index"],
+                    "host": row["host"], "guest": row["guest"],
+                    "question": row["question"], "asked_at": row["asked_at"],
+                    "answer": row["answer"], "replied_at": row["replied_at"],
+                    "answer_playing": row["reply_status"] == SegmentStatus.PLAYING,
+                    "gap_seconds": (
+                        max(0.0, row["replied_at"] - row["ends_at"]) if row["ends_at"] is not None else None
+                    ),
+                }
+        if not questions:
+            return None
+        return {
+            "slot_start": start, "slot_end": end, "questions_started": questions,
+            "questions_interrupted": interrupted_questions, "answers_interrupted": interrupted_answers,
+            "answers_queued": queued, "answers_started": started, "expired": expired,
+            "declined": declined, "last_exchange": exchange,
+        }
 
     def previous_show_handover(self, channel: str, before_ts: float) -> dict | None:
         """Return the last spoken segment and track before `before_ts` for smooth baton-pass continuity."""

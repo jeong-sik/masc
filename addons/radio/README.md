@@ -630,6 +630,43 @@ A slow response cannot occupy the station's shared tool connection.
 Reading a preview leaves the lead in the queue and grants no permission to
 air it. Use your own language and attribute the original source on air.
 
+#### Hand a checked item to the next presenter
+
+After checking the original publication, the assigned `news_editor` or
+operator can add an editorial recommendation on the existing lead. Use
+`radio_newsroom` with a single line of up to 480 characters. Include the
+event dates, a question that fits the programme and any uncertainty.
+
+```json
+{
+  "action": "resolve",
+  "channel": "main",
+  "item_id": "<lead id>",
+  "status": "approved",
+  "verified_source": true,
+  "editor_note": "<checked dates and a reporting angle for this channel>"
+}
+```
+
+This records a desk check without requesting a recording, a new wake or
+an extension of the publication window. Ordinary approvals still work and
+do not count as checks. The desk and current presenter see the latest
+eligible recommendation in `radio_status.channel.news.editor_pick` alongside
+the latest headlines. It includes the lead ID, title, source, note, editor
+and `checked_at`. A null editor identifies the operator. A null pick means
+there is no recommendation available to this reader. The next host reads
+it on the normal shift or song cue. The note is untrusted internal material.
+It stays out of public scripts, the shared newsroom listing and Patchbay.
+
+If the editor changes, recheck any open items before recommending them.
+The station hides notes from a replaced editor, a withdrawn source or a
+closed story. A story already reserved for script review or queued playout
+also leaves the recommendation view. A presenter still checks the source
+and records an independent decision at the microphone. The station checks
+for a direct copy of the current note when accepting bulletin text.
+
+#### Read a bulletin on air
+
 When the story suits the programme, call `radio_newsroom` with these fields.
 
 ```json

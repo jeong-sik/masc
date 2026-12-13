@@ -287,7 +287,7 @@ test('a new song wins over stale readiness and a pending foreground offer',async
   assert.deepEqual(s.plays,[[8,false]])
 })
 
-async function failedPlayer(code=5) {
+async function failedPlayer(code=5,state=-1) {
   const s=scenario(), reports=[]
   s.receiver.report=(_,outcome)=>reports.push(outcome)
   s.air.song.url='https://www.youtube.com/watch?v=one'
@@ -296,7 +296,7 @@ async function failedPlayer(code=5) {
   s.ready()
   s.intersect(1)
   const player=s.receiver.player
-  player.state=-1
+  player.state=state
   player.events.onError({target:player,data:code})
   return {s,player,reports}
 }
@@ -328,6 +328,99 @@ test('HTML5 failure replaces one visible frame on a new clock and keeps an exact
   let stopped=false
   click({preventDefault(){stopped=true}})
   assert.ok(stopped)
+})
+
+test('a mid-song HTML5 error may precede the stopped state by one callback',async()=>{
+  for (const state of [1,3]) {
+    const {s,player,reports}=await failedPlayer(5,state)
+    await s.tick(46)
+    assert.equal(s.receiver.player,player)
+    player.state=-1
+    player.events.onStateChange({target:player,data:-1})
+    await s.tick(48)
+    assert.deepEqual(s.starts,[['one',45],['one',48]])
+    assert.ok(player.destroyed)
+    assert.deepEqual(reports,[])
+    s.ready()
+    s.intersect(1)
+    const next=s.receiver.player
+    next.events.onError({target:next,data:5})
+    next.state=-1
+    await s.tick(51)
+    assert.equal(s.receiver.player,next)
+    assert.deepEqual(reports,['unavailable'])
+  }
+})
+
+test('an error callback cannot replace a still-playing or buffering frame',async()=>{
+  for (const state of [1,3]) {
+    const {s,player}=await failedPlayer(5,state)
+    await s.tick(49)
+    assert.equal(s.receiver.player,player)
+    assert.deepEqual(s.starts,[['one',45]])
+    assert.equal(player.destroyed,undefined)
+  }
+})
+
+test('only a request sent after the failure can authorize a new frame',async()=>{
+  const {s,player}=await playingSong()
+  const access=s.receiver.access
+  let finish
+  s.receiver.access=()=>new Promise(resolve=>{ finish=resolve })
+  const pending=s.tick(45.1)
+  s.advance(45.2)
+  player.events.onError({target:player,data:5})
+  player.state=-1
+  s.advance(48)
+  finish({...s.air,now:45.1,valid_until:55.1})
+  await pending
+  assert.equal(s.receiver.player,player)
+  s.receiver.access=access
+  await s.tick(49)
+  assert.deepEqual(s.starts,[['one',45],['one',49]])
+})
+
+test('a delayed stop is confirmed on a later clock, without replacing an unrelated video',async()=>{
+  for (const state of [1,3]) {
+    const {s,player}=await failedPlayer(5,state)
+    await s.tick(48)
+    player.state=-1
+    await s.tick(50)
+    assert.deepEqual(s.starts,[['one',45],['one',50]])
+  }
+  const {s,player}=await failedPlayer()
+  player.video='other'
+  await s.tick(49)
+  assert.equal(s.receiver.player,player)
+  assert.equal(s.plays.length,1)
+})
+
+test('a restriction before or during a transient failure prevents automatic resume',async()=>{
+  for (const hidden of [false,true]) {
+    const {s,player}=await failedPlayer(hidden ? 5 : 101,1)
+    if (hidden) s.visibility(true,46)
+    player.events.onError({target:player,data:hidden ? 101 : 5})
+    player.state=-1
+    if (hidden) s.visibility(false,49)
+    await s.tick(50)
+    assert.equal(s.receiver.player,player)
+    assert.equal(s.plays.length,1)
+    assert.deepEqual(s.seeks,[])
+  }
+})
+
+test('a recovered second frame never sends a premature failure receipt',async()=>{
+  const {s,reports}=await failedPlayer()
+  await s.tick(48)
+  s.ready()
+  s.intersect(1)
+  const frame=s.receiver.player
+  frame.events.onStateChange({target:frame,data:1})
+  frame.events.onError({target:frame,data:5})
+  frame.events.onStateChange({target:frame,data:1})
+  await s.tick(52)
+  assert.equal(s.receiver.player,frame)
+  assert.equal(reports.includes('unavailable'),false)
 })
 
 test('a failed embedded player cannot replace a new song, a pause or a hidden tab',async()=>{

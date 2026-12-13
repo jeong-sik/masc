@@ -578,8 +578,16 @@ let checkpoint_joins versions live =
      the replacing checkpoint advances seq but preserves revision. *)
   match By_seq.max_binding_opt versions, List.rev live with
   | Some (seq, [last]), (first : Change.t) :: _ ->
-    if seq = first.seq - 1 then last.Change.revision = first.revision
-    else List.exists (fun (c : Change.t) -> c.seq = seq && Change.same_event c last) live
+    let previous = first.seq - 1 in
+    let same_revision =
+      match By_seq.find_opt previous versions with
+      | Some [before] -> before.Change.revision = first.revision
+      | Some _ -> false
+      | None -> seq >= first.seq
+    in
+    same_revision
+    && (seq = previous
+        || List.exists (fun (c : Change.t) -> c.seq = seq && Change.same_event c last) live)
   | Some _, _ | None, _ -> false
 ;;
 

@@ -919,6 +919,32 @@ let test_v1_fold ?(frontier = `Current) ?(state = `Interrupted) repeat () =
     no_exits "two footers cannot establish coverage";
     check bool "do not replace contradictory coverage" true
       (Result.is_error (Archive.write_history ~archive_path (read ())));
+    Fs_compat.save_file archive_path original;
+    (* Publish the next archive before the live rename as a v1 writer
+       would. The same checkpoint occurs on both sides of the join. *)
+    publish ();
+    let prior_format raw =
+      match Yojson.Safe.from_string raw with
+      | `List [`String "librarian.coverage.v2"; _; _; _; base] -> Yojson.Safe.to_string base
+      | `List [`String "librarian.id_counts.v2"; seq; _; _; _] ->
+        Yojson.Safe.to_string (`List [`String "librarian.id_counts.v1"; seq; `Bool false])
+      | _ -> raw
+    in
+    let overlap = In_channel.with_open_bin archive_path In_channel.input_lines
+                  |> List.map prior_format in
+    let save rows = Fs_compat.save_file archive_path (String.concat "\n" rows ^ "\n") in
+    save overlap;
+    check int "a consistent overlapping checkpoint still backs the exit" 1
+      (List.length (fst (Result.get_ok (Archive.read_for_ledger live ~current:[]))).left);
+    save (List.map (fun raw ->
+      let json = Yojson.Safe.from_string raw in
+      match json with
+      | `Assoc fields when List.assoc_opt "seq" fields = Some (`Int tip) ->
+        replace_field "revision" (`Int (last.revision + 1)) json |> Yojson.Safe.to_string
+      | _ -> raw) overlap);
+    no_exits "a matching overlap cannot hide the wrong preceding revision";
+    check bool "preserve a conflicting overlap" true
+      (Result.is_error (Archive.write_history ~archive_path (read ())));
     Fs_compat.save_file archive_path original);
   let check_retained () =
     let history = read () in

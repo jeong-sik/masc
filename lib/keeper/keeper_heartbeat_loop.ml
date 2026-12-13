@@ -552,31 +552,6 @@ let provider_wait_interrupt
           | Keeper_turn_driver.Walk_waits_until _ -> false)
 ;;
 
-(* Pre-turn provider standing check (#58306): read the walk rest before
-   opening an autonomous turn. When every candidate in the Keeper's
-   effective walk (deferred suffix or assignment walk) is already resting
-   from a prior rate-limit, usage-limit, or account-quota refusal — whether
-   recorded by another Keeper, a direct chat turn, or an earlier cycle —
-   rest until the earliest release without opening a doomed turn. When any
-   candidate can serve, return [None] so the turn dispatches directly to the
-   serving head. *)
-let pre_turn_provider_rest ~now ~keeper_name ~assignment_id ~deferred_runtime_lane =
-  let walk =
-    match deferred_runtime_lane with
-    | Some lane -> Keeper_turn_driver.deferred_lane_rest ~keeper_name ~now lane
-    | None -> Keeper_turn_driver.assignment_walk_rest ~keeper_name ~now assignment_id
-  in
-  match walk with
-  | Keeper_turn_driver.Walk_head_serving _ -> None
-  | Keeper_turn_driver.Walk_waits_until
-      { release_at; release_basis = _; resting_runtime_id } ->
-    Some
-      { Keeper_turn_driver.release_at
-      ; waiting_on = resting_runtime_id
-      ; basis = Keeper_turn_driver.Observed_path_rest
-      }
-;;
-
 
 (* Which stimuli own a turn-entry reaction. Both halves of the turn read this
    one predicate: a finish row for a stimulus that never wrote a start row would
@@ -1613,28 +1588,6 @@ let run_keepalive_unified_turn
         then meta_after_triage
         else if should_run_turn
         then (
-          let pre_turn_now = Time_compat.now () in
-          match
-            pre_turn_provider_rest
-              ~now:pre_turn_now
-              ~keeper_name:meta_after_triage.name
-              ~assignment_id:(Keeper_meta_contract.runtime_id_of_meta meta_after_triage)
-              ~deferred_runtime_lane
-          with
-          | Some ({ Keeper_turn_driver.release_at; waiting_on; basis = _ } as rest) ->
-            Log.Keeper.info
-              ~keeper_name:meta_after_triage.name
-              "%s: deferring scheduled turn before dispatch; %s rests until %.0f \
-               (remaining %.0fs)"
-              meta_after_triage.name
-              waiting_on
-              release_at
-              (Float.max 0.0 (release_at -. pre_turn_now));
-            cycle_outcome_ref :=
-              Some
-                (Cycle.Rested { meta = meta_after_triage; rest; deferred_runtime_lane });
-            meta_after_triage
-          | None ->
           (* fd/disk pressure is pre-checked
              by [classify_turn_intake_admission] in [run_heartbeat_loop] BEFORE
              stimulus intake, so a stimulus is never consumed and requeued under
@@ -2483,7 +2436,6 @@ module For_testing = struct
     record_replay_owned_turn_started_reactions
 
   let provider_wait_interrupt = provider_wait_interrupt
-  let pre_turn_provider_rest = pre_turn_provider_rest
   let retain_checkpoint_continuations = retain_checkpoint_continuations
   let checkpoint_source_may_ack = checkpoint_source_may_ack
   type deferred_lane_slot = Deferred_lane_slot.t

@@ -387,7 +387,8 @@ val provider_rest_of_failure :
 (** [Some] when the failed turn's route is
     [Wait_for_stated_release { release_at; waiting_on }] (RFC-provider-path-rest
     §6.1, K3: returns that release directly with basis [Stated_walk_wait]
-    without re-reading the wider assignment walk), or when the route is
+    while [now < release_at] without re-reading the wider assignment walk, and
+    [None] once [release_at] has elapsed), or when the route is
     [Retry_after_observed { retry_class = Hard_quota; retry_after }] with a
     usable [retry_after]
     ({!Keeper_runtime_failure_route.usable_retry_after}), and

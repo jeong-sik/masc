@@ -8368,9 +8368,12 @@ let test_a_walk_that_cannot_retry_still_hands_its_suffix_to_waiting_candidates (
 (* RFC-provider-path-rest §6.1 (K3): a walk whose every candidate is inside
    a provider-stated wait ends without calling any candidate, returns
    [Provider_paths_waiting] dated to the earliest stated release, carries
-   every waiting candidate in [held], and preserves a direct chat
-   [From_runtime_retry] checkpoint while waiting. *)
+   every waiting candidate in [held], expires cleanly at [now >= release_at],
+   and preserves a direct chat [From_runtime_retry] checkpoint without
+   busy-looping when a wider assignment sibling is serving. *)
 let test_k3_walk_whose_every_candidate_waits_calls_nothing () =
+  let module Owner = Masc.Keeper_owner in
+  let module Semantic = Keeper_semantic_execution in
   let keeper_name = "k3-wait-keeper" in
   let config route =
     runtime_toml_quota_lane
@@ -8446,6 +8449,35 @@ let test_k3_walk_whose_every_candidate_waits_calls_nothing () =
            [ "shared_a.test_model"; "other.test_model" ]
            (List.map (fun (h : Keeper_runtime_walk_evidence.held) -> h.runtime_id) held)
        | None -> Alcotest.fail "on_lane_terminal_error was not notified");
+      (* One_shot_walk follows the same K3 zero-call rule with 0 on_attempt_error. *)
+      let oneshot_attempts = ref [] in
+      let oneshot_errors = ref [] in
+      let oneshot_result =
+        Driver.For_testing.attempt_runtime_candidates
+          ~walk_owner:Driver.One_shot_walk
+          ~on_attempt_error:(fun ~runtime_id ~attempt:_ ~dispatch:_ _ ->
+            oneshot_errors := runtime_id :: !oneshot_errors)
+          ~runtime_id:"quota_lane"
+          ~runtime_id_of:Fun.id
+          ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
+          ~run_attempt:(fun ~idx:_ ~runtime_id _ ->
+            oneshot_attempts := runtime_id :: !oneshot_attempts;
+            attempt_without_effect (Ok ()) None)
+          [ "shared_a.test_model"; "other.test_model" ]
+      in
+      Alcotest.(check (list string)) "One_shot_walk calls nothing under K3" [] !oneshot_attempts;
+      Alcotest.(check (list string)) "One_shot_walk emits no attempt error under K3" [] !oneshot_errors;
+      (match oneshot_result with
+       | Error e ->
+         (match Driver.classify_masc_internal_error e with
+          | Some (Driver.Provider_paths_waiting { runtime_id = "other.test_model"; _ }) -> ()
+          | Some other ->
+            Alcotest.failf "One_shot_walk expected Provider_paths_waiting, got %s"
+              (Driver.kind_of_masc_internal_error other)
+          | None ->
+            Alcotest.failf "One_shot_walk expected typed Provider_paths_waiting, got %s"
+              (Agent_core.Error.to_string e))
+       | Ok () -> Alcotest.fail "One_shot_walk must fail with Provider_paths_waiting");
       let route =
         Keeper_runtime_failure_route.route_of_error
           ~boundary:Keeper_runtime_failure_route.Agent_core_execution
@@ -8455,17 +8487,82 @@ let test_k3_walk_whose_every_candidate_waits_calls_nothing () =
         "wait_for_stated_release"
         (Keeper_runtime_failure_route.route_kind_label route);
       (* Even though shared_b.test_model is serving in the wider quota_lane,
-         K3's Wait_for_stated_release carries its own Stated_walk_wait rest. *)
+         K3's Wait_for_stated_release carries its own Stated_walk_wait rest
+         while [now < release_at], and expires cleanly at [now >= release_at]. *)
       (match Driver.provider_rest_of_failure ~now ~route ~assignment_id:"quota_lane" None with
        | Some { Driver.release_at = r; waiting_on; basis = Driver.Stated_walk_wait } ->
          Alcotest.(check (float 0.01)) "rest release matches K3" release_at r;
          Alcotest.(check string) "rest names earliest candidate" "other.test_model" waiting_on
        | Some { Driver.basis = Driver.Failure_response | Driver.Observed_path_rest; _ }
        | None -> Alcotest.fail "K3 route must yield Stated_walk_wait provider rest");
+      Alcotest.(check bool) "expired Wait_for_stated_release yields no rest" true
+        (Option.is_none
+           (Driver.provider_rest_of_failure ~now:release_at ~route ~assignment_id:"quota_lane" None));
+      Alcotest.(check bool) "expired Wait_for_stated_release yields no wait without suffix" true
+        (Option.is_none
+           (Driver.next_dispatch_after_failure ~now:release_at ~route ~assignment_id:"quota_lane" None));
+      let narrowed_lane =
+        Driver.restore_deferred_runtime_lane
+          ~assignment_id:"quota_lane"
+          ~failed_runtime_id:"other.test_model"
+          ~next_runtime_id:"other.test_model"
+          ~later_runtime_ids:[ "shared_a.test_model" ]
+          ~failure:err
+      in
+      (match
+         Driver.next_dispatch_after_failure ~now:release_at ~route
+           ~assignment_id:"quota_lane" (Some narrowed_lane)
+       with
+       | Some (Driver.Dispatch_now { runtime_id }) ->
+         Alcotest.(check string) "expired Wait_for_stated_release with suffix dispatches now"
+           "other.test_model" runtime_id
+       | Some (Driver.Wait_until _) | None ->
+         Alcotest.fail "expired Wait_for_stated_release with suffix must dispatch immediately");
+      Alcotest.(check bool) "expired K3 direct retry is Claimable_now" true
+        (match Masc.Keeper_direct_runtime_continuation.For_testing.retry_start
+                 ~now:release_at narrowed_lane with
+         | Masc.Keeper_direct_runtime_continuation.For_testing.Claimable_now -> true
+         | After_path_rest _ | After_stall_interval _ -> false);
+      (* Narrowed-walk direct-chat retry_wait: must hold Keep_retry_wait before
+         release_at even while wider sibling shared_b is serving, clear once
+         release_at elapses, and rebase immediately on reassignment. *)
+      let snapshot = Runtime.keeper_dispatch_snapshot ~keeper_name in
+      let checkpoint =
+        Keeper_checkpoint_ref.of_persisted
+          ~trace_id:(Keeper_id.Trace_id.of_string "k3-narrowed-retry-trace" |> Result.get_ok)
+          ~turn_count:1
+          ~sha256:(Keeper_checkpoint_ref.sha256_of_canonical_bytes "k3 narrowed effects")
+        |> Result.get_ok
+      in
+      let observed =
+        Semantic.runtime_retry
+          ~not_before:(Some release_at)
+          ~checkpoint
+          ~assignment_id:"quota_lane"
+          ~failed_runtime_id:"other.test_model"
+          ~next_runtime_id:"other.test_model"
+          ~later_runtime_ids:[ "shared_a.test_model" ]
+        |> Result.get_ok
+      in
+      let retry_wait =
+        Masc.Keeper_direct_runtime_continuation.For_testing.retry_wait
+          ~keeper_name ~dispatch_snapshot:snapshot ~lane:narrowed_lane
+      in
+      (match retry_wait ~now:(now +. 10.0) ~observed with
+       | Ok Owner.Keep_retry_wait -> ()
+       | Ok (Owner.Update_retry_wait _) | Error _ ->
+         Alcotest.fail "K3 retry_wait must keep deadline before release_at despite serving wider sibling");
+      (match retry_wait ~now:release_at ~observed with
+       | Ok (Owner.Update_retry_wait { replacement; next_wait = _ }) ->
+         Alcotest.(check (option (float 0.01)))
+           "K3 retry_wait becomes claimable once release_at elapses"
+           None replacement.not_before
+       | Ok Owner.Keep_retry_wait | Error _ ->
+         Alcotest.fail "K3 retry_wait must clear not_before at release_at");
       let interrupt =
         Masc.Keeper_heartbeat_loop.For_testing.provider_wait_interrupt
           ~keeper_name
-          ~dispatch_snapshot:(Runtime.keeper_dispatch_snapshot ~keeper_name)
+          ~dispatch_snapshot:snapshot
           ~assignment_id:"quota_lane"
           ~deferred_runtime_lane:None
           ~basis:Driver.Stated_walk_wait
@@ -8474,7 +8571,13 @@ let test_k3_walk_whose_every_candidate_waits_calls_nothing () =
         false (interrupt ~now);
       reload_runtime_config (config "other.test_model");
       Alcotest.(check bool) "reassignment interrupts Stated_walk_wait immediately"
-        true (interrupt ~now)));
+        true (interrupt ~now);
+      (match retry_wait ~now:(now +. 10.0) ~observed with
+       | Ok (Owner.Update_retry_wait { replacement; next_wait = _ }) ->
+         Alcotest.(check string) "reassignment rebases K3 retry_wait to new assignment"
+           "other.test_model" replacement.assignment_id
+       | Ok Owner.Keep_retry_wait | Error _ ->
+         Alcotest.fail "reassignment must rebase K3 retry_wait immediately")));
   (* Direct chat retry preservation under K3: From_runtime_retry keeps its
      checkpoint and defers to After_path_rest; From_admitted_input does not. *)
   with_quota_lane_rests_reset (fun () ->
@@ -8534,72 +8637,55 @@ let test_k3_walk_whose_every_candidate_waits_calls_nothing () =
     Alcotest.(check int) "From_admitted_input does not restart under K3" 0 !restarts)
 ;;
 
-(* Issue #58306: Keeper turns must check typed provider standing before
-   opening a turn — waiting until release when every candidate is resting on
-   a 429 rate limit, usage limit, or exhausted budget, and skipping directly
-   to a healthy fallback without hitting a budget-exhausted primary first. *)
-let test_issue_58306_pre_turn_standing_backpressure_and_fallback () =
+(* Issue #58306 + RFC-provider-path-rest §6.1 K3/K4:
+   - Provider-stated waits (429 Retry-After, dated usage limit): K3 ends the
+     walk with 0 provider calls and sleeps via Serve_wakeup_after_duration
+     (Board/schedule wakeups cannot cut the wait short; operator reassignment
+     releases it immediately).
+   - MASC-bounded undated rests (K4 / RFC-0433, e.g. undated budget exhaustion
+     / Payment_refused or undated 429): remain an ordering preference, never a
+     silent admission gate on a single-candidate lane — Turn 1 records the
+     failure visibly and sleeps until cap ignoring Board/schedule wakes, while
+     a multi-candidate lane promotes any healthy fallback ahead of the
+     budget-exhausted primary so the exhausted primary is never called first. *)
+let test_issue_58306_k3_stated_wait_and_k4_undated_budget_fallback () =
   let keeper_name = "keeper-58306" in
   let config route =
     runtime_toml_quota_lane
     ^ Printf.sprintf "\n[runtime.assignments]\n%S = %S\n" keeper_name route
   in
-  let pre_turn ~now ~assignment_id =
-    Masc.Keeper_heartbeat_loop.For_testing.pre_turn_provider_rest
-      ~now ~keeper_name ~assignment_id ~deferred_runtime_lane:None
-  in
-  (* Single-runtime lane: all 3 refusal causes in #58306 gate pre-turn dispatch
-     until release rather than repeatedly opening doomed turns on wakes. *)
+  (* (a) Single-runtime lane with a provider-stated reset (429 Retry-After or
+     dated usage limit): K3 makes 0 provider calls and sleeps via
+     Serve_wakeup_after_duration ignoring Board/schedule wakeups. *)
   with_runtime_config (config "other.test_model") (fun () ->
     reset_quota_lane_rests ();
     Fun.protect ~finally:reset_quota_lane_rests (fun () ->
       let now = Unix.gettimeofday () in
       let other_scope = Option.get (Runtime.quota_scope_of_runtime_id "other.test_model") in
-      Alcotest.(check bool) "healthy single runtime opens turn immediately" true
-        (Option.is_none (pre_turn ~now ~assignment_id:"other.test_model"));
-      (* (a) 429 with explicit Retry-After *)
-      Runtime_candidate_backpressure.note_rate_limit_at
-        ~candidate:(quota_lane_candidate "other.test_model")
-        ~noted_at:now
-        ~retry_after:(Some 300.0);
-      (match pre_turn ~now ~assignment_id:"other.test_model" with
-       | Some { Driver.release_at; waiting_on; basis = Driver.Observed_path_rest } ->
-         Alcotest.(check string) "429 rest names waiting runtime" "other.test_model" waiting_on;
-         Alcotest.(check (float 0.5)) "429 rest matches Retry-After" (now +. 300.0) release_at
-       | Some { Driver.basis = Driver.Failure_response | Driver.Stated_walk_wait; _ } | None ->
-         Alcotest.fail "429 with Retry-After must defer turn before dispatch");
-      Alcotest.(check bool) "turn opens once Retry-After elapses" true
-        (Option.is_none (pre_turn ~now:(now +. 300.0) ~assignment_id:"other.test_model"));
-      reset_quota_lane_rests ();
-      (* (b) Usage limit with provider-stated reset time *)
       Runtime_quota_window.note_exhausted
         ~source:Runtime_quota_window.Provider_quota_refused
         ~scope:other_scope
         ~resets_at:(now +. 1800.0);
-      (match pre_turn ~now ~assignment_id:"other.test_model" with
-       | Some { Driver.release_at; waiting_on; basis = Driver.Observed_path_rest } ->
-         Alcotest.(check string) "usage limit rest names runtime" "other.test_model" waiting_on;
-         Alcotest.(check (float 0.5)) "usage limit rest matches reset" (now +. 1800.0) release_at
-       | Some { Driver.basis = Driver.Failure_response | Driver.Stated_walk_wait; _ } | None ->
-         Alcotest.fail "dated usage limit must defer turn before dispatch");
-      Alcotest.(check bool) "turn opens at stated usage reset" true
-        (Option.is_none (pre_turn ~now:(now +. 1800.0) ~assignment_id:"other.test_model"));
-      reset_quota_lane_rests ();
-      (* (c) Budget exhausted with no automatic recovery time (Payment_refused /
-         Mistral billing_api_budget_exhausted): must rest before dispatch and
-         ignore Board/schedule wakeups until release or operator action. *)
-      Runtime_quota_window.note_observed_exhausted
-        ~source:Runtime_quota_window.Payment_refused
-        ~scope:other_scope;
-      let budget_release_at, budget_basis =
-        match pre_turn ~now ~assignment_id:"other.test_model" with
-        | Some { Driver.release_at; waiting_on; basis = Driver.Observed_path_rest } ->
-          Alcotest.(check string) "budget rest names runtime" "other.test_model" waiting_on;
-          Alcotest.(check bool) "budget rest waits strictly beyond now" true
-            (Float.compare release_at (now +. 59.0) > 0);
-          release_at, Driver.Observed_path_rest
-        | Some { Driver.basis = Driver.Failure_response | Driver.Stated_walk_wait; _ } | None ->
-          Alcotest.fail "exhausted budget must defer turn before dispatch"
+      let attempts, result = recorded_walk unexpected_candidate [ "other.test_model" ] in
+      Alcotest.(check (list string)) "dated usage limit makes 0 provider calls (K3)" [] attempts;
+      let err =
+        match result with
+        | Error err -> err
+        | Ok () -> Alcotest.fail "expected K3 Provider_paths_waiting"
+      in
+      let route =
+        Keeper_runtime_failure_route.route_of_error
+          ~boundary:Keeper_runtime_failure_route.Agent_core_execution
+          err
+      in
+      let rest_release_at, rest_basis =
+        match Driver.provider_rest_of_failure ~now ~route ~assignment_id:"other.test_model" None with
+        | Some { Driver.release_at; waiting_on; basis = Driver.Stated_walk_wait } ->
+          Alcotest.(check string) "K3 rest names waiting runtime" "other.test_model" waiting_on;
+          Alcotest.(check (float 0.5)) "K3 rest matches stated reset" (now +. 1800.0) release_at;
+          release_at, Driver.Stated_walk_wait
+        | Some { Driver.basis = Driver.Failure_response | Driver.Observed_path_rest; _ } | None ->
+          Alcotest.fail "K3 route must produce Stated_walk_wait rest"
       in
       let interrupt =
         Masc.Keeper_heartbeat_loop.For_testing.provider_wait_interrupt
@@ -8607,7 +8693,7 @@ let test_issue_58306_pre_turn_standing_backpressure_and_fallback () =
           ~dispatch_snapshot:(Runtime.keeper_dispatch_snapshot ~keeper_name)
           ~assignment_id:"other.test_model"
           ~deferred_runtime_lane:None
-          ~basis:budget_basis
+          ~basis:rest_basis
       in
       Eio_main.run (fun env ->
         let module Signal = Masc.Keeper_keepalive_signal in
@@ -8624,18 +8710,62 @@ let test_issue_58306_pre_turn_standing_backpressure_and_fallback () =
                   ~clock ~stop:(Atomic.make false) ~wakeup
                   (fun () ->
                     ignore (Eio.Promise.try_resolve enter_sleep ());
-                    Float.max 1.0 (budget_release_at -. Unix.gettimeofday ()))
+                    Float.max 1.0 (rest_release_at -. Unix.gettimeofday ()))
               in
-              Alcotest.(check bool) "operator reassignment releases budget rest" true
+              Alcotest.(check bool) "operator reassignment releases stated wait" true
                 (match outcome with Signal.Woken -> true | Signal.Stopped | Signal.Timeout -> false))
             (fun () ->
               Eio.Promise.await sleeping;
-              Alcotest.(check bool) "Board/schedule wake alone does not cut budget rest short" true
+              Alcotest.(check bool) "Board/schedule wake alone does not cut K3 rest short" true
                 (Atomic.get wakeup);
               reload_runtime_config (config "shared_a.test_model"))))));
-  (* Multi-candidate lane: budget-exhausted primary skips straight to healthy
-     fallback without hitting the exhausted primary at the front of the turn;
-     when all candidates rest, pre-turn rest waits for the earliest release. *)
+  (* (b) K4 preservation on single-candidate lane with undated budget
+     exhaustion: attempt_runtime_candidates does not silently exclude it;
+     the refusal stays visible and next_dispatch_after_failure waits until cap. *)
+  with_runtime_config (config "other.test_model") (fun () ->
+    reset_quota_lane_rests ();
+    Fun.protect ~finally:reset_quota_lane_rests (fun () ->
+      let now = Unix.gettimeofday () in
+      let other_scope = Option.get (Runtime.quota_scope_of_runtime_id "other.test_model") in
+      Runtime_quota_window.note_observed_exhausted
+        ~source:Runtime_quota_window.Payment_refused
+        ~scope:other_scope;
+      let payment_err =
+        Agent_core.Error.Api
+          (Agent_core.Retry.PaymentRequired { message = "billing_api_budget_exhausted" })
+      in
+      let attempts, result =
+        recorded_walk
+          (function
+            | "other.test_model" -> Error payment_err
+            | id -> unexpected_candidate id)
+          [ "other.test_model" ]
+      in
+      Alcotest.(check (list string)) "K4: undated exhaustion does not silently exclude only candidate"
+        [ "other.test_model" ] attempts;
+      let err =
+        match result with
+        | Error err -> err
+        | Ok () -> Alcotest.fail "expected PaymentRequired error"
+      in
+      let route =
+        Keeper_runtime_failure_route.route_of_error
+          ~boundary:Keeper_runtime_failure_route.Agent_core_execution
+          err
+      in
+      Alcotest.(check bool) "undated PaymentRequired is a visible failure, not silent rest (#31958)"
+        true
+        (Option.is_none
+           (Driver.provider_rest_of_failure ~now ~route ~assignment_id:"other.test_model" None));
+      match Driver.next_dispatch_after_failure ~now ~route ~assignment_id:"other.test_model" None with
+      | Some (Driver.Wait_until { release_at; waiting_on = _; basis = Driver.Observed_path_rest }) ->
+        Alcotest.(check bool) "after refusal, heartbeat sleeps until fallback cap" true
+          (Float.compare release_at (now +. 59.0) > 0)
+      | Some (Driver.Wait_until { basis = Driver.Failure_response | Driver.Stated_walk_wait; _ })
+      | Some (Driver.Dispatch_now _) | None ->
+        Alcotest.fail "undated PaymentRequired must schedule Observed_path_rest wait"));
+  (* (c) Multi-candidate lane: budget-exhausted primary skips straight to
+     healthy fallback without hitting the exhausted primary first. *)
   with_runtime_config (config "quota_lane") (fun () ->
     reset_quota_lane_rests ();
     Fun.protect ~finally:reset_quota_lane_rests (fun () ->
@@ -8643,8 +8773,6 @@ let test_issue_58306_pre_turn_standing_backpressure_and_fallback () =
       Runtime_quota_window.note_observed_exhausted
         ~source:Runtime_quota_window.Payment_refused
         ~scope:(shared_quota_scope ());
-      Alcotest.(check bool) "healthy fallback keeps lane open before turn" true
-        (Option.is_none (pre_turn ~now ~assignment_id:"quota_lane"));
       let walk_order =
         match
           Driver.assignment_walk_order
@@ -8665,22 +8793,7 @@ let test_issue_58306_pre_turn_standing_backpressure_and_fallback () =
       in
       Alcotest.(check (list string)) "exhausted primary is never called when fallback serves"
         [ "other.test_model" ] attempts;
-      Alcotest.(check bool) "fallback turn completes" true (Result.is_ok result);
-      (* Now the fallback is also 429'd with a shorter Retry-After than the
-         exhausted primary's cap: pre-turn standing waits for the earliest
-         release (other.test_model at now + 30s). *)
-      Runtime_candidate_backpressure.note_rate_limit_at
-        ~candidate:(quota_lane_candidate "other.test_model")
-        ~noted_at:now
-        ~retry_after:(Some 30.0);
-      match pre_turn ~now ~assignment_id:"quota_lane" with
-      | Some { Driver.release_at; waiting_on; basis = Driver.Observed_path_rest } ->
-        Alcotest.(check string) "all-resting lane waits on earliest reopening candidate"
-          "other.test_model" waiting_on;
-        Alcotest.(check (float 0.5)) "all-resting lane targets earliest release_at"
-          (now +. 30.0) release_at
-      | Some { Driver.basis = Driver.Failure_response | Driver.Stated_walk_wait; _ } | None ->
-        Alcotest.fail "all-resting lane must defer turn until earliest release"))
+      Alcotest.(check bool) "fallback turn completes" true (Result.is_ok result)))
 ;;
 
 (* The account slot waits its turn when the walk has nowhere else to go, and
@@ -10894,8 +11007,8 @@ let () =
             `Quick test_a_walk_that_cannot_retry_still_hands_its_suffix_to_waiting_candidates;
           Alcotest.test_case "a walk whose every candidate waits calls nothing (K3)" `Quick
             test_k3_walk_whose_every_candidate_waits_calls_nothing;
-          Alcotest.test_case "pre-turn standing backpressure and fallback routing (#58306)" `Quick
-            test_issue_58306_pre_turn_standing_backpressure_and_fallback;
+          Alcotest.test_case "K3 stated wait and K4 undated budget fallback (#58306)" `Quick
+            test_issue_58306_k3_stated_wait_and_k4_undated_budget_fallback;
           Alcotest.test_case "a waiting candidate is not a remaining candidate" `Quick
             test_a_waiting_candidate_is_not_a_remaining_candidate;
           Alcotest.test_case "failed attempts demote until the candidate answers" `Quick

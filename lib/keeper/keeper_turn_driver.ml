@@ -641,8 +641,13 @@ let next_dispatch_after_failure ?keeper_name ~now ~route ~assignment_id deferred
       Some (Wait_until { release_at; waiting_on = resting_runtime_id; basis = Observed_path_rest })
   in
   match route, deferred with
-  | Route.Wait_for_stated_release { release_at; waiting_on }, (Some _ | None) ->
+  | Route.Wait_for_stated_release { release_at; waiting_on }, (Some _ | None)
+    when Float.compare now release_at < 0 ->
     Some (Wait_until { release_at; waiting_on; basis = Stated_walk_wait })
+  | Route.Wait_for_stated_release { release_at = _; waiting_on }, Some _ ->
+    Some (Dispatch_now { runtime_id = waiting_on })
+  | Route.Wait_for_stated_release _, None ->
+    None
   | ( ( Route.Retry_after_observed
           { retry_class =
               ( Route.Rate_limited | Route.Hard_quota _ | Route.Provider_capacity
@@ -716,8 +721,7 @@ let provider_rest_of_failure ~now ~route ~assignment_id deferred =
     | Some (Dispatch_now _) | None -> None
   in
   match route with
-  | Route.Wait_for_stated_release { release_at; waiting_on } ->
-    Some { release_at; waiting_on; basis = Stated_walk_wait }
+  | Route.Wait_for_stated_release _ -> rest_of_wait ()
   | Route.Retry_after_observed { retry_class = Route.Hard_quota _; retry_after } ->
     (match Route.usable_retry_after retry_after with
      | Some _ -> rest_of_wait ()

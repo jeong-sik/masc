@@ -225,7 +225,8 @@ class StationBreaks:
         del history[:-8]
 
 
-def load_breaks(data_dir: Path | None, audio_dir: Path) -> StationBreaks | None:
+def load_breaks(data_dir: Path | None, audio_dir: Path, *,
+                measurements: dict[str, float] | None = None) -> StationBreaks | None:
     if data_dir is None:
         return None
     index = data_dir / "station-breaks.json"
@@ -266,8 +267,14 @@ def load_breaks(data_dir: Path | None, audio_dir: Path) -> StationBreaks | None:
         target = audio_dir / clip.filename
         if voice_stamp(audio_dir, clip.filename) is None or read_private_file(target, max_bytes=MAX_MP3_BYTES) != audio:
             _atomic_write_mp3(target, audio)
-        length = probe_audio_duration(shutil.which("ffmpeg") or "ffmpeg", target)
-        if length is None or abs(duration - length) > 0.05:
+        # Only a previously measured, content-addressed file can skip the external
+        # probe. Check the master and playback copy on every load, including restart.
+        length = (measurements or {}).get(clip.filename)
+        if (type(length) not in (int, float) or not 0 < length <= duration + 0.05
+                or abs(duration - length) > 0.05 or (offset is not None and offset >= length)):
+            length = probe_audio_duration(shutil.which("ffmpeg") or "ffmpeg", target)
+        if (length is None or not math.isfinite(length) or length <= 0
+                or abs(duration - length) > 0.05 or (offset is not None and offset >= length)):
             raise ValueError("Station break duration differs from the audio")
         clips.append(replace(clip, duration=length))
     if not any(c.rotation.evergreen_notice for c in clips):

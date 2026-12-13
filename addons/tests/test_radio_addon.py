@@ -1952,6 +1952,123 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
         await self.air.tick(self.now)
         self.assertNotEqual(self.store.current_segment("main")["title"], "Campaign")
 
+    async def test_restart_and_stop_before_first_note_does_not_repeat_last_heard_song(self):
+        from worker import reload_station_breaks
+
+        self._add_breaks()
+        first = self.air.breaks.music[0]
+        from dataclasses import replace
+        first = replace(first, rotation=Rotation("original"))
+        second = replace(first, filename="station-second.mp3", title="Another original")
+        (self.store.audio_dir / second.filename).write_bytes(b"ID3SECOND")
+        clips = self.air.breaks.short + [first, second]
+        self.air.breaks = StationBreaks(self.store.audio_dir, clips)
+        await self.air.tick(self.now)
+        self.now += 8
+        await self.air.tick(self.now)
+        played = self.store.current_segment("main")
+        self.now += 37
+        await self.air.tick(self.now)
+        self.now += 8
+        await self.air.tick(self.now)
+        intro = self.store.current_segment("main")
+        self.assertNotEqual(played["audio_file"], intro["audio_file"])
+        self.now += 2
+        await self.air.shutdown()
+        self.air = AirEngine(self.store, self.config, self.voice, clock=lambda: self.now,
+                             local_playback=LocalPlayback(enabled=False))
+        self.air.reconcile_on_boot(self.now)
+        with patch("worker.load_breaks", return_value=StationBreaks(self.store.audio_dir, clips)), \
+             patch("worker._break_revision", return_value="reopen"):
+            await reload_station_breaks(self.air, self.data_dir, None)
+        await self.air.tick(self.now)
+        self.assertEqual(self.store.current_segment("main")["id"], intro["id"])
+        self.now += 1
+        await self.air.control(actor=None, command=ControlCommand.PAUSE)
+        self.assertEqual(self.store.recent_station_starts("main", music=True), [played["audio_file"]])
+        self.assertEqual([s["title"] for s in self.store.playlist("main", now=self.now)], [played["title"]])
+        self.now += 1
+        await self.air.control(actor=None, command=ControlCommand.RESUME)
+        self.assertEqual(self.store.current_segment("main")["title"], "Station notice")
+        self.now += 8
+        await self.air.tick(self.now)
+        self.assertEqual(self.store.current_segment("main")["audio_file"], intro["audio_file"])
+
+    async def test_restart_recovers_recent_clips_and_only_reuses_measured_audio(self):
+        import hashlib
+        from worker import reload_station_breaks
+
+        folder = self.data_dir / "station-breaks"
+        folder.mkdir(mode=0o700)
+        entries = []
+        for title, offset in (("Notice", None), ("Song one", 5), ("Song two", 4)):
+            raw = b"ID3" + title.encode()
+            digest = hashlib.sha256(raw).hexdigest()
+            (folder / f"{digest}.mp3").write_bytes(raw)
+            entries.append(dict(sha256=digest, seconds=15, title=title, notice="Station ID", music_after=offset))
+        manifest = self.data_dir / "station-breaks.json"
+        manifest.write_text(json.dumps(dict(version=1, clips=entries)))
+        with patch("station_breaks.probe_audio_duration", return_value=15) as probe:
+            await reload_station_breaks(self.air, self.data_dir, None)
+            self.assertEqual(probe.call_count, 3)
+            await self.air.tick(self.now)
+            notice = self.store.current_segment("main")
+            self.assertEqual(notice["title"], "Notice")
+            self.air = AirEngine(self.store, self.config, self.voice, clock=lambda: self.now)
+            cached = self.store.station_measurements()
+            cached[notice["audio_file"]] += 1
+            self.store.save_station_measurements(cached)
+            probe.reset_mock()
+            self.now += 3
+            await reload_station_breaks(self.air, self.data_dir, None)
+            self.assertFalse(self.air.breaks_error)
+            probe.assert_called_once()
+            await self.air.tick(self.now)
+            self.assertEqual(self.store.current_segment("main")["id"], notice["id"])
+            self.now += 12
+            await self.air.tick(self.now)
+            first = self.store.current_segment("main")
+            self.assertIn(first["title"], ("Song one", "Song two"))
+            first_id = first["audio_file"]
+            self.assertEqual(self.store.recent_station_starts("main", music=True), [first_id])
+            self.air.breaks = None
+            probe.reset_mock()
+            await reload_station_breaks(self.air, self.data_dir, None)
+            probe.assert_not_called()
+            self.assertEqual(self.air.breaks.recent["main", True], [first_id])
+            for _ in range(2):
+                self.now += 15
+                await self.air.tick(self.now)
+            self.assertNotEqual(self.store.current_segment("main")["audio_file"], first_id)
+            entries[0]["seconds"] = 30
+            manifest.write_text(json.dumps(dict(version=1, clips=entries)))
+            await reload_station_breaks(self.air, self.data_dir, None)
+            self.assertTrue(self.air.breaks_error)
+            probe.assert_called_once()
+            probe.reset_mock()
+            entries[0]["seconds"] = 15
+            raw = b"ID3Replacement"
+            entries[0]["sha256"] = hashlib.sha256(raw).hexdigest()
+            target = folder / (entries[0]["sha256"] + ".mp3")
+            target.write_bytes(raw)
+            manifest.write_text(json.dumps(dict(version=1, clips=entries)))
+            await reload_station_breaks(self.air, self.data_dir, None)
+            self.assertFalse(self.air.breaks_error)
+            probe.assert_called_once()
+            import sqlite3
+            self.air.breaks = None
+            probe.reset_mock()
+            with patch.object(self.store, "station_measurements", side_effect=sqlite3.OperationalError()), \
+                 patch.object(self.store, "recent_station_starts", side_effect=sqlite3.OperationalError()), \
+                 patch.object(self.store, "save_station_measurements", side_effect=sqlite3.OperationalError()):
+                await reload_station_breaks(self.air, self.data_dir, None)
+                self.assertFalse(self.air.breaks_error)
+                self.assertTrue(self.air.breaks.ready())
+                self.assertEqual(probe.call_count, 3)
+            target.write_bytes(b"Changed")
+            await reload_station_breaks(self.air, self.data_dir, None)
+            self.assertTrue(self.air.breaks_error)
+
     async def test_calendar_reload_holds_timed_media_on_error_and_restores_on_valid_publication(self):
         from worker import reload_station_breaks
         self._with_campaign()

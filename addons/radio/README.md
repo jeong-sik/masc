@@ -355,6 +355,11 @@ version 2. Check `radio_status.channel.station_calendar` for the local month,
 counts, soonest expiry and update errors. A broken update keeps evergreen IDs
 available and suspends dated inserts until validation succeeds.
 
+On restart, the station checks the SHA-256 of each master and verifies
+its playback copy. It reuses the measured duration from the station database
+only for an identical recording. New audio needs a fresh measurement.
+A channel resumes its own recent rotation using actual play history.
+
 ### Live news desk
 
 To opt in, put an owner-controlled `news-feeds.json` next to `station.toml`.

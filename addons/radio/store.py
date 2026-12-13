@@ -1281,6 +1281,43 @@ class RadioStore:
         ).fetchone()
         return row is not None and (row["status"] != SegmentStatus.FINISHED or row["started_at"] is None)
 
+    def station_measurements(self) -> dict[str, float]:
+        try:
+            data = json.loads(self.get_meta("station_durations_v1") or "{}")
+        except (ValueError, RecursionError):
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    def save_station_measurements(self, lengths: dict[str, float]):
+        self.set_meta("station_durations_v1", json.dumps(lengths, allow_nan=False, sort_keys=True))
+
+    def recent_station_starts(self, channel: str, *, music: bool) -> list[str]:
+        rows = self.db.execute(
+            """SELECT s.audio_file FROM station_plays p JOIN segments s ON s.id=p.segment_id
+                LEFT JOIN interludes i ON i.segment_id=s.id
+                WHERE p.channel=? AND (p.category='original')=? AND s.started_at IS NOT NULL
+                  AND (i.music_at IS NULL OR i.music_at<s.ends_at)
+                ORDER BY s.started_at DESC, s.rowid DESC LIMIT 8""", (channel, music),
+        ).fetchall()
+        return [row["audio_file"] for row in reversed(rows)]
+
+    def interlude_cut_before_music(self, segment_id: str) -> bool:
+        return self.db.execute(
+            """SELECT 1 FROM interludes i JOIN segments s ON s.id=i.segment_id
+                 WHERE i.segment_id=? AND i.music_at>=s.ends_at""", (segment_id,),
+        ).fetchone() is not None
+
+    def follows_station_notice(self, channel: str, programme_key: str) -> bool:
+        # Consult the very last start, even when it was a presenter or a song.
+        row = self.db.execute(
+            """SELECT s.programme_key,s.status,p.category FROM segments s
+                LEFT JOIN station_plays p ON p.segment_id=s.id
+                WHERE s.channel=? AND s.started_at IS NOT NULL
+                ORDER BY s.started_at DESC, s.rowid DESC LIMIT 1""", (channel,),
+        ).fetchone()
+        return bool(row and row["programme_key"] == programme_key and row["status"] == SegmentStatus.FINISHED
+                    and row["category"] in ("bumper", "promo", "ad", "campaign"))
+
     def last_station_slot(self, channel: str) -> float | None:
         return self.db.execute(
             "SELECT max(slot) FROM station_plays WHERE channel=?", (channel,),

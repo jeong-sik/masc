@@ -194,11 +194,17 @@ let declaration_webhooks_json ~base_path ~can_provision_installation ~can_provis
   ]
 
 let list_webhooks state _actor request reqd =
+  let query =
+    Uri.query (Uri.of_string request.Httpun.Request.target)
+    |> List.filter (fun (name, _) ->
+         not (String.equal name "expected_base_path")
+         && not (String.equal name "expected_masc_root"))
+  in
   let filter_result =
-    match Uri.query (Uri.of_string request.Httpun.Request.target) with
+    match query with
     | [] -> Ok None
     | ["installation_id", [id]] when String.trim id <> "" -> Ok (Some id)
-    | _ -> Error "invalid installation_id query parameter"
+    | _ :: _ -> Error "invalid installation_id query parameter"
   in
   match filter_result with
   | Error detail -> respond_no_store ~status:`Bad_request request reqd (Server_refusal.json detail)
@@ -221,6 +227,7 @@ let list_webhooks state _actor request reqd =
             | Some { caller; state = authz } ->
                 Server_auth_context.check_keeper_access ~state:authz ~caller
                   ~scope:Server_auth_context.Private_mutate ~keeper
+                && Keeper_access.pat_allows_keeper_mutation caller
             | None -> Server_auth.request_credential_standing () = Server_auth.Operator_credential
           in
           let snapshot =

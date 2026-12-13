@@ -9,7 +9,8 @@
  */
 
 import { html } from '../../lib/html'
-import { useState, type SyntheticEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type SyntheticEvent } from 'react'
+import { currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import { pushShellToast } from '../../shell/shell-state'
 import type { WebhookPort } from './addon-declaration'
 import type { DeclarationEditChange, WebhookProtocol } from './addon-inputs'
@@ -36,9 +37,10 @@ export interface AddonWebhooksPanelProps {
   readonly ports: readonly WebhookPort[] | null
   readonly inventory: WebhookDeclarationInventory | null
   readonly inventoryState: 'idle' | 'loading' | 'ready' | 'legacy' | 'error'
+  readonly inventoryComplete?: boolean
   readonly inventoryError: string | null
   readonly lockedReason: string | null
-  readonly onEditDeclaration: (change: DeclarationEditChange) => Promise<boolean>
+  readonly onEditDeclaration: (change: DeclarationEditChange, expectedSourceRevision?: string | null) => Promise<boolean>
   readonly onRefreshInventory: () => void
   readonly onCredentialProvisioned: () => void
 }
@@ -92,6 +94,7 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
   const { inventory, ports } = props
   const [formMode, setFormMode] = useState<'closed' | 'add' | 'edit'>('closed')
   const [editingId, setEditingId] = useState<string | null>(null)
+  const [editingRevision, setEditingRevision] = useState<string | null>(null)
   const [draft, setDraft] = useState<WebhookDraft>(() => initialDraft(inventory, null))
   const [formError, setFormError] = useState<string | null>(null)
   const [formBusy, setFormBusy] = useState(false)
@@ -104,6 +107,38 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
   const [keyError, setKeyError] = useState<string | null>(null)
 
   const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null)
+
+  const mountedRef = useRef(true)
+  const provisionGenRef = useRef(0)
+
+  const closeKeyDrawer = useCallback(() => {
+    setKeyTargetId(null)
+    setKeyValue('')
+    setKeyVisible(false)
+    setKeyGenerated(false)
+    setKeyError(null)
+  }, [])
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      provisionGenRef.current += 1
+    }
+  }, [])
+
+  useEffect(() => {
+    if (keyTargetId === null) return
+    const target = inventory?.bindings.find((b) => b.id === keyTargetId)
+    const canSaveTarget = target !== undefined
+      && target.canProvision
+      && inventory !== null
+      && inventory.enabled
+      && inventory.operatorAuthority
+    if (!canSaveTarget) {
+      closeKeyDrawer()
+    }
+  }, [keyTargetId, inventory, closeKeyDrawer])
 
   const bindings = inventory?.bindings ?? null
   const fallbackRows = bindings === null && ports !== null
@@ -119,14 +154,6 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
     ? bindings.filter((b) => b.credentialStatus !== 'ready').length
     : 0
 
-  const closeKeyDrawer = () => {
-    setKeyTargetId(null)
-    setKeyValue('')
-    setKeyVisible(false)
-    setKeyGenerated(false)
-    setKeyError(null)
-  }
-
   const openKeyDrawer = (bindingId: string) => {
     setKeyTargetId(bindingId)
     setKeyValue('')
@@ -136,9 +163,11 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
   }
 
   const openAddForm = () => {
+    if (inventory === null) return
     closeKeyDrawer()
     setConfirmRemoveId(null)
     setEditingId(null)
+    setEditingRevision(null)
     setDraft(initialDraft(inventory, null))
     setFormError(null)
     setFormMode('add')
@@ -148,6 +177,7 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
     closeKeyDrawer()
     setConfirmRemoveId(null)
     setEditingId(binding.id)
+    setEditingRevision(inventory?.sourceRevision ?? null)
     setDraft(initialDraft(inventory, binding))
     setFormError(null)
     setFormMode('edit')
@@ -156,12 +186,13 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
   const closeForm = () => {
     setFormMode('closed')
     setEditingId(null)
+    setEditingRevision(null)
     setFormError(null)
   }
 
   const handleSubmitForm = async (event: SyntheticEvent) => {
     event.preventDefault()
-    if (formBusy || props.lockedReason !== null) return
+    if (formBusy || keyBusy || props.lockedReason !== null || inventory === null) return
     const parsed = validateWebhookDraft(draft, bindings ?? [], editingId)
     if (!parsed.ok) {
       setFormError(parsed.error)
@@ -170,42 +201,51 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
     setFormBusy(true)
     setFormError(null)
     try {
-      const change: DeclarationEditChange = formMode === 'edit' && editingId !== null
+      const isEdit = formMode === 'edit' && editingId !== null
+      const change: DeclarationEditChange = isEdit
         ? { kind: 'replace_webhook', webhookId: editingId, webhook: parsed.value.spec }
         : { kind: 'add_webhook', webhookId: parsed.value.webhookId, webhook: parsed.value.spec }
-      const saved = await props.onEditDeclaration(change)
+      const saved = isEdit
+        ? await props.onEditDeclaration(change, editingRevision ?? inventory.sourceRevision)
+        : await props.onEditDeclaration(change)
+      if (!mountedRef.current) return
       if (saved) {
         closeForm()
         props.onRefreshInventory()
       }
     } finally {
-      setFormBusy(false)
+      if (mountedRef.current) setFormBusy(false)
     }
   }
 
   const handleRemoveBinding = async (webhookId: string) => {
-    if (formBusy || props.lockedReason !== null) return
+    if (formBusy || keyBusy || props.lockedReason !== null) return
     setFormBusy(true)
     try {
-      const saved = await props.onEditDeclaration({ kind: 'remove_webhook', webhookId })
+      const saved = await props.onEditDeclaration(
+        { kind: 'remove_webhook', webhookId },
+        inventory?.sourceRevision ?? null,
+      )
+      if (!mountedRef.current) return
       if (saved) {
         setConfirmRemoveId(null)
         if (keyTargetId === webhookId) closeKeyDrawer()
         props.onRefreshInventory()
       }
     } finally {
-      setFormBusy(false)
+      if (mountedRef.current) setFormBusy(false)
     }
   }
 
   const handleEnableOperatorAuthority = async () => {
-    if (formBusy || props.lockedReason !== null) return
+    if (formBusy || keyBusy || props.lockedReason !== null) return
     setFormBusy(true)
     try {
       const saved = await props.onEditDeclaration({ kind: 'set_operator_authority', operatorAuthority: true })
+      if (!mountedRef.current) return
       if (saved) props.onRefreshInventory()
     } finally {
-      setFormBusy(false)
+      if (mountedRef.current) setFormBusy(false)
     }
   }
 
@@ -217,6 +257,8 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
       setKeyError(validationErr)
       return
     }
+    const startEpoch = currentSessionEpoch()
+    const gen = ++provisionGenRef.current
     setKeyBusy(true)
     setKeyError(null)
     try {
@@ -229,8 +271,13 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
       const res = binding.identity.kind === 'installation'
         ? await provisionInstallationWebhookKey(req)
         : await provisionKeeperWebhookKey(binding.identity.keeper, req)
+      if (!mountedRef.current || provisionGenRef.current !== gen || !isEpochCurrent(startEpoch)) return
       if (!res.ok) {
+        if (res.error.kind === 'aborted' || res.error.kind === 'epoch_stale') return
         setKeyError(res.error.message)
+        if (res.error.kind === 'conflict_cas' || res.error.status === 409) {
+          props.onRefreshInventory()
+        }
         return
       }
       closeKeyDrawer()
@@ -238,7 +285,7 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
       props.onRefreshInventory()
       props.onCredentialProvisioned()
     } finally {
-      setKeyBusy(false)
+      if (mountedRef.current && provisionGenRef.current === gen) setKeyBusy(false)
     }
   }
 
@@ -262,13 +309,19 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
               type="button"
               className="btn-ghost"
               data-testid="addon-webhook-add-btn"
-              disabled=${props.lockedReason !== null || formBusy}
-              title=${props.lockedReason ?? undefined}
+              disabled=${props.lockedReason !== null || formBusy || keyBusy || (inventory === null && formMode !== 'add')}
+              title=${props.lockedReason ?? (inventory === null ? 'Webhook 상태를 먼저 불러와야 연결을 추가할 수 있습니다.' : undefined)}
               onClick=${() => formMode === 'add' ? closeForm() : openAddForm()}
             >${formMode === 'add' ? '추가 닫기' : '+ Webhook 연결 추가'}</button>
           `}
         </div>
       </div>
+
+      ${props.inventoryState === 'ready' && props.inventoryComplete === false && html`
+        <div className="rack-wh-banner" data-tone="warn" role="status" data-testid="addon-webhook-incomplete-banner">
+          일부 Add-on 선언 파일을 읽지 못해 누락된 Webhook 상태가 있을 수 있습니다.
+        </div>
+      `}
 
       ${inventory !== null && !inventory.operatorAuthority && html`
         <div className="rack-wh-banner" data-tone="warn" role="status" data-testid="addon-webhook-authority-banner">
@@ -279,7 +332,7 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
             type="button"
             className="btn-primary"
             data-testid="addon-webhook-enable-authority"
-            disabled=${props.lockedReason !== null || formBusy}
+            disabled=${props.lockedReason !== null || formBusy || keyBusy}
             onClick=${() => void handleEnableOperatorAuthority()}
           >operator_authority 켜기</button>
         </div>
@@ -360,6 +413,7 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
                       type="button"
                       className=${binding.credentialStatus === 'ready' ? 'btn-ghost' : 'btn-primary'}
                       data-testid=${`webhook-key-btn-${binding.id}`}
+                      disabled=${keyBusy || formBusy}
                       onClick=${() => keyOpen ? closeKeyDrawer() : openKeyDrawer(binding.id)}
                     >${keyOpen ? '키 입력 닫기' : binding.credentialStatus === 'ready' ? '키 교체' : '키 설정'}</button>
                   `}
@@ -374,7 +428,7 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
                     type="button"
                     className="btn-ghost"
                     data-testid=${`webhook-edit-btn-${binding.id}`}
-                    disabled=${props.lockedReason !== null || formBusy}
+                    disabled=${props.lockedReason !== null || formBusy || keyBusy}
                     onClick=${() => openEditForm(binding)}
                   >편집</button>
                   ${confirmRemoveId === binding.id
@@ -383,23 +437,23 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
                           type="button"
                           className="btn-ghost rack-wh-danger"
                           data-testid=${`webhook-remove-confirm-${binding.id}`}
-                          disabled=${props.lockedReason !== null || formBusy}
+                          disabled=${props.lockedReason !== null || formBusy || keyBusy}
                           onClick=${() => void handleRemoveBinding(binding.id)}
                         >삭제 확인</button>
-                        <button type="button" className="btn-ghost" onClick=${() => setConfirmRemoveId(null)}>취소</button>
+                        <button type="button" className="btn-ghost" disabled=${formBusy || keyBusy} onClick=${() => setConfirmRemoveId(null)}>취소</button>
                       `
                     : html`
                         <button
                           type="button"
                           className="btn-ghost"
                           data-testid=${`webhook-remove-btn-${binding.id}`}
-                          disabled=${props.lockedReason !== null || formBusy}
+                          disabled=${props.lockedReason !== null || formBusy || keyBusy}
                           onClick=${() => setConfirmRemoveId(binding.id)}
                         >삭제</button>
                       `}
                 </div>
 
-                ${keyOpen && html`
+                ${keyOpen && canSaveKeyNow && html`
                   <form
                     className="rack-wh-key-drawer"
                     data-testid=${`webhook-key-form-${binding.id}`}

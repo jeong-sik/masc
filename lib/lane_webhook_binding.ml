@@ -168,7 +168,8 @@ let credential_status_to_string = function
   | Status_declaration_disabled -> "declaration_disabled"
   | Status_storage_unavailable -> "storage_unavailable"
 let inspect_connection ~base_path ~(declaration : Lane_addon_config.declaration) (item : C.t) =
-  if not declaration.enabled then Status_declaration_disabled
+  if not (safe_component declaration.id) then Status_storage_unavailable
+  else if not declaration.enabled then Status_declaration_disabled
   else match declaration.authority with
   | Lane_addon_config.Unmarked -> Status_operator_authority_required
   | Operator_marked ->
@@ -213,7 +214,8 @@ let provision_installation ~config ~installation_id ~binding_id ~expected_source
   let webhooks_root = Filename.concat ownership_root "lane-webhooks" in
   let install_dir = Filename.concat webhooks_root declaration.id in
   let binding_dir = Filename.concat install_dir connection.id in
-  let directories = [ masc; ownership_root; webhooks_root; install_dir; binding_dir ] in
+  let* () = Lane_webhook_grant.ensure_parent_directory masc in
+  let directories = [ ownership_root; webhooks_root; install_dir; binding_dir ] in
   let* () = List.fold_left (fun prior dir ->
     let* () = prior in Lane_webhook_grant.ensure_directory dir) (Ok ()) directories in
   let* _ = Fs_compat.load_owned_regular_file_with_snapshot ~owner_uid:(Unix.geteuid ()) ~single_link:true

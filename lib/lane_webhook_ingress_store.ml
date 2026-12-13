@@ -273,16 +273,11 @@ let evidence ~decode ~config ~access ~event_id =
   match found with None -> Ok None | Some (row,body) ->
     let+ value = evidence_json ~decode row body in Some (row,value)
 
-let addon_output_ref_digest (pointer:F.payload_ref) =
-  let kind = F.payload_ref_kind_to_string pointer.kind in
-  Printf.sprintf "%s:%d:%s@%d:%s" kind (String.length pointer.id) pointer.id
-    (String.length pointer.revision_digest) pointer.revision_digest
-
 let source_event_ids_of_parts ~event_id ~refs ~causes =
   let original = if is_event_id event_id then [event_id] else [] in
   let revisions = refs |> List.filter_map (fun (pointer:F.payload_ref) ->
     if F.equal_payload_ref_kind pointer.kind F.Addon_output_ref
-    then Some (addon_output_ref_digest pointer) else None) in
+    then Some (Patchbay_signal.payload_ref_digest pointer) else None) in
   List.fold_left (fun ids (root:Patchbay_signal.causal_root) ->
     if is_event_id root.root_event_id && List.mem root.revision_digest revisions
     then root.root_event_id::ids else ids) original causes

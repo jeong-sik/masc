@@ -1154,6 +1154,18 @@ let with_selected_turn_causality ~keeper_name selections f =
       |> List.sort_uniq Stdlib.compare in
   with_invocation_roots ~keeper_name roots f
 
+let carry_causes entry =
+  match Json_util.assoc_member_opt "causes" entry with
+  | None -> Some []
+  | Some raw ->
+      (match raw with
+       | `Null -> Some []
+       | `List _ ->
+           (match Patchbay_engine.causal_roots_of_yojson raw with
+            | Ok roots -> Some roots
+            | Error _ -> None)
+       | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `Assoc _ -> None)
+
 (* One pending receipt as the Keeper reads it: the sentence its event's wake
    would send. Two receipts can read the same, so the carry section is sent
    on every resume ({!Keeper_context_layers.resend_on_resume}). An entry
@@ -1165,18 +1177,11 @@ let carry_line ~config ~keeper_name ~selected entry =
         (carry_field_string entry "fact")
         Patchbay_signal.trigger_fact_of_string,
       carry_refs entry,
+      carry_causes entry,
       carry_field_string entry "subject_key" )
   with
-  | Some key, Some fact, Some refs, Some subject ->
+  | Some key, Some fact, Some refs, Some causes, Some subject ->
       let webhook_event_ids =
-        let causes =
-          match Json_util.assoc_member_opt "causes" entry with
-          | None -> []
-          | Some raw ->
-              (match Patchbay_engine.causal_roots_of_yojson raw with
-               | Ok roots -> roots
-               | Error _ -> [])
-        in
         Lane_webhook_ingress_store.source_event_ids_of_parts
           ~event_id:key.carried_event_id ~refs ~causes
       in
@@ -1196,7 +1201,7 @@ let carry_line ~config ~keeper_name ~selected entry =
            (match Patchbay_keeper_fusion_result.view ~config ~keeper:keeper_name ~selected ~refs grant with
             | Visible lines -> Some (entry, "- " ^ String.concat "\n" lines)
             | Recipient_changed | Unavailable -> None))
-  | (Some _ | None), (Some _ | None), (Some _ | None), (Some _ | None) -> None
+  | (Some _ | None), (Some _ | None), (Some _ | None), (Some _ | None), (Some _ | None) -> None
 
 (* The Keeper's pending receipts with their lines, in recorded order.
    Writers replace the file by atomic rename under the lock, so this read sees

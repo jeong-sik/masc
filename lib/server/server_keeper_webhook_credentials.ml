@@ -79,6 +79,7 @@ let handle_get state ~keeper request reqd =
         | Some { caller; state = authz } ->
             Server_auth_context.check_keeper_access ~state:authz ~caller
               ~scope:Server_auth_context.Private_mutate ~keeper
+            && Keeper_access.pat_allows_keeper_mutation caller
         | None -> Server_auth.request_credential_standing () = Server_auth.Operator_credential
       in
       let snapshot =

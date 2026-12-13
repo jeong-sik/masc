@@ -71,7 +71,9 @@ let decode_key protocol key = match protocol with
 let approval_revision (d:Lane_addon_config.declaration) connection =
   digest (`Assoc ["installation_id",`String d.id;"run_id",`String d.run_id;
       "configuration_revision",`String d.revision;"connection",C.to_json connection])
-let root ~base_path = Filename.concat (Common.masc_dir_from_base_path ~base_path) "secrets/webhook-keepers"
+let secrets_root ~base_path =
+  Filename.concat (Common.masc_dir_from_base_path ~base_path) Keeper_secret_projection.secrets_dirname
+let root ~base_path = Filename.concat (secrets_root ~base_path) "webhook-keepers"
 let path ~base_path ~subject (d:Lane_addon_config.declaration) (connection:C.t) =
   let installation = Agent_core_sha256.(to_hex (digest_string d.id)) in
   Filename.concat (root ~base_path) (Filename.concat subject (Filename.concat installation (connection.id ^ ".json")))
@@ -104,7 +106,7 @@ let inspect ~base_path ~declaration ~connection =
        | Ok subject ->
            let file = path ~base_path ~subject declaration connection in
            match Fs_compat.load_owned_regular_file_with_snapshot ~owner_uid:(Unix.geteuid ()) ~single_link:true
-               ~ownership_root:(Common.masc_dir_from_base_path ~base_path) file with
+               ~ownership_root:(secrets_root ~base_path) file with
            | Error _ -> Grant_storage_unavailable
            | Ok None -> Grant_missing
            | Ok (Some row) -> inspect_record ~subject ~declaration ~connection row.content)
@@ -114,7 +116,7 @@ let read ~base_path ~subject ~declaration ~connection =
   let* () = if String.equal subject current then Ok () else Error "webhook principal changed" in
   let file = path ~base_path ~subject declaration connection in
   let* observed = Fs_compat.load_owned_regular_file_with_snapshot ~owner_uid:(Unix.geteuid ()) ~single_link:true
-      ~ownership_root:(Common.masc_dir_from_base_path ~base_path) file
+      ~ownership_root:(secrets_root ~base_path) file
       |> Result.map_error (fun _ -> "webhook approval unavailable") in
   match observed with
   | None -> Error "webhook owner has not provisioned this connection"
@@ -124,15 +126,27 @@ let authorize_declaration ~base_path (d:Lane_addon_config.declaration) =
     | Installation -> Ok () | Keeper name ->
         let* subject = keeper_subject name in
         Result.map (fun _ -> ()) (read ~base_path ~subject ~declaration:d ~connection)) (Ok ()) d.webhooks
+let ensure_directory_with ~strict_permissions ~create_mode path =
+  Systhread_host.run ~label:"lane-webhook-ensure-directory" (fun () ->
+    let inspect () =
+      let stat = Unix.lstat path in
+      if stat.Unix.st_kind = Unix.S_DIR
+         && ((not strict_permissions)
+             || (stat.st_uid = Unix.geteuid () && stat.st_perm land 0o022 = 0))
+      then Ok ()
+      else Error Storage_unavailable
+    in
+    try inspect () with
+    | Unix.Unix_error (Unix.ENOENT, _, _) ->
+        (try Unix.mkdir path create_mode; inspect () with
+         | Unix.Unix_error (Unix.EEXIST, _, _) ->
+             (try inspect () with Unix.Unix_error _ | Sys_error _ -> Error Storage_unavailable)
+         | Unix.Unix_error _ | Sys_error _ -> Error Storage_unavailable)
+    | Unix.Unix_error _ | Sys_error _ -> Error Storage_unavailable)
+let ensure_parent_directory path =
+  ensure_directory_with ~strict_permissions:false ~create_mode:0o755 path
 let ensure_directory path =
-  let inspect () =
-    let stat = Unix.lstat path in
-    if stat.Unix.st_kind=Unix.S_DIR && stat.st_uid=Unix.geteuid () && stat.st_perm land 0o022=0
-    then Ok () else Error Storage_unavailable in
-  try inspect () with
-  | Unix.Unix_error (Unix.ENOENT,_,_) ->
-      (try Unix.mkdir path 0o700; inspect () with Unix.Unix_error _ | Sys_error _ -> Error Storage_unavailable)
-  | Unix.Unix_error _ | Sys_error _ -> Error Storage_unavailable
+  ensure_directory_with ~strict_permissions:true ~create_mode:0o700 path
 let provision ~config ~caller ~keeper ~declaration:(d:Lane_addon_config.declaration) ~binding_id ~expected_source_revision ~key =
   let* subject = authorized_subject ~caller ~keeper in
   let* () = if String.equal expected_source_revision d.source_revision then Ok () else Error Declaration_changed in
@@ -144,10 +158,12 @@ let provision ~config ~caller ~keeper ~declaration:(d:Lane_addon_config.declarat
   let base_path = config.Workspace.base_path in
   let file = path ~base_path ~subject d connection in
   let masc = Common.masc_dir_from_base_path ~base_path in
+  let ownership_root = secrets_root ~base_path in
   let directory = Filename.dirname file in
-  let directories = [masc;Filename.concat masc "secrets";root ~base_path;Filename.dirname directory;directory] in
+  let* () = ensure_parent_directory masc in
+  let directories = [ownership_root; root ~base_path; Filename.dirname directory; directory] in
   let* () = List.fold_left (fun prior dir -> let* () = prior in ensure_directory dir) (Ok ()) directories in
-  let* _ = Fs_compat.load_owned_regular_file_with_snapshot ~owner_uid:(Unix.geteuid ()) ~single_link:true ~ownership_root:masc file
+  let* _ = Fs_compat.load_owned_regular_file_with_snapshot ~owner_uid:(Unix.geteuid ()) ~single_link:true ~ownership_root file
       |> Result.map_error (fun _ -> Storage_unavailable) in
   let body = Yojson.Safe.to_string (`Assoc ["version",`Int 1;"principal",`String subject;
       "approval_revision",`String (approval_revision d connection);"key",`String key]) in
@@ -155,7 +171,7 @@ let provision ~config ~caller ~keeper ~declaration:(d:Lane_addon_config.declarat
       Unix.fchmod (Unix.descr_of_out_channel oc) 0o600;
       output_string oc body)
       |> Result.map_error (fun _ -> Storage_unavailable) in
-  let* row = Fs_compat.load_owned_regular_file_with_snapshot ~owner_uid:(Unix.geteuid ()) ~single_link:true ~ownership_root:masc file
+  let* row = Fs_compat.load_owned_regular_file_with_snapshot ~owner_uid:(Unix.geteuid ()) ~single_link:true ~ownership_root file
       |> Result.map_error (fun _ -> Storage_unavailable) in
   match row with
   | Some row when String.equal row.content body -> Ok ()

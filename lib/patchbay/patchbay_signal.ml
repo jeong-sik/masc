@@ -520,14 +520,16 @@ let filter_matches_envelope filter (env : trigger_envelope) =
         (fun (r : FC.payload_ref) -> FC.equal_payload_ref_kind r.kind expected)
         env.refs
 
+let payload_ref_digest (r : FC.payload_ref) =
+  Printf.sprintf "%s:%d:%s@%d:%s"
+    (FC.payload_ref_kind_to_string r.kind)
+    (String.length r.id) r.id
+    (String.length r.revision_digest) r.revision_digest
+
 let envelope_revision_digest (env : trigger_envelope) =
   let parts =
     env.refs
-    |> List.map (fun (r : FC.payload_ref) ->
-           Printf.sprintf "%s:%d:%s@%d:%s"
-             (FC.payload_ref_kind_to_string r.kind)
-             (String.length r.id) r.id
-             (String.length r.revision_digest) r.revision_digest)
+    |> List.map payload_ref_digest
     |> List.sort_uniq String.compare
   in
   match parts with

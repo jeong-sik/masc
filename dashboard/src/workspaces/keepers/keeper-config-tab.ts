@@ -98,7 +98,7 @@ export function KeeperConfigTab(props: KeeperConfigTabProps) {
           </p>
         </section>
         ${canManagePersonWebhooks && html`
-          <${KeeperWebhooksCard} keeperName=${props.keeperName} canManage=${true} />
+          <${KeeperWebhooksCard} key=${props.keeperName} keeperName=${props.keeperName} canManage=${true} />
         `}
       </div>
     `
@@ -821,6 +821,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
               `}
         </section>
         <${KeeperWebhooksCard}
+          key=${keeperName}
           keeperName=${keeperName}
           canManage=${canAccessKeeperPrivateContent(ownership, session)}
         />

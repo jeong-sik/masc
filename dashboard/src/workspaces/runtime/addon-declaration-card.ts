@@ -143,6 +143,7 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
   const [notice, setNotice] = useState<Notice | null>(null)
   const [webhookInventory, setWebhookInventory] = useState<WebhookDeclarationInventory | null>(null)
   const [webhookInventoryState, setWebhookInventoryState] = useState<'idle' | 'loading' | 'ready' | 'legacy' | 'error'>('idle')
+  const [webhookInventoryComplete, setWebhookInventoryComplete] = useState(true)
   const [webhookInventoryError, setWebhookInventoryError] = useState<string | null>(null)
   const [webhookReloadSeq, setWebhookReloadSeq] = useState(0)
   const enabledNow = enabledToGoBy(seen === null ? null : seen.document, props.listedRevision, props.enabled)
@@ -373,10 +374,12 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
   const showWebhooks = hasWebhooks || props.isWebhookPackage === true
   const heading = showWebhooks ? 'Webhook 설정' : '선언 파일'
   const seenRevision = seen?.document.sourceRevision ?? null
+  const effectiveInstallationId = props.installationId ?? seen?.document.installationId ?? null
 
   useEffect(() => {
-    if (!showWebhooks || props.installationId === undefined) {
+    if (!showWebhooks || effectiveInstallationId === null) {
       setWebhookInventory(null)
+      setWebhookInventoryComplete(true)
       setWebhookInventoryState('idle')
       setWebhookInventoryError(null)
       return undefined
@@ -384,17 +387,28 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
     const ctrl = new AbortController()
     const startEpoch = currentSessionEpoch()
     setWebhookInventoryState((cur) => cur === 'ready' ? 'ready' : 'loading')
-    void fetchLaneAddonWebhooks(props.installationId, ctrl.signal).then((res) => {
+    void fetchLaneAddonWebhooks(effectiveInstallationId, ctrl.signal).then((res) => {
       if (ctrl.signal.aborted || !isEpochCurrent(startEpoch)) return
       if (res.ok) {
-        const matched = res.value.declarations.find((d) => d.installationId === props.installationId) ?? null
+        setWebhookInventoryComplete(res.value.complete)
+        const matched = res.value.declarations.find((d) => d.installationId === effectiveInstallationId) ?? null
         setWebhookInventory(matched)
+        if (matched === null) {
+          setWebhookInventoryState('error')
+          setWebhookInventoryError(
+            res.value.complete
+              ? `선언 "${effectiveInstallationId}" 의 Webhook 상태를 서버 목록에서 찾지 못했습니다.`
+              : `일부 Add-on 선언 파일을 읽지 못해 "${effectiveInstallationId}" 의 Webhook 상태를 확인할 수 없습니다.`,
+          )
+          return
+        }
         setWebhookInventoryState('ready')
         setWebhookInventoryError(null)
         return
       }
       if (res.error.kind === 'aborted' || res.error.kind === 'epoch_stale') return
       setWebhookInventory(null)
+      setWebhookInventoryComplete(true)
       if (res.error.status === 404) {
         setWebhookInventoryState('legacy')
         setWebhookInventoryError(null)
@@ -404,14 +418,29 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
       }
     })
     return () => { ctrl.abort() }
-  }, [showWebhooks, props.installationId, seenRevision, props.lateSaves, webhookReloadSeq])
+  }, [showWebhooks, effectiveInstallationId, seenRevision, props.lateSaves, webhookReloadSeq])
 
-  const editDeclarationStructured = async (change: DeclarationEditChange): Promise<boolean> => {
+  const editDeclarationStructured = async (
+    change: DeclarationEditChange,
+    expectedSourceRevision: string | null = null,
+  ): Promise<boolean> => {
     let saved = false
     await during(async () => {
       const document = await fetchDocument('edit')
       if (document === null) return
       follow(document)
+      if (
+        (change.kind === 'replace_webhook' || change.kind === 'remove_webhook')
+        && expectedSourceRevision !== null
+        && document.sourceRevision !== expectedSourceRevision
+      ) {
+        setWebhookReloadSeq((n) => n + 1)
+        setNotice({
+          tone: 'err',
+          text: `파일이 그사이 바뀌어서 Webhook ${change.webhookId} 를 고치지 않았어요. 바뀐 내용을 확인하고 다시 눌러 주세요.`,
+        })
+        return
+      }
       const edited = await requestEditedText(document.sourceText, change)
       if (!edited.ok) {
         if (edited.error.stale) return
@@ -464,11 +493,12 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
       ${!open && seen && showWebhooks && html`
         <${AddonWebhooksPanel}
           fileName=${seen.document.fileName}
-          installationId=${props.installationId ?? seen.document.installationId ?? null}
+          installationId=${effectiveInstallationId}
           runId=${runNow}
           ports=${ports ?? null}
           inventory=${webhookInventory}
           inventoryState=${webhookInventoryState}
+          inventoryComplete=${webhookInventoryComplete}
           inventoryError=${webhookInventoryError}
           lockedReason=${inputsLocked}
           onEditDeclaration=${editDeclarationStructured}

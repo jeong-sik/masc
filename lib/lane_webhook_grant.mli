@@ -13,6 +13,10 @@ type grant_status =
 val inspect : base_path:string -> declaration:Lane_addon_config.declaration ->
   connection:Lane_webhook_config.t -> grant_status
 (** Read-only status of a personal Keeper webhook approval. Never returns key bytes. *)
+val ensure_parent_directory : string -> (unit, error) result
+(** Ensure a workspace parent directory outside the private secrets root (such
+    as [.masc]) exists as a directory without enforcing the secrets-only
+    [0o022] permission mask. *)
 val ensure_directory : string -> (unit, error) result
 (** Ensure an owner-only, non-group/world-writable directory exists (0o700 on create). *)
 val principal_json : string -> (Yojson.Safe.t, string) result

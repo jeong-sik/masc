@@ -1395,7 +1395,7 @@ body[data-resizing="row"] {
 }
 .rack-webhooks li + li { border-top: 1px solid var(--line-2); }
 .rack-webhooks ul:not(.rack-wh-list) li > :first-child { color: var(--info-fg); }
-.rack-webhooks ul:not(.rack-wh-list) li > :last-child { text-align: end; }
+.rack-webhooks ul:not(.rack-wh-list) li > :nth-child(3) { text-align: end; }
 .rack-webhooks bdi { color: var(--fg-1); }
 .rack-wh-fallback-sub { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1); font-size: var(--fs-11); color: var(--fg-3); }
 .rack-wh-item { display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-2); }

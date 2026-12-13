@@ -58,24 +58,51 @@ export function KeeperWebhooksCard(props: KeeperWebhooksCardProps) {
 
   const abortRef = useRef<AbortController | null>(null)
   const mountedRef = useRef(true)
+  const activeKeeperRef = useRef(keeperName)
+  const canManageRef = useRef(canManage)
+  const submitGenRef = useRef(0)
+  activeKeeperRef.current = keeperName
+  canManageRef.current = canManage
 
-  const closeKeyDrawer = () => {
+  const closeKeyDrawer = useCallback(() => {
     setActiveKey(null)
     setKeyInput('')
     setKeyVisible(false)
     setKeyGenerated(false)
     setKeyError(null)
-  }
+  }, [])
 
-  const load = useCallback(async () => {
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      submitGenRef.current += 1
+      abortRef.current?.abort()
+    }
+  }, [])
+
+  const load = useCallback(async (options?: { readonly reset?: boolean }) => {
     if (!canManage) return
     abortRef.current?.abort()
     const ctrl = new AbortController()
     abortRef.current = ctrl
+    const targetKeeper = keeperName
     const startEpoch = currentSessionEpoch()
-    setState((cur) => cur === 'ready' ? 'ready' : 'loading')
-    const res = await fetchKeeperWebhooks(keeperName, ctrl.signal)
-    if (!mountedRef.current || ctrl.signal.aborted || !isEpochCurrent(startEpoch)) return
+    if (options?.reset) {
+      setPayload(null)
+      setErrorMsg(null)
+      setState('loading')
+    } else {
+      setState((cur) => cur === 'ready' ? 'ready' : 'loading')
+    }
+    const res = await fetchKeeperWebhooks(targetKeeper, ctrl.signal)
+    if (
+      !mountedRef.current
+      || ctrl.signal.aborted
+      || activeKeeperRef.current !== targetKeeper
+      || !canManageRef.current
+      || !isEpochCurrent(startEpoch)
+    ) return
     if (res.ok) {
       setPayload(res.value)
       setState('ready')
@@ -97,20 +124,33 @@ export function KeeperWebhooksCard(props: KeeperWebhooksCardProps) {
   }, [keeperName, canManage])
 
   useEffect(() => {
-    mountedRef.current = true
+    submitGenRef.current += 1
+    abortRef.current?.abort()
     closeKeyDrawer()
+    setKeyBusy(false)
+    setPayload(null)
+    setErrorMsg(null)
     if (!canManage) {
-      setPayload(null)
       setState('idle')
-      setErrorMsg(null)
-      return () => { mountedRef.current = false }
+      return
     }
-    void load()
+    void load({ reset: true })
     return () => {
-      mountedRef.current = false
       abortRef.current?.abort()
     }
-  }, [keeperName, canManage, load])
+  }, [keeperName, canManage, load, closeKeyDrawer])
+
+  useEffect(() => {
+    if (activeKey === null) return
+    const activeConn = payload?.connections.find((c) => `${c.installationId}:${c.bindingId}` === activeKey)
+    const canApproveActive = activeConn !== undefined
+      && activeConn.canProvision
+      && activeConn.enabled
+      && activeConn.operatorAuthority
+    if (!canApproveActive) {
+      closeKeyDrawer()
+    }
+  }, [activeKey, payload, closeKeyDrawer])
 
   if (!canManage) return null
 
@@ -125,25 +165,38 @@ export function KeeperWebhooksCard(props: KeeperWebhooksCardProps) {
       setKeyError(validationErr)
       return
     }
+    const targetKeeper = keeperName
+    const startEpoch = currentSessionEpoch()
+    const gen = ++submitGenRef.current
     setKeyBusy(true)
     setKeyError(null)
+    const isStillCurrent = () =>
+      mountedRef.current
+      && activeKeeperRef.current === targetKeeper
+      && canManageRef.current
+      && submitGenRef.current === gen
+      && isEpochCurrent(startEpoch)
     try {
-      const res = await provisionKeeperWebhookKey(keeperName, {
+      const res = await provisionKeeperWebhookKey(targetKeeper, {
         installationId: conn.installationId,
         bindingId: conn.bindingId,
         expectedSourceRevision: conn.sourceRevision,
         key: keyInput,
       })
-      if (!mountedRef.current) return
+      if (!isStillCurrent()) return
       if (!res.ok) {
+        if (res.error.kind === 'aborted' || res.error.kind === 'epoch_stale') return
         setKeyError(res.error.message)
+        if (res.error.kind === 'conflict_cas' || res.error.status === 409) {
+          void load()
+        }
         return
       }
       closeKeyDrawer()
-      pushShellToast(`Keeper ${keeperName}의 Webhook "${conn.bindingId}" 서명 키를 승인했습니다.`, 'success')
+      pushShellToast(`Keeper ${targetKeeper}의 Webhook "${conn.bindingId}" 서명 키를 승인했습니다.`, 'success')
       void load()
     } finally {
-      if (mountedRef.current) setKeyBusy(false)
+      if (mountedRef.current && submitGenRef.current === gen) setKeyBusy(false)
     }
   }
 
@@ -158,10 +211,10 @@ export function KeeperWebhooksCard(props: KeeperWebhooksCardProps) {
             : html`<span className="rack-wh-pill" data-tone="err">승인 필요 ${unreadyCount}</span>`)}
         </h3>
         <${RefreshButton}
-          size="sm"
+          targetLabel="Webhook 자격 증명"
           label="새로고침"
-          loading=${state === 'loading'}
-          onClick=${() => void load()}
+          reading=${state === 'loading'}
+          onRefresh=${load}
         />
       </div>
 
@@ -256,7 +309,8 @@ export function KeeperWebhooksCard(props: KeeperWebhooksCardProps) {
                       <button
                         type="button"
                         className=${conn.credentialStatus === 'ready' ? 'btn-ghost' : 'btn-primary'}
-                        data-testid=${`keeper-webhook-approve-${conn.bindingId}`}
+                        data-testid=${`keeper-webhook-approve-${rowKey}`}
+                        disabled=${keyBusy}
                         onClick=${() => {
                           if (isOpen) closeKeyDrawer()
                           else {
@@ -275,10 +329,10 @@ export function KeeperWebhooksCard(props: KeeperWebhooksCardProps) {
                     >선언 보기</a>
                   </div>
 
-                  ${isOpen && html`
+                  ${isOpen && canApproveNow && html`
                     <form
                       className="rack-wh-key-drawer"
-                      data-testid=${`keeper-webhook-form-${conn.bindingId}`}
+                      data-testid=${`keeper-webhook-form-${rowKey}`}
                       onSubmit=${(event: SyntheticEvent) => void handleSubmitKey(conn, event)}
                     >
                       <div className="rack-wh-key-head">
@@ -332,7 +386,7 @@ export function KeeperWebhooksCard(props: KeeperWebhooksCardProps) {
                         <button
                           type="submit"
                           className="btn-primary"
-                          data-testid=${`keeper-webhook-submit-${conn.bindingId}`}
+                          data-testid=${`keeper-webhook-submit-${rowKey}`}
                           disabled=${keyBusy || keyInput === '' || keyValidation !== null}
                         >${keyBusy ? '승인 중...' : '키 저장 및 승인'}</button>
                       </div>

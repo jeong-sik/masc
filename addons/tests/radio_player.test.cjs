@@ -142,6 +142,36 @@ test("restoring sound retries only the blocked stage video at the current live p
   }
 });
 
+test("a late stage pause can request Hear and retry once at the current live time", async () => {
+  for (const [action, event] of [["hear", "paused"], ["mute", "ended"], ["volume", "paused"]]) {
+    const { radio, video, elements, advance } = receiver();
+    const at = elapsed => ({ state: "live", playing: null, stage: stage(elapsed) });
+    video.readyState = 4;
+    radio.sync(at(3));
+    await flush();
+    if (action === "mute") radio.toggleMute();
+    if (action === "volume") radio.setVolume(0);
+    radio.onVisible();
+    // The tab can suspend the video after visibilitychange, before /on-air.
+    video[event] = true;
+    video.play = async () => { throw new Error("blocked"); };
+    radio.sync(at(28));
+    await flush();
+    assert.equal(elements.hear.hidden, action !== "hear", action);
+    advance(3);
+    video[event] = false;
+    video.play = media().play;
+    if (action === "hear") radio.unmuteNow();
+    if (action === "mute") radio.toggleMute();
+    if (action === "volume") radio.setVolume(55);
+    await flush();
+    radio.sync(at(31));
+    assert.deepEqual(video.plays, [3, 31], action);
+    assert.equal(elements.hear.hidden, true);
+    radio.stop();
+  }
+});
+
 test("a late rejection from an earlier load of the same video cannot request a tap", async () => {
   const { radio, video, elements } = receiver();
   const state = { state: "live", playing: null, stage: stage(5) };

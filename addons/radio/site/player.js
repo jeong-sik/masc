@@ -2267,7 +2267,9 @@
         if (directAudioPlaying && seg?.id === activeSegId
             && !catchUpMedia(directAudio, playbackClock(seg), directAudio.loop)) stopDirectAudio();
         if (vaultPlaying && stage?.id === activeStageVideo?.id
-            && !catchUpMedia(vaultVideo, playbackClock(stage))) stopVaultVideo();
+            && (vaultVideo.paused || vaultVideo.ended || !catchUpMedia(vaultVideo, playbackClock(stage)))) {
+          stopVaultVideo();
+        }
       }
       if (fresh && (awaitingFirstSnapshot || document.visibilityState === "hidden")) {
         // A plain embedded card has no live seek. Do not automatically start

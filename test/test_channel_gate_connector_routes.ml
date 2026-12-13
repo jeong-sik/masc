@@ -1261,6 +1261,7 @@ let test_slack_enabled_route_persists_bool_and_hot_toggles () =
         with_env "SLACK_APP_TOKEN" None (fun () ->
           with_env "SLACK_BOT_TOKEN" None (fun () ->
             Channel_gate_connector.register (module Channel_gate_slack_state);
+            Config_dir_resolver.reset ();
             let runtime_path =
               Config_dir_resolver.runtime_toml_path_for_base_path ~base_path:dir
             in
@@ -1277,6 +1278,7 @@ let test_slack_enabled_route_persists_bool_and_hot_toggles () =
                 Runtime_params.clear ~base_path:dir Connector_trigger_params.discord;
                 Channel_gate_slack_state.clear_startup_error ();
                 Slack_apps.set_keeper_apps ~folder_problems:[] [];
+                Config_dir_resolver.reset ();
                 init_runtime_default_for_tests ())
               (fun () ->
                 let clock = Eio.Stdenv.clock env in
@@ -1330,6 +1332,26 @@ let test_slack_enabled_route_persists_bool_and_hot_toggles () =
                      fail "expected runtime.toml [slack] enabled = false");
                   check bool "status_json enabled=false" false
                     (Channel_gate_slack_state.status_json () |> U.member "enabled" |> U.to_bool);
+                  (* Concurrent reload_keeper_app while disabled must fail without reviving
+                     a phantom Closed Gateway_unavailable entry in Slack_apps. *)
+                  check bool "reload_keeper_app rejected while Slack is disabled" true
+                    (Result.is_error
+                       (Server_slack_in_process_gateway.reload_keeper_app ~state
+                          ~keeper_name:"sol" ~app_token:"xapp-1-disabled-race"
+                          ~bot_token:("xoxb-" ^ "disabled-race")));
+                  check bool "disabled reload_keeper_app leaves no phantom Slack_apps entry" true
+                    (Option.is_none (Slack_apps.keeper_app ~keeper_name:"sol"));
+                  (* Poll lane short-circuits while hot-disabled without touching cursor disk state. *)
+                  check bool "poll lane observes disabled connector state" false
+                    (Server_slack_poll_lane.For_testing.is_connector_enabled ());
+                  Server_slack_poll_lane.For_testing.poll_cycle ~clock
+                    ~token:("xoxb-" ^ "disabled-poll-unused") ~bot_user_id:(Some "U_BOT")
+                    ~base_dir:dir ~capacity:10 ();
+                  check bool "disabled poll_cycle writes no poll-cursor.json" false
+                    (Sys.file_exists
+                       (Filename.concat
+                          (Common.connector_state_dir_of_base ~base_path:dir Common.Connector_slack)
+                          "poll-cursor.json"));
                   (* config/patch hot-syncs slack.trigger_policy and discord.trigger_policy *)
                   let config = Mcp_server.workspace_config state in
                   let current_sha =

@@ -89,6 +89,39 @@ let load_trigger_policy_from_toml ~path = Policy_load.load_from_toml ~path
    this key. A missing file, a missing key and a blank value all mean unset. *)
 let resolved_trigger_policy () = Policy_load.resolve ()
 
+let resolved_trigger_policy_for_base_path ~base_path =
+  let path = Config_dir_resolver.runtime_toml_path_for_base_path ~base_path in
+  match load_trigger_policy_from_toml ~path with
+  | Error _ as error -> error
+  | Ok (Trigger_policy_loaded policy) -> Ok policy
+  | Ok (Runtime_toml_missing | Trigger_policy_missing) -> Ok default_trigger_policy
+;;
+
+let trigger_policy_sync_mu = Eio.Mutex.create ()
+let last_slack_policy_commit_order : Runtime.config_commit_order option ref = ref None
+
+let with_trigger_policy_sync_lock f =
+  if Eio_guard.is_eio_fiber () then Eio.Mutex.use_ro trigger_policy_sync_mu f else f ()
+;;
+
+let apply_trigger_policy ?commit_order ?clear_override_for_base_path ?actor policy =
+  with_trigger_policy_sync_lock (fun () ->
+    let superseded =
+      match commit_order, !last_slack_policy_commit_order with
+      | Some order, Some prev -> Runtime.compare_config_commit_order order prev < 0
+      | Some _, None | None, (Some _ | None) -> false
+    in
+    if not superseded then (
+      (match commit_order with
+       | Some order -> last_slack_policy_commit_order := Some order
+       | None -> ());
+      Connector_trigger_params.set_slack_configured policy;
+      match clear_override_for_base_path with
+      | Some base_path ->
+        Runtime_params.clear ~base_path ?actor Connector_trigger_params.slack
+      | None -> ()))
+;;
+
 (* What the gateway judges by right now: the operator's override when the
    params surface holds one, otherwise what runtime.toml said at boot. Read
    per step by the client, so a change lands on the next message. *)
@@ -2283,31 +2316,36 @@ let reload_keeper_app ~state ~keeper_name ~app_token ~bot_token =
      updating [Slack_apps] and spawning the replacement fiber. *)
   Eio_context.run_on_owner_domain (fun () ->
     with_lifecycle_lock (fun () ->
-      stop_keeper_controller ~keeper_name;
-      let current = Stdlib.Mutex.protect controller_mu (fun () -> !supervisor_state) in
-      match current with
-      | Running sup when Option.is_none (Eio.Switch.get_error sup.sw) ->
-        Slack_apps.upsert_keeper_app ~keeper_name (Slack_apps.Starting { bot_token });
-        let gateway_base_path = (Mcp_server.workspace_config state).Workspace.base_path in
-        start_supervised_keeper_gateway { sup with state; gateway_base_path }
-          (keeper_name, { Server_slack_keeper_apps.app_token; bot_token });
-        Ok ()
-      | Never_started ->
-        Slack_apps.upsert_keeper_app ~keeper_name (Slack_apps.Starting { bot_token });
-        Log.Server.info
-          "Slack app of keeper=%s updated in state without an active gateway supervisor"
-          keeper_name;
-        Ok ()
-      | Running _ | Stopped ->
-        Slack_apps.upsert_keeper_app ~keeper_name (Slack_apps.Starting { bot_token });
-        Slack_apps.set_connection (Slack_app.Keeper_app { keeper_name })
-          (Gw.Failed Slack_app.Gateway_unavailable);
-        Log.Server.error
-          "Slack app of keeper=%s saved, but gateway supervisor is stopped or unavailable"
-          keeper_name;
-        Error
-          "Slack gateway supervisor is unavailable; app configuration was saved \
-           but its live socket could not be started"))
+      match Env_config_slack.unavailable_reason () with
+      | Some reason ->
+        stop_keeper_controller ~keeper_name;
+        Error reason
+      | None ->
+        stop_keeper_controller ~keeper_name;
+        let current = Stdlib.Mutex.protect controller_mu (fun () -> !supervisor_state) in
+        match current with
+        | Running sup when Option.is_none (Eio.Switch.get_error sup.sw) ->
+          Slack_apps.upsert_keeper_app ~keeper_name (Slack_apps.Starting { bot_token });
+          let gateway_base_path = (Mcp_server.workspace_config state).Workspace.base_path in
+          start_supervised_keeper_gateway { sup with state; gateway_base_path }
+            (keeper_name, { Server_slack_keeper_apps.app_token; bot_token });
+          Ok ()
+        | Never_started ->
+          Slack_apps.upsert_keeper_app ~keeper_name (Slack_apps.Starting { bot_token });
+          Log.Server.info
+            "Slack app of keeper=%s updated in state without an active gateway supervisor"
+            keeper_name;
+          Ok ()
+        | Running _ | Stopped ->
+          Slack_apps.upsert_keeper_app ~keeper_name (Slack_apps.Starting { bot_token });
+          Slack_apps.set_connection (Slack_app.Keeper_app { keeper_name })
+            (Gw.Failed Slack_app.Gateway_unavailable);
+          Log.Server.error
+            "Slack app of keeper=%s saved, but gateway supervisor is stopped or unavailable"
+            keeper_name;
+          Error
+            "Slack gateway supervisor is unavailable; app configuration was saved \
+             but its live socket could not be started"))
 
 let stop_keeper_app ~keeper_name =
   Eio_context.run_on_owner_domain (fun () ->
@@ -2519,7 +2557,8 @@ let set_enabled ?commit_order ~enabled () =
             Gate_connector_announce.changed ~connector_id:Gate_connector_announce.slack;
             Error "Slack gateway host switch is shutting down"
           | Some host -> (
-            match resolved_trigger_policy () with
+            let base_path = (Mcp_server.workspace_config host.state).Workspace.base_path in
+            match resolved_trigger_policy_for_base_path ~base_path with
             | Error error ->
               let detail = trigger_policy_load_error_to_string error in
               State.record_startup_error detail;
@@ -2529,7 +2568,7 @@ let set_enabled ?commit_order ~enabled () =
                 detail;
               Error detail
             | Ok configured ->
-              Connector_trigger_params.set_slack_configured configured;
+              apply_trigger_policy ?commit_order configured;
               State.clear_startup_error ();
               let already_running =
                 Stdlib.Mutex.protect controller_mu (fun () ->
@@ -2584,7 +2623,8 @@ let start_gateways ~sw ~env ~state =
     let host = { sw; env; state; clock; context_cache; ingress = None } in
     Stdlib.Mutex.protect controller_mu (fun () -> host_runtime_ref := Some host);
     Eio.Switch.on_release sw (fun () -> release_host_runtime host);
-    match resolved_trigger_policy () with
+    let base_path = (Mcp_server.workspace_config state).Workspace.base_path in
+    match resolved_trigger_policy_for_base_path ~base_path with
     | Error error ->
       let detail = trigger_policy_load_error_to_string error in
       Stdlib.Mutex.protect controller_mu (fun () -> supervisor_state := Stopped);
@@ -2599,7 +2639,7 @@ let start_gateways ~sw ~env ~state =
          must not substitute a baseline for the operator's configured policy.
          Once for every app: the policy is not per app (RFC
          a-keeper-has-its-own-slack-app §3.3). *)
-      Connector_trigger_params.set_slack_configured configured;
+      apply_trigger_policy configured;
       State.clear_startup_error ();
       match Env_config_slack.connector_state () with
       | Invalid_configuration detail ->

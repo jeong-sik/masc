@@ -70,6 +70,19 @@ module For_testing : sig
   (** The real per-channel cycle with injected I/O. Every successful page is
       checkpointed; a completed window is checkpointed before publication. *)
 
+  val is_connector_enabled : unit -> bool
+  (** Whether the Slack connector is currently enabled for live polling. *)
+
+  val poll_cycle :
+    clock:_ Eio.Time.clock ->
+    token:string ->
+    bot_user_id:string option ->
+    base_dir:string ->
+    capacity:int ->
+    unit ->
+    unit
+  (** Single poll cycle exposed for testing disabled short-circuiting. *)
+
 end
 
 val start :

@@ -609,6 +609,15 @@ let test_connector_runtime_schema_validation_and_hot_sync () =
          Alcotest.(check bool) "classify slack.poll_interval_sec Restart_required" true
            (Candle_cfg_api.classify_runtime_key_reload_scope "slack.poll_interval_sec"
             = Candle_cfg_api.Restart_required);
+         Alcotest.(check bool) "non-canonical slack.trigger-policy is Restart_required" true
+           (Candle_cfg_api.classify_runtime_key_reload_scope "slack.trigger-policy"
+            = Candle_cfg_api.Restart_required);
+         Alcotest.(check bool) "non-canonical Slack.ENABLED is Restart_required" true
+           (Candle_cfg_api.classify_runtime_key_reload_scope "Slack.ENABLED"
+            = Candle_cfg_api.Restart_required);
+         Alcotest.(check bool) "non-canonical Discord.trigger_policy is Restart_required" true
+           (Candle_cfg_api.classify_runtime_key_reload_scope "Discord.trigger_policy"
+            = Candle_cfg_api.Restart_required);
          let assert_patch_rejected label expected_needle ops =
            let req : Wc.patch_request =
              { target = Wc.Target_runtime
@@ -664,6 +673,31 @@ let test_connector_runtime_schema_validation_and_hot_sync () =
            | Error msg -> Alcotest.fail ("decode_patch_response failed: " ^ msg)
          in
          Alcotest.(check bool) "live Env_config_slack flipped to Disabled" true
+           (Env_config_slack.connector_state () = Env_config_slack.Disabled);
+         let noncanonical_req : Wc.patch_request =
+           { target = Wc.Target_runtime
+           ; keeper_name = None
+           ; dry_run = false
+           ; expected_sha256 = Some next_sha
+           ; ops = [ Wc.Set_bool { table = "Slack"; key = "ENABLED"; value = false } ]
+           }
+         in
+         let next_sha =
+           let res =
+             Candle_cfg_api.config_patch_json
+               ~config ~actor:"tui-test" ~caller:None
+               ~body_str:(Yojson.Safe.to_string (Wc.encode_patch_request noncanonical_req))
+               ()
+             |> ok_or_fail "POST /api/v1/config/patch (Slack.ENABLED non-canonical)"
+           in
+           match Wc.decode_patch_response res with
+           | Ok pr ->
+             Alcotest.(check bool) "non-canonical Slack.ENABLED stays Restart_required" true
+               (pr.reload_scope = Wc.Restart_required);
+             pr.new_sha256
+           | Error msg -> Alcotest.fail ("decode_patch_response failed: " ^ msg)
+         in
+         Alcotest.(check bool) "non-canonical Slack.ENABLED does not re-enable live Slack" true
            (Env_config_slack.connector_state () = Env_config_slack.Disabled);
          let enable_req : Wc.patch_request =
            { target = Wc.Target_runtime

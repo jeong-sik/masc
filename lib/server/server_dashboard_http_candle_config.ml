@@ -1264,17 +1264,21 @@ let classify_runtime_key_reload_scope ?known_provider_ids (full_key : string) : 
       | None -> false
     in
     (* Only sections actually republished into [Runtime]'s materialized state
-       by [Runtime.commit_config_text_locked] ([set_loaded]) — plus connector
-       keys synced live after [Target_runtime] patch commit — qualify as
-       [Hot_reload]; every other section defaults to [Restart_required]. *)
+       by [Runtime.commit_config_text_locked] ([set_loaded]) — plus exact
+       canonical connector keys synced live after [Target_runtime] patch
+       commit — qualify as [Hot_reload]; every other section defaults to
+       [Restart_required]. *)
+    let segs_exact = List.map String.trim segs in
     let is_hot_reload_section =
       match segs_norm with
       | ("providers" | "models" | "runtime" | "media_readers"
         | "browser" | "machines" | "typesafeai") :: _ -> true
       | "lsp" :: "servers" :: _ -> true
-      | [ "slack"; ("enabled" | "trigger_policy") ] -> true
-      | [ "discord"; "trigger_policy" ] -> true
-      | _ -> is_known_provider_binding
+      | _ ->
+        (match segs_exact with
+         | [ "slack"; ("enabled" | "trigger_policy") ] -> true
+         | [ "discord"; "trigger_policy" ] -> true
+         | _ -> is_known_provider_binding)
     in
     if is_hot_reload_section
     then Hot_reload
@@ -2870,16 +2874,15 @@ let validate_patched_group ~config ~id ~after_text =
                  "cannot verify [group].goals: %s"
                  (Goal_store.unavailable_to_string err))))
 
-let normalized_op_segments = function
+let exact_op_segments = function
   | Op_set { table; key; _ } | Op_remove { table; key } ->
     let full_key = if String.equal table "" then key else table ^ "." ^ key in
     split_dotted_key_segments full_key
-    |> List.map (fun s ->
-      normalize_key_separators (String.lowercase_ascii (String.trim (strip_toml_quotes s))))
+    |> List.map (fun s -> String.trim (strip_toml_quotes s))
 ;;
 
 let ops_touch_runtime_key ~ops target_segs =
-  List.exists (fun op -> normalized_op_segments op = target_segs) ops
+  List.exists (fun op -> exact_op_segments op = target_segs) ops
 ;;
 
 let validate_connector_runtime_ops ~ops toml =
@@ -2954,7 +2957,6 @@ let validate_connector_runtime_ops ~ops toml =
 ;;
 
 let connector_policy_sync_mu = Eio.Mutex.create ()
-let last_slack_policy_commit_order : Runtime.config_commit_order option ref = ref None
 let last_discord_policy_commit_order : Runtime.config_commit_order option ref = ref None
 
 let with_connector_policy_sync_lock f =
@@ -2996,17 +2998,8 @@ let sync_runtime_connector_hot_reload ~base_path ~actor ~ops ~commit_order commi
         in
         Option.iter
           (fun parsed ->
-             with_connector_policy_sync_lock (fun () ->
-               let superseded =
-                 match !last_slack_policy_commit_order with
-                 | Some prev -> Runtime.compare_config_commit_order commit_order prev < 0
-                 | None -> false
-               in
-               if not superseded
-               then (
-                 last_slack_policy_commit_order := Some commit_order;
-                 Connector_trigger_params.set_slack_configured parsed;
-                 Runtime_params.clear ~base_path ~actor Connector_trigger_params.slack)))
+             Server_slack_in_process_gateway.apply_trigger_policy
+               ~commit_order ~clear_override_for_base_path:base_path ~actor parsed)
           policy);
       if touched_discord_policy
       then (

@@ -329,9 +329,10 @@ export function SimpleConnectorSection({
         `/api/v1/gate/connector/bind?name=${encodeURIComponent(startConnectorId)}`,
         body,
       )
+      if (!isEpochCurrent(startEpoch)) return
+      if (res.ok) onMutated()
       if (
         !mountedRef.current
-        || !isEpochCurrent(startEpoch)
         || activeConnectorRef.current !== startConnectorId
         || mutationGenRef.current !== gen
       ) {
@@ -346,7 +347,6 @@ export function SimpleConnectorSection({
         `${startDisplayName} 대화방 ${submittedChannel} → ${submittedKeeper} 연결을 추가했습니다.`,
         'success',
       )
-      onMutated()
     } finally {
       if (
         mountedRef.current
@@ -376,9 +376,10 @@ export function SimpleConnectorSection({
         `/api/v1/gate/connector/unbind?name=${encodeURIComponent(startConnectorId)}`,
         unbindRequestBody(binding),
       )
+      if (!isEpochCurrent(startEpoch)) return
+      if (res.ok) onMutated()
       if (
         !mountedRef.current
-        || !isEpochCurrent(startEpoch)
         || activeConnectorRef.current !== startConnectorId
         || mutationGenRef.current !== gen
       ) {
@@ -392,7 +393,6 @@ export function SimpleConnectorSection({
         `${startDisplayName} 대화방 ${binding.channel_id} 연결을 해제했습니다.`,
         'success',
       )
-      onMutated()
     } finally {
       if (
         mountedRef.current

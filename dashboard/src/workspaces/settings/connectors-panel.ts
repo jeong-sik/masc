@@ -101,22 +101,27 @@ function summarizeConnectorTile(id: string, row: GateConnectorRow | null): Conne
   }
 
   if (row.connector_id === 'discord') {
+    // Gateway connectivity does not imply that the connector can read its targets.
+    if (row.bindings.kind === 'unreadable') {
+      return { id, displayName, tone: 'warn', meta: '연결 목록 확인 필요', row }
+    }
+    if (row.status === 'stale' || (row.status === 'offline' && row.connected)) {
+      const meta = row.status === 'stale' ? '응답 지연' : '연결 확인 필요'
+      return { id, displayName, tone: 'warn', meta, row }
+    }
     const guildCount = row.gateway?.directory?.guild_count ?? 0
-    const targetCount = row.targets !== null
-      ? row.targets.length
-      : row.bindings.kind === 'read'
-        ? row.bindings.rows.length
-        : 0
-    const tone: ConnectorDotTone = row.connected
+    const targetCount = row.targets?.length ?? row.bindings.rows.length
+    const isConnected = row.status === 'connected'
+    const tone: ConnectorDotTone = isConnected
       ? 'ok'
       : row.gateway?.bot_token_present || row.error.trim()
         ? 'warn'
         : 'idle'
 
     let meta: string
-    if (row.connected && guildCount > 0) {
+    if (isConnected && guildCount > 0) {
       meta = `서버 ${guildCount}곳 · 연결 ${targetCount}개`
-    } else if (row.connected) {
+    } else if (isConnected) {
       meta = `연결됨 · 연결 ${targetCount}개`
     } else if (row.gateway && !row.gateway.bot_token_present) {
       meta = '봇 토큰 미설정'
@@ -350,8 +355,9 @@ export function ConnectorsPanel({
   }
 
   const handleMutated = useCallback(() => {
+    // A successful write can outlive its editor or the entire panel.
     resourceCache.invalidateTopics(['gate_connector_changed'])
-    void loadConnectors({ bumpNonce: true })
+    if (mountedRef.current) void loadConnectors({ bumpNonce: true })
   }, [loadConnectors])
 
   const connectedCount = tiles.filter((tile) => tile.tone === 'ok').length

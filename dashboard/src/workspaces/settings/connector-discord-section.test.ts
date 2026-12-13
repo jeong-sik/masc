@@ -818,10 +818,9 @@ describe('SimpleConnectorSection', () => {
     )
     fireEvent.change(view.getByTestId('simple-channel-id-input'), { target: { value: '-100222' } })
 
-    // Resolve stale Request #1: must not wipe new draft or trigger onMutated.
-    resolveFirst(jsonResponse({ ok: true }))
-    await new Promise((r) => setTimeout(r, 20))
-    expect(onMutated).not.toHaveBeenCalled()
+    // The completed write refreshes shared data without resetting the new draft.
+    await act(async () => { resolveFirst(jsonResponse({ ok: true })) })
+    expect(onMutated).toHaveBeenCalledTimes(1)
     expect((view.getByTestId('simple-channel-id-input') as HTMLInputElement).value).toBe('-100222')
   })
 

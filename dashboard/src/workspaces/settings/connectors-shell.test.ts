@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests, resourceCache } from '../../core'
 import { html } from '../../lib/html'
@@ -12,7 +12,7 @@ import {
   resolveRoute,
 } from '../../routes/router'
 import { buildPaletteCommands } from '../../shell/command-palette'
-import { resetShellStateForTests } from '../../shell/shell-state'
+import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { makePlayerSession, makeSignedInSession, makeSignedOutSession } from '../../test-support/auth-session'
 import {
   fetchConnectorAuditApi,
@@ -529,6 +529,8 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     authSession.value = makeSignedInSession({ role: 'admin', csrfToken: 'csrf-admin' })
     resetRouterForTests('/settings/connectors?connector=telegram')
     const invalidateSpy = vi.spyOn(resourceCache, 'invalidateTopics')
+    let finishUnbind!: () => void
+    let bound = true
 
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
@@ -543,7 +545,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
               connected: true,
               error: '',
               binding_store_read_ok: true,
-              configured_bindings: [{ channel_id: '-1001', keeper_name: 'sangsu' }],
+              configured_bindings: bound ? [{ channel_id: '-1001', keeper_name: 'sangsu' }] : [],
             },
             {
               connector_id: 'imessage',
@@ -565,7 +567,12 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
         return jsonResponse({ audit: [] })
       }
       if (url.startsWith('/api/v1/gate/connector/unbind')) {
-        return jsonResponse({ ok: true })
+        return new Promise<Response>((resolve) => {
+          finishUnbind = () => {
+            bound = false
+            resolve(jsonResponse({ ok: true }))
+          }
+        })
       }
       return jsonResponse({})
     }) as typeof fetch
@@ -594,13 +601,82 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     })
     expect(view.getByTestId('simple-setup-guide').hasAttribute('open')).toBe(false)
 
-    // Switch back to Telegram and unbind -> handleMutated must invalidate 'gate_connector_changed' topic.
+    // The write completes after a new Telegram editor has mounted.
     fireEvent.click(telegramTab)
-    const unbindBtn = await view.findByTestId('simple-unbind-btn')
-    fireEvent.click(unbindBtn)
-    await waitFor(() => {
-      expect(invalidateSpy).toHaveBeenCalledWith(['gate_connector_changed'])
-    })
-    invalidateSpy.mockRestore()
+    fireEvent.click(await view.findByTestId('simple-unbind-btn'))
+    fireEvent.click(imessageTab)
+    await view.findByTestId('connector-detail-imessage')
+    fireEvent.click(telegramTab)
+    const draft = await view.findByTestId('simple-channel-id-input')
+    fireEvent.change(draft, { target: { value: '-100222' } })
+    const notices = shellToasts.peek()
+    await act(async () => { finishUnbind() })
+    expect(invalidateSpy).toHaveBeenCalledWith(['gate_connector_changed'])
+    await waitFor(() => expect(view.queryByTestId('simple-unbind-btn')).toBeNull())
+    expect((view.getByTestId('simple-channel-id-input') as HTMLInputElement).value).toBe('-100222')
+    expect(shellToasts.peek()).toEqual(notices)
+  })
+
+  it.each([
+    ['offline', false, '연결 목록 확인 필요'],
+    ['connected', false, '연결 목록 확인 필요'],
+    ['offline', true, '연결 확인 필요'],
+    ['stale', true, '응답 지연'],
+    ['connected', true, '연결 0개'],
+  ] as const)('distinguishes Discord status %s and binding read %s from gateway connectivity', async (status, readable, summary) => {
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    resetRouterForTests('/settings/connectors?connector=discord')
+    const connectors = SAMPLE_CONNECTORS.map(row => row.connector_id === 'discord' ? {
+      ...row,
+      status,
+      binding_store_read_ok: readable,
+      binding_store_error: readable ? '' : 'unavailable',
+      configured_targets: [],
+    } : row)
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input) === '/api/v1/gate/connectors') return jsonResponse({ connectors })
+      return jsonResponse({ keepers: [], mappings: [], entries: [] })
+    }) as typeof fetch
+    const view = render(
+      html`<${SettingsWorkspace} subroute="connectors" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+    )
+    const gateway = await view.findByTestId('discord-gateway-pill')
+    expect(gateway.getAttribute('data-tone')).toBe('ok')
+    const tile = view.getByRole('tab', { name: /Discord/ })
+    const healthy = readable && status === 'connected'
+    expect(tile.querySelector('.conn-dot.ok') !== null).toBe(healthy)
+    expect(tile.textContent).toContain(summary)
+    if (!readable) expect(tile.textContent).not.toContain('0개')
+  })
+
+  it('invalidates shared data without reloading a closed panel after Discord unbinds', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin', csrfToken: 'csrf-admin' })
+    resetRouterForTests('/settings/connectors?connector=discord')
+    const invalidateSpy = vi.spyOn(resourceCache, 'invalidateTopics')
+    let finishUnbind!: (response: Response) => void
+    let reads = 0
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url === '/api/v1/gate/connectors') {
+        reads += 1
+        return jsonResponse({ connectors: SAMPLE_CONNECTORS })
+      }
+      if (url === '/api/v1/gate/connector/unbind?name=discord') {
+        return new Promise<Response>((resolve) => { finishUnbind = resolve })
+      }
+      return jsonResponse({ keepers: [], mappings: [], entries: [] })
+    }) as typeof fetch
+
+    const view = render(
+      html`<${SettingsWorkspace} subroute="connectors" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+    )
+    fireEvent.click((await view.findAllByTestId('discord-unbind-btn'))[0]!)
+    view.unmount()
+    const previousReads = reads
+    const notices = shellToasts.peek()
+    await act(async () => { finishUnbind(jsonResponse({ ok: true })) })
+    expect(invalidateSpy).toHaveBeenCalledWith(['gate_connector_changed'])
+    expect(reads).toBe(previousReads)
+    expect(shellToasts.peek()).toEqual(notices)
   })
 })

@@ -444,7 +444,9 @@ export function DiscordConnectorSection({
         `/api/v1/gate/connector/bind?name=${encodeURIComponent(DISCORD_CONNECTOR_ID)}`,
         body,
       )
-      if (!mountedRef.current || !isEpochCurrent(startEpoch) || mutationGenRef.current !== gen) return
+      if (!isEpochCurrent(startEpoch)) return
+      if (res.ok) onMutated()
+      if (!mountedRef.current || mutationGenRef.current !== gen) return
       if (!res.ok) {
         setMutationError(`Discord 연결 추가 실패: ${res.error.message}`)
         return
@@ -460,7 +462,6 @@ export function DiscordConnectorSection({
       setTriggerUserId('')
       setSearchQuery('')
       pushShellToast(`Discord ${label} → ${submittedKeeper} 연결을 추가했습니다.`, 'success')
-      onMutated()
     } finally {
       if (mountedRef.current && isEpochCurrent(startEpoch) && mutationGenRef.current === gen) {
         inFlightRef.current = false
@@ -483,13 +484,14 @@ export function DiscordConnectorSection({
         `/api/v1/gate/connector/unbind?name=${encodeURIComponent(DISCORD_CONNECTOR_ID)}`,
         unbindRequestBody(target),
       )
-      if (!mountedRef.current || !isEpochCurrent(startEpoch) || mutationGenRef.current !== gen) return
+      if (!isEpochCurrent(startEpoch)) return
+      if (res.ok) onMutated()
+      if (!mountedRef.current || mutationGenRef.current !== gen) return
       if (!res.ok) {
         setMutationError(`Discord 연결 해제 실패: ${res.error.message}`)
         return
       }
       pushShellToast(`Discord ${displayLabel} 연결을 해제했습니다.`, 'success')
-      onMutated()
     } finally {
       if (mountedRef.current && isEpochCurrent(startEpoch) && mutationGenRef.current === gen) {
         inFlightRef.current = false

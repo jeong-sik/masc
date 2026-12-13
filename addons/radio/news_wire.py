@@ -73,14 +73,20 @@ def sources_for_channel(sources: dict[str, tuple[str, ...]] | None, channel: str
 
 def selected_article(air, item: dict | None, now: float, *, allow_stored=False, commit=False) -> dict | None:
     """Project the remaining cross-post between syncs. Commit only inside a playout transaction."""
-    if not item or not (source := item.get("source")):
+    if not item or not item.get("source"):
         return item
-    selected = sources_for_channel(active_sources(air.config.data_dir), item["channel"])
+    return article_for_sources(air.store, item, now, active_sources(air.config.data_dir),
+                               allow_stored=allow_stored, commit=commit)
+
+
+def article_for_sources(store, item: dict, now: float, sources, *, allow_stored=False, commit=False) -> dict | None:
+    """Choose the edition of a wire lead using the selection read for this operation."""
+    selected = sources_for_channel(sources, item["channel"])
     # A new source check requires readable configuration. An existing
     # reservation can use its verified edition until its stored deadline.
     if selected is None and not allow_stored:
         return None
-    current = air.store.selected_feed(item["id"], source, selected, commit_at=now if commit else None)
+    current = store.selected_feed(item["id"], item["source"], selected, commit_at=now if commit else None)
     return {**item, "source": current} if current and now < current["expires_at"] else None
 
 

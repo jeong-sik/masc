@@ -669,6 +669,7 @@ type value =
   | Float of float
   | Bool of bool
   | String_list of string list
+  | Inline_table of (string * string) list
 
 (* The shortest spelling that reads back as the same float. [%.17g] round-trips
    every double but renders 0.1 as 0.10000000000000001, so precision climbs
@@ -709,6 +710,12 @@ let value_text = function
   | Float v -> float_text v
   | Bool v -> string_of_bool v
   | String_list vs -> "[" ^ String.concat ", " (List.map basic_string vs) ^ "]"
+  | Inline_table [] -> "{}"
+  | Inline_table pairs ->
+    "{ "
+    ^ String.concat ", "
+        (List.map (fun (k, v) -> render_key k ^ " = " ^ basic_string v) pairs)
+    ^ " }"
 ;;
 
 let value_line ~key ~value = render_key key ^ " = " ^ value_text value
@@ -932,7 +939,7 @@ let replace_or_append_value section_lines ~table ~headers ~key ~value =
      | opening :: rest ->
        let extra_lines, after = split_value ~opening rest in
        let line = match value with
-         | Bool _ | String _ | Int _ | Float _ | String_list _ ->
+         | Bool _ | String _ | Int _ | Float _ | String_list _ | Inline_table _ ->
            line ^ trailing_comment_of_span ~opening ~extra_lines
        in
        Ok (before @ (line :: after)))
@@ -1154,7 +1161,9 @@ let edit_nested_scalar content ~path ~key ~value =
     | Int x -> T.TomlInteger x
     | Float x -> T.TomlFloat x
     | Bool x -> T.TomlBoolean x
-    | String_list xs -> T.TomlArray (List.map (fun x -> T.TomlString x) xs)) value in
+    | String_list xs -> T.TomlArray (List.map (fun x -> T.TomlString x) xs)
+    | Inline_table pairs ->
+      T.TomlInlineTable (List.map (fun (k, v) -> k, T.TomlString v) pairs)) value in
   let rec set path node =
     let edit_fields fields =
       match path with
@@ -1506,7 +1515,14 @@ let append_table_array_entry lines ~segments ~path ~block =
 
 let inline_key_at_path lines ~segments =
   match List.rev segments with
-  | [] | [ _ ] -> false
+  | [] -> false
+  | [ key ] ->
+    let body =
+      match find_structural_index is_table_header lines with
+      | None -> lines
+      | Some next -> fst (split_at next lines)
+    in
+    Option.is_some (find_structural_index (has_key ~key) body)
   | key :: reversed_parent ->
     let parent = List.rev reversed_parent in
     let parent_header line =

@@ -51,6 +51,26 @@ val provision : config:Workspace.config -> caller:Keeper_access.caller -> keeper
   (unit, Lane_webhook_grant.error) result
 (** The private owner explicitly provisions one operator-marked connection.
     Refuses a different retained installation owner; does not attach a worker. *)
+val provision_installation : config:Workspace.config -> installation_id:string -> binding_id:string ->
+  expected_source_revision:string -> key:string -> (unit, Lane_webhook_grant.error) result
+(** Operator-only write of one [Installation]-identity signing key into the
+    owner-private [secrets/lane-webhooks/<id>/<binding>/<secret_name>] file
+    (0o600), verified against [expected_source_revision]. Refuses personal
+    [Keeper] connections. *)
+type credential_status =
+  | Status_ready
+  | Status_missing
+  | Status_needs_reapproval
+  | Status_invalid_key
+  | Status_identity_unavailable
+  | Status_operator_authority_required
+  | Status_declaration_disabled
+  | Status_storage_unavailable
+val credential_status_to_string : credential_status -> string
+val inspect_connection : base_path:string -> declaration:Lane_addon_config.declaration ->
+  Lane_webhook_config.t -> credential_status
+(** Read-only status of a declared webhook connection's signing credential.
+    Never exposes key bytes. *)
 val same_authority : connection -> connection -> (unit, error) result
 (** Includes installation/run, package and worker binding revision, connection
     direction/port/destination/principal/key reference and authenticated owner. *)

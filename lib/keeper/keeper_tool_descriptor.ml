@@ -2448,7 +2448,16 @@ let internal_descriptors : t list =
   ; masc_misc_descriptor "lane_observe" "masc_lane_observe" ~readonly:false
   ; masc_misc_descriptor ~ordinary_execution_mode:Concurrent "lane_slice" "masc_lane_slice" ~readonly:true
   ; masc_misc_descriptor "lane_detach" "masc_lane_detach" ~readonly:false
-  ; masc_misc_descriptor "lane_evidence" "masc_lane_evidence" ~readonly:false
+  ; (let descriptor = masc_misc_descriptor "lane_evidence" "masc_lane_evidence" ~readonly:false in
+     let readonly_of_input = function
+       | `Assoc fields ->
+           let non_null = List.filter (fun (_, v) -> v <> `Null) fields in
+           (match non_null with
+            | [ ("webhook_event_id", `String _) ] -> Some true
+            | _ -> Some false)
+       | _ -> Some false
+     in
+     { descriptor with policy = { descriptor.policy with readonly_of_input } })
   ; masc_misc_descriptor "candle_balance" "keeper_candle_balance" ~readonly:false
   ; masc_misc_descriptor ~ordinary_execution_mode:Concurrent "candle_catalog" "keeper_candle_catalog" ~readonly:true
   ; masc_misc_descriptor "candle_purchase" "keeper_candle_purchase" ~readonly:false

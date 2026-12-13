@@ -142,6 +142,15 @@ let add_routes ~sw ~clock router =
            (fun state _actor _req reqd -> Keeper_memory_scenes.handle_get ~reauthorize state reqd target)
            request reqd
        | None ->
+       match Server_keeper_webhook_credentials.read_route path with
+       | Some keeper ->
+         Server_auth_gate_wrappers.with_keeper_subpath_auth
+           ~scope:Server_auth_context.Private_mutate
+           ~keeper
+           (fun state _actor req reqd ->
+             Server_keeper_webhook_credentials.handle_get state ~keeper req reqd)
+           request reqd
+       | None ->
        match Keeper_postcards.route path with
        | Some target ->
          Server_auth_gate_wrappers.with_keeper_subpath_auth

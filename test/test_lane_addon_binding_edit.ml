@@ -373,10 +373,12 @@ let test_the_id_is_judged_after_the_form () =
   check_form "so does one the line editor reads as open: an id it holds" Edit.Value_left_open open_value (add "held");
   check_form "and an id it does not hold" Edit.Value_left_open open_value (remove "absent");
   check (list string) "each refusal has its code"
-    [ "invalid_request"; "no_such_source"; "source_exists"; "no_such_record"; "record_exists"; "uneditable_form" ]
+    [ "invalid_request"; "no_such_source"; "source_exists"; "no_such_record"; "record_exists";
+      "no_such_webhook"; "webhook_exists"; "uneditable_form" ]
     (List.map Edit.refusal_code
        [ Edit.Invalid_request "x"; Edit.No_such_source "x"; Edit.Source_exists "x";
-         Edit.No_such_record "x"; Edit.Record_exists "x"; Edit.Uneditable_form Edit.Text_does_not_parse ])
+         Edit.No_such_record "x"; Edit.Record_exists "x"; Edit.No_such_webhook "x";
+         Edit.Webhook_exists "x"; Edit.Uneditable_form Edit.Text_does_not_parse ])
 
 let test_records_are_refused_by_their_own_form () =
   check_form "records as an inline array with entries" Edit.Records_is_an_inline_array_with_entries
@@ -472,6 +474,83 @@ let test_set_run_id () =
   check_form "an open value is refused" Edit.Value_left_open
     (head ^ "note = \"first \\\n[ second\"\n") (Edit.Set_run_id { run_id = "next" })
 
+let test_webhooks_are_added_replaced_and_removed () =
+  let webhook_entry id fields =
+    `Assoc (List.sort compare (("id", `String id) :: fields))
+  in
+  let webhooks text =
+    match member "webhooks" (read text) with
+    | Some (`List entries) -> entries
+    | Some other -> failf "webhooks is %s" (show other)
+    | None -> []
+  in
+  let inbound_fields =
+    [ "identity", Editor.Inline_table [ "kind", "installation" ];
+      "direction", Editor.String "inbound";
+      "output_id", Editor.String "received";
+      "protocol", Editor.String "standard_v1";
+      "secret_name", Editor.String "inbound_key";
+      "timestamp_tolerance_seconds", Editor.Int 300 ]
+  in
+  let inbound_json =
+    webhook_entry "incoming"
+      [ "identity", `Assoc [ "kind", `String "installation" ];
+        "direction", `String "inbound";
+        "output_id", `String "received";
+        "protocol", `String "standard_v1";
+        "secret_name", `String "inbound_key";
+        "timestamp_tolerance_seconds", `Int 300 ]
+  in
+  let base = head ^ "\n[binding]\nsources = []\n" in
+  let added = edited "add webhook" base
+      (Edit.Add_webhook { webhook_id = "incoming"; fields = inbound_fields }) in
+  check_json "added webhook entry" (`List [ inbound_json ]) (`List (webhooks added));
+  check_lines_kept "unrelated lines stay" base added;
+  let replaced_fields =
+    [ "identity", Editor.Inline_table [ "kind", "keeper"; "keeper", "maker" ];
+      "direction", Editor.String "inbound";
+      "output_id", Editor.String "received";
+      "protocol", Editor.String "masc_v1";
+      "secret_name", Editor.String "maker_key" ]
+  in
+  let replaced = edited "replace webhook drops stale tolerance" added
+      (Edit.Replace_webhook { webhook_id = "incoming"; fields = replaced_fields }) in
+  let expected_replaced =
+    webhook_entry "incoming"
+      [ "identity", `Assoc [ "keeper", `String "maker"; "kind", `String "keeper" ];
+        "direction", `String "inbound";
+        "output_id", `String "received";
+        "protocol", `String "masc_v1";
+        "secret_name", `String "maker_key" ]
+  in
+  check_json "replaced webhook entry" (`List [ expected_replaced ]) (`List (webhooks replaced));
+  let removed = edited "remove last webhook" replaced (Edit.Remove_webhook { webhook_id = "incoming" }) in
+  check string "add then remove last webhook round-trips byte for byte" base removed;
+  let inline_empty = head ^ "webhooks = []\n\n[binding]\nsources = []\n" in
+  let from_empty = edited "add over webhooks = []" inline_empty
+      (Edit.Add_webhook { webhook_id = "incoming"; fields = inbound_fields }) in
+  check_json "empty inline array becomes [[webhooks]]" (`List [ inbound_json ]) (`List (webhooks from_empty));
+  check_refusal "duplicate webhook id" (Edit.Webhook_exists "incoming") added
+      (Edit.Add_webhook { webhook_id = "incoming"; fields = inbound_fields });
+  check_refusal "missing webhook id" (Edit.No_such_webhook "missing") base
+      (Edit.Remove_webhook { webhook_id = "missing" });
+  check_form "inline webhook array with entries is refused" Edit.Webhooks_is_an_inline_array_with_entries
+      (head ^ "webhooks = [{ id = \"a\" }]\n") (Edit.Add_webhook { webhook_id = "b"; fields = inbound_fields });
+  check_form "non-array webhooks is refused" Edit.Webhooks_is_not_an_array
+      (head ^ "webhooks = \"no\"\n") (Edit.Add_webhook { webhook_id = "b"; fields = inbound_fields })
+
+let test_set_operator_authority () =
+  let absent = head ^ "\n[binding]\nsources = []\n" in
+  check string "absent operator_authority = false leaves text unchanged" absent
+      (edited "absent false" absent (Edit.Set_operator_authority { operator_authority = false }));
+  let enabled = edited "absent true inserts line" absent (Edit.Set_operator_authority { operator_authority = true }) in
+  check bool "operator_authority set to true" true (member "operator_authority" (read enabled) = Some (`Bool true));
+  let with_comment = head ^ "operator_authority = true  # host signed\n\n[binding]\nsources = []\n" in
+  let disabled = edited "toggle keeps comment" with_comment (Edit.Set_operator_authority { operator_authority = false }) in
+  check bool "trailing comment preserved" true (List.mem "operator_authority = false  # host signed" (lines disabled));
+  check_form "non-boolean operator_authority is refused" Edit.Operator_authority_is_not_a_boolean
+      (head ^ "operator_authority = \"yes\"\n") (Edit.Set_operator_authority { operator_authority = true })
+
 (* ── the request ─────────────────────────────────────────────────────── *)
 
 let test_request () =
@@ -506,6 +585,18 @@ let test_request () =
   check bool "set_run_id is read" true
     (parse {|{"source_text":"t","change":{"kind":"set_run_id","run_id":"next-world"}}|}
      = Ok { Edit.source_text = "t"; change = Edit.Set_run_id { run_id = "next-world" } });
+  check bool "set_operator_authority is read" true
+    (parse {|{"source_text":"t","change":{"kind":"set_operator_authority","operator_authority":true}}|}
+     = Ok { Edit.source_text = "t"; change = Edit.Set_operator_authority { operator_authority = true } });
+  check bool "add_webhook reads inline table identity" true
+    (parse {|{"source_text":"t","change":{"kind":"add_webhook","webhook_id":"in1","fields":{"identity":{"kind":"keeper","keeper":"maker"},"direction":"inbound","output_id":"received","protocol":"masc_v1","secret_name":"k"}}}|}
+     = Ok { Edit.source_text = "t"; change = Edit.Add_webhook { webhook_id = "in1"; fields =
+         [ "identity", Editor.Inline_table [ "kind", "keeper"; "keeper", "maker" ];
+           "direction", Editor.String "inbound"; "output_id", Editor.String "received";
+           "protocol", Editor.String "masc_v1"; "secret_name", Editor.String "k" ] } });
+  check bool "remove_webhook is read" true
+    (parse {|{"source_text":"t","change":{"kind":"remove_webhook","webhook_id":"in1"}}|}
+     = Ok { Edit.source_text = "t"; change = Edit.Remove_webhook { webhook_id = "in1" } });
   List.iter (fun (label, text) ->
     match parse text with
     | Ok _ -> failf "%s: accepted" label
@@ -520,6 +611,11 @@ let test_request () =
       "an array mixing strings and booleans", {|{"source_text":"t","change":{"kind":"add_record","source_id":"a","fields":{"visibilities":["public",true]}}}|};
       "fields on a grant removal", {|{"source_text":"t","change":{"kind":"remove_record","source_id":"a","fields":{}}}|};
       "a null field", {|{"source_text":"t","change":{"kind":"add_source","source_id":"a","fields":{"output_id":null}}}|};
+      "an inline table on binding.sources is still rejected", {|{"source_text":"t","change":{"kind":"add_source","source_id":"a","fields":{"identity":{"kind":"installation"}}}}|};
+      "a webhook inline table with non-string value", {|{"source_text":"t","change":{"kind":"add_webhook","webhook_id":"a","fields":{"identity":{"kind":1}}}}|};
+      "id inside webhook fields", {|{"source_text":"t","change":{"kind":"add_webhook","webhook_id":"a","fields":{"id":"b"}}}|};
+      "blank webhook_id", {|{"source_text":"t","change":{"kind":"remove_webhook","webhook_id":"  "}}|};
+      "set_operator_authority non-bool", {|{"source_text":"t","change":{"kind":"set_operator_authority","operator_authority":"true"}}|};
       "a number that is not finite", {|{"source_text":"t","change":{"kind":"add_source","source_id":"a","fields":{"r":1e999}}}|};
       "an integer too large to write", {|{"source_text":"t","change":{"kind":"add_source","source_id":"a","fields":{"n":123456789012345678901234567890}}}|};
       "no fields on an addition", {|{"source_text":"t","change":{"kind":"add_source","source_id":"a"}}|};
@@ -548,6 +644,8 @@ let () = run "lane_addon_binding_edit" [ "edit", [
   test_case "records are refused by their own form" `Quick test_records_are_refused_by_their_own_form;
   test_case "set_enabled edits root enabled" `Quick test_set_enabled;
   test_case "set_run_id edits root run_id" `Quick test_set_run_id;
+  test_case "webhooks are added, replaced and removed" `Quick test_webhooks_are_added_replaced_and_removed;
+  test_case "set_operator_authority edits root operator_authority" `Quick test_set_operator_authority;
   test_case "line endings" `Quick test_line_endings;
   test_case "the four conditions refuse a text" `Quick test_the_four_conditions;
   test_case "the comparison after the edit refuses what the line editor gets wrong" `Quick

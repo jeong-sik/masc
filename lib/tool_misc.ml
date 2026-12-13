@@ -340,14 +340,30 @@ let dispatch ?ask_source_turn_ref ?(lane_access = Lane_addon_sources.Unauthentic
         | Ok data -> Tool_result.make_ok ~tool_name:name ~start_time:start ~data ()
         | Error error -> lane_error error)
   | Some Tool_schemas_misc.Misc_lane_evidence ->
-      (match args with
-       | `Assoc [("webhook_event_id", `String event_id)] ->
+      let webhook_event_lookup =
+        match args with
+        | `Assoc fields ->
+            let non_null = List.filter (fun (_, v) -> v <> `Null) fields in
+            (match List.assoc_opt "webhook_event_id" non_null with
+             | Some (`String event_id) when List.length non_null = 1 ->
+                 if String.trim event_id = "" then Some (Error "webhook_event_id must be a non-blank string")
+                 else Some (Ok event_id)
+             | Some (`String _) ->
+                 Some (Error "webhook_event_id must be supplied alone without other fields")
+             | Some _ -> Some (Error "webhook_event_id must be a string")
+             | None -> None)
+        | _ -> None
+      in
+      (match webhook_event_lookup with
+       | Some (Error detail) ->
+           Some (lane_error (Lane_addon_runtime.Request_rejected detail))
+       | Some (Ok event_id) ->
            Some (match Lane_webhook_ingress_store.evidence ~decode:Lane_webhook_wire.payload
              ~config:ctx.config ~access:lane_access ~event_id with
              | Ok (Some (_,data)) -> Tool_result.make_ok ~tool_name:name ~start_time:start ~data ()
              | Ok None -> lane_error (Lane_addon_runtime.Request_rejected "webhook evidence unavailable")
              | Error _ -> lane_error (Lane_addon_runtime.Runtime_failed "webhook evidence unavailable"))
-       | _ ->
+       | None ->
       Some (match Lane_addon_runtime.dispatch ~caller:lane_caller ~access:lane_access ?keeper_caller ?judged_keeper ~config:ctx.config ~operation:Lane_addon_runtime.Evidence args with
         | Ok data ->
             let result = Tool_result.make_ok ~tool_name:name ~start_time:start ~data () in

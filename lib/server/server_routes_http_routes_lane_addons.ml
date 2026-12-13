@@ -775,9 +775,11 @@ let edit_declaration _state _caller request reqd =
           let status = match refusal with
             | Lane_addon_binding_edit.Invalid_request _ -> `Bad_request
             | Lane_addon_binding_edit.No_such_source _
-            | Lane_addon_binding_edit.No_such_record _ -> `Not_found
+            | Lane_addon_binding_edit.No_such_record _
+            | Lane_addon_binding_edit.No_such_webhook _ -> `Not_found
             | Lane_addon_binding_edit.Source_exists _
-            | Lane_addon_binding_edit.Record_exists _ -> `Conflict
+            | Lane_addon_binding_edit.Record_exists _
+            | Lane_addon_binding_edit.Webhook_exists _ -> `Conflict
             | Lane_addon_binding_edit.Uneditable_form _ -> `Code 422 in
           respond_json_value_with_cors ~status request reqd
             (`Assoc [ "error", `String (Lane_addon_binding_edit.refusal_message refusal);

@@ -9,6 +9,10 @@ type change =
   | Remove_record of { source_id : string }
   | Set_enabled of { enabled : bool }
   | Set_run_id of { run_id : string }
+  | Add_webhook of { webhook_id : string; fields : (string * Editor.value) list }
+  | Replace_webhook of { webhook_id : string; fields : (string * Editor.value) list }
+  | Remove_webhook of { webhook_id : string }
+  | Set_operator_authority of { operator_authority : bool }
 
 type uneditable =
   | Text_does_not_parse
@@ -25,6 +29,11 @@ type uneditable =
   | Record_entries_share_a_source_id
   | Enabled_is_not_a_boolean
   | Run_id_is_not_a_string
+  | Webhooks_is_an_inline_array_with_entries
+  | Webhooks_is_not_an_array
+  | Webhook_entry_without_a_one_line_id
+  | Webhook_entries_share_an_id
+  | Operator_authority_is_not_a_boolean
   | Line_editor_refused
   | Edited_text_does_not_parse
   | Edited_text_reads_differently
@@ -35,6 +44,8 @@ type refusal =
   | Source_exists of string
   | No_such_record of string
   | Record_exists of string
+  | No_such_webhook of string
+  | Webhook_exists of string
   | Uneditable_form of uneditable
 
 type request = { source_text : string; change : change }
@@ -90,14 +101,32 @@ let string_list ~name items =
   if List.length strings = List.length items then Ok (Editor.String_list strings)
   else invalid ("change.fields." ^ name ^ " must be an array of strings")
 
-let entry_fields json =
+let webhook_id_key = "id"
+
+let inline_table ~name pairs =
+  let names = List.map fst pairs in
+  if List.length names <> List.length (List.sort_uniq String.compare names)
+  then invalid ("change.fields." ^ name ^ " names a key twice")
+  else
+    let strings =
+      List.filter_map
+        (function
+          | k, `String v -> Some (k, v)
+          | _, (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _) -> None)
+        pairs
+    in
+    if List.length strings = List.length pairs
+    then Ok (Editor.Inline_table strings)
+    else invalid ("change.fields." ^ name ^ " must be an object of strings")
+
+let entry_fields ~forbidden_key ~owner_field ~allow_inline_tables json =
   match json with
   | `Assoc fields ->
       let names = List.map fst fields in
       if List.length names <> List.length (List.sort_uniq String.compare names)
       then invalid "change.fields names a key twice"
-      else if List.mem id_key names
-      then invalid "change.fields must not hold source_id; change.source_id names the entry"
+      else if List.mem forbidden_key names
+      then invalid ("change.fields must not hold " ^ forbidden_key ^ "; change." ^ owner_field ^ " names the entry")
       else
         List.fold_left (fun result (name, value) ->
           let* parsed = result in
@@ -111,6 +140,9 @@ let entry_fields json =
           | `List items ->
               let* strings = string_list ~name items in
               Ok ((name, strings) :: parsed)
+          | `Assoc pairs when allow_inline_tables ->
+              let* table = inline_table ~name pairs in
+              Ok ((name, table) :: parsed)
           | `Intlit _ -> invalid ("change.fields." ^ name ^ " is an integer too large to write")
           | `Null | `Assoc _ ->
               invalid ("change.fields." ^ name
@@ -128,12 +160,28 @@ let change_of_json json =
   let put make =
     let* fields = object_fields ~what:"change" ~required:["kind"; id_key; "fields"] json in
     let* source_id = string_field ~what:"change" id_key fields in
-    let* entry = entry_fields (List.assoc "fields" fields) in
+    let* entry = entry_fields ~forbidden_key:id_key ~owner_field:id_key ~allow_inline_tables:false (List.assoc "fields" fields) in
     Ok (make source_id entry) in
   let take make =
     let* fields = object_fields ~what:"change" ~required:["kind"; id_key] json in
     let* source_id = string_field ~what:"change" id_key fields in
     Ok (make source_id) in
+  let put_webhook make =
+    let* fields = object_fields ~what:"change" ~required:["kind"; "webhook_id"; "fields"] json in
+    let* webhook_id = string_field ~what:"change" "webhook_id" fields in
+    if String.equal (String.trim webhook_id) ""
+    then invalid "change.webhook_id must not be blank"
+    else
+      let* entry =
+        entry_fields ~forbidden_key:webhook_id_key ~owner_field:"webhook_id" ~allow_inline_tables:true
+          (List.assoc "fields" fields) in
+      Ok (make webhook_id entry) in
+  let take_webhook make =
+    let* fields = object_fields ~what:"change" ~required:["kind"; "webhook_id"] json in
+    let* webhook_id = string_field ~what:"change" "webhook_id" fields in
+    if String.equal (String.trim webhook_id) ""
+    then invalid "change.webhook_id must not be blank"
+    else Ok (make webhook_id) in
   match kind with
   | Some (`String "add_source") -> put (fun source_id fields -> Add_source { source_id; fields })
   | Some (`String "replace_source") -> put (fun source_id fields -> Replace_source { source_id; fields })
@@ -141,6 +189,9 @@ let change_of_json json =
   | Some (`String "add_record") -> put (fun source_id fields -> Add_record { source_id; fields })
   | Some (`String "replace_record") -> put (fun source_id fields -> Replace_record { source_id; fields })
   | Some (`String "remove_record") -> take (fun source_id -> Remove_record { source_id })
+  | Some (`String "add_webhook") -> put_webhook (fun webhook_id fields -> Add_webhook { webhook_id; fields })
+  | Some (`String "replace_webhook") -> put_webhook (fun webhook_id fields -> Replace_webhook { webhook_id; fields })
+  | Some (`String "remove_webhook") -> take_webhook (fun webhook_id -> Remove_webhook { webhook_id })
   | Some (`String "set_enabled") ->
       let* fields = object_fields ~what:"change" ~required:["kind"; "enabled"] json in
       let* enabled = bool_field ~what:"change" "enabled" fields in
@@ -151,9 +202,14 @@ let change_of_json json =
       if String.equal (String.trim run_id) ""
       then invalid "change.run_id must not be blank"
       else Ok (Set_run_id { run_id })
+  | Some (`String "set_operator_authority") ->
+      let* fields = object_fields ~what:"change" ~required:["kind"; "operator_authority"] json in
+      let* operator_authority = bool_field ~what:"change" "operator_authority" fields in
+      Ok (Set_operator_authority { operator_authority })
   | Some (`String _ | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _) | None ->
       invalid "change.kind must be add_source, replace_source, remove_source, add_record, \
-               replace_record, remove_record, set_enabled or set_run_id"
+               replace_record, remove_record, add_webhook, replace_webhook, remove_webhook, \
+               set_enabled, set_run_id or set_operator_authority"
 
 let request_of_json json =
   let* fields = object_fields ~what:"request" ~required:["source_text"; "change"] json in
@@ -221,6 +277,7 @@ let node_of_value = function
   | Editor.Float value -> Number value
   | Editor.Bool value -> Flag value
   | Editor.String_list values -> Sequence (List.map (fun value -> Text value) values)
+  | Editor.Inline_table pairs -> Table (by_key (List.map (fun (k, v) -> k, Text v) pairs))
 
 let table_field key = function
   | Table fields -> List.assoc_opt key fields
@@ -229,10 +286,12 @@ let table_field key = function
 let with_table_field key value fields =
   Table (by_key ((key, value) :: List.remove_assoc key fields))
 
-let entry_id entry =
-  match table_field id_key entry with
+let entry_id_for ~key entry =
+  match table_field key entry with
   | Some (Text id) -> Some id
   | Some (Integer _ | Number _ | Flag _ | Moment _ | Sequence _ | Table _) | None -> None
+
+let entry_id entry = entry_id_for ~key:id_key entry
 
 (* ── the form of the text ────────────────────────────────────────────── *)
 
@@ -469,6 +528,107 @@ let edit_run_id text ~run_id =
     | Some (Integer _ | Number _ | Flag _ | Moment _ | Sequence _ | Table _) ->
         uneditable Run_id_is_not_a_string
 
+let webhook_headers lines =
+  let header = Some (Editor.Table_array ["webhooks"]) in
+  structural lines
+  |> List.filter (fun (line, is_structure) -> is_structure && Editor.header_of_line line = header)
+  |> List.length
+
+type webhook_form = {
+  wh_document : node;
+  wh_entries : node list;
+  wh_empty_inline : bool;
+}
+
+let form_of_webhooks text =
+  let* lines, document = base_document text in
+  let assigned = table_field "webhooks" document in
+  let headers = webhook_headers lines in
+  let* entries = match assigned with
+    | None when headers = 0 -> Ok []
+    | Some (Sequence entries) when List.length entries = headers -> Ok entries
+    | Some (Sequence _) when headers = 0 -> uneditable Webhooks_is_an_inline_array_with_entries
+    | None | Some (Sequence _) -> uneditable Webhook_entry_without_a_one_line_id
+    | Some (Text _ | Integer _ | Number _ | Flag _ | Moment _ | Table _) ->
+        uneditable Webhooks_is_not_an_array in
+  let ids = List.filter_map (entry_id_for ~key:webhook_id_key) entries in
+  let* () =
+    if List.length ids <> List.length entries
+       || Editor.table_array_entry_ids text ~path:"webhooks" ~id_key:webhook_id_key <> ids
+    then uneditable Webhook_entry_without_a_one_line_id
+    else if List.length (List.sort_uniq String.compare ids) <> List.length ids
+    then uneditable Webhook_entries_share_an_id
+    else Ok () in
+  Ok { wh_document = document; wh_entries = entries; wh_empty_inline = headers = 0 && Option.is_some assigned }
+
+let webhook_entry_node webhook_id fields =
+  Table (by_key
+    ((webhook_id_key, Text webhook_id) :: List.map (fun (key, value) -> key, node_of_value value) fields))
+
+let with_webhook_entries document entries =
+  match document, entries with
+  | Table root, [] -> Table (by_key (List.remove_assoc "webhooks" root))
+  | Table root, _ :: _ -> with_table_field "webhooks" (Sequence entries) root
+  | (Text _ | Integer _ | Number _ | Flag _ | Moment _ | Sequence _) as other, _ -> other
+
+let write_webhook_entry form text ~webhook_id ~fields ~held =
+  let stale = List.filter_map (fun (key, _) ->
+    if String.equal key webhook_id_key || List.mem_assoc key fields then None else Some (key, None)) held in
+  let* cleared =
+    if form.wh_empty_inline
+    then line_edit (Editor.edit_nested_scalar text ~path:[] ~key:"webhooks" ~value:None)
+    else Ok text in
+  line_edit (Editor.upsert_table_array_entry cleared ~path:"webhooks" ~id_key:webhook_id_key ~id:webhook_id
+    ~fields:(List.map (fun (key, value) -> key, Some value) fields @ stale))
+
+let edit_webhooks text webhook_id action =
+  if String.equal (String.trim webhook_id) ""
+  then invalid "change.webhook_id must not be blank"
+  else
+    let* form = form_of_webhooks text in
+    let held = List.find_opt (fun entry -> entry_id_for ~key:webhook_id_key entry = Some webhook_id) form.wh_entries in
+    let* expected, lines_changed = match action, held with
+      | Add _, Some _ -> Error (Webhook_exists webhook_id)
+      | (Replace _ | Remove), None -> Error (No_such_webhook webhook_id)
+      | Add fields, None ->
+          Ok (with_webhook_entries form.wh_document (form.wh_entries @ [webhook_entry_node webhook_id fields]),
+              fun () -> write_webhook_entry form text ~webhook_id ~fields ~held:[])
+      | Replace fields, Some entry ->
+          let replaced = List.map (fun other ->
+            if entry_id_for ~key:webhook_id_key other = Some webhook_id
+            then webhook_entry_node webhook_id fields
+            else other) form.wh_entries in
+          Ok (with_webhook_entries form.wh_document replaced,
+              fun () -> write_webhook_entry form text ~webhook_id ~fields ~held:(held_fields entry))
+      | Remove, Some _ ->
+          let left = List.filter (fun entry -> entry_id_for ~key:webhook_id_key entry <> Some webhook_id) form.wh_entries in
+          Ok (with_webhook_entries form.wh_document left, fun () ->
+            let* removed = line_edit (Editor.remove_table_array_entry text
+              ~path:"webhooks" ~id_key:webhook_id_key ~id:webhook_id) in
+            if left = [] && (not (String.ends_with ~suffix:"\n\n" text))
+               && String.ends_with ~suffix:"\n\n" removed
+            then Ok (String.sub removed 0 (String.length removed - 1))
+            else Ok removed) in
+    apply_and_verify text form.wh_document expected lines_changed
+
+let edit_operator_authority text ~operator_authority =
+  let* _, document = base_document text in
+  match table_field "operator_authority" document with
+  | None when not operator_authority ->
+      (* Absent [operator_authority] defaults to [Unmarked] in Lane_addon_config. *)
+      Ok text
+  | None ->
+      apply_and_verify text document (with_root_field "operator_authority" (Flag true) document)
+        (fun () -> line_edit (Editor.edit_nested_scalar text ~path:[] ~key:"operator_authority"
+          ~value:(Some (Editor.Bool true))))
+  | Some (Flag current) when Bool.equal current operator_authority -> Ok text
+  | Some (Flag _) ->
+      apply_and_verify text document (with_root_field "operator_authority" (Flag operator_authority) document)
+        (fun () -> line_edit (Editor.edit_nested_scalar text ~path:[] ~key:"operator_authority"
+          ~value:(Some (Editor.Bool operator_authority))))
+  | Some (Text _ | Integer _ | Number _ | Moment _ | Sequence _ | Table _) ->
+      uneditable Operator_authority_is_not_a_boolean
+
 let edit text = function
   | Add_source { source_id; fields } -> edit_collection text Sources source_id (Add fields)
   | Replace_source { source_id; fields } -> edit_collection text Sources source_id (Replace fields)
@@ -476,8 +636,12 @@ let edit text = function
   | Add_record { source_id; fields } -> edit_collection text Records source_id (Add fields)
   | Replace_record { source_id; fields } -> edit_collection text Records source_id (Replace fields)
   | Remove_record { source_id } -> edit_collection text Records source_id Remove
+  | Add_webhook { webhook_id; fields } -> edit_webhooks text webhook_id (Add fields)
+  | Replace_webhook { webhook_id; fields } -> edit_webhooks text webhook_id (Replace fields)
+  | Remove_webhook { webhook_id } -> edit_webhooks text webhook_id Remove
   | Set_enabled { enabled } -> edit_enabled text ~enabled
   | Set_run_id { run_id } -> edit_run_id text ~run_id
+  | Set_operator_authority { operator_authority } -> edit_operator_authority text ~operator_authority
 
 (* ── what a refusal says ─────────────────────────────────────────────── *)
 
@@ -487,6 +651,8 @@ let refusal_code = function
   | Source_exists _ -> "source_exists"
   | No_such_record _ -> "no_such_record"
   | Record_exists _ -> "record_exists"
+  | No_such_webhook _ -> "no_such_webhook"
+  | Webhook_exists _ -> "webhook_exists"
   | Uneditable_form _ -> "uneditable_form"
 
 let uneditable_message = function
@@ -509,6 +675,13 @@ let uneditable_message = function
   | Record_entries_share_a_source_id -> "two binding.records entries share a source_id"
   | Enabled_is_not_a_boolean -> "enabled is not a boolean"
   | Run_id_is_not_a_string -> "run_id is missing or not a string"
+  | Webhooks_is_an_inline_array_with_entries ->
+      "webhooks is an inline array with entries; write each entry as [[webhooks]]"
+  | Webhooks_is_not_an_array -> "webhooks is not an array"
+  | Webhook_entry_without_a_one_line_id ->
+      "a webhooks entry has no id written as a one-line string"
+  | Webhook_entries_share_an_id -> "two webhooks entries share an id"
+  | Operator_authority_is_not_a_boolean -> "operator_authority is not a boolean"
   | Line_editor_refused -> "the declaration text is written in a form the line editor does not change"
   | Edited_text_does_not_parse -> "the change leaves a text that does not parse; nothing was changed"
   | Edited_text_reads_differently ->
@@ -520,4 +693,6 @@ let refusal_message = function
   | Source_exists source_id -> Printf.sprintf "binding.sources already holds an entry with source_id %S" source_id
   | No_such_record source_id -> Printf.sprintf "binding.records holds no entry with source_id %S" source_id
   | Record_exists source_id -> Printf.sprintf "binding.records already holds an entry with source_id %S" source_id
+  | No_such_webhook webhook_id -> Printf.sprintf "webhooks holds no entry with id %S" webhook_id
+  | Webhook_exists webhook_id -> Printf.sprintf "webhooks already holds an entry with id %S" webhook_id
   | Uneditable_form reason -> uneditable_message reason

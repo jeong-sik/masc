@@ -688,7 +688,7 @@ let goal_phase_words = function
   | Patchbay_signal.Goal_paused -> "paused"
   | Patchbay_signal.Goal_blocked -> "blocked"
 
-let keeper_note ~event_id ~(fact : Patchbay_signal.trigger_fact) ~refs ~subject ~actor =
+let keeper_note ?(webhook_event_ids = []) ~event_id ~(fact : Patchbay_signal.trigger_fact) ~refs ~subject ~actor =
   let by = match actor with Some actor -> " by " ^ actor | None -> "" in
   let task change =
     Work_changed { work = named_task ~refs ~subject; change = change ^ by }
@@ -722,7 +722,7 @@ let keeper_note ~event_id ~(fact : Patchbay_signal.trigger_fact) ~refs ~subject 
       seen (Printf.sprintf "A %s call%s failed" tool_name by)
   | Patchbay_signal.Addon_output_committed { output_id } ->
       if Lane_webhook_ingress_store.is_event_id event_id then
-        seen (Printf.sprintf "Add-on output %s received a webhook (lane_evidence webhook_event_id=%s)" output_id event_id)
+        seen (Printf.sprintf "Add-on output %s received a webhook (call masc_lane_evidence with webhook_event_id=%s)" output_id event_id)
       else seen (Printf.sprintf "Add-on output %s was updated" output_id)
   | Patchbay_signal.Addon_action_completed { action_id } ->
       seen
@@ -739,9 +739,18 @@ let keeper_note ~event_id ~(fact : Patchbay_signal.trigger_fact) ~refs ~subject 
   | Patchbay_signal.Patch_stalled _ ->
       seen (Printf.sprintf "No progress on %s%s" (named_work ~refs ~subject) by)
   | Patchbay_signal.Barrier_released _ ->
-      seen
-        (Printf.sprintf "Everything %s was waiting for has arrived"
-           (named_work ~refs ~subject))
+      let base =
+        Printf.sprintf "Everything %s was waiting for has arrived"
+          (named_work ~refs ~subject)
+      in
+      (match webhook_event_ids with
+       | [] -> seen base
+       | ids ->
+           let hint =
+             String.concat ", "
+               (List.map (fun id -> "webhook_event_id=" ^ id) ids)
+           in
+           seen (Printf.sprintf "%s (call masc_lane_evidence with %s)" base hint))
 
 let keeper_note_title = function
   | Work_changed { work; change = _ } -> work
@@ -758,7 +767,8 @@ let keeper_note_sentence = function
       schedule_wake_message ~occurrence_id ~message
 
 let envelope_note (envelope : Patchbay_signal.trigger_envelope) =
-  keeper_note ~event_id:envelope.event_id ~fact:envelope.fact ~refs:envelope.refs
+  let webhook_event_ids = Lane_webhook_ingress_store.source_event_ids envelope in
+  keeper_note ~webhook_event_ids ~event_id:envelope.event_id ~fact:envelope.fact ~refs:envelope.refs
     ~subject:envelope.subject_key ~actor:envelope.actor
 
 let build_wake_payload ~keeper_name (receipt : Patchbay_engine.wake_receipt) =
@@ -1158,8 +1168,20 @@ let carry_line ~config ~keeper_name ~selected entry =
       carry_field_string entry "subject_key" )
   with
   | Some key, Some fact, Some refs, Some subject ->
+      let webhook_event_ids =
+        let causes =
+          match Json_util.assoc_member_opt "causes" entry with
+          | None -> []
+          | Some raw ->
+              (match Patchbay_engine.causal_roots_of_yojson raw with
+               | Ok roots -> roots
+               | Error _ -> [])
+        in
+        Lane_webhook_ingress_store.source_event_ids_of_parts
+          ~event_id:key.carried_event_id ~refs ~causes
+      in
       let note =
-        keeper_note ~event_id:key.carried_event_id ~fact ~refs ~subject
+        keeper_note ~webhook_event_ids ~event_id:key.carried_event_id ~fact ~refs ~subject
           ~actor:(carry_field_string entry "actor")
       in
       (match Json_util.assoc_member_opt "fusion_result" entry with

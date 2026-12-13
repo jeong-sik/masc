@@ -1,7 +1,8 @@
-(** One [binding.sources] or [binding.records] entry, or a root-table key
-    ([enabled], [run_id]), changed inside a Lane Add-on declaration's TOML text
-    (docs/guides/lane-declaration-editor.md). An entry of either binding array
-    is named by its [source_id].
+(** One [binding.sources], [binding.records], or [webhooks] entry, or a
+    root-table key ([enabled], [run_id], [operator_authority]), changed inside
+    a Lane Add-on declaration's TOML text
+    (docs/guides/lane-declaration-editor.md). A binding entry is named by its
+    [source_id]; a webhook entry is named by its [id].
 
     Text in, text out. Nothing here reads a file, loads a package or takes a
     lock, and nothing decides whether the edited declaration is valid: the
@@ -35,6 +36,19 @@ type change =
   | Set_run_id of { run_id : string }
       (** Replace an existing root-table string [run_id] in place, keeping its
           trailing comment. A blank [run_id] is an {!Invalid_request}. *)
+  | Add_webhook of { webhook_id : string; fields : (string * Toml_line_editor.value) list }
+      (** Append a new [[[webhooks]]] entry named by [id = webhook_id]. Refused
+          when the id is taken. *)
+  | Replace_webhook of { webhook_id : string; fields : (string * Toml_line_editor.value) list }
+      (** Replace all non-[id] fields of the [[[webhooks]]] entry with this id.
+          Refused when no entry has the id. *)
+  | Remove_webhook of { webhook_id : string }
+      (** Drop the [[[webhooks]]] entry with this id. Removing the last entry
+          leaves no [webhooks] key. *)
+  | Set_operator_authority of { operator_authority : bool }
+      (** Set root-table [operator_authority]. When absent (default [false] in
+          {!Lane_addon_config}), setting [false] returns the text byte for byte
+          and setting [true] inserts [operator_authority = true]. *)
 
 (** Why a text is not edited. The first group is read off the text as it was
     given, judging only the target the change names (root-table edits do not
@@ -60,6 +74,11 @@ type uneditable =
   | Record_entries_share_a_source_id
   | Enabled_is_not_a_boolean
   | Run_id_is_not_a_string
+  | Webhooks_is_an_inline_array_with_entries
+  | Webhooks_is_not_an_array
+  | Webhook_entry_without_a_one_line_id
+  | Webhook_entries_share_an_id
+  | Operator_authority_is_not_a_boolean
   | Line_editor_refused
   | Edited_text_does_not_parse
   | Edited_text_reads_differently
@@ -72,20 +91,24 @@ type refusal =
   | Source_exists of string
   | No_such_record of string
   | Record_exists of string
+  | No_such_webhook of string
+  | Webhook_exists of string
   | Uneditable_form of uneditable
 
 type request = { source_text : string; change : change }
 
 val request_of_json : Yojson.Safe.t -> (request, refusal) result
 (** [{"source_text", "change": ...}] where [change] is
-    [{"kind", "source_id", "fields"}] for additions/replacements,
-    [{"kind", "source_id"}] for removals, [{"kind": "set_enabled", "enabled"}]
-    for [Set_enabled], or [{"kind": "set_run_id", "run_id"}] for [Set_run_id].
-    An unknown key, a key given twice, an unknown [kind], [fields] on a
-    removal, a [source_id] inside [fields], a field value that is not a string,
-    an integer, a float, a boolean or an array of strings, a non-boolean
-    [enabled], and a non-string or blank [run_id] are each an
-    {!Invalid_request}. The keys of [fields] are not chosen here. *)
+    [{"kind", "source_id", "fields"}] for binding additions/replacements,
+    [{"kind", "source_id"}] for binding removals,
+    [{"kind", "webhook_id", "fields"}] for webhook additions/replacements,
+    [{"kind", "webhook_id"}] for webhook removals,
+    [{"kind": "set_enabled", "enabled"}] for [Set_enabled],
+    [{"kind": "set_run_id", "run_id"}] for [Set_run_id], or
+    [{"kind": "set_operator_authority", "operator_authority"}] for
+    [Set_operator_authority]. Webhook [fields] additionally allow flat
+    string-valued JSON objects rendered as TOML inline tables (such as
+    [identity]). *)
 
 val edit : string -> change -> (string, refusal) result
 (** The text with the change applied. The form of the text is judged before
@@ -95,6 +118,7 @@ val edit : string -> change -> (string, refusal) result
 
 val refusal_code : refusal -> string
 (** ["invalid_request"], ["no_such_source"], ["source_exists"],
-    ["no_such_record"], ["record_exists"] or ["uneditable_form"]. *)
+    ["no_such_record"], ["record_exists"], ["no_such_webhook"],
+    ["webhook_exists"] or ["uneditable_form"]. *)
 
 val refusal_message : refusal -> string

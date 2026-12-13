@@ -671,6 +671,10 @@ val save_declaration : ?access:Lane_addon_sources.access -> config:Workspace.con
     maintenance cadence. Runs once at startup and after owned cleanup completes. *)
 val start_configuration_service : config:Workspace.config -> sw:Eio.Switch.t ->
   clock:_ Eio.Time.clock -> unit
+val nudge_configuration : config:Workspace.config -> unit
+(** Request an immediate configuration reconciliation pass on the workspace's
+    existing maintenance owner, e.g. after a Keeper owner provisions a webhook
+    credential. Safe no-op if configuration maintenance is not running. *)
 
 (** One native instance this server detached while stopping. [settlement] is
     [Ok ()] once its cleanup settled Detached, or the reason it did not. *)

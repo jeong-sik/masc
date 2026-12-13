@@ -257,15 +257,22 @@ let test_personal_provision_and_name_reuse () = with_declaration (fun ~base_path
     let subject = G.keeper_subject "maker" |> ok in previous_subject:=Some subject;
     check bool "empty source personal declaration has no implicit key grant" true
       (Result.is_error (G.read ~base_path ~subject ~declaration:d ~connection));
+    check string "inspect reports missing before provisioning" "missing"
+      (B.credential_status_to_string (B.inspect_connection ~base_path ~declaration:d connection));
     check bool "an operator cannot provision another person's private connection" true
       (Result.is_error (provision Keeper_access.Operator_keeper_turn "receive" "synthetic-rejected"));
     List.iter (fun binding -> check bool "owner provisions exact connection" true
       (Result.is_ok (provision (caller ()) binding "synthetic-owner-key"))) ["receive";"send"];
+    check string "inspect reports ready after provisioning" "ready"
+      (B.credential_status_to_string (B.inspect_connection ~base_path ~declaration:d connection));
     check string "owner-approved private record is readable" "synthetic-owner-key"
       (G.read ~base_path ~subject ~declaration:d ~connection |> ok);
     check bool "all empty-source personal bindings now have admission evidence" true
       (Result.is_ok (G.authorize_declaration ~base_path d));
     let changed = load (source ~destination:"https://changed.example/events" ()) in
+    check string "inspect reports needs_reapproval after destination change" "needs_reapproval"
+      (B.credential_status_to_string
+         (B.inspect_connection ~base_path ~declaration:changed (List.nth changed.webhooks 1)));
     check bool "changing destination needs owner approval again" true
       (Result.is_error (G.authorize_declaration ~base_path changed));
     check bool "old editor revision cannot provision new declaration" true
@@ -310,13 +317,13 @@ let with_env name value f =
 (* Real HTTP method dispatch and browser authentication, without a socket or a
    worker. Connection: close lets the collector await the complete response,
    including handlers that yield while reading the request body. *)
-let credential_request router ~meth ~headers ~body =
+let http_request router ~meth ~path ~headers ~body =
   let authority = match Server_request_authority.of_host_port ~host:"127.0.0.1" ~port:8935 with
     | Ok authority -> authority | Error `Malformed -> fail "invalid fixture authority" in
   Server_request_authority.with_current authority (fun () ->
     let headers = List.map (fun (name,value) -> name ^ ": " ^ value ^ "\r\n") headers |> String.concat "" in
-    let raw = Printf.sprintf "%s /api/v1/keepers/maker/webhook-credentials HTTP/1.1\r\nHost: 127.0.0.1:8935\r\nConnection: close\r\n%sContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s"
-      meth headers (String.length body) body in
+    let raw = Printf.sprintf "%s %s HTTP/1.1\r\nHost: 127.0.0.1:8935\r\nConnection: close\r\n%sContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s"
+      meth path headers (String.length body) body in
     let connection = Httpun.Server_connection.create (fun reqd ->
       Http_server_eio.Router.dispatch router (Httpun.Reqd.request reqd) (Http_reqd.of_httpun reqd)) in
     let input = Bigstringaf.of_string ~off:0 ~len:(String.length raw) raw in
@@ -341,6 +348,9 @@ let credential_request router ~meth ~headers ~body =
       | _version :: status :: _ -> int_of_string status
       | _ -> fail "credential route returned no HTTP response" in
     status,response)
+
+let credential_request router ~meth ~headers ~body =
+  http_request router ~meth ~path:"/api/v1/keepers/maker/webhook-credentials" ~headers ~body
 
 let test_personal_http_method_and_csrf () =
   with_declaration (fun ~base_path ~packages ~directory:_ ~path:_ ~load:_ _ ->
@@ -402,7 +412,89 @@ let test_personal_http_method_and_csrf () =
                   no_grant "foreign principal did not provision";
                   check int "owner POST with CSRF provisions" 200
                     (request "POST" (Masc_test_rbac_fixture.worker_headers ~unsafe:true accounts));
-                  check string "only the authorized POST persisted the key" key (read () |> ok))))))))))
+                  check string "only the authorized POST persisted the key" key (read () |> ok);
+                  let admin_get_status, _ =
+                    http_request router ~meth:"GET" ~path:"/api/v1/keepers/maker/webhooks"
+                      ~headers:(Masc_test_rbac_fixture.admin_headers accounts) ~body:"" in
+                  check int "admin cannot inspect a person's private webhook status" 403 admin_get_status;
+                  let owner_get_status, owner_get_response =
+                    http_request router ~meth:"GET" ~path:"/api/v1/keepers/maker/webhooks"
+                      ~headers:(Masc_test_rbac_fixture.worker_headers accounts) ~body:"" in
+                  check int "owner can inspect their Keeper's webhook status" 200 owner_get_status;
+                  let rec response_contains offset = offset + String.length key <= String.length owner_get_response &&
+                    (String.sub owner_get_response offset (String.length key) = key || response_contains (offset+1)) in
+                  check bool "GET /webhooks never exposes key bytes" false (response_contains 0))))))))))
+
+let test_installation_http_provision_and_inventory () =
+  with_declaration (fun ~base_path ~packages ~directory:_ ~path:_ ~load:_ _ ->
+    Eio_main.run (fun env ->
+      Masc_test_deps.with_server_eio_ready @@ fun () ->
+      Masc_test_deps.init_eio_clock env;
+      let clock = Eio.Stdenv.clock env in
+      Eio.Time.with_timeout_exn clock 15. (fun () -> Eio.Switch.run (fun sw ->
+        Eio_context.with_test_env ~sw ~net:(Eio.Stdenv.net env) ~clock
+          ~mono_clock:(Eio.Stdenv.mono_clock env) (fun () ->
+          Masc_test_rbac_fixture.with_fixture ~base_path (fun accounts ->
+            let config_root = Filename.concat base_path ".masc/config" in
+            let directory = Lane_addon_config.directory ~config_root in
+            Fs_compat.mkdir_p directory;
+            let source_text = source ~identity:{|{kind="installation"}|} ()
+              |> String.split_on_char '\n'
+              |> List.map (fun line -> if String.starts_with ~prefix:"manifest_path=" line then
+                Printf.sprintf "manifest_path=%S" (Filename.concat packages "lane.toml") else line)
+              |> String.concat "\n" in
+            let path = Filename.concat directory "fixture.toml" in
+            write path source_text;
+            let declaration = Lane_addon_config.load_source ~packages
+              ~manifest_scope:(Declared_authority base_path) ~source_path:path ~source_text |> ok in
+            with_env "MASC_TEST_ALLOW_CONFIG_PATH_OVERRIDE" "true" (fun () ->
+              with_env "MASC_CONFIG_DIR" config_root (fun () ->
+                let previous = Server_auth.For_testing.snapshot_server_state () in
+                Fun.protect ~finally:(fun () -> Server_auth.For_testing.restore_server_state previous) (fun () ->
+                  Server_auth.For_testing.restore_server_state
+                    (Some (Mcp_server.For_testing.create_state ~base_path));
+                  Masc_test_deps.with_server_state_ready @@ fun () ->
+                  let router = Server_routes_http_routes_lane_webhooks.add_routes (Http_server_eio.Router.create ()) in
+                  let key = "synthetic-install-secret-never-echo" in
+                  let body = Yojson.Safe.to_string (`Assoc [
+                    "installation_id", `String "installation";
+                    "binding_id", `String "receive";
+                    "expected_source_revision", `String declaration.source_revision;
+                    "key", `String key;
+                  ]) in
+                  let contains_key response =
+                    let rec loop offset = offset + String.length key <= String.length response &&
+                      (String.sub response offset (String.length key) = key || loop (offset + 1)) in
+                    loop 0
+                  in
+                  let worker_list_status, _ =
+                    http_request router ~meth:"GET" ~path:"/api/v1/lane-addons/webhooks?installation_id=installation"
+                      ~headers:(Masc_test_rbac_fixture.worker_headers accounts) ~body:"" in
+                  check int "worker cannot read admin webhook inventory" 403 worker_list_status;
+                  let admin_list_status, admin_list_before =
+                    http_request router ~meth:"GET" ~path:"/api/v1/lane-addons/webhooks?installation_id=installation"
+                      ~headers:(Masc_test_rbac_fixture.admin_headers accounts) ~body:"" in
+                  check int "admin reads webhook inventory" 200 admin_list_status;
+                  check bool "inventory never contains key" false (contains_key admin_list_before);
+                  check string "inspect reports missing before installation provision" "missing"
+                    (B.credential_status_to_string (B.inspect_connection ~base_path ~declaration (List.hd declaration.webhooks)));
+                  let worker_post_status, _ =
+                    http_request router ~meth:"POST" ~path:"/api/v1/lane-addons/webhook-credentials"
+                      ~headers:(Masc_test_rbac_fixture.worker_headers ~unsafe:true accounts) ~body in
+                  check int "worker cannot provision installation credential" 403 worker_post_status;
+                  let without_csrf = Masc_test_rbac_fixture.admin_headers ~unsafe:true accounts
+                    |> List.filter (fun (name, _) -> not (String.equal (String.lowercase_ascii name) "x-masc-csrf-token")) in
+                  let no_csrf_status, _ =
+                    http_request router ~meth:"POST" ~path:"/api/v1/lane-addons/webhook-credentials"
+                      ~headers:without_csrf ~body in
+                  check int "admin POST without CSRF is refused" 403 no_csrf_status;
+                  let ok_status, ok_response =
+                    http_request router ~meth:"POST" ~path:"/api/v1/lane-addons/webhook-credentials"
+                      ~headers:(Masc_test_rbac_fixture.admin_headers ~unsafe:true accounts) ~body in
+                  check int "admin browser session with CSRF provisions installation key" 200 ok_status;
+                  check bool "provision response never echoes key" false (contains_key ok_response);
+                  check string "inspect reports ready after installation provision" "ready"
+                    (B.credential_status_to_string (B.inspect_connection ~base_path ~declaration (List.hd declaration.webhooks))))))))))))
 
 let () = run "lane webhook binding" ["authority",[
   test_case "owner before exact secret" `Quick test_authority_and_key_selection;
@@ -412,6 +504,7 @@ let () = run "lane webhook binding" ["authority",[
   test_case "private credential files" `Quick test_credential_files;
   test_case "only the original Keeper owner can provision a connection" `Quick test_personal_provision_and_name_reuse;
   test_case "personal HTTP method and CSRF" `Quick test_personal_http_method_and_csrf;
+  test_case "installation HTTP inventory and provision" `Quick test_installation_http_provision_and_inventory;
   test_case "standard protocol and HMAC vector" `Quick test_standard_keys_and_protocol];
   "wire", [
     test_case "Standard Webhooks v1 accepts an independent sender" `Quick test_standard_webhook_wire;

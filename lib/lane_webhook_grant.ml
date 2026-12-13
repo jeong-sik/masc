@@ -1,12 +1,20 @@
 open Result.Syntax
 module C = Lane_webhook_config
 
-type error = Permission_denied | Declaration_changed | Connection_denied | Storage_unavailable
+type error = Permission_denied | Declaration_changed | Connection_denied | Invalid_key of string | Storage_unavailable
 let error_to_string = function
   | Permission_denied -> "only this Keeper's private owner may provision its webhook connection"
   | Declaration_changed -> "webhook declaration changed; read its current source revision"
   | Connection_denied -> "webhook connection does not belong to this Keeper"
+  | Invalid_key detail -> detail
   | Storage_unavailable -> "webhook credential approval could not be retained"
+type grant_status =
+  | Grant_ready
+  | Grant_missing
+  | Grant_needs_reapproval
+  | Grant_invalid_key
+  | Grant_identity_unavailable
+  | Grant_storage_unavailable
 let digest json = Agent_core_sha256.(to_hex (digest_string (Yojson.Safe.to_string (Yojson.Safe.sort json))))
 let operator_json keeper = `Assoc ["kind",`String "operator_keeper";"keeper",`String keeper]
 let person_json keeper owner keeper_id =
@@ -77,6 +85,29 @@ let exact_key ~subject ~declaration ~connection body =
          | _ -> Error "webhook approval does not match its current owner and connection")
     | _ -> Error "invalid webhook approval record"
   with Yojson.Json_error _ -> Error "invalid webhook approval record"
+let inspect_record ~subject ~declaration ~connection body =
+  try match Yojson.Safe.from_string body with
+    | `Assoc fields when List.sort String.compare (List.map fst fields) = ["approval_revision";"key";"principal";"version"] ->
+        (match List.assoc "version" fields,List.assoc "principal" fields,List.assoc "approval_revision" fields,List.assoc "key" fields with
+         | `Int 1,`String owner,`String revision,`String key when String.equal owner subject ->
+             if not (String.equal revision (approval_revision declaration connection)) then Grant_needs_reapproval
+             else (match decode_key connection.C.protocol key with Ok _ -> Grant_ready | Error _ -> Grant_invalid_key)
+         | _ -> Grant_needs_reapproval)
+    | _ -> Grant_invalid_key
+  with Yojson.Json_error _ -> Grant_invalid_key
+let inspect ~base_path ~declaration ~connection =
+  match connection.C.identity with
+  | Installation -> Grant_storage_unavailable
+  | Keeper name ->
+      (match keeper_subject name with
+       | Error _ -> Grant_identity_unavailable
+       | Ok subject ->
+           let file = path ~base_path ~subject declaration connection in
+           match Fs_compat.load_owned_regular_file_with_snapshot ~owner_uid:(Unix.geteuid ()) ~single_link:true
+               ~ownership_root:(Common.masc_dir_from_base_path ~base_path) file with
+           | Error _ -> Grant_storage_unavailable
+           | Ok None -> Grant_missing
+           | Ok (Some row) -> inspect_record ~subject ~declaration ~connection row.content)
 let read ~base_path ~subject ~declaration ~connection =
   let* keeper = match connection.C.identity with Keeper name -> Ok name | Installation -> Error "not a personal webhook" in
   let* current = keeper_subject keeper in
@@ -109,7 +140,7 @@ let provision ~config ~caller ~keeper ~declaration:(d:Lane_addon_config.declarat
   let* connection = match List.find_opt (fun (c:C.t) -> String.equal c.id binding_id) d.webhooks with
     | Some ({identity=Keeper owner;_} as c) when String.equal keeper owner -> Ok c
     | Some {identity = Keeper _ | Installation; _} | None -> Error Connection_denied in
-  let* _ = decode_key connection.protocol key |> Result.map_error (fun _ -> Connection_denied) in
+  let* _ = decode_key connection.protocol key |> Result.map_error (fun detail -> Invalid_key detail) in
   let base_path = config.Workspace.base_path in
   let file = path ~base_path ~subject d connection in
   let masc = Common.masc_dir_from_base_path ~base_path in
@@ -120,7 +151,10 @@ let provision ~config ~caller ~keeper ~declaration:(d:Lane_addon_config.declarat
       |> Result.map_error (fun _ -> Storage_unavailable) in
   let body = Yojson.Safe.to_string (`Assoc ["version",`Int 1;"principal",`String subject;
       "approval_revision",`String (approval_revision d connection);"key",`String key]) in
-  let* () = Fs_compat.save_file_atomic_strict file body |> Result.map_error (fun _ -> Storage_unavailable) in
+  let* () = Fs_compat.write_file_atomic_strict_staged file ~write:(fun oc ->
+      Unix.fchmod (Unix.descr_of_out_channel oc) 0o600;
+      output_string oc body)
+      |> Result.map_error (fun _ -> Storage_unavailable) in
   let* row = Fs_compat.load_owned_regular_file_with_snapshot ~owner_uid:(Unix.geteuid ()) ~single_link:true ~ownership_root:masc file
       |> Result.map_error (fun _ -> Storage_unavailable) in
   match row with

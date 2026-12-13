@@ -149,6 +149,84 @@ let provision ~config ~caller ~keeper ~installation_id ~binding_id ~expected_sou
         (match Lane_addon_sources.parse declaration.binding with
          | Ok [] -> Ok () | Ok (_::_) | Error _ -> Error Lane_webhook_grant.Connection_denied) in
   Lane_webhook_grant.provision ~config ~caller ~keeper ~declaration ~binding_id ~expected_source_revision ~key
+type credential_status =
+  | Status_ready
+  | Status_missing
+  | Status_needs_reapproval
+  | Status_invalid_key
+  | Status_identity_unavailable
+  | Status_operator_authority_required
+  | Status_declaration_disabled
+  | Status_storage_unavailable
+let credential_status_to_string = function
+  | Status_ready -> "ready"
+  | Status_missing -> "missing"
+  | Status_needs_reapproval -> "needs_reapproval"
+  | Status_invalid_key -> "invalid_key"
+  | Status_identity_unavailable -> "identity_unavailable"
+  | Status_operator_authority_required -> "operator_authority_required"
+  | Status_declaration_disabled -> "declaration_disabled"
+  | Status_storage_unavailable -> "storage_unavailable"
+let inspect_connection ~base_path ~(declaration : Lane_addon_config.declaration) (item : C.t) =
+  if not declaration.enabled then Status_declaration_disabled
+  else match declaration.authority with
+  | Lane_addon_config.Unmarked -> Status_operator_authority_required
+  | Operator_marked ->
+      (match item.identity with
+       | Keeper _ ->
+           (match Lane_webhook_grant.inspect ~base_path ~declaration ~connection:item with
+            | Grant_ready -> Status_ready
+            | Grant_missing -> Status_missing
+            | Grant_needs_reapproval -> Status_needs_reapproval
+            | Grant_invalid_key -> Status_invalid_key
+            | Grant_identity_unavailable -> Status_identity_unavailable
+            | Grant_storage_unavailable -> Status_storage_unavailable)
+       | Installation ->
+           let ownership_root, path = installation_secret_path ~base_path ~declaration item in
+           (match read_secret ~ownership_root ~path with
+            | Error _ -> Status_storage_unavailable
+            | Ok None -> Status_missing
+            | Ok (Some raw) ->
+                (match Lane_webhook_grant.decode_key item.protocol raw with
+                 | Ok _ -> Status_ready
+                 | Error _ -> Status_invalid_key)))
+let provision_installation ~config ~installation_id ~binding_id ~expected_source_revision ~key =
+  let* declaration = load ~config ~installation_id |> Result.map_error (fun _ -> Lane_webhook_grant.Connection_denied) in
+  let* existing = Lane_addon_runtime.installation_keeper_owner_for_provision ~config ~installation_id
+      |> Result.map_error (fun _ -> Lane_webhook_grant.Connection_denied) in
+  let* () = match existing with
+    | None -> Ok ()
+    | Some _ -> Error Lane_webhook_grant.Connection_denied in
+  let* () = if String.equal expected_source_revision declaration.source_revision
+    then Ok () else Error Lane_webhook_grant.Declaration_changed in
+  let* () = match declaration.authority with
+    | Lane_addon_config.Operator_marked when declaration.enabled -> Ok ()
+    | Operator_marked | Unmarked -> Error Lane_webhook_grant.Connection_denied in
+  let* connection = match List.find_opt (fun (c : C.t) -> String.equal c.id binding_id) declaration.webhooks with
+    | Some ({ identity = Installation; _ } as c) when safe_component declaration.id -> Ok c
+    | Some { identity = Installation | Keeper _; _ } | None -> Error Lane_webhook_grant.Connection_denied in
+  let* _ = Lane_webhook_grant.decode_key connection.protocol key
+    |> Result.map_error (fun detail -> Lane_webhook_grant.Invalid_key detail) in
+  let base_path = config.Workspace.base_path in
+  let ownership_root, file = installation_secret_path ~base_path ~declaration connection in
+  let masc = Common.masc_dir_from_base_path ~base_path in
+  let webhooks_root = Filename.concat ownership_root "lane-webhooks" in
+  let install_dir = Filename.concat webhooks_root declaration.id in
+  let binding_dir = Filename.concat install_dir connection.id in
+  let directories = [ masc; ownership_root; webhooks_root; install_dir; binding_dir ] in
+  let* () = List.fold_left (fun prior dir ->
+    let* () = prior in Lane_webhook_grant.ensure_directory dir) (Ok ()) directories in
+  let* _ = Fs_compat.load_owned_regular_file_with_snapshot ~owner_uid:(Unix.geteuid ()) ~single_link:true
+      ~ownership_root file |> Result.map_error (fun _ -> Lane_webhook_grant.Storage_unavailable) in
+  let* () = Fs_compat.write_file_atomic_strict_staged file ~write:(fun oc ->
+      Unix.fchmod (Unix.descr_of_out_channel oc) 0o600;
+      output_string oc key)
+      |> Result.map_error (fun _ -> Lane_webhook_grant.Storage_unavailable) in
+  let* row = Fs_compat.load_owned_regular_file_with_snapshot ~owner_uid:(Unix.geteuid ()) ~single_link:true
+      ~ownership_root file |> Result.map_error (fun _ -> Lane_webhook_grant.Storage_unavailable) in
+  match row with
+  | Some row when String.equal row.content key -> Ok ()
+  | Some _ | None -> Error Lane_webhook_grant.Storage_unavailable
 let raw_mac ~key ~message = Digestif.SHA256.(to_raw_string (hmac_string ~key message))
 let verify_mac (value:inbound) ~message ~mac = Eqaf.equal (raw_mac ~key:value.key ~message) mac
 let mac (value:outbound) ~message = raw_mac ~key:value.key ~message

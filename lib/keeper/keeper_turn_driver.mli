@@ -923,4 +923,14 @@ module For_testing : sig
       {!Keeper_official_client_session_refusal.Continuation_on_other_runtime},
       which the walk moves past (#38402). *)
 
+  val past_input_limit_of_deferral :
+    runtime_retry_deferral option ->
+    Keeper_turn_driver_try_provider.past_input_limit
+  (** Whether a lane rolls over at the active binding's declared input limit
+      ({!Keeper_turn_driver_try_provider.Rolls_over}) or runs to a provider
+      size refusal ({!Keeper_turn_driver_try_provider.Runs_to_size_refusal}):
+      both heartbeat cycles ([Restart_cycle]) and message operations
+      ([Resume_operation_checkpoint]) roll over; runs with no lane continuation
+      ([None]) run to size refusal (#58097). *)
+
 end

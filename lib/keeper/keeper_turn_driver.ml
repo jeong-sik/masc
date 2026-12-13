@@ -170,6 +170,24 @@ type runtime_retry_deferral =
   ; on_deferred : deferred_runtime_lane -> unit
   }
 
+(* Both lanes with a continuation roll over at the active binding's declared
+   input limit (#58097, updating RFC
+   turn-rolls-over-when-one-turn-overflows-the-window D8):
+   - [Restart_cycle] (heartbeat): the next cycle opens a new turn.
+   - [Resume_operation_checkpoint] (message operation): [Rolled_over] maps to
+     [Continuation_checkpoint], retains the checkpoint with the last round open
+     and empty receipt obligations, and requeues the same [operation_id] while
+     the SSE/TUI stream stays open until the continuation turn answers.
+   A run with no lane continuation ([None]) has no next turn and runs to a
+   provider size refusal. *)
+let past_input_limit_of_deferral = function
+  | Some
+      { continuation = Restart_cycle | Resume_operation_checkpoint _
+      ; on_deferred = _
+      } -> Keeper_turn_driver_try_provider.Rolls_over
+  | None -> Keeper_turn_driver_try_provider.Runs_to_size_refusal
+;;
+
 (* Why a chat operation goes back to the candidate it failed on: its turn
    saved a checkpoint, or its turn resumed a runtime retry and the request was
    not sent. *)
@@ -3887,17 +3905,7 @@ let run_named
             ; enable_thinking = inference_policy.attempt_enable_thinking
             ; preserve_thinking = inference_policy.attempt_preserve_thinking
             ; cooperative_yield_probe
-            ; (* Only the heartbeat lane rolls a turn over: its next cycle is
-                 a new turn that takes the work up. A chat operation would end
-                 its stream with no answer, and a run with no lane has no next
-                 cycle (RFC turn-rolls-over-when-one-turn-overflows-the-window,
-                 D8). *)
-              past_input_limit =
-                (match runtime_retry_deferral with
-                 | Some { continuation = Restart_cycle; on_deferred = _ } ->
-                   Keeper_turn_driver_try_provider.Rolls_over
-                 | Some { continuation = Resume_operation_checkpoint _; on_deferred = _ } | None ->
-                   Keeper_turn_driver_try_provider.Runs_to_size_refusal)
+            ; past_input_limit = past_input_limit_of_deferral runtime_retry_deferral
             ; continues = (Eio.Lazy.force turn_starts).Keeper_turn_driver_try_provider.continues
             ; agent_core_checkpoint
             ; on_request_evidence
@@ -4041,4 +4049,5 @@ module For_testing = struct
   let lane_should_retry = lane_should_retry
 
   let official_continuation_admission = official_continuation_admission
+  let past_input_limit_of_deferral = past_input_limit_of_deferral
 end

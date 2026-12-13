@@ -10230,10 +10230,514 @@ supports_tools = true
         (owners @ [next.id]) (List.rev !wire_owners))))))
 ;;
 
+(* #58097: both lanes with a continuation (heartbeat [Restart_cycle] and
+   message operations [Resume_operation_checkpoint]) roll over once a
+   provider-reported request count exceeds the active binding's declared input
+   limit; only a run with no lane continuation ([None]) runs to size refusal. *)
+let test_past_input_limit_of_deferral () =
+  let operation_id =
+    match Keeper_operation_id.of_string "kmsg-rollover-policy" with
+    | Ok id -> id
+    | Error detail -> Alcotest.fail detail
+  in
+  let check_policy label expected deferral =
+    let actual = Driver.For_testing.past_input_limit_of_deferral deferral in
+    match expected, actual with
+    | Try_provider.Rolls_over, Try_provider.Rolls_over
+    | Try_provider.Runs_to_size_refusal, Try_provider.Runs_to_size_refusal -> ()
+    | Try_provider.Rolls_over, Try_provider.Runs_to_size_refusal ->
+      Alcotest.failf "%s: expected Rolls_over, got Runs_to_size_refusal" label
+    | Try_provider.Runs_to_size_refusal, Try_provider.Rolls_over ->
+      Alcotest.failf "%s: expected Runs_to_size_refusal, got Rolls_over" label
+  in
+  check_policy "heartbeat lane rolls over" Try_provider.Rolls_over
+    (Some { Driver.continuation = Driver.Restart_cycle; on_deferred = ignore });
+  check_policy "message op (admitted input) rolls over" Try_provider.Rolls_over
+    (Some { Driver.continuation = resume_chat_operation; on_deferred = ignore });
+  check_policy "message op (runtime retry) rolls over" Try_provider.Rolls_over
+    (Some
+       { Driver.continuation =
+           Driver.Resume_operation_checkpoint
+             { operation_id; start = Driver.From_runtime_retry }
+       ; on_deferred = ignore
+       });
+  check_policy "message op (other continuation) rolls over" Try_provider.Rolls_over
+    (Some
+       { Driver.continuation =
+           Driver.Resume_operation_checkpoint
+             { operation_id; start = Driver.From_other_continuation }
+       ; on_deferred = ignore
+       });
+  check_policy "run without lane continuation runs to size refusal"
+    Try_provider.Runs_to_size_refusal None
+;;
+
+type non_rejecting_step =
+  | Non_rejecting_tool_call of int option
+  | Non_rejecting_final of int option * string
+
+let turn_context_hooks () =
+  let injected = ref false in
+  { Agent_core.Hooks.empty with
+    before_turn_params =
+      Some
+        (function
+          | Agent_core.Hooks.BeforeTurnParams { current_params; _ } ->
+            if !injected
+            then Agent_core.Hooks.Continue
+            else (
+              injected := true;
+              Agent_core.Hooks.AdjustParams
+                { current_params with extra_system_context = Some "turn context" })
+          | Agent_core.Hooks.BeforeTurn _
+          | Agent_core.Hooks.AfterTurn _
+          | Agent_core.Hooks.AfterRestoredTurn _
+          | Agent_core.Hooks.PreToolUse _
+          | Agent_core.Hooks.PostToolUse _
+          | Agent_core.Hooks.PostToolUseFailure _
+          | Agent_core.Hooks.OnStop _
+          | Agent_core.Hooks.OnError _
+          | Agent_core.Hooks.OnToolError _ -> Agent_core.Hooks.Continue)
+  }
+;;
+
+let make_rollover_lookup_tool tool_calls =
+  Agent_core.Tool.create ~name:"lookup" ~description:"Read a value" ~parameters:[]
+    (fun _ ->
+       incr tool_calls;
+       Ok { Agent_core.Types.content = "saved-tool-value"; content_blocks = None; _meta = None })
+;;
+
+let with_non_rejecting_400k_provider f =
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  Masc_test_deps.init_eio_clock ~sw env;
+  Eio_context.with_test_env ~sw ~net:env#net ~clock:env#clock
+    ~mono_clock:env#mono_clock @@ fun () ->
+  Fs_compat.set_fs env#fs;
+  Eio.Switch.on_release sw Fs_compat.clear_fs;
+  Masc.Keeper_model_input_ledger.Table.For_testing.reset ();
+  Eio.Switch.on_release sw (fun () ->
+    Masc.Keeper_model_input_ledger.Table.For_testing.reset ());
+  let root = Filename.temp_file "keeper-msg-limit-rollover-" "" in
+  Sys.remove root;
+  Unix.mkdir root 0o700;
+  Eio.Switch.on_release sw (fun () -> Eio.Path.rmtree Eio.Path.(env#fs / root));
+  let requests = ref [] in
+  let steps : non_rejecting_step list ref = ref [] in
+  let call_seq = ref 0 in
+  let json_headers = Cohttp.Header.of_list [ "content-type", "application/json" ] in
+  let usage = function
+    | None -> []
+    | Some count ->
+      [ ( "usage"
+        , `Assoc
+            [ "prompt_tokens", `Int count
+            ; "completion_tokens", `Int 1
+            ; "total_tokens", `Int (count + 1)
+            ] )
+      ]
+  in
+  let response_body ~index ~message ~finish_reason count =
+    `Assoc
+      ([ "id", `String (Printf.sprintf "glm-400k-resp-%d" index)
+       ; "object", `String "chat.completion"
+       ; "created", `Int 0
+       ; "model", `String "glm-400k"
+       ; ( "choices"
+         , `List
+             [ `Assoc
+                 [ "index", `Int 0
+                 ; "message", message
+                 ; "finish_reason", `String finish_reason
+                 ] ] )
+       ]
+       @ usage count)
+    |> Yojson.Safe.to_string
+  in
+  let tool_call_message index =
+    `Assoc
+      [ "role", `String "assistant"
+      ; "content", `Null
+      ; ( "tool_calls"
+        , `List
+            [ `Assoc
+                [ "id", `String (Printf.sprintf "glm-call-%d" index)
+                ; "type", `String "function"
+                ; ( "function"
+                  , `Assoc [ "name", `String "lookup"; "arguments", `String "{}" ] )
+                ] ] )
+      ]
+  in
+  let handler _connection _request body =
+    let body = Eio.Buf_read.(of_flow ~max_size:1_000_000 body |> take_all) in
+    requests := body :: !requests;
+    let index = !call_seq in
+    incr call_seq;
+    let step =
+      match !steps with
+      | head :: tail ->
+        steps := tail;
+        head
+      | [] -> Non_rejecting_final (Some 1, "unexpected extra call")
+    in
+    let payload =
+      match step with
+      | Non_rejecting_tool_call count ->
+        response_body ~index ~message:(tool_call_message index)
+          ~finish_reason:"tool_calls" count
+      | Non_rejecting_final (count, text) ->
+        response_body ~index
+          ~message:(`Assoc [ "role", `String "assistant"; "content", `String text ])
+          ~finish_reason:"stop" count
+    in
+    Cohttp_eio.Server.respond_string ~status:`OK ~headers:json_headers ~body:payload ()
+  in
+  let listener =
+    Eio.Net.listen env#net ~sw ~backlog:8 ~reuse_addr:true
+      (`Tcp (Eio.Net.Ipaddr.V4.loopback, 0))
+  in
+  let port =
+    match Eio.Net.listening_addr listener with
+    | `Tcp (_, port) -> port
+    | `Unix _ -> Alcotest.fail "expected TCP listener"
+  in
+  Eio.Fiber.fork_daemon ~sw (fun () ->
+    Cohttp_eio.Server.run listener (Cohttp_eio.Server.make ~callback:handler ())
+      ~on_error:(fun _ -> ()));
+  let toml =
+    Printf.sprintf
+      {|
+[runtime]
+default = "glm.glm_400k"
+
+[runtime.lanes.glm_lane]
+candidates = ["glm.glm_400k"]
+
+[providers.glm]
+display-name = "Loopback Non-Rejecting Provider"
+protocol = "openai-compatible-http"
+endpoint = "http://127.0.0.1:%d"
+
+[models.glm_400k]
+api-name = "glm-400k"
+max-context = 400000
+tools-support = true
+streaming = false
+
+[glm.glm_400k]
+is-default = true
+max-concurrent = 1
+|}
+      port
+  in
+  let catalog =
+    {|
+[[models]]
+model_id = "glm-400k"
+provider_name = "glm"
+base = "openai_chat"
+max_context_tokens = 400000
+max_output_tokens = 4096
+supports_native_streaming = false
+supports_tools = true
+|}
+  in
+  let reset_timeouts = Masc.Keeper_runtime_resolved.reset_for_tests in
+  with_model_catalog_content catalog (fun () ->
+    Fun.protect ~finally:reset_timeouts (fun () ->
+      with_runtime_config toml (fun () ->
+        reset_timeouts ();
+        f ~sw ~net:env#net ~root ~requests ~steps)))
+;;
+
+(* #58097: a message operation hitting a provider that accepts >400k tokens
+   without rejecting by size (442,312 > 400,000) must stop at the tool
+   boundary with zero subsequent over-limit requests in the same turn, close
+   its checkpoint leaving the unread last round open, and shrink its carried
+   window on the continuation turn to deliver the final answer intact. *)
+let test_message_op_rolls_over_and_continues_on_non_rejecting_provider () =
+  with_non_rejecting_400k_provider (fun ~sw ~net ~root ~requests ~steps ->
+    let module Checkpoints = Masc.Keeper_turn_checkpoint in
+    let session_id = "keeper-msg-limit-rollover" in
+    let workspace = Workspace.default_config root in
+    let keepers_dir = Workspace.keepers_runtime_dir workspace in
+    Fs_compat.mkdir_p keepers_dir;
+    let trace_id =
+      match Keeper_id.Trace_id.of_string session_id with
+      | Ok id -> id
+      | Error detail -> Alcotest.fail detail
+    in
+    let place : Masc.Keeper_turn_log_recorder.place =
+      { keepers_dir
+      ; base_path = root
+      ; keeper_name = session_id
+      ; session_dir = Filename.concat root "session"
+      ; session_id
+      }
+    in
+    let prior_checkpoint =
+      { (checkpoint_with_session_id session_id) with
+        messages =
+          [ message ~role:Agent_core.Types.User [ Agent_core.Types.Text "earlier turn" ]
+          ; message ~role:Agent_core.Types.Assistant [ Agent_core.Types.Text "earlier answer" ]
+          ]
+      }
+    in
+    let tool_calls = ref 0 in
+    let tool = make_rollover_lookup_tool tool_calls in
+    let turn1_window : Runtime_model_input_tail_window.window_observation option ref =
+      ref None
+    in
+    steps :=
+      [ Non_rejecting_tool_call (Some 442_312)
+      ; Non_rejecting_tool_call (Some 455_000)
+      ; Non_rejecting_final (Some 460_000, "should never be sent in turn 1")
+      ];
+    let ckpt1 =
+      let turn1_ref = Ids.Turn_ref.make ~trace_id:session_id ~absolute_turn:1 in
+      Masc.Keeper_turn_log_turn.around ~place ~turn_ref:turn1_ref ~runtime:"glm.glm_400k"
+        ~task:Masc.Keeper_turn_log.No_task ~stimuli:[] ~succeeded:(fun _ -> true)
+        (fun turn_log ->
+           let checkpoints =
+             Checkpoints.create ~base_path:root ~keeper_name:session_id
+               ~session_dir:place.session_dir ~trace_id ~turn_id:1 ~turn_log
+               ~source:Checkpoints.Native_continuation
+               ~history:(Masc.Keeper_turn_history.Full prior_checkpoint)
+               ~working_context:None ()
+           in
+           let result =
+             Driver.run_named
+               ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = session_id })
+               ~raw_trace:None
+               ~walk_owner:Driver.One_shot_walk
+               ~keeper_name:session_id
+               ~keeper_turn_ref:turn1_ref
+               ~runtime_id:"glm_lane"
+               ~base_path:root
+               ~media_store:(Agent_core.History.Memory_store.create ())
+               ~goal:"please run lookup"
+               ~system_prompt:"Use lookup to read values."
+               ~agent_core_tools:[ tool ]
+               ~initial_messages:prior_checkpoint.messages
+               ~agent_core_checkpoint:prior_checkpoint
+               ~hooks:(turn_context_hooks ())
+               ~checkpoint_sink:(Checkpoints.sink checkpoints)
+               ~checkpoint_progress:(Checkpoints.progress checkpoints)
+               ~cooperative_yield_probe:(fun _ -> Ok Runtime_agent.Continue)
+               ~runtime_retry_deferral:
+                 { Driver.continuation = resume_chat_operation; on_deferred = ignore }
+               ~on_model_input_window_observation:(fun ~measurement:_ obs ->
+                 turn1_window := Some obs)
+               ~sw ~net ()
+           in
+           match result with
+           | Error error -> Alcotest.fail (Agent_core.Error.to_string error)
+           | Ok selected ->
+             (match selected.Driver.run_result.stop_reason with
+              | Runtime_agent.Rolled_over { peak_tokens; input_limit; _ } ->
+                Alcotest.(check int) "turn 1 peak tokens" 442_312 peak_tokens;
+                Alcotest.(check int) "turn 1 declared input limit" 400_000 input_limit
+              | Runtime_agent.Completed _
+              | Runtime_agent.Yielded_to_durable_stimulus _
+              | Runtime_agent.InputRequired _ ->
+                Alcotest.failf "expected Rolled_over, got %s"
+                  (Masc.Keeper_execution_receipt_types.stop_reason_to_string
+                     selected.Driver.run_result.stop_reason));
+             Alcotest.(check bool) "Rolled_over classifies as Continuation_checkpoint" true
+               (Masc.Keeper_turn_outcome.equal
+                  (Masc.Keeper_turn_outcome.of_result_surface ~response_text:""
+                     selected.Driver.run_result.stop_reason)
+                  Masc.Keeper_turn_outcome.Continuation_checkpoint);
+             Alcotest.(check int) "zero subsequent over-limit requests in turn 1" 1
+               (List.length !requests);
+             Alcotest.(check int) "tool ran once before rollover" 1 !tool_calls;
+             (match !turn1_window with
+              | Some
+                  { Runtime_model_input_tail_window.transmitted_atoms = 3
+                  ; model_input_front = Model_input_front.Stored.From_first_atom _
+                  } -> ()
+              | Some _ | None ->
+                Alcotest.fail "turn 1 expected full 3-atom history from first atom");
+             let ckpt =
+               match selected.Driver.run_result.checkpoint with
+               | Some ckpt -> ckpt
+               | None -> Alcotest.fail "turn 1 rollover must retain checkpoint"
+             in
+             (match
+                Checkpoints.save_closing checkpoints
+                  (Checkpoints.closing_of_stop_reason selected.Driver.run_result.stop_reason)
+                  ckpt
+              with
+              | Ok (Masc.Keeper_checkpoint_store.Saved _) ->
+                Masc.Keeper_turn_log_turn.note_closing_save turn_log
+                  Masc.Keeper_turn_log_turn.Saved_leaving_last_round_open
+              | Ok (Masc.Keeper_checkpoint_store.Stale_noop _) ->
+                Alcotest.fail "closing rollover checkpoint unexpectedly stale"
+              | Error detail -> Alcotest.fail detail);
+             ckpt)
+    in
+    requests := [];
+    steps := [ Non_rejecting_final (Some 120_000, "completed after rollover") ];
+    let turn2_window : Runtime_model_input_tail_window.window_observation option ref =
+      ref None
+    in
+    let turn2_ref = Ids.Turn_ref.make ~trace_id:session_id ~absolute_turn:2 in
+    let result2 =
+      Driver.run_named
+        ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = session_id })
+        ~raw_trace:None
+        ~walk_owner:Driver.One_shot_walk
+        ~keeper_name:session_id
+        ~keeper_turn_ref:turn2_ref
+        ~runtime_id:"glm_lane"
+        ~base_path:root
+        ~media_store:(Agent_core.History.Memory_store.create ())
+        ~goal:"please run lookup"
+        ~system_prompt:"Use lookup to read values."
+        ~agent_core_tools:[ tool ]
+        ~initial_messages:ckpt1.messages
+        ~agent_core_checkpoint:ckpt1
+        ~continue_from_checkpoint:true
+        ~hooks:(turn_context_hooks ())
+        ~cooperative_yield_probe:(fun _ -> Ok Runtime_agent.Continue)
+        ~runtime_retry_deferral:
+          { Driver.continuation = resume_chat_operation; on_deferred = ignore }
+        ~on_model_input_window_observation:(fun ~measurement:_ obs ->
+          turn2_window := Some obs)
+        ~sw ~net ()
+    in
+    match result2 with
+    | Error error -> Alcotest.fail (Agent_core.Error.to_string error)
+    | Ok selected2 ->
+      (match selected2.Driver.run_result.stop_reason with
+       | Runtime_agent.Completed _ -> ()
+       | Runtime_agent.Rolled_over _
+       | Runtime_agent.Yielded_to_durable_stimulus _
+       | Runtime_agent.InputRequired _ ->
+         Alcotest.failf "expected Completed on turn 2, got %s"
+           (Masc.Keeper_execution_receipt_types.stop_reason_to_string
+              selected2.Driver.run_result.stop_reason));
+      Alcotest.(check string) "turn 2 final answer" "completed after rollover"
+        (Llm_provider.Types.text_of_content selected2.Driver.run_result.response.content);
+      Alcotest.(check int) "turn 2 sent one shrunk request" 1 (List.length !requests);
+      (match !turn2_window with
+       | Some
+           { Runtime_model_input_tail_window.transmitted_atoms = 1
+           ; model_input_front = Model_input_front.Stored.At_atom { message = 3; digest = _ }
+           } -> ()
+       | Some _ | None ->
+         Alcotest.fail "turn 2 must shrink carried window to the single unread round at msg 3");
+      Alcotest.(check bool) "turn 2 keeps the unread tool result verbatim" true
+        (contains ~needle:"saved-tool-value" (List.hd !requests)))
+;;
+
+(* #58097: message op crossing 400k mid-turn (380k -> 401,120) sends zero
+   subsequent over-limit requests; heartbeat rollover is preserved; runs with
+   no lane continuation still run to size refusal; unreported usage invents no
+   counts. *)
+let test_message_op_mid_turn_crossing_and_lane_policies () =
+  with_non_rejecting_400k_provider (fun ~sw ~net ~root ~requests ~steps ->
+    let run_case ~keeper_name ?runtime_retry_deferral case_steps =
+      requests := [];
+      steps := case_steps;
+      let tool_calls = ref 0 in
+      let tool = make_rollover_lookup_tool tool_calls in
+      let result =
+        Driver.run_named
+          ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = keeper_name })
+          ~raw_trace:None
+          ~walk_owner:Driver.One_shot_walk
+          ~keeper_name
+          ~runtime_id:"glm_lane"
+          ~base_path:root
+          ~media_store:(Agent_core.History.Memory_store.create ())
+          ~goal:"run lookup"
+          ~system_prompt:"Use lookup to read values."
+          ~agent_core_tools:[ tool ]
+          ~hooks:(turn_context_hooks ())
+          ~cooperative_yield_probe:(fun _ -> Ok Runtime_agent.Continue)
+          ?runtime_retry_deferral
+          ~sw ~net ()
+      in
+      result, List.length !requests, !tool_calls
+    in
+    let msg_deferral =
+      { Driver.continuation = resume_chat_operation; on_deferred = ignore }
+    in
+    let hb_deferral =
+      { Driver.continuation = Driver.Restart_cycle; on_deferred = ignore }
+    in
+    (match
+       run_case ~keeper_name:"msg-op-mid-turn" ~runtime_retry_deferral:msg_deferral
+         [ Non_rejecting_tool_call (Some 380_000)
+         ; Non_rejecting_tool_call (Some 401_120)
+         ; Non_rejecting_tool_call (Some 415_000)
+         ]
+     with
+     | Ok { Driver.run_result = { stop_reason = Runtime_agent.Rolled_over { peak_tokens; input_limit; _ }; _ }; _ }
+     , call_count
+     , tools_ran ->
+       Alcotest.(check int) "mid-turn crossing stops with zero extra calls" 2 call_count;
+       Alcotest.(check int) "mid-turn crossing keeps both tool results" 2 tools_ran;
+       Alcotest.(check int) "mid-turn crossing peak" 401_120 peak_tokens;
+       Alcotest.(check int) "mid-turn crossing limit" 400_000 input_limit
+     | Ok _, _, _ | Error _, _, _ ->
+       Alcotest.fail "mid-turn crossing inside message operation must roll over");
+    (match
+       run_case ~keeper_name:"hb-rollover-preserved" ~runtime_retry_deferral:hb_deferral
+         [ Non_rejecting_tool_call (Some 442_312)
+         ; Non_rejecting_tool_call (Some 450_000)
+         ]
+     with
+     | Ok { Driver.run_result = { stop_reason = Runtime_agent.Rolled_over { peak_tokens = 442_312; input_limit = 400_000; _ }; _ }; _ }
+     , call_count
+     , _ ->
+       Alcotest.(check int) "heartbeat rollover preserved" 1 call_count
+     | Ok _, _, _ | Error _, _, _ ->
+       Alcotest.fail "heartbeat rollover must remain preserved");
+    (match
+       run_case ~keeper_name:"no-lane-continuation"
+         [ Non_rejecting_tool_call (Some 442_312)
+         ; Non_rejecting_final (Some 450_000, "no-lane completed")
+         ]
+     with
+     | Ok { Driver.run_result = { stop_reason = Runtime_agent.Completed _; response; _ }; _ }
+     , call_count
+     , _ ->
+       Alcotest.(check int) "no-lane run does not roll over" 2 call_count;
+       Alcotest.(check string) "no-lane final text" "no-lane completed"
+         (Llm_provider.Types.text_of_content response.content)
+     | Ok _, _, _ | Error _, _, _ ->
+       Alcotest.fail "run without lane continuation should complete without rollover");
+    (match
+       run_case ~keeper_name:"msg-op-uncounted-usage" ~runtime_retry_deferral:msg_deferral
+         [ Non_rejecting_tool_call None
+         ; Non_rejecting_final (None, "uncounted completed")
+         ]
+     with
+     | Ok { Driver.run_result = { stop_reason = Runtime_agent.Completed _; response; _ }; _ }
+     , call_count
+     , _ ->
+       Alcotest.(check int) "unreported usage does not fabricate counts" 2 call_count;
+       Alcotest.(check string) "unreported usage final text" "uncounted completed"
+         (Llm_provider.Types.text_of_content response.content)
+     | Ok _, _, _ | Error _, _, _ ->
+       Alcotest.fail "unreported usage must continue without synthetic token counts"))
+;;
+
 let () =
   Alcotest.run
     "keeper_turn_driver_failover"
     [
+      ( "message_operation_input_limit_rollover"
+      , [ Alcotest.test_case "past_input_limit_of_deferral enables rollover for heartbeat and message ops" `Quick
+            test_past_input_limit_of_deferral
+        ; Alcotest.test_case "message op rolls over at declared input limit and shrinks on turn 2" `Quick
+            test_message_op_rolls_over_and_continues_on_non_rejecting_provider
+        ; Alcotest.test_case "message op mid-turn crossing, heartbeat preservation, and unreported usage" `Quick
+            test_message_op_mid_turn_crossing_and_lane_policies
+        ] );
       ( "model_retry"
       , [ Alcotest.test_case "eligible runtime serves the replay and next round" `Quick
             (test_model_retry_uses_eligible_runtime ~refuse_retry:false)

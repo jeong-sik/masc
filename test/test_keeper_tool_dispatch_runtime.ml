@@ -5674,12 +5674,11 @@ let rollover_history =
   Try_provider.Keeper_history { trace_id = "rollover-trace"; continuity = Try_provider.No_read_end }
 ;;
 
-let declared_window max_context =
-  lazy
-    (Option.bind max_context (fun max_context ->
-       Try_provider.input_limit_of_provider_config
-         (Llm_provider.Provider_config.make ~kind:Llm_provider.Provider_config.OpenAI_compat
-            ~model_id:"rollover-model" ~base_url:"http://127.0.0.1:1" ~max_context ())))
+let declared_window max_context () =
+  Option.bind max_context (fun max_context ->
+    Try_provider.input_limit_of_provider_config
+      (Llm_provider.Provider_config.make ~kind:Llm_provider.Provider_config.OpenAI_compat
+         ~model_id:"rollover-model" ~base_url:"http://127.0.0.1:1" ~max_context ()))
 ;;
 
 (* The probe the attempt installs, over a watch the test drives as the
@@ -5803,7 +5802,7 @@ let expect_completed label ~prompt_tokens (result, provider_calls, (_ : int list
 let test_a_turn_past_the_input_limit_rolls_over_at_the_tool_boundary () =
   with_exec_fixture ~bind_eio_context:true "rollover_past_limit"
     (fun ~config:_ ~meta:_ ~publication_recovery:_ ~ctx_work:_ ->
-       (match Lazy.force (declared_window (Some 400_000)) with
+       (match declared_window (Some 400_000) () with
         | Some limit ->
           check int "the declared window is the input limit" 400_000
             (Llm_provider.Input_budget.to_int limit)
@@ -5828,8 +5827,8 @@ let test_the_rollover_closes_nothing_it_cannot_count () =
        completes "a completion review does not roll over"
          ~request_input:Try_provider.Completion_review ~max_context:(Some 400_000)
          [ Some 380_000; Some 401_000 ];
-       (* D8: a chat operation's stream would end with no answer. *)
-       completes "a turn that is not the heartbeat lane's does not roll over"
+       (* A run with no lane continuation has no next turn to hand off to. *)
+       completes "a run with no lane continuation does not roll over"
          ~past_input_limit:Try_provider.Runs_to_size_refusal ~max_context:(Some 400_000)
          [ Some 380_000; Some 401_000 ])
 ;;
@@ -5906,6 +5905,118 @@ let test_a_boundary_before_any_answer_of_its_invocation_closes_nothing () =
        ()
      | Ok (Runtime_agent.Yield _ | Runtime_agent.Continue) | Error _ ->
        fail "the invocation's own answer past the limit did not roll the turn over")
+;;
+
+(* #58097: mid-attempt failover onto a binding with a smaller declared context
+   window must check the switched binding's input limit and must not let the
+   initial runtime's ledger suppress rollover via R7. *)
+let test_mid_attempt_failover_uses_active_binding_input_limit () =
+  let watch = Try_provider.rollover_watch () in
+  let active_runtime = ref "wide-runtime" in
+  let active_window = ref (Some 1_000_000) in
+  Try_provider.watch_invocation_started watch;
+  Try_provider.watch_composed watch ~opens_turn:true ~on_ledger:true;
+  match
+    Try_provider.closing_at_input_limit
+      ~keeper_name:"rollover-keeper"
+      ~runtime_id:"wide-runtime"
+      ~active_runtime_id:(fun () -> !active_runtime)
+      ~request_input:rollover_history
+      ~past_input_limit:Try_provider.Rolls_over
+      ~continues:Masc.Keeper_turn_log_store.Continues_a_rolled_over_turn
+      ~input_limit:(fun () -> declared_window !active_window ())
+      ~watch
+      (Some (fun _ -> Ok Runtime_agent.Continue))
+  with
+  | None -> fail "rollover probe was not wrapped"
+  | Some probe ->
+    let boundary =
+      { Agent_core.Agent.Advanced.turn = 1
+      ; checkpoint_stage = Agent_core.Agent.After_tool_results_appended
+      }
+    in
+    Try_provider.watch_answered watch ~input_tokens:(Some 442_312);
+    (match probe boundary with
+     | Ok Runtime_agent.Continue -> ()
+     | Ok (Runtime_agent.Yield _) -> fail "442,312 fits inside the initial 1,000,000 window"
+     | Error error -> fail (Agent_core.Error.to_string error));
+    active_runtime := "glm-runtime";
+    active_window := Some 400_000;
+    Try_provider.watch_answered watch ~input_tokens:(Some 442_312);
+    (match probe { boundary with turn = 2 } with
+     | Ok
+         (Runtime_agent.Yield
+            (Runtime_agent.Input_limit_passed
+               { peak_tokens = 442_312; input_limit = 400_000 })) -> ()
+     | Ok (Runtime_agent.Yield _ | Runtime_agent.Continue) | Error _ ->
+       fail "switching mid-attempt onto a 400,000 binding must roll over at 442,312")
+;;
+
+(* #58097: a direct continuation resuming a closed checkpoint that rolled over
+   on its first tool round sees the same [turn_boundary] on Turn 2, yet its
+   opening request must still count as opening the turn so [past_max_context]
+   shrinks the carried window and [watch_composed] arms R7. *)
+let test_opens_turn_for_request_handles_equal_boundary_after_rollover () =
+  let module Ledger = Masc.Keeper_model_input_ledger in
+  let request : Ledger.request =
+    { prefix_digest = "prefix"
+    ; first_atom = 0
+    ; atom_count = 3
+    ; ends = Ledger.Carried_atoms { front_digest = "d0"; end_digest = "d2" }
+    ; tail_bytes = 0
+    ; turn_context = true
+    ; turn_boundary = Some 2
+    ; finished_turn = Ledger.Carried_whole
+    ; demote_before = 0
+    ; working_state = None
+    }
+  in
+  let digest_at = function
+    | 0 -> Some "d0"
+    | 1 -> Some "d1"
+    | 2 -> Some "d2"
+    | _ -> None
+  in
+  let ledger =
+    (Ledger.observe ~digest_at None request
+       (Ledger.usage_of_counts ~input_tokens:442_312 ~cache_read_input_tokens:None))
+      .Ledger.ledger
+  in
+  check bool "equal boundary without rollover does not open a turn" false
+    (Try_provider.opens_turn_for_request
+       ~continues:Masc.Keeper_turn_log_store.No_rolled_over_turn
+       ~first_composition_in_attempt:true ~turn_context:true ~turn_boundary:(Some 2)
+       (Some ledger));
+  check bool "equal boundary opens the first request after a rollover" true
+    (Try_provider.opens_turn_for_request
+       ~continues:Masc.Keeper_turn_log_store.Continues_a_rolled_over_turn
+       ~first_composition_in_attempt:true ~turn_context:true ~turn_boundary:(Some 2)
+       (Some ledger));
+  check bool "later composition in the same attempt does not reopen the turn" false
+    (Try_provider.opens_turn_for_request
+       ~continues:Masc.Keeper_turn_log_store.Continues_a_rolled_over_turn
+       ~first_composition_in_attempt:false ~turn_context:true ~turn_boundary:(Some 2)
+       (Some ledger));
+  check bool "post-tool request without turn context does not open a turn" false
+    (Try_provider.opens_turn_for_request
+       ~continues:Masc.Keeper_turn_log_store.Continues_a_rolled_over_turn
+       ~first_composition_in_attempt:true ~turn_context:false ~turn_boundary:(Some 2)
+       (Some ledger));
+  check bool "advanced boundary opens a turn without rollover marker" true
+    (Try_provider.opens_turn_for_request
+       ~continues:Masc.Keeper_turn_log_store.No_rolled_over_turn
+       ~first_composition_in_attempt:false ~turn_context:true ~turn_boundary:(Some 3)
+       (Some ledger));
+  check bool "no ledger follows turn_context when true" true
+    (Try_provider.opens_turn_for_request
+       ~continues:Masc.Keeper_turn_log_store.No_rolled_over_turn
+       ~first_composition_in_attempt:true ~turn_context:true ~turn_boundary:(Some 2)
+       None);
+  check bool "no ledger follows turn_context when false" false
+    (Try_provider.opens_turn_for_request
+       ~continues:Masc.Keeper_turn_log_store.Continues_a_rolled_over_turn
+       ~first_composition_in_attempt:true ~turn_context:false ~turn_boundary:(Some 2)
+       None)
 ;;
 
 (* A Gate deferral parks the search and the turn keeps going: the model gets
@@ -8765,6 +8876,10 @@ let () =
         test_a_continuing_turn_rolls_over_again_only_when_the_size_signal_could_not_run;
       test_case "a boundary before any answer of its invocation closes nothing" `Quick
         test_a_boundary_before_any_answer_of_its_invocation_closes_nothing;
+      test_case "mid-attempt failover uses the active binding input limit" `Quick
+        test_mid_attempt_failover_uses_active_binding_input_limit;
+      test_case "opens_turn_for_request handles equal boundary after rollover" `Quick
+        test_opens_turn_for_request_handles_equal_boundary_after_rollover;
       test_case "invalid surface input stays correction-capable" `Quick
         test_invalid_surface_post_input_stays_correction_capable;
       test_case "memory calls in a mixed batch answer the model whatever they committed" `Quick

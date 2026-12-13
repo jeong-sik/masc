@@ -60,9 +60,9 @@ let test_the_names_that_loaded_as_providers_are_refused () =
           (Printf.sprintf "%s is refused as a provider id" name)
           true
           (refused_at ("providers." ^ name) errors))
-    [ "voice"; "fusion"; "tui"; "slack"; "discord"; "repositories"; "browser"
-    ; "typesafeai"; "memory_os"; "keeper_settings"; "turn"; "wire_capture"
-    ; "reactive"; "vision"
+    [ "voice"; "fusion"; "tui"; "slack"; "discord"; "telegram"; "imessage"
+    ; "repositories"; "browser"; "typesafeai"; "memory_os"; "keeper_settings"
+    ; "turn"; "wire_capture"; "reactive"; "vision"
     ]
 
 (* The same declaration under a name nobody reads loads, so the refusals

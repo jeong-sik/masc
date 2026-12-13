@@ -988,11 +988,9 @@ let unbind_with_connector (module C : Channel_gate_connector.S)
    writes/deletes, and live fiber reloads never interleave. Every exception is
    captured inside the critical section and re-raised outside so the mutex can
    never be poisoned. *)
-let slack_apps_crud_mu = Eio.Mutex.create ()
-
-let with_slack_apps_crud_lock f =
+let with_non_poisoning_lock mu f =
   match
-    Eio.Mutex.use_rw ~protect:false slack_apps_crud_mu (fun () ->
+    Eio.Mutex.use_rw ~protect:false mu (fun () ->
       try `Ok (f ()) with
       | Eio.Cancel.Cancelled _ as exn ->
         `Cancelled (exn, Printexc.get_raw_backtrace ())
@@ -1002,6 +1000,16 @@ let with_slack_apps_crud_lock f =
   | `Ok result -> result
   | `Cancelled (exn, bt) -> Printexc.raise_with_backtrace exn bt
   | `Raised (exn, bt) -> Printexc.raise_with_backtrace exn bt
+
+let slack_apps_crud_mu = Eio.Mutex.create ()
+let discord_config_crud_mu = Eio.Mutex.create ()
+let telegram_config_crud_mu = Eio.Mutex.create ()
+let imessage_config_crud_mu = Eio.Mutex.create ()
+
+let with_slack_apps_crud_lock f = with_non_poisoning_lock slack_apps_crud_mu f
+let with_discord_config_crud_lock f = with_non_poisoning_lock discord_config_crud_mu f
+let with_telegram_config_crud_lock f = with_non_poisoning_lock telegram_config_crud_mu f
+let with_imessage_config_crud_lock f = with_non_poisoning_lock imessage_config_crud_mu f
 
 (** Shared bind handler: parse body, validate keeper, dispatch to connector. *)
 let handle_bind_for_connector ~sw ~clock state request reqd ~connector_name
@@ -1460,7 +1468,7 @@ let read_optional_runtime_toml ~runtime_path =
   | exception Unix.Unix_error (code, _, _) -> Error (Unix.error_message code)
   | _ -> Safe_ops.read_file_safe runtime_path
 
-let parse_slack_enabled_json json =
+let parse_enabled_json json =
   let open Result.Syntax in
   match json with
   | `Assoc fields ->
@@ -1473,7 +1481,7 @@ let parse_slack_enabled_json json =
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
     Error "request body must be a JSON object"
 
-let commit_slack_enabled_config ~runtime_path ~enabled =
+let commit_connector_enabled_config ~namespace ~runtime_path ~enabled =
   match Fs_compat.mkdir_p (Filename.dirname runtime_path) with
   | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
   | exception exn ->
@@ -1493,7 +1501,7 @@ let commit_slack_enabled_config ~runtime_path ~enabled =
            | Ok current_text ->
              (match
                 Toml_line_editor.edit_nested_scalar current_text
-                  ~path:[ Runtime_toml_namespace.(key Slack) ]
+                  ~path:[ Runtime_toml_namespace.key namespace ]
                   ~key:"enabled"
                   ~value:(Some (Toml_line_editor.Bool enabled))
               with
@@ -1504,6 +1512,16 @@ let commit_slack_enabled_config ~runtime_path ~enabled =
                       ("runtime.toml edit refused: "
                        ^ Toml_line_editor.nested_edit_error_message err) )
               | Ok updated_text ->
+                let open Result.Syntax in
+                let* () =
+                  if enabled && namespace = Runtime_toml_namespace.Imessage then
+                    Result.bind (Otoml.Parser.from_string_result updated_text)
+                      Server_connector_credentials.parse_imessage_runtime_config
+                    |> Result.map ignore
+                    |> Result.map_error (fun detail ->
+                      (`Bad_request, Channel_gate.error_json detail))
+                  else Ok ()
+                in
                 (match
                    Runtime.commit_config_text_locked
                      ~runtime_config_path:runtime_path updated_text
@@ -1531,36 +1549,31 @@ let commit_slack_enabled_config ~runtime_path ~enabled =
          ( `Service_unavailable
          , Channel_gate.error_json ("runtime config lock failed: " ^ detail) ))
 
-(** POST /api/v1/gate/connector/slack/enabled
-
-    Admin-session-only hot-enable / hot-disable toggle for the Slack connector.
-    Atomically updates [[slack] enabled = <bool>] in [runtime.toml] and toggles
-    the in-process Slack gateway supervisor without restarting the server. *)
-let handle_gate_connector_slack_enabled state request reqd =
+let handle_gate_connector_enabled ~label ~namespace ~with_lock ~set_enabled state request reqd =
   Http.Request.read_body_async reqd (fun body_str ->
     match Yojson.Safe.from_string body_str with
     | exception Yojson.Json_error _ ->
       respond_json_value_with_cors ~status:`Bad_request request reqd
         (Channel_gate.error_json "invalid json")
     | json ->
-      (match parse_slack_enabled_json json with
+      (match parse_enabled_json json with
        | Error message ->
          respond_json_value_with_cors ~status:`Bad_request request reqd
            (Channel_gate.error_json message)
        | Ok enabled ->
          let status, response_json =
-           with_slack_apps_crud_lock (fun () ->
+           with_lock (fun () ->
              let base_path = (Mcp_server.workspace_config state).Workspace.base_path in
              let runtime_path =
                Config_dir_resolver.runtime_toml_path_for_base_path ~base_path
              in
-             match commit_slack_enabled_config ~runtime_path ~enabled with
+             match commit_connector_enabled_config ~namespace ~runtime_path ~enabled with
              | Error err -> err
              | Ok commit_order ->
                (* Runs outside [Runtime.with_config_lock] to preserve lock
-                  ordering while still serialized under
-                  [with_slack_apps_crud_lock] and fenced by [commit_order]. *)
-               (match Server_slack_in_process_gateway.set_enabled ~commit_order ~enabled () with
+                  ordering while still serialized under [with_lock] and fenced
+                  by [commit_order]. *)
+               (match set_enabled ~commit_order ~enabled () with
                 | Ok () ->
                   ( `OK
                   , `Assoc
@@ -1571,7 +1584,400 @@ let handle_gate_connector_slack_enabled state request reqd =
                 | Error detail ->
                   ( `Service_unavailable
                   , Channel_gate.error_json
-                      ("runtime.toml updated, but live Slack connector toggle failed: "
+                      (Printf.sprintf
+                         "runtime.toml updated, but live %s connector toggle failed: %s"
+                         label detail) )))
+         in
+         respond_json_value_with_cors ~status request reqd response_json))
+
+let parse_bot_token_credentials_json json =
+  let open Result.Syntax in
+  match json with
+  | `Assoc fields ->
+    let* () = validate_json_object_keys ~allowed:[ "bot_token" ] fields in
+    (match List.assoc_opt "bot_token" fields with
+     | None -> Error "bot_token is required"
+     | Some (`String raw) ->
+       let trimmed = String.trim raw in
+       if String.length trimmed > 0 && is_valid_slack_token_chars trimmed then
+         Ok trimmed
+       else
+         Error "bot_token must be a non-empty token containing no whitespace"
+     | Some (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _) ->
+       Error "bot_token must be a string")
+  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
+    Error "request body must be a JSON object"
+
+let parse_empty_delete_body body_str =
+  let trimmed = String.trim body_str in
+  if String.equal trimmed "" then Ok ()
+  else
+    match Yojson.Safe.from_string trimmed with
+    | exception Yojson.Json_error _ -> Error "invalid json"
+    | `Assoc fields -> validate_json_object_keys ~allowed:[] fields
+    | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
+      Error "request body must be an empty JSON object"
+
+let handle_gate_connector_bot_token_upsert ~label ~with_lock ~write ~reload ~credential_source
+    state request reqd =
+  Http.Request.read_body_async reqd (fun body_str ->
+    match Yojson.Safe.from_string body_str with
+    | exception Yojson.Json_error _ ->
+      respond_json_value_with_cors ~status:`Bad_request request reqd
+        (Channel_gate.error_json "invalid json")
+    | json ->
+      (match parse_bot_token_credentials_json json with
+       | Error message ->
+         respond_json_value_with_cors ~status:`Bad_request request reqd
+           (Channel_gate.error_json message)
+       | Ok bot_token ->
+         let status, response_json =
+           with_lock (fun () ->
+             let base_path = (Mcp_server.workspace_config state).Workspace.base_path in
+             match write ~base_path ~bot_token with
+             | Error (Server_connector_credentials.Write_before_rename detail) ->
+               (`Internal_server_error, Channel_gate.error_json detail)
+             | Error (Server_connector_credentials.Write_after_rename detail) ->
+               ignore (reload () : (unit, string) result);
+               (`Internal_server_error, Channel_gate.error_json detail)
+             | Ok () ->
+               (match reload () with
+                | Ok () ->
+                  ( `OK
+                  , `Assoc
+                      [ "ok", `Bool true
+                      ; "credential_source", `String (credential_source ())
+                      ; "reload_scope", `String "hot_reload"
+                      ] )
+                | Error detail ->
+                  ( `Service_unavailable
+                  , Channel_gate.error_json
+                      (Printf.sprintf
+                         "%s credentials saved, but live gateway reload failed: %s"
+                         label detail) )))
+         in
+         respond_json_value_with_cors ~status request reqd response_json))
+
+let handle_gate_connector_bot_token_delete ~label ~with_lock ~delete ~reload ~credential_source
+    state request reqd =
+  Http.Request.read_body_async reqd (fun body_str ->
+    match parse_empty_delete_body body_str with
+    | Error message ->
+      respond_json_value_with_cors ~status:`Bad_request request reqd
+        (Channel_gate.error_json message)
+    | Ok () ->
+      let status, response_json =
+        with_lock (fun () ->
+          let base_path = (Mcp_server.workspace_config state).Workspace.base_path in
+          match delete ~base_path with
+          | Error detail -> (`Internal_server_error, Channel_gate.error_json detail)
+          | Ok removed ->
+            (match reload () with
+             | Ok () ->
+               ( `OK
+               , `Assoc
+                   [ "ok", `Bool true
+                   ; "removed", `Bool removed
+                   ; "credential_source", `String (credential_source ())
+                   ; "reload_scope", `String "hot_reload"
+                   ] )
+             | Error detail ->
+               ( `Service_unavailable
+               , Channel_gate.error_json
+                   (Printf.sprintf
+                      "%s credentials deleted, but live gateway reload failed: %s"
+                      label detail) )))
+      in
+      respond_json_value_with_cors ~status request reqd response_json)
+
+let parse_slack_shared_credentials_json json =
+  let open Result.Syntax in
+  match json with
+  | `Assoc fields ->
+    let* () = validate_json_object_keys ~allowed:[ "app_token"; "bot_token" ] fields in
+    let* app_token = parse_slack_token ~field_name:"app_token" ~prefix:"xapp-" fields in
+    let* bot_token = parse_slack_token ~field_name:"bot_token" ~prefix:"xoxb-" fields in
+    Ok (app_token, bot_token)
+  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
+    Error "request body must be a JSON object"
+
+let handle_gate_connector_slack_shared_credentials_upsert state request reqd =
+  Http.Request.read_body_async reqd (fun body_str ->
+    match Yojson.Safe.from_string body_str with
+    | exception Yojson.Json_error _ ->
+      respond_json_value_with_cors ~status:`Bad_request request reqd
+        (Channel_gate.error_json "invalid json")
+    | json ->
+      (match parse_slack_shared_credentials_json json with
+       | Error message ->
+         respond_json_value_with_cors ~status:`Bad_request request reqd
+           (Channel_gate.error_json message)
+       | Ok (app_token, bot_token) ->
+         let status, response_json =
+           with_slack_apps_crud_lock (fun () ->
+             if Slack_apps.discovery_pending () then
+               ( `Service_unavailable
+               , Channel_gate.error_json
+                   "Slack app discovery has not finished yet; retry after startup completes" )
+             else
+               let base_path = (Mcp_server.workspace_config state).Workspace.base_path in
+               match
+                 Server_slack_keeper_apps.find_keeper_app_duplicate_token ~base_path
+                   { Server_slack_keeper_apps.app_token; bot_token }
+               with
+               | Error detail -> (`Service_unavailable, Channel_gate.error_json detail)
+               | Ok (Some owner) ->
+                 (`Conflict, Channel_gate.error_json (duplicate_token_error_message owner))
+               | Ok None ->
+                 (match
+                    Server_connector_credentials.write_slack_shared_tokens
+                      ~base_path ~app_token ~bot_token
+                  with
+                  | Error (Server_connector_credentials.Write_before_rename detail) ->
+                    (`Internal_server_error, Channel_gate.error_json detail)
+                  | Error (Server_connector_credentials.Write_after_rename detail) ->
+                    ignore
+                      (Server_slack_in_process_gateway.reload_shared_credentials ()
+                       : (unit, string) result);
+                    (`Internal_server_error, Channel_gate.error_json detail)
+                  | Ok () ->
+                    (match Server_slack_in_process_gateway.reload_shared_credentials () with
+                     | Ok () ->
+                       let source =
+                         Env_config_slack.credential_source_to_string
+                           (Env_config_slack.shared_credential_source ())
+                       in
+                       ( `OK
+                       , `Assoc
+                           [ "ok", `Bool true
+                           ; "credential_source", `String source
+                           ; "reload_scope", `String "hot_reload"
+                           ] )
+                     | Error detail ->
+                       ( `Service_unavailable
+                       , Channel_gate.error_json
+                           ("Slack shared credentials saved, but live gateway reload failed: "
+                            ^ detail) ))))
+         in
+         respond_json_value_with_cors ~status request reqd response_json))
+
+let handle_gate_connector_slack_shared_credentials_delete state request reqd =
+  Http.Request.read_body_async reqd (fun body_str ->
+    match parse_empty_delete_body body_str with
+    | Error message ->
+      respond_json_value_with_cors ~status:`Bad_request request reqd
+        (Channel_gate.error_json message)
+    | Ok () ->
+      let status, response_json =
+        with_slack_apps_crud_lock (fun () ->
+          if Slack_apps.discovery_pending () then
+            ( `Service_unavailable
+            , Channel_gate.error_json
+                "Slack app discovery has not finished yet; retry after startup completes" )
+          else
+            let base_path = (Mcp_server.workspace_config state).Workspace.base_path in
+            match Server_connector_credentials.delete_slack_shared_tokens ~base_path with
+            | Error detail -> (`Internal_server_error, Channel_gate.error_json detail)
+            | Ok removed ->
+              (match Server_slack_in_process_gateway.reload_shared_credentials () with
+               | Ok () ->
+                 let source =
+                   Env_config_slack.credential_source_to_string
+                     (Env_config_slack.shared_credential_source ())
+                 in
+                 ( `OK
+                 , `Assoc
+                     [ "ok", `Bool true
+                     ; "removed", `Bool removed
+                     ; "credential_source", `String source
+                     ; "reload_scope", `String "hot_reload"
+                     ] )
+               | Error detail ->
+                 ( `Service_unavailable
+                 , Channel_gate.error_json
+                     ("Slack shared credentials deleted, but live gateway reload failed: "
+                      ^ detail) )))
+      in
+      respond_json_value_with_cors ~status request reqd response_json)
+
+let contains_control_chars s =
+  String.exists (fun c -> Char.equal c '\n' || Char.equal c '\r' || Char.equal c '\000') s
+
+let parse_imessage_config_json json =
+  let open Result.Syntax in
+  let allowed =
+    [ "reply_mode"; "poll_interval_sec"; "chat_db_path"; "self_chat_guid"; "cursor_path" ]
+  in
+  match json with
+  | `Assoc fields ->
+    let* () = validate_json_object_keys ~allowed fields in
+    if List.is_empty fields then
+      Error "at least one imessage config field is required"
+    else
+      let rec parse acc = function
+        | [] -> Ok (List.rev acc)
+        | (field, value) :: rest ->
+          (match field with
+           | "reply_mode" ->
+             (match value with
+              | `String raw ->
+                if contains_control_chars raw then
+                  Error "reply_mode must not contain control characters"
+                else
+                  let trimmed = String.trim raw in
+                  if String.equal trimmed "" then
+                    parse (("reply_mode", None) :: acc) rest
+                  else
+                    (match Channel_gate_imessage_state.parse_reply_mode trimmed with
+                     | Ok mode ->
+                       let canonical = Channel_gate_imessage_state.reply_mode_to_string mode in
+                       parse (("reply_mode", Some (Toml_line_editor.String canonical)) :: acc) rest
+                     | Error detail -> Error detail)
+              | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _ ->
+                Error "reply_mode must be a string")
+           | "poll_interval_sec" ->
+             (match value with
+              | `Null -> parse (("poll_interval_sec", None) :: acc) rest
+              | `Float seconds ->
+                if Float.is_finite seconds && seconds >= 0.5 && seconds <= 300.0 then
+                  parse (("poll_interval_sec", Some (Toml_line_editor.Float seconds)) :: acc) rest
+                else
+                  Error "poll_interval_sec must be between 0.5 and 300 seconds"
+              | `Int n ->
+                let seconds = float_of_int n in
+                if seconds >= 0.5 && seconds <= 300.0 then
+                  parse (("poll_interval_sec", Some (Toml_line_editor.Float seconds)) :: acc) rest
+                else
+                  Error "poll_interval_sec must be between 0.5 and 300 seconds"
+              | `Bool _ | `Intlit _ | `String _ | `Assoc _ | `List _ ->
+                Error "poll_interval_sec must be a number")
+           | "chat_db_path" | "self_chat_guid" | "cursor_path" ->
+             (match value with
+              | `String raw ->
+                if contains_control_chars raw then
+                  Error (field ^ " must not contain control characters")
+                else
+                  let trimmed = String.trim raw in
+                  if String.equal trimmed "" then
+                    parse ((field, None) :: acc) rest
+                  else
+                    parse ((field, Some (Toml_line_editor.String trimmed)) :: acc) rest
+              | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _ ->
+                Error (field ^ " must be a string"))
+           | unknown -> Error ("unknown field: " ^ unknown))
+      in
+      parse [] fields
+  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
+    Error "request body must be a JSON object"
+
+let commit_imessage_config ~runtime_path ~edits =
+  match Fs_compat.mkdir_p (Filename.dirname runtime_path) with
+  | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
+  | exception exn ->
+    Error
+      ( `Service_unavailable
+      , Channel_gate.error_json
+          ("config directory preparation failed: " ^ Printexc.to_string exn) )
+  | () ->
+    (match
+       Runtime.with_config_lock ~runtime_config_path:runtime_path (fun () ->
+         let inner =
+           match read_optional_runtime_toml ~runtime_path with
+           | Error detail ->
+             Error
+               ( `Service_unavailable
+               , Channel_gate.error_json ("runtime.toml read failed: " ^ detail) )
+           | Ok current_text ->
+             let path = [ Runtime_toml_namespace.(key Imessage) ] in
+             let edited =
+               List.fold_left
+                 (fun acc (key, value) ->
+                    match acc with
+                    | Error _ as err -> err
+                    | Ok text ->
+                      Toml_line_editor.edit_nested_scalar text ~path ~key ~value
+                      |> Result.map_error Toml_line_editor.nested_edit_error_message)
+                 (Ok current_text)
+                 edits
+             in
+             (match edited with
+              | Error detail ->
+                Error
+                  ( `Bad_request
+                  , Channel_gate.error_json ("runtime.toml edit refused: " ^ detail) )
+              | Ok updated_text ->
+                (match Otoml.Parser.from_string_result updated_text with
+                 | Error detail ->
+                   Error
+                     ( `Bad_request
+                     , Channel_gate.error_json ("patched runtime.toml invalid: " ^ detail) )
+                 | Ok toml ->
+                   (match Server_connector_credentials.parse_imessage_runtime_config toml with
+                    | Error detail ->
+                      Error (`Bad_request, Channel_gate.error_json detail)
+                    | Ok runtime_cfg ->
+                      (match
+                         Runtime.commit_config_text_locked
+                           ~runtime_config_path:runtime_path updated_text
+                       with
+                       | Ok receipt ->
+                         Workspace_dataset_event.announce
+                           Workspace_dataset_event.Runtime_config;
+                         Ok (receipt.Runtime.order, runtime_cfg)
+                       | Error (Runtime.Config_commit_refused detail) ->
+                         Error
+                           ( `Bad_request
+                           , Channel_gate.error_json ("runtime.toml rejected: " ^ detail) )
+                       | Error (Runtime.Config_commit_write_failed failure) ->
+                         Error
+                           ( `Service_unavailable
+                           , Channel_gate.error_json
+                               ("runtime.toml commit failed: "
+                                ^ Fs_compat.atomic_replace_failure_to_string failure) )))))
+         in
+         Ok inner)
+     with
+     | Ok inner -> inner
+     | Error detail ->
+       Error
+         ( `Service_unavailable
+         , Channel_gate.error_json ("runtime config lock failed: " ^ detail) ))
+
+let handle_gate_connector_imessage_config state request reqd =
+  Http.Request.read_body_async reqd (fun body_str ->
+    match Yojson.Safe.from_string body_str with
+    | exception Yojson.Json_error _ ->
+      respond_json_value_with_cors ~status:`Bad_request request reqd
+        (Channel_gate.error_json "invalid json")
+    | json ->
+      (match parse_imessage_config_json json with
+       | Error message ->
+         respond_json_value_with_cors ~status:`Bad_request request reqd
+           (Channel_gate.error_json message)
+       | Ok edits ->
+         let status, response_json =
+           with_imessage_config_crud_lock (fun () ->
+             let base_path = (Mcp_server.workspace_config state).Workspace.base_path in
+             let runtime_path =
+               Config_dir_resolver.runtime_toml_path_for_base_path ~base_path
+             in
+             match commit_imessage_config ~runtime_path ~edits with
+             | Error err -> err
+             | Ok (commit_order, runtime_config) ->
+               (match
+                  Server_imessage_in_process_gateway.reload_config
+                    ~commit_order ~base_path ~runtime_config ()
+                with
+                | Ok () ->
+                  ( `OK
+                  , `Assoc
+                      [ "ok", `Bool true
+                      ; "reload_scope", `String "hot_reload"
+                      ] )
+                | Error detail ->
+                  ( `Service_unavailable
+                  , Channel_gate.error_json
+                      ("runtime.toml updated, but live iMessage config reload failed: "
                        ^ detail) )))
          in
          respond_json_value_with_cors ~status request reqd response_json))
@@ -1660,5 +2066,123 @@ let add_routes ~sw ~clock router =
   |> Server_route.post (Server_route.Permission Masc_domain.CanAdmin)
        "/api/v1/gate/connector/slack/enabled"
        (fun state request reqd ->
-          handle_gate_connector_slack_enabled state request reqd
+          handle_gate_connector_enabled
+            ~label:"Slack"
+            ~namespace:Runtime_toml_namespace.Slack
+            ~with_lock:with_slack_apps_crud_lock
+            ~set_enabled:(fun ~commit_order ~enabled () ->
+              Server_slack_in_process_gateway.set_enabled ~commit_order ~enabled ())
+            state request reqd
+        )
+
+  |> Server_route.post (Server_route.Permission Masc_domain.CanAdmin)
+       "/api/v1/gate/connector/discord/enabled"
+       (fun state request reqd ->
+          handle_gate_connector_enabled
+            ~label:"Discord"
+            ~namespace:Runtime_toml_namespace.Discord
+            ~with_lock:with_discord_config_crud_lock
+            ~set_enabled:(fun ~commit_order ~enabled () ->
+              Server_discord_in_process_gateway.set_enabled ~commit_order ~enabled ())
+            state request reqd
+        )
+
+  |> Server_route.post (Server_route.Permission Masc_domain.CanAdmin)
+       "/api/v1/gate/connector/telegram/enabled"
+       (fun state request reqd ->
+          handle_gate_connector_enabled
+            ~label:"Telegram"
+            ~namespace:Runtime_toml_namespace.Telegram
+            ~with_lock:with_telegram_config_crud_lock
+            ~set_enabled:(fun ~commit_order ~enabled () ->
+              Server_telegram_in_process_gateway.set_enabled ~commit_order ~enabled ())
+            state request reqd
+        )
+
+  |> Server_route.post (Server_route.Permission Masc_domain.CanAdmin)
+       "/api/v1/gate/connector/imessage/enabled"
+       (fun state request reqd ->
+          let base_path = (Mcp_server.workspace_config state).Workspace.base_path in
+          handle_gate_connector_enabled
+            ~label:"iMessage"
+            ~namespace:Runtime_toml_namespace.Imessage
+            ~with_lock:with_imessage_config_crud_lock
+            ~set_enabled:(fun ~commit_order ~enabled () ->
+              Server_imessage_in_process_gateway.set_enabled
+                ~commit_order ~base_path ~enabled ())
+            state request reqd
+        )
+
+  |> Server_route.post (Server_route.Permission Masc_domain.CanAdmin)
+       "/api/v1/gate/connector/discord/credentials"
+       (fun state request reqd ->
+          handle_gate_connector_bot_token_upsert
+            ~label:"Discord"
+            ~with_lock:with_discord_config_crud_lock
+            ~write:Server_connector_credentials.write_discord_bot_token
+            ~reload:Server_discord_in_process_gateway.reload_credentials
+            ~credential_source:(fun () ->
+              Env_config_discord.credential_source_to_string
+                (Env_config_discord.credential_source ()))
+            state request reqd
+        )
+
+  |> Server_route.add (Server_route.Permission Masc_domain.CanAdmin)
+       ~path:"/api/v1/gate/connector/discord/credentials" ~methods:[ `DELETE ]
+       (fun state request reqd ->
+          handle_gate_connector_bot_token_delete
+            ~label:"Discord"
+            ~with_lock:with_discord_config_crud_lock
+            ~delete:Server_connector_credentials.delete_discord_bot_token
+            ~reload:Server_discord_in_process_gateway.reload_credentials
+            ~credential_source:(fun () ->
+              Env_config_discord.credential_source_to_string
+                (Env_config_discord.credential_source ()))
+            state request reqd
+        )
+
+  |> Server_route.post (Server_route.Permission Masc_domain.CanAdmin)
+       "/api/v1/gate/connector/telegram/credentials"
+       (fun state request reqd ->
+          handle_gate_connector_bot_token_upsert
+            ~label:"Telegram"
+            ~with_lock:with_telegram_config_crud_lock
+            ~write:Server_connector_credentials.write_telegram_bot_token
+            ~reload:Server_telegram_in_process_gateway.reload_credentials
+            ~credential_source:(fun () ->
+              Env_config_telegram.credential_source_to_string
+                (Env_config_telegram.credential_source ()))
+            state request reqd
+        )
+
+  |> Server_route.add (Server_route.Permission Masc_domain.CanAdmin)
+       ~path:"/api/v1/gate/connector/telegram/credentials" ~methods:[ `DELETE ]
+       (fun state request reqd ->
+          handle_gate_connector_bot_token_delete
+            ~label:"Telegram"
+            ~with_lock:with_telegram_config_crud_lock
+            ~delete:Server_connector_credentials.delete_telegram_bot_token
+            ~reload:Server_telegram_in_process_gateway.reload_credentials
+            ~credential_source:(fun () ->
+              Env_config_telegram.credential_source_to_string
+                (Env_config_telegram.credential_source ()))
+            state request reqd
+        )
+
+  |> Server_route.post (Server_route.Permission Masc_domain.CanAdmin)
+       "/api/v1/gate/connector/slack/shared-credentials"
+       (fun state request reqd ->
+          handle_gate_connector_slack_shared_credentials_upsert state request reqd
+        )
+
+  |> Server_route.add (Server_route.Permission Masc_domain.CanAdmin)
+       ~path:"/api/v1/gate/connector/slack/shared-credentials" ~methods:[ `DELETE ]
+       (fun state request reqd ->
+          handle_gate_connector_slack_shared_credentials_delete state request reqd
+        )
+
+  |> Server_route.post (Server_route.Permission Masc_domain.CanAdmin)
+       "/api/v1/gate/connector/imessage/config"
+       (fun state request reqd ->
+          handle_gate_connector_imessage_config state request reqd
         )

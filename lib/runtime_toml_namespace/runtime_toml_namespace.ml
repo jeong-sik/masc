@@ -15,6 +15,8 @@ type t =
   | Tui
   | Slack
   | Discord
+  | Telegram
+  | Imessage
   | Repositories
   | Browser
   | Machines
@@ -66,6 +68,8 @@ let key = function
   | Tui -> "tui"
   | Slack -> "slack"
   | Discord -> "discord"
+  | Telegram -> "telegram"
+  | Imessage -> "imessage"
   | Repositories -> "repositories"
   | Browser -> "browser"
   | Machines -> "machines"

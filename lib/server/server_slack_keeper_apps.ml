@@ -203,6 +203,31 @@ let read_apps_dir_entries ~base_path =
        | exception Unix.Unix_error _ -> Error ("Slack app folder unread: " ^ detail)
        | (_ : Unix.stats) -> Error ("Slack app folder unread: " ^ detail)))
 
+let find_keeper_app_duplicate_token ~base_path tokens =
+  match Slack_apps.duplicate_bot_token_owner ~bot_token:tokens.bot_token () with
+  | Some _ as owner -> Ok owner
+  | None ->
+    let open Result.Syntax in
+    let* names = read_apps_dir_entries ~base_path in
+    let dir = Slack_apps.apps_dir ~base_path in
+    let conflict =
+      List.find_map
+        (fun name ->
+           if not (Filename.check_suffix name ".toml") then None
+           else
+             match read_app_file (Filename.concat dir name) with
+             | Ok other_tokens when shares_a_token tokens other_tokens ->
+               let other_keeper =
+                 match Filename.chop_suffix_opt ~suffix:".toml" name with
+                 | Some keeper -> keeper
+                 | None -> name
+               in
+               Some (Slack_app.Keeper_app { keeper_name = other_keeper })
+             | Ok _ | Error _ -> None)
+        names
+    in
+    Ok conflict
+
 let find_duplicate_token ~base_path ~shared ~except_keeper tokens =
   if uses_a_shared_token shared tokens then
     Ok (Some Slack_app.Shared)

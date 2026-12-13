@@ -68,6 +68,14 @@ val find_duplicate_token :
     [.toml] file under {!Slack_apps.apps_dir}. Never returns or logs any
     token value. *)
 
+val find_keeper_app_duplicate_token :
+  base_path:string ->
+  tokens ->
+  (Slack_app.t option, string) result
+(** Check whether shared-bot [tokens] duplicates any in-memory started Keeper
+    app or any Keeper [.toml] file under {!Slack_apps.apps_dir}. Never returns
+    or logs any token value. *)
+
 (** Outcome stage when {!write_app_file} fails.
     - [Write_before_rename]: the target TOML file was NOT replaced on disk.
     - [Write_after_rename]: the target TOML file WAS atomically replaced on

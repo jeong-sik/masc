@@ -65,6 +65,10 @@ val record_poll_error : string -> unit
 (** Called when a poll fails. The connector reports itself disconnected with
     this reason rather than staying quietly "connected". *)
 
+val record_not_started : unit -> unit
+(** Reset poll liveness back to {!Not_started} when the gateway fiber stops
+    cleanly on hot-disable or hot-reload. *)
+
 val record_self_chat_guid : string -> unit
 (** Publishes the resolved note-to-self chat handle for {!status_json}, which
     reports it with the addressable tail redacted. *)

@@ -1,13 +1,63 @@
-(** Env_config_discord — Discord connector env accessor.
+(** Env_config_discord — Discord connector config and credential accessors.
 
-    Centralizes the [DISCORD_BOT_TOKEN] read at the config boundary. Before
-    this module, four call sites each held their own [Sys.getenv_opt] +
-    trim/blank check (the keeper stream route, the in-process tool runtime,
-    the channel gate state, and the in-process gateway) — four copies of one
-    credential materialization whose trim semantics could drift apart.
-    Mirrors {!Env_config_slack.bot_token_opt}. *)
+    Centralizes the Discord connector enable state and bot token resolution at
+    the config boundary so every Discord surface observes identical precedence
+    and trim semantics. Mirrors {!Env_config_slack}. *)
 
 open Env_config_core
 
-let bot_token_opt () = Sys.getenv_opt "DISCORD_BOT_TOKEN" |> trim_opt
+type connector_state =
+  | Enabled
+  | Disabled
+  | Invalid_configuration of string
 
+type credential_source =
+  [ `File
+  | `Env
+  | `None
+  ]
+
+let state = Atomic.make Enabled
+let file_token : string option Atomic.t = Atomic.make None
+
+let connector_state () = Atomic.get state
+
+let is_enabled () =
+  match connector_state () with
+  | Enabled -> true
+  | Disabled | Invalid_configuration _ -> false
+;;
+
+let configure_connector value = Atomic.set state value
+
+let unavailable_reason () =
+  match connector_state () with
+  | Enabled -> None
+  | Disabled -> Some "Discord connector disabled by [discord] enabled=false"
+  | Invalid_configuration detail -> Some detail
+;;
+
+let configure_file_token value = Atomic.set file_token (trim_opt value)
+
+let credential_source_to_string = function
+  | `File -> "file"
+  | `Env -> "env"
+  | `None -> "none"
+;;
+
+let raw_token_with_source () =
+  match Atomic.get file_token with
+  | Some token -> Some token, `File
+  | None ->
+    (match Sys.getenv_opt "DISCORD_BOT_TOKEN" |> trim_opt with
+     | Some token -> Some token, `Env
+     | None -> None, `None)
+;;
+
+let credential_source () = snd (raw_token_with_source ())
+
+let bot_token_opt () =
+  match connector_state () with
+  | Enabled -> fst (raw_token_with_source ())
+  | Disabled | Invalid_configuration _ -> None
+;;

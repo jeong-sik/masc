@@ -52,6 +52,18 @@ val resolved_trigger_policy :
     {!default_trigger_policy}. There is no env plane — which inbound messages
     start a turn is written in the config file. *)
 
+val apply_trigger_policy :
+  ?commit_order:Runtime.config_commit_order ->
+  ?clear_override_for_base_path:string ->
+  ?actor:string ->
+  Discord_gateway_client.trigger_policy ->
+  unit
+(** Apply a new configured [discord.trigger_policy] under the shared
+    cross-context policy lock and commit-order fence, optionally clearing any
+    live runtime override for [clear_override_for_base_path]. Older
+    [commit_order] calls are ignored so concurrent hot-enables or out-of-order
+    [config/patch] syncs never roll back newer edits. *)
+
 val request_directory_refresh :
   sw:Eio.Switch.t ->
   clock:float Eio.Time.clock_ty Eio.Resource.t ->
@@ -115,11 +127,28 @@ val start :
   clock:float Eio.Time.clock_ty Eio.Resource.t ->
   state:Mcp_server.server_state ->
   unit
-(** Fork the gateway fiber. Returns immediately. Warnings and the
-    eventual gateway crash (if any) are emitted via [Log.Server].
-    Cancellation propagates through [~sw]. Resolves and publishes the
-    configured trigger policy before checking for transport credentials, so
-    disconnected status retains the configured default and live overrides. *)
+(** Fork the supervised gateway fiber when enabled and configured. Returns
+    immediately. Warnings and the eventual gateway crash (if any) are emitted
+    via [Log.Server]. Cancellation propagates through [~sw]. Resolves and
+    publishes the configured trigger policy before checking disabled state and
+    transport credentials, so disconnected status retains the configured
+    default and live overrides. *)
+
+val set_enabled :
+  ?commit_order:Runtime.config_commit_order ->
+  enabled:bool ->
+  unit ->
+  (unit, string) result
+(** In-process hot-enable / hot-disable for the Discord connector without
+    restarting the server. Runs on the owner domain and serializes concurrent
+    lifecycle transitions. When [commit_order] is supplied, any call older than
+    an already-applied [runtime.toml] commit is treated as superseded and
+    returns [Ok ()] without overwriting newer live state. *)
+
+val reload_credentials : unit -> (unit, string) result
+(** Live hot-reload after Discord [0o600] bot credentials are written or
+    removed: stops any running gateway fiber and starts a fresh supervised
+    fiber when Discord is enabled and a token is available. *)
 
 type directory_rest_failure =
   | Directory_authentication_failed

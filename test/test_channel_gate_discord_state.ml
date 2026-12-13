@@ -173,8 +173,68 @@ let test_record_ready_surfaces_bot_identity () =
     (* Identity is observation, not liveness: gateway is still down. *)
     check bool "connected stays false" false
       (json |> U.member "connected" |> U.to_bool);
-    check bool "discord omits gateway enabled field" true
-      (json |> U.member "enabled" = `Null)))
+    check bool "discord emits gateway enabled field" true
+      (json |> U.member "enabled" = `Bool true);
+    check string "discord emits credential_source" "none"
+      (json |> U.member "credential_source" |> U.to_string)))
+
+let test_discord_enabled_and_file_token_precedence () =
+  let previous_state = Env_config_discord.connector_state () in
+  with_temp_dir @@ fun dir ->
+  with_discord_paths dir (fun () ->
+    with_env "DISCORD_BOT_TOKEN" (Some "env-discord-token") (fun () ->
+      Fun.protect
+        ~finally:(fun () ->
+          Env_config_discord.configure_connector previous_state;
+          Env_config_discord.configure_file_token None;
+          Discord_state.clear_identity ())
+        (fun () ->
+           Env_config_discord.configure_connector Env_config_discord.Enabled;
+           Env_config_discord.configure_file_token None;
+           check (option string) "env token resolved when no file token"
+             (Some "env-discord-token") (Env_config_discord.bot_token_opt ());
+           check string "credential_source is env" "env"
+             (Discord_state.status_json () |> U.member "credential_source" |> U.to_string);
+           (* Saved 0600 file token takes precedence over process env. *)
+           Env_config_discord.configure_file_token (Some "  file-discord-token  ");
+           check (option string) "file token overrides env token"
+             (Some "file-discord-token") (Env_config_discord.bot_token_opt ());
+           check string "credential_source is file" "file"
+             (Discord_state.status_json () |> U.member "credential_source" |> U.to_string);
+           (* Disabling suppresses bot_token_opt while keeping honest provenance. *)
+           Env_config_discord.configure_connector Env_config_discord.Disabled;
+           check (option string) "disabled suppresses bot_token_opt" None
+             (Env_config_discord.bot_token_opt ());
+           let disabled_json = Discord_state.status_json () in
+           check bool "disabled status emits enabled=false" false
+             (disabled_json |> U.member "enabled" |> U.to_bool);
+           check bool "disabled status emits available=false" false
+             (disabled_json |> U.member "available" |> U.to_bool);
+           check string "disabled status preserves file provenance" "file"
+             (disabled_json |> U.member "credential_source" |> U.to_string);
+           check string "disabled status explains disable policy"
+             "Discord connector disabled by [discord] enabled=false"
+             (disabled_json |> U.member "error" |> U.to_string);
+           (* Clearing file token falls back to env when re-enabled. *)
+           Env_config_discord.configure_file_token None;
+           Env_config_discord.configure_connector Env_config_discord.Enabled;
+           check (option string) "clearing file token falls back to env"
+             (Some "env-discord-token") (Env_config_discord.bot_token_opt ());
+           (* Clearing cached bot identity wipes stale bot/guild/directory fields. *)
+           Discord_state.record_ready ~bot_user_id:"999" ~bot_user_name:(Some "old-bot")
+             ~guild_ids:[ "g1" ];
+           Discord_state.record_directory_refresh_finished ~server_count:1 ~channel_count:2
+             ~person_count:3 ~authentication_failed:[] ~permission_denied:[] ~errors:[];
+           Discord_state.clear_identity ();
+           let cleared_json = Discord_state.status_json () in
+           check string "clear_identity resets bot_user_id" ""
+             (cleared_json |> U.member "bot_user_id" |> U.to_string);
+           check string "clear_identity resets bot_user_name" ""
+             (cleared_json |> U.member "bot_user_name" |> U.to_string);
+           check int "clear_identity resets guild_count" 0
+             (cleared_json |> U.member "guild_count" |> U.to_int);
+           check string "clear_identity resets directory_state" "not_started"
+             (cleared_json |> U.member "directory_state" |> U.to_string))))
 
 let test_bind_persists_binding_and_audit () =
   with_temp_dir @@ fun dir ->
@@ -1046,6 +1106,8 @@ let () =
             test_status_json_surfaces_binding_store_failure;
           test_case "record_ready surfaces bot identity" `Quick
             test_record_ready_surfaces_bot_identity;
+          test_case "enabled state and file-over-env token precedence" `Quick
+            test_discord_enabled_and_file_token_precedence;
           test_case "READY and directory refresh announce" `Quick
             test_ready_and_directory_refresh_announce;
           test_case "bind persists binding and audit" `Quick

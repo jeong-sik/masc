@@ -1439,6 +1439,294 @@ let test_slack_enabled_route_persists_bool_and_hot_toggles () =
                   apply edit Slack_gateway_state.Mention_only;
                   expect "superseded edit cannot clear newer override" "all")))))))
 
+let test_all_connector_admin_routes_rbac_credentials_toggle_and_imessage_config () =
+  init_runtime_default_for_tests ();
+  let prev_slack = Env_config_slack.connector_state () in
+  let prev_discord = Env_config_discord.connector_state () in
+  let prev_telegram = Env_config_telegram.connector_state () in
+  let prev_imessage = Env_config_imessage.connector_state () in
+  let prev_imessage_cfg = Env_config_imessage.runtime_config () in
+  with_temp_base_path (fun env dir state fx ->
+    with_env Env_config_core.base_path_env_key (Some dir) (fun () ->
+      with_sidecar_paths "slack" dir (fun () ->
+        with_sidecar_paths "discord" dir (fun () ->
+          with_sidecar_paths "telegram" dir (fun () ->
+            with_sidecar_paths "imessage" dir (fun () ->
+              with_env "SLACK_APP_TOKEN" None (fun () ->
+                with_env "SLACK_BOT_TOKEN" None (fun () ->
+                  with_env "DISCORD_BOT_TOKEN" None (fun () ->
+                    with_env "TELEGRAM_BOT_TOKEN" None (fun () ->
+                      Channel_gate_connector.register (module Channel_gate_slack_state);
+                      Channel_gate_connector.register (module Channel_gate_discord_state);
+                      Channel_gate_connector.register (module Channel_gate_telegram_state);
+                      Channel_gate_connector.register (module Channel_gate_imessage_state);
+                      let runtime_path =
+                        Config_dir_resolver.runtime_toml_path_for_base_path ~base_path:dir
+                      in
+                      Fs_compat.mkdir_p (Filename.dirname runtime_path);
+                      (match Fs_compat.save_file_atomic runtime_path runtime_toml with
+                       | Ok () -> ()
+                       | Error msg -> Alcotest.failf "seed runtime.toml failed: %s" msg);
+                      Fun.protect
+                        ~finally:(fun () ->
+                          Env_config_slack.configure_connector prev_slack;
+                          Env_config_slack.configure_shared_file_tokens None;
+                          Env_config_discord.configure_connector prev_discord;
+                          Env_config_discord.configure_file_token None;
+                          Env_config_telegram.configure_connector prev_telegram;
+                          Env_config_telegram.configure_file_token None;
+                          Env_config_imessage.configure_connector prev_imessage;
+                          Env_config_imessage.configure_runtime_config prev_imessage_cfg;
+                          Channel_gate_slack_state.clear_startup_error ();
+                          Channel_gate_discord_state.clear_startup_error ();
+                          Channel_gate_imessage_state.clear_startup_error ();
+                          Slack_apps.set_keeper_apps ~folder_problems:[] [];
+                          init_runtime_default_for_tests ())
+                        (fun () ->
+                           let clock = Eio.Stdenv.clock env in
+                           Eio.Switch.run (fun sw ->
+                             Env_config_slack.configure_connector Env_config_slack.Disabled;
+                             Env_config_discord.configure_connector Env_config_discord.Disabled;
+                             Env_config_telegram.configure_connector Env_config_telegram.Disabled;
+                             Env_config_imessage.configure_connector Env_config_imessage.Disabled;
+                             Server_slack_in_process_gateway.start ~sw ~env ~state;
+                             Server_discord_in_process_gateway.start ~sw ~env ~clock ~state;
+                             Server_telegram_in_process_gateway.start ~sw ~env ~state;
+                             Server_imessage_in_process_gateway.start ~sw ~env ~state;
+                             let admin_headers =
+                               Masc_test_rbac_fixture.admin_headers
+                                 ~origin:"http://127.0.0.1:8935" ~unsafe:true fx
+                             in
+                             let worker_pat = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
+                             let req ~meth ?(headers = admin_headers) ?(body = "") path =
+                               let raw =
+                                 dispatch_gate_route ~meth ~body ~sw ~clock state ~headers path
+                               in
+                               let code, json = parse_http_response raw in
+                               (code, json, raw)
+                             in
+                             (* 1. RBAC: all new endpoints reject anonymous (401) and worker PAT (403) *)
+                             let shared_rbac_body =
+                               Printf.sprintf {|{"app_token":%S,"bot_token":%S}|}
+                                 "xapp-1-a" ("xoxb-" ^ "b")
+                             in
+                             List.iter
+                               (fun (meth, path, body) ->
+                                  let anon_code, _, _ = req ~meth ~headers:[] ~body path in
+                                  check int (meth ^ " " ^ path ^ " anon 401") 401 anon_code;
+                                  let worker_code, _, _ =
+                                    req ~meth ~headers:worker_pat ~body path
+                                  in
+                                  check int (meth ^ " " ^ path ^ " worker 403") 403 worker_code)
+                               [ "POST", "/api/v1/gate/connector/discord/enabled", {|{"enabled":true}|}
+                               ; "POST", "/api/v1/gate/connector/telegram/enabled", {|{"enabled":true}|}
+                               ; "POST", "/api/v1/gate/connector/imessage/enabled", {|{"enabled":true}|}
+                               ; "POST", "/api/v1/gate/connector/discord/credentials", {|{"bot_token":"t"}|}
+                               ; "DELETE", "/api/v1/gate/connector/discord/credentials", "{}"
+                               ; "POST", "/api/v1/gate/connector/telegram/credentials", {|{"bot_token":"t"}|}
+                               ; "DELETE", "/api/v1/gate/connector/telegram/credentials", "{}"
+                               ; "POST", "/api/v1/gate/connector/slack/shared-credentials", shared_rbac_body
+                               ; "DELETE", "/api/v1/gate/connector/slack/shared-credentials", "{}"
+                               ; "POST", "/api/v1/gate/connector/imessage/config", {|{"reply_mode":"self-chat"}|}
+                               ];
+                             (* 2. Discord / Telegram / iMessage enabled toggles persist & flip live *)
+                             let code, json, _ =
+                               req ~meth:"POST" ~body:{|{"enabled":true}|}
+                                 "/api/v1/gate/connector/discord/enabled"
+                             in
+                             check int "discord enable 200" 200 code;
+                             check bool "discord enabled=true" true
+                               (json |> U.member "enabled" |> U.to_bool);
+                             check bool "Env_config_discord is Enabled" true
+                               (Env_config_discord.is_enabled ());
+                             let code, _, _ =
+                               req ~meth:"POST" ~body:{|{"enabled":false}|}
+                                 "/api/v1/gate/connector/discord/enabled"
+                             in
+                             check int "discord disable 200" 200 code;
+                             check bool "Env_config_discord is Disabled" false
+                               (Env_config_discord.is_enabled ());
+                             let code, _, _ =
+                               req ~meth:"POST" ~body:{|{"enabled":true}|}
+                                 "/api/v1/gate/connector/telegram/enabled"
+                             in
+                             check int "telegram enable 200" 200 code;
+                             check bool "Env_config_telegram is Enabled" true
+                               (Env_config_telegram.is_enabled ());
+                             let code, _, _ =
+                               req ~meth:"POST" ~body:{|{"enabled":false}|}
+                                 "/api/v1/gate/connector/telegram/enabled"
+                             in
+                             check int "telegram disable 200" 200 code;
+                             check bool "Env_config_telegram is Disabled" false
+                               (Env_config_telegram.is_enabled ());
+                             with_env "MASC_IMESSAGE_CHAT_DB_PATH"
+                               (Some (Filename.concat dir "missing-chat.db"))
+                               (fun () ->
+                                  let code, _, _ =
+                                    req ~meth:"POST" ~body:{|{"enabled":true}|}
+                                      "/api/v1/gate/connector/imessage/enabled"
+                                  in
+                                  check int "imessage enable 200" 200 code;
+                                  check bool "Env_config_imessage is Enabled" true
+                                    (Env_config_imessage.is_enabled ());
+                                  let code, _, _ =
+                                    req ~meth:"POST" ~body:{|{"enabled":false}|}
+                                      "/api/v1/gate/connector/imessage/enabled"
+                                  in
+                                  check int "imessage disable 200" 200 code;
+                                  check bool "Env_config_imessage is Disabled" false
+                                    (Env_config_imessage.is_enabled ()));
+                             (* 3. Discord & Telegram 0600 credentials POST/DELETE (stay disabled to avoid live network) *)
+                             let disc_tok = "discord-route-token-fixture" in
+                             let code, json, raw =
+                               req ~meth:"POST"
+                                 ~body:(Printf.sprintf {|{"bot_token":%S}|} disc_tok)
+                                 "/api/v1/gate/connector/discord/credentials"
+                             in
+                             check int "discord credentials POST 200" 200 code;
+                             check string "discord credential_source=file" "file"
+                               (json |> U.member "credential_source" |> U.to_string);
+                             check bool "discord response never echoes token" false
+                               (contains ~needle:disc_tok raw);
+                             let code, json, _ =
+                               req ~meth:"DELETE" ~body:"{}"
+                                 "/api/v1/gate/connector/discord/credentials"
+                             in
+                             check int "discord credentials DELETE 200" 200 code;
+                             check bool "discord delete removed=true" true
+                               (json |> U.member "removed" |> U.to_bool);
+                             check string "discord credential_source=none after delete" "none"
+                               (json |> U.member "credential_source" |> U.to_string);
+                             let tg_tok = "12345:telegram-route-token-fixture" in
+                             let code, json, raw =
+                               req ~meth:"POST"
+                                 ~body:(Printf.sprintf {|{"bot_token":%S}|} tg_tok)
+                                 "/api/v1/gate/connector/telegram/credentials"
+                             in
+                             check int "telegram credentials POST 200" 200 code;
+                             check string "telegram credential_source=file" "file"
+                               (json |> U.member "credential_source" |> U.to_string);
+                             check bool "telegram response never echoes token" false
+                               (contains ~needle:tg_tok raw);
+                             check string "telegram status_json emits credential_source=file" "file"
+                               (Channel_gate_telegram_state.status_json ()
+                                |> U.member "credential_source" |> U.to_string);
+                             let code, json, _ =
+                               req ~meth:"DELETE" ~body:"{}"
+                                 "/api/v1/gate/connector/telegram/credentials"
+                             in
+                             check int "telegram credentials DELETE 200" 200 code;
+                             check bool "telegram delete removed=true" true
+                               (json |> U.member "removed" |> U.to_bool);
+                             (* 4. Slack shared-credentials conflict check (409) & CRUD *)
+                             let keeper_app = "xapp-1-keeper-clash-app" in
+                             let keeper_bot = "xoxb-" ^ "keeper-clash-bot" in
+                             (match
+                                Server_slack_keeper_apps.write_app_file ~base_path:dir
+                                  ~keeper_name:"sol" ~app_token:keeper_app ~bot_token:keeper_bot
+                              with
+                              | Ok () -> ()
+                              | Error err ->
+                                fail (Server_slack_keeper_apps.write_error_to_string err));
+                             let code, _, raw =
+                               req ~meth:"POST"
+                                 ~body:
+                                   (Printf.sprintf {|{"app_token":%S,"bot_token":%S}|}
+                                      keeper_app ("xoxb-" ^ "unique-shared-bot"))
+                                 "/api/v1/gate/connector/slack/shared-credentials"
+                             in
+                             check int "slack shared colliding with keeper app returns 409" 409 code;
+                             check bool "409 never echoes colliding token" false
+                               (contains ~needle:keeper_app raw);
+                             let shared_app = "xapp-1-unique-shared-app" in
+                             let shared_bot = "xoxb-" ^ "unique-shared-bot-2" in
+                             let code, json, raw =
+                               req ~meth:"POST"
+                                 ~body:
+                                   (Printf.sprintf {|{"app_token":%S,"bot_token":%S}|}
+                                      shared_app shared_bot)
+                                 "/api/v1/gate/connector/slack/shared-credentials"
+                             in
+                             check int "slack shared credentials POST 200" 200 code;
+                             check string "slack shared credential_source=file" "file"
+                               (json |> U.member "credential_source" |> U.to_string);
+                             check bool "slack shared response never echoes app_token" false
+                               (contains ~needle:shared_app raw);
+                             check bool "slack shared response never echoes bot_token" false
+                               (contains ~needle:shared_bot raw);
+                             let code, json, _ =
+                               req ~meth:"DELETE" ~body:"{}"
+                                 "/api/v1/gate/connector/slack/shared-credentials"
+                             in
+                             check int "slack shared credentials DELETE 200" 200 code;
+                             check bool "slack shared delete removed=true" true
+                               (json |> U.member "removed" |> U.to_bool);
+                             (* 5. iMessage config route validation, persistence, blank removal, and status JSON *)
+                             with_envs
+                               [ "MASC_IMESSAGE_REPLY_MODE"
+                               ; "MASC_IMESSAGE_POLL_INTERVAL_SEC"
+                               ; "MASC_IMESSAGE_CHAT_DB_PATH"
+                               ; "MASC_IMESSAGE_SELF_CHAT_GUID"
+                               ; "MASC_IMESSAGE_CURSOR_PATH"
+                               ]
+                               None
+                               (fun () ->
+                                  let code, _, _ =
+                                    req ~meth:"POST" ~body:"{}"
+                                      "/api/v1/gate/connector/imessage/config"
+                                  in
+                                  check int "imessage empty config -> 400" 400 code;
+                                  let code, _, _ =
+                                    req ~meth:"POST" ~body:{|{"reply_mode":"bogus"}|}
+                                      "/api/v1/gate/connector/imessage/config"
+                                  in
+                                  check int "imessage invalid reply_mode -> 400" 400 code;
+                                  let code, _, _ =
+                                    req ~meth:"POST" ~body:{|{"poll_interval_sec":0.1}|}
+                                      "/api/v1/gate/connector/imessage/config"
+                                  in
+                                  check int "imessage low poll_interval_sec -> 400" 400 code;
+                                  let code, _, _ =
+                                    req ~meth:"POST" ~body:{|{"unknown":1}|}
+                                      "/api/v1/gate/connector/imessage/config"
+                                  in
+                                  check int "imessage unknown key -> 400" 400 code;
+                                  let code, json, _ =
+                                    req ~meth:"POST"
+                                      ~body:
+                                        {|{"reply_mode":"source-chat","poll_interval_sec":5.5,"chat_db_path":"/tmp/test-chat.db"}|}
+                                      "/api/v1/gate/connector/imessage/config"
+                                  in
+                                  check int "imessage valid config -> 200" 200 code;
+                                  check bool "imessage config ok=true" true
+                                    (json |> U.member "ok" |> U.to_bool);
+                                  let im_status = Channel_gate_imessage_state.status_json () in
+                                  let im_cfg = im_status |> U.member "imessage_config" in
+                                  check string "imessage_config.reply_mode" "source-chat"
+                                    (im_cfg |> U.member "reply_mode" |> U.to_string);
+                                  check (float 0.001) "imessage_config.poll_interval_sec" 5.5
+                                    (im_cfg |> U.member "poll_interval_sec" |> U.to_float);
+                                  check string "imessage_config.chat_db_path" "/tmp/test-chat.db"
+                                    (im_cfg |> U.member "chat_db_path" |> U.to_string);
+                                  check string "imessage_config.cursor_path unset -> empty" ""
+                                    (im_cfg |> U.member "cursor_path" |> U.to_string);
+                                  (* Sending empty string clears key from runtime.toml & live override *)
+                                  let code, _, _ =
+                                    req ~meth:"POST"
+                                      ~body:{|{"reply_mode":"","chat_db_path":""}|}
+                                      "/api/v1/gate/connector/imessage/config"
+                                  in
+                                  check int "imessage clear fields -> 200" 200 code;
+                                  let im_cfg_after =
+                                    Channel_gate_imessage_state.status_json ()
+                                    |> U.member "imessage_config"
+                                  in
+                                  check string "reply_mode cleared to empty" ""
+                                    (im_cfg_after |> U.member "reply_mode" |> U.to_string);
+                                  check string "chat_db_path cleared to empty" ""
+                                    (im_cfg_after |> U.member "chat_db_path" |> U.to_string))))))))))))))
+
 let test_keeper_status_http_200_valid_keeper () =
   init_runtime_default_for_tests ();
   with_temp_base_path (fun env _dir state fx ->
@@ -1751,6 +2039,8 @@ let () =
             test_slack_enabled_route_requires_admin_session;
           test_case "POST /api/v1/gate/connector/slack/enabled persists bool, hot-toggles, and config/patch syncs policies" `Quick
             test_slack_enabled_route_persists_bool_and_hot_toggles;
+          test_case "Discord/Telegram/iMessage/Slack-shared admin routes enforce RBAC, 0600 credentials, 409 conflicts, and iMessage config hot-reload" `Quick
+            test_all_connector_admin_routes_rbac_credentials_toggle_and_imessage_config;
           test_case "sandbox reads do not monopolize one worker" `Quick
             test_sandbox_reads_share_a_single_worker_without_waiting_for_each_other;
         ] );

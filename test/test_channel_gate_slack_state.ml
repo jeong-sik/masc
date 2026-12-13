@@ -500,6 +500,195 @@ let test_gateway_enabled_tracks_connector_state () =
            (bool_field (State.status_json ()) "enabled")))
 ;;
 
+let test_connector_credentials_store_0600_redaction_and_precedence () =
+  let base_path =
+    let p = Filename.temp_file "connector-creds-test-" "" in
+    Sys.remove p;
+    Unix.mkdir p 0o700;
+    p
+  in
+  let rec rm_rf path =
+    if Sys.file_exists path then
+      if Sys.is_directory path then (
+        Array.iter (fun n -> rm_rf (Filename.concat path n)) (Sys.readdir path);
+        Unix.rmdir path)
+      else Sys.remove path
+  in
+  let prev_slack_state = Env_config_slack.connector_state () in
+  let prev_discord_state = Env_config_discord.connector_state () in
+  let prev_telegram_state = Env_config_telegram.connector_state () in
+  let prev_imessage_state = Env_config_imessage.connector_state () in
+  let prev_imessage_cfg = Env_config_imessage.runtime_config () in
+  Fun.protect
+    ~finally:(fun () ->
+      Env_config_slack.configure_connector prev_slack_state;
+      Env_config_slack.configure_shared_file_tokens None;
+      Env_config_discord.configure_connector prev_discord_state;
+      Env_config_discord.configure_file_token None;
+      Env_config_telegram.configure_connector prev_telegram_state;
+      Env_config_telegram.configure_file_token None;
+      Env_config_imessage.configure_connector prev_imessage_state;
+      Env_config_imessage.configure_runtime_config prev_imessage_cfg;
+      Slack_apps.set_keeper_apps ~folder_problems:[] [];
+      Slack_apps.reset_shared_app ();
+      rm_rf base_path)
+    (fun () ->
+       Env_config_slack.configure_connector Env_config_slack.Enabled;
+       Env_config_discord.configure_connector Env_config_discord.Enabled;
+       Env_config_telegram.configure_connector Env_config_telegram.Enabled;
+       Env_config_imessage.configure_connector Env_config_imessage.Enabled;
+       let discord_tok = "discord-secret-fixture-123456" in
+       let telegram_tok = "987654:telegram-secret-fixture-abcdef" in
+       let shared_app_tok = "xapp-1-shared-fixture-token" in
+       let shared_bot_tok = "xoxb-" ^ "shared-fixture-token" in
+       (match
+          Server_connector_credentials.write_discord_bot_token ~base_path ~bot_token:discord_tok
+        with
+        | Ok () -> ()
+        | Error err ->
+          fail ("write_discord_bot_token failed: "
+                ^ Server_connector_credentials.write_error_to_string err));
+       (match
+          Server_connector_credentials.write_telegram_bot_token ~base_path ~bot_token:telegram_tok
+        with
+        | Ok () -> ()
+        | Error err ->
+          fail ("write_telegram_bot_token failed: "
+                ^ Server_connector_credentials.write_error_to_string err));
+       (match
+          Server_connector_credentials.write_slack_shared_tokens
+            ~base_path ~app_token:shared_app_tok ~bot_token:shared_bot_tok
+        with
+        | Ok () -> ()
+        | Error err ->
+          fail ("write_slack_shared_tokens failed: "
+                ^ Server_connector_credentials.write_error_to_string err));
+       List.iter
+         (fun file ->
+            let dir = Filename.dirname file in
+            check int (dir ^ " is 0o700") 0o700 ((Unix.lstat dir).Unix.st_perm land 0o777);
+            check int (file ^ " is 0o600") 0o600 ((Unix.lstat file).Unix.st_perm land 0o777))
+         [ Server_connector_credentials.discord_credentials_file ~base_path
+         ; Server_connector_credentials.telegram_credentials_file ~base_path
+         ; Server_connector_credentials.slack_shared_credentials_file ~base_path
+         ];
+       check (result (option string) string) "discord read back" (Ok (Some discord_tok))
+         (Server_connector_credentials.read_discord_bot_token ~base_path);
+       check (option string) "Env_config_discord reads file token" (Some discord_tok)
+         (Env_config_discord.bot_token_opt ());
+       check (result (option string) string) "telegram read back" (Ok (Some telegram_tok))
+         (Server_connector_credentials.read_telegram_bot_token ~base_path);
+       check (option string) "Env_config_telegram reads file token" (Some telegram_tok)
+         (Env_config_telegram.bot_token_opt ());
+       check (option string) "Env_config_slack app_token reads shared file" (Some shared_app_tok)
+         (Env_config_slack.app_token_opt ());
+       check (option string) "Env_config_slack bot_token reads shared file" (Some shared_bot_tok)
+         (Env_config_slack.bot_token_opt ());
+       check string "Slack shared_credential_source is file" "file"
+         (Env_config_slack.credential_source_to_string
+            (Env_config_slack.shared_credential_source ()));
+       let redaction =
+         Masc.Keeper_secret_redaction.snapshot ~base_path ~keeper_name:"other"
+       in
+       let redacted =
+         Masc.Keeper_secret_redaction.redact_text redaction
+           (Printf.sprintf "d=%s t=%s sa=%s sb=%s"
+              discord_tok telegram_tok shared_app_tok shared_bot_tok)
+       in
+       check string "all 0600 connector credential files are redacted"
+         "d=[REDACTED] t=[REDACTED] sa=[REDACTED] sb=[REDACTED]" redacted;
+       let bad_discord_path = Server_connector_credentials.discord_credentials_file ~base_path in
+       let raw_secret = "super-secret-unparseable-token-999" in
+       let oc = open_out_bin bad_discord_path in
+       Fun.protect ~finally:(fun () -> close_out oc) (fun () -> output_string oc raw_secret);
+       (match Server_connector_credentials.read_discord_bot_token ~base_path with
+        | Ok _ -> fail "expected corrupt credentials.toml to fail parsing"
+        | Error detail ->
+          let contains_substr ~needle s =
+            let n = String.length needle and h = String.length s in
+            let rec at i =
+              i + n <= h && (String.equal (String.sub s i n) needle || at (i + 1))
+            in
+            n = 0 || at 0
+          in
+          check bool "parse error never echoes raw token" false
+            (contains_substr ~needle:raw_secret detail));
+       let keeper_app_tok = "xapp-1-keeper-only-token" in
+       let keeper_bot_tok = "xoxb-" ^ "keeper-only-token" in
+       (match
+          Server_slack_keeper_apps.write_app_file ~base_path ~keeper_name:"sol"
+            ~app_token:keeper_app_tok ~bot_token:keeper_bot_tok
+        with
+        | Ok () -> ()
+        | Error err ->
+          fail ("write_app_file failed: " ^ Server_slack_keeper_apps.write_error_to_string err));
+       (match
+          Server_slack_keeper_apps.find_keeper_app_duplicate_token ~base_path
+            { Server_slack_keeper_apps.app_token = keeper_app_tok
+            ; bot_token = "xoxb-" ^ "different-shared-bot"
+            }
+        with
+        | Ok (Some (Slack_app.Keeper_app { keeper_name = "sol" })) -> ()
+        | Ok (Some (Slack_app.Keeper_app { keeper_name = _ } | Slack_app.Shared))
+        | Ok None
+        | Error _ ->
+          fail "expected shared token matching sol's app_token to conflict");
+       check (result bool string) "first delete removes file" (Ok true)
+         (Server_connector_credentials.delete_discord_bot_token ~base_path);
+       check (result bool string) "second delete ignores ENOENT" (Ok false)
+         (Server_connector_credentials.delete_discord_bot_token ~base_path);
+       check (result bool string) "telegram delete removes file" (Ok true)
+         (Server_connector_credentials.delete_telegram_bot_token ~base_path);
+       check (result bool string) "slack shared delete removes file" (Ok true)
+         (Server_connector_credentials.delete_slack_shared_tokens ~base_path);
+       (* Resetting shared Slack app clears stale ready/workspace/app_id/shared_opened. *)
+       Slack_apps.set_ready Slack_app.Shared
+         { Channel_gate_connector.ready_bot_user_id = "U_OLD_SHARED"
+         ; ready_at = "2026-01-01T00:00:00Z"
+         };
+       Slack_apps.set_workspace_id Slack_app.Shared (Some "T_OLD_SHARED");
+       Slack_apps.claim_shared_hello ~app_id:(Some "A_OLD_SHARED");
+       Slack_apps.reset_shared_app ();
+       let snap = Slack_apps.snapshot () in
+       check bool "reset_shared_app clears shared_opened" false snap.shared_opened;
+       check bool "reset_shared_app clears shared ready" true (Option.is_none snap.shared.ready);
+       check (option string) "reset_shared_app clears workspace_id" None snap.shared.workspace_id;
+       check bool "reset_shared_app clears bot_of_another_app for retired shared bot" false
+         (Slack_apps.bot_of_another_app (Slack_app.Keeper_app { keeper_name = "sol" })
+            ~user_id:"U_OLD_SHARED");
+       (* iMessage runtime.toml parser rejects control chars consistently with HTTP route. *)
+       let bad_imessage_toml =
+         Otoml.Parser.from_string "[imessage]\nchat_db_path = \"/tmp/bad\\npath\"\n"
+       in
+       check bool "parse_imessage_runtime_config rejects newline in chat_db_path" true
+         (Result.is_error
+            (Server_connector_credentials.parse_imessage_runtime_config bad_imessage_toml));
+       (* iMessage connector_json masks self_chat_guid PII and exposes self_chat_guid_configured. *)
+       let prev_im_cfg = Env_config_imessage.runtime_config () in
+       let raw_guid = "iMessage;-;+821077776666" in
+       Fun.protect
+         ~finally:(fun () -> Env_config_imessage.configure_runtime_config prev_im_cfg)
+         (fun () ->
+            Env_config_imessage.configure_runtime_config
+              { Env_config_imessage.empty_runtime_config with
+                self_chat_guid = Some raw_guid
+              };
+            let json_str =
+              Yojson.Safe.to_string (Channel_gate_imessage_state.connector_json ())
+            in
+            let contains_substr ~needle s =
+              let n = String.length needle and h = String.length s in
+              let rec at i =
+                i + n <= h && (String.equal (String.sub s i n) needle || at (i + 1))
+              in
+              n = 0 || at 0
+            in
+            check bool "imessage connector_json masks raw self_chat_guid" false
+              (contains_substr ~needle:"+821077776666" json_str);
+            check bool "imessage connector_json sets self_chat_guid_configured=true" true
+              (contains_substr ~needle:"\"self_chat_guid_configured\":true" json_str)))
+;;
+
 let () =
   run "channel_gate_slack_state"
     [ ( "availability"
@@ -513,6 +702,8 @@ let () =
             test_startup_error_still_offline_with_reason
         ; test_case "gateway enabled field tracks Env_config_slack.connector_state" `Quick
             test_gateway_enabled_tracks_connector_state
+        ; test_case "connector credentials store enforces 0600, redaction, no echo, and keeper conflict check" `Quick
+            test_connector_credentials_store_0600_redaction_and_precedence
         ] )
     ; ( "connected field tracks the registry export"
       , [ test_case

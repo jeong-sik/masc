@@ -402,6 +402,7 @@ let create_server_state ~sw ~base_path ?input_base_path ~clock ~mono_clock ~net
   bootstrap_base_path_config_root ~base_path;
   let config_root = (startup_config_resolution ~base_path).config_root.path in
   Server_slack_connector_config.configure ~config_root;
+  Server_connector_credentials.configure_all ~base_path ~config_root;
   warn_ignored_config_root_full_catalogs ~config_root ();
   let (_ : string option) =
     Runtime_model_catalog_boot.configure_agent_core_model_catalog_env ()

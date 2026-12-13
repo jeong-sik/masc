@@ -176,14 +176,26 @@ function useExpandedRows() {
   return [openRows, toggleRow] as const
 }
 
-export function ConnectorTimeline({ target, sources, rows, renderResult, notice, busy, incomplete, moreReceipts, sourcesReady,
-  actions, onKeeper, onService, onSelection, onFilter, onResetTarget }: TimelineProps) {
+export function ConnectorTimeline(props: TimelineProps) {
+  // Only the display mode survives a new target. The parent still scopes it
+  // to the current session and Keeper owners.
+  const [compact, setCompact] = useState(false)
+  return html`<${TimelineView} key=${JSON.stringify(props.target)} ...${props}
+    compact=${compact} setCompact=${setCompact} />`
+}
+
+interface TimelineViewProps extends TimelineProps {
+  readonly compact: boolean
+  readonly setCompact: (compact: boolean) => void
+}
+
+function TimelineView({ target, sources, rows, renderResult, notice, busy, incomplete, moreReceipts, sourcesReady,
+  actions, onKeeper, onService, onSelection, onFilter, onResetTarget, compact, setCompact }: TimelineViewProps) {
   const [entry] = useState(() => timelineEntry(target))
   const [filters, setFilters] = useState<TimelineFilters>(entry.filters)
   const [panel, setPanel] = useState<Panel | null>(null)
   const [needle, setNeedle] = useState('')
   const [limit, setLimit] = useState(batch)
-  const [compact, setCompact] = useState(false)
   const [openReceipts, toggleReceipt] = useExpandedRows()
   const [openTools, toggleTool] = useExpandedRows()
   const bar = useRef<HTMLDivElement>(null)

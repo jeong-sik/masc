@@ -202,7 +202,7 @@ function ConnectedTimeline(props: ConnectedProps) {
       ${issues.map(page => html`<div key=${page.name}><bdi>${page.name}</bdi> · ${page.failed ? '조회 실패' : page.warning}</div>`)}
     </details>`}
   `
-  return html`<${ConnectorTimeline} key=${JSON.stringify(target)} target=${target} sources=${props.sources} rows=${rows} busy=${busy || !!external.pending || props.resolving || patchRead.kind === 'loading'}
+  return html`<${ConnectorTimeline} target=${target} sources=${props.sources} rows=${rows} busy=${busy || !!external.pending || props.resolving || patchRead.kind === 'loading'}
     moreReceipts=${!!external.next} sourcesReady=${!props.resolving && !props.unavailable && !external.pending && !external.failed}
     incomplete=${!!props.partial || issues.length > 0 || props.unavailable || !!external.failed || !!patchIssue} notice=${notice}
     onResetTarget=${() => navigate(KEEPER_TIMELINE.path, { replace: true })}

@@ -488,6 +488,48 @@ describe('Keeper workspace connector timeline', () => {
     expect(currentRoute.value.query).toEqual({ view: 'connectors' })
   })
 
+  it('keeps list mode on a link reset without reading tools, and closes expanded rows on the next link', async () => {
+    const { originals } = network({
+      roster: keepers.slice(0, 2),
+      activity: () => activityPage([{ ...hook, installation: 'exhibition', label: 'github-events' }]),
+    })
+    resetRouterForTests(connectorTimelinePath({ kind: 'webhook', installation: 'exhibition', binding: 'github-events' }))
+    const view = render(html`<${route} />`)
+    await view.findByText('HTTP 202')
+    await view.findByText('도구 이력 2/2명 조회')
+    fireEvent.click(view.getByRole('button', { name: '목록' }))
+    fireEvent.click(view.getByRole('button', { name: '필터 초기화' }))
+    await view.findByRole('article', { name: 'art · GitHub · PR 조회' })
+    expect(currentRoute.value.query).toEqual({ view: 'connectors' })
+    expect(originals).toEqual([])
+    expect(view.getByRole('button', { name: '목록' }).getAttribute('aria-pressed')).toBe('true')
+
+    fireEvent.click(view.getAllByRole('button', { name: '결과 보기' })[0]!)
+    await view.findByText('#1 · studio revision')
+    act(() => resetRouterForTests(connectorTimelinePath({ kind: 'tools', keeper: 'studio' })))
+    await view.findByRole('button', { name: '결과 보기' })
+    expect(view.queryByText('#1 · studio revision')).toBeNull()
+    expect(originals).toEqual(['studio'])
+  })
+
+  it.each(['session', 'owners'])('resets list mode when the %s boundary changes', async boundary => {
+    const roster = keepers.slice(0, 2)
+    network({ roster })
+    resetRouterForTests('/keepers?view=connectors')
+    const view = render(html`<${route} />`)
+    await view.findByText('#1 · studio revision')
+    fireEvent.click(view.getByRole('button', { name: '목록' }))
+    expect(view.queryByText('#1 · studio revision')).toBeNull()
+    if (boundary === 'session') {
+      act(() => { bumpSessionEpoch() })
+    } else {
+      roster[1] = { name: 'art', ownership: { kind: 'person', owner_account_id: 'other' } }
+      await act(async () => { await loadKeeperRosterSource('listing', 'manual') })
+    }
+    await view.findByText('#1 · studio revision')
+    expect(view.getByRole('button', { name: '상세' }).getAttribute('aria-pressed')).toBe('true')
+  })
+
   it('changes between a messenger and Keeper tool history without restarting either source', async () => {
     const activity = vi.fn(() => activityPage([incoming, hook]))
     const { calls } = network({ activity })

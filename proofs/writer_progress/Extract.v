@@ -25,4 +25,5 @@ Extraction "librarian_progress_laws.ml"
   Head.last
   LaneChange.same_lane
   Head.retain
-  Handoff.send Handoff.take Handoff.seal Handoff.carry Handoff.seed.
+  Handoff.send Handoff.take Handoff.seal Handoff.carry Handoff.seed
+  Dispatch.pending.

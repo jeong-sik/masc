@@ -244,9 +244,11 @@ val booted
 val stopped : lane:declared option -> last_ask:int -> Librarian_store.stop -> t
 
 (** Stop after an event raised. Retain the current lane and ask counter
-    and any pending structural work, including a wake already taken. *)
+    and any unissued structural work. A failed observer after the
+    fiber change must not reissue an already dispatched molt. *)
 val interrupted
-  :  before:t
+  :  Pending_molt_lattice.dispatch
+  -> before:t
   -> taken:Pending_molt_lattice.t
   -> published:t
   -> Librarian_store.stop

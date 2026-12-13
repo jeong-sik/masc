@@ -140,3 +140,7 @@ Print Assumptions Handoff.repeated_handover.
 Print Assumptions Handoff.forgotten_offer_mutant.
 Print Assumptions Composition.Takeover.rejoin_transfers.
 Print Assumptions Composition.Takeover.failed_confirmation.
+Print Assumptions Dispatch.interrupted_before.
+Print Assumptions Dispatch.interrupted_after.
+Print Assumptions Dispatch.sent_never_resurrects.
+Print Assumptions Dispatch.stale_retry_mutant.

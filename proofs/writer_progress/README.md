@@ -103,6 +103,9 @@ OCaml adapters and runtime test suites:
   event and releasing its lock. Failed startup seals without ever draining.
   Unissued work includes pending reasons and the coalesced mailbox. A
   launched question and its category cursor belong to the old owner.
+  Before the fiber change completes, `Dispatch.pending` recovers the
+  previous, taken and newly published reasons. After the change it keeps
+  the published reasons alone, including on observer interruption.
   A sealed mailbox rejects late sends, which the table retries. When a
   registration check raises, delivery requires another successful lookup.
   Completed removal, table shutdown and process exit end this in-memory

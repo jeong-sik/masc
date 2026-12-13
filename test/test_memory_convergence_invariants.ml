@@ -82,7 +82,9 @@ let test_ownership_across_exchange () =
   let later, wake_next = Lattice.offer Lattice.bottom (compaction 8) in
   check bool "only an empty mailbox schedules a wake" true (wakes && not second && wake_next);
   let published = Lattice.of_trigger (growth Int.max_int 201) in
-  let stopped taken = Lattice.recover ~before ~taken ~published in
+  let stopped taken = Lattice.recover Before_follow ~before ~taken ~published in
+  check lattice_testable "a failed observer cannot replay issued work" published
+    (Lattice.recover Followed ~before ~taken:earlier ~published);
   check lattice_testable "racing the exchange preserves the same work"
     (stopped earlier) (Lattice.join (stopped taken) later);
   check bool "keep the newer epoch and break equal growth ties by threshold" true

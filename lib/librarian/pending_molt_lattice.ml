@@ -23,7 +23,10 @@ let equal a b =
 ;;
 
 let join = Laws.join
-let recover ~before ~taken ~published = Laws.recover before taken published
+module Dispatch = Librarian_progress_laws.Dispatch
+type dispatch = Dispatch.phase = Before_follow | Followed
+
+let recover phase ~before ~taken ~published = Dispatch.pending phase before taken published
 
 let leq a b = equal (join a b) b
 

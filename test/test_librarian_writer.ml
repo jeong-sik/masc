@@ -314,6 +314,47 @@ let test_molt_taken_before_exception () =
     | _ -> fail "a resumed writer must have a state")
 ;;
 
+let test_reserved_molt_failure ~during_resume () =
+  with_switch (fun sw ->
+    let place = started_place () in
+    let clock = ticking () in
+    let interrupt = Atomic.make false in
+    let now () = if Atomic.get interrupt then raise Sys.Break else clock () in
+    let attempts = Atomic.make 0 in
+    let start_turn_log () =
+      if not during_resume then Ok ()
+      else if Atomic.fetch_and_add attempts 1 = 0 then Error "no log yet"
+      else raise Sys.Break
+    in
+    let writer =
+      Writer.create ~now ~registered:(fun () -> true) ~declared:(fun () -> None)
+        ~stores:(Masc_test_deps.stores_of_place place) ~ask:Masc_test_deps.never_asks
+        ~ask_room:Masc_test_deps.never_makes_room ~start_turn_log place
+    in
+    let terminated, finish = Eio.Promise.create () in
+    Eio.Fiber.fork ~sw (fun () ->
+      match Writer.run writer with
+      | () -> fail "the writer swallowed the interruption"
+      | exception Sys.Break -> Eio.Promise.resolve finish ());
+    let epoch = Masc.Librarian_lifecycle.Compaction_epoch_advanced { epoch_id = 7 } in
+    let growth = Masc.Librarian_lifecycle.Memory_growth_molt_requested
+        { current_bytes = 900; threshold_bytes = 200 } in
+    Writer.request_molt writer ~trigger:epoch;
+    if during_resume then (
+      Writer.request_molt writer ~trigger:growth;
+      match Writer.resume writer with
+      | Answered (Not_done (Act_unavailable (Store_stopped (Raised _)))) -> ()
+      | _ -> fail "resume did not report the interrupted boot")
+    else (
+      check string "the epoch has been taken" "nothing to resume" (act_text (Writer.resume writer));
+      Atomic.set interrupt true;
+      Writer.request_molt writer ~trigger:growth);
+    Eio.Promise.await terminated;
+    check bool "the last held and taken reasons both reach the handoff" true
+      (Masc.Pending_molt_lattice.triggers (Writer.handoff writer) = [ epoch; growth ]);
+    check bool "a sealed writer refuses new work" false (Writer.offer_molt writer ~trigger:epoch))
+;;
+
 let test_stopped_until_resumed () =
   with_switch (fun sw ->
     let place = new_place () in
@@ -452,6 +493,10 @@ let () =
         ; test_case "failure after install before settlement" `Quick test_exception_after_install
         ; test_case "cancellation after settlement" `Quick test_cancel_after_reply
         ; test_case "molt taken before exception" `Quick test_molt_taken_before_exception
+        ; test_case "interrupt after taking a molt" `Quick
+            (test_reserved_molt_failure ~during_resume:false)
+        ; test_case "interrupt during a resume boot" `Quick
+            (test_reserved_molt_failure ~during_resume:true)
         ; test_case "stopped until resumed" `Quick test_stopped_until_resumed
         ; test_case "the first step runs before every boot" `Quick
             test_the_first_step_runs_before_every_boot

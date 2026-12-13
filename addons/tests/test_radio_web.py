@@ -925,6 +925,14 @@ async function run() {
       up_next: [{ id: "seg-v1", kind: "voice", speaker: "DJ", title: "DJ", duration: 12 }],
       reactions: {},
     },
+    // The old row has now expired, but the station has not started its successor.
+    {
+      channel: { id: "main", name: "Main", frequency: "FM 91.9", schedule_mode: "scheduled", on_schedule: true },
+      state: "waiting",
+      playing: null,
+      up_next: [{ id: "seg-v1", kind: "voice", speaker: "DJ", title: "DJ", duration: 2 }],
+      reactions: {},
+    },
   ];
 
   const ctx = {
@@ -955,6 +963,7 @@ async function run() {
     setInterval: () => 1,
     RadioPlayer: {
       setOnTrackEnded: (fn) => { onTrackEnded = fn; },
+      isTuned: () => true,
       sync: () => {},
       stop: () => {},
     },
@@ -1015,6 +1024,18 @@ async function run() {
   assert.strictEqual(onAirCalls, 3);
   const t2 = scheduledTimeouts[scheduledTimeouts.length - 1];
   assert.strictEqual(t2.ms, 220, `expected 220ms zero-remaining retry, got ${t2.ms}`);
+
+  const priorTimers = scheduledTimeouts.length;
+  t2.fn();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.strictEqual(onAirCalls, 4);
+  assert.strictEqual(scheduledTimeouts.length, priorTimers + 1, "poll once before a short voice can end");
+  const t3 = scheduledTimeouts[scheduledTimeouts.length - 1];
+  assert.strictEqual(t3.ms, 220);
+  t3.fn();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.strictEqual(onAirCalls, 5);
+  assert.ok(scheduledTimeouts.slice(priorTimers + 1).every(t => t.ms >= 1000), "no tight retry loop during idle");
 }
 
 run().then(() => console.log("OFF_SCHEDULE_APP_OK")).catch((e) => { console.error(e); process.exit(1); });

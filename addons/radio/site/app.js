@@ -868,7 +868,7 @@
     if (waitingForHandover) {
       const waitMs = (remSec !== null && remSec > 0)
         ? Math.max(120, Math.ceil(remSec * 1000) + 180)
-        : (tunedWaiting ? 1000 : 220);
+        : (tunedWaiting && lastPlayingSegId === null ? 1000 : 220);
       handoverTimer = window.setTimeout(() => {
         handoverTimer = null;
         refreshOnAir();

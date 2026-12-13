@@ -1,0 +1,123 @@
+"""A closed airtime window from the station ledger, independent of media retention."""
+
+from bisect import bisect_left
+from collections import Counter, defaultdict
+
+from models import AskState, SegmentKind, SegmentStatus
+
+
+def _events(db, channel, start, end):
+    # The clock has a single playing item per channel. Only its last start
+    # before the cut can contribute an interval carried into this slot.
+    return db.execute(
+        """
+        SELECT s.id, s.kind, s.speaker, s.started_at, s.ends_at, s.is_panel,
+               NULLIF(TRIM(s.audio_file), '') IS NOT NULL AS voiced,
+               p.category, music.music_at, r.segment_id IS NOT NULL AS host_read,
+               (SELECT n.kind FROM newsroom_items n
+                 WHERE n.aired_segment_id=s.id AND n.channel=s.channel AND n.status='aired') AS news_kind,
+               intro.id IS NOT NULL AS introduced
+          FROM segments s
+          LEFT JOIN station_plays p ON p.segment_id=s.id AND p.channel=s.channel
+          LEFT JOIN interludes music ON music.segment_id=s.id
+          LEFT JOIN newsroom_host_reads r ON r.segment_id=s.id
+          LEFT JOIN track_intros pair ON pair.track_segment_id=s.id
+          LEFT JOIN segments intro ON intro.id=pair.intro_segment_id
+               AND intro.channel=s.channel AND intro.speaker=s.speaker AND intro.is_panel=0
+               AND intro.kind='voice' AND intro.status='finished'
+               AND NULLIF(TRIM(intro.audio_file), '') IS NOT NULL
+               AND intro.started_at >= :start AND intro.ends_at <= s.started_at
+         WHERE s.channel=:channel AND s.started_at < :end
+           AND s.started_at >= COALESCE((
+               SELECT MAX(started_at) FROM segments
+                WHERE channel=:channel AND started_at < :start
+           ), :start)
+           AND s.status IN ('playing', 'finished', 'skipped')
+         ORDER BY s.started_at, s.rowid
+        """, {"channel": channel, "start": start, "end": end},
+    )
+
+
+def _exchange(row, host_lines, end):
+    """Show only spoken lines that finished and still have consent."""
+    state = row["state"]
+    answer = None
+    next_line = None
+    if state == AskState.ANSWERED:
+        if row["reply_status"] == SegmentStatus.FINISHED:
+            outcome, answer = "answered", row["answer"]
+        elif row["reply_status"] == SegmentStatus.SKIPPED:
+            outcome = "interrupted"
+        elif row["reply_status"] == SegmentStatus.PLAYING:
+            outcome = "playing"
+        else:
+            outcome = "not_aired"
+    else:
+        outcome = state
+    decided = row["decision_at"]
+    if state in (AskState.EXPIRED, AskState.DECLINED) and row["asked_at"] <= decided < end:
+        entries = host_lines.get(row["host"], ())
+        index = bisect_left(entries, (decided,))
+        if index < len(entries):
+            at, segment = entries[index]
+            next_line = {"id": segment, "started_at": at, "seconds_after_decision": at - decided}
+    return {
+        "ask_id": row["id"], "host": row["host"],
+        "guest": row["guest"] if state != AskState.WITHDRAWN else None,
+        "question_status": row["question_status"], "asked_at": row["asked_at"],
+        "question": row["question"] if row["question_status"] == SegmentStatus.FINISHED else None,
+        "outcome": outcome, "answer": answer, "replied_at": row["replied_at"],
+        "decision_at": decided if state in (AskState.EXPIRED, AskState.DECLINED) else None,
+        "next_host_line": next_line,
+    }
+
+
+def report(store, shift, *, offset, limit):
+    channel, start, end = shift["channel"], shift["slot_start"], shift["slot_end"]
+    host_lines = defaultdict(list)
+    breaks = Counter()
+    tracks = introduced = originals = bulletins = starts = 0
+    cursor = start
+    unlogged = 0.0
+    longest = None
+
+    def gap(until):
+        nonlocal unlogged, longest
+        if until > cursor:
+            length = until - cursor
+            unlogged += length
+            if longest is None or length > longest["seconds"]:
+                longest = {"start": cursor, "end": until, "seconds": length}
+
+    for row in _events(store.db, channel, start, end):
+        at = row["started_at"]
+        gap(at)
+        cursor = max(cursor, min(end, row["ends_at"] or at))
+        if at < start:
+            continue
+        starts += 1
+        if row["kind"] == SegmentKind.TRACK:
+            tracks += 1
+            introduced += row["introduced"]
+        elif row["kind"] == SegmentKind.SPOT:
+            breaks[row["category"] or "unclassified"] += 1
+            if row["music_at"] is not None and at <= row["music_at"] < min(row["ends_at"] or at, end):
+                originals += 1
+        elif row["voiced"] and not row["is_panel"]:
+            bulletins += row["news_kind"] == "bulletin"
+            if row["speaker"] and row["speaker"] != "station" and (not row["news_kind"] or row["host_read"]):
+                host_lines[row["speaker"]].append((at, row["id"]))
+    gap(end)
+    turns = sorted(store.panel_turns(channel, start, end), key=lambda r: (r["asked_at"], r["id"]))
+    page = turns[offset:offset + limit]
+    return {
+        "slot": {key: shift[key] for key in ("id", "channel", "slot_start", "slot_end", "show_title", "host", "status")},
+        "clock": {"starts": starts, "unlogged_seconds": unlogged, "longest_gap": longest},
+        "presenter_starts": {host: len(lines) for host, lines in host_lines.items()},
+        "tracks_started": tracks, "tracks_with_intro": introduced,
+        "station_breaks": dict(breaks), "originals_started": originals, "bulletins_started": bulletins,
+        "questions_started": len(turns), "answers_started": sum(r["replied_at"] is not None for r in turns),
+        "untrusted_content": True,
+        "exchanges": [_exchange(row, host_lines, end) for row in page],
+        "next_offset": offset + limit if len(turns) > offset + limit else None,
+    }

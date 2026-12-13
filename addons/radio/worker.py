@@ -70,6 +70,7 @@ from patchbay_signal import deliver
 from protocol import INPUT_SCHEMA, OUTPUT_SCHEMA, InvalidInput, stable_id, validate_json
 from radio_mcp import closed, requests, tool_description, tool_result
 from script_desk import Verdict
+from shift_log import report as shift_report
 from search import TrackSearcher, _probe_duration_sync
 from spotify_bridge import Soloist, SpotifySync
 from stage import CUE_MODES
@@ -411,10 +412,13 @@ TOOL_SPECS = {
         }, ("agent_id", "kind", "title", "message")),
     ),
     "radio_shifts": (
+        "Use report with a finished shift_id for recorded coverage, music, bulletins and paged panel outcomes. "
         "Inspect, book, accept, decline, or release 2-hour DJ shift commitments. "
         "Committed hosts stay anchored to their booth for the full 2-hour slot without double-booking across channels.",
         closed({
-            "action": {"type": "string", "enum": ["list", "book", "accept", "decline", "release"]},
+            "action": {"type": "string", "enum": ["list", "report", "book", "accept", "decline", "release"]},
+            "offset": {"type": "integer", "minimum": 0},
+            "limit": {"type": "integer", "minimum": 1, "maximum": 10},
             "channel": STR,
             "host": STR,
             "slot_index": {"type": "integer", "minimum": 0, "maximum": 99},
@@ -973,7 +977,7 @@ class RadioWorker:
         }
 
     def _handle_shifts(self, actor: str | None, args: dict, mark_effect) -> dict:
-        action = require_enum(args["action"], "action", {"list", "book", "accept", "decline", "release"})
+        action = require_enum(args["action"], "action", {"list", "report", "book", "accept", "decline", "release"})
         now = float(self.air.clock())
         st = self.config.station
         tz = st.tz()
@@ -1134,6 +1138,22 @@ class RadioWorker:
         existing_shift = self.store.get_shift_by_id(shift_id)
         if existing_shift is None:
             raise Refusal("not_found", "Shift not found")
+        if action == "report":
+            if "channel" in args and args["channel"] != existing_shift["channel"]:
+                raise Refusal("not_found", "Shift not found on this channel")
+            if actor is not None:
+                owner = (actor == existing_shift["host"] and st.can_host_shift(actor)
+                         and existing_shift["status"] == ShiftStatus.COMPLETED)
+                if (self.config.last_error or not (owner or st.is_newsroom(actor))
+                        or not st.channel(existing_shift["channel"]).enabled):
+                    raise Refusal("forbidden", "Ask the newsroom or completed shift host for the report")
+            if existing_shift["slot_end"] > now:
+                raise Refusal("shift_not_over", "Use radio_status until this programme ends")
+            return shift_report(
+                self.store, existing_shift,
+                offset=require_int(args.get("offset", 0), "offset", minimum=0),
+                limit=require_int(args.get("limit", 5), "limit", minimum=1, maximum=10),
+            )
         if actor is not None and existing_shift["host"] != actor:
             raise Refusal("forbidden", f"Shift is assigned to '{existing_shift['host']}', not '{actor}'")
         note = require_str(args["note"], "note", max_len=200) if "note" in args else None

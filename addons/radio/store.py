@@ -2328,11 +2328,11 @@ class RadioStore:
                 (now, cid, int(slot_start), ShiftStatus.COMMITTED.value, ShiftStatus.ON_AIR.value),
             )
 
-    def panel_recap(self, channel: str, start: int, end: int) -> dict | None:
-        """Summarize the channel's aired exchanges, even after many intervening spots."""
-        rows = self.db.execute(
+    def panel_turns(self, channel: str, start: int, end: int) -> sqlite3.Cursor:
+        """Use the same question, consent and airtime checks in handovers and closed reports."""
+        return self.db.execute(
             """
-            SELECT a.id, a.thread_id, a.turn_index, a.host, a.guest, a.state,
+            SELECT a.id, a.thread_id, a.turn_index, a.host, a.guest, a.state, a.updated_at AS decision_at,
                    q.text AS question, q.status AS question_status, q.started_at AS asked_at, q.ends_at,
                    r.text AS answer, r.status AS reply_status, r.started_at AS replied_at
             FROM panel_asks a
@@ -2355,6 +2355,10 @@ class RadioStore:
             """,
             {"channel": slug(channel, "channel"), "start": start, "end": end},
         )
+
+    def panel_recap(self, channel: str, start: int, end: int) -> dict | None:
+        """Summarize the channel's aired exchanges, even after many intervening spots."""
+        rows = self.panel_turns(channel, start, end)
         questions = queued = started = expired = declined = 0
         interrupted_questions = interrupted_answers = 0
         exchange = None

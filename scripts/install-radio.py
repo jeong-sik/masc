@@ -54,6 +54,7 @@ PACKAGE_FILES = (
     "radio_mcp.py",
     "say_live.py",
     "search.py",
+    "shift_log.py",
     "script_desk.py",
     "spot_mix.py",
     "spotify_bridge.py",

@@ -194,6 +194,14 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("status", help="Show station, channels, tracks, and revision")
     sub.add_parser("reload", help="Reload station.toml, spots.json, spotify.toml, and seed library")
 
+    shifts = sub.add_parser("shifts", help="Find shift IDs in the station's local timetable")
+    shifts.add_argument("--channel")
+    shifts.add_argument("--date", help="Local YYYY-MM-DD")
+    report = sub.add_parser("shift-report", help="Read the recorded playout and panel outcomes of an ended slot")
+    report.add_argument("--shift-id", required=True)
+    report.add_argument("--offset", type=int, default=0)
+    report.add_argument("--limit", type=int, default=5)
+
     scripts = sub.add_parser("scripts", help="Inspect draft revisions, review decisions and playout references")
     scripts.add_argument("--channel")
     scripts.add_argument("--script-id")
@@ -307,6 +315,14 @@ def main():
         client = RadioOperatorClient(args.base_path, args.masc_port, args.installation, timeout=effective_timeout)
         if args.cmd == "status":
             out = client.invoke("radio_configure", {"action": "status"})
+        elif args.cmd == "shifts":
+            out = client.invoke("radio_shifts", {
+                "action": "list", **{k: getattr(args, k) for k in ("date", "channel") if getattr(args, k)},
+            })
+        elif args.cmd == "shift-report":
+            out = client.invoke("radio_shifts", {
+                "action": "report", "shift_id": args.shift_id, "offset": args.offset, "limit": args.limit,
+            })
         elif args.cmd == "scripts":
             out = client.invoke("radio_scripts", {
                 key: getattr(args, key)

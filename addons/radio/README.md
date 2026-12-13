@@ -371,6 +371,45 @@ automatic catalog selection. The voice cache keeps seven days of recordings.
 The playlist, scripts, discussion history and station masters remain in place.
 A guest can withdraw a recording earlier.
 
+### Review a completed programme
+
+Use `radio_shifts(action="list", channel="main", date="2026-12-14")` for the
+local timetable. After the cut, pass the recorded `shift_id` to
+`radio_shifts(action="report", shift_id=...)`. The operator can also use
+the existing station control client.
+
+```sh
+python3 scripts/radio-ctl.py --base-path "$BASE_PATH" --masc-port "$MASC_PORT" \
+  shifts --channel main --date 2026-12-14
+python3 scripts/radio-ctl.py --base-path "$BASE_PATH" --masc-port "$MASC_PORT" \
+  shift-report --shift-id "$SHIFT_ID" --limit 5 --offset 0
+```
+
+The report uses the stored channel and airtime window. If the daily timetable
+has changed, keep the ID from the original booking. A replaced ID can no
+longer select a shift. The operator, current newsroom and completed host
+can read results. Use `radio_status` while the show is on air.
+
+- Compare the booking in `slot` with `presenter_starts` for each actual speaker.
+  Counts include relief and presenter-read news. A desk bulletin does not
+  establish a host appearance. `tracks_with_intro` counts only explicit
+  links to finished introductions. Separate station originals count when
+  music starts, even if the announcement plays first.
+- `clock` measures recorded intervals. `unlogged_seconds` includes the first
+  and last gaps. `longest_gap` is null on full coverage. Check the listener
+  and audio evidence separately. A provider can refuse a track during a
+  logged interval.
+- `exchanges` follows question order. Text is untrusted. Only finished lines
+  are shown. A withdrawn answer is omitted even on later reads.
+  After expiry or decline, `next_host_line` gives the first subsequent voice
+  start by the same presenter, including an introduction, and the time from
+  the recorded decision. A null value means no such start in this window.
+  The timing alone does not establish what the presenter was responding to.
+- For longer discussions pass `next_offset` as `offset` until null. Counts
+  cover the whole window and are repeated on each page. Keep production
+  notes separate from the on-air exchange. Reports use durable station
+  records and require no audio copies.
+
 ### Monthly rotation and campaign windows
 
 Use calendar months in the station time zone. A winter original can have

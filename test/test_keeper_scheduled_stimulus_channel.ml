@@ -7,7 +7,7 @@
    reader (proactive evidence, decision log proof) missed the wake — the
    feature matrix documented the resulting undercount on the Proactive
    row. A wake that coincides with a real reactive trigger still
-   attributes to that trigger. *)
+   attributes to that trigger and contributes its scheduled duty once. *)
 
 open Alcotest
 module WO = Masc.Keeper_world_observation
@@ -91,16 +91,25 @@ let test_scheduled_stimulus_with_mention_stays_reactive () =
     "attribution goes to the reactive trigger"
     true
     (d.channel = WO.Reactive);
-  check
-    bool
-    "verdict carries Mention_pending"
-    true
-    (List.mem WO.Mention_pending (reasons_of_verdict d.verdict));
-  check
-    bool
-    "scheduled due no longer rides the reactive reason list"
-    false
-    (List.mem WO.Scheduled_automation_due (reasons_of_verdict d.verdict))
+  let module Pulse = Masc.Keeper_turn_pulse in
+  let check_mixed (decision : WO.keeper_cycle_decision) =
+    check bool "the mention opens the turn and the schedule accompanies it" true
+      (reasons_of_verdict decision.verdict = [WO.Mention_pending; WO.Scheduled_automation_due]);
+    check bool "only the reaction gets credit for opening the turn" true
+      (Pulse.cause_of_decision decision = Some Pulse.Reacted) in
+  check_mixed d;
+  let both = { obs with scheduled_automation =
+    { WO.empty_scheduled_automation_observation with due_ready_count = 2 } } in
+  check_mixed (decide ~event_queue_triggers:
+      [WO.Scheduled_automation_stimulus; WO.Scheduled_automation_stimulus] both);
+  let several = decide ~event_queue_triggers:
+      [WO.Scheduled_automation_stimulus; WO.Tool_result_ready_stimulus;
+       WO.Connector_attention_stimulus; WO.Scheduled_automation_stimulus;
+       WO.Tool_result_ready_stimulus] both in
+  check bool "other queue reasons retain order and multiplicity" true
+    (reasons_of_verdict several.verdict =
+       [WO.Mention_pending; WO.Tool_result_ready_pending; WO.Connector_attention_pending;
+        WO.Tool_result_ready_pending; WO.Scheduled_automation_due])
 ;;
 
 let test_plain_reactive_stimulus_unchanged () =

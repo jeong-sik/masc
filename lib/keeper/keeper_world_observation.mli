@@ -339,8 +339,8 @@ type event_queue_trigger =
   | Task_cancellation_stimulus
   | Workspace_message_stimulus
 
-(** Typed reason for running a keeper cycle. Each variant corresponds to
-    exactly one code path in {!keeper_cycle_decision}. *)
+(** A running turn's first reason identifies its trigger. Further reasons
+    include work served by the same turn. *)
 type turn_reason = Keeper_world_observation_turn_types.turn_reason =
   | Mention_pending
   | Board_event_pending
@@ -527,3 +527,7 @@ val keeper_cycle_decision :
   ?wake:cycle_wake ->
   ?event_queue_triggers:event_queue_trigger list ->
   meta:Keeper_meta_contract.keeper_meta -> world_observation -> keeper_cycle_decision
+(** Resolve the turn through [Keeper_cycle_laws]. A queue schedule and a live
+    due observation produce one [Scheduled_automation_due] reason even when a
+    reaction opens the turn. Paused Keepers retain no running obligations.
+    This decision does not acknowledge any queued occurrence. *)

@@ -12,11 +12,11 @@ import { IdentityMark } from '../../components/common/identity-mark'
 import {
   ACTIVITY_DETAIL_LABELS,
   fetchWebhookReceipt, providers,
-  type WebhookReceiptEvidence,
+  type WebhookReceiptEvidence, type WebhookVisibility,
 } from './external-activity'
 import { recentRange, rememberedGroup, type TimelinePreferences } from './connector-timeline-preferences'
 import { receiptStatus, rowKeeper, timelineOptions, type TimelineOutcome, type TimelineCall, type TimelineRow, type TimelineFilters, type TimelineSource } from './connector-timeline-model'
-import { activityScope, webhookScope, type ActivityScope } from './connector-timeline-scope'
+import { activityScope, scopeGroups, webhookScope, type ActivityScope } from './connector-timeline-scope'
 import { displayZone, HourPicker, HourSummary, hourLabel, scopeIcons, scopeIndex, scopeName, ScopePicker } from './connector-timeline-facets'
 import './connector-timeline.css'
 
@@ -151,6 +151,12 @@ function toggle(items: readonly string[] = [], id: string) {
 type Panel = 'keepers' | 'services' | 'scopes' | 'date'
 const empty: TimelineFilters = {}
 
+function hasFilters(filters: TimelineFilters) {
+  return !!(filters.query || filters.oldest || filters.tool || filters.flow || filters.keepers?.length
+    || filters.services?.length || filters.scopes?.length || filters.from || filters.to
+    || filters.hour !== undefined || filters.outcome)
+}
+
 // Keep a link's exact selection visible while its first matching page is
 // loading, and when it has no matches in the current history window.
 function timelineEntry(target?: ConnectorTimelineTarget): { filters: TimelineFilters; scope?: ActivityScope } {
@@ -233,6 +239,12 @@ function TimelineView({ target, sources, rows, renderResult, notice, busy, incom
       ...(values.services || 'flow' in values ? { tool: undefined } : {}),
       ...('from' in values || 'to' in values ? { recentDays: undefined } : {}),
       ...values,
+    }
+    // Clearing the last temporary condition returns to the saved view.
+    // Only the explicit reset button clears the saved filters.
+    if (target && onResetTarget && !hasFilters(updated)) {
+      onResetTarget()
+      return
     }
     setFilters(updated)
     if (!target && !('query' in values)) preferences?.update({ filters: updated })
@@ -362,16 +374,34 @@ function TimelineView({ target, sources, rows, renderResult, notice, busy, incom
   const selected = panel === 'keepers' ? filters.keepers : filters.services
   const hasDates = !!(filters.from || filters.to)
   const hasHour = filters.hour !== undefined
-  const canPageReceipts = moreReceipts && filters.flow !== 'tool' && filters.flow !== 'patch'
-    && (!filters.services?.length || filters.services.some(id => Object.hasOwn(providers, id)))
+  const pickedScopes = (filters.scopes ?? []).map((key, index) => {
+    const scope = scopes.get(key)?.scope
+    const group = scope?.group ?? rememberedGroup(key)
+    const label = scope ? scopeName(scope, services) : `${group ? scopeGroups[group] : '범위'} · 목록 밖 ${index + 1}`
+    return { key, label, group, webhook: group === 'installation' || group === 'binding' }
+  })
+  const canMatchReceipts = filters.flow !== 'tool' && filters.flow !== 'patch'
     && (!filters.tool || filters.tool.startsWith('receipt:'))
     && (!filters.outcome || ['succeeded', 'failed', 'unsettled'].includes(filters.outcome))
-    && (!filters.scopes?.length || filters.scopes.some(key => {
-      const group = scopes.get(key)?.scope.group ?? rememberedGroup(key)
-      return group === 'tenant' || group === 'installation' || group === 'binding'
-    }))
+  const canPageReceipts = moreReceipts && canMatchReceipts
+    && (!filters.services?.length || filters.services.some(id => Object.hasOwn(providers, id)))
+    && (!pickedScopes.length || pickedScopes.some(s => s.group === 'tenant' || s.webhook))
+  const onlyWebhooks = canMatchReceipts && !directWebhook
+    && (!filters.tool || filters.tool.startsWith('receipt:webhook_'))
+    && (!filters.services?.length || filters.services.includes('webhook'))
+    && (!pickedScopes.length || pickedScopes.some(s => s.webhook))
+    && (filters.services?.length === 1 || (pickedScopes.length > 0 && pickedScopes.every(s => s.webhook)))
+  const visibility = preferences?.view.webhooks
+  const webhookConflict = !onlyWebhooks ? null
+    : visibility === 'hidden' ? 'Webhook 숨김 설정으로 선택한 기록을 볼 수 없습니다.'
+    : visibility === 'problems' && filters.outcome === 'succeeded' ? 'Webhook 문제만 표시하면 완료된 기록은 보이지 않습니다.'
+    : null
+  const showWebhooks = (webhooks: WebhookVisibility) => {
+    preferences?.update({ webhooks })
+    returnToStart()
+  }
   const reversedDates = filters.from && filters.to && filters.from > filters.to
-  const active = filters.oldest || filters.tool || filters.flow || filters.keepers?.length || filters.services?.length || filters.scopes?.length || hasDates || hasHour || !!filters.outcome
+  const active = hasFilters(filters)
   return html`
     <div className="ct-view" data-compact=${compact} ref=${start}>
       <div className="ct-controls" ref=${bar}>
@@ -469,14 +499,12 @@ function TimelineView({ target, sources, rows, renderResult, notice, busy, incom
             </div>
           `}
         </div>`}
-        ${(active || filters.query) && html`
+        ${(active || target) && html`
           <div className="ct-picked">
             ${filters.keepers?.map(name => chip('keeper:' + name, name, () => patch({ keepers: toggle(filters.keepers, name) })))}
             ${filters.services?.map(id => chip('service:' + id, services.get(id) ?? id, () => patch({ services: toggle(filters.services, id) })))}
-            ${filters.scopes?.map(id => {
-              const item = scopes.get(id)
-              return chip('scope:' + id, item ? scopeName(item.scope, services) : '선택한 범위', () => patch({ scopes: toggle(filters.scopes, id) }))
-            })}
+            ${pickedScopes.map(({ key, label }) =>
+              chip('scope:' + key, label, () => patch({ scopes: toggle(filters.scopes, key) })))}
             ${filters.hour !== undefined && chip('hour', hourLabel(filters.hour), () => patch({ hour: undefined }))}
             ${filters.tool && chip('tool', tools.get(filters.tool) ?? filters.tool, () => patch({ tool: undefined }))}
             ${hasDates && chip('date', (filters.from || '처음') + ' – ' + (filters.to || '끝'), () => patch({ from: '', to: '' }))}
@@ -499,6 +527,8 @@ function TimelineView({ target, sources, rows, renderResult, notice, busy, incom
             </button>`)}
         </nav>`}
       <div className="ct-notice">
+        ${preferences && directWebhook && visibility !== 'all' && html`
+          <span role="status">이 링크를 보는 동안 Webhook을 모두 표시합니다.</span>`}
         ${preferences && !directWebhook && html`
           <label className="ct-webhook-mode" data-quiet=${preferences.view.webhooks !== 'all'}
             title="표시할 기록만 고릅니다. Webhook 수신·발신과 트리거는 계속 동작합니다.">
@@ -506,10 +536,7 @@ function TimelineView({ target, sources, rows, renderResult, notice, busy, incom
             <select value=${preferences.view.webhooks} aria-label="Webhook 표시"
               onChange=${(e: ChangeEvent<HTMLSelectElement>) => {
                 const webhooks = input(e)
-                if (webhooks === 'all' || webhooks === 'problems' || webhooks === 'hidden') {
-                  preferences.update({ webhooks })
-                  returnToStart()
-                }
+                if (webhooks === 'all' || webhooks === 'problems' || webhooks === 'hidden') showWebhooks(webhooks)
               }}>
               <option value="all">Webhook 모두</option>
               <option value="problems">Webhook 문제만</option>
@@ -521,10 +548,13 @@ function TimelineView({ target, sources, rows, renderResult, notice, busy, incom
       </div>
       ${reversedDates ? html`<p role="alert">종료일을 시작일과 같거나 더 늦게 선택하세요.</p>`
         : !shown.length && html`<div className="ct-empty" role="status">
-          ${busy ? '외부 활동을 확인하고 있습니다…'
+          ${webhookConflict ? html`
+            ${webhookConflict}
+            <button type="button" className="ct-next" onClick=${() => showWebhooks('all')}>Webhook 모두로 변경</button>`
+            : busy ? '외부 활동을 확인하고 있습니다…'
             : incomplete ? '조회가 불완전합니다. 위의 목록과 기록 상태를 확인하세요.'
               : canPageReceipts ? '불러온 기록에 일치하는 활동이 없습니다. 이전 수발신 더 보기로 범위를 넓혀 보세요.'
-                : active || filters.query ? '불러온 기록에 일치하는 활동이 없습니다.' : '조회한 기록에 외부 활동이 없습니다.'}
+                : active ? '불러온 기록에 일치하는 활동이 없습니다.' : '조회한 기록에 외부 활동이 없습니다.'}
         </div>`}
       <div className="ct-list">
         ${shown.map((row, i) => {

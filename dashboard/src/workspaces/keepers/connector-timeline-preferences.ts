@@ -78,7 +78,9 @@ export function useTimelinePreferences(key: string | null) {
   const [view, setView] = useState(() => read(key))
   const [saveFailed, setSaveFailed] = useState(false)
   const update = (changes: Partial<View>) => {
-    const next = { ...view, ...changes }
+    // Returning from a link reuses this in-memory view without a storage read.
+    const { query: _query, ...filters } = changes.filters ?? view.filters
+    const next = { ...view, ...changes, filters }
     setView(next)
     if (!key) return
     try {

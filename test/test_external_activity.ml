@@ -228,6 +228,39 @@ let continuation_tenants () =
   check bool "no DM address recorded" true
     (List.for_all (fun row -> Yojson.Safe.Util.member "label" row = `Null) rows)
 
+let visibility_upgrade () =
+  in_workspace @@ fun base_path directory ->
+  let path = Filename.concat directory "external-activity.sqlite3" in
+  let sql ?cb query =
+    let db = Sqlite3.db_open ~mode:`NO_CREATE path in
+    Fun.protect ~finally:(fun () -> ignore (Sqlite3.db_close db : bool)) (fun () ->
+      let rc = Sqlite3.exec db ?cb query in
+      if not (Sqlite3.Rc.is_success rc) then fail (Sqlite3.errmsg db)) in
+  let values query =
+    let rows = ref [] in
+    sql ~cb:(fun row _ -> rows := row.(0) :: !rows) query;
+    List.rev !rows in
+  let add key at event = A.observe ~base_path ~owner:keeper ~key ~at event in
+  add "chat" 1. (chat ~team_id:"T1" Message);
+  add "issue" 2. (webhook (Rejected 401));
+  add "delivery" 3. (webhook Received);
+  (* v2 has exactly the same rows and only the unfiltered scope index. *)
+  sql "DROP INDEX IF EXISTS by_scope_problems; DROP INDEX IF EXISTS by_scope_hidden; PRAGMA user_version=2;";
+  let previous = read ~base_path ~readers:[keeper] None in
+  check (list (option string)) "read keeps v2 unchanged" [Some "2"] (values "PRAGMA user_version");
+  check (list (option string)) "no index created on read" []
+    (values "SELECT name FROM pragma_index_list('activity') WHERE partial=1");
+  add "delivery" 3. (webhook Received);
+  check (list (option string)) "upgrade recorded after the first write" [Some "3"] (values "PRAGMA user_version");
+  check bool "index migration preserves every id and tenant" true
+    (Yojson.Safe.equal previous (read ~base_path ~readers:[keeper] None));
+  (* INDEXED BY rejects indexes whose predicate cannot serve the requested view. *)
+  check (list (option string)) "chat and failed deliveries" [Some "rejected"; Some "received"]
+    (values "SELECT state FROM activity INDEXED BY by_scope_problems \
+             WHERE (service <> 'webhook' OR state NOT IN ('received','confirmed')) ORDER BY at DESC");
+  check (list (option string)) "only chat" [Some "slack"]
+    (values "SELECT service FROM activity INDEXED BY by_scope_hidden WHERE service <> 'webhook'")
+
 let tenant_upgrade () =
   in_workspace @@ fun base_path directory ->
   let path = Filename.concat directory "external-activity.sqlite3" in
@@ -267,6 +300,7 @@ let () =
   run "external activity" [
     "timeline", [test_case "scoped receipts" `Quick reception_and_dispatch;
                  test_case "Webhook visibility before pagination" `Quick webhook_visibility;
+                 test_case "index v2 activity on the first write" `Quick visibility_upgrade;
                  test_case "post and reply tenant evidence" `Quick continuation_tenants;
                  test_case "independent provider tenants" `Quick tenant_identity;
                  test_case "preserve unscoped activity" `Quick tenant_upgrade;

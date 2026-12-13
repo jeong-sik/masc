@@ -47,6 +47,7 @@ val for_base_path : string -> t
 type scope = private { base_path : string; keeper : string; provider_id : string }
 type attachment
 type catalog_publication
+type catalog_observation
 type 'a publication = Published of 'a | Publication_superseded | Publication_failed of string
 
 val capture_attachment : t -> keeper:string -> provider_id:string -> attachment
@@ -56,6 +57,11 @@ val attachment_scope : attachment -> scope
 val catalog_scope : catalog_publication -> scope
 val attachment_current : attachment -> bool
 val same_attachment : attachment -> attachment -> bool
+val observe_catalog : attachment -> catalog_observation
+(** Capture the catalog revision before reading a list without superseding a refresh. *)
+val begin_catalog_if_unchanged : catalog_observation -> catalog_publication option
+(** Claim the observed list only if no refresh has started in this scope since
+    the observation. The check and claim run under the same lock. *)
 val begin_catalog : attachment -> catalog_publication option
 (** [None] means the captured attachment is no longer current. A newer catalog
     request supersedes earlier catalog publishers in the same scope. *)

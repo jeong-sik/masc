@@ -61,6 +61,7 @@ type attachment = {
   credential_revision : unit ref;
 }
 type catalog_publication = { attachment : attachment; revision : unit ref }
+type catalog_observation = { observed_attachment : attachment; observed_revision : unit ref }
 type 'a publication = Published of 'a | Publication_superseded | Publication_failed of string
 
 let create ~base_path () : t =
@@ -146,15 +147,29 @@ let same_attachment left right =
   && String.equal left.scope.keeper right.scope.keeper
   && String.equal left.scope.provider_id right.scope.provider_id
 
-let begin_catalog attachment =
+let observe_catalog attachment =
+  with_lock attachment.owner (fun () ->
+    let key = attachment.scope.keeper, attachment.scope.provider_id in
+    let state = state_for_scope attachment.owner key in
+    {observed_attachment=attachment; observed_revision=state.catalog_revision})
+
+let claim_catalog attachment expected =
   with_lock attachment.owner (fun () ->
     if not (attachment_current_locked attachment) then None
     else
       let key = attachment.scope.keeper, attachment.scope.provider_id in
       let state = state_for_scope attachment.owner key in
-      let revision = ref () in
-      set_scope_state attachment.owner key {state with catalog_revision=revision};
-      Some {attachment;revision})
+      match expected with
+      | Some prior when prior != state.catalog_revision -> None
+      | Some _ | None ->
+          let revision = ref () in
+          set_scope_state attachment.owner key {state with catalog_revision=revision};
+          Some {attachment;revision})
+
+let begin_catalog attachment = claim_catalog attachment None
+
+let begin_catalog_if_unchanged observation =
+  claim_catalog observation.observed_attachment (Some observation.observed_revision)
 
 let publish_catalog publication ~write =
   let attachment = publication.attachment in

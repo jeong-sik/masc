@@ -504,10 +504,16 @@ let rediscovery_due sign ~previous ~remote_name =
    never sent, and its arguments and approval were made against the schema
    the service no longer lists: the next turn's call is a new request that
    goes through the Gate with the current schema in its input. *)
-let rediscover_catalog ~attachment ~mcp_post ~keeper_name ~(provider : Provider.t)
+let rediscover_catalog ~attachment ~observation ~mcp_post ~keeper_name ~(provider : Provider.t)
       ~remote_name ~sign ~(previous : catalog) client =
   let cause = stale_catalog_sign_to_string sign in
-  match Keeper_oauth_pending.begin_catalog attachment with
+  let publication =
+    match sign with
+    | Tool_absent_before_send | Schema_refused_before_send ->
+      Keeper_oauth_pending.begin_catalog_if_unchanged observation
+    | Name_refused_after_send -> Keeper_oauth_pending.begin_catalog attachment
+  in
+  match publication with
   | None -> ()
   | Some publication ->
     (* Pre-send catalog refusals ([Tool_absent_before_send],
@@ -1228,6 +1234,9 @@ let run_call_once ~attachment ~transports ~(config : Workspace.config) ~keeper_n
          because replay reads the phase as the effect's disposition. *)
       | Error error -> Error (Mcp { phase = Session_open; error; credential })
       | Ok (client, post) -> (
+        (* The call may read tools/list. A later refresh owns any newer result,
+           even if this call returns from that read last. *)
+        let observation = Keeper_oauth_pending.observe_catalog attachment in
         match Mcp_client.call_tool ~post ~catalog_authority client ~name:remote_name ~arguments with
         | Ok result -> Ok result
         | Error error ->
@@ -1237,7 +1246,7 @@ let run_call_once ~attachment ~transports ~(config : Workspace.config) ~keeper_n
              (match load ~base_path ~keeper_name ~provider_id:provider.Provider.id with
               | Ok (Some previous)
                 when rediscovery_due sign ~previous:previous.tools ~remote_name ->
-                rediscover_catalog ~attachment ~mcp_post:post ~keeper_name ~provider
+                rediscover_catalog ~attachment ~observation ~mcp_post:post ~keeper_name ~provider
                   ~remote_name ~sign ~previous client
               | Error problem ->
                 Log.Keeper.emit Log.Warn ~keeper_name

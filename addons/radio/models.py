@@ -1,0 +1,945 @@
+"""Typed domain models, validation, projections, and external multi-channel station loader.
+
+MASC is a generic broadcast engine, not a specific radio station. Station names,
+multi-channel schedules, host shifts, panelists, voices, and spots live in an
+external operator data directory and hot-reload safely (fail-closed) when edited.
+"""
+
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, field, replace
+from datetime import datetime, timedelta
+from enum import StrEnum
+import hashlib
+import json
+import logging
+import math
+import os
+from pathlib import Path
+import re
+import stat
+import tomllib
+import unicodedata
+from urllib.parse import parse_qs, urlsplit
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+LOG = logging.getLogger("radio.models")
+
+HANDLE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,62}")
+SLUG_RE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+BINDING_SAFE_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,62}")
+KEY_RE = re.compile(r"[0-9a-f]{64}")
+VIDEO_RE = re.compile(r"[A-Za-z0-9_-]{11}")
+SPOTIFY_URI_RE = re.compile(r"spotify:track:([A-Za-z0-9]{22})")
+SPOTIFY_URL_RE = re.compile(r"(?:/intl-[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*)?/track/([A-Za-z0-9]{22})")
+PRIVATE_RE = re.compile(r"(?i)(?:https?://|www\.|://|/Users/|/home/|(?:\d[ -]?){9}|[A-Za-z0-9_-]{44})")
+BRACKET_RE = re.compile(r"[\[\]<>]")
+
+MAX_CONFIG_BYTES = 512 * 1024
+
+
+class TrackSource(StrEnum):
+    YOUTUBE = "youtube"
+    LOCAL = "local"
+    SPOTIFY = "spotify"
+
+
+class SegmentKind(StrEnum):
+    VOICE = "voice"
+    TRACK = "track"
+    SPOT = "spot"
+
+
+class SegmentStatus(StrEnum):
+    QUEUED = "queued"
+    PLAYING = "playing"
+    FINISHED = "finished"
+    SKIPPED = "skipped"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+
+
+class AskState(StrEnum):
+    OPEN = "open"
+    ANSWERED = "answered"
+    DECLINED = "declined"
+    WITHDRAWN = "withdrawn"
+
+
+class RequestStatus(StrEnum):
+    PENDING = "pending"
+    PLAYED = "played"
+    REPLIED = "replied"
+    DISMISSED = "dismissed"
+
+
+class PlaybackMode(StrEnum):
+    LIVE = "live"
+    REHEARSAL = "rehearsal"
+    OFF = "off"
+
+
+class ControlCommand(StrEnum):
+    PAUSE = "pause"
+    RESUME = "resume"
+    SKIP = "skip"
+    STOP = "stop"
+
+
+class ReplyDecision(StrEnum):
+    ACCEPT = "accept"
+    DECLINE = "decline"
+
+
+class ReactionKind(StrEnum):
+    ENJOY = "enjoy"
+    MUSIC = "music"
+    TALK = "talk"
+
+
+class SignalKind(StrEnum):
+    BREAK_DUE = "radio_break_due"
+    PANEL_ASK = "radio_panel_ask"
+    PANEL_REPLY = "radio_panel_reply"
+    LISTENER_REQUEST = "radio_listener_request"
+
+
+def canonical(value) -> bytes:
+    return json.dumps(
+        value, ensure_ascii=False, separators=(",", ":"), sort_keys=True, allow_nan=False
+    ).encode("utf-8")
+
+
+def identity(*values) -> str:
+    return hashlib.sha256(canonical(values)).hexdigest()
+
+
+def slug(value: str, label: str = "slug") -> str:
+    if not isinstance(value, str) or not SLUG_RE.fullmatch(value) or len(value) > 64:
+        raise ValueError(f"Invalid {label}: use lowercase letters, digits, and hyphens")
+    return value
+
+
+def handle(value: str) -> str:
+    if not isinstance(value, str) or not HANDLE_RE.fullmatch(value) or ".." in value:
+        raise ValueError("Invalid participant handle")
+    return value
+
+
+def binding_id(prefix: str, participant: str) -> str:
+    """Map (prefix, handle) to a collision-free MASC-safe output/webhook identifier.
+
+    MASC Patchbay forbids dots, uppercase, or lengths > 63 in addon output IDs.
+    """
+    clean_prefix = slug(prefix, "binding prefix")
+    clean_handle = handle(participant)
+    direct = f"{clean_prefix}-{clean_handle}"
+    if BINDING_SAFE_RE.fullmatch(direct):
+        return direct
+    folded = re.sub(r"[^a-z0-9_-]+", "-", clean_handle.lower()).strip("-_") or "p"
+    suffix = identity("radio-binding-v1", clean_prefix, clean_handle)[:10]
+    head_max = 63 - len(clean_prefix) - 1 - 1 - len(suffix)
+    return f"{clean_prefix}-{folded[:max(1, head_max)]}-{suffix}"
+
+
+def token(value: str) -> str:
+    if not isinstance(value, str) or not KEY_RE.fullmatch(value):
+        raise ValueError("Invalid identifier token")
+    return value
+
+
+def plain(value: str, maximum: int = 240) -> str:
+    if (not isinstance(value, str) or not value.strip() or len(value) > maximum
+            or any(unicodedata.category(c).startswith("C") for c in value)):
+        raise ValueError("Expected one short line of plain text")
+    return unicodedata.normalize("NFC", value.strip())
+
+
+def spoken(value: str, maximum: int = 600) -> str:
+    if isinstance(value, str):
+        value = re.sub(r"[\r\n ]+", " ", value).strip()
+    if isinstance(value, str) and len(value) > maximum:
+        raise ValueError(f"Shorten spoken text from {len(value)} to at most {maximum} characters")
+    phrase = plain(value, maximum)
+    if PRIVATE_RE.search(phrase) or any(marker in phrase for marker in ("**", "<", ">", "[", "]")):
+        raise ValueError("Use natural spoken words without URLs, file paths, or markup")
+    return phrase
+
+
+def speech_label(value: str, maximum: int = 120) -> str:
+    """Clean catalog titles (which may carry [MV] or [Official Audio]) for spoken insertion."""
+    cleaned = BRACKET_RE.sub(" ", value)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    return plain(cleaned, maximum)
+
+
+def https_url(value: str, *, allow_empty: bool = False) -> str:
+    if allow_empty and value == "":
+        return ""
+    if not isinstance(value, str) or len(value) > 2048:
+        raise ValueError("Invalid URL")
+    parsed = urlsplit(value.strip())
+    if parsed.scheme != "https" or not parsed.netloc or parsed.username is not None:
+        raise ValueError("URL must use https://")
+    return value.strip()
+
+
+def normalize_text(value: str) -> str:
+    return "".join(c for c in value.casefold() if c.isalnum())
+
+
+def video_id(value: str) -> str | None:
+    if not isinstance(value, str) or len(value) > 2048:
+        return None
+    value = value.strip()
+    if VIDEO_RE.fullmatch(value):
+        return value
+    try:
+        url = urlsplit(value)
+    except ValueError:
+        return None
+    if url.scheme != "https":
+        return None
+    host = url.netloc.lower()
+    if host == "youtu.be":
+        vid = url.path.lstrip("/").split("/", 1)[0]
+    elif host in ("www.youtube.com", "music.youtube.com", "youtube.com", "m.youtube.com") and url.path == "/watch":
+        values = parse_qs(url.query, keep_blank_values=True).get("v", [])
+        if len(values) != 1:
+            return None
+        vid = values[0]
+    else:
+        return None
+    return vid if VIDEO_RE.fullmatch(vid) else None
+
+
+def spotify_track_uri(value: str) -> str | None:
+    if not isinstance(value, str) or len(value) > 2048:
+        return None
+    value = value.strip()
+    if m := SPOTIFY_URI_RE.fullmatch(value):
+        return f"spotify:track:{m.group(1)}"
+    try:
+        url = urlsplit(value)
+    except ValueError:
+        return None
+    if url.scheme == "https" and url.netloc.lower() == "open.spotify.com":
+        if m := SPOTIFY_URL_RE.fullmatch(url.path):
+            return f"spotify:track:{m.group(1)}"
+    return None
+
+
+def directory(root: Path | str) -> Path:
+    path = Path(root)
+    path.mkdir(parents=True, exist_ok=True, mode=0o700)
+    info = path.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+        raise ValueError("Directory must be owner-controlled (chmod 700)")
+    return path
+
+
+def workspace_root(base: Path | str) -> Path:
+    """Validate <base>/.masc, allowing a single owner-controlled root redirect."""
+    raw = Path(base) / ".masc"
+    raw_info = raw.lstat()
+    if stat.S_ISLNK(raw_info.st_mode):
+        if raw_info.st_uid != os.geteuid():
+            raise ValueError("The .masc symlink must be owned by this user")
+    root = raw.resolve(strict=True)
+    info = root.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o022:
+        raise ValueError("The MASC workspace must be an owner-controlled directory")
+    return root
+
+
+def read_private_file(path: Path, *, max_bytes: int = MAX_CONFIG_BYTES, secret: bool = False) -> bytes:
+    """Read a regular, non-symlink, owner-controlled file without TOCTOU."""
+    parent = path.parent
+    dir_fd = os.open(parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        pinfo = os.fstat(dir_fd)
+        if pinfo.st_uid != os.geteuid() or pinfo.st_mode & 0o022:
+            raise ValueError(f"Parent directory of {path.name} must be owner-controlled")
+        fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dir_fd)
+    finally:
+        os.close(dir_fd)
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(fd)
+        mode_mask = 0o077 if secret else 0o022
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+                or info.st_mode & mode_mask or info.st_size > max_bytes):
+            raise ValueError(f"{path.name} must be a private owner-controlled regular file")
+        if secret and (info.st_nlink != 1 or info.st_size == 0):
+            raise ValueError(f"{path.name} must be a non-empty unshared secret file")
+        data = stream.read(max_bytes + 1)
+    if len(data) > max_bytes:
+        raise ValueError(f"{path.name} exceeds {max_bytes} bytes")
+    return data
+
+
+# ---- Explicit Safe Projections (never leak host paths or internal handles) ----
+
+def public_track(track: dict | None) -> dict | None:
+    if track is None:
+        return None
+    out = {
+        "id": track["id"],
+        "video": track["id"] if track.get("source") == TrackSource.YOUTUBE else track.get("video"),
+        "source": track.get("source"),
+        "artist": track.get("artist"),
+        "title": track.get("title"),
+        "seconds": track.get("seconds"),
+        "channel": track.get("channel"),
+        "url": track.get("url", ""),
+    }
+    for extra in ("provider", "store", "ref"):
+        if extra in track and track[extra] is not None:
+            out[extra] = track[extra]
+    return out
+
+
+def keeper_track(track: dict | None) -> dict | None:
+    if track is None:
+        return None
+    out = public_track(track)
+    out["tags"] = list(track.get("tags", []))
+    if "recently_played" in track:
+        out["recently_played"] = bool(track["recently_played"])
+    return out
+
+
+def keeper_segment(seg: dict) -> dict:
+    out = {
+        "id": seg["id"],
+        "channel": seg["channel"],
+        "kind": seg["kind"],
+        "status": seg["status"],
+        "speaker": seg["speaker"],
+        "credit": seg["speaker_name"],
+        "is_panel": bool(seg["is_panel"]),
+        "text": seg["text"],
+        "title": seg["title"],
+        "thread_id": seg["thread_id"],
+        "duration": seg["duration"],
+        "started_at": seg["started_at"],
+        "ends_at": seg["ends_at"],
+    }
+    if seg.get("track"):
+        out["track"] = keeper_track(seg["track"])
+    return out
+
+
+# ---- Station & Multi-Channel Configuration ----
+
+def _strict_int(value, name: str, *, minimum: int, maximum: int) -> int:
+    if type(value) is not int or not (minimum <= value <= maximum):
+        raise ValueError(f"{name} must be an integer between {minimum} and {maximum}")
+    return value
+
+
+def _strict_keys(table: dict, allowed: set[str], section: str):
+    unknown = set(table) - allowed
+    if unknown:
+        raise ValueError(f"Unknown keys in {section}: {', '.join(sorted(unknown))}")
+
+
+def _day_window(now: float, tz: ZoneInfo, start_hour: int, end_hour: int) -> tuple[int, int]:
+    local = datetime.fromtimestamp(now, tz)
+    day_start = local.replace(hour=0, minute=0, second=0, microsecond=0)
+    start_dt = day_start + timedelta(hours=start_hour)
+    end_dt = day_start + timedelta(hours=end_hour)
+    return int(start_dt.timestamp()), int(end_dt.timestamp())
+
+
+@dataclass(frozen=True)
+class ShowSlot:
+    index: int
+    start_hour: int
+    end_hour: int
+    title: str
+    host: str | None = None
+    credit: str | None = None
+    concept: str = ""
+    topic: str = ""
+    audience: str = ""
+    aim: str = ""
+    direction: str = ""
+    sound: str = ""
+    lens: str = ""
+    panelists: tuple[str, ...] = ()
+
+    def to_public(self, start_ts: int, end_ts: int, credits: dict[str, str]) -> dict:
+        credit = self.credit or (credits.get(self.host, self.host) if self.host else None)
+        return {
+            "index": self.index,
+            "start": start_ts,
+            "end": end_ts,
+            "start_hour": self.start_hour,
+            "end_hour": self.end_hour,
+            "title": self.title,
+            "credit": credit,
+            "concept": self.concept,
+            "topic": self.topic,
+            "aim": self.aim,
+            "sound": self.sound,
+        }
+
+    def to_keeper(self, start_ts: int, end_ts: int, credits: dict[str, str]) -> dict:
+        return {
+            **self.to_public(start_ts, end_ts, credits),
+            "host": self.host,
+            "audience": self.audience,
+            "direction": self.direction,
+            "lens": self.lens,
+            "panelists": list(self.panelists),
+        }
+
+
+@dataclass(frozen=True)
+class ChannelConfig:
+    id: str
+    name: str
+    frequency: str = ""
+    description: str = ""
+    default_host: str | None = None
+    enabled: bool = True
+    dynamic: bool = False
+    shows: tuple[ShowSlot, ...] = ()
+
+    def current_show(self, now: float, tz: ZoneInfo) -> tuple[ShowSlot | None, int, int]:
+        if not math.isfinite(now):
+            raise ValueError("Invalid clock timestamp")
+        local = datetime.fromtimestamp(now, tz)
+        hour = local.hour
+        for show in self.shows:
+            if show.start_hour <= hour < show.end_hour:
+                st_ts, en_ts = _day_window(now, tz, show.start_hour, show.end_hour)
+                return show, st_ts, en_ts
+        st_ts, en_ts = _day_window(now, tz, hour, hour + 1)
+        return None, st_ts, en_ts
+
+    def active_host(self, now: float, tz: ZoneInfo) -> str | None:
+        if not self.enabled:
+            return None
+        show, _, _ = self.current_show(now, tz)
+        if show and show.host:
+            return show.host
+        return self.default_host
+
+    def day_schedule(self, now: float, tz: ZoneInfo, credits: dict[str, str], *, for_keeper: bool = False) -> list[dict]:
+        if not self.shows:
+            return []
+        local = datetime.fromtimestamp(now, tz)
+        day_start = local.replace(hour=0, minute=0, second=0, microsecond=0)
+        rows = []
+        for show in self.shows:
+            s_dt = day_start + timedelta(hours=show.start_hour)
+            e_dt = day_start + timedelta(hours=show.end_hour)
+            if e_dt.timestamp() <= now:
+                s_dt = day_start + timedelta(days=1, hours=show.start_hour)
+                e_dt = day_start + timedelta(days=1, hours=show.end_hour)
+            st_ts, en_ts = int(s_dt.timestamp()), int(e_dt.timestamp())
+            rows.append(
+                show.to_keeper(st_ts, en_ts, credits) if for_keeper else show.to_public(st_ts, en_ts, credits)
+            )
+        rows.sort(key=lambda r: r["start"])
+        return rows
+
+
+@dataclass(frozen=True)
+class Spot:
+    id: str
+    title: str
+    words: str
+
+
+@dataclass(frozen=True)
+class StationConfig:
+    name: str = "MASC Radio"
+    motto: str = ""
+    timezone: str = "UTC"
+    outlet: str = ""
+    language: str = "ko"
+    country: str = "US"
+    device_name: str = "MASC Radio"
+    pre_break_seconds: int = 180
+    idle_spot_delay_seconds: int = 12
+    max_consecutive_spots: int = 3
+    trust_cf_headers: bool = False
+    allow_open_hosting: bool = False
+    default_host: str | None = None
+    credits: dict[str, str] = field(default_factory=dict)
+    hosts: tuple[str, ...] = ()
+    panelists: tuple[str, ...] = ()
+    channels: tuple[ChannelConfig, ...] = (ChannelConfig(id="main", name="Main", frequency="CH 1"),)
+    revision: str = ""
+
+    def tz(self) -> ZoneInfo:
+        return ZoneInfo(self.timezone)
+
+    def participant_credit(self, name: str | None) -> str:
+        if not name:
+            return self.name
+        return self.credits.get(name, name)
+
+    def channel(self, channel_id: str | None) -> ChannelConfig:
+        if not self.channels:
+            raise ValueError("No channels configured")
+        if channel_id is None:
+            return self.channels[0]
+        cid = slug(channel_id, "channel")
+        for ch in self.channels:
+            if ch.id == cid:
+                return ch
+        raise ValueError(f"Unknown channel: {cid}")
+
+    def default_channel_for(self, actor: str | None, now: float) -> ChannelConfig:
+        if actor is not None:
+            tz = self.tz()
+            for ch in self.channels:
+                if ch.enabled and ch.active_host(now, tz) == actor:
+                    return ch
+        return self.channels[0]
+
+    def busy_hosts(self, now: float, *, exclude_channel: str | None = None) -> set[str]:
+        tz = self.tz()
+        busy: set[str] = set()
+        for ch in self.channels:
+            if not ch.enabled or ch.id == exclude_channel:
+                continue
+            h = ch.active_host(now, tz)
+            if h:
+                busy.add(h)
+        return busy
+
+    def active_panelists(self, channel_id: str, now: float, *, exclude: str | None = None) -> list[dict]:
+        ch = self.channel(channel_id)
+        tz = self.tz()
+        show, _, _ = ch.current_show(now, tz)
+        if show and show.panelists:
+            names = list(show.panelists)
+        elif show is not None and not show.panelists:
+            names = []
+        else:
+            names = list(self.panelists)
+        # Never pull a Keeper who is actively hosting another channel at this hour
+        busy_elsewhere = self.busy_hosts(now, exclude_channel=ch.id)
+        result = []
+        seen: set[str] = set()
+        for name in names:
+            if name == exclude or name in busy_elsewhere or name in seen:
+                continue
+            seen.add(name)
+            result.append({"handle": name, "credit": self.participant_credit(name)})
+        return result
+
+    def all_participants(self) -> tuple[list[str], list[str]]:
+        host_list: list[str] = []
+        panel_list: list[str] = []
+        for h in [*self.hosts, *([self.default_host] if self.default_host else [])]:
+            if h and h not in host_list:
+                host_list.append(h)
+        for p in self.panelists:
+            if p and p not in panel_list:
+                panel_list.append(p)
+        for ch in self.channels:
+            if ch.default_host and ch.default_host not in host_list:
+                host_list.append(ch.default_host)
+            for s in ch.shows:
+                if s.host and s.host not in host_list:
+                    host_list.append(s.host)
+                for p in s.panelists:
+                    if p and p not in panel_list:
+                        panel_list.append(p)
+        return host_list, panel_list
+
+    def is_host(self, actor: str | None) -> bool:
+        if actor is None:
+            return True
+        if self.allow_open_hosting:
+            return True
+        hosts, _ = self.all_participants()
+        return actor in hosts
+
+    def is_panelist(self, actor: str | None) -> bool:
+        if actor is None:
+            return False
+        _, panels = self.all_participants()
+        return actor in panels
+
+    def is_participant(self, actor: str | None) -> bool:
+        return self.is_host(actor) or self.is_panelist(actor)
+
+    @staticmethod
+    def _parse_shows(shows_raw, default_host: str | None) -> tuple[ShowSlot, ...]:
+        if not isinstance(shows_raw, list):
+            raise ValueError("shows must be an array of tables")
+        allowed_show_keys = {
+            "index", "start_hour", "end_hour", "title", "host", "credit",
+            "concept", "topic", "audience", "aim", "direction", "sound", "lens", "panelists",
+        }
+        shows: list[ShowSlot] = []
+        occupied: set[int] = set()
+        for idx, entry in enumerate(shows_raw):
+            if not isinstance(entry, dict):
+                raise ValueError("Each show entry must be a table")
+            _strict_keys(entry, allowed_show_keys, f"shows[{idx}]")
+            sh = _strict_int(entry["start_hour"], "start_hour", minimum=0, maximum=23)
+            eh = _strict_int(entry["end_hour"], "end_hour", minimum=1, maximum=24)
+            if sh >= eh:
+                raise ValueError(f"Show {idx}: start_hour must be < end_hour")
+            span = set(range(sh, eh))
+            if occupied & span:
+                raise ValueError(f"Show {idx}: overlapping hours inside channel")
+            occupied |= span
+            host = handle(entry["host"]) if entry.get("host") else default_host
+            credit = plain(entry["credit"], 40) if entry.get("credit") else None
+            raw_panels = entry.get("panelists", [])
+            if not isinstance(raw_panels, list):
+                raise ValueError(f"Show {idx}: panelists must be a list")
+            show_panels = tuple(handle(p) for p in raw_panels)
+            shows.append(ShowSlot(
+                index=_strict_int(entry.get("index", idx), "index", minimum=0, maximum=999),
+                start_hour=sh,
+                end_hour=eh,
+                title=plain(entry["title"], 120),
+                host=host,
+                credit=credit,
+                concept=plain(entry["concept"], 160) if entry.get("concept") else "",
+                topic=plain(entry["topic"], 240) if entry.get("topic") else "",
+                audience=plain(entry["audience"], 160) if entry.get("audience") else "",
+                aim=plain(entry["aim"], 240) if entry.get("aim") else "",
+                direction=plain(entry["direction"], 400) if entry.get("direction") else "",
+                sound=plain(entry["sound"], 120) if entry.get("sound") else "",
+                lens=plain(entry["lens"], 160) if entry.get("lens") else "",
+                panelists=show_panels,
+            ))
+        shows.sort(key=lambda s: s.start_hour)
+        return tuple(shows)
+
+    @staticmethod
+    def _validate_cross_channel_hosts(channels: tuple[ChannelConfig, ...]):
+        # Reject scheduling the exact same Keeper as simultaneous main host on two channels at the same hour
+        hour_host: dict[tuple[int, str], str] = {}
+        for ch in channels:
+            if not ch.enabled:
+                continue
+            for hour in range(24):
+                active = None
+                for s in ch.shows:
+                    if s.start_hour <= hour < s.end_hour:
+                        active = s.host
+                        break
+                if active is None:
+                    active = ch.default_host
+                if active:
+                    key = (hour, active)
+                    if key in hour_host:
+                        raise ValueError(
+                            f"Host '{active}' is scheduled simultaneously at {hour:02d}:00 "
+                            f"on channels '{hour_host[key]}' and '{ch.id}'"
+                        )
+                    hour_host[key] = ch.id
+
+    def with_dynamic_channels(self, dynamic_rows: list[dict]) -> "StationConfig":
+        if not dynamic_rows:
+            return self
+        static_ids = {ch.id for ch in self.channels if not ch.dynamic}
+        by_id = {ch.id: ch for ch in self.channels}
+        merged = list(self.channels)
+        for row in dynamic_rows:
+            cid = slug(row["id"], "channel")
+            if cid in static_ids:
+                raise ValueError(f"Dynamic channel '{cid}' conflicts with static channel in station.toml")
+            ch_name = plain(row["name"], 80)
+            dhost = handle(row["host"]) if row.get("host") else None
+            sh = _strict_int(row.get("start_hour", 0), "start_hour", minimum=0, maximum=23)
+            eh = _strict_int(row.get("end_hour", 24), "end_hour", minimum=1, maximum=24)
+            if sh >= eh:
+                raise ValueError(f"Dynamic channel '{cid}': start_hour must be < end_hour")
+            panels = tuple(handle(p) for p in row.get("panelists", []))
+            has_show_fields = bool(
+                row.get("title") or row.get("concept") or row.get("topic") or row.get("sound")
+                or panels or sh != 0 or eh != 24
+            )
+            show = None
+            if has_show_fields:
+                show = (ShowSlot(
+                    index=0, start_hour=sh, end_hour=eh,
+                    title=plain(row["title"], 120) if row.get("title") else ch_name,
+                    host=dhost,
+                    concept=plain(row["concept"], 160) if row.get("concept") else "",
+                    topic=plain(row["topic"], 240) if row.get("topic") else "",
+                    sound=plain(row["sound"], 120) if row.get("sound") else "",
+                    panelists=panels,
+                ),)
+            ch = ChannelConfig(
+                id=cid,
+                name=ch_name,
+                frequency=plain(row.get("frequency") or cid.upper(), 24),
+                description=plain(row["description"], 180) if row.get("description") else "",
+                default_host=dhost if not show else None,
+                enabled=bool(row.get("enabled", True)),
+                dynamic=True,
+                shows=show or (),
+            )
+            if cid in by_id:
+                merged = [ch if c.id == cid else c for c in merged]
+            else:
+                merged.append(ch)
+        new_channels = tuple(merged)
+        self._validate_cross_channel_hosts(new_channels)
+        updated = replace(self, channels=new_channels, revision="")
+        return replace(updated, revision=identity("station-config-v2", asdict(updated)))
+
+    @classmethod
+    def load(cls, path: Path | None) -> "StationConfig":
+        if path is None:
+            base = cls(allow_open_hosting=True)
+            return replace(base, revision=identity("station-config-v2", asdict(base)))
+        try:
+            raw_bytes = read_private_file(path, max_bytes=MAX_CONFIG_BYTES, secret=False)
+            raw = tomllib.loads(raw_bytes.decode("utf-8"))
+        except UnicodeDecodeError as exc:
+            raise ValueError(f"station.toml is not valid UTF-8: {exc}") from exc
+        try:
+            return cls._parse_station_doc(raw)
+        except (KeyError, ZoneInfoNotFoundError) as exc:
+            raise ValueError(f"Invalid station.toml: {exc}") from exc
+
+    @classmethod
+    def _parse_station_doc(cls, raw: dict) -> "StationConfig":
+        _strict_keys(raw, {"station", "participants", "channels", "shows"}, "station.toml")
+
+        st = raw.get("station", {})
+        if not isinstance(st, dict):
+            raise ValueError("[station] must be a table")
+        _strict_keys(st, {
+            "name", "motto", "timezone", "outlet", "language", "country", "device_name",
+            "pre_break_seconds", "idle_spot_delay_seconds", "max_consecutive_spots",
+            "trust_cf_headers", "allow_open_hosting", "default_host",
+        }, "[station]")
+
+        name = plain(st.get("name", "MASC Radio"), 80)
+        motto = plain(st["motto"], 180) if st.get("motto") else ""
+        tz_name = plain(st.get("timezone", "UTC"), 64)
+        ZoneInfo(tz_name)
+        outlet = https_url(st["outlet"], allow_empty=True) if "outlet" in st else ""
+        language = plain(st.get("language", "ko"), 12)
+        country = plain(st.get("country", "US"), 8).upper()
+        device_name = plain(st.get("device_name", name), 64)
+        pre_break = _strict_int(st.get("pre_break_seconds", 180), "pre_break_seconds", minimum=15, maximum=600)
+        idle_delay = _strict_int(st.get("idle_spot_delay_seconds", 12), "idle_spot_delay_seconds", minimum=2, maximum=120)
+        max_spots = _strict_int(st.get("max_consecutive_spots", 3), "max_consecutive_spots", minimum=0, maximum=20)
+        trust_cf = st.get("trust_cf_headers", False)
+        if type(trust_cf) is not bool:
+            raise ValueError("trust_cf_headers must be a boolean")
+        allow_open = st.get("allow_open_hosting", False)
+        if type(allow_open) is not bool:
+            raise ValueError("allow_open_hosting must be a boolean")
+        default_host = handle(st["default_host"]) if st.get("default_host") else None
+
+        part = raw.get("participants", {})
+        if not isinstance(part, dict):
+            raise ValueError("[participants] must be a table")
+        _strict_keys(part, {"hosts", "panelists", "credits"}, "[participants]")
+        raw_hosts = part.get("hosts", [])
+        raw_panels = part.get("panelists", [])
+        if not isinstance(raw_hosts, list) or not isinstance(raw_panels, list):
+            raise ValueError("participants.hosts and panelists must be lists")
+        hosts = tuple(handle(h) for h in raw_hosts)
+        panelists = tuple(handle(p) for p in raw_panels)
+        credits_raw = part.get("credits", {})
+        if not isinstance(credits_raw, dict):
+            raise ValueError("[participants.credits] must be a table")
+        credits = {handle(k): plain(v, 40) for k, v in credits_raw.items()}
+
+        if "channels" in raw and "shows" in raw:
+            raise ValueError("Use either [[channels]] or top-level [[shows]], not both")
+
+        channels: list[ChannelConfig] = []
+        if "channels" in raw:
+            ch_list = raw["channels"]
+            if not isinstance(ch_list, list) or not ch_list:
+                raise ValueError("[[channels]] must be a non-empty array")
+            seen_ids: set[str] = set()
+            allowed_ch_keys = {"id", "name", "frequency", "description", "default_host", "enabled", "shows"}
+            for i, entry in enumerate(ch_list):
+                if not isinstance(entry, dict):
+                    raise ValueError(f"channels[{i}] must be a table")
+                _strict_keys(entry, allowed_ch_keys, f"channels[{i}]")
+                cid = slug(entry["id"], f"channels[{i}].id")
+                if cid in seen_ids:
+                    raise ValueError(f"Duplicate channel id: {cid}")
+                seen_ids.add(cid)
+                ch_default_host = handle(entry["default_host"]) if entry.get("default_host") else None
+                enabled = entry.get("enabled", True)
+                if type(enabled) is not bool:
+                    raise ValueError(f"channels[{i}].enabled must be a boolean")
+                shows = cls._parse_shows(entry.get("shows", []), ch_default_host)
+                channels.append(ChannelConfig(
+                    id=cid,
+                    name=plain(entry["name"], 80),
+                    frequency=plain(entry["frequency"], 24) if entry.get("frequency") else f"CH {i + 1}",
+                    description=plain(entry["description"], 180) if entry.get("description") else "",
+                    default_host=ch_default_host,
+                    enabled=enabled,
+                    shows=shows,
+                ))
+        else:
+            shows = cls._parse_shows(raw.get("shows", []), default_host)
+            channels.append(ChannelConfig(
+                id="main", name=name, frequency="CH 1", default_host=default_host, shows=shows,
+            ))
+
+        ch_tuple = tuple(channels)
+        cls._validate_cross_channel_hosts(ch_tuple)
+        cfg = cls(
+            name=name, motto=motto, timezone=tz_name, outlet=outlet,
+            language=language, country=country, device_name=device_name,
+            pre_break_seconds=pre_break, idle_spot_delay_seconds=idle_delay,
+            max_consecutive_spots=max_spots, trust_cf_headers=trust_cf,
+            allow_open_hosting=allow_open, default_host=default_host,
+            credits=credits, hosts=hosts, panelists=panelists, channels=ch_tuple,
+        )
+        return replace(cfg, revision=identity("station-config-v2", asdict(cfg)))
+
+
+def load_spots(path: Path | None) -> list[Spot]:
+    if path is None or not path.exists():
+        return []
+    raw = json.loads(read_private_file(path, max_bytes=MAX_CONFIG_BYTES, secret=False))
+    if not isinstance(raw, list):
+        raise ValueError("spots.json must be a JSON array")
+    result: list[Spot] = []
+    seen: set[str] = set()
+    for row in raw:
+        if not isinstance(row, dict):
+            continue
+        sid = plain(row["id"], 64)
+        if sid in seen:
+            continue
+        seen.add(sid)
+        result.append(Spot(id=sid, title=plain(row["title"], 80), words=spoken(row["words"], 480)))
+    return result
+
+
+class LiveConfig:
+    """Fail-closed hot-reloading wrapper around external operator station files."""
+
+    def __init__(self, data_dir: Path | None, *, dynamic_provider=None):
+        self.data_dir = Path(data_dir) if data_dir else None
+        self._dynamic_provider = dynamic_provider
+        self._station_mtime: tuple[int, int] | None = None
+        self._spots_mtime: tuple[int, int] | None = None
+        self._has_station_file = bool(self.station_path and self.station_path.exists())
+        self.last_error: str | None = None
+        if self.data_dir is None:
+            self._station: StationConfig = StationConfig.load(None)
+        elif self._has_station_file:
+            self._station = StationConfig.load(self.station_path)
+        else:
+            # Fail-closed when an operator data-dir was explicitly configured without station.toml
+            base = StationConfig(allow_open_hosting=False)
+            self._station = replace(base, revision=identity("station-config-v2", asdict(base)))
+            self.last_error = "station.toml missing in configured data directory"
+        self._spots: list[Spot] = load_spots(self.spots_path)
+        self._record_mtimes()
+
+    @property
+    def station_path(self) -> Path | None:
+        return (self.data_dir / "station.toml") if self.data_dir else None
+
+    @property
+    def spots_path(self) -> Path | None:
+        return (self.data_dir / "spots.json") if self.data_dir else None
+
+    @property
+    def voices_path(self) -> Path | None:
+        return (self.data_dir / "voices.json") if self.data_dir else None
+
+    @property
+    def seed_library_path(self) -> Path | None:
+        return (self.data_dir / "library.json") if self.data_dir else None
+
+    @staticmethod
+    def _stamp(path: Path | None) -> tuple[int, int] | None:
+        if path is None:
+            return None
+        try:
+            st = path.lstat()
+            return (st.st_mtime_ns, st.st_size)
+        except OSError:
+            return None
+
+    def _record_mtimes(self):
+        self._station_mtime = self._stamp(self.station_path)
+        self._spots_mtime = self._stamp(self.spots_path)
+
+    def _apply_dynamic(self, base: StationConfig) -> StationConfig:
+        if self._dynamic_provider is None:
+            return base
+        try:
+            return base.with_dynamic_channels(self._dynamic_provider())
+        except ValueError as exc:
+            self.last_error = f"dynamic channels ignored: {exc}"
+            LOG.warning("Dynamic channel merge skipped: %s", exc)
+            return base
+
+    @property
+    def station(self) -> StationConfig:
+        stamp = self._stamp(self.station_path)
+        if stamp != self._station_mtime:
+            if stamp is None and self._has_station_file:
+                # Fail-closed: never fall back to open hosting if station.toml disappears
+                self.last_error = "station.toml missing; retaining last valid configuration"
+                LOG.warning(self.last_error)
+            elif stamp is not None:
+                try:
+                    loaded = StationConfig.load(self.station_path)
+                    self._station = loaded
+                    self._has_station_file = True
+                    self._station_mtime = stamp
+                    self.last_error = None
+                except OSError as exc:
+                    self.last_error = f"station.toml reload failed: {exc.strerror or type(exc).__name__}"
+                    LOG.warning(self.last_error)
+                except (ValueError, KeyError) as exc:
+                    self.last_error = f"station.toml reload failed: {exc}"
+                    LOG.warning(self.last_error)
+        return self._apply_dynamic(self._station)
+
+    @property
+    def spots(self) -> list[Spot]:
+        stamp = self._stamp(self.spots_path)
+        if stamp != self._spots_mtime:
+            try:
+                self._spots = load_spots(self.spots_path) if stamp is not None else []
+                self._spots_mtime = stamp
+            except (OSError, ValueError, KeyError) as exc:
+                LOG.warning("spots.json reload failed: %s", type(exc).__name__)
+        return self._spots
+
+    def reload_strict(self) -> dict:
+        if self.data_dir is not None and (self.station_path is None or not self.station_path.exists()):
+            raise ValueError("station.toml is missing")
+        loaded = StationConfig.load(self.station_path if self.data_dir is not None else None)
+        # Validate dynamic channels strictly BEFORE committing reload so conflicts fail closed
+        dyn_rows = self._dynamic_provider() if self._dynamic_provider is not None else []
+        merged = loaded.with_dynamic_channels(dyn_rows) if dyn_rows else loaded
+        try:
+            spots = load_spots(self.spots_path) if (self.spots_path and self.spots_path.exists()) else []
+        except (KeyError, json.JSONDecodeError) as exc:
+            raise ValueError(f"Invalid spots.json: {exc}") from exc
+        self._station = loaded
+        self._spots = spots
+        self._has_station_file = bool(self.station_path and self.station_path.exists())
+        self._record_mtimes()
+        self.last_error = None
+        return {
+            "station_name": merged.name,
+            "revision": merged.revision,
+            "channels": [ch.id for ch in merged.channels],
+            "shows": sum(len(ch.shows) for ch in merged.channels),
+            "spots": len(spots),
+        }

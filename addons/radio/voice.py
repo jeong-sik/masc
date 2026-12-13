@@ -1,0 +1,300 @@
+"""Voice synthesis pipeline for the unified Radio Lane Add-on.
+
+Fallback chain:
+1. ElevenLabs REST API (when voice ID + key are available and not cooling down)
+2. Local Supertonic ONNX (`say_live.py` with configured venv + model)
+3. macOS `say` via stdin (`-f -`, never argv) + `ffmpeg` to MP3
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+import time
+import urllib.error
+import urllib.request
+
+from models import identity, read_private_file
+
+LOG = logging.getLogger("radio.voice")
+
+VOICE_ID_RE = re.compile(r"[A-Za-z0-9]{10,48}")
+MAX_MP3_BYTES = 16 * 1024 * 1024
+ELEVENLABS_BASE = "https://api.elevenlabs.io/v1/text-to-speech"
+DEFAULT_ELEVENLABS_MODEL = "eleven_multilingual_v2"
+SUPERTONIC_STYLES = ("F1", "M1", "F2", "M2")
+
+
+def _probe_mp3_duration(ffprobe: str | None, path: Path) -> float:
+    if ffprobe:
+        try:
+            proc = subprocess.run(
+                [
+                    ffprobe, "-v", "error", "-show_entries", "format=duration",
+                    "-of", "default=noprint_wrappers=1:nokey=1", "--", str(path),
+                ],
+                capture_output=True, text=True, timeout=6, check=False,
+            )
+            if proc.returncode == 0 and proc.stdout.strip():
+                dur = float(proc.stdout.strip())
+                if 0.5 <= dur <= 600.0:
+                    return dur
+        except (OSError, subprocess.SubprocessError, ValueError):
+            pass
+    try:
+        size = path.stat().st_size
+        # Fallback estimate assuming ~96kbps (~12 KB/s)
+        return max(2.0, min(180.0, size / 12000.0))
+    except OSError:
+        return 6.0
+
+
+def _atomic_write_mp3(dest: Path, data: bytes):
+    dest.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    fd, tmp_name = tempfile.mkstemp(prefix=".voice-", suffix=".mp3", dir=dest.parent)
+    tmp_path = Path(tmp_name)
+    try:
+        os.chmod(tmp_path, 0o600)
+        with os.fdopen(fd, "wb") as out:
+            out.write(data)
+        os.replace(tmp_path, dest)
+    except BaseException:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
+
+def _parse_retry_after(headers) -> float:
+    if not headers:
+        return 120.0
+    val = headers.get("Retry-After")
+    if not val:
+        return 120.0
+    try:
+        secs = float(val.strip())
+        return max(10.0, min(600.0, secs))
+    except ValueError:
+        return 120.0
+
+
+class VoiceSynthesizer:
+    def __init__(
+        self,
+        audio_dir: Path,
+        *,
+        voices_path: Path | None = None,
+        elevenlabs_key_file: Path | None = None,
+        elevenlabs_model: str = DEFAULT_ELEVENLABS_MODEL,
+        voice_python: str | None = None,
+        voice_model_dir: Path | None = None,
+        ffmpeg: str | None = None,
+        ffprobe: str | None = None,
+    ):
+        self.audio_dir = Path(audio_dir)
+        self.voices_path = Path(voices_path) if voices_path else None
+        self.elevenlabs_key_file = Path(elevenlabs_key_file) if elevenlabs_key_file else None
+        self.elevenlabs_model = elevenlabs_model
+        self.voice_python = voice_python
+        self.voice_model_dir = Path(voice_model_dir) if voice_model_dir else None
+        self.ffmpeg = ffmpeg or shutil.which("ffmpeg")
+        self.ffprobe = ffprobe or shutil.which("ffprobe")
+        self.say_live_script = Path(__file__).resolve().parent / "say_live.py"
+        self._cooldown_until: float = 0.0
+        self._voices_mtime: tuple[int, int] | None = None
+        self._voices_map: dict[str, str] = {}
+
+    def _load_voices(self) -> dict[str, str]:
+        if self.voices_path is None or not self.voices_path.exists():
+            return {}
+        try:
+            st = self.voices_path.lstat()
+            stamp = (st.st_mtime_ns, st.st_size)
+            if stamp == self._voices_mtime:
+                return self._voices_map
+            raw = json.loads(read_private_file(self.voices_path, secret=False).decode("utf-8"))
+            if isinstance(raw, dict):
+                cleaned: dict[str, str] = {}
+                for k, v in raw.items():
+                    if isinstance(k, str) and isinstance(v, str) and VOICE_ID_RE.fullmatch(v.strip()):
+                        cleaned[k.strip()] = v.strip()
+                self._voices_map = cleaned
+                self._voices_mtime = stamp
+        except (OSError, ValueError, json.JSONDecodeError) as exc:
+            LOG.warning("Could not load voices.json safely: %s", exc)
+        return self._voices_map
+
+    def _elevenlabs_key(self) -> str | None:
+        if self.elevenlabs_key_file is not None:
+            try:
+                val = read_private_file(self.elevenlabs_key_file, max_bytes=4096, secret=True).decode("utf-8").strip()
+                if val:
+                    return val
+            except (OSError, ValueError) as exc:
+                LOG.warning("Could not read ElevenLabs key file: %s", exc)
+                return None
+        env_key = os.environ.get("ELEVENLABS_API_KEY", "").strip()
+        return env_key or None
+
+    def _voice_id_for(self, speaker: str) -> str | None:
+        voices = self._load_voices()
+        return voices.get(speaker) or voices.get("default") or voices.get("station")
+
+    def _synth_elevenlabs_sync(self, speaker: str, words: str, dest: Path, language: str) -> bool:
+        now = time.time()
+        if now < self._cooldown_until:
+            return False
+        api_key = self._elevenlabs_key()
+        vid = self._voice_id_for(speaker)
+        if not api_key or not vid:
+            return False
+        url = f"{ELEVENLABS_BASE}/{vid}?output_format=mp3_44100_128"
+        body = {
+            "text": words,
+            "model_id": self.elevenlabs_model,
+            "voice_settings": {
+                "stability": 0.48,
+                "similarity_boost": 0.78,
+                "style": 0.2,
+                "use_speaker_boost": True,
+            },
+        }
+        if language and len(language) == 2 and language.isalpha():
+            body["language_code"] = language.lower()
+        req = urllib.request.Request(
+            url,
+            data=json.dumps(body, ensure_ascii=False).encode("utf-8"),
+            headers={
+                "xi-api-key": api_key,
+                "Content-Type": "application/json",
+                "Accept": "audio/mpeg",
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=25.0) as resp:
+                if getattr(resp, "status", 200) != 200:
+                    return False
+                data = resp.read(MAX_MP3_BYTES + 1)
+                if not data or len(data) > MAX_MP3_BYTES:
+                    LOG.warning("ElevenLabs returned empty or oversized audio (%d bytes)", len(data))
+                    return False
+                _atomic_write_mp3(dest, data)
+                return True
+        except urllib.error.HTTPError as exc:
+            if exc.code in (401, 402, 403, 429) or exc.code >= 500:
+                delay = _parse_retry_after(exc.headers)
+                self._cooldown_until = time.time() + delay
+                LOG.warning("ElevenLabs HTTP %s; cooling down %.0fs", exc.code, delay)
+            return False
+        except (OSError, urllib.error.URLError) as exc:
+            LOG.warning("ElevenLabs request error: %s", exc)
+            return False
+
+    def _synth_supertonic_sync(self, speaker: str, words: str, dest: Path, language: str) -> bool:
+        if not (self.voice_python and self.voice_model_dir and self.voice_model_dir.exists() and self.ffmpeg):
+            return False
+        if not self.say_live_script.is_file():
+            return False
+        with tempfile.TemporaryDirectory(prefix="radio-st-", dir=self.audio_dir) as tmpdir:
+            wav_path = Path(tmpdir) / "out.wav"
+            mp3_tmp = Path(tmpdir) / "out.mp3"
+            lang = language[:2].lower() if language else "ko"
+            if speaker in ("station", "default"):
+                style = "F1"
+            else:
+                idx = int(identity("supertonic-style", speaker)[:8], 16) % len(SUPERTONIC_STYLES)
+                style = SUPERTONIC_STYLES[idx]
+            cmd = [
+                self.voice_python, str(self.say_live_script),
+                "--model", str(self.voice_model_dir),
+                "--style", style,
+                "--lang", lang,
+            ]
+            try:
+                proc = subprocess.run(
+                    cmd, input=words.encode("utf-8"), capture_output=True, timeout=45, check=False
+                )
+                if proc.returncode != 0 or not proc.stdout:
+                    return False
+                wav_path.write_bytes(proc.stdout)
+                enc = subprocess.run(
+                    [
+                        self.ffmpeg, "-y", "-v", "error", "-i", str(wav_path.resolve()),
+                        "-codec:a", "libmp3lame", "-b:a", "128k", str(mp3_tmp.resolve()),
+                    ],
+                    capture_output=True, timeout=20, check=False,
+                )
+                if enc.returncode != 0 or not mp3_tmp.is_file():
+                    return False
+                _atomic_write_mp3(dest, mp3_tmp.read_bytes())
+                return True
+            except (OSError, subprocess.SubprocessError) as exc:
+                LOG.warning("Supertonic synthesis failed: %s", exc)
+                return False
+
+    def _synth_macos_say_sync(self, words: str, dest: Path) -> bool:
+        say_bin = shutil.which("say", path=os.defpath)
+        if not (say_bin and self.ffmpeg):
+            return False
+        with tempfile.TemporaryDirectory(prefix="radio-say-", dir=self.audio_dir) as tmpdir:
+            aiff_path = (Path(tmpdir) / "out.aiff").resolve()
+            mp3_tmp = (Path(tmpdir) / "out.mp3").resolve()
+            try:
+                # Security: ALWAYS feed words via stdin (`-f -`), never as positional argv.
+                proc = subprocess.run(
+                    [say_bin, "-o", str(aiff_path), "-f", "-"],
+                    input=words, text=True, capture_output=True, timeout=30, check=False,
+                )
+                if proc.returncode != 0 or not aiff_path.is_file():
+                    return False
+                enc = subprocess.run(
+                    [
+                        self.ffmpeg, "-y", "-v", "error", "-i", str(aiff_path),
+                        "-codec:a", "libmp3lame", "-b:a", "128k", str(mp3_tmp),
+                    ],
+                    capture_output=True, timeout=20, check=False,
+                )
+                if enc.returncode != 0 or not mp3_tmp.is_file():
+                    return False
+                _atomic_write_mp3(dest, mp3_tmp.read_bytes())
+                return True
+            except (OSError, subprocess.SubprocessError) as exc:
+                LOG.warning("macOS say synthesis failed: %s", exc)
+                return False
+
+    def _synthesize_sync(self, speaker: str, words: str, key: str, language: str) -> tuple[str | None, float]:
+        filename = f"{identity('radio-voice-v2', speaker, key, words)}.mp3"
+        dest = self.audio_dir / filename
+        if not dest.is_symlink() and dest.is_file():
+            try:
+                os.utime(dest, None)
+            except OSError:
+                pass
+            return filename, _probe_mp3_duration(self.ffprobe, dest)
+        for backend in (
+            lambda: self._synth_elevenlabs_sync(speaker, words, dest, language),
+            lambda: self._synth_supertonic_sync(speaker, words, dest, language),
+            lambda: self._synth_macos_say_sync(words, dest),
+        ):
+            if backend():
+                return filename, _probe_mp3_duration(self.ffprobe, dest)
+        return None, max(3.0, min(60.0, len(words) / 8.5))
+
+    async def synthesize(
+        self,
+        speaker: str,
+        words: str,
+        *,
+        key: str = "",
+        language: str = "ko",
+    ) -> tuple[str | None, float]:
+        return await asyncio.to_thread(self._synthesize_sync, speaker, words, key, language)

@@ -130,6 +130,33 @@ class PublishTests(unittest.TestCase):
         self.install(refused=True)
         self.assertEqual(self.declaration.read_bytes(), before)
 
+    def test_interrupted_adoption_resumes_only_an_exact_publisher_link(self):
+        public = self.workspace / "packages/radio"
+        prior = public / "prior/lane.toml"
+        prior.parent.mkdir(parents=True, mode=0o700)
+        prior.write_text('id = "radio"\n')
+        archive = public.with_name(".radio.previous")
+        archive.mkdir()
+        self.install(refused=True)
+        archive.rmdir()
+        for other in ("radio", "./.radio.previous", str(archive), archive.name):
+            archive.symlink_to(other)
+            self.install(refused=True)
+            self.assertEqual(os.readlink(archive), other)
+            self.assertFalse(self.declaration.exists())
+            archive.unlink()
+        # Reproduce the state after activation, before exchanging names.
+        self.install()
+        active_inode = self.declaration.stat().st_ino
+        public.unlink()
+        archive.rename(public)
+        archive.symlink_to(archive.name)
+        self.assertFalse(self.install()["changed"])
+        self.assertEqual(self.declaration.stat().st_ino, active_inode)
+        self.assertEqual(os.readlink(public), archive.name)
+        self.assertEqual(prior.read_text(), 'id = "radio"\n')
+        self.assertFalse(self.install()["changed"])
+
     def test_operator_disable_wins_even_with_fresh_preview(self):
         self.install()
         edit = "enabled = false\n" + self.declaration.read_text()

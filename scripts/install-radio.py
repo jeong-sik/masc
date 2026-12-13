@@ -17,6 +17,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import stat
 import subprocess
@@ -287,7 +288,19 @@ def _exchange_names(left: Path, right: Path):
         raise OSError(code, os.strerror(code), os.fspath(left))
 
 
-def _stage_publication(workspace: Path, installation: str, releases: Path):
+def _pending_adoption(archive: Path) -> bool:
+    """Recognize only the publisher's unexchanged relative self-link."""
+    try:
+        info = archive.lstat()
+    except FileNotFoundError:
+        return False
+    if (stat.S_ISLNK(info.st_mode) and info.st_uid == os.geteuid()
+            and info.st_nlink == 1 and os.readlink(archive) == archive.name):
+        return True
+    raise ValueError("Radio package archive path is already occupied")
+
+
+def _stage_publication(workspace: Path, installation: str, releases: Path, declaration: Path):
     """Use a disjoint release root so a refused promotion cannot even change
     the resolved path of the running worker. Branch installers require a real
     directory at the public name and cannot stage through a link.
@@ -306,8 +319,16 @@ def _stage_publication(workspace: Path, installation: str, releases: Path):
         public.symlink_to(releases.name)
         return
     _ensure_safe_subdir(parent, installation)
-    if archive.is_symlink() or archive.exists():
-        raise ValueError("Radio package archive path is already occupied")
+    if _pending_adoption(archive):
+        # The swap operand is created only after the live declaration points
+        # at a managed release. A later main revision can resume this step.
+        manifest = tomllib.loads(_installed_text(declaration) or "").get("manifest_path")
+        if not isinstance(manifest, str):
+            raise ValueError("No published radio declaration for interrupted adoption")
+        active = Path(manifest)
+        if (active.parent.parent != releases or active.name != "lane.toml"
+                or not re.fullmatch("[0-9a-f]{64}", active.parent.name)):
+            raise ValueError("The current radio declaration does not point into managed releases")
 
 
 def _retire_branch_staging(public: Path):
@@ -316,12 +337,9 @@ def _retire_branch_staging(public: Path):
     # Only after switching the live declaration away from this directory.
     # Preserve every old absolute path, including during the name exchange.
     archive = public.with_name(f".{public.name}.previous")
-    archive.symlink_to(archive.name)
-    try:
-        _exchange_names(public, archive)
-    except (ImportError, OSError):
-        archive.unlink()
-        raise
+    if not _pending_adoption(archive):
+        archive.symlink_to(archive.name)
+    _exchange_names(public, archive)
 
 
 @contextmanager
@@ -725,7 +743,7 @@ def install_radio(args) -> dict:
         patch_path = config_dir / "patches" / f"{installation}.toml"
 
         def prepare():
-            _stage_publication(workspace, installation, releases)
+            _stage_publication(workspace, installation, releases, decl_path)
             if target.is_symlink():
                 raise ValueError(f"Package target must not be a symlink: {target}")
             if target.exists():
@@ -751,7 +769,7 @@ def install_radio(args) -> dict:
             if not args.dry_run:
                 try:
                     _retire_branch_staging(releases.parent / installation)
-                except (ImportError, OSError) as exc:
+                except (ImportError, OSError, ValueError) as exc:
                     raise SystemExit(
                         "Radio published, but branch staging could not be retired. "
                         f"Keep other installers stopped and rerun this publisher. {exc}"

@@ -25,9 +25,12 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: pr-python-bin-free-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+# No `concurrency` group, for the reason pr-type-check.yml gives (#59255): a
+# restack starts two `synchronize` runs for one head, and a per-pull-request
+# group cancelled one of them, leaving a cancelled check run on that head.
+# This check is not required, so the cancelled run did not block a merge; it
+# turned the head's status rollup red. Cost: a new head no longer cancels the
+# previous head's run, which runs to the end.
 
 jobs:
   binary-free:

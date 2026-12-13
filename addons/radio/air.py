@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 from collections import deque
 from contextlib import asynccontextmanager
+from dataclasses import dataclass, field
 import inspect
 import logging
 import os
@@ -237,6 +238,13 @@ class LocalPlayback:
         await self.stop_async()
 
 
+@dataclass
+class _Booth:
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    preparing_track: str | None = None
+    fill_id: str | None = None
+
+
 class AirEngine:
     def __init__(
         self,
@@ -269,7 +277,7 @@ class AirEngine:
         self._incarnation = secrets.token_hex()
         self.clock = clock or time.time
         self._tick_lock = asyncio.Lock()
-        self._host_turns: dict[str, asyncio.Lock] = {}
+        self._host_turns: dict[str, _Booth] = {}
         self._shutting_down = False
 
         # Per-channel runtime clocks & spot guards
@@ -534,10 +542,17 @@ class AirEngine:
                 buffer.at_boundary = True
         return recovered
 
+    def _standby_reserved(self, channel: str, now: float) -> set[str]:
+        turn = self._host_turns.get(channel)
+        if turn is not None and turn.preparing_track is not None:
+            return {turn.preparing_track}
+        return set()
+
     def _buffer(self, channel: str) -> Standby:
         if channel not in self._standby:
             self._standby[channel] = Standby(
                 channel, self.store, self.config, self.voice, music_dir=self.local.music_dir, vault=self.vault,
+                reserved_tracks=self._standby_reserved,
             )
         return self._standby[channel]
 
@@ -1028,9 +1043,7 @@ class AirEngine:
         stop_grace = stopped is not None and now < stopped + st.idle_spot_delay_seconds
         started_fill = False
         if not has_queued:
-            turn = self._host_turns.get(ch.id)
-            preparing = turn is not None and turn.locked()
-            automatic = st.auto_dj_enabled and active_host is not None and not preparing
+            automatic = st.auto_dj_enabled and active_host is not None
             # A finished chime releases the station, but the guest may still
             # answer. Only start a complete song during that handoff.
             remaining = (slot_end - now if ch.shows and self.dialogue_chime
@@ -1198,15 +1211,20 @@ class AirEngine:
                 raise ValueError("Selected recording changed during synthesis; review the introduction")
 
     @asynccontextmanager
-    async def _host_turn(self, channel: str):
+    async def _host_turn(self, channel: str, track_id: str | None):
         # Serialize preparation per booth, never across stations or under the air clock lock.
         # STOP/close detach the lock so queued producers cannot resurrect cancelled work.
-        turn = self._host_turns.setdefault(channel, asyncio.Lock())
-        async with turn:
+        turn = self._host_turns.setdefault(channel, _Booth())
+        async with turn.lock:
             self._check_turn(channel, turn)
-            yield turn
+            turn.preparing_track = track_id
+            try:
+                yield turn
+            finally:
+                turn.preparing_track = None
+                turn.fill_id = None
 
-    def _check_turn(self, channel: str, turn: asyncio.Lock):
+    def _check_turn(self, channel: str, turn: _Booth):
         if self._shutting_down or self._host_turns.get(channel) is not turn:
             raise ValueError("Channel stopped while preparing the broadcast")
 
@@ -1229,7 +1247,7 @@ class AirEngine:
     ) -> dict:
         ts = float(self.clock()) if now is None else now
         cid = self._resolve_channel(channel, actor, ts).id
-        async with self._host_turn(cid) as turn:
+        async with self._host_turn(cid, track_id) as turn:
             return await self._speak_in_turn(
                 turn=turn, actor=actor, text=text, consent=consent, channel=cid,
                 track_id=track_id, listen_for=listen_for, ask_guest=ask_guest,
@@ -1240,7 +1258,7 @@ class AirEngine:
     async def _speak_in_turn(
         self,
         *,
-        turn: asyncio.Lock,
+        turn: _Booth,
         actor: str | None,
         text: str,
         consent: bool,
@@ -1331,6 +1349,8 @@ class AirEngine:
         track_seg = None
         try:
             self._check_turn(ch.id, turn)
+            if not audio_file:
+                raise ValueError("Speech synthesis failed. The introduction and track were not queued.")
             # Re-verify invariants after async TTS synthesis before committing DB side effects
             st_post = self.config.station
             ch_post = st_post.channel(ch.id)
@@ -1422,6 +1442,13 @@ class AirEngine:
                     )
                 _, slot_s, _ = ch_post.current_show(post_ts, st_post.tz())
                 self.store.record_shift_break(ch_post.id, slot_s, post_ts)
+                # Only reclaim a filler started during this render. The interruption
+                # commits with the intro and song, never on failed or withdrawn work.
+                if turn.fill_id and self.store.mode() == PlaybackMode.LIVE:
+                    current = self.store.current_segment(ch_post.id)
+                    if current and current["id"] == turn.fill_id:
+                        status = SegmentStatus.FINISHED if current["ends_at"] <= post_ts else SegmentStatus.SKIPPED
+                        self.store.finish_segment(turn.fill_id, status, post_ts)
         except BaseException:
             if audio_file:
                 _safe_unlink(self.store.audio_dir / audio_file)
@@ -1469,7 +1496,7 @@ class AirEngine:
             )
         ts = float(self.clock()) if now is None else now
         cid = self._resolve_channel(channel, actor, ts).id
-        async with self._host_turn(cid):
+        async with self._host_turn(cid, track_id):
             return await self._play_in_turn(
                 actor=actor, track_id=track_id, channel=cid, request_id=request_id,
                 now=now, mark_effect=mark_effect,
@@ -1645,6 +1672,8 @@ class AirEngine:
         post_ts = float(self.clock()) if now is None else now
 
         try:
+            if not audio_file:
+                raise ValueError("Speech synthesis failed. The panel reply was not queued.")
             # Verify channel still exists and is enabled after async TTS
             st_post = self.config.station
             ch_post = st_post.channel(ch_id)

@@ -70,6 +70,7 @@ class PlayoutTests(unittest.IsolatedAsyncioTestCase):
 
         self.voice.synthesize = slow
         await self.air.tick()
+        self.air.local.play_segment_async = AsyncMock()
         intro = asyncio.create_task(self.air.speak(
             actor="host-a", text="지금 들으실 곡입니다.", consent=True, track_id=self.first,
         ))
@@ -78,23 +79,50 @@ class PlayoutTests(unittest.IsolatedAsyncioTestCase):
         await self.air.play_track(actor="host-b", channel="cinema", track_id=self.second)
         self.now += 15
         await self.air.tick()
+        fill = self.air.public_on_air("main")["playing"]
+        self.now += 2
         release.set()
         first, second = await asyncio.gather(intro, follow)
+        self.assertEqual(fill["track"]["id"], self.second)
+        self.assertEqual(self.store.get_segment(fill["id"])["status"], SegmentStatus.SKIPPED)
+        self.assertEqual(self.store.get_segment(fill["id"])["ends_at"], self.now)
+        self.assertEqual([c.args[0]["id"] for c in self.air.local.play_segment_async.await_args_list],
+                         [fill["id"], first["voice_segment"]["id"]])
         self.assertEqual(self.store.current_segment("cinema")["track_id"], self.second)
         self.assertEqual(self.store.current_segment()["id"], first["voice_segment"]["id"])
         self.assertEqual([s["id"] for s in self.store.queued_segments()],
                          [first["track_segment"]["id"], second["track_segment"]["id"]])
 
+    async def test_failed_render_commit_keeps_auto_dj_on_air(self):
+        await self.air.tick()
+        render = self.voice.synthesize
+
+        async def slow(*args, **kwargs):
+            self.now += 15
+            await self.air.tick()
+            return await render(*args, **kwargs)
+
+        self.voice.synthesize = slow
+        with patch.object(self.store, "record_shift_break", side_effect=ValueError("no longer valid")):
+            with self.assertRaisesRegex(ValueError, "no longer valid"):
+                await self.air.speak(actor="host-a", text="소개합니다.", consent=True, track_id=self.first)
+        self.assertEqual(self.air.public_on_air("main")["playing"]["track"]["id"], self.second)
+        self.assertFalse(self.store.queued_segments())
+        self.assertFalse(list(self.store.audio_dir.iterdir()))
+
+    async def test_no_synthesized_audio_never_becomes_a_silent_intro_or_a_track(self):
+        self.voice.synthesize = AsyncMock(return_value=(None, 4.0))
+        with self.assertRaisesRegex(ValueError, "synthesis"):
+            await self.air.speak(actor="host-a", text="들으실 곡은 {song}입니다.",
+                                 consent=True, track_id=self.first)
+        self.assertIsNone(self.store.current_segment())
+        self.assertFalse(self.store.queued_segments())
+
     async def test_auto_dj_respects_host_history_and_plays_on_monitor(self):
         await self.air.play_track(actor="host-a", track_id=self.first)
         self.now += 121
-        await self.air.tick()
-        self.now += 15
         self.air.local.play_segment_async = AsyncMock()
-        with patch("air.secrets.choice", side_effect=lambda pool: next(
-            (t for t in pool if t["id"] == self.first), pool[0]
-        )):
-            await self.air.tick()
+        await self.air.tick()
         current = self.store.current_segment()
         self.assertEqual(current["track_id"], self.second)
         self.air.local.play_segment_async.assert_awaited_once_with(current, self.store.audio_dir)

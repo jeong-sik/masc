@@ -19,3 +19,10 @@ Print Assumptions Notification.counts_down.
 Print Assumptions Notification.no_repeat.
 Print Assumptions Notification.delivered_once.
 Print Assumptions Notification.at_most_once.
+Print Assumptions Opening.mark_spec.
+Print Assumptions Opening.undo_spec.
+Print Assumptions Opening.candidate_spec.
+Print Assumptions Opening.determined.
+Print Assumptions Opening.unrestricted.
+Print Assumptions Opening.greatest.
+Print Assumptions Opening.added_later.

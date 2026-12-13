@@ -55,6 +55,25 @@ let test_escaped_prefix_and_replay () =
   Alcotest.(check string) "source stays intact" ("before" ^ original ^ "after") input
 ;;
 
+let test_containers () =
+  let nested = {|{"x\"y":[{},{"%":1},[]],"x\"y":2,"a\uD83D\uDE00":-0.0}|} in
+  for len = 0 to String.length nested do
+    check_read (String.sub nested 0 len)
+  done;
+  List.iter check_read
+    [ " // prefix\n " ^ nested ^ " /* suffix */ "
+    ; {|{ /* k */ unquoted : 1, "x" /* c */ : [ null , /* a */ false ] }|}
+    ; {|{"k" 1}|}; {|{"k":1 "l":2}|}; {|{"k":1,}|}; {|[1 2]|}
+    ; {|{"\n\uD800":"x"}|}; {|{"a":[{},]}|}; {|[true,{"a":3]]|}
+    ; {|[null,-0,0.5E+10]|}
+    ];
+  (* Compare non-finite values directly. The standard writer rejects them,
+     and ordinary equality would distinguish a NaN from itself. *)
+  let numbers = "[NaN,Infinity,-Infinity]" in
+  Alcotest.(check int) "non-finite values" 0
+    (Stdlib.compare (Yojson.Safe.from_string numbers) (Compact.from_string numbers))
+;;
+
 let check json =
   let encode f = try Ok (f json) with Yojson.Json_error detail -> Error detail in
   let expected = encode Yojson.Safe.to_string in
@@ -109,5 +128,6 @@ let () =
       ; Alcotest.test_case "adjacent escapes and borrows" `Quick test_adjacent_escapes
       ; Alcotest.test_case "ordered objects, literals and scalar errors" `Quick test_tree
       ; Alcotest.test_case "escaped prefixes and diagnostic replay" `Quick test_escaped_prefix_and_replay
+      ; Alcotest.test_case "object and array boundaries" `Quick test_containers
       ; Alcotest.test_case "strings, slices and syntax errors" `Quick test_read_slices
       ] ]

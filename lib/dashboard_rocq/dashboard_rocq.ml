@@ -85,7 +85,30 @@ let rec rows acc = function
     rows (row :: acc) rest
 ;;
 
+(* Yojson also accepts comments and unquoted keys. This report schema
+   has only string and integer leaves. Leave the grammar, escapes and
+   numeric decoding to Yojson, but reject its extra tokens. *)
+let report_tokens raw =
+  let n = String.length raw in
+  let rec outside i =
+    if i = n then true
+    else match raw.[i] with
+      | '"' -> quoted (i + 1)
+      | ' ' | '\n' | '\r' | '\t' | '{' | '}' | '[' | ']' | ',' | ':' | '-' | '0' .. '9' ->
+        outside (i + 1)
+      | _ -> false
+  and quoted i =
+    if i >= n then false
+    else match raw.[i] with
+      | '"' -> outside (i + 1)
+      | '\\' -> quoted (i + 2)
+      | c -> c >= ' ' && quoted (i + 1)
+  in
+  outside 0
+;;
+
 let verify ~now ~compare_inputs suites raw =
+  let* () = require (report_tokens raw) in
   let* json =
     match Yojson.Safe.from_string raw with
     | exception (Yojson.Json_error _ | Stack_overflow) -> Error Invalid_report
@@ -94,7 +117,8 @@ let verify ~now ~compare_inputs suites raw =
   let* get = fields ["schema"; "verified_at"; "inputs_sha256"; "coqc"; "ocaml"; "suites"] json in
   let* () = require (get "schema" = `String "masc.rocq.verification.v1") in
   let* at = number (get "verified_at") in
-  let* () = require (Float.is_finite now && at > 0 && Float.of_int at <= now) in
+  let* () = require (Float.is_finite now && at > 0 && Float.of_int at <= now
+                     && Result.is_ok (Time_codec.rfc3339_of_unix_checked now)) in
   let* verified_at = Time_codec.rfc3339_of_unix_checked (Float.of_int at)
     |> Result.map_error (fun _ -> Invalid_report) in
   let* coqc = text (get "coqc") in
@@ -181,8 +205,10 @@ let source_root () = directory (configured "MASC_LAUNCH_SOURCE_ROOT" ~default:Sy
 
 let report_path ~root = Filename.concat root "artifacts/rocq/verified.json"
 
-let snapshot () =
+let snapshot_at ~now =
   observe @@ fun () ->
   let root = source_root () in
-  read ~root ~report:(report_path ~root) ~now:(Time_compat.now ())
+  read ~root ~report:(report_path ~root) ~now
 ;;
+
+let snapshot () = snapshot_at ~now:(Time_compat.now ())

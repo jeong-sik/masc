@@ -162,10 +162,21 @@ let test_rocq_projection () =
   let fixture_path = Filename.concat root in
   with_env "MASC_LAUNCH_SOURCE_ROOT" root @@ fun () ->
   let open Yojson.Safe.Util in
-  let loads = ref 0 in
-  Graphql_api.For_testing.with_memo_load_observer
-    (fun label -> if String.equal label "rocq" then incr loads) @@ fun () ->
+  let loads = ref 0 and external_reads = ref 0 and stamps = ref 0 in
+  let note = function
+    | "verification_specs" -> incr stamps
+    | "rocq" -> incr loads
+    | "external_specs" -> incr external_reads
+    | _ -> ()
+  in
+  Graphql_api.For_testing.with_memo_load_observer note @@ fun () ->
   ignore (exec_ok ~config "{ verificationSpecs { generatedAt } }" : Yojson.Safe.t);
+  Alcotest.(check int) "time alone does no external I/O" 0 !external_reads;
+  ignore (exec_ok ~config
+    "{ verificationSpecs { entries { path } } other: verificationSpecs { specsDir } }"
+    : Yojson.Safe.t);
+  Alcotest.(check int) "one clock per request across aliases" 2 !stamps;
+  Alcotest.(check int) "external fields share one scan across aliases" 1 !external_reads;
   Alcotest.(check int) "legacy callers do no proof I/O" 0 !loads;
   let read () =
     let data = exec_ok ~config
@@ -199,7 +210,12 @@ let test_rocq_projection () =
   Alcotest.(check string) "invalid result" "STALE" (stale |> member "status" |> to_string);
   Alcotest.(check string) "typed reason" "INVALID_REPORT" (stale |> member "problem" |> to_string);
   Alcotest.(check bool) "no false timestamp" true (stale |> member "verifiedAt" = `Null);
-  Alcotest.(check int) "read again on later requests" 3 !loads
+  Alcotest.(check int) "read again on later requests" 3 !loads;
+  Alcotest.(check int) "proof-only queries do no external scans" 1 !external_reads;
+  ignore (exec_ok ~config
+    "{ verificationSpecs { rocq { status } entries { name } specsDir } }" : Yojson.Safe.t);
+  Alcotest.(check int) "both requested in a later read" 2 !external_reads;
+  Alcotest.(check int) "both sources refreshed" 4 !loads
 ;;
 
 (* 2. Every enum type exposes every expected uppercase variant via __type. *)

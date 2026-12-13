@@ -50,15 +50,31 @@ let rest_of_turn_failure ~now ~assignment_id ~route ~err deferred =
   match Keeper_turn_driver.provider_rest_of_failure ~now ~route ~assignment_id deferred with
   | Some rest -> Quota_rest rest
   | None ->
-    (match
-       Keeper_turn_driver.seat_contention_rest_of_failure
-         ~now
-         ~error:err
-         ~assignment_id
-         deferred
-     with
-     | Some rest -> Seat_contention_rest rest
-     | None -> Not_a_rest)
+    (match route with
+     | Keeper_runtime_failure_route.Wait_for_stated_release
+         { release_at = _; waiting_on } ->
+       (* K3 zero-call wait already exited [attempt_runtime_candidates] without
+          calling any provider. If wall time crossed [release_at] during turn
+          finalization, treat it as a zero-duration rest so the turn never
+          pollutes failure streak / Health and retries immediately on the next
+          heartbeat. *)
+       Quota_rest
+         { Keeper_turn_driver.release_at = now
+         ; waiting_on
+         ; basis = Keeper_turn_driver.Stated_walk_wait
+         }
+     | Keeper_runtime_failure_route.Retry_after_observed _
+     | Keeper_runtime_failure_route.Rotate_now _
+     | Keeper_runtime_failure_route.Exhausted_visible_alive _ ->
+       (match
+          Keeper_turn_driver.seat_contention_rest_of_failure
+            ~now
+            ~error:err
+            ~assignment_id
+            deferred
+        with
+        | Some rest -> Seat_contention_rest rest
+        | None -> Not_a_rest))
 ;;
 
 (* Every turn failure advances the durable crash-accounting streak. There is

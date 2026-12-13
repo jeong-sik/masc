@@ -897,6 +897,45 @@ describe('workspaces/knowledge', () => {
     expect(container.querySelector('[data-testid="artifact-action-metadata"]')).not.toBeNull()
   })
 
+  it('uses the World window end count and keeps dated changes when totals are unavailable', () => {
+    const ticks = [
+      { rev: 1, fact_id: 'a', recorded_at: '2026-12-01T01:00:00Z', op: 'added' },
+      { rev: 2, fact_id: 'b', recorded_at: '2026-12-01T03:00:00Z', op: 'added' },
+    ]
+    const flow = (range: Record<string, unknown>, revisions = ticks, missing = 0) => {
+      const decoded = decodeWorldDiff({
+        source: 'world_memory_db', observed_rev: 3,
+        range: { window: '24h', from_unix: Date.UTC(2026, 11, 1) / 1000, to_unix: Date.UTC(2026, 11, 2) / 1000, ...range },
+        history: { missing_evidence: missing }, unparseable_timestamps: 0,
+        counts: { total_claims_now: 3, incomplete_batches: 0, aborted_batches: 0 },
+        revisions,
+      })
+      if (!decoded.ok) throw new Error(decoded.error)
+      return buildMemoryFlowSeries(decoded.value)
+    }
+    expect(flow({ end_total: 2 }).netTotal).toEqual([1, 2])
+    expect(flow({ end_total: 0 }, [ticks[0]!, { ...ticks[1]!, op: 'retracted' }]).netTotal).toEqual([1, 0])
+    for (const range of [{}, { end_total: null }, { end_total: -1 }, { end_total: 1.5 }, { end_total: '2' }]) {
+      expect(flow(range).netTotal).toBeNull()
+      expect(flow(range).added).toEqual([1, 1])
+    }
+    expect(flow({ end_total: 2 }, ticks, 1).netTotal).toBeNull()
+    expect(flow({ end_total: 2 }, [ticks[0]!, { ...ticks[1]!, recorded_at: '' }]).netTotal).toBeNull()
+    expect(flow({ end_total: 2 }, [ticks[0]!, { ...ticks[1]!, rev: 1 }]).netTotal).toBeNull()
+    expect(flow({ end_total: 2 }, [ticks[0]!, { ...ticks[1]!, op: 'unknown' }]).netTotal).toBeNull()
+    expect(flow({ end_total: 1 }).netTotal).toBeNull()
+    expect(flow({ end_total: 2, from_unix: null }).netTotal).toBeNull()
+    expect(flow({ end_total: 2, to_unix: Date.UTC(2026, 11, 1, 2) / 1000 }).netTotal).toBeNull()
+    expect(flow({ end_total: 2, from_unix: Date.UTC(2026, 11, 1, 1) / 1000 + 0.75 }).netTotal).toEqual([1, 2])
+    // A zero net change within one bucket can hide an impossible interim balance.
+    const sameBucket = flow({ end_total: 0 }, [
+      { ...ticks[0]!, op: 'retracted' }, { ...ticks[1]!, recorded_at: '2026-12-01T01:00:05Z' },
+    ])
+    expect(sameBucket.netTotal).toBeNull()
+    expect(sameBucket.added).toEqual([1])
+    expect(sameBucket.retracted).toEqual([-1])
+  })
+
   it('World Memory passes scope=world synced to timeWindow, shows read-only conflicts, and executes Librarian recovery acts', async () => {
     // 1. Always includes scope=world
     expect(buildWorldMemoryDiffUrl('24h')).toBe('/api/v1/memory/diff?scope=world&window=24h')
@@ -927,8 +966,9 @@ describe('workspaces/knowledge', () => {
 
     // 3. Memory Flow series builder
     const flow = buildMemoryFlowSeries({
-      window: '24h',
-      counts: { totalClaimsNow: 12, added: 3, updated: 0, retracted: 1, incompleteBatches: 0, abortedBatches: 0 },
+      window: '24h', rangeEndTotal: 12,
+      rangeStartSec: Date.UTC(2026, 10, 24) / 1000, rangeEndSec: Date.UTC(2026, 10, 25) / 1000,
+      counts: { totalClaimsNow: 12, added: 2, updated: 0, retracted: 1, incompleteBatches: 0, abortedBatches: 0 },
       retrievalHeat: { hot: 2, warm: 3, cold: 1, neverRetrieved: 6, totalEvents: 10 },
       revisions: [
         { rev: 1, batchId: 'b1', factId: 'f1', recordedAt: '2026-11-24T01:00:00Z', op: 'added' },
@@ -941,7 +981,7 @@ describe('workspaces/knowledge', () => {
     })
     expect(flow.added).toEqual([2, 0])
     expect(flow.retracted).toEqual([0, -1])
-    expect(flow.netTotal[flow.netTotal.length - 1]).toBe(12)
+    expect(flow.netTotal).toEqual([13, 12])
 
     // 4. Mounted World Memory UI integration: scope=world sync + conflicts read-only + 1-click recovery act
     const fetchedUrls: string[] = []

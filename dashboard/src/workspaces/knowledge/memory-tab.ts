@@ -365,10 +365,13 @@ export function MemoryTab(_props: WorkspaceViewProps) {
   }
 
   const flowChartData = useMemo<uPlot.AlignedData>(() => {
-    if (!diving || !diffData) return [[], [], [], []]
+    if (!diving || !diffData) return [[], [], []]
     const s = buildMemoryFlowSeries(diffData)
-    return [s.timestamps, s.added, s.retracted, s.netTotal]
+    return s.netTotal === null
+      ? [s.timestamps, s.added, s.retracted]
+      : [s.timestamps, s.added, s.retracted, s.netTotal]
   }, [diving, diffData])
+  const hasFlowTotal = flowChartData.length === 4
 
   const worldCategories = useMemo(() => {
     if (!diving || !world) return []
@@ -1152,10 +1155,11 @@ export function MemoryTab(_props: WorkspaceViewProps) {
 
       ${diffData && html`<${UPlotChart}
           id="world-memory-flow"
-          title=${`Memory Flow (Added ▲ / Retracted ▼ vs Net Total · ${activeWin})`}
-          subtitle=${html`<span className="mono kn-sub-id">scope=world · window=${activeWin}</span>`}
+          title=${`Memory Flow (Added ▲ / Retracted ▼${hasFlowTotal ? ' vs Net Total' : ''} · ${activeWin})`}
+          subtitle=${html`<span className="mono kn-sub-id">scope=world · window=${activeWin}
+            ${!hasFlowTotal && flowChartData[0].length > 0 && ' · 구간 끝 수량을 확인할 수 없어 증감만 표시합니다.'}</span>`}
           data=${flowChartData}
-          series=${MEMORY_FLOW_SERIES}
+          series=${hasFlowTotal ? MEMORY_FLOW_SERIES : MEMORY_FLOW_SERIES.slice(0, 2)}
           height=${210}
           brushRange=${brushRange}
           onBrushRange=${setBrushRange}

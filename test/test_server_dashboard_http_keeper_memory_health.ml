@@ -600,6 +600,12 @@ let test_legacy_times_preserve_the_trend () =
   let checkpoint =
     match Masc.Librarian_log_store.decode tail with
     | Ok (Committed c) ->
+      let initial =
+        Masc.Librarian_log_codec.to_json (Committed { c with seq = 1 })
+        |> Yojson.Safe.to_string
+      in
+      check_journal "a fresh sequence does not imply an empty starting snapshot"
+        (initial ^ "\n") [];
       let cause = Masc.Librarian_log.Checkpoint
           { compacted_lines = 3; archived_entries = 0; formation_segment = None } in
       Masc.Librarian_log_codec.to_json

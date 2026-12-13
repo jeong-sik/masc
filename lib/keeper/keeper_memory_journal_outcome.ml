@@ -121,7 +121,7 @@ let read ~keepers_dir ~keeper_id =
       }
     | _ ->
       (match
-         Librarian_log_store.fold log_path ~init:([], None, None, None, Some (fun () -> true))
+         Librarian_log_store.fold log_path ~init:([], None, None, None, None)
            ~f:(fun (commits_rev, last_success_at, skipped, latest, from_zero)
                    ({ at; line } : Librarian_log_store.scanned) ->
              match line with
@@ -147,6 +147,10 @@ let read ~keepers_dir ~keeper_id =
                let commits_rev, from_zero =
                  if starts_history commit.cause || commit.seq - previous <> 1
                  then [], None
+                 else if previous = 0 && Option.is_none from_zero then
+                   (* A headerless log can start at sequence one on top of
+                      an existing snapshot. Only revision one starts empty. *)
+                   commits_rev, Some (fun () -> commit.revision = 1)
                  else commits_rev, from_zero
                in
                (commit.at, delta) :: commits_rev, last_success_at, skipped, Some (commit, delta), from_zero
@@ -154,10 +158,10 @@ let read ~keepers_dir ~keeper_id =
                (* A new log can also start with a pre-existing snapshot.
                   Only reconstruct from zero if it named the empty image. *)
                let from_zero =
-                 if start.revision <> 1 then None
-                 else Some (fun () ->
-                   let empty = Librarian_envelope.empty ~at:start.at ~turn_log:start.turn_log in
-                   Librarian_envelope.digest empty = start.snapshot)
+                 Some (fun () ->
+                   start.revision = 1
+                   && (let empty = Librarian_envelope.empty ~at:start.at ~turn_log:start.turn_log in
+                       Librarian_envelope.digest empty = start.snapshot))
                in
                [], last_success_at, skipped, None, from_zero
              | Error reason ->

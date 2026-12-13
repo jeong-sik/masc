@@ -1,8 +1,8 @@
 (* Board catchup, the Owner-internal turn and durable ACK use production code.
    The fixture seeds the runtime registry and
-   supplies a loopback model response to a short Board preview. It calls the
-   cycle directly, so the outer heartbeat scheduler and its admission checks
-   are outside this test. No sandbox tools are invoked. *)
+   supplies a loopback model response to Board previews with scheduled
+   work. The receipt cases call the cycle directly. The final phase runs
+   the outer loop while a chat owns the slot. No sandbox tools are invoked. *)
 open Masc
 (* These tests check how the Board routes a text, not who is declared: every
    name with the shape of a Keeper name stands for itself. *)
@@ -73,6 +73,47 @@ let evidence config stimulus_id =
     |> get Keeper_reaction_ledger.event_queue_reaction_evidence_error_to_string with
   | Keeper_reaction_ledger.Evidence_complete evidence -> evidence
   | Keeper_reaction_ledger.Evidence_quarantined _ -> failwith "reaction evidence quarantined"
+
+let enqueue_schedule ~base_path schedule_id =
+  let occurrence_id = "schedule-due:" ^ schedule_id in
+  let due_at = Time_compat.now () in
+  let stimulus : Keeper_event_queue.stimulus =
+    { post_id = occurrence_id
+    ; urgency = Keeper_event_queue.Immediate
+    ; arrived_at = due_at
+    ; payload = Keeper_event_queue.Schedule_due
+        { occurrence_id; schedule_id; schedule_instance_id = schedule_id ^ "-instance"
+        ; due_at; payload_digest = Agent_core_sha256.(to_hex (digest_string schedule_id))
+        ; title = None; message = "Observe " ^ schedule_id; result_delivery = None
+        ; patchbay = None }
+    }
+  in
+  let module Queue = Keeper_registry_event_queue in
+  (match Queue.enqueue_stimulus_durable_result ~base_path keeper_name stimulus with
+   | Queue.Stimulus_enqueued -> ()
+   | Queue.Stimulus_already_present -> failwith "expected a fresh scheduled wake"
+   | Queue.Stimulus_shutdown_reserved op -> failwith (Queue.shutdown_reserved_detail op)
+   | Queue.Stimulus_storage_error detail -> failwith detail);
+  Keeper_reaction_ledger.record_event_queue_stimulus ~base_path ~keeper_name stimulus;
+  Keeper_reaction_ledger.stimulus_id_of_event_queue stimulus
+;;
+
+let observe_deadline (outcome : Keeper_heartbeat_loop.keepalive_turn_outcome) =
+  let module Signal = Keeper_keepalive_signal in
+  let module Loop = Keeper_heartbeat_loop.For_testing in
+  let initial = Signal.adaptive_idle_init ~now:0. ~warmup_sec:220. in
+  let after = Loop.adaptive_idle_after_cycle ~rollover:outcome.rollover ~wake:outcome.wake
+      ~cycle_status:outcome.cycle_status ~decided_channel:outcome.decided_channel
+      ~due_schedule:outcome.due_schedule ~now:203. initial in
+  let remaining ~now = Signal.adaptive_idle_remaining ~now ~base_interval_sec:1800. in
+  let wait = remaining ~now:203. after in
+  let now = 203. +. wait in
+  let next = Loop.adaptive_idle_after_cycle ~wake:Keeper_world_observation.Periodic_tick
+      ~cycle_status:Keeper_heartbeat_loop.Turn_cycle_turn_succeeded
+      ~decided_channel:(Some Keeper_world_observation.Scheduled_autonomous)
+      ~due_schedule:Keeper_heartbeat_loop.No_due_schedule_served ~now after in
+  wait, remaining ~now next
+;;
 
 let completed_record config =
   let store = Keeper_types_support.keeper_turn_record_store config keeper_name in
@@ -236,11 +277,22 @@ data: [DONE]
   ignore (Keeper_world_observation.collect_board_events ~base_path ~meta);
   require (Keeper_event_queue.to_list (queue config keeper_name) = pending)
     "advanced catchup cursor lost or duplicated the still-pending source";
+  let cancelled = "board-ack-cancel-during-turn" in
+  let cancelled_id = enqueue_schedule ~base_path cancelled in
   let second_done, signal_second_done = Eio.Promise.create () in
   Eio.Fiber.fork ~sw (fun () ->
     Eio.Promise.resolve signal_second_done (cycle meta));
   Eio.Time.with_timeout_exn env#clock Exact_output_fixture.fixture_wait_seconds
     (fun () -> Eio.Promise.await provider_entered);
+  (* The model is holding the request. A concurrent cancellation removes
+     the schedule, while the Board mention still needs its own receipt. *)
+  require (evidence config cancelled_id).turn_started_seen
+    "the schedule did not enter the same turn as the mention";
+  let withdrawn = Keeper_registry_event_queue.cancel_scheduled_wakes_result
+    ~base_path keeper_name ~applied_at:(Time_compat.now ())
+    ~schedule_ids:[cancelled] ~reason:"withdrawn during model execution"
+    |> get Fun.id in
+  require (withdrawn = 1) "the running schedule was not withdrawn";
   let operation_id = Keeper_chat_operation.Operation_id.of_string
     "kmsg-person-waiting-for-board-turn" |> get Fun.id in
   let thread_id = "keeper:" ^ keeper_name in
@@ -285,7 +337,16 @@ data: [DONE]
     (fun () -> Eio.Promise.await chat_started) in
   require (Keeper_chat_operation.Operation_id.equal started_chat operation_id)
     "another chat ran at the provider completion boundary";
-  require (second.stimuli_acked) "actual completed turn did not ACK its source";
+  require second.stimuli_acked "the completed turn did not settle its batch";
+  require (second.decided_channel = Some Keeper_world_observation.Reactive)
+    "the schedule displaced the Board reaction";
+  require (second.due_schedule = Keeper_heartbeat_loop.No_due_schedule_served)
+    "the cancelled occurrence advanced the self-wake";
+  require (observe_deadline second = (17., 1800.))
+    "the reaction must keep the earlier boundary after a withdrawal";
+  let withdrawn = evidence config cancelled_id in
+  require (withdrawn.event_queue_cancelled_seen && not withdrawn.event_queue_ack_seen)
+    "the cancelled schedule received a completion receipt";
   require (queue_count config keeper_name = 0) "source remains queued after completion";
   require (Exact_output_fixture.post_count server = 1) "expected exactly one model request";
   let row = completed_record config in
@@ -433,6 +494,7 @@ data: [DONE]
     ~post_kind:Board.Human_post ~visibility:Board.Internal () |> get Board.Post_publication_failure.to_string);
   ignore (Keeper_world_observation.collect_board_events ~base_path ~meta:second.meta);
   require (queue_count config keeper_name = 5) "the mention posted while the request waited was not queued";
+  let served_id = enqueue_schedule ~base_path "board-ack-served-with-reaction" in
   require (Exact_output_fixture.post_count server = 1) "the kept request ran before the chat turn ended";
   Eio.Promise.resolve release_held ();
   let kept = within (fun () -> Eio.Promise.await kept_done) in
@@ -443,6 +505,16 @@ data: [DONE]
   require (List.exists (Astring.String.is_infix ~affix:(Printf.sprintf "preview=%S" late))
     (last_request_texts ())) "the kept turn omitted the mention that arrived while it waited";
   require kept.stimuli_acked "the kept turn did not ACK its sources";
+  require (kept.decided_channel = Some Keeper_world_observation.Reactive)
+    "the Board reaction lost its primary channel";
+  require (kept.due_schedule = Keeper_heartbeat_loop.Due_schedule_served)
+    "the completed schedule did not serve its boundary";
+  require (observe_deadline kept = (1800., 1800.))
+    "the successful boundary must also preserve this reaction";
+  let served = evidence config served_id in
+  require (served.turn_started_seen && served.event_queue_ack_seen
+           && not served.event_queue_cancelled_seen)
+    "the simultaneous scheduled input has no matching ACK";
   require (queue_count config keeper_name = 0) "the kept turn left sources queued";
   (* The heartbeat loop itself: while its request waits behind a chat turn,
      its chores clock keeps publishing presence. *)

@@ -27,6 +27,7 @@ Use the `radio_*` tools exported by the installed `radio` Lane Add-on. Station c
 4. **Talk naturally with panelists before playing music**:
    - You do NOT have to play a song on every turn.
    - To start or continue a multi-turn conversation with an available panelist, call `radio_speak(channel=..., text=..., consent=true, ask_guest=<handle>, question=..., thread_id=...)` without `track_id`.
+   - Prepare the first question during the current song. Keep the exchange on one thread. Save the song introduction and `track_id` for your wrap-up. For a single question with a track, a guest answer ready by the end of the question plays before that track. If the guest is late, the track can start and the reply keeps its place in the queue.
    - When the panelist replies (`radio_panel_reply` wake), react specifically to what they said—either continue with another follow-up turn on the same `thread_id` (check `channel.pending_panel_callout` in `radio_status` when a panelist tossed the mic to a co-panelist via `callout_guest`) or transition into music/video.
 5. **Mix existing and auto-generated multimedia (`radio_media`, `radio_generate`, `radio_cue`)**:
    - Register existing allowed local media or official YouTube/Apple Music/Spotify links via `radio_media(action="register", ...)`, or search the vault via `radio_media(action="list", ...)`.

@@ -599,6 +599,107 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(s_main["structuredContent"]["tracks"][0]["recently_played"])
         self.assertTrue(s_cin["structuredContent"]["tracks"][0]["recently_played"])
 
+    async def ask_before_music(self, *, thread_id=None, channel="main"):
+        actor = "host-a" if channel == "main" else "host-b"
+        args = {"channel": channel, "text": "What do you hear before {song}?",
+                "consent": True, "track_id": self.track["id"], "ask_guest": "guest-c",
+                "question": "What do you hear?"}
+        if thread_id:
+            args["thread_id"] = thread_id
+        result = await self._call_keeper(actor, "radio_speak", args)
+        self.assertFalse(result["isError"], result)
+        return result["structuredContent"]
+
+    async def answer_panel(self, turn):
+        result = await self._call_keeper("guest-c", "radio_panel_reply", {
+            "ask_id": turn["panel_ask"]["ask_id"], "decision": "accept",
+            "consent": True, "text": "I hear the bass."})
+        self.assertFalse(result["isError"], result)
+        return result["structuredContent"]["segment"]
+
+    async def finish_current(self, channel="main"):
+        self.now = self.store.current_segment(channel)["ends_at"]
+        await self.air.tick()
+        return self.store.current_segment(channel)
+
+    async def test_ready_panel_reply_plays_immediately_after_its_question(self):
+        turn = await self.ask_before_music()
+        self.now += 2.0
+        reply = await self.answer_panel(turn)
+        song = turn["track_segment"]["id"]
+        view = self.air.public_on_air("main")
+        self.assertEqual(view["playing"]["id"], turn["voice_segment"]["id"])
+        self.assertEqual([s["id"] for s in view["up_next"]], [reply["id"], song])
+        read = await self._call_keeper("host-a", "radio_status", {"channel": "main"})
+        self.assertEqual([s["id"] for s in read["structuredContent"]["channel"]["queued"]], [reply["id"], song])
+        self.assertEqual(self.store.next_queued("main")["id"], reply["id"])
+        self.assertEqual((await self.finish_current())["id"], reply["id"])
+        self.assertEqual((await self.finish_current())["id"], song)
+        self.assertIsNone(self.store.next_queued("main"))
+
+    async def test_each_consent_stays_with_its_question_across_restart_and_channels(self):
+        await self.air.play_track(actor="host-a", channel="main", track_id=self.track["id"])
+        self.now += 1.0
+        first = await self.ask_before_music()
+        self.now += 1.0
+        second = await self.ask_before_music(thread_id=first["panel_ask"]["thread_id"])
+        other = await self.ask_before_music(channel="cinema")
+        self.now += 1.0
+        last_reply = await self.answer_panel(second)
+        other_reply = await self.answer_panel(other)
+        self.now += 1.0
+        first_reply = await self.answer_panel(first)
+        wanted = [first["voice_segment"]["id"], first_reply["id"], first["track_segment"]["id"],
+                  second["voice_segment"]["id"], last_reply["id"], second["track_segment"]["id"]]
+        reopened = RadioStore(self.root / "state")
+        try:
+            self.assertEqual([s["id"] for s in reopened.queued_segments("main")], wanted)
+            self.assertEqual([s["id"] for s in reopened.queued_segments("main", limit=2)], wanted[:2])
+            self.assertEqual(reopened.next_queued("cinema")["id"], other_reply["id"])
+        finally:
+            reopened.close()
+        for segment_id in wanted:
+            self.assertEqual((await self.finish_current())["id"], segment_id)
+
+    async def test_music_does_not_wait_for_a_late_guest_or_stop_for_them(self):
+        turn = await self.ask_before_music()
+        playing = await self.finish_current()
+        self.assertEqual(playing["id"], turn["track_segment"]["id"])
+        self.now += 1.0
+        reply = await self.answer_panel(turn)
+        self.assertEqual(self.store.current_segment("main")["id"], playing["id"])
+        self.assertEqual((await self.finish_current())["id"], reply["id"])
+
+    async def test_late_reply_cannot_jump_into_an_unrelated_track_introduction(self):
+        turn = await self.ask_before_music()
+        await self.finish_current()
+        self.now += 1
+        other = await self.air.speak(actor="host-a", text="Next up {song}", consent=True,
+                                     track_id=self.track["id"])
+        self.now += 1
+        reply = await self.answer_panel(turn)
+        for expected in (other["voice_segment"], other["track_segment"], reply):
+            self.assertEqual((await self.finish_current())["id"], expected["id"])
+
+    async def test_declined_guest_does_not_delay_music(self):
+        turn = await self.ask_before_music()
+        self.now += 1
+        result = await self._call_keeper("guest-c", "radio_panel_reply", {
+            "ask_id": turn["panel_ask"]["ask_id"], "decision": "decline"})
+        self.assertFalse(result["isError"], result)
+        self.assertEqual((await self.finish_current())["id"], turn["track_segment"]["id"])
+        self.assertIsNone(self.store.next_queued("main"))
+
+    async def test_withdrawn_panel_reply_leaves_the_song_in_place(self):
+        turn = await self.ask_before_music()
+        self.now += 1.0
+        await self.answer_panel(turn)
+        result = await self._call_keeper("guest-c", "radio_panel_withdraw", {
+            "ask_id": turn["panel_ask"]["ask_id"]})
+        self.assertFalse(result["isError"], result)
+        self.assertEqual((await self.finish_current())["id"], turn["track_segment"]["id"])
+        self.assertIsNone(self.store.next_queued("main"))
+
     async def test_multi_turn_panel_dialogue_and_toctou_withdrawal_race(self):
         # Turn 1: host-b asks guest-c on cinema (no song yet)
         t1 = await self._call_keeper("host-b", "radio_speak", {

@@ -8,4 +8,5 @@ Extraction Language OCaml.
 Extraction "keeper_cycle_laws.ml"
   separate decide
   Cadence.served Cadence.settle Cadence.next_cycle Cadence.retry_at_boundary
-  Cadence.stage Cadence.advance.
+  Cadence.stage Cadence.advance
+  Receipt.summarize Receipt.settled Receipt.complete.

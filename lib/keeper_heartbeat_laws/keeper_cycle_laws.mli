@@ -1,6 +1,7 @@
 
-val collect :
-  ('a1 -> bool) -> 'a1 list -> bool -> 'a1 list -> bool * 'a1 list
+val forallb : ('a1 -> bool) -> 'a1 list -> bool
+
+val collect : ('a1 -> bool) -> 'a1 list -> bool -> 'a1 list -> bool * 'a1 list
 
 val separate : ('a1 -> bool) -> 'a1 list -> bool * 'a1 list
 
@@ -133,4 +134,28 @@ module Cadence :
   val advance :
     ('a3, 'a4) policy -> 'a2 -> 'a1 -> action -> ('a1, 'a2, 'a3, 'a4) idle ->
     ('a1, 'a2, 'a3, 'a4) idle
+ end
+
+module Receipt :
+ sig
+  type terminal =
+  | Retained
+  | Withdrawn
+  | Followup_failed
+  | Confirmed
+
+  val resolved : terminal -> bool
+
+  val confirmed : terminal -> bool
+
+  type batch =
+  | Incomplete
+  | Released
+  | Delivered
+
+  val summarize : terminal list -> batch
+
+  val settled : batch -> bool
+
+  val complete : batch -> bool
  end

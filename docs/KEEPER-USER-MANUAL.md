@@ -1453,13 +1453,18 @@ approval continuations, and due schedules remain requested work in every mode;
 operator pause and shutdown still prevent execution. The global
 `autonomous.enabled` setting controls automatic startup and spontaneous work.
 The live periodic interval is `keeper.keepalive_interval_sec`; wake hints do
-not reset its pending deadline or create work by themselves. A turn that
-serves a due schedule does reset it once the turn runs to its end and its
-queue entries are acknowledged: the next periodic turn comes one interval
-after that turn, so a Keeper whose own recurring schedule is shorter than the
-interval gets no periodic turn on top of it while those turns finish. A
-failed or checkpointed turn, or a batch with an entry left unacknowledged,
-leaves the deadline where it was.
+not reset its pending deadline or create work by themselves. A completed
+turn serves a schedule once every entry in its final dispatched batch has
+a confirmed acknowledgement. The next self-wake is one base interval after
+completion. If the same turn also reacted to a message, that next self-wake
+remembers the reaction and uses the base interval once more.
+
+Cancellation before dispatch removes the withdrawn entry from the batch.
+Cancellation during a turn settles the withdrawn entry without a receipt.
+The remaining entries can still be acknowledged. The schedule cannot reset
+the deadline in this case, or on failure, checkpoint or incomplete
+acknowledgement. The independent timing rules for a reaction or a due
+periodic boundary still apply.
 
 ## Scheduled work while a Keeper is busy
 

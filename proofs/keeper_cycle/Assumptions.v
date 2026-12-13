@@ -44,3 +44,17 @@ Print Assumptions Composition.only_a_real_reaction_resets_next.
 Print Assumptions Composition.pulled_reaction_resets_next.
 Print Assumptions Composition.mixed_turn_uses_admitted_duty.
 Print Assumptions Composition.schedule_first_mutant.
+Print Assumptions Receipt.resolved_row.
+Print Assumptions Receipt.confirmed_row.
+Print Assumptions Receipt.confirmed_resolved.
+Print Assumptions Receipt.settled_iff.
+Print Assumptions Receipt.delivered_iff.
+Print Assumptions Receipt.service_iff.
+Print Assumptions Receipt.nonreceipt_anywhere.
+Print Assumptions Receipt.withdrawal_releases_no_service.
+Print Assumptions Receipt.settled_as_ack_mutant.
+Print Assumptions Composition.service_needs_every_receipt.
+Print Assumptions Composition.mid_turn_withdrawal.
+Print Assumptions Composition.retained_blocks_both.
+Print Assumptions Composition.withdrawal_preserves_pulled_deadline.
+Print Assumptions Composition.confirmed_reaction_resets_next.

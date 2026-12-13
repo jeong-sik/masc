@@ -168,3 +168,70 @@ Theorem schedule_first_mutant w :
   after actual <> after C.Schedule_alone.
 Proof. cbn. intuition discriminate. Qed.
 End Timing.
+
+Module R := K.Receipt.
+
+(** The dispatch adapter computes has_schedule from exactly the revalidated
+    selection list. One terminal per entry is collected after the turn. *)
+Definition outcome w ch ts has_schedule :=
+  C.settle false false w C.Succeeded ch
+    (C.served C.Succeeded (R.complete (R.summarize ts)) has_schedule).
+
+Theorem service_needs_every_receipt ts :
+  outcome K.Attention C.Scheduled ts true = C.Schedule_alone <->
+  ts <> [] /\ forall t, In t ts -> t = R.Confirmed.
+Proof.
+  unfold outcome. rewrite <- R.delivered_iff.
+  destruct (R.complete (R.summarize ts)); cbn; intuition discriminate.
+Qed.
+
+Theorem mid_turn_withdrawal ts has_schedule :
+  In R.Withdrawn ts -> ~ In R.Retained ts ->
+  C.next_cycle C.Ordinary false (R.settled (R.summarize ts)) = C.Inspect_pending /\
+  outcome K.Attention C.Scheduled ts has_schedule = C.Keep /\
+  outcome K.Attention C.Reactive ts has_schedule = C.Pull_in.
+Proof.
+  intros W N.
+  destruct (R.withdrawal_releases_no_service C.Succeeded ts has_schedule W N) as [E S].
+  unfold outcome. rewrite E, S. repeat split; reflexivity.
+Qed.
+
+Theorem retained_blocks_both ts has_schedule :
+  In R.Retained ts ->
+  C.next_cycle C.Ordinary false (R.settled (R.summarize ts)) = C.Sleep /\
+  outcome K.Attention C.Scheduled ts has_schedule = C.Keep.
+Proof.
+  intro I.
+  assert (E : R.settled (R.summarize ts) = false).
+  { apply not_true_is_false. rewrite R.settled_iff. tauto. }
+  assert (D : R.complete (R.summarize ts) = false).
+  { apply not_true_is_false. rewrite R.delivered_iff.
+    intros [_ all]. specialize (all R.Retained I). discriminate. }
+  unfold outcome. rewrite E, D. split; reflexivity.
+Qed.
+
+Theorem withdrawal_preserves_pulled_deadline {B T : Type} (now : T) (b : B)
+    (i : C.idle B T H.idle_backoff_stage H.idle_activity) ts first :
+  In R.Withdrawn ts -> ~ In R.Retained ts -> C.first_reaction_at i = Some first ->
+  let updated := C.advance policy now b (outcome K.Attention C.Reactive ts true) i in
+  C.boundary updated = C.boundary i /\
+  C.boundary_stage updated = C.boundary_stage i /\
+  C.first_reaction_at updated = Some first /\
+  C.since_self_wake updated = H.Act_reacted_since_self_wake.
+Proof.
+  intros W N F. destruct (mid_turn_withdrawal ts true W N) as [_ [_ P]].
+  rewrite P. cbn. rewrite F. auto.
+Qed.
+
+Theorem confirmed_reaction_resets_next {B T : Type} (now later : T) (b c : B)
+    (i : C.idle B T H.idle_backoff_stage H.idle_activity) w ts :
+  ts <> [] -> (forall t, In t ts -> t = R.Confirmed) ->
+  let mixed := C.advance policy now b (outcome w C.Reactive ts true) i in
+  C.boundary mixed = b /\
+  C.stage policy mixed = H.Stage_30m /\
+  C.stage policy (C.advance policy later c C.Self_wake mixed) = H.Stage_30m.
+Proof.
+  intros N all. assert (D : R.complete (R.summarize ts) = true)
+    by (apply R.delivered_iff; auto).
+  unfold outcome. rewrite D. repeat split; reflexivity.
+Qed.

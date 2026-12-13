@@ -1,4 +1,12 @@
 
+(** val forallb : ('a1 -> bool) -> 'a1 list -> bool **)
+
+let forallb f =
+  let rec forallb0 = function
+  | [] -> true
+  | a :: l0 -> (&&) (f a) (forallb0 l0)
+  in forallb0
+
 (** val collect :
     ('a1 -> bool) -> 'a1 list -> bool -> 'a1 list -> bool * 'a1 list **)
 
@@ -319,4 +327,57 @@ module Cadence =
     | Self_wake ->
       reset completed (p.next_stage i.since_self_wake (stage p i)) p.quiet
     | Hold_stage -> reset completed (stage p i) i.since_self_wake
+ end
+
+module Receipt =
+ struct
+  type terminal =
+  | Retained
+  | Withdrawn
+  | Followup_failed
+  | Confirmed
+
+  (** val resolved : terminal -> bool **)
+
+  let resolved = function
+  | Retained -> false
+  | Withdrawn -> true
+  | Followup_failed -> true
+  | Confirmed -> true
+
+  (** val confirmed : terminal -> bool **)
+
+  let confirmed = function
+  | Retained -> false
+  | Withdrawn -> false
+  | Followup_failed -> false
+  | Confirmed -> true
+
+  type batch =
+  | Incomplete
+  | Released
+  | Delivered
+
+  (** val summarize : terminal list -> batch **)
+
+  let summarize ts = match ts with
+  | [] -> Incomplete
+  | _ :: _ ->
+    if forallb confirmed ts
+    then Delivered
+    else if forallb resolved ts then Released else Incomplete
+
+  (** val settled : batch -> bool **)
+
+  let settled = function
+  | Incomplete -> false
+  | Released -> true
+  | Delivered -> true
+
+  (** val complete : batch -> bool **)
+
+  let complete = function
+  | Incomplete -> false
+  | Released -> false
+  | Delivered -> true
  end

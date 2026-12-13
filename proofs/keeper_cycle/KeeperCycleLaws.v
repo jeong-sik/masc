@@ -464,3 +464,112 @@ Theorem self_wake_consumes_reaction now b i :
 Proof. split; reflexivity. Qed.
 End Update.
 End Cadence.
+
+(** A terminal releases a queue selection and may also supply a confirmed
+    receipt. Cancellation or supersession during a turn releases a row
+    without evidence that this turn completed that work. A failed follow-up
+    leaves the durable receipt in place and records a queue failure. *)
+Module Receipt.
+Inductive terminal := Retained | Withdrawn | Followup_failed | Confirmed.
+
+Definition resolved t :=
+  match t with
+  | Retained => false
+  | Withdrawn | Followup_failed | Confirmed => true
+  end.
+
+Definition confirmed t :=
+  match t with
+  | Retained | Withdrawn | Followup_failed => false
+  | Confirmed => true
+  end.
+
+Inductive batch := Incomplete | Released | Delivered.
+
+Definition summarize ts :=
+  match ts with
+  | [] => Incomplete
+  | _ :: _ =>
+      if forallb confirmed ts then Delivered
+      else if forallb resolved ts then Released
+      else Incomplete
+  end.
+
+Definition settled b :=
+  match b with Incomplete => false | Released | Delivered => true end.
+
+Definition complete b :=
+  match b with Incomplete | Released => false | Delivered => true end.
+
+Lemma resolved_row t : resolved t = true <-> t <> Retained.
+Proof. destruct t; cbn; intuition congruence. Qed.
+
+Lemma confirmed_row t : confirmed t = true <-> t = Confirmed.
+Proof. destruct t; cbn; intuition congruence. Qed.
+
+Lemma confirmed_resolved ts : forallb confirmed ts = true -> forallb resolved ts = true.
+Proof.
+  rewrite !forallb_forall. intros all t mem.
+  apply all in mem. apply confirmed_row in mem. subst. reflexivity.
+Qed.
+
+Theorem settled_iff ts :
+  settled (summarize ts) = true <-> ts <> [] /\ ~ In Retained ts.
+Proof.
+  assert (E : settled (summarize ts) = true <->
+              ts <> [] /\ forallb resolved ts = true).
+  { destruct ts as [|h t]; [cbn; intuition congruence|].
+    unfold summarize. destruct (forallb confirmed (h :: t)) eqn:D.
+    - rewrite (confirmed_resolved _ D). cbn. intuition congruence.
+    - destruct (forallb resolved (h :: t)); cbn; intuition congruence. }
+  rewrite E, forallb_forall. split.
+  - intros [N all]. split; [assumption|].
+    intro M. specialize (all Retained M). discriminate.
+  - intros [N M]. split; [assumption|].
+    intros t member. apply resolved_row. intro E'. subst. contradiction.
+Qed.
+
+Theorem delivered_iff ts :
+  complete (summarize ts) = true <->
+  ts <> [] /\ forall t, In t ts -> t = Confirmed.
+Proof.
+  assert (E : complete (summarize ts) = true <->
+              ts <> [] /\ forallb confirmed ts = true).
+  { destruct ts as [|h t]; [cbn; intuition congruence|].
+    unfold summarize. destruct (forallb confirmed (h :: t)),
+      (forallb resolved (h :: t)); cbn; intuition congruence. }
+  rewrite E, forallb_forall. setoid_rewrite confirmed_row. reflexivity.
+Qed.
+
+Theorem service_iff result ts has_schedule :
+  Cadence.served result (complete (summarize ts)) has_schedule = true <->
+  result = Cadence.Succeeded /\ ts <> [] /\
+  (forall t, In t ts -> t = Confirmed) /\ has_schedule = true.
+Proof. rewrite Cadence.served_iff, delivered_iff. tauto. Qed.
+
+Theorem nonreceipt_anywhere result left right t has_schedule :
+  t <> Confirmed ->
+  Cadence.served result (complete (summarize (left ++ t :: right))) has_schedule = false.
+Proof.
+  intro N. apply not_true_is_false. intro E.
+  apply service_iff in E as [_ [_ [all _]]]. apply N, all.
+  apply in_or_app. right. left. reflexivity.
+Qed.
+
+Theorem withdrawal_releases_no_service result ts due :
+  In Withdrawn ts -> ~ In Retained ts ->
+  settled (summarize ts) = true /\
+  Cadence.served result (complete (summarize ts)) due = false.
+Proof.
+  intros W P. split.
+  - apply settled_iff. split; [intro E; rewrite E in W; contradiction|assumption].
+  - apply not_true_is_false. intro E.
+    apply service_iff in E as [_ [_ [all _]]]. specialize (all Withdrawn W). discriminate.
+Qed.
+
+Theorem settled_as_ack_mutant :
+  let ts := [Confirmed; Withdrawn; Confirmed] in
+  Cadence.served Cadence.Succeeded (settled (summarize ts)) true = true /\
+  Cadence.served Cadence.Succeeded (complete (summarize ts)) true = false.
+Proof. split; reflexivity. Qed.
+End Receipt.

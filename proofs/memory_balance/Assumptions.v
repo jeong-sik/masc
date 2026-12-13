@@ -58,3 +58,15 @@ Print Assumptions Pending.reversible.
 Print Assumptions Pending.forged_output_mutant.
 Print Assumptions Composition.checked_iff.
 Print Assumptions Composition.replay_consistent.
+Print Assumptions Stock.involution.
+Print Assumptions Stock.quantity_inverse.
+Print Assumptions Stock.edit_iff.
+Print Assumptions Stock.update_iff.
+Print Assumptions Stock.touch_held.
+Print Assumptions Stock.keyed_total.
+Print Assumptions Stock.withdrawn.
+Print Assumptions Stock.credited.
+Print Assumptions Stock.inventory_count.
+Print Assumptions Stock.unknown_withdrawal.
+Print Assumptions Stock.reject_repeat.
+Print Assumptions Stock.count_only_mutant.

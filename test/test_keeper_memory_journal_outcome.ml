@@ -108,24 +108,72 @@ let test_divergent_replay h =
     (Fs_compat.load_file h.snapshot)
 ;;
 
-let test_published_after_scan h =
-  (* No empty opening. The scan ends after [second]. A writer publishes
-     [third] before our snapshot read, so a fresh tail can attest to the cut. *)
-  let race next expected =
-    replace h.snapshot (bytes h.two);
-    write_log h.journal [Committed h.second];
-    let after_scan () =
-      write_log h.journal [Committed h.second; Committed next];
-      replace h.snapshot (bytes h.touched)
-    in
-    expect ~after_scan "only a linked successor can close the scanned suffix" h expected
+let race h prior commit next image expected =
+  (* No empty opening. A writer publishes a new image after the scan. *)
+  replace h.snapshot (bytes prior);
+  write_log h.journal [Committed commit];
+  let after_scan () =
+    write_log h.journal [Committed commit; Committed next];
+    replace h.snapshot (bytes image)
   in
-  race h.third [2];
-  race { h.third with basis = h.first.after } [];
-  race { h.third with seq = h.third.seq + 1 } [];
-  race { h.third with after = h.first.after } [];
+  expect ~after_scan "only a linked successor can close the scanned suffix" h expected
+;;
+
+let test_published_after_scan h =
+  race h h.one h.first h.second h.two [1];
+  let publish next = race h h.two h.second next h.touched in
+  publish h.third [2];
+  publish { h.third with basis = h.first.after } [];
+  publish { h.third with seq = h.third.seq + 1 } [];
+  publish { h.third with after = h.first.after } [];
   let cause = Log.Adopt { by = "operator"; observed = h.third.after } in
-  race { h.third with cause; effects = Masc.Librarian_effects.empty } []
+  publish { h.third with cause; effects = Masc.Librarian_effects.empty } []
+;;
+
+let absent =
+  Types.observed ~claim:"never written" ~category:Constraint ~now:3700.
+    ~origin:{ kind = Authored; trace_id = "clock" }
+;;
+
+let test_wrong_addition h =
+  let second = { h.second with effects = { h.second.effects with added = [absent] } } in
+  write_log h.journal [h.start; Committed h.first; Committed second; Committed h.third];
+  expect "counts cannot cross an addition absent from the resulting inventory" h [2; 2];
+  race h h.one h.first second h.two []
+;;
+
+let test_contradictory_successor h =
+  let second = { h.second with effects = { h.second.effects with added = h.first.effects.added } } in
+  (* Either ID is present in the new file. Only the change tells us
+     which ID was actually added by the second write. *)
+  race h h.one h.first second h.two []
+;;
+
+let test_repeated_id h =
+  let second = { h.second with effects = { h.second.effects with added = h.first.effects.added } } in
+  write_log h.journal [h.start; Committed h.first; Committed second];
+  Sys.remove h.snapshot;
+  expect "cannot count a repeated addition from zero" h []
+;;
+
+let test_phantom_removal h =
+  let removed = [absent, Masc.Librarian_effects.Dropped { reason = "not in the prior image" }] in
+  let third = { h.third with effects = { h.third.effects with removed } } in
+  write_log h.journal [h.start; Committed h.first; Committed h.second; Committed third];
+  expect "an inconsistent change cannot create an extra fact in earlier hours" h [2];
+  replace h.snapshot (bytes h.two);
+  expect "the prior file and rewritten count must agree" h [];
+  Sys.remove h.snapshot;
+  expect "an absent ID cannot be subtracted from the opening inventory" h []
+;;
+
+let test_phantom_touch h =
+  let third = { h.third with effects =
+    { h.third.effects with touched = [Types.memory_id absent] } } in
+  write_log h.journal [h.start; Committed h.first; Committed h.second; Committed third];
+  expect "a reobservation needs the original fact" h [2];
+  Sys.remove h.snapshot;
+  expect "an unattested touch is not a valid forward step" h []
 ;;
 
 let test_same_revision h =
@@ -172,6 +220,11 @@ let () =
       [ case "write order" test_advancing
       ; case "replay result" test_divergent_replay
       ; case "snapshot races a suffix" test_published_after_scan
+      ; case "wrong addition" test_wrong_addition
+      ; case "different successor delta" test_contradictory_successor
+      ; case "repeated ID" test_repeated_id
+      ; case "phantom removal" test_phantom_removal
+      ; case "phantom touch" test_phantom_touch
       ; case "same revision" test_same_revision
       ; case "snapshot ahead" test_newer
       ; case "snapshot links" test_link

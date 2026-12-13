@@ -323,3 +323,79 @@ module Pending =
      | None -> None)
   | None -> None
  end
+
+module Stock =
+ struct
+  type 'k movement = { at_revision : int; dated : bool; losses : 'k list;
+                       touches : 'k list; gains : 'k list }
+
+  (** val at_revision : 'a1 movement -> int **)
+
+  let at_revision m =
+    m.at_revision
+
+  (** val dated : 'a1 movement -> bool **)
+
+  let dated m =
+    m.dated
+
+  (** val losses : 'a1 movement -> 'a1 list **)
+
+  let losses m =
+    m.losses
+
+  (** val touches : 'a1 movement -> 'a1 list **)
+
+  let touches m =
+    m.touches
+
+  (** val gains : 'a1 movement -> 'a1 list **)
+
+  let gains m =
+    m.gains
+
+  (** val counts : 'a1 movement -> change **)
+
+  let counts m =
+    { revision = m.at_revision; placed = m.dated; added =
+      (Stdlib.List.length m.gains); removed = (Stdlib.List.length m.losses) }
+
+  (** val reverse : 'a1 movement -> 'a1 movement **)
+
+  let reverse m =
+    { at_revision = m.at_revision; dated = m.dated; losses = m.gains;
+      touches = m.touches; gains = m.losses }
+
+  (** val edit :
+      ('a1 -> 'a2 -> bool) -> ('a1 -> 'a2 -> 'a2) -> 'a2 -> 'a1 list -> 'a2
+      option **)
+
+  let edit guard =
+    let rec edit0 guard0 op s = function
+    | [] -> Some s
+    | k :: tail -> if guard0 k s then edit0 guard0 op (op k s) tail else None
+    in edit0 guard
+
+  (** val absent : ('a1 -> 'a2 -> bool) -> 'a1 -> 'a2 -> bool **)
+
+  let absent has k s =
+    negb (has k s)
+
+  (** val update :
+      ('a1 -> 'a2 -> bool) -> ('a1 -> 'a2 -> 'a2) -> ('a1 -> 'a2 -> 'a2) ->
+      int -> ('a2 * int) -> 'a1 movement -> ('a2 * int) option **)
+
+  let update has erase put cap stock m =
+    let (s, n) = stock in
+    (match Projection.after_count cap n (counts m) with
+     | Some next0 ->
+       (match edit has erase s m.losses with
+        | Some kept ->
+          if Stdlib.List.for_all (fun k -> has k kept) m.touches
+          then (match edit (absent has) put kept m.gains with
+                | Some t -> Some (t, next0)
+                | None -> None)
+          else None
+        | None -> None)
+     | None -> None)
+ end

@@ -198,6 +198,8 @@ let test_personal_evidence_survives_replay () =
   let pending = Trend.read ~keepers_dir:place.memory_dir ~keeper_id in
   check (list int) "replay uses personal bytes but reports only the one ordinary fact" [1]
     (List.map (fun (p : Trend.facts_at_hour) -> p.facts) pending.facts_by_hour);
+  check (list (float 0.)) "personal replay contributes its own commit time" [150.]
+    (List.map (fun (p : Trend.facts_at_hour) -> p.recorded_at) pending.facts_by_hour);
   check string "observation never publishes the pending snapshot" previous_snapshot
     (file_bytes (snapshot_path place));
   let reopened = booted ~at:160. place in

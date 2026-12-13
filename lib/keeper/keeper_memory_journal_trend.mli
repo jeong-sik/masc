@@ -14,4 +14,7 @@ val points
     the complete snapshot for replay, or [None] if unreadable or absent.
     Only when a newer snapshot might anchor an otherwise unknown segment
     do we ask for a fresh tail. [None] then means no successor can be
-    confirmed. Never include that later observation in the scanned series. *)
+    confirmed. Never include that later observation in the scanned series.
+    Move ordinary IDs through each change. A failed reverse step retains
+    the independently known balance after that step. A failed calculation
+    from an empty opening does not supply a closing count. *)

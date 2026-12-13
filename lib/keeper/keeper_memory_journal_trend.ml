@@ -4,11 +4,21 @@ module Hour = Balance.Hour
 module Projection = Balance.Projection
 module Recovery = Librarian_recovery_laws
 module Current = Keeper_memory_os_current_types
+module Types = Keeper_memory_os_types
+module Stock = Balance.Stock
+module Ids = Set.Make (String)
+
+(* Do not retain historical payloads or personal IDs in the scan. *)
+type row =
+  { at : float
+  ; rewritten : bool
+  ; movement : string Stock.movement
+  }
 
 type t =
   { last : Log.line option
   ; zero : bool
-  ; newest : (float * Balance.change) list
+  ; newest : row list
   }
 
 let empty = { last = None; zero = false; newest = [] }
@@ -35,13 +45,17 @@ let edge prior (c : Log.commit) : Hour.edge =
   }
 ;;
 
-let delta (c : Log.commit) : Balance.change =
+let row (c : Log.commit) =
   let effects = Librarian_effects.ordinary_projection c.effects in
-  { revision = c.revision
-  ; placed = Keeper_memory_time.displayable c.at
-  ; added = List.length effects.added
-  ; removed = List.length effects.removed
-  }
+  let movement : string Stock.movement =
+    { at_revision = c.revision
+    ; dated = Keeper_memory_time.displayable c.at
+    ; gains = List.map Types.memory_id effects.added
+    ; losses = List.map (fun (fact, _) -> Types.memory_id fact) effects.removed
+    ; touches = effects.touched
+    }
+  in
+  { at = c.at; rewritten = not (same c.basis c.after || reset c.cause); movement }
 ;;
 
 let append t (line : Log.line) =
@@ -60,7 +74,7 @@ let append t (line : Log.line) =
       | Genesis -> true, []
       | Cut -> false, []
     in
-    { last = Some line; zero; newest = (c.at, delta c) :: prior }
+    { last = Some line; zero; newest = row c :: prior }
 ;;
 
 (* The digest is over the complete bytes. The visible stock counts only
@@ -76,56 +90,97 @@ let observe (c : Log.commit) = function
     | Invalid_revision -> Hour.Invalid
 ;;
 
-let add_point at (row : Balance.change) count points =
-  if row.placed then (at, count) :: points else points
+let update = Stock.update Ids.mem Ids.remove Ids.add Int.max_int
+
+let ordinary_ids facts =
+  List.filter_map
+    (fun f -> if Types.is_ordinary f then Some (Types.memory_id f) else None)
+    facts
 ;;
 
-(* Keep the last independently known count when a removal or addition
-   cannot be inverted. An undated change still changes the stock. *)
-let rec backward count points = function
-  | [] -> points
-  | (at, row) :: rest ->
-    let points = add_point at row count points in
-    match Balance.before_count Int.max_int count row with
-    | None -> points
-    | Some prior -> backward prior points rest
+let inventory (image : Current.t) =
+  let ids = ordinary_ids image.facts in
+  Ids.of_list ids, List.length ids
 ;;
 
-let rec forward count points = function
+let agrees (a, n) (b, m) = n = m && Ids.equal a b
+
+(* The snapshot records the last rewrite. A payload-only update can put
+   an ID in both change lists while the journal only records a touch.
+   Undo both descriptions and compare their resulting inventories. *)
+let undo image stock entry =
+  let prior = update stock (Stock.reverse entry.movement) in
+  match image, entry.rewritten with
+  | None, _ | Some _, false -> Option.map (fun s -> image, s) prior
+  | Some (snap : Current.t), true ->
+    let change : string Stock.movement =
+      { at_revision = snap.revision; dated = entry.movement.dated
+      ; gains = ordinary_ids snap.change.added; losses = ordinary_ids snap.change.removed
+      ; touches = [] }
+    in
+    match prior, update stock (Stock.reverse change) with
+    | Some s, Some expected when agrees s expected -> Some (None, s)
+    | Some _, (None | Some _) | None, _ -> None
+;;
+
+let add_point entry count points =
+  if entry.movement.dated then (entry.at, count) :: points else points
+;;
+
+(* The snapshot or linked successor certifies the last point. Retain
+   it even when a contradictory opening count invalidates the prefix. *)
+let backward t image closing =
+  let rec walk image ((ids, n) as stock) points = function
+    | [] ->
+      if t.zero && not (Ids.is_empty ids) then
+        match t.newest with [] -> [] | last :: _ -> add_point last (snd closing) []
+      else points
+    | entry :: rest ->
+      let points = add_point entry n points in
+      match undo image stock entry with
+      | None -> points
+      | Some (remaining, previous) -> walk remaining previous points rest
+  in
+  walk image closing [] t.newest
+;;
+
+let rec forward stock points = function
   | [] -> List.rev points
-  | (at, row) :: rest ->
-    match Projection.after_count Int.max_int count row with
+  | entry :: rest ->
+    match update stock entry.movement with
     | None -> []
-    | Some total -> forward total (add_point at row total points) rest
+    | Some ((_, n) as next) -> forward next (add_point entry n points) rest
 ;;
 
-let ordinary_count (image : Current.t) =
-  List.fold_left
-    (fun n fact -> if Keeper_memory_os_types.is_ordinary fact then n + 1 else n)
-    0 image.facts
+let replay t snap commit entry =
+  let before = inventory snap in
+  match Librarian_snapshot_replay.verified ~previous:snap commit, update before entry.movement with
+  | Some (image, _), Some changed ->
+    let stock = inventory image in
+    let counts = Stock.counts entry.movement in
+    (match Balance.Pending.confirm Int.max_int (snd before) counts (Some (snd stock)) with
+     | Some _ when agrees changed stock -> backward t (Some image) stock
+     | Some _ | None -> [])
+  | None, _ | Some _, None -> []
 ;;
 
 let points t ~snapshot ~successor =
   match t.last, t.newest with
   | (None | Some (Started _)), _ | Some (Committed _), [] -> []
-  | Some (Committed c), (_, row) :: _ ->
+  | Some (Committed c), last :: _ ->
     let file = snapshot () in
-    let from_tail = function None -> [] | Some n -> backward n [] t.newest in
     match Hour.choose t.zero c.revision (observe c file), file with
-    | From_zero, _ -> forward 0 [] (List.rev t.newest)
+    | From_zero, _ -> forward (Ids.empty, 0) [] (List.rev t.newest)
     | Uncertain, _ | (Snapshot | Apply_tail | Inspect_successor), None -> []
-    | Snapshot, Some (snap, _) -> backward (ordinary_count snap) [] t.newest
-    | Apply_tail, Some (snap, _) ->
-      let rebuilt =
-        Librarian_snapshot_replay.verified ~previous:snap c
-        |> Option.map (fun (image, _) -> ordinary_count image)
-      in
-      from_tail (Balance.Pending.confirm Int.max_int (ordinary_count snap) row rebuilt)
+    | Snapshot, Some (snap, _) -> backward t (Some snap) (inventory snap)
+    | Apply_tail, Some (snap, _) -> replay t snap c last
     | Inspect_successor, Some (snap, _) ->
       match successor () with
       | Some next when
           Projection.successor (c.seq, c.revision) (observe next file)
             (reset next.cause) (edge t.last next) ->
-        from_tail (Balance.before_count Int.max_int (ordinary_count snap) (delta next))
+        (match undo (Some snap) (inventory snap) (row next) with
+         | Some (_, previous) -> backward t None previous
+         | None -> [])
       | Some _ | None -> []
 ;;

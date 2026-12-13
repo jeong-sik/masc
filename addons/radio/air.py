@@ -692,7 +692,10 @@ class AirEngine:
             return None, None, start, end
         row = self.store.get_shift(ch.id, start)
         scheduled = ch.active_host(now, tz)
-        if row and (row["slot_end"] != end or row["show_title"] != (show.title if show else ch.name)):
+        if row and (row["slot_end"] != end or row["show_title"] != (show.title if show else ch.name)
+                    or row["status"] == ShiftStatus.SUPERSEDED
+                    or (row["roster_managed"] and row["status"] == ShiftStatus.ON_AIR
+                        and row["host"] != scheduled)):
             row = None
         if row:
             state = ShiftStatus(row["status"])
@@ -726,10 +729,11 @@ class AirEngine:
             ch = enabled.get(row["channel"])
             if ch is not None and st.is_host(row["host"]):
                 show, start, end = ch.current_show(row["slot_start"], st.tz())
-                if ((show or not ch.shows) and (start, end, show.title if show else ch.name)
+                matches_host = not row["roster_managed"] or ch.active_host(start, st.tz()) == row["host"]
+                if (matches_host and (show or not ch.shows) and (start, end, show.title if show else ch.name)
                         == (row["slot_start"], row["slot_end"], row["show_title"])):
                     continue
-            self.store.transition_shift(row["id"], ShiftStatus.RELEASED, now=now, note="programme_removed")
+            self.store.transition_shift(row["id"], ShiftStatus.SUPERSEDED, now=now, note="programme_removed")
             if row["slot_start"] <= now:
                 self.store.close_channel_asks(row["channel"], reason="programme_removed", now=now)
                 self.store.cancel_queued(row["channel"])
@@ -962,6 +966,7 @@ class AirEngine:
                         show_title=show.title if show else ch.name,
                         host=active_host,
                         status=ShiftStatus.ON_AIR,
+                        roster_managed=True,
                         note="scheduled",
                         now=now,
                     )

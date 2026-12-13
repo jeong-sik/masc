@@ -216,6 +216,7 @@ CREATE TABLE IF NOT EXISTS shifts (
     slot_start INTEGER NOT NULL,
     slot_end INTEGER NOT NULL,
     show_title TEXT NOT NULL DEFAULT '',
+    roster_managed INTEGER NOT NULL DEFAULT 0,
     host TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'committed',
     note TEXT NOT NULL DEFAULT '',
@@ -301,6 +302,7 @@ CREATE TABLE IF NOT EXISTS shift_history (
     seq INTEGER PRIMARY KEY, id TEXT NOT NULL, channel TEXT NOT NULL,
     slot_start INTEGER NOT NULL, slot_end INTEGER NOT NULL,
     show_title TEXT NOT NULL, host TEXT NOT NULL, status TEXT NOT NULL,
+    roster_managed INTEGER NOT NULL,
     breaks_delivered INTEGER NOT NULL, missed_breaks INTEGER NOT NULL,
     last_checkin_at REAL, created_at REAL NOT NULL, updated_at REAL NOT NULL
 );
@@ -308,9 +310,9 @@ CREATE TRIGGER IF NOT EXISTS shift_history_transition
 BEFORE UPDATE OF id, status ON shifts
 WHEN OLD.id != NEW.id OR OLD.status != NEW.status
 BEGIN
-    INSERT INTO shift_history(id, channel, slot_start, slot_end, show_title, host, status,
+    INSERT INTO shift_history(id, channel, slot_start, slot_end, show_title, host, status, roster_managed,
         breaks_delivered, missed_breaks, last_checkin_at, created_at, updated_at)
-    VALUES(OLD.id, OLD.channel, OLD.slot_start, OLD.slot_end, OLD.show_title, OLD.host, OLD.status,
+    VALUES(OLD.id, OLD.channel, OLD.slot_start, OLD.slot_end, OLD.show_title, OLD.host, OLD.status, OLD.roster_managed,
         OLD.breaks_delivered, OLD.missed_breaks, OLD.last_checkin_at, OLD.created_at, OLD.updated_at);
 END;
 
@@ -373,6 +375,10 @@ class RadioStore:
             columns = {row["name"] for row in self.db.execute("PRAGMA table_info(panel_asks)")}
             if "callout_guest" not in columns:
                 self.db.execute("ALTER TABLE panel_asks ADD COLUMN callout_guest TEXT")
+            if "roster_managed" not in {c["name"] for c in self.db.execute("PRAGMA table_info(shifts)")}:
+                # Legacy notes are free text. Preserve existing assignments as
+                # explicit until they expire, even when their note says "scheduled".
+                self.db.execute("ALTER TABLE shifts ADD COLUMN roster_managed INTEGER NOT NULL DEFAULT 0")
             self.db.execute(
                 "INSERT OR IGNORE INTO meta(key, value) VALUES('mode', ?)",
                 (PlaybackMode.LIVE.value,),
@@ -1787,6 +1793,7 @@ class RadioStore:
         show_title: str,
         host: str,
         status: ShiftStatus = ShiftStatus.COMMITTED,
+        roster_managed: bool = False,
         note: str = "",
         now: float | None = None,
     ) -> dict:
@@ -1799,8 +1806,9 @@ class RadioStore:
         ts = time.time() if now is None else now
         with self.transaction():
             prior = self.get_shift(cid, slot_start)
-            if prior and (prior["host"], prior["status"], prior["slot_end"], prior["show_title"], prior["note"]) == (
-                clean_host, status.value, slot_end, clean_title, clean_note,
+            if prior and (prior["host"], prior["status"], prior["slot_end"], prior["show_title"],
+                          prior["note"], prior["roster_managed"]) == (
+                clean_host, status.value, slot_end, clean_title, clean_note, roster_managed,
             ):
                 return prior
             shift_id = identity("radio-shift-v2", cid, slot_start, clean_host, os.urandom(16).hex())
@@ -1823,10 +1831,11 @@ class RadioStore:
                 """
                 INSERT INTO shifts(
                     id, channel, slot_start, slot_end, show_title, host, status,
-                    note, breaks_delivered, missed_breaks, last_checkin_at, created_at, updated_at
-                ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, 0, 0, NULL, ?, ?)
+                    note, roster_managed, breaks_delivered, missed_breaks, last_checkin_at, created_at, updated_at
+                ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, NULL, ?, ?)
                 ON CONFLICT(channel, slot_start) DO UPDATE SET
                     id = excluded.id, created_at = excluded.created_at,
+                    roster_managed = excluded.roster_managed,
                     breaks_delivered = 0, missed_breaks = 0, last_checkin_at = NULL,
                     slot_end = excluded.slot_end,
                     show_title = excluded.show_title,
@@ -1835,7 +1844,7 @@ class RadioStore:
                     note = excluded.note,
                     updated_at = excluded.updated_at
                 """,
-                (shift_id, cid, slot_start, slot_end, clean_title, clean_host, status.value, clean_note, ts, ts),
+                (shift_id, cid, slot_start, slot_end, clean_title, clean_host, status.value, clean_note, roster_managed, ts, ts),
             )
             row = self.db.execute("SELECT * FROM shifts WHERE channel = ? AND slot_start = ?", (cid, slot_start)).fetchone()
         return dict(row)

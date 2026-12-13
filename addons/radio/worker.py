@@ -1086,6 +1086,8 @@ class RadioWorker:
             raise Refusal("forbidden", f"Shift is assigned to '{existing_shift['host']}', not '{actor}'")
         note = require_str(args["note"], "note", max_len=200) if "note" in args else None
 
+        if existing_shift["status"] == ShiftStatus.SUPERSEDED:
+            raise Refusal("invalid_slot", "The original programme was removed")
         if action == "accept":
             if existing_shift["slot_end"] <= now:
                 raise Refusal("past_slot", "Cannot accept a shift that has already ended")

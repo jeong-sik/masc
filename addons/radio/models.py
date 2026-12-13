@@ -110,6 +110,7 @@ class ShiftStatus(StrEnum):
     COMPLETED = "completed"
     DECLINED = "declined"
     RELEASED = "released"
+    SUPERSEDED = "superseded"
 
 
 class StandbyState(StrEnum):

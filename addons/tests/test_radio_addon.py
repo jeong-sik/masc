@@ -32,6 +32,7 @@ from models import (
     RequestStatus,
     SegmentKind,
     SegmentStatus,
+    ShiftStatus,
     SignalKind,
     StationConfig,
     TrackSource,
@@ -872,6 +873,66 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
             "action": "book", "channel": "main", "slot_index": 0, "host": "host-b",
         })
         self.assertEqual(substitute["structuredContent"]["status"], "confirmed")
+
+    async def test_legacy_migration_keeps_free_text_out_of_assignment_authority(self):
+        await self.air.tick(self.now)
+        old = self.air.active_shift("host-b", self.now)
+        self.store.db.executescript("""
+            DROP TRIGGER shift_history_transition;
+            DROP TABLE shift_history;
+            ALTER TABLE shifts DROP COLUMN roster_managed;
+        """)
+        restored = RadioStore(self.root / "state")
+        try:
+            active = restored.get_shift_by_id(old["id"])
+            self.assertEqual(active["note"], "scheduled")
+            self.assertFalse(active["roster_managed"])
+            restored.transition_shift(old["id"], ShiftStatus.RELEASED, now=self.now)
+            self.assertIsNone(restored.active_shift_for_host("host-b", self.now))
+        finally:
+            restored.close()
+
+    async def test_timetable_preserves_operator_release_across_a_channel_restart(self):
+        async def enabled(on):
+            self.cfg_path.write_text(MULTI_CHANNEL_TOML.replace(
+                'id = "cinema"', 'id = "cinema"\nenabled = ' + str(on).lower(),
+            ))
+            self.config.reload_strict()
+            await self.air.tick(self.now)
+        await self.air.tick(self.now)
+        first = self.air.active_shift("host-b", self.now)
+        await enabled(False)
+        await enabled(True)
+        revived = self.air.active_shift("host-b", self.now)
+        self.assertNotEqual(revived["id"], first["id"])
+        self.assertEqual(revived["host"], "host-b")
+        released = await self._call_op("radio_shifts", {
+            "action": "release", "shift_id": revived["id"], "note": "programme_removed",
+        })
+        self.assertEqual(released["structuredContent"]["status"], "confirmed")
+        await enabled(False)
+        await enabled(True)
+        self.assertIsNone(self.air.active_shift("host-b", self.now))
+
+    async def test_only_a_roster_assignment_follows_a_host_only_edit(self):
+        self._add_substitute()
+        await self.air.tick(self.now)
+        previous = self.air.active_shift("host-b", self.now)
+        updated = self.cfg_path.read_text().replace('host = "host-b"', 'host = "guest-c"')
+        self.cfg_path.write_text(updated)
+        self.config.reload_strict()
+        await self.air.tick(self.now)
+        self.assertIsNone(self.air.active_shift("host-b", self.now))
+        self.assertEqual(self.air.active_shift("guest-c", self.now)["channel"], "cinema")
+        self.assertNotEqual(previous["id"], self.air.active_shift("guest-c", self.now)["id"])
+        booked = await self._call_op("radio_shifts", {
+            "action": "book", "channel": "cinema", "slot_index": 0, "host": "guest-c", "note": "scheduled",
+        })
+        self.assertEqual(booked["structuredContent"]["status"], "confirmed")
+        self._add_substitute()
+        await self.air.tick(self.now)
+        self.assertEqual(self.air.active_shift("guest-c", self.now)["id"], booked["structuredContent"]["result"]["shift"]["id"])
+        self.assertIsNone(self.air.active_shift("host-b", self.now))
 
     async def test_panel_duty_change_closes_question_and_wakes_original_host(self):
         self.now = _kst_ts(16, 0) - 7

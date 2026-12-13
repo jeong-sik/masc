@@ -17,7 +17,7 @@ import tomllib
 
 HERE = Path(__file__).resolve().parents[1] / "addons" / "radio"
 sys.path.insert(0, str(HERE))
-from listening import master_path
+from listening import interval_seconds, master_path
 from models import directory, plain, read_private_file, spoken
 from spot_mix import probe_audio_duration
 from station_breaks import Rotation
@@ -161,15 +161,16 @@ async def main():
         target = master_path(dest, sha, bool(listener))
         if listener:
             stage_master(target, raw)
+            length = interval_seconds(len(raw))
         else:
             _atomic_write_mp3(target, raw)
-        length = duration(ffmpeg, target)
+            length = duration(ffmpeg, target)
         if offset is not None and length < offset + seconds - 0.2:
             raise ValueError("Original excerpt ended early")
         schedule = {k: row[k] for k in ("months", "channels", "starts_at", "ends_at", "minute") if k in row}
         if listener:
             clips.append(dict(key=digest, title=title, genre=row.get("mood", "instrumental"),
-                              digest=sha, seconds=len(raw) / 16_000, music_after=offset,
+                              digest=sha, seconds=length, music_after=offset,
                               manual_only=listener == "manual", **schedule))
         else:
             clips.append(dict(sha256=sha, title=title, notice=notice, seconds=length, music_after=offset,

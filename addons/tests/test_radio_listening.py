@@ -93,6 +93,16 @@ class RecordingTests(unittest.TestCase):
                 self.assertAlmostEqual(record["seconds"], 6, delta=0.2)
                 self.assertEqual(record["seconds"], len(audio) / 16_000)
                 self.assertEqual(candidate.stat().st_mode & 0o777, 0o600)
+            # The full listener master can outlast the ten-minute station spot limit.
+            # Reuse the actual headerless CBR frames to avoid encoding ten minutes here.
+            full_song = audio * (int(600 / record["seconds"]) + 1)
+            with patch.object(builder, "announced_master", return_value=full_song):
+                stage("manual")
+            long_record, = json.loads(candidate.read_bytes())
+            self.assertGreater(long_record["seconds"], 600)
+            self.assertEqual(long_record["seconds"], len(full_song) / 16_000)
+            self.assertIsNone(builder.probe_audio_duration(
+                "ffmpeg", master_path(folder, long_record["digest"], True)))
             saved = candidate.read_bytes()
             path.write_bytes(b"corrupt")
             with self.assertRaisesRegex(ValueError, "differs from its digest"):

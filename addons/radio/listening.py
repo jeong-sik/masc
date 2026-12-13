@@ -21,6 +21,11 @@ _BYTES_PER_SECOND = 16_000
 _MAX_BYTES = 128 * 1024 * 1024
 
 
+def interval_seconds(size: int) -> float:
+    """Use the same headerless CBR clock for staging, validation and playback."""
+    return size / _BYTES_PER_SECOND
+
+
 def _stamp(stream) -> tuple:
     info = os.fstat(stream.fileno())
     if (not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077 or info.st_uid != os.geteuid()
@@ -81,7 +86,7 @@ class Interval:
         return self.stamp[0]
 
     def public(self) -> dict:
-        item = {"title": self.title, "seconds": self.size / _BYTES_PER_SECOND,
+        item = {"title": self.title, "seconds": interval_seconds(self.size),
                 "audio_url": f"/interval/{self.digest}.mp3"}
         if self.music_after is not None:
             item.update(music_after=self.music_after, manual_only=self.manual_only)
@@ -127,7 +132,7 @@ def station_interval(data_dir: Path | None, slot: MusicSlot) -> Interval | None:
             digest = token(row["digest"])
             title = plain(row["title"], 180)
             seconds = row["seconds"]
-            if type(seconds) not in (int, float) or not 0 < seconds <= _MAX_BYTES / _BYTES_PER_SECOND:
+            if type(seconds) not in (int, float) or not 0 < seconds <= interval_seconds(_MAX_BYTES):
                 continue
             after, manual = None, False
             if set(row) != _MASTER_FIELDS:
@@ -152,7 +157,7 @@ def station_interval(data_dir: Path | None, slot: MusicSlot) -> Interval | None:
             path = master_path(folder, digest, after is not None)
             with _master(path) as stream:
                 stamp = _stamp(stream)
-            if not math.isclose(stamp[0] / _BYTES_PER_SECOND, seconds, abs_tol=1 / _BYTES_PER_SECOND):
+            if not math.isclose(interval_seconds(stamp[0]), seconds, abs_tol=1 / _BYTES_PER_SECOND):
                 continue
             if _verified(path, digest, stamp):
                 return Interval(folder, digest, title, stamp, hashlib.sha256(catalog).digest(), after, manual)

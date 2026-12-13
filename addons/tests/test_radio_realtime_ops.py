@@ -1550,6 +1550,83 @@ id = "lounge"''',
         self.assertEqual(offer["expires_at"], end)
         self.assertFalse(self.air.standby_current(offer, end))
 
+    def _closing_reel(self):
+        self._write_station(STATION_TOML.replace('id = "lounge"', 'id = "lounge"\nenabled = false'))
+        self.clock.now = datetime(2026, 12, 13, 19, 56, 20, tzinfo=self.config.station.tz()).timestamp()
+        self._editor_reel()
+
+    async def test_listener_request_during_covered_original_restarts_relief_wait(self):
+        from dataclasses import replace
+        from models import RequestStatus
+        from station_breaks import StationBreaks
+        self._closing_reel()
+        self.air.breaks = StationBreaks(self.store.audio_dir, [
+            replace(c, duration=170) if c.rotation.kind == "original" else c
+            for c in self.air.breaks.by_filename.values()
+        ])
+        spoken = await self._keeper("host-a", "radio_speak", {
+            "channel": "main", "text": "The next show starts at eight.", "consent": True,
+        })
+        self.assertFalse(spoken.get("isError"), spoken)
+        self.clock.advance(8)
+        await self.air.tick()
+        self.clock.advance(10)
+        await self.air.tick()
+        current = self.store.current_segment("main")
+        self.assertEqual(current["duration"], 170)
+        self.clock.advance(5)
+        req = self.store.add_listener_request(
+            channel="main", listener_name="listener", query_text="song", now=self.clock(),
+        )
+        self.air.notify_listener_request("main", req, self.clock())
+        await self.air.tick()
+        self.assertEqual(self.air.next_break(self.config.station.channel("main"), self.clock())["state"],
+                         "listener_request")
+        self.clock.advance(89)
+        await self.air.tick()
+        self.assertFalse(self.store.open_standby_offers(channel="main"))
+        self.clock.advance(1)
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment("main")["id"], current["id"])
+        offers = self.store.open_standby_offers(channel="main")
+        self.assertEqual(len(offers), 1)
+        self.assertTrue(self.air.standby_current(offers[0], self.clock()))
+        self.store.update_listener_request(req["id"], status=RequestStatus.DISMISSED, now=self.clock())
+        await self.air.tick()
+        self.assertFalse(self.store.open_standby_offers(channel="main"))
+
+    async def test_completed_closing_bulletin_read_by_presenter_holds_relief(self):
+        self._closing_reel()
+        item = await self._add_lead()
+        result = await self._keeper("host-a", "radio_newsroom", {
+            "action": "resolve", "item_id": item["id"], "consent": True, "verified_source": True,
+            "air_now": True, "spoken_text": "The city desk reports.",
+        })
+        self.assertFalse(result.get("isError"), result)
+        self.clock.advance(8)
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment("main")["speaker"], "station")
+        previous = self.store.previous_show_handover("main", self.clock())
+        self.assertEqual(previous["previous_host"], "host-a")
+        self.assertEqual(previous["closing_words"], "The city desk reports.")
+        self.clock.advance(95)
+        await self.air.tick()
+        self.assertFalse(self.store.open_standby_offers(channel="main"))
+
+    async def test_desk_bulletin_without_a_presenter_still_calls_relief(self):
+        self._closing_reel()
+        result = await self._keeper("news-ed", "radio_newsroom", {
+            "action": "submit", "kind": "bulletin", "channel": "main", "consent": True,
+            "air_now": True, "title": "Local news", "body": "This is the desk.",
+        })
+        self.assertFalse(result.get("isError"), result)
+        self.clock.advance(8)
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment("main")["speaker"], "station")
+        self.clock.advance(95)
+        await self.air.tick()
+        self.assertTrue(self.store.open_standby_offers(channel="main"))
+
     async def test_editor_calendar_uses_local_air_hours_and_announced_music(self):
         from editorial import refresh_calendar
         self._assign_editors()

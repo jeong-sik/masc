@@ -2303,9 +2303,12 @@ class RadioStore:
                   AND s.started_at=? AND s.started_at>=? AND s.status='finished'
                   AND s.kind='voice' AND s.is_panel=0 AND NULLIF(s.audio_file,'') IS NOT NULL
                   AND NOT EXISTS (SELECT 1 FROM panel_asks a WHERE a.ask_segment_id=s.id)
-                  AND NOT EXISTS (SELECT 1 FROM newsroom_items n WHERE n.aired_segment_id=s.id)
+                  AND (NOT EXISTS (SELECT 1 FROM newsroom_items n WHERE n.aired_segment_id=s.id)
+                       OR EXISTS (SELECT 1 FROM newsroom_host_reads r
+                                  WHERE r.segment_id=s.id AND r.shift_id=?))
                 LIMIT 1""",
-            (shift["channel"], shift["host"], programme_key, shift["last_checkin_at"], shift["created_at"]),
+            (shift["channel"], shift["host"], programme_key, shift["last_checkin_at"],
+             shift["created_at"], shift["id"]),
         ).fetchone() is not None
 
     def record_shift_miss(self, channel: str, slot_start: int, now: float) -> None:

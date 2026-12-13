@@ -1761,6 +1761,13 @@ class AirEngine:
                 self._reset_host_wait(ch.id)
                 self.store.cancel_open_standby_offers(ch.id, reason="closing_covered", now=now)
             return local_action
+        # A request can arrive midway through a long closing song. Its
+        # listener wake starts a fresh wait without a second idle reminder.
+        if (ch.shows and active_host and slot_end - now <= HANDOVER_SECONDS
+                and not (started_fill or has_queued or has_open_panel)
+                and ch.id not in self._host_silent_since and cur and self._idle_notice(cur)
+                and self.store.count_pending_requests(ch.id)):
+            self._host_silent_since[ch.id] = (active_host, slot_start, now)
         needs_host = started_fill and ch.id not in self._host_silent_since
         if (cur is None or needs_host) and not has_queued:
             idle_start = self._idle_since.get(ch.id, now)

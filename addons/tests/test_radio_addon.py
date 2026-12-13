@@ -1826,6 +1826,29 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(ad.due_at(math.nextafter(slot + 60, -math.inf), tz), slot)
         self.assertEqual(ad.due_at(slot + 60, tz), slot)
 
+    def test_a_legacy_header_cannot_turn_an_expired_ad_into_an_evergreen_notice(self):
+        index = self.data_dir / "station-breaks.json"
+        ad = dict(title="Old ad", notice="Ad", seconds=9, sha256="a"*64, music_after=None,
+                  kind="ad", channels=["cinema"], months=[1], minute=30,
+                  starts_at="2000-01-01T00:00:00Z", ends_at="2001-01-01T00:00:00Z")
+        index.write_text(json.dumps({"version": 1, "clips": [ad]}))
+        index.chmod(0o600)
+        with self.assertRaisesRegex(ValueError, "version 2"):
+            load_breaks(self.data_dir, self.store.audio_dir)
+
+    def test_monthly_transition_music_keeps_choices_without_immediate_repeats(self):
+        self._add_breaks()
+        clips = [StationClip(str(i), "Our music", f"station-{i}.mp3", 37, 6,
+                             Rotation("original", months=(6,))) for i in range(4)]
+        for clip in clips:
+            (self.store.audio_dir / clip.filename).write_bytes(b"ID3MUSIC")
+        reel = StationBreaks(self.store.audio_dir, self.air.breaks.short + clips)
+        for clip in clips[:3]:
+            reel.started("main", clip)
+        with patch("station_breaks.secrets.choice", side_effect=lambda choices: choices[0]) as pick:
+            reel.select("main", music=True, remaining=None, now=self.now, tz=self.config.station.tz())
+        self.assertEqual(set(pick.call_args.args[0]), {clips[0], clips[3]})
+
     def test_broken_calendar_link_is_a_load_error(self):
         self.assertIsNone(load_breaks(self.data_dir, self.store.audio_dir))
         (self.data_dir / "station-breaks.json").symlink_to("removed-calendar")

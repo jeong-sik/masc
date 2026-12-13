@@ -212,8 +212,11 @@ class StationBreaks:
             valid = fitting
         if not valid:
             return None
-        window = min(8, len(valid) - 1)
-        recent = history[-window:] if window else []
+        # Leaving a single candidate turns every small monthly selection
+        # into the same repeating sequence. Keep two choices when possible.
+        window = min(8, max(1, len(valid) - 2))
+        pool = {c.filename for c in valid}
+        recent = [name for name in history if name in pool][-window:]
         return secrets.choice([c for c in valid if c.filename not in recent] or valid)
 
     def started(self, channel: str, clip: StationClip):
@@ -231,13 +234,16 @@ def load_breaks(data_dir: Path | None, audio_dir: Path) -> StationBreaks | None:
     except FileNotFoundError:
         return None
     doc = json.loads(raw)
-    if not isinstance(doc, dict) or doc.get("version") not in (1, 2) or not isinstance(doc.get("clips"), list):
+    if (not isinstance(doc, dict) or type(doc.get("version")) is not int
+            or doc["version"] not in (1, 2) or not isinstance(doc.get("clips"), list)):
         raise ValueError("Invalid station-breaks.json")
     clips: list[StationClip] = []
     seen = set()
     for row in doc["clips"]:
         if not isinstance(row, dict):
             raise ValueError("Invalid station break entry")
+        if doc["version"] == 1 and set(row) - {"title", "notice", "seconds", "music_after", "sha256"}:
+            raise ValueError("A dated or targeted station clip requires calendar version 2")
         digest = row.get("sha256")
         if not isinstance(digest, str) or not re.fullmatch(r"[a-f0-9]{64}", digest) or digest in seen:
             raise ValueError("Invalid or repeated station break digest")

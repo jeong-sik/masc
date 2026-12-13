@@ -2108,7 +2108,7 @@ def _break_revision(data_dir: Path | None):
         return None
     try:
         info = (data_dir / "station-breaks.json").lstat()
-        return info.st_ino, info.st_mtime_ns, info.st_size
+        return info.st_ino, info.st_mtime_ns, info.st_ctime_ns, info.st_size
     except FileNotFoundError:
         return None
 
@@ -2117,8 +2117,10 @@ async def reload_station_breaks(air: AirEngine, data_dir: Path | None, previous)
     # Validate in the background. Mutate the live pointer only on the air loop.
     try:
         revision = _break_revision(data_dir)
-        if revision == previous and not air.breaks_error:
+        if revision == previous and not air.breaks_error and (revision is not None or not air.uses_station_breaks):
             return previous
+        if revision is not None and air.store.get_meta("station_reel_required") != "yes":
+            air.store.set_meta("station_reel_required", "yes")
         # Validate against the still-playing reel. Suspend it only on failure.
         replacement = await asyncio.to_thread(load_breaks, data_dir, air.store.audio_dir)
         if replacement is None and air.uses_station_breaks:

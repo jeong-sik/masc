@@ -812,8 +812,10 @@ class StationConfig:
         now: float,
         *,
         exclude: set[str] | None = None,
+        busy: set[str] | None = None,
     ) -> list[str]:
-        excluded = set(exclude or set()) | self.busy_hosts(now, exclude_channel=channel_id)
+        busy_elsewhere = self.busy_hosts(now, exclude_channel=channel_id) if busy is None else busy
+        excluded = set(exclude or ()) | busy_elsewhere
         hosts, panels = self.all_participants()
         ordered: list[str] = []
         for name in (*self.standby_hosts, *hosts, *panels):

@@ -1214,6 +1214,114 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.voice.calls[-1], ("host-a", REVISION))
         self.assertEqual([s["kind"] for s in self.store.queued_segments()], ["voice", "track"])
 
+    async def test_approved_question_reserves_its_guest_while_the_song_finishes(self):
+        self.cfg.write_text(STATION.replace(
+            "[station]", "[station]\nauto_dj_enabled = false\nstandby_failover_seconds = 90", 1,
+        ))
+        await self.air.tick()
+        await self.call("host-a", "radio_play", track_id=self.track["id"])
+        ref = await self.draft(text="One question for our guest.", track_id=None,
+                               ask_guest="guest-c", question="What stood out?")
+        station = self.cfg_live.station
+        self.assertNotIn("guest-c", self.air._unavailable_for_relief(station, self.now, "cinema"))
+        await self.review(EDITOR, **ref, decision="approve")
+        self.now += 95
+        await self.air.tick()
+        self.assertFalse(self.store.open_panel_asks(channel="main"))
+        self.assertFalse(self.air.standby_offers(self.now, channel="cinema", relief_host="guest-c"))
+        self.now += 86
+        await self.air.tick()
+        ask, = self.store.open_panel_asks(channel="main")
+        self.assertTrue(self.air.question_live(ask, self.now))
+        await self.call("guest-c", "radio_panel_reply", ask_id=ask["id"], decision="decline")
+        self.assertNotIn("guest-c", self.air._unavailable_for_relief(station, self.now, "cinema"))
+
+    async def _queue_cinema_question(self, *, delivery="scripted", preceding_song=None, **extra):
+        self.cfg.write_text(STATION.replace(
+            "[station]", "[station]\nauto_dj_enabled = false\nstandby_failover_seconds = 90", 1,
+        ))
+        await self.air.tick()
+        await self.call("host-b", "radio_play", channel="cinema", track_id=self.track["id"])
+        if preceding_song:
+            await self.call("host-b", "radio_play", channel="cinema", track_id=preceding_song)
+        item = await self.call("host-b", "radio_speak", channel="cinema", text="Question.", consent=True,
+                               delivery=delivery, ask_guest="guest-c", **extra)
+        if delivery == "scripted":
+            item = await self.review(EDITOR, script_id=item["script_id"], revision=1, decision="approve")
+            return self.store.get_segment(item["voice_segment_id"])
+        return self.store.get_segment(item["voice_segment"]["id"])
+
+    async def _assert_main_can_call_guest(self):
+        # Main selects relief before cinema reconciles its queue on this tick.
+        self.now += 95
+        await self.air.tick()
+        offers = self.air.standby_offers(self.now, channel="main")
+        self.assertEqual([o["relief_host"] for o in offers], ["guest-c"])
+
+    async def test_lost_reviewed_question_audio_releases_relief_before_the_song_ends(self):
+        line = await self._queue_cinema_question()
+        (self.store.audio_dir / line["audio_file"]).unlink()
+        await self._assert_main_can_call_guest()
+
+    async def test_lost_live_question_audio_releases_relief_before_the_song_ends(self):
+        line = await self._queue_cinema_question(delivery="ad_lib")
+        (self.store.audio_dir / line["audio_file"]).unlink()
+        await self._assert_main_can_call_guest()
+
+    async def test_question_after_the_last_song_cannot_reserve_relief_past_handover(self):
+        self.now = _kst_ts(17, 57)
+        await self._queue_cinema_question()
+        self.assertEqual(self.store.current_segment("cinema")["ends_at"], _kst_ts(18, 0))
+        await self._assert_main_can_call_guest()
+
+    async def test_handled_request_no_longer_holds_a_guest_for_its_script(self):
+        request = self.store.add_listener_request(channel="cinema", listener_name="L", query_text="Hi", now=self.now)
+        await self._queue_cinema_question(request_id=request["id"])
+        self.store.update_listener_request(request["id"], status=RequestStatus.DISMISSED, now=self.now)
+        await self._assert_main_can_call_guest()
+
+    def _second_cinema_song(self):
+        return self.store.upsert_track(track_id="ZYXWVUTSRQP", source=TrackSource.YOUTUBE,
+                                       artist="Other", title="Song", seconds=186)["id"]
+
+    async def test_reviewed_question_behind_two_songs_cannot_hold_relief_past_handover(self):
+        self.now = _kst_ts(17, 55)
+        await self._queue_cinema_question(preceding_song=self._second_cinema_song())
+        await self._assert_main_can_call_guest()
+
+    async def test_live_question_behind_two_songs_cannot_hold_relief_past_handover(self):
+        self.now = _kst_ts(17, 55)
+        await self._queue_cinema_question(delivery="ad_lib", preceding_song=self._second_cinema_song())
+        await self._assert_main_can_call_guest()
+
+    async def test_song_after_a_reviewed_question_does_not_release_its_guest(self):
+        self.now = _kst_ts(17, 55)
+        line = await self._queue_cinema_question()
+        await self.call("host-b", "radio_play", channel="cinema", track_id=self._second_cinema_song())
+        self.now += 95
+        await self.air.tick()
+        self.assertFalse(self.air.standby_offers(self.now, channel="main", relief_host="guest-c"))
+        self.assertFalse(self.store.open_panel_asks(channel="cinema"))
+        self.now = self.store.current_segment("cinema")["ends_at"]
+        await self.air.tick()
+        ask, = self.store.open_panel_asks(channel="cinema")
+        self.assertEqual(ask["ask_segment_id"], line["id"])
+
+    async def test_unplayable_first_question_does_not_release_a_second_invitation(self):
+        first = await self._queue_cinema_question()
+        ref = await self.call("host-b", "radio_speak", channel="cinema", text="Another question.",
+                              consent=True, ask_guest="guest-c")
+        second = await self.review(EDITOR, script_id=ref["script_id"], revision=1, decision="approve")
+        (self.store.audio_dir / first["audio_file"]).unlink()
+        self.now += 95
+        await self.air.tick()
+        self.assertFalse(self.air.standby_offers(self.now, channel="main", relief_host="guest-c"))
+        self.assertFalse(self.store.open_panel_asks(channel="cinema"))
+        self.now = self.store.current_segment("cinema")["ends_at"]
+        await self.air.tick()
+        ask, = self.store.open_panel_asks(channel="cinema")
+        self.assertEqual(ask["ask_segment_id"], second["voice_segment_id"])
+
     async def test_panel_invitation_does_not_escape_before_approval(self):
         ref = await self.draft(ask_guest="guest-c", question="어느 대목이 좋았나요?")
         self.assertFalse(self.store.open_panel_asks(channel="main"))

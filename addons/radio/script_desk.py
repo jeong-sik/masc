@@ -295,6 +295,17 @@ class ScriptDesk:
             result.update(tid for tid, seconds in durations.items() if seconds in selected)
         return result
 
+    def queued_questions(self) -> list[tuple[str, dict]]:
+        """Private reservations only. The public invitation starts at playout."""
+        rows = self.db.execute(
+            """SELECT line.*, json_extract(v.copy_json, '$.ask_guest') AS guest
+               FROM segments line JOIN radio_scripts s ON s.voice_segment_id=line.id
+               JOIN radio_script_versions v USING(script_id, revision)
+               WHERE line.status=? AND s.state=? AND json_type(v.copy_json, '$.ask_guest')='text'""",
+            (SegmentStatus.QUEUED, State.QUEUED),
+        )
+        return [(row["guest"], dict(row)) for row in rows]
+
     def reserved_tracks(self, channel: str, now: float) -> set[str]:
         pending = self.db.execute(
             """SELECT s.channel, s.author, s.programme, v.copy_json FROM radio_scripts s

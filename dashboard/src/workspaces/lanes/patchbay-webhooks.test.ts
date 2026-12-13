@@ -2531,24 +2531,35 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
         })
         expect(view.getByTestId('pb-stage-wire-c-wh-1').getAttribute('data-pulsing')).toBe('false')
 
-        lastFiredAt = 1_760_000_250
-        view.rerender(html`
-          <${PatchbayRack}
-            isAdmin=${true}
-            canWrite=${true}
-            transport=${transport}
-            initialSnapshot=${makeLiveSnapshot()}
-            initialWebhookDeclarations=${[multiPortWebhookDecl]}
-            refreshToken=${2}
-          />
-        `)
-        await act(async () => {
-          vi.advanceTimersByTime(50)
-          await Promise.resolve()
-          await Promise.resolve()
-        })
+        const receiveTraffic = async (time: number, refreshToken: number) => {
+          lastFiredAt = time
+          view.rerender(html`
+            <${PatchbayRack}
+              isAdmin=${true}
+              canWrite=${true}
+              transport=${transport}
+              initialSnapshot=${makeLiveSnapshot()}
+              initialWebhookDeclarations=${[multiPortWebhookDecl]}
+              refreshToken=${refreshToken}
+            />
+          `)
+          await act(async () => {
+            vi.advanceTimersByTime(50)
+            await Promise.resolve()
+            await Promise.resolve()
+          })
+        }
+        await receiveTraffic(1_760_000_250, 2)
         expect(view.getByTestId('pb-stage-wire-c-wh-1').getAttribute('data-pulsing')).toBe('true')
         expect(view.getByTestId('pb-stage-card-keeper:maker').getAttribute('data-pulsed')).toBe('true')
+
+        // Repeated snapshots keep the original pulse. A distinct server event
+        // immediately after the first must start a new animation.
+        const packet = view.getByTestId('pb-stage-pulse-c-wh-1')
+        await receiveTraffic(1_760_000_250, 3)
+        expect(view.getByTestId('pb-stage-pulse-c-wh-1')).toBe(packet)
+        await receiveTraffic(1_760_000_251, 4)
+        expect(view.getByTestId('pb-stage-pulse-c-wh-1')).not.toBe(packet)
       } finally {
         vi.useRealTimers()
       }

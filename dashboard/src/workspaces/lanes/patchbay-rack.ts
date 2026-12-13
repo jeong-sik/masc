@@ -942,7 +942,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const canvasPokeGenRef = useRef(0)
   const canvasPokeInFlightRef = useRef(false)
   const pulseLiveJacksRef = useRef<((jacks: readonly string[]) => void) | null>(null)
-  const recentPulsedCableAtRef = useRef<Map<string, number>>(new Map())
+  const pendingPokeAtRef = useRef<Map<string, number>>(new Map())
   const firedBaselineRef = useRef<{
     readonly patchId: string
     readonly epoch: number
@@ -959,7 +959,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
       webhookAbortRef.current?.abort()
       canvasPokeGenRef.current += 1
       canvasPokeInFlightRef.current = false
-      recentPulsedCableAtRef.current.clear()
+      pendingPokeAtRef.current.clear()
       firedBaselineRef.current = null
       setCanvasPokeBusyKey(null)
       setWebhookDrawerOpen(false)
@@ -2010,14 +2010,6 @@ export function PatchbayRack(input: PatchbayRackProps) {
   }, [cables, groupNameById, utilById])
 
   const triggerWave = useCallback((wave: SignalWave) => {
-    const nowMs = Date.now()
-    const recent = recentPulsedCableAtRef.current
-    for (const [id, ts] of recent) {
-      if (nowMs - ts > 5000) recent.delete(id)
-    }
-    for (const hop of wave.hops) {
-      recent.set(hop.cableId, nowMs)
-    }
     setActiveWave(wave)
     if (waveTimerRef.current !== null) clearTimeout(waveTimerRef.current)
     waveTimerRef.current = setTimeout(() => {
@@ -2031,7 +2023,12 @@ export function PatchbayRack(input: PatchbayRackProps) {
       waveId: ++waveSeqRef.current,
       gateContext,
     })
-    if (wave.hops.length > 0) triggerWave(wave)
+    if (wave.hops.length === 0) return
+    // Only a local Poke can have an echo in the following server snapshot.
+    // Previews and real traffic do not suppress the next independent event.
+    const nowMs = Date.now()
+    for (const hop of wave.hops) pendingPokeAtRef.current.set(hop.cableId, nowMs)
+    triggerWave(wave)
   }, [practice, activePresetId, activeWalkthroughId, goalScope.visibleCables, utilities, gateContext, triggerWave])
   pulseLiveJacksRef.current = pulseFromLiveJacks
 
@@ -2061,22 +2058,23 @@ export function PatchbayRack(input: PatchbayRackProps) {
     }
     const prev = firedBaselineRef.current
     if (prev === null || prev.patchId !== serverPatch.id || prev.epoch !== curEpoch) {
+      pendingPokeAtRef.current.clear()
       firedBaselineRef.current = { patchId: serverPatch.id, epoch: curEpoch, map: nextMap }
       return
     }
     const visibleIds = new Set(goalScope.visibleCables.map((c) => c.id))
     const nowMs = Date.now()
     const newlyFired: string[] = []
+    for (const [id, at] of pendingPokeAtRef.current) {
+      if (!nextMap.has(id) || nowMs - at >= 2000) pendingPokeAtRef.current.delete(id)
+    }
     for (const cable of serverPatch.cables) {
       const firedAt = cable.lastFiredAt ?? null
       if (firedAt === null || !visibleIds.has(cable.id)) continue
       if (!prev.map.has(cable.id)) continue
       const oldTs = prev.map.get(cable.id) ?? null
       if (oldTs === null || firedAt > oldTs) {
-        const lastManualMs = recentPulsedCableAtRef.current.get(cable.id) ?? 0
-        if (nowMs - lastManualMs >= 2000) {
-          newlyFired.push(cable.id)
-        }
+        if (!pendingPokeAtRef.current.delete(cable.id)) newlyFired.push(cable.id)
       }
     }
     firedBaselineRef.current = { patchId: serverPatch.id, epoch: curEpoch, map: nextMap }

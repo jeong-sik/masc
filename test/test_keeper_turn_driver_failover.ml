@@ -6753,18 +6753,23 @@ let test_a_chat_retry_follows_the_shared_next_dispatch () =
 let test_rate_limit_candidate_survives_unchanged_reload_only () =
   with_runtime_config runtime_toml_quota_lane (fun () ->
     let old = Option.get (Runtime.get_runtime_by_id "shared_a.test_model") in
-    let attempt runtime reload =
-      let result = Driver.For_testing.attempt_runtime_candidates ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+    let run_single runtime ~run_attempt =
+      Driver.For_testing.attempt_runtime_candidates ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
         ~runtime_id:"quota_lane" ~runtime_id_of:(fun (rt : Runtime_instance.t) -> rt.id)
         ~quota_scope_of:(fun rt -> Some (Runtime_instance.quota_scope_of_runtime rt))
         ~candidate_backpressure_of:(fun (rt : Runtime_instance.t) -> Some rt.candidate_backpressure)
         ~candidate_dispatchable:(fun _ -> true)
         ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
-        ~run_attempt:(fun ~idx:_ ~runtime_id:_ _ ->
+        ~run_attempt
+        [runtime]
+    in
+    let attempt runtime reload =
+      let result =
+        run_single runtime ~run_attempt:(fun ~idx:_ ~runtime_id:_ _ ->
           reload ();
           attempt_without_effect (Error (rate_limit_error_from_a_429
             ~body:{|{"error":{"message":"rate limited","retry_after":300.0}}|} ())) None)
-        [runtime] in
+      in
       match result with
       | Error (Agent_core.Error.Api (Llm_provider.Retry.RateLimited { retry_after = Some seconds; _ })) ->
           Alcotest.(check (float 0.)) "body hint preserved" 300. seconds
@@ -6777,13 +6782,42 @@ let test_rate_limit_candidate_survives_unchanged_reload_only () =
     assert_order ();
     reload_runtime_config runtime_toml_quota_lane;
     assert_order ();
-    (* A frozen dispatch finishes after the same id is bound to another
-       credential reference. It must update only the old observation cell. *)
-    attempt old (fun () -> reload_runtime_config
+    (* After an unchanged reload, the preserved provider-stated wait holds a
+       single-candidate walk without calling the provider again (K3). *)
+    let k3_calls = ref 0 in
+    let k3_result =
+      run_single old ~run_attempt:(fun ~idx:_ ~runtime_id:_ _ ->
+        incr k3_calls;
+        Alcotest.fail "K3 stated wait must not call resting candidate")
+    in
+    Alcotest.(check int) "unchanged reload preserves K3 zero-call wait" 0 !k3_calls;
+    (match k3_result with
+     | Error err ->
+       (match Driver.classify_masc_internal_error err with
+        | Some (Driver.Provider_paths_waiting { runtime_id; release_at = _ }) ->
+          Alcotest.(check string) "preserved wait names resting binding"
+            "shared_a.test_model" runtime_id
+        | Some other ->
+          Alcotest.failf "expected Provider_paths_waiting after unchanged reload, got %s"
+            (Driver.kind_of_masc_internal_error other)
+        | None ->
+          Alcotest.failf "expected typed Provider_paths_waiting after unchanged reload, got %s"
+            (Agent_core.Error.to_string err))
+     | Ok _ -> Alcotest.fail "expected K3 Provider_paths_waiting error after unchanged reload");
+    (* A frozen dispatch started on a serving binding finishes after the same id
+       is bound to another credential reference. It must update only the old
+       observation cell, leaving the replacement clean. *)
+    reload_runtime_config
+      (runtime_toml_quota_lane_with_shared_credential "FRESH_QUOTA_TEST_KEY");
+    let frozen = Option.get (Runtime.get_runtime_by_id "shared_a.test_model") in
+    Alcotest.(check bool) "freshly rebound binding starts without backpressure" true
+      (Option.is_none (Runtime_candidate_backpressure.candidate_backpressure
+        ~now:(Unix.gettimeofday ()) ~candidate:frozen.candidate_backpressure));
+    attempt frozen (fun () -> reload_runtime_config
       (runtime_toml_quota_lane_with_shared_credential "REBOUND_QUOTA_TEST_KEY"));
-    Alcotest.(check bool) "old response remains on old frozen binding" true
+    Alcotest.(check bool) "old response lands on old frozen binding" true
       (Option.is_some (Runtime_candidate_backpressure.candidate_backpressure
-        ~now:(Unix.gettimeofday ()) ~candidate:old.candidate_backpressure));
+        ~now:(Unix.gettimeofday ()) ~candidate:frozen.candidate_backpressure));
     Alcotest.(check bool) "replacement does not inherit old response" true
       (Option.is_none (observed_candidate "shared_a.test_model"));
     Alcotest.(check (list string)) "replacement starts in declared order"

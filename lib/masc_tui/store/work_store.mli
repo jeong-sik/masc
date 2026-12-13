@@ -121,6 +121,7 @@ type t = {
   verification_evidence_auth_denied : bool;
   verification_summary : Wire_work.verification_summary Observed.t;
   verification_specs : Wire_work.verification_specs Observed.t;
+  verification_specs_generation : int;
   verification_tlc_results : Wire_work.verification_tlc_results Observed.t;
   verification_dive_tab : verification_dive_tab;
   schedules : (Wire_work.schedule_row list * string option) Observed.t;

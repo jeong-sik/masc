@@ -249,7 +249,7 @@ let has_get_health cmds =
               | Cmd.Get_harness_health
               | Cmd.Get_verification_evidence _
               | Cmd.Get_verification_summary
-              | Cmd.Get_verification_specs
+              | Cmd.Get_verification_specs _
               | Cmd.Get_verification_tlc_results
               | Cmd.Get_activity_events _
               | Cmd.Get_keeper_runtime_trace _

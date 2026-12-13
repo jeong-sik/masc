@@ -162,7 +162,7 @@ type get_request =
   | Get_harness_health
   | Get_verification_evidence of { task_id : string; verification_id : string }
   | Get_verification_summary
-  | Get_verification_specs
+  | Get_verification_specs of { generation : int }
   | Get_verification_tlc_results
   | Get_activity_events of { limit : int option; after_seq : int option }
   | Get_keeper_runtime_trace of { keeper : string; limit : int option }

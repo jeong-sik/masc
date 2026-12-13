@@ -2547,6 +2547,46 @@ let with_loopback_executor ?stream_capacity ~respond run =
     ~on_quit:ignore ~on_restart:ignore () in
   Fun.protect ~finally:(fun () -> Cmd_executor.shutdown exec) (fun () -> run env#clock bus exec)
 
+let test_rocq_refresh_keeps_the_request_generation () =
+  let module Work = Masc_tui_protocol.Wire_work in
+  let first, started = Eio.Promise.create () in
+  let wait, release = Eio.Promise.create () in
+  let followup, next = Eio.Promise.create () in
+  let waiting, finish = Eio.Promise.create () in
+  let sent = ref false in
+  let respond ~meth ~path =
+    Alcotest.(check string) "verification request" "GET" meth;
+    Alcotest.(check string) "query from the protocol" Work.verification_specs_path path;
+    (if !sent then (Eio.Promise.resolve next (); Eio.Promise.await waiting)
+     else (sent := true; Eio.Promise.resolve started (); Eio.Promise.await wait));
+    200, Yojson.Safe.from_string
+      {|{"data":{"verificationSpecs":{"generatedAt":"2026-12-01T00:00:00Z","specsDir":null,
+        "entries":[],"rocq":{"status":"UNAVAILABLE","problem":"NO_REGISTRY","suites":[],
+        "verifiedAt":null,"coqc":null,"ocaml":null,"inputsSha256":null}}}}|}
+  in
+  with_loopback_executor ~respond @@ fun clock bus exec ->
+  let epoch = (Model.initial ~auth_session:Rbac.admin_session ()).epoch in
+  let fetch generation =
+    Cmd_executor.execute exec
+      (Cmd.Http_get { epoch; req = Cmd.Get_verification_specs { generation } })
+  in
+  let rec received () =
+    match Ui_bus.drain bus with
+    | [] -> Eio.Time.sleep clock 0.001; received ()
+    | [ Ui_bus.Snapshot (_, Msg.Http_reply {
+          reply = Msg.Reply_verification_specs { generation; result = Ok {
+            rocq = Some (Work.Rocq.Unavailable NO_REGISTRY); _ } }; _ }) ] -> generation
+    | _ -> Alcotest.fail "expected one typed verification observation"
+  in
+  fetch 1;
+  Eio.Promise.await first;
+  fetch 2;
+  Eio.Promise.resolve release ();
+  Eio.Promise.await followup;
+  Alcotest.(check int) "first response keeps its original generation" 1 (received ());
+  Eio.Promise.resolve finish ();
+  Alcotest.(check int) "queued refresh carries its own generation" 2 (received ())
+
 let test_artifact_list_respects_invalidation_during_read () =
   let module Wire = Masc_tui_protocol.Wire_knowledge in
   let first, first_started = Eio.Promise.create () in
@@ -5699,6 +5739,8 @@ let () =
             `Quick test_keeper_sandbox_current_epoch_survives_late_reply;
           Alcotest.test_case "a current Fleet sandbox denial survives a late previous workspace reply"
             `Quick test_fleet_sandbox_current_denial_survives_late_reply;
+          Alcotest.test_case "Rocq revalidation keeps both request generations"
+            `Quick test_rocq_refresh_keeps_the_request_generation;
           Alcotest.test_case "Artifact list keeps invalidations during an admitted GET"
             `Quick test_artifact_list_respects_invalidation_during_read;
           Alcotest.test_case "queue drawer follows HTTP keysets across overlapping refreshes"

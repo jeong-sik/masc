@@ -725,8 +725,10 @@ type http_reply =
     }
   | Reply_verification_summary of
       (Wire_work.verification_summary, http_error) result
-  | Reply_verification_specs of
-      (Wire_work.verification_specs, http_error) result
+  | Reply_verification_specs of {
+      generation : int;
+      result : (Wire_work.verification_specs, http_error) result;
+    }
   | Reply_verification_tlc_results of
       (Wire_work.verification_tlc_results, http_error) result
   | Reply_activity_events of

@@ -1,0 +1,75 @@
+# Check a Rocq run from MASC
+
+MASC compares a recorded verification run with the proof and extraction
+inputs in the server's source checkout. The comparison answers whether
+those files match. A task's review decision, the deployed binary and the
+behavior of the surrounding OCaml code each require their own evidence.
+
+## Record a run
+
+Use a checkout containing the [suite registry](../../proofs/suites.tsv)
+and its verifier. Run the following from that checkout. The report belongs
+under the ignored `artifacts/` directory. Keep the directory writable only
+by trusted operators. The report is unsigned.
+
+```sh
+(
+  set -e
+  mkdir -p artifacts/rocq
+  receipt=$(mktemp artifacts/rocq/run.XXXXXXXX)
+  trap 'rm -f "$receipt"' EXIT
+  bash proofs/verify.sh --json >"$receipt"
+  mv "$receipt" artifacts/rocq/verified.json
+)
+```
+
+The command leaves the last successful report in place if it fails.
+After a failed run, check the completion time before using an earlier
+result. See the [verifier guide](../../proofs/README.md) for the toolchain,
+what is checked, and how to regenerate changed OCaml files.
+
+## Inspect a checkout
+
+The server uses `MASC_LAUNCH_SOURCE_ROOT` or its working directory.
+The server account needs read access to the checkout and the report.
+If the server runs from an installed bundle without those sources, select
+the matching checkout explicitly when starting it. Upgrade the server
+before using the new TUI query. Older clients can retain their current
+GraphQL selections.
+
+In Work, open a verification request from a goal or task. Press `v`
+to cycle to Rocq. The screen shows the time of the observation and the
+time of the recorded run separately. Return to the tab or press `r`
+after a change to request another comparison. Observations are point-in-time.
+The client does not run the proof compiler.
+
+Without a pending request, use the same GraphQL field with read-state access.
+
+```graphql
+query RocqEvidence {
+  verificationSpecs {
+    generatedAt
+    rocq {
+      status problem verifiedAt coqc ocaml inputsSha256
+      suites { name namespace proof extraction listed closed }
+    }
+  }
+}
+```
+
+| Status | Interpretation | Next step |
+| --- | --- | --- |
+| `UNAVAILABLE` | The server cannot load a usable registry. | Check the source root, file permissions and registry format. |
+| `NOT_RUN` | The registry is present and the server found no report. | Publish a successful run in that checkout. |
+| `STALE` | The report is invalid, the inventory differs, or source reads failed or changed. | Inspect `problem`, correct the files or permissions, run verification again and refresh. |
+| `VERIFIED` | The registry and the current bytes of all recorded inputs match a completed report. | Check the verification time, compiler versions and digest before citing the result. |
+
+`listed` counts the explicit checks in each suite. `closed` counts the
+compiler-indexed proofs, definitions and instances checked for assumptions.
+Those counts overlap. Only a matching report provides `closed`, run time,
+toolchain and digest. A malformed file cannot supply partial success.
+
+The reader checks file identities and the roster again after hashing.
+A checkout can change during or after a read. Use an immutable checkout
+when comparing a release candidate. External TLA+ and TLC inputs, when
+configured, have separate entries and never supply Rocq results.

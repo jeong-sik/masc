@@ -594,10 +594,14 @@ let verification_summary ~now
         ~source:Health.Source_client_http ~ko:"검증 요약 조회"
         ~en:"Verification summary fetch" err m
 
-let verification_specs ~now
+let verification_specs ~now ~generation
     (result : (Wire_work.verification_specs, Msg.http_error) result)
     (m : Model.t) =
+  let request = Say.make ~ko:"Rocq 검증 및 외부 명세 조회" ~en:"Verification specs fetch" in
   match result with
+  | Error (Msg.Workspace_mismatch _ as err) ->
+      Update_incident.record_http_incident ~now ~source:Health.Source_client_http ~context:request err m
+  | Ok _ | Error _ when generation <> m.work.verification_specs_generation -> (m, [])
   | Ok specs ->
       ( {
           m with
@@ -605,7 +609,7 @@ let verification_specs ~now
             Work_store.apply_verification_specs ~observed_at:now specs m.work;
         }
       , [] )
-  | Error err ->
+  | Error ((Msg.Transport _ | Msg.Http_error _ | Msg.Decode_error _) as err) ->
       Update_reply_failure.read_err_reply ~now
         ~fail:
           (fun { settle_failed_read } ->
@@ -614,8 +618,7 @@ let verification_specs ~now
                  x with
                  verification_specs = settle_failed_read x.verification_specs;
                })))
-        ~source:Health.Source_client_http ~ko:"TLA+ 명세 조회"
-        ~en:"Verification specs fetch" err m
+        ~source:Health.Source_client_http ~ko:request.ko ~en:request.en err m
 
 let verification_tlc_results ~now
     (result : (Wire_work.verification_tlc_results, Msg.http_error) result)

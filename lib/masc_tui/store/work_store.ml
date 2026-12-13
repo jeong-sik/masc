@@ -111,6 +111,7 @@ type t = {
   verification_evidence_auth_denied : bool;
   verification_summary : Wire_work.verification_summary Observed.t;
   verification_specs : Wire_work.verification_specs Observed.t;
+  verification_specs_generation : int;
   verification_tlc_results : Wire_work.verification_tlc_results Observed.t;
   verification_dive_tab : verification_dive_tab;
   schedules : (Wire_work.schedule_row list * string option) Observed.t;
@@ -185,6 +186,7 @@ let empty =
     verification_evidence_auth_denied = false;
     verification_summary = Observed.unreported;
     verification_specs = Observed.unreported;
+    verification_specs_generation = 0;
     verification_tlc_results = Observed.unreported;
     verification_dive_tab = Verif_tab_evidence;
     schedules = Observed.unreported;
@@ -1946,7 +1948,15 @@ let equal_verification_dive_tab a b =
   Int.equal (verification_dive_tab_rank a) (verification_dive_tab_rank b)
 
 let set_verification_dive_tab verification_dive_tab t =
-  { t with verification_dive_tab }
+  (* Files on the source host can change while another tab is open.
+     Revalidate once on entry and distinguish the earlier answer. *)
+  let verification_specs =
+    if equal_verification_dive_tab verification_dive_tab Verif_tab_specs
+       && not (equal_verification_dive_tab t.verification_dive_tab Verif_tab_specs)
+    then Observed.invalidate t.verification_specs
+    else t.verification_specs
+  in
+  { t with verification_dive_tab; verification_specs }
 
 let cycle_verification_dive_tab t =
   let next =

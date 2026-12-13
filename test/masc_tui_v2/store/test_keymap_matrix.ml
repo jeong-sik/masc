@@ -7131,9 +7131,66 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
           base.work;
     }
   in
-  let m_vd_sum, _ = step m_vdive (char_key "v") in
-  let m_vd_sp, _ = step m_vd_sum (char_key "v") in
+  let sample : Wire_work.verification_specs =
+    { updated_at = "2026-12-01T10:00:00Z"; entries = []; specs_dir = None;
+      rocq = Some (Wire_work.Rocq.Unavailable NO_REGISTRY) } in
+  let m_vdive = { m_vdive with work =
+      Work_store.apply_verification_specs ~observed_at:t0 sample m_vdive.work } in
+  let m_vd_sum, summary = step m_vdive (char_key "v") in
+  let m_vd_sp, specs = step m_vd_sum (char_key "v") in
+  let reads_source cmds =
+    List.find_map (function
+      | Cmd.Http_get { req = Cmd.Get_verification_specs { generation }; _ } -> Some generation
+      | _ -> None) (Cmd.flatten cmds)
+  in
+  let requested cmds =
+    match reads_source cmds with Some g -> g | None -> Alcotest.fail "missing Rocq read"
+  in
+  let deliver (m : Model.t) generation result =
+    let reply = Msg.Reply_verification_specs { generation; result } in
+    fst (Update.step ~now:t0 m (Msg.Http_reply { epoch = m.epoch; reply }))
+  in
+  let notice (m : Model.t) =
+    let data = {|{"type":"dashboard_observation_changed","topic":"verification_specs","scope":"workspace"}|} in
+    let event = Msg.Sse_observer_delivery (Wire_observer.decode_frame { id = None; data }) in
+    Update.step ~now:t0 m (Msg.Sse_event { epoch = m.epoch; event })
+  in
+  Alcotest.(check (option int)) "summary does not verify checkout inputs" None (reads_source summary);
+  Alcotest.(check (option int)) "invisible notice does not start a source read"
+    None (reads_source (snd (notice m_vd_sum)));
+  let first = requested specs in
+  Alcotest.(check bool) "Rocq entry invalidates the previous result" true
+    (Observed.is_stale m_vd_sp.work.verification_specs);
   let m_vd_tlc, _ = step m_vd_sp (char_key "v") in
+  let cycle m = step m (char_key "v") in
+  let reopened, again = cycle (fst (cycle (fst (cycle m_vd_tlc)))) in
+  let second = requested again in
+  let refreshed, refresh = step reopened (char_key "r") in
+  let third = requested refresh in
+  Alcotest.(check bool) "each new read owns a distinct generation" true
+    (first < second && second < third);
+  let module R = Wire_work.Rocq in
+  let suite : R.suite =
+    { name = "demo"; namespace = "Demo"; proof = "Demo.v"; extraction = "demo_laws"; listed = 1 }
+  in
+  let old = { sample with rocq = Some (R.Verified {
+      verified_at = sample.updated_at; coqc = "Coq"; ocaml = "5.3";
+      inputs_sha256 = String.make 64 'a'; results = [suite, 2] }) } in
+  let newer = { sample with rocq = Some (R.Stale (INPUTS_CHANGED, [suite])) } in
+  let pending = deliver (deliver refreshed first (Ok old)) second (Error (Msg.Decode_error "old")) in
+  Alcotest.(check bool) "superseded success and failure cannot end the new read" true
+    (match pending.work.verification_specs with
+     | Observed.Value { data; freshness = Stale; reading = Reading _; _ } -> data = sample
+     | _ -> false);
+  let latest = deliver (deliver pending third (Ok newer)) first (Ok old) in
+  Alcotest.(check bool) "delayed success cannot overwrite the current observation" true
+    (match latest.work.verification_specs with
+     | Observed.Value { data; freshness = Fresh; reading = Idle; _ } -> data = newer
+     | _ -> false);
+  let announced, new_reads = notice latest in
+  let fourth = requested new_reads in
+  Alcotest.(check bool) "visible inventory notice revalidates the source" true
+    (fourth > third && Observed.is_stale announced.work.verification_specs);
   Alcotest.(check bool) "Verification_inspector [v] cycles Evidence->Summary->Specs->TLC"
     true
     (Work_store.equal_verification_dive_tab m_vd_sum.work.verification_dive_tab

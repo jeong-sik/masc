@@ -893,8 +893,21 @@ let apply_observation_changed ~now (m : Model.t)
         | Nav.Pulse | Nav.Work | Nav.Keepers | Nav.Runtime | Nav.Infra -> []
       in
       ({ m with knowledge }, cmds)
-  | `Verification_requests | `Verification_specs ->
-      reread_verification_requests m
+  | `Verification_requests -> reread_verification_requests m
+  | `Verification_specs ->
+      let work = { m.work with verification_specs = Observed.invalidate m.work.verification_specs } in
+      let req = View_fetches.verification_specs_read work in
+      let visible =
+        match Model.active_inspector m with
+        | Some (Nav.Verification_inspector _) ->
+            Work_store.equal_verification_dive_tab work.verification_dive_tab Work_store.Verif_tab_specs
+        | Some (Nav.Tool_inspector _ | Nav.Skill_inspector _ | Nav.Exact_run_inspector _
+               | Nav.File_inspector _) | None -> false
+      in
+      let cmds =
+        if visible && Rbac_policy.can_fetch_get m.auth_session req then [get_cmd e req] else []
+      in
+      ({ m with work }, cmds)
   | `Gate | `Gate_tool_events -> reread_gate m
   | `Chat_operation -> (
       match payload.scope with

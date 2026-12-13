@@ -169,7 +169,7 @@ let render_verification_dive ~req_id ~(model : Model.t) ~cache ~(rect : Rect.t)
                 ~val_attrs:Attr.bold ();
               incr y
           | Some _ | None -> ());
-          (* [v] Evidence Panel Tab Bar: Evidence | Summary | Specs | TLC *)
+          (* [v] Evidence Panel Tab Bar: Evidence | Summary | Rocq | TLC *)
           if !y < body_bot then begin
             let tab_item t ko en =
               let active =
@@ -183,7 +183,7 @@ let render_verification_dive ~req_id ~(model : Model.t) ~cache ~(rect : Rect.t)
               Printf.sprintf "[v] %s  %s  %s  %s"
                 (tab_item Work_store.Verif_tab_evidence "증거" "Evidence")
                 (tab_item Work_store.Verif_tab_summary "요약" "Summary")
-                (tab_item Work_store.Verif_tab_specs "명세" "Specs")
+                (tab_item Work_store.Verif_tab_specs "Rocq" "Rocq")
                 (tab_item Work_store.Verif_tab_tlc "TLC" "TLC")
             in
             ignore

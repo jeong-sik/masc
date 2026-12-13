@@ -35,6 +35,7 @@ from models import (
     NewsroomStatus,
     PlaybackMode,
     ReplyDecision,
+    RequestStatus,
     SegmentKind,
     SegmentStatus,
     ShiftStatus,
@@ -1080,6 +1081,10 @@ class AirEngine:
     def _belongs_to_programme(self, seg: dict, ch: ChannelConfig, key: str | None, now: float) -> bool:
         if key is None:
             return False
+        if (seg["kind"] == SegmentKind.SPOT and seg["status"] == SegmentStatus.PLAYING
+                and (seg.get("audio_file") or "").startswith("station-")):
+            if not self.breaks or not self.breaks.permits_playing(seg, self.config.station.tz()):
+                return False
         if seg["programme_key"] is not None:
             return seg["programme_key"] == key
         # Before the migration, no guest segment can prove whose
@@ -1356,7 +1361,7 @@ class AirEngine:
                 cur = None
 
         if (ended_song and key and self.breaks and self.store.next_queued(ch.id)
-                and not self.store.count_open_panel_asks(ch.id) and not self.store.count_pending_requests(ch.id)):
+                and not (self.stage_active_fn and self.stage_active_fn(ch.id, now))):
             # A timed notice may precede a host returning from music. Never
             # insert it between a host introduction and its song or panel reply.
             cur = self._start_station_break(ch, st, now, key, slot_end, timed_only=True)
@@ -1745,8 +1750,9 @@ class AirEngine:
                            or not self._voice_ready(queued) or not self._matches_programme(queued, ch, key, now)):
             return None
         clip = None
-        if not self.store.count_open_panel_asks(ch.id) and not self.store.count_pending_requests(ch.id):
-            space = left - queued["duration"] if left is not None and queued else left
+        if (not self.store.count_open_panel_asks(ch.id)
+                and not self.store.list_listener_requests(channel=ch.id, status=RequestStatus.PENDING, limit=1)):
+            space = left - self.store.reserved_seconds(ch.id) if left is not None and queued else left
             clip = reel.select(ch.id, music=False, remaining=space, now=now, tz=tz, timed=True,
                                last_slot=self.store.last_station_slot(ch.id),
                                recent_timed=self.store.recent_timed_clips(ch.id, now - 4 * 3600))

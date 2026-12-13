@@ -42,7 +42,13 @@ class Rotation:
     minute: int | None = None
 
     @classmethod
-    def parse(cls, row: dict):
+    def parse(cls, row: dict, *, rendered: bool = False):
+        common = {"kind", "title", "notice", "channels", "months", "starts_at", "ends_at", "minute"}
+        fields = {"sha256", "seconds", "music_after"} if rendered else {
+            "mood", "original_sha256", "station_owned", "excerpt_seconds",
+        }
+        if set(row) - common - fields:
+            raise ValueError("Unknown station calendar field")
         kind = row.get("kind")
         if kind not in ("bumper", "promo", "original", "ad", "campaign"):
             raise ValueError("Unsupported station material")
@@ -111,6 +117,7 @@ class StationBreaks:
     def __init__(self, root: Path, clips: list[StationClip], *, masters: Path | None = None):
         self.root = root
         self.masters = masters
+        self.by_filename = {c.filename: c for c in clips}
         self.verified = {c.filename: voice_stamp(root, c.filename) for c in clips}
 
         self.short = [c for c in clips if c.music_after is None]
@@ -145,6 +152,13 @@ class StationBreaks:
 
     def ready(self) -> bool:
         return all(any(self.available(c.filename) for c in group) for group in (self.short, self.music))
+
+    def permits_playing(self, segment: dict, tz) -> bool:
+        clip = self.by_filename.get(segment["audio_file"])
+        if not clip or (self.suspended and not clip.rotation.evergreen_notice):
+            return False
+        return clip.rotation.eligible(segment["channel"], segment["started_at"], tz,
+                                      segment["ends_at"] - segment["started_at"])
 
     def eligible(self, channel: str, now: float, tz):
         for clip in self.short + self.music:
@@ -222,7 +236,7 @@ def load_breaks(data_dir: Path | None, audio_dir: Path) -> StationBreaks | None:
             raise ValueError("Missing station break duration")
         if offset is not None and (type(offset) not in (int, float) or not 0 < offset < duration):
             raise ValueError("Station music needs a spoken introduction")
-        policy = (Rotation.parse(row) if doc["version"] == 2
+        policy = (Rotation.parse(row, rendered=True) if doc["version"] == 2
                   else Rotation("original" if offset is not None else "bumper"))
         if (policy.kind == "original") != (offset is not None):
             raise ValueError("Only an introduced original may contain music")

@@ -1244,10 +1244,16 @@ class RadioStore:
             "SELECT max(slot) FROM station_plays WHERE channel=?", (channel,),
         ).fetchone()[0]
 
+    def reserved_seconds(self, channel: str) -> float:
+        return self.db.execute(
+            "SELECT coalesce(sum(duration), 0) FROM segments WHERE channel=? AND status=?",
+            (channel, SegmentStatus.QUEUED.value),
+        ).fetchone()[0]
+
     def recent_timed_clips(self, channel: str, since: float) -> set[str]:
         return {r[0] for r in self.db.execute(
             """SELECT s.audio_file FROM station_plays p JOIN segments s ON s.id=p.segment_id
-                 WHERE p.channel=? AND p.slot>?""", (channel, since),
+                 WHERE p.channel=? AND p.slot IS NOT NULL AND s.started_at>?""", (channel, since),
         )}
 
     def record_station_play(self, seg: dict, category: str, slot: float | None, expires: float | None):

@@ -1771,7 +1771,7 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
         for row in ({"kind": "ad"}, {"kind": "ad", "minute": 30}, {"kind": "news"},
                     {**payload, "ends_at": "2027-01-01T00:00:00"}, {**payload, "minute": False},
                     {**payload, "months": [0]}, {**payload, "months": []},
-                    {**payload, "channels": []}, {**payload, "channels": ["a/b"]}):
+                    {**payload, "channels": []}, {**payload, "channels": ["a/b"]}, {**payload, "channel": "main"}):
             with self.assertRaises(ValueError):
                 Rotation.parse(row)
 
@@ -1813,6 +1813,53 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotEqual(self.store.current_segment("main")["title"], "Campaign")
         self.assertEqual(len(self.store.playlist("main", now=self.now)), 2)
         self.assertEqual(self.store.recent_timed_clips("main", self.now - 3600), {"station-campaign.mp3"})
+
+    async def test_timed_insert_leaves_room_for_the_complete_requested_track(self):
+        self.now = _kst_ts(17, 53) + 38
+        self._add_breaks()
+        spot = StationClip("Ad", "Ad", "station-ad.mp3", 9, None,
+                           Rotation("ad", (6,), ("cinema",), self.now, self.now + 86400, 55))
+        (self.store.audio_dir / spot.filename).write_bytes(b"ID3AD")
+        self.air.breaks = StationBreaks(self.store.audio_dir, self.air.breaks.short + self.air.breaks.music + [spot])
+        await self.air.speak(actor="host-b", text="A theme", track_id=self.track["id"], consent=True)
+        self.now += 6
+        await self.air.tick(self.now)
+        req = self.store.add_listener_request(
+            channel="cinema", listener_name="L", query_text="OST", track_id=self.track["id"], now=self.now,
+        )
+        await self.air.speak(actor="host-b", text="One last request", consent=True,
+                             track_id=self.track["id"], request_id=req["id"])
+        self.now += 185
+        await self.air.tick(self.now)
+        self.assertEqual(self.store.current_segment("cinema")["text"], "One last request")
+        self.now += 6
+        await self.air.tick(self.now)
+        self.assertEqual(self.store.current_segment("cinema")["duration"], 185)
+        self.assertIsNone(self.store.last_station_slot("cinema"))
+
+    async def test_replaced_calendar_revokes_a_playing_campaign_on_both_public_paths(self):
+        self.now = _kst_ts(16, 30)
+        self._with_campaign()
+        await self.air.tick(self.now)
+        playing = self.store.current_segment("main")
+        self.assertEqual(playing["title"], "Campaign")
+        self.now += 2
+        self._add_breaks()
+        self.assertFalse(self.air.public_on_air("main")["playing"])
+        self.assertNotIn(playing["id"], [s["id"] for s in self.air.playing_now()])
+        await self.air.tick(self.now)
+        self.assertEqual(self.store.get_segment(playing["id"])["ends_at"], self.now)
+        self.assertEqual(self.store.current_segment("main")["speaker"], "station")
+        self.assertNotEqual(self.store.current_segment("main")["title"], "Campaign")
+
+    async def test_repeat_limit_begins_at_actual_onset_even_for_a_late_campaign(self):
+        self.now = _kst_ts(16, 37)
+        self._with_campaign()
+        await self.air.tick(self.now)
+        self.assertEqual(self.store.current_segment("main")["title"], "Campaign")
+        self.now = _kst_ts(20, 30)
+        await self.air.tick(self.now)
+        self.assertNotEqual(self.store.current_segment("main")["title"], "Campaign")
 
     async def test_calendar_reload_holds_timed_media_on_error_and_restores_on_valid_publication(self):
         from worker import reload_station_breaks

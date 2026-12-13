@@ -263,6 +263,35 @@ let delete_rule ~base_path ~id () =
   result
 ;;
 
+(* Remove every standing Always Allowed rule owned by [keeper_name] in one
+   atomic store write, preserving other Keepers' rules and every application
+   receipt so a retained delivery cannot resurrect deleted permission.
+   When the Keeper owns no rules (or the store file is absent), nothing is
+   written and no Gate change event is emitted. *)
+let delete_rules_for_keeper ~base_path ~keeper_name () =
+  let result =
+    with_rules_write_lock (fun () ->
+      match load_rule_store_unlocked ~base_path () with
+      | Error _ as error -> error
+      | Ok store ->
+        let removed, kept =
+          List.partition
+            (fun (rule : approval_rule) -> String.equal rule.keeper_name keeper_name)
+            store.rules
+        in
+        (match removed with
+         | [] -> Ok []
+         | _ :: _ ->
+           (match save_rule_store_unlocked ~base_path { store with rules = kept } with
+            | Ok () -> Ok removed
+            | Error _ as error -> error)))
+  in
+  (match result with
+   | Ok (_ :: _) -> Keeper_gate_broadcast.approval_rules_changed ~base_path
+   | Ok [] | Error _ -> ());
+  result
+;;
+
 let find_matching_rule
       ~base_path
       ~keeper_name

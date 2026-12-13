@@ -196,6 +196,40 @@ let retire_scope t ~keeper ~provider_id ~local_delete =
       else entry) t.entries;
     Fun.protect ~finally:(fun () -> notify_changed t ~keeper) local_delete)
 
+let retire_keeper t ~keeper ~local_delete =
+  with_lock t (fun () ->
+    let changed = ref false in
+    let next_admitted = t.admitted + 1 in
+    t.scopes <-
+      List.map
+        (fun (((scope_keeper, _provider_id) as key), state) ->
+          if String.equal scope_keeper keeper then (
+            changed := true;
+            key,
+              { latest_start = next_admitted
+              ; epoch = ref ()
+              ; credential_revision = ref ()
+              ; catalog_revision = ref ()
+              })
+          else key, state)
+        t.scopes;
+    t.entries <-
+      List.map
+        (fun (entry : entry) ->
+          if String.equal entry.keeper keeper then
+            match entry.status with
+            | Awaiting_consent _ | Callback_admitted ->
+              changed := true;
+              { entry with in_flight = None; status = Superseded }
+            | Completed _ | Failed | Credential_publication_incomplete _ | Expired
+            | Superseded -> entry
+          else entry)
+        t.entries;
+    if !changed then t.admitted <- next_admitted;
+    Fun.protect
+      ~finally:(fun () -> if !changed then notify_changed t ~keeper)
+      local_delete)
+
 let expire ~now entry = match entry.status with
   | Awaiting_consent deadline when deadline <= now ->
       {entry with in_flight=None; status=Expired}

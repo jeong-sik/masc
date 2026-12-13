@@ -368,7 +368,11 @@ let keeper_artifact_path config keeper_name artifact =
       (Keeper_board_attention_partition.ledger_path
          ~base_path:config.Workspace.base_path
          ~keeper_name)
-  | Keeper_path_store_artifact _ | Keeper_tool_approval_artifact | Agent_artifact_bundle _ -> None
+  | Keeper_path_store_artifact _
+  | Keeper_tool_approval_artifact
+  | Keeper_approval_rules_artifact
+  | Keeper_identity_and_secrets_artifact
+  | Agent_artifact_bundle _ -> None
 ;;
 
 let keeper_playground_paths config keeper_name =
@@ -453,6 +457,85 @@ let revoke_tool_approval_override config keeper_name =
         rows
     in
     if stored || live then revoke () else Ok ()
+;;
+
+(* Every Keeper's exact Always Allowed rules share [gate/always-allowed.json].
+   Remove only this Keeper's rules, keeping other Keepers' rules and every
+   application receipt intact. An unreadable store stops the purge, because a
+   rule inside it would keep authorizing a same-name successor. *)
+let purge_keeper_approval_rules config keeper_name =
+  let base_path = config.Workspace.base_path in
+  match Keeper_approval_queue_rules.delete_rules_for_keeper ~base_path ~keeper_name () with
+  | Error error ->
+    Error (Keeper_approval_queue_rules_types.rule_store_error_to_string error)
+  | Ok removed ->
+    List.iter
+      (fun (rule : Keeper_approval_queue_rules_types.approval_rule) ->
+         let receipt =
+           Keeper_approval.Audit.record_rule_deleted
+             ~base_path
+             ~deleted_by:keeper_purge_actor
+             rule
+         in
+         (match receipt.Keeper_approval.Audit.write_result with
+          | Ok () -> ()
+          | Error failure ->
+            Log.Keeper.warn
+              "dashboard Keeper purge removed Always Allowed rule without an audit record: keeper=%s rule=%s detail=%s"
+              keeper_name
+              rule.id
+              failure.Keeper_approval.Audit.detail);
+         (match receipt.Keeper_approval.Audit.cleanup_failure with
+          | None -> ()
+          | Some failure ->
+            Log.Keeper.warn
+              "dashboard Keeper purge audit cleanup failed after removing Always Allowed rule: keeper=%s rule=%s detail=%s"
+              keeper_name
+              rule.id
+              failure.Keeper_approval.Audit.detail))
+      removed;
+    if removed <> []
+    then
+      Log.Keeper.info
+        "dashboard Keeper purge removed %d Always Allowed rule(s): keeper=%s"
+        (List.length removed)
+        keeper_name;
+    Ok ()
+;;
+
+(* Attached external-service catalogs, OAuth client bindings, and the
+   workspace-scoped secret directory form one credential/tool pair: leaving
+   either side lets a same-name successor inherit external credentials or see
+   tools it cannot authenticate. Retiring the Keeper's OAuth pending scopes
+   holds the per-workspace publication lock across the local removals so no
+   in-flight callback, token renewal, or catalog refresh can land behind them.
+   Provider-side RFC 7009 token revocation is intentionally not attempted here
+   because artifact purge has no clock and performs no network I/O. *)
+let purge_keeper_identity_and_secrets config keeper_name =
+  let base_path = config.Workspace.base_path in
+  let catalogs_dir = Keeper_identity_tools.catalogs_dir ~base_path ~keeper_name in
+  let clients_dir = Keeper_identity_tools.clients_dir ~base_path ~keeper_name in
+  let secret_paths =
+    match Keeper_secret_projection.keeper_secret_purge_target ~base_path ~keeper_name with
+    | Keeper_secret_projection.Workspace_keeper_root path -> [ path ]
+    | Keeper_secret_projection.Shared_base_scope ->
+      Log.Keeper.info
+        "dashboard Keeper purge preserved shared base secret scope: keeper=%s"
+        keeper_name;
+      []
+    | Keeper_secret_projection.External_secret_dir { root; env_key } ->
+      Log.Keeper.info
+        "dashboard Keeper purge preserved external secret root (not workspace-scoped): keeper=%s env=%s path=%s"
+        keeper_name
+        env_key
+        root;
+      []
+  in
+  let paths = secret_paths @ [ clients_dir; catalogs_dir ] in
+  Keeper_oauth_pending.retire_keeper
+    (Keeper_oauth_pending.for_base_path base_path)
+    ~keeper:keeper_name
+    ~local_delete:(fun () -> remove_paths_strict paths)
 ;;
 
 let purge_keeper_root_logs config keeper_name =
@@ -572,6 +655,9 @@ let log_keeper_endpoint_outcome ~keeper_name claim removal =
 ;;
 
 let purge_keeper_artifacts config ~keeper_name ~remove_configuration context =
+  match validate_keeper_agent_alias keeper_name with
+  | Error _ as error -> error
+  | Ok keeper_name ->
   let open Keeper_shutdown_types in
   (* The Librarian lane is the server's and outlives the Keeper, so a unit for
      this Keeper may still be running whichever operation asks for the purge
@@ -677,6 +763,14 @@ let purge_keeper_artifacts config ~keeper_name ~remove_configuration context =
         (match revoke_tool_approval_override config keeper_name with
          | Error _ as error -> error
          | Ok () -> remove rest)
+      | Keeper_approval_rules_artifact :: rest ->
+        (match purge_keeper_approval_rules config keeper_name with
+         | Error _ as error -> error
+         | Ok () -> remove rest)
+      | Keeper_identity_and_secrets_artifact :: rest ->
+        (match purge_keeper_identity_and_secrets config keeper_name with
+         | Error _ as error -> error
+         | Ok () -> remove rest)
       | (( Keeper_metrics_store_artifact
          | Keeper_runtime_directory_artifact
          | Keeper_memory_current_artifact
@@ -717,7 +811,11 @@ let purge_keeper_artifacts config ~keeper_name ~remove_configuration context =
             | Keeper_chat_store_artifact
             | Keeper_board_attention_candidates_artifact
             | Keeper_board_attention_partitions_artifact
-            | Keeper_path_store_artifact _ | Keeper_tool_approval_artifact | Agent_artifact_bundle _ -> ());
+            | Keeper_path_store_artifact _
+            | Keeper_tool_approval_artifact
+            | Keeper_approval_rules_artifact
+            | Keeper_identity_and_secrets_artifact
+            | Agent_artifact_bundle _ -> ());
            (match (match artifact with
              | Keeper_configuration_artifact ->
                Runtime.with_manifest_config_lock ~manifest_path:path
@@ -739,7 +837,12 @@ let purge_keeper_artifacts config ~keeper_name ~remove_configuration context =
              | Keeper_memory_events_artifact | Keeper_playground_bundles_artifact
              | Keeper_runtime_configuration_artifact
              | Keeper_board_attention_candidates_artifact
-             | Keeper_board_attention_partitions_artifact | Keeper_path_store_artifact _ | Keeper_tool_approval_artifact | Agent_artifact_bundle _ -> remove_path_strict path) with
+             | Keeper_board_attention_partitions_artifact
+             | Keeper_path_store_artifact _
+             | Keeper_tool_approval_artifact
+             | Keeper_approval_rules_artifact
+             | Keeper_identity_and_secrets_artifact
+             | Agent_artifact_bundle _ -> remove_path_strict path) with
             | Error _ as error -> error
             | Ok outcome ->
               (match artifact with
@@ -765,7 +868,11 @@ let purge_keeper_artifacts config ~keeper_name ~remove_configuration context =
                | Keeper_chat_store_artifact
                | Keeper_board_attention_candidates_artifact
                | Keeper_board_attention_partitions_artifact
-               | Keeper_path_store_artifact _ | Keeper_tool_approval_artifact | Agent_artifact_bundle _ -> ());
+               | Keeper_path_store_artifact _
+               | Keeper_tool_approval_artifact
+               | Keeper_approval_rules_artifact
+               | Keeper_identity_and_secrets_artifact
+               | Agent_artifact_bundle _ -> ());
               Log.Keeper.debug
                 "dashboard Keeper purge artifact: keeper=%s path=%s outcome=%s"
                 keeper_name

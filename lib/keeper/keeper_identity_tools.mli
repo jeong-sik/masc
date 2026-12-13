@@ -67,6 +67,14 @@ val identity_dir : base_path:string -> string
 (** [<base_path>/.masc/identity]: operator apps, the clients logins used, tool
     catalogs and detach receipts all live under it. *)
 
+val catalogs_dir : base_path:string -> keeper_name:string -> string
+(** [<base_path>/.masc/identity/catalogs/<keeper>]: every written tool catalog
+    for this Keeper lives inside it. *)
+
+val clients_dir : base_path:string -> keeper_name:string -> string
+(** [<base_path>/.masc/identity/clients/<keeper>]: every recorded OAuth client
+    binding for this Keeper lives inside it. *)
+
 val client_binding_path :
   base_path:string -> keeper_name:string -> provider_id:string -> string
 (** Where the client a Keeper's login used is recorded

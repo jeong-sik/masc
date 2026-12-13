@@ -79,6 +79,8 @@ type dashboard_purge_artifact =
   | Keeper_board_attention_partitions_artifact
   | Keeper_path_store_artifact of keeper_path_store
   | Keeper_tool_approval_artifact
+  | Keeper_approval_rules_artifact
+  | Keeper_identity_and_secrets_artifact
   | Agent_artifact_bundle of string list
 
 type completion_receipt =
@@ -655,6 +657,15 @@ let dashboard_purge_artifact_plan ~keeper_name context =
     (* Turns read the tool approval stance by Keeper name. Left behind, a
        successor of a Keeper that ran without approval runs without it too. *)
   ; Keeper_tool_approval_artifact
+    (* Exact Always Allowed rules in gate/always-allowed.json match by Keeper
+       name, operation, and request fingerprint. Left behind, a same-name
+       successor passes the Gate without approval. *)
+  ; Keeper_approval_rules_artifact
+    (* Attached external-service tool catalogs, OAuth client bindings, and the
+       workspace-scoped secret directory form one credential/tool pair. Leaving
+       both lets a same-name successor inherit the external services; leaving
+       only one leaves offered tools that fail to authenticate. *)
+  ; Keeper_identity_and_secrets_artifact
   ; Agent_artifact_bundle agent_aliases
     (* The official-client owner homes (Antigravity keeper HOME plus its
        prepare lock) are

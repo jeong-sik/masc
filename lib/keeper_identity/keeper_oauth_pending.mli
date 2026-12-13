@@ -70,7 +70,8 @@ val install_change_observer : (base_path:string -> keeper:string -> unit) -> uni
 (** Called with the table's [base_path] and the Keeper whose attempts a status
     reader would now see differently: {!remember} held a new attempt,
     {!take} admitted a callback, {!finish} recorded an outcome,
-    {!publish_credentials} was interrupted, or {!retire_scope} ran. It gets
+    {!publish_credentials} was interrupted, or {!retire_scope}/{!retire_keeper}
+    ran. It gets
     no provider, state, verifier, code or URL. Expiry is a deadline, not a
     change, and is not reported; a read, a refused start, a repeated
     callback and a finish nobody admitted change nothing and are not
@@ -90,6 +91,16 @@ val retire_scope :
     this function. All publication/deletion callbacks must be short local I/O,
     must not call back into this owner and must not perform network operations.
     This registry does not coordinate separate processes or undo remote effects. *)
+
+val retire_keeper :
+  t -> keeper:string ->
+  local_delete:(unit -> ('a, string) result) -> ('a, string) result
+(** Retire every provider scope and in-flight/admitted login owned by [keeper]
+    before running [local_delete], serialized under this workspace's
+    publication lock. Borrowed attachments, pending starts, and admitted
+    callbacks for [keeper] are invalidated even if [local_delete] fails; scopes
+    and entries belonging to other Keepers are untouched. Fires the change
+    observer once when any scope or entry for [keeper] was retired. *)
 
 type admission
 (** Where one start request stands among the starts this table has admitted.

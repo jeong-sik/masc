@@ -16,6 +16,11 @@ type secret_scope =
   | Shared_secret
   | Keeper_secret
 
+type keeper_secret_purge_target =
+  | Workspace_keeper_root of string
+  | Shared_base_scope
+  | External_secret_dir of { root : string; env_key : string }
+
 type loaded_secret_root =
   { info : secret_root_info
   ; configured : bool
@@ -35,20 +40,38 @@ let trim_env_opt key =
 
 let secrets_dirname = "secrets"
 
+let workspace_secret_root ~base_path ~keeper_dir =
+  Filename.concat
+    (Filename.concat (Common.masc_dir_from_base_path ~base_path) secrets_dirname)
+    keeper_dir
+;;
+
 let secret_root_info_of_dir ~base_path ~keeper_dir =
   match trim_env_opt Env_config_core.secret_dir_env_key with
   | Some root ->
     { root = Filename.concat root keeper_dir; source = Env_config_core.secret_dir_env_key }
   | None ->
-    { root =
-        Filename.concat
-          (Filename.concat (Common.masc_dir_from_base_path ~base_path) secrets_dirname)
-          keeper_dir
+    { root = workspace_secret_root ~base_path ~keeper_dir
     ; source = "workspace_masc_secrets"
     }
 ;;
 
 let keeper_secret_dir keeper_name = Workspace_utils.safe_filename keeper_name
+
+let keeper_secret_purge_target ~base_path ~keeper_name =
+  let keeper_dir = keeper_secret_dir keeper_name in
+  if String.equal keeper_dir base_secret_scope
+  then Shared_base_scope
+  else (
+    match trim_env_opt Env_config_core.secret_dir_env_key with
+    | Some root ->
+      External_secret_dir
+        { root = Filename.concat root keeper_dir
+        ; env_key = Env_config_core.secret_dir_env_key
+        }
+    | None ->
+      Workspace_keeper_root (workspace_secret_root ~base_path ~keeper_dir))
+;;
 
 let secret_root_info ~base_path ~keeper_name =
   secret_root_info_of_dir ~base_path ~keeper_dir:(keeper_secret_dir keeper_name)

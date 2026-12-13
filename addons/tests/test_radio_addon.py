@@ -246,6 +246,72 @@ class ModelAndConfigTests(unittest.TestCase):
                 store.close()
 
 
+class RadioStoreLookupTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.store = RadioStore(Path(tmp.name) / "state")
+        self.addCleanup(self.store.close)
+
+    def test_playout_identity_retains_only_the_last_insertion_after_drain(self):
+        store = self.store
+        self.assertEqual(store.playout_identity("main"), [])
+        for sid, ts in (("on-air", 10), ("b", 20), ("a", 20)):
+            store.enqueue_segment(seg_id=sid, kind=SegmentKind.VOICE, duration=5, now=ts)
+        store.start_segment("on-air", 15)
+        # The last insertion is already queued, so it must appear exactly once.
+        active = [("on-air", "playing", 15, 20), ("a", "queued", None, None), ("b", "queued", None, None)]
+        self.assertEqual(store.playout_identity("main"), active)
+
+        # A cancelled insertion still invalidates the old revision, even after
+        # a clock correction and a newer insertion on a different channel.
+        store.enqueue_segment(seg_id="late", kind=SegmentKind.VOICE, duration=5, now=1)
+        store.finish_segment("late", SegmentStatus.CANCELLED, now=2)
+        store.enqueue_segment(channel="cinema", kind=SegmentKind.VOICE, duration=5, now=30)
+        last = [("late", "cancelled", None, 2)]
+        self.assertEqual(store.playout_identity("main"), last + active)
+        store.finish_segment("on-air", now=20)
+        store.cancel_queued("main")
+        self.assertEqual(store.playout_identity("main"), last)
+
+    def test_recent_track_ids_include_cutoff_and_all_pending_tracks_on_one_channel(self):
+        store = self.store
+        for tid in ("song0000001", "song0000002", "song0000003", "song0000004", "song0000005"):
+            store.upsert_track(track_id=tid, source=TrackSource.YOUTUBE, artist="Test", title=tid, seconds=60)
+
+        def enqueue(tid, channel="main"):
+            return store.enqueue_segment(
+                channel=channel, kind=SegmentKind.TRACK, track_id=tid, duration=60, now=1,
+            )["id"]
+
+        for tid, ts in (("song0000001", 99), ("song0000002", 100)):
+            sid = enqueue(tid)
+            store.start_segment(sid, ts)
+            store.finish_segment(sid, now=ts + 60)
+        store.start_segment(enqueue("song0000003"), 50)
+        enqueue("song0000002")  # Also in recent history.
+        enqueue("song0000004")
+        enqueue("song0000005", "cinema")
+        enqueue(None)  # Missing track reference.
+        self.assertEqual(store.recently_played_track_ids("main", hours=1, now=3700),
+                         {"song0000002", "song0000003", "song0000004"})
+        store.cancel_queued("main")
+        self.assertEqual(store.recently_played_track_ids("main", hours=1, now=3701), {"song0000003"})
+
+    def test_unstarted_skip_appears_in_history_but_does_not_replace_handover(self):
+        store = self.store
+        store.enqueue_segment(seg_id="voice", kind=SegmentKind.VOICE, duration=5,
+                              text="Goodnight", speaker="host-a", now=10)
+        store.start_segment("voice", 20)
+        store.finish_segment("voice", now=25)
+        store.enqueue_segment(seg_id="skip", kind=SegmentKind.VOICE, duration=5, now=30)
+        store.finish_segment("skip", SegmentStatus.SKIPPED, now=31)
+        store.enqueue_segment(seg_id="next", kind=SegmentKind.VOICE, duration=5, now=32)
+        self.assertEqual([s["id"] for s in store.recent_segments("main")], ["skip", "voice"])
+        self.assertIsNone(store.previous_show_handover("main", 20))
+        self.assertEqual(store.previous_show_handover("main", 40)["closing_words"], "Goodnight")
+
+
 class StoreAndVoiceSecurityTests(unittest.TestCase):
     def test_explicit_transaction_rollback_and_multi_channel_unique_playing(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -303,21 +369,33 @@ class StoreAndVoiceSecurityTests(unittest.TestCase):
             store = RadioStore(Path(tmp) / "state")
             try:
                 active_mp3 = store.audio_dir / "active.mp3"
+                playing_mp3 = store.audio_dir / "playing.mp3"
                 stale_mp3 = store.audio_dir / "stale.mp3"
                 active_mp3.write_bytes(b"active")
+                playing_mp3.write_bytes(b"playing")
                 stale_mp3.write_bytes(b"stale")
                 old_ts = 1000.0
                 os.utime(active_mp3, (old_ts, old_ts))
+                os.utime(playing_mp3, (old_ts, old_ts))
                 os.utime(stale_mp3, (old_ts, old_ts))
 
                 store.enqueue_segment(
                     channel="main", kind=SegmentKind.VOICE, duration=10.0,
                     audio_file="active.mp3", now=old_ts,
                 )
+                playing = store.enqueue_segment(
+                    channel="cinema", kind=SegmentKind.VOICE, duration=10.0,
+                    audio_file="playing.mp3", now=old_ts,
+                )
+                store.start_segment(playing["id"], 9995.0)
                 removed = store.retire_expired_audio(max_age_seconds=3600, now=10000.0)
                 self.assertEqual(removed, 1)
                 self.assertTrue(active_mp3.exists())
+                self.assertTrue(playing_mp3.exists())
                 self.assertFalse(stale_mp3.exists())
+                store.finish_segment(playing["id"], now=10005.0)
+                store.cancel_queued("main")
+                self.assertEqual(store.retire_expired_audio(max_age_seconds=3600, now=10010.0), 2)
             finally:
                 store.close()
 

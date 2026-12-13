@@ -208,34 +208,83 @@ let replay buffer =
   | Yojson.End_of_input -> raise (Yojson.Json_error "Blank input data")
 ;;
 
-(* Yojson reads the structure, keys and non-string scalars. Each lexer
-   owns a copy of exactly the slice. Its positions are relative to [off],
-   while the string scanner uses absolute positions bounded by [limit]. *)
+(* Skip the lexer's repeated punctuation and whitespace calls on compact
+   objects and arrays. Yojson still owns whitespace, comments, non-string
+   scalars and unquoted field names. A non-matching separator asks the
+   ordinary reader to decide the result from the original slice. *)
+module Reader = struct
+  type t =
+    { text : string
+    ; off : int
+    ; limit : int
+    ; state : Yojson.lexer_state
+    ; lexer : Lexing.lexbuf
+    }
+
+  exception Replay
+
+  let peek t =
+    let i = t.off + t.lexer.lex_curr_pos in
+    if i >= t.limit then raise_notrace Replay;
+    t.text.[i]
+  ;;
+
+  let token t =
+    match peek t with
+    | ' ' | '\t' | '\r' | '\n' | '/' ->
+      Yojson.Safe.read_space t.state t.lexer;
+      peek t
+    | c -> c
+  ;;
+
+  let advance t = t.lexer.lex_curr_pos <- t.lexer.lex_curr_pos + 1
+  let quoted t = read_string t.text t.off t.limit t.state t.lexer
+
+  let rec value t : Yojson.Safe.t =
+    match token t with
+    | '"' -> `String (quoted t)
+    | '{' ->
+      advance t;
+      if token t = '}' then (advance t; `Assoc []) else fields t []
+    | '[' ->
+      advance t;
+      if token t = ']' then (advance t; `List []) else items t []
+    | _ -> Yojson.Safe.read_t t.state t.lexer
+
+  and items t rev =
+    let rev = value t :: rev in
+    match token t with
+    | ']' -> advance t; `List (List.rev rev)
+    | ',' -> advance t; items t rev
+    | _ -> raise_notrace Replay
+
+  and fields t rev =
+    let name = if token t = '"' then quoted t else Yojson.Safe.read_ident t.state t.lexer in
+    if token t <> ':' then raise_notrace Replay;
+    advance t;
+    let rev = (name, value t) :: rev in
+    match token t with
+    | '}' -> advance t; `Assoc (List.rev rev)
+    | ',' -> advance t; fields t rev
+    | _ -> raise_notrace Replay
+  ;;
+end
+
+(* Each lexer owns a copy of exactly the slice. Its positions are relative
+   to [off], while the string scanner uses absolute positions. *)
 let from_substring s ~off ~len =
   if off < 0 || len < 0 || off > String.length s - len then
     invalid_arg "Compact_json.from_substring";
-  let limit = off + len in
-  let rec read_value state (lexer : Lexing.lexbuf) : Yojson.Safe.t =
-    let i = off + lexer.lex_curr_pos in
-    if i >= limit then Yojson.Safe.read_t state lexer
-    else
-      match s.[i] with
-      | '"' -> `String (read_string s off limit state lexer)
-      | '{' -> `Assoc (List.rev (Yojson.Safe.read_fields read_field [] state lexer))
-      | '[' -> `List (Yojson.Safe.read_list read_value state lexer)
-      | _ -> Yojson.Safe.read_t state lexer
-  and read_field acc name state lexer = (name, read_value state lexer) :: acc in
   let buffer = Bytes.create len in
   String.blit s off buffer 0 len;
   let lexer = lexer_for buffer in
   (* A valid prefix is insufficient. Use the ordinary reader for trailing
      input and replay failures from the start for exact diagnostics.
-     The field and list callbacks add stack frames. Unwind them before
+     The compact reader has its own stack frames. Unwind them before
      trying the ordinary reader once, with its own nesting capacity. *)
   let state = Yojson.init_lexer () in
   match
-    Yojson.Safe.read_space state lexer;
-    let json = read_value state lexer in
+    let json = Reader.value { text = s; off; limit = off + len; state; lexer } in
     if lexer.lex_curr_pos < len then Yojson.Safe.read_space state lexer;
     json
   with
@@ -243,7 +292,7 @@ let from_substring s ~off ~len =
   | exception Stack_overflow ->
     Yojson.Safe.from_string
       (if off = 0 && len = String.length s then s else String.sub s off len)
-  | _ | exception (Yojson.End_of_input | Yojson.Json_error _ | Failure _) ->
+  | _ | exception (Reader.Replay | Yojson.End_of_input | Yojson.Json_error _ | Failure _) ->
     (* A diagnostic may quote an earlier, already unescaped string. *)
     String.blit s off buffer 0 len;
     replay buffer

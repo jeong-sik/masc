@@ -2210,7 +2210,7 @@ let test_the_shipped_loopback_providers_declare_it () =
     (fun id ->
       check Alcotest.bool (id ^ " names the loopback callback") true
         (callback id = Keeper_oauth_provider.Loopback_callback))
-    [ "airtable"; "algolia"; "apify"; "asana"; "atlassian"; "betterstack"; "braze"
+    [ "airtable"; "algolia"; "apify"; "atlassian"; "betterstack"; "braze"
     ; "canva"; "circleci"; "datadog"; "flagsmith"; "incidentio"
     ; "make"; "mintlify"; "mixpanel"; "monday"; "netlify"; "posthog"; "prisma"
     ; "prismic"; "ramp"; "rootly"; "rudderstack"; "shortcut"; "square"
@@ -2221,7 +2221,9 @@ let test_the_shipped_loopback_providers_declare_it () =
         (callback id = Keeper_oauth_provider.Https_callback))
     [ "calendly"; "slack" ];
   check Alcotest.bool "linear keeps the server's callback" true
-    (callback "linear" = Keeper_oauth_provider.Server_callback)
+    (callback "linear" = Keeper_oauth_provider.Server_callback);
+  check Alcotest.bool "asana v2 uses the server's callback" true
+    (callback "asana" = Keeper_oauth_provider.Server_callback)
 
 let test_the_id_has_to_be_one_path_component () =
   (* [t] is private and the client store joins the id onto a directory

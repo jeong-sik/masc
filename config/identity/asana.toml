@@ -1,27 +1,22 @@
-# Asana's remote MCP server.
+# Asana's remote MCP server (v2).
 #
-# Only the server is named. Where its metadata lives, its endpoints and the
-# scopes it publishes all come from the server itself, so none of that can go
-# stale here.
+# Asana MCP v2 requires an operator-created "MCP app" in the Asana Developer
+# Console (https://app.asana.com/0/my-apps), then entering its Client ID and
+# Client Secret in the dashboard Keeper Identity panel ('앱 설정') or via
+# POST /api/v1/keepers/oauth/client (leave scopes blank so masc sends the
+# published "default" scope).
 #
-# Measured 2026-08-27: this one publishes its protected-resource document at
-# the origin while serving MCP below it, so the URL RFC 9728 3 computes
-# misses it and the location comes from the 401's WWW-Authenticate header
-# instead. The authorization server it names offers S256 and a registration
-# endpoint, and accepts a client that authenticates with nothing. It names one scope.
+# Measured 2026-12-13: https://mcp.asana.com/v2/mcp answers 401 with
+# WWW-Authenticate naming https://mcp.asana.com/.well-known/oauth-protected-resource/v2;
+# its authorization server (https://app.asana.com) offers S256 PKCE and RFC 7009
+# revocation, publishes scope "default", requires client_secret_post or
+# client_secret_basic, and does not offer dynamic client registration.
+# Asana Developer Console MCP apps accept both loopback and public https://
+# redirect URIs, so no callback override is declared here (Server_callback).
 
 id = "asana"
 label = "Asana"
-mcp_url = "https://mcp.asana.com/mcp"
-
-# Measured 2026-11-02: registration refuses a redirect URI on a public https
-# host and accepts the RFC 8252 loopback form,
-# http://127.0.0.1:<port>/api/v1/keepers/oauth/callback. With the loopback
-# client the authorize step goes on to consent, while an unregistered
-# loopback URI is refused there. So a login here names the loopback
-# callback, and the browser that consents has to reach this server on
-# 127.0.0.1.
-callback = "loopback"
+mcp_url = "https://mcp.asana.com/v2/mcp"
 
 access_token_env = "ASANA_ACCESS_TOKEN"
 expires_at_env = "ASANA_ACCESS_TOKEN_EXPIRES_AT"

@@ -264,7 +264,7 @@ let test_clearing_an_app_removes_old_secret_and_scopes () =
    server bound where a browser cannot reach it as 127.0.0.1 gets an error
    rather than a callback that lands nowhere. *)
 let test_each_provider_names_the_callback_it_accepts () =
-  let asana = provider_or_fail "asana"
+  let canva = provider_or_fail "canva"
   and linear = provider_or_fail "linear"
   and slack = provider_or_fail "slack"
   and calendly = provider_or_fail "calendly" in
@@ -286,8 +286,8 @@ let test_each_provider_names_the_callback_it_accepts () =
           with_env "MASC_HOST" host (fun () ->
             check
               (Alcotest.result Alcotest.string Alcotest.pass)
-              ("asana with the server bound on " ^ host) expected
-              (Oauth.redirect_uri_for asana)))
+              ("canva with the server bound on " ^ host) expected
+              (Oauth.redirect_uri_for canva)))
         [ "0.0.0.0", Ok loopback
         ; "::", Ok loopback
         ; "127.0.0.1", Ok loopback
@@ -307,8 +307,8 @@ let test_each_provider_names_the_callback_it_accepts () =
               rows
           | _ -> Alcotest.fail "the listing is not a list"
         in
-        check Alcotest.bool "asana's row names its loopback callback" true
-          (Option.bind (row "asana") (List.assoc_opt "callback")
+        check Alcotest.bool "canva's row names its loopback callback" true
+          (Option.bind (row "canva") (List.assoc_opt "callback")
            = Some (`Assoc [ "kind", `String "loopback"; "url", `String loopback ]));
         check Alcotest.bool "slack's row names its https callback" true
           (Option.bind (row "slack") (List.assoc_opt "callback")
@@ -361,7 +361,7 @@ let test_server_callback_falls_back_to_loopback_zero_config () =
 
 let test_request_authority_keeps_local_callbacks_local () =
   let linear = provider_or_fail "linear"
-  and asana = provider_or_fail "asana"
+  and canva = provider_or_fail "canva"
   and slack = provider_or_fail "slack"
   and calendly = provider_or_fail "calendly" in
   let local_authority =
@@ -408,7 +408,7 @@ let test_request_authority_keeps_local_callbacks_local () =
         check (Alcotest.result Alcotest.string Alcotest.pass)
           "local request keeps loopback callback for Loopback_callback"
           (Ok local_cb)
-          (Oauth.redirect_uri_for ~request_authority:local_authority asana);
+          (Oauth.redirect_uri_for ~request_authority:local_authority canva);
         check (Alcotest.result Alcotest.string Alcotest.pass)
           "local request uses configured https base URL for slack"
           (Ok public_cb)
@@ -436,7 +436,7 @@ let test_request_authority_keeps_local_callbacks_local () =
         check (Alcotest.result Alcotest.string Alcotest.pass)
           "public request still uses loopback for Loopback_callback"
           (Ok local_cb)
-          (Oauth.redirect_uri_for ~request_authority:public_authority asana))));
+          (Oauth.redirect_uri_for ~request_authority:public_authority canva))));
   without_env "MASC_HTTP_BASE_URL" (fun () ->
     with_env "MASC_HOST" "127.0.0.1" (fun () ->
       with_env "MASC_HTTP_PORT" "55137" (fun () ->

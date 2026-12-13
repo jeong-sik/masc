@@ -676,7 +676,7 @@ let test_a_login_names_the_callback_its_provider_accepts () =
   let local_request_cb = "http://127.0.0.1:8935/api/v1/keepers/oauth/callback" in
   let public = "https://masc.example.org/api/v1/keepers/oauth/callback" in
   let local_authority = loopback_request_authority () in
-  check string "asana authorizes with the loopback callback" loopback (authorize_redirect "asana");
+  check string "canva authorizes with the loopback callback" loopback (authorize_redirect "canva");
   check string "linear authorizes with the base URL callback without request authority" public
     (authorize_redirect "linear");
   check string "linear authorizes with the local request callback when started locally"

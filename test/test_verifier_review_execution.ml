@@ -778,6 +778,40 @@ let test_reference_bindings_are_strict () = with_fixture (fun _ _ base_path _ or
       match X.observe ~base_path ~original progress with
       | Error _ -> () | Ok _ -> Alcotest.fail "invalid execution binding was accepted") variants)
 
+let test_corrupt_reference_binding_diagnoses_repair_required () =
+  with_fixture (fun _ _ base_path store original current ->
+    let fact =
+      X.capture ~original ~runtime_id:model_id
+        ~execution:(Types_core.Native_execution { call_id = "fixture-call" })
+      |> get
+    in
+    let invalid =
+      match fact with
+      | `Assoc fields ->
+        `Assoc (("schema", `String "unknown") :: List.remove_assoc "schema" fields)
+      | _ -> Alcotest.fail "capture must be an object"
+    in
+    current := O.advance ~store !current (P.Execution_observed (Waiting invalid)) |> owner;
+    (match X.observe ~base_path ~original (O.progress !current) with
+     | Error _ -> ()
+     | Ok _ -> Alcotest.fail "X.observe must still reject invalid execution bindings");
+    (match W.diagnose_pending ~base_path !current with
+     | W.Pending_repair_required _ -> ()
+     | Pending_observation_unavailable detail ->
+       Alcotest.failf
+         "corrupt reference binding was misclassified as transient unavailability: %s"
+         detail
+     | Pending_awaiting | Pending_no_verdict | Pending_verdict ->
+       Alcotest.fail "corrupt reference binding did not diagnose as repair required");
+    match reread ~base_path ~store with
+    | Error (W.Execution_repair_required _) -> ()
+    | Error (W.Persistence_unavailable detail) ->
+      Alcotest.failf
+        "corrupt reference binding returned Persistence_unavailable instead of Execution_repair_required: %s"
+        detail
+    | Ok _ | Error _ ->
+      Alcotest.fail "corrupt reference binding did not return Execution_repair_required")
+
 let test_pending_cannot_change_its_physical_workspace () = with_fixture (fun _ _ base_path store _ _ ->
   let touched=ref false in
   match W.run_attempt ~store ~verification_id ~attempt:0 ~installation_id ~package_id
@@ -1256,6 +1290,7 @@ let () =
     Alcotest.test_case "reviewer process ending before any report is reviewed again" `Quick test_reviewer_process_ending_before_any_report_is_reviewed_again;
     Alcotest.test_case "unreadable execution refusal is an error" `Quick test_unreadable_execution_refusal_is_an_error;
     Alcotest.test_case "unknown and malformed execution bindings are refused" `Quick test_reference_bindings_are_strict;
+    Alcotest.test_case "corrupt execution bindings diagnose as repair required instead of unavailable" `Quick test_corrupt_reference_binding_diagnoses_repair_required;
     Alcotest.test_case "pending original cannot change physical workspace" `Quick test_pending_cannot_change_its_physical_workspace;
     Alcotest.test_case "earlier open call cannot be hidden by a later verdict" `Quick test_earlier_open_call_prevents_later_verdict_recovery;
     Alcotest.test_case "a report under an earlier answer format is not read" `Quick test_report_under_an_earlier_answer_format_is_not_read;

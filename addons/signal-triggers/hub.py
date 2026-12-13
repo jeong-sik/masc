@@ -14,7 +14,7 @@ Supports two modes:
 from __future__ import annotations
 
 import argparse
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 import json
 import math
 import os
@@ -46,6 +46,7 @@ from watchers import (  # noqa: E402
 ENV_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 SAFE_ROUTE_ID_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 MAX_CONFIG_BYTES = 1_048_576
+# Each route reserves a worker and potentially an OS listener.
 MAX_HUB_ROUTES = 64
 
 ALL_SIGNAL_KINDS = (
@@ -153,8 +154,8 @@ def _parse_cron_pulse_arg(arg: str) -> tuple[Any | None, float | None]:
         interval = float(cleaned)
     except ValueError as exc:
         raise ValueError(f"cron_pulse arg must be a 5-field cron expression or interval seconds, got {arg!r}") from exc
-    if not math.isfinite(interval) or interval < 0.05:
-        raise ValueError(f"cron_pulse interval must be a finite number >= 0.05, got {arg!r}")
+    if not math.isfinite(interval) or interval < 1:
+        raise ValueError(f"cron_pulse interval must be a finite number >= 1, got {arg!r}")
     return None, interval
 
 
@@ -175,7 +176,7 @@ def _parse_serial_arg(arg: str) -> tuple[str, int]:
 
 def validate_route_spec(route: HubRouteSpec, *, label: str | None = None) -> None:
     prefix = f"{label}: " if label else f"route {route.id!r}: "
-    if not isinstance(route.id, str) or not SAFE_ROUTE_ID_RE.match(route.id):
+    if not isinstance(route.id, str) or not SAFE_ROUTE_ID_RE.fullmatch(route.id):
         raise ValueError(f"{prefix}id must match [A-Za-z0-9._-]+")
     if not isinstance(route.kind, str) or route.kind not in ALL_SIGNAL_KINDS:
         raise ValueError(f"{prefix}kind must be one of {ALL_SIGNAL_KINDS}, got {route.kind!r}")
@@ -183,12 +184,17 @@ def validate_route_spec(route: HubRouteSpec, *, label: str | None = None) -> Non
         raise ValueError(f"{prefix}url must be a non-empty http(s) URL")
     if not isinstance(route.protocol, str) or route.protocol not in _bridge.INBOUND_BRIDGE_PROTOCOLS:
         raise ValueError(f"{prefix}protocol must be one of {_bridge.INBOUND_BRIDGE_PROTOCOLS}")
-    if not isinstance(route.secret_env, str) or not ENV_NAME_RE.match(route.secret_env):
+    if not isinstance(route.secret_env, str) or not ENV_NAME_RE.fullmatch(route.secret_env):
         raise ValueError(f"{prefix}secret_env must be a valid env var name")
     if route.inbound_token_env is not None and (
-        not isinstance(route.inbound_token_env, str) or not ENV_NAME_RE.match(route.inbound_token_env)
+        not isinstance(route.inbound_token_env, str) or not ENV_NAME_RE.fullmatch(route.inbound_token_env)
     ):
         raise ValueError(f"{prefix}inbound_token_env must be a valid env var name or null")
+    for key in ("allow_remote_bind", "allow_unauthenticated_local"):
+        if not isinstance(getattr(route, key), bool):
+            raise ValueError(f"{prefix}{key} must be a boolean")
+    if not isinstance(route.arg, str):
+        raise ValueError(f"{prefix}arg must be a string")
     if route.interval_sec is not None:
         if (
             not isinstance(route.interval_sec, (int, float))
@@ -222,7 +228,7 @@ def validate_route_spec(route: HubRouteSpec, *, label: str | None = None) -> Non
     elif kind == "port_knock":
         _parse_port_knock_arg(arg, allow_remote=route.allow_remote_bind)
     elif kind == "mqtt":
-        parts = (arg or "127.0.0.1:1883 home/#").split()
+        parts = (arg.strip() or "127.0.0.1:1883 home/#").split()
         _bridge._parse_host_port(parts[0], allow_remote=True)
     elif kind == "sse":
         validate_http_poll_url(arg or "http://127.0.0.1:8080/events")
@@ -235,7 +241,9 @@ def validate_route_spec(route: HubRouteSpec, *, label: str | None = None) -> Non
             "call_poke": "127.0.0.1:9102",
             "midi": "127.0.0.1:5004",
         }
-        _bridge._parse_host_port(arg or defaults[kind], allow_remote=route.allow_remote_bind)
+        host, _ = _bridge._parse_host_port(arg or defaults[kind], allow_remote=route.allow_remote_bind)
+        if kind in ("websocket", "call_poke") and route.allow_unauthenticated_local and not _bridge._is_loopback_host(host):
+            raise ValueError(f"{prefix}allow_unauthenticated_local requires a loopback listener")
     elif kind == "net_presence":
         if arg and arg.lower() != "wifi" and ":" in arg:
             _bridge._parse_host_port(arg, allow_remote=True)
@@ -246,7 +254,7 @@ def parse_hub_config_text(raw_text: str) -> list[HubRouteSpec]:
         raise ValueError(f"Hub config exceeds {MAX_CONFIG_BYTES} bytes")
     parsed = strict_json_loads(raw_text)
     if isinstance(parsed, dict):
-        if "routes" not in parsed or not isinstance(parsed["routes"], list):
+        if set(parsed) != {"routes"} or not isinstance(parsed["routes"], list):
             raise ValueError("Hub config object must contain a 'routes' array")
         raw_routes = parsed["routes"]
     elif isinstance(parsed, list):
@@ -259,6 +267,7 @@ def parse_hub_config_text(raw_text: str) -> list[HubRouteSpec]:
     if len(raw_routes) > MAX_HUB_ROUTES:
         raise ValueError(f"Hub config cannot exceed {MAX_HUB_ROUTES} routes")
 
+    known_fields = {field.name for field in fields(HubRouteSpec)}
     seen_ids: set[str] = set()
     stdin_count = 0
     routes: list[HubRouteSpec] = []
@@ -270,8 +279,11 @@ def parse_hub_config_text(raw_text: str) -> list[HubRouteSpec]:
                 f"routes[{idx}]: plaintext 'secret'/'inbound_token' is forbidden in hub config; "
                 "use 'secret_env' (and 'inbound_token_env') to reference environment variables"
             )
+        unknown = item.keys() - known_fields
+        if unknown:
+            raise ValueError(f"routes[{idx}]: unknown fields {sorted(unknown)}")
         route_id = item.get("id")
-        if not isinstance(route_id, str) or not SAFE_ROUTE_ID_RE.match(route_id):
+        if not isinstance(route_id, str) or not SAFE_ROUTE_ID_RE.fullmatch(route_id):
             raise ValueError(f"routes[{idx}].id must match [A-Za-z0-9._-]+")
         if route_id in seen_ids:
             raise ValueError(f"Duplicate route id {route_id!r}")
@@ -304,27 +316,17 @@ def parse_hub_config_text(raw_text: str) -> list[HubRouteSpec]:
         if not isinstance(arg, str):
             raise ValueError(f"routes[{idx}].arg must be a string")
 
-        interval_sec = item.get("interval_sec")
-        if interval_sec is not None:
-            if (
-                not isinstance(interval_sec, (int, float))
-                or isinstance(interval_sec, bool)
-                or not math.isfinite(interval_sec)
-                or interval_sec < 0.05
-            ):
-                raise ValueError(f"routes[{idx}].interval_sec must be a finite number >= 0.05 or null")
-
         route = HubRouteSpec(
             id=route_id,
             kind=kind,
             url=url.strip(),
             protocol=protocol,
             secret_env=secret_env,
-            arg=arg.strip(),
+            arg=arg if kind == "stdin_pipe" else arg.strip(),
             inbound_token_env=inbound_token_env,
-            interval_sec=float(interval_sec) if interval_sec is not None else None,
-            allow_remote_bind=bool(item.get("allow_remote_bind", False)),
-            allow_unauthenticated_local=bool(item.get("allow_unauthenticated_local", False)),
+            interval_sec=item.get("interval_sec"),
+            allow_remote_bind=item.get("allow_remote_bind", False),
+            allow_unauthenticated_local=item.get("allow_unauthenticated_local", False),
         )
         validate_route_spec(route, label=f"routes[{idx}]")
         routes.append(route)
@@ -344,14 +346,11 @@ def resolve_route_secrets(
             )
         inbound_token: str | None = None
         if route.inbound_token_env is not None:
-            tok = env.get(route.inbound_token_env, "").strip()
-            if tok:
-                inbound_token = tok
+            inbound_token = env.get(route.inbound_token_env, "").strip()
+            if not inbound_token:
+                raise ValueError(f"Route {route.id!r} requires non-empty environment variable {route.inbound_token_env}")
         if route.kind in ("websocket", "call_poke") and inbound_token is None and not route.allow_unauthenticated_local:
-            hint = route.inbound_token_env or "MASC_SIGNAL_HTTP_TOKEN"
-            raise ValueError(
-                f"Route {route.id!r} ({route.kind}) requires {hint} env var (or allow_unauthenticated_local=true)"
-            )
+            raise ValueError(f"Route {route.id!r} ({route.kind}) requires inbound_token_env or an explicit local opt-out")
         resolved[route.id] = (secret, inbound_token)
     return resolved
 
@@ -362,15 +361,15 @@ def _make_route_emitters(
 ) -> tuple[Callable[[dict[str, Any]], None], Callable[[dict[str, Any]], None]]:
     def emit_checked(payload: dict[str, Any]) -> None:
         try:
-            status, body = sender.emit(payload)
+            status, _ = sender.emit(payload)
         except HTTPError as exc:
             code = exc.code
             exc.close()
             raise RuntimeError(f"MASC webhook rejected trigger with HTTP {code}") from None
-        sys.stderr.write(f"[signal-hub:{route_id}] delivered ({status}): {body[:160]}\n")
-        sys.stderr.flush()
-        if status >= 400:
+        if not 200 <= status < 300:
             raise RuntimeError(f"MASC webhook rejected trigger with HTTP {status}")
+        sys.stderr.write(f"[signal-hub:{route_id}] delivered ({status})\n")
+        sys.stderr.flush()
 
     def emit(payload: dict[str, Any]) -> None:
         try:
@@ -392,7 +391,7 @@ def _spawn_route(
     closers: list[Callable[[], None]],
     on_error: Callable[[str, BaseException], None],
 ) -> threading.Thread:
-    limiter = _bridge.TokenBucketRateLimiter(rate_per_sec=10.0, burst=20)
+    limiter = _bridge.TokenBucketRateLimiter()
     kind = route.kind
     arg = route.arg
 
@@ -497,9 +496,9 @@ def _spawn_route(
         return start_thread(lambda l=listener: l.serve(stop))
 
     if kind == "mqtt":
-        parts = (arg or "127.0.0.1:1883 home/#").split()
+        parts = (arg.strip() or "127.0.0.1:1883 home/#").split()
         broker = parts[0]
-        topics = parts[1:] or ["#"]
+        topics = parts[1:] or ["home/#"]
         return start_thread(
             lambda b=broker, t=topics: _bridge.run_mqtt_subscriber(
                 broker=b, topics=t, emit=emit, stop=stop, rate_limiter=limiter
@@ -510,7 +509,7 @@ def _spawn_route(
         sse_url = arg or "http://127.0.0.1:8080/events"
         return start_thread(
             lambda u=sse_url: _bridge.run_sse_subscriber(
-                url=u, emit=emit, stop=stop, rate_limiter=limiter
+                url=u, emit=emit, stop=stop, auth_token=inbound_token, rate_limiter=limiter
             )
         )
 
@@ -567,18 +566,20 @@ def _spawn_route(
             return start_thread(lambda s=sched: _bridge.run_cron_pulse_watcher(emit=emit, stop=stop, cron_schedule=s))
         return start_thread(lambda iv=interval: _bridge.run_cron_pulse_watcher(emit=emit, stop=stop, interval_sec=iv))
 
+    # These sources pull local observations synchronously. A rejected delivery
+    # must fail the route before its next row or snapshot can be consumed.
     if kind == "git_watch":
         iv = route.interval_sec if route.interval_sec is not None else 2.0
         return start_thread(
             lambda p=Path(arg or "."): run_git_watcher(
-                repo_path=p, emit=emit, stop=stop, interval_sec=iv, rate_limiter=limiter
+                repo_path=p, emit=emit_checked, stop=stop, interval_sec=iv
             )
         )
 
     if kind == "stdin_pipe":
         return start_thread(
             lambda pat=arg or None: run_stdin_pattern_watcher(
-                stream=sys.stdin, emit=emit, stop=stop, pattern=pat, rate_limiter=limiter
+                stream=sys.stdin, emit=emit_checked, stop=stop, pattern=pat
             )
         )
 
@@ -586,7 +587,7 @@ def _spawn_route(
         iv = route.interval_sec if route.interval_sec is not None else 30.0
         return start_thread(
             lambda u=arg: run_http_poll_watcher(
-                url=u, emit=emit, stop=stop, interval_sec=iv, rate_limiter=limiter
+                url=u, auth_token=inbound_token, emit=emit_checked, stop=stop, interval_sec=iv
             )
         )
 
@@ -594,7 +595,7 @@ def _spawn_route(
         iv = route.interval_sec if route.interval_sec is not None else 2.0
         return start_thread(
             lambda target=arg: run_process_watcher(
-                target_filter=target, emit=emit, stop=stop, interval_sec=iv, rate_limiter=limiter
+                target_filter=target, emit=emit_checked, stop=stop, interval_sec=iv
             )
         )
 
@@ -604,7 +605,7 @@ def _spawn_route(
         thresh = int(cleaned_arg) if _is_ascii_digits(cleaned_arg) and 1 <= int(cleaned_arg) <= 99 else 20
         return start_thread(
             lambda th=thresh: run_power_battery_watcher(
-                emit=emit, stop=stop, low_threshold=th, interval_sec=iv, rate_limiter=limiter
+                emit=emit_checked, stop=stop, low_threshold=th, interval_sec=iv
             )
         )
 
@@ -629,9 +630,12 @@ def run_hub_routes(
     def record_error(route_id: str, exc: BaseException) -> None:
         with err_lock:
             worker_errors.append((route_id, exc))
+        stop.set()
 
     try:
         for route in routes:
+            if stop.is_set():
+                break
             secret, inbound_token = secrets[route.id]
             sender = (
                 sender_factory(route, secret)
@@ -652,13 +656,15 @@ def run_hub_routes(
                 )
             )
         sys.stderr.flush()
-        while not stop.wait(0.2):
-            if all(not t.is_alive() for t in threads):
-                break
+        # A finite stdin route may reach EOF while other routes stay live.
+        # An exception signals the shared stop event from the failing worker.
+        for worker in threads:
+            worker.join()
     finally:
         stop.set()
-        for t in threads:
-            t.join(timeout=2.0)
+        for worker in threads:
+            if worker.is_alive():
+                worker.join()
         for closer in closers:
             try:
                 closer()

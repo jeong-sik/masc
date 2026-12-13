@@ -185,6 +185,76 @@ class SignalWatchersTest(unittest.TestCase):
         )
         self.assertEqual([e["event"] for e in evs], ["branch_changed", "commit_changed", "tags_changed"])
 
+    def test_hub_preserves_matched_lines_and_propagates_delivery_rejection(self) -> None:
+        route = HubRouteSpec("logs", "stdin_pipe", "http://localhost/hook", "masc_v1", "TEST_KEY", "event")
+        lines = [f"event {i}" for i in range(75)]
+        delivered: list[str] = []
+
+        class Receiver:
+            def __init__(self, status: int):
+                self.status = status
+
+            def emit(self, payload: dict) -> tuple[int, str]:
+                delivered.append(payload["line"])
+                return self.status, ""
+
+        def run(status: int) -> int:
+            stream = io.StringIO("\n".join(lines))
+            with patch.object(sys, "stdin", stream), patch.object(sys, "stderr", io.StringIO()):
+                return run_hub_routes(
+                    [route], env={"TEST_KEY": "test"}, stop=threading.Event(),
+                    sender_factory=lambda *_: Receiver(status),
+                )
+
+        self.assertEqual(run(202), 0)
+        self.assertEqual(delivered, lines)
+        delivered.clear()
+        self.assertEqual(run(503), 1)
+        self.assertEqual(delivered, lines[:1])
+
+    def test_one_failed_worker_stops_a_live_peer(self) -> None:
+        # A long-running sibling must observe shutdown even if no signal is sent.
+        stop = threading.Event()
+        peer_stopped = threading.Event()
+
+        def live_peer(*, stop: threading.Event, **_kwargs) -> None:
+            if stop.wait(timeout=2):
+                peer_stopped.set()
+
+        with tempfile.TemporaryDirectory() as tmp, patch("hub._bridge.run_cron_pulse_watcher", live_peer):
+            routes = [
+                HubRouteSpec("live", "cron_pulse", "http://localhost/hook", "masc_v1", "KEY", "5"),
+                HubRouteSpec("git", "git_watch", "http://localhost/hook", "masc_v1", "KEY", str(Path(tmp) / "missing")),
+            ]
+            self.assertEqual(run_hub_routes(routes, env={"KEY": "test"}, stop=stop), 1)
+        self.assertTrue(peer_stopped.is_set())
+
+    def test_stdin_stop_between_records_in_same_read(self) -> None:
+        read_fd, write_fd = os.pipe()
+        stop = threading.Event()
+        received: list[str] = []
+
+        def receive(row: dict) -> None:
+            received.append(row["line"])
+            stop.set()
+
+        with os.fdopen(write_fd, "wb") as out:
+            out.write(b"first\nsecond\nthird")
+        with os.fdopen(read_fd, "r") as stream:
+            run_stdin_pattern_watcher(stream=stream, emit=receive, stop=stop)
+        self.assertEqual(received, ["first"])
+
+    def test_manifest_preserves_regex_and_accepts_only_typed_options(self) -> None:
+        route = dict(id="logs", kind="stdin_pipe", url="http://localhost/hook", secret_env="KEY", arg=" ERROR ")
+        self.assertEqual(parse_hub_config_text(json.dumps([route]))[0].arg, " ERROR ")
+        for key in ("allow_remote_bind", "allow_unauthenticated_local"):
+            for bad in ("false", 1, None):
+                with self.subTest(field=key, value=bad), self.assertRaises(ValueError):
+                    parse_hub_config_text(json.dumps([{**route, key: bad}]))
+        for bad in ({"kind": "unknown"}, {"intervaL_sec": 2}, {"id": "logs\n"}):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                parse_hub_config_text(json.dumps([{**route, **bad}]))
+
     def test_stdin_pipe_regex_and_bounded_line_length(self) -> None:
         huge_line = "ERROR: " + ("x" * 200) + "\n"
         sample = io.StringIO(f"INFO boot\nWARN retry\n{huge_line}FATAL crash\n")
@@ -279,6 +349,14 @@ class SignalWatchersTest(unittest.TestCase):
             time.sleep(0.15)
             state["status"] = 200
             time.sleep(0.15)
+            prefix = b"x" * 300_000
+            state["body"] = prefix + b"1"
+            old = probe_http_endpoint(target_url)
+            state["body"] = prefix + b"2"
+            new = probe_http_endpoint(target_url)
+            self.assertEqual(new.body_sha256, hashlib.sha256(state["body"]).hexdigest())
+            self.assertEqual(new.body_bytes, len(state["body"]))
+            self.assertEqual(diff_http_state(target_url, old, new)[0]["event"], "content_changed")
         finally:
             stop.set()
             w_t.join(timeout=2.0)
@@ -457,6 +535,14 @@ class SignalWatchersTest(unittest.TestCase):
             os.symlink(outside, root / "ESCAPED")
             linux_state = parse_linux_power_supply(root)
             self.assertEqual(linux_state, PowerState(source="battery", percent=15, charging_status="discharging"))
+            usb = root / "usb"
+            usb.mkdir()
+            (usb / "type").write_text("USB_C\n")
+            (usb / "online").write_text("1\n")
+            (usb / "scope").write_text("Device\n")
+            self.assertEqual(parse_linux_power_supply(root).source, "battery")
+            (usb / "scope").write_text("System\n")
+            self.assertEqual(parse_linux_power_supply(root).source, "ac")
 
         # AC -> transient unknown (must not flap) -> Battery @ 18% triggers both power_source_changed and battery_low once;
         # staying at 17% does NOT spam battery_low; recovering to 26% resets hysteresis.

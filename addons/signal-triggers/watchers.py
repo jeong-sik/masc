@@ -39,7 +39,6 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 MAX_STDIN_LINE_BYTES = 65_536
 MAX_PATTERN_LEN = 512
-MAX_HTTP_BODY_BYTES = 262_144
 MAX_HTTP_REDIRECTS = 3
 MAX_TAG_LIST_IN_PAYLOAD = 50
 BATTERY_HYSTERESIS_PCT = 5
@@ -49,12 +48,6 @@ def _validate_positive_interval(value: float, minimum: float, label: str) -> flo
     if not isinstance(value, (int, float)) or isinstance(value, bool) or not math.isfinite(value) or value < minimum:
         raise ValueError(f"{label} must be a finite number >= {minimum}, got {value!r}")
     return float(value)
-
-
-def _check_rate_limit(rate_limiter: Any | None) -> bool:
-    if rate_limiter is None:
-        return True
-    return bool(rate_limiter.allow())
 
 
 def _has_control_newline(value: str) -> bool:
@@ -95,10 +88,14 @@ def probe_git_repo(repo_path: Path, timeout: float = 5.0) -> GitRepoState:
         raise ValueError(f"Not a git work tree: {resolved}")
 
     head_res = _run_git(resolved, ["rev-parse", "--verify", "-q", "HEAD"], timeout=timeout)
-    head = head_res.stdout.strip() if head_res.returncode == 0 and head_res.stdout.strip() else None
+    if head_res.returncode not in (0, 1):
+        raise RuntimeError(f"git rev-parse HEAD failed ({head_res.returncode})")
+    head = head_res.stdout.strip() if head_res.returncode == 0 else None
 
     branch_res = _run_git(resolved, ["symbolic-ref", "--short", "-q", "HEAD"], timeout=timeout)
-    branch = branch_res.stdout.strip() if branch_res.returncode == 0 and branch_res.stdout.strip() else None
+    if branch_res.returncode not in (0, 1):
+        raise RuntimeError(f"git symbolic-ref HEAD failed ({branch_res.returncode})")
+    branch = branch_res.stdout.strip() if branch_res.returncode == 0 else None
 
     tags_res = _run_git(resolved, ["tag", "--list"], timeout=timeout)
     if tags_res.returncode != 0:
@@ -151,33 +148,26 @@ def run_git_watcher(
     stop: threading.Event,
     interval_sec: float = 2.0,
     probe: Callable[[Path], GitRepoState] = probe_git_repo,
-    rate_limiter: Any | None = None,
 ) -> None:
     interval = _validate_positive_interval(interval_sec, 0.05, "interval_sec")
     resolved = repo_path.resolve(strict=True)
     if not resolved.is_dir():
         raise ValueError(f"git_watch path is not a directory: {repo_path}")
 
-    prev: GitRepoState | None = None
-    try:
-        prev = probe(resolved)
-    except Exception as exc:
-        sys.stderr.write(f"[signal-triggers] git_watch initial probe warning ({resolved}): {exc}\n")
-
+    # A route that cannot establish its baseline has not started.
+    prev = probe(resolved)
     while not stop.wait(interval):
         try:
             curr = probe(resolved)
         except Exception as exc:
             sys.stderr.write(f"[signal-triggers] git_watch probe error ({resolved}): {exc}\n")
             continue
-        if prev is None:
-            prev = curr
-            continue
         for ev in diff_git_state(prev, curr):
             ev["repo"] = resolved.name
             ev["observed_at"] = time.time()
-            if _check_rate_limit(rate_limiter):
-                emit(ev)
+            if stop.is_set():
+                return
+            emit(ev)
         prev = curr
 
 
@@ -244,7 +234,6 @@ def run_stdin_pattern_watcher(
     stop: threading.Event,
     pattern: str | None = None,
     max_line_chars: int = MAX_STDIN_LINE_BYTES,
-    rate_limiter: Any | None = None,
 ) -> None:
     if max_line_chars < 16 or max_line_chars > MAX_STDIN_LINE_BYTES:
         raise ValueError(f"max_line_chars must be within 16..{MAX_STDIN_LINE_BYTES}")
@@ -254,7 +243,7 @@ def run_stdin_pattern_watcher(
     def emit_line(text: str, truncated: bool) -> None:
         nonlocal line_num
         line_num += 1
-        if matcher(text) and _check_rate_limit(rate_limiter):
+        if not stop.is_set() and matcher(text):
             emit({
                 "trigger_kind": "stdin_pipe",
                 "transport": "stdin_pipe",
@@ -285,7 +274,7 @@ def run_stdin_pattern_watcher(
                 nonlocal buf, buf_len, discarding, truncated
                 pos = 0
                 total = len(chunk)
-                while pos < total:
+                while pos < total and not stop.is_set():
                     nl = chunk.find("\n", pos)
                     if discarding:
                         if nl == -1:
@@ -331,19 +320,13 @@ def run_stdin_pattern_watcher(
 
             try:
                 while not stop.is_set():
-                    try:
-                        ready = sel.select(timeout=0.25)
-                    except (OSError, ValueError):
-                        break
+                    ready = sel.select(timeout=0.25)
                     if not ready:
                         continue
                     try:
                         raw = os.read(fd, 4096)
                     except BlockingIOError:
                         continue
-                    except OSError as exc:
-                        sys.stderr.write(f"[signal-triggers] stdin_pipe read error: {exc}\n")
-                        break
                     if not raw:
                         tail = decoder.decode(b"", final=True)
                         if tail:
@@ -359,11 +342,7 @@ def run_stdin_pattern_watcher(
             return
 
     while not stop.is_set():
-        try:
-            text, is_truncated, eof = _read_bounded_line(stream, max_chars=max_line_chars, stop=stop)
-        except (UnicodeDecodeError, OSError) as exc:
-            sys.stderr.write(f"[signal-triggers] stdin_pipe read error: {exc}\n")
-            break
+        text, is_truncated, eof = _read_bounded_line(stream, max_chars=max_line_chars, stop=stop)
         if eof:
             break
         emit_line(text, is_truncated)
@@ -518,7 +497,6 @@ def probe_http_endpoint(
     url: str,
     *,
     timeout: float = 10.0,
-    max_body_bytes: int = MAX_HTTP_BODY_BYTES,
     auth_token: str | None = None,
 ) -> HttpPollState:
     safe_url = validate_http_poll_url(url)
@@ -529,31 +507,36 @@ def probe_http_endpoint(
     req = Request(safe_url, headers=headers, method="GET")
     opener = build_opener(_SafeHttpRedirectHandler)
     try:
+        deadline = time.monotonic() + timeout
         with opener.open(req, timeout=timeout) as resp:
-            raw = resp.read(max_body_bytes + 1)
-            capped = raw[:max_body_bytes]
-            digest = hashlib.sha256(capped).hexdigest()
+            # Hash the entire response, including a changing suffix on large feeds.
+            # read1 bounds memory and lets a streaming source hit the probe timeout.
+            digest = hashlib.sha256()
+            total = 0
+            while chunk := resp.read1(io.DEFAULT_BUFFER_SIZE):
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("HTTP response did not finish within the probe timeout")
+                digest.update(chunk)
+                total += len(chunk)
+            if resp.length:
+                raise http.client.IncompleteRead(b"", resp.length)
             status = int(getattr(resp, "status", 200))
             return HttpPollState(
                 ok=200 <= status < 400,
                 status=status,
-                body_sha256=digest,
-                body_bytes=len(capped),
+                body_sha256=digest.hexdigest(),
+                body_bytes=total,
                 etag=resp.headers.get("ETag"),
                 content_type=resp.headers.get("Content-Type"),
                 error=None,
             )
     except HTTPError as exc:
         try:
-            try:
-                err_body = exc.read(max_body_bytes)
-            except Exception:
-                err_body = b""
             return HttpPollState(
                 ok=False,
                 status=int(exc.code),
-                body_sha256=hashlib.sha256(err_body).hexdigest() if err_body else None,
-                body_bytes=len(err_body),
+                body_sha256=None,
+                body_bytes=0,
                 etag=exc.headers.get("ETag") if exc.headers else None,
                 content_type=exc.headers.get("Content-Type") if exc.headers else None,
                 error=f"HTTP {exc.code}",
@@ -610,7 +593,6 @@ def run_http_poll_watcher(
     timeout: float = 10.0,
     auth_token: str | None = None,
     probe: Callable[[str], HttpPollState] | None = None,
-    rate_limiter: Any | None = None,
 ) -> None:
     safe_url = validate_http_poll_url(url)
     safe_token = _validate_auth_token(auth_token)
@@ -634,8 +616,9 @@ def run_http_poll_watcher(
             continue
         for ev in diff_http_state(safe_url, prev, curr):
             ev["observed_at"] = time.time()
-            if _check_rate_limit(rate_limiter):
-                emit(ev)
+            if stop.is_set():
+                return
+            emit(ev)
         prev = curr
 
 
@@ -747,7 +730,6 @@ def run_process_watcher(
     stop: threading.Event,
     interval_sec: float = 2.0,
     probe: Callable[[str], dict[int, ProcessEntry]] = probe_processes,
-    rate_limiter: Any | None = None,
 ) -> None:
     cleaned = target_filter.strip()
     if not cleaned:
@@ -770,8 +752,9 @@ def run_process_watcher(
             continue
         for ev in diff_process_sets(cleaned, prev, curr):
             ev["observed_at"] = time.time()
-            if _check_rate_limit(rate_limiter):
-                emit(ev)
+            if stop.is_set():
+                return
+            emit(ev)
         prev = curr
 
 
@@ -853,17 +836,15 @@ def parse_linux_power_supply(root: Path = Path("/sys/class/power_supply")) -> Po
         if not resolved_entry.is_dir() or not resolved_entry.is_relative_to(allowed_base):
             continue
         supply_type = (_read_small_sysfs(resolved_entry / "type") or "").lower()
-        if supply_type == "mains":
+        if (_read_small_sysfs(resolved_entry / "scope") or "").lower() == "device":
+            continue  # Peripheral power does not describe the computer.
+        if supply_type in {"mains", "usb", "usb_c", "usb_pd", "usb_pd_drp", "usb_dcp", "usb_cdp", "wireless"}:
             online = _read_small_sysfs(resolved_entry / "online")
             if online == "1":
                 ac_online = True
             elif online == "0" and ac_online is None:
                 ac_online = False
         elif supply_type == "battery":
-            scope = (_read_small_sysfs(resolved_entry / "scope") or "").lower()
-            if scope == "device":
-                # Skip peripheral device batteries (e.g. Bluetooth mouse/keyboard).
-                continue
             cap = _read_small_sysfs(resolved_entry / "capacity")
             if cap is not None and cap.isascii() and cap.isdigit():
                 battery_pct = max(0, min(100, int(cap)))
@@ -875,7 +856,12 @@ def parse_linux_power_supply(root: Path = Path("/sys/class/power_supply")) -> Po
                     battery_status = "not_charging"
                 else:
                     battery_status = st
-    source = "ac" if ac_online is True else ("battery" if ac_online is False or battery_status == "discharging" else "unknown")
+    if ac_online or battery_status == "charging":
+        source = "ac"
+    elif ac_online is False or battery_status == "discharging":
+        source = "battery"
+    else:
+        source = "unknown"
     return PowerState(source=source, percent=battery_pct, charging_status=battery_status)
 
 
@@ -950,7 +936,6 @@ def run_power_battery_watcher(
     low_threshold: int | None = 20,
     interval_sec: float = 10.0,
     probe: Callable[[], PowerState] = probe_power_state,
-    rate_limiter: Any | None = None,
 ) -> None:
     if low_threshold is not None and (low_threshold < 1 or low_threshold > 99):
         raise ValueError(f"battery_below threshold must be within 1..99, got {low_threshold!r}")
@@ -990,6 +975,7 @@ def run_power_battery_watcher(
         events, low_alerted = diff_power_state(prev, curr, low_threshold=low_threshold, low_alerted=low_alerted)
         for ev in events:
             ev["observed_at"] = time.time()
-            if _check_rate_limit(rate_limiter):
-                emit(ev)
+            if stop.is_set():
+                return
+            emit(ev)
         prev = curr

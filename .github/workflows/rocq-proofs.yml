@@ -3,11 +3,8 @@ name: Rocq proofs and OCaml extraction
 # Verify Rocq (.v) proof suites under proofs/ and check byte-for-byte parity
 # with their committed OCaml extractions under lib/.
 #
-# This workflow is path-filtered and intentionally not a required check:
-# PRs that do not touch proofs or extracted *_laws.{ml,mli} modules pay zero
-# Coq/Rocq CI cost. Local runs and CI share proofs/verify.sh using the same
-# pinned Debian trixie Coq 8.20.1 + OCaml 5.3.0 base image digest so
-# extraction output is deterministic byte-for-byte.
+# This optional check runs on matching pull requests and manual dispatch.
+# The verifier uses the same pinned base image for local Docker runs and CI.
 on:
   workflow_dispatch: {}
   pull_request:
@@ -39,15 +36,15 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if [ ! -f proofs/verify.sh ]; then
-            proof_files="$(find proofs -type f -name '*.v' 2>/dev/null || true)"
-            law_files="$(find lib -type f \( -name '*_laws.ml' -o -name '*_laws.mli' \) 2>/dev/null || true)"
-            if [ -z "$proof_files" ] && [ -z "$law_files" ]; then
-              echo "No proofs/verify.sh and no Rocq proof/law files in this tree yet; nothing to verify."
-              exit 0
-            fi
-            echo "ERROR: proofs/verify.sh is missing while Rocq proof sources or extracted *_laws.{ml,mli} modules exist:" >&2
-            printf '%s\n%s\n' "$proof_files" "$law_files" | sed '/^$/d' >&2
-            exit 1
-          fi
-          bash proofs/verify.sh --with-tests
+          out="$RUNNER_TEMP/rocq"
+          mkdir -m 700 "$out"
+          bash proofs/verify.sh --with-tests --json >"$out/run.tmp"
+          jq -esf proofs/ci-report.jq "$out/run.tmp" >/dev/null
+          mv "$out/run.tmp" "$out/verified.json"
+
+      - name: Upload the verified Rocq report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rocq-verification-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/rocq/verified.json
+          if-no-files-found: error

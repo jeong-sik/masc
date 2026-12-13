@@ -38,8 +38,9 @@ extracted functions. A section parameter can be generalized by the compiler.
 An axiom record in any compiled unit fails the run. OCaml callers and operating
 system behavior require separate evidence.
 
-Use `bash proofs/verify.sh --with-tests` for the same verification
-and integration tests as the path-filtered Rocq workflow. The verifier uses regular
+Use `bash proofs/verify.sh --with-tests --json` for the same verification,
+integration tests and [report](../docs/guides/ROCQ-VERIFICATION.md) as the
+path-filtered Rocq workflow. The verifier uses regular
 files and directories under `proofs/` and `lib/`. The extraction unit writes its
 declared pair into the suite directory. Compiler startup files and ambient Python
 module paths are excluded from the run.

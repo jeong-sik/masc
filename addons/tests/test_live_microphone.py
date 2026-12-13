@@ -9,6 +9,7 @@ import sys
 import tempfile
 import tomllib
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 LIVE = ROOT / "addons/radio-live"
@@ -117,6 +118,153 @@ class LiveTests(unittest.TestCase):
         self.assertFalse(list(self.worker.mic.pages(self.now)))
         self.office.revoke(None, self.ticket, self.now)
         self.assertIsNone(self.worker.mic.active(self.now))
+
+    def replace_call(self, **changes):
+        current = {**self.request, **changes}
+        current.pop("ticket")
+        current["ticket"] = identity("live-mic-v1", current)
+        publish(self.folder / "microphone.json", current)
+        return current
+
+    def restart(self):
+        self.db.close()
+        self.db = self.enterContext(closing(connect(self.base / "office.db")))
+        self.office = Office(self.db, self.folder, self.office.guests)
+        self.worker = Worker(self.office, lambda: self.now)
+
+    def test_first_observed_at_deadline_cannot_reopen_after_rollback_or_restart(self):
+        self.open()
+        key = self.request["ticket"]
+        self.now = self.request["deadline"]
+        self.assertTrue(self.invoke(ACTOR, "speak", ticket=key, **self.story)["isError"])
+        self.restart()
+        self.now -= 20
+        self.assertIsNone(self.invoke(ACTOR, "desk")["structuredContent"]["microphone"])
+        self.assertFalse(list(self.worker.mic.pages(self.now)))
+        self.assertTrue(self.invoke(ACTOR, "speak", ticket=key, **self.story)["isError"])
+        self.assertIsNone(self.worker.mic.answered(key))
+        self.assertIsNone(packet(response_path(self.folder, key)))
+
+    def test_focus_is_frozen_only_for_the_presenter_and_a_new_request_gets_the_edit(self):
+        self.office = Office(self.db, self.folder, {ACTOR: "디제이", "other": "다른 진행자"})
+        self.worker = Worker(self.office, lambda: self.now)
+        self.open()
+        self.office.note(None, START, "처음", self.now)
+        other = self.invoke("other", "desk")["structuredContent"]
+        self.assertFalse(other["bookings"])
+        self.assertIsNone(other["microphone"])
+        self.assertTrue(self.invoke("other", "booking", ticket=self.ticket)["isError"])
+        self.office.note(None, START, "첫 질문", self.now)
+        first = self.invoke(ACTOR, "desk")["structuredContent"]
+        self.assertEqual([r["ticket"] for r in first["bookings"]], [self.ticket])
+        self.assertEqual(first["microphone"]["focus"], "첫 질문")
+        self.office.note(None, START, "다음 질문", self.now)
+        self.restart()
+        self.assertEqual(self.invoke(ACTOR, "desk")["structuredContent"]["microphone"], first["microphone"])
+        new = self.replace_call(issued=self.now)
+        assigned = self.invoke(ACTOR, "desk")["structuredContent"]["microphone"]
+        self.assertEqual((assigned["ticket"], assigned["focus"]), (new["ticket"], "다음 질문"))
+        publish(self.folder / "microphone.json", self.request)
+        self.assertIsNone(self.invoke(ACTOR, "desk")["structuredContent"]["microphone"])
+
+    def test_a_missing_question_is_also_frozen(self):
+        self.open()
+        self.assertIsNone(self.invoke(ACTOR, "desk")["structuredContent"]["microphone"]["focus"])
+        self.office.note(None, START, "추가한 주제", self.now)
+        self.assertIsNone(self.invoke(ACTOR, "desk")["structuredContent"]["microphone"]["focus"])
+
+    def test_broken_microphone_leaves_invitations_readable_and_deliverable(self):
+        publish(self.folder / "microphone.json", {})
+        desk = self.invoke(ACTOR, "desk")["structuredContent"]
+        self.assertEqual(desk["microphone_status"], "unavailable")
+        self.assertEqual(desk["invitations"][0]["ticket"], self.ticket)
+        notice, = self.worker.mic.pages(self.now)
+        self.assertEqual((notice["kind"], notice["ticket"]), ("invitation", self.ticket))
+
+    def test_retries_use_normalized_speech_and_repair_only_the_current_answer(self):
+        self.open()
+        key = self.request["ticket"]
+        path = response_path(self.folder, key)
+        story = dict(self.story, story="  " + self.story["story"] + "  ",
+                     listen_for=" " + self.story["listen_for"] + " ")
+        receipt = self.invoke(ACTOR, "speak", ticket=key, **story)
+        self.assertFalse(receipt["isError"])
+        saved = packet(path)
+        self.assertEqual(saved["content"], self.story)
+        self.assertEqual(self.invoke(ACTOR, "speak", ticket=key, **story), receipt)
+        for wrong in ({}, dict(saved, content=dict(self.story, story="다른 내용")), None):
+            if wrong is None:
+                path.write_text("{")
+            else:
+                publish(path, wrong)
+            self.assertFalse(list(self.worker.mic.pages(self.now)))
+            self.assertEqual(packet(path), saved)
+        self.now = self.request["deadline"]
+        path.unlink()
+        for now in (self.now, self.now - 5):
+            self.now = now
+            replay = self.invoke(ACTOR, "speak", ticket=key, **story)["structuredContent"]
+            self.assertEqual((replay["state"], replay["submitted"]), ("recorded", saved["submitted"]))
+            self.assertFalse(path.exists())
+
+    def test_expiry_after_validation_or_recording_cannot_publish_late(self):
+        self.open()
+        key = self.request["ticket"]
+
+        def expire(call, value):
+            self.now = call["deadline"]
+
+        with patch("microphone.presentation", expire):
+            self.assertTrue(self.invoke(ACTOR, "speak", ticket=key, **self.story)["isError"])
+        self.assertIsNone(self.worker.mic.answered(key))
+        fresh = self.replace_call(issued=self.now, deadline=self.now + 90)
+        key = fresh["ticket"]
+        path = response_path(self.folder, key)
+
+        def during_read(file):
+            if file == path:
+                self.now = fresh["deadline"]
+            return packet(file)
+
+        with patch("microphone.packet", during_read):
+            result = self.invoke(ACTOR, "speak", ticket=key, **self.story)["structuredContent"]
+        self.assertEqual(result["state"], "recorded")
+        self.assertFalse(path.exists())
+
+    def test_revoke_after_recording_prevents_forwarding(self):
+        self.open()
+        key = self.request["ticket"]
+        forward = self.worker.mic.forward
+
+        def withdraw(row, now):
+            self.office.revoke(ACTOR, self.ticket, now)
+            return forward(row, now)
+
+        with patch.object(self.worker.mic, "forward", withdraw):
+            result = self.invoke(ACTOR, "speak", ticket=key, **self.story)["structuredContent"]
+        self.assertEqual(result["state"], "recorded")
+        self.assertFalse(response_path(self.folder, key).exists())
+        self.assertFalse(self.invoke(ACTOR, "desk")["structuredContent"]["bookings"])
+
+    def test_validate_spoken_words_after_song_substitution(self):
+        self.open()
+        story = dict(self.story, story="가" * 360 + " {song}", listen_for="나" * 175)
+        self.assertGreater(len(as_heard(self.request, story)[0]), 520)
+        bad = dict(self.request["context"]["songs"][0], title="https://example.invalid")
+        call = self.replace_call(context={"allow": ["play"], "songs": [bad]})
+        with self.assertRaises(ValueError):
+            as_heard(call, story)
+        self.assertTrue(self.invoke(ACTOR, "speak", ticket=call["ticket"], **story)["isError"])
+        self.assertIsNone(self.worker.mic.answered(call["ticket"]))
+
+    def test_request_id_remains_recoverable_across_the_hour(self):
+        offer = {"host": ACTOR, "indexes": [1], "request": "late-retry"}
+        receipt = self.invoke(None, "invite", **offer)["structuredContent"]["result"]
+        self.now += SLOT
+        retry = self.invoke(None, "invite", **offer)["structuredContent"]["result"]
+        self.assertEqual(retry, receipt)
+        self.assertEqual(self.invoke("fm-calendar", "booking", request="late-retry")["structuredContent"], receipt)
+        self.assertTrue(self.invoke(ACTOR, "booking", request="late-retry")["isError"])
 
     def test_install_without_importing_the_parent_repo(self):
         (self.base / ".masc/config").mkdir(parents=True)

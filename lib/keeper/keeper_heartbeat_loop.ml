@@ -530,7 +530,8 @@ exception Event_queue_cycle_failed of string
 (* A provider wait belongs to the dispatch that failed. The runtime snapshot
    includes same-named lane/binding edits, not only the assignment label.
    A fresh success can also release an observed path without a config edit.
-   Route-only waits with no stored rest retain their original deadline. *)
+   Route-only waits and K3 stated walk waits retain their deadline unless the
+   dispatch snapshot changes. *)
 let provider_wait_interrupt
       ~keeper_name ~dispatch_snapshot ~assignment_id ~deferred_runtime_lane ~basis =
   let walk_rest ~now =
@@ -543,7 +544,8 @@ let provider_wait_interrupt
       (Runtime.same_keeper_dispatch dispatch_snapshot
          (Runtime.keeper_dispatch_snapshot ~keeper_name))
     || (match basis with
-        | Keeper_turn_driver.Failure_response -> false
+        | Keeper_turn_driver.Failure_response
+        | Keeper_turn_driver.Stated_walk_wait -> false
         | Keeper_turn_driver.Observed_path_rest ->
           match walk_rest ~now with
           | Keeper_turn_driver.Walk_head_serving _ -> true

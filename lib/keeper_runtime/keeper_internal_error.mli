@@ -26,6 +26,11 @@ val terminal_effect_failed_kind : string
     local claim until its recovery is explicitly resolved. *)
 val official_client_recovery_required_kind : string
 
+(** Canonical wire kind when every candidate of a runtime walk is inside a
+    provider-stated wait and the walk ended without calling any provider
+    (RFC-provider-path-rest §6.1, K3). *)
+val provider_paths_waiting_kind : string
+
 (** Why the durable official-client session refuses a new local claim.
     This is distinct from the effect disposition of a provider attempt. *)
 type official_client_input_rejection =
@@ -221,6 +226,15 @@ and masc_internal_error =
       stage : gate_replay_repair_stage;
       detail : string;
     }
+  | Provider_paths_waiting of {
+      runtime_id : string;
+      release_at : float;
+    }
+      (** Every candidate in the walk is inside a provider-stated wait (429
+          Retry-After or dated quota reset), so no provider call was made
+          (RFC-provider-path-rest §6.1, K3). [runtime_id] names the candidate
+          whose stated release is earliest, and [release_at] is that time
+          (Unix seconds). *)
 
 val runtime_runner_execute_site : string
 
@@ -251,6 +265,7 @@ type wire_kind =
   | Wire_runtime_connection_closed
   | Wire_receipt_persistence_failed
   | Wire_gate_replay_repair_required
+  | Wire_provider_paths_waiting
 
 val wire_kind_of_masc_internal_error : masc_internal_error -> wire_kind
 val wire_kind_to_string : wire_kind -> string

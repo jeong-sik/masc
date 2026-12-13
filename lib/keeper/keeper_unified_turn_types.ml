@@ -236,7 +236,8 @@ let registry_failure_reason_of_internal_error ~detail = function
       | Keeper_internal_error.Host_stopped_turn _
       | Keeper_internal_error.Runtime_connection_closed _
       | Keeper_internal_error.Receipt_persistence_failed _
-      | Keeper_internal_error.Gate_replay_repair_required _ ->
+      | Keeper_internal_error.Gate_replay_repair_required _
+      | Keeper_internal_error.Provider_paths_waiting _ ->
     None
 ;;
 

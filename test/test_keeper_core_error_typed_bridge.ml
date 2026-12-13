@@ -709,6 +709,8 @@ let test_runtime_stops_round_trip_through_the_codec () =
     ; connection_closed
     ; KTD.Runtime_connection_closed
         { runtime_id = "claude_code"; detail = "exit 1"; turn_accepted = false }
+    ; KTD.Provider_paths_waiting
+        { runtime_id = "shared_a.test_model"; release_at = 1_700_000_300.5 }
     ]
 ;;
 
@@ -736,6 +738,15 @@ let test_the_codec_refuses_what_it_did_not_write () =
       )
     ; ( "missing detail"
       , {|{"kind":"runtime_connection_closed","runtime_id":"r","turn_accepted":true}|}
+      )
+    ; ( "provider_paths_waiting missing release_at"
+      , {|{"kind":"provider_paths_waiting","runtime_id":"r"}|}
+      )
+    ; ( "provider_paths_waiting string release_at"
+      , {|{"kind":"provider_paths_waiting","runtime_id":"r","release_at":"1700000300"}|}
+      )
+    ; ( "provider_paths_waiting extra field"
+      , {|{"kind":"provider_paths_waiting","runtime_id":"r","release_at":1700000300.0,"extra":1}|}
       )
     ]
 ;;

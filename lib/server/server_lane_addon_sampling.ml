@@ -71,7 +71,7 @@ let note_provider_failure ~started_at runtime error =
   | Retry_after_observed {retry_class=(Server_error | Network_transient | Connection_not_opened
                                        | Provider_timeout | Local_admission_timeout
                                        | Provider_capacity);_}
-  | Rotate_now _ | Exhausted_visible_alive _ ->
+  | Rotate_now _ | Exhausted_visible_alive _ | Wait_for_stated_release _ ->
       (* Like the shared one-shot walk, this call has no recurring Keeper
          recorder to retry a failed-attempt mark. Quota and rate-limit evidence
          still belong to the shared runtime cells; every answer clears them. *)

@@ -84,7 +84,8 @@ let of_failure ~raw_error err =
         | Keeper_turn_driver.Host_stopped_turn _
         | Keeper_turn_driver.Runtime_connection_closed _
         | Keeper_turn_driver.Receipt_persistence_failed _
-        | Keeper_turn_driver.Gate_replay_repair_required _ ) ->
+        | Keeper_turn_driver.Gate_replay_repair_required _
+        | Keeper_turn_driver.Provider_paths_waiting _ ) ->
       of_disposition
         ~source:"typed_error"
         (Keeper_turn_disposition.Provider_error

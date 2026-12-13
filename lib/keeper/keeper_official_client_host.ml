@@ -1729,7 +1729,8 @@ let masc_observation_sentence masc =
      | Keeper_internal_error.Provider_attempt_effect_fenced _
      | Keeper_internal_error.Tool_correction_lost _
      | Keeper_internal_error.Receipt_persistence_failed _
-     | Keeper_internal_error.Gate_replay_repair_required _ ->
+     | Keeper_internal_error.Gate_replay_repair_required _
+     | Keeper_internal_error.Provider_paths_waiting _ ->
        Keeper_internal_error.kind_of_masc_internal_error masc)
 ;;
 

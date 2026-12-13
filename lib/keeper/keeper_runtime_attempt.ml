@@ -145,7 +145,8 @@ let core_error_to_runtime_outcome err =
   | Some (Keeper_internal_error.Tool_correction_lost _)
   | Some (Keeper_internal_error.Host_stopped_turn _)
   | Some (Keeper_internal_error.Receipt_persistence_failed _)
-  | Some (Keeper_internal_error.Gate_replay_repair_required _) ->
+  | Some (Keeper_internal_error.Gate_replay_repair_required _)
+  | Some (Keeper_internal_error.Provider_paths_waiting _) ->
     (match err with
      | Agent_core.Error.Api api_err ->
        let http_err =

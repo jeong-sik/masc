@@ -6,7 +6,8 @@ let execution_boundary_of_turn_failure error =
       ( Keeper_internal_error.Incomplete_tool_transcript _
       | Keeper_internal_error.Official_client_recovery_required _
       | Keeper_internal_error.Gate_replay_repair_required _
-      | Keeper_internal_error.Receipt_persistence_failed _ ) ->
+      | Keeper_internal_error.Receipt_persistence_failed _
+      | Keeper_internal_error.Provider_paths_waiting _ ) ->
     (* These failures are produced by MASC, not by the provider turn:
        transcript validation, a durable session claim, host replay, or the
        execution-receipt write after the turn body succeeded. The shared

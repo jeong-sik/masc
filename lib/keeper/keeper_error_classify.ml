@@ -46,7 +46,8 @@ let is_transient_internal_runner_error (err : Agent_core.Error.t) : bool =
       | Keeper_turn_driver.Host_stopped_turn _
       | Keeper_turn_driver.Runtime_connection_closed _
       | Keeper_turn_driver.Receipt_persistence_failed _
-      | Keeper_turn_driver.Gate_replay_repair_required _ )
+      | Keeper_turn_driver.Gate_replay_repair_required _
+      | Keeper_turn_driver.Provider_paths_waiting _ )
   | None -> false
 
 (** {1 Typed retry classification} *)
@@ -253,7 +254,8 @@ let is_receipt_lost_error (err : Agent_core.Error.t) : bool =
   | Some (Keeper_internal_error.Tool_correction_lost _)
   | Some (Keeper_internal_error.Host_stopped_turn _)
   | Some (Keeper_internal_error.Runtime_connection_closed _)
-  | Some (Keeper_internal_error.Gate_replay_repair_required _) -> false
+  | Some (Keeper_internal_error.Gate_replay_repair_required _)
+  | Some (Keeper_internal_error.Provider_paths_waiting _) -> false
 
 let is_provider_timeout_error (err : Agent_core.Error.t) : bool =
   Keeper_provider_runtime_boundary.is_provider_timeout_error err
@@ -290,6 +292,7 @@ let is_auto_recoverable_runtime_exhausted_error (err : Agent_core.Error.t) : boo
   | Some (Keeper_turn_driver.Runtime_connection_closed _)
   | Some (Keeper_turn_driver.Receipt_persistence_failed _)
   | Some (Keeper_turn_driver.Gate_replay_repair_required _)
+  | Some (Keeper_turn_driver.Provider_paths_waiting _)
   | None ->
       false
 
@@ -317,7 +320,8 @@ let is_accept_no_usable_progress_error (err : Agent_core.Error.t) : bool =
       | Keeper_turn_driver.Host_stopped_turn _
       | Keeper_turn_driver.Runtime_connection_closed _
       | Keeper_turn_driver.Receipt_persistence_failed _
-      | Keeper_turn_driver.Gate_replay_repair_required _ )
+      | Keeper_turn_driver.Gate_replay_repair_required _
+      | Keeper_turn_driver.Provider_paths_waiting _ )
   | None ->
     false
 
@@ -417,7 +421,8 @@ let recoverable_runtime_failure_reason (err : Agent_core.Error.t) =
        the same answer. *)
     | Some (Keeper_turn_driver.Host_stopped_turn _)
     | Some (Keeper_turn_driver.Receipt_persistence_failed _)
-    | Some (Keeper_turn_driver.Gate_replay_repair_required _) ->
+    | Some (Keeper_turn_driver.Gate_replay_repair_required _)
+    | Some (Keeper_turn_driver.Provider_paths_waiting _) ->
         None
     | None ->
         (* Raw provider API errors that are not wrapped in a MASC internal
@@ -584,6 +589,7 @@ let should_warn_keeper_cycle_failed (err : Agent_core.Error.t) : bool =
   | Some (Keeper_turn_driver.Runtime_connection_closed _)
   | Some (Keeper_turn_driver.Receipt_persistence_failed _)
   | Some (Keeper_turn_driver.Gate_replay_repair_required _)
+  | Some (Keeper_turn_driver.Provider_paths_waiting _)
   | None ->
     false
 
@@ -642,5 +648,6 @@ let is_runtime_exhausted_error (err : Agent_core.Error.t) : bool =
   | Some (Keeper_turn_driver.Host_stopped_turn _)
   | Some (Keeper_turn_driver.Runtime_connection_closed _)
   | Some (Keeper_turn_driver.Receipt_persistence_failed _)
-  | Some (Keeper_turn_driver.Gate_replay_repair_required _) -> false
+  | Some (Keeper_turn_driver.Gate_replay_repair_required _)
+  | Some (Keeper_turn_driver.Provider_paths_waiting _) -> false
   | None -> false

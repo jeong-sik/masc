@@ -14,6 +14,9 @@
     - [Exhausted_visible_alive] — deterministic failure: mechanical retry or
       rotation cannot change the outcome. The keeper keeps running and exposes
       the typed terminal observation; it does not dispatch a second LLM call.
+    - [Wait_for_stated_release] — every candidate of the walk is inside a wait
+      its provider stated, so no call was made (RFC-provider-path-rest §6.1,
+      K3). Carries the earliest stated [release_at] and [waiting_on] candidate.
 
     Classification is typed-only: a quota error routes by its typed class.
     Divergence between this route and the legacy
@@ -239,6 +242,10 @@ type route =
       }
   | Rotate_now of { rotate : rotate_class }
   | Exhausted_visible_alive of { terminal : terminal_class }
+  | Wait_for_stated_release of
+      { release_at : float
+      ; waiting_on : string
+      }
 
 val route_of_error
   :  ?has_backup_candidates:bool
@@ -256,6 +263,7 @@ val route_of_error
     ([Provider_attempt_effect_fenced], [Tool_correction_lost]),
     [Runtime_connection_closed],
     [Official_client_recovery_required],
+    [Provider_paths_waiting],
     and a process-local MASC-carried [Accept_rejected] with no usable progress,
     an empty response shape, and [MaxTokens]. Those exact MASC-owned observations cross the live
     AGENT_CORE boundary and retain their typed routes there. Other accept
@@ -290,11 +298,12 @@ val path_rest_sec :
 
 val route_kind_label : route -> string
 (** Stable telemetry label: ["retry_after_observed" | "rotate_now" |
-    "exhausted_visible_alive"]. *)
+    "exhausted_visible_alive" | "wait_for_stated_release"]. *)
 
 val route_class_label : route -> string
 (** The route's class label ([retry_class_label] / [rotate_class_label] /
-    [terminal_class_label] respectively). *)
+    [terminal_class_label], or ["provider_paths_waiting"] for
+    [Wait_for_stated_release]). *)
 
 val response_observed : route -> bool
 (** Whether the provider answered the request that carried the turn's input,
@@ -313,6 +322,7 @@ val response_observed : route -> bool
     was entered, so the model had answered).
 
     [false]: every other [Retry_after_observed] class, every other rotation,
+    [Wait_for_stated_release] (no call was made),
     [Session_claim_refused], [Transcript_refused], every other unlisted
     terminal class, and the two
     effect fences with
@@ -349,7 +359,8 @@ val route_resumes_on_same_path : route -> bool
     [true]: [Rate_limited], [Provider_capacity], [Empty_completion] with
     [EndTurn], [MaxTokens], or [StopSequence], [Server_error],
     [Network_transient], [Connection_not_opened], [Provider_timeout],
-    [Local_admission_timeout], and
+    [Local_admission_timeout], [Wait_for_stated_release] (every candidate waits
+    for a provider-stated release time that passes with time), and
     [Hard_quota] with a usable reset hint (positive, not NaN). The
     empty-completion reasons resume a direct operation once so its saved tool
     results are not discarded; another resume still requires a newly saved

@@ -86,24 +86,55 @@ let rec retry_wait ~keeper_name ~dispatch_snapshot ~lane ~now ~observed =
       let* retry = rebase_retry ~keeper_name observed in
       Ok (retry, restored_lane retry)
     else Ok (observed, lane) in
-  let next_rest = Keeper_turn_driver.deferred_lane_rest ~keeper_name ~now next_lane in
-  match dispatch_changed, next_rest with
-  | false, Keeper_turn_driver.Walk_waits_until { release_at; _ }
-    when Option.fold ~none:false ~some:(fun saved -> Float.compare saved release_at >= 0)
-           retry.not_before ->
-    Ok Keeper_owner.Keep_retry_wait
-  | _, (Keeper_turn_driver.Walk_waits_until _ | Keeper_turn_driver.Walk_head_serving _) ->
-    (* Another request can extend the rest of the very same path. Keep
-       the checkpoint and persist the observed absolute release before
-       the owner considers the queued operation claimable. *)
-    let not_before = match next_rest with
-      | Keeper_turn_driver.Walk_waits_until {release_at; _} -> Some release_at
-      | Keeper_turn_driver.Walk_head_serving _ -> None in
+  let update_wait ~not_before =
     let* replacement = Semantic.runtime_retry ~not_before ~checkpoint:retry.checkpoint
       ~assignment_id:retry.assignment_id ~failed_runtime_id:retry.failed_runtime_id
       ~next_runtime_id:retry.next_runtime_id ~later_runtime_ids:retry.later_runtime_ids in
     Ok (Keeper_owner.Update_retry_wait {replacement;
       next_wait=retry_wait ~keeper_name ~dispatch_snapshot:current_snapshot ~lane:next_lane})
+  in
+  (* RFC-provider-path-rest §6.1 (K3): a narrowed walk whose every candidate
+     was inside a provider-stated wait holds its own [release_at] while the
+     dispatch snapshot is unchanged, even when a wider assignment sibling is
+     serving. Once [release_at] elapses (or the dispatch snapshot changes),
+     re-read the walk rest normally. *)
+  let stated_walk_release =
+    if dispatch_changed then None
+    else
+      match
+        Keeper_runtime_failure_route.route_of_error
+          ~boundary:Keeper_runtime_failure_route.Agent_core_execution
+          lane.Keeper_turn_driver.failure
+      with
+      | Keeper_runtime_failure_route.Wait_for_stated_release { release_at; waiting_on = _ }
+        when Float.compare now release_at < 0 ->
+        Some release_at
+      | Keeper_runtime_failure_route.Wait_for_stated_release _
+      | Keeper_runtime_failure_route.Retry_after_observed _
+      | Keeper_runtime_failure_route.Rotate_now _
+      | Keeper_runtime_failure_route.Exhausted_visible_alive _ -> None
+  in
+  match stated_walk_release with
+  | Some release_at ->
+    if Option.fold ~none:false ~some:(fun saved -> Float.compare saved release_at >= 0)
+         retry.not_before
+    then Ok Keeper_owner.Keep_retry_wait
+    else update_wait ~not_before:(Some release_at)
+  | None ->
+    let next_rest = Keeper_turn_driver.deferred_lane_rest ~keeper_name ~now next_lane in
+    match dispatch_changed, next_rest with
+    | false, Keeper_turn_driver.Walk_waits_until { release_at; _ }
+      when Option.fold ~none:false ~some:(fun saved -> Float.compare saved release_at >= 0)
+             retry.not_before ->
+      Ok Keeper_owner.Keep_retry_wait
+    | _, (Keeper_turn_driver.Walk_waits_until _ | Keeper_turn_driver.Walk_head_serving _) ->
+      (* Another request can extend the rest of the very same path. Keep
+         the checkpoint and persist the observed absolute release before
+         the owner considers the queued operation claimable. *)
+      let not_before = match next_rest with
+        | Keeper_turn_driver.Walk_waits_until {release_at; _} -> Some release_at
+        | Keeper_turn_driver.Walk_head_serving _ -> None in
+      update_wait ~not_before
 
 let load ~base_path ~keeper_name ~operation_id ~session_dir ~session_id =
   let* pending = Owner.direct_runtime_retry ~base_path ~keeper_name ~operation_id |> owner_result in

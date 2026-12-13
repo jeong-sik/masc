@@ -23,6 +23,7 @@ let terminal_effect_failed_kind = "terminal_effect_failed"
 let official_client_recovery_required_kind = "official_client_recovery_required"
 let host_stopped_turn_kind = "host_stopped_turn"
 let runtime_connection_closed_kind = "runtime_connection_closed"
+let provider_paths_waiting_kind = "provider_paths_waiting"
 
 (** Why the durable official-client session refuses a new local claim.
     This is distinct from the effect disposition of a provider attempt. *)
@@ -325,6 +326,10 @@ and masc_internal_error =
       stage : gate_replay_repair_stage;
       detail : string;
     }
+  | Provider_paths_waiting of {
+      runtime_id : string;
+      release_at : float;
+    }
 
 let masc_internal_error_prefix = "[masc_agent_core_error] "
 let runtime_runner_execute_site = "runtime_runner.execute"
@@ -493,6 +498,12 @@ and masc_internal_error_to_json = function
       ; "stage", `String (gate_replay_repair_stage_to_string stage)
       ; "detail", `String detail
       ]
+  | Provider_paths_waiting { runtime_id; release_at } ->
+    `Assoc
+      [ "kind", `String provider_paths_waiting_kind
+      ; "runtime_id", `String (runtime_id_to_string runtime_id)
+      ; "release_at", `Float release_at
+      ]
 
 let accept_rejection_summary_max_bytes = 180
 
@@ -618,6 +629,12 @@ let summary_of_masc_internal_error = function
          "Terminal tool effect failed (effect_disposition=%s): %s"
          (Tool_result.failure_effect_disposition_to_string effect_disposition)
          (Keeper_terminal_effect_detail.summary detail))
+  | Provider_paths_waiting { runtime_id; release_at } ->
+    Some
+      (Printf.sprintf
+         "All runtime candidates are waiting for a provider-stated release (earliest %.0f on %s); no provider call was made."
+         release_at
+         (nonempty_or_unknown runtime_id))
   (* [None] for the same reason the two fences below are [None], and it is the
      same reason for all four: a chat row's only carrier for the cause is its
      text, and [Keeper_agent_error.user_message_of_core_error] puts a summary
@@ -651,6 +668,7 @@ type wire_kind =
   | Wire_runtime_connection_closed
   | Wire_receipt_persistence_failed
   | Wire_gate_replay_repair_required
+  | Wire_provider_paths_waiting
 
 let wire_kind_of_masc_internal_error = function
   | Official_client_recovery_required _ -> Wire_official_client_recovery_required
@@ -668,6 +686,7 @@ let wire_kind_of_masc_internal_error = function
   | Runtime_connection_closed _ -> Wire_runtime_connection_closed
   | Receipt_persistence_failed _ -> Wire_receipt_persistence_failed
   | Gate_replay_repair_required _ -> Wire_gate_replay_repair_required
+  | Provider_paths_waiting _ -> Wire_provider_paths_waiting
 
 let wire_kind_to_string = function
   | Wire_official_client_recovery_required -> official_client_recovery_required_kind
@@ -685,6 +704,7 @@ let wire_kind_to_string = function
   | Wire_runtime_connection_closed -> runtime_connection_closed_kind
   | Wire_receipt_persistence_failed -> "receipt_persistence_failed"
   | Wire_gate_replay_repair_required -> "gate_replay_repair_required"
+  | Wire_provider_paths_waiting -> provider_paths_waiting_kind
 
 let kind_of_masc_internal_error error =
   wire_kind_to_string (wire_kind_of_masc_internal_error error)
@@ -730,7 +750,8 @@ let fenced_cause_empty_no_progress = function
       | Provider_attempt_effect_fenced _
       | Tool_correction_lost _
       | Receipt_persistence_failed _
-      | Gate_replay_repair_required _) -> None
+      | Gate_replay_repair_required _
+      | Provider_paths_waiting _) -> None
 ;;
 
 let fenced_attempt_summary = function
@@ -756,7 +777,8 @@ let fenced_attempt_summary = function
   | Host_stopped_turn _
   | Runtime_connection_closed _
   | Receipt_persistence_failed _
-  | Gate_replay_repair_required _ -> None
+  | Gate_replay_repair_required _
+  | Provider_paths_waiting _ -> None
 ;;
 
 let runtime_id_of_masc_internal_error = function
@@ -766,7 +788,8 @@ let runtime_id_of_masc_internal_error = function
   | Provider_attempt_effect_fenced { runtime_id; _ }
   | Tool_correction_lost { runtime_id; _ }
   | Host_stopped_turn { runtime_id; _ }
-  | Runtime_connection_closed { runtime_id; _ } ->
+  | Runtime_connection_closed { runtime_id; _ }
+  | Provider_paths_waiting { runtime_id; _ } ->
       let runtime_id = runtime_id_to_string runtime_id in
       if String.equal (String.trim runtime_id) "" then "unknown"
       else runtime_id
@@ -861,7 +884,8 @@ let accept_no_progress_retry_kind = function
   | Host_stopped_turn _
   | Runtime_connection_closed _
   | Receipt_persistence_failed _
-  | Gate_replay_repair_required _ ->
+  | Gate_replay_repair_required _
+  | Provider_paths_waiting _ ->
     None
 
 let accept_rejection_has_no_progress_retry_hint err =
@@ -1176,6 +1200,18 @@ and parse_masc_internal_error_json (json : Yojson.Safe.t) :
                    { approval_id; operation; stage; detail })
               (gate_replay_repair_stage_of_string stage)
           | _ -> None)
+      | Some (`String kind)
+        when String.equal kind provider_paths_waiting_kind
+             && exact_fields [ "kind"; "runtime_id"; "release_at" ] fields ->
+        (match
+           string_opt_of_assoc "runtime_id" json,
+           List.assoc_opt "release_at" fields
+         with
+         | Some runtime_id, Some (`Float release_at) when Float.is_finite release_at ->
+           Some (Provider_paths_waiting { runtime_id; release_at })
+         | Some runtime_id, Some (`Int release_at) ->
+           Some (Provider_paths_waiting { runtime_id; release_at = float_of_int release_at })
+         | _ -> None)
       | _ -> None)
   | _ -> None
 

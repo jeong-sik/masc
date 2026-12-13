@@ -214,7 +214,8 @@ let test_usage_limit_routes_to_hard_quota () =
       { retry_class = Keeper_runtime_failure_route.Hard_quota _; retry_after = None } -> ()
   | Keeper_runtime_failure_route.Retry_after_observed _
   | Keeper_runtime_failure_route.Rotate_now _
-  | Keeper_runtime_failure_route.Exhausted_visible_alive _ ->
+  | Keeper_runtime_failure_route.Exhausted_visible_alive _
+  | Keeper_runtime_failure_route.Wait_for_stated_release _ ->
     Alcotest.fail "usage limit did not route to hard quota"
 ;;
 

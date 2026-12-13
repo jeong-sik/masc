@@ -201,7 +201,12 @@ let test_a_stall_retries_at_the_interval_up_to_the_limit () =
          check (float 0.001) "the input runs again after the interval" (now +. 10.0) release_at;
          check string "the wait names the stalled runtime" "lane-a" waiting_on
        | Some
-           ( Loop.Wait_for_path_release { basis = Masc.Keeper_turn_driver.Observed_path_rest; _ }
+           ( Loop.Wait_for_path_release
+               { basis =
+                   ( Masc.Keeper_turn_driver.Observed_path_rest
+                   | Masc.Keeper_turn_driver.Stated_walk_wait )
+               ; _
+               }
            | Loop.Continue_on_deferred_lane _
            | Loop.Turn_stalled _ )
        | None -> fail (Printf.sprintf "stall %d did not wait the interval" attempt))
@@ -329,6 +334,8 @@ let test_every_failure_route_preserves_batch () =
   ; ( "tool correction lost without observation"
     , exhausted
         (KFR.Tool_correction_lost KFR.Fenced_observation_unavailable) )
+  ; ( "provider paths waiting"
+    , KFR.Wait_for_stated_release { release_at = now +. 60.0; waiting_on = "lane-a" } )
   ]
   |> List.iter (fun (label, route) ->
     assert_no_queue_action label (failed_outcome route);
@@ -393,6 +400,8 @@ let unobserved_failure_routes =
        resolution reaches this refusal; retiring its wake would leave the
        model never told of the rejection. *)
   ; "transcript refused", exhausted_route KFR.Transcript_refused
+  ; ( "provider paths waiting"
+    , KFR.Wait_for_stated_release { release_at = now +. 60.0; waiting_on = "lane-a" } )
     (* The lanes set this before any answer: claude-code on spawn, codex when
        the turn input could not be written. A continuation that fails this
        way must keep its wake, or the model never sees the replay. *)
@@ -502,18 +511,29 @@ let test_recorded_settlement_follows_the_batch_disposition () =
 (* A rested cycle sleeps until the release its rest names, with the same
    evidence basis; the heartbeat does not decide the wait again. *)
 let test_rested_cycle_waits_for_its_rest () =
-  match Loop.after_failure_of_cycle_outcome ~now (Some (rested_outcome (test_meta ()))) with
-  | Some
-      (Loop.Wait_for_path_release
-         { release_at; waiting_on; basis = Masc.Keeper_turn_driver.Failure_response }) ->
-    check (float 0.001) "the wait ends at the rest's release" 1060.0 release_at;
-    check string "the wait names the resting path" "lane-a" waiting_on
-  | Some
-      (Loop.Wait_for_path_release
-         { basis = Masc.Keeper_turn_driver.Observed_path_rest; release_at = _; waiting_on = _ }) ->
-    fail "the rest's evidence basis was replaced"
-  | Some (Loop.Continue_on_deferred_lane _ | Loop.Turn_stalled _) | None ->
-    fail "a rested cycle did not wait for its rest"
+  let check_basis expected_basis label =
+    let outcome =
+      Cycle.Rested
+        { meta = test_meta ()
+        ; rest =
+            { Masc.Keeper_turn_driver.release_at = 1060.0
+            ; waiting_on = "lane-a"
+            ; basis = expected_basis
+            }
+        ; deferred_runtime_lane = None
+        }
+    in
+    match Loop.after_failure_of_cycle_outcome ~now (Some outcome) with
+    | Some (Loop.Wait_for_path_release { release_at; waiting_on; basis }) ->
+      check (float 0.001) (label ^ ": the wait ends at the rest's release") 1060.0 release_at;
+      check string (label ^ ": the wait names the resting path") "lane-a" waiting_on;
+      check bool (label ^ ": the rest's evidence basis is preserved") true (basis = expected_basis)
+    | Some (Loop.Continue_on_deferred_lane _ | Loop.Turn_stalled _) | None ->
+      fail (label ^ ": a rested cycle did not wait for its rest")
+  in
+  check_basis Masc.Keeper_turn_driver.Failure_response "failure response";
+  check_basis Masc.Keeper_turn_driver.Observed_path_rest "observed path rest";
+  check_basis Masc.Keeper_turn_driver.Stated_walk_wait "stated walk wait"
 ;;
 
 let test_nonterminal_outcomes_preserve_batch () =

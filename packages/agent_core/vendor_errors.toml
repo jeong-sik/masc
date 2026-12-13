@@ -134,6 +134,7 @@ machine_wire_tokens = [
 http_codes = [
   "insufficient_quota",
   "billing_hard_limit_reached",
+  "billing_api_budget_exhausted",
   "contract_spend_limit_reached",
   "enforced_spend_limit_reached",
   "key_limit_exceeded",
@@ -145,6 +146,7 @@ http_codes = [
 http_types = [
   "insufficient_quota",
   "billing_error",
+  "billing_api_budget_exhausted",
   "quota_exceeded",
   "key_limit_exceeded",
   "usage_limit_exceeded",

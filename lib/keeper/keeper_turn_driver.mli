@@ -341,10 +341,16 @@ val assignment_next_dated_release : now:float -> string -> float option
     own: [None] while the head serves. An effect fence ends a turn as
     [Exhausted_visible_alive] even when its attempt was refused for a
     provider-stated quota, and the walk still holds that path's rest. *)
-type wait_basis = Failure_response | Observed_path_rest
-(** Whether a wait has only the failed response as evidence, or a path rest
-    observed while choosing the next dispatch. Observed evidence can be
-    invalidated by another execution succeeding before sleep starts. *)
+type wait_basis =
+  | Failure_response
+  | Observed_path_rest
+  | Stated_walk_wait
+(** Whether a wait has only the failed response as evidence, a path rest
+    observed while choosing the next dispatch, or a walk whose every candidate
+    was inside a provider-stated wait so no provider call was made
+    (RFC-provider-path-rest §6.1, K3). [Observed_path_rest] can be invalidated
+    by another execution succeeding before sleep starts; [Failure_response] and
+    [Stated_walk_wait] break sleep only when the dispatch snapshot changes. *)
 
 type next_dispatch =
   | Dispatch_now of { runtime_id : string }
@@ -379,6 +385,10 @@ val provider_rest_of_failure :
   deferred_runtime_lane option ->
   provider_rest option
 (** [Some] when the failed turn's route is
+    [Wait_for_stated_release { release_at; waiting_on }] (RFC-provider-path-rest
+    §6.1, K3: returns that release directly with basis [Stated_walk_wait]
+    while [now < release_at] without re-reading the wider assignment walk, and
+    [None] once [release_at] has elapsed), or when the route is
     [Retry_after_observed { retry_class = Hard_quota; retry_after }] with a
     usable [retry_after]
     ({!Keeper_runtime_failure_route.usable_retry_after}), and

@@ -501,6 +501,7 @@ let test_response_observed_per_class () =
     ; terminal KFR.Internal_opaque
     ; terminal (KFR.Provider_attempt_effect_fenced KFR.Fenced_observation_unavailable)
     ; terminal (KFR.Tool_correction_lost KFR.Fenced_observation_unavailable)
+    ; KFR.Wait_for_stated_release { release_at = 1_700_000_300.0; waiting_on = "r1" }
     ];
   List.iter
     (check_observed true)
@@ -682,6 +683,8 @@ let test_route_resumes_on_same_path_per_class () =
     ; "", retry KFR.Provider_timeout
     ; "", retry KFR.Local_admission_timeout
     ; "with a reset", retry ~retry_after:3600.0 (KFR.Hard_quota KFR.Provider_quota_refused)
+    ; ( "stated walk wait"
+      , KFR.Wait_for_stated_release { release_at = 1_700_000_300.0; waiting_on = "r1" } )
     ];
   List.iter
     (check_resumes false)
@@ -864,6 +867,7 @@ let test_candidate_fault_route_agreement () =
            | KFR.Retry_after_observed _ -> true
            | KFR.Rotate_now _ -> walk_advances api
            | KFR.Exhausted_visible_alive _ -> not (walk_advances api)
+           | KFR.Wait_for_stated_release _ -> false
          in
          if agrees then None else Some label)
       rows
@@ -1094,6 +1098,35 @@ let test_retry_after_hint_clamps_to_max_retry_after_s () =
     [ "zero", 0.0; "negative", -5.0; "nan", nan; "infinity", infinity ]
 ;;
 
+let test_provider_paths_waiting_routes_at_both_boundaries () =
+  let err =
+    Keeper_internal_error.core_error_of_masc_internal_error
+      (Keeper_internal_error.Provider_paths_waiting
+         { runtime_id = "shared_a.test_model"; release_at = 1_700_000_300.0 })
+  in
+  let expected =
+    KFR.Wait_for_stated_release
+      { release_at = 1_700_000_300.0; waiting_on = "shared_a.test_model" }
+  in
+  List.iter
+    (fun (label, boundary) ->
+       let actual = KFR.route_of_error ~boundary err in
+       Alcotest.(check route) (label ^ " route") expected actual;
+       Alcotest.(check string) (label ^ " kind") "wait_for_stated_release"
+         (KFR.route_kind_label actual);
+       Alcotest.(check string) (label ^ " class") "provider_paths_waiting"
+         (KFR.route_class_label actual);
+       Alcotest.(check bool) (label ^ " response_observed") false
+         (KFR.response_observed actual);
+       Alcotest.(check bool) (label ^ " route_is_stall") false
+         (KFR.route_is_stall actual);
+       Alcotest.(check bool) (label ^ " route_connection_not_opened") false
+         (KFR.route_connection_not_opened actual);
+       Alcotest.(check bool) (label ^ " route_resumes_on_same_path") true
+         (KFR.route_resumes_on_same_path actual))
+    [ "masc", KFR.Masc_execution; "agent_core", KFR.Agent_core_execution ]
+;;
+
 let () =
   Alcotest.run
     "keeper_runtime_failure_route"
@@ -1182,6 +1215,10 @@ let () =
         ] )
     ; ( "masc_internal"
       , [ Alcotest.test_case "terminal classes" `Quick test_masc_internal_terminal_classes
+        ; Alcotest.test_case
+            "provider_paths_waiting routes identically at both boundaries"
+            `Quick
+            test_provider_paths_waiting_routes_at_both_boundaries
         ] )
     ; ( "families"
       , [ Alcotest.test_case "non-provider terminal" `Quick test_non_provider_families_judge ] )

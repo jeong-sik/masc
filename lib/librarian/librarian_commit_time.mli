@@ -1,9 +1,17 @@
-(** Admission for new journal rows. The historical decoder and replay
-    continue to honor the timestamps in rows already on disk. *)
+(** Admission for new journal rows. Historical decoding and replay keep
+    the timestamps of rows already on disk. *)
 
 val valid : float -> bool
-(** Nonnegative finite Unix seconds that can be rendered in RFC 3339. *)
+(** A fresh nonnegative timestamp that can be rendered in RFC 3339. *)
 
-val check : at:float -> added:Keeper_memory_os_types.fact list -> (unit, string) result
-(** Check the row timestamp and the first and last observation of each
-    new fact, without imposing the current policy on retained history. *)
+val clock : float -> (unit, string) result
+
+val check
+  :  prior:Keeper_memory_os_types.fact list
+  -> at:float
+  -> cause:Librarian_log.cause
+  -> effects:Librarian_effects.t
+  -> (unit, string) result
+(** Every new value must pass {!valid}. A replacement may carry the exact
+    observation selected from its predecessors in the held snapshot.
+    An empty [prior] offers no evidence for historical timestamps. *)

@@ -135,9 +135,13 @@ type appended =
     [rows_end] of the tail the caller read, or [0] for [Nothing_written].
     For a nonempty journal the writer also supplies [previous], the
     digest of the preceding row as read, excluding its line break.
-    It is checked under the append lock before cutting any fragment. *)
+    It is checked under the append lock before cutting any fragment.
+    To carry an old observation into its replacement the writer supplies
+    the facts of the snapshot it verified against the predecessor. No
+    history is presumed when either input is absent. *)
 val append
   :  ?previous:Agent_core.Checkpoint_objects.digest
+  -> ?prior_facts:Keeper_memory_os_types.fact list
   -> path:string
   -> at_end:int
   -> Librarian_log.line

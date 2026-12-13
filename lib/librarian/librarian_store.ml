@@ -180,8 +180,8 @@ let reconcile ~path ~at_end ~previous ~row_sha ~observed candidate =
 
 type append_failure = Refused_line | Unconfirmed of stop
 
-let append_at ~path ~at_end ~previous ~row_sha ~observed line =
-  match Log_store.append ~path ~at_end ?previous:row_sha line with
+let append_at ?prior_facts ~path ~at_end ~previous ~row_sha ~observed line =
+  match Log_store.append ~path ~at_end ?previous:row_sha ?prior_facts line with
   | Ok { new_end; row_sha; at = (_ : int) } -> Ok (new_end, row_sha)
   | Error (Log_store.Invalid_line _) -> Error Refused_line
   | Error (End_moved _ | Directory_unavailable _ | Write_failed _) ->
@@ -384,7 +384,7 @@ let prepare (tail : Log.line) reading =
 ;;
 
 let append t (line : Log.commit) =
-  append_at ~path:t.log_path ~at_end:t.log_end ~previous:(Some t.tail)
+  append_at ~prior_facts:t.memory.facts ~path:t.log_path ~at_end:t.log_end ~previous:(Some t.tail)
     ~row_sha:(Some t.row_sha) ~observed:t.digest
     (Log.Committed line)
 ;;
@@ -506,7 +506,7 @@ let commit ?promotion t ~at ~cause ~(effects : Librarian_effects.t) ~reading =
   match snapshot_held t with
   | Error stop -> Stopped stop
   | Ok () ->
-    let* () = Commit_time.check ~at ~added:effects.added
+    let* () = Commit_time.check ~prior:t.memory.facts ~at ~cause ~effects
       |> Result.map_error (fun detail -> Not_a_snapshot (Not_encodable detail)) in
     (match Envelope.next ~previous:t.memory ~at cause effects with
      | Error refusal -> Not_a_snapshot refusal
@@ -608,7 +608,7 @@ let compact_log t ~at =
   | Ok () ->
     (* A rejected checkpoint must not publish an archive or a formation segment. *)
     let ( let* ) = Result.bind in
-    let* () = Commit_time.check ~at ~added:[] |> Result.map_error (fun _ -> Store_unwritable) in
+    let* () = Commit_time.clock at |> Result.map_error (fun _ -> Store_unwritable) in
     Librarian_archive.with_path_lock ~log_path:t.log_path (fun () ->
       let* make = prepare t.tail Stays in
       (* Reject stale handles before publishing even the cold copy.

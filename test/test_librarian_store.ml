@@ -1586,6 +1586,99 @@ let test_strict_publish_legacy_replay () =
   check int "old facts do not poison new writes" 2 next.seq
 ;;
 
+let with_old_observations f =
+  with_clock_store @@ fun place ->
+  let old claim first_seen last_seen =
+    let origin : Types.origin = { kind = Authored; trace_id = "before" } in
+    { (Types.observed ~claim ~category:Types.Constraint ~now:100. ~origin) with first_seen; last_seen }
+  in
+  let facts = [ old port (-50.) (-45.); old owner (-30.) (-10.) ] in
+  let snapshot =
+    { (Envelope.empty ~at:100. ~turn_log) with facts
+    ; change = { added = facts; removed = []; retained = 0; invalidated = [] } }
+  in
+  let bytes = Snapshot_codec.snapshot_bytes snapshot in
+  write_file (snapshot_path place) bytes;
+  let store = booted place in
+  let line = f place store in
+  let expected = file_bytes (snapshot_path place) in
+  write_file (snapshot_path place) bytes;
+  let restored = booted place in
+  check string "inherited times replay exactly" expected (file_bytes (snapshot_path place));
+  check int "replayed revision" (line : Log.commit).revision (Store.memory restored).revision
+;;
+
+let test_supersede_inherits_only_from_snapshot () =
+  with_old_observations @@ fun place store ->
+  let at = 201. in
+  let old = Types.memory_id_of_claim port in
+  let write = Direct.Supersede
+      { old; claim = "the port changed"; category = Constraint; basis = Observed Transcript } in
+  let effects = plan store ~at write in
+  let before = file_bytes (log_path place) in
+  let successor = List.hd effects.added in
+  let original, why = List.hd effects.removed in
+  let refused effects =
+    match commit store ~at write effects with
+    | Not_a_snapshot (Not_encodable _) -> ()
+    | _ -> fail "invalid successor time was accepted"
+  in
+  refused { effects with added = [ { successor with last_seen = original.last_seen } ] };
+  refused { effects with
+    added = [ { successor with first_seen = -15. } ]
+  ; removed = [ { original with first_seen = -15. }, why ] };
+  refused { effects with removed = [original, Superseded_by old] };
+  check string "no journal side effect" before (file_bytes (log_path place));
+  let _, line = committed store ~at write in
+  let successor = List.hd line.effects.added in
+  check (float 0.) "old first observation" (-50.) successor.first_seen;
+  check (float 0.) "fresh last observation" at successor.last_seen;
+  let raw = Filename.concat place.memory_dir "other.jsonl" in
+  (match Log_store.append ~path:raw ~at_end:0 (Committed line) with
+   | Error (Invalid_line _) -> ()
+   | _ -> fail "an unsupported inheritance needs the held facts");
+  line
+;;
+
+let test_answer_inherits_the_right_span () =
+  let replacement from_units : Answer.new_fact =
+    { claim = "new statement"; category = Constraint; basis = Observed Transcript; from_units }
+  in
+  let exercise op first last =
+    with_old_observations @@ fun place store ->
+    let at = 202. in
+    let facts = (Store.memory store).facts in
+    let memory = List.mapi (fun i fact -> "m" ^ string_of_int (i + 1), Types.memory_id fact) facts in
+    let question = { question with shown = Range { memory; units = ["u1", reach.line] } } in
+    let plan = Plan.of_answer ~shown:(Read question.shown) ~facts ~removed_since:[] ~at
+        ~trace_id:question.trace { question = question.id; ops = [op]; working_state = Keep } in
+    let added = List.hd plan.effects.added in
+    let try_effects effects =
+      Store.commit_read store ~at ~question ~slot:fast { plan with effects }
+    in
+    let reject effects =
+      match try_effects effects with
+      | Not_a_snapshot (Not_encodable _) -> ()
+      | _ -> fail "a different observation entered the journal"
+    in
+    let before = file_bytes (log_path place) in
+    reject { plan.effects with added = [{ added with first_seen = -30. }] };
+    reject { plan.effects with added = [{ added with last_seen = -45. }];
+      sources = [ Types.memory_id added, [ reach.line ] ] };
+    check string "no move for an unproven time" before (file_bytes (log_path place));
+    match try_effects plan.effects with
+    | Committed { line; _ } ->
+      let successor = List.hd line.effects.added in
+      check (float 0.) "earliest" first successor.first_seen;
+      check (float 0.) "last observation" last successor.last_seen;
+      line
+    | _ -> fail "a historical revision was refused"
+  in
+  exercise (Merge { refs = ["m2";"m1"]; into = replacement [] }) (-50.) (-10.);
+  exercise (Merge { refs = ["m1";"m2"]; into = replacement ["u1"] }) (-50.) 202.;
+  exercise (Revise { ref_ = "m1"; into = replacement [] }) (-50.) (-45.)
+;;
+
 let test_no_revision_wrap () =
   let place = started_place () in
   let empty = Envelope.empty ~at:10.0 ~turn_log in
@@ -1692,6 +1785,10 @@ let () =
         ; test_case "row and each addition" `Quick test_write_times
         ; test_case "clock before checkpoint or adoption" `Quick test_compact_and_adopt_times
         ; test_case "strict publication and legacy replay" `Quick test_strict_publish_legacy_replay
+        ; test_case "only the held fact can transfer its insertion time" `Quick
+            test_supersede_inherits_only_from_snapshot
+        ; test_case "answer inherits exact first and last observations" `Quick
+            test_answer_inherits_the_right_span
         ; test_case "no revision wrap" `Quick test_no_revision_wrap
         ; test_case "no sequence wrap" `Quick test_no_sequence_wrap
         ; test_case "a cursor cannot pass twice" `Quick test_accepted_cursor_cannot_pass_twice

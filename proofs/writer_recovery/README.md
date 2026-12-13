@@ -116,20 +116,35 @@ before the rename.
 
 `Clock.boot` asks for a valid clock only for a new `Started` row.
 A readable tail still selects recovery when the clock is unusable.
-`Clock.check` checks the row even if the operation changes no facts.
-It checks both observations for every addition, including personal facts.
-`accept_exactly` characterizes the accepted rows. `new_suffix` applies
-to any sequence of attempts that either leaves the journal unchanged or
-appends the checked row. This argument applies separately to the new
-baseline of a checkpoint and to the segment appended after it.
+`Inheritance.check` uses `Clock.check` on the row and both coordinates
+of every addition, including personal facts. The row always needs a fresh
+clock, even if no facts change. `accept_exactly` and `check_exactly`
+characterize acceptance. `new_suffix` applies to any sequence of attempts
+that either leaves the journal unchanged or appends the checked row. This
+argument applies separately to the new baseline of a checkpoint and to
+the segment appended after it.
 
-`Librarian_commit_time` supplies the OCaml predicate for nonnegative
-finite seconds for which the checked UTC formatter succeeds. The store
-applies the rule before creating a snapshot, stamping a promotion, or
-publishing a cold archive. Both raw journal writers check again before I/O.
-The caller's clock and the formatter are external inputs. This rule does
-not order observations, establish clock accuracy, or reinterpret a durable
+`Librarian_commit_time` tests new times for nonnegative finite Unix
+seconds accepted by the UTC formatter. An existing observation can predate
+this rule. A correction names the original claim, while a merge or
+revision identifies its predecessors by the exact scoped successor ID.
+The store checks the removed facts against its held snapshot. Only those
+sources enter `Inheritance.expected`, with OCaml `Float.min` and
+`Float.max` to select the earliest insertion and latest observation,
+capped at the row time. A direct correction or new evidence resets the
+last observation to the time of the row. `only_from_origin` proves that
+each selected coordinate comes from that coordinate of a source or from
+the row. `inherited_only` requires an exact match when a coordinate
+fails the current clock policy. Without a predecessor and supplied facts,
+a raw append has no such evidence.
+
+The store applies the rule before creating a snapshot, stamping a
+promotion, or publishing a cold archive. Both raw journal writers check
+again before I/O. Current snapshot identity, the projection of causes,
+removals and evidence, numeric comparison and formatting are host inputs.
+This rule does not establish clock accuracy or reinterpret a durable
 prefix. Replay and the recording of an old removal retain the old bytes.
+The separate turn log has its own lifecycle.
 
 ## Boundaries
 

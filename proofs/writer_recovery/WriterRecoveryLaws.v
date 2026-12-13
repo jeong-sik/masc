@@ -1584,3 +1584,115 @@ Qed.
 
 End Times.
 End Clock.
+
+(** A replacement can preserve an observation that predates the clock
+    policy. The host supplies just the removed rows with a matching target
+    and held source. Fresh evidence resets only the last observation. *)
+Module Inheritance.
+
+Section Span.
+Context {T : Type}.
+Variable earlier later : T -> T -> T.
+
+Definition extend (a b : T * T) :=
+  (earlier (fst a) (fst b), later (snd a) (snd b)).
+
+Definition expected current (fresh : bool) (sources : list (T * T)) :=
+  match sources with
+  | [] => None
+  | head :: rest =>
+    let span := fold_left extend rest head in
+    Some (earlier (fst span) current,
+      if fresh then current else earlier (snd span) current)
+  end.
+
+Theorem no_origin current fresh : expected current fresh [] = None.
+Proof. reflexivity. Qed.
+
+Theorem fresh_resets_last current sources pair :
+  expected current true sources = Some pair -> snd pair = current.
+Proof. destruct sources as [|h t]; cbn; intro H; inversion H; reflexivity. Qed.
+
+Theorem no_refresh current sources pair :
+  expected current false sources = Some pair ->
+  expected current true sources = Some (fst pair, current).
+Proof. destruct sources as [|h t]; cbn; intro H; inversion H; reflexivity. Qed.
+
+Hypothesis pick_first : forall x y, earlier x y = x \/ earlier x y = y.
+Hypothesis pick_last : forall x y, later x y = x \/ later x y = y.
+
+Lemma span_member rest head :
+  let span := fold_left extend rest head in
+  In (fst span) (map fst (head :: rest)) /\
+  In (snd span) (map snd (head :: rest)).
+Proof.
+  revert head. induction rest as [|a tail IH]; intro head; cbn.
+  - auto.
+  - specialize (IH (extend head a)). cbn in IH.
+    destruct (pick_first (fst head) (fst a)), (pick_last (snd head) (snd a));
+      rewrite H, H0 in IH; intuition.
+Qed.
+
+Theorem only_from_origin current fresh sources pair :
+  expected current fresh sources = Some pair ->
+  (fst pair = current \/ In (fst pair) (map fst sources)) /\
+  (snd pair = current \/ In (snd pair) (map snd sources)).
+Proof.
+  destruct sources as [|head rest]; [discriminate|].
+  pose proof (span_member rest head) as [X Y].
+  unfold expected. intro H. inversion H. subst. simpl fst. simpl snd.
+  split.
+  - destruct (pick_first (fst (fold_left extend rest head)) current) as [P|P];
+      rewrite P; auto.
+  - destruct fresh; [auto|].
+    destruct (pick_first (snd (fold_left extend rest head)) current) as [P|P];
+      rewrite P; auto.
+Qed.
+End Span.
+
+Section Coordinate.
+Context {T : Type}.
+Variable valid : T -> bool.
+Variable same : T -> T -> bool.
+
+(** Do not reconstruct history on the common path. *)
+Definition accepts (value : T) (previous : unit -> option T) :=
+  if valid value then true else
+  match previous tt with
+  | None => false
+  | Some origin => same value origin
+  end.
+
+Hypothesis exact : forall a b, same a b = true <-> a = b.
+
+Theorem accepts_exactly value previous :
+  accepts value previous = true <->
+  valid value = true \/ previous tt = Some value.
+Proof.
+  unfold accepts. destruct (valid value); [intuition|].
+  destruct (previous tt); [rewrite exact|]; intuition congruence.
+Qed.
+
+Theorem inherited_only value previous :
+  valid value = false -> accepts value previous = true ->
+  previous tt = Some value.
+Proof. rewrite accepts_exactly. intuition congruence. Qed.
+End Coordinate.
+
+Section Admission.
+Context {F : Type}.
+Variable first last : F -> bool.
+
+Definition check (row_time : bool) (added : list F) :=
+  Clock.check (fun b : bool => b) first last row_time added.
+
+Theorem check_exactly row_time added :
+  check row_time added = None <->
+  row_time = true /\ Forall (fun f => first f = true /\ last f = true) added.
+Proof. apply Clock.accept_exactly. Qed.
+
+Theorem no_inherited_clock added : check false added = Some Clock.Row_time.
+Proof. reflexivity. Qed.
+
+End Admission.
+End Inheritance.

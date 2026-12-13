@@ -26,6 +26,15 @@ module Nat =
  struct
  end
 
+(** val fold_left : ('a1 -> 'a2 -> 'a1) -> 'a2 list -> 'a1 -> 'a1 **)
+
+let fold_left f =
+  let rec fold_left0 l a0 =
+    match l with
+    | [] -> a0
+    | b :: t -> fold_left0 t (f a0 b)
+  in fold_left0
+
 type 'd image = int * 'd
 
 (** val matches : ('a1 -> 'a1 -> bool) -> 'a1 image -> 'a1 image -> bool **)
@@ -60,8 +69,8 @@ module Tail =
  struct
   (** val accepts : ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 option -> bool **)
 
-  let accepts same expected = function
-  | Some actual -> same expected actual
+  let accepts same expected0 = function
+  | Some actual -> same expected0 actual
   | None -> false
  end
 
@@ -76,8 +85,8 @@ module Receipt =
   (** val baseline :
       ('a1 -> 'a1 -> bool) -> 'a1 image -> int -> 'a1 image -> bool **)
 
-  let baseline same expected start found =
-    (&&) ((=) start 0) (matches same expected found)
+  let baseline same expected0 start found =
+    (&&) ((=) start 0) (matches same expected0 found)
  end
 
 module Row =
@@ -199,8 +208,8 @@ module Snapshot =
   (** val confirm :
       ('a1 -> 'a1 -> bool) -> 'a1 -> bool -> 'a1 option -> bool **)
 
-  let confirm same expected synced after =
-    (&&) synced (Tail.accepts same expected after)
+  let confirm same expected0 synced after =
+    (&&) synced (Tail.accepts same expected0 after)
  end
 
 module Opening =
@@ -346,4 +355,43 @@ module Clock =
 
   let check valid first0 last at_time added =
     if valid at_time then inspect valid first0 last added else Some Row_time
+ end
+
+module Inheritance =
+ struct
+  (** val extend :
+      ('a1 -> 'a1 -> 'a1) -> ('a1 -> 'a1 -> 'a1) -> ('a1 * 'a1) ->
+      ('a1 * 'a1) -> 'a1 * 'a1 **)
+
+  let extend earlier later a b =
+    ((earlier (fst a) (fst b)), (later (snd a) (snd b)))
+
+  (** val expected :
+      ('a1 -> 'a1 -> 'a1) -> ('a1 -> 'a1 -> 'a1) -> 'a1 -> bool ->
+      ('a1 * 'a1) list -> ('a1 * 'a1) option **)
+
+  let expected earlier later current fresh = function
+  | [] -> None
+  | head :: rest ->
+    let span = fold_left (extend earlier later) rest head in
+    Some ((earlier (fst span) current),
+    (if fresh then current else earlier (snd span) current))
+
+  (** val accepts :
+      ('a1 -> bool) -> ('a1 -> 'a1 -> bool) -> 'a1 -> (unit -> 'a1 option) ->
+      bool **)
+
+  let accepts valid same value previous =
+    if valid value
+    then true
+    else (match previous () with
+          | Some origin -> same value origin
+          | None -> false)
+
+  (** val check :
+      ('a1 -> bool) -> ('a1 -> bool) -> bool -> 'a1 list -> Clock.problem
+      option **)
+
+  let check first0 last row_time added =
+    Clock.check (fun b -> b) first0 last row_time added
  end

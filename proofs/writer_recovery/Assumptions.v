@@ -118,3 +118,12 @@ Print Assumptions Clock.later_fault.
 Print Assumptions Clock.no_changes_still_needs_time.
 Print Assumptions Clock.rejected_unchanged.
 Print Assumptions Clock.new_suffix.
+Print Assumptions Inheritance.no_origin.
+Print Assumptions Inheritance.fresh_resets_last.
+Print Assumptions Inheritance.no_refresh.
+Print Assumptions Inheritance.span_member.
+Print Assumptions Inheritance.only_from_origin.
+Print Assumptions Inheritance.accepts_exactly.
+Print Assumptions Inheritance.inherited_only.
+Print Assumptions Inheritance.check_exactly.
+Print Assumptions Inheritance.no_inherited_clock.

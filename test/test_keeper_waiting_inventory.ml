@@ -1644,6 +1644,43 @@ let test_health_retains_recovery_observation_without_known_totals () =
    | Error _ -> fail "restored primary must clear the incomplete waiting observation")
 ;;
 
+let test_turns_queue_rows_stay_with_their_keepers () =
+  with_workspace @@ fun config ->
+  let base_path = config.Workspace_utils_backend_setup.base_path in
+  let names = [ "zulu"; "middle"; "alpha" ] in
+  List.iter (ensure_keeper config) names;
+  let seed keeper_name arrived_at =
+    let pending = stimulus ~post_id:keeper_name ~arrived_at Keeper_event_queue.Bootstrap in
+    match Keeper_event_queue_persistence.update_result ~base_path ~keeper_name
+            (fun _ -> queue_of_list [ pending ]) with
+    | Ok () -> ()
+    | Error detail -> fail detail
+  in
+  seed "alpha" 11.0;
+  seed "middle" 22.0;
+  seed "zulu" 33.0;
+  let wal =
+    Filename.concat (Common.keepers_runtime_dir_of_base ~base_path)
+      (Filename.concat "middle" Keeper_event_queue_persistence.transition_wal_filename)
+  in
+  let read () =
+    match Server_keeper_waiting_inventory.keeper_turns_json_by_name config with
+    | Ok rows -> rows
+    | Error _ -> fail "one local queue cannot make the whole inventory unreadable"
+  in
+  save_text wal "truncated";
+  let rows = read () in
+  let since rows name = U.(List.assoc name rows |> member "since" |> to_number_option) in
+  check (list (option (float 0.0))) "the corrupt owner keeps its place"
+    [ Some 33.0; None; Some 11.0 ] (List.map (since rows) names);
+  let middle = List.assoc "middle" rows in
+  check int "read error belongs to middle" 1
+    U.(middle |> member "sources" |> member "read_error" |> to_int);
+  save_text wal "";
+  check (option (float 0.0)) "the next read observes the repair"
+    (Some 22.0) (since (read ()) "middle")
+;;
+
 let test_turns_waiting_keeps_one_head_per_source_and_producer () =
   let module W = Server_keeper_waiting_inventory in
   let row ?(wake_producer = W.Keeper_owner_actor) ?(bearing = W.Holds_state) ~source ~waiting_on since =
@@ -1947,6 +1984,7 @@ let () =
         ; test_case "health counts waiting without alarm" `Quick test_health_counts_normal_waiting_without_alarm
         ; test_case "health preserves recovery observation with unknown totals" `Quick test_health_retains_recovery_observation_without_known_totals
         ; test_case "health source failures remain unknown and redacted" `Quick test_health_partial_source_failure_and_exception_are_not_empty
+        ; test_case "turns keep queue errors with their owner" `Quick test_turns_queue_rows_stay_with_their_keepers
         ; test_case "turns waiting keeps one head per source and producer" `Quick test_turns_waiting_keeps_one_head_per_source_and_producer
         ; test_case "health placeholder has unknown counts" `Quick test_health_placeholder_has_unknown_counts
         ] )

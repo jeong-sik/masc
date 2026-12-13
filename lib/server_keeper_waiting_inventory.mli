@@ -1,3 +1,8 @@
+(** Fleet observations combine per-store reads made at different times.
+    In particular an earlier queue can change while a later owner is busy.
+    The actions reported here are suggestions, never authority to act on
+    a previously observed entry. *)
+
 val dashboard_json : Workspace.config -> Yojson.Safe.t
 (** Cross-subsystem keeper waiting/deferred read model for dashboard tools.
     This parent-library module is shared by server and tool entrypoints; it may

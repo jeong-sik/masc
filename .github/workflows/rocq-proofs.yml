@@ -39,15 +39,20 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if [ ! -f proofs/verify.sh ]; then
-            proof_files="$(find proofs -type f -name '*.v' 2>/dev/null || true)"
-            law_files="$(find lib -type f \( -name '*_laws.ml' -o -name '*_laws.mli' \) 2>/dev/null || true)"
-            if [ -z "$proof_files" ] && [ -z "$law_files" ]; then
-              echo "No proofs/verify.sh and no Rocq proof/law files in this tree yet; nothing to verify."
-              exit 0
-            fi
-            echo "ERROR: proofs/verify.sh is missing while Rocq proof sources or extracted *_laws.{ml,mli} modules exist:" >&2
-            printf '%s\n%s\n' "$proof_files" "$law_files" | sed '/^$/d' >&2
-            exit 1
-          fi
-          bash proofs/verify.sh --with-tests
+          out="$RUNNER_TEMP/rocq"
+          mkdir -m 700 "$out"
+          bash proofs/verify.sh --with-tests --json >"$out/run.tmp"
+          jq -es '
+            length == 1 and (.[0] |
+              .schema == "masc.rocq.verification.v1" and
+              (.suites | type == "array" and length > 0) and
+              (.inputs_sha256 | test("^[0-9a-f]{64}$")))
+          ' "$out/run.tmp" >/dev/null
+          mv "$out/run.tmp" "$out/verified.json"
+
+      - name: Upload the verified Rocq report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rocq-verification-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/rocq/verified.json
+          if-no-files-found: error

@@ -28,6 +28,25 @@ After a failed run, check the completion time before using an earlier
 result. See the [verifier guide](../../proofs/README.md) for the toolchain,
 what is checked, and how to regenerate changed OCaml files.
 
+## Read the report from a workflow run
+
+The [Rocq workflow](../../.github/workflows/rocq-proofs.yml) runs on
+matching pull requests and manual dispatch. It runs the verifier tests
+and publishes a single `verified.json` after verification succeeds. Open
+the successful job's run and select `rocq-verification-<sha>-<attempt>`.
+Check the repository, workflow revision, run, attempt and checkout commit
+before trusting the artifact. For a pull request, the SHA can identify
+the test merge commit. Record the reviewed branch head separately.
+
+A report from an untrusted change can be fabricated. For an independent
+result, run the verifier in a trusted checkout. To inspect a trusted CI
+report, download it into a private temporary directory. Use the same
+temporary-file and rename sequence above with the contents of the downloaded
+`verified.json` in place of the local command's output. The workflow never
+writes a report into the running server. Check its `inputsSha256` and
+`verifiedAt` in the observation below. A stale artifact keeps its original
+timestamp even when copied into a newer checkout.
+
 ## Inspect a checkout
 
 The server uses `MASC_LAUNCH_SOURCE_ROOT` or its working directory.

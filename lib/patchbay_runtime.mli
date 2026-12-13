@@ -71,7 +71,7 @@ type emit_refusal =
   | Keeper_recipient_unavailable
   | State_lock_failed  (** Its directory or its lock could not be had. *)
   | State_unreadable  (** It could not be read. *)
-  | State_malformed  (** It is not JSON, or not engine state. *)
+  | State_malformed  (** Invalid persisted state or an inconsistent new plan. *)
   | State_unsaved  (** The routed state could not be written. *)
 
 type emit_error = { refusal : emit_refusal; detail : string }
@@ -90,7 +90,9 @@ val emit_trigger :
 (** Route [envelope] across all active enabled patches, atomically persist
     updated engine state to [<config_root>/patchbay-state.json], execute
     dispatched effects outside the durable state lock, and broadcast an SSE refresh
-    event when state changed or effects were dispatched.
+    event when state changed or effects were dispatched. When routing, [now]
+    must be a finite observation and new schedule deadlines must fit the
+    scheduler's Unix seconds range.
 
     Returns [Ok []] immediately without locking or reading
     [<config_root>/patchbay-state.json] when a complete patch scan has no active
@@ -144,7 +146,9 @@ val emit_schedule_tick :
     freezes it for this occurrence. An active inbox cable returns its routing
     evidence to the original scheduler, which owns queue admission, retries,
     supersession and cancellation. It announces newly recorded cable activity
-    and accepted wakes together after intake. A carry remains a passive note. *)
+    and accepted wakes together after intake. A carry remains a passive note.
+    An active deadline may precede dispatch [now], but must equal or follow
+    the occurrence's original [due_at]. *)
 
 val on_group_membership_changed : config:Workspace.config -> unit
 (** Reconsider durable group inputs after an authoritative membership change. *)

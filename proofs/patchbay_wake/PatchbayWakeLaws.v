@@ -1381,3 +1381,30 @@ Theorem stable_tick w direct active now next next' :
 Proof. destruct w; cbn [plan]; intuition congruence. Qed.
 End Clock.
 End Delivery.
+
+(** The scheduler owns the original occurrence and persists only its chosen
+    deadline and contributors. The old tick setting and wake mode are gone. *)
+Module Occurrence.
+Section Window.
+Context {T : Type}.
+Variable valid : T -> bool.
+Variable no_later : T -> T -> bool.
+
+Definition accepts (start wake : T) :=
+  valid start && valid wake && no_later start wake.
+
+Theorem window_iff start wake :
+  accepts start wake = true <->
+  valid start = true /\ valid wake = true /\ no_later start wake = true.
+Proof. unfold accepts. rewrite !andb_true_iff. tauto. Qed.
+
+Theorem selected_in_window (same : T -> T -> bool) w direct active start due wake cue :
+  (forall a b, same a b = true -> no_later a b = true) ->
+  Delivery.replay valid same no_later w direct active start due =
+    Some (Delivery.Scheduled wake cue) ->
+  accepts start wake = true.
+Proof.
+  intros E R. apply Delivery.scheduled_iff in R. apply window_iff. intuition eauto.
+Qed.
+End Window.
+End Occurrence.

@@ -67,7 +67,12 @@ retrying. Recomputing a deadline can change the schedule identity. Tick
 settings at the time of selection are not persisted. The proof checks the
 lower bound and never infers which historical tick setting produced a row.
 The scheduler separately owns the occurrence of a schedule input and reuses
-its frozen routing decision.
+its frozen routing decision. The selected time must still be at or after
+that occurrence's original deadline, even if intake ran late. When creating
+a schedule, Patchbay checks both times against the scheduler's Unix seconds
+range. Existing finite outbox rows remain decodable under the timing rules
+above. The v3 checkpoint writer emits compact JSON and rejects non-finite
+numbers before replacing the previous file, including for deferred inputs.
 
 Steering adds immediate queue priority and a cue on the system-issued receipt.
 An active Keeper sees which add-on and output need attention at the next tool
@@ -171,6 +176,7 @@ extraction, and byte parity with the committed `lib/patchbay_stage` files.
 | `turn_bearing_carry_never_coalesces_or_announces` | Turn-bearing carry never coalesces or announces and ignores `pending`. |
 | `turnless_never_coalesces_and_reads_only_the_hold` | A turnless target never coalesces; `wake` and `pending` do not change its decision. |
 | `hold_update_of_laws`, `pending_after_laws`, `progress_of_skips_only_same_content` | What the caller writes back after a decision, and that only content equal to the last digest is not progress. |
+| `Occurrence.window_iff`, `Occurrence.selected_in_window` | A scheduled offer cannot precede its plan when the clock's equality implies ordering. |
 | `Delivery.plan_replays`, `Delivery.stable_tick` | Valid plans replay to the planned offer. Tick changes cannot affect other modes. |
 | `Delivery.bound_iff`, `Delivery.steer_bound` | A cue needs a matching named output and direct recipient under exact endpoint comparisons. |
 | `Delivery.carried_iff`, `Delivery.scheduled_iff`, `Delivery.accepted_active` | Accepted offers partition the four modes by deadline, activity and cue. |

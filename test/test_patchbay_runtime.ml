@@ -158,7 +158,7 @@ let test_turn_tick_boundary_and_carry_path () =
   | Error err -> Alcotest.fail err
 
 let test_emit_trigger_wake_modes_and_persistence () =
-  with_workspace @@ fun ~base_path:_ ~config_root ~config ->
+  with_workspace @@ fun ~base_path ~config_root ~config ->
   let patch_path = Filename.concat (Filename.concat config_root "patches") "wakes.toml" in
   write_raw patch_path
     "[patch]\nname = \"Wake Modes\"\ndescription = \"\"\nenabled = true\n\
@@ -191,10 +191,15 @@ let test_emit_trigger_wake_modes_and_persistence () =
     }
   in
   let state_path = Patchbay_runtime.state_file_path ~config_root in
-  (match Patchbay_runtime.emit_trigger ~config ~now:Float.infinity env with
-   | Error { refusal = Patchbay_runtime.State_malformed; _ } -> ()
-   | Error err -> Alcotest.fail (Patchbay_runtime.emit_error_to_string err)
-   | Ok _ -> Alcotest.fail "a nonfinite plan cannot be offered");
+  let refuses = function
+    | Error { Patchbay_runtime.refusal = State_malformed; _ } -> ()
+    | Error err -> Alcotest.fail (Patchbay_runtime.emit_error_to_string err)
+    | Ok _ -> Alcotest.fail "invalid times cannot be checkpointed" in
+  List.iter (fun now -> refuses (Patchbay_runtime.emit_trigger ~config ~now env))
+    [Float.infinity; -1.; 1_700_000_000_000.];
+  Runtime_account_access.For_testing.with_published (Host_tool {base_path}) (fun () ->
+    let private_input = { env with event_id = "webhook:" ^ String.make 64 'a' } in
+    refuses (Patchbay_runtime.emit_trigger ~config ~now:Float.infinity private_input));
   Alcotest.(check bool) "a failed plan leaves no corrupt checkpoint" false (Sys.file_exists state_path);
   Alcotest.(check int) "a failed plan cannot schedule a Keeper" 0 (List.length (read_schedules config));
   let effects =
@@ -207,6 +212,10 @@ let test_emit_trigger_wake_modes_and_persistence () =
   Alcotest.(check int) "3 Wake_keeper effects dispatched" 3 (List.length effects);
   (* Durable patchbay-state.json exists and records cable_last_activity with now_unix. *)
   Alcotest.(check bool) "state file created" true (Sys.file_exists state_path);
+  let before = read_raw state_path in
+  let pending = Patchbay_runtime.prepare_turn_closure ~now:Float.nan ~keeper_name:"alpha" ~started:None in
+  refuses (Patchbay_runtime.admit_turn_closure ~config pending);
+  Alcotest.(check string) "a nonfinite deferred source preserves the checkpoint" before (read_raw state_path);
   let persisted =
     match Patchbay_engine.state_of_yojson (Yojson.Safe.from_string (read_raw state_path)) with
     | Ok st -> st
@@ -1255,8 +1264,8 @@ let test_every_fact_reads_as_work () =
 
 let test_schedule_reply_waits_for_active_cable () =
   with_workspace @@ fun ~base_path:_ ~config_root ~config ->
-  let emit pass =
-    Patchbay_runtime.emit_schedule_tick ~config ~pass ~now:1_700_000_101.0 ~due_at:1_700_000_100.0
+  let emit ?(now=1_700_000_101.) ?(due_at=1_700_000_100.) pass =
+    Patchbay_runtime.emit_schedule_tick ~config ~pass ~now ~due_at
       ~schedule_id:"radio.am" ~occurrence_id:"clock-1" ~keeper_name:"gamma"
       ~message:"Prepare jazz." ~needs_reply:true in
   let expect_retry label = Alcotest.(check bool) label true (Result.is_error (emit Claimed)) in
@@ -1285,7 +1294,16 @@ when = "any"
   connect "carry";
   expect_retry "a preview never freezes an unclaimed route";
   connect "now";
+  List.iter (fun pass ->
+      Alcotest.(check bool) "invalid observation never takes a claim" true
+        (Result.is_error (emit ~now:Float.nan pass));
+      Alcotest.(check bool) "invalid due time never takes a claim" true
+        (Result.is_error (emit ~due_at:Float.infinity pass)))
+    [Patchbay_runtime.Preview; Claimed];
   let original = deliver Claimed ~fresh:true in
+  Alcotest.(check (float 0.)) "dispatch may run after its planned deadline" 1_700_000_100. original.wake_at;
+  Alcotest.(check bool) "a frozen wake cannot predate its occurrence" true
+    (Result.is_error (emit ~due_at:1_700_000_101. Claimed));
   connect "carry";
   Alcotest.(check bool) "a claimed route survives rewiring" true (deliver Claimed ~fresh:false = original);
   Alcotest.(check int) "no derived schedule escapes the original" 0 (schedule_count config)

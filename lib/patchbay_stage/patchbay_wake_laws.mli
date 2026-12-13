@@ -87,3 +87,8 @@ module Delivery :
     ('a1 -> bool) -> ('a1 -> 'a1 -> bool) -> ('a1 -> 'a1 -> bool) ->
     wake_mode -> bool -> bool -> 'a1 -> 'a1 option -> 'a1 offer option
  end
+
+module Occurrence :
+ sig
+  val accepts : ('a1 -> bool) -> ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 -> bool
+ end

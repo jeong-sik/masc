@@ -218,13 +218,16 @@ let load_state_unlocked ~config_root :
 
 let save_state_unlocked ~config_root (state_json : Yojson.Safe.t) :
     (unit, emit_error) result =
-  Result.map_error (refused State_unsaved)
-    (match ensure_dir config_root with
-    | Error _ as err -> err
-    | Ok () ->
-        let path = state_file_path ~config_root in
-        let body = Yojson.Safe.pretty_to_string state_json ^ "\n" in
-        Fs_compat.save_file_atomic_strict path body)
+  (* Yojson 3's pretty printer can emit non-standard float literals. The
+     standard encoder fails before replacing a readable checkpoint, including
+     for a deferred source that has no Keeper delivery yet. *)
+  match Yojson.Safe.to_string ~suf:"\n" state_json with
+  | exception Yojson.Json_error detail -> Error (refused State_malformed detail)
+  | body ->
+      let open Result.Syntax in
+      let* () = ensure_dir config_root |> Result.map_error (refused State_unsaved) in
+      Fs_compat.save_file_atomic_strict (state_file_path ~config_root) body
+      |> Result.map_error (refused State_unsaved)
 
 (* The state file's lock around [f]. Not having the lock is
    [State_lock_failed]; [f]'s own refusal comes back as it is. *)
@@ -1385,6 +1388,16 @@ let log_routing_effect = function
   | Patchbay_engine.Wake_keeper _ | Trigger_addon_refresh _ | Trigger_addon_act _
   | Trigger_fusion_deliberate _ -> ()
 
+let valid_schedule_time time = Result.is_ok (Schedule_domain.valid_unix_seconds "deadline" time)
+
+let check_window ~start wake =
+  if Patchbay_wake_laws.Occurrence.accepts valid_schedule_time ( <= ) start wake then Ok ()
+  else Error (refused State_malformed "Keeper deadline is outside the scheduling window")
+
+let check_observed_at now =
+  if Float.is_finite now then Ok ()
+  else Error (refused State_malformed "Patchbay observation time must be finite")
+
 let due_for ~now (wake : Patchbay_engine.keeper_wake) =
   Patchbay_wake_laws.Delivery.plan wake.wake now (fun () ->
     Keeper_keepalive_signal.next_turn_tick ~now ~keeper_name:wake.keeper_name)
@@ -1433,6 +1446,9 @@ let stage_deliveries ?goal_event ?addon_executor_for ~now state effects =
     | [] -> Ok (next, staged)
     | item :: rest ->
         let* () = E.check_delivery item |> Result.map_error (refused State_malformed) in
+        let* () = match item.target with
+          | Keeper {due_at = Some wake; _} -> check_window ~start:item.planned_at wake
+          | Keeper {due_at = None; _} | Addon_refresh _ | Addon_observation _ | Addon_act _ | Fusion _ -> Ok () in
         validate rest in
   validate staged
 
@@ -1728,11 +1744,12 @@ let stage_trigger ~config ~config_root ~enabled_patches ~now ~from_goal_ledger
   match enabled_patches, queued_source with
   | [], None when not from_goal_ledger -> Ok ([], [], false)
   | [], _ | _ :: _, _ -> (
+      let open Result.Syntax in
       let now = match now with Some t -> t | None -> Time_compat.now () in
+      let* () = check_observed_at now in
       let needs = preload_needs_of_patches enabled_patches in
       let step = prepare_trigger_step ~config ~now ~subject_owner ~needs enabled_patches in
       let module E = Patchbay_engine in
-      let open Result.Syntax in
       with_addon_plans ~config ~config_root (fun plans ->
             let* prior = load_state_unlocked ~config_root in
             let loaded = prior in
@@ -2126,10 +2143,19 @@ let emit_schedule_tick ~config ~pass ~now ~due_at ~schedule_id ~occurrence_id ~k
   let open Result.Syntax in
   let module E = Patchbay_engine in
   let config_root = config_root_of config in
-  let decision state = E.schedule_decision state ~schedule_id ~occurrence_id in
+  let check = function
+    | E.Tick_only -> Ok ()
+    | Wake_scheduled_keeper row -> check_window ~start:due_at row.wake_at in
+  let decision state =
+    let saved = E.schedule_decision state ~schedule_id ~occurrence_id in
+    let+ () = match saved with None -> Ok () | Some decision -> check decision in
+    saved in
   let route () =
+    let* () = check_observed_at now in
+    let* _ = Schedule_domain.valid_unix_seconds "due_at" due_at |> Result.map_error (refused State_malformed) in
     let* snapshot = load_state_unlocked ~config_root in
-    match decision snapshot with
+    let* saved = decision snapshot in
+    match saved with
     | Some decision -> Ok { decision; newly_routed = false }
     | None ->
         let* patches = readable_patches ~config_root in
@@ -2139,9 +2165,10 @@ let emit_schedule_tick ~config ~pass ~now ~due_at ~schedule_id ~occurrence_id ~k
             (Schedule_due { schedule_id; occurrence_id; keeper_name; message }) in
         let plan state =
           let routed, effects = step state event in
-          let+ selected, passive =
+          let* selected, passive =
             E.scheduled_inbox ~due_for:(due_for ~now:due_at) ~keeper_name ~needs_reply effects
             |> Result.map_error (refused Keeper_recipient_unavailable) in
+          let+ () = check selected in
           routed, selected, passive
         in
         match pass with
@@ -2151,7 +2178,8 @@ let emit_schedule_tick ~config ~pass ~now ~due_at ~schedule_id ~occurrence_id ~k
         | Claimed ->
             let* tick, passive, deliveries = with_state_lock ~config_root (fun () ->
               let* state = load_state_unlocked ~config_root in
-              match decision state with
+              let* saved = decision state in
+              match saved with
               | Some decision -> Ok ({ decision; newly_routed = false }, [], [])
               | None ->
                   let* routed, selected, passive = plan state in

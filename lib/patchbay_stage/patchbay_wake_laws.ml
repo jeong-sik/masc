@@ -266,3 +266,12 @@ module Delivery =
              | None -> if has_active then None else Some Carried))
     else None
  end
+
+module Occurrence =
+ struct
+  (** val accepts :
+      ('a1 -> bool) -> ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 -> bool **)
+
+  let accepts valid no_later start wake =
+    (&&) ((&&) (valid start) (valid wake)) (no_later start wake)
+ end

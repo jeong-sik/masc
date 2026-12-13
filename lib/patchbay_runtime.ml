@@ -688,7 +688,7 @@ let goal_phase_words = function
   | Patchbay_signal.Goal_paused -> "paused"
   | Patchbay_signal.Goal_blocked -> "blocked"
 
-let keeper_note ?(webhook_event_ids = []) ~event_id ~(fact : Patchbay_signal.trigger_fact) ~refs ~subject ~actor =
+let keeper_note ~webhook_event_ids ~event_id ~(fact : Patchbay_signal.trigger_fact) ~refs ~subject ~actor =
   let by = match actor with Some actor -> " by " ^ actor | None -> "" in
   let task change =
     Work_changed { work = named_task ~refs ~subject; change = change ^ by }

@@ -1405,8 +1405,8 @@ body[data-resizing="row"] {
 .rack-wh-dir[data-direction="outbound"] { color: var(--warn-fg); }
 .rack-wh-port { color: var(--fg-3); }
 .rack-wh-row-badges { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1); }
-.rack-wh-chip { padding: 1px var(--sp-1); border-radius: var(--radius-sm); border: 1px solid var(--line-2); background: var(--bg-1); font-size: var(--fs-11); color: var(--fg-2); }
-.rack-wh-pill { padding: 1px var(--sp-2); border-radius: var(--radius-sm); font-size: var(--fs-11); font-weight: 600; }
+.rack-wh-chip { padding: var(--sp-0) var(--sp-1); border-radius: var(--radius-sm); border: 1px solid var(--line-2); background: var(--bg-1); font-size: var(--fs-11); color: var(--fg-2); }
+.rack-wh-pill { padding: var(--sp-0) var(--sp-2); border-radius: var(--radius-sm); font-size: var(--fs-11); font-weight: 600; }
 .rack-wh-pill[data-tone="ok"] { color: var(--ok-fg); background: color-mix(in srgb, var(--ok-fg) 12%, transparent); }
 .rack-wh-pill[data-tone="warn"] { color: var(--warn-fg); background: color-mix(in srgb, var(--warn-fg) 14%, transparent); }
 .rack-wh-pill[data-tone="err"] { color: var(--err-fg); background: color-mix(in srgb, var(--err-fg) 14%, transparent); }
@@ -1416,11 +1416,11 @@ body[data-resizing="row"] {
 }
 .rack-wh-banner[data-tone="warn"] { border-color: var(--warn-fg); color: var(--warn-fg); }
 .rack-wh-banner[data-tone="info"] { color: var(--fg-2); }
-.rack-wh-meta { display: flex; flex-direction: column; gap: 4px; font-size: var(--fs-11); color: var(--fg-2); }
+.rack-wh-meta { display: flex; flex-direction: column; gap: var(--sp-1); font-size: var(--fs-11); color: var(--fg-2); }
 .rack-wh-meta-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1); }
 .rack-wh-meta-k { min-width: 4.5rem; color: var(--fg-3); }
-.rack-wh-code { padding: 1px 4px; border-radius: var(--radius-sm); background: var(--bg-1); border: 1px solid var(--line-2); color: var(--fg-1); word-break: break-all; }
-.rack-wh-mini { padding: 1px 6px; font-size: var(--fs-11); }
+.rack-wh-code { padding: var(--sp-0) var(--sp-1); border-radius: var(--radius-sm); background: var(--bg-1); border: 1px solid var(--line-2); color: var(--fg-1); word-break: break-all; }
+.rack-wh-mini { padding: var(--sp-0) var(--sp-2); font-size: var(--fs-11); }
 .rack-wh-status-hint { font-size: var(--fs-11); }
 .rack-wh-status-hint[data-tone="warn"] { color: var(--warn-fg); }
 .rack-wh-status-hint[data-tone="err"] { color: var(--err-fg); }
@@ -1436,7 +1436,7 @@ body[data-resizing="row"] {
 .rack-wh-key-row input { flex: 1 1 16rem; min-width: 0; padding: var(--sp-1) var(--sp-2); background: var(--input-bg); border: 1px solid var(--input-border); border-radius: var(--radius-sm); color: inherit; }
 .rack-wh-key-foot { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--sp-1); }
 .rack-wh-form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: var(--sp-2); }
-.rack-wh-form-grid label { display: flex; flex-direction: column; gap: 4px; font-size: var(--fs-11); color: var(--fg-2); }
+.rack-wh-form-grid label { display: flex; flex-direction: column; gap: var(--sp-1); font-size: var(--fs-11); color: var(--fg-2); }
 .rack-wh-form-grid input, .rack-wh-form-grid select {
   padding: var(--sp-1) var(--sp-2); background: var(--input-bg); border: 1px solid var(--input-border);
   border-radius: var(--radius-sm); color: var(--fg-1); font-size: var(--fs-12);
@@ -1446,7 +1446,7 @@ body[data-resizing="row"] {
   margin-top: var(--sp-1); padding: var(--sp-1) var(--sp-2); border-radius: var(--radius-sm);
   border: 1px dashed var(--line-2); background: var(--bg-2); font-size: var(--fs-12); color: var(--fg-2);
 }
-.rack-webhook-route-hint a { color: var(--info-fg); text-decoration: underline; margin-left: 4px; }
+.rack-webhook-route-hint a { color: var(--info-fg); text-decoration: underline; margin-left: var(--sp-1); }
 .rack-declaration-text {
   width: 100%; max-height: 48dvh; resize: vertical; padding: var(--sp-2); font-size: var(--fs-13); line-height: 1.5; tab-size: 2;
   color: inherit; background: var(--input-bg); border: 1px solid var(--input-border); border-radius: var(--radius-sm);

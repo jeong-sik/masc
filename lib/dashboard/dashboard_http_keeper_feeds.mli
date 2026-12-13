@@ -69,3 +69,11 @@ val keeper_decisions_json :
     return readable rows with a [read_errors] field when a tail fails. Current
     HTTP uses {!keeper_decisions_observation} to distinguish a partial feed
     from one where every listed log failed. *)
+
+module For_testing : sig
+  val with_keeper_costs_refresh_hook :
+    (base_path:string -> unit) -> (unit -> 'a) -> 'a
+  (** Observe each coalesced workspace refresh in {!keeper_costs} before it
+      scans keeper metrics stores; restores the previous hook on return or
+      exception. *)
+end

@@ -445,7 +445,14 @@ let add_routes router =
               (error_json detail)
           | Ok offset, Ok requested ->
             let config = Mcp_server.workspace_config state in
-            let view = Verification_requests_page.queue_view ~config requested in
+            let view =
+              match requested with
+              | Verification_requests_page.Ask_all ->
+                Verification_requests_page.All_requests
+              | Verification_requests_page.Ask_awaiting ->
+                Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+                  Verification_requests_page.queue_view ~config requested)
+            in
             let json =
               Dashboard_verification.requests_json ~base_path:config.base_path
                 ?task_id ?limit ?offset ~view ()

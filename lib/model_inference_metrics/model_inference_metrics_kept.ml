@@ -82,6 +82,12 @@ let refresh_decision_file ~since_unix path previous =
      | Ok (Dated_jsonl.Appended (rows, cursor)) -> Ok (cursor, rows)
      | Ok Dated_jsonl.Cursor_invalidated -> from_start ())
 
+let check_eio_cancelled () =
+  match Eio_guard.execution_context () with
+  | Eio_guard.Eio_fiber -> Eio.Fiber.check ()
+  | Eio_guard.Non_eio -> ()
+;;
+
 (* A file that does not read this time keeps what it said before; the reading
    counts it unreadable. A file no longer listed is dropped, and so is a file
    last written before the window starts: it is not opened, and once written
@@ -93,6 +99,7 @@ let refresh_decisions ~base_path ~since_unix kept =
     let decisions, unreadable, unreadable_written_at =
       List.fold_left
         (fun (decisions, unreadable, unreadable_written_at) path ->
+          check_eio_cancelled ();
           let written_at = decision_log_written_at path in
           if written_before_window ~since_unix written_at
           then decisions, unreadable, unreadable_written_at
@@ -169,6 +176,7 @@ let refresh ~base_path ~now ~window_minutes kept =
            { malformed_rows = decision_malformed; schema_violation_rows = decision_violations })
     | Ok () -> Ok ()
   in
+  check_eio_cancelled ();
   let costs_read =
     Dated_jsonl_kept_days.refresh
       (Cost_ledger.store_of_base_path ~base_path)
@@ -251,3 +259,232 @@ let next_change kept ~window_minutes ~after =
         | Some _ | None -> Some instant)
     None
     instants
+
+let max_cached_windows = 8
+let max_cached_staleness_s = 900.0
+
+module Window_map = Map.Make (struct
+  type t = string * int
+
+  let compare (left_path, left_window) (right_path, right_window) =
+    let c = String.compare left_path right_path in
+    if c <> 0 then c else Int.compare left_window right_window
+end)
+
+type cached_kept_entry =
+  { kept_value : t
+  ; kept_access_seq : int
+  ; kept_updated_at : float
+  }
+
+type shared_kept_state =
+  { entries : cached_kept_entry Window_map.t
+  ; next_seq : int
+  }
+
+let empty_shared_state = { entries = Window_map.empty; next_seq = 0 }
+
+(* Lock-free immutable LRU updated via CAS, shared by [Runtime_metrics_history]
+   and [Server_model_metrics_stream] across Eio fibers and pool domains. *)
+let shared_kept_state : shared_kept_state Atomic.t =
+  Atomic.make empty_shared_state
+
+let shared_observer : (base_path:string -> window_minutes:int -> unit) Atomic.t =
+  Atomic.make (fun ~base_path:_ ~window_minutes:_ -> ())
+
+let refresh_hook : (base_path:string -> window_minutes:int -> unit) option Atomic.t =
+  Atomic.make None
+
+let install_shared_observer observer = Atomic.set shared_observer observer
+
+let rec update_shared_kept_state f =
+  let current = Atomic.get shared_kept_state in
+  let next, output = f current in
+  if Atomic.compare_and_set shared_kept_state current next
+  then output
+  else update_shared_kept_state f
+;;
+
+let entry_is_fresh ~now entry =
+  now < entry.kept_updated_at
+  || now -. entry.kept_updated_at <= max_cached_staleness_s
+;;
+
+let prune_stale_shared_kept ~now entries =
+  Window_map.filter (fun _key entry -> entry_is_fresh ~now entry) entries
+;;
+
+let oldest_shared_kept_key entries =
+  Window_map.fold
+    (fun key entry oldest ->
+       match oldest with
+       | None -> Some (key, entry.kept_access_seq)
+       | Some (_oldest_key, oldest_seq) ->
+         if entry.kept_access_seq < oldest_seq
+         then Some (key, entry.kept_access_seq)
+         else oldest)
+    entries
+    None
+  |> Option.map fst
+;;
+
+let rec evict_excess_shared_kept entries =
+  if Window_map.cardinal entries > max_cached_windows
+  then (
+    match oldest_shared_kept_key entries with
+    | None -> entries
+    | Some oldest_key ->
+      evict_excess_shared_kept (Window_map.remove oldest_key entries))
+  else entries
+;;
+
+let load_shared ~base_path ~window_minutes ~now ~fallback =
+  let key = base_path, window_minutes in
+  update_shared_kept_state (fun state ->
+    let entries = prune_stale_shared_kept ~now state.entries in
+    match Window_map.find_opt key entries with
+    | Some entry when now >= entry.kept_updated_at ->
+      let seq = state.next_seq + 1 in
+      let entries =
+        Window_map.add key { entry with kept_access_seq = seq } entries
+      in
+      { entries; next_seq = seq }, entry.kept_value
+    | Some _ | None -> { state with entries }, fallback)
+;;
+
+let peek_shared ~base_path ~window_minutes =
+  match
+    Window_map.find_opt (base_path, window_minutes)
+      (Atomic.get shared_kept_state).entries
+  with
+  | Some entry -> Some entry.kept_value
+  | None -> None
+;;
+
+let store_shared ~base_path ~window_minutes ~now kept_value =
+  let key = base_path, window_minutes in
+  let stored =
+    update_shared_kept_state (fun state ->
+      let entries = prune_stale_shared_kept ~now state.entries in
+      match Window_map.find_opt key entries with
+      | Some existing when existing.kept_updated_at > now ->
+        { state with entries }, false
+      | Some _ | None ->
+        let kept_access_seq = state.next_seq + 1 in
+        let entries =
+          Window_map.add
+            key
+            { kept_value; kept_access_seq; kept_updated_at = now }
+            entries
+          |> evict_excess_shared_kept
+        in
+        { entries; next_seq = kept_access_seq }, true)
+  in
+  if stored then (Atomic.get shared_observer) ~base_path ~window_minutes
+;;
+
+type shared_reading =
+  { observed_at : float
+  ; kept : t
+  ; reading : reading
+  }
+
+type path_gate =
+  { gate : Cross_context_mutex.t
+  ; mutable users : int
+  }
+
+let path_gates_mu = Stdlib.Mutex.create ()
+let path_gates : (string, path_gate) Hashtbl.t = Hashtbl.create 4
+
+(* Serialize cold/incremental refreshes across distinct windows of the same
+   workspace before entering the pool, so concurrent requests for e.g. 30m and
+   24h never occupy both read-pool workers simultaneously. Already-active pool
+   workers never block on the cross-window gate to stay deadlock-free. *)
+let with_base_path_gate base_path f =
+  let entry =
+    Stdlib.Mutex.protect path_gates_mu (fun () ->
+      match Hashtbl.find_opt path_gates base_path with
+      | Some entry ->
+        entry.users <- entry.users + 1;
+        entry
+      | None ->
+        let entry = { gate = Cross_context_mutex.create (); users = 1 } in
+        Hashtbl.replace path_gates base_path entry;
+        entry)
+  in
+  let release_ref () =
+    Stdlib.Mutex.protect path_gates_mu (fun () ->
+      entry.users <- entry.users - 1;
+      if entry.users <= 0 then Hashtbl.remove path_gates base_path)
+  in
+  Fun.protect ~finally:release_ref (fun () ->
+    if Executor_pool_ref.in_worker_context ()
+    then
+      match Cross_context_mutex.try_with_lock entry.gate f with
+      | Some value -> value
+      | None -> f ()
+    else Cross_context_mutex.with_lock entry.gate f)
+;;
+
+let shared_flights : (string * int, shared_reading) Single_flight.t =
+  Single_flight.create ()
+
+let run_refresh_once ~base_path ~window_minutes ~fallback ~now =
+  let fallback_value =
+    match fallback with
+    | Some (fallback_at, fallback_val) when now >= fallback_at -> fallback_val
+    | Some _ | None -> empty
+  in
+  let previous =
+    load_shared ~base_path ~window_minutes ~now ~fallback:fallback_value
+  in
+  Option.iter
+    (fun hook -> hook ~base_path ~window_minutes)
+    (Atomic.get refresh_hook);
+  let next, reading = refresh ~base_path ~now ~window_minutes previous in
+  store_shared ~base_path ~window_minutes ~now next;
+  { observed_at = now; kept = next; reading }
+;;
+
+let submit_for_base_path ~name base_path body =
+  with_base_path_gate base_path (fun () ->
+    Pool_work.submit (Pool_work.cpu ~name body))
+;;
+
+let refresh_shared_now ?(name = __FUNCTION__) ?fallback ~base_path ~window_minutes () =
+  Single_flight.run shared_flights
+    ~key:(base_path, window_minutes)
+    ~submit:(submit_for_base_path ~name base_path)
+    (fun () ->
+      run_refresh_once ~base_path ~window_minutes ~fallback
+        ~now:(Time_compat.now ()))
+;;
+
+let refresh_shared ?(name = __FUNCTION__) ?fallback ~base_path ~window_minutes ~now () =
+  let res =
+    Single_flight.run shared_flights
+      ~key:(base_path, window_minutes)
+      ~submit:(submit_for_base_path ~name base_path)
+      (fun () -> run_refresh_once ~base_path ~window_minutes ~fallback ~now)
+  in
+  if Float.equal res.observed_at now
+  then res
+  else
+    (* Coalesced with a concurrent flight that sampled a different timestamp;
+       the shared cursors are now warm, so evaluate at the exact requested
+       [now] without duplicating a cold scan. *)
+    with_base_path_gate base_path (fun () ->
+      Pool_work.submit
+        (Pool_work.cpu ~name (fun () ->
+           run_refresh_once ~base_path ~window_minutes ~fallback ~now)))
+;;
+
+module For_testing = struct
+  let reset_shared () = Atomic.set shared_kept_state empty_shared_state
+
+  let with_refresh_hook hook f =
+    let previous = Atomic.exchange refresh_hook (Some hook) in
+    Fun.protect ~finally:(fun () -> Atomic.set refresh_hook previous) f
+  ;;
+end

@@ -2,37 +2,41 @@
 let window_minutes = 1440
 let bucket_minutes = 60
 
-let kept : (string, Model_inference_metrics_kept.t) Hashtbl.t = Hashtbl.create 1
-let kept_mu = Stdlib.Mutex.create ()
-
-(* Told when a read stored new rows, so the window watcher looks again: a file
-   read for the first time can hold rows that leave sooner. *)
-let kept_observer : (base_path:string -> unit) Atomic.t = Atomic.make (fun ~base_path:_ -> ())
-
-(* Two reads can start from the same kept value; each stores a whole reading
-   of its own moment, and the next read continues from whichever it finds. *)
-let refresh ~base_path ~now =
-  let previous =
-    Stdlib.Mutex.protect kept_mu (fun () ->
-      Option.value ~default:Model_inference_metrics_kept.empty (Hashtbl.find_opt kept base_path))
-  in
-  let next, reading = Model_inference_metrics_kept.refresh ~base_path ~now ~window_minutes previous in
-  Stdlib.Mutex.protect kept_mu (fun () -> Hashtbl.replace kept base_path next);
-  (Atomic.get kept_observer) ~base_path;
-  reading
+let refresh ~name ~base_path ~now =
+  (Model_inference_metrics_kept.refresh_shared ~name ~base_path ~window_minutes ~now ())
+    .Model_inference_metrics_kept.reading
 ;;
 
 let read ~base_path ~now =
   Model_inference_metrics.runtime_metrics_json ~observed_at:now ~window_minutes ~bucket_minutes
-    (refresh ~base_path ~now)
+    (refresh ~name:__FUNCTION__ ~base_path ~now)
+;;
+
+let read_now ~base_path =
+  let shared =
+    Model_inference_metrics_kept.refresh_shared_now ~name:__FUNCTION__ ~base_path ~window_minutes ()
+  in
+  Model_inference_metrics.runtime_metrics_json
+    ~observed_at:shared.Model_inference_metrics_kept.observed_at
+    ~window_minutes ~bucket_minutes shared.Model_inference_metrics_kept.reading
 ;;
 
 let history ~base_path ~now =
-  Model_inference_metrics.runtime_history ~bucket_minutes (refresh ~base_path ~now)
+  Model_inference_metrics.runtime_history ~bucket_minutes
+    (refresh ~name:__FUNCTION__ ~base_path ~now)
+;;
+
+let history_now ~base_path =
+  let shared =
+    Model_inference_metrics_kept.refresh_shared_now ~name:__FUNCTION__ ~base_path ~window_minutes ()
+  in
+  ( shared.Model_inference_metrics_kept.observed_at
+  , Model_inference_metrics.runtime_history ~bucket_minutes
+      shared.Model_inference_metrics_kept.reading )
 ;;
 
 let next_change ~base_path ~after =
-  match Stdlib.Mutex.protect kept_mu (fun () -> Hashtbl.find_opt kept base_path) with
+  match Model_inference_metrics_kept.peek_shared ~base_path ~window_minutes with
   | None -> None
   | Some kept -> Model_inference_metrics_kept.next_change kept ~window_minutes ~after
 ;;
@@ -46,11 +50,12 @@ let install ~sw ~clock ~(config : Workspace.config) =
     if String.equal masc_root own_masc_root then announce ());
   let wake = Eio.Stream.create 1 in
   let wake_mu = Stdlib.Mutex.create () in
-  Atomic.set kept_observer (fun ~base_path ->
-    if String.equal base_path config.base_path
-    then
-      Stdlib.Mutex.protect wake_mu (fun () ->
-        if Eio.Stream.is_empty wake then Eio.Stream.add wake ()));
+  Model_inference_metrics_kept.install_shared_observer
+    (fun ~base_path ~window_minutes:updated_window ->
+      if updated_window = window_minutes && String.equal base_path config.base_path
+      then
+        Stdlib.Mutex.protect wake_mu (fun () ->
+          if Eio.Stream.is_empty wake then Eio.Stream.add wake ()));
   Eio.Fiber.fork_daemon ~sw (fun () ->
     let rec watch () =
       (match next_change ~base_path:config.base_path ~after:(Eio.Time.now clock) with

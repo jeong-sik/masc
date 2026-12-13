@@ -1024,6 +1024,96 @@ let test_metrics_snapshot_unreported_cache_roundtrip () =
        ~prefix:"Per-keeper metrics attribute $0.50 across 3 metered turn(s)"
        (string_field "note" reconciliation))
 
+let test_keeper_costs_coalesces_concurrent_windows_and_reflects_appends () =
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  Fun.protect ~finally:Fs_compat.clear_fs @@ fun () ->
+  let base_dir = temp_dir "keeper_costs_coalesce" in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_dir) @@ fun () ->
+  let config = Workspace.default_config base_dir in
+  ignore (Workspace.init config ~agent_name:None);
+  let keeper_name = "coalesce-keeper" in
+  let meta = make_meta keeper_name in
+  let meta_path = Masc.Keeper_types_profile.keeper_meta_path config keeper_name in
+  Fs_compat.mkdir_p (Filename.dirname meta_path);
+  (match Masc.Keeper_fs.save_json_atomic meta_path (Masc.Keeper_meta_json.meta_to_json meta) with
+   | Ok () -> ()
+   | Error detail -> fail ("keeper meta save failed: " ^ detail));
+  let append_turn ts cost =
+    append_metric config keeper_name
+      (Keeper_metrics_record.fields Keeper_metrics_record.Turn
+       @ [ ("ts_unix", `Float ts)
+         ; ("cost_usd", `Float cost)
+         ; ("latency_ms", `Int 120)
+         ; ( "usage"
+           , `Assoc
+               [ ("input_tokens", `Int 100)
+               ; ("output_tokens", `Int 50)
+               ; ("total_tokens", `Int 150)
+               ] )
+         ])
+  in
+  append_turn (Unix.gettimeofday () -. 10.0) 0.25;
+  Eio.Switch.run @@ fun sw ->
+  let read_pool = Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env) in
+  Domain_pool_ref.clear_for_tests ();
+  Domain_pool_ref.set_read read_pool;
+  Fun.protect ~finally:Domain_pool_ref.clear_for_tests @@ fun () ->
+  Executor_pool_ref.For_testing.with_read_pool (Domain_pool.executor_pool read_pool) @@ fun () ->
+  let occupied, signal_occupied = Eio.Promise.create () in
+  let release, signal_release = Eio.Promise.create () in
+  let blocker =
+    Eio.Executor_pool.submit_fork ~sw (Domain_pool.executor_pool read_pool) ~weight:1.0
+      (fun () ->
+        Eio.Promise.resolve signal_occupied ();
+        Eio.Promise.await release)
+  in
+  Eio.Promise.await occupied;
+  let refreshes = Atomic.make 0 in
+  Dashboard_http_keeper_feeds.For_testing.with_keeper_costs_refresh_hook
+    (fun ~base_path ->
+       if String.equal base_path config.Workspace.base_path then Atomic.incr refreshes)
+    (fun () ->
+       let w30_p =
+         Eio.Fiber.fork_promise ~sw (fun () ->
+           Pool_lane.with_read (fun () ->
+             Dashboard_http_keeper_feeds.keeper_costs ~config ~window_minutes:30))
+       in
+       let w1440_p =
+         Eio.Fiber.fork_promise ~sw (fun () ->
+           Pool_lane.with_read (fun () ->
+             Dashboard_http_keeper_feeds.keeper_costs ~config ~window_minutes:1440))
+       in
+       Eio.Fiber.yield ();
+       Eio.Promise.resolve signal_release ();
+       ignore (Eio.Promise.await_exn blocker);
+       let v30 =
+         match Eio.Promise.await_exn w30_p with
+         | Ok v -> v
+         | Error detail -> fail detail
+       in
+       let v1440 =
+         match Eio.Promise.await_exn w1440_p with
+         | Ok v -> v
+         | Error detail -> fail detail
+       in
+       check int "concurrent 30m and 1440m keeper_costs share one scan" 1 (Atomic.get refreshes);
+       check int "30m answer keeps its window label" 30 v30.Keeper_cost_view.window_minutes;
+       check int "1440m answer keeps its window label" 1440 v1440.Keeper_cost_view.window_minutes;
+       check int "30m sees initial turn" 1
+         v30.Keeper_cost_view.reconciliation.Keeper_cost_view.total_turns;
+       check int "1440m sees initial turn" 1
+         v1440.Keeper_cost_view.reconciliation.Keeper_cost_view.total_turns;
+       append_turn (Unix.gettimeofday ()) 0.50;
+       match
+         Pool_lane.with_read (fun () ->
+           Dashboard_http_keeper_feeds.keeper_costs ~config ~window_minutes:1440)
+       with
+       | Error detail -> fail detail
+       | Ok fresh ->
+         check int "freshly appended turn is visible immediately" 2
+           fresh.Keeper_cost_view.reconciliation.Keeper_cost_view.total_turns)
+
 let () =
   run "dashboard_keeper_cost_aggregates"
     [
@@ -1069,5 +1159,7 @@ let () =
             test_cache_telemetry_and_reconciliation;
           test_case "metrics snapshot unreported cache roundtrip" `Quick
             test_metrics_snapshot_unreported_cache_roundtrip;
+          test_case "concurrent windows coalesce and reflect appends" `Quick
+            test_keeper_costs_coalesces_concurrent_windows_and_reflects_appends;
         ] );
     ]

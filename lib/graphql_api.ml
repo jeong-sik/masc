@@ -14878,23 +14878,23 @@ let schema : ctx Schema.schema =
           with
           | Error msg -> Error msg
           | Ok live ->
-              (* The directory scan reads files, so it runs on the I/O pool. *)
+              (* [Verification_summary.read] shares [Verification_requests_page]'s
+                 single-flight listing and offloads uncached walks to the domain
+                 pool after coalescing concurrent callers. *)
               Ok
-                (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
-                   (fun () ->
-                     match
-                       Verification_summary.read
-                         ~base_path:live.workspace_config.base_path
-                     with
-                     | Error detail ->
-                         verification_summary_as_unavailable detail
-                     | Ok summary ->
-                         verification_summary_as_snapshot
-                           {
-                             vs_generated_at = Masc_domain.now_iso ();
-                             vs_summary = summary;
-                             vs_fd_observation = Keeper_fd_pressure.observation ();
-                           })))
+                (match
+                   Verification_summary.read
+                     ~base_path:live.workspace_config.base_path
+                 with
+                 | Error detail ->
+                     verification_summary_as_unavailable detail
+                 | Ok summary ->
+                     verification_summary_as_snapshot
+                       {
+                         vs_generated_at = Masc_domain.now_iso ();
+                         vs_summary = summary;
+                         vs_fd_observation = Keeper_fd_pressure.observation ();
+                       }))
     ; Schema.io_field "verificationRequests"
         ~typ:(Schema.non_null verification_requests_typ)
         ~args:
@@ -14918,16 +14918,22 @@ let schema : ctx Schema.schema =
                     (Printf.sprintf "offset %d must be a non-negative integer" n)
               | Some _ | None ->
                   let config = live.workspace_config in
-                  (* Reads the request files and, for the awaiting view, the
-                     backlog. *)
-                  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
-                    (fun () ->
-                      Result.map_error
-                        (fun detail -> "verification requests unavailable: " ^ detail)
-                        (Verification_requests_page.read_page
-                           ~base_path:config.base_path ?limit ?offset
-                           ~view:(Verification_requests_page.queue_view ~config view)
-                           ()))))
+                  (* Only [Ask_awaiting] reads the backlog; [Ask_all] coalesces
+                     via [Verification.list_projected] before entering the pool. *)
+                  let resolved_view =
+                    match view with
+                    | Verification_requests_page.Ask_all ->
+                        Verification_requests_page.All_requests
+                    | Verification_requests_page.Ask_awaiting ->
+                        Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
+                          (fun () ->
+                            Verification_requests_page.queue_view ~config view)
+                  in
+                  Result.map_error
+                    (fun detail -> "verification requests unavailable: " ^ detail)
+                    (Verification_requests_page.read_page
+                       ~base_path:config.base_path ?limit ?offset
+                       ~view:resolved_view ())))
     ; Schema.io_field "goalVerificationRuns"
         ~typ:(Schema.non_null goal_verification_runs_snapshot_typ)
         ~args:Arg.[]
@@ -15283,21 +15289,16 @@ let schema : ctx Schema.schema =
           | Error msg -> Error msg
           | Ok live ->
               let base_path = live.workspace_config.base_path in
-              (* NDT-OK: request-time clock for a trailing window read. *)
-              let now = Time_compat.now () in
-              (* The history keeps each file's rows between reads, so only the
-                 first read of a file reads it whole; that runs on the I/O
-                 pool. *)
-              (match
-                 Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
-                   (fun () -> Runtime_metrics_history.history ~base_path ~now)
-               with
-               | Model_inference_metrics.Runtime_history_unavailable error ->
+              (* Shares single-flight kept cursors with REST/model-metrics
+                 readers and offloads the actual scan onto the pool after
+                 coalescing concurrent callers. *)
+              (match Runtime_metrics_history.history_now ~base_path with
+               | _, Model_inference_metrics.Runtime_history_unavailable error ->
                    Ok (runtime_metrics_as_unavailable error)
-               | Runtime_history_ready ready ->
+               | observed_at, Runtime_history_ready ready ->
                    Ok
                      (runtime_metrics_as_ready
-                        { rmr_observed_at = now; rmr_history = ready })))
+                        { rmr_observed_at = observed_at; rmr_history = ready })))
     ; Schema.io_field "gateConnectors"
         ~typ:
           (Schema.non_null
@@ -15806,9 +15807,7 @@ let schema : ctx Schema.schema =
           | Ok live ->
               (match live.keeper_costs with
                | None -> Error "Keeper costs reader is not configured"
-               | Some read ->
-                   Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
-                     (fun () -> read ~window_minutes)))
+               | Some read -> read ~window_minutes))
     ; Schema.io_field "runtimeProbe"
         ~typ:(Schema.non_null runtime_probe_typ)
         ~args:Arg.[ Arg.arg "force" ~typ:Arg.bool ]

@@ -162,8 +162,8 @@ let verification_directory dir =
     Ok Present_directory
   with
   | Unix.Unix_error (Unix.ENOENT, _, _) -> Ok Missing_directory
-  | Eio.Cancel.Cancelled _ as error -> raise error
   | exn ->
+    Llm_provider.Reserved_exn.reraise_if_reserved exn;
     Keeper_fd_pressure.note_exception ~site:"verification.list_projected.stat" exn;
     Error
       (Printf.sprintf
@@ -171,15 +171,36 @@ let verification_directory dir =
          dir
          (Printexc.to_string exn))
 
+type 'a projected_entry =
+  | Projected_ok of 'a
+  | Projected_content_error of string
+
+type 'a dir_snapshot =
+  { dir_version : File_version_cache.version
+  ; dir_ctime : float
+  ; write_generation : int
+  ; scanned_at : float
+  ; scan : 'a scan
+  }
+
 (* A listing keeps the projections one reader made, per file version, together
    with the projection that made them, so every value it holds came from that
    projection. File_version_cache asks a writer to drop the entry for the file
    it wrote, so every listing made here is registered, and [save_request] and
-   [delete_request] drop the path they wrote from all of them. *)
+   [delete_request] drop the path they wrote from all of them and bump
+   [write_generation] so settled directory snapshots invalidate immediately. *)
 type 'a listing =
-  { projections : 'a File_version_cache.t
+  { projections : 'a projected_entry File_version_cache.t
   ; project : verification_request -> ('a, string) result
+  ; flights : (string, ('a scan, string) result) Single_flight.t
+  ; dir_snapshots : (string, 'a dir_snapshot) Hashtbl.t
+  ; dir_snapshots_mu : Stdlib.Mutex.t
   }
+
+let write_generation : int Atomic.t = Atomic.make 0
+let scan_hook : (base_path:string -> unit) option Atomic.t = Atomic.make None
+let dir_settle_s : float Atomic.t = Atomic.make 2.0
+let max_dir_snapshots = 64
 
 let listing_forgets : (string -> unit) list Atomic.t = Atomic.make []
 
@@ -192,9 +213,16 @@ let listing ~project () =
     then register ()
   in
   register ();
-  { projections; project }
+  { projections
+  ; project
+  ; flights = Single_flight.create ()
+  ; dir_snapshots = Hashtbl.create 4
+  ; dir_snapshots_mu = Stdlib.Mutex.create ()
+  }
 
-let forget_listed path = List.iter (fun forget -> forget path) (Atomic.get listing_forgets)
+let forget_listed path =
+  Atomic.incr write_generation;
+  List.iter (fun forget -> forget path) (Atomic.get listing_forgets)
 
 (* Whether a write may have changed the file. Only a writer that knows it left
    the file as it was answers [Untouched]; a write that raises counts as
@@ -236,8 +264,8 @@ let save_request base_path req =
     Workspace_dataset_event.announce Workspace_dataset_event.Verification_requests;
     Ok req.id
   with
-  | Eio.Cancel.Cancelled _ as e -> raise e
   | exn ->
+      Llm_provider.Reserved_exn.reraise_if_reserved exn;
       Error
         (Printf.sprintf
            "save_request %s: %s"
@@ -262,8 +290,8 @@ let delete_request base_path req_id =
     if removed then Workspace_dataset_event.announce Workspace_dataset_event.Verification_requests;
     Ok ()
   with
-  | Eio.Cancel.Cancelled _ as e -> raise e
   | exn ->
+      Llm_provider.Reserved_exn.reraise_if_reserved exn;
       Error
         (Printf.sprintf "delete_request %s: %s" req_id (Printexc.to_string exn))
 
@@ -273,7 +301,8 @@ let load_request_opt base_path req_id =
     try
       let json = Safe_ops.read_json_eio path in
       Result.map Option.some (request_of_yojson json)
-    with Eio.Cancel.Cancelled _ as e -> raise e | exn ->
+    with exn ->
+      Llm_provider.Reserved_exn.reraise_if_reserved exn;
       Error (Printf.sprintf "Failed to load verification %s: %s" req_id (Printexc.to_string exn))
   else Ok None
 
@@ -282,6 +311,26 @@ let load_request base_path req_id =
   | Ok (Some request) -> Ok request
   | Ok None -> Error (Printf.sprintf "Verification %s not found" req_id)
   | Error detail -> Error detail
+
+type loaded_request =
+  | Request_ok of verification_request
+  | Request_content_error of string
+  | Request_io_error of string
+
+let load_request_classified base_path req_id =
+  let path = request_path base_path req_id in
+  if Sys.file_exists path then
+    match Safe_ops.read_json_eio path with
+    | json ->
+      (match request_of_yojson json with
+       | Ok req -> Request_ok req
+       | Error detail -> Request_content_error detail)
+    | exception exn ->
+      Llm_provider.Reserved_exn.reraise_if_reserved exn;
+      Request_io_error
+        (Printf.sprintf "Failed to load verification %s: %s" req_id (Printexc.to_string exn))
+  else
+    Request_io_error (Printf.sprintf "Verification %s not found" req_id)
 
 let check_shown (req : verification_request) =
   match Masc_domain.iso8601_of_unix_seconds req.created_at with
@@ -314,10 +363,21 @@ let report_drop ~reason ~path ~detail =
     ~path
     ~detail
 
+type 'a listed_outcome =
+  | Listed_ok of 'a
+  | Listed_content_error of string
+  | Listed_io_error of string
+
+let check_eio_cancelled () =
+  match Eio_guard.execution_context () with
+  | Eio_guard.Eio_fiber -> Eio.Fiber.check ()
+  | Eio_guard.Non_eio -> ()
+
 (* [load] reads the request a file id names; the directory walk, the drop
    report and the split into readable and unreadable are the same for every
    reader. *)
 let scan_directory base_path ~load =
+  Option.iter (fun hook -> hook ~base_path) (Atomic.get scan_hook);
   let dir = verifications_dir base_path in
   match Safe_ops.list_dir_safe dir with
   | Error detail ->
@@ -325,53 +385,169 @@ let scan_directory base_path ~load =
     Error (Printf.sprintf "verification request directory unreadable: %s" detail)
   | Ok files ->
     let files = List.filter (fun f -> Filename.check_suffix f ".json") files in
-    let rec scan readable unreadable = function
-      | [] -> Ok { readable = List.rev readable; unreadable = List.rev unreadable }
+    let rec scan index readable unreadable has_io_error = function
+      | [] ->
+        Ok ({ readable = List.rev readable; unreadable = List.rev unreadable }, has_io_error)
       | file :: rest ->
+        if index land 63 = 0 then check_eio_cancelled ();
         let id = Filename.chop_suffix file ".json" in
         (match load id with
-         | Ok kept -> scan (kept :: readable) unreadable rest
-         | Error detail ->
+         | Listed_ok kept ->
+           scan (index + 1) (kept :: readable) unreadable has_io_error rest
+         | Listed_content_error detail ->
+           let path = Filename.concat dir file in
+           scan
+             (index + 1)
+             readable
+             ({ unreadable_path = path; unreadable_detail = detail } :: unreadable)
+             has_io_error
+             rest
+         | Listed_io_error detail ->
            let path = Filename.concat dir file in
            report_drop
              ~reason:Read_drop_reason.Entry_load_error
              ~path
              ~detail;
            scan
+             (index + 1)
              readable
              ({ unreadable_path = path; unreadable_detail = detail } :: unreadable)
+             true
              rest)
     in
-    scan [] [] files
+    scan 0 [] [] false files
 
 let scan_present_directory base_path ~load =
   let dir = verifications_dir base_path in
   match verification_directory dir with
   | Error detail -> Error detail
-  | Ok Missing_directory -> Ok { readable = []; unreadable = [] }
+  | Ok Missing_directory -> Ok ({ readable = []; unreadable = [] }, false)
   | Ok Present_directory -> scan_directory base_path ~load
 
 (* A listing reads the request a file id names through the per-version cache.
    The file must hold the request its name says: every reader joins on that
    name, so a file holding another id is unreadable rather than kept under the
-   wrong one. Both walks share this decode, and so the cache slots they fill. *)
+   wrong one. Deterministic content/schema/projection errors are cached for
+   their file version so unchanged legacy unreadable files are not re-parsed on
+   every pass; I/O errors stay uncached and retry on every pass. Both walks
+   share this decode, and so the cache slots they fill. *)
 let load_listed listing base_path id =
-  File_version_cache.load listing.projections (request_path base_path id)
-    ~decode:(fun () ->
-      Result.bind (load_request base_path id) (fun req ->
-        if String.equal req.id id then listing.project req
-        else
-          Error
-            (Printf.sprintf "file %s.json holds request %S, not %S" id req.id id)))
+  let path = request_path base_path id in
+  match
+    File_version_cache.load listing.projections path
+      ~decode:(fun () ->
+        let content_error detail =
+          report_drop ~reason:Read_drop_reason.Entry_load_error ~path ~detail;
+          Ok (Projected_content_error detail)
+        in
+        match load_request_classified base_path id with
+        | Request_io_error detail -> Error detail
+        | Request_content_error detail -> content_error detail
+        | Request_ok req ->
+          if String.equal req.id id then
+            match listing.project req with
+            | Ok projected -> Ok (Projected_ok projected)
+            | Error detail -> content_error detail
+          else
+            content_error
+              (Printf.sprintf "file %s.json holds request %S, not %S" id req.id id))
+  with
+  | Ok (Projected_ok projected) -> Listed_ok projected
+  | Ok (Projected_content_error detail) -> Listed_content_error detail
+  | Error detail -> Listed_io_error detail
+
+let stat_dir_signature dir =
+  match Unix.stat dir with
+  | stats ->
+    Some (File_version_cache.version_of_stats stats, stats.Unix.st_mtime, stats.Unix.st_ctime)
+  | exception Unix.Unix_error _ -> None
+  | exception exn ->
+    Llm_provider.Reserved_exn.reraise_if_reserved exn;
+    None
+
+let same_dir_signature (v1, m1, c1) (v2, m2, c2) =
+  File_version_cache.same_version v1 v2
+  && Float.equal m1 m2
+  && Float.equal c1 c2
+
+let try_cached_dir_snapshot listing dir =
+  let gen = Atomic.get write_generation in
+  let settle_s = Atomic.get dir_settle_s in
+  match Unix.stat dir with
+  | stats ->
+    let version = File_version_cache.version_of_stats stats in
+    let mtime = stats.Unix.st_mtime in
+    let ctime = stats.Unix.st_ctime in
+    Stdlib.Mutex.protect listing.dir_snapshots_mu (fun () ->
+      match Hashtbl.find_opt listing.dir_snapshots dir with
+      | Some snap
+        when snap.write_generation = gen
+             && File_version_cache.same_version snap.dir_version version
+             && Float.equal snap.dir_ctime ctime
+             && snap.scanned_at -. mtime >= settle_s
+             && snap.scanned_at -. ctime >= settle_s ->
+        Some (Ok snap.scan)
+      | Some _ | None -> None)
+  | exception Unix.Unix_error _ -> None
+  | exception exn ->
+    Llm_provider.Reserved_exn.reraise_if_reserved exn;
+    None
+
+let clear_dir_snapshot listing dir =
+  Stdlib.Mutex.protect listing.dir_snapshots_mu (fun () ->
+    Hashtbl.remove listing.dir_snapshots dir)
+
+let store_dir_snapshot listing dir snap =
+  Stdlib.Mutex.protect listing.dir_snapshots_mu (fun () ->
+    if not (Hashtbl.mem listing.dir_snapshots dir)
+       && Hashtbl.length listing.dir_snapshots >= max_dir_snapshots
+    then Hashtbl.clear listing.dir_snapshots;
+    Hashtbl.replace listing.dir_snapshots dir snap)
 
 (* A request whose projection fails is reported unreadable with the reason, as
-   one the schema cannot read is; neither is kept. The walk runs on the domain
-   pool when one is installed: the first one after a start reads, parses and
-   projects every request file, and that must not hold the domain that asked,
-   which in the server is the one serving requests. *)
+   one the schema cannot read is. A settled directory snapshot avoids repeating
+   the full directory walk when nothing has changed; concurrent walks coalesce
+   via {!Single_flight} before entering the domain pool so cold restarts never
+   saturate both read-pool workers scanning the same directory. *)
 let list_projected listing base_path =
-  Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
-    scan_present_directory base_path ~load:(load_listed listing base_path))
+  let dir = verifications_dir base_path in
+  match try_cached_dir_snapshot listing dir with
+  | Some result -> result
+  | None ->
+    Single_flight.run listing.flights ~key:dir
+      ~submit:(Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__)
+      (fun () ->
+        match try_cached_dir_snapshot listing dir with
+        | Some result -> result
+        | None ->
+          let gen_before = Atomic.get write_generation in
+          let sig_before = stat_dir_signature dir in
+          (match
+             scan_present_directory base_path
+               ~load:(load_listed listing base_path)
+           with
+           | Error _ as err ->
+             clear_dir_snapshot listing dir;
+             err
+           | Ok (scan, has_io_error) ->
+             (match sig_before, stat_dir_signature dir with
+              | Some ((dir_version, _mtime, dir_ctime) as before), Some after
+                when (not has_io_error)
+                     && Atomic.get write_generation = gen_before
+                     && same_dir_signature before after ->
+                (* NDT-OK: wall-clock timestamp compared solely against POSIX
+                   directory mtime/ctime for same-tick settle validation. *)
+                let scanned_at = Unix.gettimeofday () in
+                store_dir_snapshot listing dir
+                  { dir_version
+                  ; dir_ctime
+                  ; write_generation = gen_before
+                  ; scanned_at
+                  ; scan
+                  }
+              | Some _, Some _ | Some _, None | None, Some _ | None, None ->
+                clear_dir_snapshot listing dir);
+             Ok scan))
 
 type 'a named = {
   named : 'a scan;
@@ -408,12 +584,15 @@ let look_up listing base_path id =
     let path = Filename.concat (verifications_dir base_path) file in
     (match Unix.stat path with
      | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Absent
-     | exception (Eio.Cancel.Cancelled _ as error) -> raise error
-     | exception exn -> unreadable path (Printexc.to_string exn)
+     | exception exn ->
+       Llm_provider.Reserved_exn.reraise_if_reserved exn;
+       unreadable path (Printexc.to_string exn)
      | (_ : Unix.stats) ->
        (match load_listed listing base_path id with
-        | Ok kept -> Found kept
-        | Error detail -> unreadable path detail))
+        | Listed_ok kept -> Found kept
+        | Listed_content_error detail ->
+          Unreadable { unreadable_path = path; unreadable_detail = detail }
+        | Listed_io_error detail -> unreadable path detail))
 
 (* The queue a reader asks for names a handful of requests out of every one
    ever submitted, so it opens those files and no others. The lookups run on
@@ -459,3 +638,13 @@ let create_request ~base_path ~task_id ~output ~criteria ~worker ?request_id () 
   } in
   let* _req_id = save_request base_path req in
   Ok req
+
+module For_testing = struct
+  let with_scan_hook hook f =
+    let previous = Atomic.exchange scan_hook (Some hook) in
+    Fun.protect ~finally:(fun () -> Atomic.set scan_hook previous) f
+
+  let with_dir_settle_s settle_s f =
+    let previous = Atomic.exchange dir_settle_s settle_s in
+    Fun.protect ~finally:(fun () -> Atomic.set dir_settle_s previous) f
+end

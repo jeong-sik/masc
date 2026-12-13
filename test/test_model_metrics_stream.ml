@@ -273,8 +273,216 @@ let test_typed_query_and_invalidation () =
   Alcotest.(check bool) "model input wakes model query" true (Stream.is_invalidation (event `Model_metrics));
   Alcotest.(check bool) "unrelated input does no aggregate work" false (Stream.is_invalidation (event `Health))
 
+let with_read_pool env ~domain_count f =
+  Eio.Switch.run (fun sw ->
+    let read = Domain_pool.create ~sw ~domain_count (Eio.Stdenv.domain_mgr env) in
+    Domain_pool_ref.clear_for_tests ();
+    Domain_pool_ref.set_read read;
+    Fun.protect ~finally:Domain_pool_ref.clear_for_tests (fun () ->
+      Executor_pool_ref.For_testing.with_read_pool (Domain_pool.executor_pool read) (fun () ->
+        f sw read)))
+;;
+
+let occupy_pool_worker sw pool =
+  let occupied, signal_occupied = Eio.Promise.create () in
+  let release, signal_release = Eio.Promise.create () in
+  let blocker =
+    Eio.Executor_pool.submit_fork ~sw (Domain_pool.executor_pool pool) ~weight:1.0
+      (fun () ->
+        Eio.Promise.resolve signal_occupied ();
+        Eio.Promise.await release)
+  in
+  Eio.Promise.await occupied;
+  fun () ->
+    Eio.Promise.resolve signal_release ();
+    ignore (Eio.Promise.await_exn blocker)
+;;
+
+let test_queued_runtime_and_model_metrics_share_one_scan_and_stay_fresh env () =
+  with_workspace (fun config ->
+    Kept.For_testing.reset_shared ();
+    let base_path = config.Masc.Workspace.base_path in
+    let now = Unix.gettimeofday () in
+    append config (row ~id:"shared-1" ~at:(now -. 20.0));
+    let scans = Atomic.make 0 in
+    with_read_pool env ~domain_count:1 (fun sw read_pool ->
+      let release_blocker = occupy_pool_worker sw read_pool in
+      Kept.For_testing.with_refresh_hook
+        (fun ~base_path:path ~window_minutes ->
+           if String.equal path base_path && window_minutes = 1440
+           then Atomic.incr scans)
+        (fun () ->
+           let rt_p =
+             Eio.Fiber.fork_promise ~sw (fun () ->
+               Pool_lane.with_read (fun () ->
+                 Masc.Runtime_metrics_history.read_now ~base_path))
+           in
+           let mm_p =
+             Eio.Fiber.fork_promise ~sw (fun () ->
+               Pool_lane.with_read (fun () ->
+                 Stream.models_metrics_view ~base_path ~window_minutes:1440 ~bucket_minutes:60))
+           in
+           Eio.Fiber.yield ();
+           release_blocker ();
+           let rt_json = Eio.Promise.await_exn rt_p in
+           let mm_agg =
+             match Eio.Promise.await_exn mm_p with
+             | Ok agg -> agg
+             | Error detail -> Alcotest.fail detail
+           in
+           Alcotest.(check int)
+             "queued Runtime_metrics_history and models_metrics_view share one cold scan"
+             1 (Atomic.get scans);
+           Alcotest.(check string) "runtime history is ready" "ready"
+             (rt_json |> member "state" |> to_string);
+           Alcotest.(check int) "runtime history sees initial row" 1
+             (rt_json |> member "unattributed_entries" |> to_int);
+           Alcotest.(check int) "modelsMetrics sees initial row" 1
+             mm_agg.Model_inference_metrics.total_entries;
+           append config (row ~id:"shared-2" ~at:(Unix.gettimeofday ()));
+           let fresh_rt =
+             Pool_lane.with_read (fun () ->
+               Masc.Runtime_metrics_history.read_now ~base_path)
+           in
+           Alcotest.(check int) "fresh append is reflected immediately" 2
+             (fresh_rt |> member "unattributed_entries" |> to_int))))
+;;
+
+let test_concurrent_metrics_keep_second_read_worker_free_and_reflect_appends env () =
+  with_workspace (fun config ->
+    Masc_test_deps.ensure_rng_initialized ();
+    Kept.For_testing.reset_shared ();
+    let base_path = config.Masc.Workspace.base_path in
+    let state = Masc.Mcp_server.For_testing.create_state ~base_path in
+    let scope = Masc.Mcp_server.workspace_scope state in
+    append config (row ~id:"cold-1" ~at:(Unix.gettimeofday () -. 15.0));
+    let entered, signal_entered = Eio.Promise.create () in
+    let release, signal_release = Eio.Promise.create () in
+    let scans_1440 = Atomic.make 0 in
+    let scans_30 = Atomic.make 0 in
+    let blocked_once = Atomic.make false in
+    with_read_pool env ~domain_count:2 (fun sw _read_pool ->
+      Kept.For_testing.with_refresh_hook
+        (fun ~base_path:path ~window_minutes ->
+           if String.equal path base_path then (
+             if window_minutes = 1440 then (
+               Atomic.incr scans_1440;
+               if Atomic.compare_and_set blocked_once false true then (
+                 Eio.Promise.resolve signal_entered ();
+                 Eio.Promise.await release))
+             else if window_minutes = 30 then
+               Atomic.incr scans_30))
+        (fun () ->
+           let rt_p =
+             Eio.Fiber.fork_promise ~sw (fun () ->
+               Pool_lane.with_read (fun () ->
+                 Masc.Runtime_metrics_history.read_now ~base_path))
+           in
+           Eio.Promise.await entered;
+           let mm_24h_p =
+             Eio.Fiber.fork_promise ~sw (fun () ->
+               Pool_lane.with_read (fun () ->
+                 Stream.models_metrics_view ~base_path ~window_minutes:1440 ~bucket_minutes:60))
+           in
+           let rest_24h_p =
+             Eio.Fiber.fork_promise ~sw (fun () ->
+               Pool_lane.with_read (fun () ->
+                 Stream.read_workspace_rest_snapshot_now ~scope
+                   ~request:{ Stream.window_minutes = 1440; bucket_minutes = 60 }))
+           in
+           let mm_30m_p =
+             Eio.Fiber.fork_promise ~sw (fun () ->
+               Pool_lane.with_read (fun () ->
+                 Stream.models_metrics_view ~base_path ~window_minutes:30 ~bucket_minutes:0))
+           in
+           Eio.Fiber.yield ();
+           (match
+              Eio.Time.with_timeout (Eio.Stdenv.clock env) 5.0 (fun () ->
+                Ok
+                  (Pool_lane.with_read (fun () ->
+                     Domain_pool_ref.submit_cpu_or_inline ~name:"unrelated_read"
+                       (fun () -> (Domain.self () :> int)))))
+            with
+            | Ok _ -> ()
+            | Error `Timeout ->
+              Eio.Promise.resolve signal_release ();
+              Alcotest.fail "concurrent cold metrics scans saturated both read-pool workers");
+           append config (row ~id:"cold-2" ~at:(Unix.gettimeofday ()));
+           Eio.Promise.resolve signal_release ();
+           let _rt = Eio.Promise.await_exn rt_p in
+           let mm_24h =
+             match Eio.Promise.await_exn mm_24h_p with
+             | Ok agg -> agg
+             | Error detail -> Alcotest.fail detail
+           in
+           let rest_24h =
+             match Eio.Promise.await_exn rest_24h_p with
+             | Ok snap -> snap
+             | Error detail -> Alcotest.fail detail
+           in
+           let rest_total = ref (-1) in
+           Stream.respond_workspace_rest_snapshot ~state ~now:Time_compat.now
+             ~respond:(fun json ->
+               rest_total := json |> member "total_entries" |> to_int;
+               Masc.Http_reqd.Accepted_by_writer)
+             rest_24h;
+           let mm_30m =
+             match Eio.Promise.await_exn mm_30m_p with
+             | Ok agg -> agg
+             | Error detail -> Alcotest.fail detail
+           in
+           Alcotest.(check int)
+             "two trailing 24h readers share one trailing incremental refresh"
+             2 (Atomic.get scans_1440);
+           Alcotest.(check int) "30m window ran once after gate released" 1 (Atomic.get scans_30);
+           Alcotest.(check int) "trailing models_metrics_view sees late append" 2
+             mm_24h.Model_inference_metrics.total_entries;
+           Alcotest.(check int) "trailing REST snapshot sees late append" 2 !rest_total;
+           Alcotest.(check int) "30m window sees late append" 2
+             mm_30m.Model_inference_metrics.total_entries)))
+;;
+
+let test_owner_cancellation_releases_metrics_flight_for_waiter env () =
+  with_workspace (fun config ->
+    Kept.For_testing.reset_shared ();
+    let base_path = config.Masc.Workspace.base_path in
+    append config (row ~id:"cancel-survive" ~at:(Unix.gettimeofday () -. 5.0));
+    with_read_pool env ~domain_count:1 (fun sw read_pool ->
+      let release_blocker = occupy_pool_worker sw read_pool in
+      let owner_sw_ready, signal_owner_sw = Eio.Promise.create () in
+      let owner_done =
+        Eio.Fiber.fork_promise ~sw (fun () ->
+          try
+            Eio.Switch.run (fun owner_sw ->
+              Eio.Promise.resolve signal_owner_sw owner_sw;
+              ignore
+                (Pool_lane.with_read (fun () ->
+                   Masc.Runtime_metrics_history.read_now ~base_path)));
+            `Completed
+          with Exit -> `Cancelled)
+      in
+      let owner_sw = Eio.Promise.await owner_sw_ready in
+      let waiter_p =
+        Eio.Fiber.fork_promise ~sw (fun () ->
+          Pool_lane.with_read (fun () ->
+            Stream.models_metrics_view ~base_path ~window_minutes:1440 ~bucket_minutes:60))
+      in
+      Eio.Fiber.yield ();
+      Eio.Switch.fail owner_sw Exit;
+      release_blocker ();
+      let _owner_status = Eio.Promise.await_exn owner_done in
+      match Eio.Promise.await_exn waiter_p with
+      | Ok agg ->
+        Alcotest.(check int) "waiter recovers cleanly after owner cancellation" 1
+          agg.Model_inference_metrics.total_entries
+      | Error detail -> Alcotest.fail detail))
+;;
+
 let eio_test name f = Alcotest.test_case name `Quick (fun () -> Eio_main.run (fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env); Fun.protect ~finally:Fs_compat.clear_fs f))
+
+let eio_env_test name f = Alcotest.test_case name `Quick (fun () -> Eio_main.run (fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env); Fun.protect ~finally:Fs_compat.clear_fs (f env)))
 
 let () = Alcotest.run "Native model metrics query"
   ["reader", [eio_test "cold and committed snapshots" test_cold_and_subsequent_direct_reads;
@@ -289,4 +497,10 @@ let () = Alcotest.run "Native model metrics query"
       (test_late_rest_admission_notifies_expiry ~warmer_had_deadline:false);
     eio_test "late REST admission after the warmer has settled the edge"
       (test_late_rest_admission_notifies_expiry ~warmer_had_deadline:true);
+    eio_env_test "queued runtime and model metrics share one cold scan"
+      test_queued_runtime_and_model_metrics_share_one_scan_and_stay_fresh;
+    eio_env_test "concurrent cold metrics keep second read worker free and reflect appends"
+      test_concurrent_metrics_keep_second_read_worker_free_and_reflect_appends;
+    eio_env_test "owner cancellation releases metrics flight for waiter"
+      test_owner_cancellation_releases_metrics_flight_for_waiter;
     Alcotest.test_case "typed query and invalidation" `Quick test_typed_query_and_invalidation]]

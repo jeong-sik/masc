@@ -46,11 +46,17 @@ val set_world_promotions_callback
   -> (keeper_id:string -> Librarian_lifecycle.world_promotion list -> unit) option
   -> unit
 
+(** Let a registered Keeper open its store without asking a lane to
+    read it. Does not wait, resume a stopped writer, send a close hint or
+    snapshot a view. Normal access still requests the current declaration
+    and reads the live writer. *)
+val prepare_view : t -> string -> unit
+
 (** What a Keeper's request reads (§11.1). It does not wait for the writer.
 
     - [`Booting]: the writer is opening its store. A registered Keeper that
-      is asked about for the first time gets its writer here, so this is the
-      first answer.
+      has no writer yet gets one here. An earlier {!prepare_view} may
+      already have opened the store.
     - [`Stopped _]: the store is stopped.
     - [`No_writer]: the Keeper is unregistered or this table has closed. *)
 val view

@@ -624,6 +624,70 @@ let test_worker_interrupt_propagates () =
 
 (* §20 L6: three turns that closed before the writer asks are one question,
    and its answer is one commit. *)
+(* A retirement check is a mailbox barrier that does not ask for a
+   declaration. The writer stays live because it is still registered. *)
+let test_preparation_defers_lane_requests () =
+  with_fixture ~reply:echo
+  @@ fun fixture ->
+  let (_ : int) = close_turn fixture 1 chat_text in
+  let declarations = Atomic.make 0 in
+  let ask, calls = counted fixture in
+  let lane = declared () in
+  let owner =
+    Writer.create ~initial_read:On_demand ~now:Unix.gettimeofday ~registered:(fun () -> true)
+      ~declared:(fun () -> Atomic.incr declarations; Some lane) ~stores:fixture.stores
+      ~ask ~ask_room:(Ask.run_room fixture.env) ~start_turn_log:(fun () -> Ok ()) fixture.place
+  in
+  Eio.Fiber.fork_daemon ~sw:fixture.sw (fun () -> Writer.run owner; `Stop_daemon);
+  let barrier () =
+    match Writer.retire owner with
+    | Still_registered -> ()
+    | Retired_now -> fail "a registered writer retired"
+  in
+  Writer.declaration_changed owner;
+  barrier ();
+  check int "a prepared writer has no lane yet" 0 (Atomic.get declarations);
+  check int "old work took no slot during preparation" 0 (Atomic.get calls);
+  Writer.request_reading owner;
+  Writer.request_reading owner;
+  barrier ();
+  check int "the first two requests share one declaration" 1 (Atomic.get declarations);
+  until fixture "the pending turn was read" (fun () ->
+    match Writer.status owner with
+    | Open (Committed _) -> Some ()
+    | _ -> None);
+  check int "one question for the old work" 1 (Atomic.get calls);
+  Writer.declaration_changed owner;
+  barrier ();
+  check int "further publications are observed" 2 (Atomic.get declarations)
+;;
+
+let test_prepared_table_takes_current_declaration () =
+  with_fixture ~reply:echo
+  @@ fun fixture ->
+  let (_ : int) = close_turn fixture 1 chat_text in
+  let ask, calls = counted fixture in
+  let writers = table fixture ask in
+  Writers.declaration_changed writers (Some (declared ()));
+  Writers.prepare_view writers keeper_id;
+  until fixture "the store opened without a request" (fun () -> Option.map ignore (tail writers));
+  (match List.assoc_opt keeper_id (Writers.held writers) with
+   | Some (Writer.Held { lane = None; _ }) -> ()
+   | _ -> fail "merely preparing a view must not run a lane");
+  Writers.declaration_changed writers (Some (declared ~prompt:other_prompt ()));
+  Writers.prepare_view writers keeper_id;
+  check int "no speculative question" 0 (Atomic.get calls);
+  (match Writers.view writers keeper_id with
+   | Ok { working_state = None; _ } -> ()
+   | _ -> fail "the first request should find the opened store");
+  await_commit fixture writers 1;
+  settled writers;
+  check (list int) "the pending turn was asked about once" [ 1 ]
+    (List.map units_shown (requests fixture));
+  check (list bool) "the request used the latest declaration" [ true ]
+    (List.map (fun body -> String.starts_with ~prefix:other_prompt (text_of body)) (requests fixture))
+;;
+
 let test_three_closed_turns_are_one_question_and_one_commit () =
   with_fixture ~reply:echo
   @@ fun fixture ->
@@ -1164,6 +1228,10 @@ let () =
     [ ( "asking"
       , [ test_case "three closed turns are one question and one commit" `Quick
             test_three_closed_turns_are_one_question_and_one_commit
+        ; test_case "preparation takes no lane slot until a request" `Quick
+            test_preparation_defers_lane_requests
+        ; test_case "a prepared table requests the current declaration" `Quick
+            test_prepared_table_takes_current_declaration
         ; test_case "worker exception ends only its ask" `Quick test_worker_exception_ends_only_its_ask
         ; test_case "worker interruption propagates" `Quick test_worker_interrupt_propagates
         ; test_case "resume samples a lost declaration" `Quick test_declaration_interrupted_before_publish

@@ -1068,9 +1068,10 @@ Keeper 의 도구는 이 답을 영수증으로 옮긴다.
 ### 8.6 boot
 
 쓰는 쪽은 턴 기록을 쓰는 등록된 Keeper 마다 하나다. 등록된 Keeper 는 Keeper 등록부에 항목이 있는 Keeper 다. 사람 Keeper 에게는 쓰는 쪽이 없다(§11.1). 쓰는 쪽 등록부가 Keeper 등록부를 따른다.
-함수 하나(`ensure k`)가 그 Keeper 의 산 쓰는 쪽을 돌려준다. 없거나 `Retired` 면 새로 만든다. 새 쓰는 쪽은 `Booting` 에서 시작하고, 만들어질 때의 lane 값을 받는다. 찾지 못한 그 걸음에서 등록부에 넣고, boot 의 I/O 는 그 뒤에 돈다. 등록되지 않은 Keeper 에게는 만들지 않는다.
+`reserve`는 등록된 Keeper의 쓰는 쪽이 없거나 `Retired`이면 하나를 새로 만든다. 같은 걸음에서 등록부에 넣고 boot I/O는 뒤에 실행한다. 쓰는 쪽은 `Booting`에서 시작한다. 등록되지 않은 Keeper에게는 만들지 않는다.
 
-- `ensure` 를 부르는 곳은 넷이다. view 읽기(§11.1), `Write`, `Turn_closed` 귀띔, pulse 다. pulse 는 등록된 Keeper 를 모두 돈다.
+- `prepare_view`는 같은 예약을 쓰되, 새로 만든 쓰는 쪽은 저장소만 열도록 한다. 첫 `ensure`가 올 때까지 lane 선언을 전달하지 않는다. 이미 읽기를 시작했거나 멈춘 쓰는 쪽은 바꾸지 않는다.
+- `view` 읽기(§11.1), 쓰기, 운영자 행동, `Turn_closed`, pulse, 구조 정리 요청은 `ensure`로 쓰는 쪽을 얻는다. `ensure`는 먼저 준비된 쓰는 쪽에도 첫 선언 사건을 한 번만 넣는다. 그 전의 선언 변경은 사건을 쌓지 않는다. 쓰는 쪽이 사건을 꺼낼 때 등록부의 최신 값을 읽는다. 이후 선언 변경은 평소대로 전달한다.
 - pulse 는 등록부에 없는 Keeper 의 쓰는 쪽에 `Retire` 를 보낸다. Keeper 를 끄기만 하는 경로는 pulse 에 맡긴다. Keeper 를 지우는 경로는 등록부에서 뺀 뒤, 파일을 지우기 전에 `Retire` 를 보내고 `Retired` 를 기다린다. 아니면 묻기가 끝나면서 지운 스냅샷을 다시 만든다.
 - Keeper 를 띄우는 길과 등록부에서 빼는 곳은 쓰는 쪽을 모른다. 띄우는 길은 여러 파일에 흩어져 있고(autoboot, dashboard, `keeper_up` 의 만들기와 고치기, direct message 뒤의 재시작, supervisor), 빼는 곳은 여섯이다. 곳마다 넣으면 하나가 빠진다.
 - 그래서 등록된 Keeper 는 한 pulse 안에 산 쓰는 쪽을 갖는다. 프로세스가 시작한 뒤에도, 껐다가 다시 켠 뒤에도 같다.

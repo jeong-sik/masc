@@ -290,10 +290,12 @@ let test_open_during_turn_preparation () =
   with_workspace (fun config ->
     Eio.Switch.run (fun sw ->
       let name = "keeper-a" in
+      let opening, started = Eio.Promise.create () in
       let opened, release = Eio.Promise.create () in
       let boots = Atomic.make 0 in
       let start_turn_log keeper =
         Atomic.incr boots;
+        Eio.Promise.resolve started ();
         Eio.Promise.await opened;
         store_start config keeper
       in
@@ -325,6 +327,7 @@ let test_open_during_turn_preparation () =
             Turn.prepare_memory_read turn;
             check (list string) "only the admitted Keeper opens" [ name ]
               (List.map fst (Writers.statuses writers));
+            Eio.Promise.await opening;
             match read () with
             | Error `Booting -> ()
             | Ok _ | Error (`Stopped _ | `Writers_not_started | `No_writer) ->

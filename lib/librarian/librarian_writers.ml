@@ -117,7 +117,7 @@ let start_reserved t keeper writer registered =
     if enqueue t (Owner.Start writer) then Ok writer else Error Machine.Writers_closed
 ;;
 
-let rec ensure t keeper =
+let rec reserve t keeper ~initial_read =
   let writers = Atomic.get t.writers in
   let registered () = t.registered keeper in
   let closed = is_closed t in
@@ -129,7 +129,7 @@ let rec ensure t keeper =
        offers. Only the successful reservation starts with this payload. *)
     let pending = Option.map Writer.handoff (By_keeper.find_opt keeper writers) in
     let writer =
-      Writer.create ?pending
+      Writer.create ~initial_read ?pending
         ~on_world_promotions:(fun ~keeper_id promos ->
           Option.iter (fun cb -> cb ~keeper_id promos) (Atomic.get t.on_world_promotions))
         ~now:t.now
@@ -143,7 +143,17 @@ let rec ensure t keeper =
     in
     if Atomic.compare_and_set t.writers writers (By_keeper.add keeper writer writers)
     then start_reserved t keeper writer registered
-    else ensure t keeper
+    else reserve t keeper ~initial_read
+;;
+
+let prepare_view t keeper =
+  ignore (reserve t keeper ~initial_read:Writer.On_demand : (Writer.t, Machine.unavailable) result)
+;;
+
+let ensure t keeper =
+  let writer = reserve t keeper ~initial_read:Writer.On_boot in
+  Result.iter Writer.request_reading writer;
+  writer
 ;;
 
 let rec view t keeper =
@@ -222,9 +232,8 @@ let rec retire t keeper =
 let turn_closed t keeper = Result.iter Writer.turn_closed (ensure t keeper)
 
 (* The value is set before any writer is told, and a writer reads it only
-   when it takes a hint. A writer in the table the hints go to takes one; a
-   writer added after that takes its first event later than the set, so it
-   reads this value or a newer one. *)
+   when it takes a hint. A writer that still awaits its first request
+   samples this value or a newer one on that request. *)
 let declaration_changed t declared =
   Atomic.set t.declared declared;
   By_keeper.iter

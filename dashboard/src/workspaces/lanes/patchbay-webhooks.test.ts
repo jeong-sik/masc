@@ -2950,7 +2950,7 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     expect(view.getByTestId('pb-wiz-command').textContent).not.toContain('trycloudflare.com')
   })
 
-  function renderRemoteWizard(active = true) {
+  function renderRemoteWizard(active = true, unconfirmedOn?: number) {
     const baseDoc = {
       file_name: 'webhook.toml',
       source_path: '/cfg/lane-addons/webhook.toml',
@@ -3035,6 +3035,13 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
       if (method === 'POST' && url.endsWith('/api/v1/lane-addons/webhook-remote/register')) {
         const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
         registerPayloads.push(body)
+        if (registerPayloads.length === unconfirmedOn) {
+          return jsonResponse({
+            error: 'Check the receiving URL before retrying.',
+            code: 'registration_unconfirmed',
+            remote_status: 201,
+          }, 502)
+        }
         if (body.provider === 'linear') return jsonResponse({
           provider: 'linear', remote_id: 'linear-1', target_label: 'Linear',
           endpoint_url: 'https://webhooks.example.test/api/v1/lane-webhooks/webhook/linear',
@@ -3129,6 +3136,30 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
       fireEvent.input(view.getByTestId('pb-wiz-remote-repo'), { target: { value: 'other/demo' } })
     })
     expect((view.getByTestId('pb-wiz-remote-submit') as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  it('keeps a prior hook distinct after a changed subscription gets no receipt', async () => {
+    const { view, registerPayloads } = renderRemoteWizard(true, 2)
+    await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-quick-wh-github')) })
+    const submit = view.getByTestId('pb-wiz-remote-submit') as HTMLButtonElement
+    await act(async () => { fireEvent.click(submit) })
+    const release = view.getByRole('button', { name: 'release' })
+    await act(async () => { fireEvent.click(release) })
+    await act(async () => {
+      fireEvent.click(submit)
+      fireEvent.click(submit)
+    })
+    expect(registerPayloads).toHaveLength(2)
+    expect(registerPayloads[1]?.events).toContain('release')
+    expect(view.getByTestId('pb-wiz-remote-error')).not.toBeNull()
+    expect(view.getByTestId('pb-wiz-remote-receipt').getAttribute('data-tone')).toBe('warn')
+    expect(submit.disabled).toBe(false)
+
+    await act(async () => { fireEvent.click(release) })
+    expect(view.queryByTestId('pb-wiz-remote-error')).toBeNull()
+    expect(view.getByTestId('pb-wiz-remote-receipt').getAttribute('data-tone')).toBe('ok')
+    expect(submit.disabled).toBe(true)
+    expect(registerPayloads).toHaveLength(2)
   })
 
   it('distinguishes a created but inactive remote webhook from a working registration', async () => {

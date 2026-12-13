@@ -3410,7 +3410,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
         const hasCreds = (remoteTargets?.credentials.length ?? 0) > 0
         const endpointChanged = remoteReceipt !== null
           && !remoteReceipt.endpointUrl.startsWith(`${registrationOrigin}/`)
-        const registrationActive = remoteReceipt?.active === true && !endpointChanged
+        const registrationActive = sameRegistration && remoteReceipt?.active === true && !endpointChanged
         return html`
           <div className="pb-wiz-box pb-wiz-remote-box" data-testid="pb-wiz-remote-register">
             <div className="pb-wiz-box-head">
@@ -3438,12 +3438,14 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
               <div className="pb-wiz-status-banner" data-tone=${registrationActive ? 'ok' : 'warn'} role="status" data-testid="pb-wiz-remote-receipt">
                 <span>
                   ${registrationActive && html`<${CheckCircle2} size=${13} aria-hidden="true" />`}
-                  ${remoteReceipt.targetLabel} · Webhook <code className="mono">#${remoteReceipt.remoteId}</code>
+                  ${!sameRegistration && '이전 등록 · '}${remoteReceipt.targetLabel} · Webhook <code className="mono">#${remoteReceipt.remoteId}</code>
                   ${!remoteReceipt.active
                     ? '비활성 상태입니다. 외부 서비스에서 활성화하세요.'
                     : endpointChanged
                       ? '등록된 주소와 현재 수신 주소가 다릅니다.'
-                      : '등록 완료'}
+                      : sameRegistration
+                        ? '등록 완료'
+                        : '현재 선택과 다릅니다.'}
                 </span>
                 ${remoteReceipt.manageUrl !== null && html`
                   <a

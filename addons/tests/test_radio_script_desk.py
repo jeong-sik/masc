@@ -96,6 +96,30 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         return [row["kind"] for row in self.store.due_signals(self.now, limit=50)
                 if row["kind"] in kinds and json.loads(row["payload_json"]).get("channel") == "main"]
 
+    async def test_disabled_channel_withdraws_unresolved_copy(self):
+        await self.air.tick()
+        waiting = await self.call("host-b", "radio_speak", text=REVISION, channel="cinema", consent=True)
+        self.assertIsNotNone(self.event(waiting))
+        self.cfg.write_text(STATION.replace('id = "cinema"', 'id = "cinema"\nenabled = false'))
+        self.cfg_live.reload_strict()
+        await self.air.tick()
+        self.assertIsNone(self.event(waiting))
+        self.assertEqual(self.air.scripts._get(waiting["script_id"])["state"], "cancelled")
+
+    async def test_review_retires_an_unsent_request_to_prepare_the_next_script(self):
+        other = self.store.upsert_track(track_id="ZYXWVUTSRQP", source=TrackSource.YOUTUBE,
+                                        artist="DJ", title="Autumn", seconds=181)
+        await self.call("host-a", "radio_play", track_id=other["id"])
+        await self.air.tick()
+        calls = [json.loads(sig["payload_json"])["reason"] for sig in self.store.due_signals(self.now, limit=50)
+                 if sig["kind"] == SignalKind.BREAK_DUE and json.loads(sig["payload_json"])["channel"] == "main"]
+        self.assertIn("prepare_script", calls)
+        await self.draft()
+        self.assertEqual(self.main_wakes(), [])
+        self.now += 65
+        await self.air.tick()
+        self.assertEqual(self.main_wakes(), [])
+
     async def test_cancelled_review_can_call_the_host_again_during_the_same_song(self):
         self.now = _kst_ts(11, 12)
         for _ in range(16):
@@ -438,6 +462,23 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         await self.air.tick()
         self.assertEqual(self.store.current_segment()["id"], approved["voice_segment_id"])
         self.assertIn("바람 - 가을", self.store.current_segment()["text"])
+
+    async def test_timed_notice_cannot_displace_a_reviewed_back_announcement(self):
+        from station_breaks import Rotation, StationBreaks, StationClip
+
+        self.now = _kst_ts(16, 27)
+        previous, ref = await self.back_announcement()
+        campaign = StationClip("Campaign", "Notice", "station-campaign.mp3", 9, None,
+                               Rotation("campaign", (6,), ("main",), self.now, self.now + 86400, 30))
+        music = StationClip("Music", "Original", "station-original.mp3", 37, 6)
+        for clip in (campaign, music):
+            (self.store.audio_dir / clip.filename).write_bytes(b"ID3EXAMPLE")
+        self.air.breaks = StationBreaks(self.store.audio_dir, [campaign, music])
+        approved = await self.review(EDITOR, **ref, decision="approve")
+        self.now = previous["ends_at"]
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment()["id"], approved["voice_segment_id"])
+        self.assertIsNone(self.store.last_station_slot("main"))
 
     async def test_stale_back_announcement_releases_independent_review(self):
         previous, ref = await self.back_announcement()

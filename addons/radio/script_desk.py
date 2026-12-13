@@ -461,6 +461,11 @@ class ScriptDesk:
             (float(self.air.clock()), f"script:{row['script_id']}"),
         )
 
+    def pending_channels(self) -> set[str]:
+        rows = self.db.execute("SELECT DISTINCT channel FROM radio_scripts WHERE state IN (?, ?)",
+                               (State.REVIEW, State.CHANGES))
+        return {row["channel"] for row in rows}
+
     def cancel_channel_queue(self, channel: str) -> int:
         """Retire unsent copy and the queue atomically. Keep actual appearances."""
         with self.store.transaction():
@@ -558,6 +563,14 @@ class ScriptDesk:
         # Leave one air tick for the actual handoff. A continuous channel has no deadline.
         deadline = json.loads(row["context_json"]).get("end")
         return deadline is None or now + voice["duration"] + AIR_TICK_SECONDS < deadline
+
+    def needs_previous_song(self, segment_id: str) -> bool:
+        """Only a reviewed back announcement must immediately follow the last song."""
+        return self.db.execute(
+            """SELECT 1 FROM radio_scripts s JOIN radio_script_versions v USING(script_id, revision)
+               WHERE s.voice_segment_id=? AND json_extract(v.copy_json, '$.previous_segment_id') IS NOT NULL""",
+            (segment_id,),
+        ).fetchone() is not None
 
     def _request_pending(self, request_id: str) -> bool:
         request = self.store.get_listener_request(request_id)

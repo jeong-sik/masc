@@ -886,9 +886,10 @@ class AirEngine:
             self.store.transition_shift(row["id"], ShiftStatus.SUPERSEDED, now=now, note="programme_removed")
         # A paused channel may have an intro and a question before its first shift.
         # Keep enabled channels' work for the normal programme-key check.
-        for channel in self.store.pending_work_channels() - enabled.keys():
+        pending = self.store.pending_work_channels() | self.scripts.pending_channels()
+        for channel in pending - enabled.keys():
             self.store.close_channel_asks(channel, reason="programme_removed", now=now)
-            self.store.cancel_queued(channel)
+            self.scripts.cancel_channel_queue(channel)
 
     def shift_conflict(self, host: str, channel: str, start: int, end: int) -> str | None:
         """Include recurring programmes that have no database row yet."""
@@ -1969,6 +1970,7 @@ class AirEngine:
         tz = st.tz()
         queued = self.store.next_queued(ch.id)
         if timed_only and (not queued or queued["kind"] != SegmentKind.VOICE or queued["is_panel"]
+                           or self.scripts.needs_previous_song(queued["id"])
                            or not self._voice_ready(queued) or not self._matches_programme(queued, ch, key, now)):
             return None
         clip = None

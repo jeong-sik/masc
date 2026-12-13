@@ -518,10 +518,14 @@ let replay_counts ~fresh ~cut prefix = function
   | None -> Ok None
   | Some (counts : Memory_id_clset.t) ->
     let module C = Memory_id_clset in
-    if counts.through_seq = 0 then Ok (Some counts)
+    if counts.through_seq = 0 then
+      (* A legacy seed can already include the final exit of the fold.
+         Union with the live prefix instead of adding that exit twice. *)
+      Ok (Some (C.join counts (List.fold_left count_change C.empty prefix)))
     else
-      let replay = List.fold_left (fun acc (c : Change.t) ->
-        if c.seq <= counts.through_seq then count_change acc c else acc) C.empty prefix in
+      let before, after =
+        List.partition (fun (c : Change.t) -> c.seq <= counts.through_seq) prefix in
+      let replay = List.fold_left count_change C.empty before in
       let agrees =
         match Laws.Replay.compare fresh (Option.is_some cut) counts.lower_bound with
         | Exact -> C.equal counts replay
@@ -534,7 +538,9 @@ let replay_counts ~fresh ~cut prefix = function
       in
       (* A partial legacy map can omit facts still present in live.
          Preserve the replayed lower bound before replacing that file. *)
-      if agrees then Ok (Some (C.join counts replay)) else Error ()
+      if agrees then
+        Ok (Some (List.fold_left count_change (C.join counts replay) after))
+      else Error ()
 ;;
 
 let scan_unlocked path =
@@ -677,11 +683,11 @@ let scan_unlocked path =
      removal occurrence. Repeated changes to a fact at other times survive. *)
   let known = Hashtbl.create 16 in
   List.iter (fun (c : Change.t) ->
-    List.iter (fun (fact, removal) -> Hashtbl.replace known (Types.memory_id fact, removal, c.at) ())
+    List.iter (fun (fact, removal) -> Hashtbl.replace known (fact, removal, c.at) ())
       c.removed) changes;
   let not_copied (e : left) =
     Laws.Replay.keep (Option.is_some folded) (Option.is_some !footer)
-      (Hashtbl.mem known (Types.memory_id e.fact, e.removal, e.at))
+      (Hashtbl.mem known (e.fact, e.removal, e.at))
   in
   let unsequenced = List.rev old |> List.filter not_copied in
   let id_counts, counter_failure =

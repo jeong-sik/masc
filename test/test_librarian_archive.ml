@@ -796,7 +796,7 @@ let test_eio_concurrent_compact_log_and_archive_read () =
       !read_results)
 ;;
 
-let test_interrupted_v1_fold repeat () =
+let test_interrupted_v1_fold ?(frontier = `Current) repeat () =
   let module Log = Masc.Librarian_log in
   let module Codec = Masc.Librarian_log_codec in
   let place = started_place () in
@@ -859,12 +859,24 @@ let test_interrupted_v1_fold repeat () =
      check int "recover missing inserts while the original is present" (if repeat then 2 else 1)
        (Masc.Memory_id_clset.find recovered (id_of_claim port)).inserted;
      check bool "legacy uncertainty survives replay" true recovered.lower_bound;
-     Fs_compat.save_file archive_path (legacy counter)
+     let contents =
+       match frontier with
+       | `Current -> legacy counter
+       | `Missing -> String.concat "\n" (left :: details) ^ "\n"
+       | `Behind ->
+         let first = `List [`String "librarian.id_count.v1"; `String (id_of_claim port);
+                            `Int 1; `Int 0; `Int 0; `Null] in
+         String.concat "\n" (left :: "[\"librarian.id_counts.v1\",1,false]"
+                              :: Yojson.Safe.to_string first :: details) ^ "\n"
+     in
+     Fs_compat.save_file archive_path contents
    | _ -> fail "expected an archive");
   let check_retained () =
     let history = read () in
     let counts = Archive.memory_id_counts history in
     check bool "legacy counters stay partial" true counts.lower_bound;
+    check int "the folded insert can be recovered" (if repeat then 2 else 1)
+      (Masc.Memory_id_clset.find counts (id_of_claim port)).inserted;
     check int "both sides of the fold count" (if repeat then 2 else 1)
       (Masc.Memory_id_clset.find counts (id_of_claim port)).retracted;
     let data, journal = Result.get_ok (Archive.read_for_ledger live ~current:[]) in
@@ -881,7 +893,7 @@ let test_interrupted_v1_fold repeat () =
   publish ()
 ;;
 
-let test_same_time_after_inherited_checkpoint () =
+let test_same_time_after_inherited_checkpoint bare () =
   let module Codec = Masc.Librarian_log_codec in
   let place = started_place () in
   Fun.protect ~finally:(fun () ->
@@ -890,11 +902,11 @@ let test_same_time_after_inherited_checkpoint () =
   let live = log_path place in
   let archive_path = Log_store.archive_path_of_log_path live in
   let boot at = Machine.booted place ~at ~lane:None ~last_ask:0 (Machine.boot place ~at) in
-  let remove state =
-    let holding = write place state ~at:200. (remember port) in
+  let remove ~at state =
+    let holding = write place state ~at (remember port) in
     write place holding ~at:201. (Direct.Retract { id = id_of_claim port; reason = "same" })
   in
-  ignore (remove (boot 100.) : Machine.t);
+  ignore (remove ~at:200. (boot 100.) : Machine.t);
   let inherited = List.hd (Result.get_ok (Archive.read live ~current:[])).left in
   Sys.remove live;
   let previous = `Assoc [ "fact", Types.fact_to_json inherited.fact
@@ -908,8 +920,8 @@ let test_same_time_after_inherited_checkpoint () =
     match Store.compact_log store ~at with
     | Ok _ -> () | Error _ -> fail "cannot compact inherited exit"
   in
-  checkpoint 203.;
-  ignore (remove (boot 204.) : Machine.t);
+  if not bare then checkpoint 203.;
+  ignore (remove ~at:(if bare then 200.5 else 200.) (boot 204.) : Machine.t);
   let counted () =
     let counts = Archive.memory_id_counts (read ()) in
     let module Window = Masc.Librarian_history_window in
@@ -1002,7 +1014,14 @@ let () =
       , [ test_case "ordered memory changes before and after molt" `Quick test_memory_diff_through_compaction
         ; test_case "interrupted v1 fold can be retried" `Quick (test_interrupted_v1_fold false)
         ; test_case "same timestamp on both sides of a fold" `Quick (test_interrupted_v1_fold true)
-        ; test_case "same time after inherited checkpoint" `Quick test_same_time_after_inherited_checkpoint
+        ; test_case "replay beyond a legacy counter" `Quick
+            (test_interrupted_v1_fold ~frontier:`Behind false)
+        ; test_case "recover missing counters at a folded exit" `Quick
+            (test_interrupted_v1_fold ~frontier:`Missing false)
+        ; test_case "same time after inherited checkpoint" `Quick
+            (test_same_time_after_inherited_checkpoint false)
+        ; test_case "bare sidecar from a different observation" `Quick
+            (test_same_time_after_inherited_checkpoint true)
         ; test_case "inherited and witnessed removal across folded overlap" `Quick
             (fun () -> test_witness_after_an_imported_fold false)
         ; test_case "interrupted imported legacy fold" `Quick

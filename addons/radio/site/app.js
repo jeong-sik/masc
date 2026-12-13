@@ -675,7 +675,13 @@
     stageWrap.hidden = !visible;
   }
 
-  function renderOnAir(data, forceResync) {
+  function renderOnAir(data, forceResync, skipPlayerSync) {
+    if (!skipPlayerSync && !forceResync && window.RadioPlayer
+        && typeof window.RadioPlayer.shouldDefer === "function"
+        && window.RadioPlayer.shouldDefer(data)) {
+      window.RadioPlayer.sync(data, 0);
+      return;
+    }
     const firstObservation = lastOnAir === null;
     lastOnAir = data;
     lastOnAirReceivedAt = Date.now();
@@ -868,7 +874,7 @@
         refreshOnAir();
       }, waitMs);
     }
-    if (window.RadioPlayer) {
+    if (!skipPlayerSync && window.RadioPlayer) {
       window.RadioPlayer.sync(data, 0, forceResync ? { force: true } : undefined);
     }
     const nextSegId = (data.state === "live" && data.playing && data.playing.id) ? data.playing.id : null;
@@ -1284,6 +1290,17 @@
   activeAbort = new AbortController();
   if (window.RadioPlayer && typeof window.RadioPlayer.setOnTrackEnded === "function") {
     window.RadioPlayer.setOnTrackEnded(() => refreshOnAir());
+  }
+  if (window.RadioPlayer && typeof window.RadioPlayer.setOnPendingFlushed === "function") {
+    window.RadioPlayer.setOnPendingFlushed((deferredData, extraDrift) => {
+      if (deferredData && (!activeChannel || !deferredData.channel || deferredData.channel.id === activeChannel)) {
+        renderOnAir(deferredData, false, true);
+        if (Number.isFinite(extraDrift) && extraDrift > 0) {
+          lastOnAirReceivedAt = Date.now() - Math.round(extraDrift * 1000);
+          updateProgress();
+        }
+      }
+    });
   }
   refreshAll();
   window.setInterval(() => {

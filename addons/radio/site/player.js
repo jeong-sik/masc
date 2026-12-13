@@ -26,6 +26,7 @@
   let activeFallbackMeta = null;
   let hadLiveSegment = false;
   let onTrackEndedCb = null;
+  let onPendingFlushedCb = null;
   let activeStageVideoId = null;
   let activeStageYtId = null;
   let vaultVideoMuteOverride = false;
@@ -158,12 +159,40 @@
     pendingAfterVoice = null;
   }
 
+  function isHostSpotifyActive() {
+    return Boolean(
+      capabilities.spotify_soloist
+      && (!capabilities.local_channel || !activeChannelId || activeChannelId === capabilities.local_channel)
+    );
+  }
+
+  function isAppleMusicReady() {
+    return Boolean(capabilities.apple_music && mkInstance && mkInstance.isAuthorized);
+  }
+
+  function remainingVoiceTailSec(onAir, force) {
+    if (force || !tuned || !onAir || onAir.state !== "live") return null;
+    const seg = onAir.playing || null;
+    if (!seg || seg.kind !== "track" || seg.id === activeSegId) return null;
+    if (!voiceSource || (activeKind !== "voice" && activeKind !== "spot")) return null;
+    const nextCh = (onAir.channel && typeof onAir.channel.id === "string") ? onAir.channel.id : activeChannelId;
+    const sameChannel = !voiceChannelId || !nextCh || voiceChannelId === nextCh;
+    if (!sameChannel || !audioCtx || !Number.isFinite(audioCtx.currentTime) || voiceSpeechEndsAt === null) {
+      return null;
+    }
+    const remSpeech = voiceSpeechEndsAt - audioCtx.currentTime;
+    return (remSpeech > 0.15 && remSpeech <= 6.5) ? remSpeech : null;
+  }
+
   function flushPendingAfterVoice(expectedSeq) {
     const p = pendingAfterVoice;
     clearPendingAfterVoice();
     if (!p || !tuned) return false;
     if (expectedSeq !== undefined && expectedSeq !== seq) return false;
     const extra = p.extraDrift + Math.max(0, (performance.now() - p.receivedAt) / 1000);
+    if (typeof onPendingFlushedCb === "function") {
+      try { onPendingFlushedCb(p.onAir, extra); } catch (_) {}
+    }
     window.RadioPlayer.sync(p.onAir, extra, { force: true });
     return true;
   }
@@ -748,13 +777,8 @@
     const uri = `spotify:track:${spotifyId}`;
     if (spotifyStage) spotifyStage.hidden = false;
 
-    const hostHandlesSpotify = Boolean(
-      capabilities.spotify_soloist
-      && (!capabilities.local_channel || !activeChannelId || activeChannelId === capabilities.local_channel)
-    );
-
     const current = () => mySeq === seq && tuned && activeSource === "spotify" && !outputSilent();
-    if (hostHandlesSpotify) {
+    if (isHostSpotifyActive()) {
       spSoloistOwned = true;
       spPlaying = true;
       sendSoloist("/spotify/sync", { uri, key: syncKey || uri },
@@ -901,7 +925,7 @@
       stopAppleMusic();
       return;
     }
-    if (capabilities.apple_music && mkInstance && mkInstance.isAuthorized) {
+    if (isAppleMusicReady()) {
       mkOwner = mySeq;
       const superseded = () => {
         if (current()) return false;
@@ -1388,6 +1412,12 @@
     setOnTrackEnded(fn) {
       onTrackEndedCb = typeof fn === "function" ? fn : null;
     },
+    setOnPendingFlushed(fn) {
+      onPendingFlushedCb = typeof fn === "function" ? fn : null;
+    },
+    shouldDefer(onAir, opts) {
+      return remainingVoiceTailSec(onAir, Boolean(opts && opts.force)) !== null;
+    },
     setCapabilities(caps) {
       if (caps && typeof caps === "object") {
         capabilities = {
@@ -1507,13 +1537,8 @@
       const directUrl = tr && typeof tr.audio_url === "string" && (TRACK_PATH_RE.test(tr.audio_url) || MEDIA_PATH_RE.test(tr.audio_url))
         ? tr.audio_url
         : null;
-      const hostHandlesSpotify = Boolean(
-        capabilities.spotify_soloist
-        && (!capabilities.local_channel || !activeChannelId || activeChannelId === capabilities.local_channel)
-      );
-      const appleAuthorized = Boolean(capabilities.apple_music && mkInstance && mkInstance.isAuthorized);
-      const useSpotifyFallbackYt = Boolean(spId && !hostHandlesSpotify && fallbackYt);
-      const useAppleFallbackYt = Boolean(apId && !appleAuthorized && fallbackYt);
+      const useSpotifyFallbackYt = Boolean(spId && !isHostSpotifyActive() && fallbackYt);
+      const useAppleFallbackYt = Boolean(apId && !isAppleMusicReady() && fallbackYt);
       const segHasAudio = Boolean(
         segHasVoice || segHasYouTube || spId || apId || scUrl || directUrl
       );
@@ -1644,26 +1669,20 @@
 
       // Tail-safe handover: if DJ voice ment is finishing its last few seconds of catch-up speech,
       // let the final words complete before switching into the next music track.
-      const sameVoiceChannel = !voiceChannelId || !activeChannelId || voiceChannelId === activeChannelId;
-      if (!force && seg.kind === "track" && seg.id !== activeSegId
-          && voiceSource && (activeKind === "voice" || activeKind === "spot")
-          && sameVoiceChannel && audioCtx && Number.isFinite(audioCtx.currentTime)
-          && voiceSpeechEndsAt !== null) {
-        const remSpeech = voiceSpeechEndsAt - audioCtx.currentTime;
-        if (remSpeech > 0.15 && remSpeech <= 6.5) {
-          pendingAfterVoice = {
-            onAir,
-            receivedAt: performance.now(),
-            extraDrift: lastSyncExtraDrift,
-          };
-          if (voiceTailTimer) window.clearTimeout(voiceTailTimer);
-          const deferSeq = seq;
-          voiceTailTimer = window.setTimeout(() => {
-            voiceTailTimer = null;
-            flushPendingAfterVoice(deferSeq);
-          }, Math.ceil(remSpeech * 1000) + 60);
-          return;
-        }
+      const remSpeech = remainingVoiceTailSec(onAir, force);
+      if (remSpeech !== null) {
+        pendingAfterVoice = {
+          onAir,
+          receivedAt: performance.now(),
+          extraDrift: lastSyncExtraDrift,
+        };
+        if (voiceTailTimer) window.clearTimeout(voiceTailTimer);
+        const deferSeq = seq;
+        voiceTailTimer = window.setTimeout(() => {
+          voiceTailTimer = null;
+          flushPendingAfterVoice(deferSeq);
+        }, Math.ceil(remSpeech * 1000) + 60);
+        return;
       }
       clearPendingAfterVoice();
 

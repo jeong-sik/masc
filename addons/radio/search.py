@@ -970,6 +970,13 @@ class TrackSearcher:
         title = str(track.get("title") or "").strip()
         if not (isinstance(tid, str) and tid and artist and title):
             return None
+        # SQLite `tracks.fallback_video` is the canonical SSOT even if caller passed a stale dict
+        stored = self.store.get_track(tid)
+        if stored is not None:
+            stored_fv = video_id(stored.get("fallback_video") or "")
+            if stored_fv:
+                track["fallback_video"] = stored_fv
+                return stored_fv
         target_sec = int(track.get("seconds") or 0)
 
         # 1. Zero-latency catalog lookup: reuse an already verified YouTube catalog entry if matched

@@ -2934,6 +2934,13 @@ vm.runInNewContext(PLAYER_JS, sandbox);
         self.assertEqual(resolved_remote, "22222222222")
         self.assertEqual(self.store.get_track("apple:1118228631")["fallback_video"], "22222222222")
 
+        # Stale caller dict (missing fallback_video) must read canonical SQLite SSOT without calling yt-dlp
+        stale_dict = {**ap_remote, "fallback_video": None}
+        searcher._fallback_cache.clear()
+        with patch.object(searcher, "_fetch_youtube_candidates_sync", side_effect=AssertionError("must not call yt-dlp")):
+            self.assertEqual(await searcher.resolve_fallback_video(stale_dict), "22222222222")
+            self.assertEqual(stale_dict["fallback_video"], "22222222222")
+
         # 3. AirEngine.speak resolves fallback_video concurrently with TTS & exposes it in public_on_air
         sp_track = self.store.upsert_track(
             track_id="spotify:track:4cOdK2wGLETKBW3PvgPWqT",
@@ -3147,26 +3154,35 @@ vm.runInNewContext(PLAYER_JS, sandbox);
     `fresh Tune In at 4.5s must catch up from speech onset ~0.92s, got ${startedVoices[0].offset}`);
 
   // 2. Tail-safe handover: advance fakeClock so ~2.0s of DJ speech remains, then /on-air flips to an Apple Music track
-  //    with fallback_video -> must NOT cut off the DJ's final words; waits until voice ends, then plays fallback YouTube!
+  //    with fallback_video -> shouldDefer() reports true so UI stays on DJ card, voice is NOT cut off,
+  //    and onended flushes BOTH UI callback (onPendingFlushed) and YouTube fallback playback in lockstep!
+  const flushedUi = [];
+  P.setOnPendingFlushed((onAirPayload, extraDrift) => { flushedUi.push({ id: onAirPayload.playing.id, extraDrift }); });
   const v1 = startedVoices[0];
   fakeClock = 30.8; // ~2.0s before speechEnd (~32.8s at ~1.06x catchup)
   const ytLoadsBefore = ytLoads.length;
-  P.sync({
+  const amPayload = {
     state: "live",
     channel: { id: "main" },
     playing: {
       id: "seg-am-1", kind: "track", elapsed: 0.2,
       track: { source: "apple_music", apple_song: "1820264341", fallback_video: "dQw4w9WgXcQ" },
     },
-  }, 0);
+  };
+  assert.strictEqual(P.shouldDefer(amPayload), true, "shouldDefer must report true while DJ tail finishes");
+  P.sync(amPayload, 0);
   await new Promise((r) => setTimeout(r, 20));
   assert.strictEqual(v1.src.stopped, undefined, "voice must NOT be interrupted while finishing last 2s");
   assert.strictEqual(ytLoads.length, ytLoadsBefore, "next track must wait for DJ tail to finish");
+  assert.strictEqual(flushedUi.length, 0, "UI flush callback must wait until voice ends");
 
-  // Natural end of voice immediately flushes pending Apple Music track -> plays via YouTube fallback!
+  // Natural end of voice immediately flushes pending Apple Music track -> UI + YouTube fallback switch together!
   fakeClock = 32.8;
   v1.src.onended();
   await new Promise((r) => setTimeout(r, 25));
+  assert.strictEqual(flushedUi.length, 1, "onPendingFlushed must fire once when DJ voice ends");
+  assert.strictEqual(flushedUi[0].id, "seg-am-1");
+  assert.ok(flushedUi[0].extraDrift >= 1.9 && flushedUi[0].extraDrift <= 2.1);
   assert.strictEqual(ytLoads.length, ytLoadsBefore + 1, "Apple Music track with fallback_video must play via YT.Player");
   assert.strictEqual(ytLoads[ytLoads.length - 1].videoId, "dQw4w9WgXcQ");
   assert.ok(ytPlayers[0].playCalls >= 1, "playYouTube must call playVideo()");

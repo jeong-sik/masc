@@ -12,7 +12,7 @@ let sanitize_single_line = Text_util.sanitize_single_line
 
 let short_hash = Text_util.short_hash
 
-let format_age = Format_val.format_age_short
+let format_age = Memory_instant.age
 
 let wrap_lines = Knowledge_store.wrap_lines
 
@@ -577,7 +577,7 @@ let render_keeper_health_charts ~grid ~(rect : Rect.t) ~(theme : Theme.t)
       let observed_derived = (row.observed_facts, row.derived_facts) in
       let draw_age rect =
         Memory_charts.draw_age_ladder grid ~rect ~theme ~caps:default_caps ~lang
-          ~bg ~observed_derived row.age_bins
+          ~bg ~observed_derived (Memory_age_summary.keeper row)
       in
       if rect.w >= 62 && chart_h >= 4 then
         match Layout.split_h ~gap:2 chart_rect [ Layout.Fixed 30; Layout.Flex 1 ] with
@@ -1750,29 +1750,8 @@ let render_world_diff_body ~grid ~(rect : Rect.t) ~(theme : Theme.t)
                 (* Fleet-aggregated 24-bin Age Ladder when fleet health is loaded *)
                 (match Observed.to_option k.keeper_memory_health with
                 | Some fleet when bottom - !y >= 10 ->
-                    let fleet_bins =
-                      List.filter_map
-                        (fun (r : Wire_knowledge.keeper_memory_health_row) ->
-                          r.age_bins)
-                        fleet.keepers
-                      |> Memory_charts.aggregate_fleet_age_bins
-                    in
-                    (match fleet_bins with
-                    | Some _ ->
-                        let obs_tot =
-                          List.fold_left
-                            (fun acc
-                                 (r : Wire_knowledge.keeper_memory_health_row)
-                             -> acc + r.observed_facts)
-                            0 fleet.keepers
-                        in
-                        let drv_tot =
-                          List.fold_left
-                            (fun acc
-                                 (r : Wire_knowledge.keeper_memory_health_row)
-                             -> acc + r.derived_facts)
-                            0 fleet.keepers
-                        in
+                    (match Memory_age_summary.fleet fleet.keepers with
+                    | Some (bins, observed_derived) ->
                         let ladder_r =
                           Rect.make ~x:rect.x ~y:!y ~w:rect.w ~h:4
                         in
@@ -1782,7 +1761,7 @@ let render_world_diff_body ~grid ~(rect : Rect.t) ~(theme : Theme.t)
                             ~title:
                               (say lang ~ko:"함대 기억 연령 분포 (24-bin)"
                                  ~en:"Fleet Fact Age Ladder (24-bin)")
-                            ~observed_derived:(obs_tot, drv_tot) fleet_bins
+                            ~observed_derived (Some bins)
                         in
                         y := !y + used
                     | None -> ())

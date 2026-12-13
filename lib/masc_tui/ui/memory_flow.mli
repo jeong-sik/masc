@@ -6,7 +6,7 @@
     - Single observed revision emits a single sample plus an explicit
       ["1 observed revision (rN)"] whisper subtitle.
     - [Flow_io] renders a mirrored {!Chart.Spec.Dual_inverted} Braille chart
-      ([added] UP in [Efficiency] gradient; [removed + invalidated] /
+      ([added] UP in [Efficiency] gradient; [removed] (including invalidations) /
       [retracted] DOWN in [Warm_flow] gradient).
     - [Net_total] renders a {!Chart.Spec.Time_series} Braille chart anchored
       backward from [total_now] so stock trajectory matches observed net deltas. *)
@@ -45,6 +45,10 @@ type built = {
   subtitle : Say.t option;
   observed_count : int;
 }
+
+val build : now_unix:float -> mode:chart_mode -> input -> built
+(** Select usable revisions before computing a series. Net totals require
+    a time for every supplied change. *)
 
 val toggle_mode : chart_mode -> chart_mode
 val mode_label : chart_mode -> Say.t

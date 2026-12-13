@@ -1,3 +1,5 @@
+open Masc_tui_core
+
 module Grapheme = Masc_tui_term.Grapheme
 module Palette = Masc_tui_term.Palette
 module Ids = Set.Make (String)
@@ -267,13 +269,11 @@ let civil_of_unix ~tz_offset_sec ts =
   let minute = (ds mod 3600) / 60 in
   (year, month, day, hour, minute)
 
-let max_format_unix_s = 253_402_300_799.0 (* 9999-12-31T23:59:59Z *)
-
 let format_instant ?(tz_offset_sec = 0) ~now at =
-  if (not (Float.is_finite at)) || at <= 0.0 || at > max_format_unix_s then "?"
+  if not (Memory_instant.local_date ~tz_offset_sec at) then "?"
   else
     let y, m, d, hh, mm = civil_of_unix ~tz_offset_sec at in
-    if (not (Float.is_finite now)) || now <= 0.0 || now > max_format_unix_s then
+    if not (Memory_instant.local_date ~tz_offset_sec now) then
       Printf.sprintf "%04d-%02d-%02d %02d:%02d" y m d hh mm
     else
       let ny, nm, nd, _, _ = civil_of_unix ~tz_offset_sec now in
@@ -1357,7 +1357,7 @@ let category_graph_json ?(tz_offset_sec = 0) ~ko ?now ?palette
         List.fold_left
           (fun acc (c : category_cluster) ->
             List.fold_left
-              (fun a (f : category_fact) -> Float.max a f.last_seen)
+              (fun a (f : category_fact) -> Memory_instant.latest a f.last_seen)
               acc c.facts)
           0.0 graph.clusters
   in
@@ -1719,7 +1719,7 @@ let merge_pipeline_json ?(tz_offset_sec = 0) ~ko ?now ?palette
     | Some ts -> ts
     | None ->
         List.fold_left
-          (fun acc (ev : event) -> Float.max acc ev.recorded_at)
+          (fun acc (ev : event) -> Memory_instant.latest acc ev.recorded_at)
           0.0 mg.events
   in
   let cat_tbl : (string, string) Hashtbl.t = Hashtbl.create 32 in
@@ -2315,7 +2315,7 @@ let merge_pipeline_mermaid ?(tz_offset_sec = 0) ~ko ?now (mg : merge_graph) =
     | Some ts -> ts
     | None ->
         List.fold_left
-          (fun acc (ev : event) -> Float.max acc ev.recorded_at)
+          (fun acc (ev : event) -> Memory_instant.latest acc ev.recorded_at)
           0.0 mg.events
   in
   let buf = Buffer.create 2048 in

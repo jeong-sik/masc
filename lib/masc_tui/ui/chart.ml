@@ -41,7 +41,7 @@ module Time_window = struct
     | Last_30d -> ("-30d", "-15d", "now")
     | Next_7d -> ("now", "+3.5d", "+7d")
     | Rev_span { from_rev; to_rev } ->
-        let mid = (from_rev + to_rev) / 2 in
+        let mid = from_rev + ((to_rev - from_rev) / 2) in
         ( Printf.sprintf "r%d" from_rev
         , Printf.sprintf "r%d" mid
         , Printf.sprintf "r%d" to_rev )

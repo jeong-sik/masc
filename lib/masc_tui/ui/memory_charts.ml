@@ -1,5 +1,6 @@
 module Format_val = Masc_tui_core.Format_val
 module Glyph = Masc_tui_core.Glyph
+module Memory_instant = Masc_tui_core.Memory_instant
 module Observed = Masc_tui_core.Observed
 module Rect = Masc_tui_core.Rect
 module Say = Masc_tui_core.Say
@@ -233,8 +234,7 @@ let draw_age_ladder grid ~(rect : Rect.t) ~(theme : Theme.t)
         if !y < bottom then begin
           let empty_msg =
             Say.resolve lang
-              (Say.make ~ko:"스냅샷 없음 · 연령 분포 미집계"
-                 ~en:"No snapshot · age distribution unavailable")
+              (Say.make ~ko:"연령 분포 미집계" ~en:"Age distribution unavailable")
           in
           ignore
             (put_clipped ~clip:rect grid ~x:rect.x ~y:!y ~max_w:rect.w
@@ -388,6 +388,7 @@ let choose_time_window points =
 let draw_facts_trend grid ~(rect : Rect.t) ~(theme : Theme.t)
     ~(caps : Presenter.capabilities) ~(lang : Say.lang) ?bg ?title
     ?observed_derived points =
+  let points = List.filter (fun (at, _) -> Memory_instant.known at) points in
   if Rect.is_empty rect then Chart.Render_mode.Numeric_delta_pill
   else
     let bg = Option.value bg ~default:(Color.of_rgb theme.surface_1) in

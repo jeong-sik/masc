@@ -14,3 +14,8 @@
  (name test_memory_lineage)
  (modules test_memory_lineage)
  (libraries masc_tui_core masc_tui_term masc_tui_ui yojson alcotest))
+
+(test
+ (name test_memory_flow_observations)
+ (modules test_memory_flow_observations)
+ (libraries masc.memory_balance_laws masc_tui_core masc_tui_term masc_tui_ui alcotest))

@@ -1825,10 +1825,15 @@ let world_change_label ~lang item =
 
 let reading_sanitize_single_line = Text_util.sanitize_single_line
 
+let memory_date at =
+  match Memory_instant.utc_seconds at with
+  | Some whole -> Wire_common.format_unix_rfc3339 whole
+  | None -> Glyph.to_utf8 Glyph.Missing_absent
+
 let memory_change_time ~rev ~at =
   match rev, at with
   | Some revision, _ -> Printf.sprintf "@r%d" revision
-  | None, Some t -> Wire_common.format_unix_rfc3339 t
+  | None, Some t -> memory_date t
   | None, None -> ""
 
 let memory_successor_source ~lang = function
@@ -1838,7 +1843,7 @@ let memory_successor_source ~lang = function
     Some (reading_say lang ~ko:"보관 이력에서 찾은 후속 사실" ~en:"Successor body from the archive")
   | Some (Same_commit | Held_before) | None -> None
 
-let reading_format_age = Format_val.format_age_short
+let reading_format_age = Memory_instant.age
 
 let reading_activity_kind_spec ~lang = function
   | Wire_knowledge.Activity_created ->
@@ -1933,7 +1938,7 @@ let project_memory_reading_lines ~theme ~width ~lang ~now_unix entry =
       push_wrapped ~rail:tone ~tone:(Reading_status { tone; bold = true })
         (Printf.sprintf "%s %s  ·  @%s  ·  r%d  ·  %s (%s)" g lbl keeper
            event.revision
-           (Wire_common.format_unix_rfc3339 event.recorded_at_unix)
+           (memory_date event.recorded_at_unix)
            (reading_format_age ~now_unix event.recorded_at_unix));
       push_wrapped ~tone:(Reading_whisper { italic = true })
         ("ID: " ^ event.identity);
@@ -2037,12 +2042,12 @@ let project_memory_reading_lines ~theme ~width ~lang ~now_unix entry =
       push_kv
         (reading_say lang ~ko:"최초 관측" ~en:"First seen")
         (Printf.sprintf "%s (%s)"
-           (Wire_common.format_unix_rfc3339 fact.first_seen_unix)
+           (memory_date fact.first_seen_unix)
            (reading_format_age ~now_unix fact.first_seen_unix));
       push_kv
         (reading_say lang ~ko:"최근 관측" ~en:"Last seen")
         (Printf.sprintf "%s (%s)"
-           (Wire_common.format_unix_rfc3339 fact.last_seen_unix)
+           (memory_date fact.last_seen_unix)
            (reading_format_age ~now_unix fact.last_seen_unix));
       let ret_str =
         match fact.events.retrieval with
@@ -2050,7 +2055,7 @@ let project_memory_reading_lines ~theme ~width ~lang ~now_unix entry =
             reading_say lang ~ko:"미조회 (0회)" ~en:"Never retrieved (0x)"
         | Wire_knowledge.Retrieved { count; distinct_days; last_at_unix } ->
             Printf.sprintf "%dx · %dd · %s (%s)" count distinct_days
-              (Wire_common.format_unix_rfc3339 last_at_unix)
+              (memory_date last_at_unix)
               (reading_format_age ~now_unix last_at_unix)
       in
       push_kv (reading_say lang ~ko:"조회 기록" ~en:"Retrieval") ret_str;
@@ -2083,7 +2088,7 @@ let project_memory_reading_lines ~theme ~width ~lang ~now_unix entry =
       push_kv "SHA-256" fact.sha256;
       push_kv
         (reading_say lang ~ko:"최초 관측" ~en:"First seen")
-        (Wire_common.format_unix_rfc3339 fact.first_seen_unix);
+        (memory_date fact.first_seen_unix);
       push_blank ();
       push_section ~rail:Theme.Status_ai
         (reading_say lang ~ko:"전체 기억 내용 (Claim)" ~en:"Full Claim");
@@ -2103,7 +2108,7 @@ let project_memory_reading_lines ~theme ~width ~lang ~now_unix entry =
         (Wire_knowledge.source_invalidation_reason_to_string invalidation.reason);
       push_kv
         (reading_say lang ~ko:"무효화 시각" ~en:"Invalidated at")
-        (Wire_common.format_unix_rfc3339 invalidation.invalidated_at_unix)
+        (memory_date invalidation.invalidated_at_unix)
   | Reading_diff_item { keeper; item } -> (
       let scope_s =
         match keeper with
@@ -3202,7 +3207,8 @@ let memory_flow_input_of_diff (diff : Wire_knowledge.memory_diff)
               Masc_tui_ui.Memory_flow.rev = r.rev;
               at_unix = r.at_unix;
               added = r.added;
-              removed = r.removed + r.invalidated;
+              (* The Keeper endpoint counts support loss within removals. *)
+              removed = r.removed;
             })
           revisions
       in
@@ -3216,24 +3222,20 @@ let memory_flow_input_of_diff (diff : Wire_knowledge.memory_diff)
       }
   | Wire_knowledge.World_diff { counts; revisions; _ } ->
       let revs =
-        List.filter_map
+        List.map
           (fun (r : Wire_knowledge.world_revision_tick) ->
-            match Wire_common.parse_rfc3339_unix r.recorded_at with
-            | Error _ -> None
-            | Ok at_unix ->
-                let added, removed =
-                  match Wire_knowledge.classify_world_revision_op r.op with
-                  | Wire_knowledge.World_op_added -> (1, 0)
-                  | Wire_knowledge.World_op_retracted -> (0, 1)
-                  | Wire_knowledge.World_op_other _ -> (0, 0)
-                in
-                Some
-                  {
-                    Masc_tui_ui.Memory_flow.rev = r.rev;
-                    at_unix;
-                    added;
-                    removed;
-                  })
+            (* Keep the delta when a legacy server has an unreadable date.
+               Flow can still use other rows. Total needs every change. *)
+            let at_unix =
+              Result.value ~default:0. (Wire_common.parse_rfc3339_unix r.recorded_at)
+            in
+            let added, removed =
+              match Wire_knowledge.classify_world_revision_op r.op with
+              | Wire_knowledge.World_op_added -> (1, 0)
+              | Wire_knowledge.World_op_retracted -> (0, 1)
+              | Wire_knowledge.World_op_other _ -> (0, 0)
+            in
+            { Masc_tui_ui.Memory_flow.rev = r.rev; at_unix; added; removed })
           revisions
       in
       {
@@ -3379,16 +3381,25 @@ let filtered_memory_fact_rows ?captures ~keeper t =
               && Memory_turns.measured_searches mf.search_history in
             let rank (fact : Wire_knowledge.keeper_ordinary_fact) =
               let turns = Memory_turns.of_fact index fact in
-              let most_recent = match turns with
-                | turn :: _ -> turn.at_unix | [] -> fact.last_seen_unix in
-              let count, days, at = fact_retrieval_sort_key fact in
+              let last_seen = Memory_instant.observed fact.last_seen_unix in
+              let recent ~search =
+                List.find_map (fun (turn : Memory_turns.t) ->
+                  if search && turn.searches = 0 then None
+                  else Memory_instant.observed turn.at_unix) turns
+              in
+              let captured = recent ~search:false in
+              let fallback = function None -> last_seen | Some _ as value -> value in
+              let most_recent = fallback captured in
               let key = match t.memory_facts_sort with
-                | Sort_recency -> (if turns = [] then 0 else 1), most_recent,
-                    Option.fold ~none:fact.last_seen_unix ~some:(fun (turn : Memory_turns.t) -> turn.at_unix)
-                      (List.find_opt (fun (turn : Memory_turns.t) -> turn.searches > 0) turns)
+                | Sort_recency ->
+                    (if Option.is_some captured then 1 else 0), most_recent,
+                    fallback (recent ~search:true)
                 | Sort_retrieved when scoped_counts ->
-                    List.fold_left (fun n (turn : Memory_turns.t) -> n + turn.searches) 0 turns, most_recent, fact.last_seen_unix
-                | Sort_retrieved -> count, Float.of_int days, at in
+                    List.fold_left (fun n (turn : Memory_turns.t) -> n + turn.searches) 0 turns,
+                    most_recent, last_seen
+                | Sort_retrieved ->
+                    let count, days, at = fact_retrieval_sort_key fact in
+                    count, Some (Float.of_int days), Memory_instant.observed at in
               key, Fact_ordinary { revision = ord.revision; fact; turns }
             in
             List.map rank filtered

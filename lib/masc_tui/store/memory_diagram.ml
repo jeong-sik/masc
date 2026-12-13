@@ -350,7 +350,7 @@ let merge_velocity_of_activity
   in
   List.iter
     (fun (ev : Wire_knowledge.memory_activity_event) ->
-      if Float.is_finite ev.recorded_at_unix && ev.recorded_at_unix > 0.0 then begin
+      if Memory_instant.known ev.recorded_at_unix then begin
         update_bounds ~rev:ev.revision ev.recorded_at_unix;
         let prev_ts, prev_cons, prev_rem =
           match Hashtbl.find_opt by_rev ev.revision with
@@ -412,7 +412,9 @@ let find_latest_event_for_fact ~memory_id
     (activity : Wire_knowledge.keeper_memory_activity) =
   let better (best : Wire_knowledge.memory_activity_event)
       (cur : Wire_knowledge.memory_activity_event) =
-    let tc = Float.compare cur.recorded_at_unix best.recorded_at_unix in
+    let tc = Option.compare Float.compare
+        (Memory_instant.observed cur.recorded_at_unix)
+        (Memory_instant.observed best.recorded_at_unix) in
     if tc > 0 then true
     else if tc < 0 then false
     else cur.revision >= best.revision

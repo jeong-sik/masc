@@ -6,6 +6,11 @@
  (libraries masc.masc_types masc_tui_store alcotest))
 
 (test
+ (name test_memory_observation_time)
+ (modules test_memory_observation_time)
+ (libraries masc_tui_core masc_tui_protocol masc_tui_store masc_tui_ui alcotest))
+
+(test
  (name test_store)
  (modules test_store)
  (libraries

@@ -450,7 +450,7 @@ class AirEngine:
         specific = binding_id("panel", guest)
         if not self.wired_outputs or specific in self.wired_outputs:
             return specific
-        return "panel_ask" if "panel_ask" in self.wired_outputs else "cue"
+        return "cue"
 
     def return_ready(self, sig: dict, payload: dict, now: float) -> bool | None:
         """True for the current recipient, False for stale work, None while waiting."""
@@ -795,6 +795,7 @@ class AirEngine:
         local_action: tuple[str, dict | None] | None = None
         buffer = self._buffer(ch.id)
         ended = None
+        self.scripts.reconcile(ch.id, now)
         cur = self.store.current_segment(ch.id)
         if cur is not None and cur["ends_at"] is not None and now >= cur["ends_at"]:
             ended = cur
@@ -825,7 +826,7 @@ class AirEngine:
                 self.store.finish_segment(nxt["id"], SegmentStatus.CANCELLED, now)
                 nxt = self.store.next_queued(ch.id)
             if nxt is not None:
-                started = self.store.start_segment(nxt["id"], now)
+                started = self.scripts.start_next(ch.id, now)
                 if started is not None:
                     self._idle_since.pop(ch.id, None)
                     self._last_idle_key.pop(ch.id, None)
@@ -1361,6 +1362,8 @@ class AirEngine:
                     mark_effect()
                 return result
 
+        if approval is None and track_id:
+            self.scripts.check_unreserved(ch.id, track_id, ts)
         # Only the broadcast clock schedules lookups for committed segments.
         audio_key = f"speak:{ch.id}:{speaker}:{ts}:{os.urandom(6).hex()}"
         if self.dialogue_voice and effective_thread_id is not None:
@@ -1433,44 +1436,9 @@ class AirEngine:
                     )
                 if approval is not None:
                     self.scripts.commit(approval, voice_seg, track_seg, post_ts)
-                if clean_guest is not None:
-                    created_ask = self.store.create_panel_ask(
-                        channel=ch_post.id,
-                        host=speaker,
-                        guest=clean_guest,
-                        prompt=clean_prompt or words,
-                        ask_segment_id=voice_seg["id"],
-                        thread_id=effective_thread_id,
-                        now=post_ts,
-                    )
-                    self.store.enqueue_signal(
-                        binding=self._panel_binding(clean_guest),
-                        kind=SignalKind.PANEL_ASK,
-                        payload={
-                            "channel": ch_post.id,
-                            "ask_id": created_ask["id"],
-                            "thread_id": created_ask["thread_id"],
-                            "host": speaker,
-                            "guest": clean_guest,
-                            "tools": ["radio_inbox", "radio_panel_reply"],
-                            "action_hint": (
-                                "Call radio_inbox({}) then radio_panel_reply(ask_id=..., decision='accept', "
-                                "consent=true, text=...) — do NOT use legacy keeper_peer_* tools."
-                            ),
-                        },
-                        dedup_key=f"ask:{created_ask['id']}",
-                        now=post_ts,
-                    )
-                if req_row is not None:
-                    self.store.update_listener_request(
-                        req_row["id"],
-                        status=RequestStatus.PLAYED if track is not None else RequestStatus.REPLIED,
-                        handled_by=speaker,
-                        reply_segment_id=voice_seg["id"],
-                        now=post_ts,
-                    )
-                _, slot_s, _ = ch_post.current_show(post_ts, st_post.tz())
-                self.store.record_shift_break(ch_post.id, slot_s, post_ts)
+                else:
+                    created_ask = self._announce(voice_seg, track is not None, clean_guest, clean_prompt,
+                                                 request_id, post_ts)
                 # Only reclaim a filler started during this render. The interruption
                 # commits with the intro and song, never on failed or withdrawn work.
                 if turn.fill_id and self.store.mode() == PlaybackMode.LIVE:
@@ -1485,6 +1453,7 @@ class AirEngine:
 
         if mark_effect is not None:
             mark_effect()
+        _, slot_s, _ = ch_post.current_show(post_ts, st_post.tz())
         self.record_host_response(ch_post.id, speaker, post_ts, slot_start=slot_s)
         self._pre_break_sent.pop(ch_post.id, None)
         self._host_silent_since.pop(ch_post.id, None)
@@ -1504,6 +1473,53 @@ class AirEngine:
                 "turn_index": created_ask["turn_index"],
             } if created_ask else None,
         }
+
+    def _announce(self, voice_seg: dict, voice_track: bool, clean_guest: str | None,
+                  clean_prompt: str | None, request_id: str | None, post_ts: float) -> dict | None:
+        channel = voice_seg["channel"]
+        speaker = voice_seg["speaker"]
+        words = voice_seg["text"]
+        effective_thread_id = voice_seg["thread_id"]
+        created_ask = None
+        if clean_guest is not None:
+            created_ask = self.store.create_panel_ask(
+                channel=channel,
+                host=speaker,
+                guest=clean_guest,
+                prompt=clean_prompt or words,
+                ask_segment_id=voice_seg["id"],
+                thread_id=effective_thread_id,
+                now=post_ts,
+            )
+            self.store.enqueue_signal(
+                binding=self._panel_binding(clean_guest),
+                kind=SignalKind.PANEL_ASK,
+                payload={
+                    "channel": channel,
+                    "ask_id": created_ask["id"],
+                    "thread_id": created_ask["thread_id"],
+                    "host": speaker,
+                    "guest": clean_guest,
+                    "tools": ["radio_inbox", "radio_panel_reply"],
+                    "action_hint": (
+                        "Call radio_inbox({}) then radio_panel_reply(ask_id=..., decision='accept', "
+                        "consent=true, text=...) — do NOT use legacy keeper_peer_* tools."
+                    ),
+                },
+                dedup_key=f"ask:{created_ask['id']}",
+                now=post_ts,
+            )
+        if request_id:
+            self.store.update_listener_request(
+                request_id,
+                status=RequestStatus.PLAYED if voice_track else RequestStatus.REPLIED,
+                handled_by=speaker,
+                reply_segment_id=voice_seg["id"],
+                now=post_ts,
+            )
+        _, slot_s, _ = self.config.station.channel(channel).current_show(post_ts, self.config.station.tz())
+        self.store.record_shift_break(channel, slot_s, post_ts)
+        return created_ask
 
     async def play_track(
         self,
@@ -1559,6 +1575,7 @@ class AirEngine:
         if mode == PlaybackMode.REHEARSAL:
             return {"rehearsal": True, "channel": ch.id, "track": keeper_track(track)}
 
+        self.scripts.check_unreserved(ch.id, track_id, ts)
         eff_host, _, _, _ = self.effective_host(ch, ts, st.tz())
         speaker = actor or eff_host or st.default_host or "station"
         with self.store.transaction():

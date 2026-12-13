@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_radio_addon import FakeVoice, MULTI_CHANNEL_TOML, _kst_ts
 from test_radio_web import _load_script
 from air import AirEngine
-from models import LiveConfig, SignalKind, TrackSource
+from models import LiveConfig, PlaybackMode, RequestStatus, SignalKind, TrackSource
 from patchbay_signal import event_id
 from search import TrackSearcher
 from store import RadioStore
@@ -133,9 +133,134 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
             SignalKind.SCRIPT_REVIEW, SignalKind.SCRIPT_CHANGES, SignalKind.SCRIPT_QUEUED)]
         self.assertCountEqual([(r["binding"], r["kind"], json.loads(r["payload_json"])["revision"])
                               for r in signals], [
-            ("script_review", SignalKind.SCRIPT_REVIEW, 1), ("script-host-a", SignalKind.SCRIPT_CHANGES, 1),
-            ("script_review", SignalKind.SCRIPT_REVIEW, 2), ("script-host-a", SignalKind.SCRIPT_QUEUED, 2),
+            ("script-host-a", SignalKind.SCRIPT_QUEUED, 2),
         ])
+
+    async def test_grant_cannot_read_withdrawn_or_superseded_work_and_outbox_stops(self):
+        ref = await self.draft()
+        event = self.event(ref)
+        await self.call("host-a", "radio_script_cancel", **ref)
+        self.assertFalse(self.store.due_signals(self.now))
+        await self.call(EDITOR, "radio_scripts", grant=event, rejected=True)
+        await self.call(EDITOR, "radio_script_review", **ref, grant=event, decision="approve", rejected=True)
+        fresh = await self.draft()
+        event = self.event(fresh)
+        await self.review(EDITOR, **fresh, decision="revise", feedback=NOTE)
+        await self.call(EDITOR, "radio_scripts", grant=event, rejected=True)
+        await self.call("host-a", "radio_control", command="stop", channel="main")
+        self.assertFalse([s for s in self.store.due_signals(self.now) if s["kind"] == SignalKind.SCRIPT_CHANGES])
+
+    async def test_sending_a_batch_rechecks_cancellation_after_network_wait(self):
+        first = await self.draft()
+        other = await self.call("host-b", "radio_speak", text=REVISION, channel="cinema", consent=True)
+        by_id = {r["id"]:json.loads(r["payload_json"])["script_id"] for r in self.store.due_signals(self.now)}
+        sent = []
+        async def deliver(_workspace, _port, _installation, _binding, signal_id, _kind, **_):
+            sent.append(by_id[signal_id])
+            if len(sent) == 1:
+                victim = next(x for x in (first, other) if x["script_id"] != sent[0])
+                self.air.scripts.cancel(None, victim["script_id"], 1)
+            return "receipt", False
+        with patch("worker.deliver", side_effect=deliver), \
+             patch("worker.asyncio.sleep", side_effect=asyncio.CancelledError):
+            with self.assertRaises(asyncio.CancelledError):
+                await signal_loop(self.store, self.root, 8935, "radio")
+        self.assertEqual(len(sent), 1)
+        result = await self.call(None, "radio_scripts", script_id=sent[0])
+        self.assertEqual(result["delivery"]["status"], "retained")
+        self.assertEqual(result["state"], "in_review")
+
+    async def test_terminal_outbox_failure_and_duplicate_play_are_actionable(self):
+        ref = await self.draft()
+        signal, = self.store.due_signals(self.now)
+        self.store.fail_signal(signal["id"], self.now, terminal="rejected_or_unconfigured")
+        item, = (await self.call("host-a", "radio_scripts"))["scripts"]
+        self.assertEqual(item["delivery"]["status"], "failed")
+        self.assertEqual(item["delivery"]["reason"], "rejected_or_unconfigured")
+        self.assertEqual(item["track_id"], self.track["id"])
+        await self.call("host-a", "radio_play", track_id=self.track["id"], rejected=True)
+        await self.call("host-a", "radio_speak", delivery="ad_lib", **self.speech, rejected=True)
+        await self.call("host-a", "radio_script_cancel", **ref)
+        await self.call("host-a", "radio_play", track_id=self.track["id"])
+        self.assertEqual(self.store.current_segment()["track_id"], self.track["id"])
+
+    def request(self):
+        return self.store.add_listener_request(listener_name="listener", query_text="바다",
+                                               track_id=self.track["id"], now=self.now)["id"]
+
+    async def test_show_handoff_after_restart_cancels_pair_before_invitation_or_credit(self):
+        self.now = _kst_ts(23, 59)
+        other = self.store.upsert_track(track_id="ZYXWVUTSRQP", source=TrackSource.YOUTUBE,
+                                       artist="저녁", title="밖으로", seconds=120)
+        await self.call("host-a", "radio_play", track_id=other["id"])
+        rid = self.request()
+        ref = await self.draft(request_id=rid, ask_guest="guest-c")
+        await self.review(EDITOR, **ref, decision="approve")
+        self.assertFalse(self.store.open_panel_asks(channel="main"))
+        self.assertEqual(self.store.get_listener_request(rid)["status"], "pending")
+        await self.call("host-a", "radio_speak", text=REVISION, delivery="ad_lib", consent=True)
+        expected = self.store.queued_segments()[-1]["id"]
+        self.now += 125
+        self.open_worker()
+        self.air.reconcile_on_boot()
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment()["id"], expected)
+        status = await self.call(None, "radio_scripts", script_id=ref["script_id"])
+        self.assertEqual((status["voice_status"], status["track_status"]), ("cancelled", "cancelled"))
+        self.assertFalse(self.store.open_panel_asks(channel="main"))
+        self.assertEqual(self.store.get_listener_request(rid)["status"], "pending")
+
+    async def test_no_second_claim_and_later_external_resolution_releases_queue(self):
+        rid = self.request()
+        first = await self.draft(request_id=rid)
+        await self.call("host-a", "radio_speak", **self.speech, request_id=rid, rejected=True)
+        next_ref = await self.draft()
+        self.assertIsNone(self.event(next_ref))
+        self.store.update_listener_request(rid, status=RequestStatus.DISMISSED, now=self.now)
+        await self.call("host-a", "radio_speak", **self.speech, request_id=rid, rejected=True)
+        await self.review(EDITOR, **first, decision="approve", rejected=True)
+        self.assertFalse(self.voice.calls)
+        await self.air.tick()
+        self.assertIsNotNone(self.event(next_ref))
+        await self.review(EDITOR, **next_ref, decision="approve")
+
+    async def test_real_track_start_controls_request_completion_and_rechecks_catalog(self):
+        rid = self.request()
+        ref = await self.draft(request_id=rid)
+        await self.review(EDITOR, **ref, decision="approve")
+        self.assertEqual(self.store.get_listener_request(rid)["status"], "pending")
+        self.now += 6
+        await self.air.tick()
+        self.assertEqual(self.store.get_listener_request(rid)["status"], "played")
+        self.now += 190
+        await self.air.tick()
+        ref = await self.draft()
+        approved = await self.review(EDITOR, **ref, decision="approve")
+        self.store.upsert_track(track_id=self.track["id"], source=TrackSource.YOUTUBE,
+                                artist="바뀜", title="다른 곡", seconds=181)
+        self.now += 6
+        await self.air.tick()
+        self.assertEqual(self.store.get_segment(approved["voice_segment_id"])["status"], "finished")
+        self.assertEqual(self.store.get_segment(approved["track_segment_id"])["status"], "cancelled")
+
+    async def test_rehearsal_during_synthesis_does_not_acknowledge_approval(self):
+        ref = await self.draft()
+        self.voice.on_before_finish = lambda: self.store.set_mode(PlaybackMode.REHEARSAL)
+        await self.review(EDITOR, **ref, decision="approve", rejected=True)
+        self.assertFalse(self.store.queued_segments())
+        self.assertEqual((await self.call(None, "radio_scripts"))["scripts"][0]["state"], "in_review")
+
+    async def test_installation_cable_ids_and_guest_routing(self):
+        installer = _load_script("install-radio.py")
+        self.cfg.write_text(STATION.replace("host-a", "review-1"), encoding="utf-8")
+        self.cfg_live.reload_strict()
+        _, _, cable_text, _ = installer._render_outputs_and_cables(
+            "radio", self.cfg_live.station, ("group:evening-desk.in.dispatch_one",))
+        cables = tomllib.loads(cable_text)["cables"]
+        self.assertEqual(len({c["id"] for c in cables}), len(cables))
+        routes = {c["from"]: c["to"] for c in cables}
+        self.assertEqual(routes["addon:radio/radio.out.panel-guest-c"], "keeper:guest-c.in.inbox")
+        self.assertEqual(routes["addon:radio/radio.out.script-review-1"], "keeper:review-1.in.inbox")
 
     async def test_auto_dj_does_not_steal_song_while_copy_is_in_review(self):
         other = self.store.upsert_track(

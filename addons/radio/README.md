@@ -141,8 +141,8 @@ participating Keepers through Patchbay cables.
   **Back to Latest Scripts** to resume live updates.
 - **Shipped MASC Patchbay Preset (`11 · 방송국 운영`)**: `config/patch-templates/preset-broadcast-station.toml`
   wires external Agent and human requests, media generation, stage cues, live host
-  script review, panel invitations, director QC switch (`approve` → `addon:radio/radio.in.refresh`,
-  `reject` → producer revision), and stall escalation.
+  script review, director QC switch (`approve` → `addon:radio/radio.in.refresh`,
+  `reject` → producer revision), and stall escalation. The installer wires invitations to each named panelist.
 
 ## External Data Directory Layout
 
@@ -383,15 +383,21 @@ authorize a review. No editor name or group membership belongs in station data.
    `decision="revise"` plus specific `feedback` and optional `suggestion`,
    or `decision="approve"`. The host reconsents to the changed wording via
    `radio_script_revise`. Each revision gets a new Patchbay event.
-5. Approval commits the exact wording, track, optional panel invitation and
-   playout references in one transaction. Only the first pending script in a
+5. Approval commits the exact wording, track and playout references in one
+   transaction. The air engine rechecks programme, recording and request at
+   the front of the queue, including after a restart. The panel invitation
+   goes out when the approved voice starts, and a song request is credited
+   when the track starts. Only the first pending script in a
    programme is assigned, so a later approval cannot overtake a rewrite.
+   A pending introduction reserves its track against Auto DJ and direct plays.
    A disconnected patch leaves work pending. After rewiring, withdraw an
    undelivered script and resubmit to issue a fresh event. A channel stop
    cancels outstanding copy. Old-show decisions cannot air in another show.
 
 Use `radio_scripts(script_id=...)` to see the submission, feedback, reviewer,
-revisions and separate voice and track states. Request earlier versions
+revisions and separate voice and track states. The latest `delivery` includes
+its kind, pending/retained/failed/withdrawn status, attempts and any failure
+reason. A retained webhook may still have no editor. Request earlier versions
 with `before_revision`, or inspect past work with `include_closed=true`
 and `before`. The signed wake contains references only. The public player
 receives no unapproved copy. A stored receipt, a decision, a queue entry,

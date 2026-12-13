@@ -51,9 +51,6 @@ lanes = ["radio/cue"]
 [world.outputs.script_review]
 lanes = ["radio/script_review"]
 
-[world.outputs.panel_ask]
-lanes = ["radio/panel_ask"]
-
 [world.outputs.requests]
 lanes = ["radio/requests"]
 

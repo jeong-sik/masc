@@ -427,7 +427,7 @@ def _render_outputs_and_cables(
     output_blocks: list[str] = []
     webhook_blocks: list[str] = []
     cable_blocks: list[str] = []
-    bindings: list[str] = ["cue", "requests", "human_requests", "external_requests", "panel_ask", "script_review"]
+    bindings: list[str] = ["cue", "requests", "human_requests", "external_requests", "script_review"]
 
     def cable(cable_id: str, output: str, target: str, wake: str = "now"):
         cable_blocks.append(
@@ -446,7 +446,7 @@ def _render_outputs_and_cables(
         cable(b, b, f"keeper:{name}.in.inbox", wake)
 
     for index, target in enumerate(dict.fromkeys(review_to), 1):
-        cable(f"script-review-{index}", "script_review", plain(target))
+        cable(f"review-route-{index}", "script_review", plain(target))
 
     for name in [*hosts, *standby_hosts]:
         route("mic", name)

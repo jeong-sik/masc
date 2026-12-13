@@ -9,7 +9,7 @@ import secrets
 from typing import TYPE_CHECKING
 
 from models import (
-    PlaybackMode, RequestStatus, SignalKind, binding_id, identity, plain, spoken, token,
+    PlaybackMode, RequestStatus, SegmentStatus, SignalKind, binding_id, identity, plain, spoken, token,
 )
 from patchbay_signal import event_id
 
@@ -104,7 +104,8 @@ class ScriptDesk:
         delivery = self.store.enqueue_signal(
             binding=binding, kind=kind,
             payload={k: row[k] for k in ("script_id", "revision", "channel")},
-            dedup_key=f"{row['script_id']}:{row['revision']}", now=now,
+            dedup_key=f"{row['script_id']}:{row['revision']}",
+            coalesce_key=f"script:{row['script_id']}", now=now,
         )
 
         if review:
@@ -118,13 +119,43 @@ class ScriptDesk:
     def _wake_next(self, programme: str, now: float):
         first = self._first(programme)
         if first:
-            self._signal(self._get(first), SignalKind.SCRIPT_REVIEW, now)
+            row = self._get(first)
+            if row["state"] == State.REVIEW and self._current(row, now):
+                self._signal(row, SignalKind.SCRIPT_REVIEW, now)
+
+    def _current(self, row: dict, now: float) -> bool:
+        try:
+            current, _ = self._programme(row["channel"], row["author"], now)
+        except ValueError:
+            return False
+        return current == row["programme"]
+
+    def _delivery(self, row: dict) -> dict | None:
+        sig = self.db.execute(
+            """SELECT kind, attempts, receipt_id, terminal_error, delivered_at FROM signals
+               WHERE coalesce_key=? ORDER BY rowid DESC LIMIT 1""",
+            (f"script:{row['script_id']}",),
+        ).fetchone()
+        if not sig:
+            return None
+        if sig["terminal_error"]:
+            action = ("Check the patch, withdraw and resubmit the copy." if row["state"] == State.REVIEW
+                      else "Inspect the script and check the return cable to the author.")
+            return {"kind": sig["kind"], "status": "failed", "reason": sig["terminal_error"],
+                    "attempts": sig["attempts"], "action": action}
+        if sig["receipt_id"] == "superseded":
+            status = "withdrawn"
+        else:
+            status = "retained" if sig["delivered_at"] is not None else "pending"
+        return {"kind": sig["kind"], "status": status, "attempts": sig["attempts"]}
 
     def _summary(self, row: dict) -> dict:
         out = {key: row[key] for key in (
             "script_id", "revision", "author", "channel", "state",
             "voice_segment_id", "track_segment_id",
         )}
+        out["delivery"] = self._delivery(row)
+        out["track_id"] = json.loads(row["copy_json"])["track_id"]
         out["next_for_review"] = (
             State(row["state"]) == State.REVIEW and self._first(row["programme"]) == row["script_id"]
         )
@@ -143,12 +174,13 @@ class ScriptDesk:
             station.channel(channel)
         if grant:
             authorized = self.db.execute(
-                """SELECT s.script_id FROM radio_script_versions v
+                """SELECT s.script_id, s.revision FROM radio_script_versions v
                    JOIN radio_scripts s USING(script_id, revision) WHERE v.review_event_id=?""", (grant,),
             ).fetchone()
             if not authorized or (script_id is not None and script_id != authorized["script_id"]):
                 raise ValueError("The delivery does not identify a current script revision")
             script_id = authorized["script_id"]
+            self._pending(script_id, authorized["revision"], State.REVIEW, float(self.air.clock()))
         if script_id is not None:
             if before is not None or include_closed:
                 raise ValueError("Use before and include_closed only for the list")
@@ -176,11 +208,11 @@ class ScriptDesk:
         if before is not None and not include_closed:
             raise ValueError("before requires include_closed")
         rows = self.db.execute(
-            """SELECT * FROM radio_scripts
+            """SELECT s.*, v.copy_json FROM radio_scripts s JOIN radio_script_versions v USING(script_id,revision)
                WHERE (? OR state IN (?, ?)) AND (? IS NULL OR channel = ?)
                  AND (? IS NULL OR author = ?)
-                 AND (? IS NULL OR rowid < (SELECT rowid FROM radio_scripts WHERE script_id = ?))
-               ORDER BY CASE WHEN ? THEN -rowid ELSE rowid END""",
+                 AND (? IS NULL OR s.rowid < (SELECT rowid FROM radio_scripts WHERE script_id = ?))
+               ORDER BY CASE WHEN ? THEN -s.rowid ELSE s.rowid END""",
             (include_closed, State.REVIEW, State.CHANGES, channel, channel, actor, actor,
              before, before, include_closed),
         )
@@ -223,6 +255,17 @@ class ScriptDesk:
         programme, context = self._programme(channel, author, now)
         script_id = secrets.token_hex(32)
         with self.store.transaction():
+            if copy["request_id"]:
+                self._check_request(copy["request_id"])
+                reserved = self.db.execute(
+                    """SELECT 1 FROM radio_scripts s JOIN radio_script_versions v USING(script_id,revision)
+                       LEFT JOIN segments seg ON seg.id=COALESCE(s.track_segment_id,s.voice_segment_id)
+                       WHERE s.programme=? AND (s.state IN (?,?) OR seg.status=?)
+                       AND json_extract(v.copy_json, '$.request_id')=?""",
+                    (programme, State.REVIEW, State.CHANGES, SegmentStatus.QUEUED, copy["request_id"]),
+                ).fetchone()
+                if reserved:
+                    raise ValueError("A script is already handling that request")
             self.db.execute(
                 """INSERT INTO radio_scripts(script_id, channel, author, programme, context_json,
                    revision, state) VALUES(?, ?, ?, ?, ?, 1, ?)""",
@@ -272,17 +315,93 @@ class ScriptDesk:
                 raise ValueError("Only the author or operator may cancel a script")
             if row["revision"] != revision or State(row["state"]) not in (State.REVIEW, State.CHANGES):
                 raise ValueError("Script already closed or revision changed")
-            was_first = self._first(row["programme"]) == script_id
-            self.db.execute("UPDATE radio_scripts SET state=? WHERE script_id=?", (State.CANCELLED, script_id))
-            if was_first:
-                self._wake_next(row["programme"], float(self.air.clock()))
+            self._withdraw(row)
+            self._wake_next(row["programme"], float(self.air.clock()))
             return self._summary(self._get(script_id))
 
-    def cancel_channel(self, channel: str):
+    def _withdraw(self, row: dict):
+        self.db.execute("UPDATE radio_scripts SET state=? WHERE script_id=?", (State.CANCELLED, row["script_id"]))
         self.db.execute(
-            "UPDATE radio_scripts SET state=? WHERE channel=? AND state IN (?, ?)",
-            (State.CANCELLED, channel, State.REVIEW, State.CHANGES),
+            """UPDATE signals SET delivered_at=?, receipt_id='superseded'
+               WHERE coalesce_key=? AND delivered_at IS NULL AND terminal_error IS NULL""",
+            (float(self.air.clock()), f"script:{row['script_id']}"),
         )
+
+    def cancel_channel(self, channel: str):
+        with self.store.transaction():
+            for row in self.db.execute(
+                "SELECT script_id FROM radio_scripts WHERE channel=? AND state IN (?, ?)",
+                (channel, State.REVIEW, State.CHANGES),
+            ).fetchall():
+                self._withdraw(row)
+
+    def check_unreserved(self, channel: str, track_id: str, now: float):
+        if track_id in self.reserved_tracks(channel, now):
+            raise ValueError("This song has a pending introduction. Check radio_scripts and review or withdraw it first.")
+
+    def _check_request(self, request_id: str):
+        if not self._request_pending(request_id):
+            raise ValueError("The listener request has already been handled")
+
+    def reconcile(self, channel: str, now: float):
+        # Also retire approvals waiting on a disconnected cable when their show ends.
+        rows = self.db.execute(
+            """SELECT s.*, v.copy_json FROM radio_scripts s JOIN radio_script_versions v USING(script_id,revision)
+               WHERE s.channel=? AND s.state IN (?,?)""", (channel, State.REVIEW, State.CHANGES),
+        ).fetchall()
+        stale = []
+        for row in rows:
+            request = json.loads(row["copy_json"])["request_id"]
+            if not self._current(row, now) or (request and not self._request_pending(request)):
+                stale.append(row)
+        if stale:
+            with self.store.transaction():
+                for row in stale:
+                    self._withdraw(row)
+                for programme in {r["programme"] for r in stale}:
+                    self._wake_next(programme, now)
+
+    def _request_pending(self, request_id: str) -> bool:
+        request = self.store.get_listener_request(request_id)
+        return bool(request and request["status"] == RequestStatus.PENDING)
+
+    def start_next(self, channel: str, now: float) -> dict | None:
+        """Recheck persisted introductions at the actual handoff, also after a restart."""
+        with self.store.transaction():
+            while (seg := self.store.next_queued(channel)) is not None:
+                row = self.db.execute(
+                    """SELECT s.*, v.copy_json FROM radio_scripts s JOIN radio_script_versions v USING(script_id,revision)
+                       WHERE s.voice_segment_id=? OR s.track_segment_id=?""", (seg["id"], seg["id"]),
+                ).fetchone()
+                if row is None:
+                    return self.store.start_segment(seg["id"], now)
+                copy = json.loads(row["copy_json"])
+                voice = seg["id"] == row["voice_segment_id"]
+                guest = copy["ask_guest"]
+                station = self.air.config.station
+                request = copy["request_id"]
+                if (not self._current(row, now) or self._track(copy) != copy["recording"]
+                        or (request and not self._request_pending(request))
+                        or (voice and guest and (
+                            (not station.is_panelist(guest) and not station.allow_open_hosting)
+                            or guest in station.busy_hosts(now, exclude_channel=channel)
+                        ))):
+                    self.db.execute(
+                        "UPDATE segments SET status=?, ends_at=? WHERE id IN (?,?) AND status=?",
+                        (SegmentStatus.CANCELLED, now, row["voice_segment_id"], row["track_segment_id"],
+                         SegmentStatus.QUEUED),
+                    )
+                    self._withdraw(row)
+                    continue
+                started = self.store.start_segment(seg["id"], now)
+                if started and voice:
+                    self.air._announce(started, False, guest, copy["question"],
+                                       None if row["track_segment_id"] else request, now)
+                elif started and request:
+                    self.store.update_listener_request(request, status=RequestStatus.PLAYED,
+                                                       handled_by=row["author"], reply_segment_id=seg["id"], now=now)
+                return started
+        return None
 
     async def review(self, actor: str | None, script_id: str, revision: int, verdict: Verdict,
                      feedback: str | None, suggestion: str | None, grant: str | None, mark_effect) -> dict:
@@ -315,10 +434,14 @@ class ScriptDesk:
         recording = copy.pop("recording")
         if self.store.mode() != PlaybackMode.LIVE or self._track(copy) != recording:
             raise ValueError("Cannot queue this recording or programme. Check radio_scripts.")
-        await self.air.speak(
+        if copy["request_id"]:
+            self._check_request(copy["request_id"])
+        result = await self.air.speak(
             actor=row["author"], channel=row["channel"], consent=True, **copy,
             approval=Approval(script_id, revision, actor, grant, note), mark_effect=mark_effect,
         )
+        if result.get("rehearsal"):
+            raise ValueError("The station is rehearsing. No decision was committed.")
         return self._summary(self._get(script_id))
 
     def _track(self, copy: dict) -> dict | None:
@@ -335,9 +458,7 @@ class ScriptDesk:
                 or (track["text"] if track else None) != copy["listen_for"]):
             raise ValueError("The programme, recording or approved copy changed")
         if copy["request_id"]:
-            request = self.store.get_listener_request(copy["request_id"])
-            if not request or request["status"] != RequestStatus.PENDING:
-                raise ValueError("The listener request has already been handled")
+            self._check_request(copy["request_id"])
         self.db.execute(
             """UPDATE radio_script_versions SET reviewer=?, decision=?, feedback=?, reviewed_at=?
                WHERE script_id=? AND revision=?""",

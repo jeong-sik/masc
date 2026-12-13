@@ -1883,6 +1883,9 @@ SIGNAL_POLL_SECONDS = 0.15
 async def _deliver_one_signal(
     store: RadioStore, workspace: Path, port: int, installation: str, sig: dict
 ) -> None:
+    # An earlier delivery may have yielded to a cancellation or a revision.
+    if not store.signal_pending(sig["id"]):
+        return
     # Preserve the recorded role for eligibility checks. Substitute the
     # committed wire only at the last step before signing the delivery.
     if sig.get("return_binding"):

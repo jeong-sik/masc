@@ -584,7 +584,7 @@ let dispatch_walks =
            revision_digest = "sample"}}; approve; reject];
     walk "preset-broadcast-station"
       [roster "broadcast-producers" ["maker"]; roster "broadcast-directors" ["director"];
-       roster "broadcast-hosts" ["host"]; roster "broadcast-panel" ["panelist"];
+       roster "broadcast-hosts" ["host"];
        roster "broadcast-editors" ["editor"]]
       [P.Addon_output_committed {event_id = "ext-req"; parents = None; run_id = "radio";
          installation_id = "radio"; output_id = "external_requests";
@@ -595,7 +595,7 @@ let dispatch_walks =
          output_ref = {kind = FC.Addon_output_ref; id = "radio/radio:human_requests";
            revision_digest = "hum-1"}};
        tool "radio_generate"; tool "radio_cue";
-       radio_output "script_review"; radio_output "panel_ask";
+       radio_output "script_review";
        submit; resubmit; reject; approve] ]
 
 let test_every_template_has_a_walk () =
@@ -636,7 +636,7 @@ let test_repeat_escalates_at_the_blocked_reviewer () =
      roster "studio-leads" ["lead"]] ["a"; "b"];
   check "preset-broadcast-station"
     [roster "broadcast-producers" ["maker"]; roster "broadcast-directors" ["director"];
-     roster "broadcast-hosts" ["lead"]; roster "broadcast-panel" ["panelist"];
+     roster "broadcast-hosts" ["lead"];
      roster "broadcast-editors" ["editor"]] ["director"]
 
 let test_campaign_joins_only_the_same_task () =
@@ -775,7 +775,7 @@ let test_broadcast_station_routes_requests_media_speech_and_qc () =
     roster "broadcast-producers" ["maker"];
     roster "broadcast-directors" ["director"];
     roster "broadcast-hosts" ["host"];
-    roster "broadcast-panel" ["panelist"];
+
     roster "broadcast-editors" ["editor"];
   ] in
   let step = route_preset "preset-broadcast-station" groups in
@@ -801,8 +801,6 @@ let test_broadcast_station_routes_requests_media_speech_and_qc () =
   check_wakes "a tool result alone does not open the panel" [] fx;
   let state, fx = step state (radio_output "script_review") in
   check_wakes "submitted copy goes to the editor" ["editor"] fx;
-  let state, fx = step state (radio_output "panel_ask") in
-  check_wakes "a real invitation wakes a panelist" ["panelist"] fx;
   let state, fx = step state (task ~actor:"maker" "show-task" P.Submitted) in
   check_wakes "producer submission reaches director review" ["director"] fx;
   let _, fx = step state (judged ~task_id:"show-task" ~producer:"maker" S.Verdict_rejected) in

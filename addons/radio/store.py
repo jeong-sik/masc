@@ -46,7 +46,6 @@ from models import (
     binding_id,
     directory,
     handle,
-    https_url,
     identity,
     normalize_text,
     plain,
@@ -275,6 +274,10 @@ CREATE TABLE IF NOT EXISTS radio_scripts (
     track_segment_id TEXT REFERENCES segments(id)
 );
 CREATE INDEX IF NOT EXISTS idx_radio_scripts_programme ON radio_scripts(programme, state);
+
+CREATE INDEX IF NOT EXISTS idx_radio_scripts_pending ON radio_scripts(channel, state);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_radio_scripts_voice ON radio_scripts(voice_segment_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_radio_scripts_track ON radio_scripts(track_segment_id);
 
 CREATE TABLE IF NOT EXISTS radio_script_versions (
     script_id TEXT NOT NULL REFERENCES radio_scripts(script_id),
@@ -2372,6 +2375,12 @@ class RadioStore:
             ("superseded" if expired else None, now + 1.0, signal_id),
         )
 
+    def signal_pending(self, signal_id: str) -> bool:
+        return self.db.execute(
+            "SELECT 1 FROM signals WHERE id=? AND delivered_at IS NULL AND terminal_error IS NULL",
+            (signal_id,),
+        ).fetchone() is not None
+
     def mark_signal_delivered(self, signal_id: str, receipt_id: str, now: float):
         with self.transaction():
             self.db.execute(
@@ -2381,6 +2390,8 @@ class RadioStore:
 
     def fail_signal(self, signal_id: str, now: float, *, terminal: str | None = None):
         with self.transaction():
+            if not self.signal_pending(signal_id):
+                return
             row = self.db.execute("SELECT attempts FROM signals WHERE id = ?", (signal_id,)).fetchone()
             attempts = (int(row["attempts"]) if row else 0) + 1
             if terminal is not None:

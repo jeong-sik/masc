@@ -371,7 +371,7 @@ const BROADCAST_STATION_PRESET: PatchbayPresetMetadata = {
       id: 'broadcast-editors',
       name: '방송 원고 검수',
       role: '한국어 말맛과 선곡 확인',
-      description: '원고를 듣고 다듬을 Keeper를 배정합니다. 담당자는 패치 연결과 그룹 편성에 따라 달라집니다.',
+      description: '원고를 읽고 다듬을 Keeper를 배정합니다. 담당자는 패치 연결과 그룹 편성에 따라 달라집니다.',
       instructions: '받은 webhook_event_id로 radio_scripts를 호출해 원고와 선곡을 확인하세요. 귀로 듣기 어색한 표현은 이유와 대안을 담아 radio_script_review로 돌려보내고, 방송할 수 있는 버전만 승인하세요.',
     },
     {
@@ -379,14 +379,7 @@ const BROADCAST_STATION_PRESET: PatchbayPresetMetadata = {
       name: '진행자 (DJ)',
       role: '라이브 멘트·영상/음원 진행',
       description: '라이브 멘트·영상/음원 진행',
-      instructions: '준비한 원고와 곡을 함께 제출하고, 수정 요청은 radio_script_revise로 반영하세요. 즉석에서 답할 때는 ad_lib을 사용하세요.',
-    },
-    {
-      id: 'broadcast-panel',
-      name: '패널 게스트',
-      role: '다중 키퍼 대담 응답',
-      description: '다중 키퍼 대담 응답',
-      instructions: '진행자의 라이브 질문에 자연스러운 구어체 대담으로 응답',
+      instructions: '준비한 원고와 곡은 delivery="scripted"로 함께 제출하고, 수정 요청은 radio_script_revise로 반영하세요. 즉석에서 답할 때는 delivery="ad_lib"을 사용하세요.',
     },
   ],
 }

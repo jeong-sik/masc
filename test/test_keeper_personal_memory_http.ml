@@ -419,6 +419,27 @@ let test_disconnected_retraction ~checkpoint () =
     verify ())
 ;;
 
+let test_damaged_journal_without_archive () =
+  with_fixture @@ fun ~base_path ~router ~fx:_ ~admin ~worker:_ ->
+  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  let path = Librarian_log_store.path_for_keepers_dir ~keepers_dir ~keeper_id:keeper_name in
+  check bool "no cold archive" false (Sys.file_exists (Librarian_log_store.archive_path_of_log_path path));
+  let valid = Fs_compat.load_file path in
+  let check_damage bytes =
+    Fs_compat.save_file path bytes;
+    let status, raw = get ~router ~headers:admin facts_path in
+    check int "facts remain readable" 200 status;
+    let open Yojson.Safe.Util in
+    let body = json_body raw in
+    let detail = body |> member "events_read_error" |> to_string in
+    check bool "one damaged journal line" true
+      (String.starts_with ~prefix:"1 unreadable or conflicting" detail);
+    check int "retrieval errors stay separate" 0 (body |> member "events_unreadable_lines" |> to_int)
+  in
+  check_damage "bad\n";
+  check_damage ("bad\n" ^ valid)
+;;
+
 let test_folded_retraction_on_facts_route () =
   with_fixture @@ fun ~base_path ~router ~fx:_ ~admin ~worker:_ ->
   let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
@@ -2175,6 +2196,7 @@ let () =
         ; test_case "re-added fact after folding" `Quick test_folded_retraction_on_facts_route
         ; test_case "foreign retraction after start" `Quick (test_disconnected_retraction ~checkpoint:false)
         ; test_case "foreign retraction after checkpoint" `Quick (test_disconnected_retraction ~checkpoint:true)
+        ; test_case "a damaged journal without a cold archive" `Quick test_damaged_journal_without_archive
         ; test_case "exact searched turns and private query" `Quick test_searches_join_the_turn_that_returned_each_fact
         ; test_case "only an admin token reads" `Quick test_only_an_admin_token_reads
         ; test_case "another workspace is refused" `Quick

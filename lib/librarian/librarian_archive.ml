@@ -119,6 +119,7 @@ type retained =
   ; since : int option
   ; detached : bool
   ; live_only : Change.t list
+  ; live_unreadable : int
   ; live_tip : int option
   ; witnessed : left list
   }
@@ -309,7 +310,16 @@ let lineage (history : history) =
   match coverage with
   | Live_only ->
     let active =
-      { history with changes = retained.live_only; unsequenced = []; folded = None; id_counts = None }
+      (* A projection has discarded evidence. It can never be a source
+         for rewriting the archive, even when the raw input can be. *)
+      { history with
+        changes = retained.live_only
+      ; unreadable = retained.live_unreadable
+      ; unsequenced = []
+      ; folded = None
+      ; id_counts = None
+      ; retained = { retained with detached = true }
+      }
     in
     let counts = List.fold_left count_change Memory_id_clset.empty active.changes in
     { active; counts = Memory_id_clset.mark_lower_bound counts; coverage }
@@ -665,7 +675,8 @@ let scan_unlocked path =
     if generation.first = 0 && generation.tip = 0 then None else Some generation.tip
   in
   let retained =
-    { opaque; conflicts; counts_match; since; witnessed; detached = false; live_only = []; live_tip }
+    { opaque; conflicts; counts_match; since; witnessed; detached = false
+    ; live_only = []; live_tip; live_unreadable = unreadable }
   in
   let history = { unsequenced; changes; unreadable; live_lines; folded; id_counts; retained } in
   (* A new Started row may name an imported snapshot or the last file
@@ -717,8 +728,8 @@ let scan_unlocked path =
   in
   let counted = Option.fold ~none:0 ~some:(fun (c : Memory_id_clset.t) -> c.through_seq) id_counts in
   let detached = detached || Laws.Counts.foreign live_tip archived_end folded_end counted in
-  let live_only =
-    if not detached then []
+  let live_only, live_unreadable =
+    if not detached then [], unreadable
     else
       (* Adoption can start numbering at one again after a broken line.
          Group only rows after that last start and retain the raw prelude. *)
@@ -727,9 +738,14 @@ let scan_unlocked path =
           if Generation.contains generation c.line_at then add_change rows c else rows)
         By_seq.empty live
       |> By_seq.bindings
-      |> List.filter_map (function _, [c] -> Some c | _, _ -> None)
+      |> List.fold_left
+        (fun (rows, damage) -> function
+          | _, [c] -> c :: rows, damage
+          | _, _ -> rows, damage + 1)
+        ([], Opaque_rows.cardinal opaque)
+      |> fun (rows, damage) -> List.rev rows, damage
   in
-  let retained = { retained with detached; live_only } in
+  let retained = { retained with detached; live_only; live_unreadable } in
   Ok ({ history with retained }, last, current)
 ;;
 

@@ -181,7 +181,11 @@ let read_commit_lineage_from_log ~keepers_dir ~keeper_id =
         List.fold_left collect acc c.removed) old history.changes in
       let detail = match coverage with
         | Live_only ->
-          Some "Memory archive does not match the active journal. Only active journal events were counted."
+          let damage =
+            if history.unreadable = 0 then ""
+            else Printf.sprintf "%d unreadable or conflicting memory history records. " history.unreadable
+          in
+          Some (damage ^ "Only events from the active journal generation were counted. Retraction counts are lower bounds.")
         | Lower_bound when history.unreadable > 0 ->
           Some (Printf.sprintf "%d unreadable or conflicting memory history records; retraction counts are lower bounds" history.unreadable)
         | Lower_bound when Librarian_archive.missing_folded_counters history ->

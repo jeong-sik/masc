@@ -706,7 +706,7 @@ let tool_result_of_call ~base_path ~inline_ceiling_bytes ~accepts_image_input ~r
            unknown: read the service's state before sending it again"
       else guidance
     in
-    let error_class =
+    let error_class : Agent_core.Types.tool_error_class option =
       Some (if post_send then Agent_core.Types.Unknown else Agent_core.Types.Deterministic)
     in
     match challenge.Mcp_client.required_scope with

@@ -280,7 +280,7 @@ let test_shared_app_phase_tracks_hello_and_closed_keeper_state () =
         Slack_apps.begin_keeper_app_load ();
         Slack_apps.set_connection Slack_app.Shared
           (Slack_gateway_state.Reconnect_pending
-             { attempt = 1; next_retry_at = 0.0; reason = "invalid_auth" });
+             { backoff_until_mono = 0.0; reason = "invalid_auth" });
         Slack_apps.set_keeper_apps ~folder_problems:[]
           [ "sol", Slack_apps.Starting { bot_token = "xoxb-sol" } ];
         Fun.protect

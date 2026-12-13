@@ -10,17 +10,18 @@ OCaml via `ExtrOcamlBasic`.
   builds never require a Coq/Rocq toolchain.
 - Extracted zero-dependency OCaml modules are committed beside their callers
   under `lib/` (for example `lib/goal/goal_phase_laws.{ml,mli}`).
-- `bash proofs/verify.sh` enforces five gates on every suite using a pinned
-  Debian trixie container (`Coq 8.20.1` + `OCaml 5.3.0`) so local runs and CI
-  produce identical extraction bytes:
-  1. Zero `Admitted`, `admit`, `Axiom`, `Parameter`, or `Conjecture` tokens in
-     proof sources (outside comments).
+- `bash proofs/verify.sh` performs five checks for each suite. The reference
+  container uses Debian trixie, Coq 8.20.1 and OCaml 5.3.0. Direct mode uses
+  the compilers on PATH. The JSON report records their actual versions.
+  1. Check sources for unfinished proofs and declared assumptions, including
+     `Admitted`, `admit`, `give_up`, axioms, parameters and conjectures.
   2. The compiler index identifies every named proof in the decision
      module and its optional `Composition.v`. The verifier checks the
      explicit `Assumptions.v` list, then generates a separate file of
-     fully qualified queries for all declarations indexed as `prf`. Only
-     this generated file supplies the closure verdict. Its compiled names
-     must equal the entire set and each proof must report
+     fully qualified queries for proofs, definitions (including examples),
+     and instances in the compiler index. The generated file supplies the
+     closure verdict. Its compiled names must equal the entire set and each
+     declaration must report
      `Closed under the global context`. Missing
      suites, unregistered proof sources or extraction files, duplicate
      queries, and references outside the suite fail verification.
@@ -31,10 +32,17 @@ OCaml via `ExtrOcamlBasic`.
 
 ## Suites
 
-The last column counts the explicit checks in `Assumptions.v`. Each verification
-also reports the full count, including helper lemmas discovered by the compiler.
-The scope is named proof declarations. OCaml callers and operating system behavior
-require separate evidence.
+The last column counts the explicit theorem checks in `Assumptions.v`. Each run
+also reports the number of checked declarations, including helper lemmas and
+extracted functions. A section parameter can be generalized by the compiler.
+An axiom record in any compiled unit fails the run. OCaml callers and operating
+system behavior require separate evidence.
+
+Use `bash proofs/verify.sh --with-tests` for the same verification
+and integration tests as the path-filtered Rocq workflow. The verifier uses regular
+files and directories under `proofs/` and `lib/`. The extraction unit writes its
+declared pair into the suite directory. Compiler startup files and ambient Python
+module paths are excluded from the run.
 
 | Suite | Proof source | Committed extraction | Wired consumer | Listed checks |
 | --- | --- | --- | --- | --- |

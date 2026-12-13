@@ -3,8 +3,33 @@
 from argparse import ArgumentParser
 from collections import Counter
 from pathlib import Path
+import os
 import re
 import sys
+
+
+CONTROL = ("proofs/suites.tsv", "proofs/verify.sh", "proofs/proof_inventory.py",
+           "proofs/verification_report.py")
+DECLARATIONS = {"prf", "def", "inst"}
+
+
+def files_below(root):
+    """Enumerate regular verification inputs without traversing aliases."""
+    def fail(error):
+        raise error
+
+    if root.is_symlink() or not root.is_dir():
+        raise ValueError(f"expected a directory: {root}")
+    for path, directories, files in os.walk(root, followlinks=False, onerror=fail):
+        folder = Path(path)
+        for name in directories:
+            if (folder / name).is_symlink():
+                raise ValueError(f"linked directory in verification tree: {folder / name}")
+        for name in files:
+            item = folder / name
+            if item.is_symlink() or not item.is_file():
+                raise ValueError(f"expected a regular file: {item}")
+            yield item
 
 
 def unique(names, label):
@@ -45,16 +70,47 @@ def code(text):
     return "".join(masked)
 
 
-def check_source(path):
-    forbidden = r"(?<![\w'])(Admitted|admit|Axioms?|Parameters?|Conjecture)(?![\w'])"
-    found = re.search(forbidden, code(path.read_text(encoding="utf-8")))
+def check_source(path, *, extraction=None):
+    raw = path.read_text(encoding="utf-8")
+    text = code(raw)
+    forbidden = r"(?<![\w'])(Admitted|admit|give_up|Axioms?|Parameters?|Conjectures?|Redirect|Cd)(?![\w'])"
+    found = re.search(forbidden, text)
     if found:
         raise ValueError(f"forbidden token {found[0]!r} in {path}")
+    if extraction is None:
+        if re.search(r"(?<![\w'])Extraction(?![\w'])", text):
+            raise ValueError(f"expected extraction directives only in Extract.v: {path}")
+        return
+
+    # Comments and quoted contents are blanked without changing offsets.
+    # Only this suite's Extract.v may name a file, and only its declared pair.
+    outputs = []
+    for match in re.finditer(r'\S.*?(?:\.(?=\s|$)|\Z)', text, re.S):
+        command = match[0]
+        if re.fullmatch(
+            r"(?:From\s+[\w.']+\s+Require\s+Import\s+[\w.'\s]+"
+            r"|Extraction\s+Language\s+OCaml|Unset\s+Extraction\s+Optimize"
+            r"|Extract\s+(?:Inductive|Inlined\s+Constant)\s+[\w.']+\s*=>\s*[^.]+)\.",
+            command,
+        ):
+            continue
+        quoted = re.search(r'" *"', command)
+        if quoted:
+            value = raw[match.start() + quoted.start() + 1:match.start() + quoted.end() - 1]
+            if re.fullmatch(r'Set\s+Extraction\s+Output\s+Directory\s+" *"\.', command) and value == ".":
+                continue
+            if re.fullmatch(r"""Extraction\s+" *"\s+[\w.']+(?:\s+[\w.']+)*\.""", command):
+                outputs.append(value)
+                continue
+        raise ValueError(f"unexpected extraction directive in {path}")
+    if outputs != [extraction + ".ml"]:
+        raise ValueError(f"expected only {extraction}.ml in {path}")
 
 
 def check_registry(root, rows, *, bless=False):
     """Check both directions before doing any work, including a partial bless."""
     sources = set()
+    extractions = {}
     outputs = set()
     suites, namespaces, modules = [], [], []
     for row in rows:
@@ -73,6 +129,7 @@ def check_registry(root, rows, *, bless=False):
         namespaces.append(logical)
         modules.append(base)
         folder = root / directory
+        extractions[folder / "Extract.v"] = base
         sources.update(folder / name for name in (main, "Assumptions.v", "Extract.v"))
         if (folder / "Composition.v").is_file():
             sources.add(folder / "Composition.v")
@@ -83,13 +140,16 @@ def check_registry(root, rows, *, bless=False):
     unique(namespaces, "namespace")
     unique(modules, "extraction")
 
-    actual = set((root / "proofs").rglob("*.v"))
+    actual = {p for p in files_below(root / "proofs") if p.suffix == ".v"}
+    for name in CONTROL:
+        if not (root / name).is_file():
+            raise ValueError(f"missing verifier input: {name}")
     if sources != actual:
         raise ValueError(f"unregistered or missing proof source: {sorted(sources ^ actual)}")
     for source in sorted(sources):
-        check_source(source)
+        check_source(source, extraction=extractions.get(source))
     generated = {
-        path for path in (root / "lib").rglob("*_laws.ml*") if path.suffix in (".ml", ".mli")
+        path for path in files_below(root / "lib") if path.name.endswith(("_laws.ml", "_laws.mli"))
     }
     if generated - outputs or (not bless and outputs - generated):
         raise ValueError(f"unregistered or missing extraction: {sorted(outputs ^ generated)}")
@@ -99,6 +159,8 @@ def glob_lines(path, module):
     lines = path.read_text(encoding="utf-8").splitlines()
     if len(lines) < 2 or lines[1] != "F" + module:
         raise ValueError(f"{path}: expected compiler index for {module}")
+    if any(line.startswith("ax ") for line in lines[2:]):
+        raise ValueError(f"{module}: unproved declaration in compiler index")
     return lines[2:]
 
 
@@ -115,9 +177,9 @@ def declarations(stage, logical, main):
         module = f"{logical}.{unit}"
         modules.append(module)
         for line in glob_lines(stage / f"{unit}.glob", module):
-            # A proof definition is a prf record. A use of one has kind
-            # thm. Keep the module path even when two lemmas share a name.
-            if line.startswith("prf "):
+            # Examples and extracted functions are definitions in the compiler
+            # index. Their bodies need the same closure check as named proofs.
+            if line.partition(" ")[0] in DECLARATIONS:
                 _, _, scope, name = line.split()
                 names.append(qualified(module, scope, name))
     if not names:
@@ -141,10 +203,11 @@ def checked_names(stage, logical, unit, expected):
     if sum(command.startswith("Print") for command in commands) != expected:
         raise ValueError(f"{unit}.v: expected {expected} queries")
     checked = []
+    kinds = {"thm"} if unit == "Assumptions" else {"thm", "def", "ex", "inst", "instance"}
     for line in glob_lines(stage / f"{unit}.glob", f"{logical}.{unit}"):
         if line.startswith("prf "):
             raise ValueError(f"{unit}.v contains a proof outside the decision or composition unit")
-        if not line.startswith("R") or not line.endswith(" thm"):
+        if not line.startswith("R") or line.rpartition(" ")[2] not in kinds:
             continue
         _, module, scope, name, _ = line.split()
         checked.append(qualified(module, scope, name))
@@ -176,12 +239,14 @@ def complete(stage, logical, main, total, base):
     if audited != set(declarations_in_suite):
         raise ValueError(f"{logical}: compiler declarations and assumption checks differ")
     for line in glob_lines(stage / "Extract.glob", f"{logical}.Extract"):
-        if line.startswith("prf "):
+        if line.partition(" ")[0] in DECLARATIONS:
             raise ValueError(f"{logical}: move proofs out of the extraction directive")
 
     expected = {stage / f"{base}.{ext}" for ext in ("ml", "mli")}
-    emitted = {path for path in stage.rglob("*") if path.suffix in (".ml", ".mli")}
-    if emitted != expected or any(not p.is_file() or p.is_symlink() for p in emitted):
+    if any(not path.is_file() or path.is_symlink() for path in expected):
+        raise ValueError(f"{logical}: expected the regular extracted pair for {base}")
+    emitted = {path for path in files_below(stage) if path.suffix in (".ml", ".mli")}
+    if emitted != expected:
         raise ValueError(f"{logical}: expected only the extracted pair for {base}")
 
 

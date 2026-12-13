@@ -23,6 +23,9 @@ class ProofInventoryTest(unittest.TestCase):
         for name in ("Rules", "Composition", "Assumptions", "Extract"):
             (self.stage / f"{name}.v").touch()
             self.index(name, "")
+        for control in inventory.CONTROL:
+            (self.root / control).touch()
+        (self.stage / "Extract.v").write_text('Extraction "example_laws.ml" sample.\n')
         lib = self.root / "lib/example"
         lib.mkdir(parents=True)
         for ext in ("ml", "mli"):
@@ -147,6 +150,32 @@ class ProofInventoryTest(unittest.TestCase):
         ])
         self.assertEqual(inventory.generate(self.stage, "Sample", "Rules.v", 3), 3)
         self.assertEqual((self.stage / "AllAssumptions.v").read_text().count("Print Assumptions"), 3)
+
+    def test_registry_checks_the_declared_output_name(self):
+        source = self.stage / "Extract.v"
+        source.write_text('(* generated *) Extraction "example_laws.ml" demo.\n')
+        inventory.check_registry(self.root, self.rows)
+        source.write_text('Extraction "different_laws.ml" demo.\n')
+        for bless in (False, True):
+            with self.assertRaisesRegex(ValueError, "example_laws"):
+                inventory.check_registry(self.root, self.rows, bless=bless)
+
+    def test_only_regular_files_and_directories_belong_in_the_inventory(self):
+        original = self.root / "proofs/suites.tsv"
+        original.unlink()
+        original.symlink_to(self.stage / "Rules.v")
+        with self.assertRaisesRegex(ValueError, "regular file"):
+            inventory.check_registry(self.root, self.rows, bless=True)
+        original.unlink()
+        original.touch()
+        (self.root / "lib/alias").symlink_to(self.root / "lib/example", target_is_directory=True)
+        with self.assertRaisesRegex(ValueError, "linked directory"):
+            inventory.check_registry(self.root, self.rows)
+
+    def test_unproved_declarations_in_a_compiler_index_are_rejected(self):
+        self.index("Rules", "ax 1:2 <> unfinished\n")
+        with self.assertRaisesRegex(ValueError, "unproved"):
+            inventory.declarations(self.stage, "Sample", "Rules.v")
 
     def test_orphans_and_missing_extraction(self):
         inventory.check_registry(self.root, self.rows)

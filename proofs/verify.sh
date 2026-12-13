@@ -4,6 +4,7 @@
 #
 # Usage:
 #   bash proofs/verify.sh          # check proofs, axioms, Obj.magic, warnings, and diff
+#   bash proofs/verify.sh --with-tests # also run verifier tests under the pinned compilers
 #   bash proofs/verify.sh --json   # emit a receipt to stdout after a successful check
 #   bash proofs/verify.sh --bless  # re-verify and overwrite committed lib/ extractions
 #
@@ -19,12 +20,14 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BLESS=0
 JSON=0
+WITH_TESTS=0
 for arg in "$@"; do
   case "$arg" in
     --bless) BLESS=1 ;;
     --json) JSON=1 ;;
+    --with-tests) WITH_TESTS=1 ;;
     -h|--help)
-      sed -n '2,16p' "$0"
+      sed -n '2,17p' "$0"
       exit 0
       ;;
     *)
@@ -65,6 +68,15 @@ EOF
   fi
 fi
 
+# Direct and container checks use the same compiler flags and local Python modules.
+unset OCAMLPARAM COQPATH COQFLAGS COQEXTRAFLAGS OCAMLFIND_CONF OCAMLLIB CAMLLIB PYTHONPATH PYTHONHOME
+for control in suites.tsv verify.sh proof_inventory.py verification_report.py; do
+  if [[ -L "$ROOT/proofs" || -L "$ROOT/proofs/$control" || ! -f "$ROOT/proofs/$control" ]]; then
+    echo "verify.sh: expected a regular verifier input: $control" >&2
+    exit 1
+  fi
+done
+
 # Directory, logical namespace, entry point, extraction, target, listed proofs.
 SUITES=()
 while IFS= read -r row || [[ -n "$row" ]]; do
@@ -77,16 +89,21 @@ done < "$ROOT/proofs/suites.tsv"
 
 INVENTORY="$ROOT/proofs/proof_inventory.py"
 if [[ "$BLESS" -eq 1 ]]; then
-  python3 "$INVENTORY" registry --bless "${SUITES[@]}"
+  python3 -I -B "$INVENTORY" registry --bless "${SUITES[@]}"
 else
-  python3 "$INVENTORY" registry "${SUITES[@]}"
+  python3 -I -B "$INVENTORY" registry "${SUITES[@]}"
+fi
+
+if [[ "$WITH_TESTS" == 1 ]]; then
+  # Keep the real extraction fixture on the same toolchain as this run.
+  python3 -I -B -m unittest discover -s "$ROOT/scripts/ci/tests" -p 'test_rocq_*.py' >&2
 fi
 
 REPORT="$ROOT/proofs/verification_report.py"
 if [[ "$JSON" == 1 ]]; then
   # Run the complete verifier from the same snapshot as the proof inputs.
   # A concurrent edit to this script must not affect a later shell read.
-  exec python3 -B "$REPORT" run "${SUITES[@]}"
+  exec python3 -I -B "$REPORT" run "${SUITES[@]}"
 fi
 
 if [[ $# == 0 && "$ROOT" == "${MASC_ROCQ_CAPTURE_ROOT:-}" ]]; then
@@ -119,7 +136,7 @@ verify_suite() {
   (
     cd "$stage"
     # 2. Prove the decision and composition units and check every named proof.
-    coqc -Q . "$logical" "$main_v"
+    coqc -q -Q . "$logical" "$main_v"
     # Cross-suite theorems use the modules just verified, in registry
     # order. Extraction still sees only the standalone decision module.
     local -a load_path=(-Q . "$logical")
@@ -130,14 +147,14 @@ verify_suite() {
         [[ "$dep_base" != "$base" ]] || break
         load_path+=(-Q "$WORK/$dep_base" "$dep_name")
       done
-      coqc "${load_path[@]}" Composition.v
+      coqc -q "${load_path[@]}" Composition.v
     fi
-    coqc "${load_path[@]}" Assumptions.v > listed.txt
+    coqc -q "${load_path[@]}" Assumptions.v > listed.txt
     # The hand-written list remains an inventory. Only the complete set
     # of canonical compiler names contributes to the closure verdict.
     local total closed_count
-    total="$(python3 "$INVENTORY" generate "$logical" "$main_v" "$expected_theorems")"
-    coqc "${load_path[@]}" AllAssumptions.v > assumptions.txt
+    total="$(python3 -I -B "$INVENTORY" generate "$logical" "$main_v" "$expected_theorems")"
+    coqc -q "${load_path[@]}" AllAssumptions.v > assumptions.txt
     cat assumptions.txt
     closed_count="$(grep -c '^Closed under the global context$' assumptions.txt || true)"
     if [[ "$closed_count" != "$total" ]]; then
@@ -150,8 +167,8 @@ verify_suite() {
     fi
 
     # 3. Extract OCaml code and forbid Obj.magic.
-    coqc -Q . "$logical" Extract.v
-    python3 "$INVENTORY" complete "$logical" "$main_v" "$total" "$base"
+    coqc -q -Q . "$logical" Extract.v
+    python3 -I -B "$INVENTORY" complete "$logical" "$main_v" "$total" "$base"
     printf '%s\n' "$total" > checked-count
     if grep -n 'Obj\.magic' "${base}.ml" "${base}.mli"; then
       echo "ERROR: Obj.magic found in extracted OCaml for ${base}" >&2
@@ -180,7 +197,7 @@ verify_suite() {
 
   local verified
   verified="$(cat "$stage/checked-count")"
-  echo "OK: ${proof_dir} (${verified}/${verified} proofs closed, ${expected_theorems} listed, 0 Obj.magic, warnings clean, byte-identical)"
+  echo "OK: ${proof_dir} (${verified}/${verified} declarations closed, ${expected_theorems} listed, 0 Obj.magic, warnings clean, byte-identical)"
 }
 
 for spec in "${SUITES[@]}"; do

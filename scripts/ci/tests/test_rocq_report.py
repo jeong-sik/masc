@@ -38,6 +38,7 @@ class VerificationReportTest(unittest.TestCase):
         source.mkdir()
         for name in ("Sample.v", "Composition.v", "Assumptions.v", "Extract.v"):
             (source / name).write_text(name + "\n")
+        (source / "Extract.v").write_text('Extraction "sample_laws.ml" sample.\n')
         shutil.copytree(source, self.stage)
         (self.stage / "checked-count").write_text("3\n")
         target = self.root / "lib/demo"
@@ -45,7 +46,7 @@ class VerificationReportTest(unittest.TestCase):
         for name in ("sample_laws.ml", "sample_laws.mli"):
             (target / name).write_text("code\n")
             shutil.copy2(target / name, self.stage / name)
-        self.source = self.work / "source"
+        self.source = Path(temp.name) / "snapshot"
         self.original = reports.fingerprint(self.root, self.suites, self.source)
         refs, queries = "", ""
         for unit, names in (("Sample", ("one", "two")), ("Composition", ("three",)), ("Extract", ())):
@@ -86,6 +87,11 @@ class VerificationReportTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     self.receipt()
                 path.write_bytes(initial)
+
+    def test_report_counts_outputs_across_all_stages(self):
+        (self.work / "unused.ml").write_text("let x = 1")
+        with self.assertRaisesRegex(ValueError, "extraction set"):
+            self.receipt()
 
     def test_registry_must_match_verifier_order(self):
         self.registry.write_text("")
@@ -151,6 +157,9 @@ class VerificationReportTest(unittest.TestCase):
         directory = self.root / "proofs/sample"
         (directory / "Sample.v").write_text(
             "Definition accept (n : bool) := n.\n"
+            "Example ordinary : True := I.\n"
+            "Class Label (A : Type) := name : A.\n"
+            "#[global] Instance enabled : Label bool := true.\n"
             "Theorem ok : accept true = true. Proof. reflexivity. Qed.\n")
         (directory / "Composition.v").write_text(
             "From Sample Require Import Sample.\n"
@@ -175,7 +184,8 @@ class VerificationReportTest(unittest.TestCase):
         self.assertIn("OK: proofs/sample", verify())
         receipt = json.loads(verify("--json"))
         self.assertEqual(receipt["inputs_sha256"], reports.fingerprint(self.root, self.suites))
-        self.assertEqual(receipt["suites"][0]["closed"], 2)
+        self.assertEqual(receipt["suites"][0]["listed"], 2)
+        self.assertEqual(receipt["suites"][0]["closed"], 5)
         target = self.root / "lib/demo/sample_laws.ml"
         good = target.read_bytes()
         target.write_bytes(good + b"x")

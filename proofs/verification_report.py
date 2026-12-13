@@ -9,11 +9,13 @@ import sys
 from tempfile import TemporaryDirectory
 import time
 
+if __name__ == "__main__":
+    # The verifier runs in isolated mode, with no ambient module paths.
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
 import proof_inventory as inventory
 
 
-CONTROL = ("proofs/suites.tsv", "proofs/verify.sh", "proofs/proof_inventory.py",
-           "proofs/verification_report.py")
+CONTROL = inventory.CONTROL
 
 
 def inputs(root, suites):
@@ -53,6 +55,11 @@ def check(root, suites, original):
 
 def report(source, work, suites, original, *, coqc, ocaml, now):
     check(source, suites, original)
+    expected = {work / spec.split("|")[3] / (spec.split("|")[3] + ext)
+                for spec in suites for ext in (".ml", ".mli")}
+    emitted = {path for path in inventory.files_below(work) if path.suffix in (".ml", ".mli")}
+    if emitted != expected:
+        raise ValueError("unexpected extraction set in staged work")
     entries = []
     for spec in suites:
         directory, logical, main, base, target, listed = spec.split("|")

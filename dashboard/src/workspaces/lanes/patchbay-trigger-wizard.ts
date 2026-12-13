@@ -15,12 +15,19 @@
  * Security hygiene: generated/pasted signing keys and local bridge tokens stay
  * strictly in ephemeral component memory, default to placeholders in displayed
  * shell commands until the user explicitly opts in, and are cleared on reset,
- * drawer close, or unmount.
+ * drawer close, `pagehide`, `sessionEpoch` change, or unmount.
  */
 
 import { html } from '../../lib/html'
-import { isImeComposing } from '../../lib/keyboard'
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type SyntheticEvent } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type SyntheticEvent,
+} from 'react'
 import {
   ArrowLeft,
   CheckCircle2,
@@ -37,7 +44,8 @@ import {
   Zap,
 } from 'lucide-react'
 import { apiGet, apiMutate } from '../../core'
-import { currentSessionEpoch, isEpochCurrent } from '../../core/auth'
+import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
+import { isImeComposing } from '../../lib/keyboard'
 import { pushShellToast } from '../../shell/shell-state'
 import { expectWireRecord } from '../../lib/wire-decode'
 import {
@@ -469,6 +477,7 @@ type GroupInPort = 'dispatch_one' | 'broadcast'
 type OutboundSourceEvent = 'turn_closed' | 'task_submitted' | 'all'
 
 interface WizardCompletion {
+  readonly createdEpoch: number
   readonly choice: WizardTriggerChoice
   readonly direction: 'inbound' | 'outbound'
   readonly protocol: WebhookProtocol
@@ -646,6 +655,8 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
   const [pokeError, setPokeError] = useState<string | null>(null)
   const [retryKeyBusy, setRetryKeyBusy] = useState(false)
 
+  const epoch = sessionEpoch.value
+  const lastEpochRef = useRef(epoch)
   const mountedRef = useRef(true)
   const submitInFlightRef = useRef(false)
   const submitGenRef = useRef(0)
@@ -654,8 +665,43 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
   const retryKeyInFlightRef = useRef(false)
   const retryKeyGenRef = useRef(0)
 
+  const clearEphemeralSecrets = useCallback(() => {
+    setEphemeralSecret('')
+    setEphemeralBridgeToken('')
+    setShowSecret(false)
+    setFillSecretInCmd(false)
+  }, [])
+
+  const resetForEpochChangeRef = useRef<() => void>(() => {})
+  resetForEpochChangeRef.current = () => {
+    submitGenRef.current += 1
+    pokeGenRef.current += 1
+    retryKeyGenRef.current += 1
+    submitInFlightRef.current = false
+    pokeInFlightRef.current = false
+    retryKeyInFlightRef.current = false
+    setBusyStage(null)
+    setPokeBusy(false)
+    setRetryKeyBusy(false)
+    clearEphemeralSecrets()
+    setSelectedChoice(null)
+    setSearchQuery('')
+    setTargetQuery('')
+    setDestination('')
+    setSignalArg('')
+    setAdvancedOpen(false)
+    setTarget(defaultTargetFromProps(keepers, groups))
+    setInstallReconcileNotice(null)
+    setFormError(null)
+    setCompletion(null)
+    setPokeReceipt(null)
+    setPokeError(null)
+    setStep(1)
+  }
+
   useEffect(() => {
     mountedRef.current = true
+    window.addEventListener('pagehide', clearEphemeralSecrets)
     return () => {
       mountedRef.current = false
       submitInFlightRef.current = false
@@ -664,8 +710,20 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
       submitGenRef.current += 1
       pokeGenRef.current += 1
       retryKeyGenRef.current += 1
+      window.removeEventListener('pagehide', clearEphemeralSecrets)
+      clearEphemeralSecrets()
     }
-  }, [])
+  }, [clearEphemeralSecrets])
+
+  useEffect(() => {
+    const handleEpochAdvance = (nextEpoch: number) => {
+      if (lastEpochRef.current === nextEpoch) return
+      lastEpochRef.current = nextEpoch
+      resetForEpochChangeRef.current()
+    }
+    handleEpochAdvance(epoch)
+    return sessionEpoch.subscribe(handleEpochAdvance)
+  }, [epoch])
 
   // Reconcile if the selected installation disappears while the user is on Step 2.
   useEffect(() => {
@@ -677,13 +735,6 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
       setInstallReconcileNotice('선택했던 설치 모듈이 목록에서 사라져 새 모듈 자동 생성으로 전환했습니다.')
     }
   }, [step, targetInstallId, dynamicDecls, keepers])
-
-  const clearEphemeralSecrets = () => {
-    setEphemeralSecret('')
-    setEphemeralBridgeToken('')
-    setShowSecret(false)
-    setFillSecretInCmd(false)
-  }
 
   /**
    * Prefer an installation-owned (or empty) dynamic module that is already
@@ -1088,6 +1139,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
       onRefreshAllRef.current()
 
       setCompletion({
+        createdEpoch: startEpoch,
         choice: selectedChoice,
         direction,
         protocol,
@@ -1129,10 +1181,16 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
 
   const handleRetryProvisionKey = async () => {
     const cleanKey = ephemeralSecret.trim()
-    if (completion === null || !completion.keyCanRetry || retryKeyInFlightRef.current || cleanKey === '') return
+    if (
+      completion === null
+      || !isEpochCurrent(completion.createdEpoch)
+      || !completion.keyCanRetry
+      || retryKeyInFlightRef.current
+      || cleanKey === ''
+    ) return
     retryKeyInFlightRef.current = true
     const gen = ++retryKeyGenRef.current
-    const startEpoch = currentSessionEpoch()
+    const startEpoch = completion.createdEpoch
     const stillActive = () =>
       mountedRef.current && retryKeyGenRef.current === gen && isEpochCurrent(startEpoch)
     setRetryKeyBusy(true)
@@ -1177,10 +1235,16 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
   }
 
   const handleTestPokeNow = async () => {
-    if (completion === null || !completion.keyProvisioned || completion.direction !== 'inbound' || pokeInFlightRef.current) return
+    if (
+      completion === null
+      || !isEpochCurrent(completion.createdEpoch)
+      || !completion.keyProvisioned
+      || completion.direction !== 'inbound'
+      || pokeInFlightRef.current
+    ) return
     pokeInFlightRef.current = true
     const gen = ++pokeGenRef.current
-    const startEpoch = currentSessionEpoch()
+    const startEpoch = completion.createdEpoch
     setPokeBusy(true)
     setPokeError(null)
     try {
@@ -1254,7 +1318,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
               value=${searchQuery}
               placeholder="트리거 검색: GitHub, Slack, Discord, UDP, 포트노크, 주파수, 블루투스, MQTT, MIDI, 크론..."
               onInput=${(e: SyntheticEvent) => setSearchQuery((e.currentTarget as HTMLInputElement).value)}
-              onKeyDown=${(e: ReactKeyboardEvent) => {
+              onKeyDown=${(e: ReactKeyboardEvent<HTMLInputElement>) => {
                 if (e.key === 'Escape' && !isImeComposing(e) && searchQuery !== '') {
                   e.preventDefault()
                   e.stopPropagation()
@@ -1436,7 +1500,11 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
                 placeholder=${`Keeper ${keepers.length} · 그룹 ${groups.length} 검색...`}
                 disabled=${busyStage !== null}
                 onInput=${(e: SyntheticEvent) => setTargetQuery((e.currentTarget as HTMLInputElement).value)}
-                onKeyDown=${(e: ReactKeyboardEvent) => {
+                onKeyDown=${(e: ReactKeyboardEvent<HTMLInputElement>) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault()
+                    return
+                  }
                   if (e.key === 'Escape' && !isImeComposing(e) && targetQuery !== '') {
                     e.preventDefault()
                     e.stopPropagation()

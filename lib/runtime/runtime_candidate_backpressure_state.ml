@@ -39,38 +39,74 @@ let is_empty = function
   | { rate_limit = None; failed_attempt = None } -> true
   | { rate_limit = Some _; failed_attempt = _ } | { rate_limit = None; failed_attempt = Some _ } -> false
 
+module L = Runtime_standing_laws
+
+(* [Float.compare], not [<]: the laws assume a strict weak order, and [<] is
+   not one on NaN. *)
+let lt a b = Float.compare a b < 0
+
+let to_law_failure : attempt_failure -> L.attempt_failure = function
+  | Server_error -> L.Server_error
+  | Provider_capacity -> L.Provider_capacity
+  | Network_transient -> L.Network_transient
+  | Provider_timeout -> L.Provider_timeout
+
+let to_law_cell (current : candidate_backpressure) : (float, recorder) L.cell =
+  { L.c_rate =
+      Option.map
+        (fun (Unknown_scope_rate_limit { noted_at; retry_after }) ->
+           { L.rl_noted_at = noted_at
+           ; rl_retry_ends = Option.map (fun wait -> noted_at +. wait) retry_after
+           })
+        current.rate_limit
+  ; c_failed =
+      Option.map
+        (fun (Failed_attempt { noted_at; failure; recorded_by }) ->
+           { L.fa_noted_at = noted_at
+           ; fa_failure = to_law_failure failure
+           ; fa_recorded_by = recorded_by
+           })
+        current.failed_attempt
+  ; c_success = None
+  }
+
 let note_rate_limit ~noted_at ~retry_after current =
   let retry_after = Keeper_runtime_failure_route.usable_retry_after retry_after in
-  match current.rate_limit with
-  | Some (Unknown_scope_rate_limit existing) when existing.noted_at > noted_at -> current
-  | Some (Unknown_scope_rate_limit _) | None ->
-      { current with rate_limit = Some (Unknown_scope_rate_limit { noted_at; retry_after }) }
+  let retry_ends = Option.map (fun wait -> noted_at +. wait) retry_after in
+  let cell = to_law_cell current in
+  let next = L.note_rate_limit lt noted_at retry_ends cell in
+  if next == cell then current
+  else { current with rate_limit = Some (Unknown_scope_rate_limit { noted_at; retry_after }) }
 
 let note_failed_attempt ~noted_at ~failure ~recorded_by current =
-  match current.failed_attempt with
-  | Some (Failed_attempt existing) when existing.noted_at > noted_at -> current
-  | Some (Failed_attempt _) | None ->
-      { current with failed_attempt = Some (Failed_attempt { noted_at; failure; recorded_by }) }
+  let cell = to_law_cell current in
+  let next = L.note_failed_attempt lt noted_at (to_law_failure failure) recorded_by cell in
+  if next == cell then current
+  else { current with failed_attempt = Some (Failed_attempt { noted_at; failure; recorded_by }) }
 
 let clear_before_answered_attempt ~started_at current =
+  let cell = to_law_cell current in
+  let next = L.clear_before_answered_attempt lt started_at cell in
   let rate_limit =
-    match current.rate_limit with
-    | Some (Unknown_scope_rate_limit { noted_at; _ }) as limit ->
-      if noted_at < started_at then None else limit
+    match next.L.c_rate with
+    | Some _ -> current.rate_limit
     | None -> None
   in
   let failed_attempt =
-    match current.failed_attempt with
-    | Some (Failed_attempt { noted_at; _ }) as failure ->
-      if noted_at < started_at then None else failure
+    match next.L.c_failed with
+    | Some _ -> current.failed_attempt
     | None -> None
   in
-  { rate_limit; failed_attempt }
+  if rate_limit == current.rate_limit && failed_attempt == current.failed_attempt then current
+  else { rate_limit; failed_attempt }
 
 let observe ~now current =
-  match current.rate_limit with
-  | None -> current
-  | Some (Unknown_scope_rate_limit { noted_at; retry_after }) ->
-      (match retry_after with
-       | Some seconds when now -. noted_at >= seconds -> { current with rate_limit = None }
-       | Some _ | None -> current)
+  let cell = to_law_cell current in
+  let next = L.observe lt now cell in
+  let rate_limit =
+    match next.L.c_rate with
+    | Some _ -> current.rate_limit
+    | None -> None
+  in
+  if rate_limit == current.rate_limit then current
+  else { current with rate_limit }

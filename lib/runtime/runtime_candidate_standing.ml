@@ -1,4 +1,5 @@
 module Backpressure = Runtime_candidate_backpressure
+module L = Runtime_standing_laws
 
 type walk_start =
   | Fresh_walk_by of Backpressure.recorder
@@ -10,33 +11,81 @@ type policy =
       ; rest_sec : retry_after:float option -> float
       }
 
-type demotion = Not_demoted | Failed_without_rest | Told_to_rest
+(* [Float.compare], not [<]: the laws assume a strict weak order, and [<] is
+   not one on NaN. *)
+let lt a b = Float.compare a b < 0
 
-let quota_rests ~now ~quota_scope_of candidate =
-  Option.fold ~none:false
-    ~some:(fun scope -> Runtime_quota_window.is_exhausted ~scope ~now)
-    (quota_scope_of candidate)
+let law_walk_start = function
+  | Fresh_walk_by recorder -> L.Fresh_walk_by recorder
+  | Every_mark_demotes -> L.Every_mark_demotes
+
+let law_failure : Backpressure.attempt_failure -> L.attempt_failure = function
+  | Backpressure.Server_error -> L.Server_error
+  | Backpressure.Provider_capacity -> L.Provider_capacity
+  | Backpressure.Network_transient -> L.Network_transient
+  | Backpressure.Provider_timeout -> L.Provider_timeout
 
 let observed ~now ~candidate_backpressure_of candidate =
   Option.bind (candidate_backpressure_of candidate)
     (fun candidate -> Backpressure.candidate_backpressure ~now ~candidate)
 
-let rate_rests ~now ~rest_sec = function
-  | None -> false
-  | Some (Backpressure.Unknown_scope_rate_limit {noted_at; retry_after}) ->
-    Float.compare now (noted_at +. rest_sec ~retry_after) < 0
+let scope_rest_of_window ~now ~quota_scope_of candidate =
+  Option.bind (quota_scope_of candidate) (fun scope ->
+    Option.map
+      (fun { Runtime_quota_window.cause; rest } ->
+         let sr_until, sr_by =
+           match rest with
+           | Runtime_quota_window.Reset_stated at -> at, L.By_provider
+           | Runtime_quota_window.Observed_until at -> at, L.By_masc
+         in
+         let sr_cause =
+           match cause with
+           | Runtime_quota_window.Refused Runtime_quota_window.Payment_refused -> L.Scope_payment
+           | Runtime_quota_window.Refused Runtime_quota_window.Provider_quota_refused
+           | Runtime_quota_window.Usage_read -> L.Scope_window
+         in
+         { L.sr_until; sr_by; sr_cause })
+      (Runtime_quota_window.spent ~scope ~now))
+
+let cell_of_backpressure (backpressure : Backpressure.candidate_backpressure option)
+  : (float, Backpressure.recorder) L.cell =
+  match backpressure with
+  | None -> L.empty_cell
+  | Some { Backpressure.rate_limit; failed_attempt } ->
+    { L.c_rate =
+        Option.map
+          (fun (Backpressure.Unknown_scope_rate_limit { noted_at; retry_after }) ->
+             { L.rl_noted_at = noted_at
+             ; rl_retry_ends = Option.map (fun wait -> noted_at +. wait) retry_after
+             })
+          rate_limit
+    ; c_failed =
+        Option.map
+          (fun (Backpressure.Failed_attempt { noted_at; failure; recorded_by }) ->
+             { L.fa_noted_at = noted_at
+             ; fa_failure = law_failure failure
+             ; fa_recorded_by = recorded_by
+             })
+          failed_attempt
+    ; c_success = None
+    }
+
+let rate_rest_end ~rest_sec (limit : float L.rate_limit) =
+  let noted_at = limit.L.rl_noted_at in
+  noted_at
+  +. rest_sec ~retry_after:(Option.map (fun ends -> ends -. noted_at) limit.L.rl_retry_ends)
 
 (* Stable partition by demotion class, declared order kept inside each. *)
 let in_demotion_order demotion candidates =
   let placed = List.map (fun candidate -> demotion candidate, candidate) candidates in
   let in_place wanted = List.filter_map (fun (actual, candidate) ->
     match wanted, actual with
-    | Not_demoted, Not_demoted | Failed_without_rest, Failed_without_rest
-    | Told_to_rest, Told_to_rest -> Some candidate
-    | Not_demoted, (Failed_without_rest | Told_to_rest)
-    | Failed_without_rest, (Not_demoted | Told_to_rest)
-    | Told_to_rest, (Not_demoted | Failed_without_rest) -> None) placed in
-  in_place Not_demoted @ in_place Failed_without_rest @ in_place Told_to_rest
+    | L.Not_demoted, L.Not_demoted | L.Failed_without_rest, L.Failed_without_rest
+    | L.Told_to_rest, L.Told_to_rest -> Some candidate
+    | L.Not_demoted, (L.Failed_without_rest | L.Told_to_rest)
+    | L.Failed_without_rest, (L.Not_demoted | L.Told_to_rest)
+    | L.Told_to_rest, (L.Not_demoted | L.Failed_without_rest) -> None) placed in
+  in_place L.Not_demoted @ in_place L.Failed_without_rest @ in_place L.Told_to_rest
 
 (* A rate-limited candidate rests on the path rest a Keeper walk uses: its
    usable Retry-After (at least one second), or the configured floor clamped
@@ -47,32 +96,14 @@ let exact_rate_rest_sec ~retry_after =
     ~retry_class:Keeper_runtime_failure_route.Rate_limited
     ~retry_after_hint:retry_after
 
-(* Failed attempts carry no TTL (#38174). The Keeper that recorded a failed
-   attempt retries that candidate on its next fresh walk so a working fallback
-   never permanently exiles the head; peer Keepers and deferred/one-shot walks
-   ([Every_mark_demotes]) demote it. *)
-let failed_attempt_demotion ~walk = function
-  | None -> Not_demoted
-  | Some (Backpressure.Failed_attempt {recorded_by; _}) ->
-    (match walk with
-     | Fresh_walk_by walker when Backpressure.same_recorder walker recorded_by ->
-       Not_demoted
-     | Fresh_walk_by _ | Every_mark_demotes -> Failed_without_rest)
-
-let demotion_of_backpressure ~now ~walk ~rest_sec ~quota_exhausted backpressure =
-  if quota_exhausted then Told_to_rest
-  else match backpressure with
-  | None -> Not_demoted
-  | Some {Backpressure.rate_limit; failed_attempt} ->
-    if rate_rests ~now ~rest_sec rate_limit then Told_to_rest
-    else failed_attempt_demotion ~walk failed_attempt
-
 let order ~now ~policy ~quota_scope_of ~candidate_backpressure_of candidates =
-  let (Keeper_walk {start = walk; rest_sec}) = policy in
+  let (Keeper_walk { start = walk; rest_sec }) = policy in
+  let law_walk = law_walk_start walk in
+  let rate_end = rate_rest_end ~rest_sec in
   let demotion candidate =
-    let quota_exhausted = quota_rests ~now ~quota_scope_of candidate in
-    let backpressure = observed ~now ~candidate_backpressure_of candidate in
-    demotion_of_backpressure ~now ~walk ~rest_sec ~quota_exhausted backpressure
+    let scope_rest = scope_rest_of_window ~now ~quota_scope_of candidate in
+    let cell = cell_of_backpressure (observed ~now ~candidate_backpressure_of candidate) in
+    L.demotion_at lt Backpressure.same_recorder rate_end now law_walk scope_rest cell
   in
   in_demotion_order demotion candidates
 
@@ -122,11 +153,10 @@ type 'a exact_split =
    the floor. Failed-attempt marks belong to Keeper walks; an exact walk does
    not read them. *)
 let rests_exact ~now ~quota_scope_of ~candidate_backpressure_of candidate =
-  quota_rests ~now ~quota_scope_of candidate
-  || (match observed ~now ~candidate_backpressure_of candidate with
-      | None -> false
-      | Some {Backpressure.rate_limit; failed_attempt = _} ->
-        rate_rests ~now ~rest_sec:exact_rate_rest_sec rate_limit)
+  let scope_rest = scope_rest_of_window ~now ~quota_scope_of candidate in
+  let cell = cell_of_backpressure (observed ~now ~candidate_backpressure_of candidate) in
+  Option.is_some
+    (L.deferral lt (rate_rest_end ~rest_sec:exact_rate_rest_sec) now scope_rest cell)
 
 let split_exact ~now ~quota_scope_of ~candidate_backpressure_of candidates =
   let held, callable = List.partition_map (fun candidate ->

@@ -56,9 +56,12 @@ let start ?(driver = Acp.Antigravity) ?(use_meta_append = true)
   | Error (Keeper_acp_start_fit.Failed _) -> fail "start projection failed"
 ;;
 
-let check_address ~base_path ~inline carrier =
+let check_address ~base_path ~inline ~prompt carrier =
   check bool "results sent by address" true (Outbox.carrier_form carrier = By_address);
   let sha256 = Agent_core_sha256.(to_hex (digest_string inline)) in
+  let first = String_util.find_substring prompt sha256 in
+  check bool "one copy of the address on the wire" true
+    (Option.is_some first && first = String_util.rfind_substring prompt sha256);
   let store = Tool_blob_store.create ~base_path in
   match Tool_blob_store.fetch store ~sha256 with
   | Ok (Some body) -> check string "all inline bytes recoverable" inline body
@@ -74,7 +77,7 @@ let test_start () =
        let history = [ Agent_core.Types.user_msg "retain this history" ] in
        let turn = { prepared with messages = history } in
        let sent = start ~use_meta_append carrier ~goal:"continue" turn in
-       check_address ~base_path ~inline carrier;
+       check_address ~base_path ~inline ~prompt:sent.prompt carrier;
        check bool "whole history and the selected results" true
          (sent.messages = history @ Option.to_list (Outbox.carrier_message carrier));
        check bool "opening is within the host limit" true (String.length sent.prompt <= limit);
@@ -140,7 +143,7 @@ let test_resume () =
     (unchanged.held_context = held && Outbox.carrier_form carrier = Inline);
   let notice = Some (String.make (limit - String.length original.prompt) 's') in
   let sent = resume [] notice in
-  check_address ~base_path ~inline carrier;
+  check_address ~base_path ~inline ~prompt:sent.prompt carrier;
   check bool "notice plus new delta fits" true (String.length sent.prompt <= limit);
   let messages = Option.to_list (Outbox.carrier_message carrier) in
   let addressed = Host.start_held_context ~turn_observation:None messages in
@@ -149,6 +152,27 @@ let test_resume () =
   let next = resume sent.held_context None in
   let empty = Host.resume_prompt ~goal:"continue" ~held:[] ~turn_observation:None [] in
   check string "same form omits unchanged results" empty.prompt next.prompt
+;;
+
+let test_next_run () =
+  with_receipt limit @@ fun ~base_path carrier ->
+  let goal = "continue" in
+  let start = start carrier ~goal prepared in
+  let held = Host.start_held_context ~turn_observation:None start.messages in
+  (* The prior result is still pending, but the session already holds its
+     address. A new run starts inline and must derive the same address. *)
+  let run =
+    Outbox.run_carrier ~base_path ~keeper_name ~artifact_reader_available:true
+      ~viewer:Unowned_only ~read_media:None
+  in
+  let _, carrier = ok (Outbox.run_carrier_load run) in
+  let next =
+    Prompt.resume ~keeper_name ~driver:Antigravity ~carrier ~held
+      ~system_notice:None ~goal prepared
+  in
+  let empty = Host.resume_prompt ~goal ~held:[] ~turn_observation:None [] in
+  check string "new run omits the already delivered address" empty.prompt next.prompt;
+  check bool "the pending receipt has the same digest" true (held = next.held_context)
 ;;
 
 let test_failed_write () =
@@ -191,6 +215,7 @@ let () =
       ; test_case "a held address is not the complete text" `Quick test_new_run_can_deliver_text
       ; test_case "only a measured overrun triggers a switch" `Quick test_boundaries
       ; test_case "resume uses the actual delta and settles the new digest" `Quick test_resume
+      ; test_case "a fresh run reuses an address already held" `Quick test_next_run
       ; test_case "a failed blob write keeps the results inline" `Quick test_failed_write
       ; test_case "history shrinks after results and the floor is refused" `Quick test_cuts_and_floor
       ]

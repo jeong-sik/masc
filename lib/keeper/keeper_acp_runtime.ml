@@ -2508,8 +2508,7 @@ let run_without_lifecycle
       ~on_results_ready
       ~on_history_ready
       ~official_client_continuation
-      ~outbox_viewer
-      ~read_retained_media
+      ~retained_results
       ~required_native_posture
       ~runtime_id
       ~host:_
@@ -2737,8 +2736,8 @@ let run_without_lifecycle
       Ok reconciled
   in
   let turn_count = claim_plan.turn_count in
-  let* tool_outbox =
-    Keeper_client_tool_outbox.load ~base_path ~keeper_name ~viewer:outbox_viewer
+  let* tool_outbox, carrier =
+    Keeper_client_tool_outbox.run_carrier_load retained_results
     |> Result.map_error internal_error
   in
   let planned_fresh_rollover =
@@ -2752,15 +2751,23 @@ let run_without_lifecycle
   in
   let is_resume = Option.is_some claim_plan.previous_settlement && not planned_fresh_rollover in
   let raw_prepared_messages = prepared.messages in
-  let outbox_message =
-    Keeper_client_tool_outbox.context_message
-      ~read_media:read_retained_media
-      tool_outbox
-  in
-  let reserved_bytes =
+  (* Only history enters the range projection. Each cut reserves the
+     results in the form that the same run will append afterwards. *)
+  let reserved_bytes () =
     String.length prepared.system_prompt
     + String.length goal_text
-    + Option.fold ~none:0 ~some:Host.measure_message_bytes outbox_message
+    + Option.fold ~none:0 ~some:Host.measure_message_bytes
+        (Keeper_client_tool_outbox.carrier_message carrier)
+  in
+  let finish messages =
+    try Host.project_source model_input_projection messages with
+    | Eio.Cancel.Cancelled _ as exn -> raise exn
+    | exn when Keeper_operator_interrupt.is_operator_interrupt exn -> raise exn
+    | exn ->
+      Llm_provider.Reserved_exn.reraise_if_reserved exn;
+      Error
+        (internal_error
+           (runtime_label ^ " model input projection raised: " ^ Printexc.to_string exn))
   in
   let sent_start = ref None in
   (* The capacity a start's range is cut to. [history_budget], when given, is
@@ -2768,12 +2775,13 @@ let run_without_lifecycle
      whole ([Keeper_acp_start_fit]); the window rule's capacity still bounds
      the range. The window reserve stays, so the range holds at most
      [history_budget] bytes under the measure the cut counts in. *)
-  let start_capacity_bytes = function
-    | None -> capacity_bytes
-    | Some history_budget -> Int.min capacity_bytes (reserved_bytes + history_budget)
-  in
-  let message_budget_binds history_budget = reserved_bytes + history_budget < capacity_bytes in
   let project_start_messages ?history_budget ~prefer_handoff messages =
+    let reserved_bytes = reserved_bytes () in
+    let start_capacity_bytes =
+      match history_budget with
+      | None -> capacity_bytes
+      | Some budget -> Int.min capacity_bytes (reserved_bytes + budget)
+    in
     let start =
       hydrate_start_list
         ~appended_nudges:before_turn_nudges
@@ -2809,67 +2817,36 @@ let run_without_lifecycle
       sent_start := Some { openings; sends_from };
       Option.iter (fun observe -> observe front ~transmitted_bytes ~sends_from) on_carried_front
     in
-    let source_project = Host.project_source model_input_projection in
-    let finish ranged =
-      try source_project ranged with
-      | Eio.Cancel.Cancelled _ as exn -> raise exn
-      | exn when Keeper_operator_interrupt.is_operator_interrupt exn -> raise exn
-      | exn ->
-        Llm_provider.Reserved_exn.reraise_if_reserved exn;
-        Error
-          (internal_error
-             (runtime_label ^ " model input projection raised: " ^ Printexc.to_string exn))
-    in
-    let* projected =
-      Host.start_range_projection
-        ~input_source
-        ?argument_projection:
-          (Option.bind argument_source (fun source ->
-             Host.argument_projection source ~tools:prepared.tools ~history_prefix:[]))
-        ~capacity_bytes:(start_capacity_bytes history_budget)
-        ~unbounded_capacity_bytes
-        ~reserved_bytes
-        ?on_model_input_window_observation
-        ?carried_front_seed
-        ?librarian_front
-        ~on_carried_front
-        ~turn_start
-        ~first_message
-        ~base_path
-        ~keeper_name
-        ~runtime_id
-        ~finish
-        hydrated
-    in
-    Ok (projected @ Option.to_list outbox_message)
+    Host.start_range_projection
+      ~input_source
+      ?argument_projection:
+        (Option.bind argument_source (fun source ->
+           Host.argument_projection source ~tools:prepared.tools ~history_prefix:[]))
+      ~capacity_bytes:start_capacity_bytes
+      ~unbounded_capacity_bytes
+      ~reserved_bytes
+      ?on_model_input_window_observation
+      ?carried_front_seed
+      ?librarian_front
+      ~on_carried_front
+      ~turn_start
+      ~first_message
+      ~base_path
+      ~keeper_name
+      ~runtime_id
+      ~finish
+      hydrated
   in
-  let* prepared =
+  let* messages =
     if is_resume
-    then (
-      match model_input_projection with
-      | None ->
-        Ok { prepared with Host.messages = prepared.messages @ Option.to_list outbox_message }
-      | Some project ->
-        let* messages =
-          try project prepared.messages with
-          | Eio.Cancel.Cancelled _ as exn -> raise exn
-          | exn when Keeper_operator_interrupt.is_operator_interrupt exn -> raise exn
-          | exn ->
-            Llm_provider.Reserved_exn.reraise_if_reserved exn;
-            Error
-              (internal_error
-                 (runtime_label ^ " model input projection raised: " ^ Printexc.to_string exn))
-        in
-        Ok { prepared with Host.messages = messages @ Option.to_list outbox_message })
+    then finish raw_prepared_messages
     else (
       let prefer_handoff =
         prefer_handoff_for_start ~planned_fresh_rollover ~force_fresh_retry
       in
-      let* messages =
-        project_start_messages ~prefer_handoff raw_prepared_messages
-      in
-      Ok { prepared with Host.messages = messages })
+      project_start_messages ~prefer_handoff raw_prepared_messages)
   in
+  let prepared = { prepared with Host.messages } in
   let composed_context = prepared.composed_context in
   let goal_with_handoff =
     if not is_resume
@@ -2887,71 +2864,23 @@ let run_without_lifecycle
           ~session_id
           ~goal:goal_text)
   in
-  let build_start_prompt ~use_meta_append ~goal:start_goal ~prepared:(start_prepared : Host.prepared_turn) =
-    if use_meta_append
-    then (
-      (* Deliver standing system prompt natively via _meta.antigravity.systemPrompt.append;
-         carry start history + goal in opening prompt without duplicating system prompt. *)
-      let history_lines =
-        List.map
-          (fun msg ->
-             Host.history_role_label msg.Agent_core.Types.role
-             ^ Host.encode_start_message ~started_at:(Time_compat.now ()) msg)
-          start_prepared.Host.messages
-      in
-      let body =
-        match history_lines with
-        | [] -> start_goal
-        | lines -> String.concat "\n\n" lines ^ "\n\n" ^ start_goal
-      in
-      Ok (Host.start_prompt start_prepared body, Some start_prepared.Host.system_prompt))
-    else (
-      let* framed =
-        Host.framed_prompt_for_turn
-          ?composed_context
-          ~held:[]
-          ~delivery:(Host.Framed_start { started_at = Time_compat.now () })
-          ~goal:start_goal
-          start_prepared
-      in
-      Ok (framed, None))
-  in
-  (* Proper ~held delta tracking for ALL 3 ACP drivers: eliminates repeated
-     World State / context-carrier resend on resume while refreshing standing
-     System observations whenever [system_guard.resume_system_notice] is present. *)
+  (* A resume carries only its delta. A fresh start cannot declare what it
+     holds until the host has selected its system channel and the opening
+     message has been fitted. Settlement uses the transmitted input below. *)
   let resume_prompt_opt, held_context =
     if is_resume
     then (
-      let previously_held =
-        Session_store.held_context_for_resume claim_plan ~expected:stored_session
-      in
-      let effective_held =
-        effective_held_for_resume
-          ~resume_system_notice:system_guard.resume_system_notice
-          previously_held
-      in
-      let resume_delivery =
-        Host.resume_prompt
-          ~goal:goal_with_handoff
-          ~held:effective_held
-          ~turn_observation:prepared.turn_observation
-          ?composed_context
-          prepared.messages
-      in
-      let prompt =
-        match system_guard.resume_system_notice with
-        | Some notice -> notice ^ "\n\n" ^ resume_delivery.prompt
-        | None -> resume_delivery.prompt
-      in
-      Some prompt, resume_delivery.held_context)
-    else (
+      let system_notice = system_guard.resume_system_notice in
       let held =
-        Host.start_held_context
-          ~turn_observation:prepared.turn_observation
-          ?composed_context
-          prepared.messages
+        Session_store.held_context_for_resume claim_plan ~expected:stored_session
+        |> effective_held_for_resume ~resume_system_notice:system_notice
       in
-      None, held)
+      let delivery =
+        Keeper_acp_prompt.resume ~keeper_name ~driver:config.driver ~carrier ~held
+          ~system_notice ~goal:goal_with_handoff prepared
+      in
+      Some delivery.prompt, delivery.held_context)
+    else None, []
   in
   let effective_effort =
     Acp.resolve_effective_effort
@@ -3107,7 +3036,6 @@ let run_without_lifecycle
         (native_posture = Runtime_native_tools.Native_full)
     }
   in
-  let fallback_start_messages_ref = ref prepared.messages in
   let blocks_of_prompt text =
     Acp.Text_block text
     :: List.map
@@ -3116,69 +3044,31 @@ let run_without_lifecycle
               { mime_type = img.media_type; base64_data = img.base64_data })
          goal_images
   in
-  let outbox_bytes = Option.fold ~none:0 ~some:Host.measure_message_bytes outbox_message in
-  (* The opening message of a fresh session: [messages] is the range it
-     carries with the outbox after it. The history is measured as the range's
-     budget counts it, the outbox left out, so a smaller budget drops history. *)
-  let compose_start ~use_meta_append ~goal messages =
-    let* prompt, sys_append =
-      build_start_prompt ~use_meta_append ~goal
-        ~prepared:{ prepared with Host.messages = messages }
-    in
-    let history_bytes =
-      List.fold_left (fun bytes message -> bytes + Host.measure_message_bytes message) 0 messages
-      - outbox_bytes
-    in
-    Ok
-      ( (prompt, sys_append, messages)
-      , { Keeper_acp_start_fit.message_bytes = Acp.prompt_text_bytes (blocks_of_prompt prompt)
-        ; history_bytes
-        } )
-  in
-  (* A host that keeps one message whole only through [max_bytes] would cut a
-     longer opening message (#41906). The window rule chose the range without
-     that size, and a range carried from a lane with a wider window can be
-     megabytes, so every fresh session would be refused and the next turn
-     would open one again. The start drops the oldest history until the
-     message fits, and is refused, before any session opens, only when it is
-     over without the history a budget can drop. [whole] is the range the
-     window rule already projected, when the caller holds one. The messages
-     sent are what a settlement records the new session as holding. *)
   let fitted_start ~use_meta_append ~goal ~prefer_handoff ~whole =
-    let compose_whole () =
+    let* messages =
       match whole with
-      | Some messages -> compose_start ~use_meta_append ~goal messages
-      | None ->
-        let* messages = project_start_messages ~prefer_handoff raw_prepared_messages in
-        compose_start ~use_meta_append ~goal messages
+      | Some messages -> Ok messages
+      | None -> project_start_messages ~prefer_handoff raw_prepared_messages
     in
-    let compose_within ~history_budget =
-      (let* messages =
-         project_start_messages ~history_budget ~prefer_handoff raw_prepared_messages
-       in
-       compose_start ~use_meta_append ~goal messages)
+    let project_within ~history_budget =
+      project_start_messages ~history_budget ~prefer_handoff raw_prepared_messages
       |> Result.map_error (fun error ->
-        if message_budget_binds history_budget && Keeper_context_overflow.is_size_refusal error
+        if reserved_bytes () + history_budget < capacity_bytes
+           && Keeper_context_overflow.is_size_refusal error
         then Keeper_acp_start_fit.Budget_refused
         else Keeper_acp_start_fit.Compose_failed error)
     in
-    let fitted =
-      match profile.Acp.message_limit with
-      | Acp.Message_limit_not_measured -> Result.map fst (compose_whole ())
-      | Acp.Keeps_messages_through { max_bytes } ->
-        (match Keeper_acp_start_fit.fit ~max_bytes ~compose_whole ~compose_within with
-         | Ok start -> Ok start
-         | Error (Keeper_acp_start_fit.Failed error) -> Error error
-         | Error (Keeper_acp_start_fit.Over over) ->
-           let err = Acp.Message_over_client_limit over in
-           recovery_failure := recovery_failure_of_acp_error err;
-           Error (acp_error_to_core_error err))
-    in
-    Result.map
-      (fun ((_, _, messages) as start) ->
-         fallback_start_messages_ref := messages;
-         start)
-      fitted
+    match
+      Keeper_acp_prompt.start ~keeper_name ~driver:config.driver ~carrier
+        ~use_meta_append ~started_at:(Time_compat.now ()) ~goal ~project_within
+        { prepared with Host.messages }
+    with
+    | Ok { prompt; system_prompt_append; messages } -> Ok (prompt, system_prompt_append, messages)
+    | Error (Keeper_acp_start_fit.Failed error) -> Error error
+    | Error (Keeper_acp_start_fit.Over over) ->
+      let err = Acp.Message_over_client_limit over in
+      recovery_failure := recovery_failure_of_acp_error err;
+      Error (acp_error_to_core_error err)
   in
   let build_fallback_start_prompt ~prefer_handoff ~use_meta_append () =
     (* Resume fallback must run the same canonical hydration + bounded Start
@@ -3503,10 +3393,11 @@ let run_without_lifecycle
             ~updated_at:(Time_compat.now ()))
         |> Result.map_error internal_error
       in
-      on_transmitted_model_input
-        (if resumed
-         then Host.Held_by_client_session
-         else Host.Whole_input_transmitted transmitted_messages);
+      let transmitted =
+        if resumed then Host.Held_by_client_session
+        else Host.Whole_input_transmitted transmitted_messages
+      in
+      on_transmitted_model_input transmitted;
       (* Under Native_full, built-in CLI tools can perform side effects outside
          MASC's host handlers before a crash or timeout, so fence same-turn
          retry immediately prior to dispatch. *)
@@ -3618,7 +3509,7 @@ let run_without_lifecycle
           (`Stopped
               ( session_id
               , effective_model
-              , resumed
+              , transmitted
               , stop
               , Session.compaction_reading ~baseline_at_start !prompt_compaction
               , stream.observed_tool_calls () ))
@@ -3701,7 +3592,7 @@ let run_without_lifecycle
           (`Completed
               ( prompt_res
               , effective_model
-              , cur_used
+              , transmitted
               , resumed
               , compacted
               , rollover
@@ -3862,13 +3753,29 @@ let run_without_lifecycle
     | Keeper_request_source.Keeper_history _, None
     | Keeper_request_source.Completion_review, (Some _ | None) -> ()
   in
+  (* The exact range and receipt form sent by a fresh session can differ
+     from the planned start or resume. Compaction invalidates either set. *)
+  let settle ~session_id ~turn_id ~transmitted ~clear =
+    let held_context =
+      if clear
+      then []
+      else (
+        match transmitted with
+        | Host.Held_by_client_session -> held_context
+        | Host.Whole_input_transmitted messages ->
+          Host.start_held_context ~turn_observation:prepared.turn_observation
+            ?composed_context messages)
+    in
+    Session_store.settle_holding ~held_context ~base_path ~keeper_name
+      ~expected:!session_state ~session_id ~turn_id ~updated_at:(Time_compat.now ())
+  in
   let turn_result =
     try
       match run_client () with
       | Error err -> Error err
       | Ok
           (`Stopped
-              (session_id, effective_model, resumed, stop, stopped_compaction, acp_tool_calls_json))
+              (session_id, effective_model, transmitted, stop, stopped_compaction, acp_tool_calls_json))
         ->
         let turn_id = provider_turn_identity ~session_id ~turn_count in
         let* () =
@@ -3918,38 +3825,7 @@ let run_without_lifecycle
           Session.settlement_clears_held ~keeper_name ~session_id stopped_compaction
         in
         let* settled =
-          (if compacted
-           then
-             Session_store.settle_holding
-               ~held_context:[]
-               ~base_path
-               ~keeper_name
-               ~expected:!session_state
-               ~session_id
-               ~turn_id
-               ~updated_at:(Time_compat.now ())
-           else if Option.is_some claim_plan.previous_settlement && not resumed
-           then
-             Session_store.settle_holding
-               ~held_context:
-                 (Host.start_held_context
-                    ~turn_observation:prepared.turn_observation
-                    ?composed_context
-                    !fallback_start_messages_ref)
-               ~base_path
-               ~keeper_name
-               ~expected:!session_state
-               ~session_id
-               ~turn_id
-               ~updated_at:(Time_compat.now ())
-           else
-             Session_store.settle
-               ~base_path
-               ~keeper_name
-               ~expected:!session_state
-               ~session_id
-               ~turn_id
-               ~updated_at:(Time_compat.now ()))
+          settle ~session_id ~turn_id ~transmitted ~clear:compacted
           |> Result.map_error (fun detail ->
             internal_error ("ACP host-stop settlement failed: " ^ detail))
         in
@@ -3972,7 +3848,7 @@ let run_without_lifecycle
           (`Completed
               ( prompt_res
               , effective_model
-              , (_ : int option)
+              , transmitted
               , resumed
               , compacted
               , rollover
@@ -4076,44 +3952,8 @@ let run_without_lifecycle
             response
         in
         recovery_failure := Session_store.State_persistence_failed;
-        (* If the host compacted the session, or masc could not rule it out, clear
-           held_context on settlement so the next resume re-delivers current World
-           State blocks cleanly. If a planned resume fell back to a fresh ACP
-           session, record the fresh start held_context so the next resume diffs
-           against what this session holds. *)
         let* settled =
-          (if compacted || Option.is_some rollover
-           then
-             Session_store.settle_holding
-               ~held_context:[]
-               ~base_path
-               ~keeper_name
-               ~expected:!session_state
-               ~session_id
-               ~turn_id
-               ~updated_at:(Time_compat.now ())
-           else if Option.is_some claim_plan.previous_settlement && not resumed
-           then
-             Session_store.settle_holding
-               ~held_context:
-                 (Host.start_held_context
-                    ~turn_observation:prepared.turn_observation
-                    ?composed_context
-                    !fallback_start_messages_ref)
-               ~base_path
-               ~keeper_name
-               ~expected:!session_state
-               ~session_id
-               ~turn_id
-               ~updated_at:(Time_compat.now ())
-           else
-             Session_store.settle
-               ~base_path
-               ~keeper_name
-               ~expected:!session_state
-               ~session_id
-               ~turn_id
-               ~updated_at:(Time_compat.now ()))
+          settle ~session_id ~turn_id ~transmitted ~clear:(compacted || Option.is_some rollover)
           |> Result.map_error (fun detail ->
             internal_error ("ACP session settlement failed: " ^ detail))
         in
@@ -4385,6 +4225,14 @@ let run
   let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
   let force_fresh_retry = ref false in
   let compacted_for_overflow = ref false in
+  (* One viewer-scoped snapshot, including its prepared media, for all
+     attempts. A retry cannot pick up new receipts or undo a switch. *)
+  let retained_results =
+    Keeper_client_tool_outbox.run_carrier ~base_path ~keeper_name
+      ~artifact_reader_available:
+        (Result.is_ok (Keeper_recovery_transmission.require_reader tools))
+      ~viewer:outbox_viewer ~read_media:read_retained_media
+  in
   Keeper_official_client_attempt.run
     ~event_bus
     ~keeper_name
@@ -4469,8 +4317,7 @@ let run
              ~on_results_ready
              ~on_history_ready
              ~official_client_continuation
-             ~outbox_viewer
-             ~read_retained_media
+             ~retained_results
              ~required_native_posture
              ~runtime_id
              ~host

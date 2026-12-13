@@ -3,7 +3,7 @@ rfc: "retained-results-carrier-shrinks-to-an-address"
 title: "남은 도구 결과 묶음은 크기 거절을 받으면 주소 꼴로 바꿔 같은 턴에서 다시 보낸다"
 status: Draft
 created: 2026-11-08
-updated: 2026-11-28
+updated: 2026-12-13
 author: claude
 supersedes: []
 superseded_by: null
@@ -18,7 +18,7 @@ related: ["official-client-conversation-in-masc", "context-overflow-semantic-rec
 개별 artifact 보관을 추가한다. 여기서 receipt를 지운다는 말은 pending 전달 목록에서
 제거한다는 뜻이다. `By_address` 묶음 blob 자체의 보관은 그 후속 변경에도 포함되지 않는다.
 
-H5 연결 뒤 Core·Codex·Claude의 실제 `Inline`은 원본 `developer_context`와 host 첨부의
+Core·Codex·Claude·ACP의 `Inline`은 원본 `developer_context`와 host 첨부의
 파생 읽기 JSON을 함께 담는다. 크기 거절 시 저장하는 blob도 그 전체 글이다.
 
 ## 1. 결정
@@ -247,7 +247,7 @@ official client 세 runtime(Claude Code, Codex, Antigravity)은 세션 기록이
   - 700 KB 이상 Start 47건 가운데 나머지 9건이 이 둘에 든다.
   - 대신하는 run이 `Completed` 없이 끝나면 receipt가 남는다. 그 run의 claim이 크기 거절 기록을 이미 바꿨으니, 다음 run은 기록에서 크기 거절을 읽지 못하고 `Inline`으로 시작한다. Resume이면 resume prompt에 `Inline` 묶음이 실린다(§5.3).
   - reader가 없는 run은 `By_address`에서 호출 수와 도구별 개수만 본다(§6.2). 묶음이 넘침의 원인이 아니었어도 그렇다. `Completed`면 receipt를 지운다(§6.1). `Vendor_session_full` 뒤의 run도 같다. 이 규칙 전에는 그 run이 결과를 `Inline`으로 받았다.
-  - ACP runtime에는 묶음 꼴이 없다. `Keeper_client_tool_outbox.load`로 receipt를 싣고 hook도 받지 않는다. ACP도 `Input_rejected`를 기록하지만(`keeper_acp_runtime.ml`) 이 규칙이 닿지 않는다.
+  - ACP는 이전 세션의 `Input_rejected` 기록을 근거로 주소로 시작하지 않는다. 이번 메시지의 실제 크기로 결정한다(§7).
   - Start가 system prompt에 싣는 것 가운데 턴마다 바뀌는 것(묶음, Librarian working state, memory recall)을 Resume처럼 prompt 앞에 두는 일은 이 RFC 범위 밖이다.
 
 ## 6. ACK와 reader
@@ -269,6 +269,14 @@ official client 세 runtime(Claude Code, Codex, Antigravity)은 세션 기록이
 ## 7. 닿는 경로와 닿지 않는 경로
 
 hook은 typed 크기 거절에만 불린다. 거절 문장을 읽어 크기 거절로 가리면 문자열 분류기가 된다. 그래서 그렇게 넓히지 않는다.
+
+**전송 전 한도가 확인된 ACP 호스트** (2026-12-13)
+
+[Antigravity ACP의 메시지 한도](RFC-antigravity-runs-only-on-the-acp-driver.md)는 보내기 전에 잴 수 있다.
+`Keeper_acp_prompt`는 Start와 Resume에서 완성한 메시지가 이 한도를 넘을 때만 새 주소를 만든다.
+같은 run의 시도들은 같은 수신 범위와 첨부 읽기 결과를 공유한다. 주소로 바꿔도 넘으면 Start는
+대화를 줄이고 Resume은 기존 전송 전 검사를 따른다. 새 run은 다시 `Inline`으로 시작한다.
+이 처리는 공급자가 요청을 받은 뒤의 재시도 권한이나 ACK 시점을 바꾸지 않는다.
 
 **닿는 경로**
 

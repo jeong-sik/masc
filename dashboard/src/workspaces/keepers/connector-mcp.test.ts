@@ -1,0 +1,97 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { authSession, resetAuthStateForTests } from '../../core/auth'
+import { makeSignedInSession } from '../../test-support/auth-session'
+import { html } from '../../lib/html'
+import { connectorResult } from './connector-results'
+import { KeeperToolCallInspector } from './keeper-tool-call-inspector'
+import type { KeeperToolCallEntry } from './types'
+
+const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+const tool = 'atlassian_getJiraIssue'
+const site = 'https://studio.atlassian.net'
+const issue = { key: 'ART-15', fields: { summary: 'Poster', assignee: { displayName: 'Jo' } } }
+const text = { type: 'text', text: JSON.stringify({ data: issue }) }
+const photo = { type: 'image', data: png, mimeType: 'image/png' }
+const lookup = (output: unknown) => connectorResult(tool, JSON.stringify(output), { cloudId: site })
+
+function inspect(output: unknown) {
+  const entry: KeeperToolCallEntry = {
+    keeper: 'studio', ts: 1, record_kind: 'tool_call', tool, duration_ms: 20,
+    wire_outcome: 'ok', disposition: 'completed', input: { cloudId: site }, output,
+  }
+  return render(html`<${KeeperToolCallInspector} keeperName="studio" ownership=${{ kind: 'operator' }} entry=${entry} />`)
+}
+
+describe('Recorded MCP tool results', () => {
+  beforeEach(() => {
+    resetAuthStateForTests()
+    authSession.value = makeSignedInSession()
+  })
+  afterEach(() => {
+    cleanup()
+    vi.unstubAllGlobals()
+    resetAuthStateForTests()
+  })
+
+  it('shows the structured Jira issue once with its public images and keeps the original accessible', () => {
+    const fetch = vi.fn()
+    vi.stubGlobal('fetch', fetch)
+    const view = inspect({ jsonrpc: '2.0', id: 0, result: {
+      resultType: 'complete', isError: false, _meta: { title: 'unrelated metadata' },
+      content: [text, photo, { ...photo, name: 'Hidden', annotations: { audience: ['assistant'] } },
+        { type: 'resource', resource: { uri: 'attachment:poster', mimeType: 'image/png', blob: png } },
+        { type: 'resource_link', uri: 'https://example.org/new', name: 'not a Jira link' }],
+      structuredContent: { issues: { nodes: [{ ...issue, fields: { ...issue.fields, priority: { name: 'Highest' } } }] } },
+    } })
+    const card = within(view.getByRole('region', { name: 'Atlassian Jira 이슈' }))
+    expect(card.getByRole('link', { name: 'ART-15 · Poster' }).getAttribute('href')).toBe(site + '/browse/ART-15')
+    expect(card.getByText('Highest')).toBeTruthy()
+    expect(card.getByText('Jo')).toBeTruthy()
+    expect(view.getByRole('group', { name: '이미지 2장' })).toBeTruthy()
+    expect(view.queryByRole('button', { name: /Hidden/ })).toBeNull()
+    expect(view.queryByRole('link', { name: 'not a Jira link' })).toBeNull()
+    expect(fetch).not.toHaveBeenCalled()
+    fireEvent.click(view.getByText('결과 원문'))
+    expect(view.getByTestId('tool-call-inspector-output')).toBeTruthy()
+  })
+
+  it('accepts an older server and a single user-visible text payload alongside plain text', () => {
+    const view = inspect({ content: [
+      { type: 'text', text: 'Read from Jira' },
+      { ...text, annotations: { audience: ['user'] } },
+      { type: 'text', text: 'End of results' },
+    ] })
+    expect(view.getByRole('link', { name: 'ART-15 · Poster' })).toBeTruthy()
+    expect(lookup({ content: [text, text] })).toBeNull()
+    expect(lookup({ content: [{ ...text, annotations: { audience: ['assistant'] } }] })).toBeNull()
+    expect(lookup({ content: [{ ...text, annotations: { audience: 'user' } }] })).toBeNull()
+  })
+
+  it('uses public projected values as well as SDK arrays without dropping missing or falsy distinctions', () => {
+    const list = [{ number: 1, title: 'Mix' }]
+    const name = 'github_list_issues'
+    for (const content of [
+      'One issue\nstructuredContent: ' + JSON.stringify(list),
+      JSON.stringify({ resultType: 'complete', content: [], structuredContent: list }),
+    ]) expect(connectorResult(name, content)).toMatchObject({ kind: 'list', items: [{ title: '#1 · Mix' }] })
+    for (const structuredContent of [null, false, 0, '', 'not a provider object']) {
+      expect(lookup({ resultType: 'complete', content: [text], structuredContent })).toBeNull()
+    }
+  })
+
+  it('keeps nonfinal results, RPC errors, malformed resources and conflicting projections in the original viewer', () => {
+    const valid = { resultType: 'complete', content: [text], structuredContent: issue }
+    for (const output of [
+      { ...valid, resultType: 'input_required' }, { ...valid, resultType: 'other' }, { ...valid, resultType: null },
+      { ...valid, content: {} }, { ...valid, isError: true }, { ...valid, resultType: undefined, isError: 'false' },
+      { ...valid, content: [{ type: 'resource', resource: { uri: 'attachment:poster', text: 'x', blob: png } }] },
+      { jsonrpc: '2.0', id: 1, error: { code: -1 }, result: valid },
+      { jsonrpc: '2.0', id: 1, result: { ...valid, resultType: 'input_required' } },
+      { jsonrpc: '2.0', id: 1, result: { ...valid, isError: true } },
+    ]) expect(lookup(output)).toBeNull()
+    expect(connectorResult('unregistered_getJiraIssue', JSON.stringify(valid))).toBeNull()
+    expect(lookup({ ...valid, content: [{ ...photo, mimeType: 'image/svg+xml' }] })?.supplementalImages).toBeUndefined()
+  })
+})

@@ -24,7 +24,10 @@
   let stationAbort = null;
   let onAirFailures = 0;
   let currentSlotStart = null;
+  // The receiver may still be playing the previous voice as the station moves on.
+  let latestSnapshot = null;
   let lastOnAir = null;
+  let activeDial = null;
   let lastOnAirReceivedAt = 0;
   let lastPlayingSegId = null;
   let lastShowsKey = "";
@@ -229,24 +232,40 @@
     return "Open link";
   }
 
+  function clearNowPlaying() {
+    $("np-kind").classList.remove("is-panel", "is-standby", "is-newsroom");
+    for (const id of ["np-kind", "np-speaker", "np-title", "np-text", "up-next"]) {
+      $(id).textContent = "";
+    }
+    for (const id of ["up-next-wrap", "np-text", "ext-link"]) $(id).hidden = true;
+    delete $("ext-link").dataset.video;
+    $("ext-link").removeAttribute?.("href");
+    renderStage(null);
+    updateProgress();
+  }
+
   function clearChannelDisplay() {
     $("live-pill").classList.remove("is-live", "is-waiting", "is-off-schedule");
     $("live-state").textContent = "CONNECTING";
     $("show-title").textContent = "Tuning...";
-    $("np-kind").classList.remove("is-panel", "is-standby", "is-newsroom");
-    for (const id of [
-      "channel-freq", "show-meta", "np-kind", "np-speaker", "np-title",
-      "np-text", "up-next", "playlist", "shows", "schedule-heading",
-    ]) {
+    for (const id of ["channel-freq", "show-meta", "playlist", "shows", "schedule-heading"]) {
       const el = $(id);
       if (el) el.textContent = "";
     }
-    for (const id of ["up-next-wrap", "np-text", "ext-link", "more"]) $(id).hidden = true;
-    delete $("ext-link").dataset.video;
+    $("more").hidden = true;
+    clearNowPlaying();
     renderReactions({});
-    renderStage(null);
-    updateProgress();
     syncSseUi("polling");
+  }
+
+  function forgetPlayback() {
+    if (handoverTimer) window.clearTimeout(handoverTimer);
+    handoverTimer = null;
+    latestSnapshot = null;
+    lastOnAir = null;
+    lastOnAirReceivedAt = 0;
+    lastPlayingSegId = null;
+    currentSlotStart = null;
   }
 
   function switchChannel(chId) {
@@ -263,16 +282,10 @@
     }
     onAirAbort = null;
     stationAbort = null;
-    if (handoverTimer) {
-      window.clearTimeout(handoverTimer);
-      handoverTimer = null;
-    }
+    forgetPlayback();
     activeAbort = new AbortController();
     syncUrlChannel(chId);
-    lastOnAir = null;
-    lastOnAirReceivedAt = 0;
-    lastPlayingSegId = null;
-    currentSlotStart = null;
+    activeDial = null;
     playlistItems = [];
     playlistNextBefore = null;
     resetScripts();
@@ -298,16 +311,13 @@
     const bar = $("channels");
     if (!bar) return;
     bar.textContent = "";
+    activeDial = null;
     for (const ch of channels || []) {
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = "ch-btn"
-        + (ch.id === selectedId ? " is-active" : "")
-        + (ch.state === "off_schedule" ? " is-off-schedule" : "");
       btn.setAttribute("aria-pressed", ch.id === selectedId ? "true" : "false");
 
       const dot = document.createElement("span");
-      dot.className = "ch-live-dot" + (ch.state === "live" ? " live" : "");
       btn.appendChild(dot);
 
       const freq = document.createElement("span");
@@ -322,28 +332,37 @@
       name.textContent = ch.name;
       const sub = document.createElement("span");
       sub.className = "ch-sub";
-      if (ch.show_title) {
-        sub.textContent = ch.show_hours ? `${ch.show_hours} · ${ch.show_title}` : ch.show_title;
-      } else if (ch.state === "off_schedule" && ch.next_show) {
-        const nextHh = formatSlotHours(ch.next_show);
-        sub.textContent = `Next ${nextHh} · ${ch.next_show.title}`;
-      } else if (ch.state === "off_schedule") {
-        sub.textContent = "Off schedule";
-      } else if (ch.schedule_mode === "on_demand") {
-        sub.textContent = "On-demand · Standby";
-      } else {
-        sub.textContent = ch.credit || "Continuous";
-      }
       info.appendChild(name);
       info.appendChild(sub);
       btn.appendChild(info);
 
       const badge = document.createElement("span");
-      const badgeClass = ch.state === "live" ? " live" : (ch.state === "waiting" ? " waiting" : "");
-      badge.className = "ch-state-pill" + badgeClass;
-      badge.textContent = ch.state === "live"
-        ? "ON AIR"
-        : (ch.state === "off_schedule" ? "OFF HRS" : (ch.state === "waiting" ? "STANDBY" : "OFF"));
+      const selected = ch.id === selectedId;
+      function showState(state) {
+        btn.className = "ch-btn" + (selected ? " is-active" : "")
+          + (state === "off_schedule" ? " is-off-schedule" : "");
+        dot.className = "ch-live-dot" + (state === "live" ? " live" : "");
+        if (ch.show_title) {
+          sub.textContent = ch.show_hours ? `${ch.show_hours} · ${ch.show_title}` : ch.show_title;
+        } else if (state === "off_schedule" && ch.next_show) {
+          const nextHh = formatSlotHours(ch.next_show);
+          sub.textContent = `Next ${nextHh} · ${ch.next_show.title}`;
+        } else if (state === "off_schedule") {
+          sub.textContent = "Off schedule";
+        } else if (ch.schedule_mode === "on_demand") {
+          sub.textContent = state === "waiting" ? "On-demand · Standby" : "On-demand";
+        } else {
+          sub.textContent = ch.credit || "Continuous";
+        }
+        const badgeClass = state === "live" ? " live" : (state === "waiting" ? " waiting" : "");
+        badge.className = "ch-state-pill" + badgeClass;
+        badge.textContent = {
+          live: "ON AIR", waiting: "STANDBY", off_schedule: "OFF HRS", reconnecting: "RECONNECTING",
+        }[state] || "OFF";
+      }
+      if (selected) activeDial = { id: ch.id, showState };
+      if (selected && onAirFailures >= ON_AIR_FAIL_STOP_THRESHOLD) showState("reconnecting");
+      else showState(selected && ch.id === lastOnAir?.channel?.id ? lastOnAir.state : ch.state);
       btn.appendChild(badge);
 
       btn.addEventListener("click", () => switchChannel(ch.id));
@@ -704,11 +723,13 @@
   }
 
   function renderOnAir(data, forceResync, handoffDrift) {
-    scheduleHandover(data, handoffDrift);
+    if (data === latestSnapshot?.data) scheduleHandover(data, handoffDrift);
     if (handoffDrift === undefined && window.RadioPlayer
         && window.RadioPlayer.sync(data, 0, forceResync ? { force: true } : undefined) === "deferred") return;
     const firstObservation = lastOnAir === null;
     lastOnAir = data;
+    // Keep the selected dial on the same snapshot as the audible segment.
+    if (activeDial?.id === data.channel.id) activeDial.showState(data.state);
     lastOnAirReceivedAt = Date.now() - (handoffDrift || 0) * 1000;
 
     const pill = $("live-pill");
@@ -900,6 +921,7 @@
       if (mySeq !== channelSeq || myStationSeq !== stationSeq) return;
       if (data.station && data.station.name) {
         window.RadioListening?.configure(data.station.language);
+        window.RadioListening?.render(window.RadioListening.slot(lastOnAir));
         $("station-name").textContent = data.station.name;
         document.title = data.station.name;
       }
@@ -959,6 +981,7 @@
       onAirFailures = 0;
       // A newer reaction cue supersedes only the counters, not the playback snapshot.
       if (pushSeqAtRequest === reactionPushSeq) renderReactions(data.reactions || {});
+      latestSnapshot = { data, receivedAt: Date.now() };
       renderOnAir(data, recovering);
     } catch (err) {
       if (mySeq !== channelSeq || myOnAirSeq !== onAirSeq) return;
@@ -970,7 +993,11 @@
       }
       onAirFailures += 1;
       if (onAirFailures >= ON_AIR_FAIL_STOP_THRESHOLD) {
+        forgetPlayback();
+        activeDial?.showState("reconnecting");
+        if (scriptItems.length) renderScripts();
         if (window.RadioPlayer) window.RadioPlayer.stop();
+        clearNowPlaying();
         const pill = $("live-pill");
         const stateEl = $("live-state");
         if (pill) {
@@ -1104,19 +1131,23 @@
     if (!window.RadioPlayer) return;
     const isNowTuned = window.RadioPlayer.toggleTune();
     const btn = $("tune");
-    btn.textContent = isNowTuned ? "Stop" : "Tune In";
+    btn.textContent = window.RadioListening?.tuneLabel(isNowTuned) || (isNowTuned ? "Stop" : "Tune In");
     btn.classList.toggle("is-tuned", isNowTuned);
-    if (isNowTuned) {
-      const drift = (Date.now() - lastOnAirReceivedAt) / 1000;
-      const part = lastOnAir?.playing || lastOnAir?.stage;
-      // A deferred handoff may still be displaying a finished voice.
-      if (!lastOnAir || (Number.isFinite(part?.remaining) && drift >= part.remaining)) {
-        refreshOnAir();
-      } else {
-        window.RadioPlayer.sync(lastOnAir, drift);
-        if (drift > 2.5) refreshOnAir();
-      }
+    if (!latestSnapshot) {
+      if (isNowTuned) refreshOnAir();
+      return;
     }
+    const { data, receivedAt } = latestSnapshot;
+    const drift = Math.max(0, (Date.now() - receivedAt) / 1000);
+    const part = data.playing || data.stage;
+    if (Number.isFinite(part?.remaining) && drift >= part.remaining) {
+      refreshOnAir();
+      return;
+    }
+    if (isNowTuned) window.RadioPlayer.sync(data, drift);
+    if (isNowTuned && drift > 2.5) refreshOnAir();
+    // Stopping discards any delayed handoff and restores the scheduled title.
+    if (!isNowTuned || data !== lastOnAir) renderOnAir(data, false, drift);
   });
 
   $("hear").addEventListener("click", () => {
@@ -1314,6 +1345,7 @@
   if (window.RadioPlayer && typeof window.RadioPlayer.setOnTrackEnded === "function") {
     window.RadioPlayer.setOnTrackEnded((event) => {
       if (event?.discardSnapshot) {
+        latestSnapshot = null;
         lastOnAir = null;
         if (handoverTimer) window.clearTimeout(handoverTimer);
         handoverTimer = null;
@@ -1360,10 +1392,7 @@
   if (typeof window.addEventListener === "function") {
     window.addEventListener("pagehide", () => {
       pageSuspended = true;
-      lastOnAir = null;
-      lastOnAirReceivedAt = 0;
-      if (handoverTimer) window.clearTimeout(handoverTimer);
-      handoverTimer = null;
+      forgetPlayback();
       channelSeq += 1; // Ignore responses started before this page was cached.
       closeEvents();
       syncSseUi("polling");

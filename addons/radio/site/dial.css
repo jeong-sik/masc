@@ -246,6 +246,15 @@ body {
   align-items: start;
 }
 
+@media (max-width: 540px) {
+  .masthead-status {
+    flex: none;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 5px;
+  }
+}
+
 @media (max-width: 860px) {
   .grid {
     grid-template-columns: 1fr;
@@ -353,6 +362,17 @@ body {
   font-weight: 700;
 }
 
+.brand,
+.ch-info,
+#show-meta,
+.np-title,
+.np-text,
+.listening-status,
+.script-body {
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
 .np-text {
   margin: 10px 0 0;
   padding: 10px 12px;
@@ -448,7 +468,6 @@ body {
   font-size: 0.84rem;
   line-height: 1.5;
   margin: 10px 0 0;
-  overflow-wrap: anywhere;
 }
 
 .console-controls {
@@ -903,7 +922,6 @@ body {
   line-height: 1.55;
   color: var(--text);
   white-space: pre-wrap;
-  word-break: break-word;
 }
 
 .script-empty {

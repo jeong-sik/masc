@@ -22,8 +22,15 @@
     if (valid(saved)) preferred = saved;
   } catch (_) {}
 
+  function tuneLabel(tuned) {
+    if (tuned) return language ? "듣기 중지" : "Stop";
+    return language ? "방송 듣기" : "Tune In";
+  }
+
   function configure(locale) {
     language = /^ko([_-]|$)/i.test(locale || "") ? 1 : 0;
+    const tune = document.getElementById("tune");
+    if (tune) tune.textContent = tuneLabel(window.RadioPlayer?.isTuned?.());
     if (!picker) return;
     const caption = document.getElementById("player-caption");
     if (caption) caption.textContent = language ? "재생기" : "Player";
@@ -131,13 +138,17 @@
 
   function render(seg) {
     if (!status) return;
+    const link = document.getElementById("ext-link");
+    if (link && !link.hidden && seg?.track) {
+      const original = labels[seg.track.source]?.[language];
+      if (original) link.textContent = (language ? "원곡 보기 · " : "Song link · ") + original;
+    }
     const route = seg?.id === segmentId ? selected : null;
     status.hidden = !route;
     if (!route) return;
     const title = document.getElementById("np-title");
     const badge = document.getElementById("np-kind");
     const cue = document.getElementById("np-text");
-    const link = document.getElementById("ext-link");
     const planned = seg.title || [seg.track.artist, seg.track.title].filter(Boolean).join(" – ");
     const name = labels[route.provider][language];
     let note;
@@ -154,14 +165,10 @@
         ? (language ? "다음 멘트와 음악도 자동으로 이어집니다." : "Speech and music continue automatically.")
         : (language ? "이 재생기는 로그인이나 재생 허용이 필요할 수 있어요." : "This player may require sign-in or permission to play.");
     }
-    if (link && !link.hidden) {
-      const original = labels[seg.track.source]?.[language];
-      if (original) link.textContent = (language ? "원곡 보기 · " : "Song link · ") + original;
-    }
     if (status.textContent !== note) status.textContent = note;
   }
 
   configure(document.documentElement?.lang);
   if (picker) picker.addEventListener("change", () => select(picker.value));
-  window.RadioListening = { slot, choose, failed, reset, render, configure, select };
+  window.RadioListening = { slot, choose, failed, reset, render, configure, select, tuneLabel };
 })();

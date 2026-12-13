@@ -1984,7 +1984,7 @@
     returnFromCache = false;
     const tuneBtn = document.getElementById("tune");
     if (tuneBtn && !tuned) {
-      tuneBtn.textContent = "Tune In";
+      tuneBtn.textContent = listening?.tuneLabel(false) || "Tune In";
       tuneBtn.classList.remove("is-tuned");
     }
   });

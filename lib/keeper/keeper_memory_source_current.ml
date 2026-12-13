@@ -359,16 +359,15 @@ let parse path content =
 
 let read_for_keepers_dir ~keepers_dir ~keeper_id =
   let path = path_for_keepers_dir ~keepers_dir ~keeper_id in
-  try
-    match Fs_compat.load_file_opt path with
-    | None -> Ok None
-    | Some content ->
-      let+ snapshot = parse path content in
-      Some snapshot
-  with
-  | Eio.Cancel.Cancelled _ as error -> raise error
-  | Sys_error message ->
-    Error (Printf.sprintf "source-bound memory read failed path=%s: %s" path message)
+  match Fs_compat.load_regular_file_opt path with
+  | Ok None -> Ok None
+  | Ok (Some content) ->
+    let+ snapshot = parse path content in
+    Some snapshot
+  | Error failure ->
+    Error
+      (Printf.sprintf "source-bound memory read failed path=%s: %s" path
+         (Fs_compat.regular_file_read_error_to_string failure))
 ;;
 
 let read_budget_lines ~keepers_dir ~keeper_id =
@@ -528,11 +527,7 @@ let update_locked ?clock ~store_error ~keepers_dir ~keeper_id ~on_commit build =
   let path = path_for_keepers_dir ~keepers_dir ~keeper_id in
   File_lock_eio.with_lock ?clock path (fun () ->
     let* previous =
-      match Fs_compat.load_file_opt path with
-      | None -> Ok None
-      | Some content ->
-        let+ snapshot = Result.map_error store_error (parse path content) in
-        Some snapshot
+      Result.map_error store_error (read_for_keepers_dir ~keepers_dir ~keeper_id)
     in
     let* change, outcome = build previous in
     let prior = match previous with None -> 0 | Some snapshot -> snapshot.revision in

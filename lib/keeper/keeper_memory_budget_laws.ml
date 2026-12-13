@@ -172,3 +172,35 @@ module Revision =
   | Replace make ->
     if (<) prior limit then Save (make (Stdlib.Int.succ prior)) else Exhausted
  end
+
+module Payload =
+ struct
+  (** val plus : int -> int -> int -> int **)
+
+  let plus limit a b =
+    if (<=) ((fun x y -> if x <= y then 0 else x - y) limit a) b
+    then limit
+    else (+) a b
+
+  (** val join : int -> int option -> int option -> int option **)
+
+  let join limit left right =
+    match left with
+    | Some n ->
+      (match right with
+       | Some m -> Some (plus limit (plus limit n (Stdlib.Int.succ 0)) m)
+       | None -> left)
+    | None -> right
+
+  (** val bytes : int option -> int **)
+
+  let bytes = function
+  | Some n -> n
+  | None -> 0
+
+  (** val retained : int -> int option -> bool **)
+
+  let retained soft = function
+  | Some n -> (<) soft n
+  | None -> true
+ end

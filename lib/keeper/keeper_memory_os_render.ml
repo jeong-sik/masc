@@ -38,12 +38,26 @@ let render_facts ?(include_memory_ids = false) facts =
   facts |> List.map (format_fact ~include_memory_ids) |> String.concat "\n"
 ;;
 
+module Budget = Keeper_memory_budget_laws
+module Payload = Budget.Payload
+
+(* None means zero lines. Even an empty line needs a separator when
+   followed by another line. Count without building a second full prompt. *)
+let append_line size line =
+  Payload.join Int.max_int size (Some (String.length line))
+;;
+
+let ordinary_size facts =
+  List.fold_left
+    (fun size fact -> if is_ordinary fact then append_line size (render_fact fact) else size)
+    None facts
+;;
+
+let source_size lines = List.fold_left append_line None lines
+let combined left right = Payload.bytes (Payload.join Int.max_int left right)
+
 let facts_payload_bytes ~ordinary_facts ~source_lines =
-  List.filter_map (fun fact -> if is_ordinary fact then Some (render_fact fact) else None)
-    ordinary_facts
-  @ source_lines
-  |> String.concat "\n"
-  |> String.length
+  combined (ordinary_size ordinary_facts) (source_size source_lines)
 ;;
 
 type facts_source_usage =
@@ -58,20 +72,19 @@ type facts_budget =
   }
 
 let measure_facts_budget ~maximum_bytes ~ordinary_facts ~source_lines =
+  let ordinary = ordinary_size ordinary_facts in
+  let source = source_size source_lines in
   { maximum_bytes
-  ; ordinary_bytes = facts_payload_bytes ~ordinary_facts ~source_lines:[]
+  ; ordinary_bytes = Payload.bytes ordinary
   ; source =
-      (match source_lines with
-       | [] -> No_source_memory
-       | _ :: _ ->
-         Source_memory { bytes = facts_payload_bytes ~ordinary_facts:[] ~source_lines })
-  ; total_bytes = facts_payload_bytes ~ordinary_facts ~source_lines
+      (match source with
+       | None -> No_source_memory
+       | Some bytes -> Source_memory { bytes })
+  ; total_bytes = combined ordinary source
   }
 ;;
 
 let facts_budget_fits budget = budget.total_bytes <= budget.maximum_bytes
-
-module Budget = Keeper_memory_budget_laws
 
 let hard_backstop_bytes ~maximum_bytes = Budget.hard_limit Int.max_int (Int.max 0 maximum_bytes)
 let hard_backstop_multiplier = hard_backstop_bytes ~maximum_bytes:1

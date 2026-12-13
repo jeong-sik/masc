@@ -490,3 +490,109 @@ Proof.
 Qed.
 End Serial.
 End Revision.
+
+(** A line of length zero is different from no line. A separator is
+    charged exactly when both lists are nonempty. The extracted addition
+    only runs on a branch where its sum fits a machine integer. *)
+Module Payload.
+Definition plus limit a b :=
+  if limit - a <=? b then limit else a + b.
+
+Theorem saturated limit a b : plus limit a b = Nat.min limit (a + b).
+Proof.
+  unfold plus. destruct (limit - a <=? b) eqn:C.
+  - apply Nat.leb_le in C. lia.
+  - apply Nat.leb_gt in C. lia.
+Qed.
+
+Theorem guarded limit a b : (limit - a <=? b) = false -> a + b < limit.
+Proof. rewrite Nat.leb_gt. lia. Qed.
+
+Definition join limit (left right : option nat) :=
+  match left, right with
+  | None, _ => right
+  | _, None => left
+  | Some n, Some m => Some (plus limit (plus limit n 1) m)
+  end.
+
+Definition bytes (size : option nat) :=
+  match size with None => 0 | Some n => n end.
+
+Theorem mixed limit a b :
+  bytes (join limit (Some a) (Some b)) = Nat.min limit (a + 1 + b).
+Proof. unfold join, bytes. rewrite !saturated. lia. Qed.
+
+Theorem join_commutes limit a b : join limit a b = join limit b a.
+Proof. destruct a,b; cbn [join]; try reflexivity. f_equal. rewrite !saturated. lia. Qed.
+
+Theorem append_groups limit a b c :
+  join limit (join limit a b) c = join limit a (join limit b c).
+Proof. destruct a,b,c; cbn [join]; try reflexivity. f_equal. rewrite !saturated. lia. Qed.
+
+Fixpoint lines (xs : list nat) : option nat :=
+  match xs with
+  | [] => None
+  | x :: more =>
+      Some (x + match lines more with None => 0 | Some n => S n end)
+  end.
+
+Definition cap limit := option_map (Nat.min limit).
+
+Theorem exact_lines limit xs :
+  Forall (fun n => n <= limit) xs ->
+  fold_left (join limit) (map (@Some nat) xs) None = cap limit (lines xs).
+Proof.
+  assert (prefix : forall ys prefix,
+    fold_left (join limit) ys prefix =
+    join limit prefix (fold_left (join limit) ys None)).
+  { induction ys as [|y ys ih]; intros p; cbn [fold_left].
+    - now destruct p.
+    - rewrite ih, (ih (join limit None y)), append_groups. reflexivity. }
+  induction 1 as [|x xs bound all ih]; [reflexivity|].
+  cbn [map fold_left lines]. rewrite prefix, ih. unfold cap.
+  destruct (lines xs); cbn [join option_map]; f_equal; rewrite ?saturated; lia.
+Qed.
+
+Definition retained soft (measured : option nat) :=
+  match measured with None => true | Some n => soft <? n end.
+
+Theorem keep_on_error soft : retained soft None = true.
+Proof. reflexivity. Qed.
+
+Theorem release_exact soft observed :
+  retained soft observed = false <-> exists n, observed = Some n /\ n <= soft.
+Proof.
+  destruct observed as [n|]; cbn [retained].
+  - rewrite Nat.ltb_ge. split.
+    + eauto.
+    + intros [j [E H]]. now inversion E; subst.
+  - split; [discriminate|intros [n [E _]]; discriminate].
+Qed.
+
+Theorem wake_survives limit soft before after unavailable :
+  @classify unit limit soft before after unavailable = Wake ->
+  retained soft (Some after) = true.
+Proof.
+  intros E. unfold retained. apply Nat.ltb_lt.
+  destruct (le_dec after soft) as [H|H]; [|lia].
+  assert (Q : classify limit soft before after unavailable = Quiet).
+  { apply quiet_exactly. now left. }
+  congruence.
+Qed.
+
+Theorem joined_crossing limit soft old fresh side :
+  old <= limit -> old < fresh -> soft < limit ->
+  old + 1 + side <= soft -> soft < fresh + 1 + side ->
+  @classify unit limit soft (bytes (join limit (Some old) (Some side)))
+    (bytes (join limit (Some fresh) (Some side))) (fun _ => None) = Wake.
+Proof. intros. rewrite !mixed. apply active; [reflexivity|lia|lia]. Qed.
+
+Theorem one_side_shrinks limit soft old fresh side unavailable :
+  fresh <= old ->
+  @classify unit limit soft (bytes (join limit (Some old) side))
+    (bytes (join limit (Some fresh) side)) unavailable = Quiet.
+Proof.
+  intros. apply quiet_exactly. right.
+  destruct side; [rewrite !mixed; lia | assumption].
+Qed.
+End Payload.

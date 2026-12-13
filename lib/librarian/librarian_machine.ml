@@ -246,18 +246,31 @@ let start_chunked_room t ~at store ~(declared : declared) ~molt_trigger ~trace ~
   { t with state = Asking { store; asking }; last_ask = Ticket.number ask; pending_molt_categories }
 ;;
 
-let growth_molt_trigger ~keeper_id ~before_facts ~after_facts =
+let source_payload (place : place) =
+  Keeper_memory_source_current.read_budget_lines
+    ~keepers_dir:place.memory_dir ~keeper_id:place.keeper_id
+;;
+
+let growth_molt_trigger place ~before_facts ~after_facts =
+  (* Charge the same source observation to both sides of this commit.
+     A concurrent change to just the source cannot turn a shrink into
+     ordinary growth. If that file cannot be measured the ordinary bytes
+     still establish a lower bound, and a held request stays outstanding. *)
+  let source_lines =
+    match source_payload place with
+    | Ok lines -> lines
+    | Error detail ->
+      Log.Keeper.warn ~keeper_name:place.keeper_id
+        "source memory unavailable for growth check, measuring ordinary bytes: %s" detail;
+      []
+  in
   let previous_bytes =
-    Keeper_memory_os_render.facts_payload_bytes
-      ~ordinary_facts:before_facts
-      ~source_lines:[]
+    Keeper_memory_os_render.facts_payload_bytes ~ordinary_facts:before_facts ~source_lines
   in
   match
     Keeper_memory_os_render.evaluate_facts_budget
-      ~origin:Writer_commit ~keeper_id
-      ~previous_bytes
-      ~ordinary_facts:after_facts
-      ~source_lines:[]
+      ~origin:Writer_commit ~keeper_id:place.keeper_id
+      ~previous_bytes ~ordinary_facts:after_facts ~source_lines
   with
   | Keeper_memory_os_render.Within_threshold _ -> None
   | Keeper_memory_os_render.Molt_recommended budget
@@ -275,17 +288,14 @@ let growth_molt_trigger ~keeper_id ~before_facts ~after_facts =
 let latch_pending_molt = Pending_molt_lattice.latch
 
 let growth_still_needed place store ({ threshold_bytes; _ } : Pending_molt_lattice.growth) =
-  match
-    Keeper_memory_source_current.read_budget_lines
-      ~keepers_dir:place.memory_dir ~keeper_id:place.keeper_id
-  with
-  | Error _ -> true (* Temporary source unavailability cannot discharge work. *)
-  | Ok source_lines ->
-    let current_bytes =
-      Keeper_memory_os_render.facts_payload_bytes
-        ~ordinary_facts:(Store.memory store).facts ~source_lines
-    in
-    current_bytes > threshold_bytes
+  let measured =
+    Result.map
+      (fun source_lines ->
+        Keeper_memory_os_render.facts_payload_bytes
+          ~ordinary_facts:(Store.memory store).facts ~source_lines)
+      (source_payload place)
+  in
+  Keeper_memory_budget_laws.Payload.retained threshold_bytes (Result.to_option measured)
 ;;
 
 (* §9.2 "the next ask". Sample the file version before reading the turn log: read after,
@@ -721,8 +731,7 @@ let ended_read place t ~at store (asking : asking) ~(asked : Read_result.asked)
     let committed = Store.commit_read store ~at ~question ~slot plan in
     let with_growth_molt store t =
       match
-        growth_molt_trigger
-          ~keeper_id:place.keeper_id
+        growth_molt_trigger place
           ~before_facts
           ~after_facts:(Store.memory store).facts
       with
@@ -1184,8 +1193,7 @@ let write place t ~at ~by ~trace write =
       (match Store.commit_direct store ~at ~by ~trace write effects with
        | Committed { store; line } ->
          let growth =
-           growth_molt_trigger
-             ~keeper_id:place.keeper_id
+           growth_molt_trigger place
              ~before_facts
              ~after_facts:(Store.memory store).facts
          in

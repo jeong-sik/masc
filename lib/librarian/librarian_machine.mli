@@ -189,7 +189,10 @@ type t =
   ; pending_molt : Pending_molt_lattice.t
   (** Molt requests latched while an ask was in flight (or while no lane was
       declared, or while the store was stopped), joined so that no reason
-      overwrites another. One molt ask labelled by
+      overwrites another. Ordinary commit growth includes the source
+      snapshot and pending invalidations, sampled once for both sides.
+      A source read error still allows an ordinary-only crossing and
+      cannot cancel a held request. One molt ask labelled by
       {!Pending_molt_lattice.primary} discharges them all as soon as the
       active ask settles, without ever spinning from [ended_molt] itself. *)
   ; pending_molt_categories :

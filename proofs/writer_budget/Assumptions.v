@@ -48,3 +48,14 @@ Print Assumptions Revision.first.
 Print Assumptions Revision.history.
 Print Assumptions Revision.no_wrap.
 Print Assumptions Revision.no_duplicate.
+Print Assumptions Payload.saturated.
+Print Assumptions Payload.guarded.
+Print Assumptions Payload.mixed.
+Print Assumptions Payload.join_commutes.
+Print Assumptions Payload.append_groups.
+Print Assumptions Payload.exact_lines.
+Print Assumptions Payload.keep_on_error.
+Print Assumptions Payload.release_exact.
+Print Assumptions Payload.wake_survives.
+Print Assumptions Payload.joined_crossing.
+Print Assumptions Payload.one_side_shrinks.

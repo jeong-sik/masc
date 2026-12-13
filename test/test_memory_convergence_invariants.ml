@@ -117,6 +117,27 @@ let mk_fact claim : Types.fact =
     ~origin:{ kind = Types.Authored; trace_id = "" }
 ;;
 
+let test_payload_bytes () =
+  let check_size ordinary_facts source_lines =
+    let exact =
+      List.map Render.render_fact ordinary_facts @ source_lines |> String.concat "\n" |> String.length
+    in
+    let measured = Render.measure_facts_budget ~maximum_bytes:exact ~ordinary_facts ~source_lines in
+    check int "serialized byte count" exact measured.total_bytes;
+    check bool "inclusive maximum" true (Render.facts_budget_fits measured);
+    check int "same count for recheck" measured.total_bytes
+      (Render.facts_payload_bytes ~ordinary_facts ~source_lines)
+  in
+  List.iter (fun ordinary ->
+      List.iter (check_size ordinary) [ []; [""]; [""; ""]; ["한글"; "a\nb"] ])
+    [ []; [mk_fact "x"]; [mk_fact "x"; mk_fact "🚲"] ];
+  let join = Masc.Keeper_memory_budget_laws.Payload.join Int.max_int in
+  check (option int) "last separator fits" (Some Int.max_int)
+    (join (Some (Int.max_int - 1)) (Some 0));
+  check (option int) "addition saturates" (Some Int.max_int)
+    (join (Some Int.max_int) (Some Int.max_int))
+;;
+
 let over_budget ~maximum_bytes =
   Render.measure_facts_budget ~maximum_bytes
     ~ordinary_facts:[ mk_fact (String.make (maximum_bytes * 2) 'x') ]
@@ -302,6 +323,7 @@ let () =
       , [ test_case "uninstalled receiver warns once per budget" `Quick
             test_uninstalled_receiver_warns_once
         ; test_case "backstop edges" `Quick test_backstop_edges
+        ; test_case "both readers charge the same joined bytes" `Quick test_payload_bytes
         ; test_case "evaluate_facts_budget is silent" `Quick test_evaluate_is_silent
         ] )
     ; ( "memory_id_clset"

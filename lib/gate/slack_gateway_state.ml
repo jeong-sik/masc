@@ -894,11 +894,13 @@ let parse_envelope ~bot_user_id json =
     in
     Ok { kind = Hello_env { app_id }; envelope_id; event = None }
   | "disconnect" -> (
-      match object_field "payload" json with
-      | Error e -> Error ("disconnect envelope " ^ e)
-      | Ok payload ->
-        let reason = string_field "reason" payload in
-        Ok { kind = Disconnect_env { reason }; envelope_id; event = None })
+      (* Slack puts [reason] next to [type], with no payload:
+         {"type":"disconnect","reason":"refresh_requested","debug_info":{..}}
+         (docs.slack.dev/apis/events-api/using-socket-mode). *)
+      match string_field_opt "reason" json with
+      | Some reason when not (String.equal (String.trim reason) "") ->
+        Ok { kind = Disconnect_env { reason }; envelope_id; event = None }
+      | Some _ | None -> Error "disconnect envelope missing {reason}")
   | "reconnect" -> Ok { kind = Reconnect_env; envelope_id; event = None }
   | "events_api" -> (
       match object_field "payload" json with

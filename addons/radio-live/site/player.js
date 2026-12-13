@@ -45,7 +45,7 @@ export class Receiver {
     this.request=0
     this.sequence=0
     this.reports=new Map()
-    // An expired station clock discards the iframe, not the listener's pause.
+    // The listener's pause survives clock expiry and frame replacement.
     this.pausedCue=null
     this.visible=false
     this.anchor=$('dock').parentElement
@@ -75,6 +75,7 @@ export class Receiver {
       const entry=entries.at(-1)
       if (!this.ready || entry.target!==this.player?.getIframe()) return
       this.visible=entry.intersectionRatio>=.5
+      if (this.parked) return
       if (document.hidden) { this.hideSong(); return }
       if (this.visible) this.offer()
       else if (this.player) {
@@ -86,17 +87,17 @@ export class Receiver {
     },{threshold:[0,.5]})
     document.addEventListener('visibilitychange',()=>{
       if (!this.running) return
-      if (this.current && !this.valid()) { this.restart(); return }
+      if (this.current && !this.valid()) { this.refresh(); return }
       // Do not reset a voice, a cued video, or the user's audio context on tab changes.
       // Only a foreground player can start or continue a YouTube video.
       if (document.hidden) { this.hideSong(); return }
       this.pin()
-      clearTimeout(this.timer)
-      this.poll(++this.generation)
+      this.refresh()
     })
     window.addEventListener('pagehide',()=>this.stop())
     $('resume').addEventListener('click',()=>{
-      if (this.current && !this.valid()) { this.restart(); return }
+      if (this.parked) return
+      if (this.current && !this.valid()) { this.refresh(); return }
       this.context?.resume().catch(()=>{})
       if (this.ready && this.current?.kind==='song') this.manual()
       else this.restart()
@@ -116,7 +117,8 @@ export class Receiver {
     target.pauseVideo()
   }
   manual() {
-    if (document.hidden) return
+    if (document.hidden || this.parked) return
+    if (this.current && !this.valid()) { this.refresh(); return }
     this.pausedCue=this.reconnectAt=this.blockedCue=null
     $('hear').hidden=false
     $('direct').hidden=true
@@ -210,7 +212,8 @@ export class Receiver {
     clearInterval(this.progress)
     clearTimeout(this.guard)
     this.voice?.abort()
-    this.voice=this.verify=this.pausedAt=null
+    this.voice=this.verify=this.pausedAt=this.confirmed=null
+    this.parked=false
     this.awaitingClock=this.returning=this.firstPlay=false
     this.retryVoice=this.loadingVideo=false
     this.reconnectAt=null
@@ -237,7 +240,7 @@ export class Receiver {
     $('resume').hidden=false
   }
   valid() {
-    return this.running && !!this.current && seconds()<this.deadline
+    return this.running && !this.parked && !!this.current && seconds()<this.deadline
   }
   active(n) {
     return n===this.sequence && this.valid() && (this.current.kind==='voice' || !document.hidden)
@@ -255,19 +258,92 @@ export class Receiver {
     const cue=this.sequence
     this.expiry=setTimeout(()=>{
       if (cue!==this.sequence || deadline!==this.deadline) return
-      this.restart()
+      this.refresh()
       tell('방송 시각을 다시 확인하고 있습니다.')
     },Math.ceil((deadline-seconds())*1000))
   }
+  refresh() {
+    clearTimeout(this.timer)
+    this.poll(++this.generation)
+  }
+  expire() {
+    // Keep a proven frame, never the expired permission to play it. The
+    // same sequence keeps its iframe callbacks, gated by valid().
+    const p=this.player, cue=this.current
+    if (seconds()>=this.end) { this.clear(); return }
+    if (this.parked) return
+    let state
+    try { state=p?.getPlayerState() } catch { this.clear(); return }
+    if (!p || this.confirmed!==p || cue.kind!=='song' || videoId(p)!==cue.song.video
+        || this.pausedCue===cue.id || this.blockedCue===cue.id
+        || !(state===1 || state===3 || (state===2 && this.returning))) {
+      this.clear()
+      return
+    }
+    this.deadline=this.verify=this.pausedAt=null
+    this.parked=this.returning=this.awaitingClock=true
+    this.armed=false
+    clearTimeout(this.guard)
+    clearTimeout(this.expiry)
+    const stop=this.expiry=setTimeout(()=>{
+      if (this.expiry===stop && this.parked) this.restart()
+    },Math.ceil((this.end-seconds())*1000))
+    try { p.pauseVideo() } catch { this.clear(); return }
+    // Take the stopped player off screen as a unit. Its controls are left intact.
+    this.observer.disconnect()
+    this.visible=false
+    $('video').hidden=$('hear').disabled=true
+    $('dock').classList.remove('floating')
+    $('art').hidden=false
+    $('resume').hidden=$('soundBar').hidden=$('external').hidden=true
+    tell('방송 시각을 다시 확인하고 있습니다.')
+  }
+  async readClock(latest) {
+    const read=async()=>{
+      const sent=seconds()
+      try {
+        return {sent,air:await this.access('/on-air')}
+      } catch (error) {
+        // A delayed timer may have missed expiry. Finish this poll on
+        // that first callback so its finally block silences the player.
+        if (!latest() || (this.current && !this.valid())) return null
+        throw error
+      }
+    }
+    const first=read()
+    const left=this.deadline-seconds()
+    if (!this.current || !this.quickClock || left<4) return first
+
+    // One stalled GET can outlast the previous clock. Leave it a chance
+    // to answer even if the whole link slowed down, and try one more GET
+    // while the current clock is still valid. Each uses its own send time.
+    let timer
+    try {
+      const delay=new Promise(resolve=>{ timer=setTimeout(resolve,Math.min(3000,left*500)) })
+      const early=await Promise.race([first,delay])
+      if (early!==undefined) return early
+      if (!latest() || !this.valid()) return null
+      return Promise.any([first,read()])
+    } finally {
+      clearTimeout(timer)
+    }
+  }
   async poll(gen) {
     if (gen!==this.generation || !this.running) return
+    if (this.current && !this.valid()) this.expire()
     const request=++this.request
     const latest=()=>gen===this.generation && request===this.request && this.running
     let ms=1100
     try {
-      const sent=seconds()
-      const air=await this.access('/on-air')
-      if (!latest()) return
+      const sample=await this.readClock(latest)
+      if (!sample || !latest()) return
+      const {sent,air}=sample
+      // A suspended tab can deliver an old response before its expiry timer.
+      if (this.current && !this.valid() && (!this.parked || seconds()>=this.end)) {
+        this.expire()
+        ms=120
+        return
+      }
       if (air.mode==='off') { this.stop(); return }
       if (!['song','voice'].includes(air.kind)) {
         if (this.current) this.clear()
@@ -279,19 +355,40 @@ export class Receiver {
 
       // Only the studio can renew a cue. Use the request start as a
       // conservative bound on the time left when the reply arrives.
-      const same=this.valid() && air.id===this.current.id && air.kind===this.current.kind
+      const cue=this.current
+      // A reply from before the lapse cannot restore a parked frame.
+      if (this.parked && air.now<cue.valid_until) return
+      if (air.kind==='song' && !air.song?.video) { this.clear(); return }
+      const same=cue && air.id===cue.id && air.kind===cue.kind && (air.kind!=='song'
+        || (air.mode===cue.mode && air.start===cue.start && air.host===cue.host
+            && air.started===cue.started && air.until===cue.until && air.song.video===cue.song.video
+            && (!this.parked || videoId(this.player)===air.song.video)))
       if (!same) this.clear()
       if (![air.now,air.started,air.until,air.valid_until].every(Number.isFinite)) {
         if (!same) tell('방송 시각을 다시 확인하고 있습니다.')
         return
       }
+      if (this.parked && document.hidden) return
       const received=seconds()
-      let deadline=sent+(Math.min(air.valid_until,air.until)-air.now)
+      // A sample was produced no later than its arrival. The strongest
+      // observed lower bound on station time survives a lost connection.
+      // An old reply cannot move the clock back or extend the original song.
+      const offset=Math.max(this.clockFloor ?? -Infinity,air.now-received)
+      let deadline=Math.min(sent-air.now,-offset)+Math.min(air.valid_until,air.until)
       if (same && air.valid_until===this.current.valid_until) deadline=Math.min(deadline,this.deadline)
       if (deadline<=received) {
-        if (same) this.clear()
+        if (same && !this.parked) this.clear()
         ms=120
         return
+      }
+      if (this.parked) {
+        this.parked=false
+        $('video').hidden=$('hear').disabled=$('external').hidden=false
+        $('art').hidden=true
+        this.visible=false
+        this.pin()
+        this.observer.observe(this.player.getIframe())
+        tell('')
       }
       // A transient HTML5 player failure can outlive its iframe. Recreate it
       // at most once per cue and only after a new, valid on-air response.
@@ -307,7 +404,9 @@ export class Receiver {
         $('sound').textContent='지금 시점부터 재생할 수 있습니다.'
         this.hint('재생을 누르거나 YouTube에서 열어 주세요. 다음 멘트는 자동으로 이어집니다.')
       }
-      this.end=received+(air.until-air.now)-(received-sent)/2
+      this.quickClock=received-sent<=1
+      this.clockFloor=offset
+      this.end=Math.min(air.until-offset,received+(air.until-air.now)-(received-sent)/2)
       this.length=air.until-air.started
       this.renew(deadline)
       this.current=air
@@ -335,11 +434,14 @@ export class Receiver {
     } catch {
       if (latest() && !this.current) tell('방송 시각을 다시 확인하고 있습니다.')
     } finally {
+      // A stalled tab can deliver the network failure before the timer fires.
+      if (latest() && this.current && !this.valid()) this.expire()
       if (latest()) this.timer=setTimeout(()=>this.poll(gen),ms)
     }
   }
   elapsed() { return Math.max(0,this.length-this.end+seconds()) }
   meter() {
+    if (this.parked) return
     const value=Math.min(this.elapsed(),this.length)
     $('position').value=value/this.length
     $('elapsed').textContent=duration(value)+' / '+duration(this.length)
@@ -430,6 +532,7 @@ export class Receiver {
     this.verify=null
     $('resume').hidden=true
     tell('')
+    this.confirmed=target
     this.report(n,'started')
   }
   offer() {
@@ -514,6 +617,7 @@ export class Receiver {
             // The browser can notify us after the tab has gone into the background.
             if (n!==this.sequence || this.current?.id!==air.id) return
             this.blockedCue=air.id
+            if (this.parked) { this.clear(); return }
             this.armed=this.returning=false
             this.reconnectAt=null
             clearTimeout(this.guard)
@@ -528,6 +632,10 @@ export class Receiver {
           },
           onStateChange:e=>{
             if (n!==this.sequence) return
+            // A listener pause is meaningful even if an expiry timer is late.
+            // Ignore pauses requested by the receiver itself.
+            if (e.data===YT.PlayerState.PAUSED && this.visible && !document.hidden
+                && !this.parked && !this.awaitingClock && !this.returning) this.pausedCue=air.id
             if (e.data===YT.PlayerState.PLAYING && !this.active(n)) {
               if (document.hidden && this.valid()) this.hideSong(e.target)
               else e.target.pauseVideo()
@@ -553,16 +661,17 @@ export class Receiver {
               $('sound').textContent='재생이 멈췄습니다.'
               $('direct').hidden=true
               $('hear').hidden=false
-              if (this.visible && !this.awaitingClock && !this.returning) this.pausedCue=air.id
               this.pausedAt=videoId(e.target)===song.video ? playbackTime(e.target) : null
               this.hint('재생을 멈췄습니다. 방송은 계속 진행됩니다.')
             } else if (e.data===YT.PlayerState.ENDED) {
+              this.confirmed=null
               this.pausedAt=null
               tell('다음 DJ 멘트에 연결합니다.')
             }
           },
           onError:e=>{
             if (!this.active(n) || this.player!==e.target || this.pausedCue===air.id) return
+            this.confirmed=null
             clearTimeout(this.guard)
             this.armed=this.returning=false
             this.verify=this.pausedAt=null

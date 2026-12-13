@@ -14,6 +14,7 @@
   let language = 0;
   let stationReady = false;
   let preferred = "auto";
+  let pendingSelection = false;
   let segmentId = null;
   let selected = null;
   let unavailable = new Set();
@@ -212,6 +213,8 @@
   function select(value) {
     if (!valid(value)) return;
     preferred = value;
+    // A player choice can precede the first fresh poll after tab return.
+    pendingSelection = true;
     unavailable.clear();
     updateChoice();
     try { window.localStorage.setItem(key, preferred); } catch (_) {}
@@ -260,15 +263,32 @@
         appleSong: preferred === "auto" && originals[0]?.provider === "apple_music" ? seg.track.apple_song : null,
       });
     }
-    const station = seg.station_music;
+    const introduced = seg.announced_interval;
+    const station = introduced ?? seg.station_music;
     const pool = originals.filter(item => item.connected);
     // A provider-specific preference also allows its own official embed.
     // Automatic selection avoids sending an unconnected listener to a sign-in screen.
     const favorites = originals.filter(item => item.provider === preferred);
-    const fallback = /^\/interval\/[a-f0-9]{64}\.mp3$/.test(station?.audio_url)
-      ? [{ key: station.audio_url, provider: "station", track: station, substitute: true }] : [];
-    const ordered = preferred === "station"
-      ? [...favorites, ...fallback, ...pool, ...originals]
+    const fallback = [];
+    if (/^\/interval\/[a-f0-9]{64}\.mp3$/.test(station?.audio_url)) {
+      const after = station.music_after;
+      const legacy = !introduced && after === undefined && station.manual_only === undefined;
+      const key = legacy ? station.audio_url : station.audio_url + ":" + after;
+      const remaining = Number.isFinite(seg.remaining) ? seg.remaining : seg.duration - seg.elapsed;
+      const resume = ready.announced?.key === key ? ready.announced.at : 0;
+      const announced = introduced && ready.announced !== undefined && Number.isFinite(station.seconds)
+        && Number.isFinite(after) && after > 0 && after < station.seconds
+        && typeof station.manual_only === "boolean" && (!station.manual_only || preferred === "station")
+        && remaining - (ready.drift || 0) > Math.max(0, after - resume);
+      if (legacy || announced) {
+        fallback.push({ key, provider: "station", track: station, substitute: true, resume });
+      }
+    }
+    // An equivalent track can turn up on a later poll. Never interrupt
+    // an approved announcement unless the listener changes player.
+    const keep = fallback[0] && fallback[0].key === ready.announced?.key && !pendingSelection;
+    const ordered = keep ? [...fallback, ...favorites, ...pool, ...originals]
+      : preferred === "station" ? [...favorites, ...fallback, ...pool, ...originals]
       : [...favorites, ...pool, ...fallback, ...originals];
     return ordered.filter(item => !unavailable.has(item.key));
   }
@@ -290,13 +310,19 @@
       unavailable.clear();
     }
     const choices = options(seg, ready);
+    pendingSelection = false;
     selected = choices[0] || null;
-    if (selected) selected.hasNext = choices.some(c => c.key !== selected.key);
+    if (selected) {
+      const backups = choices.filter(c => c.key !== selected.key);
+      selected.hasNext = backups.length > 0;
+      selected.required = backups.reduce((seconds, c) =>
+        Math.min(seconds, c.substitute ? Math.max(0, (c.track.music_after || 0) - c.resume) : 0), Infinity);
+    }
     return selected;
   }
 
-  function failed() {
-    if (!selected?.hasNext) return false;
+  function failed(remaining = Infinity) {
+    if (!selected?.hasNext || remaining <= selected.required) return false;
     unavailable.add(selected.key);
     return true;
   }

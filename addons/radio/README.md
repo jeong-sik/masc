@@ -221,8 +221,9 @@ does not download or proxy subscription streams.
 When no connected player or equivalent source is available, Automatic can
 play a different, clearly labeled station instrumental for that slot. The
 scheduled song remains visible with its original link and in station history.
-The selected instrumental follows the slot clock, loops if necessary, and
-ends at the next handoff. Choosing a provider explicitly permits its official
+The selected instrumental ends at the next handoff. Masters with a spoken
+introduction always start at the announcement. Legacy masters without one
+follow the slot clock and loop if necessary. Choosing a provider explicitly permits its official
 embed, which may need a login or gesture. Without an eligible recording or
 station master the receiver can only offer the provider and continue with
 the next segment.
@@ -238,6 +239,39 @@ masters before replacing the catalog atomically. Only the current slot's
 selected, verified master is available via `GET /interval/<digest>.mp3`.
 Remove entries to revoke them, or set `station_music = false` under
 `[station]` to disable this pool. It is empty on a fresh installation.
+
+#### Announced listener music
+
+To give a listener a seasonal option during a song, prepare a separate
+candidate from the same approved station plan used for breaks. Use only
+originals with clearance for the full recording. The notice needs to name
+the station and piece and make sense for any length of the music.
+
+```sh
+python3 scripts/prepare-radio-breaks.py --data-dir "$RADIO_HOME" \
+  --plan "$RADIO_HOME/station-break-plan.json" \
+  --elevenlabs-key-file "$RADIO_HOME/elevenlabs.key" \
+  --stage-listener-music manual
+```
+
+The command stores the introduced MP3s by digest under
+`intervals/announced/` without extensions. They stay out of background music
+and local song scans. Repeating the same render preserves active streams.
+The approval candidate is `intervals/catalog.next.json`.
+It leaves both live catalogs in place. Listen to the candidate and check the
+dates, channels and rights before atomically replacing `intervals/catalog.json`.
+Keep the source masters for future changes. Restage and review this catalog
+whenever the plan changes. The normal station breaks use the shorter excerpts.
+
+- `manual` sets `manual_only` to true. Only listeners choosing Station audio
+  can hear this pool. Choose `automatic` to allow it after connected players
+  for the song are exhausted. Keep only one policy in each published pool.
+- `months`, `channels`, `starts_at` and `ends_at` follow the station calendar.
+  The entire song slot must fit. Its selection stays stable across listeners.
+- The receiver reads `announced_interval` and starts at zero if there is time
+  for the spoken notice. Only the music after `music_after` can repeat.
+  Receivers that only understand `station_music` keep the scheduled song.
+  The programme, playlist and next microphone time are unchanged.
 
 ### External Agent HTTP Signature Protocol
 

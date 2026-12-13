@@ -17,6 +17,7 @@ import tomllib
 
 HERE = Path(__file__).resolve().parents[1] / "addons" / "radio"
 sys.path.insert(0, str(HERE))
+from listening import master_path
 from models import directory, plain, read_private_file, spoken
 from spot_mix import probe_audio_duration
 from station_breaks import Rotation
@@ -46,12 +47,56 @@ def original_excerpt(ffmpeg, intro, source, seconds):
         return output.read_bytes()
 
 
+def announced_master(ffmpeg, intro, source):
+    """Render a separate full-length listener recording in the catalog's CBR format."""
+    with tempfile.TemporaryDirectory() as tmp:
+        music, output = Path(tmp) / "original.mp3", Path(tmp) / "announced.mp3"
+        music.write_bytes(source)
+        subprocess.run([
+            ffmpeg, "-nostdin", "-v", "error", "-i", str(intro), "-i", str(music),
+            "-filter_complex",
+            "[0:a]aresample=44100,aformat=channel_layouts=stereo,asetpts=PTS-STARTPTS[voice];"
+            "[1:a]aresample=44100,aformat=channel_layouts=stereo,asetpts=PTS-STARTPTS[music];"
+            "[voice][music]concat=n=2:v=0:a=1[mix]",
+            "-map", "[mix]", "-map_metadata", "-1", "-b:a", "128k",
+            "-id3v2_version", "0", "-write_xing", "0", str(output),
+        ], check=True, timeout=45)
+        return output.read_bytes()
+
+
+def stage_master(path, data):
+    """Install new bytes once. A re-render must leave active streams intact."""
+    with tempfile.NamedTemporaryFile(dir=path.parent) as tmp:
+        tmp.write(data)
+        tmp.flush()
+        try:
+            os.link(tmp.name, path)
+        except FileExistsError:
+            if read_private_file(path, secret=True, max_bytes=MAX_MP3_BYTES) != data:
+                raise ValueError("Stored listener recording differs from its digest")
+
+
+def publish_json(path, value):
+    fd, temp = tempfile.mkstemp(dir=path.parent, prefix=".breaks-")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as out:
+            json.dump(value, out, ensure_ascii=False, indent=2)
+            out.flush()
+            os.fsync(out.fileno())
+        os.replace(temp, path)
+    finally:
+        Path(temp).unlink(missing_ok=True)
+
+
 async def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data-dir", type=Path, required=True)
     parser.add_argument("--plan", type=Path, required=True)
     parser.add_argument("--elevenlabs-key-file", type=Path)
-    parser.add_argument("--stage-only", action="store_true", help="Write station-breaks.next.json for review")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--stage-only", action="store_true", help="Write station-breaks.next.json for review")
+    mode.add_argument("--stage-listener-music", choices=("manual", "automatic"),
+                      help="Stage full announced originals in intervals/catalog.next.json for review only")
     parser.add_argument("--voice-python")
     parser.add_argument("--voice-model-dir", type=Path)
     args = parser.parse_args()
@@ -74,7 +119,13 @@ async def main():
     if not any(p.evergreen_notice for p in policies) or not any(p.kind == "original" for p in policies):
         raise ValueError("Supply an evergreen station ID and an announced station original")
     clips = []
+    listener = args.stage_listener_music
+    if listener:
+        dest = directory(root / "intervals")
+        directory(dest / "announced")
     for row, policy in zip(plan, policies):
+        if listener and policy.kind != "original":
+            continue
         title = plain(row["title"], 120)
         notice = spoken(row["notice"], 480)
         kind = policy.kind
@@ -94,7 +145,8 @@ async def main():
             if not name:
                 raise ValueError(f"No announcement for {title}")
             offset = duration(ffmpeg, cache / name)
-            raw = original_excerpt(ffmpeg, cache / name, source, seconds)
+            raw = (announced_master(ffmpeg, cache / name, source) if listener
+                   else original_excerpt(ffmpeg, cache / name, source, seconds))
         else:
             name, _ = await voice.synthesize_spot(
                 "station", notice, key="no-bed:" + key, language=language,
@@ -106,28 +158,34 @@ async def main():
         if not raw or len(raw) > MAX_MP3_BYTES:
             raise ValueError("Station break is not a playable size")
         sha = hashlib.sha256(raw).hexdigest()
-        target = dest / (sha + ".mp3")
-        _atomic_write_mp3(target, raw)
+        target = master_path(dest, sha, bool(listener))
+        if listener:
+            stage_master(target, raw)
+        else:
+            _atomic_write_mp3(target, raw)
         length = duration(ffmpeg, target)
         if offset is not None and length < offset + seconds - 0.2:
             raise ValueError("Original excerpt ended early")
         schedule = {k: row[k] for k in ("months", "channels", "starts_at", "ends_at", "minute") if k in row}
-        clips.append(dict(sha256=sha, title=title, notice=notice, seconds=length, music_after=offset,
-                          kind=kind, **schedule))
+        if listener:
+            clips.append(dict(key=digest, title=title, genre=row.get("mood", "instrumental"),
+                              digest=sha, seconds=len(raw) / 16_000, music_after=offset,
+                              manual_only=listener == "manual", **schedule))
+        else:
+            clips.append(dict(sha256=sha, title=title, notice=notice, seconds=length, music_after=offset,
+                              kind=kind, **schedule))
         print(kind, title, round(length, 2), flush=True)
+    if listener:
+        if not clips or len({c["digest"] for c in clips}) != len(clips):
+            raise ValueError("Supply unique announced originals")
+        publish_json(dest / "catalog.next.json", clips)
+        return
     if {c["music_after"] is None for c in clips} != {True, False}:
         raise ValueError("Both plain announcements and introduced music are required")
     if len({c["sha256"] for c in clips}) != len(clips):
         raise ValueError("Duplicate recording")
-    fd, temp = tempfile.mkstemp(dir=root, prefix=".breaks-")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as out:
-            json.dump(dict(version=2, clips=clips), out, ensure_ascii=False, indent=2)
-            out.flush()
-            os.fsync(out.fileno())
-        os.replace(temp, root / ("station-breaks.next.json" if args.stage_only else "station-breaks.json"))
-    finally:
-        Path(temp).unlink(missing_ok=True)
+    publish_json(root / ("station-breaks.next.json" if args.stage_only else "station-breaks.json"),
+                 dict(version=2, clips=clips))
 
 
 if __name__ == "__main__":

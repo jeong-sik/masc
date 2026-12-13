@@ -4,6 +4,8 @@ import asyncio
 import hashlib
 import json
 from pathlib import Path
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -14,7 +16,8 @@ from test_radio_web import TestClient, TestServer, _load_script, radio_web, unus
 from test_radio_addon import FakeVoice, MULTI_CHANNEL_TOML, _kst_ts
 from air import AirEngine
 from hub import BroadcastHub
-from models import LiveConfig, PlaybackMode, SegmentKind, SegmentStatus, StationConfig, TrackSource
+from models import LiveConfig, PlaybackMode, SegmentKind, SegmentStatus, StationConfig, TrackSource, identity
+from listening import MusicSlot, master_path, station_interval
 from search import TrackSearcher
 from store import RadioStore
 
@@ -36,6 +39,71 @@ class RecordingTests(unittest.TestCase):
             StationConfig._parse_station_doc({"recordings": [
                 {"tracks": [LOCAL, SONG]}, {"tracks": [SONG, "ABCDEFGHIJK"]},
             ]})
+
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "requires audio tools")
+    def test_staging_uses_only_approved_masters_and_keeps_live_catalogs(self):
+        builder = _load_script("prepare-radio-breaks.py")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "station.toml").write_text('[station]\nlanguage="ko"\n')
+            folder = builder.directory(root / "intervals")
+            cache = builder.directory(builder.directory(root / "station-breaks") / "announcements")
+            current = (folder / "catalog.json", root / "station-breaks.json", root / "station-breaks.next.json")
+            for p in current:
+                p.write_bytes(b"approved")
+            def tone(frequency, duration):
+                return subprocess.check_output([
+                    "ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i",
+                    f"sine=frequency={frequency}:duration={duration}", "-f", "mp3", "pipe:1",
+                ])
+            source = tone(440, 5)
+            digest = hashlib.sha256(source).hexdigest()
+            master = folder / (digest + ".mp3")
+            master.write_bytes(source)
+            master.chmod(0o600)
+            notice = "방송국 연주곡 첫눈입니다."
+            key = "break:" + hashlib.sha256(notice.encode()).hexdigest()
+            intro = cache / (identity("radio-voice-v3", "station", key, "ko", notice) + ".mp3")
+            intro.write_bytes(tone(880, 1))
+            row = dict(kind="original", title="첫눈", notice=notice, original_sha256=digest,
+                       station_owned=True, excerpt_seconds=3, months=[12], channels=["main"])
+            plan = root / "plan.json"
+            def stage(mode, **overrides):
+                plan.write_text(json.dumps([dict(kind="bumper", title="ID", notice="ID"), {**row, **overrides}]))
+                plan.chmod(0o600)
+                with patch.object(sys, "argv", ["prepare", "--data-dir", tmp, "--plan", str(plan),
+                                               "--stage-listener-music", mode]):
+                    asyncio.run(builder.main())
+            candidate = folder / "catalog.next.json"
+            stamped = None
+            for mode in ("manual", "automatic"):
+                stage(mode)
+                record, = json.loads(candidate.read_bytes())
+                self.assertEqual((record["key"], record["months"], record["channels"]), (digest, [12], ["main"]))
+                self.assertIs(record["manual_only"], mode == "manual")
+                path = master_path(folder, record["digest"], True)
+                self.assertEqual(list(folder.glob("*.mp3")), [master])
+                self.assertIsNone(builder.VoiceSynthesizer(cache, bgm_dirs=[path.parent])._pick_bgm("jazz"))
+                if stamped:
+                    self.assertEqual((path.stat().st_ino, path.stat().st_ctime_ns), stamped)
+                stamped = (path.stat().st_ino, path.stat().st_ctime_ns)
+                audio = path.read_bytes()
+                self.assertEqual(record["digest"], hashlib.sha256(audio).hexdigest())
+                self.assertAlmostEqual(record["music_after"], 1, delta=0.15)
+                self.assertAlmostEqual(record["seconds"], 6, delta=0.2)
+                self.assertEqual(record["seconds"], len(audio) / 16_000)
+                self.assertEqual(candidate.stat().st_mode & 0o777, 0o600)
+            saved = candidate.read_bytes()
+            path.write_bytes(b"corrupt")
+            with self.assertRaisesRegex(ValueError, "differs from its digest"):
+                stage("manual")
+            with self.assertRaisesRegex(ValueError, "station-owned"):
+                stage("manual", station_owned=1)
+            master.write_bytes(b"changed")
+            with self.assertRaisesRegex(ValueError, "differs"):
+                stage("manual")
+            self.assertEqual(candidate.read_bytes(), saved)
+            self.assertTrue(all(p.read_bytes() == b"approved" for p in current))
 
     def test_immutable_installer_contains_audio_resolver_and_receiver(self):
         installer = _load_script("install-radio.py")
@@ -88,6 +156,8 @@ class ListeningTests(unittest.IsolatedAsyncioTestCase):
         self.master = self.folder / (self.digest + ".mp3")
         self.master.write_bytes(self.body)
         self.master.chmod(0o600)
+        self.introduced = master_path(self.folder, self.digest, True)
+        self.introduced.parent.mkdir(mode=0o700)
         self.catalog = self.folder / "catalog.json"
         self.catalog.write_text(json.dumps([{
             "key": "original", "title": "첫눈", "genre": "jazz", "digest": self.digest, "seconds": 20.0}]))
@@ -132,6 +202,65 @@ class ListeningTests(unittest.IsolatedAsyncioTestCase):
         self.store.finish_segment(self.seg["id"], SegmentStatus.SKIPPED, self.now)
         self.assertEqual((await self.client.get(self.url)).status, 404)
         self.assertEqual((await self.client.get(local_url)).status, 404)
+
+    async def test_announced_original_obeys_station_month_channel_and_whole_song_window(self):
+        await self.air.tick()
+        row, = json.loads(self.catalog.read_text())
+        row.update(music_after=5.5, manual_only=True, months=[6], channels=["main"],
+                   starts_at="2026-06-15T15:05:00+09:00", ends_at="2026-06-15T15:08:10+09:00")
+        self.catalog.write_text(json.dumps([row]))
+        self.assertNotIn("announced_interval", await self.on_air())
+        self.master.rename(self.introduced)
+        current = await self.on_air()
+        self.assertNotIn("station_music", current)  # Old clients cannot honour manual selection.
+        announced = current["announced_interval"]
+        self.assertEqual(announced["music_after"], 5.5)
+        self.assertTrue(announced["manual_only"])
+        self.assertEqual((await self.client.get(self.url)).status, 200)
+        self.now += 18
+        self.assertEqual((await self.on_air())["announced_interval"], announced)
+        for rule in ({"months": [12]}, {"channels": ["cinema"]}, {"months": [True]},
+                     {"starts_at": "2026-06-15T15:05:01+09:00"}, {"ends_at": "2026-06-15T15:08:09+09:00"},
+                     {"music_after": 0}, {"music_after": 20}, {"music_after": "5.5"},
+                     {"manual_only": 0}, {"minute": 30}, {"kind": "ad"}):
+            with self.subTest(rule=rule):
+                self.catalog.write_text(json.dumps([{**row, **rule}]))
+                self.assertNotIn("announced_interval", await self.on_air())
+                self.assertEqual((await self.client.get(self.url)).status, 404)
+        self.assertEqual(self.store.current_segment("main")["track_id"], SONG)
+
+    async def test_out_of_season_recordings_do_not_change_the_draw_for_an_existing_song(self):
+        row, = json.loads(self.catalog.read_text())
+        row.update(music_after=5, months=[6], manual_only=False)
+        alternate = {**row, "title": "여름", "digest": hashlib.sha256(b"1" * len(self.body)).hexdigest()}
+        self.master.rename(self.introduced)
+        target = master_path(self.folder, alternate["digest"], True)
+        target.write_bytes(b"1" * len(self.body))
+        target.chmod(0o600)
+        def draw(entries):
+            self.catalog.write_text(json.dumps(entries))
+            return [station_interval(self.root, MusicSlot("main", str(i), self.now, self.now + 190,
+                                                         self.live.station.tz())).title for i in range(16)]
+        valid = [row, alternate]
+        selected = draw(valid)
+        self.assertEqual(set(selected), {"첫눈", "여름"})
+        self.assertEqual(draw([{**row, "months": [12]}] + valid), selected)
+
+    async def test_manual_music_still_needs_the_entire_standalone_stage_window(self):
+        row, = json.loads(self.catalog.read_text())
+        self.master.rename(self.introduced)
+        row.update(music_after=3, manual_only=True, months=[6], ends_at="2026-06-15T15:06:30+09:00")
+        self.catalog.write_text(json.dumps([row]))
+        self.hub.stage.cue("host-a", {"channel": "main", "mode": "audio", "title": "무대",
+                                    "duration": 90, "apple_music": SONG[6:]})
+        data = await (await self.client.get("/on-air?ch=main")).json()
+        self.assertEqual(data["stage"]["announced_interval"]["music_after"], 3)
+        self.assertEqual((await self.client.get(self.url)).status, 200)
+        row["ends_at"] = "2026-06-15T15:06:29+09:00"
+        self.catalog.write_text(json.dumps([row]))
+        data = await (await self.client.get("/on-air?ch=main")).json()
+        self.assertNotIn("announced_interval", data["stage"])
+        self.assertEqual((await self.client.get(self.url)).status, 404)
 
     async def test_configuration_can_revoke_an_alternate_while_the_primary_is_live(self):
         await self.air.tick()

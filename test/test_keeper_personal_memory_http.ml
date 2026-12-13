@@ -1057,7 +1057,8 @@ let test_memory_postcards () =
   let version_id = "afb0b9e0-7c51-456e-a94e-41cdccfa94b9" in
   let refused (status, raw) =
     check int "a new table at the same path prevents sending" 500 status;
-    check string "recheck lost its table" "memory_unavailable" (field (json_body raw) "error");
+    check string "recheck lost its table" "memory_unavailable"
+      Yojson.Safe.Util.(json_body raw |> member "error" |> to_string);
     check bool "failed before sending releases the reservation" true
       (generation_status store ~version_id = Ok (Available ()))
   in

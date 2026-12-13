@@ -350,6 +350,18 @@ let test_observed_before_replay h =
   expect "replay preserves the preceding snapshot's change as evidence" h [2; 2]
 ;;
 
+let test_rewrite_source h =
+  let alter cause =
+    write_log h.journal
+      [h.start; Committed h.first; Committed h.second; Committed {h.third with cause}];
+    expect "the recorded source must agree with the observed rewrite" h [2]
+  in
+  alter answering;
+  match h.third.cause with
+  | Log.Direct fields -> alter (Direct {fields with trace = " clock "})
+  | _ -> fail "expected the recorded touch"
+;;
+
 let test_pre_touch_evidence h =
   let fact = List.hd h.second.effects.added in
   let earlier = {fact with last_seen = 7301.} in
@@ -514,6 +526,7 @@ let () =
       ; case "wrong direct claim" test_wrong_direct
       ; case "repeated addition before a later rewrite" test_older_contradiction
       ; case "evidence before replay" test_observed_before_replay
+      ; case "rewrite source" test_rewrite_source
       ; case "time before a touch" test_pre_touch_evidence
       ; case "untouched timestamp is exact" test_same_time_touch
       ; case "recorded invalidation" test_invalidated_after_image

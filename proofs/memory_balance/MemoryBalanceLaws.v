@@ -1097,3 +1097,120 @@ Theorem earlier_absence_allowed :
   justified matches prior current 3 [[0];[1;2]] [0;1] [] = false.
 Proof. repeat split; reflexivity. Qed.
 End Support.
+
+Module Detail.
+(** A compacted detail records the source class, additions and removal
+    reasons. The formation record still supplies reobservations. A
+    direct command is no longer available. Check that a command of the
+    recorded kind could have produced the observed ordinary effects. *)
+Import Direct.
+Inductive kind := Write | Withdrawal.
+
+Section Projection.
+Context {K : Type}.
+Variable same : K -> K -> bool.
+Hypothesis eq : forall a b, same a b = true <-> a = b.
+
+Definition family (r : @request K) :=
+  match r with Remember _ | Supersede _ _ => Write | Retract _ => Withdrawal end.
+
+Definition infer source (g t : list K) (l : list (K * @reason K)) :=
+  match source, l with
+  | Write, [] =>
+    match g, t with
+    | [k], [] | [], [k] => Some (Remember k)
+    | _, _ => None
+    end
+  | Write, (x, Replacement y) :: _ => Some (Supersede x y)
+  | Withdrawal, (x, Retraction _) :: _ => Some (Retract x)
+  | _, _ => None
+  end.
+
+Definition possible source g t l :=
+  match g, t, l with
+  | [], [], [] => true
+  | _, _, _ =>
+    match infer source g t l with
+    | Some r => consistent same r g t l
+    | None => false
+    end
+  end.
+
+Theorem inferred_kind source g t l r :
+  infer source g t l = Some r -> family r = source.
+Proof.
+  destruct source, l as [|[x why] tail]; cbn;
+    try destruct why; try (intros E; inversion E; reflexivity).
+  destruct g as [|a [|b rest]], t as [|u [|v more]]; cbn;
+    intros E; inversion E; reflexivity.
+Qed.
+
+Theorem recover r g t l :
+  consistent same r g t l = true -> infer (family r) g t l = Some r.
+Proof.
+  destruct r as [k|x y|x].
+  - rewrite remember_iff. intros [N ->]. apply (names_iff same eq) in N.
+    destruct N as [[-> ->]|[-> ->]]; reflexivity.
+  - rewrite (replace_iff same eq). intros [_ [_ [more [-> _]]]]. reflexivity.
+  - rewrite (retract_iff same eq). intros [-> [-> [more [-> _]]]]. reflexivity.
+Qed.
+
+Theorem unique r s g t l :
+  family r = family s -> consistent same r g t l = true ->
+  consistent same s g t l = true -> r = s.
+Proof.
+  intros F R S. apply recover in R. apply recover in S. congruence.
+Qed.
+
+Theorem possible_iff source g t l :
+  possible source g t l = true <->
+    (g = [] /\ t = [] /\ l = []) \/
+    exists r, family r = source /\ consistent same r g t l = true.
+Proof.
+  assert (P : match infer source g t l with
+              | Some r => consistent same r g t l | None => false end = true <->
+              exists r, family r = source /\ consistent same r g t l = true).
+  { split.
+    - destruct (infer source g t l) as [r|] eqn:H; [|discriminate].
+      intro C. exists r. split; [eapply inferred_kind; eassumption|exact C].
+    - intros [r [<- C]]. now rewrite (recover r g t l C). }
+  destruct g,t,l; unfold possible; try rewrite P; intuition discriminate.
+Qed.
+
+(** Ordinary additions are appended, including a replacement with the
+    same identity. Compare the suffix in the writer's original order. *)
+Fixpoint prefix (wanted observed : list K) :=
+  match wanted, observed with
+  | [], _ => true
+  | x :: xs, y :: ys => same x y && prefix xs ys
+  | _ :: _, [] => false
+  end.
+Definition appended gains final := prefix (rev gains) (rev final).
+
+Theorem prefix_iff a b :
+  prefix a b = true <-> exists extra, b = a ++ extra.
+Proof.
+  revert b. induction a as [|x xs IH]; intro b; cbn.
+  - split; eauto.
+  - destruct b as [|y ys]; cbn.
+    + split; [discriminate|intros [extra E]; discriminate].
+    + rewrite andb_true_iff, eq, IH. split.
+      * intros [-> [extra ->]]. eauto.
+      * intros [extra H]. inversion H; subst. eauto.
+Qed.
+
+Theorem appended_iff gains final :
+  appended gains final = true <-> exists kept, final = kept ++ gains.
+Proof.
+  unfold appended. rewrite prefix_iff. split.
+  - intros [more H]. exists (rev more). apply (f_equal (@rev K)) in H.
+    now rewrite rev_involutive, rev_app_distr, rev_involutive in H.
+  - intros [kept ->]. exists (rev kept). now rewrite rev_app_distr.
+Qed.
+
+End Projection.
+
+Theorem reversed_pair :
+  appended Nat.eqb [1;2] [0;1;2] = true /\ appended Nat.eqb [2;1] [0;1;2] = false.
+Proof. split; reflexivity. Qed.
+End Detail.

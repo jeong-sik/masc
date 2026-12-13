@@ -1782,6 +1782,109 @@ let test_first_projection_row () =
     (capture { r1 with cause = r2.cause })
 ;;
 
+let test_latest_answer variant () =
+  with_balance_store @@ fun place read ->
+  let path = log_path place in
+  let one, first = committed (booted place) ~at:201. (remember port) in
+  let prefix = file_bytes path in
+  let add claim : Masc.Librarian_answer.op =
+    Add {claim; category = Fact; basis = Observed Transcript; from_units = ["u1"]} in
+  let plan = answer_plan one ~at:202. ~working_state:Keep [add owner; add "second addition"] in
+  let _, latest = read_committed one ~at:202. plan in
+  check int "two additions" 2 (List.length latest.effects.added);
+  let range = revisions first.revision latest.revision in
+  check_total "the original answer agrees" (Some 3) (read range);
+  let wrong = match variant, latest.cause with
+    | `Trace, Read details -> {latest with cause = Read {details with trace = "another request"}}
+    | `Order, _ ->
+      {latest with effects = {latest.effects with added = List.rev latest.effects.added}}
+    | `Trace, _ -> fail "expected a read"
+  in
+  write_file path (prefix ^ encoded (Committed wrong) ^ "\n");
+  check_total "compare the full answer with its image" None (read range);
+  let checkpoint, _ = Result.get_ok (Store.compact_log (booted place) ~at:203.) in
+  check bool "a contradicted projection cannot be retained" true
+    (Option.is_none (Masc.Librarian_formation_archive.previous_segment (Store.tail checkpoint)))
+;;
+
+let test_trace_and_replacements () =
+  with_balance_store @@ fun place read ->
+  let store = booted place in
+  let trace = "  imported trace  " in
+  let effects =
+    match Direct.plan ~by:Effects.Keeper ~at:201. ~trace_id:trace
+            (Store.memory store).facts (remember port) with
+    | Writes plan -> plan.effects
+    | _ -> fail "expected a write with an untrimmed trace"
+  in
+  let first, r1 =
+    match Store.commit_direct store ~at:201. ~by:Effects.Keeper ~trace (remember port) effects with
+    | Committed {store; line} -> store, line
+    | _ -> fail "expected the untrimmed source to commit"
+  in
+  let initial () = read (revisions r1.revision r1.revision) in
+  check_total "original source" (Some 1) (initial ());
+  let base, _ = Result.get_ok (Store.compact_log first ~at:201.5) in
+  check_total "archived source uses the stored normalization" (Some 1) (initial ());
+  let two, r2 = committed base ~at:202. (remember owner) in
+  let replace old claim =
+    Direct.Supersede {old = Types.memory_id_of_claim old; claim; category = Constraint;
+                      basis = Observed Transcript} in
+  let three, _ = committed two ~at:203. (replace port "the port changed") in
+  let four, last = committed three ~at:204. (replace "the port changed" owner) in
+  let range = revisions r2.revision last.revision in
+  check_total "replacement with a gain followed by one with a touch" (Some 1) (read range);
+  let _ = Result.get_ok (Store.compact_log four ~at:205.) in
+  check_total "both replacement shapes remain usable" (Some 1) (read range)
+;;
+
+let test_archived_edits variant () =
+  with_balance_store @@ fun place read ->
+  let module Change = Masc.Librarian_memory_change in
+  let one, first = committed (booted place) ~at:201. (remember port) in
+  let id = Types.memory_id_of_claim port in
+  let basis = Types.Derived [{rule_id = "route"; premise_ids = [id]}] in
+  let two, _ = committed one ~at:202. (Direct.Remember {claim = "routing"; category = Lesson; basis}) in
+  let three, lost = committed two ~at:203. (Direct.Retract {id; reason = "gone"}) in
+  let latest, final = committed three ~at:204. (remember owner) in
+  let _ = Result.get_ok (Store.compact_log latest ~at:205.) in
+  let full = revisions first.revision final.revision and narrow = revisions final.revision final.revision in
+  check_total "valid cold history" (Some 1) (read full);
+  check_total "valid cold prefix" (Some 1) (read narrow);
+  let path = Log_store.archive_path_of_log_path (log_path place) in
+  let lines = In_channel.with_open_bin path In_channel.input_lines in
+  let alter_loss (fact, reason) =
+    match variant, (reason : Effects.removal) with
+    | `Missing, Support_lost _ ->
+      fact, Effects.Support_lost {missing = [Types.memory_id_of_claim "unrelated"]}
+    | `Body, Support_lost _ -> {fact with Types.category = Constraint}, reason
+    | `Primary, Retracted _ -> fact, Effects.Dropped {reason = "gone"}
+    | (`Missing | `Body | `Primary | `Source | `Added),
+      (Support_lost _ | Dropped _ | Retracted _ | Molted _ | Merged_into _
+      | Revised_into _ | Superseded_by _) -> fact, reason
+  in
+  let rewrite line =
+    let encode c = Change.to_json c |> Yojson.Safe.to_string in
+    match Change.of_json (Yojson.Safe.from_string line) with
+    | Ok c when c.seq = first.seq && variant = `Added ->
+      encode {c with added = List.map (fun (f : Types.fact) -> {f with category = Lesson}) c.added}
+    | Ok c when c.seq = lost.seq && variant = `Source ->
+      encode {c with source = {c.source with kind = Explicit_write}}
+    | Ok c when c.seq = lost.seq -> encode {c with removed = List.map alter_loss c.removed}
+    | Ok _ | Error _ -> line
+  in
+  let write lines = write_file path (String.concat "\n" lines ^ "\n") in
+  write (List.map rewrite lines);
+  let data = read full in
+  let open Yojson.Safe.Util in
+  check string "edits are still readable" "complete"
+    (data |> member "coverage" |> member "status" |> to_string);
+  check_total "a cold edit disagrees with the formation record" None data;
+  check_total "a narrower request cannot hide the contradiction" None (read narrow);
+  write lines;
+  check_total "restored records" (Some 1) (read full)
+;;
+
 let test_support_evidence forged () =
   with_balance_store @@ fun place read ->
   let id = Types.memory_id_of_claim port in
@@ -2372,6 +2475,14 @@ let () =
         ; test_case "the first direct command matters" `Quick test_first_projection_row
         ; test_case "support evidence survives compaction" `Quick (test_support_evidence false)
         ; test_case "a false missing premise cannot be archived" `Quick (test_support_evidence true)
+        ; test_case "cold missing premise" `Quick (test_archived_edits `Missing)
+        ; test_case "stored trace and two kinds of supersession" `Quick test_trace_and_replacements
+        ; test_case "answer order in the image" `Quick (test_latest_answer `Order)
+        ; test_case "answer trace in the image" `Quick (test_latest_answer `Trace)
+        ; test_case "cold withdrawal payload" `Quick (test_archived_edits `Body)
+        ; test_case "cold retraction reason" `Quick (test_archived_edits `Primary)
+        ; test_case "cold source kind" `Quick (test_archived_edits `Source)
+        ; test_case "cold addition payload" `Quick (test_archived_edits `Added)
         ; test_case "support loss before a new inventory" `Quick test_post_adoption_window
         ; test_case "latest image witnesses the old fact" `Quick test_exact_pre_touch
         ; test_case "ordinary edits before adoption" `Quick (test_inventory_before_adoption `Real)

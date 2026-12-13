@@ -39,24 +39,56 @@ let command_matches (c : Librarian_log.commit) =
 module Row = Librarian_formation_row
 module Inventory = Librarian_history_inventory
 
-type t = { consistent : bool; edit : Inventory.edit }
+module Current = Keeper_memory_os_current_types
+module Detail = Memory_balance_laws.Detail
+
+(* The live log stores the exact trace in the cause. Archived details
+   retain only the normalized source from Librarian_log.memory_source. *)
+type source =
+  { family : Current.source_kind
+  ; trace_hash : string
+  ; normalized : bool
+  }
+
+let hash text = Agent_core_sha256.(digest_string text |> to_raw_string)
+let source ~normalized (s : Current.source) =
+  { family = s.kind; trace_hash = hash s.trace_id; normalized }
+;;
+
+let agrees (image : Current.t) = function
+  | None -> false
+  | Some s ->
+    let trace = image.source.trace_id in
+    let trace = if s.normalized then String.trim trace else trace in
+    s.family = image.source.kind && String.equal (hash trace) s.trace_hash
+;;
+
+type t =
+  { consistent : bool
+  ; edit : Inventory.edit
+  ; expected : source option
+  }
+
+let valid_loss ((f : Types.fact), (removal : Librarian_effects.removal)) =
+  match removal, f.basis with
+  | Support_lost _, Observed _ -> false
+  | Support_lost _, Derived _
+  | (Dropped _ | Merged_into _ | Revised_into _ | Superseded_by _ | Retracted _ | Molted _), _ ->
+    true
+;;
 
 let inspect (c : Librarian_log.commit) =
-  let valid_loss ((f : Types.fact), (removal : Librarian_effects.removal)) =
-    match removal, f.basis with
-    | Support_lost _, Observed _ -> false
-    | Support_lost _, Derived _
-    | (Dropped _ | Merged_into _ | Revised_into _ | Superseded_by _ | Retracted _ | Molted _), _ ->
-      true
-  in
+  let expected = Librarian_rewrite.source c.cause c.effects in
   { consistent = command_matches c && List.for_all valid_loss c.effects.removed
-  ; edit = Inventory.edit ~at:c.at ~revision:c.revision c.effects }
+  ; edit = Inventory.edit ~at:c.at ~revision:c.revision c.effects
+  ; expected = Option.map (source ~normalized:false) expected }
 ;;
 
 let movement e = Inventory.movement e.edit
 let advance stock e = if e.consistent then Inventory.advance stock e.edit else None
 let undo ?image stock e =
-  if e.consistent then Inventory.undo ?image stock e.edit else None
+  if e.consistent && Option.fold ~none:true ~some:(fun snap -> agrees snap e.expected) image
+  then Inventory.undo ?image stock e.edit else None
 ;;
 
 type change = Stable | Rewrite | Adoption
@@ -79,6 +111,81 @@ let entry line =
 ;;
 
 let ordinary_row = function Start (row, _) | Commit (row, _, _) -> row
+
+(* Compact evidence collected from the complete cold row before the
+   requested range discards unrelated bodies. No private IDs or text
+   from a fact, actor, trace or reason are retained here. *)
+type detail =
+  { edit : Inventory.edit
+  ; source : source
+  ; replacements : Row.removal list
+  ; reasons : (string * string Direct.reason) list
+  ; valid : bool
+  }
+
+let detail (c : Librarian_memory_change.t) =
+  let effects = {Librarian_effects.empty with added = c.added; removed = c.removed} in
+  let ordinary = Librarian_effects.ordinary_projection effects in
+  let reason (fact, (r : Librarian_effects.removal)) =
+    let why = match r with
+      | Superseded_by target -> Direct.Replacement target
+      | Retracted _ -> Direct.Retraction true
+      | Support_lost _ -> Direct.Support_lost
+      | Dropped _ | Molted _ | Revised_into _ | Merged_into _ -> Direct.Other
+    in
+    Types.memory_id fact, why
+  in
+  { edit = Inventory.edit ~at:c.at ~revision:c.revision ordinary
+  ; source = source ~normalized:true c.source
+  ; replacements = List.map (fun (_, r) -> Row.removal_of_effect r) ordinary.removed
+  ; reasons = List.map reason ordinary.removed
+  ; valid = List.for_all valid_loss c.removed }
+;;
+
+let plausible action family (move : string Memory_balance_laws.Stock.movement) reasons =
+  let direct kind = Detail.possible String.equal kind move.gains move.touches reasons in
+  match (action : Row.action), (family : Current.source_kind) with
+  | Direct, Explicit_write -> direct Detail.Write
+  | Direct, Explicit_retract -> direct Detail.Withdrawal
+  | (Adopt | Skip | Checkpoint), Librarian ->
+    List.is_empty move.gains && List.is_empty move.touches && List.is_empty reasons
+  | (Read _ | Make_room _ | Synthesize _), Librarian ->
+    List.for_all (function
+      | _, (Direct.Other | Support_lost) -> true
+      | _, (Replacement _ | Retraction _) -> false) reasons
+  | Direct, Librarian
+  | (Adopt | Skip | Checkpoint | Read _ | Make_room _ | Synthesize _),
+    (Explicit_write | Explicit_retract) -> false
+;;
+
+let restore (c : Row.commit) (d : detail) =
+  let ( let* ) = Option.bind in
+  let* edit = Inventory.attach c d.edit in
+  let family = d.source.family in
+  let consistent = d.valid && List.equal ( = ) (List.map snd c.removed) d.replacements
+                   && plausible c.action family (Inventory.movement edit) d.reasons in
+  let change = if c.basis = c.after then Stable
+    else match c.action with
+      | Adopt -> Adoption
+      | Direct | Read _ | Make_room _ | Synthesize _ | Skip | Checkpoint -> Rewrite in
+  Some (Commit (Row.Committed c, {edit; consistent; expected = Some d.source}, change))
+;;
+
+(* The boundary is a coordinate. Its complete detail may already have
+   been folded, so only later rows participate in the inventory check. *)
+let restore_segment ~find = function
+  | [] -> None
+  | boundary :: rows ->
+    let rec loop newest = function
+      | [] -> Some newest
+      | Row.Started _ :: _ -> None
+      | Row.Committed c :: rest ->
+        match Option.bind (find c.seq) (restore c) with
+        | Some entry -> loop (entry :: newest) rest
+        | None -> None
+    in
+    loop [Start (boundary, false)] rows
+;;
 
 (* Adoption cuts the link to the current image. Check the earlier
    segments independently, even when every fact was observed. *)

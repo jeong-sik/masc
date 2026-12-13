@@ -46,7 +46,9 @@ val read_with_formation
     write and its recorded effects must agree before ordinary projection.
     The reader also checks recorded support loss against the ordinary IDs
     in [current], using the last recorded change to recover exact prior versions. The optional rows run from the retention boundary to the
-    observed head.
+    observed head. Complete cold detail is compared before the range
+    projection releases out-of-window bodies. The archived evidence
+    contains a normalized trace and no original direct command.
     Each source is bounded. Failure to prove a balance leaves the diff intact. *)
 
 val undecodable_rows : t -> int

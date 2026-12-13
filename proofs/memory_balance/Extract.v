@@ -8,6 +8,7 @@ Extract Inlined Constant PeanoNat.Nat.eqb => "(=)".
 Extract Inlined Constant PeanoNat.Nat.leb => "(<=)".
 Extract Inlined Constant Init.Nat.sub => "(fun x y -> if x <= y then 0 else x - y)".
 Extract Inlined Constant Init.Nat.add => "(+)".
+Extract Inlined Constant List.rev => "Stdlib.List.rev".
 Extract Inlined Constant List.length => "Stdlib.List.length".
 Extract Inlined Constant List.existsb => "Stdlib.List.exists".
 Extract Inlined Constant List.forallb => "Stdlib.List.for_all".
@@ -24,4 +25,5 @@ Extraction "memory_balance_laws.ml"
   Stock.update Stock.counts Stock.reverse
   Series.start Series.push Series.finish
   Direct.consistent
-  Support.justified.
+  Support.justified
+  Detail.possible Detail.appended.

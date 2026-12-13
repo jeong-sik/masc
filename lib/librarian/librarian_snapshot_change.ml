@@ -30,8 +30,14 @@ let agrees (image : Keeper_memory_os_current_types.t) (move : string Stock.movem
         String.equal (payload expected) (payload fact))
       touched
   in
+  let appended () =
+    let ordinary = List.filter_map (fun fact ->
+      if Types.is_ordinary fact then Some (Types.memory_id fact) else None) image.facts in
+    Memory_balance_laws.Detail.appended String.equal move.gains ordinary
+  in
   Ids.equal (Ids.diff gained lost) (Ids.diff now before)
   && Ids.equal (Ids.diff lost gained) (Ids.diff before now)
   && Ids.subset (Ids.inter now before) (Ids.union touched (Ids.inter gained lost))
   && (Ids.is_empty touched || touches_agree ())
+  && (List.is_empty move.gains || appended ())
 ;;

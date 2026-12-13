@@ -150,7 +150,7 @@ let cold_row ~end_offset raw =
 type observed_change =
   { fingerprint : string; change : Change.t; in_live : bool; in_archive : bool }
 
-let read_tails ~observe ~range ~max_bytes path =
+let read_tails ~observe ~archive ~range ~max_bytes path =
   let open Result.Syntax in
   Archive.with_path_lock ~log_path:path @@ fun () ->
   let* live = read_tail path ~max_bytes ~max_rows:Archive.max_detailed_rows in
@@ -209,6 +209,7 @@ let read_tails ~observe ~range ~max_bytes path =
     | Left e -> incr old_count;
       if includes range ~at:e.at ~revision:None || wanted e.fact then old := e :: !old
     | Detail c ->
+      (match origin with `Cold -> archive c | `Live -> ());
       head := (match origin with `Live -> c.seq | `Cold -> max !head c.seq);
       let earlier_conflict = match origin, !coverage with
         | `Cold, Some (footer, coverage) when index < footer ->
@@ -311,14 +312,19 @@ let read_tails ~observe ~range ~max_bytes path =
        unsequenced_count; live_cut = live.cut; archive_cut; details_limited; sequence_suffix;
        input_limited = details_limited || relevant_legacy_cut || overlap_uncertain }
 
-let read ~range ~max_bytes path = read_tails ~observe:ignore ~range ~max_bytes path
+let read ~range ~max_bytes path = read_tails ~observe:ignore ~archive:ignore ~range ~max_bytes path
 
 type formation = { rows : Librarian_formation_row.t list; starts_empty : bool }
 
 let read_with_formation ~current ~range ~max_bytes path =
   let module Formation = Librarian_formation_archive in
   let module Row = Librarian_formation_row in
+  let module Evidence = Librarian_history_effects in
   let live = ref [] and prior = ref None in
+  let details = ref Sequences.empty in
+  let archive (c : Change.t) =
+    details := Sequences.add c.seq (Evidence.detail c) !details
+  in
   let starts_empty = ref false in
   let observe line =
     if List.is_empty !live then prior := Formation.previous_segment line;
@@ -328,12 +334,12 @@ let read_with_formation ~current ~range ~max_bytes path =
        starts_empty := List.is_empty !live && revision = empty.revision
                        && snapshot = Librarian_envelope.digest empty
      | Committed _ -> ());
-    live := Librarian_history_effects.entry line :: !live
+    live := Evidence.entry line :: !live
   in
   let open Result.Syntax in
-  let* history = read_tails ~observe ~range ~max_bytes path in
+  let* history = read_tails ~observe ~archive ~range ~max_bytes path in
   let first (c : Change.t) = includes range ~at:c.at ~revision:(Some c.revision) in
-  let suffix live =
+  let suffix current =
     (* Earlier dates influence the cut too. Cross-check every retained
        coordinate with the checkpoint-selected formation chain. *)
     let predecessor = Option.fold ~none:0
@@ -345,24 +351,30 @@ let read_with_formation ~current ~range ~max_bytes path =
       | (Row.Started _ | Row.Committed _) :: _ when predecessor = 0 -> None
       | (Row.Started _ | Row.Committed _) :: rest -> from rest
     in
-    match from live with
-    | Some _ as found -> found
+    let ( let* ) = Option.bind in
+    match from (List.rev_map Evidence.ordinary_row !live) with
+    | Some rows ->
+      let* _ = Evidence.project ~current !live in
+      Some rows
     | None ->
-      (* The content-addressed chain is selected by the captured checkpoint.
-         Read it after releasing the path lock, without re-opening the log. *)
-      Option.bind !prior (fun sha ->
+      (* The checkpoint selects the older formation records. Rejoin
+         them with the already captured detail, including rows outside
+         the requested range. Do not reopen either history file. *)
+      let* sha = !prior in
+      let* earlier =
         Formation.read_suffix ~log_path:path ~max_bytes ~max_rows:(Archive.max_detailed_rows + 1)
-          ~predecessor sha
-        |> Result.to_option
-        |> Option.fold ~none:None ~some:(fun previous -> from (previous @ live)))
+          ~predecessor sha |> Result.to_option in
+      let* rows = from earlier in
+      let find seq = Sequences.find_opt seq !details in
+      let* older = Evidence.restore_segment ~find rows in
+      Evidence.project ~current (!live @ older)
   in
   let formation =
     if history.input_limited || history.unreadable <> 0 || history.conflicting <> 0
        || history.unsequenced_count <> 0 || not (List.exists first history.changes)
     then None
     else
-      let validated = Option.bind current (fun current -> Librarian_history_effects.project ~current !live) in
-      Option.map (fun rows -> { rows; starts_empty = !starts_empty }) (Option.bind validated suffix)
+      Option.map (fun rows -> { rows; starts_empty = !starts_empty }) (Option.bind current suffix)
   in
   Ok (history, formation)
 ;;

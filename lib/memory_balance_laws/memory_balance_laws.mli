@@ -210,3 +210,22 @@ module Support :
     ('a1 list -> 'a1 list -> bool) -> ('a1 -> bool) -> ('a1 -> bool) -> 'a1
     -> 'a1 list list -> 'a1 list -> 'a1 list -> bool
  end
+
+module Detail :
+ sig
+  type kind =
+  | Write
+  | Withdrawal
+
+  val infer :
+    kind -> 'a1 list -> 'a1 list -> ('a1 * 'a1 Direct.reason) list -> 'a1
+    Direct.request option
+
+  val possible :
+    ('a1 -> 'a1 -> bool) -> kind -> 'a1 list -> 'a1 list -> ('a1 * 'a1
+    Direct.reason) list -> bool
+
+  val prefix : ('a1 -> 'a1 -> bool) -> 'a1 list -> 'a1 list -> bool
+
+  val appended : ('a1 -> 'a1 -> bool) -> 'a1 list -> 'a1 list -> bool
+ end

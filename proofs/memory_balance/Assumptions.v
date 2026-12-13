@@ -90,3 +90,10 @@ Print Assumptions Support.loses_premise.
 Print Assumptions Support.observations_never_expire.
 Print Assumptions Support.surviving_rule.
 Print Assumptions Support.earlier_absence_allowed.
+Print Assumptions Detail.inferred_kind.
+Print Assumptions Detail.recover.
+Print Assumptions Detail.unique.
+Print Assumptions Detail.possible_iff.
+Print Assumptions Detail.prefix_iff.
+Print Assumptions Detail.appended_iff.
+Print Assumptions Detail.reversed_pair.

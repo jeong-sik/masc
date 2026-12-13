@@ -1,0 +1,125 @@
+"""Versioned, private directory shared by a booking desk and an independent station."""
+
+import json
+import os
+from pathlib import Path
+import stat
+import tempfile
+
+from radio_plan import COUNT, HANDLE, KEY, SLOT, canonical, exact, number, plain
+
+VERSION = 1
+MAX_PACKET = 128 * 1024
+
+
+def directory(root):
+    root = Path(root)
+    root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    info = root.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+        raise ValueError("The exchange must be an owner-only directory")
+    return root
+
+
+def publish(path, data):
+    raw = canonical({"version": VERSION, "value": data})
+    if len(raw) > MAX_PACKET:
+        raise ValueError("Exchange packet too large")
+    with tempfile.TemporaryDirectory(dir=directory(path.parent)) as staging:
+        temp = Path(staging) / path.name
+        with temp.open("xb") as stream:
+            os.fchmod(stream.fileno(), 0o600)
+            stream.write(raw)
+            stream.flush()
+            os.fsync(stream.fileno())
+        temp.replace(path)
+        fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
+
+def packet(path):
+    directory(path.parent)
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return None
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(fd)
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077
+                or not 0 < info.st_size <= MAX_PACKET):
+            raise ValueError("Invalid exchange file")
+        raw = stream.read(MAX_PACKET + 1)
+    if len(raw) != info.st_size:
+        raise ValueError("Truncated exchange file")
+    envelope = exact(json.loads(raw), ("version", "value"))
+    if type(envelope["version"]) is not int or envelope["version"] != VERSION:
+        raise ValueError("Incompatible exchange protocol")
+    return envelope["value"]
+
+
+def handle(value):
+    if not isinstance(value, str) or not HANDLE.fullmatch(value):
+        raise ValueError("Invalid presenter")
+    return value
+
+
+def token(value):
+    if not isinstance(value, str) or not KEY.fullmatch(value):
+        raise ValueError("Invalid ticket")
+    return value
+
+
+def slots(items):
+    if (not isinstance(items, list) or not 1 <= len(items) <= COUNT
+            or any(type(i) is not int or not 0 <= i < COUNT for i in items)
+            or len(set(items)) != len(items)):
+        raise ValueError("Choose distinct daily slot indexes 0 to 11")
+    return sorted(items)
+
+
+def roster(folder, plan):
+    value = packet(folder / "bookings.json")
+    if value is None:
+        return {}
+    exact(value, ("format", "assignments"))
+    if value["format"] != plan.revision or not isinstance(value["assignments"], list):
+        raise ValueError("Different station format")
+    result = {}
+    for entry in value["assignments"]:
+        exact(entry, ("index", "host", "credit", "invitation", "since"))
+        i, = slots([entry["index"]])
+        number(entry["since"])
+        if i in result:
+            raise ValueError("Overlapping bookings")
+        result[i] = {"host": handle(entry["host"]), "credit": plain(entry["credit"], 40),
+                     "invitation": token(entry["invitation"]), "since": entry["since"]}
+    return result
+
+
+def assignment(bookings, start):
+    host = bookings.get(number(start))
+    return host if host and start >= host["since"] else None
+
+
+def current_call(folder, plan, now, bookings):
+    call = packet(folder / "microphone.json")
+    if call is None:
+        return None
+    exact(call, ("ticket", "host", "start", "format", "invitation", "mode", "issued", "deadline", "context"))
+    token(call["ticket"])
+    host = assignment(bookings, call["start"])
+    if (not host or host["host"] != call["host"] or host["invitation"] != call["invitation"]
+            or call["mode"] not in ("rehearsal", "live") or call["format"] != plan.revision
+            or type(call["issued"]) is not int or type(call["deadline"]) is not int
+            or not call["start"] <= call["issued"] <= now < call["deadline"] <= call["start"] + SLOT):
+        return None
+    if not isinstance(call["context"], dict):
+        raise ValueError("Invalid microphone context")
+    return call
+
+
+def response_path(folder, ticket):
+    return folder / ("answer-" + token(ticket) + ".json")

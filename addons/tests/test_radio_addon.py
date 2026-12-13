@@ -2155,6 +2155,80 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaisesRegex(ValueError, "differs"):
                 load_breaks(self.data_dir, self.store.audio_dir)
 
+    async def test_voice_stamp_detects_in_place_size_change_with_same_mtime(self):
+        import hashlib
+        from voice import voice_stamp
+
+        folder = self.data_dir / "station-breaks"
+        folder.mkdir(mode=0o700)
+        raw_short = b"ID3-SHORT-NOTICE"
+        raw_music = b"ID3-MUSIC-ORIGINAL-PAYLOAD"
+        clips = []
+        for title, offset, raw in (("Short", None, raw_short), ("Music", 5, raw_music)):
+            digest = hashlib.sha256(raw).hexdigest()
+            clips.append(dict(sha256=digest, title=title, notice="Station announcement",
+                              seconds=12, music_after=offset))
+            (folder / (digest + ".mp3")).write_bytes(raw)
+        (self.data_dir / "station-breaks.json").write_text(json.dumps(dict(version=1, clips=clips)))
+        with patch("station_breaks.probe_audio_duration", return_value=12):
+            loaded = load_breaks(self.data_dir, self.store.audio_dir)
+        target = self.store.audio_dir / loaded.music[0].filename
+        before_stat = os.lstat(target)
+        before_stamp = voice_stamp(self.store.audio_dir, target.name)
+        self.assertEqual(len(before_stamp), 3)
+        # In-place truncation preserving st_ino and restoring exact coarse mtime_ns.
+        with open(target, "wb") as handle:
+            handle.write(b"ID3X")
+        os.utime(target, ns=(before_stat.st_atime_ns, before_stat.st_mtime_ns))
+        after_stamp = voice_stamp(self.store.audio_dir, target.name)
+        self.assertNotEqual(before_stamp, after_stamp)
+        self.assertTrue(loaded.available(target.name))
+        self.assertEqual(target.read_bytes(), raw_music)
+
+    async def test_station_breaks_fallback_respects_delay_panel_cooldown_and_clock(self):
+        self._add_substitute()
+        self.air.breaks = None
+        self.air.breaks_error = True
+        st = self.air.config.station
+        # Initial idle tick before idle_spot_delay_seconds must not spawn station-id.
+        await self.air.tick(self.now)
+        await asyncio.sleep(0)
+        self.assertIsNone(self.store.current_segment("main"))
+        self.assertFalse(self.air._spot_tasks)
+
+        # Even past idle_spot_delay_seconds, an open panel ask blocks fallback station-id.
+        self.now += st.idle_spot_delay_seconds + 5
+        ask = self.store.create_panel_ask(
+            channel="main",
+            host="host-a",
+            guest="guest-c",
+            prompt="Ready?",
+            now=self.now,
+        )
+        await self.air.tick(self.now)
+        await asyncio.sleep(0)
+        self.assertIsNone(self.store.current_segment("main"))
+        self.assertNotIn("main", self.air._spot_tasks)
+
+        # Once panel ask closes and delay has elapsed, one station-id plays with a cooldown.
+        self.store.resolve_panel_ask(ask["id"], AskState.DECLINED, now=self.now)
+        await self.air.tick(self.now)
+        task = self.air._spot_tasks.get("main")
+        self.assertIsNotNone(task)
+        await task
+        await self.air.tick(self.now)
+        cur = self.store.current_segment("main")
+        self.assertIsNotNone(cur)
+        self.assertEqual(cur["kind"], "spot")
+        # Backoff uses air.clock(), not wall-clock time.time().
+        self.assertGreaterEqual(self.air._spot_backoff_until["main"], self.now + 60.0)
+        # Immediately after the 2s station-id finishes, cooldown prevents rapid-fire looping.
+        self.now = cur["ends_at"] + 0.5
+        self.air._spot_tasks.pop("main", None)
+        await self.air.tick(self.now)
+        self.assertNotIn("main", self.air._spot_tasks)
+        self.assertIsNone(self.store.current_segment("main"))
+
     async def test_clock_waits_only_until_the_first_channel_needs_a_cut(self):
         from worker import air_loop
         await self.air.speak(actor="host-a", text="First", consent=True)

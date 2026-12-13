@@ -77,3 +77,10 @@ Print Assumptions Series.conflict_freezes.
 Print Assumptions Series.bad_clock.
 Print Assumptions Series.two_images.
 Print Assumptions Series.overreach_mutant.
+Print Assumptions Direct.names_iff.
+Print Assumptions Direct.support_only.
+Print Assumptions Direct.removes_iff.
+Print Assumptions Direct.remember_iff.
+Print Assumptions Direct.replace_iff.
+Print Assumptions Direct.retract_iff.
+Print Assumptions Direct.same_count_mutant.

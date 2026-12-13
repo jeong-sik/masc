@@ -21,4 +21,5 @@ Extraction "memory_balance_laws.ml"
   Projection.after_count Projection.successor
   Pending.confirm
   Stock.update Stock.counts Stock.reverse
-  Series.start Series.push Series.finish.
+  Series.start Series.push Series.finish
+  Direct.consistent.

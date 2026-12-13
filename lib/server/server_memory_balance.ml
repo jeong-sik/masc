@@ -4,6 +4,8 @@ module Row = Librarian_formation_row
 module Types = Keeper_memory_os_types
 module Ids = Set.Make (String)
 module Window = Memory_balance_laws.Window
+module Hour = Memory_balance_laws.Hour
+module Stock = Memory_balance_laws.Stock
 
 let ( let* ) = Option.bind
 let require condition = if condition then Some () else None
@@ -58,10 +60,12 @@ let follows (previous : Row.t) (c : Row.commit) =
     | Committed p -> p.seq, p.revision, p.after
   in
   let unchanged = same_digest c.basis c.after in
-  c.seq > 0 && seq = c.seq - 1 && same_digest digest c.basis
-  && (if unchanged then c.revision = revision
-      else c.revision > 0 && c.revision - 1 = revision)
-  && (not unchanged || (List.is_empty c.added && List.is_empty c.removed))
+  let edge : Hour.edge =
+    { serial = c.seq; version = c.revision; base_matches = same_digest digest c.basis; unchanged }
+  in
+  Hour.follows seq revision edge
+  && (not unchanged ||
+      (List.is_empty c.added && List.is_empty c.removed && List.is_empty c.touched))
   && match c.action with
      | Adopt -> false
      | Skip | Checkpoint -> unchanged
@@ -76,21 +80,24 @@ let same_tick (tick : Change.t) (c : Row.commit) =
        (List.map fst c.removed)
 ;;
 
-(* Undo the exact ordinary IDs as well as checking the counts. A duplicate
-   withdrawal or an addition absent from stock cannot support a balance. *)
-let undo ids (c : Row.commit) =
-  let remove ids fact =
-    let* ids = ids in
-    let key = Types.memory_id fact in
-    let* () = require (Types.is_ordinary fact && Ids.mem key ids) in
-    Some (Ids.remove key ids)
+let movement (c : Row.commit) : string Stock.movement =
+  { at_revision = c.revision
+  ; dated = c.at > 0. && Keeper_memory_time.valid c.at
+  ; gains = List.map Types.memory_id c.added
+  ; touches = c.touched
+  ; losses = List.map fst c.removed
+  }
+;;
+
+let rewind ids rows =
+  let undo stock (c : Row.commit) =
+    let* current = stock in
+    let* () = require (List.for_all Types.is_ordinary c.added
+                      && List.for_all Types.is_ordinary_memory_id c.touched
+                      && List.for_all (fun (id, _) -> Types.is_ordinary_memory_id id) c.removed) in
+    Stock.update Ids.mem Ids.remove Ids.add Int.max_int current (Stock.reverse (movement c))
   in
-  let add ids (key, _) =
-    let* ids = ids in
-    let* () = require (Types.is_ordinary_memory_id key && not (Ids.mem key ids)) in
-    Some (Ids.add key ids)
-  in
-  List.fold_left add (List.fold_left remove ids c.added) c.removed
+  List.fold_left undo (Some (ids, Ids.cardinal ids)) rows |> Option.map fst
 ;;
 
 let fact_ids facts =
@@ -106,10 +113,7 @@ let agrees_with_change (snapshot : Keeper_memory_os_current.t) newest =
   match List.find_opt changed newest with
   | None -> true
   | Some c ->
-    let added = fact_ids c.added and removed = Ids.of_list (List.map fst c.removed) in
-    let gained = fact_ids snapshot.change.added and lost = fact_ids snapshot.change.removed in
-    Ids.equal (Ids.diff added removed) (Ids.diff gained lost)
-    && Ids.equal (Ids.diff removed added) (Ids.diff lost gained)
+    Float.equal snapshot.updated_at c.at && Librarian_snapshot_change.agrees snapshot (movement c)
 ;;
 
 (* A current snapshot independently names the immediately preceding stock
@@ -120,10 +124,10 @@ let check_boundary ~current ~starts_empty ~prefix ~opening ~newest ~coordinates 
   let subsequent = List.filter (fun (c : Row.commit) -> c.seq > last_seq && changed c) newest in
   let* initial_ids = match starts_empty, prefix with
     | true, Some earlier ->
-      let* start = List.fold_left undo (Some opening) earlier in
+      let* start = rewind opening earlier in
       let* () = require (Ids.is_empty start) in
       Some start
-    | false, Some earlier -> List.fold_left undo (Some opening) earlier
+    | false, Some earlier -> rewind opening earlier
     | _, None -> Some opening
   in
   let prior = Option.value ~default:[] prefix in
@@ -175,10 +179,7 @@ let keeper ~snapshot ~range ~history ~(diff : Librarian_history_diff.t) ~formati
     | Row.Started _ :: _ -> None
     | (Row.Committed c as row) :: rest ->
       let* () = require (c.revision >= 0 && c.at >= last_at) in
-      let delta : Memory_balance_laws.change =
-        { revision = c.revision; placed = c.at > 0. && Keeper_memory_time.valid c.at
-        ; added = List.length c.added; removed = List.length c.removed }
-      in
+      let delta = Stock.counts (movement c) in
       let entry : Window.entry = { number = c.seq; linked = follows previous c; delta } in
       if History.includes range ~at:c.at ~revision:(Some c.revision) then
         match ticks with
@@ -208,7 +209,7 @@ let keeper ~snapshot ~range ~history ~(diff : Librarian_history_diff.t) ~formati
     let* () = require (agrees_with_change current newest) in
     let ids = fact_ids current.facts in
     let* () = require (Ids.cardinal ids = state.count) in
-    let* opening = List.fold_left undo (Some ids) newest in
+    let* opening = rewind ids newest in
     let* (last_entry : Window.entry), _ = uncons selected in
     let* () = check_boundary ~current:current.facts ~starts_empty ~prefix ~opening ~newest
         ~coordinates:history.changes ~ticks:diff.ticks ~last_seq:last_entry.number ~result in

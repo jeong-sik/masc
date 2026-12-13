@@ -901,3 +901,118 @@ Theorem overreach_mutant :
   finish false (fold_left step events start) = [2;3].
 Proof. split; reflexivity. Qed.
 End Series.
+
+Module Direct.
+Section Writes.
+Context {K : Type}.
+Variable same : K -> K -> bool.
+
+Inductive request := Remember (id : K) | Supersede (old fresh : K) | Retract (id : K).
+Inductive reason := Replacement (target : K) | Retraction (matched : bool)
+                  | Support_lost | Other.
+
+Definition names id (gains touches : list K) :=
+  match gains, touches with
+  | [actual], [] | [], [actual] => same id actual
+  | _, _ => false
+  end.
+
+Definition support (item : K * reason) :=
+  match snd item with Support_lost => true | _ => false end.
+
+Definition removes old (target : option K) (losses : list (K * reason)) :=
+  match losses with
+  | [] => false
+  | (id, why) :: more =>
+    same old id &&
+    (match target, why with
+     | None, Retraction ok => ok
+     | Some fresh, Replacement actual => same fresh actual
+     | _, _ => false
+     end) && forallb support more
+  end.
+
+(** Check the evidence carried by the raw write before filtering out
+    personal IDs. Only support maintenance can remove additional IDs. *)
+Definition consistent write gains touches losses :=
+  match write with
+  | Remember id => names id gains touches && match losses with [] => true | _ => false end
+  | Supersede old fresh => negb (same old fresh) && names fresh gains touches &&
+                           removes old (Some fresh) losses
+  | Retract old => match gains, touches with
+                   | [], [] => removes old None losses
+                   | _, _ => false
+                   end
+  end.
+
+Hypothesis eq : forall x y, same x y = true <-> x = y.
+
+Theorem names_iff id gains touches :
+  names id gains touches = true <->
+  (gains = [id] /\ touches = []) \/ (gains = [] /\ touches = [id]).
+Proof.
+  destruct gains as [|a [|b rest]], touches as [|u [|v tail]];
+    cbn; try rewrite eq; intuition congruence.
+Qed.
+
+Theorem support_only xs :
+  forallb support xs = true <-> Forall (fun item => snd item = Support_lost) xs.
+Proof.
+  rewrite forallb_forall, Forall_forall.
+  assert (E : forall item, support item = true <-> snd item = Support_lost).
+  { intros [k r]. destruct r; cbn; intuition discriminate. }
+  now setoid_rewrite E.
+Qed.
+
+Definition required target :=
+  match target with Some fresh => Replacement fresh | None => Retraction true end.
+
+Theorem removes_iff old target losses :
+  removes old target losses = true <->
+  exists more, losses = (old, required target) :: more /\
+               Forall (fun item => snd item = Support_lost) more.
+Proof.
+  destruct losses as [|[key why] rest]; [split; [discriminate|intros [? [E _]]; discriminate]|].
+  cbn [removes]. rewrite !andb_true_iff, eq, support_only.
+  split.
+  - intros [[-> H] S]. exists rest. split; [|assumption].
+    destruct target, why; cbn in *; try discriminate;
+      try apply eq in H; congruence.
+  - intros [more [E S]]. inversion E; subst.
+    destruct target; cbn; intuition; now apply eq.
+Qed.
+
+Theorem remember_iff id g t l :
+  consistent (Remember id) g t l = true <->
+  names id g t = true /\ l = [].
+Proof. cbn. rewrite andb_true_iff. destruct l; intuition congruence. Qed.
+
+Theorem replace_iff old fresh g t l :
+  consistent (Supersede old fresh) g t l = true <->
+  old <> fresh /\ names fresh g t = true /\
+  exists more, l = (old, Replacement fresh) :: more /\
+               Forall (fun item => snd item = Support_lost) more.
+Proof.
+  cbn [consistent]. rewrite !andb_true_iff, removes_iff, negb_true_iff.
+  assert (D : same old fresh = false <-> old <> fresh).
+  { rewrite <- eq. destruct (same old fresh); intuition discriminate. }
+  rewrite D. cbn. tauto.
+Qed.
+
+Theorem retract_iff old g t l :
+  consistent (Retract old) g t l = true <->
+  g = [] /\ t = [] /\
+  exists more, l = (old, Retraction true) :: more /\
+               Forall (fun item => snd item = Support_lost) more.
+Proof.
+  destruct g,t; cbn [consistent]; try intuition discriminate.
+  rewrite removes_iff. cbn. tauto.
+Qed.
+End Writes.
+
+Theorem same_count_mutant :
+  consistent Nat.eqb (Remember 7) [7] [] [] = true /\
+  consistent Nat.eqb (Remember 7) [8] [] [] = false /\
+  consistent Nat.eqb (Supersede 7 8) [] [8] [(7,Replacement 9)] = false.
+Proof. repeat split; reflexivity. Qed.
+End Direct.

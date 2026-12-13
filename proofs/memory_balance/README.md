@@ -189,3 +189,22 @@ with its image's update time loses its placement in both outputs.
 The separate latest success time still reports the journal observation.
 An internally consistent false history without independent evidence
 is outside this guarantee.
+
+## Cross-checking direct writes and historical windows
+
+`Librarian_history_effects.consistent` translates a direct write and
+its unfiltered effects to `Direct.consistent`. A remember names one
+added or reobserved ID. Supersession also requires a different old
+ID and the matching replacement. Retraction requires the requested
+ID, actor and reason. Both withdrawals allow only losses of support
+after the primary removal. This is checked while the live commit
+still has the original command. Older formation rows retain only
+the ordinary projection.
+
+`Server_memory_balance` uses `Hour.follows` and `Stock.update` in
+the reverse walk over selected and later rows. A reported touch
+requires that ordinary ID to exist between removal and insertion.
+`Librarian_snapshot_change.agrees` checks the newest rewrite against
+the snapshot in both readers. The period endpoint also requires the
+time of the rewrite to agree. An unsupported endpoint leaves
+`range.end_total` null. Reading the underlying changes remains possible.

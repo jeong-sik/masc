@@ -1617,10 +1617,17 @@ let test_answer_window_effects compact () =
   let touched = [Types.memory_id (List.hd r1.effects.added)] in
   let changed = { r2 with effects = {Effects.empty with touched} } in
   let original = file_bytes (log_path place) in
-  let alter later =
-    let rows = List.map (fun row -> encoded (Log.Committed row) ^ "\n") (changed :: later) in
+  let alter ?(replacement = changed) later =
+    let rows = List.map (fun row -> encoded (Log.Committed row) ^ "\n") (replacement :: later) in
     write_file (log_path place) (prefix ^ String.concat "" rows)
   in
+  let ghost = Types.observed ~claim:"not in this Keeper" ~category:Fact ~now:202.
+      ~origin:{kind = Authored; trace_id = "never"} in
+  let wrong_touch = { r2 with effects = { r2.effects with touched = [Types.memory_id ghost] } } in
+  alter ~replacement:wrong_touch [];
+  check_total "a missing reobservation cannot support an earlier count" None (read range);
+  check_total "the current period cannot contain an impossible touch" None
+    (read (revisions r1.revision r2.revision));
   alter [];
   check_total "answer contradicts the last snapshot change" None (read range);
   write_file (log_path place) original;

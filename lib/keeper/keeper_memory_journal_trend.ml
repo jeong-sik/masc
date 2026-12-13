@@ -13,6 +13,7 @@ module Ids = Set.Make (String)
 type row =
   { at : float
   ; rewritten : bool
+  ; consistent : bool
   ; movement : string Stock.movement
   }
 
@@ -56,7 +57,11 @@ let row (c : Log.commit) =
     ; touches = effects.touched
     }
   in
-  { at = c.at; rewritten = not (same c.basis c.after || reset c.cause); movement }
+  { at = c.at
+  ; rewritten = not (same c.basis c.after || reset c.cause)
+  ; consistent = Librarian_history_effects.consistent c
+  ; movement
+  }
 ;;
 
 let append t (line : Log.line) =
@@ -109,7 +114,7 @@ let agrees (a, n) (b, m) = n = m && Ids.equal a b
 (* An unchanged line leaves the latest rewrite's image available.
    During replay we have both the resulting image and its predecessor. *)
 let undo images stock entry =
-  let previous = update stock (Stock.reverse entry.movement) in
+  let previous = if entry.consistent then update stock (Stock.reverse entry.movement) else None in
   match images, entry.rewritten with
   | [], _ | _ :: _, false -> Option.map (fun s -> images, s) previous
   | snap :: rest, true ->
@@ -146,6 +151,7 @@ let backward t images closing =
 
 let rec forward stock points = function
   | [] -> List.rev points
+  | entry :: _ when not entry.consistent -> []
   | entry :: rest ->
     match update stock entry.movement with
     | None -> []
@@ -173,7 +179,7 @@ let points t ~snapshot ~successor =
     | From_zero, _ -> forward (Ids.empty, 0) [] (List.rev t.newest)
     | Uncertain, _ | (Snapshot | Apply_tail | Inspect_successor), None -> []
     | Snapshot, Some (snap, _) -> backward t [snap] (inventory snap)
-    | Apply_tail, Some (snap, _) -> replay t snap c last
+    | Apply_tail, Some (snap, _) -> if last.consistent then replay t snap c last else []
     | Inspect_successor, Some (snap, _) ->
       match successor () with
       | Some next when

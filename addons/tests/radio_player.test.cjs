@@ -3369,6 +3369,42 @@ test("a paused listener resumes a disclosed interval only on the same slot and a
   }
 });
 
+test("a pause or player selection between return and the live response survives the next poll", async t => {
+  for (const event of ["pause", "choose", "both"]) {
+    const { radio, audio, listening, advance } = receiver();
+    t.after(() => radio.stop());
+    radio.sync(announcedSong(118));
+    await flush();
+    advance(35);
+    audio.currentTime = 35;
+    audio.readyState = 4;
+    if (event === "both") audio.paused = true;
+    radio.onVisible();
+    if (event === "pause") audio.paused = true;
+    else listening.select("apple_music");
+    radio.sync(announcedSong(83));
+    await flush();
+    radio.sync(announcedSong(82));
+    assert.deepEqual(audio.plays, event === "pause" ? [0, 35] : [0], event);
+    if (event !== "pause") assert.equal(audio.onended, null);
+  }
+});
+
+test("a local recording paused after visibilitychange rejoins at the fresh position", async t => {
+  const { radio, audio, advance } = receiver();
+  t.after(() => radio.stop());
+  const state = track("main", { audio_url: "/track/local:" + "e".repeat(64) });
+  radio.sync(state);
+  await flush();
+  advance(35);
+  audio.readyState = 4;
+  radio.onVisible();
+  audio.paused = true;
+  radio.sync({ ...state, playing: { ...state.playing, elapsed: 37 } });
+  await flush();
+  assert.deepEqual(audio.plays, [2, 37]);
+});
+
 test("the same song in another channel requires a new announcement", async t => {
   const { radio, audio, advance } = receiver();
   t.after(() => radio.stop());

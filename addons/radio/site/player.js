@@ -1486,6 +1486,15 @@
     }
   }
 
+  function mediaStalled(media, playing) {
+    return !playing || media.paused || media.ended || media.readyState < 2;
+  }
+
+  function directStalled() {
+    return directAudioActive && (mediaStalled(directAudio, directAudioPlaying)
+      || (directAudioConnected && audioCtx && audioCtx.state !== "running"));
+  }
+
   function providerStalled() {
     // The selected URI, ownership of a desktop sync and confirmed playback
     // are different states. Leave an unobservable manual iframe alone.
@@ -2167,10 +2176,10 @@
       if (!spSoloist || (channel && channel !== spSoloist.channel)) return Promise.resolve(false);
       return syncDesktop(spSoloist, true);
     },
-    reselect(listener = false) {
+    reselect() {
       if (!tuned || !listening?.slot(lastSyncOnAir)?.track || activeKind !== "track") return;
       const drift = (performance.now() - lastSyncAt) / 1000 + lastSyncExtraDrift;
-      window.RadioPlayer.sync(lastSyncOnAir, drift, { reselect: listener });
+      window.RadioPlayer.sync(lastSyncOnAir, drift);
     },
     setOnHandoff(fn) {
       onHandoffCb = typeof fn === "function" ? fn : null;
@@ -2222,12 +2231,9 @@
       // A running context does not prove that an individual deck is playing.
       // Retire stalled attempts separately. The app requests a new /on-air
       // so a late completion cannot resume the previous position or song.
-      const stalled = (media, playing) =>
-        !playing || media.paused || media.ended || media.readyState < 2;
       const suspended = audioCtx && audioCtx.state !== "running";
-      if (activeStageVideo?.id && vaultVideo && stalled(vaultVideo, vaultPlaying)) stopVaultVideo();
-      const retryDirect = directAudioActive && (stalled(directAudio, directAudioPlaying)
-        || (directAudioConnected && suspended));
+      if (activeStageVideo?.id && vaultVideo && mediaStalled(vaultVideo, vaultPlaying)) stopVaultVideo();
+      const retryDirect = directStalled();
       // Invalidate an unfinished start as well as an already paused deck.
       // Initialization promises may still be reused by the next live item.
       // A pending desktop sync owns a separate player. Let it settle, then
@@ -2385,6 +2391,7 @@
       const restoring = fresh && awaitingFirstSnapshot;
       // A pause event may race the visibility change. Recheck on the first
       // response as well, without interrupting a deck that stayed healthy.
+      const restartDirect = restoring && directStalled();
       const restartProvider = restoring && !outputSilent()
         && ((resumeProvider && providerNeedsStart()) || providerStalled());
       if (restoring) {
@@ -2394,7 +2401,7 @@
         const handoff = previous && previous.id === activeSegId && seg && seg.id !== previous.id;
         restoredVoice = handoff ? null : (seg || stage)?.id ?? null;
         resumeProvider = false;
-        if (directAudioPlaying && !directAnnounced && seg?.id === activeSegId
+        if (!restartDirect && directAudioPlaying && !directAnnounced && seg?.id === activeSegId
             && !catchUpMedia(directAudio, playbackClock(seg), directAudio.loop)) stopDirectAudio();
         if (vaultPlaying && stage?.id === activeStageVideo?.id
             && (vaultVideo.paused || vaultVideo.ended || !catchUpMedia(vaultVideo, playbackClock(stage)))) {
@@ -2411,7 +2418,7 @@
         awaitingFirstSnapshot = false;
         snapshotBeforeReturn = null;
       }
-      const force = restartProvider || Boolean(opts && opts.force);
+      const force = restartDirect || restartProvider || Boolean(opts && opts.force);
       const segHasVoice = Boolean(
         seg && (seg.kind === "voice" || seg.kind === "spot") && seg.audio_url
         && (VOICE_PATH_RE.test(seg.audio_url) || MEDIA_PATH_RE.test(seg.audio_url))
@@ -2419,7 +2426,7 @@
       const position = pausedInterval || intervalPosition();
       pausedInterval = null;
       const route = listening?.choose(seg, {
-        drift: lastSyncExtraDrift, reselect: opts?.reselect,
+        drift: lastSyncExtraDrift,
         announced: position && position.id === seg?.id && position.channel === activeChannelId ? position : null,
         failedFallbackVideos,
         apple: Boolean(capabilities.apple_music && mkInstance?.isAuthorized),
@@ -2579,7 +2586,7 @@
       // MusicKit authorization can finish inside the first play request.
       // The next poll then has a connected route for the song already playing.
       const sameApplePlayer = route?.provider === "apple_music" && route.connected && mkOwner === seq;
-      const continuing = directAnnounced && directAudioPlaying && !directAudio.paused && !directAudio.ended;
+      const continuing = !restartDirect && directAnnounced && directAudioPlaying && !directAudio.paused && !directAudio.ended;
       if ((!force || continuing) && (!directAnnounced || directAnnounced.channel === activeChannelId)
           && seg.id === activeSegId && stageYtKey === activeStageYtId
           && desiredDeckKey === activeDeckKey && (activeRoute === (route?.key || null) || sameApplePlayer)) {

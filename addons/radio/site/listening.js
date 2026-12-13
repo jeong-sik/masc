@@ -14,6 +14,7 @@
   let language = 0;
   let stationReady = false;
   let preferred = "auto";
+  let pendingSelection = false;
   let segmentId = null;
   let selected = null;
   let unavailable = new Set();
@@ -212,10 +213,12 @@
   function select(value) {
     if (!valid(value)) return;
     preferred = value;
+    // A player choice can precede the first fresh poll after tab return.
+    pendingSelection = true;
     unavailable.clear();
     updateChoice();
     try { window.localStorage.setItem(key, preferred); } catch (_) {}
-    window.RadioPlayer?.reselect?.(true);
+    window.RadioPlayer?.reselect?.();
   }
 
   function candidate(track, primary, ready) {
@@ -283,7 +286,7 @@
     }
     // An equivalent track can turn up on a later poll. Never interrupt
     // an approved announcement unless the listener changes player.
-    const keep = fallback[0] && fallback[0].key === ready.announced?.key && !ready.reselect;
+    const keep = fallback[0] && fallback[0].key === ready.announced?.key && !pendingSelection;
     const ordered = keep ? [...fallback, ...favorites, ...pool, ...originals]
       : preferred === "station" ? [...favorites, ...fallback, ...pool, ...originals]
       : [...favorites, ...pool, ...fallback, ...originals];
@@ -307,6 +310,7 @@
       unavailable.clear();
     }
     const choices = options(seg, ready);
+    pendingSelection = false;
     selected = choices[0] || null;
     if (selected) {
       const backups = choices.filter(c => c.key !== selected.key);

@@ -2621,28 +2621,63 @@ let test_direct_addon_cue () =
       (sorted active) (ids receipt.active_via)
   in
   List.iter (fun a -> List.iter (fun b -> List.iter (combinations a b) modes) modes) modes;
-  let persisted target wake =
-    let patch = must_parse_patch ~id:"show" (header ^ cable "signal" input target wake) in
+  let persisted ?(secondary="") target wake =
+    let patch = must_parse_patch ~id:"show" (header ^ cable "signal" input target wake ^ secondary) in
     let rosters : E.group_roster list =
       [{group_id = must_id "hosts"; members = ["host", E.Member_busy]}] in
     let st, effects = E.step_trigger ~patches:[patch] ~eval_gate:(fun _ -> true)
         ~rosters ~owner_of_subject:(fun ~subject_key:_ -> None) E.empty_state envelope in
-    let staged, _ = E.stage_deliveries ~now:1. ~due_for:(fun _ -> Some 1.) st effects in
+    let due_for (wake : E.keeper_wake) =
+      if FC.equal_wake_mode wake.wake Wake_carry then None else Some 1. in
+    let staged, _ = E.stage_deliveries ~now:1. ~due_for st effects in
     E.state_to_yojson staged
   in
-  let rec replace field value (json : Yojson.Safe.t) =
+  let rec rewrite field update (json : Yojson.Safe.t) =
     match json with
-    | `List xs -> `List (List.map (replace field value) xs)
+    | `List xs -> `List (List.map (rewrite field update) xs)
     | `Assoc fields -> `Assoc (List.map (fun (name, v) ->
-        name, if String.equal name field then `String value else replace field value v) fields)
+        name, if String.equal name field then update v else rewrite field update v) fields)
     | _ -> json
   in
+  let replace field value = rewrite field (fun _ -> `String value) in
+  let due t = rewrite "due_at" (fun _ -> `Float t) in
+  let accepts description json =
+    match E.state_of_yojson (Yojson.Safe.from_string (Yojson.Safe.to_string json)) with
+    | Error why -> Alcotest.failf "%s: %s" description why
+    | Ok _ -> () in
   let staged = persisted inbox "steer" in
-  Alcotest.(check bool) "original output is recoverable" true (Result.is_ok (E.state_of_yojson staged));
+  accepts "original output is recoverable" staged;
   let refuses description json =
     Alcotest.(check bool) description true (Result.is_error (E.state_of_yojson json)) in
   refuses "a new sender cannot claim a saved cue" (replace "from_jack" "addon:show/live.out.other" staged);
   refuses "an indirect route cannot claim a saved cue" (replace "to_jack" "group:hosts.in.dispatch_one" staged);
+  refuses "a different Keeper cannot claim a saved cue" (replace "to_jack" "keeper:other.in.inbox" staged);
+  let immediate = persisted inbox "now" and tick = persisted inbox "at_tick" in
+  let without_jacks json =
+    rewrite "pending_deliveries" (function
+      | `List [`Assoc fields] ->
+          `List [`Assoc (List.remove_assoc "from_jack" (List.remove_assoc "to_jack" fields))]
+      | _ -> Alcotest.fail "expected one pending Keeper delivery") json in
+  accepts "normal wake" immediate;
+  accepts "legacy non-steering rows may lack jacks" (without_jacks immediate);
+  refuses "a cue needs both saved jacks" (without_jacks staged);
+  refuses "a cue from another installation cannot claim the same output"
+    (replace "from_jack" "addon:show/other.out.return" staged);
+  refuses "a nonfinite tick is invalid" (due Float.infinity tick);
+  refuses "a missing deadline cannot deliver now" (rewrite "due_at" (fun _ -> `Null) immediate);
+  accepts "tick off schedules immediately" tick;
+  accepts "a later tick is valid" (due 2. tick);
+  let passive = persisted ~secondary:(cable "other" input inbox "carry") inbox "carry" in
+  accepts "two passive contributors" passive;
+  refuses "a passive receipt cannot carry a deadline" (due 1. passive);
+  let inject_visit = function
+    | `Assoc fields ->
+        `Assoc (("active_via", List.assoc "also_via" fields) :: fields)
+    | _ -> Alcotest.fail "expected delivery target" in
+  refuses "steer cannot be delayed" (due 2. staged);
+  refuses "now cannot be backdated" (due 0. immediate);
+  refuses "tick cannot precede selection" (due 0. tick);
+  refuses "a passive winner cannot have an active contributor" (rewrite "target" inject_visit passive);
   let group = persisted "group:hosts.in.dispatch_one" "now" in
   Alcotest.(check bool) "group wait recovers" true (Result.is_ok (E.state_of_yojson group));
   refuses "a waiting group member cannot acquire a steer" (replace "wake" "steer" group);

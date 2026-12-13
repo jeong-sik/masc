@@ -701,7 +701,7 @@ let validate_cable ~utilities (cable : cable) =
   @ payload_errors
   @ validate_filter_refs cable
   @ validate_tool_filter cable
-  @ (if FC.equal_wake_mode cable.wake FC.Wake_steer
+  @ (if Patchbay_wake_laws.Delivery.cue cable.wake
         && not (FC.allows_steer cable.from_jack cable.to_jack)
      then [Invalid_steer_route cable.id]
      else [])

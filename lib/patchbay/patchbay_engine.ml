@@ -49,7 +49,7 @@ let cable_of_wake (wake : keeper_wake) =
   { ref_patch_id = wake.patch_id; ref_cable_id = wake.cable_id }
 
 let receipt_of_wake (wake : keeper_wake) =
-  { steer = Patchbay_first_class.equal_wake_mode wake.wake Wake_steer;
+  { steer = Patchbay_wake_laws.Delivery.cue wake.wake;
     primary = cable_of_wake wake; also_via = wake.also_via; active_via = wake.active_via; event = wake.envelope }
 
 let addon_output (event : Patchbay_signal.trigger_envelope) =
@@ -2949,6 +2949,40 @@ let accepts_delivery (target : delivery_target) (jack : Patchbay_first_class.in_
       matches (Mod_addon {run_id; installation_id}) (In_addon_act action_id)
   | Fusion {preset; _} -> matches (Mod_fusion preset) In_fusion_deliberate
 
+let direct_output (item : pending_delivery) name =
+  let open Patchbay_first_class in
+  let selected =
+    match item.endpoints with
+    | Some (src, dst) when allows_steer src dst ->
+        Some ((src.owner, src.port), dst.target)
+    | None | Some _ -> None in
+  let output =
+    Option.map (fun (_, id) -> item.event.source, Out_addon_output id) (addon_output item.event) in
+  let same_source (a, p) (b, q) = equal_module_addr a b && equal_out_port p q in
+  Patchbay_wake_laws.Delivery.bound same_source equal_module_addr selected output (Mod_keeper name)
+
+let keeper_offer (item : pending_delivery) =
+  let module D = Patchbay_wake_laws.Delivery in
+  match item.target with
+  | Keeper {name; wake; active_via; due_at; _} ->
+      let* () = check_receiving_jack ~ctx:"Keeper delivery" item.endpoints (accepts_delivery item.target) in
+      let direct = D.cue wake && direct_output item name in
+      (match D.replay Float.is_finite Float.equal ( <= ) wake direct
+               (active_via <> []) item.planned_at due_at with
+       | Some offer -> Ok offer
+       | None when D.cue wake && not direct ->
+           Error "steer needs its original matching direct output and Keeper inbox"
+       | None -> Error "Keeper delivery timing or active contributors disagree with its wake mode")
+  | Addon_refresh _ | Addon_observation _ | Addon_act _ | Fusion _ -> Error "expected a Keeper delivery"
+
+let check_delivery (item : pending_delivery) =
+  match item.target with
+  | Keeper _ -> Result.map ignore (keeper_offer item)
+  | Addon_refresh _ | Addon_observation _ | Addon_act _ | Fusion _ ->
+      if Float.is_finite item.planned_at then
+        check_receiving_jack ~ctx:"delivery" item.endpoints (accepts_delivery item.target)
+      else Error "invalid planned_at"
+
 let inbox_item_to_yojson (item : group_inbox_item) : Yojson.Safe.t =
   `Assoc
     ([
@@ -3002,7 +3036,7 @@ let inbox_item_of_yojson ~ctx ~expected_group_id j =
   let* wake_raw = require_string ~ctx fields "wake" in
   let* wake =
     match Patchbay_first_class.wake_mode_of_string wake_raw with
-    | Some w when Patchbay_first_class.equal_wake_mode w Wake_steer ->
+    | Some w when Patchbay_wake_laws.Delivery.cue w ->
         Error (ctx ^ ": group inbox items cannot steer")
     | Some w -> Ok w
     | None -> Error (Printf.sprintf "%s.wake: unknown wake '%s'" ctx wake_raw)
@@ -3320,28 +3354,14 @@ let delivery_of_json index json =
         let* name = text "name" in
         let* wake = text "wake" in
         let* wake = Option.to_result ~none:(ctx ^ ": unknown wake mode") (Patchbay_first_class.wake_mode_of_string wake) in
-        let* () =
-          let open Patchbay_first_class in
-          if not (equal_wake_mode wake Wake_steer) then Ok ()
-          else match endpoints, addon_output event with
-            | Some (source, target), Some (_, output_id)
-              when allows_steer source target
-                   && equal_module_addr source.owner event.source
-                   && equal_out_port source.port (Out_addon_output output_id) -> Ok ()
-            | (Some _ | None), (Some _ | None) ->
-                Error (ctx ^ ": steer needs its original matching direct output and Keeper inbox")
-        in
         let* raw = require_list ~ctx t "also_via" in
         let* also_via = map_result_indexed (fun n -> cable_ref_of_yojson ~ctx:(Printf.sprintf "%s.also_via[%d]" ctx n)) raw in
         let* active_via = read_active_via ~ctx t also_via in
         let cables = primary :: also_via in
         let* () = if List.compare_lengths cables (List.sort_uniq compare_cable cables) = 0 then Ok ()
           else Error (ctx ^ ": repeated cable") in
-        let* due_at = require_float_opt ~ctx t "due_at" in
-        (match wake, due_at with
-         | Patchbay_first_class.Wake_carry, None -> Ok (Keeper { name; wake; also_via; active_via; due_at; evidence_recipient })
-         | (Wake_steer | Wake_now | Wake_at_tick), Some t when Float.is_finite t -> Ok (Keeper { name; wake; also_via; active_via; due_at; evidence_recipient })
-         | (Wake_steer | Wake_now | Wake_at_tick | Wake_carry), _ -> Error (ctx ^ ": due_at does not match the wake mode"))
+        let+ due_at = require_float_opt ~ctx t "due_at" in
+        Keeper { name; wake; also_via; active_via; due_at; evidence_recipient }
     | "addon_refresh" ->
         let* () = exact [ "run_id"; "installation_id" ] in
         let* run_id = text "run_id" in
@@ -3381,9 +3401,8 @@ let delivery_of_json index json =
         let+ revision_digest = text "revision_digest" in Fusion { authority; preset; graph; revision_digest }
     | _ -> Error (ctx ^ ": unknown delivery target " ^ kind)
   in
-  let* () = check_receiving_jack ~ctx endpoints (accepts_delivery target) in
   let* raw = require_field ~ctx f "status" in
-  let+ status =
+  let* status =
     let ctx = ctx ^ ".status" in
     let* fields = expect_json_assoc ~ctx raw in
     let* kind = require_string ~ctx fields "kind" in
@@ -3412,7 +3431,9 @@ let delivery_of_json index json =
     | "outcome_unknown" -> detail (fun s -> Outcome_unknown s)
     | _ -> Error (ctx ^ ": unknown delivery status " ^ kind)
   in
-  { id; planned_at; endpoints; primary; event; target; status }
+  let item = { id; planned_at; endpoints; primary; event; target; status } in
+  let+ () = check_delivery item |> Result.map_error (fun why -> ctx ^ ": " ^ why) in
+  item
 
 let state_version = 3
 

@@ -190,6 +190,13 @@ let test_emit_trigger_wake_modes_and_persistence () =
       actor = Some "submitter";
     }
   in
+  let state_path = Patchbay_runtime.state_file_path ~config_root in
+  (match Patchbay_runtime.emit_trigger ~config ~now:Float.infinity env with
+   | Error { refusal = Patchbay_runtime.State_malformed; _ } -> ()
+   | Error err -> Alcotest.fail (Patchbay_runtime.emit_error_to_string err)
+   | Ok _ -> Alcotest.fail "a nonfinite plan cannot be offered");
+  Alcotest.(check bool) "a failed plan leaves no corrupt checkpoint" false (Sys.file_exists state_path);
+  Alcotest.(check int) "a failed plan cannot schedule a Keeper" 0 (List.length (read_schedules config));
   let effects =
     match Patchbay_runtime.emit_trigger ~config ~now env with
     | Ok effs -> effs
@@ -199,7 +206,6 @@ let test_emit_trigger_wake_modes_and_persistence () =
   in
   Alcotest.(check int) "3 Wake_keeper effects dispatched" 3 (List.length effects);
   (* Durable patchbay-state.json exists and records cable_last_activity with now_unix. *)
-  let state_path = Patchbay_runtime.state_file_path ~config_root in
   Alcotest.(check bool) "state file created" true (Sys.file_exists state_path);
   let persisted =
     match Patchbay_engine.state_of_yojson (Yojson.Safe.from_string (read_raw state_path)) with

@@ -1386,10 +1386,8 @@ let log_routing_effect = function
   | Trigger_fusion_deliberate _ -> ()
 
 let due_for ~now (wake : Patchbay_engine.keeper_wake) =
-  match wake.wake with
-  | Patchbay_first_class.Wake_steer | Wake_now -> Some now
-  | Wake_at_tick -> Some (Keeper_keepalive_signal.next_turn_tick ~now ~keeper_name:wake.keeper_name)
-  | Wake_carry -> None
+  Patchbay_wake_laws.Delivery.plan wake.wake now (fun () ->
+    Keeper_keepalive_signal.next_turn_tick ~now ~keeper_name:wake.keeper_name)
 
 (* Each transition rereads the current state under its lock. Other cables can
    route while an external receiver is taking custody of this delivery. *)
@@ -1425,11 +1423,18 @@ let stage_deliveries ?goal_event ?addon_executor_for ~now state effects =
              Error (refused reason ("the account zone cannot identify the Keeper recipient " ^ wake.keeper_name)))
     | (E.Wake_keeper _ | Enqueued_group_inbox _ | Emit_derived_trigger _ | Quorum_understaffed _
        | Trigger_addon_refresh _ | Trigger_addon_act _ | Trigger_fusion_deliberate _) :: rest -> resolve seen rest in
-  let+ recipients = resolve StringMap.empty effects in
+  let* recipients = resolve StringMap.empty effects in
   let recipient_for (wake:E.keeper_wake) =
     if private_wake wake then StringMap.find wake.keeper_name recipients
     else E.Public_input in
-  E.stage_deliveries ?goal_event ?addon_executor_for ~recipient_for ~now ~due_for:(due_for ~now) state effects
+  let next, staged =
+    E.stage_deliveries ?goal_event ?addon_executor_for ~recipient_for ~now ~due_for:(due_for ~now) state effects in
+  let rec validate = function
+    | [] -> Ok (next, staged)
+    | item :: rest ->
+        let* () = E.check_delivery item |> Result.map_error (refused State_malformed) in
+        validate rest in
+  validate staged
 
 let delivery_target_label (target : Patchbay_engine.delivery_target) =
   match target with
@@ -1546,10 +1551,11 @@ let rec offer_delivery ~changed ~ended ~config ~config_root id =
                          | E.Addon_act_held (Authority_unavailable | Authority_changed | Worker_not_ready); _ } as item), inputs) ->
       let patch_id = item.primary.ref_patch_id and cable_id = item.primary.ref_cable_id in
       match item.target with
-      | E.Keeper { name; wake; also_via; active_via; due_at; evidence_recipient } ->
+      | E.Keeper { name; also_via; active_via; evidence_recipient; _ } ->
+          let* offer = E.keeper_offer item |> Result.map_error (refused State_malformed) in
+          let steer = match offer with Carried -> false | Scheduled (_, cue) -> cue in
           let receipt =
-            { E.steer = Patchbay_first_class.equal_wake_mode wake Wake_steer;
-              primary = item.primary; also_via; active_via; event = item.event } in
+            { E.steer; primary = item.primary; also_via; active_via; event = item.event } in
           let deliver publish =
             let grant expected_principal =
               accept (let* () = Lane_webhook_ingress_store.grant_keeper ~config ~keeper:name ~expected_principal item.event in
@@ -1566,20 +1572,19 @@ let rec offer_delivery ~changed ~ended ~config ~config_root id =
             | None -> Error "the selected Fusion result has no Keeper principal"
             | Some principal ->
                 Result.map Option.some (Patchbay_keeper_fusion_result.grant ~config ~keeper:name ~principal ~schedule_id receipt) in
-          (match wake, due_at with
-           | Patchbay_first_class.Wake_carry, None ->
+          (match offer with
+           | Carried ->
                deliver (fun principal ->
                  let* fusion_result = private_result ~schedule_id:None principal in
                  persist_carry_receipt ~config_root ~now:item.planned_at ~keeper_name:name ?fusion_result receipt)
-           | (Wake_steer | Wake_now | Wake_at_tick), Some due_at ->
+           | Scheduled (due_at, _) ->
                deliver (fun principal ->
                  let schedule_id = schedule_id_for_wake ~keeper_name:name ~patch_id ~cable_id ~event_id:item.event.event_id ~due_at in
                  let* result = private_result ~schedule_id:(Some schedule_id) principal in
                  let* () = match result with
                    | None -> Ok ()
                    | Some fusion_result -> persist_carry_receipt ~config_root ~now:item.planned_at ~keeper_name:name ~fusion_result receipt in
-                 enqueue_keeper_wake ~config ~now:item.planned_at ~due_at ~keeper_name:name receipt)
-           | (Wake_carry | Wake_steer | Wake_now | Wake_at_tick), _ -> Error (refused State_malformed "Keeper delivery timing disagrees with its wake"))
+                 enqueue_keeper_wake ~config ~now:item.planned_at ~due_at ~keeper_name:name receipt))
       | E.Addon_refresh { run_id; installation_id } ->
           (match refresh_instances ~config ~run_id ~installation_id with
            | Error reason -> accept (Error reason)

@@ -835,7 +835,7 @@ cursor:
 [RFC-a-patch-cable-connects-named-jacks-across-modules.md](RFC-a-patch-cable-connects-named-jacks-across-modules.md)(아래 「케이블 RFC」) §6.2 의 깨움 판정은 Rocq suite `patchbay_wake` 가 증명한다.
 
 - 증명 원본은 `proofs/patchbay_wake/PatchbayWakeLaws.v` 다. `bash proofs/verify.sh` 가 `proofs/README.md` 의 다섯 관문으로 검사한다.
-- 추출본은 `lib/patchbay_stage/patchbay_wake_laws.{ml,mli}`다. 엔진의 `check_sample_hold`는 실제 원인 리비전과 수신자별 방문에서 `hold`를 계산하고 `decide`에 전달한다. 이 호출의 `pending` 인자는 `false`다. 서로 다른 입력의 보존과 같은 사건의 여러 케이블을 통한 깨움 병합은 엔진·수신 큐에서 처리한다. 아래 Rocq 판정표는 주어진 입력으로 내리는 결정을 증명한다. 실제 영수증의 선택·저장·복구는 §6.2의 실행 시나리오에서 확인한다.
+- 추출본은 `lib/patchbay_stage/patchbay_wake_laws.{ml,mli}`다. 엔진의 `check_sample_hold`는 실제 원인 리비전과 수신자별 방문에서 `hold`를 계산하고 `decide`에 전달한다. 이 호출의 `pending` 인자는 `false`다. `Selection.order`와 `Selection.combine`은 같은 사건의 깨움 강도와 기여 경로를 결정한다. `Delivery.plan`으로 기한을 한 번 정하고 `Delivery.replay`로 저장 전, 복구 시점과 인계 직전의 예약 조건을 검사한다. 서로 다른 입력의 보존과 경로 정렬·중복 제거는 엔진과 수신 큐에서 처리한다. 아래 Rocq 판정표는 주어진 입력으로 내리는 결정을 증명한다. 실제 영수증의 선택·저장·복구는 §6.2의 실행 시나리오에서 확인한다.
 - 모델과 엔진의 대응은 [PATCHBAY-WAKE-MODEL-CORRESPONDENCE.md](../guides/PATCHBAY-WAKE-MODEL-CORRESPONDENCE.md) 에 적는다.
 
 추출 판정표는 네 가지 입력으로 64개 조합을 구분한다.

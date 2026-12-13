@@ -49,6 +49,26 @@ separately. A passive carry does not add a causal visit. The engine groups
 effects by Keeper and event, merges payload references and causes, removes
 the primary from the secondaries and sorts distinct cable references. Existing receipts omit the optional `steer` field.
 
+`Delivery.plan` freezes the due time once. `Delivery.replay` checks the
+outbox entry before saving it, when decoding it and again before the Keeper
+handoff. The clock values must be finite. Each mode has its own contract.
+
+| Mode | Stored deadline | Handoff |
+|---|---|---|
+| `steer` | Equal to the plan time | Schedule with a cue if the original direct output, committed event and Keeper match |
+| `now` | Equal to the plan time | Schedule without a cue |
+| `at_tick` | At or after the plan time | Schedule without a cue. A disabled tick yields the plan time |
+| `carry` | Absent | Store a passive receipt. No active contributors are possible |
+
+Existing non-steering rows without jacks remain readable. An inconsistent
+pending delivery makes the state unreadable and the runtime leaves the file
+in place. Restore the original checkpoint from a consistent copy before
+retrying. Recomputing a deadline can change the schedule identity. Tick
+settings at the time of selection are not persisted. The proof checks the
+lower bound and never infers which historical tick setting produced a row.
+The scheduler separately owns the occurrence of a schedule input and reuses
+its frozen routing decision.
+
 Steering adds immediate queue priority and a cue on the system-issued receipt.
 An active Keeper sees which add-on and output need attention at the next tool
 boundary that can carry a result. For official clients this requires a
@@ -127,8 +147,9 @@ the first, so every block announces.
   sha256.
 - Goal ledger and `patchbay-state.json` I/O, restart, locking and crash
   durability.
-- Wake transport and turn execution, including `at_tick` scheduling and group
-  inboxes.
+- Clock readings, floating-point arithmetic, the actual next tick calculation,
+  jack decoding, equality adapters, scheduler and queue I/O, group inboxes and
+  turn execution.
 - `Patch_stalled` routing (patch cable RFC §6.2-4), the module that announces a
   stall, Join, Gate and Switch utilities, and group member selection.
 - Whether `Patch_stalled` envelopes pass through the decision. At `ce019b5dcdd`
@@ -150,6 +171,9 @@ extraction, and byte parity with the committed `lib/patchbay_stage` files.
 | `turn_bearing_carry_never_coalesces_or_announces` | Turn-bearing carry never coalesces or announces and ignores `pending`. |
 | `turnless_never_coalesces_and_reads_only_the_hold` | A turnless target never coalesces; `wake` and `pending` do not change its decision. |
 | `hold_update_of_laws`, `pending_after_laws`, `progress_of_skips_only_same_content` | What the caller writes back after a decision, and that only content equal to the last digest is not progress. |
+| `Delivery.plan_replays`, `Delivery.stable_tick` | Valid plans replay to the planned offer. Tick changes cannot affect other modes. |
+| `Delivery.bound_iff`, `Delivery.steer_bound` | A cue needs a matching named output and direct recipient under exact endpoint comparisons. |
+| `Delivery.carried_iff`, `Delivery.scheduled_iff`, `Delivery.accepted_active` | Accepted offers partition the four modes by deadline, activity and cue. |
 | `Selection.first_maximum` | For any nonempty sequence, the selected value has no equally strong predecessor and no stronger successor. |
 | `Selection.contributions`, `Selection.visits`, `Selection.visits_subset` | A merge preserves secondary membership. Active contributions are a subset if the inputs have that property. |
 | `steer_step`, `steer_trace` | Replacing `now` by `steer` on a cable preserves every hold decision and the final single-slot state. |

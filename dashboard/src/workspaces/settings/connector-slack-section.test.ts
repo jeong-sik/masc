@@ -234,6 +234,80 @@ describe('connector-previews', () => {
 })
 
 describe('ConnectorPolicyEditor', () => {
+  it.each(['slack', 'discord'] as const)('updates a clean %s policy and preview on refresh', (connector) => {
+    const onSaved = vi.fn()
+    const editor = (policy: string) => html`
+      <${ConnectorPolicyEditor} connector=${connector} currentPolicy=${policy} canAdmin=${true} onSaved=${onSaved} />
+    `
+    const view = render(editor('mention_or_thread'))
+    const save = view.getByTestId('connector-policy-save-btn') as HTMLButtonElement
+    view.rerender(editor('mention_only'))
+    expect((view.getByTestId('policy-radio-mention_only') as HTMLInputElement).checked).toBe(true)
+    expect(view.getByTestId(`${connector}-policy-preview`).getAttribute('data-policy-mode')).toBe('mention_only')
+    expect(save.disabled).toBe(true)
+
+    // The next refresh may acknowledge a draft, freeing the editor to follow later updates.
+    fireEvent.click(view.getByTestId('policy-radio-all'))
+    expect(save.disabled).toBe(false)
+    view.rerender(editor('all'))
+    expect(save.disabled).toBe(true)
+    view.rerender(editor('user_only:1234'))
+    expect((view.getByTestId('policy-operator-id-input') as HTMLInputElement).value).toBe('1234')
+    expect(save.disabled).toBe(true)
+    expect(mockSetRuntimeParam).not.toHaveBeenCalled()
+  })
+
+  it.each(['slack', 'discord'] as const)('keeps newer %s server values when save finishes late', async (connector) => {
+    let finish!: () => void
+    mockSetRuntimeParam.mockImplementationOnce(() => new Promise<void>((resolve) => { finish = resolve }))
+    const onSaved = vi.fn()
+    const editor = (policy: string) => html`
+      <${ConnectorPolicyEditor} connector=${connector} currentPolicy=${policy} canAdmin=${true} onSaved=${onSaved} />
+    `
+    const view = render(editor('mention_only'))
+    const save = view.getByTestId('connector-policy-save-btn') as HTMLButtonElement
+    fireEvent.click(view.getByTestId('policy-radio-all'))
+    fireEvent.click(save)
+
+    // The stream echoes the write, then reports another change before the HTTP response.
+    view.rerender(editor('all'))
+    view.rerender(editor('user_only:321'))
+    await act(async () => { finish() })
+    expect(onSaved).toHaveBeenCalledTimes(1)
+    expect((view.getByTestId('policy-operator-id-input') as HTMLInputElement).value).toBe('321')
+    expect(save.disabled).toBe(true)
+    view.rerender(editor('mention_or_thread'))
+    expect((view.getByTestId('policy-radio-mention_or_thread') as HTMLInputElement).checked).toBe(true)
+  })
+
+  it.each(['slack', 'discord'] as const)('reconciles %s readbacks without replacing new input', async (connector) => {
+    const onSaved = vi.fn()
+    const editor = (refreshNonce: number) => html`
+      <${ConnectorPolicyEditor}
+        connector=${connector} currentPolicy="mention_only" refreshNonce=${refreshNonce}
+        canAdmin=${true} onSaved=${onSaved}
+      />
+    `
+    const view = render(editor(0))
+    const save = view.getByTestId('connector-policy-save-btn') as HTMLButtonElement
+    fireEvent.click(view.getByTestId('policy-radio-all'))
+    fireEvent.click(save)
+    await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1))
+    expect(save.disabled).toBe(true)
+
+    // A render alone is not a new read. A completed refresh can report the old value again.
+    view.rerender(editor(0))
+    expect((view.getByTestId('policy-radio-all') as HTMLInputElement).checked).toBe(true)
+    view.rerender(editor(1))
+    expect((view.getByTestId('policy-radio-mention_only') as HTMLInputElement).checked).toBe(true)
+    fireEvent.click(view.getByTestId('policy-radio-user_only'))
+    const input = view.getByTestId('policy-operator-id-input') as HTMLInputElement
+    fireEvent.change(input, { target: { value: '456' } })
+    view.rerender(editor(2))
+    expect((view.getByTestId('policy-operator-id-input') as HTMLInputElement).value).toBe('456')
+    expect(save.disabled).toBe(false)
+  })
+
   it('saves mention_only and user_only:U0123 via setRuntimeParam and rejects empty user ID', async () => {
     const onSaved = vi.fn()
     const view = render(

@@ -838,6 +838,7 @@ export function SlackConnectorSection({
         connector="slack"
         currentPolicy=${row.gateway?.trigger_policy ?? 'mention_or_thread'}
         canAdmin=${canAdmin}
+        refreshNonce=${refreshNonce}
         onSaved=${onMutated}
       />
 

@@ -668,6 +668,7 @@ export function DiscordConnectorSection({
         connector="discord"
         currentPolicy=${gateway?.trigger_policy ?? 'mention_or_thread'}
         canAdmin=${canAdmin}
+        refreshNonce=${refreshNonce}
         onSaved=${onMutated}
       />
 

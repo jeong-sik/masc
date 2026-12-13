@@ -101,18 +101,22 @@ const DISCORD_COPY: ConnectorPolicyCopy = {
 export function ConnectorPolicyEditor({
   connector,
   currentPolicy,
+  refreshNonce = 0,
   canAdmin,
   onSaved,
 }: {
   readonly connector: 'slack' | 'discord'
   readonly currentPolicy: string
+  readonly refreshNonce?: number
   readonly canAdmin: boolean
   readonly onSaved: () => void
 }): ReactElement {
   const copy = connector === 'slack' ? SLACK_COPY : DISCORD_COPY
-  const parsedCurrent = parseTriggerPolicy(currentPolicy)
-  const knownCurrent = isKnownTriggerPolicy(currentPolicy)
-  const trimmedCurrent = currentPolicy.trim()
+  // Compare edits with the last read or successful save, before accepting a new server value.
+  const [syncedPolicy, setSyncedPolicy] = useState(currentPolicy)
+  const parsedCurrent = parseTriggerPolicy(syncedPolicy)
+  const knownCurrent = isKnownTriggerPolicy(syncedPolicy)
+  const trimmedCurrent = syncedPolicy.trim()
 
   const [mode, setMode] = useState<TriggerPolicyMode>(parsedCurrent.mode)
   const [userId, setUserId] = useState<string>(parsedCurrent.userId)
@@ -128,24 +132,22 @@ export function ConnectorPolicyEditor({
   const mountedRef = useRef(true)
   const activeConnectorRef = useRef(connector)
   activeConnectorRef.current = connector
-  const savingRef = useRef(false)
+  const pendingSaveRef = useRef<{ value: string; observed: boolean } | null>(null)
   const saveSeqRef = useRef(0)
-  // Tracks whether the admin has made an unsubmitted edit since the last server sync/save.
-  // Kept independent of render-time `isDirty` so incoming SSE updates to `currentPolicy`
-  // can synchronize a clean editor instead of flipping `isDirty` before the effect runs.
-  const hasLocalEditRef = useRef(false)
 
   const formattedDraft = formatTriggerPolicy(mode, userId)
   const isDirty = formattedDraft === null
     ? true
     : !knownCurrent || formattedDraft !== trimmedCurrent
+  const hasLocalEdits = formattedDraft !== formatTriggerPolicy(parsedCurrent.mode, parsedCurrent.userId)
 
   const lastSyncedRef = useRef<{
     readonly connector: 'slack' | 'discord'
     readonly policy: string
+    readonly refreshNonce: number
     readonly epoch: number
     readonly canAdmin: boolean
-  }>({ connector, policy: currentPolicy, epoch, canAdmin })
+  }>({ connector, policy: currentPolicy, refreshNonce, epoch, canAdmin })
 
   useEffect(() => {
     mountedRef.current = true
@@ -158,35 +160,31 @@ export function ConnectorPolicyEditor({
     const prev = lastSyncedRef.current
     const epochChanged = prev.epoch !== epoch
     const connectorChanged = prev.connector !== connector
-    const policyChanged = prev.policy !== currentPolicy
+    const receivedPolicy = prev.policy !== currentPolicy || prev.refreshNonce !== refreshNonce
     const lostAdmin = prev.canAdmin && !canAdmin
-    lastSyncedRef.current = { connector, policy: currentPolicy, epoch, canAdmin }
-    if (!epochChanged && !connectorChanged && !policyChanged && !lostAdmin) return
+    lastSyncedRef.current = { connector, policy: currentPolicy, refreshNonce, epoch, canAdmin }
+    if (!epochChanged && !connectorChanged && !receivedPolicy && !lostAdmin) return
 
+    setSyncedPolicy(currentPolicy)
     if (epochChanged || connectorChanged || lostAdmin) {
       saveSeqRef.current += 1
-      savingRef.current = false
-      hasLocalEditRef.current = false
-      const next = parseTriggerPolicy(currentPolicy)
-      setMode(next.mode)
-      setUserId(next.userId)
-      setError(null)
+      pendingSaveRef.current = null
       setSaving(false)
-      return
+    } else {
+      const pending = pendingSaveRef.current
+      if (pending && currentPolicy.trim() === pending.value) pending.observed = true
+      if (hasLocalEdits) return
     }
 
-    // Sync clean editors to background SSE updates while preserving unsaved local admin edits.
-    if (policyChanged && !hasLocalEditRef.current) {
-      const next = parseTriggerPolicy(currentPolicy)
-      setMode(next.mode)
-      setUserId(next.userId)
-      setError(null)
-    }
-  }, [connector, currentPolicy, epoch, canAdmin])
+    const next = parseTriggerPolicy(currentPolicy)
+    setMode(next.mode)
+    setUserId(next.userId)
+    setError(null)
+  }, [connector, currentPolicy, refreshNonce, epoch, canAdmin, hasLocalEdits])
 
   const handleSave = async (ev: SyntheticEvent) => {
     ev.preventDefault()
-    if (!canAdmin || saving || savingRef.current) return
+    if (!canAdmin || saving || pendingSaveRef.current) return
 
     const wireValue = formatTriggerPolicy(mode, userId)
     if (wireValue === null) {
@@ -197,7 +195,8 @@ export function ConnectorPolicyEditor({
     const startEpoch = currentSessionEpoch()
     const startConnector = connector
     const reqSeq = ++saveSeqRef.current
-    savingRef.current = true
+    const pending = { value: wireValue, observed: false }
+    pendingSaveRef.current = pending
     setSaving(true)
     setError(null)
     try {
@@ -213,7 +212,8 @@ export function ConnectorPolicyEditor({
       ) {
         return
       }
-      hasLocalEditRef.current = false
+      // The stream may have already confirmed this write and moved on.
+      if (!pending.observed) setSyncedPolicy(wireValue)
       pushShellToast(`${copy.displayName} 응답 설정을 저장하고 즉시 적용했습니다.`, 'success')
     } catch (cause) {
       if (
@@ -233,7 +233,7 @@ export function ConnectorPolicyEditor({
         && activeConnectorRef.current === startConnector
         && saveSeqRef.current === reqSeq
       ) {
-        savingRef.current = false
+        pendingSaveRef.current = null
         setSaving(false)
       }
     }
@@ -268,9 +268,6 @@ export function ConnectorPolicyEditor({
                 disabled=${!canAdmin || saving}
                 data-testid=${`policy-radio-${opt.mode}`}
                 onChange=${() => {
-                  const nextFormatted = formatTriggerPolicy(opt.mode, userId)
-                  hasLocalEditRef.current =
-                    nextFormatted === null || !knownCurrent || nextFormatted !== trimmedCurrent
                   setMode(opt.mode)
                   setError(null)
                 }}
@@ -294,11 +291,7 @@ export function ConnectorPolicyEditor({
                 value=${userId}
                 disabled=${!canAdmin || saving}
                 onChange=${(ev: SyntheticEvent) => {
-                  const nextUserId = (ev.currentTarget as HTMLInputElement).value
-                  const nextFormatted = formatTriggerPolicy(mode, nextUserId)
-                  hasLocalEditRef.current =
-                    nextFormatted === null || !knownCurrent || nextFormatted !== trimmedCurrent
-                  setUserId(nextUserId)
+                  setUserId((ev.currentTarget as HTMLInputElement).value)
                   setError(null)
                 }}
               />

@@ -978,7 +978,7 @@ let respond_sandbox_file ~state ~name ~base ~source file request reqd =
     let max_bytes = workspace_file_read_max_bytes () in
     (match
        R.read_prefix ~config ~meta ~host_path:file.lexical_path
-         ~max_bytes:(max_bytes + 1)
+         ~max_bytes:(if max_bytes = Int.max_int then max_bytes else max_bytes + 1)
          ~timeout_sec:(sandbox_read_timeout_sec ()) ()
      with
      | Ok opened when not (sandbox_place_shown opened.opened) ->

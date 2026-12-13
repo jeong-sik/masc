@@ -54,16 +54,8 @@ module Sse_connect_guard = struct
       limit. *)
   let connect_max_in_window = Env_setting.Int_knob.get Sse_connect_max_in_window
 
-  (* Re-readable twins of the three bindings above.  They exist so a
-     test can pin the documented disable semantics — [<= 0], negative
-     included — by setting the env-var and calling the thunk, without
-     forking a process (the bindings above are fixed at module init).
-     They deliberately use the raw [get_float]/[get_int] readers, NOT
-     the [*_nonneg] variants: those clamp a negative to the default,
-     which would silently turn "disable" into "default cooldown" — the
-     exact regression this module's contract forbids (task-534).  The
-     transport keeps reading the cached bindings; these thunks are for
-     tests and any future hot-reload call site. *)
+  (* The transport reads these per check, after boot applies runtime.toml.
+     Preserve finite negative values because they disable the check. *)
   module Re_read = struct
     let reconnect_min_interval_seconds () =
       Env_setting.Float_knob.get Sse_reconnect_min_interval_s
@@ -134,6 +126,10 @@ end
 (** {1 Transport Configuration} *)
 
 module Transport = struct
+  let tcp_listen_backlog_min = 1
+  let tcp_listen_backlog () =
+    max tcp_listen_backlog_min (Env_setting.Int_knob.get Tcp_listen_backlog)
+
   type h2_mode =
     | Auto
     | H1_only

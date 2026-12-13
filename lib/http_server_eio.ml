@@ -17,7 +17,7 @@ type config = {
 let make_config ~port ~host = {
   port;
   host;
-  listen_backlog = Env_setting.Int_knob.get Tcp_listen_backlog;
+  listen_backlog = Env_config_runtime.Transport.tcp_listen_backlog ();
 }
 
 (** HTTP request handler type *)

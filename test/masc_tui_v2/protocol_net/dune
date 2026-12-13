@@ -24,6 +24,7 @@
   httpun
   masc
   masc.config
+  masc.keeper_runtime
   masc.server
   masc.fs_compat
   masc_workspace

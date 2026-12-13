@@ -30,7 +30,8 @@ type config =
 
 (** [make_config ~port ~host] is the listener on [host]:[port]. The caller
     names the address it binds, so neither is read here.
-    [listen_backlog] is MASC_TCP_LISTEN_BACKLOG or 128, read on each call. *)
+    Each call reads [transport.tcp_listen_backlog] with
+    [MASC_TCP_LISTEN_BACKLOG] taking precedence and a minimum of 1. *)
 val make_config : port:int -> host:string -> config
 
 (** {1 Request handler type} *)

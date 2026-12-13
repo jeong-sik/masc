@@ -381,14 +381,15 @@ rate_limit_full_entry_max_age_sec = 60.0
 list_page_size = 512
 # SSE reconnect guard: reconnects admitted inside one sliding window
 # (sse_connect_window_s), and minimum interval between reconnects for one
-# session (sse_reconnect_min_interval_s). Values <= 0 disable the respective
-# guard. MASC_SSE_CONNECT_MAX_IN_WINDOW, MASC_SSE_RECONNECT_MIN_INTERVAL_S and
+# session (sse_reconnect_min_interval_s). Times must be finite.
+# Values <= 0 disable the respective guard. MASC_SSE_CONNECT_MAX_IN_WINDOW,
+# MASC_SSE_RECONNECT_MIN_INTERVAL_S and
 # MASC_SSE_CONNECT_WINDOW_S in the environment come first.
 sse_connect_max_in_window = 10
 sse_reconnect_min_interval_s = 1.0
 sse_connect_window_s = 60.0
 # TCP listen backlog passed to the HTTP/HTTPS listener sockets, at least 1.
-# MASC_TCP_LISTEN_BACKLOG in the environment comes first.
+# MASC_TCP_LISTEN_BACKLOG takes precedence and is floored at 1.
 tcp_listen_backlog = 128
 # Largest inbound connector message the channel gate admits, in bytes, at
 # least 1. MASC_CHANNEL_GATE_MAX_CONTENT_LENGTH in the environment comes first.
@@ -418,6 +419,7 @@ audio_test_tone_timeout_sec = 2.0
 # and comments. Read on each board call.
 flush_interval_sec = 30.0
 # Allow at least 2 slots so a sweep and a flush can queue together.
+# Each board store keeps the capacity set when it was created.
 # MASC_BOARD_FLUSHER_INBOX_CAPACITY takes precedence and is floored at 2.
 flusher_inbox_capacity = 1000
 

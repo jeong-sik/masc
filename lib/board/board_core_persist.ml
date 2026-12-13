@@ -16,7 +16,6 @@ module Expired_target_set = Set.Make (struct
 end)
 
 let flush_interval_sec = Env_config.Board.flush_interval_sec
-let flusher_inbox_capacity_live () = Env_config.Board.flusher_inbox_capacity_live ()
 let flusher_inbox_capacity = Env_config.Board.flusher_inbox_capacity
 
 (** Monotonic count of sweep/flush schedule messages skipped because the
@@ -40,6 +39,7 @@ let record_persist_error ~where msg =
 ;;
 
 let create_store_on_binding workspace_binding posts_source_io comments_source_io sub_boards_source_io votes_source_io reactions_source_io deletion_source_io () =
+  let flusher_inbox_capacity = Env_config.Board.flusher_inbox_capacity_live () in
   { posts_source = Posts_unobserved
   ; posts_source_io
   ; comments_source = Comments_unobserved
@@ -72,7 +72,8 @@ let create_store_on_binding workspace_binding posts_source_io comments_source_io
   ; dirty_post_ids = Hashtbl.create 256
   ; dirty_comment_ids = Hashtbl.create 512
   ; last_flush = Time_compat.now ()
-  ; flusher_inbox = Eio.Stream.create (flusher_inbox_capacity_live ())
+  ; flusher_inbox = Eio.Stream.create flusher_inbox_capacity
+  ; flusher_inbox_capacity
   ; sub_boards = Hashtbl.create 64
   ; sub_boards_by_slug = Hashtbl.create 64
   ; posts_by_turn_ref = Hashtbl.create 256
@@ -552,7 +553,7 @@ let enqueue_scheduled_msg store scheduled =
 let enqueue_scheduled_msgs store scheduled =
   let scheduled_count = List.length scheduled in
   let inbox_len = Eio.Stream.length store.flusher_inbox in
-  let capacity = flusher_inbox_capacity_live () in
+  let capacity = store.flusher_inbox_capacity in
   if scheduled_count = 0
   then ()
   else if scheduled_count > capacity - inbox_len

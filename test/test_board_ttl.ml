@@ -469,9 +469,6 @@ let sweep_schedule_timestamps_for_test =
 
 let maybe_sweep_for_test = Masc_board_handlers.Board_core_persist.maybe_sweep
 
-let flusher_inbox_capacity_for_test =
-  Masc_board_handlers.Board_core_persist.flusher_inbox_capacity
-
 let flusher_schedule_dropped_count_for_test =
   Masc_board_handlers.Board_core_persist.flusher_schedule_dropped_count
 
@@ -527,7 +524,7 @@ let test_maybe_sweep_full_inbox_rolls_back_schedule () =
   let store = create_store
       ~base_path:(Env_config_core.base_path ()) () in
   reset_sweep_schedule_for_test store;
-  for _ = 1 to flusher_inbox_capacity_for_test do
+  for _ = 1 to store.flusher_inbox_capacity do
     Eio.Stream.add store.flusher_inbox Flush
   done;
   let dropped_before = flusher_schedule_dropped_count_for_test () in
@@ -546,8 +543,38 @@ let test_maybe_sweep_full_inbox_rolls_back_schedule () =
     flush_ts;
   Alcotest.(check int)
     "full inbox length unchanged"
-    flusher_inbox_capacity_for_test
+    store.flusher_inbox_capacity
     (Eio.Stream.length store.flusher_inbox)
+
+let test_maybe_sweep_keeps_store_capacity () =
+  let key = "MASC_BOARD_FLUSHER_INBOX_CAPACITY" in
+  let original = Sys.getenv_opt key in
+  Fun.protect
+    ~finally:(fun () ->
+      match original with
+      | Some value -> Unix.putenv key value
+      | None -> Unix.unsetenv key)
+  @@ fun () ->
+  let create capacity =
+    Unix.putenv key (string_of_int capacity);
+    let store = create_store ~base_path:(Env_config_core.base_path ()) () in
+    reset_sweep_schedule_for_test store;
+    Eio.Stream.add store.flusher_inbox Flush;
+    Eio.Stream.add store.flusher_inbox Flush;
+    store
+  in
+  let full = create 2 in
+  let room = create 4 in
+  let before = flusher_schedule_dropped_count_for_test () in
+  Eio.Fiber.first
+    (fun () -> maybe_sweep_for_test full)
+    (fun () -> Eio_unix.sleep 1.0; Alcotest.fail "blocked on the original full inbox");
+  Alcotest.(check int) "full store drops the whole batch" 2
+    (flusher_schedule_dropped_count_for_test () - before);
+  Unix.putenv key "2";
+  maybe_sweep_for_test room;
+  Alcotest.(check int) "larger store still accepts both messages" 4
+    (Eio.Stream.length room.flusher_inbox)
 
 let test_post_kind_direct_default () =
   let store = create_store
@@ -627,6 +654,8 @@ let () =
             (with_eio test_maybe_sweep_concurrent_schedules_once);
           Alcotest.test_case "maybe_sweep full inbox rolls back schedule" `Quick
             (with_eio test_maybe_sweep_full_inbox_rolls_back_schedule);
+          Alcotest.test_case "maybe_sweep uses each store's original capacity" `Quick
+            (with_eio test_maybe_sweep_keeps_store_capacity);
         ] );
       ( "sort_order_ssot",
         [

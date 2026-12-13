@@ -534,7 +534,15 @@ let all =
   ; shipped_setting
       ~range:(int_range ~min:0 ())
       ~effective:
-        (Reader (fun () -> display_int (Env_config_runtime.Server_gc.space_overhead ())))
+        (Reader
+           (fun () ->
+              (* The server defers to the OCaml runtime when this is set. *)
+              let applied =
+                match Sys.getenv_opt "OCAMLRUNPARAM" with
+                | Some _ -> (Gc.get ()).space_overhead
+                | None -> Env_config_runtime.Server_gc.space_overhead ()
+              in
+              display_int applied))
       ~env_name:(Env_setting.Int_knob.env_name Env_setting.Int_knob.Gc_space_overhead)
       ~toml_key:(Env_setting.Int_knob.toml_key Env_setting.Int_knob.Gc_space_overhead)
       ~value_kind:Integer
@@ -1249,6 +1257,7 @@ let all =
       ~category:Transport
       "SSE reconnects admitted inside one window; <= 0 disables the window limit"
   ; shipped_setting
+      ~range:(float_range ())
       ~effective:
         (Reader
            (fun () ->
@@ -1263,6 +1272,7 @@ let all =
       ~category:Transport
       "Minimum interval between SSE reconnects for one session; <= 0 disables the cooldown"
   ; shipped_setting
+      ~range:(float_range ())
       ~effective:
         (Reader
            (fun () ->
@@ -1275,16 +1285,14 @@ let all =
       ~category:Transport
       "Sliding window over which SSE reconnects are counted; <= 0 disables the window limit"
   ; shipped_setting
-      ~range:(int_range ~min:1 ())
-      ~effective:
-        (Reader
-           (fun () -> display_int (Env_setting.Int_knob.get Env_setting.Int_knob.Tcp_listen_backlog)))
+      ~range:(int_range ~min:Env_config_runtime.Transport.tcp_listen_backlog_min ())
+      ~effective:(Reader (fun () -> display_int (Env_config_runtime.Transport.tcp_listen_backlog ())))
       ~env_name:(Env_setting.Int_knob.env_name Env_setting.Int_knob.Tcp_listen_backlog)
       ~toml_key:(Env_setting.Int_knob.toml_key Env_setting.Int_knob.Tcp_listen_backlog)
       ~value_kind:Integer
-      ~consumers:[ "Http_server_eio.make_config" ]
+      ~consumers:[ "Env_config_runtime.Transport"; "Http_server_eio.make_config" ]
       ~category:Transport
-      "TCP listen backlog"
+      "TCP listen backlog, at least 1"
   ; shipped_setting
       ~range:(int_range ~min:1 ())
       ~effective:
@@ -1893,6 +1901,8 @@ let value_range_label = function
       "[%s, %s]"
       (Option.fold ~none:"-inf" ~some:string_of_int min_inclusive)
       (Option.fold ~none:"+inf" ~some:string_of_int max_inclusive)
+  | Float_range { min_inclusive = None; min_exclusive = None; max_inclusive = None } ->
+    "finite numbers"
   | Float_range { min_inclusive; min_exclusive; max_inclusive } ->
     let lower =
       match min_inclusive, min_exclusive with

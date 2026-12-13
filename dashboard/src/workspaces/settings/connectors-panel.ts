@@ -26,7 +26,7 @@ import { ROUTE, settingsConnectorsPath } from '../../routes/paths'
 import { useStreamRefresh } from '../provider-credentials/stream-refresh'
 import { DiscordConnectorSection } from './connector-discord-section'
 import { SimpleConnectorSection } from './connector-simple-section'
-import { SlackConnectorSection } from './connector-slack-section'
+import { isSlackDisabled, SlackConnectorSection } from './connector-slack-section'
 import {
   fetchGateConnectorsApi,
   fetchKeeperRosterNamesApi,
@@ -83,6 +83,9 @@ function summarizeConnectorTile(
   }
 
   if (row.connector_id === 'slack') {
+    if (isSlackDisabled(row)) {
+      return { id, displayName, tone: 'warn', meta: '설정에서 꺼짐', row }
+    }
     const keeperApps = row.gateway?.slackApps?.apps.filter((app) => app.kind === 'keeper') ?? []
     const connectedKeeperApps = keeperApps.filter((app) => app.phase === 'open' && app.connected)
     const bindingsUnreadable =

@@ -177,6 +177,23 @@ describe('parseGateConnectorsResponse', () => {
     ).toThrow(GateConnectorsSchemaDriftError)
   })
 
+  it('parses optional gateway.enabled for true, false, and omitted, and rejects non-boolean values', () => {
+    const { connectors } = parseGateConnectorsResponse({
+      connectors: [
+        { ...slackRow, enabled: true },
+        { ...slackRow, status: 'offline', connected: false, gateway_state: 'disconnected', enabled: false },
+        slackRow,
+        discordRow,
+      ],
+    })
+    expect(connectors[0]?.gateway?.enabled).toBe(true)
+    expect(connectors[1]?.gateway?.enabled).toBe(false)
+    expect(connectors[2]?.gateway?.enabled).toBeUndefined()
+    expect(connectors[3]?.gateway?.enabled).toBeUndefined()
+    expect(() =>
+      parseGateConnectorsResponse({ connectors: [{ ...slackRow, enabled: 'false' }] }),
+    ).toThrow(GateConnectorsSchemaDriftError)
+  })
   it.each([
     ['an unknown gateway_state', { ...discordRow, gateway_state: 'sleeping' }],
     ['a gateway block without bot_token_present', { ...slackRow, bot_token_present: undefined }],

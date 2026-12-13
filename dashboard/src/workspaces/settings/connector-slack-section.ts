@@ -30,7 +30,6 @@ import { pushShellToast } from '../../shell/shell-state'
 import { bindRequestBody, unbindRequestBody } from '../runtime/connector-bindings'
 import { formatIsoTime } from '../runtime/types'
 import { ConnectorPolicyEditor } from './connector-policy-editor'
-import { SlackModeVisual } from './connector-previews'
 import {
   useConnectorAudit,
   useConnectorNameDirectory,
@@ -126,10 +125,26 @@ function slackAppPhaseView(app: SlackAppRow): PhaseView {
   return SLACK_APP_PHASE_VIEW[app.phase]
 }
 
+const SLACK_DISABLED_LEGACY_ERROR = '[slack] enabled=false'
+
+export function isSlackDisabled(row: GateConnectorRow): boolean {
+  if (row.gateway?.enabled === false) return true
+  if (row.gateway?.enabled === true) return false
+  return row.status === 'offline' && row.error.includes(SLACK_DISABLED_LEGACY_ERROR)
+}
+
+function isRedundantSlackDisabledError(error: string): boolean {
+  const trimmed = error.trim()
+  return trimmed !== '' && trimmed.includes(SLACK_DISABLED_LEGACY_ERROR)
+}
+
 function slackConnectionSummary(
   row: GateConnectorRow,
   keeperApps: readonly SlackAppRow[],
 ): { readonly label: string; readonly tone: PillTone } {
+  if (isSlackDisabled(row)) {
+    return { label: '꺼짐 (설정에서 비활성화됨)', tone: 'warn' }
+  }
   const connectedDedicated = keeperApps.some((app) => app.phase === 'open' && app.connected)
   const bindingsUnreadable =
     row.bindings.kind === 'unreadable' || row.directMessages?.rows.kind === 'unreadable'
@@ -233,6 +248,11 @@ export function SlackConnectorSection({
 
   const [activeTab, setActiveTab] = useState<SlackSubTab>('apps')
   const [copyState, setCopyState] = useState<CopyState>('idle')
+  const [toggleBusy, setToggleBusy] = useState(false)
+  const [confirmDisableSlack, setConfirmDisableSlack] = useState(false)
+  const [toggleError, setToggleError] = useState<string | null>(null)
+
+  const slackDisabled = isSlackDisabled(row)
 
   // Dedicated app form & row action states
   const [appKeeper, setAppKeeper] = useState(normalizedPreselected)
@@ -301,6 +321,8 @@ export function SlackConnectorSection({
   const mountedRef = useRef(true)
   const inFlightRef = useRef(false)
   const mutationSeqRef = useRef(0)
+  const toggleBusyRef = useRef(false)
+  const toggleFlightRef = useRef(0)
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const lastEpochRef = useRef(epoch)
   const lastPreselectedRef = useRef(normalizedPreselected)
@@ -312,6 +334,8 @@ export function SlackConnectorSection({
       mountedRef.current = false
       mutationSeqRef.current += 1
       inFlightRef.current = false
+      toggleFlightRef.current += 1
+      toggleBusyRef.current = false
       if (copyTimerRef.current !== null) {
         clearTimeout(copyTimerRef.current)
         copyTimerRef.current = null
@@ -333,6 +357,11 @@ export function SlackConnectorSection({
       setBindKind('channel')
       setManualChannelInput(false)
     }
+    toggleFlightRef.current += 1
+    toggleBusyRef.current = false
+    setToggleBusy(false)
+    setConfirmDisableSlack(false)
+    setToggleError(null)
     setAppToken('')
     setBotToken('')
     setUnbindShared(true)
@@ -347,6 +376,12 @@ export function SlackConnectorSection({
     setUnbindingKey(null)
     setSharedFeedback(null)
   }, [canAdmin, epoch, normalizedPreselected])
+
+  // Clear stale confirmation/error UI when the connector's enabled state transitions externally.
+  useEffect(() => {
+    setConfirmDisableSlack(false)
+    setToggleError(null)
+  }, [slackDisabled])
 
   // Sync deep-link ?keeper=... when it changes without leaking entered tokens across targets.
   useEffect(() => {
@@ -423,6 +458,54 @@ export function SlackConnectorSection({
     })
   }
 
+  const handleSetSlackEnabled = async (nextEnabled: boolean) => {
+    if (!canAdmin || toggleBusyRef.current) return
+    const startEpoch = currentSessionEpoch()
+    const flightId = ++toggleFlightRef.current
+    toggleBusyRef.current = true
+    setToggleBusy(true)
+    setToggleError(null)
+    try {
+      const res = await apiMutate<{ readonly ok?: boolean; readonly error?: string }>(
+        'POST',
+        '/api/v1/gate/connector/slack/enabled',
+        { enabled: nextEnabled },
+      )
+      if (!mountedRef.current || !isEpochCurrent(startEpoch) || toggleFlightRef.current !== flightId) return
+      if (!res.ok) {
+        setToggleError(
+          nextEnabled
+            ? `Slack 켜기 실패: ${res.error.message}`
+            : `Slack 끄기 실패: ${res.error.message}`,
+        )
+        return
+      }
+      if (res.value && typeof res.value === 'object' && res.value.ok === false) {
+        const detail = typeof res.value.error === 'string' && res.value.error.trim()
+          ? res.value.error.trim()
+          : '서버가 요청을 완료하지 못했습니다.'
+        setToggleError(
+          nextEnabled
+            ? `Slack 켜기 실패: ${detail}`
+            : `Slack 끄기 실패: ${detail}`,
+        )
+        return
+      }
+      setConfirmDisableSlack(false)
+      setToggleError(null)
+      pushShellToast(
+        nextEnabled ? 'Slack 커넥터를 켜고 즉시 적용했습니다.' : 'Slack 커넥터를 껐습니다.',
+        'success',
+      )
+      onMutated()
+    } finally {
+      if (mountedRef.current && isEpochCurrent(startEpoch) && toggleFlightRef.current === flightId) {
+        toggleBusyRef.current = false
+        setToggleBusy(false)
+      }
+    }
+  }
+
   const anyBusy =
     appSubmitting
     || deletingKeeper !== null
@@ -447,7 +530,7 @@ export function SlackConnectorSection({
 
   const handleAppUpsert = async (ev: SyntheticEvent) => {
     ev.preventDefault()
-    if (!canAdmin || appBusy || inFlightRef.current) return
+    if (!canAdmin || appBusy || inFlightRef.current || slackDisabled) return
 
     const targetKeeper = effectiveAppKeeper.trim()
     const trimmedApp = appToken.trim()
@@ -727,12 +810,13 @@ export function SlackConnectorSection({
   else if (copyState === 'failed') copyButtonLabel = '복사 실패'
 
   let dedicatedCountBadge: string | null = null
-  if (activeDedicatedCount > 0) dedicatedCountBadge = `전용 봇 ${activeDedicatedCount}개 동작 중`
+  if (!slackDisabled && activeDedicatedCount > 0) dedicatedCountBadge = `전용 봇 ${activeDedicatedCount}개 동작 중`
   else if (keeperApps.length > 0) dedicatedCountBadge = `전용 봇 ${keeperApps.length}개 등록됨`
 
   const showChannelPicker = bindKind === 'channel' && channelDirectory.mappings.length > 0 && !manualChannelInput
-  const canSubmitApp = !appBusy && effectiveAppKeeper.trim() !== '' && appToken.trim() !== '' && botToken.trim() !== ''
+  const canSubmitApp = !slackDisabled && !appBusy && effectiveAppKeeper.trim() !== '' && appToken.trim() !== '' && botToken.trim() !== ''
   const canSubmitSharedBind = !sharedBusy && bindTargetId.trim() !== '' && effectiveBindKeeper.trim() !== ''
+  const showRawRowError = row.error.trim() !== '' && !(slackDisabled && isRedundantSlackDisabledError(row.error))
 
   const formatRemainingOverlap = (
     channels: readonly string[],
@@ -788,17 +872,99 @@ export function SlackConnectorSection({
               ? html`<span className="conn-muted mono">최근 연결 ${formatIsoTime(row.gateway.last_ready_at)}</span>`
               : null}
           </div>
-          <button
-            type="button"
-            className="btn-ghost btn-sm"
-            data-testid="slack-copy-manifest-btn"
-            onClick=${handleCopyManifest}
-          >
-            ${copyButtonLabel}
-          </button>
+          <div className="conn-row-actions">
+            <button
+              type="button"
+              className="btn-ghost btn-sm"
+              data-testid="slack-copy-manifest-btn"
+              onClick=${handleCopyManifest}
+            >
+              ${copyButtonLabel}
+            </button>
+            ${!slackDisabled && canAdmin && html`
+              <button
+                type="button"
+                className="btn-ghost btn-sm"
+                data-testid="slack-disable-btn"
+                aria-expanded=${confirmDisableSlack}
+                disabled=${toggleBusy}
+                onClick=${() => {
+                  setConfirmDisableSlack(true)
+                  setToggleError(null)
+                }}
+              >
+                Slack 끄기
+              </button>
+            `}
+          </div>
         </div>
 
-        ${row.error && html`
+        ${!slackDisabled && canAdmin && confirmDisableSlack && html`
+          <div className="conn-confirm-bar" role="region" aria-label="Slack 끄기 확인" data-testid="slack-disable-confirm-bar">
+            <span className="conn-confirm-text">
+              Slack 커넥터를 끄면 연결된 모든 Slack 봇이 즉시 중단됩니다.
+            </span>
+            <div className="conn-row-actions">
+              <button
+                type="button"
+                className="btn-danger btn-sm"
+                data-testid="slack-disable-confirm-btn"
+                disabled=${toggleBusy}
+                onClick=${() => void handleSetSlackEnabled(false)}
+              >
+                ${toggleBusy ? '끄는 중…' : '끄기 확인'}
+              </button>
+              <button
+                type="button"
+                className="btn-ghost btn-sm"
+                data-testid="slack-disable-cancel-btn"
+                disabled=${toggleBusy}
+                onClick=${() => {
+                  setConfirmDisableSlack(false)
+                  setToggleError(null)
+                }}
+              >
+                취소
+              </button>
+            </div>
+          </div>
+        `}
+
+        ${slackDisabled && html`
+          <div className="conn-disabled-callout" data-testid="slack-disabled-callout">
+            <div className="conn-disabled-callout-body">
+              <strong className="conn-disabled-callout-title">Slack 커넥터가 꺼져 있습니다</strong>
+              <p className="conn-disabled-callout-desc">
+                서버 설정(<code>[slack] enabled = false</code>)에서 Slack 연동이 꺼져 있어 전용 봇을 등록하거나 대화방을 연결할 수 없습니다. 아래 버튼으로 바로 켤 수 있으며 서버를 재시작할 필요는 없습니다.
+              </p>
+            </div>
+            ${canAdmin
+              ? html`
+                  <div className="conn-row-actions">
+                    <button
+                      type="button"
+                      className="btn-primary btn-sm"
+                      data-testid="slack-enable-btn"
+                      disabled=${toggleBusy}
+                      onClick=${() => void handleSetSlackEnabled(true)}
+                    >
+                      ${toggleBusy ? '켜는 중…' : 'Slack 커넥터 켜기 (즉시 적용)'}
+                    </button>
+                  </div>
+                `
+              : html`
+                  <p className="conn-muted" data-testid="slack-disabled-readonly-note">
+                    관리자가 이 화면 또는 Settings → 워크스페이스 설정에서 Slack 커넥터를 켤 수 있습니다.
+                  </p>
+                `}
+          </div>
+        `}
+
+        ${toggleError !== null && html`
+          <div role="alert" className="ap-error" data-testid="slack-toggle-error">${toggleError}</div>
+        `}
+
+        ${showRawRowError && html`
           <div role="alert" className="ap-error" data-testid="slack-connector-error">${row.error}</div>
         `}
 
@@ -892,7 +1058,9 @@ export function SlackConnectorSection({
 
         ${activeTab === 'apps' && html`
           <div style=${SUBTAB_STACK_STYLE} data-testid="slack-subtab-apps">
-            <${SlackModeVisual} mode="dedicated" />
+            <p className="conn-desc" data-testid="slack-mode-desc">
+              각 Keeper가 자기 이름의 별도 Slack 앱으로 활동하며 DM, 실시간 스트리밍, 파일, 버튼 승인을 지원합니다.
+            </p>
 
             ${slackApps?.folder_error && html`
               <div role="alert" className="ap-error" data-testid="slack-apps-folder-error">
@@ -1154,6 +1322,12 @@ export function SlackConnectorSection({
                   </div>
                 </div>
 
+                ${slackDisabled && html`
+                  <p className="conn-muted" data-testid="slack-app-disabled-note">
+                    위 1단계에서 Slack 커넥터를 먼저 켜면 전용 봇을 바로 등록할 수 있어요.
+                  </p>
+                `}
+
                 <div style=${FORM_SUBMIT_ROW_STYLE}>
                   <button
                     type="submit"
@@ -1171,7 +1345,9 @@ export function SlackConnectorSection({
 
         ${activeTab === 'shared' && html`
           <div style=${SUBTAB_STACK_STYLE} data-testid="slack-subtab-shared">
-            <${SlackModeVisual} mode="shared" />
+            <p className="conn-desc" data-testid="slack-mode-desc">
+              공용 Slack 앱 1개를 두고 채널이나 워크스페이스 DM마다 담당 Keeper를 연결하는 방식입니다.
+            </p>
 
             ${row.bindings.kind === 'unreadable' && html`
               <div role="alert" className="ap-error" data-testid="slack-bindings-unreadable">

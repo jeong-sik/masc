@@ -288,9 +288,16 @@ Counts use only the rows in this result. A notice tells you when the service
 reports another page or an incomplete search, even on an empty page. The viewer
 does not request further pages. Cards, tables and charts use the same masking
 rules as the original JSON viewer. Charts keep missing measurements
-distinct from zero. Images require PNG, JPEG, GIF or WebP data or a verified MASC
-attachment. A path, remote image URL or textual image description alone never
-triggers a download.
+distinct from zero. The viewer can show recorded PNG, JPEG, GIF and WebP
+data or a verified MASC attachment. Remote images never load automatically.
+
+**Jira** cards put the issue key and summary alongside status, priority,
+assignee and reporter. **Confluence** shows the space, last editor, version
+and excerpt when present. A title opens its source when the site is known.
+Choose **여기서 보기** for headings, lists, tables and links from the recorded
+body. Click a thumbnail to enlarge it. For an external photo, click initials
+marked with a camera or **이미지 불러오기** to contact the image host. Initials
+and file names remain available if the host denies access.
 
 **Native MCP images** also work for services without a dedicated view. As an
 administrator, expand a successful call in chat or open the inspector and look

@@ -9,6 +9,16 @@ import {
   type Registration, type Row, type Template,
 } from './connector-model'
 
+// Reuse the recorded-image decoder and byte ceiling for embedded document
+// artwork and avatars. A URL and a declared media type are not image bytes.
+export function inlineRaster(value: string): string | undefined {
+  if (!value.startsWith('data:image/')) return
+  const separator = value.indexOf(';base64,')
+  if (separator < 0) return
+  const mimeType = value.slice(5, separator)
+  return inlineImages([{ type: 'image', data: value.slice(separator + 8), mimeType }])?.images[0]?.src
+}
+
 export function matchesRasterHeader(mime: WorkspaceRasterMime, data: string) {
   switch (mime) {
     case 'image/png': return data.startsWith('\x89PNG\r\n\x1a\n') && data.slice(12, 16) === 'IHDR'

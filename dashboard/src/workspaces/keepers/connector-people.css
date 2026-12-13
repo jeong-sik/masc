@@ -1,0 +1,51 @@
+.cr-person, .cr-file-name, .cr-person > a, .cr-file-name > a, .cr-reveal {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+.cr-person, .cr-file-name { max-width: 100%; font-size: var(--fs-13); color: var(--fg-1); }
+.cr-person small, .cr-file small { font-size: var(--fs-12); color: var(--fg-2); }
+.cr-person bdi, .cr-file-name bdi { overflow-wrap: anywhere; min-width: 0; }
+.cr-person bdi { font-weight: 560; }
+.cr-person a, .cr-file-name a, .cr-reveal { color: var(--info-fg); }
+.cr-person a:hover, .cr-file-name a:hover { text-decoration: underline; }
+.cr-person svg, .cr-file svg { flex: none; }
+.cr-avatar {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  flex: none;
+  border-radius: 50%;
+  font: 680 11px/1 var(--font-sans, system-ui);
+  background: color-mix(in srgb, currentColor 13%, var(--bg-1));
+  color: var(--info-fg);
+  border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+  padding: 0;
+  object-fit: cover;
+}
+.cr-avatar[data-tint="1"] { color: light-dark(#7040ae, #cbb1ff); }
+.cr-avatar[data-tint="2"] { color: light-dark(#07695c, #57dbc2); }
+.cr-avatar[data-tint="3"] { color: light-dark(#9b3b66, #ffb5d2); }
+.cr-avatar[data-tint="4"] { color: light-dark(#995415, #ffc381); }
+button.cr-avatar, .cr-thumb, .cr-reveal { cursor: pointer; }
+.cr-avatar > svg { position: absolute; right: -2px; bottom: -1px; background: var(--bg-1); border-radius: 50%; }
+.cr-files { display: flex; gap: 8px; flex-wrap: wrap; align-items: flex-start; width: 100%; }
+.cr-file {
+  display: grid;
+  align-items: center;
+  gap: 6px;
+  max-width: min(100%, 16rem);
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-md);
+  padding: 6px;
+  background: var(--bg-1);
+}
+.cr-thumb { display: block; padding: 0; border: none; background: var(--bg-2); }
+.cr-thumb img { display: block; width: 100%; max-height: 8rem; object-fit: contain; border-radius: var(--radius-sm); }
+.cr-file[data-large="true"] { flex: 1 0 100%; max-width: 100%; }
+.cr-file[data-large="true"] img { max-height: 72dvh; }
+.cr-file-name { color: var(--fg-2); padding-inline: 3px; }
+.cr-reveal { min-height: 36px; padding: 4px 10px; background: var(--bg-2); justify-content: center; border-radius: var(--radius-sm); }

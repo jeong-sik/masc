@@ -1,6 +1,6 @@
 import { redactJsonValue } from '../../components/primitives/structured-payload'
 import { asRecord, asString } from '../../lib/json-coerce'
-import { parseUrl } from '../../lib/parse-url'
+import { atlassianTemplates } from './connector-atlassian'
 import {
   collection, date, hasError, isSheetCell, list, meta, nonnegativeInt, operations, serviceLink, single,
   type ConnectorItem, type ConnectorResult, type Row, type SheetResult, type Template,
@@ -17,13 +17,7 @@ export type { ConnectorResult } from './connector-model'
 
 const templates = new Map<string, Template>([
   ...operations('googlesheets', ['get_values'], '범위 조회', sheet),
-  ...operations('atlassian', ['searchConfluenceUsingCql', 'searchConfluence'], 'Confluence 검색', collection('results', page)),
-  ...operations('atlassian', ['getConfluencePage'], 'Confluence 페이지', single(page)),
-  ...operations('atlassian', ['getConfluenceContent'], 'Confluence 콘텐츠', single(page)),
-  ...operations('atlassian', ['searchJiraIssuesUsingJql'], 'Jira 검색', jiraSearch),
-  ...operations('atlassian', ['getJiraIssue'], 'Jira 이슈', single(issue)),
-  ...operations('atlassian', ['search'], 'Rovo 검색', collection('results', reference)),
-  ...operations('atlassian', ['fetch'], 'Rovo 조회', single(reference)),
+  ...atlassianTemplates,
   ...operations('github', ['search_issues'], '이슈 검색', githubSearch(githubIssue)),
   ...operations('github', ['list_issues'], '이슈 목록', collection('items', githubIssue)),
   ...operations('github', ['issue_read'], '이슈 조회', single(githubIssue)),
@@ -52,118 +46,6 @@ function sheet(_: unknown, envelope: Row | null): SheetResult | null {
     || (envelope?.majorDimension !== undefined && envelope.majorDimension !== 'ROWS')
     || !rows.every(row => Array.isArray(row) && row.every(isSheetCell))) return null
   return { kind: 'sheet', range, rows }
-}
-
-function atlassian(raw: unknown) {
-  return serviceLink(raw, '.atlassian.net', 'www.atlassian.com')
-}
-
-function pageLink(targets: unknown[], bases: unknown[]): string | null {
-  let root: URL | undefined
-  for (const input of bases) {
-    if (input == null) continue
-    const site = atlassian(input)
-    if (!site) return null
-    const base = new URL(site)
-    if (base.pathname.startsWith('//') || (root && root.origin !== base.origin)) return null
-    root ??= base
-  }
-  for (const input of targets) {
-    const target = asString(input)
-    if (!target) continue
-    if (!target.startsWith('/')) {
-      const web = atlassian(target)
-      return web && (!root || new URL(web).origin === root.origin) ? web : null
-    }
-    if (!root) continue
-    if (target.startsWith('//') || target.includes('\\')) return null
-    const path = target.startsWith('/wiki/') ? target : root.pathname.replace(/\/$/, '') + target
-    const url = parseUrl(path, root.href)
-    return url?.origin === root.origin ? atlassian(url.href) : null
-  }
-  return null
-}
-
-function page(row: Row, envelope: Row | null): ConnectorItem | null {
-  const doc = asRecord(row.content) ?? row
-  const title = asString(doc.title) ?? asString(row.title)
-  const links = asRecord(doc._links)
-  const parent = asRecord(row._links)
-  const href = pageLink([links?.webui, parent?.webui, row.webUrl, row.url],
-    [links?.base, parent?.base, asRecord(envelope?._links)?.base])
-  if (!title || !(asString(doc.id) || asString(row.url) || asString(links?.webui) || href)) return null
-  const body = asRecord(doc.body)
-  if (hasError(doc) || hasError(body)) return null
-  const bodyText = asString(doc.body)
-    ?? (body?.representation === 'markdown' || body?.format === 'markdown' ? asString(body.value) : undefined)
-  const snippet = asString(row.excerpt)?.replaceAll('@@@hl@@@', '').replaceAll('@@@endhl@@@', '')
-  const summary = asString(asRecord(doc.summary)?.excerpt)
-  const metadata = asRecord(doc.metadata)
-  const version = asRecord(doc.version) ?? asRecord(metadata?.version)
-  const space = asRecord(doc.space)
-  const author = asRecord(version?.by) ?? asRecord(version?.author) ?? asRecord(doc.author) ?? asRecord(asRecord(doc.history)?.createdBy)
-  return {
-    kind: 'page', title, href,
-    metadata: meta({
-      space: space?.name ?? asRecord(row.resultGlobalContainer)?.title ?? space?.key,
-      author: author?.displayName ?? asString(doc.author),
-      words: nonnegativeInt(asRecord(doc.summary)?.wordCount), sections: nonnegativeInt(asRecord(doc.summary)?.sectionCount),
-      views: nonnegativeInt(metadata?.totalViews),
-      updated: date(row.lastModified ?? version?.when ?? version?.createdAt ?? doc.createdAt),
-      version: nonnegativeInt(version?.number),
-    }),
-    excerpt: snippet ?? summary ?? bodyText ?? asString(doc.description), bodyText,
-    textLabel: bodyText ? '문서 본문' : snippet ? '검색 발췌' : summary ? '문서 요약' : '설명',
-  }
-}
-
-function jiraLink(row: Row, key: string): string | null {
-  const direct = atlassian(row.webUrl) ?? atlassian(row.url)
-  if (direct) return direct
-  const self = atlassian(row.self)
-  if (!self) return null
-  try {
-    return new URL('/browse/' + encodeURIComponent(key), self).href
-  } catch {
-    // JSON can carry an unpaired surrogate that cannot be URI-encoded.
-    return null
-  }
-}
-
-function jiraSearch(value: unknown, envelope: Row | null) {
-  const issues = envelope?.issues
-  const group = asRecord(issues)
-  if (hasError(group)) return null
-  return list(Array.isArray(value) ? value : group?.nodes ?? issues, issue)
-}
-
-function issue(row: Row): ConnectorItem | null {
-  const fields = asRecord(row.fields) ?? row
-  if (hasError(fields)) return null
-  const key = asString(row.key)
-  const summary = asString(fields.summary)
-  if (!key || !summary) return null
-  return {
-    kind: 'issue', title: key + ' · ' + summary,
-    href: jiraLink(row, key),
-    metadata: meta({
-      project: asRecord(fields.project)?.name, status: asRecord(fields.status)?.name ?? fields.status,
-      assignee: asRecord(fields.assignee)?.displayName, updated: date(fields.updated),
-      priority: asRecord(fields.priority)?.name, type: asRecord(fields.issuetype)?.name,
-    }),
-    excerpt: asString(fields.description),
-  }
-}
-
-function reference(row: Row): ConnectorItem | null {
-  const title = asString(row.title)
-  const href = atlassian(row.url)
-  if (!title || !href) return null
-  const metadata = asRecord(row.metadata)
-  return {
-    kind: 'reference', title, href, metadata: meta({ type: row.type, author: metadata?.author, updated: date(metadata?.updatedAt) }),
-    excerpt: asString(row.text) ?? asString(row.excerpt),
-  }
 }
 
 function githubSearch(decode: typeof githubIssue): Template['decode'] {
@@ -307,7 +189,7 @@ function pageInfo(service: Template['service'], row: Row | null) {
   return more || incomplete ? { more, incomplete } : undefined
 }
 
-export function connectorResult(name: string, content: string): ConnectorResult | null {
+export function connectorResult(name: string, content: string, input?: unknown): ConnectorResult | null {
   const template = connectorTemplate(name)
   if (!template) return null
   const projected = projectedValue(content)
@@ -333,7 +215,7 @@ export function connectorResult(name: string, content: string): ConnectorResult 
   } catch {
     return null
   }
-  const view = template.decode(masked, asRecord(masked))
+  const view = template.decode(masked, asRecord(masked), input)
   if (!view) return null
   const page = view.kind === 'list' && (view.page ?? pageInfo(template.service, envelope))
   return { service: template.service, operation: template.operation, ...view, ...(page && { page }) }

@@ -233,8 +233,8 @@ export function KeeperToolCallInspector(props: KeeperToolCallInspectorProps) {
   }, [hydratedLoaded, completeOutput, effectiveOutput, showPreview, entry.output])
   const allowCards = canInspectResult && entry.record_kind === 'tool_call' && outcomeTone === 'ok'
     && completeOutput && (hydratedLoaded || (!timelineRead && !executionId))
-  const cards = useMemo(() => allowCards ? connectorResult(entry.tool, effectiveOutput) : null,
-    [allowCards, entry.tool, effectiveOutput])
+  const cards = useMemo(() => allowCards ? connectorResult(entry.tool, effectiveOutput, entry.input) : null,
+    [allowCards, entry.tool, effectiveOutput, entry.input])
   const gallery = allowCards && canAccessAdmin(session) && !resultState?.isError
     ? imagesForExecution(resultState?.gallery, keeperName, executionId, sessionEpoch.value)
     : undefined

@@ -31,7 +31,7 @@ export const columnNames = {
   path: '파일', code: '코드', model: '모델', host: '호스트', screen: '크기 (px)',
   words: '단어 수', views: '조회 수', sections: '섹션', messages: '대화 메일 수', attachments: '첨부 파일',
   editor: '마지막 편집자', access: '접근', organizer: '주최자', guests: '참석 대상',
-  priority: '우선순위', version: '버전', comments: '댓글', replies: '답글', files: '파일 수',
+  reporter: '보고자', priority: '우선순위', version: '버전', comments: '댓글', replies: '답글', files: '파일 수',
   head: '변경 브랜치', base: '대상 브랜치', added: '추가', deleted: '삭제', labels: '라벨',
   sender: '보낸 사람', recipient: '받는 사람', size: '크기', start: '시작', end: '종료', endExclusive: '종료일(미포함)', location: '위치',
 }
@@ -61,6 +61,23 @@ type ItemPreview =
   | { readonly kind: 'timeline'; readonly end: number; readonly clips: readonly Clip[] }
   | { readonly kind: 'code'; readonly source: string }
 
+export interface ConnectorPerson {
+  readonly field: 'assignee' | 'reporter' | 'author' | 'editor' | 'owner' | 'sender'
+  readonly name: string
+  readonly avatar?: string
+  readonly href?: string
+}
+
+export interface ConnectorFile {
+  readonly name: string
+  readonly href?: string
+  readonly thumbnail?: string
+}
+
+export type ConnectorBody =
+  | { readonly format: 'markdown' | 'html'; readonly text: string }
+  | { readonly format: 'adf'; readonly content: readonly unknown[] }
+
 export interface ConnectorItem {
   readonly kind: ResultKind
   readonly title: string
@@ -71,6 +88,13 @@ export interface ConnectorItem {
   readonly textLabel?: string
   readonly timestamp?: string
   readonly preview?: ItemPreview
+  readonly people?: readonly ConnectorPerson[]
+  readonly files?: readonly ConnectorFile[]
+  readonly body?: ConnectorBody
+  readonly tags?: readonly string[]
+  readonly statusCategory?: string
+  readonly titleEmoji?: string
+  readonly parentTitle?: string
 }
 
 export type SheetCell = string | number | boolean | null
@@ -130,7 +154,7 @@ export type Presentation = SheetResult | ListResult | DocumentResult | MetricsRe
 export interface Template {
   readonly service: Service
   readonly operation: string
-  readonly decode: (value: unknown, envelope: Row | null) => Presentation | null
+  readonly decode: (value: unknown, envelope: Row | null, input?: unknown) => Presentation | null
 }
 export type ConnectorResult = Pick<Template, 'service' | 'operation'> & Presentation
 export type Registration = readonly [string, Template]

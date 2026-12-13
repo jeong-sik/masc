@@ -133,9 +133,15 @@ export function isSlackDisabled(row: GateConnectorRow): boolean {
   return row.status === 'offline' && row.error.includes(SLACK_DISABLED_LEGACY_ERROR)
 }
 
-function isRedundantSlackDisabledError(error: string): boolean {
+function visibleSlackRowError(error: string, slackDisabled: boolean): string {
   const trimmed = error.trim()
-  return trimmed !== '' && trimmed.includes(SLACK_DISABLED_LEGACY_ERROR)
+  if (!trimmed) return ''
+  if (!slackDisabled) return trimmed
+  return trimmed
+    .split(';')
+    .map((part) => part.trim())
+    .filter((part) => part !== '' && !part.includes(SLACK_DISABLED_LEGACY_ERROR))
+    .join('; ')
 }
 
 function slackConnectionSummary(
@@ -816,7 +822,7 @@ export function SlackConnectorSection({
   const showChannelPicker = bindKind === 'channel' && channelDirectory.mappings.length > 0 && !manualChannelInput
   const canSubmitApp = !slackDisabled && !appBusy && effectiveAppKeeper.trim() !== '' && appToken.trim() !== '' && botToken.trim() !== ''
   const canSubmitSharedBind = !sharedBusy && bindTargetId.trim() !== '' && effectiveBindKeeper.trim() !== ''
-  const showRawRowError = row.error.trim() !== '' && !(slackDisabled && isRedundantSlackDisabledError(row.error))
+  const rawRowErrorText = visibleSlackRowError(row.error, slackDisabled)
 
   const formatRemainingOverlap = (
     channels: readonly string[],
@@ -964,8 +970,8 @@ export function SlackConnectorSection({
           <div role="alert" className="ap-error" data-testid="slack-toggle-error">${toggleError}</div>
         `}
 
-        ${showRawRowError && html`
-          <div role="alert" className="ap-error" data-testid="slack-connector-error">${row.error}</div>
+        ${rawRowErrorText !== '' && html`
+          <div role="alert" className="ap-error" data-testid="slack-connector-error">${rawRowErrorText}</div>
         `}
 
         <details className="ap-disclosure" data-testid="slack-setup-guide">

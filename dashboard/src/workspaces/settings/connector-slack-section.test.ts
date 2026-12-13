@@ -975,7 +975,7 @@ describe('SlackConnectorSection', () => {
     ])
     expect(mockPushShellToast).toHaveBeenCalledWith('Slack 커넥터를 켜고 즉시 적용했습니다.', 'success')
 
-    // Non-redundant errors are still surfaced even while disabled.
+    // Non-redundant errors are still surfaced even while disabled, including compound errors joined with "; ".
     view.rerender(
       html`
         <${SlackConnectorSection}
@@ -988,6 +988,23 @@ describe('SlackConnectorSection', () => {
       `,
     )
     expect(view.getByTestId('slack-connector-error').textContent).toContain('invalid [slack] table in runtime.toml')
+
+    view.rerender(
+      html`
+        <${SlackConnectorSection}
+          row=${{
+            ...disabledRow,
+            error: 'binding store unreadable; Slack connector disabled by [slack] enabled=false',
+          }}
+          canAdmin=${true}
+          keeperNames=${['alpha']}
+          refreshNonce=${0}
+          onMutated=${onMutated}
+        />
+      `,
+    )
+    const compoundError = view.getByTestId('slack-connector-error')
+    expect(compoundError.textContent?.trim()).toBe('binding store unreadable')
 
     // Non-admin sees read-only note and no toggle buttons when disabled.
     view.rerender(

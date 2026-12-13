@@ -1,0 +1,8 @@
+(include_subdirs no)
+
+(library
+ (name masc_dashboard_rocq)
+ (public_name masc.dashboard_rocq)
+ (wrapped false)
+ (flags (:standard -w +4 -w +33 -w +37))
+ (libraries masc.fs_compat masc.time_codec masc.time_compat masc.agent_core.digest unix yojson))

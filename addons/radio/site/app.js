@@ -676,7 +676,7 @@
   }
 
   function renderOnAir(data, forceResync, skipPlayerSync) {
-    if (!skipPlayerSync && !forceResync && window.RadioPlayer
+    if (!skipPlayerSync && window.RadioPlayer
         && typeof window.RadioPlayer.shouldDefer === "function"
         && window.RadioPlayer.shouldDefer(data)) {
       window.RadioPlayer.sync(data, 0);

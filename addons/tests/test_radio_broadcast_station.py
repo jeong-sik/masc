@@ -2850,6 +2850,43 @@ vm.runInNewContext(PLAYER_JS, sandbox);
             )
             self.assertEqual(proc.returncode, 0, msg=f"Async resume test failed:\n{proc.stdout}\n{proc.stderr}")
 
+    async def test_fallback_does_not_persist_a_different_recording(self):
+        original = self.store.upsert_track(
+            track_id="apple:1234000011", source=TrackSource.APPLE_MUSIC,
+            artist="Daylight", title="Original Song", seconds=200,
+        )
+        searcher = TrackSearcher(self.store, yt_dlp="unused", allow_youtube=True, allow_live_network=True)
+        rejected = [
+            ("Daylight", "Other Song", 198),
+            ("Daylight", "Original Song", 895),
+            ("Other", "Original Song (cover)", 200),
+            ("Daylight", "Original Song (cover)", 200),
+            ("Daylight", "Original Song Part Two", 202),
+        ]
+        candidates = []
+        for index, (artist, title, seconds) in enumerate(rejected, 1):
+            candidate = {"id": str(index) * 11, "artist": artist, "title": title, "seconds": seconds}
+            candidates.append(candidate)
+            with self.subTest(candidate=candidate):
+                self.assertIsNone(TrackSearcher._pick_fallback_candidate(
+                    [candidate], original["artist"], original["title"], original["seconds"],
+                ))
+        # Neither a catalog match on a prefix nor the best of several wrong
+        # search hits should change what future listeners will hear.
+        self.store.upsert_track(
+            track_id="55555555555", source=TrackSource.YOUTUBE, artist="Daylight",
+            title="Original Song Part Two", seconds=202,
+        )
+        with patch.object(searcher, "_fetch_youtube_candidates_sync", return_value=candidates):
+            self.assertIsNone(await searcher.resolve_fallback_video(original))
+        self.assertIsNone(self.store.get_track(original["id"])["fallback_video"])
+        self.assertIsNone(original.get("fallback_video"))
+        candidates.append({"id": "66666666666", "artist": "Daylight",
+                           "title": "Original Song (Official Audio)", "seconds": 203})
+        self.assertEqual(TrackSearcher._pick_fallback_candidate(
+            candidates, original["artist"], original["title"], original["seconds"],
+        ), "66666666666")
+
     async def test_fallback_video_migration_resolution_and_air_integration(self):
         import sqlite3
         from models import public_track
@@ -3141,7 +3178,9 @@ vm.runInNewContext(PLAYER_JS, sandbox);
   P.sync({
     state: "live",
     channel: { id: "main" },
-    playing: { id: "seg-v1", kind: "voice", elapsed: 4.5, audio_url: "/voice/voice_retune01.mp3" },
+    playing: { id: "seg-v1", kind: "voice", duration: 25, remaining: 20.5, elapsed: 4.5,
+               audio_url: "/voice/voice_retune01.mp3" },
+    up_next: [{ id: "seg-am-1", kind: "track" }],
   }, 0);
   await new Promise((r) => setTimeout(r, 25));
   assert.strictEqual(voiceFetches.length, 1, "initial suspended fetch should happen once");
@@ -3165,12 +3204,13 @@ vm.runInNewContext(PLAYER_JS, sandbox);
     state: "live",
     channel: { id: "main" },
     playing: {
-      id: "seg-am-1", kind: "track", elapsed: 0.2,
+      id: "seg-am-1", kind: "track", duration: 180, elapsed: 0.2, remaining: 179.8,
       track: { source: "apple_music", apple_song: "1820264341", fallback_video: "dQw4w9WgXcQ" },
     },
   };
   assert.strictEqual(P.shouldDefer(amPayload), true, "shouldDefer must report true while DJ tail finishes");
   P.sync(amPayload, 0);
+  P.sync(amPayload, 0, { force: true }); // A recovered poll must not truncate the pending outro.
   await new Promise((r) => setTimeout(r, 20));
   assert.strictEqual(v1.src.stopped, undefined, "voice must NOT be interrupted while finishing last 2s");
   assert.strictEqual(ytLoads.length, ytLoadsBefore, "next track must wait for DJ tail to finish");
@@ -3228,6 +3268,44 @@ vm.runInNewContext(PLAYER_JS, sandbox);
   }, 0);
   await new Promise((r) => setTimeout(r, 20));
   assert.strictEqual(soloistPosts.length, 1, "local host channel must keep using Spotify Soloist 2.0");
+
+  const apple = (id, remaining = 180) => ({
+    state: "live", channel: { id: "main" },
+    playing: { id, kind: "track", duration: 180, elapsed: 180 - remaining, remaining,
+               track: { source: "apple_music", apple_song: id, fallback_video: id.repeat(11) } },
+  });
+  const events = ytPlayers[0].opts.events;
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+  P.sync(apple("1"));
+  await settle();
+  events.onError({ data: 5 });
+  P.sync(apple("1"));
+  await settle();
+  events.onStateChange({ data: 1 });
+  P.sync(apple("2"));
+  await settle();
+  events.onError({ data: 150, target: { getVideoData: () => ({ video_id: "1".repeat(11) }) } });
+  assert.equal(els["embed-stage"].hidden, true, "ignore an error for the previous video");
+  events.onError({ data: 5 });
+  const beforeRetry = ytLoads.length;
+  P.sync(apple("2"));
+  await settle();
+  assert.equal(ytLoads.length, beforeRetry + 1, "B has its own retry after A");
+  assert.equal(ytLoads.at(-1).videoId, "2".repeat(11));
+  assert.equal(els["embed-stage"].hidden, true);
+
+  P.sync(apple("3", 0.1));
+  await settle();
+  fakeClock += 0.2;
+  events.onError({ data: 150 });
+  await settle();
+  assert.equal(els["embed-stage"].hidden, true, "an expired song cannot start an autoplay embed");
+
+  const beforeExpired = ytLoads.length;
+  P.sync(apple("4", 0.1), 2.5, { force: true });
+  await settle();
+  assert.equal(ytLoads.length, beforeExpired, "do not start the track after its slot ends");
+  P.stop();
 })().then(() => console.log("FALLBACK_AND_VOICE_OK")).catch((err) => { console.error(err); process.exit(1); });
 """
         proc = subprocess.run(

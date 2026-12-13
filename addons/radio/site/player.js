@@ -170,8 +170,8 @@
     return Boolean(capabilities.apple_music && mkInstance && mkInstance.isAuthorized);
   }
 
-  function remainingVoiceTailSec(onAir, force) {
-    if (force || !tuned || !onAir || onAir.state !== "live") return null;
+  function remainingVoiceTailSec(onAir) {
+    if (!tuned || !onAir || onAir.state !== "live") return null;
     const seg = onAir.playing || null;
     if (!seg || seg.kind !== "track" || seg.id === activeSegId) return null;
     if (!voiceSource || (activeKind !== "voice" && activeKind !== "spot")) return null;
@@ -184,15 +184,40 @@
     return (remSpeech > 0.15 && remSpeech <= 6.5) ? remSpeech : null;
   }
 
+  function expiredTrack(seg, drift) {
+    if (!seg || seg.kind !== "track") return false;
+    if (Number.isFinite(seg.remaining)) return drift >= seg.remaining;
+    return Number.isFinite(seg.duration) && (Number(seg.elapsed) || 0) + drift >= seg.duration;
+  }
+
+  // Re-enter the normal provider selection with the latest poll and clock.
+  // A failed video must not restart a previous song or inherit stale offsets.
+  function useOriginalTrack(mySeq) {
+    const fallback = activeFallbackMeta;
+    const seg = lastSyncOnAir?.playing;
+    if (!tuned || mySeq !== seq || !fallback || seg?.id !== fallback.segId) return;
+    activeFallbackMeta = null;
+    const drift = (performance.now() - lastSyncAt) / 1000 + lastSyncExtraDrift;
+    if (expiredTrack(seg, drift)) return;
+    markFallbackVideoFailed(fallback.videoId);
+    window.RadioPlayer.sync(lastSyncOnAir, drift, { force: true });
+  }
+
   function flushPendingAfterVoice(expectedSeq) {
     const p = pendingAfterVoice;
     clearPendingAfterVoice();
     if (!p || !tuned) return false;
     if (expectedSeq !== undefined && expectedSeq !== seq) return false;
     const extra = p.extraDrift + Math.max(0, (performance.now() - p.receivedAt) / 1000);
+    if (expiredTrack(p.onAir.playing, extra)) {
+      if (typeof onTrackEndedCb === "function") onTrackEndedCb();
+      return true;
+    }
     if (typeof onPendingFlushedCb === "function") {
       try { onPendingFlushedCb(p.onAir, extra); } catch (_) {}
     }
+    // The timeout may run while Web Audio's clock is suspended.
+    stopVoice();
     window.RadioPlayer.sync(p.onAir, extra, { force: true });
     return true;
   }
@@ -612,6 +637,14 @@
             }
           },
           onError: (ev) => {
+            if (settled && p !== ytPlayer) return;
+            // Some API events identify the previous video on the same player.
+            if (activeFallbackMeta && ev?.target?.getVideoData) {
+              try {
+                const id = ev.target.getVideoData()?.video_id;
+                if (id && id !== activeFallbackMeta.videoId) return;
+              } catch (_) {}
+            }
             ytPlaying = false;
             if (ytBlockTimer) {
               window.clearTimeout(ytBlockTimer);
@@ -626,30 +659,16 @@
               return;
             }
             if (tuned && activeSource === "youtube" && activeSegId) {
-              const errCode = ev && typeof ev.data === "number" ? ev.data : null;
-              const fbMeta = activeFallbackMeta;
-              if (fbMeta && (errCode === 101 || errCode === 150 || ytRetryCount >= 1)) {
-                activeFallbackMeta = null;
-                markFallbackVideoFailed(fbMeta.videoId);
-                const mySeq = seq;
-                const fallbackClock = playbackClock(lastSyncOnAir.playing);
-                if (fbMeta.kind === "spotify" && fbMeta.spId) {
-                  activeSource = "spotify";
-                  activeDeckKey = `sp:${fbMeta.spId}`;
-                  playSpotify(fbMeta.spId, fallbackClock, mySeq, `seg:${fbMeta.segId}`);
-                  return;
-                }
-                if (fbMeta.kind === "apple_music" && fbMeta.apId) {
-                  activeSource = "apple_music";
-                  activeDeckKey = `am:${fbMeta.apId}`;
-                  playAppleMusic(fbMeta.apId, fallbackClock, mySeq);
-                  return;
-                }
-              }
               const failedSegId = activeSegId;
               if (ytRetrySegId !== failedSegId) {
                 ytRetrySegId = failedSegId;
                 ytRetryCount = 0;
+              }
+              const errCode = ev && typeof ev.data === "number" ? ev.data : null;
+              const fbMeta = activeFallbackMeta;
+              if (fbMeta && (errCode === 101 || errCode === 150 || ytRetryCount >= 1)) {
+                useOriginalTrack(seq);
+                return;
               }
               if (ytRetryCount < 1) {
                 ytRetryCount += 1;
@@ -1415,8 +1434,8 @@
     setOnPendingFlushed(fn) {
       onPendingFlushedCb = typeof fn === "function" ? fn : null;
     },
-    shouldDefer(onAir, opts) {
-      return remainingVoiceTailSec(onAir, Boolean(opts && opts.force)) !== null;
+    shouldDefer(onAir) {
+      return remainingVoiceTailSec(onAir) !== null;
     },
     setCapabilities(caps) {
       if (caps && typeof caps === "object") {
@@ -1654,6 +1673,12 @@
         return;
       }
 
+      if (expiredTrack(seg, lastSyncExtraDrift)) {
+        // A forced resync may use a stale response while the next poll is pending.
+        if (activeSegId === seg.id) stopTrackDecks();
+        return;
+      }
+
       const desiredDeckKey = segHasVoice ? `voice:${seg.audio_url}`
         : directUrl ? `direct:${directUrl}`
         : segHasYouTube ? `yt:${tr.video}`
@@ -1669,7 +1694,7 @@
 
       // Tail-safe handover: if DJ voice ment is finishing its last few seconds of catch-up speech,
       // let the final words complete before switching into the next music track.
-      const remSpeech = remainingVoiceTailSec(onAir, force);
+      const remSpeech = remainingVoiceTailSec(onAir);
       if (remSpeech !== null) {
         pendingAfterVoice = {
           onAir,
@@ -1718,33 +1743,13 @@
       } else if (segHasYouTube) {
         activeSource = "youtube";
         playYouTube(tr.video, clock, mySeq).catch(clearOnError);
-      } else if (useSpotifyFallbackYt) {
+      } else if (useSpotifyFallbackYt || useAppleFallbackYt) {
         activeSource = "youtube";
-        activeFallbackMeta = { kind: "spotify", spId, segId: seg.id, videoId: fallbackYt };
-        playYouTube(fallbackYt, clock, mySeq).catch(() => {
-          if (mySeq === seq && tuned) {
-            activeFallbackMeta = null;
-            markFallbackVideoFailed(fallbackYt);
-            activeSource = "spotify";
-            activeDeckKey = `sp:${spId}`;
-            playSpotify(spId, clock, mySeq, `seg:${seg.id}`);
-          }
-        });
+        activeFallbackMeta = { segId: seg.id, videoId: fallbackYt };
+        playYouTube(fallbackYt, clock, mySeq).catch(() => useOriginalTrack(mySeq));
       } else if (spId) {
         activeSource = "spotify";
         playSpotify(spId, clock, mySeq, `seg:${seg.id}`);
-      } else if (useAppleFallbackYt) {
-        activeSource = "youtube";
-        activeFallbackMeta = { kind: "apple_music", apId, segId: seg.id, videoId: fallbackYt };
-        playYouTube(fallbackYt, clock, mySeq).catch(() => {
-          if (mySeq === seq && tuned) {
-            activeFallbackMeta = null;
-            markFallbackVideoFailed(fallbackYt);
-            activeSource = "apple_music";
-            activeDeckKey = `am:${apId}`;
-            playAppleMusic(apId, clock, mySeq);
-          }
-        });
       } else if (apId) {
         activeSource = "apple_music";
         playAppleMusic(apId, clock, mySeq);

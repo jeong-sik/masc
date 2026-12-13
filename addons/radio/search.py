@@ -895,56 +895,31 @@ class TrackSearcher:
             return None
         title_norm = normalize_text(title)
         artist_norm = normalize_text(artist)
-        orig_low = f"{artist} {title}".casefold()
-        noise_words = (
-            "reaction", "review", "interview", "1 hour", "10 hours",
-            "slowed", "sped up", "nightcore", "karaoke", "instrumental",
-            "piano cover", "guitar cover", "dance practice", "teaser",
-        )
-        tol = max(45, int(target_seconds * 0.35)) if target_seconds > 0 else 180
-
-        def _score(cand: dict) -> tuple | None:
-            vid = video_id(cand.get("id") or "")
-            if not vid:
-                return None
-            sec = int(cand.get("seconds") or 0)
-            if not (MIN_TRACK_SECONDS <= sec <= MAX_TRACK_SECONDS):
-                return None
-            raw = f"{cand.get('artist', '')} {cand.get('title', '')}"
-            raw_low = raw.casefold()
-            if any(w in raw_low and w not in orig_low for w in noise_words):
-                return None
-            cand_norm = normalize_text(raw)
-            title_hit = bool(title_norm) and title_norm in cand_norm
-            artist_hit = bool(artist_norm) and artist_norm in cand_norm
-            # Require at least partial token overlap with title or artist
-            if not (title_hit or artist_hit):
-                tokens = [normalize_text(tok) for tok in f"{artist} {title}".split() if len(normalize_text(tok)) >= 2]
-                if tokens and not any(tok in cand_norm for tok in tokens):
-                    return None
-            diff = abs(sec - target_seconds) if target_seconds > 0 else abs(sec - 240)
-            within_tol = diff <= tol
-            is_topic, is_official = _is_official_channel(cand.get("channel") or "")
-            is_verified = bool(cand.get("channel_is_verified"))
-            return (
-                not within_tol,
-                not (title_hit and artist_hit),
-                not title_hit,
-                not is_topic,
-                not is_verified,
-                not is_official,
-                diff,
-            )
-
-        ranked: list[tuple[tuple, str]] = []
-        for cand in candidates:
-            sc = _score(cand)
-            if sc is not None:
-                ranked.append((sc, cand["id"]))
-        if not ranked:
+        if not title_norm or not artist_norm:
             return None
-        ranked.sort(key=lambda pair: pair[0])
-        return ranked[0][1]
+
+        # A fallback replaces a specific recording and is stored across restarts.
+        # Only strip presentation labels. A different version is a different song.
+        labels = ("audio", "officialaudio", "officialvideo", "officialmusicvideo", "lyricvideo", "lyrics")
+        accepted_titles = {title_norm, *(title_norm + label for label in labels)}
+        tolerance = max(45, int(target_seconds * 0.35))
+        ranked = []
+        for candidate in candidates:
+            vid = video_id(candidate.get("id") or "")
+            seconds = int(candidate.get("seconds") or 0)
+            if not vid or not MIN_TRACK_SECONDS <= seconds <= MAX_TRACK_SECONDS:
+                continue
+            difference = abs(seconds - target_seconds)
+            if target_seconds > 0 and difference > tolerance:
+                continue
+            candidate_artist = normalize_text(candidate.get("artist") or "")
+            candidate_title = normalize_text(candidate.get("title") or "")
+            if candidate_artist != artist_norm or candidate_title not in accepted_titles:
+                continue
+            topic, official = _is_official_channel(candidate.get("channel") or "")
+            rank = (not topic, not candidate.get("channel_is_verified"), not official, difference)
+            ranked.append((rank, vid))
+        return min(ranked)[1] if ranked else None
 
     def _find_fallback_video_sync(self, artist: str, title: str, target_seconds: int) -> str | None:
         if not self.yt_dlp:
@@ -979,21 +954,12 @@ class TrackSearcher:
                 return stored_fv
         target_sec = int(track.get("seconds") or 0)
 
-        # 1. Zero-latency catalog lookup: reuse an already verified YouTube catalog entry if matched
-        title_norm = normalize_text(title)
-        artist_norm = normalize_text(artist)
         local_yt = self.store.list_tracks(query=f"{artist} {title}", source=TrackSource.YOUTUBE.value, limit=6)
-        tol = max(45, int(target_sec * 0.35)) if target_sec > 0 else 180
-        for yt_tr in local_yt:
-            hay = normalize_text(f"{yt_tr.get('artist', '')} {yt_tr.get('title', '')}")
-            if title_norm and artist_norm and title_norm in hay and artist_norm in hay:
-                sec = int(yt_tr.get("seconds") or 0)
-                if target_sec <= 0 or abs(sec - target_sec) <= tol:
-                    vid = video_id(yt_tr["id"])
-                    if vid:
-                        self.store.set_track_fallback_video(tid, vid)
-                        track["fallback_video"] = vid
-                        return vid
+        local_match = self._pick_fallback_candidate(local_yt, artist, title, target_sec)
+        if local_match:
+            self.store.set_track_fallback_video(tid, local_match)
+            track["fallback_video"] = local_match
+            return local_match
 
         if not (self.allow_youtube and self.allow_live_network and self.yt_dlp):
             return None

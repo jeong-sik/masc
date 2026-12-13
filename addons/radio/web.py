@@ -22,7 +22,7 @@ from aiohttp import web
 
 from air import AirEngine
 from audio_files import (
-    LOCAL_TRACK_ID_RE, VOICE_FILE_RE,
+    AudioStamp, LOCAL_TRACK_ID_RE, VOICE_FILE_RE,
     read_local_track_slice_safe as _read_local_track_slice_safe,
     read_voice_safe as _read_voice_safe, stat_voice_safe as _stat_voice_safe,
 )
@@ -48,6 +48,7 @@ from models import (
 from search import TrackSearcher
 from spotify_bridge import SpotifySync
 from store import RadioStore
+from voice_buffer import VoiceBuffer
 
 LOG = logging.getLogger("radio.web")
 
@@ -336,7 +337,8 @@ def build_app(
     sse_connect_limiter = RateLimiter(limit=30, window_seconds=60.0)
     discover_sem = asyncio.Semaphore(2)
     media_sem = asyncio.Semaphore(4)
-    voice_cache: OrderedDict[str, tuple[tuple[int, int], bytes]] = OrderedDict()
+    voice_cache: OrderedDict[str, tuple[AudioStamp, bytes]] = OrderedDict()
+    voice_buffer = VoiceBuffer(air)
 
     def client_ip(request: web.Request) -> str:
         # Never trust proxy headers on local-only origins; only honor CF-Connecting-IP when explicitly configured.
@@ -560,6 +562,7 @@ def build_app(
                 "spotify_soloist": spotify_active,
                 "local_channel": air.local_channel if spotify_active else None,
                 "sse": True,
+                "voice_buffer": voice_buffer.available,
             },
             "selected_channel": selected.id,
             "channels": channels_out,
@@ -569,6 +572,7 @@ def build_app(
     async def handle_on_air(request: web.Request) -> web.Response:
         cid = resolve_channel_id(request.query.get("ch"), require_enabled=True)
         payload = air.public_on_air(cid)
+        voice_buffer.describe(cid, payload)
         if hub is not None:
             stage = _public_stage_cue(cid)
             payload["stage"] = stage
@@ -1277,21 +1281,25 @@ def build_app(
         air.notify_change(cid, "reaction", category="reaction", data={"reactions": counts})
         return web.json_response({"channel": cid, "reactions": counts})
 
+    async def handle_voice_buffer(request: web.Request) -> web.Response:
+        cid = resolve_channel_id(request.query.get("ch"), require_enabled=True)
+        data = await voice_buffer.read(cid, request.match_info["segment"])
+        if data is None:
+            raise web.HTTPNotFound()
+        return web.Response(body=data, content_type="application/octet-stream")
+
+    def voice_active(name: str) -> bool:
+        if store.mode() != PlaybackMode.LIVE:
+            return False
+        enabled = {ch.id for ch in config.station.channels if ch.enabled}
+        return any(
+            seg.get("audio_file") == name and seg["channel"] in enabled
+            for seg in store.playing_segments()
+        )
+
     async def handle_voice(request: web.Request) -> web.StreamResponse:
         name = request.match_info.get("name", "")
-        if not VOICE_FILE_RE.fullmatch(name):
-            raise web.HTTPNotFound()
-        if store.mode() != PlaybackMode.LIVE:
-            voice_cache.pop(name, None)
-            raise web.HTTPNotFound()
-        st = config.station
-        enabled_ids = {ch.id for ch in st.channels if ch.enabled}
-        active_files = {
-            seg["audio_file"]
-            for seg in store.playing_segments()
-            if seg.get("audio_file") and seg["channel"] in enabled_ids
-        }
-        if name not in active_files:
+        if not VOICE_FILE_RE.fullmatch(name) or not voice_active(name):
             voice_cache.pop(name, None)
             raise web.HTTPNotFound()
         live_stat = await asyncio.to_thread(_stat_voice_safe, store.audio_dir, name)
@@ -1313,6 +1321,9 @@ def build_app(
             while len(voice_cache) > VOICE_CACHE_MAX:
                 voice_cache.popitem(last=False)
 
+        if not voice_active(name):
+            voice_cache.pop(name, None)
+            raise web.HTTPNotFound()
         total = len(data)
         range_hdr = request.headers.get("Range")
         if range_hdr:
@@ -1350,6 +1361,7 @@ def build_app(
     app.router.add_post("/request", handle_request)
     app.router.add_post("/react", handle_react)
     app.router.add_get("/voice/{name}", handle_voice)
+    app.router.add_get("/voice-buffer/{segment:[0-9a-f]{64}}", handle_voice_buffer, allow_head=False)
     app.router.add_get("/track/{track_id}", handle_local_track)
     app.router.add_get("/media/{asset_id}", handle_media)
     app.router.add_get("/apple-token", handle_apple_token)

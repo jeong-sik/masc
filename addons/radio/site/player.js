@@ -45,6 +45,7 @@
   let voiceSource = null;
   let voiceData = null;
   let voiceAbort = null;
+  let nextVoice = null;
   let voiceSpeechEndsAt = null;
   let voiceChannelId = null;
   let pendingAfterVoice = null;
@@ -475,6 +476,7 @@
     hadLiveSegment = false;
     activeStageYtId = null;
     lastSyncOnAir = null;
+    discardNextVoice();
     ytRetrySegId = null;
     ytRetryCount = 0;
     stopVoice();
@@ -1048,6 +1050,7 @@
       } catch (_) {}
     }
     if (outputSilent()) {
+      discardNextVoice();
       if (activeSource === "spotify" || spPlaying || spSoloistOwned) {
         stopSpotify();
       }
@@ -1066,7 +1069,58 @@
     }
   }
 
-  async function playVoice(url, clock, mySeq, isTransition) {
+  function discardNextVoice() {
+    if (!nextVoice) return;
+    nextVoice.controller.abort();
+    nextVoice = null;
+  }
+
+  async function preloadVoice(entry) {
+    const timer = window.setTimeout(() => entry.controller.abort(), VOICE_FETCH_TIMEOUT_MS);
+    try {
+      const resp = await fetch(`/voice-buffer/${entry.id}?ch=${encodeURIComponent(entry.channel)}`, {
+        credentials: "same-origin", cache: "no-store", signal: entry.controller.signal,
+      });
+      if (!resp.ok || nextVoice !== entry) return;
+      const data = await resp.arrayBuffer();
+      if (nextVoice === entry && !entry.controller.signal.aborted && data.byteLength > 28) {
+        entry.data = data;
+      }
+    } catch (_) {
+      // The live voice path remains available. A subsequent poll of the same
+      // candidate must not keep retrying this speculative download.
+    } finally {
+      window.clearTimeout(timer);
+    }
+  }
+
+  function updateVoiceBuffer(onAir, seg) {
+    const channel = onAir.channel && onAir.channel.id;
+    const eligible = channel && seg && !outputSilent() && window.crypto && window.crypto.subtle
+      && !(window.navigator && window.navigator.connection && window.navigator.connection.saveData);
+    const active = eligible && nextVoice && nextVoice.data && nextVoice.channel === channel
+      && nextVoice.id === seg.id && VOICE_PATH_RE.test(seg.audio_url)
+      && typeof seg.buffer_key === "string" && /^[a-f0-9]{64}$/.test(seg.buffer_key)
+      ? { ...nextVoice, key: seg.buffer_key } : null;
+    const id = eligible && onAir.next_voice_id;
+    if (nextVoice && (id !== nextVoice.id || channel !== nextVoice.channel)) discardNextVoice();
+    if (!nextVoice && typeof id === "string" && /^[a-f0-9]{64}$/.test(id) && id !== seg.id) {
+      nextVoice = { id, channel, controller: new AbortController(), data: null };
+      preloadVoice(nextVoice);
+    }
+    return active;
+  }
+
+  async function openVoice(entry) {
+    const keyBytes = Uint8Array.from(entry.key.match(/../g), hex => parseInt(hex, 16));
+    const key = await window.crypto.subtle.importKey("raw", keyBytes, "AES-GCM", false, ["decrypt"]);
+    const additionalData = new TextEncoder().encode(`${entry.channel}/${entry.id}`);
+    return window.crypto.subtle.decrypt({
+      name: "AES-GCM", iv: new Uint8Array(entry.data, 0, 12), additionalData,
+    }, key, new Uint8Array(entry.data, 12));
+  }
+
+  async function playVoice(url, clock, mySeq, isTransition, buffered = null) {
     if (!VOICE_PATH_RE.test(url) && !MEDIA_PATH_RE.test(url)) return;
     stopTrackDecks();
     stopVoice();
@@ -1074,23 +1128,29 @@
     if (!ctx) return;
     let decoded = getCachedVoiceBuffer(url);
     if (!decoded) {
-      const controller = new AbortController();
-      voiceAbort = controller;
-      const timeoutId = window.setTimeout(() => {
-        try { controller.abort(); } catch (_) {}
-      }, VOICE_FETCH_TIMEOUT_MS);
-      let buf;
-      try {
-        const resp = await fetch(url, { credentials: "same-origin", signal: controller.signal });
-        if (mySeq !== seq || !tuned) return;
-        if (!resp.ok) {
-          throw new Error(`Voice fetch HTTP ${resp.status}`);
-        }
-        buf = await resp.arrayBuffer();
-      } finally {
-        window.clearTimeout(timeoutId);
-        if (voiceAbort === controller) {
-          voiceAbort = null;
+      let buf = null;
+      if (buffered) {
+        try { buf = await openVoice(buffered); } catch (_) {}
+        if (mySeq !== seq || !tuned || clock.position() >= clock.end) return;
+      }
+      if (!buf) {
+        const controller = new AbortController();
+        voiceAbort = controller;
+        const timeoutId = window.setTimeout(() => {
+          try { controller.abort(); } catch (_) {}
+        }, VOICE_FETCH_TIMEOUT_MS);
+        try {
+          const resp = await fetch(url, { credentials: "same-origin", signal: controller.signal });
+          if (mySeq !== seq || !tuned) return;
+          if (!resp.ok) {
+            throw new Error(`Voice fetch HTTP ${resp.status}`);
+          }
+          buf = await resp.arrayBuffer();
+        } finally {
+          window.clearTimeout(timeoutId);
+          if (voiceAbort === controller) {
+            voiceAbort = null;
+          }
         }
       }
       if (mySeq !== seq || !tuned) return;
@@ -1565,6 +1625,7 @@
         return;
       }
       const seg = onAir.playing || null;
+      const buffered = updateVoiceBuffer(onAir, seg);
       const stage = onAir.stage || null;
       const force = Boolean(opts && opts.force);
       const segHasVoice = Boolean(
@@ -1744,7 +1805,7 @@
       hadLiveSegment = true;
       if (segHasVoice) {
         activeSource = "voice";
-        playVoice(seg.audio_url, clock, mySeq, isTransition).catch(clearOnError);
+        playVoice(seg.audio_url, clock, mySeq, isTransition, buffered).catch(clearOnError);
       } else if (directUrl) {
         activeSource = tr.source || "local";
         playDirectAudio(directUrl, clock, mySeq);

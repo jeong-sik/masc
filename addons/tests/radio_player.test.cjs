@@ -3,6 +3,7 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const vm = require("node:vm");
+const { webcrypto } = require("node:crypto");
 
 const player = new vm.Script(fs.readFileSync(require.resolve("../radio/site/player.js"), "utf8"));
 const flush = () => new Promise(resolve => setImmediate(resolve));
@@ -25,7 +26,7 @@ function mount() {
   };
 }
 
-function receiver(overrides = {}) {
+function receiver(overrides = {}, onDecode = () => {}) {
   let now = 0;
   const audio = media();
   const video = media();
@@ -47,7 +48,7 @@ function receiver(overrides = {}) {
       get currentTime() { return now; }
       createGain() { return { gain: { setValueAtTime() {} }, connect() {} }; }
       createAnalyser() { return { connect() {} }; }
-      decodeAudioData(buf, resolve) { decodes.push(resolve); }
+      decodeAudioData(buf, resolve) { decodes.push(resolve); onDecode(buf); }
       createBufferSource() {
         const rates = [];
         return {
@@ -574,5 +575,108 @@ test("an intro and outro carried on the other stereo channel still determine the
     advance(4);
     assert.equal(radio.shouldDefer({ state: "live", playing: song(0) }), true);
     radio.stop();
+  }
+});
+
+const nextId = "a".repeat(64);
+const beforeVoice = (id = nextId, channel = "main") => ({
+  state: "live", channel: { id: channel }, playing: { ...song(150), remaining: 15 }, next_voice_id: id,
+});
+const liveVoice = buffer_key => ({
+  state: "live", channel: { id: "main" }, playing: { ...voice(10, 0), id: nextId, buffer_key },
+});
+
+async function encryptedIntro() {
+  const key = await webcrypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, true, ["encrypt"]);
+  const iv = webcrypto.getRandomValues(new Uint8Array(12));
+  const additionalData = new TextEncoder().encode(`main/${nextId}`);
+  const bytes = new TextEncoder().encode("the broadcast intro");
+  const cipher = await webcrypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData }, key, bytes);
+  const raw = await webcrypto.subtle.exportKey("raw", key);
+  const wire = new Uint8Array([...iv, ...new Uint8Array(cipher)]).buffer;
+  return { key: Buffer.from(raw).toString("hex"), wire };
+}
+
+test("one advance transfer and no decode until live playout releases this segment", async () => {
+  const { key, wire } = await encryptedIntro();
+  const requests = [];
+  let decoded;
+  const ready = new Promise(resolve => { decoded = resolve; });
+  const { radio, decodes, starts } = receiver({
+    crypto: webcrypto, TextEncoder,
+    async fetch(url) { requests.push(url); return { ok: true, arrayBuffer: async () => wire }; },
+  }, decoded);
+  radio.sync(beforeVoice());
+  await flush();
+  radio.sync(beforeVoice());
+  assert.deepEqual(requests, [`/voice-buffer/${nextId}?ch=main`]);
+  assert.equal(decodes.length, 0);
+  radio.sync(liveVoice(key));
+  radio.sync(liveVoice(key));
+  assert.equal(Buffer.from(await ready).toString(), "the broadcast intro");
+  assert.equal(decodes.length, 1);
+  decodes[0](speech(10));
+  await flush();
+  assert.equal(starts.length, 1);
+  assert.equal(requests.length, 1);
+});
+
+test("corrupt or unconfirmed buffers fall back to one ordinary live fetch", async () => {
+  for (const key of [undefined, "b".repeat(64)]) {
+    const { wire } = await encryptedIntro();
+    const requests = [];
+    let decoded;
+    const ready = new Promise(resolve => { decoded = resolve; });
+    const { radio } = receiver({
+      crypto: webcrypto, TextEncoder,
+      async fetch(url) {
+        requests.push(url);
+        return { ok: true, arrayBuffer: async () => url.startsWith("/voice/") ? new ArrayBuffer(3) : wire };
+      },
+    }, decoded);
+    radio.sync(beforeVoice());
+    await flush();
+    radio.sync(liveVoice(key));
+    assert.equal((await ready).byteLength, 3);
+    assert.deepEqual(requests, [`/voice-buffer/${nextId}?ch=main`, voice(10, 0).audio_url]);
+  }
+});
+
+test("replacement, channel change, mute and tune out retire pending voice downloads", async () => {
+  const requests = [];
+  const { radio, decodes } = receiver({
+    crypto: webcrypto,
+    fetch(url, { signal }) {
+      return new Promise(resolve => requests.push({ url, signal, resolve }));
+    },
+  });
+  const other = "c".repeat(64);
+  radio.sync(beforeVoice());
+  radio.sync(beforeVoice(other));
+  assert.equal(requests[0].signal.aborted, true);
+  radio.sync(beforeVoice(other, "cinema"));
+  assert.equal(requests[1].signal.aborted, true);
+  assert.equal(requests[2].url, `/voice-buffer/${other}?ch=cinema`);
+  radio.toggleMute();
+  assert.equal(requests[2].signal.aborted, true);
+  radio.sync(beforeVoice());
+  assert.equal(requests.length, 3);
+  radio.toggleMute();
+  radio.sync(beforeVoice());
+  radio.toggleTune();
+  assert.equal(requests[3].signal.aborted, true);
+  for (const request of requests) request.resolve({ ok: true, arrayBuffer: async () => new ArrayBuffer(40) });
+  await flush();
+  assert.equal(decodes.length, 0);
+});
+
+test("buffering respects data saver and never fetches arbitrary or unconfirmed URLs", async () => {
+  for (const overrides of [{}, { crypto: webcrypto, navigator: { connection: { saveData: true } } }]) {
+    const calls = [];
+    const { radio } = receiver({ ...overrides, fetch: async url => { calls.push(url); return { ok: false }; } });
+    radio.sync(beforeVoice());
+    radio.sync(beforeVoice("https://example.invalid/file"));
+    await flush();
+    assert.deepEqual(calls, []);
   }
 });

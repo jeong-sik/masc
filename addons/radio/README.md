@@ -113,6 +113,25 @@ When `--agent-clients` is configured, external Agents sign requests with:
   - For `POST /agent/request`, `METHOD` is `POST`, `path` is `/agent/request`, `body` is the raw JSON request body, and replaying an identical signed request within the skew window is rejected (`replay_detected`).
   - For `GET /agent/request/{ticket}`, `METHOD` is `GET`, `path` is `/agent/request/<ticket>`, and `body` is empty (`b""`).
 
+## Listener buffering
+
+The web receiver uses `aiohttp`. Install `cryptography` in the same Python
+environment as the worker to enable voice buffering. Check
+`GET /station` for `capabilities.voice_buffer`. The receiver needs Web Crypto
+on HTTPS or a trusted loopback origin. Without either dependency for buffering,
+listeners fetch the live voice as usual.
+
+During the last 20 seconds of a segment, a tuned listener can download one
+encrypted MP3 of up to 2 MiB. The server advertises the next queued voice or
+a prepared station spot in `next_voice_id`. It keeps up to eight encrypted
+items in memory. It releases a segment's AES-GCM key through
+`playing.buffer_key` only while that exact segment is live with the same
+file. An eviction, late DJ change, worker replacement or failed verification
+leaves the ordinary live request available. The receiver discards speculative
+downloads on mute, channel change or tune out and respects browser data saver.
+Local tracks, vault tracks and external music services keep their existing
+playback rules.
+
 ## Installation & Patchbay Wiring
 
 Upgrade MASC to a server that supports `world.tools.replacement_check` before

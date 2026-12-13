@@ -1855,6 +1855,24 @@ class AirEngine:
         }
         return ch.day_schedule(ts, tz, st.credits, for_keeper=False, shift_hosts=shift_hosts)
 
+    def next_station_voice(
+        self, ch: ChannelConfig, st: StationConfig, now: float, boundary: float,
+    ) -> tuple[str, str] | None:
+        """An opaque buffering hint. This never reserves a place in the queue."""
+        buffer = self._standby.get(ch.id)
+        if not buffer or not buffer.spot or buffer.spot_streak >= st.max_consecutive_spots:
+            return None
+        ready = buffer.spot
+        if (ready.spot not in self.config.spots or ready.language != st.language
+                or (buffer.spot_streak and (buffer.track or buffer.alternate))
+                or self.store.count_open_panel_asks(ch.id)
+                or (self.stage_active_fn and self.stage_active_fn(ch.id, now))):
+            return None
+        show, _, end = ch.current_show(now, st.tz())
+        if ch.shows and (not show or boundary + ready.duration > end):
+            return None
+        return ready.segment_id, ready.audio_file
+
     def public_on_air(self, channel_id: str, now: float | None = None) -> dict:
         ts = float(self.clock()) if now is None else now
         st = self.config.station

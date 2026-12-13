@@ -893,10 +893,12 @@ class AirEngine:
             automatic = st.auto_dj_enabled and active_host is not None
             buffer.prepare(cur, st, now, automatic=automatic)
             if cur is None:
-                idle_start = self._idle_since.setdefault(ch.id, stopped if stopped is not None else now)
-                # A natural ending bypasses ordinary idle time. A STOP survives
-                # schedule changes, cue releases, PAUSE and worker replacement.
-                if not stop_grace and (buffer.at_boundary or now - idle_start >= st.idle_spot_delay_seconds):
+                # Only this presenter's wait contributes to missed breaks.
+                # A prior STOP controls playout independently across handoffs.
+                idle_start = self._idle_since.setdefault(ch.id, now)
+                fill_due = (not stop_grace if stopped is not None else
+                            buffer.at_boundary or now - idle_start >= st.idle_spot_delay_seconds)
+                if fill_due:
                     cur = buffer.take(st, now, automatic=automatic, until=slot_end if ch.shows else None)
                     if cur:
                         started_fill = True
@@ -2010,7 +2012,6 @@ class AirEngine:
                         if ch.id == self.local.playing_channel:
                             local_action = ("stop", None)
                 self._reset_host_wait(ch.id)
-                self._idle_since[ch.id] = ts
                 result = {"channel": ch.id, "stopped": cur["id"] if cur else None, "cancelled_queued": cancelled}
         if result is None:
             raise ValueError(f"Unknown control command: {command}")

@@ -6,10 +6,12 @@ from pathlib import Path
 import stat
 import tempfile
 
-from radio_plan import COUNT, HANDLE, KEY, SLOT, canonical, exact, number, plain
+from radio_plan import COUNT, HANDLE, KEY, SLOT, canonical, exact, identity, number, plain, slot
 
 VERSION = 1
 MAX_PACKET = 128 * 1024
+BOOKINGS = "bookings.json"
+APPROVAL = "bookings-approval.json"
 
 
 def directory(root):
@@ -33,11 +35,24 @@ def publish(path, data):
             stream.flush()
             os.fsync(stream.fileno())
         temp.replace(path)
-        fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-        try:
-            os.fsync(fd)
-        finally:
-            os.close(fd)
+        sync_folder(path.parent)
+
+
+def sync_folder(folder):
+    fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def suspend(folder):
+    # Removing the approval does not require space for a replacement snapshot.
+    try:
+        (directory(folder) / APPROVAL).unlink()
+    except FileNotFoundError:
+        return
+    sync_folder(folder)
 
 
 def packet(path):
@@ -81,21 +96,25 @@ def slots(items):
 
 
 def roster(folder, plan):
-    value = packet(folder / "bookings.json")
+    value = packet(folder / BOOKINGS)
     if value is None:
         return {}
     exact(value, ("format", "assignments"))
     if value["format"] != plan.revision or not isinstance(value["assignments"], list):
         raise ValueError("Different station format")
+    if packet(folder / APPROVAL) != identity("live-bookings-v1", value):
+        return {}
     result = {}
     for entry in value["assignments"]:
-        exact(entry, ("index", "host", "credit", "invitation", "since"))
+        exact(entry, ("index", "host", "credit", "invitation", "since", "accepted"))
         i, = slots([entry["index"]])
         number(entry["since"])
+        slot(entry["accepted"])
         if i in result:
             raise ValueError("Overlapping bookings")
         result[i] = {"host": handle(entry["host"]), "credit": plain(entry["credit"], 40),
-                     "invitation": token(entry["invitation"]), "since": entry["since"]}
+                     "invitation": token(entry["invitation"]), "since": entry["since"],
+                     "accepted": entry["accepted"]}
     return result
 
 
@@ -109,11 +128,14 @@ def current_call(folder, plan, now, bookings):
     if call is None:
         return None
     exact(call, ("ticket", "host", "start", "format", "invitation", "mode", "issued", "deadline", "context"))
-    token(call["ticket"])
+    if token(call["ticket"]) != identity("live-mic-v1", {k: v for k, v in call.items() if k != "ticket"}):
+        return None
     host = assignment(bookings, call["start"])
-    if (not host or host["host"] != call["host"] or host["invitation"] != call["invitation"]
+    if (not host or host != assignment(roster(folder, plan), call["start"])
+            or host["host"] != call["host"] or host["invitation"] != call["invitation"]
             or call["mode"] not in ("rehearsal", "live") or call["format"] != plan.revision
             or type(call["issued"]) is not int or type(call["deadline"]) is not int
+            or call["issued"] < host["accepted"]
             or not call["start"] <= call["issued"] <= now < call["deadline"] <= call["start"] + SLOT):
         return None
     if not isinstance(call["context"], dict):

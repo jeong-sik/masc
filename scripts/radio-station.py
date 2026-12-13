@@ -48,36 +48,36 @@ def session_cookie(base):
     return cookie.decode("ascii")
 
 
-def applied_instance(snapshot):
+def applied_instance(snapshot, installation=INSTALLATION):
     """Manual attachments can have the same package and run as the declared station."""
     config = snapshot.get("configuration")
     if not isinstance(config, dict) or config.get("complete") is not True:
         raise StationUnavailable("MASC has no complete Lane Add-on declaration inventory")
-    declarations = [d for d in config["declarations"] if d.get("id") == INSTALLATION]
+    declarations = [d for d in config["declarations"] if d.get("id") == installation]
     if len(declarations) != 1:
-        raise StationUnavailable("Expected one radio-station declaration")
+        raise StationUnavailable(f"Expected one {installation} declaration")
     declaration, = declarations
     application = declaration.get("application") or {}
     package = declaration.get("package") or {}
     revision = declaration.get("desired_revision")
     instance_id = declaration.get("instance_id")
     source = declaration.get("source_path")
-    if (declaration.get("enabled") is not True or declaration.get("run_id") != INSTALLATION
-            or application.get("kind") != "applied" or package.get("id") != INSTALLATION
+    if (declaration.get("enabled") is not True or declaration.get("run_id") != installation
+            or application.get("kind") != "applied" or package.get("id") != installation
             or not all(isinstance(v, str) and v.strip() for v in (revision, instance_id, source, package.get("revision")))
             or declaration.get("applied_revision") != revision or application.get("instance_id") != instance_id):
-        raise StationUnavailable("Enable radio-station and wait for its desired revision to be applied")
+        raise StationUnavailable(f"Enable {installation} and wait for its desired revision to be applied")
 
     live = [item for item in snapshot["instances"] if item.get("runtime_presence") == "live"
-            and (item.get("configuration") or {}).get("id") == INSTALLATION]
+            and (item.get("configuration") or {}).get("id") == installation]
     if len(live) != 1:
-        raise StationUnavailable("Expected one live worker owned by the radio-station declaration")
+        raise StationUnavailable(f"Expected one live worker owned by the {installation} declaration")
     instance, = live
     owner = instance["configuration"]
     installed = instance.get("package") or {}
     # The declaration revision includes bindings. The package revision identifies the worker code.
     if (instance.get("instance_id") != instance_id or instance.get("incarnation") != instance_id
-            or instance.get("addon_id") != INSTALLATION or instance.get("run_id") != INSTALLATION
+            or instance.get("addon_id") != installation or instance.get("run_id") != installation
             or owner.get("revision") != revision or owner.get("source_path") != source
             or installed.get("id") != package["id"] or installed.get("revision") != package["revision"]
             or instance.get("revision") != package["revision"]
@@ -117,7 +117,7 @@ def skill_reference(catalog):
 
 
 class Operator:
-    def __init__(self, base, port):
+    def __init__(self, base, port, *, installation=INSTALLATION):
         args = ["masc", "setup-server", "--base-path", str(base), "--port", str(port)]
         try:
             owner = json.loads(subprocess.check_output(args, stderr=subprocess.DEVNULL, timeout=OPERATOR_TIMEOUT))
@@ -145,7 +145,7 @@ class Operator:
             raise StationUnavailable("Use masc login to refresh the local operator session")
         self.headers.update({"Origin": f"http://127.0.0.1:{port}", "Content-Type": "application/json",
                              "x-masc-csrf-token": csrf})
-        self.instance = applied_instance(self.http("/api/v1/lane-addons"))
+        self.instance = applied_instance(self.http("/api/v1/lane-addons"), installation)
 
     def http(self, path, data=None):
         with closing(HTTPConnection("127.0.0.1", self.port, timeout=OPERATOR_TIMEOUT)) as conn:

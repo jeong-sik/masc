@@ -3,15 +3,17 @@
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
+import sqlite3
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "addons/radio-live"))
 from booking import CALENDAR, DIRECTOR, EDITOR, Office, connect
-from exchange import assignment, packet, publish, roster
-from radio_plan import COUNT, KST, Plan, SLOT, number, slot
+from exchange import APPROVAL, BOOKINGS, assignment, current_call, packet, publish, roster
+from radio_plan import COUNT, KST, Plan, SLOT, identity, number, slot
 
 START = int(datetime(2026, 12, 13, tzinfo=KST).timestamp())
 GUESTS = {"radio-dj": "디제이", "outside": "객원"}
@@ -123,6 +125,152 @@ class BookingTests(unittest.TestCase):
         assignments = roster(self.folder, self.plan)
         self.assertIsNone(assignment(assignments, START))
         self.assertEqual(assignment(assignments, START + 86400)["host"], actor)
+
+    def test_revoke_blocks_air_before_publication_and_retries_after_restart(self):
+        ticket = self.offer()
+        self.office.respond("radio-dj", ticket, "accept", "yes", START + 1)
+        previous = packet(self.folder / BOOKINGS)
+
+        def unavailable(path, value):
+            self.assertFalse(roster(self.folder, self.plan))
+            raise OSError("disk full")
+
+        with patch("booking.publish", unavailable), self.assertRaises(OSError):
+            self.office.revoke("radio-dj", ticket, START + 2)
+        self.assertEqual(self.office.receipt(ticket)["status"], "revoking")
+        self.assertFalse(roster(self.folder, self.plan))
+        self.assertFalse(self.office.bookings())
+        with self.assertRaises(ValueError):
+            self.office.respond("radio-dj", ticket, "accept", "yes", START + 3)
+        self.db.close()
+        self.db = connect(self.root / "work.db")
+        self.addCleanup(self.db.close)
+        recovered = Office(self.db, self.folder, GUESTS)
+        self.assertEqual(recovered.receipt(ticket)["status"], "revoked")
+        self.assertFalse(self.db.execute("SELECT * FROM shifts").fetchall())
+        publish(self.folder / BOOKINGS, previous)
+        self.assertFalse(roster(self.folder, self.plan))
+        recovered.export()
+        self.assertEqual(packet(self.folder / BOOKINGS)["assignments"], [])
+
+    def test_unavailable_exchange_keeps_a_retryable_withdrawal_request(self):
+        ticket = self.offer()
+        self.office.respond("radio-dj", ticket, "accept", "yes", START)
+        with patch("booking.suspend", side_effect=OSError("offline")), self.assertRaises(OSError):
+            self.office.revoke(None, ticket, START + 1)
+        self.assertEqual(self.office.receipt(ticket)["status"], "revoking")
+        self.office.export()
+        self.assertEqual(self.office.receipt(ticket)["status"], "revoked")
+        self.assertFalse(roster(self.folder, self.plan))
+
+    def test_failure_between_files_never_restores_withdrawn_consent(self):
+        ticket = self.offer()
+        self.office.respond("radio-dj", ticket, "accept", "yes", START)
+
+        def fail_approval(path, value):
+            if path.name == APPROVAL:
+                raise OSError("approval unavailable")
+            publish(path, value)
+
+        with patch("booking.publish", fail_approval), self.assertRaises(OSError):
+            self.office.revoke(DIRECTOR, ticket, START + 1)
+        self.assertFalse(roster(self.folder, self.plan))
+        self.assertEqual(self.office.receipt(ticket)["status"], "revoking")
+        self.office.export()
+        self.assertEqual(self.office.receipt(ticket)["status"], "revoked")
+
+    def test_concurrent_revocation_cannot_interleave_lookup_and_shift_insertion(self):
+        ticket = self.offer()
+        second = connect(self.root / "work.db")
+        self.addCleanup(second.close)
+        other = Office(second, self.folder, GUESTS)
+        second.execute("PRAGMA busy_timeout=0")
+        lookup = self.office.lookup
+        attempted = False
+
+        def interleave(key):
+            nonlocal attempted
+            row = lookup(key)
+            if not attempted:
+                attempted = True
+                with self.assertRaises(sqlite3.OperationalError):
+                    other.revoke(DIRECTOR, ticket, START + 2)
+            return row
+
+        with patch.object(self.office, "lookup", interleave):
+            self.office.respond("radio-dj", ticket, "accept", "yes", START + 1)
+        self.assertTrue(attempted)
+        other.revoke(DIRECTOR, ticket, START + 2)
+        self.assertFalse(self.db.execute("SELECT * FROM shifts").fetchall())
+        self.assertFalse(roster(self.folder, self.plan))
+
+    def test_unrelated_candidates_keep_all_shifts_and_retired_invitation_never_reactivates(self):
+        ticket = self.offer()
+        self.office.respond("radio-dj", ticket, "accept", "yes", START)
+        added = Office(self.db, self.folder, {**GUESTS, "another": "새 후보"})
+        self.assertEqual(len(roster(self.folder, self.plan)), COUNT)
+        self.assertEqual(added.receipt(ticket)["status"], "accept")
+        changed = Office(self.db, self.folder, {"outside": "객원"})
+        self.assertFalse(changed.bookings())
+        self.assertEqual(changed.receipt(ticket)["status"], "revoked")
+        restored = Office(self.db, self.folder, GUESTS)
+        self.assertFalse(restored.bookings())
+        self.assertEqual(restored.receipt(ticket)["status"], "revoked")
+        with self.assertRaises(ValueError):
+            restored.respond("radio-dj", ticket, "accept", "yes", START + 1)
+        fresh = restored.invite(CALENDAR, "radio-dj", list(range(COUNT)), START, "new-offer", START + 2)
+        self.assertNotEqual(fresh["ticket"], ticket)
+        self.assertEqual(fresh["status"], "invited")
+
+    def test_only_the_offered_programmes_affect_consent_but_focus_belongs_to_the_plan(self):
+        ticket = self.offer(indexes=[0])
+        removed = self.offer("outside", [1])
+        self.office.respond("radio-dj", ticket, "accept", "yes", START)
+        self.office.note(EDITOR, START, "기존 편성의 주제", START)
+        shows = list(self.plan.shows)
+        shows[1] = replace(shows[1], aim="다른 목표")
+        changed = replace(self.plan, shows=tuple(shows))
+        new = Office(self.db, self.folder, GUESTS, changed)
+        self.assertIsNone(new.focus(START))
+        self.assertEqual(new.receipt(removed)["status"], "revoked")
+        self.assertFalse(new.pending("outside"))
+        self.assertEqual(assignment(roster(self.folder, changed), START)["invitation"], ticket)
+        with self.assertRaises(ValueError):
+            self.office.export()
+        self.assertTrue(roster(self.folder, changed))
+        renamed = Office(self.db, self.folder, {**GUESTS, "radio-dj": "새 이름"}, changed)
+        self.assertEqual(renamed.receipt(ticket)["status"], "revoked")
+
+    def test_earlier_clock_and_preconsent_microphones_cannot_authorize_speech(self):
+        ticket = self.offer()
+        with self.assertRaises(ValueError):
+            self.office.respond("radio-dj", ticket, "accept", "yes", START - 900)
+        self.office.respond("radio-dj", ticket, "accept", "yes", START + 100)
+        with self.assertRaises(ValueError):
+            self.office.revoke(None, ticket, START + 99)
+        bookings = self.office.bookings()
+        now = START + 110
+        call = {"start": START, "host": "radio-dj", "format": self.plan.revision, "invitation": ticket,
+                "mode": "live", "issued": START + 5, "deadline": START + 120, "context": {"cue": "첫 곡"}}
+        path = self.folder / "microphone.json"
+        publish(path, dict(call, ticket=identity("live-mic-v1", call)))
+        self.assertIsNone(current_call(self.folder, self.plan, now, bookings))
+        call["issued"] = START + 100
+        signed = dict(call, ticket=identity("live-mic-v1", call))
+        publish(path, dict(signed, context={"cue": "변경"}))
+        self.assertIsNone(current_call(self.folder, self.plan, now, bookings))
+        publish(path, signed)
+        self.assertEqual(current_call(self.folder, self.plan, now, bookings), signed)
+        self.office.revoke(None, ticket, now)
+        self.assertIsNone(current_call(self.folder, self.plan, now, bookings))
+
+    def test_one_pending_offer_per_presenter_and_slot(self):
+        for n in range(COUNT):
+            self.office.invite(CALENDAR, "radio-dj", [n], START, f"offer-{n}", START)
+        with self.assertRaises(ValueError):
+            self.office.invite(CALENDAR, "radio-dj", [0, 1], START, "overlap", START)
+        self.assertEqual(len(self.office.pending("radio-dj")), COUNT)
+        self.assertEqual(len(self.db.execute("SELECT * FROM notifications").fetchall()), COUNT)
 
     def test_exchange_rejects_unknown_fields_wrong_versions_and_links(self):
         path = self.folder / "bookings.json"

@@ -162,8 +162,10 @@
 
 .pb-stage-wire {
   --stage-wire-color: var(--pb-blue);
+  --cord-color: var(--stage-wire-color);
   cursor: pointer;
   outline: none;
+  transition: opacity 150ms ease;
 }
 
 .pb-stage-wire[data-tone="addon"] {
@@ -176,8 +178,13 @@
 }
 
 .pb-stage-wire[data-selected="true"],
+.pb-stage-wire[data-hovered="true"],
 .pb-stage-wire:hover {
   --stage-wire-color: var(--pb-orange);
+}
+
+.pb-stage-wire[data-dimmed="true"] {
+  opacity: 0.16;
 }
 
 .pb-stage-wire-hit,
@@ -241,18 +248,58 @@
 }
 
 .pb-stage-wire:hover .pb-stage-wire-glow,
-.pb-stage-wire[data-selected="true"] .pb-stage-wire-glow {
+.pb-stage-wire[data-hovered="true"] .pb-stage-wire-glow,
+.pb-stage-wire[data-selected="true"] .pb-stage-wire-glow,
+.pb-stage-wire[data-pulsing="true"] .pb-stage-wire-glow {
   stroke-width: 11px;
-  opacity: 0.34;
+  opacity: 0.38;
 }
 
 .pb-stage-wire:hover .pb-stage-wire-line,
-.pb-stage-wire[data-selected="true"] .pb-stage-wire-line {
-  stroke-width: 3.4px;
+.pb-stage-wire[data-hovered="true"] .pb-stage-wire-line,
+.pb-stage-wire[data-selected="true"] .pb-stage-wire-line,
+.pb-stage-wire[data-pulsing="true"] .pb-stage-wire-line {
+  stroke-width: 3.5px;
 }
 
 .pb-stage-wire:focus-visible .pb-stage-wire-line {
   stroke-width: 4px;
+}
+
+.pb-stage-wire-flow {
+  fill: none;
+  stroke: var(--pb-flow-ink);
+  stroke-width: 1.85px;
+  stroke-linecap: round;
+  stroke-dasharray: 10 22;
+  pointer-events: none;
+  animation: pb-stage-signal-stream 2.1s linear infinite;
+}
+
+.pb-stage-wire-flow--pulsing {
+  stroke-width: 2.1px;
+  stroke-dasharray: 12 13;
+  animation-duration: 0.72s;
+}
+
+@keyframes pb-stage-signal-stream {
+  from { stroke-dashoffset: 32; }
+  to { stroke-dashoffset: 0; }
+}
+
+.pb-stage-plug-ring {
+  fill: none;
+  stroke: var(--stage-wire-color);
+  stroke-width: 1.35px;
+  opacity: 0.65;
+  pointer-events: none;
+}
+
+.pb-stage-plug-dot {
+  fill: var(--stage-wire-color);
+  stroke: var(--pb-surface);
+  stroke-width: 1.1px;
+  pointer-events: none;
 }
 
 .pb-stage-arrow--default { fill: var(--pb-blue); }
@@ -383,12 +430,21 @@
   box-shadow: 0 0 0 2px var(--pb-green);
 }
 
+.pb-stage-card[data-pulsed="true"] {
+  border-color: var(--pb-orange);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--pb-orange) 45%, transparent), 0 0 18px color-mix(in srgb, var(--pb-orange) 28%, transparent);
+}
+
 /* 「+ 모듈 꽂기」 and the list of modules it opens. The row is as tall as the
  * strip that takes its place while something is carried, and the list lies
  * over the stages: neither moves the stages when a thing is picked up. */
 .pb-stage-tools {
   position: relative;
-  padding: 8px 14px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-4);
   border-bottom: 1px solid transparent;
 }
 
@@ -619,4 +675,13 @@
   align-items: center;
   gap: var(--sp-1);
   margin-top: var(--sp-1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pb-stage-wire-flow,
+  .pb-stage-bead-group,
+  .pb-stage-pulse-packet {
+    display: none;
+    animation: none;
+  }
 }

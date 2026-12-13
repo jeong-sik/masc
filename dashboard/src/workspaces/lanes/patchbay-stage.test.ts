@@ -1268,4 +1268,57 @@ describe('PatchbayStageView', () => {
       expect(calls[0]!.signal.aborted).toBe(true)
     })
   })
+
+  it('renders live wire pulse packets, endpoint plug rings, focus dimming, card pulse glow, and trigger wizard shortcut', async () => {
+    const onHover = vi.fn()
+    const onWizard = vi.fn()
+    await mount({
+      patch: patchOf('diamond', DIAMOND_CABLES, DIAMOND_LAYOUT),
+      selectedCableId: 'f1',
+      hoveredCableId: null,
+      onHoverCable: onHover,
+      onOpenTriggerWizard: onWizard,
+      cableFlowStates: new Map([['f2', 'live']]),
+      activeWave: {
+        waveId: 7,
+        originJack: 'domain:tasks.out.task_submitted',
+        hops: [{
+          cableId: 'f1',
+          fromJack: 'domain:tasks.out.task_submitted',
+          toJack: 'keeper:a.in.inbox',
+          hopIndex: 0,
+          delayMs: 0,
+          durationMs: 640,
+          kind: 'addon',
+          targetModule: 'keeper:a',
+          blockedByGate: false,
+        }],
+        reachedJacks: ['domain:tasks.out.task_submitted', 'keeper:a.in.inbox'],
+        reachedModules: ['domain:tasks', 'keeper:a'],
+        blockedUtilities: [],
+        cycleEdgesDetected: [],
+        totalDurationMs: 820,
+      },
+    })
+
+    const f1 = q('pb-stage-wire-f1')!
+    const f2 = q('pb-stage-wire-f2')!
+    expect(f1.getAttribute('data-pulsing')).toBe('true')
+    expect(f1.getAttribute('data-dimmed')).toBe('false')
+    expect(q('pb-stage-pulse-f1')).not.toBeNull()
+    expect(f1.querySelectorAll('.pb-stage-plug-ring')).toHaveLength(2)
+    expect(f1.querySelectorAll('.pb-stage-plug-dot')).toHaveLength(2)
+    expect(f2.getAttribute('data-flow-state')).toBe('live')
+    expect(f2.getAttribute('data-dimmed')).toBe('true')
+    expect(f2.querySelector('.pb-stage-bead-group')).not.toBeNull()
+    expect(q('pb-stage-card-keeper:a')?.getAttribute('data-pulsed')).toBe('true')
+    expect(q('pb-stage-card-keeper:b')?.getAttribute('data-pulsed')).toBe('false')
+
+    fireEvent.mouseEnter(f2)
+    fireEvent.mouseLeave(f2)
+    expect(onHover.mock.calls).toEqual([['f2'], [null]])
+
+    await click('pb-stage-trigger-wizard')
+    expect(onWizard).toHaveBeenCalledTimes(1)
+  })
 })

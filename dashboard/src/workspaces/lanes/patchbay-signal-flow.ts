@@ -132,6 +132,9 @@ function runWave(
     if (silentJacks.has(cable.fromJack)) continue
     if (!visitedCables.has(cable.id)) {
       visitedCables.add(cable.id)
+      reachedJacks.add(cable.fromJack)
+      const seedOrigin = parseOutJack(cable.fromJack)
+      if (seedOrigin !== null) reachedModules.add(moduleAddrKey(seedOrigin.owner))
       queue.push({ cable, hopIndex: 0 })
     }
   }
@@ -218,6 +221,23 @@ export function traceSignalFlow(
 }
 
 /**
+ * Trace a pulse originating from multiple `Out` jacks simultaneously (for
+ * example, a specific webhook port jack plus the installation's `.out.all`
+ * wildcard jack when a live Poke fires).
+ */
+export function traceSignalFlowMulti(
+  originJacks: readonly string[],
+  cables: readonly PatchbayCable[],
+  utilities: readonly PatchbayUtility[],
+  options: TraceSignalOptions = {},
+): SignalWave {
+  const cleaned = originJacks.filter((j) => j.length > 0)
+  const originSet = new Set(cleaned)
+  const seeds = cables.filter((c) => originSet.has(c.fromJack))
+  return runWave(cleaned[0] ?? '', seeds, cables, utilities, options)
+}
+
+/**
  * Trace a pulse originating directly along a specific cable.
  */
 export function traceCablePulse(
@@ -226,8 +246,22 @@ export function traceCablePulse(
   utilities: readonly PatchbayUtility[],
   options: TraceSignalOptions = {},
 ): SignalWave {
-  const seed = cables.find((c) => c.id === cableId)
-  if (seed === undefined) {
+  return traceCablePulseMulti([cableId], cables, utilities, options)
+}
+
+/**
+ * Trace a pulse originating simultaneously across one or more specific cables
+ * (e.g. when live server traffic advances `lastFiredAt` on multiple wires).
+ */
+export function traceCablePulseMulti(
+  cableIds: readonly string[],
+  cables: readonly PatchbayCable[],
+  utilities: readonly PatchbayUtility[],
+  options: TraceSignalOptions = {},
+): SignalWave {
+  const idSet = new Set(cableIds)
+  const seeds = cables.filter((c) => idSet.has(c.id))
+  if (seeds.length === 0) {
     return {
       waveId: options.waveId ?? 1,
       originJack: '',
@@ -239,5 +273,5 @@ export function traceCablePulse(
       totalDurationMs: 0,
     }
   }
-  return runWave(seed.fromJack, [seed], cables, utilities, options)
+  return runWave(seeds[0]!.fromJack, seeds, cables, utilities, options)
 }

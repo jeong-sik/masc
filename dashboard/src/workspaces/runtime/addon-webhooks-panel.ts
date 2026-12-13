@@ -55,6 +55,7 @@ export interface AddonWebhooksPanelProps {
   readonly onEditDeclaration: (change: DeclarationEditChange, expectedSourceRevision?: string | null) => Promise<boolean>
   readonly onRefreshInventory: () => void
   readonly onCredentialProvisioned: () => void
+  readonly onPokeSucceeded?: (patchbayJack: string, allJack: string | null) => void
 }
 
 async function copyText(label: string, text: string): Promise<void> {
@@ -285,6 +286,10 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
       }
       setPokeLastEventId(res.value.eventId)
       pushShellToast(`⚡ "${binding.id}" (out.${binding.port}) 에 즉시 신호를 쐈습니다.`, 'success')
+      props.onPokeSucceeded?.(
+        binding.patchbayJack,
+        `addon:${inventory.runId}/${inventory.installationId}.out.all`,
+      )
       props.onCredentialProvisioned()
     } finally {
       if (mountedRef.current && pokeGenRef.current === gen) setPokeBusy(false)
@@ -486,7 +491,7 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
       ${!props.hidePatchbayLink && allowDynamicPorts && html`
         <div className="rack-wh-banner" data-tone="info" role="note">
           <span>
-            웹훅 9종과 UDP·포트노크·WebSocket·MQTT·주파수(Hz)·MIDI·크론·Git 감시 등 ${SIGNAL_TRIGGER_TRANSPORTS.length}종 시그널 트리거를 Keeper 케이블까지 한 번에 연결하려면 오른쪽 위 <strong>✨ 빠른 연결 마법사</strong>를 사용하세요.
+            오른쪽 위 <strong>빠른 연결 마법사</strong>에서 웹훅 ${WEBHOOK_PROTOCOLS.length}종과 개발·시스템·장치 신호 ${SIGNAL_TRIGGER_TRANSPORTS.length}종을 Keeper나 그룹에 연결하세요.
           </span>
         </div>
       `}

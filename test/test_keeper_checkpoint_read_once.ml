@@ -54,7 +54,7 @@ let make_checkpoint ~session_id ~turn_count ~marker =
 (* Larger than one [Unix.read], which moves at most 64 KB a call. *)
 let several_reads_marker = String.make 300_000 'm'
 
-let with_session f =
+let with_session_env f =
   Eio_main.run (fun env ->
     Fs_compat.set_fs (Eio.Stdenv.fs env);
     let root = Filename.temp_file "keeper-checkpoint-read-once" "" in
@@ -70,7 +70,9 @@ let with_session f =
         Unix.rmdir path
       | _ -> Unix.unlink path
     in
-    Fun.protect ~finally:(fun () -> remove root) (fun () -> f session_dir))
+    Fun.protect ~finally:(fun () -> remove root) (fun () -> f env session_dir))
+
+let with_session f = with_session_env (fun _env -> f)
 
 let canonical_path session_dir = Store.agent_core_checkpoint_path ~session_dir ~session_id:"session"
 let read_file path = In_channel.with_open_bin path In_channel.input_all
@@ -260,6 +262,47 @@ let bundle_path session_dir =
     match head.history.turns with
     | turn :: _ -> Keeper_checkpoint_object_store.path ~session_dir turn.bundle, turn.bundle
     | [] -> fail "fixture has no closed turn"
+
+let worker_keeper = "read-once-worker"
+
+let check_worker_read load verify =
+  with_session_env (fun env session_dir ->
+    let session_id = "session" in
+    let checkpoint = make_checkpoint ~session_id ~turn_count:1 ~marker:several_reads_marker in
+    save_plain ~session_dir checkpoint;
+    let path, _ = bundle_path session_dir in
+    let bytes = read_file path in
+    let forget () =
+      Store.forget_turn_proofs ~session_root:(Filename.dirname session_dir) ~keeper_name:worker_keeper
+    in
+    Fun.protect ~finally:forget (fun () ->
+      Eio.Switch.run (fun sw ->
+        let pool = Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env) in
+        let read () =
+          Domain_pool.submit_cpu ~name:__FUNCTION__ pool (fun () -> load ~session_dir ~session_id)
+        in
+        let check_read () =
+          match read () with
+          | Error e -> fail (Store.checkpoint_load_error_to_string e)
+          | Ok result -> verify checkpoint result
+        in
+        check_read ();
+        write_file path "truncated";
+        (match read () with
+         | Error (Store.Objects_invalid _) -> ()
+         | Error e -> fail (Store.checkpoint_load_error_to_string e)
+         | Ok _ -> fail "the worker accepted a corrupted bundle");
+        write_file path bytes;
+        check_read ())))
+
+let test_worker_tail () =
+  check_worker_read
+    (Store.load_agent_core_tail_for_save ~keeper_name:worker_keeper ~from:1)
+    (fun expected tail ->
+      check int "starts at the closed turn boundary" 0 tail.base.base_messages;
+      check bool "restores the whole turn" true (tail.checkpoint.messages = expected.messages);
+      check bool "proof covers the tail" true
+        (Agent_core.Checkpoint_objects.covers tail.proof tail.checkpoint))
 
 let test_observation_reads_and_revalidates_without_retaining_the_checkpoint () = with_session (fun session_dir ->
   save_plain ~session_dir (make_checkpoint ~session_id:"session" ~turn_count:1 ~marker:several_reads_marker);
@@ -509,6 +552,8 @@ let () =
         ; test_case "a truncated canonical is a parse error" `Quick
             test_a_truncated_canonical_is_a_parse_error
         ] )
+    ; ( "pool worker"
+      , [ test_case "tail and proof recover after bundle repair" `Quick test_worker_tail ] )
     ; ( "summary key"
       , [ test_case "a linked canonical is not answered from its target" `Quick
             test_a_linked_canonical_is_not_answered_from_its_target

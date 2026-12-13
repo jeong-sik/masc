@@ -408,9 +408,10 @@ val project_with_drop_from
     it leaves nothing out: [dropped_atoms = 0] on a list from message 0.
     [first_message] is the message number of the list's first unpinned
     message. A tail cut at its first atom still leaves out the messages
-    before it, and takes the preamble as {!project_from_atom} says. The quantized grid counts unpinned messages from
-    message 0 of the whole history, so a list that starts later and the whole
-    history it ends offer the same cuts from the list's first grid line on.
+    before it, and takes the preamble as {!project_from_atom} says. The
+    quantized grid counts unpinned messages from message 0 of the whole
+    history, so a list that starts later and the whole history it ends offer
+    the same cuts from the list's first grid line on.
     A list whose first message is off the grid does not offer its atom 0: it
     is cut back to its first grid candidate even when it fits whole, so
     [dropped_atoms] cannot tell whether an earlier cut would have fit. *)

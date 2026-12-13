@@ -769,7 +769,7 @@ let project_from_atom ?(allow_empty_history = false)
   let messages = for_compaction_replay messages in
   let labelled, atom_count = annotate_by Fun.id messages in
   let pinned_bytes = pinned_bytes_of ~measure_message_bytes labelled in
-  if atom_count = 0
+  if atom_count = 0 && first_message = 0
   then { messages; dropped_atoms = 0; atom_count }, pinned_bytes
   else (
     let last = if allow_empty_history then atom_count else atom_count - 1 in

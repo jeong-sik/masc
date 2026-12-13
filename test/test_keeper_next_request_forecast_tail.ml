@@ -395,8 +395,10 @@ let test_a_tail_past_the_read_end_needs_the_whole_history =
     (outcomes ~config ~read_end_after:5 ())
 ;;
 
-(* Under a read end the range reads the seed even when a ledger holds, so a
-   seed before the base needs the whole history there too. *)
+(* Under a read end the range reads the seed even when a ledger holds, so
+   the tail asks for the whole history when the seed is before the base. The
+   seed cannot move a start that a read end covers past it, so the ask is
+   wider than the answer needs; the S3f loader keeps the seed in the tail. *)
 let test_a_read_end_reads_the_seed_under_a_holding_ledger =
   with_workspace
   @@ fun ~config ->

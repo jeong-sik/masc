@@ -848,7 +848,23 @@ let test_slack_apps_crud_validation_conflicts_unbind_and_no_token_echo () =
                   let status, _, _ =
                     request ~meth:"DELETE" (path ^ "?keeper=sol")
                   in
-                  check int "delete via query param returns 200" 200 status)))))))
+                  check int "delete via query param returns 200" 200 status;
+
+                  (* 12. Shared gateway startup_error rejects POST with 503 and never wedges keeper *)
+                  Channel_gate_slack_state.record_startup_error "invalid trigger_policy";
+                  Fun.protect
+                    ~finally:(fun () -> Channel_gate_slack_state.clear_startup_error ())
+                    (fun () ->
+                       let status, _, raw =
+                         request ~meth:"POST" ~body:rotate_body path
+                       in
+                       check int "gateway startup_error returns 503" 503 status;
+                       check bool "503 never echoes bot_token" false
+                         (contains ~needle:bot_tok_2 raw);
+                       check bool "503 does not create app file" false
+                         (Sys.file_exists sol_file);
+                       check bool "503 does not wedge keeper in Verifying" true
+                         (Option.is_none (Slack_apps.keeper_app ~keeper_name:"sol"))))))))))
 
 let test_keeper_status_http_200_valid_keeper () =
   init_runtime_default_for_tests ();

@@ -58,12 +58,24 @@ val find_duplicate_token :
     [.toml] file under {!Slack_apps.apps_dir}. Never returns or logs any
     token value. *)
 
+(** Outcome stage when {!write_app_file} fails.
+    - [Write_before_rename]: the target TOML file was NOT replaced on disk.
+    - [Write_after_rename]: the target TOML file WAS atomically replaced on
+      disk and only the post-rename parent-directory sync failed; callers MUST
+      converge live in-memory/gateway state with the new file before reporting
+      the error. *)
+type write_error =
+  | Write_before_rename of string
+  | Write_after_rename of string
+
+val write_error_to_string : write_error -> string
+
 val write_app_file :
   base_path:string ->
   keeper_name:string ->
   app_token:string ->
   bot_token:string ->
-  (unit, string) result
+  (unit, write_error) result
 (** Atomically write [<base>/.masc/connectors/slack/apps/<safe_filename keeper>.toml]
     via temp file + [0o600] permissions + atomic rename, creating the parent
     apps directory with [0o700]. Never includes tokens in error messages. *)

@@ -981,6 +981,28 @@ let unbind_with_connector (module C : Channel_gate_connector.S)
       Channel_gate_slack_state.unbind_direct_messages ?expected_keeper_name
         ~team_id ~actor_name ()
 
+(* Serializes concurrent Slack shared-binding mutations
+   ([POST /api/v1/gate/connector/{bind,unbind}?name=slack]) and dedicated app
+   CRUD ([POST/DELETE /api/v1/gate/connector/slack/apps]) so route-status
+   checks, duplicate-token checks, shared-binding writes/unbinds, atomic TOML
+   writes/deletes, and live fiber reloads never interleave. Every exception is
+   captured inside the critical section and re-raised outside so the mutex can
+   never be poisoned. *)
+let slack_apps_crud_mu = Eio.Mutex.create ()
+
+let with_slack_apps_crud_lock f =
+  match
+    Eio.Mutex.use_rw ~protect:false slack_apps_crud_mu (fun () ->
+      try `Ok (f ()) with
+      | Eio.Cancel.Cancelled _ as exn ->
+        `Cancelled (exn, Printexc.get_raw_backtrace ())
+      | exn ->
+        `Raised (exn, Printexc.get_raw_backtrace ()))
+  with
+  | `Ok result -> result
+  | `Cancelled (exn, bt) -> Printexc.raise_with_backtrace exn bt
+  | `Raised (exn, bt) -> Printexc.raise_with_backtrace exn bt
+
 (** Shared bind handler: parse body, validate keeper, dispatch to connector. *)
 let handle_bind_for_connector ~sw ~clock state request reqd ~connector_name
     ~(connector : (module Channel_gate_connector.S)) =
@@ -1006,12 +1028,33 @@ let handle_bind_for_connector ~sw ~clock state request reqd ~connector_name
               respond_json_value_with_cors ~status:`Not_found request reqd
                 (Channel_gate.error_json ("unknown keeper: " ^ keeper_name))
           | Ok true -> (
-              let proceed_bind () =
-                let actor_name =
-                  sanitized_dashboard_actor_for_request request
-                  |> Option.value ~default:"dashboard"
-                  |> String.trim
+              let actor_name =
+                sanitized_dashboard_actor_for_request request
+                |> Option.value ~default:"dashboard"
+                |> String.trim
+              in
+              if String.equal connector_name Channel_gate_slack_state.connector_id then (
+                let status, response_json =
+                  with_slack_apps_crud_lock (fun () ->
+                    match Slack_apps.keeper_route_status ~keeper_name with
+                    | Slack_apps.Discovery_pending ->
+                      ( `Service_unavailable
+                      , Channel_gate.error_json
+                          "Slack app discovery has not finished yet; retry after startup completes" )
+                    | Slack_apps.Route Slack_app.Own_app ->
+                      ( `Conflict
+                      , Channel_gate.error_json
+                          (Printf.sprintf
+                             "keeper %s uses its own Slack app; remove its dedicated Slack app \
+                              before binding shared-app rows"
+                             keeper_name) )
+                    | Slack_apps.Route Slack_app.Shared_rows ->
+                      (match bind_with_connector connector bind_request ~actor_name with
+                       | Ok payload -> (`OK, payload)
+                       | Error err -> (`Internal_server_error, Channel_gate.error_json err)))
                 in
+                respond_json_value_with_cors ~status request reqd response_json)
+              else
                 match bind_with_connector connector bind_request ~actor_name with
                 | Ok payload ->
                     if
@@ -1024,23 +1067,7 @@ let handle_bind_for_connector ~sw ~clock state request reqd ~connector_name
                     respond_json_value_with_cors ~status:`OK request reqd payload
                 | Error err ->
                     respond_json_value_with_cors ~status:`Internal_server_error
-                      request reqd (Channel_gate.error_json err)
-              in
-              if String.equal connector_name Channel_gate_slack_state.connector_id then (
-                match Slack_apps.keeper_route_status ~keeper_name with
-                | Slack_apps.Discovery_pending ->
-                  respond_json_value_with_cors ~status:`Service_unavailable request reqd
-                    (Channel_gate.error_json
-                       "Slack app discovery has not finished yet; retry after startup completes")
-                | Slack_apps.Route Slack_app.Own_app ->
-                  respond_json_value_with_cors ~status:`Conflict request reqd
-                    (Channel_gate.error_json
-                       (Printf.sprintf
-                          "keeper %s uses its own Slack app; remove its dedicated Slack app \
-                           before binding shared-app rows"
-                          keeper_name))
-                | Slack_apps.Route Slack_app.Shared_rows -> proceed_bind ())
-              else proceed_bind ()))))
+                      request reqd (Channel_gate.error_json err)))))
 
 (** Shared unbind handler: parse body, dispatch to connector. *)
 let handle_unbind_for_connector state request reqd ~connector_name
@@ -1063,18 +1090,22 @@ let handle_unbind_for_connector state request reqd ~connector_name
            |> Option.value ~default:"dashboard"
            |> String.trim
          in
-         (match unbind_with_connector connector unbind_request ~actor_name with
-          | Ok payload ->
-              respond_json_value_with_cors ~status:`OK request reqd payload
-          | Error "binding not found" ->
-              respond_json_value_with_cors ~status:`Not_found request reqd
-                (Channel_gate.error_json "binding not found")
-          | Error "binding changed" ->
-              respond_json_value_with_cors ~status:`Conflict request reqd
-                (Channel_gate.error_json "binding changed")
-          | Error err ->
-              respond_json_value_with_cors ~status:`Internal_server_error request reqd
-                (Channel_gate.error_json err))))
+         let run_unbind () =
+           match unbind_with_connector connector unbind_request ~actor_name with
+           | Ok payload -> (`OK, payload)
+           | Error "binding not found" ->
+             (`Not_found, Channel_gate.error_json "binding not found")
+           | Error "binding changed" ->
+             (`Conflict, Channel_gate.error_json "binding changed")
+           | Error err ->
+             (`Internal_server_error, Channel_gate.error_json err)
+         in
+         let status, response_json =
+           if String.equal connector_name Channel_gate_slack_state.connector_id then
+             with_slack_apps_crud_lock run_unbind
+           else run_unbind ()
+         in
+         respond_json_value_with_cors ~status request reqd response_json))
 
 (** POST /api/v1/gate/connector/bind?name=<connector>
 
@@ -1261,26 +1292,6 @@ let unbind_shared_rows_for_keeper ~keeper_name ~actor_name
   let* () = unbind_channels channels in
   unbind_dms direct_messages
 
-(* Serializes concurrent POST/DELETE /api/v1/gate/connector/slack/apps
-   mutations so duplicate-token checks, shared-binding unbinds, atomic TOML
-   writes/deletes, and live fiber reloads never interleave. Every exception is
-   captured inside the critical section and re-raised outside so the mutex can
-   never be poisoned. *)
-let slack_apps_crud_mu = Eio.Mutex.create ()
-
-let with_slack_apps_crud_lock f =
-  match
-    Eio.Mutex.use_rw ~protect:false slack_apps_crud_mu (fun () ->
-      try `Ok (f ()) with
-      | Eio.Cancel.Cancelled _ as exn ->
-        `Cancelled (exn, Printexc.get_raw_backtrace ())
-      | exn ->
-        `Raised (exn, Printexc.get_raw_backtrace ()))
-  with
-  | `Ok result -> result
-  | `Cancelled (exn, bt) -> Printexc.raise_with_backtrace exn bt
-  | `Raised (exn, bt) -> Printexc.raise_with_backtrace exn bt
-
 (** POST /api/v1/gate/connector/slack/apps
 
     Admin-session-only upsert/rotation for a Keeper's dedicated Slack app.
@@ -1311,71 +1322,87 @@ let handle_gate_connector_slack_app_upsert state request reqd =
                , Channel_gate.error_json
                    "Slack app discovery has not finished yet; retry after startup completes" )
              else
-               match Env_config_slack.unavailable_reason () with
-               | Some reason -> (`Service_unavailable, Channel_gate.error_json reason)
+               match (Slack_apps.find Slack_app.Shared).Slack_apps.startup_error with
+               | Some err -> (`Service_unavailable, Channel_gate.error_json err)
                | None ->
-                 let config = Mcp_server.workspace_config state in
-                 (match keeper_exists ~config keeper_name with
-                  | Error err -> (`Service_unavailable, Channel_gate.error_json err)
-                  | Ok false ->
-                    (`Not_found, Channel_gate.error_json ("unknown keeper: " ^ keeper_name))
-                  | Ok true ->
-                    let shared =
-                      { Server_slack_keeper_apps.shared_app_token =
-                          Env_config_slack.app_token_opt ()
-                      ; shared_bot_token = Env_config_slack.bot_token_opt ()
-                      }
-                    in
-                    (match
-                       Server_slack_keeper_apps.find_duplicate_token
-                         ~base_path:config.base_path ~shared ~except_keeper:keeper_name
-                         { Server_slack_keeper_apps.app_token; bot_token }
-                     with
-                     | Error detail ->
-                       (`Service_unavailable, Channel_gate.error_json detail)
-                     | Ok (Some owner) ->
-                       (`Conflict, Channel_gate.error_json (duplicate_token_error_message owner))
-                     | Ok None ->
-                       let write_and_reload () =
-                         match
-                           Server_slack_keeper_apps.write_app_file
-                             ~base_path:config.base_path ~keeper_name ~app_token ~bot_token
-                         with
-                         | Error detail ->
-                           (`Internal_server_error, Channel_gate.error_json detail)
-                         | Ok () ->
-                           Server_slack_in_process_gateway.reload_keeper_app
-                             ~state ~keeper_name ~app_token ~bot_token;
-                           (`OK, Channel_gate_slack_state.status_json ())
-                       in
-                       (match Server_slack_keeper_apps.binding_rows_for ~keeper_name with
-                        | Error err ->
-                          ( `Service_unavailable
-                          , Channel_gate.error_json
-                              ("shared Slack binding rows unreadable: "
-                               ^ Channel_gate_binding_store.binding_store_error_to_string err) )
-                        | Ok { Server_slack_keeper_apps.channels = []; direct_messages = [] } ->
-                          write_and_reload ()
-                        | Ok remaining ->
-                          if not unbind_shared then
-                            (`Conflict, remaining_bindings_conflict_json remaining)
-                          else
-                            (match
-                               unbind_shared_rows_for_keeper ~keeper_name ~actor_name remaining
-                             with
-                             | Error err ->
-                               (`Internal_server_error, Channel_gate.error_json err)
-                             | Ok () ->
-                               (match Server_slack_keeper_apps.binding_rows_for ~keeper_name with
-                                | Error err ->
-                                  ( `Service_unavailable
-                                  , Channel_gate.error_json
-                                      ("shared Slack binding rows unreadable: "
-                                       ^ Channel_gate_binding_store.binding_store_error_to_string err) )
-                                | Ok { Server_slack_keeper_apps.channels = []; direct_messages = [] } ->
-                                  write_and_reload ()
-                                | Ok still_remaining ->
-                                  (`Conflict, remaining_bindings_conflict_json still_remaining)))))))
+                 (match Env_config_slack.unavailable_reason () with
+                  | Some reason -> (`Service_unavailable, Channel_gate.error_json reason)
+                 | None ->
+                   let config = Mcp_server.workspace_config state in
+                   (match keeper_exists ~config keeper_name with
+                    | Error err -> (`Service_unavailable, Channel_gate.error_json err)
+                    | Ok false ->
+                      (`Not_found, Channel_gate.error_json ("unknown keeper: " ^ keeper_name))
+                    | Ok true ->
+                      let shared =
+                        { Server_slack_keeper_apps.shared_app_token =
+                            Env_config_slack.app_token_opt ()
+                        ; shared_bot_token = Env_config_slack.bot_token_opt ()
+                        }
+                      in
+                      (match
+                         Server_slack_keeper_apps.find_duplicate_token
+                           ~base_path:config.base_path ~shared ~except_keeper:keeper_name
+                           { Server_slack_keeper_apps.app_token; bot_token }
+                       with
+                       | Error detail ->
+                         (`Service_unavailable, Channel_gate.error_json detail)
+                       | Ok (Some owner) ->
+                         (`Conflict, Channel_gate.error_json (duplicate_token_error_message owner))
+                       | Ok None ->
+                         let write_and_reload () =
+                           match
+                             Server_slack_keeper_apps.write_app_file
+                               ~base_path:config.base_path ~keeper_name ~app_token ~bot_token
+                           with
+                           | Error (Server_slack_keeper_apps.Write_before_rename detail) ->
+                             (`Internal_server_error, Channel_gate.error_json detail)
+                           | Error (Server_slack_keeper_apps.Write_after_rename detail) ->
+                             (* File was already atomically published on disk;
+                                converge live in-memory and gateway state
+                                before surfacing the parent-sync failure. *)
+                             ignore
+                               (Server_slack_in_process_gateway.reload_keeper_app
+                                  ~state ~keeper_name ~app_token ~bot_token
+                                : (unit, string) result);
+                             (`Internal_server_error, Channel_gate.error_json detail)
+                           | Ok () ->
+                             (match
+                                Server_slack_in_process_gateway.reload_keeper_app
+                                  ~state ~keeper_name ~app_token ~bot_token
+                              with
+                              | Ok () -> (`OK, Channel_gate_slack_state.status_json ())
+                              | Error detail ->
+                                (`Service_unavailable, Channel_gate.error_json detail))
+                         in
+                         (match Server_slack_keeper_apps.binding_rows_for ~keeper_name with
+                          | Error err ->
+                            ( `Service_unavailable
+                            , Channel_gate.error_json
+                                ("shared Slack binding rows unreadable: "
+                                 ^ Channel_gate_binding_store.binding_store_error_to_string err) )
+                          | Ok { Server_slack_keeper_apps.channels = []; direct_messages = [] } ->
+                            write_and_reload ()
+                          | Ok remaining ->
+                            if not unbind_shared then
+                              (`Conflict, remaining_bindings_conflict_json remaining)
+                            else
+                              (match
+                                 unbind_shared_rows_for_keeper ~keeper_name ~actor_name remaining
+                               with
+                               | Error err ->
+                                 (`Internal_server_error, Channel_gate.error_json err)
+                               | Ok () ->
+                                 (match Server_slack_keeper_apps.binding_rows_for ~keeper_name with
+                                  | Error err ->
+                                    ( `Service_unavailable
+                                    , Channel_gate.error_json
+                                        ("shared Slack binding rows unreadable: "
+                                         ^ Channel_gate_binding_store.binding_store_error_to_string err) )
+                                  | Ok { Server_slack_keeper_apps.channels = []; direct_messages = [] } ->
+                                    write_and_reload ()
+                                  | Ok still_remaining ->
+                                    (`Conflict, remaining_bindings_conflict_json still_remaining))))))))
          in
          respond_json_value_with_cors ~status request reqd response_json))
 

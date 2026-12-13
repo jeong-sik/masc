@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react'
 import { copyToClipboard } from '../../components/common/copyable-code'
-import { currentSessionEpoch, isEpochCurrent } from '../../core/auth'
+import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { apiMutate } from '../../core/transport'
 import { html } from '../../lib/html'
 import type {
@@ -143,8 +143,10 @@ function SlackAppsList({
   const [deletingKeeper, setDeletingKeeper] = useState<string | null>(null)
   const [feedback, setFeedback] = useState<MutationFeedback | null>(null)
 
+  const epoch = sessionEpoch.value
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const mountedRef = useRef(true)
+  const lastEpochRef = useRef(epoch)
 
   useEffect(() => {
     mountedRef.current = true
@@ -158,7 +160,13 @@ function SlackAppsList({
   }, [])
 
   useEffect(() => {
-    if (canAdmin) return
+    const epochChanged = lastEpochRef.current !== epoch
+    lastEpochRef.current = epoch
+    if (canAdmin && !epochChanged) return
+    if (epochChanged) {
+      setKeeperName('')
+      setCustomKeeper(false)
+    }
     setAppToken('')
     setBotToken('')
     setUnbindShared(false)
@@ -166,7 +174,19 @@ function SlackAppsList({
     setDeletingKeeper(null)
     setSubmitting(false)
     setFeedback(null)
-  }, [canAdmin])
+  }, [canAdmin, epoch])
+
+  const selectKeeperTarget = (nextKeeper: string, nextCustom?: boolean) => {
+    if (nextKeeper !== keeperName) {
+      setAppToken('')
+      setBotToken('')
+      setUnbindShared(false)
+    }
+    setKeeperName(nextKeeper)
+    if (nextCustom !== undefined) {
+      setCustomKeeper(nextCustom)
+    }
+  }
 
   const availableKeepers = useMemo(() => {
     const names = new Set<string>()
@@ -339,8 +359,7 @@ function SlackAppsList({
                         style=${{ padding: '0 var(--sp-1)', fontSize: 'var(--fs-11)' }}
                         disabled=${busy}
                         onClick=${() => {
-                          setKeeperName(rowKeeper)
-                          setCustomKeeper(false)
+                          selectKeeperTarget(rowKeeper, false)
                           setConfirmDeleteKeeper(null)
                           setFeedback(null)
                         }}
@@ -403,8 +422,9 @@ function SlackAppsList({
               <button
                 type="button"
                 className="btn-ghost"
+                disabled=${busy}
                 style=${{ padding: '0 var(--sp-1)', fontSize: 'var(--fs-11)' }}
-                onClick=${() => setCustomKeeper((prev) => !prev)}
+                onClick=${() => selectKeeperTarget('', !customKeeper)}
               >
                 ${customKeeper ? '목록에서 선택' : '직접 입력'}
               </button>
@@ -419,7 +439,9 @@ function SlackAppsList({
                   value=${availableKeepers.includes(keeperName) ? keeperName : ''}
                   disabled=${busy}
                   style=${COMPACT_INPUT_STYLE}
-                  onChange=${(e: SyntheticEvent) => setKeeperName((e.currentTarget as HTMLSelectElement).value)}
+                  onChange=${(e: SyntheticEvent) =>
+                    selectKeeperTarget((e.currentTarget as HTMLSelectElement).value)
+                  }
                 >
                   <option value="">Keeper 선택…</option>
                   ${availableKeepers.map((name) => html`<option key=${name} value=${name}>${name}</option>`)}
@@ -434,7 +456,9 @@ function SlackAppsList({
                   value=${keeperName}
                   disabled=${busy}
                   style=${COMPACT_INPUT_STYLE}
-                  onChange=${(e: SyntheticEvent) => setKeeperName((e.currentTarget as HTMLInputElement).value)}
+                  onChange=${(e: SyntheticEvent) =>
+                    selectKeeperTarget((e.currentTarget as HTMLInputElement).value)
+                  }
                 />
               `}
           <input

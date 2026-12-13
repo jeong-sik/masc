@@ -233,23 +233,35 @@ let ensure_apps_dir ~base_path =
       (Printf.sprintf "cannot prepare Slack apps directory (%s): %s" fn (Unix.error_message err))
   | Sys_error detail -> Error ("cannot prepare Slack apps directory: " ^ detail)
 
+type write_error =
+  | Write_before_rename of string
+  | Write_after_rename of string
+
+let write_error_to_string = function
+  | Write_before_rename detail | Write_after_rename detail -> detail
+
 let write_app_file ~base_path ~keeper_name ~app_token ~bot_token =
-  let open Result.Syntax in
-  let* _dir = ensure_apps_dir ~base_path in
-  let path = Slack_apps.app_file ~base_path ~keeper_name in
-  let content = format_app_file ~app_token ~bot_token in
-  match
-    Fs_compat.write_file_atomic_strict_staged path ~write:(fun oc ->
-      Unix.fchmod (Unix.descr_of_out_channel oc) 0o600;
-      output_string oc content;
-      flush oc)
-  with
-  | Ok () -> Ok ()
-  | Error failure ->
-    (match failure.exception_ with
-     | Eio.Cancel.Cancelled _ ->
-       Printexc.raise_with_backtrace failure.exception_ failure.backtrace
-     | _ -> Error (Fs_compat.atomic_replace_failure_to_string failure))
+  match ensure_apps_dir ~base_path with
+  | Error detail -> Error (Write_before_rename detail)
+  | Ok _dir ->
+    let path = Slack_apps.app_file ~base_path ~keeper_name in
+    let content = format_app_file ~app_token ~bot_token in
+    match
+      Fs_compat.write_file_atomic_strict_staged path ~write:(fun oc ->
+        Unix.fchmod (Unix.descr_of_out_channel oc) 0o600;
+        output_string oc content;
+        flush oc)
+    with
+    | Ok () -> Ok ()
+    | Error failure ->
+      (match failure.exception_ with
+       | Eio.Cancel.Cancelled _ ->
+         Printexc.raise_with_backtrace failure.exception_ failure.backtrace
+       | _ ->
+         let detail = Fs_compat.atomic_replace_failure_to_string failure in
+         (match failure.stage with
+          | Fs_compat.Before_rename -> Error (Write_before_rename detail)
+          | Fs_compat.After_rename -> Error (Write_after_rename detail)))
 
 let fsync_dir_best_effort dir =
   try

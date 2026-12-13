@@ -385,11 +385,13 @@ let test_upsert_and_remove_keeper_app_announces_and_resets_stale_state () =
            check bool "keeper route is Own_app" true
              (Slack_apps.keeper_route ~keeper_name:"sol" = Slack_app.Own_app);
            check bool "duplicate bot token detected for another keeper" true
-             (Slack_apps.has_duplicate_token ~except_keeper:"luna"
-                ~app_token:"xapp-unique" ~bot_token:"xoxb-sol-new" ());
-           check bool "self rotation is not flagged as duplicate" false
-             (Slack_apps.has_duplicate_token ~except_keeper:"sol"
-                ~app_token:"xapp-unique" ~bot_token:"xoxb-sol-new" ());
+             (Slack_apps.duplicate_bot_token_owner ~except_keeper:"luna"
+                ~bot_token:"xoxb-sol-new" ()
+              = Some (Slack_app.Keeper_app { keeper_name = "sol" }));
+           check bool "self rotation is not flagged as duplicate" true
+             (Option.is_none
+                (Slack_apps.duplicate_bot_token_owner ~except_keeper:"sol"
+                   ~bot_token:"xoxb-sol-new" ()));
            let before_remove = !heard in
            Slack_apps.remove_keeper_app ~keeper_name:"sol";
            check int "remove announces connector change" (before_remove + 1) !heard;
@@ -428,7 +430,8 @@ let test_write_and_delete_keeper_app_file_0600_and_redaction () =
             ~app_token ~bot_token
         with
         | Ok () -> ()
-        | Error detail -> fail ("write_app_file failed: " ^ detail));
+        | Error err ->
+          fail ("write_app_file failed: " ^ Server_slack_keeper_apps.write_error_to_string err));
        let dir = Slack_apps.apps_dir ~base_path in
        let path = Slack_apps.app_file ~base_path ~keeper_name:"sol" in
        let dir_perm = (Unix.lstat dir).Unix.st_perm land 0o777 in

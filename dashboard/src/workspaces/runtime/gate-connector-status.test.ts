@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { bumpSessionEpoch } from '../../core/auth'
 import { html } from '../../lib/html'
 import type { GateConnectorGateway } from '../../api/schemas/gate-connectors'
 import { GateConnectorStatus } from './gate-connector-status'
@@ -314,5 +315,93 @@ describe('GateConnectorStatus', () => {
     expect(status.textContent).toContain('게이트웨이 확인 중')
     expect(status.textContent).toContain('공유 앱 미설정')
     expect(status.textContent).not.toContain('봇 토큰 없음')
+  })
+
+  it('clears typed tokens when switching target keeper via select or rotate button', () => {
+    const view = render(
+      html`
+        <${GateConnectorStatus}
+          gateway=${sampleSlackGateway()}
+          canAdmin=${true}
+          keeperNames=${['sangsu', 'luna', 'sol']}
+        />
+      `,
+    )
+
+    const keeperSelect = view.getByTestId('slack-app-keeper-select') as HTMLSelectElement
+    const appInput = view.getByTestId('slack-app-token-input') as HTMLInputElement
+    const botInput = view.getByTestId('slack-bot-token-input') as HTMLInputElement
+    const syntheticBotToken = ['xoxb', 'switch-clear-test'].join('-')
+
+    fireEvent.change(keeperSelect, { target: { value: 'sol' } })
+    fireEvent.change(appInput, { target: { value: 'xapp-1-switch-clear' } })
+    fireEvent.change(botInput, { target: { value: syntheticBotToken } })
+    expect(appInput.value).toBe('xapp-1-switch-clear')
+    expect(botInput.value).toBe(syntheticBotToken)
+
+    // Switching keeper via <select> clears both secret inputs.
+    fireEvent.change(keeperSelect, { target: { value: 'luna' } })
+    expect(appInput.value).toBe('')
+    expect(botInput.value).toBe('')
+
+    // Clicking "토큰 교체" on another keeper also clears both secret inputs.
+    fireEvent.change(appInput, { target: { value: 'xapp-2-rotate-clear' } })
+    fireEvent.change(botInput, { target: { value: syntheticBotToken } })
+    fireEvent.click(view.getAllByTestId('slack-app-rotate-btn')[0]!)
+    expect(keeperSelect.value).toBe('sangsu')
+    expect(appInput.value).toBe('')
+    expect(botInput.value).toBe('')
+  })
+
+  it('resets busy state and secret inputs when sessionEpoch changes during an in-flight mutation', async () => {
+    const pending: { resolve?: (res: Response) => void } = {}
+    globalThis.fetch = vi.fn(
+      () =>
+        new Promise<Response>((resolve) => {
+          pending.resolve = resolve
+        }),
+    ) as typeof fetch
+
+    const onMutated = vi.fn()
+    const view = render(
+      html`
+        <${GateConnectorStatus}
+          gateway=${sampleSlackGateway()}
+          canAdmin=${true}
+          keeperNames=${['sangsu', 'sol']}
+          onMutated=${onMutated}
+        />
+      `,
+    )
+
+    const keeperSelect = view.getByTestId('slack-app-keeper-select') as HTMLSelectElement
+    const appInput = view.getByTestId('slack-app-token-input') as HTMLInputElement
+    const botInput = view.getByTestId('slack-bot-token-input') as HTMLInputElement
+    const syntheticBotToken = ['xoxb', 'inflight-epoch-test'].join('-')
+
+    fireEvent.change(keeperSelect, { target: { value: 'sol' } })
+    fireEvent.change(appInput, { target: { value: 'xapp-1-inflight' } })
+    fireEvent.change(botInput, { target: { value: syntheticBotToken } })
+    fireEvent.submit(view.getByTestId('slack-app-upsert-form'))
+
+    await waitFor(() => expect(appInput.disabled).toBe(true))
+
+    // Workspace or admin account switch bumps sessionEpoch while canAdmin stays true.
+    act(() => {
+      bumpSessionEpoch()
+    })
+
+    await waitFor(() => {
+      expect(appInput.disabled).toBe(false)
+      expect(appInput.value).toBe('')
+      expect(botInput.value).toBe('')
+      expect(keeperSelect.value).toBe('')
+    })
+
+    // Late resolution from the stale epoch must not invoke onMutated or re-lock busy.
+    pending.resolve?.(jsonResponse({ channel: 'slack', status: 'connected' }, 200))
+    await Promise.resolve()
+    expect(onMutated).not.toHaveBeenCalled()
+    expect(appInput.disabled).toBe(false)
   })
 })

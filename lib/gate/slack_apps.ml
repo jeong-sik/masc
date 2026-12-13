@@ -193,11 +193,6 @@ let duplicate_bot_token_owner ?except_keeper ~bot_token () =
          | With_app _ | Without_app _ -> None)
     (Atomic.get table).keepers None
 
-let has_duplicate_token ?except_keeper ~app_token ~bot_token () =
-  Option.equal String.equal (Env_config_slack.app_token_opt ()) (Some app_token)
-  || Option.equal String.equal (Env_config_slack.bot_token_opt ()) (Some bot_token)
-  || Option.is_some (duplicate_bot_token_owner ?except_keeper ~bot_token ())
-
 let with_state keepers ~keeper_name ~bot_token state =
   Name_map.add keeper_name (With_app { state; bot_token }) keepers
 

@@ -86,16 +86,6 @@ val duplicate_bot_token_owner :
     (other than [except_keeper]) holds [bot_token] in memory; [None]
     otherwise. Never returns or logs any token value. *)
 
-val has_duplicate_token :
-  ?except_keeper:string ->
-  app_token:string ->
-  bot_token:string ->
-  unit ->
-  bool
-(** [true] when [app_token] or [bot_token] duplicates the shared env tokens
-    or another started Keeper app's in-memory bot token (excluding
-    [except_keeper]). Never exposes token values. *)
-
 val discovery_pending : unit -> bool
 (** [true] while the Slack connector is enabled, {!begin_keeper_app_load}
     has not yet been settled by {!set_keeper_apps}, and the shared gateway has

@@ -465,17 +465,22 @@ no recipient falls back to plain `chat.postMessage`
 `lib/keeper/keeper_chat_slack_cards.ml`).
 
 **Interactive tool approval buttons**: When a Slack turn pauses on
-`Tool_approval_requested` (while session status is `suspended`), MASC posts a
-Block Kit approval prompt (`lib/gate/slack_tool_approval.ml`) in the thread with
-**승인** (`primary`) and **거절** (`danger`) buttons showing the tool name,
-redacted argument preview, and reason. Interactive clicks are accepted only when
-the click arrives on the owning Slack app/channel AND the clicking Slack user is
-authorized for that pending approval (preventing third-party bystanders in a
-shared channel from approving someone else's privileged tool call). Authorized
-clicks settle the approval through `Keeper_tool_approval_registry`, return the
-session to `processing`, and replace the buttons via `chat.update` on
-`Tool_approval_settled`, error, or interruption so stale buttons cannot be
-clicked after settlement.
+`Tool_approval_requested`, the session moves to `suspended`. Interactive Block
+Kit Approve/Deny prompts (`lib/gate/slack_tool_approval.ml`) with **승인**
+(`primary`) and **거절** (`danger`) buttons (showing the tool name, redacted
+argument preview, and reason) are posted and accepted **only** for Operator
+Keepers when `[slack] trigger_policy = "user_only:<USER_ID>"` names an explicit
+Slack operator. Under `mention_only`, `mention_or_thread`, or `all` — or for
+Person Keepers — clickable buttons are suppressed and approval falls back to
+the Dashboard or TUI so external Slack users can never self-approve held tool
+calls. Interactive clicks are verified against the owning Slack app/channel,
+registered prompt coordinates (`message_ts`), Operator Keeper authority, and
+the configured `user_only` operator ID. Authorized clicks claim single
+`chat.update` ownership before settling `Keeper_tool_approval_registry` (so
+the Slack actor mention is preserved without duplicate updates), return the
+session to `processing`, and retain timed-out prompt coordinates for
+`Keeper_late_approval.ttl_sec` so racing late clicks remain verifiable and can
+be remembered once.
 
 **Multimodal files (`files:read` & `files:write`)**:
 - *Inbound images (`files:read`)*: supported image attachments (`image/png`,

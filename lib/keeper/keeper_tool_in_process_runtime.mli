@@ -114,12 +114,12 @@ val handle_web_fetch_with_outcome
   -> unit
   -> Keeper_tool_execution.t
 
-val handle_context_status
+val handle_context_status_with_outcome
   :  config:Workspace.config
   -> meta:keeper_meta
   -> ctx_work:working_context
   -> args:Yojson.Safe.t
-  -> string
+  -> Keeper_tool_execution.t
 
 val handle_memory_write_with_outcome
   :  config:Workspace.config

@@ -1132,76 +1132,128 @@ let keeper_memory_search_json ~config ~meta ~ctx_work ~args =
   (keeper_memory_search_with_outcome ~config ~meta ~ctx_work ~args ()).raw_output
 ;;
 
-let keeper_context_status_json
+let context_status_invalidation_inline_limit = 5
+
+let keeper_context_status_with_outcome
       ~(config : Workspace.config)
       ~(meta : keeper_meta)
       ~(ctx_work : working_context)
+  : Keeper_tool_execution.t
   =
-  let checkpoint_bytes =
-    match Keeper_post_turn.durable_checkpoint_bytes ~config ~meta with
-    | Ok bytes -> bytes
-    | Error detail -> failwith ("checkpoint byte count unavailable: " ^ detail)
-  in
-  let binding = Keeper_memory_writers.binding ~base_path:config.base_path in
-  let keepers_dir = binding.keepers_dir in
-  let memory_facts =
-    match read_current_facts ~keepers_dir ~keeper_id:meta.name with
-    | Ok facts -> facts
-    | Error error -> failwith (durable_search_error_detail error)
-  in
-  let source_memory_facts_total, source_memory_invalidations_total =
-    match
-      Keeper_memory_source_current.revalidate
-        ~config
-        ~meta
-        ~keepers_dir
-        ~now:(Time_compat.now ())
-        ()
-    with
-    | Ok projection -> List.length projection.facts, List.length projection.invalidations
-    | Error detail ->
-      Log.Keeper.warn
-        ~keeper_name:meta.name
-        "source-bound memory status unavailable: %s"
-        detail;
-      0, 0
-  in
-  (* Give the keeper sandbox-relative paths from the SSOT so it never needs
-     to interpolate host storage paths such as ".masc/playground/<name>/". *)
-  let sandbox = Keeper_sandbox.of_meta ~config ~meta in
-  (* The tool description promises sandbox health and paths, not checkout
-     identity. Inspecting checkouts runs git inside the guest, and a microvm
-     guest that does not answer holds every call for the full 5s remote
-     timeout before the status comes back as [filesystem_unavailable]: 3,111 of
-     3,113 calls in the 2026-11-10..13 ledger, 2,544 of them 4s or longer.
-     [masc_keeper_status] leaves the inspection off by default and takes it as
-     an opt-in. *)
-  let sandbox_live =
-    Keeper_sandbox_control.live_status_json
-      ~include_preflight:true
-      ~include_repository_checkouts:false
-      ~config
-      ~meta
-      ~timeout_sec:(Env_config_sandbox.Shell_timeout.timeout_sec ~bucket:Io ())
-      ~verbose:false
-      ()
-  in
-  if not (Keeper_memory_writers.current ~base_path:config.base_path binding) then
-    failwith "memory_store_changed";
-  Yojson.Safe.to_string
-    (`Assoc
-        ([ "name", `String meta.name
-         ; "trace_id", `String (Keeper_id.Trace_id.to_string meta.runtime.trace_id)
-         ; "checkpoint_bytes", Json_util.int_opt_to_json checkpoint_bytes
-         ; "message_count", `Int (message_count ctx_work)
-         ]
-         @ Keeper_sandbox.context_status_fields sandbox
-         @ [ "sandbox_live", sandbox_live
-           ; "memory_facts_total", `Int (List.length memory_facts)
-           ; "source_memory_facts_total", `Int source_memory_facts_total
-           ; ( "source_memory_invalidations_total"
-             , `Int source_memory_invalidations_total )
-           ]))
+  match Keeper_post_turn.durable_checkpoint_bytes ~config ~meta with
+  | Error detail ->
+    Keeper_tool_execution.failure
+      ~class_:Tool_result.Dependency_unavailable
+      ~effect_disposition:Tool_result.Proven_pre_effect
+      (error_json
+         ~fields:
+           [ "error_kind", `String "checkpoint_bytes_unavailable"
+           ; "detail", `String detail
+           ]
+         ("checkpoint byte count unavailable: " ^ detail))
+  | Ok checkpoint_bytes ->
+    let binding = Keeper_memory_writers.binding ~base_path:config.base_path in
+    let keepers_dir = binding.keepers_dir in
+    let store_changed ~when_empty invalidated =
+      let { Keeper_memory_search_verification.removals; artifacts; _ } =
+        Keeper_memory_search_verification.report
+          ~base_path:config.base_path
+          ~keeper_name:meta.name
+          ~limit:context_status_invalidation_inline_limit
+          { Keeper_memory_search_verification.deferred = []; invalidated }
+      in
+      Keeper_tool_execution.failure
+        ~class_:Tool_result.Dependency_unavailable
+        ~effect_disposition:
+          (match removals with
+           | [] -> when_empty
+           | _ :: _ -> Tool_result.Proven_post_effect)
+        (error_json
+           ~fields:(("error_kind", `String "memory_store_changed") :: removals)
+           "The memory store changed while reading context status. Read status again.")
+      |> Keeper_tool_execution.with_retained_artifacts artifacts
+    in
+    (match read_current_facts ~keepers_dir ~keeper_id:meta.name with
+     | Error _ when not (Keeper_memory_writers.current ~base_path:config.base_path binding) ->
+       store_changed ~when_empty:Tool_result.Proven_pre_effect []
+     | Error error ->
+       Keeper_tool_execution.failure
+         ~class_:Tool_result.Dependency_unavailable
+         ~effect_disposition:Tool_result.Proven_pre_effect
+         (error_json
+            ~fields:
+              [ "error_kind", `String (durable_search_error_kind_to_string error)
+              ; "detail", `String (durable_search_error_detail error)
+              ]
+            (durable_search_error_detail error))
+     | Ok _ when not (Keeper_memory_writers.current ~base_path:config.base_path binding) ->
+       store_changed ~when_empty:Tool_result.Proven_pre_effect []
+     | Ok memory_facts ->
+       let source_memory_facts_total, source_memory_invalidations_total, invalidated_sources =
+         match
+           Keeper_memory_source_current.revalidate
+             ~config
+             ~meta
+             ~keepers_dir
+             ~now:(Time_compat.now ())
+             ()
+         with
+         | Ok projection ->
+           ( List.length projection.facts
+           , List.length projection.invalidations
+           , projection.invalidated_sources )
+         | Error detail ->
+           Log.Keeper.warn
+             ~keeper_name:meta.name
+             "source-bound memory status unavailable: %s"
+             detail;
+           0, 0, []
+       in
+       if not (Keeper_memory_writers.current ~base_path:config.base_path binding)
+       then store_changed ~when_empty:Tool_result.Effect_outcome_unknown invalidated_sources
+       else (
+         (* Give the keeper sandbox-relative paths from the SSOT so it never needs
+            to interpolate host storage paths such as ".masc/playground/<name>/". *)
+         let sandbox = Keeper_sandbox.of_meta ~config ~meta in
+         (* The tool description promises sandbox health and paths, not checkout
+            identity. Inspecting checkouts runs git inside the guest, and a microvm
+            guest that does not answer holds every call for the full 5s remote
+            timeout before the status comes back as [filesystem_unavailable]: 3,111 of
+            3,113 calls in the 2026-11-10..13 ledger, 2,544 of them 4s or longer.
+            [masc_keeper_status] leaves the inspection off by default and takes it as
+            an opt-in. *)
+         let sandbox_live =
+           Keeper_sandbox_control.live_status_json
+             ~include_preflight:true
+             ~include_repository_checkouts:false
+             ~config
+             ~meta
+             ~timeout_sec:(Env_config_sandbox.Shell_timeout.timeout_sec ~bucket:Io ())
+             ~verbose:false
+             ()
+         in
+         if not (Keeper_memory_writers.current ~base_path:config.base_path binding)
+         then store_changed ~when_empty:Tool_result.Effect_outcome_unknown invalidated_sources
+         else
+           Keeper_tool_execution.success
+             (Yojson.Safe.to_string
+                (`Assoc
+                    ([ "name", `String meta.name
+                     ; "trace_id", `String (Keeper_id.Trace_id.to_string meta.runtime.trace_id)
+                     ; "checkpoint_bytes", Json_util.int_opt_to_json checkpoint_bytes
+                     ; "message_count", `Int (message_count ctx_work)
+                     ]
+                     @ Keeper_sandbox.context_status_fields sandbox
+                     @ [ "sandbox_live", sandbox_live
+                       ; "memory_facts_total", `Int (List.length memory_facts)
+                       ; "source_memory_facts_total", `Int source_memory_facts_total
+                       ; ( "source_memory_invalidations_total"
+                         , `Int source_memory_invalidations_total )
+                       ])))))
+;;
+
+let keeper_context_status_json ~config ~meta ~ctx_work =
+  (keeper_context_status_with_outcome ~config ~meta ~ctx_work).raw_output
 ;;
 
 (* --- Explicit memory write surface ------------------------------- *)

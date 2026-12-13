@@ -439,8 +439,8 @@ let handle_web_fetch_with_outcome
   |> Keeper_tool_execution.of_tool_result
 ;;
 
-let handle_context_status ~config ~(meta : keeper_meta) ~ctx_work ~args:_ =
-  Keeper_tool_memory_runtime.keeper_context_status_json ~config ~meta ~ctx_work
+let handle_context_status_with_outcome ~config ~(meta : keeper_meta) ~ctx_work ~args:_ =
+  Keeper_tool_memory_runtime.keeper_context_status_with_outcome ~config ~meta ~ctx_work
 ;;
 
 let handle_memory_write_with_outcome

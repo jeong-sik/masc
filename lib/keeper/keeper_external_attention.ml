@@ -659,14 +659,18 @@ let record_with_clock ~now ~base_path item =
   | Error detail -> `Error detail
 ;;
 
-let record ~base_path item =
+let record ?slack_activity_team_id ~base_path item =
   let surface = item.conversation.surface in
   let capture channel =
     External_activity_capture.chat ~base_path ~keeper:item.keeper_name
       ?room:(External_activity_capture.room surface) ~key:item.event_id channel in
   let notify = match surface with
     | Discord { guild_id; _ } -> capture (Discord { guild_id })
-    | Slack { team_id; _ } -> capture (Slack { team_id })
+    | Slack { team_id; _ } ->
+        let team_id = match slack_activity_team_id with
+          | Some _ as observed -> observed
+          | None -> team_id in
+        capture (Slack { team_id })
     | Dashboard _ | Webhook _ | Agent | Broadcast | Gate _ -> ignore in
   let result = record_with_clock ~now:Time_compat.now ~base_path item in
   (match result with

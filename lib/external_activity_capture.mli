@@ -7,6 +7,13 @@ val install : sw:Eio.Switch.t -> unit
 val room : Surface_ref.t -> string option
 (** Only channel names on Slack and Discord, never DM addresses. *)
 
+val post_channel :
+  [ `Slack | `Discord ] -> channel_id:string ->
+  Keeper_continuation_channel.t option -> External_activity.channel
+(** A reply or explicit post can inherit a tenant only from a continuation
+    on the exact same service and channel. No matching continuation or
+    recorded workspace means an unattributed post on the target service. *)
+
 val reply_key : operation_id:string -> first_seq:int -> string
 (** One visible reply per journal segment. Resuming a pending operation
     starts a new segment, while a duplicate report keeps the same key. *)

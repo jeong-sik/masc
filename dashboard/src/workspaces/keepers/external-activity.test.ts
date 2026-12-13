@@ -49,7 +49,10 @@ describe('External activity contract', () => {
     expect(rows.map(row => row.service === 'webhook' ? undefined : row.tenantId)).toEqual(['T1', '12345', null])
     expect(() => decode([{ ...webhook, tenant_id: 'T1' }])).toThrow()
     expect(() => decode([{ ...incoming, service: 'telegram', tenant_id: 'T1' }])).toThrow()
-    expect(() => decode([{ ...incoming, tenant_id: 'T\u202e1' }])).toThrow()
+    expect(() => decode([{ ...incoming, tenant_id: 1 }])).toThrow()
+    const mixed = decode([{ ...incoming, tenant_id: 'T\u202e1' }, webhook], webhook.id)
+    expect(mixed.entries[0]).toMatchObject({ tenantId: null })
+    expect(mixed.next).toEqual(webhook.id)
   })
 
   it('requires a valid source, scope and receipt outcome', () => {

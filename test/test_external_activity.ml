@@ -169,6 +169,26 @@ let webhook_diagnostics_and_v0_migration () =
   check (option string) "received receipt_id retained" (Some event_id)
     Yojson.Safe.Util.(List.nth rows 2 |> member "receipt_id" |> to_string_option)
 
+let continuation_tenants () =
+  in_workspace @@ fun base_path _ ->
+  let continuation = Keeper_continuation_channel.slack_direct_message
+    ~direct_messages_team_id:"T123" ~team_id:(Some "T456")
+    ~channel_id:"D1" ~thread_ts:None ~user_id:"U1" |> Result.get_ok in
+  let put service channel_id at interaction =
+    let channel = External_activity_capture.post_channel service ~channel_id (Some continuation) in
+    A.observe ~base_path ~owner:keeper ~key:(string_of_float at) ~at
+      (A.Chat {channel; room = None; interaction}) in
+  put `Slack "D1" 1. (Reply Confirmed);
+  put `Slack "D1" 2. (Post Confirmed);
+  put `Slack "D2" 3. (Post Confirmed);
+  put `Discord "D1" 4. (Post Confirmed);
+  let rows = entries (read ~base_path ~readers:[keeper] None) in
+  check (list (option string)) "only the matching provider and channel get the DM workspace"
+    [None; None; Some "T123"; Some "T123"]
+    (List.map (fun row -> Yojson.Safe.Util.(row |> member "tenant_id" |> to_string_option)) rows);
+  check bool "no DM address recorded" true
+    (List.for_all (fun row -> Yojson.Safe.Util.member "label" row = `Null) rows)
+
 let tenant_upgrade () =
   in_workspace @@ fun base_path directory ->
   let path = Filename.concat directory "external-activity.sqlite3" in
@@ -207,6 +227,7 @@ let tenant_upgrade () =
 let () =
   run "external activity" [
     "timeline", [test_case "scoped receipts" `Quick reception_and_dispatch;
+                 test_case "post and reply tenant evidence" `Quick continuation_tenants;
                  test_case "independent provider tenants" `Quick tenant_identity;
                  test_case "preserve unscoped activity" `Quick tenant_upgrade;
                  test_case "resumed reply" `Quick resumed_reply;

@@ -3428,7 +3428,9 @@ let operation_executor ~state ~clock : Keeper_owner.operation_executor =
                   in
                   fork_adapter (fun () ->
                     Keeper_chat_slack.adapter_loop
-                      ~on_visible_reply:(observe_reply (Slack { team_id }))
+                      ~on_visible_reply:(observe_reply
+                        (External_activity_capture.post_channel `Slack ~channel_id
+                           (Some operation_payload.source.continuation_channel)))
                       ~clock
                       ~token
                       ~channel:channel_id

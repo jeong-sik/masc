@@ -2166,6 +2166,7 @@ class AirEngine:
                 with self.store.transaction():
                     self.store.set_meta(f"stopped_at:{ch.id}", str(ts))
                     cancelled = self.store.cancel_queued(ch.id)
+                    self.store.close_channel_asks(ch.id, reason="stopped", now=ts)
                     self.store.cancel_open_standby_offers(ch.id, reason="stopped", now=ts)
                     cur = self.store.current_segment(ch.id)
                     if cur is not None:

@@ -1317,15 +1317,18 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
         await self.air.speak(
             actor="host-a", channel="main", text="효과음을 빼 볼까요?", consent=True, ask_guest="guest-c",
         )
-        def recap():
-            return self.worker._status_payload("host-a", "main")["channel"]["panel_recap"]
 
-        self.assertIsNone(recap())
+        async def recap():
+            result = await self._call_keeper("host-a", "radio_status", {"channel": "main"})
+            self.assertFalse(result["isError"], result)
+            return result["structuredContent"]["channel"]["panel_recap"]
+
+        self.assertIsNone(await recap())
         self.now += 6
         await self.air.tick()
         self.now += self.config.station.panel_ask_timeout_seconds + 1
         await self.air.tick()
-        result = recap()
+        result = await recap()
         self.assertEqual((result["questions_started"], result["expired"], result["answers_started"]), (1, 1, 0))
         self.assertIsNone(result["last_exchange"])
 

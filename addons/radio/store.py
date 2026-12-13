@@ -160,7 +160,6 @@ CREATE INDEX IF NOT EXISTS idx_segments_started ON segments(channel, started_at)
 CREATE INDEX IF NOT EXISTS idx_segments_active_track ON segments(track_id)
     WHERE status IN ('queued', 'playing');
 CREATE INDEX IF NOT EXISTS idx_segments_thread ON segments(thread_id, created_at);
-CREATE INDEX IF NOT EXISTS idx_segments_started ON segments(channel, started_at) WHERE started_at IS NOT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_segments_one_playing ON segments(channel) WHERE status = 'playing';
 
 CREATE TABLE IF NOT EXISTS panel_asks (

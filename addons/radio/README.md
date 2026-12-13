@@ -84,7 +84,9 @@ participating Keepers through Patchbay cables.
   The [radio skill](skills/radio/SKILL.md) describes how the guest and desk
   check a source, challenge an angle and review the live exchange.
   New standby offers skip guests with an open question on any enabled
-  channel until they respond or their reply window closes.
+  channel until they respond or their reply window closes. Stopping a channel
+  withdraws its open questions along with the cancelled queue, so a late
+  answer cannot go on air by itself.
   `radio_status.channel.panel_recap` is null until the first question starts
   in the current slot. It counts started questions, queued and started
   replies, declines and expirations separately. Both speakers need generated

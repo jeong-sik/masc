@@ -853,7 +853,10 @@ function videoReceiver(options = {}) {
     YT: {
       PlayerState: { PLAYING: 1, PAUSED: 2, ENDED: 0 },
       Player: class {
-        constructor(el, opts) { events = opts.events; queueMicrotask(events.onReady); }
+        constructor(el, opts) {
+          events = opts.events;
+          if (!options.delayReady) queueMicrotask(events.onReady);
+        }
         loadVideoById({ startSeconds }) { loads.push(startSeconds); }
         stopVideo() { stops.push(at); }
         getCurrentTime() { return at; }
@@ -867,6 +870,7 @@ function videoReceiver(options = {}) {
   }, options);
   return {
     ...receiverState, loads, seeks, stops,
+    ready() { events.onReady(); },
     playing(seconds) { at = seconds; events.onStateChange({ data: 1 }); },
     position(seconds) { at = seconds; },
     failed() { events.onError({ data: 5 }); },
@@ -908,6 +912,51 @@ test("a late YouTube start joins live once, never rewinding a healthy listener",
   }
 });
 
+test("fresh same-song clocks govern both pending iframe load and first playback", async () => {
+  for (const delayReady of [false, true]) {
+    for (const [first, current, remaining] of [[118, 4, 1], [118, 48, 72], [2, 6, 114]]) {
+      const r = videoReceiver({ delayReady });
+      const at = (elapsed, left) => ({
+        state: "live", playing: { ...track("cut", { video: "B".repeat(11) }).playing, elapsed, remaining: left },
+      });
+      r.radio.sync(at(2, first));
+      await flush();
+      r.advance(1);
+      r.radio.sync(at(current, remaining), 0.5);
+      r.advance(2);
+      if (delayReady) {
+        r.ready();
+        await flush();
+      } else r.playing(0);
+      if (remaining === 1) {
+        assert.equal(r.stops.length, 1);
+        assert.deepEqual(r.seeks, []);
+        assert.deepEqual(r.loads, delayReady ? [] : [2]);
+      } else {
+        assert.deepEqual(r.loads, delayReady ? [current + 2] : [2]);
+        assert.deepEqual(r.seeks, delayReady ? [] : [[current + 2.5, true]]);
+      }
+      r.radio.stop();
+    }
+  }
+});
+
+test("a pending seek just before focus is not sent twice, but a new live position wins", async () => {
+  for (const target of [48, 48.5, 58]) {
+    const r = videoReceiver();
+    const clip = track("live", { video: "B".repeat(11) });
+    r.radio.sync(clip);
+    await flush();
+    r.advance(46);
+    r.playing(10);
+    r.radio.onVisible();
+    r.advance(0.5);
+    r.radio.sync({ ...clip, playing: { ...clip.playing, elapsed: target } });
+    assert.deepEqual(r.seeks, target === 58 ? [[48, true], [58, true]] : [[48, true]]);
+    r.radio.stop();
+  }
+});
+
 test("a delayed hidden frame never starts a seek", async () => {
   const r = videoReceiver({ visibility: "hidden" });
   r.radio.sync(track("jazz", { video: "A".repeat(11) }));
@@ -925,8 +974,9 @@ test("after a provider error the live retry replaces a false playback notice and
   const entry = track("jazz", { video: "A".repeat(11) });
   r.radio.sync(entry);
   await flush();
-  r.listening.render(entry.playing);
   const start = display["listening-status"].textContent;
+  assert.equal(r.radio.youtubePlayback(), "waiting");
+  assert.ok(start);
   r.failed();
   r.advance(5);
   r.radio.sync(entry, 5);
@@ -939,11 +989,13 @@ test("after a provider error the live retry replaces a false playback notice and
   r.advance(11);
   r.radio.unmuteNow();
   await flush();
+  assert.equal(display["listening-status"].textContent, start);
   r.playing(18);
   assert.deepEqual(r.loads, [2, 7, 18]);
   assert.equal(r.radio.youtubePlayback(), "playing");
   assert.equal(display.hear.hidden, true);
   assert.notEqual(blocked, display["listening-status"].textContent);
+  assert.notEqual(start, display["listening-status"].textContent);
   r.radio.stop();
 });
 

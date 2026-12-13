@@ -92,6 +92,7 @@
   let ytPlaying = false;
   let ytVideoId = null;
   let ytJoinClock = null;
+  let ytLastSeek = null;
   let ytBlockTimer = null;
   let ytRetrySegId = null;
   let ytRetryCount = 0;
@@ -512,6 +513,7 @@
 
   function stopYouTube() {
     ytJoinClock = null;
+    ytLastSeek = null;
     ytVideoId = null;
     ytLoadKey = null;
     ytPlaying = false;
@@ -763,6 +765,13 @@
     } catch (_) { return false; }
   }
 
+  function refreshYouTubeClock(source, restoring) {
+    if (activeSource !== "youtube" || (!ytJoinClock && !restoring)) return;
+    const clock = playbackClock(source);
+    if (ytJoinClock) ytJoinClock = clock;
+    if (restoring) catchUpYouTube(clock);
+  }
+
   // PLAYING can arrive much later than loadVideoById, even just before
   // visibilitychange. Join once at startup and on a fresh return snapshot.
   // Normal polls and manual seeks leave the listener's player alone.
@@ -778,7 +787,13 @@
     if (awaitingFirstSnapshot || document.visibilityState === "hidden") return;
     try {
       const position = ytPlayer.getCurrentTime?.();
-      if (Number.isFinite(position) && at - position > 1) ytPlayer.seekTo(at, true);
+      if (!Number.isFinite(position) || at - position <= 1) return;
+      // The provider can still report the old position for a seek just
+      // issued by PLAYING. Use the same one-second tolerance as the deck.
+      const now = performance.now();
+      if (ytLastSeek && Math.abs(ytLastSeek.at - at) <= 1 && now - ytLastSeek.when <= 1000) return;
+      ytLastSeek = { at, when: now };
+      ytPlayer.seekTo(at, true);
     } catch (_) {
       ytPlaying = false;
       requestGesture();
@@ -1818,10 +1833,13 @@
       resetYouTubeMount(old);
     }
     ytPlaying = false;
+    ytJoinClock = clock;
+    ytLastSeek = null;
+    listening?.render(listening.slot(lastSyncOnAir));
     const p = await ensureYouTubePlayer();
-    if (mySeq !== seq || !tuned || activeSource !== "youtube") return;
-    const offset = clock.position();
-    if (offset >= clock.end) {
+    if (mySeq !== seq || !tuned || activeSource !== "youtube" || !ytJoinClock) return;
+    const offset = ytJoinClock.position();
+    if (offset >= ytJoinClock.end) {
       retireAudio(awaitingHandoff(lastSyncOnAir, true));
       return;
     }
@@ -1830,7 +1848,6 @@
     ytPlaying = false;
     ytLoadSeq = mySeq;
     ytLoadKey = loadKey;
-    ytJoinClock = clock;
     p.loadVideoById({ videoId, startSeconds: Math.floor(offset) });
     if (mySeq !== seq || !tuned) return;
     if (!muted && typeof p.unMute === "function") {
@@ -2426,7 +2443,7 @@
         if (stageStandaloneYt) {
           const ytKey = `stage-yt:${stage.id}`;
           if (!force && ytKey === activeSegId) {
-            if (restoring) catchUpYouTube(playbackClock(stage));
+            refreshYouTubeClock(stage, restoring);
             return;
           }
           seq += 1;
@@ -2481,7 +2498,7 @@
       if (!force && seg.id === activeSegId && stageYtKey === activeStageYtId
           && desiredDeckKey === activeDeckKey && (activeRoute === (route?.key || null) || sameApplePlayer)) {
         activeRoute = route?.key || null;
-        if (restoring) catchUpYouTube(playbackClock(stageYtKey ? stage : seg));
+        refreshYouTubeClock(stageYtKey ? stage : seg, restoring);
         return;
       }
       activeRoute = route?.key || null;

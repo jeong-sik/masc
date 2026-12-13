@@ -1,6 +1,8 @@
 (** What a Keeper's Memory commit log ([<keeper>.memory-log.jsonl]) says for
     the memory health row: the newest Librarian commit time and the facts the
-    Keeper held after each hour's last commit. *)
+    Keeper held after each hour's last commit. A historical time outside
+    RFC 3339 contributes the row's delta but cannot date a success or
+    displace an hour from the trend. *)
 
 type facts_at_hour =
   { recorded_at : float  (** [at] of the hour's last committed line *)

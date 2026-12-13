@@ -213,10 +213,10 @@ let keeper_health ~config:(_ : Workspace.config) ~keepers_dir keeper_id =
     ; removed = List.length snapshot.change.removed
     ; snapshot_present = true
     ; first_seen =
-        Some
-          (List.map
-             (fun (f : Keeper_memory_os_types.fact) -> f.first_seen)
-             snapshot.facts)
+        (* Each histogram must account for every fact. A historical clock
+           outside the calendar cannot be classified as a fresh fact. *)
+        (let times = List.map (fun (f : Keeper_memory_os_types.fact) -> f.first_seen) snapshot.facts in
+         if List.for_all Keeper_memory_time.displayable times then Some times else None)
     ; facts_by_hour = journal.facts_by_hour
     ; journal_skipped_rows = journal.skipped_rows
     ; librarian_failures = librarian_failures_for_keeper keeper_id

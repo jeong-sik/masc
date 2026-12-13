@@ -4,6 +4,10 @@
 val valid : float -> bool
 (** Admission of a newly recorded clock value. *)
 
+val displayable : float -> bool
+(** Whether a historical timestamp can be placed on a UTC timeline.
+    Includes representable pre-epoch dates. *)
+
 val utc : float -> string option
 (** The historical display precision, if expressible in RFC 3339. *)
 

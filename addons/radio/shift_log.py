@@ -6,7 +6,21 @@ from collections import Counter, defaultdict
 from models import AskState, SegmentKind, SegmentStatus, programme_identity
 
 
-def _events(db, channel, start, end, key):
+def _last_other_start(db, channel, start, key):
+    """A recurring continuous presenter may be back after a different show."""
+    other = db.execute(
+        """SELECT MAX(at) FROM (
+               SELECT MAX(started_at) AS at FROM segments WHERE channel=:channel
+                 AND started_at<:start AND programme_key IS NOT :key
+               UNION ALL
+               SELECT MAX(slot_start) FROM shifts WHERE channel=:channel
+                 AND slot_start<:start AND airtime_key IS NOT NULL AND airtime_key<>:key
+           )""", {"channel": channel, "start": start, "key": key},
+    ).fetchone()[0]
+    return other if other is not None else float("-inf")
+
+
+def _events(db, channel, start, end, key, after):
     # The clock has a single playing item per channel. Only its last start
     # before the cut can contribute an interval carried into this slot.
     return db.execute(
@@ -27,15 +41,16 @@ def _events(db, channel, start, end, key):
                AND intro.channel=s.channel AND intro.speaker=s.speaker AND intro.is_panel=0
                AND intro.kind='voice' AND intro.status='finished'
                AND NULLIF(TRIM(intro.audio_file), '') IS NOT NULL
-               AND intro.programme_key=:key AND intro.started_at < intro.ends_at AND intro.ends_at <= s.started_at
-         WHERE s.channel=:channel AND s.programme_key=:key AND s.started_at < :end
+               AND intro.programme_key=:key AND intro.started_at>:after
+               AND intro.started_at < intro.ends_at AND intro.ends_at <= s.started_at
+         WHERE s.channel=:channel AND s.programme_key=:key AND s.started_at < :end AND s.started_at>:after
            AND s.started_at >= COALESCE((
                SELECT MAX(started_at) FROM segments
                 WHERE channel=:channel AND started_at < :start
            ), :start)
            AND s.status IN ('playing', 'finished', 'skipped')
          ORDER BY s.started_at, s.rowid
-        """, {"channel": channel, "start": start, "end": end, "key": key},
+        """, {"channel": channel, "start": start, "end": end, "key": key, "after": after},
     )
 
 
@@ -113,7 +128,8 @@ def report(store, shift, *, offset, limit):
             if longest is None or length > longest["seconds"]:
                 longest = {"start": cursor, "end": until, "seconds": length}
 
-    for row in _events(store.db, channel, start, end, key):
+    after = _last_other_start(store.db, channel, start, key)
+    for row in _events(store.db, channel, start, end, key, after):
         at = row["started_at"]
         gap(at)
         cursor = max(cursor, min(end, row["ends_at"] or at))
@@ -136,7 +152,7 @@ def report(store, shift, *, offset, limit):
     if shift["host"] in host_lines:
         previous = _prior_host_start(store.db, channel, key, shift["host"], start)
     turns = sorted(
-        store.panel_turns(channel, start, end, airtime_key=key, previous_line=previous),
+        store.panel_turns(channel, start, end, airtime_key=key, previous_line=previous, after_programme=after),
         key=lambda r: (r["asked_at"], r["id"]),
     )
     page = turns[offset:offset + limit]

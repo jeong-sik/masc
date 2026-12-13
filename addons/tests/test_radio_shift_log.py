@@ -237,6 +237,33 @@ class ShiftLogTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(row["next_host_line"]["seconds_after_decision"], 5)
         self.assertEqual(result["questions_started"], 0)
 
+    async def test_a_returning_presenter_cannot_recover_across_an_intervening_show(self):
+        intro = self.piece(-3615, duration=2)
+        self.question(-3608, state=AskState.DECLINED)
+        owner = self.key
+        self.key = "another-show"
+        self.piece(-3600, speaker="guest-c", duration=3600)
+        self.key = owner
+        self.piece(1)
+        song = self.piece(6, kind=SegmentKind.TRACK)
+        self.store.attach_intro(song, intro)
+        report = await self.report()
+        self.assertEqual(report["exchanges"], [])
+        self.assertEqual(report["tracks_with_intro"], 0)
+
+    async def test_an_intervening_shift_breaks_continuity_even_without_a_voice(self):
+        self.question(-3608, state=AskState.DECLINED)
+        self.piece(1)
+        gap = self.store.upsert_shift(
+            channel="cinema", slot_start=self.start - 3600, slot_end=self.start, show_title="Guest hour",
+            host="guest-c", status=ShiftStatus.INVITED, now=self.start - 3700,
+        )
+        self.assertEqual(len((await self.report())["exchanges"]), 1)
+        self.store.transition_shift(gap["id"], ShiftStatus.ON_AIR, now=self.start - 3600)
+        self.store.record_shift_programme(gap["id"], "different")
+        self.store.transition_shift(gap["id"], ShiftStatus.COMPLETED, now=self.start)
+        self.assertFalse((await self.report())["exchanges"])
+
     async def test_future_decision_is_not_visible_at_the_cut(self):
         self.question(7196)
         row, = (await self.report())["exchanges"]

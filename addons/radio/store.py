@@ -2342,10 +2342,11 @@ class RadioStore:
             )
 
     def panel_turns(self, channel: str, start: int, end: int, *, airtime_key: str | None = None,
-                    previous_line: float | None = None) -> sqlite3.Cursor:
+                    previous_line: float | None = None, after_programme: float | None = None) -> sqlite3.Cursor:
         """Use the same question, consent and airtime checks in handovers and closed reports."""
         params = {"channel": slug(channel, "channel"), "start": start, "end": end, "key": airtime_key,
-                  "after": start if previous_line is None else previous_line, "first": start}
+                  "after": start if previous_line is None else previous_line, "first": start,
+                  "last_other": after_programme}
         if airtime_key:
             # Bound the question scan by the earliest relevant response or
             # decision from a continuous programme straddling the cut.
@@ -2361,7 +2362,8 @@ class RadioStore:
                          WHERE channel=:channel AND updated_at>=:after AND updated_at<:end
                            AND state IN ('declined','expired')
                    ) earlier ON q.id=earlier.ask_segment_id
-                   WHERE q.programme_key=:key AND q.started_at<:start""", params,
+                   WHERE q.programme_key=:key AND q.started_at<:start
+                     AND (:last_other IS NULL OR q.started_at>:last_other)""", params,
             ).fetchone()[0]
             if prior is not None:
                 params["first"] = prior

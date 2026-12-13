@@ -206,6 +206,22 @@ describe('Keeper workspace connector timeline', () => {
     expect(view.queryByText('#1 · art revision')).toBeNull()
   })
 
+  it('returns to the same service when going back from a chosen setup screen', async () => {
+    network()
+    const path = '/keepers?view=connectors&service=github'
+    resetRouterForTests(path + '&setup=add')
+    const view = render(html`<${route} />`)
+    const trigger = await view.findByRole('link', { name: /GitHub · Gitea/ }, { timeout: 5000 })
+    const replace = vi.spyOn(window.history, 'replaceState')
+    try {
+      fireEvent.click(trigger)
+      expect(String(replace.mock.calls[0]?.[2])).toMatch(/#\/keepers\?view=connectors&service=github$/)
+      expect(currentRoute.peek().query).toMatchObject({ triggers: 'wizard', choice: 'wh-github' })
+    } finally {
+      replace.mockRestore()
+    }
+  })
+
   it('keeps the timeline readable without offering setup in a shared read-only session', async () => {
     authSession.value = makeSignedInSession({ role: 'admin', contentAccess: 'shared_read_only' })
     network({ activity: () => activityPage([hook]) })

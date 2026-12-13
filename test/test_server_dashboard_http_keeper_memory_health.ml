@@ -100,8 +100,12 @@ let write_snapshot ?(now = test_now) ?(invalidated = []) ~keepers_dir ~keeper_id
   let commit : Masc.Librarian_log.commit =
     { seq = revision
     ; at = now
-    ; basis = (if List.is_empty added && List.is_empty removed then digest
-               else Agent_core.Checkpoint_objects.digest_of_bytes (string_of_int (revision - 1)))
+    ; basis =
+        (if List.is_empty added && List.is_empty removed then digest
+         else
+           match previous with
+           | Some prior -> Masc.Librarian_envelope.digest prior
+           | None -> Agent_core.Checkpoint_objects.digest_of_bytes "0")
     ; after = digest
     ; revision
     ; cause =
@@ -527,6 +531,8 @@ let test_legacy_times_preserve_the_trend () =
     Fs_compat.save_file path (String.concat "\n" (List.mapi change rows))
   in
   replace_at 2 1e18;
+  let snapshot = Current.path_for_keepers_dir ~keepers_dir ~keeper_id in
+  let previous = Fs_compat.load_file snapshot and earlier_log = Fs_compat.load_file path in
   let before = Outcome.read ~keepers_dir ~keeper_id in
   Alcotest.(check (option (float 0.))) "last usable success survives" (Some first)
     before.last_success_at;
@@ -542,7 +548,22 @@ let test_legacy_times_preserve_the_trend () =
       (List.is_empty (Outcome.within ~now:1e18 points))
   in
   check_points ();
-  let snapshot = Current.path_for_keepers_dir ~keepers_dir ~keeper_id in
+  let next = Fs_compat.load_file snapshot and complete_log = Fs_compat.load_file path in
+  (* The append reached disk, but the writer stopped before the snapshot.
+     An unrelated image with the same revision is not a replay base. *)
+  Fs_compat.save_file snapshot previous;
+  check_points ();
+  Fs_compat.save_file snapshot (previous ^ " ");
+  let mismatch = Outcome.read ~keepers_dir ~keeper_id in
+  Alcotest.(check bool) "an unconfirmed base cannot date the balance" true
+    (List.is_empty mismatch.facts_by_hour && Option.is_some mismatch.last_success_at);
+  Fs_compat.save_file snapshot next;
+  (* The snapshot advanced once between scanning the log and reading it. *)
+  Fs_compat.save_file path earlier_log;
+  let ahead = Outcome.read ~keepers_dir ~keeper_id in
+  Alcotest.(check (list int)) "the next snapshot is not the count at the scanned tail" [ 1 ]
+    (List.map (fun (point : Outcome.facts_at_hour) -> point.facts) ahead.facts_by_hour);
+  Fs_compat.save_file path complete_log;
   let old = { one with first_seen = 1e18 } in
   let current = Option.get (require_ok (Current.read_for_keepers_dir ~keepers_dir ~keeper_id)) in
   Fs_compat.save_file snapshot
@@ -555,7 +576,47 @@ let test_legacy_times_preserve_the_trend () =
   Alcotest.(check (list int)) "valid hours remain visible" [1;3]
     (List.map (int_field "facts") (list_field "facts_by_hour" row));
   Unix.unlink snapshot;
-  check_points ()
+  check_points ();
+  let first_line, tail =
+    match String.split_on_char '\n' complete_log with
+    | [ first_line; _; tail; "" ] -> first_line, tail
+    | _ -> Alcotest.fail "expected three complete journal rows"
+  in
+  (* A partial tail is not a row. A complete tail with its prefix gone
+     cannot be counted from zero, even if its clock is usable. *)
+  let check_journal name contents expected =
+    Fs_compat.save_file path contents;
+    let observed = Outcome.read ~keepers_dir ~keeper_id in
+    Alcotest.(check (list int)) name expected
+      (List.map (fun (p : Outcome.facts_at_hour) -> p.facts) observed.facts_by_hour)
+  in
+  check_journal "incomplete tail" (earlier_log ^ tail) [ 1 ];
+  check_journal "missing prefix" (tail ^ "\n") [];
+  check_journal "missing middle" (first_line ^ "\n" ^ tail ^ "\n") [];
+  Fs_compat.save_file snapshot next;
+  check_journal "a missing middle cannot move its change to an earlier hour"
+    (first_line ^ "\n{}\n" ^ tail ^ "\n") [ 3 ];
+  Unix.unlink snapshot;
+  let checkpoint =
+    match Masc.Librarian_log_store.decode tail with
+    | Ok (Committed c) ->
+      let initial =
+        Masc.Librarian_log_codec.to_json (Committed { c with seq = 1 })
+        |> Yojson.Safe.to_string
+      in
+      check_journal "a fresh sequence does not imply an empty starting snapshot"
+        (initial ^ "\n") [];
+      let cause = Masc.Librarian_log.Checkpoint
+          { compacted_lines = 3; archived_entries = 0; formation_segment = None } in
+      Masc.Librarian_log_codec.to_json
+        (Committed { c with cause; basis = c.after; effects = Masc.Librarian_effects.empty })
+      |> Yojson.Safe.to_string
+    | Ok (Started _) | Error _ -> Alcotest.fail "missing checkpoint source"
+  in
+  Fs_compat.save_file path (checkpoint ^ "\n");
+  let compacted = Outcome.read ~keepers_dir ~keeper_id in
+  Alcotest.(check bool) "a checkpoint without a snapshot has no known opening count" true
+    (Option.is_none compacted.skipped_rows && List.is_empty compacted.facts_by_hour)
 ;;
 
 let test_journal_skips_reported_rows_and_keeps_valid_commits () =

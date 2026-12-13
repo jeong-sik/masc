@@ -128,6 +128,15 @@ class DialogueTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(filename)
         self.assertEqual(list(self.audio.iterdir()), [])
 
+    async def test_question_and_reply_cannot_reuse_each_others_padding(self):
+        synth = self.renderer(DialogueModel.FLASH)
+        with patch("voice.urllib.request.urlopen", side_effect=[response(), response()]):
+            question, _ = await synth.synthesize("guest", LINE, timing=voice.SpeechTiming.QUESTION)
+            reply, _ = await synth.synthesize("guest", LINE, timing=voice.SpeechTiming.REPLY)
+        self.assertNotEqual(question, reply)
+        self.assertEqual((self.audio / question).read_bytes(), MP3)
+        self.assertEqual((self.audio / reply).read_bytes(), MP3)
+
     def test_declared_stream_length_detects_eof_between_complete_frames(self):
         # A mono Info frame declares its total byte count including the Info frame.
         stream = MP3[:21] + b"Info" + (2).to_bytes(4, "big") + len(MP3).to_bytes(4, "big") + MP3[33:]

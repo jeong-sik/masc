@@ -42,7 +42,7 @@ import radio_mcp
 from search import TrackSearcher
 from stdio_fixture import run_stdio
 from store import RadioStore
-from voice import VoiceSynthesizer
+from voice import SpeechTiming, VoiceSynthesizer
 from worker import OPERATOR_ONLY_TOOLS, READ_TOOLS, RadioWorker
 
 
@@ -99,10 +99,13 @@ class FakeVoice(VoiceSynthesizer):
     def __init__(self, audio_dir: Path, *, on_before_finish=None):
         super().__init__(audio_dir)
         self.calls: list[tuple[str, str]] = []
+        self.timings: list[SpeechTiming] = []
         self.on_before_finish = on_before_finish
 
-    async def synthesize(self, speaker: str, words: str, *, key: str = "", language: str = "ko") -> tuple[str | None, float]:
+    async def synthesize(self, speaker: str, words: str, *, key: str = "", language: str = "ko",
+                         timing: SpeechTiming = SpeechTiming.NORMAL) -> tuple[str | None, float]:
         self.calls.append((speaker, words))
+        self.timings.append(timing)
         fname = f"fake_{len(self.calls)}_{os.urandom(4).hex()}.mp3"
         p = self.audio_dir / fname
         p.write_bytes(b"ID3FAKEAUDIO")
@@ -651,7 +654,17 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
         await self.air.speak(actor="host-a", text="Regular show.", consent=True, channel="main")
         self.assertEqual([actor for actor, _ in dialogue.calls], ["host-a", "guest-c", "host-a"])
         self.assertEqual(dialogue.calls[1][1], "I hear the bass.")
+        self.assertEqual(dialogue.timings, [SpeechTiming.QUESTION, SpeechTiming.REPLY, SpeechTiming.NORMAL])
         self.assertEqual(self.voice.calls, [("host-a", "Regular show.")])
+
+    async def test_reply_after_the_song_starts_keeps_full_lead_in(self):
+        dialogue = FakeVoice(self.store.audio_dir)
+        self.air.dialogue_voice = dialogue
+        turn = await self.ask_before_music()
+        await self.finish_current()
+        await self.answer_panel(turn)
+        self.assertEqual(dialogue.timings, [SpeechTiming.QUESTION, SpeechTiming.NORMAL])
+        self.assertEqual(self.store.current_segment("main")["id"], turn["track_segment"]["id"])
 
     async def test_failed_dialogue_render_never_confirms_a_silent_turn(self):
         self.air.dialogue_voice = FakeVoice(self.store.audio_dir)

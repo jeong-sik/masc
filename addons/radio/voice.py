@@ -50,6 +50,14 @@ class DialogueModel(StrEnum):
     TURBO = "eleven_v4_turbo"
 
 
+class SpeechTiming(StrEnum):
+    """Synthetic silence only. Preserve the provider's entire recording."""
+
+    NORMAL = "adelay=1000:all=1,apad=pad_dur=0.9"
+    QUESTION = "adelay=1000:all=1,apad=pad_dur=0.12"
+    REPLY = "adelay=300:all=1,apad=pad_dur=0.9"
+
+
 def _layer3_frame_bytes(audio: bytes, pos: int, *, fixed: bool) -> int:
     """Read an MPEG 1, 2 or 2.5 Layer III frame header, including VBR runtime audio."""
     if pos + 4 > len(audio) or audio[pos] != 0xFF or audio[pos + 1] & 0xE6 != 0xE2:
@@ -280,10 +288,11 @@ class VoiceSynthesizer:
         raw: bytes,
         suffix: str,
         *,
+        timing: SpeechTiming = SpeechTiming.NORMAL,
         spot_kind: str | None = None,
         spot_mood: str | None = None,
     ) -> bytes:
-        """Master voice audio with 1.0s/0.9s padding, or full CM jingle + ducked BGM mix for spots."""
+        """Pad speech for the transition, or master a full jingle and ducked BGM for spots."""
         strict = self.dialogue_model is not None and not spot_kind
         if strict and len(raw) < 64:
             raise ValueError("Empty dialogue input")
@@ -316,7 +325,7 @@ class VoiceSynthesizer:
                     [
                         self.ffmpeg, "-y", "-v", "error", "-nostdin",
                         *(["-xerror"] if strict else []), "-i", str(src),
-                        "-af", "adelay=1000:all=1,apad=pad_dur=0.9",
+                        "-af", timing.value,
                         "-ar", "44100", "-codec:a", "libmp3lame", "-b:a", "128k", str(out),
                     ],
                     capture_output=True, timeout=20, check=False,
@@ -396,6 +405,7 @@ class VoiceSynthesizer:
         dest: Path,
         language: str,
         *,
+        timing: SpeechTiming = SpeechTiming.NORMAL,
         spot_kind: str | None = None,
         spot_mood: str | None = None,
     ) -> bool:
@@ -413,7 +423,7 @@ class VoiceSynthesizer:
             try:
                 # The synchronous provider chain runs in a worker thread.
                 data = asyncio.run(_turbo_dialogue(api_key, vid, words))
-                _atomic_write_mp3(dest, self._master_audio_bytes(data, ".mp3"))
+                _atomic_write_mp3(dest, self._master_audio_bytes(data, ".mp3", timing=timing))
                 return True
             except (ImportError, OSError, ValueError) as exc:
                 self._cooldown_until = time.time() + _parse_retry_after(None)
@@ -467,7 +477,7 @@ class VoiceSynthesizer:
                     _check_dialogue_mp3(data)
                 _atomic_write_mp3(
                     dest,
-                    self._master_audio_bytes(data, ".mp3", spot_kind=spot_kind, spot_mood=spot_mood),
+                    self._master_audio_bytes(data, ".mp3", timing=timing, spot_kind=spot_kind, spot_mood=spot_mood),
                 )
                 return True
         except urllib.error.HTTPError as exc:
@@ -498,6 +508,7 @@ class VoiceSynthesizer:
         words: str,
         dest: Path,
         *,
+        timing: SpeechTiming = SpeechTiming.NORMAL,
         spot_kind: str | None = None,
         spot_mood: str | None = None,
     ) -> bool:
@@ -524,7 +535,7 @@ class VoiceSynthesizer:
                 _check_dialogue_mp3(proc.stdout, fixed=False)
             _atomic_write_mp3(
                 dest,
-                self._master_audio_bytes(proc.stdout, ".mp3", spot_kind=spot_kind, spot_mood=spot_mood),
+                self._master_audio_bytes(proc.stdout, ".mp3", timing=timing, spot_kind=spot_kind, spot_mood=spot_mood),
             )
             return True
         except (OSError, subprocess.SubprocessError, ValueError) as exc:
@@ -539,6 +550,7 @@ class VoiceSynthesizer:
         dest: Path,
         language: str,
         *,
+        timing: SpeechTiming = SpeechTiming.NORMAL,
         spot_kind: str | None = None,
         spot_mood: str | None = None,
     ) -> bool:
@@ -590,7 +602,7 @@ class VoiceSynthesizer:
                 enc = subprocess.run(
                     [
                         self.ffmpeg, "-y", "-v", "error", "-nostdin", "-i", str(wav_path),
-                        "-af", "adelay=1000:all=1,apad=pad_dur=0.9",
+                        "-af", timing.value,
                         "-ar", "44100", "-codec:a", "libmp3lame", "-b:a", "128k", str(mp3_tmp),
                     ],
                     capture_output=True, timeout=20, check=False,
@@ -608,6 +620,7 @@ class VoiceSynthesizer:
         words: str,
         dest: Path,
         *,
+        timing: SpeechTiming = SpeechTiming.NORMAL,
         spot_kind: str | None = None,
         spot_mood: str | None = None,
     ) -> bool:
@@ -647,7 +660,7 @@ class VoiceSynthesizer:
                 enc = subprocess.run(
                     [
                         self.ffmpeg, "-y", "-v", "error", "-nostdin", "-i", str(aiff_path),
-                        "-af", "adelay=1000:all=1,apad=pad_dur=0.9",
+                        "-af", timing.value,
                         "-ar", "44100", "-codec:a", "libmp3lame", "-b:a", "128k", str(mp3_tmp),
                     ],
                     capture_output=True, timeout=20, check=False,
@@ -667,6 +680,7 @@ class VoiceSynthesizer:
         key: str,
         language: str,
         *,
+        timing: SpeechTiming = SpeechTiming.NORMAL,
         spot_kind: str | None = None,
         spot_mood: str | None = None,
     ) -> tuple[str | None, float]:
@@ -677,8 +691,9 @@ class VoiceSynthesizer:
         elif self.dialogue_model is not None:
             resolved_kind = None
             resolved_mood = None
-            filename = f"{identity('radio-dialogue-v1', self.dialogue_model, speaker, key, words, language)}.mp3"
+            filename = f"{identity('radio-dialogue-v1', self.dialogue_model, timing, speaker, key, words, language)}.mp3"
         else:
+            timing = SpeechTiming.NORMAL
             resolved_kind = None
             resolved_mood = None
             filename = f"{identity('radio-voice-v2', speaker, key, words)}.mp3"
@@ -689,18 +704,19 @@ class VoiceSynthesizer:
             except OSError:
                 pass
             return filename, _probe_mp3_duration(self.ffprobe, dest)
+        options = dict(timing=timing, spot_kind=resolved_kind, spot_mood=resolved_mood)
         for backend in (
             lambda: self._synth_elevenlabs_sync(
-                speaker, words, dest, language, spot_kind=resolved_kind, spot_mood=resolved_mood,
+                speaker, words, dest, language, **options,
             ),
             lambda: self._synth_runtime_tts_sync(
-                speaker, words, dest, spot_kind=resolved_kind, spot_mood=resolved_mood,
+                speaker, words, dest, **options,
             ),
             lambda: self._synth_supertonic_sync(
-                speaker, words, dest, language, spot_kind=resolved_kind, spot_mood=resolved_mood,
+                speaker, words, dest, language, **options,
             ),
             lambda: self._synth_macos_say_sync(
-                words, dest, spot_kind=resolved_kind, spot_mood=resolved_mood,
+                words, dest, **options,
             ),
         ):
             if backend():
@@ -714,8 +730,9 @@ class VoiceSynthesizer:
         *,
         key: str = "",
         language: str = "ko",
+        timing: SpeechTiming = SpeechTiming.NORMAL,
     ) -> tuple[str | None, float]:
-        return await asyncio.to_thread(self._synthesize_sync, speaker, words, key, language)
+        return await asyncio.to_thread(self._synthesize_sync, speaker, words, key, language, timing=timing)
 
     async def synthesize_spot(
         self,

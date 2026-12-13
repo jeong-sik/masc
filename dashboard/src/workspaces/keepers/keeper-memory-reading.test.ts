@@ -6,6 +6,7 @@ import { makeSignedInSession } from '../../test-support/auth-session'
 import { initUserPrefs, updateUserPrefs, userPrefs } from '../../lib/user-prefs'
 import { KeeperMemoryTab } from './keeper-memory-tab'
 import { KeeperMemoryReading } from './keeper-memory-reading'
+import { memoryReadingRows, orderMemoryRows } from './keeper-memory-reading-model'
 import { decodeKeeperMemoryFactsGraph } from './keeper-memory-graph-api'
 import { decodePromptCaptureIndex } from './prompt-capture-wire'
 
@@ -13,6 +14,38 @@ const a = 'sha256:' + 'a'.repeat(64)
 const b = 'sha256:' + 'b'.repeat(64)
 
 afterEach(() => { cleanup(); resetAuthStateForTests(); vi.unstubAllGlobals() })
+
+it.each([1e18, -1e18])('keeps facts available without ranking an unsupported date %s as recent', (time) => {
+  const facts = decodeKeeperMemoryFactsGraph({ keeper: 'test', ordinary: { present: true, facts: [
+    { memory_id: a, claim: 'Undated', last_seen: time, events: { retrieved_count: 9 } },
+    { memory_id: b, claim: 'Known', last_seen: 1720000000, events: { retrieved_count: 1 } },
+  ] } }, 'test')
+  const dive = vi.fn()
+  const view = render(html`<${KeeperMemoryReading} keeper="test" facts=${facts}
+    journal=${null} captures=${null} query="" canReadChat=${false} dive=${dive} />`)
+  const names = () => Array.from(view.container.querySelectorAll('.km-claim'), button => button.textContent)
+  expect(names()).toEqual(['Known', 'Undated'])
+  expect(view.container.textContent).not.toContain('Invalid Date')
+  fireEvent.click(view.getByText('Undated'))
+  expect(dive).toHaveBeenCalledWith(a)
+  fireEvent.click(view.getByText('자주 찾은 기억'))
+  expect(names()).toEqual(['Undated', 'Known'])
+  expect(facts.ordinary.state === 'present' && facts.ordinary.facts[0]?.last_seen).toBe(time)
+})
+
+it('uses the first usable capture without reordering or dropping turn identities', () => {
+  const entries = [1e18, 200, 100].map((captured_at, i) => ({
+    turn_ref: 'trace#' + (3 - i), absolute_turn: 3 - i, trace_id: 'trace', captured_at,
+    ordinary_memory_ids: [i === 2 ? b : a], block_count: 0, total_block_bytes: 0,
+    assembled_bytes: 0, has_assembled: false, has_system_prompt: false, system_prompt_bytes: 0, blocks: [],
+  }))
+  const captures = decodePromptCaptureIndex({
+    schema: 'masc.prompt-capture-index.v1', keeper: 'test', count: 3, skipped_rows: 0, entries,
+  })
+  const rows = orderMemoryRows(memoryReadingRows([], captures.entries, []), 'recent', '')
+  expect(rows.map(row => row.id)).toEqual([a, b])
+  expect(rows[0]?.appearances.map(t => t.turn.turn_ref)).toEqual(['trace#3', 'trace#2'])
+})
 
 it('updates the stored fact date when the reader language changes', async () => {
   const previous = userPrefs.peek().language

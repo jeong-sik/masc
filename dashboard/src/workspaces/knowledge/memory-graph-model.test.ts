@@ -85,6 +85,34 @@ const BASE_EVENTS: readonly KeeperGraphEvent[] = [
 ]
 
 describe('memory-graph-model', () => {
+  it('keeps dated ticks and undated identities separate', () => {
+    const events = [
+      { ...BASE_EVENTS[0]!, recordedAt: 253402300799.75 },
+      { ...BASE_EVENTS[1]!, recordedAt: 1e18 },
+    ]
+    expect(buildKeeperMergeVelocityData(events)[0]).toEqual([253402300799.75])
+    const graph = buildKeeperMergePipelineLayout({ keeper: 'atlas', events })
+    const event = graph.nodes.find(n => n.kind === 'event' && n.revision === 46)
+    expect(event?.recordedAt).toBeNull()
+    const facts = [{ ...BASE_FACTS[0]!, lastSeen: 253402300800 }]
+    const category = buildKeeperCategoryGraphLayout({ keeper: 'atlas', facts, revision: 46 })
+    expect(category.nodes.find(n => n.rawId === facts[0]!.memoryId)?.recordedAt).toBeNull()
+  })
+
+  it('groups coincident revisions at the original time so the brush still selects them', () => {
+    const end = 253402300799.75
+    const events = BASE_EVENTS.map(event => ({ ...event, recordedAt: end }))
+    const sameRevision = BASE_EVENTS.map(event => ({ ...event, revision: 45 }))
+    expect(buildKeeperMergeVelocityData(sameRevision)[0]).toEqual(sameRevision.map(e => e.recordedAt))
+    const [times, created, merged, removed] = buildKeeperMergeVelocityData(events)
+    expect(times).toEqual([end])
+    expect([created, merged, removed]).toEqual([[0], [1], [1]])
+    const graph = buildKeeperMergePipelineLayout({
+      keeper: 'atlas', events, brushRange: { fromSec: times[0]!, toSec: times[0]! },
+    })
+    expect(graph.nodes.filter(node => node.kind === 'event')).toHaveLength(2)
+  })
+
   it('strictly parses closed event and world edge kinds without silent defaults', () => {
     expect(parseActivityEventKind('absorbed')).toBe('absorbed')
     expect(parseActivityEventKind('relation_unavailable')).toBe('relation_unavailable')

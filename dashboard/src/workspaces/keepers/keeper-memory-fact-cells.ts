@@ -6,6 +6,7 @@
  * lines until it is opened.
  */
 
+import { memoryInstant } from '../knowledge/memory-time'
 import { html } from '../../lib/html'
 import { type ReactNode, useId, useLayoutEffect, useRef, useState } from 'react'
 import { formatDateTimeKo, formatTimeAgo } from '../../lib/format-time'
@@ -39,13 +40,14 @@ export function FactDigest(props: { readonly digest: string }) {
 
 /** How long ago a fact was seen. The decoder reports a time it did not get as 0. */
 export function FactSeen(props: { readonly seenAt: number; readonly firstSeenAt?: number }) {
-  if (props.seenAt <= 0) return html`<span className="dtable-absent">없음</span>`
-  const seen = formatDateTimeKo(props.seenAt)
-  const first = props.firstSeenAt
-  const title = first !== undefined && first > 0 && first !== props.seenAt
+  const time = memoryInstant(props.seenAt)
+  if (time === null) return html`<span className="dtable-absent">없음</span>`
+  const seen = formatDateTimeKo(time)
+  const first = memoryInstant(props.firstSeenAt)
+  const title = first !== null && first !== time
     ? `마지막 ${seen} · 처음 ${formatDateTimeKo(first)}`
     : seen
-  return html`<span className="kp-mem-clip" title=${title}>${formatTimeAgo(props.seenAt)}</span>`
+  return html`<span className="kp-mem-clip" title=${title}>${formatTimeAgo(time)}</span>`
 }
 
 /**

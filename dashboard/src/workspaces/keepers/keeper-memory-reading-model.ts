@@ -1,3 +1,4 @@
+import { memoryDateKey, memoryInstant } from '../knowledge/memory-time'
 import type { KeeperGraphEvent } from '../knowledge/memory-graph-model'
 import type { RichOrdinaryMemoryFact } from './keeper-memory-graph-api'
 import type { PromptCaptureIndexEntry } from './prompt-capture-wire'
@@ -41,7 +42,7 @@ export function memoryReadingRows(
     row.claim = fact.claim
     row.fact = fact
   }
-  for (const event of [...activity].sort((a, b) => b.revision - a.revision || b.recordedAt - a.recordedAt)) {
+  for (const event of [...activity].sort((a, b) => b.revision - a.revision || memoryDateKey(b.recordedAt) - memoryDateKey(a.recordedAt))) {
     const changed = event.after.length ? event.after : event.before
     for (const ref of [...event.before, ...event.after]) {
       if (ref.claim) get(ref.memoryId).claim ??= ref.claim
@@ -76,8 +77,11 @@ export function orderMemoryRows(
   const term = query.trim().toLocaleLowerCase()
   const matching = rows.filter(row => !term || row.claim?.toLocaleLowerCase().includes(term)
     || row.fact?.category.toLocaleLowerCase().includes(term) || row.id.toLowerCase().includes(term))
+  // Captures are newest first. Leave their identities and selection order intact.
+  const latest = (row: MemoryReadingRow) =>
+    row.appearances.find(a => memoryInstant(a.turn.captured_at) !== null)?.turn.captured_at ?? 0
   const recent = (a: MemoryReadingRow, b: MemoryReadingRow) =>
-    (b.appearances[0]?.turn.captured_at ?? 0) - (a.appearances[0]?.turn.captured_at ?? 0)
+    latest(b) - latest(a)
     || b.searches - a.searches || b.changes.length - a.changes.length || a.id.localeCompare(b.id)
   switch (order) {
     case 'recent': return matching.filter(row => row.appearances.length > 0).sort(recent)

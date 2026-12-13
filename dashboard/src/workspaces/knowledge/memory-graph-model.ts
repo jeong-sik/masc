@@ -12,6 +12,7 @@
  * Never infers relationships by claim similarity or timestamp proximity.
  */
 
+import { memoryDateKey, memoryInstant } from './memory-time'
 import type uPlot from 'uplot'
 import type { UPlotBrushRange } from '../../components/primitives/uplot-chart'
 import type { MemoryConflictRow, WorldClaimProvenance, WorldClaimRow } from './types'
@@ -548,12 +549,13 @@ export function buildCategoryDistribution(
 
 export function buildKeeperMergeVelocityData(events: readonly KeeperGraphEvent[]): uPlot.AlignedData {
   if (events.length === 0) return [[], [], [], []]
-  const byRev = new Map<number, { ts: number; created: number; merged: number; removed: number }>()
+  // The brush compares raw timestamps. Give simultaneous changes one
+  // coordinate and keep their separate identities in the event list.
+  const byTime = new Map<number, { created: number; merged: number; removed: number }>()
   for (const ev of events) {
-    const ts = ev.recordedAt > 0 ? ev.recordedAt : 0
-    if (ts <= 0) continue
-    const cur = byRev.get(ev.revision) ?? { ts, created: 0, merged: 0, removed: 0 }
-    cur.ts = Math.max(cur.ts, ts)
+    const ts = memoryInstant(ev.recordedAt)
+    if (ts === null) continue
+    const cur = byTime.get(ts) ?? { created: 0, merged: 0, removed: 0 }
     switch (ev.kind) {
       case 'created':
       case 'reobserved':
@@ -571,23 +573,15 @@ export function buildKeeperMergeVelocityData(events: readonly KeeperGraphEvent[]
       case 'relation_unavailable':
         break
     }
-    byRev.set(ev.revision, cur)
+    byTime.set(ts, cur)
   }
-  const rows = [...byRev.entries()].sort((a, b) => a[1].ts - b[1].ts || a[0] - b[0])
-  if (rows.length === 0) return [[], [], [], []]
-  const timestamps: number[] = []
-  const created: number[] = []
-  const merged: number[] = []
-  const removed: number[] = []
-  for (const [, row] of rows) {
-    // Guarantee strictly increasing x timestamps for uPlot
-    const prevTs = timestamps.length > 0 ? timestamps[timestamps.length - 1]! : -Infinity
-    timestamps.push(row.ts <= prevTs ? prevTs + 1 : row.ts)
-    created.push(row.created)
-    merged.push(row.merged)
-    removed.push(row.removed)
-  }
-  return [timestamps, created, merged, removed]
+  const rows = [...byTime.entries()].sort(([a], [b]) => a - b)
+  return [
+    rows.map(([ts]) => ts),
+    rows.map(([, row]) => row.created),
+    rows.map(([, row]) => row.merged),
+    rows.map(([, row]) => row.removed),
+  ]
 }
 
 export function buildKeeperCategoryGraphLayout(input: {
@@ -773,7 +767,7 @@ export function buildKeeperCategoryGraphLayout(input: {
       badge: `${formatBasisLabel(f.basis)}${mergeBadge}${revBadge}`,
       keepers: [input.keeper],
       revision: input.revision,
-      recordedAt: f.lastSeen > 0 ? f.lastSeen : null,
+      recordedAt: memoryInstant(f.lastSeen),
       retrievedCount: f.retrievedCount,
       basisLabel: formatBasisLabel(f.basis),
       mergedFrom: f.mergedFrom,
@@ -1006,7 +1000,8 @@ export function buildKeeperMergePipelineLayout(input: {
   readonly notes?: readonly string[]
 }): MemoryGraphLayout {
   const filteredEvents = input.brushRange
-    ? input.events.filter((ev) => ev.recordedAt >= input.brushRange!.fromSec && ev.recordedAt <= input.brushRange!.toSec)
+    ? input.events.filter((ev) => memoryInstant(ev.recordedAt) !== null
+      && ev.recordedAt >= input.brushRange!.fromSec && ev.recordedAt <= input.brushRange!.toSec)
     : input.events
 
   // Evaluate final lifecycle chronologically so a fact created earlier in the
@@ -1014,7 +1009,7 @@ export function buildKeeperMergePipelineLayout(input: {
   // classified as consumed (left column), never as a retained output (right column).
   const chronologicalEvents = filteredEvents
     .map((ev, idx) => ({ ev, idx }))
-    .sort((a, b) => (a.ev.revision - b.ev.revision) || (a.ev.recordedAt - b.ev.recordedAt) || (a.idx - b.idx))
+    .sort((a, b) => (a.ev.revision - b.ev.revision) || (memoryDateKey(a.ev.recordedAt) - memoryDateKey(b.ev.recordedAt)) || (a.idx - b.idx))
 
   const finalLifecycle = new Map<string, 'produced' | 'consumed'>()
   const consumedByKind = new Map<string, ActivityEventKind>()
@@ -1143,7 +1138,7 @@ export function buildKeeperMergePipelineLayout(input: {
       badge: `r${ev.revision}`,
       keepers: [input.keeper],
       revision: ev.revision,
-      recordedAt: ev.recordedAt > 0 ? ev.recordedAt : null,
+      recordedAt: memoryInstant(ev.recordedAt),
       retrievedCount: null,
       basisLabel: null,
       mergedFrom: ev.before.map((b) => b.memoryId),

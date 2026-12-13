@@ -16,7 +16,7 @@ import { useFocusScope } from '../../../design-system/headless-react/use-focus-s
 import { isDismissEscape, preventRepeatedEnter } from '../../lib/keyboard'
 import { ShellIcon } from '../../shell/icons'
 import { markViewSynced } from '../../core/observer'
-import { currentSessionEpoch, isEpochCurrent } from '../../core/auth'
+import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { html } from '../../lib/html'
 import { Webhook, Zap } from 'lucide-react'
 import {
@@ -28,7 +28,11 @@ import {
   type WebhookBindingInventory,
   type WebhookDeclarationInventory,
 } from '../runtime/addon-webhooks'
-import { PatchbayWebhooksDrawer } from './patchbay-webhooks-drawer'
+import {
+  PatchbayWebhooksDrawer,
+  type PatchbayWebhooksDrawerTab,
+} from './patchbay-webhooks-drawer'
+import type { WizardWireOutcome } from './patchbay-trigger-wizard'
 import type { PatchbayPractice } from '../../routes/paths'
 import {
   useCallback,
@@ -806,6 +810,16 @@ export function PatchbayRack(input: PatchbayRackProps) {
     () => (activePresetId !== null ? findPatchbayPreset(presets, activePresetId) : null),
     [activePresetId, presets],
   )
+  const [activeWalkthroughId, setActiveWalkthroughId] = useState<WalkthroughTrackId | null>(
+    practice === 'course-1' || practice === 'example' ? BASIC_HANDOFF_TRACK.id : null,
+  )
+  const activeWalkthrough = useMemo<WalkthroughTrack | null>(
+    () => (activeWalkthroughId !== null ? findWalkthroughTrack(activeWalkthroughId) : null),
+    [activeWalkthroughId],
+  )
+  const inWalkthrough = activeWalkthrough !== null
+  const canMutateWebhooks =
+    props.isAdmin && props.canWrite && practice === null && activePreset === null && !inWalkthrough
   // The rack mounts each time the patchbay view opens, so the patch the address names
   // (`#/lanes?view=patchbay&patch=<id>`) is its first selection. A restored draft keeps the rack.
   const askedPatchIdRef = useRef(props.initialSnapshot === undefined ? (props.requestedPatchId ?? null) : null)
@@ -882,7 +896,10 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const [webhookError, setWebhookError] = useState<string | null>(null)
   const [webhookDrawerOpen, setWebhookDrawerOpen] = useState(false)
   const [webhookDrawerTarget, setWebhookDrawerTarget] = useState<string | null>(null)
+  const [webhookDrawerTab, setWebhookDrawerTab] = useState<PatchbayWebhooksDrawerTab>('wizard')
+  const [webhookDrawerReqSeq, setWebhookDrawerReqSeq] = useState(0)
   const webhookAbortRef = useRef<AbortController | null>(null)
+  const savingInFlightRef = useRef(false)
 
   const refreshWebhookInventory = useCallback(async () => {
     if (!props.isAdmin || practice !== null) return
@@ -911,6 +928,33 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const canvasPokeGenRef = useRef(0)
   const canvasPokeInFlightRef = useRef(false)
 
+  const epoch = sessionEpoch.value
+  const lastSessionEpochRef = useRef(epoch)
+
+  useEffect(() => {
+    const handleEpochAdvance = (nextEpoch: number) => {
+      if (lastSessionEpochRef.current === nextEpoch) return
+      lastSessionEpochRef.current = nextEpoch
+      webhookAbortRef.current?.abort()
+      canvasPokeGenRef.current += 1
+      canvasPokeInFlightRef.current = false
+      setCanvasPokeBusyKey(null)
+      setWebhookDrawerOpen(false)
+      if (props.initialWebhookDeclarations === undefined) setWebhookDecls([])
+    }
+    handleEpochAdvance(epoch)
+    return sessionEpoch.subscribe(handleEpochAdvance)
+  }, [epoch, props.initialWebhookDeclarations])
+
+  useEffect(() => {
+    if (!canMutateWebhooks) {
+      canvasPokeGenRef.current += 1
+      canvasPokeInFlightRef.current = false
+      setCanvasPokeBusyKey(null)
+      setWebhookDrawerOpen(false)
+    }
+  }, [canMutateWebhooks])
+
   useEffect(() => {
     if (!props.isAdmin || practice !== null) {
       webhookAbortRef.current?.abort()
@@ -927,7 +971,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
     return () => {
       webhookAbortRef.current?.abort()
     }
-  }, [props.isAdmin, practice, props.initialWebhookDeclarations, transport, props.refreshToken, refreshWebhookInventory])
+  }, [props.isAdmin, practice, epoch, props.initialWebhookDeclarations, transport, props.refreshToken, refreshWebhookInventory])
 
   const webhookDeclByKey = useMemo(() => {
     const map = new Map<string, WebhookDeclarationInventory>()
@@ -949,14 +993,16 @@ export function PatchbayRack(input: PatchbayRackProps) {
     return { installationCount: relevant.length, bindingsCount, unreadyCount }
   }, [webhookDecls])
 
-  const openWebhookDrawer = useCallback((installationId?: string) => {
-    if (!props.isAdmin || practice !== null) return
+  const openWebhookDrawer = useCallback((installationId?: string, tab?: PatchbayWebhooksDrawerTab) => {
+    if (!canMutateWebhooks) return
     setWebhookDrawerTarget(installationId ?? null)
+    setWebhookDrawerTab(tab ?? (installationId !== undefined ? 'webhooks' : 'wizard'))
+    setWebhookDrawerReqSeq((n) => n + 1)
     setWebhookDrawerOpen(true)
     if (props.initialWebhookDeclarations === undefined) {
       void refreshWebhookInventory()
     }
-  }, [props.isAdmin, practice, props.initialWebhookDeclarations, refreshWebhookInventory])
+  }, [canMutateWebhooks, props.initialWebhookDeclarations, refreshWebhookInventory])
 
   // These fields have not yet reached the patch or its dirty flag. Only the
   // form's own submit or cancel should decide what happens to typed input.
@@ -1026,9 +1072,6 @@ export function PatchbayRack(input: PatchbayRackProps) {
     readonly isNew: boolean
   } | null>(null)
 
-  const [activeWalkthroughId, setActiveWalkthroughId] = useState<WalkthroughTrackId | null>(
-    practice === 'course-1' || practice === 'example' ? BASIC_HANDOFF_TRACK.id : null,
-  )
   const [pulsedCableIds, setPulsedCableIds] = useState<readonly string[]>([])
   const savedBeforeWalkthroughRef = useRef<{
     readonly patchId: string | null
@@ -1154,7 +1197,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const syncFromAnnouncedChange = useCallback((next: PatchbaySnapshot) => {
     setSnapshot(next)
     setLoadError(null)
-    if (restoredAwaitsFirstLoadRef.current || draftHeldRef.current) return
+    if (restoredAwaitsFirstLoadRef.current || draftHeldRef.current || savingInFlightRef.current) return
     const shownId = selectedPatchIdRef.current
     const stored = shownId !== null ? next.patches.find((p) => p.id === shownId) : undefined
     if (stored !== undefined) {
@@ -1203,7 +1246,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
       requestedRead.current = null
       setLoading(false)
       if (request !== 'refresh') takeFreeId(request.takenId, res.ok ? res.value : null)
-      else if (res.ok && hasFormInput) syncFromAnnouncedChange(res.value)
+      else if (res.ok && (hasFormInput || savingInFlightRef.current)) syncFromAnnouncedChange(res.value)
       else if (res.ok) syncFromSnapshot(res.value)
       else setLoadError(res.error.message)
       return
@@ -1235,7 +1278,15 @@ export function PatchbayRack(input: PatchbayRackProps) {
     decl: WebhookDeclarationInventory,
     binding: WebhookBindingInventory,
   ) => {
-    if (!props.isAdmin || practice !== null || !decl.enabled || !decl.operatorAuthority) return
+    if (
+      !props.isAdmin
+      || !props.canWrite
+      || practice !== null
+      || activePresetId !== null
+      || activeWalkthroughId !== null
+      || !decl.enabled
+      || !decl.operatorAuthority
+    ) return
     if (binding.direction !== 'inbound' || binding.credentialStatus !== 'ready' || !binding.canProvision) return
     if (canvasPokeInFlightRef.current) return
     canvasPokeInFlightRef.current = true
@@ -1263,7 +1314,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
         if (mountedRef.current) setCanvasPokeBusyKey(null)
       }
     }
-  }, [props.isAdmin, practice, rereads])
+  }, [props.isAdmin, props.canWrite, practice, activePresetId, activeWalkthroughId, rereads])
 
   useEffect(() => {
     // A preset preview or a walkthrough shows a sandbox. The patch it set aside stays the one kept.
@@ -1441,11 +1492,6 @@ export function PatchbayRack(input: PatchbayRackProps) {
       setOpError('이 서버가 선택한 프리셋을 더 이상 제공하지 않습니다. 원래 패치로 돌아왔습니다.')
     }
   }, [practice, activePresetId, snapshot, activePreset, exitPresetPreview, setOpError])
-  const activeWalkthrough = useMemo<WalkthroughTrack | null>(
-    () => (activeWalkthroughId !== null ? findWalkthroughTrack(activeWalkthroughId) : null),
-    [activeWalkthroughId],
-  )
-  const inWalkthrough = activeWalkthrough !== null
   // Edits that a step to another patch would drop. A preset preview and a
   // walkthrough are sandboxes: the patch they set aside comes back on the way out.
   const editsOnRack = dirty && draft !== null && activePreset === null && !inWalkthrough
@@ -2534,16 +2580,22 @@ export function PatchbayRack(input: PatchbayRackProps) {
   /** A successful write permits leaving only if the same draft and the
    *  reader's original choice to move are both still current. */
   const handleSavePatch = async (move?: PendingMove): Promise<boolean> => {
-    if (draft === null || isReadOnly || inWalkthrough || saving || keepFormBeforeMove()) return false
+    if (draft === null || isReadOnly || inWalkthrough || saving || savingInFlightRef.current || keepFormBeforeMove()) return false
     if (hooksBlockSave) {
       setNotice({ kind: 'hooks_block_save' })
       return false
     }
+    savingInFlightRef.current = true
     setOpenPopover(null)
     setSaving(true)
     setOpError(null)
     const toml = renderPatchToml(draft)
-    const res = await transport.savePatch(draft.id, toml, isNewPatch)
+    let res
+    try {
+      res = await transport.savePatch(draft.id, toml, isNewPatch)
+    } finally {
+      savingInFlightRef.current = false
+    }
     if (!mountedRef.current) return false
     setSaving(false)
     if (!res.ok) {
@@ -2949,6 +3001,229 @@ export function PatchbayRack(input: PatchbayRackProps) {
     waveSeqRef.current += 1
     triggerWave(traceCablePulse(id, nextCables, utilities, { waveId: waveSeqRef.current, gateContext }))
     return true
+  }
+
+  // Live snapshot of Patchbay state so async wizard wiring never reads stale render closures.
+  const latestWizardWireCtxRef = useRef({
+    draft,
+    dirty,
+    saving,
+    isNewPatch,
+    hasFormInput,
+    hooksBlockSave,
+    takenPatchIds,
+    peerEnabledPatches,
+    utilities,
+    cables,
+    isLocked,
+    inWalkthrough,
+    activePreset,
+    loading,
+    snapshot,
+    canWrite: props.canWrite,
+    isAdmin: props.isAdmin,
+    practice,
+    gateContext,
+  })
+  latestWizardWireCtxRef.current = {
+    draft,
+    dirty,
+    saving,
+    isNewPatch,
+    hasFormInput,
+    hooksBlockSave,
+    takenPatchIds,
+    peerEnabledPatches,
+    utilities,
+    cables,
+    isLocked,
+    inWalkthrough,
+    activePreset,
+    loading,
+    snapshot,
+    canWrite: props.canWrite,
+    isAdmin: props.isAdmin,
+    practice,
+    gateContext,
+  }
+
+  /** Wires a cable created by the guided Trigger Setup Wizard into the live Patchbay patch. */
+  const handleWizardWireCable = async (fromJack: string, toJack: string): Promise<WizardWireOutcome> => {
+    const ctx = latestWizardWireCtxRef.current
+    if (ctx.loading || ctx.snapshot === null) {
+      return { state: 'skipped', reason: 'Patchbay 목록을 아직 불러오는 중이라 자동 케이블 연결을 건너뛰었습니다.' }
+    }
+    if (!ctx.isAdmin || !ctx.canWrite || ctx.isLocked || ctx.inWalkthrough || ctx.activePreset !== null || ctx.practice !== null) {
+      return { state: 'skipped', reason: '읽기 전용 또는 미리보기 상태라 자동 케이블 연결을 건너뛰었습니다.' }
+    }
+    if (ctx.saving || savingInFlightRef.current) {
+      return { state: 'failed', message: '다른 패치 저장이 진행 중입니다. 잠시 뒤 다시 시도해 주세요.' }
+    }
+    if (ctx.draft === null && ctx.hasFormInput) {
+      return { state: 'skipped', reason: '입력 중인 폼이 있어 자동 케이블 연결을 건너뛰었습니다.' }
+    }
+    if (ctx.draft !== null && ctx.cables.some((c) => c.fromJack === fromJack && c.toJack === toJack)) {
+      const savedPatch = ctx.snapshot.patches.find((p) => p.id === ctx.draft!.id)
+      const persisted = !ctx.isNewPatch
+        && !ctx.hooksBlockSave
+        && Boolean(savedPatch?.cables.some((c) => c.fromJack === fromJack && c.toJack === toJack))
+      return {
+        state: 'already_wired',
+        patchName: ctx.draft.name || ctx.draft.id,
+        patchEnabled: persisted ? savedPatch!.enabled : ctx.draft.enabled,
+        unsavedDraft: !persisted,
+        hooksBlocked: ctx.hooksBlockSave,
+        fromJack,
+        toJack,
+      }
+    }
+    const check = canConnectJacks(fromJack, toJack, ctx.utilities, ctx.cables, 'any', {
+      isAdmin: ctx.isAdmin,
+      peerEnabledPatches: ctx.peerEnabledPatches,
+    })
+    if (!check.ok) {
+      return { state: 'failed', message: rejectReasonCode(check.reason) }
+    }
+    const id = nextUniqueSlug('cable', ctx.cables.map((c) => c.id))
+    const newCable: PatchbayCable = {
+      id,
+      fromJack,
+      toJack,
+      wake: 'NOW',
+      whenFilter: 'any',
+      excludeActor: toJack.includes('.in.dispatch_one') || toJack.includes('.in.route_owner'),
+      gate: null,
+      lastDigest: null,
+      lastSubjectKey: null,
+      lastFiredAt: null,
+    }
+    const nextCables = [...ctx.cables, newCable]
+
+    // Never silently save unrelated unsaved edits or hook-blocked drafts.
+    if (ctx.draft !== null && (ctx.dirty || ctx.hooksBlockSave || ctx.isNewPatch || ctx.hasFormInput)) {
+      mutateDraft((prev) => ({ ...prev, cables: [...prev.cables, newCable] }))
+      setSelectedCableId(id)
+      setPinnedFlowId(null)
+      waveSeqRef.current += 1
+      triggerWave(traceCablePulse(id, nextCables, ctx.utilities, { waveId: waveSeqRef.current, gateContext: ctx.gateContext }))
+      return {
+        state: 'draft_added',
+        patchName: ctx.draft.name || ctx.draft.id,
+        hooksBlocked: ctx.hooksBlockSave,
+        fromJack,
+        toJack,
+      }
+    }
+
+    const creatingNew = ctx.draft === null
+    const baseDraft = ctx.draft
+    const candidate: PatchbayPatch = creatingNew
+      ? (() => {
+          const slug = nextUniqueSlug('trigger-flow', ctx.takenPatchIds)
+          const empty = createEmptyPatch(slug, slug)
+          return {
+            ...empty,
+            enabled: true,
+            cables: [newCable],
+            operatorAuthority: patchRequiresOperatorAuthority({ ...empty, cables: [newCable] }),
+          }
+        })()
+      : (() => {
+          const cloned = clonePatch(ctx.draft!)
+          const appended = [...cloned.cables, newCable]
+          return {
+            ...cloned,
+            cables: appended,
+            operatorAuthority: patchRequiresOperatorAuthority({ ...cloned, cables: appended }),
+          }
+        })()
+
+    savingInFlightRef.current = true
+    const cancelPendingReread = () => {
+      const request = requestedRead.current
+      if ((request === null || request === 'refresh') && rereads.cancelPending()) {
+        requestedRead.current = null
+        setLoading(false)
+      }
+    }
+    cancelPendingReread()
+    const startEpoch = currentSessionEpoch()
+    setSaving(true)
+    setOpError(null)
+    try {
+      const toml = renderPatchToml(candidate)
+      const res = await transport.savePatch(candidate.id, toml, creatingNew)
+      if (!mountedRef.current || !isEpochCurrent(startEpoch)) {
+        return { state: 'failed', message: '세션이 변경되어 케이블 저장 결과를 반영하지 않았습니다.' }
+      }
+      if (!res.ok) {
+        return { state: 'failed', message: res.error.message }
+      }
+      switch (res.value.kind) {
+        case 'saved': {
+          // Abort any overlapping pre-save reread before releasing the save guard.
+          cancelPendingReread()
+          const saved = res.value.patch
+          forgetUnwiredHidden(saved)
+          setSnapshot((prev) => {
+            if (prev === null) return prev
+            const exists = prev.patches.some((p) => p.id === saved.id)
+            const nextPatches = exists
+              ? prev.patches.map((p) => (p.id === saved.id ? saved : p))
+              : [...prev.patches, saved]
+            return { ...prev, patches: nextPatches }
+          })
+          const cur = latestWizardWireCtxRef.current
+          if (
+            !cur.dirty
+            && !cur.isNewPatch
+            && cur.activePreset === null
+            && !cur.inWalkthrough
+            && (cur.draft === baseDraft || cur.draft?.id === (baseDraft?.id ?? saved.id))
+          ) {
+            const fresh = clonePatch(saved)
+            laidOutDraftRef.current = fresh
+            setDraft(fresh)
+            setSelectedPatchId(saved.id)
+            setIsNewPatch(false)
+            setDirty(false)
+            setSelectedCableId(id)
+            setPinnedFlowId(null)
+            waveSeqRef.current += 1
+            triggerWave(traceCablePulse(id, saved.cables, saved.utilities, {
+              waveId: waveSeqRef.current,
+              gateContext: cur.gateContext,
+            }))
+          }
+          return {
+            state: 'saved',
+            patchName: saved.name || saved.id,
+            patchEnabled: saved.enabled,
+            fromJack,
+            toJack,
+          }
+        }
+        case 'already_exists': {
+          rereads.restart(0)
+          return {
+            state: 'failed',
+            message: `패치 ID "${res.value.id}" 가 이미 존재해 목록을 새로고침했습니다. 패치베이에서 직접 연결해 주세요.`,
+          }
+        }
+        case 'validation_failure':
+        case 'authority_denied':
+          return { state: 'failed', message: res.value.reason }
+        case 'storage_failure':
+          return { state: 'failed', message: storageFailureMessage(res.value.reason) }
+        default: {
+          const unhandled: never = res.value
+          return unhandled
+        }
+      }
+    } finally {
+      savingInFlightRef.current = false
+      if (mountedRef.current) setSaving(false)
+    }
   }
 
   const handleClickInJack = (toJack: string) => {
@@ -3736,7 +4011,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
               <span key=${label} className="pb-wh-proto-tag">${label}</span>
             `)}
           </div>
-          ${props.isAdmin && practice === null && html`
+          ${canMutateWebhooks && html`
             <div className="pb-wh-card-actions">
               <button
                 type="button"
@@ -3744,7 +4019,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
                 data-testid=${`pb-webhook-manage-${addon.installationId}`}
                 onClick=${(e: ReactMouseEvent<HTMLButtonElement>) => {
                   e.stopPropagation()
-                  openWebhookDrawer(addon.installationId)
+                  openWebhookDrawer(addon.installationId, 'webhooks')
                 }}
               >
                 Webhook 관리
@@ -5812,7 +6087,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
                 </button>
               </div>
             `}
-            ${props.isAdmin && practice === null && html`
+            ${canMutateWebhooks && html`
               <button
                 type="button"
                 className="pb-btn pb-btn--sm pb-btn--quiet pb-webhooks-btn"
@@ -5822,7 +6097,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
                 onClick=${(e: ReactMouseEvent<HTMLButtonElement>) => {
                   e.stopPropagation()
                   if (webhookDrawerOpen) setWebhookDrawerOpen(false)
-                  else openWebhookDrawer()
+                  else openWebhookDrawer(undefined, 'wizard')
                 }}
               >
                 <${Webhook} size=${14} aria-hidden="true" />
@@ -5856,14 +6131,20 @@ export function PatchbayRack(input: PatchbayRackProps) {
 
       ${renderBar2()}
 
-      ${props.isAdmin && practice === null && html`
+      ${canMutateWebhooks && html`
         <${PatchbayWebhooksDrawer}
           open=${webhookDrawerOpen}
+          initialTab=${webhookDrawerTab}
+          tabRequestSeq=${webhookDrawerReqSeq}
           declarations=${webhookDecls}
           loading=${webhookLoading}
           error=${webhookError}
           selectedInstallationId=${webhookDrawerTarget}
+          keepers=${workspaceKeeperNames}
+          groups=${liveGroups.map((g) => ({ id: g.id, name: g.name }))}
+          activePatchName=${activePreset === null && !inWalkthrough && draft !== null ? (draft.name || draft.id) : null}
           onSelectInstallation=${(id: string) => setWebhookDrawerTarget(id)}
+          onWireCable=${handleWizardWireCable}
           onClose=${() => setWebhookDrawerOpen(false)}
           onRefreshAll=${() => {
             void refreshWebhookInventory()
@@ -6213,8 +6494,10 @@ export function PatchbayRack(input: PatchbayRackProps) {
           reseat=${transport.reseat}
           seatOccupants=${seatOccupants}
           webhookByAddress=${webhookDeclByKey}
-          onOpenWebhookDrawer=${props.isAdmin && practice === null ? openWebhookDrawer : undefined}
-          onPokeWebhook=${props.isAdmin && practice === null ? handleCanvasPoke : undefined}
+          onOpenWebhookDrawer=${canMutateWebhooks
+            ? (installationId: string) => openWebhookDrawer(installationId, 'webhooks')
+            : undefined}
+          onPokeWebhook=${canMutateWebhooks ? handleCanvasPoke : undefined}
           pokingWebhookKey=${canvasPokeBusyKey}
           connectBlockedReason=${editBlockedReason
             ?? (activePreset !== null

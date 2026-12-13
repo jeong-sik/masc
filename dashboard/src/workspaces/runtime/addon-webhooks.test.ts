@@ -13,6 +13,7 @@ import {
   decodeKeeperWebhooksPayload,
   decodePokeReceipt,
   decodeWebhookInventoryPayload,
+  generateBridgeToken,
   generateWebhookKey,
   isDynamicWebhookPackage,
   SIGNAL_TRIGGER_CATEGORIES,
@@ -920,5 +921,70 @@ describe('AddonWebhooksPanel and KeeperWebhooksCard UI flows', () => {
     expect(posted[0]?.binding_id).toBe('udp-in')
     expect(view.getByTestId('webhook-poke-receipt-udp-in').textContent).toContain('evt-poke-42')
     expect(onProvisioned).toHaveBeenCalledTimes(1)
+  })
+
+  it('safely shell-quotes optional secrets and tokens in bridge and curl builders', () => {
+    const token = generateBridgeToken()
+    expect(token).toMatch(/^[0-9a-f]{32}$/)
+
+    const trickySecret = "s3cr'et$(id)\nrm -rf /"
+    const trickyToken = "tok'en$(whoami)\nid"
+    const wsCmd = buildSignalBridgeCommand(
+      'websocket',
+      'http://127.0.0.1:8935/api/v1/lane-webhooks/s/ws',
+      'masc_v1',
+      '127.0.0.1:9103',
+      { secret: trickySecret, inboundToken: trickyToken },
+    )
+    expect(wsCmd).toContain(`MASC_WEBHOOK_SECRET='s3cr'\\''et$(id)rm -rf /'`)
+    expect(wsCmd).toContain(`MASC_SIGNAL_HTTP_TOKEN='tok'\\''en$(whoami)id'`)
+    expect(wsCmd.split('\n').some((line) => line.trim() === 'rm -rf /')).toBe(false)
+
+    const callCmd = buildSignalBridgeCommand(
+      'call_poke',
+      'http://127.0.0.1:8935/api/v1/lane-webhooks/s/call',
+      'masc_v1',
+      '127.0.0.1:9102',
+      { secret: 'my-secret', inboundToken: 'call-tok-1' },
+    )
+    expect(callCmd).toContain("MASC_SIGNAL_HTTP_TOKEN='call-tok-1'")
+    expect(callCmd).toContain("'Authorization: Bearer call-tok-1'")
+
+    const stdCurl = buildWebhookCurlExample(
+      'standard_v1',
+      'https://example.com/api/v1/lane-webhooks/w/std',
+      300,
+      'whsec_QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVoxMjM0NTY=',
+    )
+    expect(stdCurl).toContain("SECRET_B64='QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVoxMjM0NTY='")
+    expect(stdCurl).not.toContain('whsec_QUJD')
+
+    const ghCurl = buildWebhookCurlExample(
+      'github_v1',
+      "https://example.com/hook?a='$(id)'",
+      null,
+      "gh'sec",
+    )
+    expect(ghCurl).toContain("SECRET='gh'\\''sec'")
+    expect(ghCurl).toContain("'https://example.com/hook?a='\\''$(id)'\\'''")
+
+    // Whitespace/control-only secrets fall back to placeholders, and padded whsec_ keys trim cleanly.
+    const blankBridge = buildSignalBridgeCommand(
+      'websocket',
+      'http://127.0.0.1:8935/api/v1/lane-webhooks/s/ws',
+      'masc_v1',
+      '127.0.0.1:9103',
+      { secret: '  \n\t ', inboundToken: '\r\n' },
+    )
+    expect(blankBridge).toContain("MASC_WEBHOOK_SECRET='<저장한-키>'")
+    expect(blankBridge).toContain("MASC_SIGNAL_HTTP_TOKEN='<WS-토큰>'")
+
+    const paddedStdCurl = buildWebhookCurlExample(
+      'standard_v1',
+      'https://example.com/api/v1/lane-webhooks/w/std',
+      300,
+      '  whsec_QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVoxMjM0NTY=\n',
+    )
+    expect(paddedStdCurl).toContain("SECRET_B64='QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVoxMjM0NTY='")
   })
 })

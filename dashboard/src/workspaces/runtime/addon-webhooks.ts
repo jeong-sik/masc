@@ -633,15 +633,30 @@ function shellQuote(value: string): string {
   return `'${sanitizeShellArg(value).replace(/'/g, "'\\''")}'`
 }
 
+export interface SignalBridgeCommandOptions {
+  readonly secret?: string
+  readonly inboundToken?: string
+}
+
+export function generateBridgeToken(): string {
+  const bytes = new Uint8Array(16)
+  globalThis.crypto.getRandomValues(bytes)
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
+}
+
 export function buildSignalBridgeCommand(
   kind: SignalTriggerKind,
   endpointUrl: string,
   protocol: WebhookProtocol,
   argValue: string,
+  options?: SignalBridgeCommandOptions,
 ): string {
   const bridgeProto = WEBHOOK_PROTOCOL_INFO[protocol].inboundSupported ? protocol : 'masc_v1'
   const val = sanitizeShellArg(argValue)
-  const base = `MASC_WEBHOOK_SECRET='<저장한-키>' python3 addons/signal-triggers/bridge.py \\\n  --url ${shellQuote(endpointUrl)} \\\n  --protocol ${bridgeProto} \\`
+  const cleanSecret = sanitizeShellArg(options?.secret ?? '')
+  const cleanInboundToken = sanitizeShellArg(options?.inboundToken ?? '')
+  const secretQuoted = cleanSecret !== '' ? shellQuote(cleanSecret) : "'<저장한-키>'"
+  const base = `MASC_WEBHOOK_SECRET=${secretQuoted} python3 addons/signal-triggers/bridge.py \\\n  --url ${shellQuote(endpointUrl)} \\\n  --protocol ${bridgeProto} \\`
   switch (kind) {
     case 'udp': {
       const target = shellQuote(val || '127.0.0.1:9100')
@@ -676,7 +691,8 @@ export function buildSignalBridgeCommand(
     }
     case 'websocket': {
       const listen = val || '127.0.0.1:9103'
-      return `MASC_SIGNAL_HTTP_TOKEN='<WS-토큰>' ${base}\n  --ws-listen ${shellQuote(listen)}\n# 테스트: MASC_SIGNAL_HTTP_TOKEN='<WS-토큰>' python3 addons/signal-triggers/bridge.py --send-ws ${shellQuote(`ws://${listen}`)} --data '{"hello":"ws"}'`
+      const wsTokenQuoted = cleanInboundToken !== '' ? shellQuote(cleanInboundToken) : "'<WS-토큰>'"
+      return `MASC_SIGNAL_HTTP_TOKEN=${wsTokenQuoted} ${base}\n  --ws-listen ${shellQuote(listen)}\n# 테스트: MASC_SIGNAL_HTTP_TOKEN=${wsTokenQuoted} python3 addons/signal-triggers/bridge.py --send-ws ${shellQuote(`ws://${listen}`)} --data '{"hello":"ws"}'`
     }
     case 'mqtt': {
       const parts = (val || '127.0.0.1:1883 home/#').split(/\s+/).filter(Boolean)
@@ -729,7 +745,11 @@ export function buildSignalBridgeCommand(
     }
     case 'call_poke': {
       const listen = val || '127.0.0.1:9102'
-      return `MASC_SIGNAL_HTTP_TOKEN='<호출-토큰>' ${base}\n  --http-call-listen ${shellQuote(listen)}\n# 테스트: curl -X POST -H 'Authorization: Bearer <호출-토큰>' ${shellQuote(`http://${listen}/call`)} -d 'CallSid=CA01&CallStatus=ringing'`
+      const callTokQuoted = cleanInboundToken !== '' ? shellQuote(cleanInboundToken) : "'<호출-토큰>'"
+      const authHeaderQuoted = cleanInboundToken !== ''
+        ? shellQuote(`Authorization: Bearer ${cleanInboundToken}`)
+        : "'Authorization: Bearer <호출-토큰>'"
+      return `MASC_SIGNAL_HTTP_TOKEN=${callTokQuoted} ${base}\n  --http-call-listen ${shellQuote(listen)}\n# 테스트: curl -X POST -H ${authHeaderQuoted} ${shellQuote(`http://${listen}/call`)} -d 'CallSid=CA01&CallStatus=ringing'`
     }
     case 'cron_pulse': {
       const tokens = val.split(/\s+/).filter(Boolean)
@@ -1240,14 +1260,19 @@ export function buildWebhookCurlExample(
   protocol: WebhookProtocol,
   url: string,
   toleranceSeconds?: number | null,
+  secretOverride?: string,
 ): string {
+  const safeUrl = shellQuote(url)
+  const cleanSecret = sanitizeShellArg(secretOverride ?? '')
+  const quotedSecret = (placeholder: string) =>
+    cleanSecret !== '' ? shellQuote(cleanSecret) : `"${placeholder}"`
   switch (protocol) {
     case 'github_v1':
       return [
-        'SECRET="<저장한-키>"',
+        `SECRET=${quotedSecret('<저장한-키>')}`,
         'BODY=\'{"action":"opened","pull_request":{"number":42,"title":"test"}}\'',
         'SIG="sha256=$(printf \'%s\' "$BODY" | openssl dgst -sha256 -hmac "$SECRET" -r | awk \'{print $1}\')"',
-        `curl -sS -X POST "${url}" \\`,
+        `curl -sS -X POST ${safeUrl} \\`,
         '  -H "Content-Type: application/json" \\',
         '  -H "X-GitHub-Delivery: gh-test-001" \\',
         '  -H "X-Hub-Signature-256: $SIG" \\',
@@ -1255,22 +1280,22 @@ export function buildWebhookCurlExample(
       ].join('\n')
     case 'stripe_v1':
       return [
-        'SECRET="<저장한-whsec-키>"',
+        `SECRET=${quotedSecret('<저장한-whsec-키>')}`,
         'TS=$(date +%s)',
         'BODY=\'{"id":"evt_test_001","type":"checkout.session.completed"}\'',
         'V1=$(printf \'%s.%s\' "$TS" "$BODY" | openssl dgst -sha256 -hmac "$SECRET" -r | awk \'{print $1}\')',
-        `curl -sS -X POST "${url}" \\`,
+        `curl -sS -X POST ${safeUrl} \\`,
         '  -H "Content-Type: application/json" \\',
         '  -H "Stripe-Signature: t=$TS,v1=$V1" \\',
         '  --data-binary "$BODY"',
       ].join('\n')
     case 'slack_v1':
       return [
-        'SECRET="<Slack-Signing-Secret>"',
+        `SECRET=${quotedSecret('<Slack-Signing-Secret>')}`,
         'TS=$(date +%s)',
         'BODY=\'{"event_id":"Ev001","type":"event_callback","event":{"type":"app_mention","text":"hello"}}\'',
         'SIG="v0=$(printf \'v0:%s:%s\' "$TS" "$BODY" | openssl dgst -sha256 -hmac "$SECRET" -r | awk \'{print $1}\')"',
-        `curl -sS -X POST "${url}" \\`,
+        `curl -sS -X POST ${safeUrl} \\`,
         '  -H "Content-Type: application/json" \\',
         '  -H "X-Slack-Request-Timestamp: $TS" \\',
         '  -H "X-Slack-Signature: $SIG" \\',
@@ -1278,7 +1303,7 @@ export function buildWebhookCurlExample(
       ].join('\n')
     case 'linear_v1':
       return [
-        'SECRET="<Linear-Signing-Secret>"',
+        `SECRET=${quotedSecret('<Linear-Signing-Secret>')}`,
         ...(toleranceSeconds !== null && toleranceSeconds !== undefined
           ? [
               'TS_MS=$(($(date +%s) * 1000))',
@@ -1286,32 +1311,36 @@ export function buildWebhookCurlExample(
             ]
           : ['BODY=\'{"action":"create","type":"Issue","data":{"title":"Fix bug"}}\'']),
         'SIG=$(printf \'%s\' "$BODY" | openssl dgst -sha256 -hmac "$SECRET" -r | awk \'{print $1}\')',
-        `curl -sS -X POST "${url}" \\`,
+        `curl -sS -X POST ${safeUrl} \\`,
         '  -H "Content-Type: application/json" \\',
         '  -H "Linear-Delivery: lin-test-001" \\',
         '  -H "Linear-Signature: $SIG" \\',
         '  --data-binary "$BODY"',
       ].join('\n')
-    case 'standard_v1':
+    case 'standard_v1': {
+      const b64 = cleanSecret.startsWith('whsec_') && cleanSecret.length > 'whsec_'.length
+        ? shellQuote(cleanSecret.slice('whsec_'.length))
+        : '"<whsec_뒤-base64>" # 예: whsec_XXXX 에서 XXXX 부분'
       return [
-        'SECRET_B64="<whsec_뒤-base64>" # 예: whsec_XXXX 에서 XXXX 부분',
+        `SECRET_B64=${b64}`,
         'ID="msg_test_001"; TS=$(date +%s)',
         'BODY=\'{"event":"demo.ping","ok":true}\'',
         'KEY_HEX=$(printf \'%s\' "$SECRET_B64" | base64 -d | xxd -p -c 256)',
         'SIG=$(printf \'%s.%s.%s\' "$ID" "$TS" "$BODY" | openssl dgst -sha256 -mac HMAC -macopt "hexkey:$KEY_HEX" -binary | base64)',
-        `curl -sS -X POST "${url}" \\`,
+        `curl -sS -X POST ${safeUrl} \\`,
         '  -H "Content-Type: application/json" \\',
         '  -H "webhook-id: $ID" \\',
         '  -H "webhook-timestamp: $TS" \\',
         '  -H "webhook-signature: v1,$SIG" \\',
         '  --data-binary "$BODY"',
       ].join('\n')
+    }
     case 'hmac_sha256_v1':
       return [
-        'SECRET="<저장한-키>"',
+        `SECRET=${quotedSecret('<저장한-키>')}`,
         'BODY=\'{"id":"evt-001","event":"order.paid"}\'',
         'SIG="sha256=$(printf \'%s\' "$BODY" | openssl dgst -sha256 -hmac "$SECRET" -r | awk \'{print $1}\')"',
-        `curl -sS -X POST "${url}" \\`,
+        `curl -sS -X POST ${safeUrl} \\`,
         '  -H "Content-Type: application/json" \\',
         '  -H "X-Delivery-Id: hmac-test-001" \\',
         '  -H "X-Signature-256: $SIG" \\',
@@ -1319,9 +1348,9 @@ export function buildWebhookCurlExample(
       ].join('\n')
     case 'bearer_v1':
       return [
-        'TOKEN="<저장한-토큰>"',
+        `TOKEN=${quotedSecret('<저장한-토큰>')}`,
         'BODY=\'{"id":"evt-001","event":"pipeline.done"}\'',
-        `curl -sS -X POST "${url}" \\`,
+        `curl -sS -X POST ${safeUrl} \\`,
         '  -H "Content-Type: application/json" \\',
         '  -H "Authorization: Bearer $TOKEN" \\',
         '  -H "Idempotency-Key: bearer-test-001" \\',
@@ -1329,10 +1358,10 @@ export function buildWebhookCurlExample(
       ].join('\n')
     case 'masc_v1':
       return [
-        'SECRET="<저장한-키>"',
+        `SECRET=${quotedSecret('<저장한-키>')}`,
         'BODY=\'{"delivery_id":"masc-test-001","payload":{"hello":"world"}}\'',
         'SIG="sha256=$(printf \'%s\' "$BODY" | openssl dgst -sha256 -hmac "$SECRET" -r | awk \'{print $1}\')"',
-        `curl -sS -X POST "${url}" \\`,
+        `curl -sS -X POST ${safeUrl} \\`,
         '  -H "Content-Type: application/json" \\',
         '  -H "X-MASC-Signature: $SIG" \\',
         '  --data-binary "$BODY"',

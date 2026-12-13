@@ -1,0 +1,2089 @@
+/**
+ * 3-step guided Trigger & Webhook Setup Wizard inside Patchbay (`#/lanes?view=patchbay`).
+ *
+ * Designed so a real human can go from 0 to a live, keyed, auto-wired Patchbay
+ * trigger in 3 steps without hand-editing TOML, bouncing across tabs, or
+ * manually dragging cables:
+ *   1. Pick any of the 26 real triggers (9 HTTP Webhook protocols + 17 Signal
+ *      Triggers) with instant search and category filters.
+ *   2. Pick a target Keeper/Group (or "wire later") + 1 minimal input + auto key.
+ *   3. One click atomically creates/updates the declaration with the binding,
+ *      provisions the signing key against the fresh `sourceRevision`, auto-wires
+ *      the real Patchbay cable via live `onWireCable`, and unlocks an immediate
+ *      `⚡ 지금 바로 찔러서 깨우기` test button + copyable setup guide.
+ *
+ * Security hygiene: generated/pasted signing keys and local bridge tokens stay
+ * strictly in ephemeral component memory, default to placeholders in displayed
+ * shell commands until the user explicitly opts in, and are cleared on reset,
+ * drawer close, `pagehide`, `sessionEpoch` change, or unmount.
+ */
+
+import { html } from '../../lib/html'
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type SyntheticEvent,
+} from 'react'
+import {
+  ArrowLeft,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  Copy,
+  Eye,
+  EyeOff,
+  KeyRound,
+  RefreshCw,
+  Search,
+  Sparkles,
+  Trash2,
+  Zap,
+} from 'lucide-react'
+import { apiGet, apiMutate } from '../../core'
+import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
+import { isImeComposing } from '../../lib/keyboard'
+import { pushShellToast } from '../../shell/shell-state'
+import { expectWireRecord } from '../../lib/wire-decode'
+import {
+  decodeDeclarationDocument,
+  decodeDeclarationReceipt,
+  type DeclarationDocument,
+  type DeclarationReceipt,
+} from '../runtime/addon-declaration'
+import {
+  requestEditedText,
+  type WebhookIdentity,
+  type WebhookProtocol,
+} from '../runtime/addon-inputs'
+import {
+  buildSignalBridgeCommand,
+  buildWebhookCurlExample,
+  DEFAULT_STANDARD_TOLERANCE_SECONDS,
+  fullEndpointUrl,
+  generateBridgeToken,
+  generateWebhookKey,
+  isDynamicWebhookPackage,
+  isLocalhostUrl,
+  isSafeWebhookComponent,
+  pokeInboundWebhook,
+  provisionInstallationWebhookKey,
+  provisionKeeperWebhookKey,
+  SIGNAL_TRIGGER_CATEGORIES,
+  SIGNAL_TRIGGER_TRANSPORTS,
+  validateWebhookDraft,
+  validateWebhookKey,
+  WEBHOOK_PROTOCOL_INFO,
+  type PokeWebhookReceipt,
+  type SignalTriggerCategory,
+  type SignalTriggerKind,
+  type WebhookDeclarationInventory,
+} from '../runtime/addon-webhooks'
+
+const DECLARATION_PATH = '/api/v1/lane-addons/declaration'
+const CATALOG_PATH = '/api/v1/lane-addons/package-catalog'
+const CREATE_NEW_INSTALLATION = '__create_new__'
+
+export type WizardCategory =
+  | 'popular'
+  | 'all'
+  | 'http_webhook'
+  | SignalTriggerCategory
+
+export interface WizardCategoryMeta {
+  readonly id: WizardCategory
+  readonly label: string
+}
+
+export const WIZARD_CATEGORIES: readonly WizardCategoryMeta[] = [
+  { id: 'popular', label: '인기 추천' },
+  { id: 'all', label: '전체' },
+  { id: 'http_webhook', label: 'HTTP 웹훅' },
+  ...SIGNAL_TRIGGER_CATEGORIES.map((cat) => ({ id: cat as WizardCategory, label: cat })),
+]
+
+export interface WizardTriggerChoice {
+  readonly id: string
+  readonly source: 'webhook' | 'signal'
+  readonly category: 'http_webhook' | SignalTriggerCategory
+  readonly popular: boolean
+  readonly label: string
+  readonly shortLabel: string
+  readonly summary: string
+  readonly keywords: readonly string[]
+  readonly defaultDirection: 'inbound' | 'outbound'
+  readonly bidirectional: boolean
+  readonly defaultProtocol: WebhookProtocol
+  readonly defaultBindingId: string
+  readonly defaultPort: string
+  readonly signalKind?: SignalTriggerKind
+  readonly argLabel?: string
+  readonly argDefault?: string
+  readonly setupSteps: readonly string[]
+}
+
+const HTTP_WEBHOOK_WIZARD_CHOICES: readonly WizardTriggerChoice[] = [
+  {
+    id: 'wh-github',
+    source: 'webhook',
+    category: 'http_webhook',
+    popular: true,
+    label: 'GitHub · Gitea · Forgejo',
+    shortLabel: 'GitHub',
+    summary: 'PR 열림·코멘트·Push·Issue·CI 이벤트가 오면 Keeper가 바로 깨어나 리뷰·대응합니다.',
+    keywords: ['github', 'gitea', 'forgejo', 'bitbucket', 'pr', 'push', 'issue', 'webhook', '깃헙'],
+    defaultDirection: 'inbound',
+    bidirectional: true,
+    defaultProtocol: 'github_v1',
+    defaultBindingId: 'github-events',
+    defaultPort: 'github_event',
+    setupSteps: [
+      'GitHub 저장소 → Settings → Webhooks → Add webhook 을 엽니다.',
+      'Payload URL 에 아래 수신 주소를, Content type 은 application/json 을 선택합니다.',
+      'Secret 에 저장한 서명 키를 그대로 붙여 넣고 Add webhook 을 누릅니다.',
+    ],
+  },
+  {
+    id: 'wh-slack',
+    source: 'webhook',
+    category: 'http_webhook',
+    popular: true,
+    label: 'Slack 채널 알림 / Events API',
+    shortLabel: 'Slack',
+    summary: 'Keeper 결과를 Slack 채널로 바로 보내거나(발신), Slack 멘션·메시지로 깨울 수 있습니다(수신).',
+    keywords: ['slack', '슬랙', '알림', '멘션', 'incoming webhook', 'events api'],
+    defaultDirection: 'outbound',
+    bidirectional: true,
+    defaultProtocol: 'slack_v1',
+    defaultBindingId: 'notify-slack',
+    defaultPort: 'notify_slack',
+    setupSteps: [
+      '발신: Slack App → Incoming Webhooks 에서 받은 https://hooks.slack.com/services/... URL을 입력하면 완료됩니다.',
+      '수신: Slack App → Event Subscriptions → Request URL 에 아래 수신 주소를 넣고 Signing Secret 을 키로 저장하세요 (url_verification 자동 응답).',
+    ],
+  },
+  {
+    id: 'wh-discord',
+    source: 'webhook',
+    category: 'http_webhook',
+    popular: true,
+    label: 'Discord 채널 알림 발신',
+    shortLabel: 'Discord',
+    summary: 'Keeper 턴 완료·작업 제출 이벤트를 Discord 채널 Embed 메시지로 자동 전송합니다.',
+    keywords: ['discord', '디스코드', '알림', 'embed', '채널'],
+    defaultDirection: 'outbound',
+    bidirectional: false,
+    defaultProtocol: 'discord_v1',
+    defaultBindingId: 'alert-discord',
+    defaultPort: 'alert_discord',
+    setupSteps: [
+      'Discord 채널 설정 → 연동(Integrations) → 웹후크(Webhooks) → 새 웹후크 만들기 후 URL을 복사합니다.',
+      '복사한 https://discord.com/api/webhooks/... 주소를 입력하고 연결하면 자동 발신됩니다.',
+    ],
+  },
+  {
+    id: 'wh-bearer',
+    source: 'webhook',
+    category: 'http_webhook',
+    popular: true,
+    label: 'GitLab · n8n · Zapier · Grafana',
+    shortLabel: 'Bearer/Token',
+    summary: 'Bearer / X-Gitlab-Token / X-Api-Key 헤더를 쓰는 거의 모든 자동화·모니터링 도구와 즉시 연결합니다.',
+    keywords: ['gitlab', 'n8n', 'zapier', 'make', 'grafana', 'alertmanager', 'bearer', 'token', '토큰'],
+    defaultDirection: 'inbound',
+    bidirectional: true,
+    defaultProtocol: 'bearer_v1',
+    defaultBindingId: 'token-hook',
+    defaultPort: 'token_event',
+    setupSteps: [
+      'GitLab/Grafana/n8n/Zapier 웹훅 설정의 URL에 아래 수신 주소를 입력합니다.',
+      '인증 헤더로 Authorization: Bearer <저장한 토큰> 또는 X-Gitlab-Token: <저장한 토큰> 을 설정합니다.',
+    ],
+  },
+  {
+    id: 'wh-stripe',
+    source: 'webhook',
+    category: 'http_webhook',
+    popular: false,
+    label: 'Stripe 결제 · 구독 웹훅',
+    shortLabel: 'Stripe',
+    summary: 'Stripe 결제 성공·환불·구독 변경 이벤트를 Stripe-Signature 검증과 함께 수신합니다.',
+    keywords: ['stripe', '결제', '구독', '스트라이프', 'whsec'],
+    defaultDirection: 'inbound',
+    bidirectional: true,
+    defaultProtocol: 'stripe_v1',
+    defaultBindingId: 'stripe-events',
+    defaultPort: 'stripe_event',
+    setupSteps: [
+      'Stripe Dashboard → Developers → Webhooks → Add endpoint 에 아래 수신 주소를 등록합니다.',
+      '발급된 Signing secret (whsec_...) 을 이 연결의 서명 키로 저장하세요.',
+    ],
+  },
+  {
+    id: 'wh-linear',
+    source: 'webhook',
+    category: 'http_webhook',
+    popular: false,
+    label: 'Linear 이슈 · 댓글 웹훅',
+    shortLabel: 'Linear',
+    summary: 'Linear 이슈 생성·상태 변경·코멘트 이벤트를 Linear-Signature 검증으로 받아 Keeper를 깨웁니다.',
+    keywords: ['linear', '이슈', '리니어', '티켓'],
+    defaultDirection: 'inbound',
+    bidirectional: true,
+    defaultProtocol: 'linear_v1',
+    defaultBindingId: 'linear-events',
+    defaultPort: 'linear_event',
+    setupSteps: [
+      'Linear Settings → API → Webhooks → New webhook 에 아래 수신 주소를 등록합니다.',
+      '표시된 Signing secret 을 이 연결의 서명 키로 저장하세요.',
+    ],
+  },
+  {
+    id: 'wh-hmac',
+    source: 'webhook',
+    category: 'http_webhook',
+    popular: false,
+    label: 'Shopify · Vercel · Sentry · 범용 HMAC',
+    shortLabel: 'HMAC-256',
+    summary: 'Hex·Base64 HMAC-SHA256 서명 헤더를 자동 인식해 다양한 SaaS와 사내 서버 이벤트를 수신합니다.',
+    keywords: ['shopify', 'vercel', 'sentry', 'supabase', 'hmac', 'sha256', 'custom'],
+    defaultDirection: 'inbound',
+    bidirectional: true,
+    defaultProtocol: 'hmac_sha256_v1',
+    defaultBindingId: 'hmac-hook',
+    defaultPort: 'hmac_event',
+    setupSteps: [
+      '대상 서비스의 Webhook URL 에 아래 수신 주소를 등록하고 X-Signature-256 / X-Shopify-Hmac-Sha256 서명을 켭니다.',
+      '서비스와 MASC 양쪽에 동일한 공유 시크릿을 저장하세요.',
+    ],
+  },
+  {
+    id: 'wh-standard',
+    source: 'webhook',
+    category: 'http_webhook',
+    popular: false,
+    label: 'Standard Webhooks 1.0 (Svix · Clerk · OpenAI)',
+    shortLabel: 'Standard',
+    summary: 'Standard Webhooks 1.0(webhook-id/timestamp/signature) 규격 서비스와 타임스탬프 검증까지 완벽 연동합니다.',
+    keywords: ['standard', 'svix', 'clerk', 'resend', 'openai', 'whsec'],
+    defaultDirection: 'inbound',
+    bidirectional: true,
+    defaultProtocol: 'standard_v1',
+    defaultBindingId: 'standard-hook',
+    defaultPort: 'standard_event',
+    setupSteps: [
+      'Svix / Clerk / Resend / OpenAI 웹훅 설정에 아래 수신 주소를 등록합니다.',
+      '발급된 whsec_<base64> 시크릿을 그대로 서명 키로 저장하세요.',
+    ],
+  },
+  {
+    id: 'wh-masc',
+    source: 'webhook',
+    category: 'http_webhook',
+    popular: false,
+    label: 'MASC 전용 서명 릴레이',
+    shortLabel: 'MASC',
+    summary: '다른 MASC 인스턴스나 사내 스크립트에서 X-MASC-Signature 봉투로 안전하게 이벤트를 중계합니다.',
+    keywords: ['masc', 'relay', '릴레이', '서명', '커스텀'],
+    defaultDirection: 'inbound',
+    bidirectional: true,
+    defaultProtocol: 'masc_v1',
+    defaultBindingId: 'masc-relay',
+    defaultPort: 'received',
+    setupSteps: [
+      '송신 측에 아래 수신 주소와 저장한 서명 키를 전달합니다.',
+      '아래 테스트 curl 명령으로 즉시 전달 여부를 확인할 수 있습니다.',
+    ],
+  },
+]
+
+const POPULAR_SIGNALS = new Set<SignalTriggerKind>([
+  'udp',
+  'port_knock',
+  'call_poke',
+  'audio_freq',
+  'cron_pulse',
+  'bluetooth',
+  'fs_watch',
+])
+
+const SIGNAL_SETUP_STEPS: Readonly<Record<SignalTriggerKind, readonly string[]>> = {
+  udp: [
+    '아래 브리지 명령을 터미널에 붙여 넣어 UDP 리스너를 시작합니다 (Python 표준 라이브러리만 사용).',
+    '같은 명령 아래의 `--send-udp` 한 줄이나 IoT 기기·Wake-on-LAN 패킷을 보내면 Keeper가 즉시 깨어납니다.',
+  ],
+  port_knock: [
+    '아래 브리지 명령을 터미널에서 실행하면 지정한 포트 시퀀스 노킹을 감시합니다.',
+    '함께 제공된 `nc -z` 순서로 포트를 두드리면 Patchbay 잭이 즉시 울립니다.',
+  ],
+  tcp: [
+    '아래 브리지 명령을 실행하면 지정한 포트에서 줄바꿈 구분 TCP 메시지를 기다립니다.',
+    '`--send-tcp` 또는 `nc` 로 JSON·텍스트 한 줄을 보내면 Keeper가 깨어납니다.',
+  ],
+  unix: [
+    '아래 브리지 명령을 실행하면 소유자 전용(0600) Unix 도메인 소켓 파일이 생성됩니다.',
+    'git hook · Hammerspoon · 셸 스크립트에서 `--send-unix` 로 로컬 이벤트를 즉시 전달하세요.',
+  ],
+  net_presence: [
+    '아래 브리지 명령을 실행하면 Wi-Fi SSID 전환 또는 지정 호스트의 온라인·오프라인 변화를 감지합니다.',
+    '출근/귀가 Wi-Fi 변경이나 사내 서버 다운 시 Keeper가 자동으로 깨어납니다.',
+  ],
+  websocket: [
+    '아래 브리지 명령을 실행하면 로컬 RFC 6455 WebSocket 서버가 열립니다.',
+    'OBS · Home Assistant · 로컬 앱에서 `ws://...` 주소(Bearer 토큰 포함)로 메시지를 보내면 즉시 전달됩니다.',
+  ],
+  mqtt: [
+    'Mosquitto·Home Assistant·Zigbee2MQTT 브로커 주소와 토픽(`home/#` 등)을 확인합니다.',
+    '아래 브리지 명령을 실행하면 해당 토픽에 메시지가 올라올 때마다 Keeper가 깨어납니다.',
+  ],
+  sse: [
+    '구독할 SSE(`text/event-stream`) 주소를 확인한 뒤 아래 브리지 명령을 실행합니다.',
+    '연결이 끊겨도 자동 재연결되며, 수신되는 이벤트마다 Patchbay 잭을 울립니다.',
+  ],
+  audio_freq: [
+    '아래 브리지 명령을 실행하면 마이크 입력에서 지정 주파수(Hz)·DTMF·박수 피크를 실시간 분석합니다.',
+    '음향 톤이나 초음파·DTMF 키패드 소리가 감지되면 Keeper가 즉시 깨어납니다.',
+  ],
+  osc: [
+    '아래 브리지 명령을 실행하면 TouchOSC·Max/MSP·Ableton 등의 OSC 패킷을 수신합니다.',
+    '컨트롤러 대상 IP/포트를 지정 주소로 맞추고 `/masc/...` 패킷을 보내세요.',
+  ],
+  midi: [
+    '아래 브리지 명령을 실행하면 MIDI UDP / Apple RTP-MIDI Note·CC 신호를 수신합니다.',
+    '패드·건반 입력이나 `--send-midi` 테스트 한 줄로 Keeper를 바로 깨울 수 있습니다.',
+  ],
+  bluetooth: [
+    '아래 브리지 명령을 실행하면 macOS/Linux 블루투스 기기 연결·해제 변화를 감시합니다.',
+    'AirPods·키보드 등 지정 기기가 연결되거나 해제될 때 Keeper가 깨어납니다.',
+  ],
+  thunderbolt_usb: [
+    '아래 브리지 명령을 실행하면 Thunderbolt 독·모니터·USB·YubiKey 탈착 이벤트를 감시합니다.',
+    '기기를 꽂거나 뺄 때 Patchbay로 즉시 신호가 전달됩니다.',
+  ],
+  serial_uart: [
+    'Arduino·ESP32·시리얼 장치 경로(`/dev/cu.usbmodem...`)와 보레이트를 확인합니다.',
+    '아래 브리지 명령을 실행하면 시리얼 포트로 들어오는 한 줄 신호마다 Keeper가 깨어납니다.',
+  ],
+  fs_watch: [
+    '감시할 폴더 경로(예: `./inbox`)를 확인하고 아래 브리지 명령을 실행합니다.',
+    '폴더에 파일이 추가·수정·삭제되면 즉시 Patchbay 이벤트가 발생합니다.',
+  ],
+  call_poke: [
+    '당장 테스트하려면 위 `⚡ 지금 바로 찔러서 깨우기` 버튼을 누르세요 (외부 도구 불필요).',
+    'Apple 단축어·Siri·Twilio 전화/SMS와 연결하려면 아래 로컬 HTTP 브리지 명령을 실행하면 됩니다.',
+  ],
+  cron_pulse: [
+    '아래 브리지 명령을 실행하면 지정한 크론 스케줄 또는 초 간격마다 규칙적으로 신호를 보냅니다.',
+    '정기 브리핑·주기 점검 Keeper를 손쉽게 자동 기상시킬 수 있습니다.',
+  ],
+}
+
+export const WIZARD_TRIGGER_CHOICES: readonly WizardTriggerChoice[] = [
+  ...HTTP_WEBHOOK_WIZARD_CHOICES,
+  ...SIGNAL_TRIGGER_TRANSPORTS.map((tr): WizardTriggerChoice => ({
+    id: `sig-${tr.id}`,
+    source: 'signal',
+    category: tr.category,
+    popular: POPULAR_SIGNALS.has(tr.id),
+    label: tr.label,
+    shortLabel: tr.shortLabel,
+    summary: tr.summary,
+    keywords: [tr.id, tr.shortLabel, tr.category, ...tr.examples],
+    defaultDirection: 'inbound',
+    bidirectional: false,
+    defaultProtocol: 'masc_v1',
+    defaultBindingId: tr.defaultBindingId,
+    defaultPort: tr.defaultPort,
+    signalKind: tr.id,
+    argLabel: tr.defaultArgLabel,
+    argDefault: tr.defaultArgValue,
+    setupSteps: SIGNAL_SETUP_STEPS[tr.id],
+  })),
+]
+
+export function filterWizardTriggers(
+  query: string,
+  category: WizardCategory,
+): readonly WizardTriggerChoice[] {
+  const tokens = query
+    .trim()
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean)
+  const pool = tokens.length > 0 && category === 'popular'
+    ? WIZARD_TRIGGER_CHOICES
+    : category === 'all'
+      ? WIZARD_TRIGGER_CHOICES
+      : category === 'popular'
+        ? WIZARD_TRIGGER_CHOICES.filter((c) => c.popular)
+        : WIZARD_TRIGGER_CHOICES.filter((c) => c.category === category)
+  if (tokens.length === 0) return pool
+  return pool.filter((choice) => {
+    const haystack = [
+      choice.label,
+      choice.shortLabel,
+      choice.summary,
+      choice.category,
+      choice.defaultProtocol,
+      choice.signalKind ?? '',
+      ...choice.keywords,
+    ]
+      .join(' ')
+      .toLowerCase()
+    return tokens.every((tok) => haystack.includes(tok))
+  })
+}
+
+export type WizardWireOutcome =
+  | { readonly state: 'saved'; readonly patchName: string; readonly patchEnabled: boolean; readonly fromJack: string; readonly toJack: string }
+  | { readonly state: 'draft_added'; readonly patchName: string; readonly hooksBlocked?: boolean; readonly fromJack: string; readonly toJack: string }
+  | {
+      readonly state: 'already_wired'
+      readonly patchName: string
+      readonly patchEnabled: boolean
+      readonly unsavedDraft?: boolean
+      readonly hooksBlocked?: boolean
+      readonly fromJack: string
+      readonly toJack: string
+    }
+  | { readonly state: 'skipped'; readonly reason: string }
+  | { readonly state: 'failed'; readonly message: string }
+
+export interface WizardGroupOption {
+  readonly id: string
+  readonly name: string
+}
+
+export interface PatchbayTriggerWizardProps {
+  readonly declarations: readonly WebhookDeclarationInventory[]
+  readonly keepers: readonly string[]
+  readonly groups: readonly WizardGroupOption[]
+  readonly activePatchName: string | null
+  readonly onSelectInstallation: (installationId: string) => void
+  readonly onRefreshAll: () => void
+  readonly onWireCable?: (fromJack: string, toJack: string) => Promise<WizardWireOutcome>
+  readonly onOpenAdvancedTab?: (tab: 'webhooks' | 'signals') => void
+}
+
+type TargetSelection =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'keeper'; readonly name: string }
+  | { readonly kind: 'group'; readonly id: string; readonly name: string }
+
+type GroupInPort = 'dispatch_one' | 'broadcast'
+type OutboundSourceEvent = 'turn_closed' | 'task_submitted' | 'all'
+
+interface WizardCompletion {
+  readonly createdEpoch: number
+  readonly choice: WizardTriggerChoice
+  readonly direction: 'inbound' | 'outbound'
+  readonly protocol: WebhookProtocol
+  readonly installationId: string
+  readonly runId: string
+  readonly bindingId: string
+  readonly port: string
+  readonly patchbayJack: string
+  readonly endpointPath: string | null
+  readonly destination: string | null
+  readonly toleranceSeconds: number | null
+  readonly signalArg: string
+  readonly identity: WebhookIdentity
+  readonly sourceRevision: string
+  readonly keyProvisioned: boolean
+  readonly keyCanRetry: boolean
+  readonly keyError: string | null
+  readonly wireOutcome: WizardWireOutcome
+}
+
+function tomlBasicString(value: string): string {
+  return JSON.stringify(value)
+}
+
+function buildFreshDeclarationToml(input: {
+  readonly id: string
+  readonly runId: string
+  readonly manifestPath: string
+}): string {
+  return [
+    `id = ${tomlBasicString(input.id.trim())}`,
+    `run_id = ${tomlBasicString(input.runId.trim() || 'default')}`,
+    `manifest_path = ${tomlBasicString(input.manifestPath.trim())}`,
+    'enabled = true',
+    'operator_authority = true',
+    '',
+    '[binding]',
+    'sources = []',
+    '',
+  ].join('\n')
+}
+
+function extractCatalogManifests(raw: unknown): { readonly webhook: string | null; readonly signalTriggers: string | null } {
+  let webhook: string | null = null
+  let signalTriggers: string | null = null
+  const rec = expectWireRecord(raw, `GET ${CATALOG_PATH}`)
+  if (!Array.isArray(rec.entries)) return { webhook, signalTriggers }
+  for (const entry of rec.entries) {
+    if (typeof entry !== 'object' || entry === null) continue
+    const item = entry as Record<string, unknown>
+    if (item.kind !== 'package' || typeof item.manifest_path !== 'string') continue
+    if (item.id === 'webhook' && webhook === null) webhook = item.manifest_path
+    if (item.id === 'signal-triggers' && signalTriggers === null) signalTriggers = item.manifest_path
+  }
+  return { webhook, signalTriggers }
+}
+
+function uniqueId(base: string, existing: ReadonlySet<string>): string {
+  if (!existing.has(base)) return base
+  let n = 2
+  while (existing.has(`${base}-${n}`)) n += 1
+  return `${base}-${n}`
+}
+
+function uniquePort(base: string, existing: ReadonlySet<string>): string {
+  if (!existing.has(base)) return base
+  let n = 2
+  while (existing.has(`${base}_${n}`)) n += 1
+  return `${base}_${n}`
+}
+
+function defaultTargetFromProps(
+  keepers: readonly string[],
+  groups: readonly WizardGroupOption[],
+): TargetSelection {
+  if (keepers.length > 0) return { kind: 'keeper', name: keepers[0]! }
+  if (groups.length > 0) return { kind: 'group', id: groups[0]!.id, name: groups[0]!.name }
+  return { kind: 'none' }
+}
+
+function computePlannedJacks(params: {
+  readonly direction: 'inbound' | 'outbound'
+  readonly runId: string
+  readonly installationId: string
+  readonly port: string
+  readonly target: TargetSelection
+  readonly groupInPort: GroupInPort
+  readonly outboundEvent: OutboundSourceEvent
+}): { readonly fromJack: string; readonly toJack: string } | null {
+  if (params.target.kind === 'none') return null
+  if (params.direction === 'inbound') {
+    const fromJack = `addon:${params.runId}/${params.installationId}.out.${params.port}`
+    const toJack = params.target.kind === 'keeper'
+      ? `keeper:${params.target.name}.in.inbox`
+      : `group:${params.target.id}.in.${params.groupInPort}`
+    return { fromJack, toJack }
+  }
+  const fromJack = params.target.kind === 'keeper'
+    ? `keeper:${params.target.name}.out.${params.outboundEvent}`
+    : `group:${params.target.id}.out.${params.outboundEvent}`
+  const toJack = `addon:${params.runId}/${params.installationId}.in.act:${params.port}`
+  return { fromJack, toJack }
+}
+
+function shellSingleQuote(value: string): string {
+  return `'${value.replace(/[\x00-\x1f\x7f]/g, '').replace(/'/g, "'\\''")}'`
+}
+
+async function copyText(label: string, text: string): Promise<void> {
+  try {
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text)
+      pushShellToast(`${label} 복사됨`, 'success')
+      return
+    }
+  } catch {
+    // Fall through to toast below.
+  }
+  pushShellToast('클립보드에 복사하지 못했습니다. 직접 선택해 복사해 주세요.', 'info')
+}
+
+export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
+  const { declarations, keepers, groups, activePatchName, onOpenAdvancedTab } = props
+
+  // Always invoke the latest parent callbacks across multi-step awaits.
+  const onWireCableRef = useRef(props.onWireCable)
+  onWireCableRef.current = props.onWireCable
+  const onSelectInstallationRef = useRef(props.onSelectInstallation)
+  onSelectInstallationRef.current = props.onSelectInstallation
+  const onRefreshAllRef = useRef(props.onRefreshAll)
+  onRefreshAllRef.current = props.onRefreshAll
+
+  const dynamicDecls = useMemo(() => {
+    const rank = (d: WebhookDeclarationInventory) =>
+      d.packageId === 'signal-triggers' ? 0 : d.packageId === 'webhook' ? 1 : 2
+    return declarations
+      .filter((d) => d.allowDynamicPorts)
+      .slice()
+      .sort((a, b) => rank(a) - rank(b))
+  }, [declarations])
+
+  const [step, setStep] = useState<1 | 2 | 3>(1)
+  const [searchQuery, setSearchQuery] = useState('')
+  const [category, setCategory] = useState<WizardCategory>('popular')
+  const [selectedChoice, setSelectedChoice] = useState<WizardTriggerChoice | null>(null)
+
+  // Step 2 form state
+  const [direction, setDirection] = useState<'inbound' | 'outbound'>('inbound')
+  const [protocol, setProtocol] = useState<WebhookProtocol>('masc_v1')
+  const [target, setTarget] = useState<TargetSelection>(() => defaultTargetFromProps(keepers, groups))
+  const [targetQuery, setTargetQuery] = useState('')
+  const [groupInPort, setGroupInPort] = useState<GroupInPort>('dispatch_one')
+  const [outboundEvent, setOutboundEvent] = useState<OutboundSourceEvent>('turn_closed')
+  const [signalArg, setSignalArg] = useState('')
+  const [destination, setDestination] = useState('')
+  const [ephemeralSecret, setEphemeralSecret] = useState('')
+  const [ephemeralBridgeToken, setEphemeralBridgeToken] = useState('')
+  const [showSecret, setShowSecret] = useState(false)
+  const [advancedOpen, setAdvancedOpen] = useState(false)
+  const [targetInstallId, setTargetInstallId] = useState<string>(CREATE_NEW_INSTALLATION)
+  const [installReconcileNotice, setInstallReconcileNotice] = useState<string | null>(null)
+  const [bindingId, setBindingId] = useState('')
+  const [portName, setPortName] = useState('')
+  const [toleranceText, setToleranceText] = useState(String(DEFAULT_STANDARD_TOLERANCE_SECONDS))
+  const [identityKind, setIdentityKind] = useState<'installation' | 'keeper'>('installation')
+  const [identityKeeper, setIdentityKeeper] = useState('')
+
+  // Submit & Step 3 state
+  const [busyStage, setBusyStage] = useState<string | null>(null)
+  const [formError, setFormError] = useState<string | null>(null)
+  const [completion, setCompletion] = useState<WizardCompletion | null>(null)
+  const [fillSecretInCmd, setFillSecretInCmd] = useState(false)
+  const [pokeBusy, setPokeBusy] = useState(false)
+  const [pokeReceipt, setPokeReceipt] = useState<PokeWebhookReceipt | null>(null)
+  const [pokeError, setPokeError] = useState<string | null>(null)
+  const [retryKeyBusy, setRetryKeyBusy] = useState(false)
+
+  const epoch = sessionEpoch.value
+  const lastEpochRef = useRef(epoch)
+  const mountedRef = useRef(true)
+  const submitInFlightRef = useRef(false)
+  const submitGenRef = useRef(0)
+  const pokeInFlightRef = useRef(false)
+  const pokeGenRef = useRef(0)
+  const retryKeyInFlightRef = useRef(false)
+  const retryKeyGenRef = useRef(0)
+
+  const clearEphemeralSecrets = useCallback(() => {
+    setEphemeralSecret('')
+    setEphemeralBridgeToken('')
+    setShowSecret(false)
+    setFillSecretInCmd(false)
+  }, [])
+
+  const resetForEpochChangeRef = useRef<() => void>(() => {})
+  resetForEpochChangeRef.current = () => {
+    submitGenRef.current += 1
+    pokeGenRef.current += 1
+    retryKeyGenRef.current += 1
+    submitInFlightRef.current = false
+    pokeInFlightRef.current = false
+    retryKeyInFlightRef.current = false
+    setBusyStage(null)
+    setPokeBusy(false)
+    setRetryKeyBusy(false)
+    clearEphemeralSecrets()
+    setSelectedChoice(null)
+    setSearchQuery('')
+    setTargetQuery('')
+    setDestination('')
+    setSignalArg('')
+    setAdvancedOpen(false)
+    setTarget(defaultTargetFromProps(keepers, groups))
+    setInstallReconcileNotice(null)
+    setFormError(null)
+    setCompletion(null)
+    setPokeReceipt(null)
+    setPokeError(null)
+    setStep(1)
+  }
+
+  useEffect(() => {
+    mountedRef.current = true
+    window.addEventListener('pagehide', clearEphemeralSecrets)
+    return () => {
+      mountedRef.current = false
+      submitInFlightRef.current = false
+      pokeInFlightRef.current = false
+      retryKeyInFlightRef.current = false
+      submitGenRef.current += 1
+      pokeGenRef.current += 1
+      retryKeyGenRef.current += 1
+      window.removeEventListener('pagehide', clearEphemeralSecrets)
+      clearEphemeralSecrets()
+    }
+  }, [clearEphemeralSecrets])
+
+  useEffect(() => {
+    const handleEpochAdvance = (nextEpoch: number) => {
+      if (lastEpochRef.current === nextEpoch) return
+      lastEpochRef.current = nextEpoch
+      resetForEpochChangeRef.current()
+    }
+    handleEpochAdvance(epoch)
+    return sessionEpoch.subscribe(handleEpochAdvance)
+  }, [epoch])
+
+  // Reconcile if the selected installation disappears while the user is on Step 2.
+  useEffect(() => {
+    if (step !== 2 || targetInstallId === CREATE_NEW_INSTALLATION) return
+    if (!dynamicDecls.some((d) => d.installationId === targetInstallId)) {
+      setTargetInstallId(CREATE_NEW_INSTALLATION)
+      setIdentityKind('installation')
+      setIdentityKeeper(keepers[0] ?? '')
+      setInstallReconcileNotice('선택했던 설치 모듈이 목록에서 사라져 새 모듈 자동 생성으로 전환했습니다.')
+    }
+  }, [step, targetInstallId, dynamicDecls, keepers])
+
+  /**
+   * Prefer an installation-owned (or empty) dynamic module that is already
+   * enabled with operator_authority so we never silently target another
+   * Keeper's private declaration.
+   */
+  const pickBestInstallForChoice = (choice: WizardTriggerChoice): string => {
+    const preferredPkg = choice.source === 'signal' ? 'signal-triggers' : 'webhook'
+    const isOperatorOwned = (d: WebhookDeclarationInventory) =>
+      d.bindings.length === 0 || d.bindings[0]!.identity.kind === 'installation'
+    const eligible = dynamicDecls.filter(isOperatorOwned)
+    const score = (d: WebhookDeclarationInventory) =>
+      (d.packageId === preferredPkg ? 4 : 0)
+      + (d.enabled ? 2 : 0)
+      + (d.operatorAuthority ? 1 : 0)
+    const best = eligible.slice().sort((a, b) => score(b) - score(a))[0]
+    return best !== undefined ? best.installationId : CREATE_NEW_INSTALLATION
+  }
+
+  const applyDefaultsForChoiceAndDirection = (
+    choice: WizardTriggerChoice,
+    dir: 'inbound' | 'outbound',
+    installId: string,
+    resetDestination = false,
+  ) => {
+    const proto = choice.defaultProtocol
+    const protoInfo = WEBHOOK_PROTOCOL_INFO[proto]
+    const decl = dynamicDecls.find((d) => d.installationId === installId) ?? null
+    const existingIds = new Set((decl?.bindings ?? []).map((b) => b.id))
+    const existingOutPorts = new Set(
+      (decl?.bindings ?? []).filter((b) => b.direction === 'outbound').map((b) => b.port),
+    )
+
+    const baseId = choice.source === 'signal'
+      ? choice.defaultBindingId
+      : dir === 'outbound'
+        ? protoInfo.suggestedOutboundPort.replace(/_/g, '-')
+        : choice.defaultDirection === 'inbound'
+          ? choice.defaultBindingId
+          : protoInfo.suggestedInboundPort.replace(/_/g, '-')
+
+    const basePort = choice.source === 'signal'
+      ? choice.defaultPort
+      : dir === 'outbound'
+        ? protoInfo.suggestedOutboundPort
+        : protoInfo.suggestedInboundPort
+
+    setDirection(dir)
+    setProtocol(proto)
+    setBindingId(uniqueId(baseId, existingIds))
+    setPortName(dir === 'outbound' ? uniquePort(basePort, existingOutPorts) : basePort)
+    if (resetDestination || dir === 'inbound') setDestination('')
+    setToleranceText(
+      protoInfo.toleranceMode === 'required' || protoInfo.toleranceMode === 'optional'
+        ? String(DEFAULT_STANDARD_TOLERANCE_SECONDS)
+        : '',
+    )
+    // Match sibling identity when the target installation already has bindings.
+    const siblingIdentity = decl?.bindings[0]?.identity ?? null
+    if (siblingIdentity?.kind === 'keeper') {
+      setIdentityKind('keeper')
+      setIdentityKeeper(siblingIdentity.keeper)
+    } else {
+      setIdentityKind('installation')
+      setIdentityKeeper(keepers[0] ?? '')
+    }
+  }
+
+  const handleChooseTrigger = (choice: WizardTriggerChoice) => {
+    const installId = pickBestInstallForChoice(choice)
+    setSelectedChoice(choice)
+    setTargetInstallId(installId)
+    setInstallReconcileNotice(null)
+    applyDefaultsForChoiceAndDirection(choice, choice.defaultDirection, installId, true)
+    setSignalArg(choice.argDefault ?? '')
+    setTarget((cur) => {
+      if (cur.kind === 'keeper' && keepers.includes(cur.name)) return cur
+      if (cur.kind === 'group' && groups.some((g) => g.id === cur.id)) return cur
+      return defaultTargetFromProps(keepers, groups)
+    })
+    setEphemeralSecret(generateWebhookKey(choice.defaultProtocol))
+    setEphemeralBridgeToken(
+      choice.signalKind === 'websocket' || choice.signalKind === 'call_poke'
+        ? generateBridgeToken()
+        : '',
+    )
+    setShowSecret(false)
+    setFillSecretInCmd(false)
+    setTargetQuery('')
+    setAdvancedOpen(false)
+    setFormError(null)
+    setPokeReceipt(null)
+    setPokeError(null)
+    setCompletion(null)
+    setStep(2)
+  }
+
+  const handleResetToStep1 = () => {
+    // Cancel any in-flight Step 2/3 async effects so stale resolutions cannot touch the next trigger.
+    submitGenRef.current += 1
+    pokeGenRef.current += 1
+    retryKeyGenRef.current += 1
+    submitInFlightRef.current = false
+    pokeInFlightRef.current = false
+    retryKeyInFlightRef.current = false
+    setBusyStage(null)
+    setPokeBusy(false)
+    setRetryKeyBusy(false)
+    clearEphemeralSecrets()
+    setSelectedChoice(null)
+    setTargetQuery('')
+    setInstallReconcileNotice(null)
+    setFormError(null)
+    setCompletion(null)
+    setPokeReceipt(null)
+    setPokeError(null)
+    setStep(1)
+  }
+
+  const selectedDecl = dynamicDecls.find((d) => d.installationId === targetInstallId) ?? null
+  const siblingIdentityLocked = selectedDecl !== null && selectedDecl.bindings.length > 0
+    ? selectedDecl.bindings[0]!.identity
+    : null
+  const lockedKeeperCannotProvision = siblingIdentityLocked?.kind === 'keeper'
+    && selectedDecl !== null
+    && selectedDecl.bindings.some((b) => !b.canProvision)
+
+  const plannedInstallId = selectedDecl !== null
+    ? selectedDecl.installationId
+    : uniqueId(
+        selectedChoice?.source === 'signal' ? 'signal-hub' : 'webhook-hub',
+        new Set(declarations.map((d) => d.installationId)),
+      )
+  const plannedRunId = selectedDecl?.runId ?? 'default'
+
+  const plannedJacks = selectedChoice !== null
+    ? computePlannedJacks({
+        direction,
+        runId: plannedRunId,
+        installationId: plannedInstallId,
+        port: portName.trim() || selectedChoice.defaultPort,
+        target,
+        groupInPort,
+        outboundEvent,
+      })
+    : null
+
+  const handleSubmit = async (event: SyntheticEvent) => {
+    event.preventDefault()
+    if (selectedChoice === null || submitInFlightRef.current || busyStage !== null) return
+
+    const trimmedKey = ephemeralSecret.trim()
+    if (/[\x00-\x1f\x7f]/.test(trimmedKey)) {
+      setFormError('서명 키에 줄바꿈이나 제어문자가 포함되어 있습니다. 공백·줄바꿈을 제거한 키를 입력해 주세요.')
+      return
+    }
+    const keyErr = validateWebhookKey(protocol, trimmedKey)
+    if (keyErr !== null) {
+      setFormError(keyErr)
+      return
+    }
+    // Keep stored ephemeralSecret byte-identical to what we provision on the server.
+    if (trimmedKey !== ephemeralSecret) setEphemeralSecret(trimmedKey)
+
+    const effectiveIdentity: WebhookIdentity = siblingIdentityLocked
+      ?? (identityKind === 'keeper'
+        ? { kind: 'keeper', keeper: identityKeeper.trim() }
+        : { kind: 'installation' })
+
+    const secretName = `${bindingId.trim().replace(/[^a-zA-Z0-9._-]/g, '_') || 'trigger'}_key`
+    const draftCheck = validateWebhookDraft(
+      {
+        id: bindingId,
+        direction,
+        port: portName,
+        destination,
+        identityKind: effectiveIdentity.kind,
+        keeperName: effectiveIdentity.kind === 'keeper' ? effectiveIdentity.keeper : '',
+        protocol,
+        secretName: isSafeWebhookComponent(secretName) ? secretName : 'trigger_key',
+        timestampToleranceSeconds: toleranceText,
+      },
+      selectedDecl?.bindings ?? [],
+      null,
+    )
+    if (!draftCheck.ok) {
+      setFormError(draftCheck.error)
+      return
+    }
+
+    submitInFlightRef.current = true
+    const gen = ++submitGenRef.current
+    const startEpoch = currentSessionEpoch()
+    const stillActive = () =>
+      mountedRef.current && submitGenRef.current === gen && isEpochCurrent(startEpoch)
+
+    setFormError(null)
+    setBusyStage('1/4 트리거 모듈 준비 중...')
+    let declarationMutated = false
+    let refreshed = false
+
+    try {
+      let savedDoc: DeclarationDocument
+      let installId: string
+      let runId: string
+
+      if (selectedDecl === null) {
+        // Discover package manifest_path cleanly: prefer exact package match from
+        // existing declarations, then server catalog for preferredPkg, then fallback.
+        const preferredPkg = selectedChoice.source === 'signal' ? 'signal-triggers' : 'webhook'
+        const exactExisting =
+          declarations.find((d) => d.packageId === preferredPkg && d.manifestPath !== null)?.manifestPath ?? null
+        const fallbackExisting =
+          declarations.find((d) => isDynamicWebhookPackage(d.packageId) && d.manifestPath !== null)?.manifestPath ?? null
+        let manifestPath: string | null = exactExisting
+
+        if (manifestPath === null) {
+          const catRes = await apiGet<{ readonly webhook: string | null; readonly signalTriggers: string | null }>(
+            CATALOG_PATH,
+            { decode: extractCatalogManifests },
+          )
+          if (!stillActive()) return
+          if (catRes.ok) {
+            manifestPath = selectedChoice.source === 'signal'
+              ? (catRes.value.signalTriggers ?? fallbackExisting ?? catRes.value.webhook)
+              : (catRes.value.webhook ?? fallbackExisting ?? catRes.value.signalTriggers)
+          } else {
+            if (catRes.error.kind === 'aborted' || catRes.error.kind === 'epoch_stale') return
+            if (fallbackExisting !== null) {
+              manifestPath = fallbackExisting
+            } else {
+              setFormError(`패키지 카탈로그 조회 실패: ${catRes.error.message}`)
+              return
+            }
+          }
+        }
+        if (manifestPath === null) {
+          setFormError('webhook 또는 signal-triggers 패키지를 찾지 못했습니다. 상단 상세 탭의 "+ 새 Webhook / 트리거 설치"에서 manifest_path를 직접 지정해 주세요.')
+          return
+        }
+
+        installId = plannedInstallId
+        runId = 'default'
+        // Stateless text transform first, then single atomic `mode: 'create'` write so no empty orphan file can be left on failure.
+        setBusyStage('2/4 트리거 잭 선언 생성 중...')
+        const baseToml = buildFreshDeclarationToml({ id: installId, runId, manifestPath })
+        const edited = await requestEditedText(baseToml, {
+          kind: 'add_webhook',
+          webhookId: draftCheck.value.webhookId,
+          webhook: draftCheck.value.spec,
+        })
+        if (!stillActive()) return
+        if (!edited.ok) {
+          if (!edited.error.stale) setFormError(`연결 구성 실패: ${edited.error.message}`)
+          return
+        }
+        const createRes = await apiMutate<DeclarationReceipt>('POST', DECLARATION_PATH, {
+          mode: 'create',
+          file_name: `${installId}.toml`,
+          source_text: edited.value,
+        }, { decode: decodeDeclarationReceipt })
+        if (createRes.ok) declarationMutated = true
+        if (!stillActive()) return
+        if (!createRes.ok) {
+          if (createRes.error.kind === 'aborted' || createRes.error.kind === 'epoch_stale') return
+          setFormError(`트리거 모듈 생성 실패: ${createRes.error.message}`)
+          if (createRes.error.kind === 'conflict_cas' || createRes.error.status === 409) {
+            onRefreshAllRef.current()
+          }
+          return
+        }
+        savedDoc = createRes.value.document
+      } else {
+        installId = selectedDecl.installationId
+        runId = selectedDecl.runId
+        const readRes = await apiGet<DeclarationDocument>(
+          `${DECLARATION_PATH}?source_path=${encodeURIComponent(selectedDecl.sourcePath)}`,
+          { decode: (raw) => decodeDeclarationDocument(raw, `GET ${DECLARATION_PATH}`) },
+        )
+        if (!stillActive()) return
+        if (!readRes.ok) {
+          if (readRes.error.kind === 'aborted' || readRes.error.kind === 'epoch_stale') return
+          setFormError(`선언 파일 읽기 실패: ${readRes.error.message}`)
+          return
+        }
+        const currentDoc = readRes.value
+        if (currentDoc.sourceRevision !== selectedDecl.sourceRevision) {
+          setFormError('선언 파일이 그사이 바뀌었습니다. 최신 상태를 확인한 뒤 다시 시도해 주세요.')
+          onRefreshAllRef.current()
+          return
+        }
+        const needsEnable = !selectedDecl.enabled || currentDoc.enabled === false
+        const needsAuthority = !selectedDecl.operatorAuthority
+
+        setBusyStage('2/4 트리거 잭 선언 저장 중...')
+        let workingText = currentDoc.sourceText
+        if (needsEnable) {
+          const res = await requestEditedText(workingText, { kind: 'set_enabled', enabled: true })
+          if (!stillActive()) return
+          if (!res.ok) {
+            if (!res.error.stale) setFormError(`선언 활성화 실패: ${res.error.message}`)
+            return
+          }
+          workingText = res.value
+        }
+        if (needsAuthority) {
+          const res = await requestEditedText(workingText, { kind: 'set_operator_authority', operatorAuthority: true })
+          if (!stillActive()) return
+          if (!res.ok) {
+            if (!res.error.stale) setFormError(`operator_authority 활성화 실패: ${res.error.message}`)
+            return
+          }
+          workingText = res.value
+        }
+        const added = await requestEditedText(workingText, {
+          kind: 'add_webhook',
+          webhookId: draftCheck.value.webhookId,
+          webhook: draftCheck.value.spec,
+        })
+        if (!stillActive()) return
+        if (!added.ok) {
+          if (!added.error.stale) setFormError(`연결 추가 실패: ${added.error.message}`)
+          return
+        }
+        const savedRes = await apiMutate<DeclarationReceipt>('POST', DECLARATION_PATH, {
+          mode: 'save',
+          file_name: currentDoc.fileName,
+          source_text: added.value,
+          expected_source_revision: currentDoc.sourceRevision,
+        }, { decode: decodeDeclarationReceipt })
+        if (savedRes.ok) declarationMutated = true
+        if (!stillActive()) return
+        if (!savedRes.ok) {
+          if (savedRes.error.kind === 'aborted' || savedRes.error.kind === 'epoch_stale') return
+          setFormError(`선언 저장 실패: ${savedRes.error.message}`)
+          if (savedRes.error.kind === 'conflict_cas' || savedRes.error.status === 409) {
+            onRefreshAllRef.current()
+          }
+          return
+        }
+        savedDoc = savedRes.value.document
+      }
+
+      // Step 3: Provision signing key immediately against the fresh saved sourceRevision.
+      setBusyStage('3/4 서명 키 등록 중...')
+      const provReq = {
+        installationId: installId,
+        bindingId: draftCheck.value.webhookId,
+        expectedSourceRevision: savedDoc.sourceRevision,
+        key: trimmedKey,
+      }
+      const provRes = effectiveIdentity.kind === 'keeper'
+        ? await provisionKeeperWebhookKey(effectiveIdentity.keeper, provReq)
+        : await provisionInstallationWebhookKey(provReq)
+      if (!stillActive()) return
+      let keyProvisioned = false
+      let keyCanRetry = false
+      let keyError: string | null = null
+      if (provRes.ok) {
+        keyProvisioned = true
+      } else if (provRes.error.kind !== 'aborted' && provRes.error.kind !== 'epoch_stale') {
+        keyError = provRes.error.message
+        keyCanRetry = provRes.error.status !== 403
+          && provRes.error.status !== 409
+          && provRes.error.kind !== 'conflict_cas'
+      } else {
+        return
+      }
+
+      // Step 4: Auto-wire real Patchbay cable using the latest callback ref.
+      const finalPort = draftCheck.value.spec.direction === 'inbound'
+        ? draftCheck.value.spec.outputId
+        : draftCheck.value.spec.actionId
+      const resolvedRunId = savedDoc.runId ?? runId
+      const resolvedJacks = computePlannedJacks({
+        direction,
+        runId: resolvedRunId,
+        installationId: installId,
+        port: finalPort,
+        target,
+        groupInPort,
+        outboundEvent,
+      })
+
+      let wireOutcome: WizardWireOutcome = { state: 'skipped', reason: '직접 연결 선택' }
+      const wireFn = onWireCableRef.current
+      if (resolvedJacks !== null && wireFn !== undefined) {
+        setBusyStage('4/4 Patchbay 케이블 자동 연결 중...')
+        wireOutcome = await wireFn(resolvedJacks.fromJack, resolvedJacks.toJack)
+        if (!stillActive()) return
+      }
+
+      const patchbayJack = direction === 'inbound'
+        ? `addon:${resolvedRunId}/${installId}.out.${finalPort}`
+        : `addon:${resolvedRunId}/${installId}.in.act:${finalPort}`
+      const endpointPath = direction === 'inbound'
+        ? `/api/v1/lane-webhooks/${encodeURIComponent(installId)}/${encodeURIComponent(draftCheck.value.webhookId)}`
+        : null
+
+      onSelectInstallationRef.current(installId)
+      refreshed = true
+      onRefreshAllRef.current()
+
+      setCompletion({
+        createdEpoch: startEpoch,
+        choice: selectedChoice,
+        direction,
+        protocol,
+        installationId: installId,
+        runId: resolvedRunId,
+        bindingId: draftCheck.value.webhookId,
+        port: finalPort,
+        patchbayJack,
+        endpointPath,
+        destination: draftCheck.value.spec.direction === 'outbound' ? draftCheck.value.spec.destination : null,
+        toleranceSeconds: draftCheck.value.spec.direction === 'inbound'
+          ? (draftCheck.value.spec.timestampToleranceSeconds ?? null)
+          : null,
+        signalArg,
+        identity: effectiveIdentity,
+        sourceRevision: savedDoc.sourceRevision,
+        keyProvisioned,
+        keyCanRetry,
+        keyError,
+        wireOutcome,
+      })
+      setStep(3)
+      pushShellToast(
+        keyProvisioned
+          ? `${selectedChoice.shortLabel} 트리거(${draftCheck.value.webhookId}) 연결 완료!`
+          : '선언은 저장됐지만 서명 키 등록이 필요합니다. 아래 안내를 확인해 주세요.',
+        keyProvisioned ? 'success' : 'info',
+      )
+    } finally {
+      if (declarationMutated && !refreshed && isEpochCurrent(startEpoch)) {
+        onRefreshAllRef.current()
+      }
+      if (submitGenRef.current === gen) {
+        submitInFlightRef.current = false
+        if (mountedRef.current) setBusyStage(null)
+      }
+    }
+  }
+
+  const handleRetryProvisionKey = async () => {
+    const cleanKey = ephemeralSecret.trim()
+    if (
+      completion === null
+      || !isEpochCurrent(completion.createdEpoch)
+      || !completion.keyCanRetry
+      || retryKeyInFlightRef.current
+      || cleanKey === ''
+    ) return
+    retryKeyInFlightRef.current = true
+    const gen = ++retryKeyGenRef.current
+    const startEpoch = completion.createdEpoch
+    const stillActive = () =>
+      mountedRef.current && retryKeyGenRef.current === gen && isEpochCurrent(startEpoch)
+    setRetryKeyBusy(true)
+    try {
+      const req = {
+        installationId: completion.installationId,
+        bindingId: completion.bindingId,
+        expectedSourceRevision: completion.sourceRevision,
+        key: cleanKey,
+      }
+      const res = completion.identity.kind === 'keeper'
+        ? await provisionKeeperWebhookKey(completion.identity.keeper, req)
+        : await provisionInstallationWebhookKey(req)
+      if (!stillActive()) return
+      if (res.ok) {
+        setCompletion((cur) => cur === null ? null : { ...cur, keyProvisioned: true, keyCanRetry: false, keyError: null })
+        pushShellToast('서명 키를 저장했습니다. 이제 바로 테스트할 수 있습니다.', 'success')
+        onRefreshAllRef.current()
+      } else if (res.error.kind !== 'aborted' && res.error.kind !== 'epoch_stale') {
+        const fatal = res.error.status === 403 || res.error.status === 409 || res.error.kind === 'conflict_cas'
+        if (res.error.status === 409 || res.error.kind === 'conflict_cas') {
+          onRefreshAllRef.current()
+        }
+        setCompletion((cur) =>
+          cur === null
+            ? null
+            : {
+                ...cur,
+                keyCanRetry: !fatal,
+                keyError: res.error.status === 409 || res.error.kind === 'conflict_cas'
+                  ? `선언 파일이 그사이 변경되었습니다 (${res.error.message}). 상세 관리 탭에서 최신 상태로 키를 저장해 주세요.`
+                  : res.error.message,
+              },
+        )
+      }
+    } finally {
+      if (retryKeyGenRef.current === gen) {
+        retryKeyInFlightRef.current = false
+        if (mountedRef.current) setRetryKeyBusy(false)
+      }
+    }
+  }
+
+  const handleTestPokeNow = async () => {
+    if (
+      completion === null
+      || !isEpochCurrent(completion.createdEpoch)
+      || !completion.keyProvisioned
+      || completion.direction !== 'inbound'
+      || pokeInFlightRef.current
+    ) return
+    pokeInFlightRef.current = true
+    const gen = ++pokeGenRef.current
+    const startEpoch = completion.createdEpoch
+    setPokeBusy(true)
+    setPokeError(null)
+    try {
+      const res = await pokeInboundWebhook({
+        installationId: completion.installationId,
+        bindingId: completion.bindingId,
+        payload: {
+          source: 'patchbay_trigger_wizard',
+          trigger: completion.choice.id,
+          ...(completion.choice.signalKind ? { trigger_kind: completion.choice.signalKind } : {}),
+        },
+      })
+      if (!mountedRef.current || pokeGenRef.current !== gen || !isEpochCurrent(startEpoch)) return
+      if (!res.ok) {
+        if (res.error.kind === 'aborted' || res.error.kind === 'epoch_stale') return
+        setPokeError(res.error.message)
+        return
+      }
+      setPokeReceipt(res.value)
+      pushShellToast(`⚡ ${completion.bindingId} 테스트 신호를 Patchbay로 보냈습니다!`, 'success')
+      onRefreshAllRef.current()
+    } finally {
+      if (pokeGenRef.current === gen) {
+        pokeInFlightRef.current = false
+        if (mountedRef.current) setPokeBusy(false)
+      }
+    }
+  }
+
+  const filteredChoices = useMemo(
+    () => filterWizardTriggers(searchQuery, category),
+    [searchQuery, category],
+  )
+
+  const categoryCount = (cat: WizardCategory): number => {
+    if (cat === 'all') return WIZARD_TRIGGER_CHOICES.length
+    if (cat === 'popular') return WIZARD_TRIGGER_CHOICES.filter((c) => c.popular).length
+    return WIZARD_TRIGGER_CHOICES.filter((c) => c.category === cat).length
+  }
+
+  const renderStepper = () => html`
+    <ol className="pb-wiz-steps" aria-label="빠른 연결 단계">
+      <li data-state=${step === 1 ? 'current' : 'done'} aria-current=${step === 1 ? 'step' : undefined}>
+        <span className="pb-wiz-step-num">1</span>
+        <span>무엇으로 깨울까요?</span>
+      </li>
+      <li data-state=${step === 2 ? 'current' : step > 2 ? 'done' : 'todo'} aria-current=${step === 2 ? 'step' : undefined}>
+        <span className="pb-wiz-step-num">2</span>
+        <span>누구에게 연결할까요?</span>
+      </li>
+      <li data-state=${step === 3 ? 'current' : 'todo'} aria-current=${step === 3 ? 'step' : undefined}>
+        <span className="pb-wiz-step-num">3</span>
+        <span>연결 완료 · 즉시 테스트</span>
+      </li>
+    </ol>
+  `
+
+  // ── Step 1: Visual Trigger Picker ───────────────────────────────────────────
+  if (step === 1 || selectedChoice === null) {
+    return html`
+      <div className="pb-wiz" data-testid="pb-trigger-wizard">
+        ${renderStepper()}
+        <div className="pb-wiz-intro">
+          <div className="pb-wiz-search-wrap">
+            <${Search} size=${15} aria-hidden="true" />
+            <input
+              type="search"
+              className="pb-wiz-search"
+              data-testid="pb-wiz-search"
+              aria-label="트리거 검색"
+              value=${searchQuery}
+              placeholder="트리거 검색: GitHub, Slack, Discord, UDP, 포트노크, 주파수, 블루투스, MQTT, MIDI, 크론..."
+              onInput=${(e: SyntheticEvent) => setSearchQuery((e.currentTarget as HTMLInputElement).value)}
+              onKeyDown=${(e: ReactKeyboardEvent<HTMLInputElement>) => {
+                if (e.key === 'Escape' && !isImeComposing(e) && searchQuery !== '') {
+                  e.preventDefault()
+                  e.stopPropagation()
+                  setSearchQuery('')
+                }
+              }}
+            />
+          </div>
+          <div className="pb-wiz-cats" role="tablist" aria-label="트리거 분류">
+            ${WIZARD_CATEGORIES.map((cat) => {
+              const active = category === cat.id
+              return html`
+                <button
+                  key=${cat.id}
+                  type="button"
+                  role="tab"
+                  aria-selected=${active}
+                  className="pb-wh-tab"
+                  data-active=${active ? 'true' : 'false'}
+                  data-testid=${`pb-wiz-cat-${cat.id}`}
+                  onClick=${() => setCategory(cat.id)}
+                >
+                  ${cat.label} <small>${categoryCount(cat.id)}</small>
+                </button>
+              `
+            })}
+          </div>
+        </div>
+
+        ${filteredChoices.length === 0
+          ? html`
+              <div className="pb-wh-empty">
+                "${searchQuery}" 에 맞는 트리거가 없습니다. 검색어를 지우거나 <strong>전체</strong> 탭을 눌러 보세요.
+              </div>
+            `
+          : html`
+              <div className="pb-wiz-grid">
+                ${filteredChoices.map((choice) => {
+                  const dirLabel = choice.bidirectional
+                    ? '수신 · 발신'
+                    : choice.defaultDirection === 'outbound'
+                      ? '발신'
+                      : '수신'
+                  const dirTone = choice.defaultDirection === 'outbound' && !choice.bidirectional ? 'warn' : 'ok'
+                  return html`
+                    <button
+                      key=${choice.id}
+                      type="button"
+                      className="pb-wiz-card"
+                      data-testid=${`pb-wiz-choice-${choice.id}`}
+                      onClick=${() => handleChooseTrigger(choice)}
+                    >
+                      <div className="pb-wiz-card-top">
+                        <span className="pb-wh-proto-tag">${choice.category === 'http_webhook' ? 'HTTP 웹훅' : choice.category}</span>
+                        <span className="pb-wh-badge" data-tone=${dirTone}>${dirLabel}</span>
+                      </div>
+                      <strong className="pb-wiz-card-title">${choice.label}</strong>
+                      <p className="pb-wiz-card-desc">${choice.summary}</p>
+                    </button>
+                  `
+                })}
+              </div>
+            `}
+      </div>
+    `
+  }
+
+  // ── Step 2: Single-Screen Minimal Setup ─────────────────────────────────────
+  if (step === 2) {
+    const protoInfo = WEBHOOK_PROTOCOL_INFO[protocol]
+    const needsDestination = direction === 'outbound'
+    const needsTolerance = direction === 'inbound' && (protoInfo.toleranceMode === 'required' || protoInfo.toleranceMode === 'optional')
+    const willAutoEscalate = selectedDecl !== null && (!selectedDecl.enabled || !selectedDecl.operatorAuthority)
+
+    return html`
+      <form
+        className="pb-wiz"
+        data-testid="pb-trigger-wizard-step2"
+        onSubmit=${(e: SyntheticEvent) => void handleSubmit(e)}
+      >
+        ${renderStepper()}
+
+        <div className="pb-wiz-picked-bar">
+          <button
+            type="button"
+            className="pb-btn pb-btn--sm pb-btn--quiet"
+            disabled=${busyStage !== null}
+            onClick=${handleResetToStep1}
+          >
+            <${ArrowLeft} size=${14} aria-hidden="true" /> 다른 트리거 고르기
+          </button>
+          <div className="pb-wiz-picked-meta">
+            <strong>${selectedChoice.label}</strong>
+            <span>${selectedChoice.summary}</span>
+          </div>
+        </div>
+
+        ${installReconcileNotice !== null && html`
+          <div className="pb-wiz-status-banner" data-tone="info" role="status">${installReconcileNotice}</div>
+        `}
+
+        ${willAutoEscalate && html`
+          <div className="pb-wiz-status-banner" data-tone="warn" role="status">
+            <span>
+              선택된 모듈 <code className="mono">${selectedDecl.installationId}</code> 는 현재
+              ${!selectedDecl.enabled ? ' 비활성(enabled = false)' : ''}
+              ${!selectedDecl.enabled && !selectedDecl.operatorAuthority ? ' · ' : ''}
+              ${!selectedDecl.operatorAuthority ? ' operator_authority = false' : ''}
+              상태입니다. 저장 시 모듈 전체에 활성화 및 운영자 권한이 함께 켜집니다.
+            </span>
+          </div>
+        `}
+
+        ${lockedKeeperCannotProvision && siblingIdentityLocked?.kind === 'keeper' && html`
+          <div className="pb-wiz-status-banner" data-tone="warn" role="status">
+            <span>
+              선택된 모듈은 Keeper <code className="mono">@${siblingIdentityLocked.keeper}</code> 전용이며 현재 세션에서 키를 바로 등록할 수 없습니다. 새 설치 모듈로 분리하는 것을 권장합니다.
+            </span>
+            <button
+              type="button"
+              className="pb-btn pb-btn--sm pb-btn--primary"
+              disabled=${busyStage !== null}
+              onClick=${() => {
+                setTargetInstallId(CREATE_NEW_INSTALLATION)
+                applyDefaultsForChoiceAndDirection(selectedChoice, direction, CREATE_NEW_INSTALLATION)
+              }}
+            >
+              새 설치 모듈로 분리
+            </button>
+          </div>
+        `}
+
+        ${selectedChoice.bidirectional && html`
+          <div className="pb-wiz-section">
+            <span className="pb-wiz-label">방향 선택</span>
+            <div className="pb-wiz-chips" role="radiogroup" aria-label="웹훅 방향">
+              <button
+                type="button"
+                role="radio"
+                aria-checked=${direction === 'inbound'}
+                className="pb-wh-tab"
+                data-active=${direction === 'inbound' ? 'true' : 'false'}
+                data-testid="pb-wiz-dir-inbound"
+                disabled=${busyStage !== null}
+                onClick=${() => applyDefaultsForChoiceAndDirection(selectedChoice, 'inbound', targetInstallId)}
+              >
+                수신 (외부 → MASC 깨우기)
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked=${direction === 'outbound'}
+                className="pb-wh-tab"
+                data-active=${direction === 'outbound' ? 'true' : 'false'}
+                data-testid="pb-wiz-dir-outbound"
+                disabled=${busyStage !== null}
+                onClick=${() => applyDefaultsForChoiceAndDirection(selectedChoice, 'outbound', targetInstallId)}
+              >
+                발신 (MASC → 외부 알림 보내기)
+              </button>
+            </div>
+          </div>
+        `}
+
+        <div className="pb-wiz-section">
+          <div className="pb-wiz-key-head">
+            <span className="pb-wiz-label">
+              ${direction === 'inbound'
+                ? '신호가 오면 누구를 바로 깨울까요? (Patchbay 케이블 자동 연결)'
+                : '누구의 완료 신호를 외부로 보낼까요? (Patchbay 케이블 자동 연결)'}
+            </span>
+            ${keepers.length + groups.length > 8 && html`
+              <input
+                type="search"
+                className="pb-wiz-target-filter"
+                data-testid="pb-wiz-target-search"
+                aria-label="Keeper 또는 그룹 검색"
+                value=${targetQuery}
+                placeholder=${`Keeper ${keepers.length} · 그룹 ${groups.length} 검색...`}
+                disabled=${busyStage !== null}
+                onInput=${(e: SyntheticEvent) => setTargetQuery((e.currentTarget as HTMLInputElement).value)}
+                onKeyDown=${(e: ReactKeyboardEvent<HTMLInputElement>) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault()
+                    return
+                  }
+                  if (e.key === 'Escape' && !isImeComposing(e) && targetQuery !== '') {
+                    e.preventDefault()
+                    e.stopPropagation()
+                    setTargetQuery('')
+                  }
+                }}
+              />
+            `}
+          </div>
+          ${(() => {
+            const q = targetQuery.trim().toLowerCase()
+            const filteredKeepers = q === '' ? keepers : keepers.filter((k) => k.toLowerCase().includes(q))
+            const filteredGroups = q === ''
+              ? groups
+              : groups.filter((g) => g.id.toLowerCase().includes(q) || g.name.toLowerCase().includes(q))
+            const manyTargets = keepers.length + groups.length > 8
+            return html`
+              <div
+                className=${manyTargets ? 'pb-wiz-chips pb-wiz-chips--scroll' : 'pb-wiz-chips'}
+                role="radiogroup"
+                aria-label="연결 대상 선택"
+              >
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked=${target.kind === 'none'}
+                  className="pb-wh-tab"
+                  data-active=${target.kind === 'none' ? 'true' : 'false'}
+                  data-testid="pb-wiz-target-none"
+                  disabled=${busyStage !== null}
+                  onClick=${() => setTarget({ kind: 'none' })}
+                >
+                  나중에 직접 연결
+                </button>
+                ${filteredKeepers.map((k) => {
+                  const active = target.kind === 'keeper' && target.name === k
+                  return html`
+                    <button
+                      key=${`keeper:${k}`}
+                      type="button"
+                      role="radio"
+                      aria-checked=${active}
+                      className="pb-wh-tab"
+                      data-active=${active ? 'true' : 'false'}
+                      data-testid=${`pb-wiz-target-keeper-${k}`}
+                      disabled=${busyStage !== null}
+                      onClick=${() => setTarget({ kind: 'keeper', name: k })}
+                    >
+                      Keeper @${k}
+                    </button>
+                  `
+                })}
+                ${filteredGroups.map((g) => {
+                  const active = target.kind === 'group' && target.id === g.id
+                  return html`
+                    <button
+                      key=${`group:${g.id}`}
+                      type="button"
+                      role="radio"
+                      aria-checked=${active}
+                      className="pb-wh-tab"
+                      data-active=${active ? 'true' : 'false'}
+                      data-testid=${`pb-wiz-target-group-${g.id}`}
+                      disabled=${busyStage !== null}
+                      onClick=${() => setTarget({ kind: 'group', id: g.id, name: g.name })}
+                    >
+                      그룹 · ${g.name || g.id}
+                    </button>
+                  `
+                })}
+                ${q !== '' && filteredKeepers.length === 0 && filteredGroups.length === 0 && html`
+                  <span className="pb-wiz-hint">"${targetQuery}" 에 맞는 Keeper나 그룹이 없습니다.</span>
+                `}
+              </div>
+            `
+          })()}
+
+          ${direction === 'inbound' && target.kind === 'group' && html`
+            <div className="pb-wiz-subrow">
+              <span className="pb-wiz-hint">그룹 전달 방식:</span>
+              <button
+                type="button"
+                className="pb-wh-tab"
+                aria-pressed=${groupInPort === 'dispatch_one'}
+                data-active=${groupInPort === 'dispatch_one' ? 'true' : 'false'}
+                disabled=${busyStage !== null}
+                onClick=${() => setGroupInPort('dispatch_one')}
+              >1명 배정 (dispatch_one)</button>
+              <button
+                type="button"
+                className="pb-wh-tab"
+                aria-pressed=${groupInPort === 'broadcast'}
+                data-active=${groupInPort === 'broadcast' ? 'true' : 'false'}
+                disabled=${busyStage !== null}
+                onClick=${() => setGroupInPort('broadcast')}
+              >전원 깨우기 (broadcast)</button>
+            </div>
+          `}
+
+          ${direction === 'outbound' && target.kind !== 'none' && html`
+            <div className="pb-wiz-subrow">
+              <span className="pb-wiz-hint">발신 시점:</span>
+              <button
+                type="button"
+                className="pb-wh-tab"
+                aria-pressed=${outboundEvent === 'turn_closed'}
+                data-active=${outboundEvent === 'turn_closed' ? 'true' : 'false'}
+                disabled=${busyStage !== null}
+                onClick=${() => setOutboundEvent('turn_closed')}
+              >턴 완료 시</button>
+              <button
+                type="button"
+                className="pb-wh-tab"
+                aria-pressed=${outboundEvent === 'task_submitted'}
+                data-active=${outboundEvent === 'task_submitted' ? 'true' : 'false'}
+                disabled=${busyStage !== null}
+                onClick=${() => setOutboundEvent('task_submitted')}
+              >작업 제출 시</button>
+              <button
+                type="button"
+                className="pb-wh-tab"
+                aria-pressed=${outboundEvent === 'all'}
+                data-active=${outboundEvent === 'all' ? 'true' : 'false'}
+                disabled=${busyStage !== null}
+                onClick=${() => setOutboundEvent('all')}
+              >모든 이벤트</button>
+            </div>
+          `}
+
+          ${plannedJacks !== null && html`
+            <div className="pb-wiz-route-preview mono" data-testid="pb-wiz-route-preview">
+              <span>${plannedJacks.fromJack}</span>
+              <strong>→</strong>
+              <span>${plannedJacks.toJack}</span>
+              ${activePatchName !== null && html`<small>(패치: ${activePatchName})</small>`}
+            </div>
+          `}
+        </div>
+
+        ${selectedChoice.source === 'signal' && selectedChoice.argLabel && html`
+          <label className="pb-wiz-field">
+            <span className="pb-wiz-label">${selectedChoice.argLabel}</span>
+            <input
+              type="text"
+              className="mono"
+              data-testid="pb-wiz-signal-arg"
+              value=${signalArg}
+              placeholder=${selectedChoice.argDefault || '비워 두면 전체 감지'}
+              disabled=${busyStage !== null}
+              onInput=${(e: SyntheticEvent) => setSignalArg((e.currentTarget as HTMLInputElement).value)}
+            />
+          </label>
+        `}
+
+        ${needsDestination && html`
+          <label className="pb-wiz-field">
+            <span className="pb-wiz-label">발신 대상 HTTPS URL (필수)</span>
+            <input
+              type="url"
+              className="mono"
+              data-testid="pb-wiz-destination"
+              value=${destination}
+              placeholder=${protoInfo.destinationPlaceholder}
+              required
+              disabled=${busyStage !== null}
+              onInput=${(e: SyntheticEvent) => setDestination((e.currentTarget as HTMLInputElement).value)}
+            />
+          </label>
+        `}
+
+        <div className="pb-wiz-section">
+          <div className="pb-wiz-key-head">
+            <span className="pb-wiz-label">
+              <${KeyRound} size=${13} aria-hidden="true" /> 서명 키 (자동 생성됨 · 그대로 쓰거나 외부 서비스 키 붙여넣기)
+            </span>
+            <div className="pb-wiz-key-btns">
+              <button
+                type="button"
+                className="pb-btn pb-btn--sm pb-btn--quiet"
+                disabled=${busyStage !== null}
+                onClick=${() => setShowSecret((v) => !v)}
+              >
+                <${showSecret ? EyeOff : Eye} size=${13} aria-hidden="true" />
+                ${showSecret ? '숨기기' : '보기'}
+              </button>
+              <button
+                type="button"
+                className="pb-btn pb-btn--sm pb-btn--quiet"
+                disabled=${busyStage !== null}
+                onClick=${() => setEphemeralSecret(generateWebhookKey(protocol))}
+              >
+                <${RefreshCw} size=${13} aria-hidden="true" /> 새 랜덤 키
+              </button>
+            </div>
+          </div>
+          <input
+            type=${showSecret ? 'text' : 'password'}
+            className="pb-wiz-input mono"
+            data-testid="pb-wiz-secret"
+            aria-label="서명 키"
+            value=${ephemeralSecret}
+            placeholder=${protoInfo.keyPlaceholder}
+            autoComplete="new-password"
+            disabled=${busyStage !== null}
+            onInput=${(e: SyntheticEvent) => setEphemeralSecret((e.currentTarget as HTMLInputElement).value)}
+          />
+          <span className="pb-wiz-hint">${protoInfo.keyHint}</span>
+        </div>
+
+        <div className="pb-wiz-adv">
+          <button
+            type="button"
+            className="pb-wiz-adv-toggle"
+            data-testid="pb-wiz-advanced-toggle"
+            aria-expanded=${advancedOpen}
+            onClick=${() => setAdvancedOpen((v) => !v)}
+          >
+            <${advancedOpen ? ChevronDown : ChevronRight} size=${14} aria-hidden="true" />
+            <span>고급 설정 (모듈: <code className="mono">${plannedInstallId}</code> · ID: <code className="mono">${bindingId}</code> · 포트: <code className="mono">${portName}</code>)</span>
+          </button>
+
+          ${advancedOpen && html`
+            <div className="pb-wiz-adv-grid">
+              <label className="pb-wiz-field">
+                <span>설치 모듈</span>
+                <select
+                  value=${selectedDecl !== null ? targetInstallId : CREATE_NEW_INSTALLATION}
+                  disabled=${busyStage !== null}
+                  onChange=${(e: SyntheticEvent) => {
+                    const nextId = (e.currentTarget as HTMLSelectElement).value
+                    setTargetInstallId(nextId)
+                    setInstallReconcileNotice(null)
+                    applyDefaultsForChoiceAndDirection(selectedChoice, direction, nextId)
+                  }}
+                >
+                  ${dynamicDecls.map((d) => html`
+                    <option key=${d.installationId} value=${d.installationId}>
+                      ${d.installationId} (${d.runId} · ${d.bindings.length}개 연결)
+                    </option>
+                  `)}
+                  <option value=${CREATE_NEW_INSTALLATION}>
+                    + 새 모듈 자동 생성 (${uniqueId(selectedChoice.source === 'signal' ? 'signal-hub' : 'webhook-hub', new Set(declarations.map((d) => d.installationId)))})
+                  </option>
+                </select>
+              </label>
+              <label className="pb-wiz-field">
+                <span>연결 ID (binding id)</span>
+                <input
+                  type="text"
+                  className="mono"
+                  value=${bindingId}
+                  disabled=${busyStage !== null}
+                  onInput=${(e: SyntheticEvent) => setBindingId((e.currentTarget as HTMLInputElement).value)}
+                />
+              </label>
+              <label className="pb-wiz-field">
+                <span>Patchbay 포트 이름</span>
+                <input
+                  type="text"
+                  className="mono"
+                  value=${portName}
+                  disabled=${busyStage !== null}
+                  onInput=${(e: SyntheticEvent) => setPortName((e.currentTarget as HTMLInputElement).value)}
+                />
+              </label>
+              ${needsTolerance && html`
+                <label className="pb-wiz-field">
+                  <span>타임스탬프 허용 오차(초)</span>
+                  <input
+                    type="text"
+                    className="mono"
+                    value=${toleranceText}
+                    disabled=${busyStage !== null}
+                    onInput=${(e: SyntheticEvent) => setToleranceText((e.currentTarget as HTMLInputElement).value)}
+                  />
+                </label>
+              `}
+              <label className="pb-wiz-field">
+                <span>키 소유 주체</span>
+                <select
+                  value=${siblingIdentityLocked?.kind ?? identityKind}
+                  disabled=${busyStage !== null || siblingIdentityLocked !== null}
+                  onChange=${(e: SyntheticEvent) => {
+                    const val = (e.currentTarget as HTMLSelectElement).value
+                    setIdentityKind(val === 'keeper' ? 'keeper' : 'installation')
+                  }}
+                >
+                  <option value="installation">설치 공용 (운영자 즉시 키 등록)</option>
+                  <option value="keeper">특정 Keeper 전용</option>
+                </select>
+              </label>
+              ${(siblingIdentityLocked?.kind ?? identityKind) === 'keeper' && html`
+                <label className="pb-wiz-field">
+                  <span>소유 Keeper</span>
+                  <input
+                    type="text"
+                    className="mono"
+                    value=${siblingIdentityLocked?.kind === 'keeper' ? siblingIdentityLocked.keeper : identityKeeper}
+                    disabled=${busyStage !== null || siblingIdentityLocked !== null}
+                    onInput=${(e: SyntheticEvent) => setIdentityKeeper((e.currentTarget as HTMLInputElement).value)}
+                  />
+                </label>
+              `}
+            </div>
+          `}
+        </div>
+
+        ${formError !== null && html`
+          <div className="ap-error" role="alert" data-testid="pb-wiz-error">${formError}</div>
+        `}
+
+        <div className="pb-wiz-foot">
+          <span className="pb-wiz-hint">
+            모듈 준비 → 선언 저장 → 서명 키 등록 → Patchbay 케이블 연결까지 한 번에 자동 실행됩니다.
+          </span>
+          <button
+            type="submit"
+            className="pb-btn pb-btn--sm pb-btn--primary"
+            data-testid="pb-wiz-submit"
+            disabled=${busyStage !== null}
+          >
+            <${Sparkles} size=${14} aria-hidden="true" />
+            ${busyStage ?? '한 번에 연결하고 바로 쓰기'}
+          </button>
+        </div>
+      </form>
+    `
+  }
+
+  // ── Step 3: Done + Instant Test + 1-Time Copyable Command & Checklist ───────
+  if (completion === null) return null
+
+  const cleanEphemeralSecret = ephemeralSecret.trim()
+  const endpointUrl = completion.endpointPath !== null ? fullEndpointUrl(completion.endpointPath) : null
+  const isLocal = endpointUrl !== null && isLocalhostUrl(endpointUrl)
+  const localOrigin = (() => {
+    if (!endpointUrl) return null
+    try { return new URL(endpointUrl).origin } catch { return null }
+  })()
+  const tunnelCommand = localOrigin !== null ? `cloudflared tunnel --url ${shellSingleQuote(localOrigin)}` : null
+
+  const commandText = endpointUrl !== null
+    ? completion.choice.signalKind !== undefined
+      ? buildSignalBridgeCommand(
+          completion.choice.signalKind,
+          endpointUrl,
+          completion.protocol,
+          completion.signalArg,
+          fillSecretInCmd
+            ? {
+                secret: cleanEphemeralSecret || undefined,
+                inboundToken: ephemeralBridgeToken || undefined,
+              }
+            : undefined,
+        )
+      : buildWebhookCurlExample(
+          completion.protocol,
+          endpointUrl,
+          completion.toleranceSeconds,
+          fillSecretInCmd ? (cleanEphemeralSecret || undefined) : undefined,
+        )
+    : null
+
+  const wireSummary = (() => {
+    const w = completion.wireOutcome
+    switch (w.state) {
+      case 'saved':
+        return w.patchEnabled
+          ? { tone: 'ok' as const, text: `패치 "${w.patchName}" 에 케이블 자동 연결 & 저장 완료: ${w.fromJack} → ${w.toJack}` }
+          : { tone: 'warn' as const, text: `패치 "${w.patchName}" 에 케이블을 저장했지만 현재 패치가 꺼져(enabled = false) 있습니다. 상단 패치 활성화 스위치를 켜야 신호가 전달됩니다 (${w.fromJack} → ${w.toJack}).` }
+      case 'already_wired':
+        if (w.unsavedDraft) {
+          return {
+            tone: 'warn' as const,
+            text: w.hooksBlocked
+              ? `초안 "${w.patchName}" 에 케이블이 있지만 아직 저장되지 않았습니다 (${w.fromJack} → ${w.toJack}). 현재 패치의 훅을 먼저 제거한 뒤 상단 저장 버튼을 눌러 반영하세요.`
+              : `초안 "${w.patchName}" 에 케이블이 있지만 아직 저장되지 않았습니다 (${w.fromJack} → ${w.toJack}). 상단 저장 버튼을 눌러야 신호가 전달됩니다.`,
+          }
+        }
+        return w.patchEnabled
+          ? { tone: 'ok' as const, text: `패치 "${w.patchName}" 에 이미 연결되어 있습니다: ${w.fromJack} → ${w.toJack}` }
+          : { tone: 'warn' as const, text: `패치 "${w.patchName}" 에 케이블은 이미 있지만 패치가 꺼져 있습니다. 활성화 스위치를 켜 주세요 (${w.fromJack} → ${w.toJack}).` }
+      case 'draft_added':
+        return {
+          tone: 'warn' as const,
+          text: w.hooksBlocked
+            ? `초안 "${w.patchName}" 에 케이블을 추가했습니다 (${w.fromJack} → ${w.toJack}). 현재 패치의 훅을 먼저 제거한 뒤 상단 저장 버튼을 눌러 반영하세요.`
+            : `편집 중이던 "${w.patchName}" 초안에 케이블을 추가했습니다 (${w.fromJack} → ${w.toJack}). 상단 저장 버튼을 눌러 반영하세요.`,
+        }
+      case 'skipped':
+        return { tone: 'info' as const, text: `Patchbay 잭(${completion.patchbayJack})이 준비됐습니다 (${w.reason}). 패치베이 캔버스에서 원하는 Keeper와 직접 이을 수 있습니다.` }
+      case 'failed':
+        return { tone: 'warn' as const, text: `트리거 잭은 준비됐지만 자동 케이블 연결은 건너뛰었습니다: ${w.message}` }
+    }
+  })()
+
+  return html`
+    <div className="pb-wiz" data-testid="pb-trigger-wizard-done">
+      ${renderStepper()}
+
+      <div className="pb-wiz-done-banner" data-tone=${completion.keyProvisioned ? 'ok' : 'warn'}>
+        <${CheckCircle2} size=${18} aria-hidden="true" />
+        <div className="pb-wiz-done-copy">
+          <strong>
+            ${completion.keyProvisioned
+              ? `${completion.choice.label} 연결 완료!`
+              : `${completion.choice.label} 선언은 저장됐지만 서명 키 등록이 필요합니다`}
+          </strong>
+          <span className="mono">
+            모듈 ${completion.installationId} · ID ${completion.bindingId} · 잭 ${completion.patchbayJack}
+          </span>
+        </div>
+        ${completion.direction === 'inbound' && completion.keyProvisioned && html`
+          <button
+            type="button"
+            className="pb-btn pb-btn--sm pb-btn--primary"
+            data-testid="pb-wiz-test-poke"
+            disabled=${pokeBusy}
+            onClick=${() => void handleTestPokeNow()}
+          >
+            <${Zap} size=${14} aria-hidden="true" />
+            ${pokeBusy ? '신호 전송 중...' : '지금 바로 찔러서 깨우기'}
+          </button>
+        `}
+      </div>
+
+      ${!completion.keyProvisioned && html`
+        <div className="pb-wiz-status-banner" data-tone="warn" role="alert">
+          <span>서명 키 등록 실패: ${completion.keyError ?? '알 수 없는 오류'}</span>
+          <div className="pb-wiz-key-btns">
+            ${completion.keyCanRetry && cleanEphemeralSecret !== '' && html`
+              <button
+                type="button"
+                className="pb-btn pb-btn--sm pb-btn--primary"
+                disabled=${retryKeyBusy}
+                onClick=${() => void handleRetryProvisionKey()}
+              >${retryKeyBusy ? '재시도 중...' : '서명 키 다시 저장'}</button>
+            `}
+            ${completion.identity.kind === 'keeper' && html`
+              <a
+                className="pb-btn pb-btn--sm pb-btn--quiet"
+                href=${`#/keepers/${encodeURIComponent(completion.identity.keeper)}/config`}
+              >
+                Keeper Config에서 승인 →
+              </a>
+            `}
+          </div>
+        </div>
+      `}
+
+      <div className="pb-wiz-status-banner" data-tone=${wireSummary.tone} role="status" data-testid="pb-wiz-wire-status">
+        <span>${wireSummary.text}</span>
+      </div>
+
+      ${pokeReceipt !== null && html`
+        <div className="pb-wiz-status-banner" data-tone="ok" role="status" data-testid="pb-wiz-poke-receipt">
+          <span>
+            ⚡ 테스트 신호 전달됨! (event <code className="mono">${pokeReceipt.eventId}</code> · delivery <code className="mono">${pokeReceipt.deliveryId}</code>)
+          </span>
+          <a className="pb-btn pb-btn--sm pb-btn--quiet" href="#/keepers?view=connectors">수발신 로그 보기 →</a>
+        </div>
+      `}
+      ${pokeError !== null && html`<div className="ap-error" role="alert">${pokeError}</div>`}
+
+      ${endpointUrl !== null && html`
+        <div className="pb-wiz-box">
+          <div className="pb-wiz-box-head">
+            <span className="pb-wiz-label">수신 엔드포인트 URL</span>
+            <button
+              type="button"
+              className="pb-btn pb-btn--sm pb-btn--quiet"
+              onClick=${() => void copyText('수신 URL', endpointUrl)}
+            ><${Copy} size=${13} aria-hidden="true" /> URL 복사</button>
+          </div>
+          <code className="pb-wiz-code-line mono" data-testid="pb-wiz-endpoint-url">${endpointUrl}</code>
+          ${isLocal && completion.choice.source === 'webhook' && tunnelCommand !== null && html`
+            <div className="pb-wiz-tunnel-note">
+              <span>외부 서비스(GitHub·Stripe·Slack 등)는 로컬 주소에 직접 접속할 수 없습니다. 터널을 열어 공개 HTTPS 주소를 연결하세요:</span>
+              <div className="pb-wiz-tunnel-row">
+                <code className="mono">${tunnelCommand}</code>
+                <button
+                  type="button"
+                  className="pb-btn pb-btn--sm pb-btn--quiet"
+                  onClick=${() => void copyText('터널 명령', tunnelCommand)}
+                ><${Copy} size=${12} aria-hidden="true" /> 복사</button>
+              </div>
+            </div>
+          `}
+        </div>
+      `}
+
+      ${completion.destination !== null && html`
+        <div className="pb-wiz-box">
+          <span className="pb-wiz-label">발신 대상 URL</span>
+          <code className="pb-wiz-code-line mono">${completion.destination}</code>
+        </div>
+      `}
+
+      ${cleanEphemeralSecret !== '' && html`
+        <div className="pb-wiz-box">
+          <div className="pb-wiz-box-head">
+            <span className="pb-wiz-label">방금 저장한 서명 키 (1회성 · 이 화면을 닫으면 메모리에서 즉시 삭제)</span>
+            <div className="pb-wiz-key-btns">
+              <button
+                type="button"
+                className="pb-btn pb-btn--sm pb-btn--quiet"
+                onClick=${() => void copyText('서명 키', cleanEphemeralSecret)}
+              ><${Copy} size=${13} aria-hidden="true" /> 키 복사</button>
+              <button
+                type="button"
+                className="pb-btn pb-btn--sm pb-btn--quiet"
+                data-testid="pb-wiz-clear-secret"
+                onClick=${clearEphemeralSecrets}
+              ><${Trash2} size=${13} aria-hidden="true" /> 키 지우기</button>
+            </div>
+          </div>
+        </div>
+      `}
+
+      ${commandText !== null && html`
+        <div className="pb-wiz-box">
+          <div className="pb-wiz-box-head">
+            <span className="pb-wiz-label">
+              ${completion.choice.signalKind !== undefined
+                ? '터미널 실행 명령 (Signal Trigger 브리지)'
+                : '바로 테스트할 수 있는 curl 명령'}
+            </span>
+            <button
+              type="button"
+              className="pb-btn pb-btn--sm pb-btn--quiet"
+              onClick=${() => void copyText('실행 명령', commandText)}
+            ><${Copy} size=${13} aria-hidden="true" /> 명령 복사</button>
+          </div>
+          ${cleanEphemeralSecret !== '' && html`
+            <label className="pb-wiz-optin">
+              <input
+                type="checkbox"
+                data-testid="pb-wiz-fill-secret"
+                checked=${fillSecretInCmd}
+                onChange=${(e: SyntheticEvent) => setFillSecretInCmd((e.currentTarget as HTMLInputElement).checked)}
+              />
+              <span>방금 만든 키·토큰을 아래 명령에 채워 넣기 (화면 공유 중에는 꺼 두세요)</span>
+            </label>
+          `}
+          <pre className="pb-sig-cmd" data-testid="pb-wiz-command"><code>${commandText}</code></pre>
+        </div>
+      `}
+
+      <div className="pb-wiz-box">
+        <span className="pb-wiz-label">다음에 이렇게 쓰세요</span>
+        <ol className="pb-wiz-checklist">
+          ${completion.choice.setupSteps.map((line, i) => html`<li key=${i}>${line}</li>`)}
+        </ol>
+      </div>
+
+      <div className="pb-wiz-foot">
+        <button
+          type="button"
+          className="pb-btn pb-btn--sm pb-btn--quiet"
+          data-testid="pb-wiz-add-another"
+          disabled=${pokeBusy || retryKeyBusy}
+          onClick=${handleResetToStep1}
+        >
+          다른 트리거 또 추가하기
+        </button>
+        ${onOpenAdvancedTab !== undefined && html`
+          <button
+            type="button"
+            className="pb-btn pb-btn--sm pb-btn--quiet"
+            disabled=${pokeBusy || retryKeyBusy}
+            onClick=${() => {
+              clearEphemeralSecrets()
+              onOpenAdvancedTab(completion.choice.source === 'signal' ? 'signals' : 'webhooks')
+            }}
+          >
+            상세 관리 탭에서 보기 →
+          </button>
+        `}
+      </div>
+    </div>
+  `
+}

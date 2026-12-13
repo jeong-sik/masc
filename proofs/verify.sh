@@ -68,6 +68,10 @@ fi
 # Directory, logical namespace, entry point, extraction, target, listed proofs.
 SUITES=()
 while IFS= read -r row || [[ -n "$row" ]]; do
+  if [[ "$row" == *'|'* ]]; then
+    echo "verify.sh: expected a tab-separated registry" >&2
+    exit 1
+  fi
   SUITES+=("${row//$'\t'/|}")
 done < "$ROOT/proofs/suites.tsv"
 
@@ -78,21 +82,29 @@ else
   python3 "$INVENTORY" registry "${SUITES[@]}"
 fi
 
+REPORT="$ROOT/proofs/verification_report.py"
+if [[ "$JSON" == 1 && -z "${MASC_ROCQ_SNAPSHOT_SHA256:-}" ]]; then
+  # Run the complete verifier from the same snapshot as the proof inputs.
+  # A concurrent edit to this script must not affect a later shell read.
+  COPY="$(mktemp -d)"
+  trap 'rm -rf "$COPY"' EXIT
+  initial="$(python3 -B "$REPORT" snapshot "$COPY/source" "${SUITES[@]}")"
+  [[ "$initial" =~ ^[a-f0-9]{64}$ ]]
+  MASC_ROCQ_SNAPSHOT_SHA256="$initial" bash "$COPY/source/proofs/verify.sh" --json
+  exit 0
+fi
+
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
-SOURCE="$ROOT"
 if [[ "$JSON" == 1 ]]; then
   exec 3>&1 1>&2
-  # Isolate the bytes being proved from edits in a concurrent checkout.
-  SOURCE="$WORK/source"
-  python3 "$ROOT/proofs/verification_report.py" snapshot "$WORK" "${SUITES[@]}"
-  INVENTORY="$SOURCE/proofs/proof_inventory.py"
-  python3 "$INVENTORY" registry "${SUITES[@]}"
+  python3 -B "$REPORT" check "$ROOT" "$MASC_ROCQ_SNAPSHOT_SHA256" "${SUITES[@]}"
 fi
 
-coqc --version
-ocamlopt -version
+coqc --version > "$WORK/coqc.version"
+ocamlopt -version > "$WORK/ocaml.version"
+cat "$WORK/coqc.version" "$WORK/ocaml.version"
 
 verify_suite() {
   local spec="$1"
@@ -104,7 +116,7 @@ verify_suite() {
   # The registry preflight also checks every proof source for assumptions.
   local stage="$WORK/$base"
   mkdir -p "$stage"
-  cp "$SOURCE/$proof_dir"/*.v "$stage/"
+  cp "$ROOT/$proof_dir"/*.v "$stage/"
 
   (
     cd "$stage"
@@ -178,5 +190,5 @@ for spec in "${SUITES[@]}"; do
 done
 
 if [[ "$JSON" == 1 ]]; then
-  python3 "$SOURCE/proofs/verification_report.py" report "$WORK" "${SUITES[@]}" >&3
+  python3 -B "$REPORT" report "$WORK" "$MASC_ROCQ_SNAPSHOT_SHA256" "${SUITES[@]}" >&3
 fi

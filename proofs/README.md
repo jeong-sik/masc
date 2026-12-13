@@ -572,8 +572,12 @@ bash proofs/verify.sh --json >"$receipt" &&
   mv "$receipt" artifacts/rocq/verified.json
 ```
 
-The verifier takes a private copy of the inputs, checks the entire registry
-and compares all extraction bytes. The report records the tool versions, UTC
+The verifier runs the copied script against a private snapshot. It checks
+the original digest before compilation and again before publishing, along
+with proof declarations, closure counts, tool versions and extraction bytes.
+A later change in the checkout leaves the historical result intact. A reader
+must verify the current inventory in both directions before comparing hashes.
+An extra proof or unregistered extraction invalidates the comparison. The report records the tool versions, UTC
 completion time in Unix seconds, counts per suite and the SHA-256 of the input
 manifest. Each line of the manifest consists of a repository-relative path,
 a tab, the lowercase hex SHA-256 of that file and a newline. Paths are sorted

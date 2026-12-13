@@ -7,6 +7,8 @@ import subprocess
 import sys
 import time
 
+import proof_inventory as inventory
+
 
 CONTROL = ("proofs/suites.tsv", "proofs/verify.sh", "proofs/proof_inventory.py",
            "proofs/verification_report.py")
@@ -29,6 +31,7 @@ def inputs(root, suites):
 
 def fingerprint(root, suites, destination=None):
     """Sort relative names, hash file bytes, then hash the resulting manifest."""
+    inventory.check_registry(root, suites)
     digest = sha256()
     for name in inputs(root, suites):
         data = (root / name).read_bytes()
@@ -41,19 +44,25 @@ def fingerprint(root, suites, destination=None):
     return digest.hexdigest()
 
 
-def snapshot(root, work, suites):
-    fingerprint(root, suites, work / "source")
+def check(root, suites, original):
+    if fingerprint(root, suites) != original:
+        raise ValueError("verification inputs changed during the run")
 
 
-def report(work, suites, *, coqc, ocaml, now):
-    source = work / "source"
+def report(source, work, suites, original, *, coqc, ocaml, now):
+    check(source, suites, original)
     entries = []
     for spec in suites:
         directory, logical, main, base, target, listed = spec.split("|")
         stage = work / base
         verified = int((stage / "checked-count").read_text())
-        if verified < int(listed):
+        output = (stage / "assumptions.txt").read_text().splitlines()
+        if (verified < int(listed)
+                or verified != len(inventory.declarations(stage, logical, main)[1])
+                or verified != output.count("Closed under the global context")
+                or any(line.startswith("Axioms:") for line in output)):
             raise ValueError(f"{directory}: incomplete verification")
+        inventory.complete(stage, logical, main, verified, base)
         for name in (main, "Assumptions.v", "Extract.v", "Composition.v"):
             path = source / directory / name
             actual = stage / name
@@ -74,22 +83,39 @@ def report(work, suites, *, coqc, ocaml, now):
     return {
         "schema": "masc.rocq.verification.v1",
         "verified_at": now,
-        "inputs_sha256": fingerprint(source, suites),
+        "inputs_sha256": original,
         "coqc": coqc,
         "ocaml": ocaml,
         "suites": entries,
     }
 
 
-if __name__ == "__main__":
-    operation, directory, *suites = sys.argv[1:]
+def version(path, *command):
+    initial = path.read_text()
+    if initial != subprocess.check_output(command, text=True):
+        raise ValueError(f"tool version changed during verification: {command[0]}")
+    return initial.splitlines()[0]
+
+
+def main():
+    root = Path(__file__).resolve().parents[1]
+    operation, directory, *args = sys.argv[1:]
     work = Path(directory)
     if operation == "snapshot":
-        snapshot(Path(__file__).resolve().parents[1], work, suites)
+        print(fingerprint(root, args, work))
+    elif operation == "check":
+        check(work, args[1:], args[0])
     elif operation == "report":
-        coqc = subprocess.check_output(["coqc", "--version"], text=True).splitlines()[0]
-        ocaml = subprocess.check_output(["ocamlopt", "-version"], text=True).strip()
-        print(json.dumps(report(work, suites, coqc=coqc, ocaml=ocaml, now=int(time.time())),
-                         separators=(",", ":")))
+        coqc = version(work / "coqc.version", "coqc", "--version")
+        ocaml = version(work / "ocaml.version", "ocamlopt", "-version")
+        print(json.dumps(report(root, work, args[1:], args[0], coqc=coqc,
+                                ocaml=ocaml, now=int(time.time())), separators=(",", ":")))
     else:
-        sys.exit("verification_report: expected snapshot or report")
+        sys.exit("verification_report: expected snapshot, check or report")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except ValueError as error:
+        sys.exit(f"verification report: {error}")

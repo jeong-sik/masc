@@ -2,7 +2,9 @@
 
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
+import os
 import shutil
+import sys
 import subprocess
 import tempfile
 import unittest
@@ -10,7 +12,11 @@ import unittest
 ROOT = Path(__file__).resolve().parents[3]
 SPEC = spec_from_file_location("verification_report", ROOT / "proofs/verification_report.py")
 reports = module_from_spec(SPEC)
-SPEC.loader.exec_module(reports)
+sys.path.insert(0, str(ROOT / "proofs"))
+try:
+    SPEC.loader.exec_module(reports)
+finally:
+    sys.path.pop(0)
 
 
 class VerificationReportTest(unittest.TestCase):
@@ -38,10 +44,23 @@ class VerificationReportTest(unittest.TestCase):
         for name in ("sample_laws.ml", "sample_laws.mli"):
             (target / name).write_text("code\n")
             shutil.copy2(target / name, self.stage / name)
-        reports.snapshot(self.root, self.work, self.suites)
+        self.source = self.work / "source"
+        self.original = reports.fingerprint(self.root, self.suites, self.source)
+        refs, queries = "", ""
+        for unit, names in (("Sample", ("one", "two")), ("Composition", ("three",)), ("Extract", ())):
+            index = f"DIGEST x\nFSample.{unit}\n"
+            for name in names:
+                index += f"prf 1:2 <> {name}\n"
+                refs += f"R1:2 Sample.{unit} <> {name} thm\n"
+                queries += f"Print Assumptions Sample.{unit}.{name}.\n"
+            (self.stage / f"{unit}.glob").write_text(index)
+        (self.stage / "AllAssumptions.glob").write_text("DIGEST x\nFSample.AllAssumptions\n" + refs)
+        (self.stage / "AllAssumptions.v").write_text(queries)
+        (self.stage / "assumptions.txt").write_text("Closed under the global context\n" * 3)
 
     def receipt(self):
-        return reports.report(self.work, self.suites, coqc="Coq", ocaml="OCaml", now=10)
+        return reports.report(self.source, self.work, self.suites, self.original,
+                              coqc="Coq", ocaml="OCaml", now=10)
 
     def test_report_is_bound_to_the_verified_snapshot(self):
         result = self.receipt()
@@ -70,7 +89,51 @@ class VerificationReportTest(unittest.TestCase):
     def test_registry_must_match_verifier_order(self):
         self.registry.write_text("")
         with self.assertRaisesRegex(ValueError, "registry"):
-            reports.snapshot(self.root, self.work / "other", self.suites)
+            reports.fingerprint(self.root, self.suites, self.work / "other")
+
+    def test_fingerprint_rejects_undeclared_inputs(self):
+        for name in ("proofs/sample/Extra.v", "lib/demo/unlisted_laws.ml"):
+            path = self.root / name
+            path.touch()
+            with self.assertRaisesRegex(ValueError, "unregistered"):
+                reports.fingerprint(self.root, self.suites)
+            path.unlink()
+
+    def test_control_and_stage_cannot_change_together(self):
+        for name in ("proofs/proof_inventory.py", "proofs/sample/Sample.v"):
+            path = self.source / name
+            initial = path.read_bytes()
+            path.write_bytes(b"changed")
+            if path.name == "Sample.v":
+                shutil.copyfile(path, self.stage / path.name)
+            with self.assertRaisesRegex(ValueError, "inputs changed"):
+                self.receipt()
+            path.write_bytes(initial)
+
+    def test_report_checks_declarations_and_output_again(self):
+        for name, text in (("checked-count", "2\n"), ("checked-count", "999\n"),
+                           ("assumptions.txt", "Closed under the global context\n" * 2),
+                           ("assumptions.txt", "Closed under the global context\n" * 3 + "Axioms:\n"),
+                           ("Composition.glob", "DIGEST x\nFSample.Composition\n")):
+            path = self.stage / name
+            initial = path.read_bytes()
+            path.write_text(text)
+            with self.assertRaisesRegex(ValueError, "incomplete"):
+                self.receipt()
+            path.write_bytes(initial)
+
+    def test_pipe_delimiters_are_invalid_in_all_modes(self):
+        for name in reports.CONTROL[1:]:
+            shutil.copyfile(ROOT / name, self.root / name)
+        self.registry.write_text(self.suites[0] + "\n")
+        for args in ([], ["--json"], ["--bless"]):
+            result = subprocess.run(
+                ["bash", self.root / "proofs/verify.sh", *args],
+                env=dict(os.environ, MASC_ROCQ_DIRECT="1"), capture_output=True,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(b"tab-separated", result.stderr)
+            self.assertEqual(result.stdout, b"")
 
     def test_cannot_publish_while_overwriting_extractions(self):
         result = subprocess.run(

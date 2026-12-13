@@ -606,7 +606,13 @@ let inbound_image_download_budget_sec = 2.0
    warning and degrades cleanly so the text message and its [text_with_files]
    metadata line are never dropped. *)
 let download_and_persist_slack_images ~base_dir ~clock ~app ~user_id
-    ~download_file (files : Gw.inbound_file list) =
+    ~(download_file :
+       timeout_sec:float ->
+       token:string ->
+       url:string ->
+       max_bytes:int ->
+       (Slack_rest_client.downloaded_file, Slack_rest_client.error) result)
+    (files : Gw.inbound_file list) =
   let candidates = List.filter_map supported_image_file files in
   match candidates with
   | [] -> []
@@ -663,7 +669,7 @@ let download_and_persist_slack_images ~base_dir ~clock ~app ~user_id
                       text metadata fallback"
                      file.Gw.if_id (short_rest_error err);
                    collect remaining_budget seen_ids acc rest
-                 | Ok { Slack_rest_client.bytes; content_type } ->
+                 | Ok ({ bytes; content_type } : Slack_rest_client.downloaded_file) ->
                    let len = String.length bytes in
                    if len = 0 || len > remaining_budget then (
                      Log.Server.warn

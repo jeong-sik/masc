@@ -2050,7 +2050,9 @@ let test_local_media_uploads_and_fallback () =
          (List.exists (fun b -> contains (json_string b) "\"type\":\"image\"") fallback_blocks);
        check bool "audio fallback block retained on upload failure" true
          (List.exists (fun b -> contains (json_string b) "Voice message") fallback_blocks);
-       (* 3. External URL stays a URL block without calling upload_file. *)
+       (* 3. External URL (even with /api/v1/attachments/<id> path) stays a URL
+          block without calling upload_file, and audio traversal tokens are
+          never resolved outside the audio directory. *)
        let ext_uploads = ref 0 in
        let ext_blocks, _ =
          run_with
@@ -2060,11 +2062,20 @@ let test_local_media_uploads_and_fallback () =
            [ Masc.Keeper_chat_events.Run_started { run_id = "r3"; thread_id = "t3" }
            ; Masc.Keeper_chat_events.Image_block
                { url = "https://example.com/remote.png"; caption = None }
+           ; Masc.Keeper_chat_events.Image_block
+               { url = "https://evil.example.com" ^ local_url; caption = None }
+           ; Masc.Keeper_chat_events.Audio_block
+               { token = "../audio/voice_tok"
+               ; mime = "audio/mpeg"
+               ; message_text = "Traversal probe"
+               ; duration_sec = None
+               }
            ; reply_details "Remote image."
            ; Masc.Keeper_chat_events.Run_finished { run_id = "r3" }
            ]
        in
-       check int "external image never calls upload_file" 0 !ext_uploads;
+       check int "external URLs and traversal tokens never call upload_file" 0
+         !ext_uploads;
        check bool "external image stays URL block" true
          (List.exists
             (fun b -> contains (json_string b) "https://example.com/remote.png")

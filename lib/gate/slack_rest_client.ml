@@ -828,7 +828,11 @@ let build_upload_binary_request ~upload_url
   | Ok validated_url ->
     let content_type =
       let trimmed = String.trim content_type in
-      if String.equal trimmed "" then "application/octet-stream" else trimmed
+      if String.equal trimmed ""
+         || String.contains trimmed '\r'
+         || String.contains trimmed '\n'
+      then "application/octet-stream"
+      else trimmed
     in
     let headers =
       [ ("Content-Type", content_type); ("User-Agent", user_agent) ]

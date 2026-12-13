@@ -885,29 +885,48 @@ type pending_media_upload =
 
 let local_media_url_prefix = "/api/v1/media/"
 
-let extract_local_media_token_from_url raw_url =
-  let path = Uri.path (Uri.of_string (String.trim raw_url)) in
-  let strip_prefix prefix =
-    if String.starts_with ~prefix path then
-      let rest =
-        String.sub path (String.length prefix)
-          (String.length path - String.length prefix)
-      in
-      let segment =
-        match String.index_opt rest '/' with
-        | Some idx -> String.sub rest 0 idx
-        | None -> rest
-      in
-      Some (String.trim segment)
-    else None
-  in
-  match strip_prefix Attachment_store.url_prefix with
-  | Some token when Result.is_ok (Attachment_store.parse_id token) -> Some token
-  | Some _ | None ->
-    (match strip_prefix local_media_url_prefix with
-     | Some token when Result.is_ok (Attachment_store.parse_id_or_sha256 token) ->
-       Some token
-     | Some _ | None -> None)
+let is_local_media_origin ?base_url uri =
+  match Uri.scheme uri, Uri.host uri with
+  | None, None -> true
+  | Some scheme, Some host ->
+    (match base_url with
+     | Some base when String.trim base <> "" ->
+       let base_uri = Uri.of_string (String.trim base) in
+       let lower_opt = Option.map String.lowercase_ascii in
+       Option.equal String.equal (Some (String.lowercase_ascii scheme))
+         (lower_opt (Uri.scheme base_uri))
+       && Option.equal String.equal (Some (String.lowercase_ascii host))
+            (lower_opt (Uri.host base_uri))
+       && Option.equal Int.equal (Uri.port uri) (Uri.port base_uri)
+     | Some _ | None -> false)
+  | Some _, None | None, Some _ -> false
+
+let extract_local_media_token_from_url ?base_url raw_url =
+  let uri = Uri.of_string (String.trim raw_url) in
+  if not (is_local_media_origin ?base_url uri) then None
+  else
+    let path = Uri.path uri in
+    let strip_prefix prefix =
+      if String.starts_with ~prefix path then
+        let rest =
+          String.sub path (String.length prefix)
+            (String.length path - String.length prefix)
+        in
+        let segment =
+          match String.index_opt rest '/' with
+          | Some idx -> String.sub rest 0 idx
+          | None -> rest
+        in
+        Some (String.trim segment)
+      else None
+    in
+    match strip_prefix Attachment_store.url_prefix with
+    | Some token when Result.is_ok (Attachment_store.parse_id token) -> Some token
+    | Some _ | None ->
+      (match strip_prefix local_media_url_prefix with
+       | Some token when Result.is_ok (Attachment_store.parse_id_or_sha256 token) ->
+         Some token
+       | Some _ | None -> None)
 
 let load_local_attachment ~base_path ~keeper_name ~title token =
   match Attachment_store.parse_id_or_sha256 (String.trim token) with
@@ -961,6 +980,15 @@ let load_local_attachment ~base_path ~keeper_name ~title token =
                }
            | Some _ | None -> None)))
 
+let is_safe_audio_clip_token token =
+  let len = String.length token in
+  len > 0 && len <= 128
+  && String.for_all
+       (function
+         | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_' | '-' -> true
+         | _ -> false)
+       token
+
 let load_local_audio_clip ~base_path ~keeper_name ~message_text token =
   let title =
     let trimmed = String.trim message_text in
@@ -971,7 +999,12 @@ let load_local_audio_clip ~base_path ~keeper_name ~message_text token =
       (Common.masc_dir_from_base_path ~base_path)
       Voice_bridge_core.audio_dirname
   in
-  match Voice_bridge_core.find_clip ~dir ~token with
+  let clip_opt =
+    if is_safe_audio_clip_token token then
+      Voice_bridge_core.find_clip ~dir ~token
+    else None
+  in
+  match clip_opt with
   | Some (path, format) ->
     (match Fs_compat.load_file_opt path with
      | Some bytes when String.length bytes > 0 ->
@@ -2213,7 +2246,7 @@ let adapter_loop_with_transport
           match upload_file, base_path with
           | Some _, Some bp ->
             Option.bind
-              (extract_local_media_token_from_url media_ref)
+              (extract_local_media_token_from_url ?base_url media_ref)
               (load_local_attachment ~base_path:bp ~keeper_name ~title:None)
           | Some _, None | None, (Some _ | None) -> None
         in
@@ -2294,7 +2327,7 @@ let adapter_loop_with_transport
           | Some _, Some bp ->
             let title = Option.map redact caption in
             Option.bind
-              (extract_local_media_token_from_url url)
+              (extract_local_media_token_from_url ?base_url url)
               (load_local_attachment ~base_path:bp ~keeper_name ~title)
           | Some _, None | None, (Some _ | None) -> None
         in

@@ -28,6 +28,7 @@ import time
 
 from models import (
     APPLE_SONG_RE,
+    KEY_RE,
     AskState,
     PlaybackMode,
     ReactionKind,
@@ -45,6 +46,7 @@ from models import (
     plain,
     read_private_file,
     slug,
+    soundcloud_track_url,
     spotify_track_uri,
     token,
     video_id,
@@ -415,14 +417,14 @@ class RadioStore:
             if not vid:
                 raise ValueError("YouTube track requires a valid 11-character video ID")
             clean_id = vid
-            clean_url = https_url(url) if url else f"https://www.youtube.com/watch?v={vid}"
+            clean_url = f"https://www.youtube.com/watch?v={vid}"
             clean_local = None
         elif source == TrackSource.SPOTIFY:
             uri = spotify_track_uri(track_id)
             if not uri:
                 raise ValueError("Spotify track requires a valid spotify:track URI")
             clean_id = uri
-            clean_url = https_url(url) if url else f"https://open.spotify.com/track/{uri.split(':')[-1]}"
+            clean_url = f"https://open.spotify.com/track/{uri.split(':')[-1]}"
             clean_local = None
         elif source == TrackSource.APPLE_MUSIC:
             aid = apple_song_id(track_id) or (
@@ -431,7 +433,21 @@ class RadioStore:
             if not aid:
                 raise ValueError("Apple Music track requires a valid song ID or music.apple.com URL")
             clean_id = f"apple:{aid}"
-            clean_url = https_url(url) if url else f"https://music.apple.com/us/song/{aid}"
+            clean_url = f"https://music.apple.com/us/song/{aid}"
+            clean_local = None
+        elif source == TrackSource.SOUNDCLOUD:
+            sc_url = soundcloud_track_url(url or track_id)
+            if not sc_url:
+                raise ValueError("SoundCloud track requires a valid https://soundcloud.com/<user>/<track> URL")
+            clean_id = f"sc:{identity('radio-sc-v1', sc_url)[:32]}"
+            clean_url = sc_url
+            clean_local = None
+        elif source == TrackSource.VAULT:
+            asset_id = track_id.removeprefix("vault:") if isinstance(track_id, str) else ""
+            if not KEY_RE.fullmatch(asset_id):
+                raise ValueError("Vault track requires a valid vault:<sha256> ID")
+            clean_id = f"vault:{asset_id}"
+            clean_url = ""
             clean_local = None
         else:
             if not isinstance(track_id, str) or not track_id.startswith("local:") or not local_path or "\x00" in local_path:
@@ -552,16 +568,53 @@ class RadioStore:
             for entry in raw:
                 if not isinstance(entry, dict):
                     continue
-                vid = entry.get("video") or entry.get("id")
+                raw_source = entry.get("source")
+                explicit_src = (
+                    TrackSource(raw_source)
+                    if isinstance(raw_source, str) and raw_source in {s.value for s in TrackSource}
+                    else None
+                )
+                vid: str | None = None
+                inferred_src: TrackSource | None = None
+                if isinstance(entry.get("spotify_uri"), str) and entry["spotify_uri"].strip():
+                    vid = entry["spotify_uri"].strip()
+                    inferred_src = TrackSource.SPOTIFY
+                elif isinstance(entry.get("apple_song"), str) and entry["apple_song"].strip():
+                    raw_ap = entry["apple_song"].strip()
+                    vid = f"apple:{raw_ap}" if APPLE_SONG_RE.fullmatch(raw_ap) else raw_ap
+                    inferred_src = TrackSource.APPLE_MUSIC
+                elif isinstance(entry.get("soundcloud_url"), str) and entry["soundcloud_url"].strip():
+                    vid = entry["soundcloud_url"].strip()
+                    inferred_src = TrackSource.SOUNDCLOUD
+                elif isinstance(entry.get("video"), str) and entry["video"].strip():
+                    vid = entry["video"].strip()
+                    inferred_src = TrackSource.YOUTUBE
+                else:
+                    fallback = entry.get("id") or entry.get("url")
+                    if isinstance(fallback, str) and fallback.strip():
+                        vid = fallback.strip()
+                        if spotify_track_uri(vid):
+                            inferred_src = TrackSource.SPOTIFY
+                        elif apple_song_id(vid) or vid.startswith("apple:"):
+                            inferred_src = TrackSource.APPLE_MUSIC
+                        elif soundcloud_track_url(vid):
+                            inferred_src = TrackSource.SOUNDCLOUD
+                        elif vid.startswith("vault:"):
+                            inferred_src = TrackSource.VAULT
+                        else:
+                            inferred_src = TrackSource.YOUTUBE
                 artist = entry.get("artist")
                 title = entry.get("title")
                 seconds = entry.get("seconds")
                 if not (isinstance(vid, str) and isinstance(artist, str) and isinstance(title, str) and type(seconds) is int):
                     continue
+                src = explicit_src or inferred_src or TrackSource.YOUTUBE
+                if src == TrackSource.APPLE_MUSIC and APPLE_SONG_RE.fullmatch(vid):
+                    vid = f"apple:{vid}"
                 try:
                     self.upsert_track(
                         track_id=vid,
-                        source=TrackSource.YOUTUBE,
+                        source=src,
                         artist=artist,
                         title=title,
                         seconds=seconds,

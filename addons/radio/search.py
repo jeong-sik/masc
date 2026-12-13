@@ -10,6 +10,7 @@ Provides live search so hosts are never trapped inside a static track list:
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import logging
 import math
@@ -18,6 +19,7 @@ from pathlib import Path
 import shutil
 import stat
 import subprocess
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -32,6 +34,8 @@ from models import (
     normalize_text,
     plain,
     public_track,
+    read_private_file,
+    soundcloud_track_url,
     spotify_track_uri,
     video_id,
 )
@@ -103,13 +107,39 @@ def _probe_duration_sync(ffprobe: str | None, path: Path) -> int:
     return 180
 
 
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Refuse all 3xx redirects so Authorization headers and SSRF pivots can never leak."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+_NO_REDIRECT_OPENER = urllib.request.build_opener(_NoRedirectHandler())
+
+
+def _safe_country(country: str | None) -> str:
+    if isinstance(country, str):
+        c = country.strip().upper()
+        if len(c) == 2 and c.isascii() and c.isalpha():
+            return c
+    return "US"
+
+
+def _safe_millis_to_seconds(millis: object, default: int = 210) -> int:
+    if type(millis) in (int, float) and math.isfinite(millis) and millis > 0:
+        return max(30, min(int(round(float(millis) / 1000.0)), 1200))
+    return default
+
+
 def _http_get_json_sync(url: str, *, timeout: float = 6.0) -> dict | list | None:
+    if not isinstance(url, str) or not url.startswith("https://"):
+        return None
     req = urllib.request.Request(
         url,
         headers={"User-Agent": "MASC-Radio/1.0 (+https://github.com/jeong-sik/masc)"},
     )
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with _NO_REDIRECT_OPENER.open(req, timeout=timeout) as resp:
             if getattr(resp, "status", 200) != 200:
                 return None
             raw = resp.read(MAX_HTTP_BYTES + 1)
@@ -129,14 +159,23 @@ class TrackSearcher:
         yt_dlp: str | None = None,
         ffprobe: str | None = None,
         allow_youtube: bool = True,
+        allow_live_network: bool | None = None,
+        spotify_credentials_file: Path | None = None,
     ):
         self.store = store
         self.music_dir = music_dir.resolve() if music_dir and music_dir.exists() else None
         self.yt_dlp = (yt_dlp or shutil.which("yt-dlp")) if allow_youtube else None
         self.ffprobe = ffprobe or shutil.which("ffprobe")
         self.allow_youtube = allow_youtube
+        self.allow_live_network = allow_youtube if allow_live_network is None else bool(allow_live_network)
+        self.spotify_credentials_file = Path(spotify_credentials_file) if spotify_credentials_file else None
         self._yt_cache: dict[str, tuple[float, list[dict]]] = {}
+        self._spotify_cache: dict[str, tuple[float, list[dict]]] = {}
+        self._apple_cache: dict[str, tuple[float, list[dict]]] = {}
         self._discover_cache: dict[str, tuple[float, list[dict]]] = {}
+        self._spotify_token: tuple[str, float] | None = None
+        self._spotify_cooldown_until: float = 0.0
+        self._spotify_lock = threading.Lock()
 
     def _prune_cache(self, cache: dict[str, tuple[float, list[dict]]], ttl: float, now: float):
         expired = [k for k, (ts, _) in cache.items() if now - ts > ttl]
@@ -367,6 +406,269 @@ class TrackSearcher:
                 pass
         return meta
 
+    def _load_spotify_credentials(self) -> tuple[str, str] | None:
+        if self.spotify_credentials_file is not None:
+            try:
+                raw = json.loads(
+                    read_private_file(self.spotify_credentials_file, max_bytes=8192, secret=True).decode("utf-8")
+                )
+                if isinstance(raw, dict):
+                    raw_cid = raw.get("client_id")
+                    raw_sec = raw.get("client_secret")
+                    if isinstance(raw_cid, str) and isinstance(raw_sec, str):
+                        cid = raw_cid.strip()
+                        sec = raw_sec.strip()
+                        if cid and sec:
+                            return cid, sec
+            except (OSError, UnicodeDecodeError, ValueError, json.JSONDecodeError) as exc:
+                LOG.warning("Could not read spotify credentials file safely: %s", exc)
+                return None
+        cid = os.environ.get("SPOTIFY_CLIENT_ID", "").strip()
+        sec = os.environ.get("SPOTIFY_CLIENT_SECRET", "").strip()
+        return (cid, sec) if (cid and sec) else None
+
+    def _spotify_access_token_sync(self) -> str | None:
+        now = time.time()
+        with self._spotify_lock:
+            if self._spotify_token is not None and now < self._spotify_token[1]:
+                return self._spotify_token[0]
+            if now < self._spotify_cooldown_until:
+                return None
+        creds = self._load_spotify_credentials()
+        if creds is None:
+            return None
+        cid, sec = creds
+        auth = base64.b64encode(f"{cid}:{sec}".encode("utf-8")).decode("ascii")
+        req = urllib.request.Request(
+            "https://accounts.spotify.com/api/token",
+            data=b"grant_type=client_credentials",
+            headers={
+                "Content-Type": "application/x-www-form-urlencoded",
+                "User-Agent": "MASC-Radio/1.0",
+            },
+            method="POST",
+        )
+        req.add_unredirected_header("Authorization", f"Basic {auth}")
+        try:
+            with _NO_REDIRECT_OPENER.open(req, timeout=6.0) as resp:
+                if getattr(resp, "status", 200) != 200:
+                    with self._spotify_lock:
+                        self._spotify_cooldown_until = now + 60.0
+                    return None
+                raw = resp.read(65536)
+                parsed = json.loads(raw.decode("utf-8", errors="replace"))
+        except (OSError, urllib.error.URLError, json.JSONDecodeError, ValueError):
+            with self._spotify_lock:
+                self._spotify_cooldown_until = now + 60.0
+            return None
+        tok = parsed.get("access_token") if isinstance(parsed, dict) else None
+        exp = parsed.get("expires_in", 3600) if isinstance(parsed, dict) else 3600
+        if not isinstance(tok, str) or not tok:
+            with self._spotify_lock:
+                self._spotify_cooldown_until = now + 60.0
+            return None
+        if type(exp) not in (int, float) or not math.isfinite(exp):
+            exp = 3600
+        ttl = max(60.0, min(float(exp) - 30.0, 3500.0))
+        with self._spotify_lock:
+            self._spotify_token = (tok, now + ttl)
+        return tok
+
+    def _search_spotify_api_sync(self, query: str, limit: int, country: str = "US") -> list[dict]:
+        tok = self._spotify_access_token_sync()
+        if not tok:
+            return []
+        params = urllib.parse.urlencode({
+            "q": query,
+            "type": "track",
+            "limit": max(1, min(limit, 12)),
+            "market": _safe_country(country),
+        })
+        req = urllib.request.Request(
+            f"https://api.spotify.com/v1/search?{params}",
+            headers={"User-Agent": "MASC-Radio/1.0"},
+        )
+        req.add_unredirected_header("Authorization", f"Bearer {tok}")
+        try:
+            with _NO_REDIRECT_OPENER.open(req, timeout=6.0) as resp:
+                if getattr(resp, "status", 200) != 200:
+                    return []
+                raw = resp.read(MAX_HTTP_BYTES + 1)
+                if len(raw) > MAX_HTTP_BYTES:
+                    return []
+                data = json.loads(raw.decode("utf-8", errors="replace"))
+        except urllib.error.HTTPError as exc:
+            if exc.code == 401:
+                with self._spotify_lock:
+                    if self._spotify_token is not None and self._spotify_token[0] == tok:
+                        self._spotify_token = None
+            return []
+        except (OSError, urllib.error.URLError, json.JSONDecodeError, ValueError):
+            return []
+        items = ((data.get("tracks") or {}).get("items") or []) if isinstance(data, dict) else []
+        out: list[dict] = []
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            suri = spotify_track_uri(item.get("uri", ""))
+            if not suri:
+                continue
+            raw_title = item.get("name")
+            artists = item.get("artists") or []
+            artist_names = [a.get("name", "").strip() for a in artists if isinstance(a, dict) and isinstance(a.get("name"), str)]
+            raw_artist = ", ".join(a for a in artist_names if a) or "Spotify Artist"
+            sec = _safe_millis_to_seconds(item.get("duration_ms"))
+            if not isinstance(raw_title, str) or not raw_title.strip():
+                continue
+            try:
+                clean_artist = plain(raw_artist, 120)
+                clean_title = plain(raw_title, 180)
+            except ValueError:
+                continue
+            out.append({
+                "id": suri,
+                "artist": clean_artist,
+                "title": clean_title,
+                "seconds": sec,
+                "url": f"https://open.spotify.com/track/{suri.split(':')[-1]}",
+            })
+        return out
+
+    def _verify_spotify_oembed_sync(self, suri: str) -> dict | None:
+        tid = suri.split(":")[-1]
+        track_url = f"https://open.spotify.com/track/{tid}"
+        url = "https://open.spotify.com/oembed?" + urllib.parse.urlencode({"url": track_url})
+        data = _http_get_json_sync(url, timeout=6.0)
+        if not isinstance(data, dict) or not isinstance(data.get("title"), str):
+            return None
+        raw_title = data["title"].strip()
+        if not raw_title:
+            return None
+        # Spotify oEmbed title is typically "<Track>" or "<Track> - <Artist>"
+        artist = str(data.get("author_name") or "").strip()
+        if artist:
+            title = raw_title
+        else:
+            artist, title = _split_artist_title(raw_title, "Spotify")
+        try:
+            clean_artist = plain(artist, 120)
+            clean_title = plain(title, 180)
+        except ValueError:
+            return None
+        return {
+            "id": suri,
+            "artist": clean_artist,
+            "title": clean_title,
+            "seconds": 210,
+            "url": track_url,
+        }
+
+    def _verify_apple_lookup_sync(self, aid: str, country: str = "US") -> dict | None:
+        url = "https://itunes.apple.com/lookup?" + urllib.parse.urlencode({
+            "id": aid, "entity": "song", "country": _safe_country(country),
+        })
+        data = _http_get_json_sync(url, timeout=6.0)
+        if not isinstance(data, dict):
+            return None
+        for item in data.get("results", []):
+            if not isinstance(item, dict):
+                continue
+            if item.get("wrapperType") != "track" or str(item.get("trackId")) != aid:
+                continue
+            artist = item.get("artistName")
+            title = item.get("trackName")
+            millis = item.get("trackTimeMillis")
+            if not (isinstance(artist, str) and isinstance(title, str)):
+                continue
+            try:
+                clean_artist = plain(artist, 120)
+                clean_title = plain(title, 180)
+            except ValueError:
+                continue
+            sec = _safe_millis_to_seconds(millis)
+            return {
+                "id": f"apple:{aid}",
+                "artist": clean_artist,
+                "title": clean_title,
+                "seconds": sec,
+                "url": f"https://music.apple.com/us/song/{aid}",
+            }
+        return None
+
+    def _verify_soundcloud_oembed_sync(self, sc_url: str) -> dict | None:
+        url = "https://soundcloud.com/oembed?" + urllib.parse.urlencode({"format": "json", "url": sc_url})
+        data = _http_get_json_sync(url, timeout=6.0)
+        if not isinstance(data, dict) or not isinstance(data.get("title"), str):
+            return None
+        html = data.get("html")
+        if not isinstance(html, str) or ("/tracks/" not in html and "tracks%2F" not in html and "tracks%2f" not in html):
+            return None
+        raw_title = data["title"].strip()
+        author = str(data.get("author_name") or "").strip()
+        if " by " in raw_title and author and raw_title.endswith(f" by {author}"):
+            title = raw_title[: -len(f" by {author}")].strip() or raw_title
+            artist = author
+        elif author:
+            artist, title = author, raw_title
+        else:
+            artist, title = _split_artist_title(raw_title, "SoundCloud")
+        try:
+            clean_artist = plain(artist, 120)
+            clean_title = plain(title, 180)
+        except ValueError:
+            return None
+        return {
+            "artist": clean_artist,
+            "title": clean_title,
+            "seconds": 210,
+            "url": sc_url,
+        }
+
+    def _commit_spotify_candidates(self, candidates: list[dict], actor: str | None) -> list[dict]:
+        out: list[dict] = []
+        with self.store.transaction():
+            for cand in candidates:
+                try:
+                    saved = self.store.upsert_track(
+                        track_id=cand["id"],
+                        source=TrackSource.SPOTIFY,
+                        artist=cand["artist"],
+                        title=cand["title"],
+                        seconds=int(cand["seconds"]),
+                        url=cand["url"],
+                        tags=["spotify"],
+                        added_by=actor,
+                    )
+                    if saved:
+                        out.append(saved)
+                except ValueError:
+                    continue
+        return out
+
+    def _commit_apple_candidates(self, candidates: list[dict], actor: str | None) -> list[dict]:
+        out: list[dict] = []
+        with self.store.transaction():
+            for cand in candidates:
+                sid = cand.get("apple_song") or (cand.get("id", "").removeprefix("apple:") if isinstance(cand.get("id"), str) else None)
+                if not sid:
+                    continue
+                try:
+                    saved = self.store.upsert_track(
+                        track_id=f"apple:{sid}",
+                        source=TrackSource.APPLE_MUSIC,
+                        artist=cand["artist"],
+                        title=cand["title"],
+                        seconds=int(cand["seconds"]),
+                        url=cand.get("url") or f"https://music.apple.com/us/song/{sid}",
+                        tags=["apple-music"],
+                        added_by=actor,
+                    )
+                    if saved:
+                        out.append(saved)
+                except ValueError:
+                    continue
+        return out
+
     async def search(
         self,
         query: str,
@@ -376,6 +678,7 @@ class TrackSearcher:
         actor: str | None = None,
         channel: str = "main",
         allow_live_youtube: bool = True,
+        country: str = "US",
     ) -> list[dict]:
         lim = max(1, min(int(limit), 20))
         q = query.strip()
@@ -391,7 +694,7 @@ class TrackSearcher:
             existing = self.store.get_track(direct_vid)
             if existing:
                 return [{**existing, "recently_played": existing["id"] in recently}]
-            if allow_live_youtube:
+            if allow_live_youtube and self.allow_youtube:
                 meta = await asyncio.to_thread(self._verify_youtube_url_sync, direct_vid)
                 if meta:
                     committed = self._commit_youtube_candidates([meta], actor)
@@ -399,15 +702,20 @@ class TrackSearcher:
             if is_explicit_yt_url:
                 return []
 
-        # Direct Spotify URI / URL lookup
+        # Direct Spotify URI / URL lookup (verifies live via public zero-auth Spotify oEmbed!)
         direct_sp = spotify_track_uri(q)
         if direct_sp and source in ("all", "spotify"):
             existing = self.store.get_track(direct_sp)
             if existing:
                 return [{**existing, "recently_played": existing["id"] in recently}]
+            if self.allow_live_network:
+                meta = await asyncio.to_thread(self._verify_spotify_oembed_sync, direct_sp)
+                if meta:
+                    committed = self._commit_spotify_candidates([meta], actor)
+                    return [{**tr, "recently_played": tr["id"] in recently} for tr in committed]
             return []
 
-        # Direct Apple Music URL / apple:<id> lookup
+        # Direct Apple Music URL / apple:<id> lookup (verifies live via public zero-auth iTunes Lookup!)
         direct_apple = apple_song_id(q) or (
             q.removeprefix("apple:") if q.startswith("apple:") and APPLE_SONG_RE.fullmatch(q.removeprefix("apple:")) else None
         )
@@ -415,71 +723,161 @@ class TrackSearcher:
             existing = self.store.get_track(f"apple:{direct_apple}")
             if existing:
                 return [{**existing, "recently_played": existing["id"] in recently}]
+            if self.allow_live_network:
+                meta = await asyncio.to_thread(self._verify_apple_lookup_sync, direct_apple, _safe_country(country))
+                if meta:
+                    committed = self._commit_apple_candidates([meta], actor)
+                    return [{**tr, "recently_played": tr["id"] in recently} for tr in committed]
             return []
 
-        # 1. Local catalog matches (shared station catalog)
+        # Direct SoundCloud URL lookup (verifies live via public zero-auth SoundCloud oEmbed!)
+        direct_sc = soundcloud_track_url(q)
+        if direct_sc and source in ("all", "soundcloud"):
+            sc_id = f"sc:{identity('radio-sc-v1', direct_sc)[:32]}"
+            existing = self.store.get_track(sc_id)
+            if existing:
+                return [{**existing, "recently_played": existing["id"] in recently}]
+            if self.allow_live_network:
+                meta = await asyncio.to_thread(self._verify_soundcloud_oembed_sync, direct_sc)
+                if meta:
+                    with self.store.transaction():
+                        saved = self.store.upsert_track(
+                            track_id=sc_id,
+                            source=TrackSource.SOUNDCLOUD,
+                            artist=meta["artist"],
+                            title=meta["title"],
+                            seconds=meta["seconds"],
+                            url=meta["url"],
+                            tags=["soundcloud"],
+                            added_by=actor,
+                        )
+                    if saved:
+                        return [{**saved, "recently_played": saved["id"] in recently}]
+            return []
+
+        # 1. Local catalog matches (shared station catalog across all sources)
         results: list[dict] = []
         seen_ids: set[str] = set()
         src_filter = None if source in ("all", "catalog") else source
-        for tr in self.store.list_tracks(query=q, source=src_filter, limit=lim):
+        unplayed_by_src: dict[str, int] = {}
+        for tr in self.store.list_tracks(query=q, source=src_filter, limit=min(lim * 2, 40)):
             if tr["id"] not in seen_ids:
                 seen_ids.add(tr["id"])
                 results.append(dict(tr))
+                if tr["id"] not in recently:
+                    unplayed_by_src[tr["source"]] = unplayed_by_src.get(tr["source"], 0) + 1
 
-        # 2. Live Apple Music / iTunes catalog search when explicitly requested
-        if source == "apple_music" and len(results) < lim:
-            itunes_hits = await asyncio.to_thread(self._discover_itunes_sync, q, lim - len(results), "US")
-            with self.store.transaction():
-                for item in itunes_hits:
-                    sid = item.get("apple_song")
-                    if not sid:
-                        continue
-                    try:
-                        saved = self.store.upsert_track(
-                            track_id=f"apple:{sid}",
-                            source=TrackSource.APPLE_MUSIC,
-                            artist=item["artist"],
-                            title=item["title"],
-                            seconds=int(item["seconds"]),
-                            url=item.get("url") or f"https://music.apple.com/us/song/{sid}",
-                            tags=["apple-music"],
-                            added_by=actor,
-                        )
-                    except ValueError:
-                        continue
-                    if saved and saved["id"] not in seen_ids:
-                        seen_ids.add(saved["id"])
-                        results.append(dict(saved))
+        now = time.time()
+        norm_q = normalize_text(q)
+        safe_cc = _safe_country(country)
 
-        # 3. Live YouTube search when requested and catalog doesn't fill limit
-        if allow_live_youtube and source in ("all", "youtube") and len(results) < lim and self.yt_dlp:
-            cache_key = f"{normalize_text(q)}:{lim}"
-            now = time.time()
+        # 2. Fetch live providers concurrently so source="all" truly mixes Spotify + Apple Music + YouTube
+        # even when the catalog already contains >= lim rows from a single source (e.g. YouTube)!
+        want_spotify = self.allow_live_network and (
+            (source == "spotify" and unplayed_by_src.get("spotify", 0) < lim)
+            or (source == "all" and unplayed_by_src.get("spotify", 0) == 0)
+        )
+        want_apple = self.allow_live_network and (
+            (source == "apple_music" and unplayed_by_src.get("apple_music", 0) < lim)
+            or (source == "all" and unplayed_by_src.get("apple_music", 0) == 0)
+        )
+        want_yt = allow_live_youtube and self.allow_youtube and bool(self.yt_dlp) and (
+            (source == "youtube" and unplayed_by_src.get("youtube", 0) < lim)
+            or (source == "all" and unplayed_by_src.get("youtube", 0) == 0)
+        )
+
+        async def _fetch_sp() -> list[dict]:
+            sp_key = f"sp:{safe_cc}:{norm_q}:{lim}"
+            self._prune_cache(self._spotify_cache, YOUTUBE_CACHE_TTL, now)
+            cached_sp = self._spotify_cache.get(sp_key)
+            if cached_sp and now - cached_sp[0] <= YOUTUBE_CACHE_TTL:
+                return [dict(c) for c in cached_sp[1]]
+            cands = await asyncio.to_thread(self._search_spotify_api_sync, q, lim, safe_cc)
+            if cands:
+                self._spotify_cache[sp_key] = (now, [dict(c) for c in cands])
+            return cands
+
+        async def _fetch_ap() -> list[dict]:
+            ap_key = f"ap:{safe_cc}:{norm_q}:{lim}"
+            self._prune_cache(self._apple_cache, YOUTUBE_CACHE_TTL, now)
+            cached_ap = self._apple_cache.get(ap_key)
+            if cached_ap and now - cached_ap[0] <= YOUTUBE_CACHE_TTL:
+                return [dict(c) for c in cached_ap[1]]
+            cands = await asyncio.to_thread(self._discover_itunes_sync, q, lim, safe_cc)
+            if cands:
+                self._apple_cache[ap_key] = (now, [dict(c) for c in cands])
+            return cands
+
+        async def _fetch_yt() -> list[dict]:
+            cache_key = f"{norm_q}:{lim}"
             self._prune_cache(self._yt_cache, YOUTUBE_CACHE_TTL, now)
             cached = self._yt_cache.get(cache_key)
             if cached and now - cached[0] <= YOUTUBE_CACHE_TTL:
-                yt_candidates = [dict(c) for c in cached[1]]
-            else:
-                yt_candidates = await asyncio.to_thread(self._fetch_youtube_candidates_sync, q, lim)
-                if yt_candidates:
-                    self._yt_cache[cache_key] = (now, [dict(c) for c in yt_candidates])
-            committed = self._commit_youtube_candidates(yt_candidates, actor)
-            for tr in committed:
-                if tr["id"] not in seen_ids:
-                    seen_ids.add(tr["id"])
-                    results.append(dict(tr))
+                return [dict(c) for c in cached[1]]
+            cands = await asyncio.to_thread(self._fetch_youtube_candidates_sync, q, lim)
+            if cands:
+                self._yt_cache[cache_key] = (now, [dict(c) for c in cands])
+            return cands
 
-        # Mark per-channel recently_played and sort unplayed first
-        out = [{**tr, "recently_played": tr["id"] in recently} for tr in results]
-        out.sort(key=lambda tr: (bool(tr["recently_played"]),))
-        return out[:lim]
+        fetch_plan: list[tuple[str, object]] = []
+        if want_spotify:
+            fetch_plan.append(("spotify", _fetch_sp()))
+        if want_apple:
+            fetch_plan.append(("apple_music", _fetch_ap()))
+        if want_yt:
+            fetch_plan.append(("youtube", _fetch_yt()))
+
+        if fetch_plan:
+            fetched = await asyncio.gather(*(coro for _, coro in fetch_plan))
+            for (kind, _), cands in zip(fetch_plan, fetched):
+                if not cands:
+                    continue
+                if kind == "spotify":
+                    committed = self._commit_spotify_candidates(cands, actor)
+                elif kind == "apple_music":
+                    committed = self._commit_apple_candidates(cands, actor)
+                else:
+                    committed = self._commit_youtube_candidates(cands, actor)
+                for tr in committed:
+                    if tr["id"] not in seen_ids:
+                        seen_ids.add(tr["id"])
+                        results.append(dict(tr))
+
+        # Group by source and round-robin interleave unplayed first, then recently_played,
+        # so source="all" always delivers genuine multi-source variety instead of one provider monopolizing!
+        annotated = [{**tr, "recently_played": tr["id"] in recently} for tr in results]
+        if source == "all":
+            preferred_order = ("spotify", "apple_music", "youtube", "soundcloud", "vault", "local")
+
+            def _interleave(items: list[dict]) -> list[dict]:
+                buckets: dict[str, list[dict]] = {}
+                for it in items:
+                    buckets.setdefault(it["source"], []).append(it)
+                keys = [k for k in preferred_order if k in buckets] + [k for k in buckets if k not in preferred_order]
+                merged: list[dict] = []
+                if not keys:
+                    return merged
+                max_len = max(len(buckets[k]) for k in keys)
+                for i in range(max_len):
+                    for k in keys:
+                        if i < len(buckets[k]):
+                            merged.append(buckets[k][i])
+                return merged
+
+            unplayed = [tr for tr in annotated if not tr["recently_played"]]
+            played = [tr for tr in annotated if tr["recently_played"]]
+            out = _interleave(unplayed) + _interleave(played)
+            return out[:lim]
+
+        annotated.sort(key=lambda tr: (bool(tr["recently_played"]),))
+        return annotated[:lim]
 
     def _discover_itunes_sync(self, query: str, limit: int, country: str) -> list[dict]:
         params = urllib.parse.urlencode({
             "term": query,
             "media": "music",
             "entity": "song",
-            "country": country[:2].upper() if country else "US",
+            "country": _safe_country(country),
             "limit": max(1, min(limit, 12)),
         })
         data = _http_get_json_sync(f"https://itunes.apple.com/search?{params}", timeout=5.0)
@@ -499,9 +897,9 @@ class TrackSearcher:
                 clean_title = plain(title, 180)
             except ValueError:
                 continue
-            sec = int(round(int(millis) / 1000.0)) if isinstance(millis, (int, float)) and millis > 0 else 210
+            sec = _safe_millis_to_seconds(millis)
             raw_tid = item.get("trackId")
-            apple_sid = str(raw_tid) if isinstance(raw_tid, int) and APPLE_SONG_RE.fullmatch(str(raw_tid)) else None
+            apple_sid = str(raw_tid) if isinstance(raw_tid, int) and not isinstance(raw_tid, bool) and APPLE_SONG_RE.fullmatch(str(raw_tid)) else None
             out.append({
                 "id": None,
                 "video": None,
@@ -510,7 +908,7 @@ class TrackSearcher:
                 "provider": "itunes",
                 "artist": clean_artist,
                 "title": clean_title,
-                "seconds": max(30, min(sec, 1200)),
+                "seconds": sec,
                 "channel": "",
                 "url": f"https://music.apple.com/us/song/{apple_sid}" if apple_sid else "",
                 "store": "Apple Music" if apple_sid else "iTunes",
@@ -525,6 +923,7 @@ class TrackSearcher:
             return []
         lim = max(1, min(int(limit), 12))
         now = time.time()
+        safe_cc = _safe_country(country)
         self._prune_cache(self._discover_cache, DISCOVER_CACHE_TTL, now)
 
         direct_vid = video_id(q)
@@ -564,7 +963,96 @@ class TrackSearcher:
                     if is_explicit_yt_url:
                         return []
 
-        cache_key = f"{country.upper()}:{normalize_text(q)}:{lim}"
+        direct_sp = spotify_track_uri(q)
+        if direct_sp:
+            existing = self.store.get_track(direct_sp)
+            if existing:
+                proj = public_track({**existing, "provider": "catalog", "store": "Spotify", "ref": existing["id"]})
+                return [proj] if proj else []
+            sp_key = f"spurl:{direct_sp}"
+            cached_sp = self._discover_cache.get(sp_key)
+            if cached_sp and now - cached_sp[0] <= DISCOVER_CACHE_TTL:
+                return [dict(item) for item in cached_sp[1]]
+            meta = await asyncio.to_thread(self._verify_spotify_oembed_sync, direct_sp)
+            out_sp: list[dict] = []
+            if meta:
+                proj = public_track({
+                    "id": meta["id"],
+                    "source": TrackSource.SPOTIFY.value,
+                    "provider": "spotify",
+                    "artist": meta["artist"],
+                    "title": meta["title"],
+                    "seconds": meta["seconds"],
+                    "url": meta["url"],
+                    "store": "Spotify",
+                    "ref": meta["id"],
+                })
+                if proj:
+                    out_sp.append(proj)
+            self._discover_cache[sp_key] = (now, [dict(item) for item in out_sp])
+            return out_sp
+
+        direct_ap = apple_song_id(q)
+        if direct_ap:
+            existing = self.store.get_track(f"apple:{direct_ap}")
+            if existing:
+                proj = public_track({**existing, "provider": "catalog", "store": "Apple Music", "ref": existing["id"]})
+                return [proj] if proj else []
+            ap_key = f"apurl:{safe_cc}:{direct_ap}"
+            cached_ap = self._discover_cache.get(ap_key)
+            if cached_ap and now - cached_ap[0] <= DISCOVER_CACHE_TTL:
+                return [dict(item) for item in cached_ap[1]]
+            meta = await asyncio.to_thread(self._verify_apple_lookup_sync, direct_ap, safe_cc)
+            out_ap: list[dict] = []
+            if meta:
+                proj = public_track({
+                    "id": meta["id"],
+                    "apple_song": direct_ap,
+                    "source": TrackSource.APPLE_MUSIC.value,
+                    "provider": "apple_music",
+                    "artist": meta["artist"],
+                    "title": meta["title"],
+                    "seconds": meta["seconds"],
+                    "url": meta["url"],
+                    "store": "Apple Music",
+                    "ref": meta["url"],
+                })
+                if proj:
+                    out_ap.append(proj)
+            self._discover_cache[ap_key] = (now, [dict(item) for item in out_ap])
+            return out_ap
+
+        direct_sc = soundcloud_track_url(q)
+        if direct_sc:
+            sc_id = f"sc:{identity('radio-sc-v1', direct_sc)[:32]}"
+            existing = self.store.get_track(sc_id)
+            if existing:
+                proj = public_track({**existing, "provider": "catalog", "store": "SoundCloud", "ref": existing["id"]})
+                return [proj] if proj else []
+            sc_key = f"scurl:{sc_id}"
+            cached_sc = self._discover_cache.get(sc_key)
+            if cached_sc and now - cached_sc[0] <= DISCOVER_CACHE_TTL:
+                return [dict(item) for item in cached_sc[1]]
+            meta = await asyncio.to_thread(self._verify_soundcloud_oembed_sync, direct_sc)
+            out_sc: list[dict] = []
+            if meta:
+                proj = public_track({
+                    "id": sc_id,
+                    "source": TrackSource.SOUNDCLOUD.value,
+                    "provider": "soundcloud",
+                    "artist": meta["artist"],
+                    "title": meta["title"],
+                    "seconds": meta["seconds"],
+                    "url": meta["url"],
+                    "store": "SoundCloud",
+                    "ref": meta["url"],
+                })
+                if proj:
+                    out_sc.append(proj)
+            self._discover_cache[sc_key] = (now, [dict(item) for item in out_sc])
+            return out_sc
+
+        cache_key = f"{safe_cc}:{normalize_text(q)}:{lim}"
         cached = self._discover_cache.get(cache_key)
         if cached and now - cached[0] <= DISCOVER_CACHE_TTL:
             return [dict(item) for item in cached[1]]
@@ -580,7 +1068,7 @@ class TrackSearcher:
                     results.append(proj)
 
         if len(results) < lim:
-            itunes = await asyncio.to_thread(self._discover_itunes_sync, q, lim - len(results), country)
+            itunes = await asyncio.to_thread(self._discover_itunes_sync, q, lim - len(results), safe_cc)
             for item in itunes:
                 k = normalize_text(f"{item['artist']} {item['title']}")
                 if k not in seen_keys:

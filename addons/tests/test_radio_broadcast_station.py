@@ -44,7 +44,17 @@ from air import AirEngine, LocalPlayback
 from external_intake import AgentAuthenticator
 from hub import BroadcastHub
 import human_bridge
-from models import LiveConfig, PlaybackMode, SignalKind, Spot, TrackSource, apple_song_id
+from models import (
+    LiveConfig,
+    PlaybackMode,
+    SegmentKind,
+    SegmentStatus,
+    SignalKind,
+    Spot,
+    TrackSource,
+    apple_song_id,
+    soundcloud_track_url,
+)
 from search import TrackSearcher
 from spotify_bridge import Soloist, SpotifySync
 from store import RadioStore
@@ -701,6 +711,549 @@ class BroadcastStationCoreTests(unittest.IsolatedAsyncioTestCase):
         raw_status = self.hub.db.execute("SELECT status FROM human_requests WHERE ticket=?", (exp_ticket,)).fetchone()[0]
         self.assertEqual(raw_status, "pending")
 
+    async def test_multi_source_live_search_interleaving_vault_tracks_and_host_spotify_sync(self):
+        # 1. SoundCloud canonical URL validation rejects reserved/malformed URLs
+        self.assertEqual(
+            soundcloud_track_url("https://soundcloud.com/artist-one/late-night-mix?utm=1"),
+            "https://soundcloud.com/artist-one/late-night-mix",
+        )
+        self.assertIsNone(soundcloud_track_url("https://soundcloud.com/discover/sets"))
+        self.assertIsNone(soundcloud_track_url("http://soundcloud.com/artist-one/late-night-mix"))
+
+        # 2. Online TrackSearcher verifies direct Spotify / Apple / SoundCloud URLs via zero-auth oEmbed/Lookup
+        #    and interleaves Spotify + Apple Music + YouTube on source="all"!
+        sp_creds = self.data_dir / "spotify-creds.json"
+        sp_creds.write_text(json.dumps({"client_id": "cid", "client_secret": "csec"}), encoding="utf-8")
+        os.chmod(sp_creds, 0o600)
+        online_search = TrackSearcher(
+            self.store,
+            allow_youtube=True,
+            allow_live_network=True,
+            spotify_credentials_file=sp_creds,
+        )
+        online_search.yt_dlp = "/usr/bin/true"  # stubbed below
+
+        with (
+            patch.object(online_search, "_verify_spotify_oembed_sync", return_value={
+                "id": "spotify:track:4cOdK2wGLETKBW3PvgPWqT",
+                "artist": "Rick Astley",
+                "title": "Never Gonna Give You Up",
+                "seconds": 213,
+                "url": "https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT",
+            }),
+            patch.object(online_search, "_verify_apple_lookup_sync", return_value={
+                "id": "apple:1440857781",
+                "artist": "Ryuichi Sakamoto",
+                "title": "Energy Flow",
+                "seconds": 270,
+                "url": "https://music.apple.com/us/song/1440857781",
+            }),
+            patch.object(online_search, "_verify_soundcloud_oembed_sync", return_value={
+                "artist": "Lofi Artist",
+                "title": "Midnight Tape",
+                "seconds": 195,
+                "url": "https://soundcloud.com/lofi-artist/midnight-tape",
+            }),
+        ):
+            r_sp = await online_search.search("https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT", actor="host-a")
+            self.assertEqual(r_sp[0]["source"], TrackSource.SPOTIFY)
+            r_ap = await online_search.search("https://music.apple.com/us/song/1440857781", actor="host-a")
+            self.assertEqual(r_ap[0]["source"], TrackSource.APPLE_MUSIC)
+            r_sc = await online_search.search("https://soundcloud.com/lofi-artist/midnight-tape", actor="host-a")
+            self.assertEqual(r_sc[0]["source"], TrackSource.SOUNDCLOUD)
+
+        # Interleaved round-robin mix on source="all" across Spotify + Apple Music + YouTube
+        with (
+            patch.object(online_search, "_search_spotify_api_sync", return_value=[{
+                "id": "spotify:track:1111111111111111111111",
+                "artist": "Tatsuro Yamashita",
+                "title": "Sparkle",
+                "seconds": 254,
+                "url": "https://open.spotify.com/track/1111111111111111111111",
+            }]),
+            patch.object(online_search, "_discover_itunes_sync", return_value=[{
+                "apple_song": "999000111",
+                "artist": "Anri",
+                "title": "Remember Summer Days",
+                "seconds": 295,
+                "url": "https://music.apple.com/us/song/999000111",
+            }]),
+            patch.object(online_search, "_fetch_youtube_candidates_sync", return_value=[{
+                "id": "abcDEF12345",
+                "artist": "Miki Matsubara",
+                "title": "Stay With Me",
+                "seconds": 312,
+                "channel": "Official Topic",
+            }]),
+        ):
+            mixed = await online_search.search("city pop 80s", source="all", limit=6, actor="host-a")
+            sources = [tr["source"] for tr in mixed]
+            self.assertIn(TrackSource.SPOTIFY, sources)
+            self.assertIn(TrackSource.APPLE_MUSIC, sources)
+            self.assertIn(TrackSource.YOUTUBE, sources)
+
+        # 3. Vault audio generated/registered is mirrored to catalog and playable via radio_play
+        audio_sample = self.media_dir / "bed.mp3"
+        audio_sample.write_bytes(b"ID3VAULT_TRACK_AUDIO_BYTES" * 16)
+        os.chmod(audio_sample, 0o600)
+        reg_aud = await self._keeper("host-a", "radio_media", {
+            "action": "register",
+            "title": "Station Lo-Fi Bed",
+            "artist": "House Producer",
+            "file_path": str(audio_sample),
+            "duration": 18,
+        })
+        self.assertFalse(reg_aud.get("isError"))
+        mirrored_track = reg_aud["structuredContent"]["track"]
+        self.assertEqual(mirrored_track["source"], "vault")
+        self.assertTrue(mirrored_track["id"].startswith("vault:"))
+        self.assertTrue(mirrored_track["audio_url"].startswith("/media/"))
+
+        play_v = await self._keeper("host-a", "radio_play", {
+            "channel": "main", "track_id": mirrored_track["id"],
+        })
+        self.assertFalse(play_v.get("isError"))
+
+        # 4. Host-side AirEngine + LocalPlayback automatically syncs (with seg:<id> key) and stops SpotifySync on local_channel
+        fake_sp = FakeSpotify(self.root / "auto-soloist")
+        local_sp = LocalPlayback(enabled=False, spotify_sync=fake_sp)
+        air_sp = AirEngine(
+            self.store, self.config, self.voice,
+            local_playback=local_sp, local_channel="cinema", clock=lambda: self.now,
+        )
+        sp_track = self.store.get_track("spotify:track:4cOdK2wGLETKBW3PvgPWqT")
+        assert sp_track is not None
+        seg = self.store.enqueue_segment(
+            channel="cinema", kind=SegmentKind.TRACK, duration=200.0, speaker="host-b",
+            speaker_name="DJ Beta", title="Spotify Live", track_id=sp_track["id"], now=self.now,
+        )
+        await air_sp.tick(self.now)
+        self.assertEqual(fake_sp.synced, [(f"seg:{seg['id']}", "spotify:track:4cOdK2wGLETKBW3PvgPWqT")])
+        await air_sp.shutdown()
+        self.assertGreaterEqual(fake_sp.stopped, 1)
+
+    async def test_multi_source_review_regressions_security_seeding_and_interleaving(self):
+        from io import BytesIO
+        import urllib.error
+        import search as search_mod
+
+        # P0-1: _NoRedirectHandler rejects 3xx redirects (never leaks Authorization headers)
+        handler = search_mod._NoRedirectHandler()
+        self.assertIsNone(handler.redirect_request(None, None, 302, "Found", {}, "http://127.0.0.1/steal"))
+
+        # P1-6: seed_library_bytes classifies 10-digit AND 11-digit apple_song as APPLE_MUSIC (never YOUTUBE!)
+        seeded = self.store.seed_library_bytes(json.dumps([
+            {"apple_song": "1440857781", "artist": "Ten Digit", "title": "Apple 10", "seconds": 200},
+            {"apple_song": "12345678901", "artist": "Eleven Digit", "title": "Apple 11", "seconds": 210},
+            {"spotify_uri": "spotify:track:7GhIk7Il098yCjg4BQjzvb", "artist": "Sp", "title": "Sp Track", "seconds": 190},
+            {"soundcloud_url": "https://soundcloud.com/MixedCase/TrackName", "artist": "SC", "title": "SC Track", "seconds": 180},
+        ]).encode("utf-8"))
+        self.assertEqual(seeded, 4)
+        t10 = self.store.get_track("apple:1440857781")
+        t11 = self.store.get_track("apple:12345678901")
+        self.assertIsNotNone(t10)
+        self.assertIsNotNone(t11)
+        self.assertEqual(t10["source"], TrackSource.APPLE_MUSIC)
+        self.assertEqual(t11["source"], TrackSource.APPLE_MUSIC)
+        self.assertIsNone(self.store.get_track("12345678901"))
+        # P3-2: SoundCloud URLs are canonicalized to lowercase for dedup
+        self.assertEqual(
+            soundcloud_track_url("https://soundcloud.com/MixedCase/TrackName"),
+            "https://soundcloud.com/mixedcase/trackname",
+        )
+        self.assertIsNone(soundcloud_track_url("https://soundcloud.com/artist/popular-tracks"))
+
+        # P1-4: source="all" STILL mixes live Spotify + Apple Music even when catalog already has >= limit YouTube rows!
+        for idx in range(8):
+            self.store.upsert_track(
+                track_id=f"ytJazz0000{idx}",
+                source=TrackSource.YOUTUBE,
+                artist=f"YT Jazz {idx}",
+                title=f"Midnight Jazz {idx}",
+                seconds=210,
+                added_by="seed",
+            )
+        online = TrackSearcher(self.store, allow_youtube=False, allow_live_network=True)
+        with (
+            patch.object(online, "_search_spotify_api_sync", return_value=[{
+                "id": "spotify:track:2222222222222222222222",
+                "artist": "Bill Evans",
+                "title": "Midnight Jazz Live",
+                "seconds": 240,
+                "url": "https://open.spotify.com/track/2222222222222222222222",
+            }]),
+            patch.object(online, "_discover_itunes_sync", return_value=[{
+                "apple_song": "555666777",
+                "artist": "Chet Baker",
+                "title": "Midnight Jazz Ballad",
+                "seconds": 230,
+                "url": "https://music.apple.com/us/song/555666777",
+            }]),
+        ):
+            mixed = await online.search("Midnight Jazz", source="all", limit=6, actor="host-a")
+            srcs = {tr["source"] for tr in mixed}
+            self.assertIn(TrackSource.SPOTIFY, srcs)
+            self.assertIn(TrackSource.APPLE_MUSIC, srcs)
+            self.assertIn(TrackSource.YOUTUBE, srcs)
+
+        # P2-3: Spotify token handles expires_in=None without crashing AND invalidates cached token on HTTP 401
+        creds_path = self.data_dir / "spotify-creds.json"
+        creds_path.write_text(json.dumps({"client_id": "cid", "client_secret": "csec"}), encoding="utf-8")
+        os.chmod(creds_path, 0o600)
+        sp_search = TrackSearcher(self.store, allow_youtube=False, allow_live_network=True, spotify_credentials_file=creds_path)
+
+        class _FakeResp:
+            status = 200
+            def __init__(self, payload: bytes):
+                self._payload = payload
+            def read(self, n=-1):
+                return self._payload[:n] if n > 0 else self._payload
+            def __enter__(self):
+                return self
+            def __exit__(self, *a):
+                return False
+
+        with patch.object(search_mod._NO_REDIRECT_OPENER, "open", return_value=_FakeResp(
+            json.dumps({"access_token": "tok-123", "expires_in": None}).encode("utf-8")
+        )):
+            tok = sp_search._spotify_access_token_sync()
+            self.assertEqual(tok, "tok-123")
+            self.assertIsNotNone(sp_search._spotify_token)
+
+        err_401 = urllib.error.HTTPError("https://api.spotify.com/v1/search", 401, "Unauthorized", {}, BytesIO(b""))
+        try:
+            with patch.object(search_mod._NO_REDIRECT_OPENER, "open", side_effect=err_401):
+                self.assertEqual(sp_search._search_spotify_api_sync("jazz", 4), [])
+                self.assertIsNone(sp_search._spotify_token)
+        finally:
+            err_401.close()
+
+        # P2-4: _verify_apple_lookup_sync rejects album collectionId mismatch (trackId != requested id)
+        with patch.object(search_mod, "_http_get_json_sync", return_value={
+            "results": [
+                {"wrapperType": "collection", "collectionId": 999999999, "artistName": "Album", "collectionName": "LP"},
+                {"wrapperType": "track", "trackId": 111111111, "artistName": "Artist", "trackName": "Track 1", "trackTimeMillis": 180000},
+            ]
+        }):
+            self.assertIsNone(sp_search._verify_apple_lookup_sync("999999999", "KR"))
+
+        # P2-5: _mirror_asset_to_catalog preserves existing verified track duration and artist
+        self.store.upsert_track(
+            track_id="spotify:track:3333333333333333333333",
+            source=TrackSource.SPOTIFY,
+            artist="Original Verified Artist",
+            title="Verified Song",
+            seconds=267,
+            added_by="host-a",
+        )
+        reg_sp = await self._keeper("host-a", "radio_media", {
+            "action": "register",
+            "title": "Verified Song\nSubtitle",
+            "url": "https://open.spotify.com/track/3333333333333333333333",
+        })
+        self.assertFalse(reg_sp.get("isError"))
+        tr_after = self.store.get_track("spotify:track:3333333333333333333333")
+        assert tr_after is not None
+        self.assertEqual(tr_after["seconds"], 267)
+        self.assertEqual(tr_after["artist"], "Original Verified Artist")
+
+    def test_executable_node_player_plays_all_six_sources(self):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node not installed")
+        player_js = (RADIO_DIR / "site" / "player.js").read_text(encoding="utf-8")
+        script = r"""
+const assert = require("assert");
+const vm = require("vm");
+
+function makeEl(id, tag = "div") {
+  const el = {
+    id, tagName: tag.toUpperCase(), hidden: true, _tc: "", src: "",
+    get textContent() { return this._tc; },
+    set textContent(v) { this._tc = String(v); if (this._tc === "") this.children = []; },
+    volume: 1, muted: false, paused: true, readyState: 1, duration: 180, currentTime: 0,
+    children: [], attrs: {}, listeners: {},
+    appendChild(child) { this.children.push(child); return child; },
+    removeAttribute(k) { delete this.attrs[k]; if (k === "src") this.src = ""; },
+    setAttribute(k, v) { this.attrs[k] = v; },
+    getAttribute(k) { return this.attrs[k]; },
+    addEventListener(ev, fn) { this.listeners[ev] = fn; },
+    removeEventListener(ev) { delete this.listeners[ev]; },
+    play() { this.paused = false; this.playCalls = (this.playCalls || 0) + 1; return Promise.resolve(); },
+    pause() { this.paused = true; this.pauseCalls = (this.pauseCalls || 0) + 1; },
+    load() {},
+    getContext() { return { clearRect() {}, fillRect() {}, fillStyle: "" }; },
+  };
+  return el;
+}
+
+const elements = {
+  "vu-meter": makeEl("vu-meter", "canvas"),
+  "vu-mode": makeEl("vu-mode"),
+  "vu-db": makeEl("vu-db"),
+  "yt-stage": makeEl("yt-stage"),
+  "yt-player": makeEl("yt-player"),
+  "spotify-stage": makeEl("spotify-stage"),
+  "spotify-player": makeEl("spotify-player"),
+  "embed-stage": makeEl("embed-stage"),
+  "direct-audio": makeEl("direct-audio", "audio"),
+  "vault-video": makeEl("vault-video", "video"),
+  "hear": makeEl("hear", "button"),
+};
+const fetches = [];
+const spCalls = [];
+const mkCalls = [];
+
+const sandbox = {
+  console,
+  performance: { now: () => 1000 },
+  URL,
+  fetch: async (url, opts) => {
+    fetches.push({ url, method: (opts && opts.method) || "GET", body: opts && opts.body });
+    if (url === "/apple-token") return { ok: true, json: async () => ({ token: "eyJtest.eyJtest.sig123456" }) };
+    return { ok: true, json: async () => ({ ok: true }) };
+  },
+  document: {
+    title: "Test FM",
+    _listeners: {},
+    addEventListener(ev, fn) { this._listeners[ev] = fn; },
+    removeEventListener(ev, fn) { if (this._listeners[ev] === fn) delete this._listeners[ev]; },
+    dispatch(ev) { const fn = this._listeners[ev]; if (fn) { delete this._listeners[ev]; fn(); } },
+    head: {
+      appendChild(tag) {
+        if (tag && tag.src && tag.src.includes("musickit.js")) {
+          // Simulate MusicKit JS v3 async initialization firing document 'musickitloaded' AFTER tag.onload!
+          if (typeof tag.onload === "function") tag.onload();
+          setTimeout(() => {
+            sandbox.window.MusicKit = {
+              async configure(cfg) {
+                mkCalls.push(["configure", cfg.developerToken]);
+                return {
+                  isAuthorized: false,
+                  volume: 1,
+                  async authorize() { this.isAuthorized = true; mkCalls.push(["authorize"]); },
+                  async setQueue(q) { mkCalls.push(["setQueue", q.song]); },
+                  async play() { mkCalls.push(["play"]); },
+                  async seekToTime(t) { mkCalls.push(["seek", t]); },
+                  stop() { mkCalls.push(["stop"]); },
+                };
+              },
+            };
+            sandbox.document.dispatch("musickitloaded");
+          }, 5);
+        }
+      },
+    },
+    getElementById: (id) => elements[id] || null,
+    createElement: (tag) => makeEl("", tag),
+  },
+  AbortController,
+  window: {
+    location: { origin: "http://127.0.0.1:19425" },
+    setTimeout: (fn, ms) => setTimeout(fn, ms),
+    clearTimeout: (id) => clearTimeout(id),
+    requestAnimationFrame: () => 1,
+    addEventListener: () => {},
+    AudioContext: function () {
+      this.state = "running";
+      this.currentTime = 0;
+      this.destination = {};
+      this.resume = () => Promise.resolve();
+      this.createGain = () => ({ gain: { value: 1, setValueAtTime() {} }, connect() {} });
+      this.createAnalyser = () => ({ fftSize: 256, smoothingTimeConstant: 0.65, connect() {}, getByteTimeDomainData() {} });
+      this.createMediaElementSource = () => ({ connect() {} });
+    },
+    SpotifyIframeApi: {
+      createController(mount, opts, cb) {
+        spCalls.push(["create", opts.uri]);
+        cb({
+          loadUri(u) { spCalls.push(["loadUri", u]); },
+          seek(s) { spCalls.push(["seek", s]); },
+          play() { spCalls.push(["play"]); },
+          pause() { spCalls.push(["pause"]); },
+          addListener() {},
+        });
+      },
+    },
+  },
+};
+sandbox.window.document = sandbox.document;
+sandbox.window.fetch = sandbox.fetch;
+sandbox.window.performance = sandbox.performance;
+vm.runInNewContext(PLAYER_JS, sandbox);
+
+(async () => {
+  const P = sandbox.window.RadioPlayer;
+  P.setCapabilities({ stage: true, apple_music: true, spotify_soloist: true, local_channel: "main" });
+  assert.strictEqual(P.toggleTune(), true);
+
+  // 1a. Spotify on host local_channel syncs Soloist WITHOUT double-playing browser iframe
+  P.sync({
+    state: "live",
+    channel: { id: "main" },
+    playing: {
+      id: "seg-sp-host", kind: "track", elapsed: 12,
+      track: { source: "spotify", spotify_id: "4cOdK2wGLETKBW3PvgPWqT", spotify_uri: "spotify:track:4cOdK2wGLETKBW3PvgPWqT" },
+    },
+  });
+  await new Promise((r) => setTimeout(r, 15));
+  assert.strictEqual(elements["spotify-stage"].hidden, false);
+  assert.ok(fetches.some((f) => f.url === "/spotify/sync"));
+  assert.strictEqual(spCalls.filter((c) => c[0] === "play").length, 0);
+
+  // 1b. Spotify on non-local channel plays via browser Spotify IFrame API without Soloist collision
+  P.sync({
+    state: "live",
+    channel: { id: "cinema" },
+    playing: {
+      id: "seg-sp-web", kind: "track", elapsed: 25,
+      track: { source: "spotify", spotify_id: "4cOdK2wGLETKBW3PvgPWqT", spotify_uri: "spotify:track:4cOdK2wGLETKBW3PvgPWqT" },
+    },
+  });
+  await new Promise((r) => setTimeout(r, 15));
+  assert.ok(spCalls.some((c) => c[0] === "create" && c[1] === "spotify:track:4cOdK2wGLETKBW3PvgPWqT"));
+  assert.ok(spCalls.some((c) => c[0] === "play"));
+
+  // 2. Apple Music track uses zero-auth official Embed before MusicKit authorization
+  P.sync({
+    state: "live",
+    channel: { id: "cinema" },
+    playing: {
+      id: "seg-am-1", kind: "track", elapsed: 10,
+      track: { source: "apple_music", apple_song: "1440857781" },
+    },
+  });
+  await new Promise((r) => setTimeout(r, 15));
+  assert.strictEqual(elements["spotify-stage"].hidden, true);
+  assert.strictEqual(elements["embed-stage"].hidden, false);
+  assert.strictEqual(elements["embed-stage"].children[0].src, "https://embed.music.apple.com/us/song/1440857781?autoplay=1");
+
+  // 3. Connect Apple Music waits for document 'musickitloaded' event, then plays via MusicKit JS v3 with offset seek
+  const ok = await P.connectAppleMusic();
+  assert.strictEqual(ok, true);
+  await new Promise((r) => setTimeout(r, 15));
+  assert.ok(mkCalls.some((c) => c[0] === "setQueue" && c[1] === "1440857781"));
+  assert.ok(mkCalls.some((c) => c[0] === "seek" && c[1] === 10));
+
+  // 4. SoundCloud track plays via official SoundCloud Widget iframe
+  P.sync({
+    state: "live",
+    channel: { id: "cinema" },
+    playing: {
+      id: "seg-sc", kind: "track", elapsed: 5,
+      track: { source: "soundcloud", soundcloud_url: "https://soundcloud.com/lofi-artist/midnight-tape" },
+    },
+  });
+  assert.strictEqual(elements["embed-stage"].hidden, false);
+  assert.ok(elements["embed-stage"].children[0].src.startsWith("https://w.soundcloud.com/player/?url="));
+
+  // 5. Local audio track waits for loadedmetadata when readyState === 0 and plays /track/local:...
+  elements["direct-audio"].readyState = 0;
+  elements["direct-audio"].paused = true;
+  P.sync({
+    state: "live",
+    channel: { id: "cinema" },
+    playing: {
+      id: "seg-loc", kind: "track", elapsed: 15,
+      track: { source: "local", audio_url: "/track/local:abcdef1234567890" },
+    },
+  });
+  assert.strictEqual(elements["embed-stage"].hidden, true);
+  assert.strictEqual(elements["direct-audio"].src, "/track/local:abcdef1234567890");
+  assert.ok(typeof elements["direct-audio"].listeners["loadedmetadata"] === "function");
+  elements["direct-audio"].readyState = 1;
+  elements["direct-audio"].listeners["loadedmetadata"]();
+  assert.strictEqual(elements["direct-audio"].currentTime, 15);
+  assert.strictEqual(elements["direct-audio"].paused, false);
+
+  // 6. Vault generated audio track plays via direct-audio <audio> element at /media/<sha256>
+  const hex64 = "a".repeat(64);
+  P.sync({
+    state: "live",
+    channel: { id: "cinema" },
+    playing: {
+      id: "seg-vault", kind: "track", elapsed: 3,
+      track: { source: "vault", audio_url: `/media/${hex64}` },
+    },
+  });
+  assert.strictEqual(elements["direct-audio"].src, `/media/${hex64}`);
+  assert.strictEqual(elements["direct-audio"].paused, false);
+})().catch((err) => { console.error(err); process.exit(1); });
+"""
+        proc = subprocess.run(
+            [node, "-e", f"const PLAYER_JS = {json.dumps(player_js)};\n" + script],
+            capture_output=True, text=True, timeout=10, check=False,
+        )
+        self.assertEqual(proc.returncode, 0, msg=f"Node player test failed:\n{proc.stdout}\n{proc.stderr}")
+
+        # P1-1 regression: app.js must register exactly ONE click listener on #apple-connect-btn across repeated /on-air polls!
+        app_js = (RADIO_DIR / "site" / "app.js").read_text(encoding="utf-8")
+        app_script = r"""
+const assert = require("assert");
+const vm = require("vm");
+const elems = {};
+function getEl(id) {
+  if (!elems[id]) {
+    elems[id] = {
+      id, hidden: false, disabled: false, textContent: "", value: "", src: "", alt: "",
+      style: {}, clickListeners: [],
+      classList: { toggle() {}, add() {}, remove() {} },
+      setAttribute() {}, getAttribute() { return ""; },
+      appendChild() {}, removeAttribute() {},
+      addEventListener(ev, fn) { if (ev === "click") this.clickListeners.push(fn); },
+    };
+  }
+  return elems[id];
+}
+let intervals = [];
+const sandbox = {
+  console, URL, URLSearchParams, AbortController,
+  Date,
+  fetch: async (url) => {
+    if (url.startsWith("/station")) {
+      return { ok: true, json: async () => ({
+        station: { name: "Test FM", motto: "Live" },
+        capabilities: { stage: true, apple_music: true, spotify_soloist: false, local_channel: null },
+        selected_channel: "main", channels: [{ id: "main", name: "Main", state: "live" }], schedule: [],
+      }) };
+    }
+    if (url.startsWith("/on-air")) {
+      return { ok: true, json: async () => ({ state: "live", channel: { id: "main" }, playing: null, stage: null, reactions: {} }) };
+    }
+    return { ok: true, json: async () => ({ items: [] }) };
+  },
+  document: {
+    title: "",
+    getElementById: getEl,
+    querySelectorAll: () => [],
+    createElement: () => getEl("tmp-" + Math.random()),
+  },
+  window: {
+    location: { href: "http://127.0.0.1:19425/", search: "" },
+    history: { replaceState() {} },
+    setInterval(fn) { intervals.push(fn); return intervals.length; },
+    setTimeout: () => 1, clearTimeout: () => {},
+    RadioPlayer: { setCapabilities() {}, sync() {}, stop() {}, toggleTune: () => true, connectAppleMusic: async () => true },
+  },
+};
+sandbox.window.document = sandbox.document;
+sandbox.window.fetch = sandbox.fetch;
+vm.runInNewContext(APP_JS, sandbox);
+(async () => {
+  await new Promise((r) => setTimeout(r, 20));
+  // Trigger multiple on-air polls (intervals[0] is refreshOnAir)
+  for (let i = 0; i < 5; i++) {
+    await intervals[0]();
+  }
+  assert.strictEqual(getEl("apple-connect-btn").clickListeners.length, 1);
+})().catch((err) => { console.error(err); process.exit(1); });
+"""
+        proc_app = subprocess.run(
+            [node, "-e", f"const APP_JS = {json.dumps(app_js)};\n" + app_script],
+            capture_output=True, text=True, timeout=10, check=False,
+        )
+        self.assertEqual(proc_app.returncode, 0, msg=f"Node app.js test failed:\n{proc_app.stdout}\n{proc_app.stderr}")
+
     def test_installer_broadcast_flags_and_radio_ctl_subcommands(self):
         installer = _load_script("install-radio.py")
         ctl = _load_script("radio-ctl.py")
@@ -738,6 +1291,20 @@ class BroadcastStationCoreTests(unittest.IsolatedAsyncioTestCase):
         solo_cli.write_text("#!/usr/bin/env python3\n", encoding="utf-8")
         os.chmod(solo_cli, 0o700)
 
+        sp_creds = self.data_dir / "spotify-creds.json"
+        sp_creds.write_text(json.dumps({"client_id": "cid", "client_secret": "csec"}), encoding="utf-8")
+        os.chmod(sp_creds, 0o600)
+
+        bad_sp_creds = self.data_dir / "bad-spotify.json"
+        bad_sp_creds.write_text(json.dumps({"client_id": "only-id"}), encoding="utf-8")
+        os.chmod(bad_sp_creds, 0o600)
+        bad_sp_args = installer.build_parser().parse_args([
+            "--base-path", str(ws), "--masc-port", "8935",
+            "--data-dir", str(self.data_dir), "--spotify-credentials-file", str(bad_sp_creds), "--dry-run",
+        ])
+        with self.assertRaises(ValueError):
+            installer.install_radio(bad_sp_args)
+
         args = installer.build_parser().parse_args([
             "--base-path", str(ws),
             "--masc-port", "8935",
@@ -745,6 +1312,7 @@ class BroadcastStationCoreTests(unittest.IsolatedAsyncioTestCase):
             "--media-dir", str(self.media_dir),
             "--runtime-tts",
             "--apple-music-token-file", str(apple_jwt),
+            "--spotify-credentials-file", str(sp_creds),
             "--spotify-soloist", str(soloist_dir),
             "--image-gen", str(gen_hook),
             "--agent-clients", str(clients_file),
@@ -758,7 +1326,7 @@ class BroadcastStationCoreTests(unittest.IsolatedAsyncioTestCase):
         cmd = manifest["command"]
         for expected in (
             "--media-dir", "--runtime-tts", "--apple-music-token-file",
-            "--spotify-soloist", "--image-gen", "--agent-clients",
+            "--spotify-credentials-file", "--spotify-soloist", "--image-gen", "--agent-clients",
         ):
             self.assertIn(expected, cmd)
         patch_doc = tomllib.loads(Path(res["patch_path"]).read_text(encoding="utf-8"))
@@ -1330,17 +1898,26 @@ async function main() {
   assert.strictEqual(ytLoads.length, 1);
   assert.strictEqual(ytLoads[0].videoId, "dQw4w9WgXcQ");
 
-  // Case 3: Non-YouTube track (Apple Music) + vault <video> + stage.show_video + stage.video -> MUST mute vault <video> and keep YouTube
+  // Case 3a: Metadata-only track (no playable segment deck) + vault <video> + stage.show_video + stage.video -> MUST mute vault <video> and keep YouTube
   const stopsBeforeCase3 = ytStopCalls;
   P.sync({
     state: "live",
-    playing: { id: "seg-am-1", kind: "track", elapsed: 3, track: { source: "apple_music", apple_song: "1440857781" } },
+    playing: { id: "seg-meta-1", kind: "track", elapsed: 3, track: { source: "local" } },
     stage: { id: "st-3", visual_kind: "video", visual_url: vUrl, show_video: true, video: "9bZkp7q19f0", elapsed: 4 },
   }, 0);
   await new Promise((r) => setTimeout(r, 25));
-  assert.strictEqual(vaultVideo.muted, true, "vault video must be muted on non-YT track + stage.video");
-  assert.strictEqual(ytStopCalls, stopsBeforeCase3, "keepYouTube must hold for non-YT track + stage.video");
+  assert.strictEqual(vaultVideo.muted, true, "vault video must be muted on metadata-only track + stage.video");
+  assert.strictEqual(ytStopCalls, stopsBeforeCase3, "keepYouTube must hold for metadata-only track + stage.video");
   assert.strictEqual(ytLoads[ytLoads.length - 1].videoId, "9bZkp7q19f0");
+
+  // Case 3b: Playable Apple Music track + vault <video> -> MUST mute vault <video> (Apple Music owns audio!)
+  P.sync({
+    state: "live",
+    playing: { id: "seg-am-1", kind: "track", elapsed: 3, track: { source: "apple_music", apple_song: "1440857781" } },
+    stage: { id: "st-3b", visual_kind: "video", visual_url: vUrl, elapsed: 4 },
+  }, 0);
+  await new Promise((r) => setTimeout(r, 25));
+  assert.strictEqual(vaultVideo.muted, true, "vault video must be muted while Apple Music track plays");
 
   // Case 4: Standalone vault <video> alone -> MUST remain unmuted
   P.sync({
@@ -1657,6 +2234,7 @@ class BroadcastStationHttpTests(unittest.IsolatedAsyncioTestCase):
         loc_hdrs = {"Host": "127.0.0.1:18999", "Origin": self.local_origin, "Content-Type": "application/json"}
         st_loc = await (await self.loc_client.get("/station", headers={"Host": "127.0.0.1:18999"})).json()
         self.assertTrue(st_loc["capabilities"]["spotify_soloist"])
+        self.assertEqual(st_loc["capabilities"]["local_channel"], "main")
 
         r_sp_loc = await self.loc_client.post(
             "/spotify/sync",
@@ -1665,6 +2243,15 @@ class BroadcastStationHttpTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(r_sp_loc.status, 200)
         self.assertEqual(self.spotify.synced, [("seg:1", "spotify:track:4cOdK2wGLETKBW3PvgPWqT")])
+
+        # P1-3: Cross-channel /spotify/stop does not kill LocalPlayback's active local_channel
+        self.air.local._bump_gen("main")
+        r_sp_other = await self.loc_client.post(
+            "/spotify/stop", headers=loc_hdrs, data=json.dumps({"channel": "cinema"})
+        )
+        self.assertEqual(r_sp_other.status, 200)
+        self.assertEqual((await r_sp_other.json()).get("reason"), "different_channel")
+        self.assertEqual(self.spotify.stopped, 0)
 
         r_sp_stop = await self.loc_client.post("/spotify/stop", headers=loc_hdrs, data="{}")
         self.assertEqual(r_sp_stop.status, 200)
@@ -1866,6 +2453,96 @@ class BroadcastStationHttpTests(unittest.IsolatedAsyncioTestCase):
                 break
         self.assertTrue(got_429, "/apple-token must enforce rate limiting")
 
+    async def test_local_track_and_vault_track_http_streaming_and_gating(self):
+        hdrs = {"Host": "radio.example.org"}
+        music_dir = self.root / "music"
+        music_dir.mkdir(mode=0o700)
+        mp3_bytes = b"ID3LOCAL_MUSIC_STREAM_PAYLOAD_" * 16
+        local_file = music_dir / "Artist - Local Song.mp3"
+        local_file.write_bytes(mp3_bytes)
+        os.chmod(local_file, 0o600)
+        self.search.music_dir = music_dir.resolve()
+        self.assertEqual(self.search.scan_local_music(), 1)
+        loc_track = self.store.list_tracks(source=TrackSource.LOCAL)[0]
+
+        # Not playing yet -> /track/{id} MUST return 404!
+        self.assertEqual((await self.pub_client.get(f"/track/{loc_track['id']}", headers=hdrs)).status, 404)
+
+        # Start playing on main -> /track/{id} serves 200 + RFC 7233 206 Range!
+        seg = self.store.enqueue_segment(
+            channel="main", kind=SegmentKind.TRACK, duration=120.0, speaker="host-a",
+            speaker_name="DJ Alpha", title="Artist - Local Song", track_id=loc_track["id"], now=self.now,
+        )
+        self.store.start_segment(seg["id"], self.now)
+
+        r_full = await self.pub_client.get(f"/track/{loc_track['id']}", headers=hdrs)
+        self.assertEqual(r_full.status, 200)
+        self.assertEqual(r_full.content_type, "audio/mpeg")
+        self.assertEqual(await r_full.read(), mp3_bytes)
+
+        r_range = await self.pub_client.get(f"/track/{loc_track['id']}", headers={**hdrs, "Range": "bytes=0-19"})
+        self.assertEqual(r_range.status, 206)
+        self.assertEqual(await r_range.read(), mp3_bytes[:20])
+
+        # Vault audio track playing on cinema -> /media/{asset_id} serves even without a stage cue!
+        v_asset = self.hub.vault.register_existing("operator", {
+            "title": "Vault Track", "file_path": str(local_file), "duration": 30,
+        }, allow_any_path=True)
+        v_track = self.store.upsert_track(
+            track_id=f"vault:{v_asset['asset_id']}", source=TrackSource.VAULT,
+            artist="Station", title="Vault Track", seconds=30,
+        )
+        self.assertEqual((await self.pub_client.get(f"/media/{v_asset['asset_id']}", headers=hdrs)).status, 404)
+        v_seg = self.store.enqueue_segment(
+            channel="cinema", kind=SegmentKind.TRACK, duration=30.0, speaker="host-b",
+            speaker_name="DJ Beta", title="Vault Track", track_id=v_track["id"], now=self.now,
+        )
+        self.store.start_segment(v_seg["id"], self.now)
+        r_vault = await self.pub_client.get(f"/media/{v_asset['asset_id']}", headers=hdrs)
+        self.assertEqual(r_vault.status, 200)
+        self.assertEqual(await r_vault.read(), mp3_bytes)
+
+        # P0-2: Large (> 256 KiB) Range: bytes=0- streams cleanly via 206 StreamResponse without OOM
+        big_bytes = b"A" * (300 * 1024)
+        big_file = music_dir / "Artist - Big Track.mp3"
+        big_file.write_bytes(big_bytes)
+        os.chmod(big_file, 0o600)
+        self.search.scan_local_music()
+        big_track = next(t for t in self.store.list_tracks(source=TrackSource.LOCAL) if t["title"] == "Big Track")
+        self.store.finish_segment(seg["id"], SegmentStatus.FINISHED, self.now)
+        big_seg = self.store.enqueue_segment(
+            channel="main", kind=SegmentKind.TRACK, duration=200.0, speaker="host-a",
+            speaker_name="DJ Alpha", title="Big Track", track_id=big_track["id"], now=self.now,
+        )
+        self.store.start_segment(big_seg["id"], self.now)
+        r_big = await self.pub_client.get(f"/track/{big_track['id']}", headers={**hdrs, "Range": "bytes=0-"})
+        self.assertEqual(r_big.status, 206)
+        self.assertEqual(r_big.headers.get("Content-Range"), f"bytes 0-{len(big_bytes) - 1}/{len(big_bytes)}")
+        self.assertEqual(await r_big.read(), big_bytes)
+
+        # P1-5: POST /request accepts >160-char Apple Music URL with ?i=<song_id> and direct YouTube URL
+        long_slug = "a-" * 90
+        long_apple_url = f"https://music.apple.com/kr/album/{long_slug}/1559667891?i=1559667895"
+        self.assertGreater(len(long_apple_url), 160)
+        r_req_ap = await self.pub_client.post(
+            "/request",
+            headers={**hdrs, "Origin": self.public_origin, "Content-Type": "application/json"},
+            data=json.dumps({"channel": "main", "listener": "Min", "query": long_apple_url}),
+        )
+        self.assertEqual(r_req_ap.status, 201)
+        self.assertEqual((await r_req_ap.json())["query"], "https://music.apple.com/us/song/1559667895")
+
+        r_req_yt = await self.pub_client.post(
+            "/request",
+            headers={**hdrs, "Origin": self.public_origin, "Content-Type": "application/json"},
+            data=json.dumps({"channel": "main", "listener": "Min", "query": "https://youtu.be/dQw4w9WgXcQ?si=abcdef123456"}),
+        )
+        self.assertEqual(r_req_yt.status, 201)
+        self.assertEqual((await r_req_yt.json())["query"], "dQw4w9WgXcQ")
+
+        # OFF AIR hides /track/{id} too
+        self.store.set_mode(PlaybackMode.OFF)
+        self.assertEqual((await self.pub_client.get(f"/track/{big_track['id']}", headers=hdrs)).status, 404)
 
 if __name__ == "__main__":
     unittest.main()

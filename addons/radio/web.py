@@ -32,10 +32,13 @@ from models import (
     PlaybackMode,
     ReactionKind,
     SignalKind,
+    TrackSource,
+    apple_song_id,
     plain,
     public_track,
     read_private_file,
     slug,
+    soundcloud_track_url,
     spotify_track_uri,
     video_id,
 )
@@ -47,15 +50,27 @@ LOG = logging.getLogger("radio.web")
 
 SITE_DIR = Path(__file__).resolve().parent / "site"
 VOICE_FILE_RE = re.compile(r"[A-Za-z0-9_-]{8,80}\.mp3")
+LOCAL_TRACK_ID_RE = re.compile(r"local:[A-Za-z0-9_-]{8,80}")
 RANGE_RE = re.compile(r"bytes=(\d{0,18})-(\d{0,18})")
 JWT_RE = re.compile(r"[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}")
 MAX_VOICE_BYTES = 16 * 1024 * 1024
 MEDIA_CHUNK_BYTES = 256 * 1024
 MEDIA_WRITE_TIMEOUT = 15.0
+MAX_LOCAL_TRACK_BYTES = 128 * 1024 * 1024
 MAX_JSON_BODY = 4096
 MAX_AGENT_BODY = 8192
 VOICE_CACHE_MAX = 16
 RATE_MAP_MAX = 4096
+
+LOCAL_TRACK_MIME = {
+    ".mp3": "audio/mpeg",
+    ".m4a": "audio/mp4",
+    ".flac": "audio/flac",
+    ".wav": "audio/wav",
+    ".ogg": "audio/ogg",
+    ".opus": "audio/opus",
+    ".aac": "audio/aac",
+}
 
 STATIC_FILES = {
     "/": ("index.html", "text/html; charset=utf-8"),
@@ -68,9 +83,10 @@ STATIC_FILES = {
 
 CSP = (
     "default-src 'self'; "
-    "script-src 'self' https://www.youtube.com https://s.ytimg.com; "
-    "frame-src https://www.youtube.com https://www.youtube-nocookie.com; "
-    "img-src 'self' data: https://i.ytimg.com; "
+    "script-src 'self' https://www.youtube.com https://s.ytimg.com "
+    "https://open.spotify.com/embed/iframe-api/v1 https://open.spotifycdn.com https://embed-cdn.spotifycdn.com; "
+    "frame-src https://www.youtube.com https://www.youtube-nocookie.com https://open.spotify.com https://embed.music.apple.com https://w.soundcloud.com; "
+    "img-src 'self' data: https://i.ytimg.com https://i.scdn.co https://*.mzstatic.com; "
     "media-src 'self' blob:; "
     "connect-src 'self'; "
     "style-src 'self'; "
@@ -81,11 +97,13 @@ CSP = (
 
 CSP_WITH_APPLE = (
     "default-src 'self'; "
-    "script-src 'self' https://www.youtube.com https://s.ytimg.com https://js-cdn.music.apple.com; "
-    "frame-src https://www.youtube.com https://www.youtube-nocookie.com https://*.music.apple.com; "
-    "img-src 'self' data: https://i.ytimg.com https://*.mzstatic.com; "
+    "script-src 'self' https://www.youtube.com https://s.ytimg.com "
+    "https://open.spotify.com/embed/iframe-api/v1 https://open.spotifycdn.com https://embed-cdn.spotifycdn.com "
+    "https://js-cdn.music.apple.com; "
+    "frame-src https://www.youtube.com https://www.youtube-nocookie.com https://open.spotify.com https://*.music.apple.com https://w.soundcloud.com; "
+    "img-src 'self' data: https://i.ytimg.com https://i.scdn.co https://*.mzstatic.com; "
     "media-src 'self' blob: https://*.apple.com https://*.mzstatic.com; "
-    "connect-src 'self' https://api.music.apple.com https://*.apple.com; "
+    "connect-src 'self' https://*.apple.com; "
     "style-src 'self'; "
     "object-src 'none'; "
     "base-uri 'none'; "
@@ -212,6 +230,60 @@ def _read_voice_safe(audio_dir: Path, name: str) -> tuple[tuple[int, int], bytes
     if len(data) > MAX_VOICE_BYTES:
         return None
     return (info.st_ino, info.st_mtime_ns), data
+
+
+def _read_local_track_slice_safe(
+    music_dir: Path,
+    local_path: str,
+    start: int | None = None,
+    end: int | None = None,
+    *,
+    expected_total: int | None = None,
+) -> tuple[int, str, bytes | None] | None:
+    """Safely stat and optionally read a bounded slice from an audio file confined inside music_dir."""
+    target = Path(local_path)
+    ext = target.suffix.lower()
+    mime = LOCAL_TRACK_MIME.get(ext)
+    if not mime or not target.is_absolute() or target.is_symlink():
+        return None
+    try:
+        root = music_dir.resolve(strict=True)
+        resolved = target.resolve(strict=True)
+        if not resolved.is_relative_to(root):
+            return None
+        rel = resolved.relative_to(root)
+        if not rel.parts:
+            return None
+        cur_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError:
+        return None
+    try:
+        for part in rel.parts[:-1]:
+            nxt_fd = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=cur_fd)
+            os.close(cur_fd)
+            cur_fd = nxt_fd
+        fd = os.open(rel.parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=cur_fd)
+    except OSError:
+        return None
+    finally:
+        os.close(cur_fd)
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or not (0 < info.st_size <= MAX_LOCAL_TRACK_BYTES):
+            return None
+        total = int(info.st_size)
+        if expected_total is not None and total != expected_total:
+            return None
+        if start is None or end is None:
+            return total, mime, None
+        if start < 0 or end < start or end >= total:
+            return None
+        expected_len = end - start + 1
+        stream.seek(start)
+        data = stream.read(expected_len)
+        if len(data) != expected_len:
+            return None
+        return total, mime, data
 
 
 def _read_static_safe(fname: str) -> bytes | None:
@@ -459,6 +531,7 @@ def build_app(
                 "stage": hub is not None,
                 "apple_music": apple_ready,
                 "spotify_soloist": spotify_active,
+                "local_channel": air.local_channel if spotify_active else None,
             },
             "selected_channel": selected.id,
             "channels": channels_out,
@@ -484,6 +557,84 @@ def build_app(
             "stage": _public_stage_cue(cid),
         })
 
+    async def _stream_ranged_file(
+        request: web.Request,
+        *,
+        total: int,
+        content_type: str,
+        extra_headers: dict[str, str],
+        read_slice,
+    ) -> web.StreamResponse:
+        """Serve full (200) or partial (206) bytes in bounded 256 KiB chunks.
+
+        Acquires media_sem only around each bounded disk read (never across network writes)
+        so slow clients cannot starve station media streaming and Range: bytes=0- never OOMs.
+        """
+        range_hdr = request.headers.get("Range")
+        if range_hdr:
+            parsed = _parse_range(range_hdr, total)
+            if parsed is None:
+                resp = web.Response(status=416)
+                resp.headers["Content-Range"] = f"bytes */{total}"
+                resp.headers.update(extra_headers)
+                return resp
+            start, end = parsed
+            status = 206
+            resp_headers = {
+                **extra_headers,
+                "Content-Range": f"bytes {start}-{end}/{total}",
+            }
+        else:
+            start, end = 0, total - 1
+            status = 200
+            resp_headers = dict(extra_headers)
+
+        length = end - start + 1
+        chunk_size = MEDIA_CHUNK_BYTES
+        if length <= chunk_size:
+            async with media_sem:
+                body = await asyncio.to_thread(read_slice, start, end)
+            if body is None or len(body) != length:
+                raise web.HTTPNotFound()
+            resp = web.Response(status=status, body=body, content_type=content_type)
+            resp.headers.update(resp_headers)
+            return resp
+
+        first_end = min(end, start + chunk_size - 1)
+        async with media_sem:
+            first = await asyncio.to_thread(read_slice, start, first_end)
+        if first is None or len(first) != (first_end - start + 1):
+            raise web.HTTPNotFound()
+
+        stream_resp = web.StreamResponse(status=status, headers={
+            "Content-Type": content_type,
+            "Content-Length": str(length),
+            **resp_headers,
+        })
+        _apply_security_headers(stream_resp, csp=effective_csp)
+        try:
+            await asyncio.wait_for(stream_resp.prepare(request), timeout=MEDIA_WRITE_TIMEOUT)
+            await asyncio.wait_for(stream_resp.write(first), timeout=MEDIA_WRITE_TIMEOUT)
+            pos = start + len(first)
+            while pos <= end:
+                chunk_end = min(end, pos + chunk_size - 1)
+                expected_chunk_len = chunk_end - pos + 1
+                async with media_sem:
+                    part = await asyncio.to_thread(read_slice, pos, chunk_end)
+                if part is None or len(part) != expected_chunk_len:
+                    stream_resp.force_close()
+                    if request.transport is not None:
+                        request.transport.close()
+                    return stream_resp
+                await asyncio.wait_for(stream_resp.write(part), timeout=MEDIA_WRITE_TIMEOUT)
+                pos += len(part)
+            await asyncio.wait_for(stream_resp.write_eof(), timeout=MEDIA_WRITE_TIMEOUT)
+        except (TimeoutError, ConnectionError, OSError):
+            stream_resp.force_close()
+            if request.transport is not None:
+                request.transport.close()
+        return stream_resp
+
     async def handle_media(request: web.Request) -> web.StreamResponse:
         if hub is None or store.mode() != PlaybackMode.LIVE:
             raise web.HTTPNotFound()
@@ -492,6 +643,12 @@ def build_app(
             raise web.HTTPNotFound()
         enabled_ids = {ch.id for ch in config.station.channels if ch.enabled}
         active_ids = hub.stage.active_asset_ids(enabled_ids, now=float(air.clock()))
+        for seg in store.playing_segments():
+            if seg["channel"] not in enabled_ids:
+                continue
+            tr = seg.get("track")
+            if tr and tr.get("source") == TrackSource.VAULT and isinstance(tr.get("id"), str):
+                active_ids.add(tr["id"].removeprefix("vault:"))
         if asset_id not in active_ids:
             raise web.HTTPNotFound()
         meta = hub.vault.lookup_file_meta(asset_id)
@@ -503,76 +660,50 @@ def build_app(
         extra_headers = {"Accept-Ranges": "bytes", "Cache-Control": "no-store"}
         if content_type == "image/svg+xml":
             extra_headers["Content-Security-Policy"] = SVG_SANDBOX_CSP
+        return await _stream_ranged_file(
+            request,
+            total=total,
+            content_type=content_type,
+            extra_headers=extra_headers,
+            read_slice=lambda s, e: hub.vault.verify_and_read_slice(filename, total, asset_id, s, e),
+        )
 
-        range_hdr = request.headers.get("Range")
-        if range_hdr:
-            parsed = _parse_range(range_hdr, total)
-            if parsed is None:
-                resp = web.Response(status=416)
-                resp.headers["Content-Range"] = f"bytes */{total}"
-                resp.headers.update(extra_headers)
-                return resp
-            start, end = parsed
-            status = 206
-            extra_headers["Content-Range"] = f"bytes {start}-{end}/{total}"
-        else:
-            start, end = 0, total - 1
-            status = 200
-
-        span = end - start + 1
-        chunk_size = MEDIA_CHUNK_BYTES
-        if span <= chunk_size:
-            async with media_sem:
-                body = await asyncio.to_thread(
-                    hub.vault.verify_and_read_slice, filename, total, asset_id, start, end
-                )
-            if body is None or len(body) != span:
-                raise web.HTTPNotFound()
-            resp = web.Response(status=status, body=body, content_type=content_type)
-            resp.headers.update(extra_headers)
-            return resp
-
-        # Stream BOTH 200 and large 206 Range responses in bounded chunks without holding
-        # media_sem across network writes so slow clients never starve disk reads or RAM.
-        first_end = min(end, start + chunk_size - 1)
-        expected_first = first_end - start + 1
-        async with media_sem:
-            first = await asyncio.to_thread(
-                hub.vault.verify_and_read_slice, filename, total, asset_id, start, first_end
-            )
-        if first is None or len(first) != expected_first:
+    async def handle_local_track(request: web.Request) -> web.StreamResponse:
+        if store.mode() != PlaybackMode.LIVE or search.music_dir is None:
             raise web.HTTPNotFound()
+        track_id = request.match_info.get("track_id", "")
+        if not LOCAL_TRACK_ID_RE.fullmatch(track_id):
+            raise web.HTTPNotFound()
+        enabled_ids = {ch.id for ch in config.station.channels if ch.enabled}
+        local_path: str | None = None
+        for seg in store.playing_segments():
+            if seg["channel"] not in enabled_ids:
+                continue
+            tr = seg.get("track")
+            if tr and tr.get("source") == TrackSource.LOCAL and tr.get("id") == track_id and tr.get("local_path"):
+                local_path = str(tr["local_path"])
+                break
+        if not local_path:
+            raise web.HTTPNotFound()
+        music_dir = search.music_dir
+        async with media_sem:
+            probed = await asyncio.to_thread(_read_local_track_slice_safe, music_dir, local_path)
+        if probed is None:
+            raise web.HTTPNotFound()
+        total, content_type, _ = probed
+        extra_headers = {"Accept-Ranges": "bytes", "Cache-Control": "no-store"}
 
-        stream_resp = web.StreamResponse(status=status, headers={
-            "Content-Type": content_type,
-            "Content-Length": str(span),
-            **extra_headers,
-        })
-        _apply_security_headers(stream_resp, csp=effective_csp)
-        try:
-            await asyncio.wait_for(stream_resp.prepare(request), timeout=MEDIA_WRITE_TIMEOUT)
-            await asyncio.wait_for(stream_resp.write(first), timeout=MEDIA_WRITE_TIMEOUT)
-            pos = start + len(first)
-            while pos <= end:
-                chunk_end = min(end, pos + chunk_size - 1)
-                expected_len = chunk_end - pos + 1
-                async with media_sem:
-                    part = await asyncio.to_thread(
-                        hub.vault.verify_and_read_slice, filename, total, asset_id, pos, chunk_end
-                    )
-                if part is None or len(part) != expected_len:
-                    stream_resp.force_close()
-                    if request.transport is not None:
-                        request.transport.close()
-                    return stream_resp
-                await asyncio.wait_for(stream_resp.write(part), timeout=MEDIA_WRITE_TIMEOUT)
-                pos += len(part)
-            await asyncio.wait_for(stream_resp.write_eof(), timeout=MEDIA_WRITE_TIMEOUT)
-        except (TimeoutError, ConnectionError):
-            stream_resp.force_close()
-            if request.transport is not None:
-                request.transport.close()
-        return stream_resp
+        def _read_local(s: int, e: int) -> bytes | None:
+            res = _read_local_track_slice_safe(music_dir, local_path, s, e, expected_total=total)
+            return res[2] if res is not None else None
+
+        return await _stream_ranged_file(
+            request,
+            total=total,
+            content_type=content_type,
+            extra_headers=extra_headers,
+            read_slice=_read_local,
+        )
 
     async def handle_apple_token(request: web.Request) -> web.Response:
         if apple_token_file is None or store.mode() != PlaybackMode.LIVE:
@@ -623,7 +754,12 @@ def build_app(
         if not spotify_active or spotify is None:
             raise web.HTTPNotFound()
         check_write_origin(request)
-        await read_json_body(request)
+        body = await read_json_body(request)
+        req_ch = body.get("channel")
+        if (isinstance(req_ch, str) and req_ch.strip()
+                and air.local.playing_channel == air.local_channel
+                and req_ch.strip() != air.local_channel):
+            return web.json_response({"stopped": False, "reason": "different_channel"})
         result = await asyncio.to_thread(spotify.stop)
         return web.json_response(result)
 
@@ -831,16 +967,32 @@ def build_app(
             track_id = verified_track["id"]
         else:
             track_id = None
-            vid = video_id(raw_video) if raw_video else None
-            q_clean = plain(raw_query, 160) if raw_query.strip() else ""
-            if vid and q_clean and vid not in q_clean:
-                query_text = plain(f"{q_clean[:144].strip()} ({vid})", 160)
-            elif vid:
-                query_text = vid
-            elif q_clean:
-                query_text = q_clean
+            raw_q = raw_query.strip()
+            if len(raw_q) > 1024:
+                raise ValueError("query is too long")
+            vid_from_hidden = video_id(raw_video) if raw_video else None
+            vid_from_query = video_id(raw_q) if raw_q else None
+            sp_uri = spotify_track_uri(raw_q) if raw_q else None
+            ap_id = apple_song_id(raw_q) if raw_q else None
+            sc_url = soundcloud_track_url(raw_q) if raw_q else None
+            if sp_uri:
+                query_text = sp_uri
+            elif ap_id:
+                query_text = f"https://music.apple.com/us/song/{ap_id}"
+            elif sc_url:
+                query_text = plain(sc_url, 240)
+            elif vid_from_hidden:
+                q_clean = plain(raw_q, 160) if raw_q and len(raw_q) <= 160 else ""
+                if q_clean and vid_from_hidden not in q_clean:
+                    query_text = plain(f"{q_clean[:144].strip()} ({vid_from_hidden})", 160)
+                else:
+                    query_text = vid_from_hidden
+            elif vid_from_query:
+                query_text = vid_from_query
+            elif raw_q:
+                query_text = plain(raw_q, 160)
             else:
-                raise ValueError("Provide a song query, verified track_id, or YouTube video")
+                raise ValueError("Provide a song query, verified track_id, or Spotify/Apple/YouTube/SoundCloud link")
 
         try:
             req_row = store.add_listener_request(
@@ -954,6 +1106,7 @@ def build_app(
     app.router.add_post("/request", handle_request)
     app.router.add_post("/react", handle_react)
     app.router.add_get("/voice/{name}", handle_voice)
+    app.router.add_get("/track/{track_id}", handle_local_track)
     app.router.add_get("/media/{asset_id}", handle_media)
     app.router.add_get("/apple-token", handle_apple_token)
     app.router.add_post("/spotify/sync", handle_spotify_sync)

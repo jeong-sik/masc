@@ -10,7 +10,7 @@
 
   const params = new URLSearchParams(window.location.search);
   let activeChannel = (params.get("ch") && SLUG_RE.test(params.get("ch"))) ? params.get("ch") : "";
-  let stationCapabilities = { stage: false, apple_music: false, spotify_soloist: false };
+  let stationCapabilities = { stage: false, apple_music: false, spotify_soloist: false, local_channel: null };
   let channelSeq = 0;
   let onAirSeq = 0;
   let stationSeq = 0;
@@ -79,13 +79,18 @@
     return resp.json();
   }
 
-  function stopSpotifyIfEnabled() {
+  function stopSpotifyIfEnabled(channelId) {
     if (!stationCapabilities.spotify_soloist) return;
+    const ch = typeof channelId === "string" ? channelId : activeChannel;
+    if (stationCapabilities.local_channel && ch && ch !== stationCapabilities.local_channel) {
+      return;
+    }
+    const payload = ch ? { channel: ch } : {};
     fetch("/spotify/stop", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       credentials: "same-origin",
-      body: "{}",
+      body: JSON.stringify(payload),
     }).catch(() => {});
   }
 
@@ -96,12 +101,14 @@
       if (host === "youtube.com" || host.endsWith(".youtube.com") || host === "youtu.be") return "Open on YouTube";
       if (host === "music.apple.com") return "Open in Apple Music";
       if (host === "open.spotify.com") return "Open in Spotify";
+      if (host === "soundcloud.com" || host === "www.soundcloud.com") return "Open on SoundCloud";
     } catch (_) {}
     return "Open link";
   }
 
   function switchChannel(chId) {
     if (chId === activeChannel) return;
+    const prevChannel = activeChannel;
     channelSeq += 1;
     onAirSeq += 1;
     stationSeq += 1;
@@ -122,7 +129,7 @@
     playlistNextBefore = null;
     lastShowsKey = "";
     if (window.RadioPlayer) window.RadioPlayer.stop();
-    stopSpotifyIfEnabled();
+    stopSpotifyIfEnabled(prevChannel);
     refreshAll();
   }
 
@@ -226,6 +233,14 @@
           const a = document.createElement("a");
           a.className = "ext-link";
           a.href = `https://www.youtube.com/watch?v=${tr.video}`;
+          a.target = "_blank";
+          a.rel = "noopener noreferrer";
+          a.textContent = item.title || `${tr.artist} - ${tr.title}`;
+          left.appendChild(a);
+        } else if (tr && safeHttpsUrl(tr.url)) {
+          const a = document.createElement("a");
+          a.className = "ext-link";
+          a.href = safeHttpsUrl(tr.url);
           a.target = "_blank";
           a.rel = "noopener noreferrer";
           a.textContent = item.title || `${tr.artist} - ${tr.title}`;
@@ -385,7 +400,19 @@
     const npText = $("np-text");
     if (data.state === "live" && data.playing) {
       const seg = data.playing;
-      const kindMap = { voice: seg.is_panel ? "PANEL" : "HOST", track: "MUSIC", spot: "SPOT" };
+      const srcLabelMap = {
+        youtube: "MUSIC · YOUTUBE",
+        spotify: "MUSIC · SPOTIFY",
+        apple_music: "MUSIC · APPLE",
+        soundcloud: "MUSIC · SOUNDCLOUD",
+        local: "MUSIC · LOCAL",
+        vault: "MUSIC · VAULT",
+      };
+      const kindMap = {
+        voice: seg.is_panel ? "PANEL" : "HOST",
+        track: (seg.track && srcLabelMap[seg.track.source]) || "MUSIC",
+        spot: "SPOT",
+      };
       $("np-kind").textContent = kindMap[seg.kind] || "LIVE";
       $("np-speaker").textContent = seg.speaker || "";
       $("np-title").textContent = seg.title || (seg.track ? `${seg.track.artist} - ${seg.track.title}` : "On Air");
@@ -504,7 +531,15 @@
           stage: Boolean(data.capabilities.stage),
           apple_music: Boolean(data.capabilities.apple_music),
           spotify_soloist: Boolean(data.capabilities.spotify_soloist),
+          local_channel: typeof data.capabilities.local_channel === "string" ? data.capabilities.local_channel : null,
         };
+        if (window.RadioPlayer && typeof window.RadioPlayer.setCapabilities === "function") {
+          window.RadioPlayer.setCapabilities(stationCapabilities);
+        }
+        const appleBtn = $("apple-connect-btn");
+        if (appleBtn) {
+          appleBtn.hidden = !stationCapabilities.apple_music;
+        }
       }
       $("station-motto").textContent = (data.station && data.station.motto) || "";
       if (!activeChannel && data.selected_channel) {
@@ -741,6 +776,22 @@
       submitBtn.disabled = false;
     }
   });
+
+  const appleBtn = $("apple-connect-btn");
+  if (appleBtn) {
+    appleBtn.addEventListener("click", async () => {
+      if (!window.RadioPlayer || typeof window.RadioPlayer.connectAppleMusic !== "function") return;
+      appleBtn.disabled = true;
+      try {
+        const ok = await window.RadioPlayer.connectAppleMusic();
+        appleBtn.textContent = ok ? "Apple Music Connected" : "Connect Apple Music";
+      } catch (_) {
+        appleBtn.textContent = "Apple Music Unavailable";
+      } finally {
+        appleBtn.disabled = false;
+      }
+    });
+  }
 
   const spotifyBtn = $("spotify-sync-btn");
   if (spotifyBtn) {

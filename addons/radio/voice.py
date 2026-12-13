@@ -19,6 +19,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import tempfile
 import time
@@ -149,10 +150,24 @@ class VoiceSynthesizer:
 
     def _load_voices(self) -> dict[str, str]:
         if self.voices_path is None or not self.voices_path.exists():
+            self._voices_map = {}
+            self._voices_mtime = None
             return {}
         try:
             st = self.voices_path.lstat()
-            stamp = (st.st_mtime_ns, st.st_size)
+            pst = self.voices_path.parent.lstat()
+            stamp = (
+                st.st_ino,
+                st.st_mtime_ns,
+                st.st_ctime_ns,
+                st.st_size,
+                st.st_mode,
+                st.st_uid,
+                st.st_nlink,
+                pst.st_ino,
+                pst.st_mode,
+                pst.st_uid,
+            )
             if stamp == self._voices_mtime:
                 return self._voices_map
             raw = json.loads(read_private_file(self.voices_path, secret=False).decode("utf-8"))
@@ -163,7 +178,12 @@ class VoiceSynthesizer:
                         cleaned[k.strip()] = v.strip()
                 self._voices_map = cleaned
                 self._voices_mtime = stamp
+            else:
+                self._voices_map = {}
+                self._voices_mtime = None
         except (OSError, ValueError, json.JSONDecodeError) as exc:
+            self._voices_map = {}
+            self._voices_mtime = None
             LOG.warning("Could not load voices.json safely: %s", exc)
         return self._voices_map
 

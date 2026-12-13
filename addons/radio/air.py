@@ -55,25 +55,47 @@ def _safe_unlink(path: Path):
 
 
 class LocalPlayback:
-    """Optional synchronized local speaker output (macOS `afplay`) for one monitored channel."""
+    """Optional synchronized local speaker & host Spotify output for one monitored channel."""
 
-    def __init__(self, *, enabled: bool = False, music_dir: Path | None = None):
+    def __init__(
+        self,
+        *,
+        enabled: bool = False,
+        music_dir: Path | None = None,
+        vault_root: Path | None = None,
+        vault_file_fn=None,
+        spotify_sync=None,
+    ):
         self.enabled = enabled
         self.music_dir = music_dir.resolve() if music_dir and music_dir.exists() else None
+        self.vault_root = vault_root.resolve() if vault_root and vault_root.exists() else None
+        self.vault_file_fn = vault_file_fn
+        self.spotify_sync = spotify_sync
         self.afplay = shutil.which("afplay", path=os.defpath)
-        self._lock = threading.Lock()
+        self._state_lock = threading.Lock()
+        self._op_lock = threading.Lock()
+        self._gen: int = 0
         self._proc: subprocess.Popen | None = None
         self._playing_channel: str | None = None
 
     @property
     def playing_channel(self) -> str | None:
-        with self._lock:
+        with self._state_lock:
             return self._playing_channel
 
-    def _stop_locked(self):
+    def _bump_gen(self, channel: str | None) -> int:
+        with self._state_lock:
+            self._gen += 1
+            self._playing_channel = channel
+            return self._gen
+
+    def _current_gen(self) -> int:
+        with self._state_lock:
+            return self._gen
+
+    def _stop_proc_locked(self):
         proc = self._proc
         self._proc = None
-        self._playing_channel = None
         if proc is None:
             return
         if proc.poll() is None:
@@ -89,19 +111,34 @@ class LocalPlayback:
             except OSError:
                 pass
 
-    def _stop_sync(self):
-        with self._lock:
-            self._stop_locked()
+    def _stop_sync(self, gen: int):
+        with self._op_lock:
+            self._stop_proc_locked()
+            if self.spotify_sync is not None and gen == self._current_gen():
+                try:
+                    self.spotify_sync.stop()
+                except Exception as exc:
+                    LOG.warning("Spotify Soloist stop failed: %s", exc)
 
     async def stop_async(self):
-        if not self.enabled and self._proc is None and self._playing_channel is None:
+        with self._state_lock:
+            had_state = self._playing_channel is not None or self._proc is not None
+        if not self.enabled and self.spotify_sync is None and not had_state:
             return
-        await asyncio.to_thread(self._stop_sync)
+        gen = self._bump_gen(None)
+        await asyncio.to_thread(self._stop_sync, gen)
 
-    def _start_file_sync(self, target: Path, allowed_root: Path, channel: str | None = None):
-        with self._lock:
-            self._stop_locked()
-            if not self.enabled or not self.afplay:
+    def _start_file_sync(self, gen: int, target: Path, allowed_root: Path):
+        with self._op_lock:
+            if gen != self._current_gen():
+                return
+            if self.spotify_sync is not None:
+                try:
+                    self.spotify_sync.stop()
+                except Exception:
+                    pass
+            self._stop_proc_locked()
+            if gen != self._current_gen() or not self.enabled or not self.afplay:
                 return
             try:
                 resolved = target.resolve(strict=True)
@@ -117,23 +154,56 @@ class LocalPlayback:
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,
                 )
-                self._playing_channel = channel
             except OSError as exc:
                 LOG.warning("Local audio playback failed: %s", exc)
                 self._proc = None
-                self._playing_channel = None
+                with self._state_lock:
+                    if self._gen == gen:
+                        self._playing_channel = None
+
+    def _start_spotify_sync(self, gen: int, sync_key: str, uri: str):
+        with self._op_lock:
+            if gen != self._current_gen():
+                return
+            self._stop_proc_locked()
+            if self.spotify_sync is None or gen != self._current_gen():
+                return
+            try:
+                self.spotify_sync.sync(sync_key, uri)
+            except Exception as exc:
+                LOG.warning("Spotify Soloist sync failed: %s", exc)
+                return
+            # If stop_async() or another segment superseded us while soloist ran, stop immediately
+            if gen != self._current_gen():
+                try:
+                    self.spotify_sync.stop()
+                except Exception:
+                    pass
 
     async def play_segment_async(self, seg: dict, audio_dir: Path):
-        if not self.enabled:
+        if not self.enabled and self.spotify_sync is None:
             return
         ch_id = seg.get("channel")
         if seg.get("audio_file"):
-            await asyncio.to_thread(self._start_file_sync, audio_dir / seg["audio_file"], audio_dir, ch_id)
+            gen = self._bump_gen(ch_id)
+            await asyncio.to_thread(self._start_file_sync, gen, audio_dir / seg["audio_file"], audio_dir)
             return
         tr = seg.get("track")
-        if tr and tr.get("source") == TrackSource.LOCAL and tr.get("local_path") and self.music_dir:
-            await asyncio.to_thread(self._start_file_sync, Path(tr["local_path"]), self.music_dir, ch_id)
+        if tr and tr.get("source") == TrackSource.SPOTIFY and self.spotify_sync is not None:
+            gen = self._bump_gen(ch_id)
+            await asyncio.to_thread(self._start_spotify_sync, gen, f"seg:{seg['id']}", tr["id"])
             return
+        if tr and tr.get("source") == TrackSource.LOCAL and tr.get("local_path") and self.music_dir:
+            gen = self._bump_gen(ch_id)
+            await asyncio.to_thread(self._start_file_sync, gen, Path(tr["local_path"]), self.music_dir)
+            return
+        if tr and tr.get("source") == TrackSource.VAULT and self.vault_root and self.vault_file_fn:
+            asset_id = str(tr["id"]).removeprefix("vault:")
+            vpath = self.vault_file_fn(asset_id)
+            if vpath is not None:
+                gen = self._bump_gen(ch_id)
+                await asyncio.to_thread(self._start_file_sync, gen, vpath, self.vault_root)
+                return
         await self.stop_async()
 
 
@@ -159,6 +229,7 @@ class AirEngine:
         self.stage_active_fn = stage_active_fn
         self.clock = clock or time.time
         self._tick_lock = asyncio.Lock()
+        self._shutting_down = False
 
         # Per-channel runtime clocks & spot guards
         self._idle_since: dict[str, float] = {}
@@ -203,13 +274,27 @@ class AirEngine:
         ts = float(self.clock()) if now is None else now
         return self.store.reconcile_orphaned_playing(ts)
 
+    async def _apply_local_action(self, action: tuple[str, dict | None] | None):
+        if action is None:
+            return
+        if self._shutting_down:
+            await self.local.stop_async()
+            return
+        kind, seg = action
+        if kind == "play" and seg is not None:
+            await self.local.play_segment_async(seg, self.store.audio_dir)
+        elif kind == "stop":
+            await self.local.stop_async()
+
     async def shutdown(self):
-        tasks = [t for t in self._spot_tasks.values() if not t.done()]
-        for task in tasks:
-            task.cancel()
+        async with self._tick_lock:
+            self._shutting_down = True
+            tasks = [t for t in self._spot_tasks.values() if not t.done()]
+            for task in tasks:
+                task.cancel()
+            self._spot_tasks.clear()
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
-        self._spot_tasks.clear()
         await self.local.stop_async()
 
     def _resolve_channel(self, channel_id: str | None, actor: str | None, now: float) -> ChannelConfig:
@@ -233,37 +318,42 @@ class AirEngine:
 
     async def tick(self, now: float | None = None):
         async with self._tick_lock:
-            await self._tick_locked(now)
+            action = await self._tick_locked(now)
+        await self._apply_local_action(action)
 
-    async def _tick_locked(self, now: float | None = None):
+    async def _tick_locked(self, now: float | None = None) -> tuple[str, dict | None] | None:
         ts = float(self.clock()) if now is None else now
         if self.store.mode() != PlaybackMode.LIVE:
-            await self.local.stop_async()
-            return
+            return ("stop", None)
         st = self.config.station
         enabled_ids = {c.id for c in st.channels if c.enabled}
+        pending_action: tuple[str, dict | None] | None = None
         # Close out any lingering PLAYING rows for channels disabled or removed via hot-reload
         for lingering in self.store.playing_segments():
             if lingering["channel"] not in enabled_ids:
                 self.store.finish_segment(lingering["id"], SegmentStatus.SKIPPED, ts)
                 if lingering["channel"] == self.local.playing_channel:
-                    await self.local.stop_async()
+                    pending_action = ("stop", None)
         if self.local.playing_channel is not None and self.local.playing_channel not in enabled_ids:
-            await self.local.stop_async()
+            pending_action = ("stop", None)
         for ch in st.channels:
             if not ch.enabled:
                 continue
-            await self._tick_channel(ch, st, ts)
+            ch_action = await self._tick_channel(ch, st, ts)
+            if ch_action is not None:
+                pending_action = ch_action
         if ts - self._last_retire >= 300.0:
             self._last_retire = ts
             self.store.retire_expired_audio(now=ts)
+        return pending_action
 
-    async def _tick_channel(self, ch: ChannelConfig, st: StationConfig, now: float):
+    async def _tick_channel(self, ch: ChannelConfig, st: StationConfig, now: float) -> tuple[str, dict | None] | None:
+        local_action: tuple[str, dict | None] | None = None
         cur = self.store.current_segment(ch.id)
         if cur is not None and cur["ends_at"] is not None and now >= cur["ends_at"]:
             self.store.finish_segment(cur["id"], SegmentStatus.FINISHED, now)
             if ch.id == self.local.playing_channel:
-                await self.local.stop_async()
+                local_action = ("stop", None)
             cur = None
 
         if cur is None and self.store.mode() == PlaybackMode.LIVE:
@@ -276,7 +366,7 @@ class AirEngine:
                     if started["kind"] != SegmentKind.SPOT:
                         self._spot_streak[ch.id] = 0
                     if ch.id == self.local_channel:
-                        await self.local.play_segment_async(started, self.store.audio_dir)
+                        local_action = ("play", started)
                     cur = started
 
         tz = st.tz()
@@ -308,7 +398,7 @@ class AirEngine:
         if cur is None and not has_queued:
             if self.stage_active_fn is not None and self.stage_active_fn(ch.id, now):
                 self._idle_since.pop(ch.id, None)
-                return
+                return local_action
             idle_start = self._idle_since.setdefault(ch.id, now)
             if active_host and not has_open_panel:
                 bucket = int(now // 60)
@@ -331,6 +421,7 @@ class AirEngine:
                 existing = self._spot_tasks.get(ch.id)
                 if existing is None or existing.done():
                     self._spot_tasks[ch.id] = asyncio.create_task(self._enqueue_spot(ch.id))
+        return local_action
 
     async def _enqueue_spot(self, channel_id: str):
         try:
@@ -830,19 +921,21 @@ class AirEngine:
                     mark_effect()
                 if audio_to_remove:
                     _safe_unlink(self.store.audio_dir / audio_to_remove)
-                if stopped_local:
-                    await self.local.stop_async()
-                return {
+                result = {
                     "channel": ask["channel"],
                     "ask_id": aid,
                     "thread_id": ask["thread_id"],
                     "state": AskState.WITHDRAWN.value,
                     "retracted_segment": seg_id,
                 }
-
-            raise ValueError(f"Panel ask is already {ask['state']}")
+            else:
+                raise ValueError(f"Panel ask is already {ask['state']}")
+        if stopped_local:
+            await self._apply_local_action(("stop", None))
+        return result
 
     async def close_channel_runtime(self, channel_id: str) -> dict:
+        stop_local = False
         async with self._tick_lock:
             ts = float(self.clock())
             task = self._spot_tasks.pop(channel_id, None)
@@ -859,8 +952,11 @@ class AirEngine:
             if cur is not None:
                 self.store.finish_segment(cur["id"], SegmentStatus.SKIPPED, ts)
                 if channel_id == self.local.playing_channel:
-                    await self.local.stop_async()
-            return {"cancelled_queued": cancelled, "withdrawn_asks": closed_asks}
+                    stop_local = True
+            result = {"cancelled_queued": cancelled, "withdrawn_asks": closed_asks}
+        if stop_local:
+            await self._apply_local_action(("stop", None))
+        return result
 
     def notify_listener_request(self, channel_id: str, req: dict, now: float | None = None):
         ts = float(self.clock()) if now is None else now
@@ -963,31 +1059,38 @@ class AirEngine:
         if command in (ControlCommand.PAUSE, ControlCommand.RESUME) and actor is not None:
             raise ValueError("Station-wide pause and resume require operator authority")
 
+        local_action: tuple[str, dict | None] | None = None
+        result: dict | None = None
         async with self._tick_lock:
             if mark_effect is not None:
                 mark_effect()
             if command == ControlCommand.PAUSE:
                 self.store.set_mode(PlaybackMode.OFF)
-                await self.local.stop_async()
-                return {"channel": ch.id, "mode": PlaybackMode.OFF.value}
-            if command == ControlCommand.RESUME:
+                local_action = ("stop", None)
+                result = {"channel": ch.id, "mode": PlaybackMode.OFF.value}
+            elif command == ControlCommand.RESUME:
                 self.store.set_mode(PlaybackMode.LIVE)
-                await self._tick_locked(ts)
-                return {"channel": ch.id, "mode": PlaybackMode.LIVE.value}
-            if command == ControlCommand.SKIP:
+                local_action = await self._tick_locked(ts)
+                result = {"channel": ch.id, "mode": PlaybackMode.LIVE.value}
+            elif command == ControlCommand.SKIP:
                 cur = self.store.current_segment(ch.id)
                 if cur is not None:
                     self.store.finish_segment(cur["id"], SegmentStatus.SKIPPED, ts)
                     if ch.id == self.local.playing_channel:
-                        await self.local.stop_async()
-                await self._tick_locked(ts)
-                return {"channel": ch.id, "skipped": cur["id"] if cur else None}
-            if command == ControlCommand.STOP:
+                        local_action = ("stop", None)
+                tick_action = await self._tick_locked(ts)
+                if tick_action is not None:
+                    local_action = tick_action
+                result = {"channel": ch.id, "skipped": cur["id"] if cur else None}
+            elif command == ControlCommand.STOP:
                 cancelled = self.store.cancel_queued(ch.id)
                 cur = self.store.current_segment(ch.id)
                 if cur is not None:
                     self.store.finish_segment(cur["id"], SegmentStatus.SKIPPED, ts)
                     if ch.id == self.local.playing_channel:
-                        await self.local.stop_async()
-                return {"channel": ch.id, "stopped": cur["id"] if cur else None, "cancelled_queued": cancelled}
-        raise ValueError(f"Unknown control command: {command}")
+                        local_action = ("stop", None)
+                result = {"channel": ch.id, "stopped": cur["id"] if cur else None, "cancelled_queued": cancelled}
+        if result is None:
+            raise ValueError(f"Unknown control command: {command}")
+        await self._apply_local_action(local_action)
+        return result

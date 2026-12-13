@@ -12,8 +12,10 @@ import argparse
 import asyncio
 import contextlib
 import logging
+import math
 import os
 from pathlib import Path
+import re
 import signal
 import sqlite3
 import sys
@@ -38,6 +40,8 @@ from models import (
     RequestStatus,
     SegmentStatus,
     SignalKind,
+    TrackSource,
+    apple_song_id,
     handle,
     keeper_segment,
     keeper_track,
@@ -45,13 +49,15 @@ from models import (
     read_private_file,
     slug,
     spoken,
+    spotify_track_uri,
     token,
+    video_id,
     workspace_root,
 )
 from patchbay_signal import deliver
 from protocol import INPUT_SCHEMA, OUTPUT_SCHEMA, InvalidInput, stable_id, validate_json
 from radio_mcp import closed, requests, tool_description, tool_result
-from search import TrackSearcher
+from search import TrackSearcher, _probe_duration_sync
 from spotify_bridge import Soloist, SpotifySync
 from stage import CUE_MODES
 from store import MAX_SEED_BYTES, RadioStore
@@ -78,11 +84,15 @@ TOOL_SPECS = {
         closed({"channel": STR}),
     ),
     "radio_search": (
-        "Search and verify playable tracks in real time (YouTube official channels, Apple Music, "
-        "local files, catalog, or Spotify URIs). Verified tracks are added to the shared station catalog.",
+        "Search and verify playable tracks in real time across Spotify, Apple Music, YouTube, "
+        "SoundCloud, local music files, vault-generated audio, and the shared station catalog. "
+        "Verified tracks are added to the shared catalog and can be mixed freely on air.",
         closed({
-            "query": {**STR, "maxLength": 160},
-            "source": {"type": "string", "enum": ["all", "catalog", "youtube", "apple_music", "local", "spotify"]},
+            "query": {**STR, "maxLength": 1024},
+            "source": {
+                "type": "string",
+                "enum": ["all", "catalog", "youtube", "spotify", "apple_music", "soundcloud", "local", "vault"],
+            },
             "limit": {"type": "integer", "minimum": 1, "maximum": 20},
             "channel": STR,
         }, ("query",)),
@@ -369,6 +379,95 @@ class RadioWorker:
             )
             self.store.register_close(self._hub.close)
         return self._hub
+
+    def _mirror_asset_to_catalog(self, asset: dict, actor: str | None) -> dict | None:
+        """Mirror playable vault audio or external track assets into the shared tracks catalog."""
+        def _clean_ws(val: object, fallback: str) -> str:
+            if not isinstance(val, str):
+                return fallback
+            s = re.sub(r"[\r\n\t ]+", " ", val).strip()
+            return s or fallback
+
+        kind = asset.get("kind")
+        explicit_artist = asset.get("artist") if isinstance(asset.get("artist"), str) and asset["artist"].strip() else None
+        raw_dur = asset.get("duration")
+        explicit_dur: int | None = None
+        if type(raw_dur) in (int, float) and math.isfinite(raw_dur) and raw_dur > 0:
+            explicit_dur = max(1, min(int(round(float(raw_dur))), 14400))
+        title = _clean_ws(asset.get("title"), "Untitled")
+        raw_tags = asset.get("tags") if isinstance(asset.get("tags"), list) else []
+        tags = [_clean_ws(t, "") for t in raw_tags if isinstance(t, str) and _clean_ws(t, "")]
+        try:
+            if kind == "audio" and asset.get("media_path"):
+                artist = _clean_ws(explicit_artist or asset.get("creator"), "Station")
+                sec = explicit_dur
+                if sec is None:
+                    sec = _probe_duration_sync(self.search.ffprobe, Path(asset["media_path"]))
+                return self.store.upsert_track(
+                    track_id=f"vault:{asset['asset_id']}",
+                    source=TrackSource.VAULT,
+                    artist=artist,
+                    title=title,
+                    seconds=sec,
+                    tags=tags or ["vault"],
+                    added_by=actor,
+                )
+            ext_ref = asset.get("external_ref") or ""
+            if kind == "youtube" and ext_ref:
+                vid = video_id(ext_ref)
+                existing = self.store.get_track(vid) if vid else None
+                artist = _clean_ws(
+                    explicit_artist or (existing["artist"] if existing else None) or asset.get("creator"),
+                    "Station",
+                )
+                sec = explicit_dur if explicit_dur is not None else (int(existing["seconds"]) if existing else 180)
+                return self.store.upsert_track(
+                    track_id=ext_ref,
+                    source=TrackSource.YOUTUBE,
+                    artist=artist,
+                    title=title,
+                    seconds=sec,
+                    tags=tags or ["youtube"],
+                    added_by=actor,
+                )
+            if kind == "apple_music" and ext_ref:
+                aid = apple_song_id(ext_ref)
+                existing = self.store.get_track(f"apple:{aid}") if aid else None
+                artist = _clean_ws(
+                    explicit_artist or (existing["artist"] if existing else None) or asset.get("creator"),
+                    "Station",
+                )
+                sec = explicit_dur if explicit_dur is not None else (int(existing["seconds"]) if existing else 180)
+                return self.store.upsert_track(
+                    track_id=ext_ref,
+                    source=TrackSource.APPLE_MUSIC,
+                    artist=artist,
+                    title=title,
+                    seconds=sec,
+                    tags=tags or ["apple-music"],
+                    added_by=actor,
+                )
+            if kind == "spotify" and ext_ref:
+                suri = spotify_track_uri(ext_ref)
+                existing = self.store.get_track(suri) if suri else None
+                artist = _clean_ws(
+                    explicit_artist or (existing["artist"] if existing else None) or asset.get("creator"),
+                    "Station",
+                )
+                sec = explicit_dur if explicit_dur is not None else (int(existing["seconds"]) if existing else 180)
+                return self.store.upsert_track(
+                    track_id=ext_ref,
+                    source=TrackSource.SPOTIFY,
+                    artist=artist,
+                    title=title,
+                    seconds=sec,
+                    tags=tags or ["spotify"],
+                    added_by=actor,
+                )
+        except (ValueError, TypeError, OverflowError) as exc:
+            LOG.warning("Could not mirror asset %s (%s) to tracks catalog: %s", asset.get("asset_id"), kind, exc)
+            return None
+        return None
 
     def _binding_if_wired(self, preferred: str, fallback: str = "cue") -> str:
         if not self.air.wired_outputs or preferred in self.air.wired_outputs:
@@ -662,10 +761,10 @@ class RadioWorker:
                 return self._status_payload(actor, ch_id)
 
             case "radio_search":
-                q = plain(require_str(args["query"], "query", max_len=160), 160)
+                q = plain(require_str(args["query"], "query", max_len=1024), 1024)
                 src = require_enum(
                     args.get("source", "all"), "source",
-                    {"all", "catalog", "youtube", "apple_music", "local", "spotify"},
+                    {"all", "catalog", "youtube", "spotify", "apple_music", "soundcloud", "local", "vault"},
                 )
                 lim = require_int(args.get("limit", 8), "limit", minimum=1, maximum=20)
                 ch_id = (
@@ -675,7 +774,7 @@ class RadioWorker:
                 st.channel(ch_id)  # Validate channel exists pre-effect
                 mark_effect()
                 tracks = await self.search.search(
-                    q, source=src, limit=lim, actor=actor or "operator", channel=ch_id,
+                    q, source=src, limit=lim, actor=actor or "operator", channel=ch_id, country=st.country,
                 )
                 return {
                     "query": q,
@@ -815,7 +914,11 @@ class RadioWorker:
                 asset = await self.hub.vault.register_existing_async(
                     actor or "operator", reg_args, allow_any_path=(actor is None), mark_effect=mark_effect,
                 )
-                return {"asset": asset}
+                mirrored = self._mirror_asset_to_catalog(asset, actor or "operator")
+                out = {"asset": asset}
+                if mirrored is not None:
+                    out["track"] = keeper_track(mirrored)
+                return out
 
             case "radio_generate":
                 gen_args = dict(args)
@@ -827,7 +930,11 @@ class RadioWorker:
                     gen_args["channel"] = ch_obj.id
                 self.air._check_host_authority(st, ch_obj, actor, now)
                 asset = await self.hub.vault.generate_async(actor or "operator", gen_args, mark_effect=mark_effect)
-                return {"asset": asset}
+                mirrored = self._mirror_asset_to_catalog(asset, actor or "operator")
+                out = {"asset": asset}
+                if mirrored is not None:
+                    out["track"] = keeper_track(mirrored)
+                return out
 
             case "radio_cue":
                 ch_id = slug(require_str(args["channel"], "channel", max_len=64), "channel")
@@ -1056,7 +1163,13 @@ async def serve(args):
         if config.seed_library_path and config.seed_library_path.exists():
             store.seed_library(config.seed_library_path)
 
-        search = TrackSearcher(store, music_dir=args.music_dir, allow_youtube=not args.no_youtube)
+        search = TrackSearcher(
+            store,
+            music_dir=args.music_dir,
+            allow_youtube=not args.no_youtube,
+            allow_live_network=True,
+            spotify_credentials_file=args.spotify_credentials_file,
+        )
         if args.music_dir:
             await search.scan_local_music_async()
 
@@ -1071,7 +1184,6 @@ async def serve(args):
             base_path=args.base_path,
             masc_port=args.masc_port,
         )
-        local = LocalPlayback(enabled=args.local_audio, music_dir=args.music_dir)
         allowed_roots = tuple(r for r in (args.music_dir, args.media_dir) if r is not None)
         hub = BroadcastHub(
             args.state_dir,
@@ -1082,6 +1194,14 @@ async def serve(args):
             allowed_roots=allowed_roots,
         )
         store.register_close(hub.close)
+        spotify = SpotifySync(Soloist(args.spotify_soloist)) if args.spotify_soloist else None
+        local = LocalPlayback(
+            enabled=args.local_audio,
+            music_dir=args.music_dir,
+            vault_root=hub.vault.root,
+            vault_file_fn=hub.vault.file_path,
+            spotify_sync=spotify,
+        )
         air = AirEngine(
             store,
             config,
@@ -1108,7 +1228,6 @@ async def serve(args):
                     raise RuntimeError("Embedded web receiver requires web.py and aiohttp") from exc
                 raise
             agent_auth = AgentAuthenticator(args.agent_clients) if args.agent_clients else None
-            spotify = SpotifySync(Soloist(args.spotify_soloist)) if args.spotify_soloist else None
             web_shutdown = await start_web_servers(
                 store, config, search, air,
                 port=args.web_port,
@@ -1155,6 +1274,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--voice-python", type=str, help="Optional Python binary with local Supertonic TTS installed")
     parser.add_argument("--voice-model-dir", type=Path, help="Optional local Supertonic ONNX model directory")
     parser.add_argument("--apple-music-token-file", type=Path, help="Optional chmod 600 Apple MusicKit developer JWT file")
+    parser.add_argument("--spotify-credentials-file", type=Path, help="Optional chmod 600 JSON file with Spotify client_id/client_secret for live Spotify search")
     parser.add_argument("--spotify-soloist", type=Path, help="Optional chmod 700 Spotify Soloist pairing dir (loopback only)")
     parser.add_argument("--image-gen", type=Path, help="Optional pluggable image generator executable")
     parser.add_argument("--video-gen", type=Path, help="Optional pluggable video generator executable")

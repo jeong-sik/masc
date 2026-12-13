@@ -22,9 +22,10 @@ Use the `radio_*` tools exported by the installed `radio` Lane Add-on. Station c
    - Register existing allowed local media or official YouTube/Apple Music/Spotify links via `radio_media(action="register", ...)`, or search the vault via `radio_media(action="list", ...)`.
    - Auto-generate 16:9 broadcast scene cards (`kind="image"`), station music clips (`kind="audio"`), or MP4 video (`kind="video"`) into the verified vault via `radio_generate`.
    - Direct the channel's live visual stage (vault video/images, YouTube video, lower-third `chyron`, `speakers` strip, scripted segments, or live `interrupt=true` ad-lib breaks) via `radio_cue`.
-6. **Search fresh tracks dynamically (`radio_search`) and broadcast (`radio_speak` / `radio_play`)**:
+6. **Mix tracks across ALL playable sources (`radio_search`, `radio_speak`, `radio_play`)**:
+   - Do NOT rely exclusively on YouTube—actively mix **Spotify**, **Apple Music**, **YouTube**, **SoundCloud**, **local audio files** (`--music-dir`), and **station-generated vault music** (`vault:<asset_id>` from `radio_generate(kind="audio")`).
    - Do not repeat tracks marked `recently_played: true` on your channel.
-   - Call `radio_search(query=..., source=..., channel=...)` across YouTube, Apple Music, local audio, catalog, or Spotify URIs.
+   - Call `radio_search(query=..., source="all", channel=...)` to get an interleaved mix across Spotify, Apple Music, YouTube, local, and vault tracks, or target a specific source (`source="spotify"`, `"apple_music"`, `"youtube"`, `"soundcloud"`, `"local"`, `"vault"`), or pass any direct Spotify / Apple Music / SoundCloud / YouTube URL for live verification.
    - Call `radio_speak(channel=..., text=..., consent=true, track_id=<verified_id>, listen_for=...)` to introduce and queue the track atomically (place `{song}` once in `text` to insert artist and title).
    - Keep spoken text natural and clean—no URLs, file paths, markdown, or private/system details.
 7. **Ask the human operator when editorial/rights/asset decisions require a person (`radio_ask_human`)**:

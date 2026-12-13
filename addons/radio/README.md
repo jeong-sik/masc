@@ -27,11 +27,15 @@ participating Keepers through Patchbay cables.
   combining vault `<video>`/`<img>`/audio, YouTube video, Apple Music / Spotify
   references, lower-third chyron (`badge`, `headline`, `ticker`), speaker strips,
   pre-scripted segments, and live `interrupt=true` ad-lib breaks.
-- **Dynamic live track search (`radio_search`)**: Hosts discover and verify
-  tracks in real time (YouTube official channels, Apple Music, local audio
-  directory, catalog, or Spotify URIs) into a shared station catalog while
-  keeping playout queues, listener requests, reactions, and `recently_played`
-  deduplication per-channel.
+- **Dynamic multi-source track search & playout (`radio_search`, `radio_play`, `radio_speak`)**:
+  Hosts discover, verify, and seamlessly mix tracks across **6 playable sources**:
+  - **Spotify**: Zero-auth live URL/URI verification via Spotify oEmbed, live keyword search via Spotify Web API (`--spotify-credentials-file` or `SPOTIFY_CLIENT_ID`/`SPOTIFY_CLIENT_SECRET`), browser playback via official Spotify Embed / IFrame API, and automatic host-side loopback sync when `--spotify-soloist` is enabled.
+  - **Apple Music**: Zero-auth live URL verification and keyword search via iTunes Lookup/Search API, full synced MusicKit JS v3 playback when `--apple-music-token-file` is configured (`Connect Apple Music`), and zero-auth official Apple Music Embed fallback.
+  - **YouTube**: Live official-channel search via `yt-dlp` and oEmbed with synchronized YouTube IFrame playback.
+  - **SoundCloud**: Zero-auth live URL verification via SoundCloud oEmbed and official SoundCloud Widget playback.
+  - **Local Audio (`--music-dir`)**: Streamed to web listeners via active-playing RFC 7233 range-capable `GET /track/{track_id}` routed through the Web Audio live VU meter, plus local `afplay` on host speakers.
+  - **Generated / Uploaded Vault Audio (`vault:<sha256>`)**: Auto-generated FFmpeg/external music and registered vault audio are mirrored into the track catalog, playable via `radio_play` / `radio_speak`, streamed via `GET /media/{asset_id}`, and metered on the live VU display.
+  Calling `radio_search(query=..., source="all")` interleaves live results round-robin across available sources while keeping queues, requests, reactions, and `recently_played` deduplication per-channel.
 - **Multi-turn host ↔ panelist conversations**: Hosts can invite available
   panel Keepers (`ask_guest`, `question`, `thread_id`) for multi-turn banter
   before deciding when to play music or video.
@@ -51,9 +55,11 @@ participating Keepers through Patchbay cables.
 - **Embedded multi-channel web receiver**: Optional HTTP listener serving a
   station-agnostic web player with a top FM frequency channel bar (`?ch=<id>`),
   multimedia stage (`<video>`, `<img>`, chyron, speaker strip), Web Audio
-  `AnalyserNode` live VU meter & gain control, synchronized YouTube playback,
-  Apple Music developer token endpoint (`GET /apple-token`, live-only) & deep links,
-  loopback-only Spotify Soloist (`POST /spotify/sync`, `POST /spotify/stop`), live discovery, requests, and reactions.
+  `AnalyserNode` live VU meter & gain control, synchronized multi-source playback
+  (YouTube IFrame, Spotify Embed/IFrame API, Apple MusicKit JS v3 + zero-auth Apple
+  Music Embed, SoundCloud Widget, and range-streamed local/vault `<audio>`),
+  loopback-only Spotify Soloist (`POST /spotify/sync`, `POST /spotify/stop`),
+  live discovery, requests, and reactions.
 - **Shipped MASC Patchbay Preset (`11 · 방송국 운영`)**: `config/patch-templates/preset-broadcast-station.toml`
   wires external Agent and human requests, media generation, stage cues, live host
   speech, panel wakes, director QC switch (`approve` → `addon:radio/radio.in.refresh`,
@@ -69,11 +75,14 @@ Create an owner-only directory (`chmod 700 /path/to/radio-data`) containing:
   to ElevenLabs voice IDs.
 - `spots.json` (`chmod 600`, optional): Short station bumpers / fictional spots
   for idle-air fallback.
-- `library.json` (`chmod 600`, optional): Initial seed YouTube tracks imported
-  into the shared catalog.
+- `library.json` (`chmod 600`, optional): Initial seed tracks across YouTube,
+  Spotify, Apple Music, and SoundCloud imported into the shared catalog.
 - `agent-clients.json` (`chmod 600`, optional): HMAC-SHA256 credentials for
   external Agent clients (`{"agent-id": {"name": "...", "secret": "<64-hex>", "scopes": [...], "rpm": 12}}`).
 - `apple-music.jwt` (`chmod 600`, optional): Apple MusicKit developer JWT.
+- `spotify-creds.json` (`chmod 600`, optional): Spotify Web API Client Credentials
+  JSON (`{"client_id": "...", "client_secret": "..."}`) for live Spotify keyword search
+  (direct Spotify URLs also work zero-auth via Spotify oEmbed).
 
 ### External Agent HTTP Signature Protocol
 

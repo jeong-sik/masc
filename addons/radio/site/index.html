@@ -72,6 +72,7 @@
           <div class="console-controls">
             <button type="button" id="tune" class="btn-primary">Tune In</button>
             <button type="button" id="hear" class="btn-secondary" hidden>Unmute Audio</button>
+            <button type="button" id="apple-connect-btn" class="btn-secondary" hidden>Connect Apple Music</button>
           </div>
 
           <div class="meter-block" aria-label="Audio level meter">
@@ -89,9 +90,17 @@
           </div>
         </div>
 
+        <audio id="direct-audio" preload="auto" hidden></audio>
+
         <div id="yt-stage" class="yt-stage" hidden>
           <div id="yt-player"></div>
         </div>
+
+        <div id="spotify-stage" class="embed-stage" hidden>
+          <div id="spotify-player"></div>
+        </div>
+
+        <div id="embed-stage" class="embed-stage" hidden></div>
 
         <div id="up-next-wrap" class="up-next" hidden>
           <h3>Up Next</h3>
@@ -108,8 +117,8 @@
               <input id="req-listener" type="text" maxlength="40" placeholder="Listener">
             </label>
             <label>
-              <span>Song, artist, or YouTube link</span>
-              <input id="req-query" type="text" maxlength="160" placeholder="Search tracks or paste YouTube URL" autocomplete="off">
+              <span>Song, artist, or Spotify / Apple / YouTube / SoundCloud link</span>
+              <input id="req-query" type="text" maxlength="1024" placeholder="Search tracks or paste Spotify / Apple / YouTube / SoundCloud URL" autocomplete="off">
             </label>
             <div id="discover-results" class="discover-list" hidden></div>
             <label>

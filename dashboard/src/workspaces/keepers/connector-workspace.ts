@@ -16,14 +16,19 @@ function sentAt(value: unknown): string | undefined {
 
 function slackSender(row: Row): ConnectorPerson | undefined {
   const user = asRecord(row.user)
-  const profile = asRecord(row.user_profile) ?? asRecord(user?.profile)
-  const bot = asRecord(row.bot_profile)
-  const provider = profile ?? bot
+  const userId = asString(user?.id) ?? asString(row.user)
+  const compatible = (a: unknown, b: unknown) => a == null || b == null || a === b
+  const candidate = asRecord(row.user_profile) ?? asRecord(user?.profile)
+  const profile = !hasError(user) && !hasError(candidate) && compatible(userId, candidate?.id)
+    && compatible(userId, candidate?.user_id) ? candidate : null
+  const botProfile = asRecord(row.bot_profile)
+  const bot = !candidate && !hasError(botProfile) && compatible(userId, botProfile?.user_id)
+    && compatible(row.bot_id, botProfile?.id) ? botProfile : null
   const name = asString(profile?.display_name) ?? asString(profile?.real_name)
-    ?? (profile ? asString(user?.name) : asString(bot?.name)) ?? asString(row.username) ?? asString(row.user)
+    ?? asString(bot?.name) ?? asString(user?.name) ?? asString(row.username) ?? asString(row.user)
   if (!name || name === '[REDACTED]') return
   const photos = profile ?? asRecord(bot?.icons)
-  const avatar = !hasError(provider) && !hasError(photos) ? portraitSource([
+  const avatar = photos && !hasError(photos) ? portraitSource([
     photos?.image_72, photos?.image_48, photos?.image_64, photos?.image_36, photos?.image_32,
     photos?.image_24, photos?.image_192, photos?.image_512, photos?.image_original,
   ], value => resultImage(value, 'avatars.slack-edge.com', 'a.slack-edge.com')) : undefined
@@ -106,9 +111,10 @@ function task(row: Row): ConnectorItem | null {
   const title = asString(row.name)
   if (!title || !asString(row.gid)) return null
   const account = asRecord(row.assignee)
-  const assignee = asString(account?.name)
+  const name = asString(account?.name)
+  const assignee = !hasError(account) && name !== '[REDACTED]' ? name : undefined
   const photo = asRecord(account?.photo)
-  const avatar = !hasError(account) && !hasError(photo) ? portraitSource([
+  const avatar = assignee && photo && !hasError(photo) ? portraitSource([
     photo?.image_60x60, photo?.image_36x36, photo?.image_128x128, photo?.image_27x27, photo?.image_21x21,
   ], value => resultImage(value, 'app.asana.com', '.asanausercontent.com')) : undefined
   return {

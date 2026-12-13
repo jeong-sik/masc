@@ -212,7 +212,7 @@ function Metadata({ item, fields }: { readonly item: ConnectorItem; readonly fie
     <div className="connector-meta">
       ${item.timestamp && html`<time dateTime=${item.timestamp} title=${item.timestamp}>${messageTime(item.timestamp)}</time>`}
       ${fields.map(field => {
-        const people = bylines(item, field, field === 'assignee' || field === 'reviewer' || field === 'editor')
+        const people = bylines(item, field, true)
         if (people) return people
         const value = item.metadata[field]
         if (field === 'labels' && item.tags?.length) return html`<span key=${field} className="cr-labels">

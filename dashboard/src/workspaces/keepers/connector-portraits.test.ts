@@ -79,6 +79,21 @@ describe('Profile pictures in recorded results', () => {
     expect(view.queryByRole('button', { name: /프로필 사진/ })).toBeNull()
   })
 
+  it('can hide a single loaded picture and retry without fetching the remaining people', () => {
+    const view = render(output('atlassian_getJiraIssue', { ...issue, fields: {
+      ...issue.fields, reporter: { displayName: 'Seo', avatarUrl: site + '/other.png' },
+    } }))
+    fireEvent.click(view.getByRole('button', { name: 'Ji 프로필 사진 불러오기' }))
+    expect(portraits(view.container)).toEqual([profile])
+    fireEvent.error(view.container.querySelector('img.cr-avatar')!)
+    fireEvent.click(view.getByRole('button', { name: '사진 숨기기' }))
+    expect(portraits(view.container)).toEqual([])
+    fireEvent.click(view.getByRole('button', { name: 'Ji 프로필 사진 불러오기' }))
+    expect(portraits(view.container)).toEqual([profile])
+    fireEvent.click(view.getByRole('button', { name: '사진 숨기기' }))
+    expect(portraits(view.container)).toEqual([])
+  })
+
   it('keeps a page editor and a creator distinct and falls back after an unavailable avatar', () => {
     const view = render(output('atlassian_getConfluenceContent', { data: {
       id: '7', title: 'Brief', _links: { base: site + '/wiki', webui: '/spaces/ART/pages/7' },
@@ -123,6 +138,28 @@ describe('Profile pictures in recorded results', () => {
     expect(portraits(table)).toEqual([png, png, png])
     expect(table.textContent).toContain('Builds')
     expect(table.textContent).toContain('Kim')
+  })
+
+  it('does not attach a mismatched Slack bot or another user profile to a sender', () => {
+    const view = render(output('slack_search_messages', { messages: [
+      { user: 'U1', username: 'Hana', bot_profile: { user_id: 'UBOT', icons: { image_48: png } }, text: 'Update' },
+      { user: 'U2', username: 'Mira', user_profile: { id: 'U3', display_name: 'Another user', image_72: png }, text: 'Reply' },
+    ] }))
+    expect(portraits(view.container)).toHaveLength(0)
+    expect(view.getByText('Hana')).toBeTruthy()
+    expect(view.getByText('Mira')).toBeTruthy()
+    expect(view.queryByText('Another user')).toBeNull()
+  })
+
+  it('withholds photos for unnamed and redacted Asana assignees', () => {
+    const view = render(output('asana_search_tasks', { data: [
+      { gid: '2', name: 'Booking', assignee: { name: '[REDACTED]', photo: { image_60x60: png } } },
+      { gid: '3', name: 'Door', assignee: { name: '[REDACTED]', photo: { image_36x36: 'https://app.asana.com/photo.png' } } },
+      { gid: '4', name: 'Map', assignee: { photo: { image_60x60: png } } },
+    ] }))
+    expect(view.getByText('Booking')).toBeTruthy()
+    expect(portraits(view.container)).toHaveLength(0)
+    expect(view.queryByRole('button', { name: /프로필 사진/ })).toBeNull()
   })
 
   it('uses Drive modification metadata, Notion people and the Asana assignee in their respective roles', () => {

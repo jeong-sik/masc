@@ -92,7 +92,7 @@ button.cr-avatar, .cr-thumb, .cr-reveal { cursor: pointer; }
   .connector-row :is(.cr-reactions, .cr-files, .cr-more-files) { grid-column: 1 / -1; }
 }
 
-.cr-table-title, .cr-photo-toggle {
+.cr-table-title, .cr-photo-actions, .cr-photo-toggle {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -108,7 +108,8 @@ button.cr-avatar, .cr-thumb, .cr-reveal { cursor: pointer; }
   border: 1px solid var(--line-1);
   border-radius: var(--radius-md);
 }
-.cr-photo-toggle[aria-pressed="true"], .cr-photo-toggle:hover {
+.cr-photo-actions { flex-wrap: wrap; }
+.cr-photo-toggle:hover {
   background: color-mix(in srgb, var(--info-fg) 9%, var(--bg-1));
   border-color: currentColor;
 }

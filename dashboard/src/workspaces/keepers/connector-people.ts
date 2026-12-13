@@ -1,4 +1,4 @@
-import { createContext, useContext, useMemo, useState } from 'react'
+import { createContext, useContext, useMemo, useState, type ReactNode } from 'react'
 import { Camera, ExternalLink, Image as ImageIcon, Paperclip } from 'lucide-react'
 import { html } from '../../lib/html'
 import { columnNames, type ConnectorFile, type ConnectorItem, type ConnectorPerson, type Dimension } from './connector-model'
@@ -14,7 +14,7 @@ interface Photos {
 export const CurrentPhotos = createContext<Photos | null>(null)
 
 export function useResultPhotos(items: readonly ConnectorItem[]) {
-  const urls = useMemo(() => {
+  const { urls, hosts } = useMemo(() => {
     const remote = new Set<string>()
     const collect = (person?: ConnectorPerson) => {
       const avatar = person?.avatar
@@ -24,7 +24,8 @@ export function useResultPhotos(items: readonly ConnectorItem[]) {
       item.people?.forEach(collect)
       item.comments?.forEach(comment => collect(comment.author))
     }
-    return remote
+    const hosts = [...new Set(Array.from(remote, url => new URL(url).hostname))]
+    return { urls: remote, hosts }
   }, [items])
   const [choice, setChoice] = useState<{ source: typeof urls; selected: ReadonlySet<string> } | null>(null)
   const visible = choice?.source === urls ? choice.selected : new Set<string>()
@@ -35,31 +36,43 @@ export function useResultPhotos(items: readonly ConnectorItem[]) {
       selected: new Set(previous?.source === urls ? previous.selected : []).add(url),
     }))
   }
-  const hosts = [...new Set(Array.from(urls, url => new URL(url).hostname))]
   const button = urls.size > 0 && html`
-    <button type="button" className="cr-photo-toggle" aria-pressed=${all}
-      title=${all ? '외부 사진을 숨깁니다' : '이 결과의 프로필 사진을 불러옵니다 · ' + hosts.join(', ')}
-      onClick=${() => setChoice(all ? null : { source: urls, selected: urls })}>
-      <${Camera} size=${14} aria-hidden="true" />${all ? '사진 숨기기' : '프로필 사진 보기'}
-    </button>`
+    <span className="cr-photo-actions">
+      ${!all && html`<button type="button" className="cr-photo-toggle"
+        title=${'이 결과의 프로필 사진을 불러옵니다 · ' + hosts.join(', ')}
+        onClick=${() => setChoice({ source: urls, selected: urls })}>
+        <${Camera} size=${14} aria-hidden="true" />${visible.size ? '나머지 사진 보기' : '프로필 사진 보기'}
+      </button>`}
+      ${visible.size > 0 && html`<button type="button" className="cr-photo-toggle"
+        onClick=${() => setChoice(null)}>사진 숨기기</button>`}
+    </span>`
   return { value: { visible, request }, button }
+}
+
+// An unavailable image falls back to initials for this attempt. Hiding
+// and showing a remote portrait again mounts a fresh attempt.
+function PortraitImage({ src, children }: { readonly src: string; readonly children: ReactNode }) {
+  const [failed, setFailed] = useState(false)
+  return failed ? children : html`
+    <img className="cr-avatar" alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer"
+      crossOrigin="anonymous" src=${src} onError=${() => setFailed(true)} />`
 }
 
 // Embedded raster bytes are already local. Remote photos require a choice.
 export function ConnectorPortrait({ avatar, name }: Pick<ConnectorPerson, 'name' | 'avatar'>) {
   const photos = useContext(CurrentPhotos)
-  const [failed, setFailed] = useState(false)
   const parts = name.replace(/^@/, '').split(/\s+/u)
   const first = Array.from(parts[0] ?? '')[0] ?? '?'
   const initials = first + (parts.length > 1 ? Array.from(parts.at(-1)!)[0] ?? '' : '')
   const tint = first.codePointAt(0)! % 5
-  if (!avatar || failed) return html`<span className="cr-avatar" data-tint=${tint} aria-hidden="true">${initials}</span>`
+  const fallback = html`<span className="cr-avatar" data-tint=${tint} aria-hidden="true">${initials}</span>`
+  if (!avatar) return fallback
   if (avatar.startsWith('data:') || photos?.visible.has(avatar)) return html`
-    <img className="cr-avatar" alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer"
-      crossOrigin="anonymous" src=${avatar} onError=${() => setFailed(true)} />`
+    <${PortraitImage} src=${avatar} key=${avatar}>${fallback}<//>`
+  if (!photos) return fallback
   return html`<button type="button" className="cr-avatar" data-tint=${tint}
     title=${new URL(avatar).hostname + '에서 프로필 사진 불러오기'} aria-label=${name + ' 프로필 사진 불러오기'}
-    onClick=${() => photos?.request(avatar)}>${initials}<${Camera} size=${10} aria-hidden="true" /></button>`
+    onClick=${() => photos.request(avatar)}>${initials}<${Camera} size=${10} aria-hidden="true" /></button>`
 }
 
 export function ConnectorByline({ person, label = true }: { readonly person: ConnectorPerson; readonly label?: boolean }) {

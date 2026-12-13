@@ -313,10 +313,13 @@ def connect(args):
         raise ValueError("Connecting Radio DJ requires an operator-authorized declaration")
     validate_ports(options.get("--listener-port", 0), options.get("--listener-wake-port"))
     sys.path[:0] = [str(PACKAGE), str(SOURCE)]
-    from install_patch import listener_patch, check_conflicts
+    from install_patch import check_conflicts, listener_patch, playback_patch
 
-    target = path.parent.parent / "patches" / "radio-dj-listener.toml"
-    patch = listener_patch(args.base_path, declaration, options, manifest, tomllib.loads(LISTENER_WEBHOOK))
+    target = path.parent.parent / "patches" / f"radio-dj-{args.connect}.toml"
+    if args.connect == "playback":
+        patch = playback_patch(declaration, options, manifest)
+    else:
+        patch = listener_patch(args.base_path, declaration, options, manifest, tomllib.loads(LISTENER_WEBHOOK))
     check_conflicts(target, patch)
     if args.write:
         if path.is_symlink() or path.read_text(encoding="utf-8") != source:
@@ -333,8 +336,9 @@ def main():
     source.add_argument("--catalog", type=Path)
     source.add_argument("--reuse-installed", action="store_true",
                         help="Prepare an update using the current installation. Leaves the declaration untouched.")
-    source.add_argument("--connect", choices=("listener",),
-                        help="Preview a Patchbay cable for the saved installation. Add --write to install it.")
+    source.add_argument("--connect", choices=("listener", "playback"),
+                        help="Preview a cable for the saved installation. --write installs it. "
+                             "Playback grants operator authority for radio_start.")
     parser.add_argument("--keeper", help="DJ Keeper. Defaults to radio-dj for new installations.")
     parser.add_argument("--patchbay", action="store_true", help="Let Patchbay start the show after the Keeper prepares it.")
     parser.add_argument("--voice", help="Installed macOS voice. Defaults to the system voice.")

@@ -8,7 +8,7 @@ import tomllib
 from mail_signal import listener_key
 
 
-def listener_patch(base: Path, declaration, options, manifest, standard):
+def installed_world(declaration, options, manifest):
     if declaration.get("enabled", True) is not True:
         raise ValueError("Radio DJ is disabled. Review the saved declaration before connecting it.")
     run = declaration.get("run_id")
@@ -19,11 +19,53 @@ def listener_patch(base: Path, declaration, options, manifest, standard):
     if (not re.fullmatch(r"[a-z0-9._-]{1,128}", keeper)
             or keeper in {".", "..", "tool_usage", ".shutdown-operations", ".configuration-removals"}):
         raise ValueError("The installed Keeper name cannot be addressed by Patchbay")
+    # Patchbay invokes the package outside the DJ's turn. Even the DJ's own
+    # webhook would make the installation private to that Keeper.
+    if any(hook.get("identity") != {"kind": "installation"} for hook in declaration.get("webhooks", [])):
+        raise ValueError("Patchbay needs installation identity on Radio DJ webhooks. Review the Keeper-owned installation.")
+    world = manifest.get("world")
+    tools = world.get("tools") if isinstance(world, dict) else None
+    if (not isinstance(tools, dict) or tools.get("invocation") != "host_context"
+            or not isinstance(tools.get("export"), list)):
+        raise ValueError("Update Radio DJ to use Keeper tools with host_context before connecting it")
+    return f"addon:{run}/radio-dj", world
+
+
+def playback_patch(declaration, options, manifest):
+    addon, world = installed_world(declaration, options, manifest)
+    # Lane_webhook_binding.outbound_for_action gives a webhook precedence
+    # over the package's local action with the same name.
+    if any(hook.get("direction") == "outbound" and hook.get("action_id") == "radio_start"
+           for hook in declaration.get("webhooks", [])):
+        raise ValueError("An outbound webhook owns radio_start. Review the saved declaration before wiring playback.")
+    actions = world.get("actions")
+    contributions = manifest.get("contributions")
+    if (not options.get("--patchbay") or not isinstance(contributions, list) or "act" not in contributions
+            or not isinstance(actions, dict) or actions.get("tool") != "lane_act"
+            or "radio_start" not in world["tools"]["export"]):
+        raise ValueError("Apply the Radio DJ update with --patchbay before connecting playback")
+    return f"""[patch]
+name = "Radio DJ playback"
+enabled = true
+operator_authority = true
+
+[[cables]]
+id = "play-prepared-show"
+from = "tool:radio_start.out.succeeded"
+to = {json.dumps(f"{addon}.in.act:radio_start", ensure_ascii=False)}
+wake = "now"
+when = "any"
+"""
+
+
+def listener_patch(base: Path, declaration, options, manifest, standard):
+    addon, world = installed_world(declaration, options, manifest)
+    keeper = options["--keeper"]
     hooks = declaration.get("webhooks", [])
     listener = [h for h in hooks if h.get("id") == "listener"]
-    world = manifest.get("world")
-    outputs = world.get("outputs") if isinstance(world, dict) else None
+    outputs = world.get("outputs")
     if (listener != standard["webhooks"] or "--listener-wake-port" not in options
+            or not all(name in world["tools"]["export"] for name in ("radio_inbox", "radio_reply"))
             or not isinstance(outputs, dict) or "mail" not in outputs):
         raise ValueError("Apply the Radio DJ update with --listener-wake-port before connecting listener mail")
     try:
@@ -37,7 +79,7 @@ operator_authority = false
 
 [[cables]]
 id = "mail-to-host"
-from = {json.dumps(f"addon:{run}/radio-dj.out.mail", ensure_ascii=False)}
+from = {json.dumps(f"{addon}.out.mail", ensure_ascii=False)}
 to = {json.dumps(f"keeper:{keeper}.in.inbox", ensure_ascii=False)}
 wake = "now"
 when = "any"

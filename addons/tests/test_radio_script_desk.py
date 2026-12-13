@@ -246,9 +246,13 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(item["cancellation_reason"], "intro_too_late")
         self.assertEqual((item["voice_status"], item["track_status"]), ("cancelled", "cancelled"))
         self.assertFalse(self.store.open_panel_asks(channel="main"))
-        stale = await self.draft()
+        # The station may still be playing the first pick. A pending draft
+        # for a different recording must still notice a catalog refresh.
+        other = self.store.upsert_track(track_id="ZYXWVUTSRQP", source=TrackSource.YOUTUBE,
+                                        artist="하늘", title="밤바다", seconds=181)
+        stale = await self.draft(track_id=other["id"])
         good = await self.draft(track_id=None, text=REVISION)
-        self.store.upsert_track(track_id=self.track["id"], source=TrackSource.YOUTUBE,
+        self.store.upsert_track(track_id=other["id"], source=TrackSource.YOUTUBE,
                                 artist="다른 가수", title="다른 곡", seconds=181)
         await self.air.tick()
         item = await self.call(None, "radio_scripts", script_id=stale["script_id"])
@@ -269,6 +273,15 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(self.event(next_ref))
         await self.review(EDITOR, **next_ref, decision="approve")
 
+    def restore_changed_recording(self):
+        # A normal refresh now pins a queued recording. Simulate restoring
+        # an older queue whose catalog already differs from the approved copy.
+        refreshed = self.store.upsert_track(track_id=self.track["id"], source=TrackSource.YOUTUBE,
+                                            artist="바뀜", title="다른 곡", seconds=181)
+        self.assertEqual(refreshed["title"], self.track["title"])
+        self.store.db.execute("UPDATE tracks SET artist=?, title=? WHERE id=?",
+                              ("바뀜", "다른 곡", self.track["id"]))
+
     async def test_real_track_start_controls_request_completion_and_rechecks_catalog(self):
         rid = self.request()
         ref = await self.draft(request_id=rid)
@@ -283,8 +296,7 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         self.now += 190
         await self.air.tick()
         self.assertEqual(self.store.current_segment()["id"], approved["voice_segment_id"])
-        self.store.upsert_track(track_id=self.track["id"], source=TrackSource.YOUTUBE,
-                                artist="바뀜", title="다른 곡", seconds=181)
+        self.restore_changed_recording()
         self.now += 6
         await self.air.tick()
         self.assertEqual(self.store.get_segment(approved["voice_segment_id"])["status"], "finished")
@@ -299,8 +311,7 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
             channel="main", kind=SegmentKind.SPOT, speaker="station", title="Notice",
             text="Stay tuned.", duration=duration, audio_file=filename, now=self.now,
         )
-        self.store.upsert_track(track_id=self.track["id"], source=TrackSource.YOUTUBE,
-                                artist="바뀜", title="다른 곡", seconds=181)
+        self.restore_changed_recording()
         self.air.stage_active_fn = lambda channel, now: channel == "main"
         self.now = self.store.current_segment()["ends_at"]
         await self.air.tick()

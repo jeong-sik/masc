@@ -55,3 +55,16 @@ val hold_update_of : decision -> hold_update
 val pending_after : wake_mode -> target_kind -> decision -> bool -> bool
 
 val progress_of : content_seen -> progress_step
+
+module Selection :
+ sig
+  val active : wake_mode -> bool
+
+  val outranks : wake_mode -> wake_mode -> bool
+
+  val order : ('a1 -> wake_mode) -> 'a1 -> 'a1 -> 'a1 * 'a1
+
+  val combine :
+    wake_mode -> 'a1 -> 'a1 list -> 'a1 list -> 'a1 list -> 'a1 list -> 'a1
+    list * 'a1 list
+ end

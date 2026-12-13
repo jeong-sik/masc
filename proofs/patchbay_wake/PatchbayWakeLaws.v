@@ -1101,3 +1101,140 @@ Proof.
     rewrite D, F. split; reflexivity.
   - apply IH.
 Qed.
+
+(** For a fixed (Keeper, event) group, prefer the first cable with
+    maximal urgency. Keep every other path as a contributor, and track
+    active visits separately from passive carries. Reference merging,
+    grouping and the final canonicalization of cable sets are adapters. *)
+Module Selection.
+
+Definition active w :=
+  match w with
+  | Wake_steer | Wake_now | Wake_at_tick => true
+  | Wake_carry => false
+  end.
+
+Definition priority w :=
+  match w with
+  | Wake_steer => 3 | Wake_now => 2 | Wake_at_tick => 1 | Wake_carry => 0
+  end.
+
+Definition outranks incoming current :=
+  match incoming with
+  | Wake_steer =>
+    match current with
+    | Wake_steer => false
+    | Wake_now | Wake_at_tick | Wake_carry => true
+    end
+  | Wake_now =>
+    match current with
+    | Wake_steer | Wake_now => false
+    | Wake_at_tick | Wake_carry => true
+    end
+  | Wake_at_tick =>
+    match current with
+    | Wake_steer | Wake_now | Wake_at_tick => false
+    | Wake_carry => true
+    end
+  | Wake_carry => false
+  end.
+
+Theorem outranks_iff incoming current :
+  outranks incoming current = true <-> priority current < priority incoming.
+Proof. destruct incoming, current; cbn; intuition discriminate || lia. Qed.
+
+Theorem active_iff w :
+  active w = true <-> w <> Wake_carry.
+Proof. destruct w; cbn; intuition congruence. Qed.
+
+Section Ordering.
+Context {A : Type} (mode : A -> wake_mode).
+
+Definition order (previous next : A) :=
+  if outranks (mode next) (mode previous) then (next, previous) else (previous, next).
+
+Definition score (x : A) := priority (mode x).
+Definition winner previous next := fst (order previous next).
+
+Lemma stable previous next :
+  score next <= score previous -> order previous next = (previous, next).
+Proof.
+  unfold order, score. destruct (outranks (mode next) (mode previous)) eqn:E.
+  - apply outranks_iff in E. lia.
+  - reflexivity.
+Qed.
+
+Lemma promote previous next :
+  score previous < score next -> order previous next = (next, previous).
+Proof.
+  unfold order, score. intro H. rewrite (proj2 (outranks_iff _ _) H). reflexivity.
+Qed.
+
+Theorem winner_max previous next :
+  score (winner previous next) = Nat.max (score previous) (score next).
+Proof.
+  unfold winner. destruct (le_lt_dec (score next) (score previous)) as [L|L].
+  - rewrite (stable _ _ L), Nat.max_l by assumption. reflexivity.
+  - rewrite (promote _ _ L), Nat.max_r by lia. reflexivity.
+Qed.
+
+(** Ties keep the entire earlier value, including its cable and endpoints. *)
+Theorem first_maximum first others :
+  let selected := fold_left winner others first in
+  exists before after,
+    first :: others = before ++ selected :: after /\
+    Forall (fun w => score w < score selected) before /\
+    Forall (fun w => score w <= score selected) after.
+Proof.
+  induction others as [|last others IH] using rev_ind.
+  - exists [], []. simpl. auto.
+  - rewrite fold_left_app. cbn [fold_left].
+    remember (fold_left winner others first) as current in *.
+    destruct IH as [before [after [E [L R]]]].
+    replace (first :: others ++ [last]) with ((first :: others) ++ [last]) by reflexivity.
+    unfold winner. destruct (le_lt_dec (score last) (score current)) as [H|H].
+    + rewrite (stable _ _ H). cbn [fst]. exists before, (after ++ [last]).
+      rewrite E, <- app_assoc. split; [reflexivity|].
+      split; [assumption|]. apply Forall_app. split; auto.
+    + rewrite (promote _ _ H). cbn [fst]. exists (first :: others), [].
+      split; [reflexivity | split; [|constructor]].
+      rewrite E. apply Forall_app. split.
+      * eapply Forall_impl; [|exact L]. cbn. intros x Hx; lia.
+      * constructor; [exact H|].
+        eapply Forall_impl; [|exact R]. cbn. intros x Hx; lia.
+Qed.
+End Ordering.
+
+Section Contributors.
+Context {Cable : Type}.
+
+Definition combine (secondary_mode : wake_mode) (secondary : Cable)
+    (others visits primary_others primary_visits : list Cable) :=
+  (secondary :: rev_append others primary_others,
+   (if active secondary_mode then secondary :: visits else visits) ++ primary_visits).
+
+Theorem contributions w c rest seen other visited x :
+  In x (fst (combine w c rest seen other visited)) <->
+  x = c \/ In x rest \/ In x other.
+Proof.
+  unfold combine. cbn [fst In].
+  rewrite rev_append_rev, in_app_iff, <- in_rev. intuition congruence.
+Qed.
+
+Theorem visits w c rest seen other visited x :
+  In x (snd (combine w c rest seen other visited)) <->
+  (x = c /\ w <> Wake_carry) \/ In x seen \/ In x visited.
+Proof.
+  unfold combine. cbn [snd]. rewrite in_app_iff.
+  destruct w; cbn [active In]; intuition congruence.
+Qed.
+
+Theorem visits_subset w c rest seen other visited :
+  incl seen rest -> incl visited other ->
+  incl (snd (combine w c rest seen other visited)) (fst (combine w c rest seen other visited)).
+Proof.
+  intros S V x H. apply contributions. apply visits in H.
+  unfold incl in *. firstorder.
+Qed.
+End Contributors.
+End Selection.

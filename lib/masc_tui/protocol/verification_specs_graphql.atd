@@ -15,10 +15,46 @@ type verification_spec = {
   mtime : string;
 }
 
+type rocq_status = [
+  | UNAVAILABLE <json name="UNAVAILABLE">
+  | NOT_RUN <json name="NOT_RUN">
+  | STALE <json name="STALE">
+  | VERIFIED <json name="VERIFIED">
+] <ocaml repr="classic">
+
+type rocq_problem = [
+  | NO_REGISTRY <json name="NO_REGISTRY">
+  | INVALID_REGISTRY <json name="INVALID_REGISTRY">
+  | UNREADABLE_SOURCE <json name="UNREADABLE_SOURCE">
+  | INVALID_REPORT <json name="INVALID_REPORT">
+  | INVENTORY_CHANGED <json name="INVENTORY_CHANGED">
+  | INPUTS_CHANGED <json name="INPUTS_CHANGED">
+] <ocaml repr="classic">
+
+type rocq_suite = {
+  name : string;
+  namespace : string;
+  proof : string;
+  extraction : string;
+  listed : int;
+  closed : int nullable;
+}
+
+type rocq_snapshot = {
+  status : rocq_status;
+  problem : rocq_problem nullable;
+  verified_at <json name="verifiedAt"> : string nullable;
+  inputs_sha256 <json name="inputsSha256"> : string nullable;
+  coqc : string nullable;
+  ocaml : string nullable;
+  suites : rocq_suite list;
+}
+
 type verification_specs_snapshot = {
   generated_at <json name="generatedAt"> : string;
   specs_dir <json name="specsDir"> : string nullable;
   entries : verification_spec list;
+  ?rocq : rocq_snapshot option;
 }
 
 type query_root = {

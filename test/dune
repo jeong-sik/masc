@@ -4072,6 +4072,7 @@
 (include stanzas/test_tui_graphql_keeper_tool_approvals.inc)
 
 (include stanzas/test_tui_graphql_verification_tlc_results.inc)
+(include stanzas/test_tui_graphql_rocq.inc)
 
 (include stanzas/test_keeper_turns_route.inc)
 

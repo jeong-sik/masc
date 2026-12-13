@@ -926,7 +926,10 @@ type tla_spec_entry = {
   mtime_iso : string;
 }
 
+module Rocq = Wire_rocq
+
 type verification_specs = {
+  rocq : Rocq.t option;
   updated_at : string;
   specs_dir : string option;
   entries : tla_spec_entry list;

@@ -445,3 +445,41 @@ module Head =
                  | None -> false)
     | None -> false
  end
+
+module Handoff =
+ struct
+  type slot =
+  | Receiving of Molt.held
+  | Sealed of Molt.held
+
+  (** val send : slot -> Molt.held -> (slot * bool) option **)
+
+  let send s incoming =
+    match s with
+    | Receiving q ->
+      Some ((Receiving (Molt.join q incoming)), (Molt.wake q incoming))
+    | Sealed _ -> None
+
+  (** val take : slot -> slot * Molt.held **)
+
+  let take s = match s with
+  | Receiving q -> ((Receiving Molt.bottom), q)
+  | Sealed _ -> (s, Molt.bottom)
+
+  (** val seal : Molt.held -> slot -> slot **)
+
+  let seal pending0 s = match s with
+  | Receiving q -> Sealed (Molt.join pending0 q)
+  | Sealed _ -> s
+
+  (** val carry : slot -> Molt.held **)
+
+  let carry = function
+  | Receiving _ -> Molt.bottom
+  | Sealed h -> h
+
+  (** val seed : Molt.held -> slot * bool **)
+
+  let seed h =
+    ((Receiving h), (negb (Molt.vacant h)))
+ end

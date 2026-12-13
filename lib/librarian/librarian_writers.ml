@@ -122,7 +122,11 @@ let miss closed : Machine.unavailable =
 let start_reserved t keeper writer registered =
   let abandon () =
     Writer.abort_unstarted writer;
-    forget t keeper writer
+    (* A sender may already have found the published reservation.
+       Keep the sealed payload for the next lookup, without invoking
+       the failing registration callback again. *)
+    if is_closed t || Pending_molt_lattice.is_bottom (Writer.handoff writer)
+    then forget t keeper writer
   in
   let closed = is_closed t in
   match Registry.start closed registered with
@@ -150,8 +154,11 @@ let rec ensure t keeper =
   | Unavailable -> Error (miss closed)
   | Use writer -> Ok writer
   | Reserve ->
+    (* A retired entry has released its lock and cannot accept more
+       offers. Only the successful reservation starts with this payload. *)
+    let pending = Option.map Writer.handoff (By_keeper.find_opt keeper writers) in
     let writer =
-      Writer.create
+      Writer.create ?pending
         ~on_world_promotions:(fun ~keeper_id promos ->
           Option.iter (fun cb -> cb ~keeper_id promos) (Atomic.get t.on_world_promotions))
         ~now:t.now
@@ -217,7 +224,11 @@ let skip_line t keeper ~offset =
 let retire_writer t keeper writer =
   let retirement = Writer.retire writer in
   (match retirement with
-   | Retired_now -> forget t keeper writer
+   | Retired_now ->
+     if is_closed t || Pending_molt_lattice.is_bottom (Writer.handoff writer)
+        || not (t.registered keeper)
+     then forget t keeper writer
+     else ignore (ensure t keeper : (Writer.t, Machine.unavailable) result)
    | Still_registered -> ());
   retirement
 ;;
@@ -293,18 +304,19 @@ let pulse t keepers =
     (Atomic.get t.writers)
 ;;
 
-let compaction_epoch_advanced t keeper ~epoch_id =
-  Result.iter (fun w -> Writer.compaction_epoch_advanced w ~epoch_id) (ensure t keeper)
-;;
-
 let accepts_molt t keeper = not (is_closed t) && t.registered keeper
 
-let request_molt t keeper ~trigger =
+let rec request_molt t keeper ~trigger =
   match ensure t keeper with
   | Error _ -> false
   | Ok writer ->
-    Writer.request_molt writer ~trigger;
-    true
+    accepts_molt t keeper
+    && (Writer.offer_molt writer ~trigger || request_molt t keeper ~trigger)
+;;
+
+let compaction_epoch_advanced t keeper ~epoch_id =
+  let trigger = Librarian_lifecycle.Compaction_epoch_advanced { epoch_id } in
+  ignore (request_molt t keeper ~trigger : bool)
 ;;
 
 let is_stopped t keeper =

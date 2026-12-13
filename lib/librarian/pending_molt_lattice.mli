@@ -75,3 +75,21 @@ val without_growth : t -> t
 (** The held reasons as a JSON list of {!Librarian_lifecycle.molt_trigger_to_json}
     values, in {!triggers} order. *)
 val to_json : t -> Yojson.Safe.t
+
+(** Single-consumer mailbox. Only the owner takes or seals, after which
+    [carry] is stable for every contender to create the successor. *)
+module Mailbox : sig
+  type mailbox
+
+  val create : t -> mailbox * bool
+  (** The initial work and whether a wake must precede lane discovery. *)
+
+  val send : mailbox -> Librarian_lifecycle.molt_trigger -> bool option
+  (** [None] asks the sender to retry against the registry. [Some wake]
+      confirms the offer and tells the sender whether to enqueue a wake. *)
+
+  val take : mailbox -> t
+  val seal : mailbox -> pending:t -> unit
+  val sealed : mailbox -> bool
+  val carry : mailbox -> t
+end

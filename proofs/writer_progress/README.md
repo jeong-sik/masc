@@ -95,6 +95,20 @@ OCaml adapters and runtime test suites:
   and `Librarian_delivery_laws`, or `Keeper_memory_writers` binding a writer
   incarnation before secondary reads) rely on OCaml type checking and the
   librarian/writer test suites.
+- **Retirement and handoff**. [Handoff](WriterProgressLaws.v) models
+  atomic offer, take, seal and seed. [Takeover](Composition.v) composes
+  those decisions with the table releasing its file lock and reserving a
+  successor. The linearization point for concurrent senders is a successful
+  compare-and-set. The exclusive consumer seals after draining its last
+  event and releasing its lock. Failed startup seals without ever draining.
+  Unissued work includes pending reasons and the coalesced mailbox. A
+  launched question and its category cursor belong to the old owner.
+  A sealed mailbox rejects late sends, which the table retries. When a
+  registration check raises, delivery requires another successful lookup.
+  Completed removal, table shutdown and process exit end this in-memory
+  obligation. The real owner/rejoin and failed-reservation schedules run in
+  [writer asks](../../test/test_librarian_writer_asks.ml) and
+  [the registry](../../test/test_librarian_writers.ml).
 - **Liveness assumptions**: `Composition.Drain.reads_all_once_running`
   assumes the writer stays `Running` from some time onward with a declared
   lane (matching `Lanes = {11}` in the retired live config) and no permanent

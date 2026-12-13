@@ -1,5 +1,6 @@
 module Digest = Agent_core.Checkpoint_objects
 module Machine = Librarian_machine
+module Mailbox = Pending_molt_lattice.Mailbox
 module Store = Librarian_store
 module Log_line = Librarian_log
 
@@ -92,7 +93,7 @@ type t =
   ; ask_room : Librarian_ask.room_input -> Librarian_room_result.t
   ; start_turn_log : unit -> (unit, string) result
   ; mailbox : event Eio.Stream.t
-  ; pending_molt_mailbox : Pending_molt_lattice.t Atomic.t
+  ; pending_molt_mailbox : Mailbox.mailbox
   ; held : held Atomic.t
   ; between : observation option Atomic.t
   (* The observation while the fiber waits for its next event; [None] while it
@@ -102,7 +103,12 @@ type t =
   ; ended : unit Eio.Promise.u
   }
 
-let held t = Atomic.get t.held
+let held t =
+  if Mailbox.sealed t.pending_molt_mailbox then Held_retired else Atomic.get t.held
+;;
+
+let handoff t = Mailbox.carry t.pending_molt_mailbox
+
 let lock_suffix = ".memory.lock"
 
 let lock_path_for_keepers_dir ~keepers_dir ~keeper_id =
@@ -545,7 +551,7 @@ let live t ~sw =
        after the exchange own their own wake and remain in the mailbox. *)
     let taken =
       match event with
-      | Molt_wake -> Atomic.exchange t.pending_molt_mailbox Pending_molt_lattice.bottom
+      | Molt_wake -> Mailbox.take t.pending_molt_mailbox
       | Turn_closed | Pulse | Declaration_changed | Ask_ended _ | Write _ | Resume _
       | Adopt _ | Restart_reading _ | Skip_item _ | Skip_line _ | Retire _ ->
         Pending_molt_lattice.bottom
@@ -566,7 +572,7 @@ let live t ~sw =
            ~answer:(answer_stopped event))
   in
   (* A writer boots with no lane value, so the boot does not ask. The
-     declaration is the first event in its mailbox. *)
+     declaration follows any inherited wake in its mailbox. *)
   let first () =
     let opened = boot () in
     let state =
@@ -586,9 +592,12 @@ let live t ~sw =
          ~answer:(fun (_ : Store.stop) -> ()))
 ;;
 
-let create ?on_world_promotions ~now ~registered ~declared ~stores ~ask ~ask_room ~start_turn_log place =
+let create ?(pending = Pending_molt_lattice.bottom) ?on_world_promotions
+    ~now ~registered ~declared ~stores ~ask ~ask_room ~start_turn_log place =
   let gone, ended = Eio.Promise.create () in
   let mailbox = Eio.Stream.create max_int in
+  let pending_molt_mailbox, wake = Mailbox.create pending in
+  if wake then Eio.Stream.add mailbox Molt_wake;
   Eio.Stream.add mailbox Declaration_changed;
   { place
   ; on_world_promotions
@@ -600,7 +609,7 @@ let create ?on_world_promotions ~now ~registered ~declared ~stores ~ask ~ask_roo
   ; ask_room
   ; start_turn_log
   ; mailbox
-  ; pending_molt_mailbox = Atomic.make Pending_molt_lattice.bottom
+  ; pending_molt_mailbox
   ; held = Atomic.make Held_booting
   ; between = Atomic.make None
   ; settled = Eio.Condition.create ()
@@ -609,17 +618,26 @@ let create ?on_world_promotions ~now ~registered ~declared ~stores ~ask ~ask_roo
   }
 ;;
 
-let abort_unstarted t =
+(* The switch has released the file lock before the mailbox becomes
+   sealed. An offer that won first is in the handoff, even if its wake
+   has not yet been enqueued. Do not reissue an ask already launched. *)
+let finish t =
+  let pending =
+    match Atomic.get t.held with
+    | Held state -> state.pending_molt
+    | Held_booting | Held_retired -> Pending_molt_lattice.bottom
+  in
+  Mailbox.seal t.pending_molt_mailbox ~pending;
   Atomic.set t.held Held_retired;
   ignore (Eio.Promise.try_resolve t.ended ())
 ;;
 
+let abort_unstarted = finish
+
 let run t =
   let retiring =
     Fun.protect
-      ~finally:(fun () ->
-        Atomic.set t.held Held_retired;
-        ignore (Eio.Promise.try_resolve t.ended ()))
+      ~finally:(fun () -> finish t)
       (fun () -> Eio.Switch.run (fun sw -> live t ~sw))
   in
   Eio.Promise.resolve retiring Retired_now
@@ -647,17 +665,15 @@ let turn_closed t = Eio.Stream.add t.mailbox Turn_closed
 let pulse t = Eio.Stream.add t.mailbox Pulse
 let declaration_changed t = Eio.Stream.add t.mailbox Declaration_changed
 
-let rec request_molt t ~trigger =
-  let before = Atomic.get t.pending_molt_mailbox in
-  let after, wake = Pending_molt_lattice.offer before trigger in
-  if Atomic.compare_and_set t.pending_molt_mailbox before after
-  then (
-    (* Enqueue at most ONE wake token into [t.mailbox] on the bottom -> held
-       transition so bursts of growth-molt writes while [Asking] coalesce in
-       O(1) space without growing the stream. *)
-    if wake then Eio.Stream.add t.mailbox Molt_wake)
-  else request_molt t ~trigger
+let offer_molt t ~trigger =
+  match Mailbox.send t.pending_molt_mailbox trigger with
+  | None -> false
+  | Some wake ->
+    if wake then Eio.Stream.add t.mailbox Molt_wake;
+    true
 ;;
+
+let request_molt t ~trigger = ignore (offer_molt t ~trigger : bool)
 
 let compaction_epoch_advanced t ~epoch_id =
   request_molt t ~trigger:(Librarian_lifecycle.Compaction_epoch_advanced { epoch_id })

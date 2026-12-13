@@ -128,3 +128,15 @@ Print Assumptions Composition.Controls.retire_ignores_registry_control.
 Print Assumptions Composition.Controls.split_by_turn_lines_control.
 Print Assumptions Composition.Controls.second_reading_after_adopt_witness.
 Print Assumptions Composition.Controls.write_by_a_new_writer_witness.
+Print Assumptions Handoff.irreversible.
+Print Assumptions Handoff.accepted_or_retry.
+Print Assumptions Handoff.accepted_survives.
+Print Assumptions Handoff.both_linearizations.
+Print Assumptions Handoff.seeded_wake.
+Print Assumptions Handoff.aborted_successor.
+Print Assumptions Handoff.issued_does_not_replay.
+Print Assumptions Handoff.interruption_keeps_taken.
+Print Assumptions Handoff.repeated_handover.
+Print Assumptions Handoff.forgotten_offer_mutant.
+Print Assumptions Composition.Takeover.rejoin_transfers.
+Print Assumptions Composition.Takeover.failed_confirmation.

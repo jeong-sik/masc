@@ -185,3 +185,20 @@ module Head :
 
   val retain : ('a1 -> 'a1 -> bool) -> 'a1 option -> 'a1 option -> bool
  end
+
+module Handoff :
+ sig
+  type slot =
+  | Receiving of Molt.held
+  | Sealed of Molt.held
+
+  val send : slot -> Molt.held -> (slot * bool) option
+
+  val take : slot -> slot * Molt.held
+
+  val seal : Molt.held -> slot -> slot
+
+  val carry : slot -> Molt.held
+
+  val seed : Molt.held -> slot * bool
+ end

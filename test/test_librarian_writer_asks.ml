@@ -757,7 +757,7 @@ let test_a_restart_during_the_call_asks_once_more () =
 
 (* The pulse has already observed an unregistered Keeper. Hold the
    retiring switch in the ask's finalizer, before it releases the lock. *)
-let test_rejoin_during_retirement () =
+let test_rejoin_during_retirement ~with_write () =
   with_fixture ~reply:echo
   @@ fun fixture ->
   ignore (close_turn fixture 1 chat_text : int);
@@ -788,23 +788,51 @@ let test_rejoin_during_retirement () =
         Writers.declaration_changed writers (Some (declared ()));
         Writers.pulse writers [ keeper_id ];
         await asking;
+        if not with_write then (
+          Writers.compaction_epoch_advanced writers keeper_id ~epoch_id:12;
+          settled writers);
         Atomic.set registered false;
         Writers.pulse writers [];
         await closing;
         Atomic.set registered true;
         Writers.declaration_changed writers None;
-        let pending =
-          Eio.Fiber.fork_promise ~sw:fixture.sw (fun () -> write writers "the port is 8935")
-        in
-        Eio.Fiber.yield ();
-        check bool "the old lock still excludes a new writer" true (Option.is_none (Eio.Promise.peek pending));
-        check (list string) "the retiring owner has not taken the write" [] (causes fixture);
-        pending)
+        Writers.compaction_epoch_advanced writers keeper_id ~epoch_id:9;
+        Writers.compaction_epoch_advanced writers keeper_id ~epoch_id:7;
+        let trigger = Librarian_lifecycle.Memory_growth_molt_requested
+            { current_bytes = 640; threshold_bytes = 500 } in
+        check bool "the retiring owner accepted the notice" true
+          (Writers.request_molt writers keeper_id ~trigger);
+        if not with_write then None else (
+          let pending =
+            Eio.Fiber.fork_promise ~sw:fixture.sw (fun () -> write writers "the port is 8935")
+          in
+          Eio.Fiber.yield ();
+          check bool "the old lock still excludes a new writer" true
+            (Option.is_none (Eio.Promise.peek pending));
+          check (list string) "the retiring owner has not taken the write" [] (causes fixture);
+          Some pending))
   in
-  (match await queued with Ok () -> () | Error exn -> raise exn);
-  check (list string) "the successor commits the queued write once" [ "direct" ] (causes fixture);
+  (match queued with
+   | Some p ->
+     (match await p with Ok () -> () | Error exn -> raise exn);
+     check (list string) "the queued write commits once" [ "direct" ] (causes fixture)
+   | None ->
+     (* Status reads cannot create a successor or send another wake. *)
+     until fixture "the notice alone reaches a fresh owner" (fun () ->
+       match List.assoc_opt keeper_id (Writers.held writers) with
+       | Some (Writer.Held state) when Option.is_some state.pending_molt.growth -> Some ()
+       | _ -> None);
+     check (list string) "no extra writes" [] (causes fixture));
+  (match List.assoc_opt keeper_id (Writers.held writers) with
+   | Some (Writer.Held state) ->
+     check (option int) "the successor receives the highest epoch" (Some (if with_write then 9 else 12))
+       state.pending_molt.compaction_epoch;
+     check (option (pair int int)) "the successor also receives growth" (Some (640, 500))
+       (Option.map (fun (g : Pending_molt_lattice.growth) -> g.current_bytes, g.threshold_bytes)
+          state.pending_molt.growth)
+   | _ -> fail "expected a live successor");
   write writers "the next event reaches the same new writer";
-  check (list int) "the sequence continues" [ 1; 2 ]
+  check (list int) "the sequence continues" (if with_write then [ 1; 2 ] else [ 1 ])
     (List.map (fun (line : Log_line.commit) -> line.seq) (commits fixture))
 ;;
 
@@ -1103,7 +1131,9 @@ let () =
         ; test_case "a restart during the call asks once more" `Quick
             test_a_restart_during_the_call_asks_once_more
         ; test_case "re-registration while the old owner releases its lock" `Quick
-            test_rejoin_during_retirement
+            (test_rejoin_during_retirement ~with_write:true)
+        ; test_case "rejoin with an unissued request and no other wake" `Quick
+            (test_rejoin_during_retirement ~with_write:false)
         ; test_case "a skip during the call passes the head" `Quick
             test_a_skip_during_the_call_passes_the_head
         ; test_case "a skip at the bottom forgets the last read" `Quick

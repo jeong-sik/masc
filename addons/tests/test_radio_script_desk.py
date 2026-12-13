@@ -921,6 +921,45 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn(SignalKind.BREAK_DUE, self.main_wakes())
         self.assertFalse(self.store.queued_segments())
 
+    async def _cross_post_while_rendering(self, ttl, *, scripted, rejected):
+        item_id = self.wire_story(ttl=ttl)
+        self.store.accept_lead("main", {
+            "source_id": "seoul-culture", "title": "공연 시간 변경", "publisher": "서울시 문화",
+            "url": "https://mediahub.seoul.go.kr/archives/42",
+            "published_at": self.now - 60, "expires_at": self.now + 720,
+        }, self.now)
+        await self.call("host-a", "radio_play", track_id=self.track["id"])
+        self.voice.on_before_finish = lambda: self.store.withdraw_feeds({"main": ("seoul",)}, self.now)
+        reply = await self.call("producer", "radio_newsroom", action="resolve", item_id=item_id,
+                                consent=True, air_now=True, verified_source=True,
+                                delivery="scripted" if scripted else "ad_lib",
+                                spoken_text="공연 시간이 바뀌었습니다.", rejected=rejected and not scripted)
+        if scripted:
+            await self.review(EDITOR, script_id=reply["script_id"], revision=1, decision="approve", rejected=rejected)
+        self.assertEqual(self.store.get_newsroom_item(item_id)["source"]["publisher"], "서울시")
+        if rejected:
+            self.assertFalse(self.store.queued_segments())
+            self.assertIsNone(self.store.get_newsroom_item(item_id)["source"]["verified_at"])
+            self.assertFalse(list(self.store.audio_dir.glob("fake*.mp3")))
+        else:
+            self.assertEqual(self.store.next_queued()["title"], "서울시")
+            self.now += 181
+            await self.air.tick()
+            playing = self.air.public_on_air("main")["playing"]
+            self.assertEqual(playing["title"], playing["source"]["publisher"])
+
+    async def test_reviewed_news_uses_the_publisher_still_available_after_render(self):
+        await self._cross_post_while_rendering(600, scripted=True, rejected=False)
+
+    async def test_ad_lib_news_uses_the_publisher_still_available_after_render(self):
+        await self._cross_post_while_rendering(600, scripted=False, rejected=False)
+
+    async def test_new_deadline_during_render_prevents_script_approval(self):
+        await self._cross_post_while_rendering(90, scripted=True, rejected=True)
+
+    async def test_new_deadline_during_render_prevents_ad_lib_publication(self):
+        await self._cross_post_while_rendering(90, scripted=False, rejected=True)
+
     async def test_live_and_archived_credits_use_the_same_remaining_publisher(self):
         item_id = self.wire_story()
         self.store.accept_lead("main", {

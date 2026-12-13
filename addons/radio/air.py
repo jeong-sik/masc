@@ -2970,13 +2970,6 @@ class AirEngine:
                 raise ValueError(f"Channel '{ch.id}' is no longer live")
             if not audio_file or self._programme_key(ch_post, post_ts) != issued:
                 raise ValueError("Missing newsroom audio or programme changed during synthesis")
-            if expires is not None or ch_post.shows:
-                active = self.current_air(ch_post, post_ts)
-                earliest = active["ends_at"] if active else post_ts
-                finish = earliest + self.store.reserved_seconds(ch.id) + max(1.0, dur)
-                if ((expires is not None and finish > expires)
-                        or (ch_post.shows and finish > ch_post.current_show(post_ts, st_post.tz())[2])):
-                    raise ValueError("Bulletin cannot finish before its deadline")
             if actor and actor in self.busy_hosts(st_post, post_ts, ch.id):
                 raise ValueError("Newsroom presenter is busy on another channel")
             if actor is not None and not st_post.is_newsroom(actor):
@@ -2984,6 +2977,24 @@ class AirEngine:
                     raise ValueError("Newsroom assignment was withdrawn")
                 self._check_host_authority(st_post, ch_post, actor, post_ts)
             with self.store.transaction():
+                # The same edition may still be available via a shorter-lived
+                # feed after synthesis. Commit only its current credit and window.
+                if item is not None:
+                    latest = self.store.get_newsroom_item(item["id"])
+                    if (not latest or latest["status"] not in (NewsroomStatus.PENDING, NewsroomStatus.APPROVED)
+                            or self.store.wire_edition(latest) != self.store.wire_edition(item)):
+                        raise ValueError("The newsroom item or its edition changed during synthesis")
+                    source = latest.get("source")
+                    expires = self.store.news_deadline(latest)
+                    if source and source["published_at"] > post_ts:
+                        raise ValueError("Publication is in the future")
+                if expires is not None or ch_post.shows:
+                    active = self.current_air(ch_post, post_ts)
+                    earliest = active["ends_at"] if active else post_ts
+                    finish = earliest + self.store.reserved_seconds(ch.id) + max(1.0, dur)
+                    if ((expires is not None and finish > expires)
+                            or (ch_post.shows and finish > ch_post.current_show(post_ts, st_post.tz())[2])):
+                        raise ValueError("Bulletin cannot finish before its deadline")
                 if approval is None and item:
                     self.scripts.check_newsroom_available(item["id"])
                 seg = self.store.enqueue_segment(

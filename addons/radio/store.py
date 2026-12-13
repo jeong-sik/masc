@@ -2665,6 +2665,13 @@ class RadioStore:
             )
             return row["id"]
 
+    @staticmethod
+    def wire_edition(item: dict) -> str | None:
+        wire = item.get("source")
+        if not wire:
+            return None
+        return identity("reviewed-wire", item["channel"], item["title"], wire["url"], wire["published_at"])
+
     def _select_feed(self, item_id, feed):
         self.db.execute(
             "UPDATE news_sources SET source_id=?,publisher=?,expires_at=? WHERE item_id=?",

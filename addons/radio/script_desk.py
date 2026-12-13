@@ -330,19 +330,12 @@ class ScriptDesk:
             self._withdraw(row, "newsroom_closed")
             self._wake_next(row["programme"], now)
 
-    @staticmethod
-    def _edition(item: dict) -> str | None:
-        wire = item.get("source")
-        if not wire:
-            return None
-        return identity("reviewed-wire", item["channel"], item["title"], wire["url"], wire["published_at"])
-
     def _news_item(self, source: dict) -> dict | None:
         if "id" not in source:
             return source
         item = self.store.get_newsroom_item(source["id"])
         if (item and item["status"] in (NewsroomStatus.PENDING, NewsroomStatus.APPROVED)
-                and source.get("edition") == self._edition(item)):
+                and source.get("edition") == self.store.wire_edition(item)):
             return item
         return None
 
@@ -357,7 +350,7 @@ class ScriptDesk:
         if item.get("source"):
             if not verified_source:
                 raise ValueError("Check the publisher before submitting this bulletin")
-            copy["newsroom"]["edition"] = self._edition(item)
+            copy["newsroom"]["edition"] = self.store.wire_edition(item)
         if "id" not in item:
             # Revisions do not extend a private bulletin's original lifetime.
             copy["newsroom"]["created_at"] = now

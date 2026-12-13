@@ -85,9 +85,14 @@ participating Keepers through Patchbay cables.
   check a source, challenge an angle and review the live exchange.
   `radio_status.channel.panel_recap` is null until the first question starts
   in the current slot. It counts started questions, queued and started
-  replies, declines and expirations separately. `last_exchange` pairs the
-  two spoken segments of the same ask once both have started, even after
-  they scroll out of `recent`. Its `gap_seconds` measures the interval from
+  replies, declines and expirations separately. Both speakers need generated
+  audio for their own turn to count. Queued answers must have been registered
+  during the slot. A skipped clip that started counts as both started and
+  interrupted. Withdrawn answers disappear from the recap. `last_exchange`
+  pairs the two spoken segments of the same ask once both have started in
+  the slot, even after they scroll out of `recent`. It omits interrupted
+  pairs and flags an in-progress reply with `answer_playing`.
+  Its `gap_seconds` measures the interval from
   the end of the question to the start of the answer, including interludes.
   A started clip gives no guarantee of playback on a listener's device.
   A handover in `channel.active_shift.previous_show_handover` also includes

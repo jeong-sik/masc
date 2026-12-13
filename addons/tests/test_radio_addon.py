@@ -1224,6 +1224,7 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(pair["question"], "어떤 소리가 남았어요?")
         self.assertEqual(pair["answer"], "발걸음이 멎은 순간이요.")
         self.assertEqual(pair["gap_seconds"], 3)
+        self.assertTrue(pair["answer_playing"])
         self.assertIsNone((await status("main"))["panel_recap"])
 
         self.now += 6
@@ -1236,12 +1237,63 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
             self.store.start_segment(row["id"], self.now)
             self.store.finish_segment(row["id"], now=self.now + 5)
         self.assertTrue(all(not s["is_panel"] for s in (await status())["recent"]))
-        self.assertEqual((await status())["panel_recap"]["last_exchange"], pair)
+        completed = {**pair, "answer_playing": False}
+        self.assertEqual((await status())["panel_recap"]["last_exchange"], completed)
         self.now = _kst_ts(18, 1)
         next_slot = await status()
         self.assertIsNone(next_slot["panel_recap"])
         previous = next_slot["active_shift"]["previous_show_handover"]
-        self.assertEqual(previous["panel_recap"]["last_exchange"], pair)
+        self.assertEqual(previous["panel_recap"]["last_exchange"], completed)
+        await self.air.panel_withdraw(actor="guest-c", ask_id=info["ask_id"])
+        redacted = (await status())["active_shift"]["previous_show_handover"]["panel_recap"]
+        self.assertEqual((redacted["questions_started"], redacted["answers_started"]), (1, 0))
+        self.assertIsNone(redacted["last_exchange"])
+
+    async def test_panel_recap_excludes_failed_voice_synthesis(self):
+        asked = await self.air.speak(
+            actor="host-a", channel="main", text="어떤 소리죠?", consent=True, ask_guest="guest-c",
+        )
+        with patch.object(self.voice, "synthesize", return_value=(None, 6.0)):
+            await self.air.panel_reply(
+                actor="guest-c", ask_id=asked["panel_ask"]["ask_id"],
+                decision=ReplyDecision.ACCEPT, consent=True, text="빗소리요.",
+            )
+            await self.air.speak(
+                actor="host-b", channel="cinema", text="두 번째 질문", consent=True, ask_guest="guest-c",
+            )
+        self.now += 7
+        await self.air.tick()
+        recap = self.store.panel_recap("main", self.now - 30, self.now + 30)
+        self.assertEqual((recap["questions_started"], recap["answers_started"]), (1, 0))
+        self.assertIsNone(recap["last_exchange"])
+        self.assertIsNone(self.store.panel_recap("cinema", self.now - 30, self.now + 30))
+
+    async def test_panel_recap_separates_slot_boundary_queue_and_interrupted_audio(self):
+        start = self.now
+        asked = await self.air.speak(
+            actor="host-a", channel="main", text="어떤 소리죠?", consent=True, ask_guest="guest-c",
+        )
+        self.now += 2
+        answer = await self.air.panel_reply(
+            actor="guest-c", ask_id=asked["panel_ask"]["ask_id"],
+            decision=ReplyDecision.ACCEPT, consent=True, text="빗소리요. 그리고 발소리도 있어요.",
+        )
+        self.assertEqual(self.store.panel_recap("main", start, start + 2)["answers_queued"], 0)
+        self.now += 4
+        await self.air.tick()
+        self.assertEqual(self.store.panel_recap("main", start, self.now)["answers_started"], 0)
+        self.now += 1
+        self.store.finish_segment(answer["segment"]["id"], SegmentStatus.SKIPPED, self.now)
+        result = self.store.panel_recap("main", start, self.now + 10)
+        self.assertEqual(result["answers_started"], 1)
+        self.assertEqual(result["answers_interrupted"], 1)
+        self.assertIsNone(result["last_exchange"])
+        other = await self.air.speak(
+            actor="host-b", channel="cinema", text="다른 소리도 들렸나요?", consent=True, ask_guest="guest-c",
+        )
+        self.store.finish_segment(other["voice_segment"]["id"], SegmentStatus.SKIPPED, self.now + 1)
+        interrupted = self.store.panel_recap("cinema", start, self.now + 10)
+        self.assertEqual((interrupted["questions_started"], interrupted["questions_interrupted"]), (1, 1))
 
     async def test_panel_recap_keeps_missed_questions_separate_from_unstarted_copy(self):
         await self.air.speak(actor="host-a", channel="main", text="오프닝", consent=True)

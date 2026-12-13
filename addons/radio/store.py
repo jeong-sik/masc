@@ -160,6 +160,7 @@ CREATE INDEX IF NOT EXISTS idx_segments_started ON segments(channel, started_at)
 CREATE INDEX IF NOT EXISTS idx_segments_active_track ON segments(track_id)
     WHERE status IN ('queued', 'playing');
 CREATE INDEX IF NOT EXISTS idx_segments_thread ON segments(thread_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_segments_started ON segments(channel, started_at) WHERE started_at IS NOT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_segments_one_playing ON segments(channel) WHERE status = 'playing';
 
 CREATE TABLE IF NOT EXISTS panel_asks (
@@ -182,6 +183,7 @@ CREATE INDEX IF NOT EXISTS idx_asks_channel_guest ON panel_asks(channel, guest, 
 CREATE INDEX IF NOT EXISTS idx_asks_host ON panel_asks(host, state, created_at);
 CREATE INDEX IF NOT EXISTS idx_asks_thread ON panel_asks(thread_id, turn_index);
 CREATE INDEX IF NOT EXISTS idx_asks_reply ON panel_asks(reply_segment_id) WHERE reply_segment_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_asks_segment ON panel_asks(ask_segment_id);
 
 CREATE TABLE IF NOT EXISTS listener_requests (
     id TEXT PRIMARY KEY,
@@ -1843,39 +1845,52 @@ class RadioStore:
         rows = self.db.execute(
             """
             SELECT a.id, a.thread_id, a.turn_index, a.host, a.guest, a.state,
-                   q.text AS question, q.started_at AS asked_at, q.ends_at,
+                   q.text AS question, q.status AS question_status, q.started_at AS asked_at, q.ends_at,
                    r.text AS answer, r.status AS reply_status, r.started_at AS replied_at
             FROM panel_asks a
             JOIN segments q ON q.id = a.ask_segment_id AND q.channel = a.channel
                 AND q.kind = 'voice' AND q.speaker = a.host AND q.thread_id = a.thread_id
+                AND NULLIF(TRIM(q.audio_file), '') IS NOT NULL AND q.text IS NOT NULL
             LEFT JOIN segments r ON r.id = a.reply_segment_id AND a.state = 'answered'
                 AND r.channel = a.channel AND r.thread_id = a.thread_id
                 AND r.kind = 'voice' AND r.is_panel = 1 AND r.speaker = a.guest
-                AND (r.status = 'queued' OR (
-                    r.status IN ('playing', 'finished') AND r.started_at >= q.started_at AND r.started_at < ?
-                ))
-            WHERE a.channel = ? AND q.status IN ('playing', 'finished')
-                AND q.started_at >= ? AND q.started_at < ?
+                AND NULLIF(TRIM(r.audio_file), '') IS NOT NULL AND r.text IS NOT NULL
+                AND (
+                    (r.status = 'queued' AND r.started_at IS NULL
+                        AND r.created_at >= :start AND r.created_at < :end)
+                    OR (r.status IN ('playing', 'finished', 'skipped')
+                        AND r.started_at >= q.started_at AND r.started_at < :end)
+                )
+            WHERE q.channel = :channel AND q.status IN ('playing', 'finished', 'skipped')
+                AND q.started_at >= :start AND q.started_at < :end
             ORDER BY r.started_at DESC, a.turn_index DESC
             """,
-            (end, slug(channel, "channel"), start, end),
+            {"channel": slug(channel, "channel"), "start": start, "end": end},
         )
         questions = queued = started = expired = declined = 0
+        interrupted_questions = interrupted_answers = 0
         exchange = None
         for row in rows:
             questions += 1
+            interrupted_questions += row["question_status"] == SegmentStatus.SKIPPED
             queued += row["reply_status"] == SegmentStatus.QUEUED
             expired += row["state"] == AskState.EXPIRED
             declined += row["state"] == AskState.DECLINED
             if row["replied_at"] is None:
                 continue
             started += 1
+            if row["reply_status"] == SegmentStatus.SKIPPED:
+                interrupted_answers += 1
+                continue
+            if row["question_status"] == SegmentStatus.SKIPPED:
+                continue
             if exchange is None:
                 exchange = {
                     "ask_id": row["id"], "thread_id": row["thread_id"], "turn_index": row["turn_index"],
                     "host": row["host"], "guest": row["guest"],
                     "question": row["question"], "asked_at": row["asked_at"],
                     "answer": row["answer"], "replied_at": row["replied_at"],
+                    "answer_playing": row["reply_status"] == SegmentStatus.PLAYING,
                     "gap_seconds": (
                         max(0.0, row["replied_at"] - row["ends_at"]) if row["ends_at"] is not None else None
                     ),
@@ -1884,6 +1899,7 @@ class RadioStore:
             return None
         return {
             "slot_start": start, "slot_end": end, "questions_started": questions,
+            "questions_interrupted": interrupted_questions, "answers_interrupted": interrupted_answers,
             "answers_queued": queued, "answers_started": started, "expired": expired,
             "declined": declined, "last_exchange": exchange,
         }

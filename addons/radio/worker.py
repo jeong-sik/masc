@@ -44,6 +44,7 @@ from models import (
     SegmentStatus,
     ShiftStatus,
     SignalKind,
+    StationConfig,
     TrackSource,
     apple_song_id,
     handle,
@@ -89,7 +90,10 @@ TOOL_SPECS = {
     "radio_status": (
         "Read live on-air state across channels, active show/host, available panelists, "
         "active stage cue, recent segments, open panel asks, reactions, and pending request counts.",
-        closed({"channel": STR}),
+        closed({"channel": STR, "queue_offset": {
+            "type": "integer", "minimum": 0,
+            "description": "Continue at channel.next_queue_offset while queue_revision is unchanged.",
+        }}),
     ),
     "radio_search": (
         "Search and verify playable tracks in real time across Spotify, Apple Music, YouTube, "
@@ -422,6 +426,9 @@ class RadioWorker:
         ),
         tool_description("lane_call", "Authenticated Keeper radio tool invocation.", CALL),
         tool_description("lane_operator", "Authenticated operator radio management.", OPERATOR),
+        tool_description("lane_tool_effects", "Private observation effects for the host.", {
+            **closed({}), "x-io.github.jeong-sik/masc.observation-effects": {"version": 1},
+        }, True),
         *(
             tool_description(name, desc, schema, name in READ_TOOLS)
             for name, (desc, schema) in TOOL_SPECS.items()
@@ -608,11 +615,13 @@ class RadioWorker:
             "coverage": [],
         }
 
-    def _status_payload(self, actor: str | None, channel_id: str | None) -> dict:
+    def _status_payload(self, actor: str | None, channel_id: str | None, st: StationConfig, offset: int) -> dict:
         now = float(self.air.clock())
-        st = self.config.station
         tz = st.tz()
         ch = st.channel(channel_id) if channel_id else st.default_channel_for(actor, now)
+        revision, count = self.air.queue_snapshot(actor, ch.id, now, st)
+        queued = self.store.queued_segments(ch.id, limit=10, offset=min(offset, count))
+        next_offset = offset + len(queued)
         show, slot_start, slot_end = ch.current_show(now, tz)
         active_host, shift_row, _, _ = self.air.effective_host(ch, now, tz)
         cur = self.store.current_segment(ch.id)
@@ -711,7 +720,7 @@ class RadioWorker:
         rt = self.air.realtime_status(now)
         ch_rt = rt["channels"].get(ch.id, {})
         return {
-            "queue_revision": self.air.queue_revision(actor, ch.id, now),
+            "queue_revision": revision,
             "station": {
                 "name": st.name,
                 "motto": st.motto,
@@ -764,7 +773,9 @@ class RadioWorker:
                 "now_playing": keeper_segment(cur) if cur else None,
                 "stage": self.hub.stage.active_cue(ch.id, now=now),
                 "remaining_track_seconds": remaining_track,
-                "queued": [keeper_segment(s) for s in self.store.queued_segments(ch.id, limit=10)],
+                "queued": [keeper_segment(s) for s in queued],
+                "queued_count": count,
+                "next_queue_offset": next_offset if next_offset < count else None,
                 "recent": [keeper_segment(s) for s in self.store.recent_segments(ch.id, limit=8)],
                 "open_panel_asks": [
                     {
@@ -1357,7 +1368,8 @@ class RadioWorker:
         match tool:
             case "radio_status":
                 ch_id = slug(require_str(args["channel"], "channel", max_len=64), "channel") if "channel" in args else None
-                return self._status_payload(actor, ch_id)
+                offset = require_int(args.get("queue_offset", 0), "queue_offset", minimum=0)
+                return self._status_payload(actor, ch_id, st, offset)
 
             case "radio_search":
                 q = plain(require_str(args["query"], "query", max_len=1024), 1024)
@@ -1707,6 +1719,9 @@ class RadioWorker:
             validate_json(args)
             if name == "lane_observe":
                 return tool_result(self.snapshot(args), summary="Radio air state")
+            if name == "lane_tool_effects":
+                fields(args)
+                return tool_result({"tools": {"radio_status": "reads_only"}})
             if operator:
                 fields(args, OPERATOR["required"])
                 actor = None

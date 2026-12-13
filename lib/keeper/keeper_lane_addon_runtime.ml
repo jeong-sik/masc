@@ -204,7 +204,9 @@ let call_admitted ~config ~keeper_name ~surface ~(export:Lane_addon_tool_export.
                     ~effect_disposition:Tool_result.Proven_pre_effect ~message
                     (`Assoc ["code",`String "replacement_review_required";
                              "read_tool",`String reader.tool.name; "status",status])
-            | Ok _ | Error _ ->
+            | (Error _ | Ok {is_error=Some true;_}) as failed ->
+                complete ~config ~keeper_name ~tool_name:reader.tool.name ~start_time failed
+            | Ok {is_error=(None | Some false);structured_content=None;_} ->
                 Keeper_tool_execution.failure ~class_:Tool_result.Workflow_rejection
                   ~effect_disposition:Tool_result.Proven_pre_effect
                   (Printf.sprintf "The Add-on worker changed. %s was not sent. Read %s again before deciding."

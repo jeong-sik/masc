@@ -531,13 +531,17 @@ class AirEngine:
             return st.channel(channel_id)
         return st.default_channel_for(actor, now)
 
-    def queue_revision(self, actor: str | None, channel: str, now: float) -> str:
-        st = self.config.station
+    def queue_snapshot(self, actor: str | None, channel: str, now: float, st: StationConfig) -> tuple[str, int]:
         host, _, start, end = self.effective_host(st.channel(channel), now, st.tz())
-        return identity(
+        entries = self.store.playout_identity(channel)
+        revision = identity(
             "radio-queue-v1", self._incarnation, st.revision, self.store.mode().value,
-            actor, channel, host, start, end, self.store.playout_identity(channel),
+            actor, channel, host, start, end, entries,
         )
+        return revision, sum(status == SegmentStatus.QUEUED for _, status, _, _ in entries)
+
+    def queue_revision(self, actor: str | None, channel: str, now: float) -> str:
+        return self.queue_snapshot(actor, channel, now, self.config.station)[0]
 
     def check_queue(self, actor: str | None, channel: str, now: float, expected: str | None):
         if expected is not None and self.queue_revision(actor, channel, now) != expected:

@@ -393,6 +393,25 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
     async def _call_op(self, tool: str, arguments: dict) -> dict:
         return await self.worker.call("lane_operator", {"tool": tool, "arguments": arguments})
 
+    async def test_status_can_inspect_later_queue_entries_without_writing(self):
+        rows = [self.store.enqueue_segment(
+            channel="main", kind=SegmentKind.VOICE, text=str(i), duration=5, now=self.now + i,
+        ) for i in range(11)]
+        before = self.store.db.total_changes
+        first = (await self._call_keeper("host-a", "radio_status", {"channel": "main"}))["structuredContent"]
+        self.assertEqual(first["channel"]["queued_count"], 11)
+        page = first["channel"]["next_queue_offset"]
+        second = (await self._call_keeper("host-a", "radio_status", {
+            "channel": "main", "queue_offset": page,
+        }))["structuredContent"]
+        self.assertEqual(first["queue_revision"], second["queue_revision"])
+        self.assertEqual([item["id"] for item in first["channel"]["queued"] + second["channel"]["queued"]],
+                         [item["id"] for item in rows])
+        self.assertIsNone(second["channel"]["next_queue_offset"])
+        self.assertEqual(before, self.store.db.total_changes)
+        self.store.enqueue_segment(channel="main", kind=SegmentKind.VOICE, text="last", duration=5, now=self.now+12)
+        self.assertNotEqual(first["queue_revision"], self.air.queue_revision("host-a", "main", self.now))
+
     async def test_replacement_requires_a_fresh_queue_decision_and_does_not_duplicate(self):
         async def status():
             result = await self._call_keeper("host-a", "radio_status", {"channel": "main"})
@@ -981,6 +1000,9 @@ class McpFramingAndBackpressureTests(unittest.IsolatedAsyncioTestCase):
                 {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {
                     "name": "lane_operator", "arguments": {"tool": "radio_configure", "arguments": {"action": "status"}},
                 }},
+                {"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {
+                    "name": "lane_tool_effects", "arguments": {},
+                }},
             ]
             proc = run_stdio(
                 [sys.executable, "-B", str(RADIO_DIR / "worker.py"), "--state-dir", str(state_dir), "--no-youtube"],
@@ -988,7 +1010,10 @@ class McpFramingAndBackpressureTests(unittest.IsolatedAsyncioTestCase):
                 text=True, capture_output=True, check=True, timeout=15,
             )
             responses = [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
-            self.assertEqual([r["id"] for r in responses], [1, 2, 3, 4])
+            self.assertEqual([r["id"] for r in responses], [1, 2, 3, 4, 5])
+            effects = next(t for t in responses[1]["result"]["tools"] if t["name"] == "lane_tool_effects")
+            self.assertEqual(effects["inputSchema"]["x-io.github.jeong-sik/masc.observation-effects"], {"version": 1})
+            self.assertEqual(responses[4]["result"]["structuredContent"], {"tools": {"radio_status": "reads_only"}})
             tool_names = {t["name"] for t in responses[1]["result"]["tools"]}
             self.assertIn("radio_status", tool_names)
             self.assertIn("radio_search", tool_names)

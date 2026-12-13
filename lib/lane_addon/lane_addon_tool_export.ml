@@ -12,12 +12,15 @@ type installation = {
 type owner = { owner_instance_id : string; generation : unit ref; installation : installation option }
 let create_owner ~instance_id = { owner_instance_id = instance_id; generation = ref (); installation = None }
 let equal_owner left right = left.generation == right.generation
-let configured_owner ~instance_id ~installation_id ~run_id ~source_path
+let configured_owner ~owner ~observation_effect ~installation_id ~run_id ~source_path
       ~(package : Lane_addon_types.package) ~binding =
-  let installation = Option.map (fun check ->
-    { installation_id; run_id; source_path; package_id=package.id; hooks=package.tool_hooks;
-      binding=Yojson.Safe.sort binding; check }) package.replacement_check in
-  {owner_instance_id=instance_id;generation=ref ();installation}
+  let installation = Option.bind package.replacement_check (fun check ->
+    match observation_effect check.read_tool with
+    | Lane_addon_call_context.May_change -> None
+    | Reads_only ->
+        Some { installation_id; run_id; source_path; package_id=package.id; hooks=package.tool_hooks;
+               binding=Yojson.Safe.sort binding; check }) in
+  {owner with installation}
 let replacement_check owner = Option.map (fun i -> i.check) owner.installation
 let same_installation left right =
   match left.installation, right.installation with

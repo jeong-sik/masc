@@ -96,7 +96,7 @@ let make_backend ?observe_step () =
             "additionalProperties",`Bool false]
         | _ -> `Assoc ["type",`String "object"] in
       let exported_tools = List.map (fun name ->
-        let annotations = if name = hinted_read
+        let annotations = if name = hinted_read || (package.id = "studio" && name = declared_read)
           then ["annotations", `Assoc ["readOnlyHint", `Bool true]] else [] in
         match Mcp_protocol.Mcp_types.tool_of_yojson (`Assoc (["name",`String name;
           "inputSchema",input_schema] @ annotations)) with
@@ -124,14 +124,16 @@ let make_backend ?observe_step () =
               Eio.Promise.await released
             end;
             Option.iter Eio.Promise.await !(state.call_hold);
-            if package.id = "export-error" || argument_set "lose" arguments then
+            if package.id = "export-error" || argument_set "lose" arguments
+               || (package.id = "studio" && name = declared_read
+                   && arguments = `Assoc ["channel", `String "disconnected"]) then
               Error (Lane_addon_call_context.Transport_error "response lost after possible mutation")
             else if argument_set "refuse" arguments then
               Error (Lane_addon_call_context.Host_refusal (Lane_addon_call_context.Rejected "fixture refusal"))
             else if argument_set "fail" arguments then
               Ok {(Mcp_protocol.Mcp_types.tool_result_of_text instance_id) with
                   Mcp_protocol.Mcp_types.is_error = Some true}
-            else if package.id = "studio" && name = hinted_read then
+            else if package.id = "studio" && name = declared_read then
               Ok {(Mcp_protocol.Mcp_types.tool_result_of_text instance_id) with
                   Mcp_protocol.Mcp_types.structured_content =
                     Some (`Assoc ["revision", `String instance_id; "queued", `List [`String "on-deck"]])}
@@ -1946,20 +1948,20 @@ let test_broadcast_pending_commit_recovers_same_identity () =
       (Sys.file_exists (member "evidence" uncertain |> text "path"));
     detach config id; await_phase clock config id "detached")
 
-let test_replacement_rechecks_a_frozen_turn () = with_fixture (fun env _sw config dir state ->
+let test_replacement_rechecks_a_frozen_turn read () = with_fixture (fun env _sw config dir state ->
   let keeper_name = "studio-host" in
   let directory = Filename.concat dir "declarations" in
   Unix.mkdir directory 0o700;
   let path = manifest dir "studio" in
   let original = In_channel.with_open_bin path In_channel.input_all in
-  write path (original ^ {|
+  write path (original ^ Printf.sprintf {|
 [world.state]
 mode = "persistent"
 [world.tools]
 invocation = "host_context"
-export = ["fixture_hinted", "fixture_write"]
-replacement_check = {read="fixture_hinted", scope="channel", revision="revision", tools=["fixture_write"]}
-|});
+export = [%S, "fixture_write"]
+replacement_check = {read=%S, scope="channel", revision="revision", tools=["fixture_write"]}
+|} read read);
   let file = Filename.concat directory "studio.toml" in
   let enable enabled run_id =
     write file (Printf.sprintf {|id = "studio"
@@ -1995,30 +1997,41 @@ sources = []
   let args = ("text",`String "keep private until confirmed") :: scope in
   enable false "show"; settle 0;
   check bool "an absent installation cannot accept a read" false
-    (completed (call admitted hinted_read scope));
+    (completed (call admitted read scope));
   enable true "show"; settle 2;
   let current = (List.hd (exports ())).instance_id in
-  check bool "the fixture really replaced the worker" true ((tool hinted_read).instance_id <> current);
+  check bool "the fixture really replaced the worker" true ((tool read).instance_id <> current);
   let denied = surface [tool declared_write] in
   check bool "cannot refresh through a withheld read" false (completed (call denied declared_write args));
   check bool "no RPC without both capabilities" true (!(state.export_arguments) = []);
-  let refused = call admitted declared_write args in
-  check bool "no automatic replay" false (completed refused);
-  check bool "only the channel crossed the boundary" true (!(state.export_arguments) = [`Assoc scope]);
-  check bool "the new queue is visible with the refusal" true
-    (Option.map (fun data -> member "queued" (member "status" data)) refused.data =
-     Some (`List [`String "on-deck"]));
-  check bool "the same turn can explicitly read again" true (completed (call admitted hinted_read scope));
-  let stale = ("revision",`String (tool hinted_read).instance_id) :: args in
-  check bool "stale decision refused" false (completed (call admitted declared_write stale));
-  let decided = ("revision",`String current) :: args in
-  check bool "fresh decision accepted" true (completed (call admitted declared_write decided));
-  check bool "only one confirmed write" true
-    (List.filter (fun a -> a <> `Assoc scope) !(state.export_arguments) = [`Assoc decided]);
+  if read = hinted_read then (
+    check bool "a hint alone cannot enrol a worker" false (completed (call admitted declared_write args));
+    check bool "no hidden RPC without a private declaration" true (!(state.export_arguments) = []))
+  else (
+    let refused = call admitted declared_write args in
+    check bool "no automatic replay" false (completed refused);
+    check bool "only the channel crossed the boundary" true (!(state.export_arguments) = [`Assoc scope]);
+    check bool "the new queue is visible with the refusal" true
+      (Option.map (fun data -> member "queued" (member "status" data)) refused.data =
+       Some (`List [`String "on-deck"]));
+    check bool "the same turn can explicitly read again" true (completed (call admitted read scope));
+    let stale = ("revision",`String (tool read).instance_id) :: args in
+    check bool "stale decision refused" false (completed (call admitted declared_write stale));
+    let decided = ("revision",`String current) :: args in
+    check bool "fresh decision accepted" true (completed (call admitted declared_write decided));
+    check bool "only one confirmed write" true
+      (List.filter (fun a -> a <> `Assoc scope) !(state.export_arguments) = [`Assoc decided]);
+    let before_loss = !(state.export_arguments) in
+    let lost_scope = ["channel", `String "disconnected"] in
+    let lost = call admitted declared_write (("revision",`String current) :: lost_scope) in
+    check bool "lost status response remains uncertain" true
+      (lost.failure_effect_disposition = Tool_result.Effect_outcome_unknown && not (completed lost));
+    check bool "a lost status response never sends the candidate" true
+      (!(state.export_arguments) = `Assoc lost_scope :: before_loss));
   enable false "show"; settle 0;
   enable true "another-show"; settle 2;
   let before = !(state.export_arguments) in
-  check bool "another run cannot take over" false (completed (call admitted hinted_read scope));
+  check bool "another run cannot take over" false (completed (call admitted read scope));
   check bool "no call reaches a different run" true (before = !(state.export_arguments));
   enable false "another-show"; settle 0)
 
@@ -2808,7 +2821,9 @@ let () = run "Lane Add-on runtime" ["optional extension", [
     test_retained_record_is_released_only_by_its_recorded_engine;
   test_case "tool exports bind live incarnations" `Quick test_tool_exports_bind_live_incarnations;
   test_case "a frozen Keeper turn reads a replacement before confirming a new decision"
-    `Quick test_replacement_rechecks_a_frozen_turn;
+    `Quick (test_replacement_rechecks_a_frozen_turn declared_read);
+  test_case "a public read-only hint cannot enrol replacement workers"
+    `Quick (test_replacement_rechecks_a_frozen_turn hinted_read);
   test_case "HTTP caller marker stays out of export arguments" `Quick
     test_http_caller_marker_stays_out_of_export_arguments;
   test_case "unreadable retained bindings are isolated" `Quick test_unreadable_retained_bindings_are_isolated;

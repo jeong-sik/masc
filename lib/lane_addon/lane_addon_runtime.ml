@@ -1862,15 +1862,7 @@ let run ~sw ~read_browser_document backend m e =
     let work () = try
       Eio.Switch.run (fun worker_sw ->
         e.cancel_worker <- Some (fun () -> Eio.Switch.fail worker_sw Worker_detached);
-        let export_owner =
-          match e.configuration, e.visibility, e.source_access with
-          | Some owner, Shared, Lane_addon_sources.Operator_configuration ->
-              Lane_addon_tool_export.configured_owner ~instance_id:e.instance_id
-                ~installation_id:owner.id ~run_id:e.run_id ~source_path:owner.source_path
-                ~package:e.package ~binding:e.binding
-          | None, _, _ | Some _, (Operator_only | Keeper_only _), _
-          | Some _, Shared, (Lane_addon_sources.Keeper _ | Unauthenticated) ->
-              Lane_addon_tool_export.create_owner ~instance_id:e.instance_id in
+        let export_owner = Lane_addon_tool_export.create_owner ~instance_id:e.instance_id in
         let on_authority authority =
           e.authority <- Some authority;
           persist m e in
@@ -1896,6 +1888,14 @@ let run ~sw ~read_browser_document backend m e =
               | Some _ -> stop_entry ~sw ~backend m e)
             else failed m e failure
         | Ok c ->
+            let export_owner =
+              match e.configuration, e.visibility, e.source_access with
+              | Some owner, Shared, Lane_addon_sources.Operator_configuration ->
+                  Lane_addon_tool_export.configured_owner ~owner:export_owner
+                    ~observation_effect:c.observation_effect ~installation_id:owner.id
+                    ~run_id:e.run_id ~source_path:owner.source_path ~package:e.package ~binding:e.binding
+              | None, _, _ | Some _, (Operator_only | Keeper_only _), _
+              | Some _, Shared, (Lane_addon_sources.Keeper _ | Unauthenticated) -> export_owner in
             e.connection <- Some {export_owner;worker=c}; e.started <- true;
             Eio.Condition.broadcast e.changed;
             notify_exports m e;

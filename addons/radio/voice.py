@@ -543,7 +543,7 @@ class VoiceSynthesizer:
             if proc.returncode != 0 or not proc.stdout or len(proc.stdout) > MAX_MP3_BYTES:
                 self._runtime_cooldown_until = time.time() + 60.0
                 return False
-            if self.dialogue_model is not None and not spot_kind and not self.ffmpeg:
+            if self.dialogue_model is not None and not spot_kind:
                 _mp3_frame_duration(proc.stdout, fixed=False)
             _atomic_write_mp3(
                 dest,

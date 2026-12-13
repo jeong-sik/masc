@@ -640,6 +640,38 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.finish_current())["id"], song)
         self.assertIsNone(self.store.next_queued("main"))
 
+    async def test_question_queued_during_a_song_keeps_its_reply_window(self):
+        await self.air.play_track(actor="host-a", channel="main", track_id=self.track["id"])
+        self.now += 1
+        turn = await self.ask_before_music()
+        ask_id = turn["panel_ask"]["ask_id"]
+        self.now += self.config.station.panel_ask_timeout_seconds + 1
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment("main")["kind"], SegmentKind.TRACK)
+        self.assertEqual(self.store.get_panel_ask(ask_id)["state"], AskState.OPEN)
+        self.assertEqual((await self.finish_current())["id"], turn["voice_segment"]["id"])
+        self.now += 1
+        reply = await self.answer_panel(turn)
+        self.assertEqual((await self.finish_current())["id"], reply["id"])
+        self.assertEqual((await self.finish_current())["id"], turn["track_segment"]["id"])
+
+    async def test_expiry_of_started_cancelled_and_legacy_questions(self):
+        def ask(segment=None):
+            return self.store.create_panel_ask(
+                channel="main", host="host-a", guest="guest-c", prompt="Any thoughts?",
+                ask_segment_id=segment["id"] if segment else None, now=self.now,
+            )["id"]
+
+        first = self.store.enqueue_segment(kind=SegmentKind.VOICE, duration=6, now=self.now)
+        second = self.store.enqueue_segment(kind=SegmentKind.VOICE, duration=6, now=self.now)
+        spoken, cancelled, legacy = ask(first), ask(second), ask()
+        self.store.start_segment(first["id"], self.now + 20)
+        self.store.cancel_queued("main")
+        expired = self.store.expire_stale_panel_asks("main", self.now, now=self.now + 120)
+        self.assertEqual({a["id"] for a in expired}, {cancelled, legacy})
+        expired = self.store.expire_stale_panel_asks("main", self.now + 20, now=self.now + 140)
+        self.assertEqual([a["id"] for a in expired], [spoken])
+
     async def test_dialogue_voice_follows_thread_and_requires_consent(self):
         dialogue = FakeVoice(self.store.audio_dir)
         self.air.dialogue_voice = dialogue

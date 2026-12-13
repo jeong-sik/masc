@@ -78,6 +78,25 @@ class RuntimeWithoutFFmpegTests(unittest.IsolatedAsyncioTestCase):
                         self.assertFalse((root / "bad.mp3").exists())
 
 
+class RuntimeMasteringTests(unittest.TestCase):
+    def test_runtime_rejects_a_partial_frame_before_mastering(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        synth = VoiceSynthesizer(root, dialogue_model=DialogueModel.RUNTIME, base_path=root, runtime_tts=True)
+        synth.ffmpeg = "ffmpeg"
+        frame = b"\xff\xf3\x84\xc0" + bytes(188)
+        dest = root / "partial.mp3"
+        with (
+            patch.object(synth, "_resolve_runtime_tts_bin", return_value="masc"),
+            patch("voice.subprocess.run", return_value=MagicMock(returncode=0, stdout=frame + frame[:-1])),
+            patch.object(synth, "_master_audio_bytes", return_value=frame) as master,
+        ):
+            self.assertFalse(synth._synth_runtime_tts_sync("guest", LINE, dest))
+            master.assert_not_called()
+            self.assertFalse(dest.exists())
+
+
 class DialogueTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

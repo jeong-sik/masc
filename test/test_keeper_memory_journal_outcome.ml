@@ -80,12 +80,15 @@ let with_history f () =
     ; one = Store.memory a; two = Store.memory b; touched = Store.memory c }
 ;;
 
-let expect ?(after_scan = Fun.id) name h expected =
-  let result = Outcome.For_testing.read ~after_scan ~keepers_dir:h.keepers_dir ~keeper_id in
+let check_points name expected (result : Outcome.t) =
   check bool "all input rows decoded" true
     (Option.is_none result.skipped_rows && Option.is_none result.read_error);
   check (list int) name expected
     (List.map (fun (point : Outcome.facts_at_hour) -> point.facts) result.facts_by_hour)
+;;
+
+let expect name h expected =
+  Outcome.read ~keepers_dir:h.keepers_dir ~keeper_id |> check_points name expected
 ;;
 
 let test_advancing h =
@@ -115,11 +118,11 @@ let race h prior commit next image expected =
   (* No empty opening. A writer publishes a new image after the scan. *)
   replace h.snapshot (bytes prior);
   write_log h.journal [Committed commit];
-  let after_scan () =
-    write_log h.journal [Committed commit; Committed next];
-    replace h.snapshot (bytes image)
-  in
-  expect ~after_scan "only a linked successor can close the scanned suffix" h expected
+  let journal = Outcome.scan ~keepers_dir:h.keepers_dir ~keeper_id in
+  write_log h.journal [Committed commit; Committed next];
+  replace h.snapshot (bytes image);
+  Outcome.finish journal
+  |> check_points "only a linked successor can close the scanned suffix" expected
 ;;
 
 let test_published_after_scan h =

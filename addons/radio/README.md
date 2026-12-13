@@ -411,6 +411,24 @@ version 2. Check `radio_status.channel.station_calendar` for the local month,
 counts, soonest expiry and update errors. A broken update keeps evergreen IDs
 available and suspends dated inserts until validation succeeds.
 
+For an existing version 2 station, put only the new items in a JSON array.
+This command stages a combined library without synthesizing existing spots
+or changing their approved dates, channels, recordings or titles.
+
+```sh
+python3 scripts/prepare-radio-breaks.py --data-dir "$RADIO_HOME" \
+  --stage-additions --plan "$RADIO_HOME/new-campaigns.json" \
+  --elevenlabs-key-file "$RADIO_HOME/elevenlabs.key"
+```
+
+The tool checks existing masters before it calls a voice provider. It writes
+a full `station-breaks.next.json` for review. Check the printed base SHA-256
+against the active `station-breaks.json` again before publishing. If another
+editor published a change, rerun with the new base. Keep the approved source
+rows with the station's full plan for later rebuilds. Additions preserve
+expired entries and their original deadlines. To retire or revise entries,
+use `--stage-only` with the complete revised plan.
+
 On restart, the station checks the SHA-256 of each master and verifies
 its playback copy. It reuses the measured duration from the station database
 only for an identical recording. New audio needs a fresh measurement.

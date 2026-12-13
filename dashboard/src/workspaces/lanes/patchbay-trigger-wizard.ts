@@ -600,7 +600,7 @@ function defaultTargetFromProps(
   groups: readonly WizardGroupOption[],
   preferredKeeper?: string | null,
 ): TargetSelection {
-  if (preferredKeeper && keepers.includes(preferredKeeper)) {
+  if (preferredKeeper) {
     return { kind: 'keeper', name: preferredKeeper }
   }
   if (keepers.length > 0) return { kind: 'keeper', name: keepers[0]! }
@@ -694,6 +694,8 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
   const [protocol, setProtocol] = useState<WebhookProtocol>('masc_v1')
   const [target, setTarget] = useState<TargetSelection>(() => defaultTargetFromProps(keepers, groups, props.preferredKeeper))
   const [userPickedTarget, setUserPickedTarget] = useState(false)
+  const targetUnavailable = (target.kind === 'keeper' && !keepers.includes(target.name))
+    || (target.kind === 'group' && !groups.some((group) => group.id === target.id))
   const [targetQuery, setTargetQuery] = useState('')
   const [groupInPort, setGroupInPort] = useState<GroupInPort>('dispatch_one')
   const [outboundEvent, setOutboundEvent] = useState<OutboundSourceEvent>('turn_closed')
@@ -748,7 +750,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
   const patchActionInFlightRef = useRef(false)
   const patchActionGenRef = useRef(0)
   const lastAppliedPreferredKeeperRef = useRef<string | null>(
-    props.preferredKeeper && keepers.includes(props.preferredKeeper) ? props.preferredKeeper : null,
+    props.preferredKeeper ?? null,
   )
 
   const clearEphemeralSecrets = useCallback(() => {
@@ -795,7 +797,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
     setAdvancedOpen(false)
     setUserPickedTarget(false)
     lastAppliedPreferredKeeperRef.current =
-      props.preferredKeeper && keepers.includes(props.preferredKeeper) ? props.preferredKeeper : null
+      props.preferredKeeper ?? null
     setTarget(defaultTargetFromProps(keepers, groups, props.preferredKeeper))
     setInstallReconcileNotice(null)
     setFormError(null)
@@ -807,22 +809,20 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
 
   useEffect(() => {
     const preferred = props.preferredKeeper ?? null
-    if (preferred === null) {
-      lastAppliedPreferredKeeperRef.current = null
-    } else if (preferred !== lastAppliedPreferredKeeperRef.current && keepers.includes(preferred)) {
+    if (preferred !== lastAppliedPreferredKeeperRef.current) {
       lastAppliedPreferredKeeperRef.current = preferred
-      setTarget({ kind: 'keeper', name: preferred })
-      setUserPickedTarget(false)
-      return
+      if (preferred) {
+        setTarget({ kind: 'keeper', name: preferred })
+        setUserPickedTarget(false)
+        return
+      }
     }
-    if (!userPickedTarget) {
-      setTarget((cur) => {
-        if (cur.kind === 'keeper' && keepers.includes(cur.name)) return cur
-        if (cur.kind === 'group' && groups.some((g) => g.id === cur.id)) return cur
-        return defaultTargetFromProps(keepers, groups, preferred)
-      })
+    // A roster refresh can fill an empty default. Keep explicit selections,
+    // including "connect later", until the operator picks another target.
+    if (!userPickedTarget && target.kind === 'none' && (keepers.length || groups.length)) {
+      setTarget(defaultTargetFromProps(keepers, groups, preferred))
     }
-  }, [props.preferredKeeper, keepers, groups, userPickedTarget])
+  }, [props.preferredKeeper, keepers, groups, userPickedTarget, target.kind])
 
   useEffect(() => {
     mountedRef.current = true
@@ -995,11 +995,6 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
     setInstallReconcileNotice(null)
     applyDefaultsForChoiceAndDirection(choice, choice.defaultDirection, installId, true)
     setSignalArg(choice.argDefault ?? '')
-    setTarget((cur) => {
-      if (cur.kind === 'keeper' && keepers.includes(cur.name)) return cur
-      if (cur.kind === 'group' && groups.some((g) => g.id === cur.id)) return cur
-      return defaultTargetFromProps(keepers, groups, props.preferredKeeper)
-    })
     setEphemeralSecret(generateWebhookKey(choice.defaultProtocol))
     setEphemeralBridgeToken(
       choice.signalKind === 'websocket' || choice.signalKind === 'call_poke'
@@ -1107,7 +1102,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
     readonly target: TargetSelection
     readonly fromStep1: boolean
   }) => {
-    if (submitInFlightRef.current || busyStage !== null || Boolean(props.loading && declarations.length === 0)) return
+    if (targetUnavailable || submitInFlightRef.current || busyStage !== null || Boolean(props.loading && declarations.length === 0)) return
 
     let movedToStep2 = false
     const failWith = (message: string) => {
@@ -1502,7 +1497,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
   }
 
   const handleQuickConnect = async (choice: WizardTriggerChoice) => {
-    if (submitInFlightRef.current || busyStage !== null || Boolean(props.loading && declarations.length === 0)) return
+    if (targetUnavailable || submitInFlightRef.current || busyStage !== null || Boolean(props.loading && declarations.length === 0)) return
     const installId = pickBestInstallForChoice(choice)
     const targetDecl = dynamicDecls.find((d) => d.installationId === installId) ?? null
     if (targetDecl !== null && (!targetDecl.enabled || !targetDecl.operatorAuthority)) {
@@ -1514,12 +1509,6 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
     const dir = choice.defaultDirection
     const defaults = computeDefaultsForChoiceAndDirection(choice, dir, installId)
     const freshSecret = generateWebhookKey(defaults.proto)
-    const effectiveTarget: TargetSelection =
-      (target.kind === 'keeper' && keepers.includes(target.name))
-      || (target.kind === 'group' && groups.some((g) => g.id === target.id))
-      || target.kind === 'none'
-        ? target
-        : defaultTargetFromProps(keepers, groups, props.preferredKeeper)
 
     setSelectedChoice(choice)
     setTargetInstallId(installId)
@@ -1535,7 +1524,6 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
     setIdentityKind(defaults.identityKind)
     setIdentityKeeper(defaults.identityKeeper)
     setSignalArg(choice.argDefault ?? '')
-    setTarget(effectiveTarget)
     setEphemeralSecret(freshSecret)
     setEphemeralBridgeToken('')
     setShowSecret(false)
@@ -1564,7 +1552,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
       identityKeeper: defaults.identityKeeper,
       secret: freshSecret,
       signalArg: choice.argDefault ?? '',
-      target: effectiveTarget,
+      target,
       fromStep1: true,
     })
   }
@@ -1893,6 +1881,13 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
     `
   }
 
+  const targetNotice = targetUnavailable && html`
+    <div className="ap-error" role="alert" data-testid="pb-wiz-target-unavailable">
+      선택한 대상(${target.kind === 'keeper' ? `@${target.name}` : target.kind === 'group' ? target.name || target.id : ''})이
+      현재 목록에 없습니다. 대상이 나타날 때까지 기다리거나 다른 연결 대상을 선택하세요.
+    </div>
+  `
+
   const renderStepper = () => html`
     <ol className="pb-wiz-steps" aria-label="빠른 연결 단계">
       <li data-state=${step === 1 ? 'current' : 'done'} aria-current=${step === 1 ? 'step' : undefined}>
@@ -1958,7 +1953,8 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
           </div>
         </div>
 
-        ${(keepers.length > 0 || groups.length > 0) && (() => {
+        ${targetNotice}
+        ${(targetUnavailable || keepers.length > 0 || groups.length > 0) && (() => {
           const visibleKeepers = (() => {
             const top = keepers.slice(0, 8)
             if (target.kind === 'keeper' && keepers.includes(target.name) && !top.includes(target.name)) {
@@ -2085,7 +2081,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
                             className="pb-btn pb-btn--sm pb-btn--primary pb-wiz-quick-btn"
                             data-testid=${`pb-wiz-quick-${choice.id}`}
                             aria-label=${`${choice.shortLabel} 바로 연결 (${quickTargetLabel})`}
-                            disabled=${busyStage !== null || Boolean(props.loading && declarations.length === 0)}
+                            disabled=${targetUnavailable || busyStage !== null || Boolean(props.loading && declarations.length === 0)}
                             onClick=${() => void handleQuickConnect(choice)}
                           >
                             <${Zap} size=${13} aria-hidden="true" />
@@ -2203,6 +2199,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
           </div>
         `}
 
+        ${targetNotice}
         <div className="pb-wiz-section">
           <div className="pb-wiz-key-head">
             <span className="pb-wiz-label">
@@ -2591,7 +2588,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
             type="submit"
             className="pb-btn pb-btn--sm pb-btn--primary"
             data-testid="pb-wiz-submit"
-            disabled=${busyStage !== null || Boolean(props.loading && declarations.length === 0)}
+            disabled=${targetUnavailable || busyStage !== null || Boolean(props.loading && declarations.length === 0)}
           >
             <${Sparkles} size=${14} aria-hidden="true" />
             ${busyStage ?? (props.loading && declarations.length === 0 ? '모듈 목록 불러오는 중...' : '한 번에 연결하고 바로 쓰기')}

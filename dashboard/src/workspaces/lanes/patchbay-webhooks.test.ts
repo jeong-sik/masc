@@ -2577,6 +2577,63 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     }
   })
 
+  function targetWizard(keepers: readonly string[], preferredKeeper?: string) {
+    return html`
+      <${PatchbayTriggerWizard}
+        declarations=${[multiPortWebhookDecl]}
+        loading=${false}
+        preferredKeeper=${preferredKeeper}
+        keepers=${keepers}
+        groups=${[]}
+        activePatchName=${null}
+        onSelectInstallation=${vi.fn()}
+        onRefreshAll=${vi.fn()}
+      />
+    `
+  }
+
+  it('preserves the explicit later choice when opening the configuration step', async () => {
+    const view = render(targetWizard(['alice', 'bob'], 'bob'))
+    await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-quick-target-none')) })
+    await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-choice-wh-github')) })
+    expect(view.getByTestId('pb-wiz-target-none').getAttribute('aria-checked')).toBe('true')
+    expect(view.getByTestId('pb-wiz-target-keeper-bob').getAttribute('aria-checked')).toBe('false')
+  })
+
+  it('does not reroute an unavailable selection to the first remaining Keeper', async () => {
+    const fetchSpy = vi.fn(async () => jsonResponse({}, 404))
+    globalThis.fetch = fetchSpy as typeof fetch
+    const view = render(targetWizard(['alice', 'bob']))
+    await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-quick-target-keeper-bob')) })
+    view.rerender(targetWizard(['alice']))
+    const quick = view.getByTestId('pb-wiz-quick-wh-github') as HTMLButtonElement
+    await act(async () => { fireEvent.click(quick) })
+    expect(fetchSpy).not.toHaveBeenCalled()
+    expect(quick.disabled).toBe(true)
+    await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-choice-wh-github')) })
+    await act(async () => { fireEvent.submit(view.getByTestId('pb-trigger-wizard-step2')) })
+    expect(fetchSpy).not.toHaveBeenCalled()
+    expect((view.getByTestId('pb-wiz-submit') as HTMLButtonElement).disabled).toBe(true)
+    await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-target-keeper-alice')) })
+    expect((view.getByTestId('pb-wiz-submit') as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  it('keeps a manual override when the deep-linked Keeper arrives late', async () => {
+    const view = render(targetWizard(['alice', 'eve'], 'bob'))
+    await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-quick-target-keeper-eve')) })
+    view.rerender(targetWizard(['alice', 'eve', 'bob'], 'bob'))
+    expect(view.getByTestId('pb-wiz-quick-target-keeper-eve').getAttribute('aria-checked')).toBe('true')
+    expect(view.getByTestId('pb-wiz-quick-wh-github').textContent).toContain('@eve')
+  })
+
+  it('waits for a deep-linked target before offering quick connect', async () => {
+    const view = render(targetWizard(['alice'], 'bob'))
+    expect((view.getByTestId('pb-wiz-quick-wh-github') as HTMLButtonElement).disabled).toBe(true)
+    view.rerender(targetWizard(['alice', 'bob'], 'bob'))
+    expect((view.getByTestId('pb-wiz-quick-wh-github') as HTMLButtonElement).disabled).toBe(false)
+    expect(view.getByTestId('pb-wiz-quick-wh-github').textContent).toContain('@bob')
+  })
+
   it('supports 1-click quick connect on Step 1 with preferredKeeper, inline secret replace, and inline patch activation', async () => {
     const provisionedKeys: string[] = []
     const baseDoc = {

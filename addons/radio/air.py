@@ -667,14 +667,8 @@ class AirEngine:
             self._spot_streak.pop(ch.id, None)
         self._active_slot_state[ch.id] = slot_state
         on_schedule = not ch.shows or show is not None
-        if not on_schedule or self.store.count_open_panel_asks(ch.id):
+        if not on_schedule:
             self._reset_host_wait(ch.id)
-            return local_action
-        if self.stage_active_fn is not None and self.stage_active_fn(ch.id, now):
-            # Also cover cues restored from the station database after restart.
-            self._reset_host_wait(ch.id)
-            if self.store.open_standby_offers(channel=ch.id, limit=1):
-                self.store.cancel_open_standby_offers(ch.id, reason="stage_active", now=now)
             return local_action
         if expired_asks and active_host:
             self._reset_host_wait(ch.id)
@@ -702,6 +696,17 @@ class AirEngine:
                 coalesce_key=f"break:{ch.id}:{active_host}",
                 now=now,
             )
+
+        if self.stage_active_fn is not None and self.stage_active_fn(ch.id, now):
+            # Also cover cues restored from the station database after restart.
+            self._reset_host_wait(ch.id)
+            if self.store.open_standby_offers(channel=ch.id, limit=1):
+                self.store.cancel_open_standby_offers(ch.id, reason="stage_active", now=now)
+            return local_action
+        # Report the timeout above, but don't count another guest's turn as host silence.
+        if self.store.count_open_panel_asks(ch.id):
+            self._reset_host_wait(ch.id)
+            return local_action
 
         has_queued = bool(self.store.queued_segments(ch.id, limit=1))
         lead = self.adaptive_pre_break_seconds(active_host, st)

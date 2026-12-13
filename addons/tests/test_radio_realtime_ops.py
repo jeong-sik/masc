@@ -239,6 +239,55 @@ class RadioRealtimeOpsTests(unittest.IsolatedAsyncioTestCase):
         await self.air.tick()
         self.assertTrue(self.store.open_standby_offers(channel="main"))
 
+    async def test_stage_keeps_the_mic_but_still_reports_a_panel_timeout(self):
+        asked = await self._keeper("host-a", "radio_speak", {
+            "channel": "main", "text": "A question", "consent": True, "ask_guest": "guest-c",
+        })
+        ask_id = asked["structuredContent"]["panel_ask"]["ask_id"]
+        self.clock.advance(100)
+        await self.air.tick()
+        cue = await self._keeper("host-a", "radio_cue", {
+            "channel": "main", "mode": "talk_show", "title": "Live", "duration": 130,
+        })
+        self.assertFalse(cue.get("isError"), cue)
+        self.clock.advance(21)
+        await self.air.tick()
+        notices = [json.loads(s["payload_json"]) for s in self.store.due_signals(self.clock())
+                   if s["kind"] == SignalKind.BREAK_DUE]
+        self.assertEqual([n["panel_missed"]["ask_id"] for n in notices if n["reason"] == "panel_timeout"], [ask_id])
+        self.clock.advance(100)
+        await self.air.tick()
+        self.assertFalse(self.store.open_standby_offers(channel="main"))
+        self.assertEqual(self.air.realtime_status()["channels"]["main"]["idle_seconds"], 0)
+
+    async def test_expired_guest_notifies_host_while_another_invite_keeps_the_booth(self):
+        async def ask(guest):
+            response = await self._keeper("host-a", "radio_speak", {
+                "channel": "main", "text": "What stood out?", "consent": True, "ask_guest": guest,
+            })
+            return response["structuredContent"]["panel_ask"]["ask_id"]
+
+        first = await ask("guest-c")
+        self.clock.advance(100)
+        await self.air.tick()
+        second = await ask("guest-d")
+        self.clock.advance(21)
+        await self.air.tick()
+        notices = [json.loads(s["payload_json"]) for s in self.store.due_signals(self.clock())
+                   if s["kind"] == SignalKind.BREAK_DUE]
+        self.assertEqual([n["panel_missed"]["ask_id"] for n in notices if n["reason"] == "panel_timeout"], [first])
+        self.clock.advance(90)
+        await self.air.tick()
+        self.assertEqual(self.store.get_panel_ask(second)["state"], AskState.OPEN)
+        self.assertFalse(self.store.open_standby_offers(channel="main"))
+        self.assertEqual(self.air.realtime_status()["channels"]["main"]["idle_seconds"], 0)
+        self.clock.advance(10)
+        await self.air.tick()
+        self.assertFalse(self.store.open_standby_offers(channel="main"))
+        self.clock.advance(90)
+        await self.air.tick()
+        self.assertTrue(self.store.open_standby_offers(channel="main"))
+
     async def test_slot_change_restarts_idle_timing_even_for_the_same_host(self):
         self._write_station(STATION_TOML.replace('end_hour = 20', 'end_hour = 19', 1).replace(
             '[[channels]]\nid = "lounge"', '''[[channels.shows]]
@@ -276,6 +325,43 @@ id = "lounge"''',
         await self.air.tick()
         self.assertEqual(self.air.realtime_status()["channels"]["main"]["idle_seconds"], 0)
         self.assertFalse(self.store.open_standby_offers(channel="main"))
+
+    async def test_only_a_fresh_stage_cue_counts_as_a_host_response(self):
+        args = {"channel": "main", "mode": "talk_show", "title": "At the festival",
+                "duration": 12, "request_id": "stage-one"}
+        await self.air.tick()
+        self.clock.advance(95)
+        await self.air.tick()
+        first = await self._keeper("host-a", "radio_cue", args)
+        self.assertFalse(first["structuredContent"]["cue"]["duplicate"])
+        metrics = self.air.realtime_status()
+        self.assertEqual(metrics["last_host_latency"].get("host-a"), 95)
+        self.assertEqual(metrics["channels"]["main"]["adaptive_pre_break_seconds"], 140)
+
+        self.clock.advance(15)
+        await self.air.tick()
+        self.clock.advance(110)
+        await self.air.tick()
+        offer = self.store.open_standby_offers(channel="main")[0]
+        duplicate = await self._keeper("host-a", "radio_cue", args)
+        self.assertTrue(duplicate["structuredContent"]["cue"]["duplicate"])
+        self.assertEqual(self.store.get_standby_offer(offer["id"])["state"], StandbyState.OPEN)
+        self.assertEqual(self.air.realtime_status()["last_host_latency"]["host-a"], 95)
+        self.clock.advance(10)
+        await self._keeper("host-a", "radio_cue", {**args, "request_id": "stage-two"})
+        self.assertEqual(self.air.realtime_status()["last_host_latency"]["host-a"], 120)
+        self.assertEqual(self.store.get_standby_offer(offer["id"])["state"], StandbyState.CANCELLED)
+
+    async def test_stage_response_after_a_long_pause_uses_only_the_new_wake(self):
+        await self.air.tick()
+        self.clock.advance(80)
+        await self._operator("radio_control", {"channel": "main", "command": "pause"})
+        self.clock.advance(600)
+        await self._operator("radio_control", {"channel": "main", "command": "resume"})
+        self.assertFalse(self.store.open_standby_offers(channel="main"))
+        self.clock.advance(12)
+        await self._keeper("host-a", "radio_cue", {"channel": "main", "mode": "talk_show", "title": "Back"})
+        self.assertEqual(self.air.realtime_status()["last_host_latency"].get("host-a"), 12)
 
     async def test_adaptive_lookahead_and_mid_window_reminder(self):
         # Play a 260s track on main
@@ -890,6 +976,8 @@ id = "lounge"''',
 
                 def fail_once(*args, **kwargs):
                     if len(attempts) == 1:
+                        # A concurrent wake must not bypass the failed write's retry delay.
+                        self.store._notify_signal_listeners()
                         raise sqlite3.OperationalError("mock write failure")
                     return record(*args, **kwargs)
 

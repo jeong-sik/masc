@@ -1554,9 +1554,12 @@ class RadioWorker:
             case "radio_cue":
                 ch_id = slug(require_str(args["channel"], "channel", max_len=64), "channel")
                 now = float(self.air.clock())
-                self.air._check_host_authority(st, st.channel(ch_id), actor, now)
+                ch = st.channel(ch_id)
+                self.air._check_host_authority(st, ch, actor, now)
                 cue = self.hub.stage.cue(actor or "operator", args, vault=self.hub.vault, mark_effect=mark_effect)
                 if not cue["duplicate"]:
+                    _, slot_start, _ = ch.current_show(now, st.tz())
+                    self.air.record_host_response(ch_id, actor, now, slot_start=slot_start)
                     self.air.stage_started(ch_id, now)
                 self.air.notify_change(ch_id, "stage_cue")
                 return {"cue": cue}

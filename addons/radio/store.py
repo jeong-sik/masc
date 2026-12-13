@@ -1044,7 +1044,7 @@ class RadioStore:
     def start_segment(self, seg_id: str, now: float) -> dict | None:
         with self.transaction():
             row = self.db.execute(
-                "SELECT channel, duration, status FROM segments WHERE id = ?", (seg_id,)
+                "SELECT channel, duration, status, kind, speaker FROM segments WHERE id = ?", (seg_id,)
             ).fetchone()
             if row is None or row["status"] != SegmentStatus.QUEUED.value:
                 return None
@@ -1060,6 +1060,12 @@ class RadioStore:
             if cur.rowcount != 1:
                 return None
             self.db.execute("DELETE FROM meta WHERE key = ?", (f"stopped_at:{row['channel']}",))
+            self.db.execute(
+                """UPDATE listener_requests SET status=?, handled_by=?, updated_at=?
+                   WHERE reply_segment_id=? AND status=?""",
+                (RequestStatus.PLAYED.value if row["kind"] == SegmentKind.TRACK else RequestStatus.REPLIED.value,
+                 row["speaker"], now, seg_id, RequestStatus.PENDING.value),
+            )
         return self.get_segment(seg_id)
 
     def finish_segment(self, seg_id: str, status: SegmentStatus = SegmentStatus.FINISHED, now: float | None = None):
@@ -1557,18 +1563,16 @@ class RadioStore:
     # ---- Listener Requests & Reactions ----
 
     def count_pending_requests(self, channel: str | None = None) -> int:
-        if channel is not None:
-            cid = slug(channel, "channel")
-            row = self.db.execute(
-                "SELECT COUNT(*) AS c FROM listener_requests WHERE channel = ? AND status = ?",
-                (cid, RequestStatus.PENDING.value),
-            ).fetchone()
-        else:
-            row = self.db.execute(
-                "SELECT COUNT(*) AS c FROM listener_requests WHERE status = ?",
-                (RequestStatus.PENDING.value,),
-            ).fetchone()
-        return int(row["c"]) if row else 0
+        """Count requests requiring attention. Reserved ones still count towards capacity."""
+        cid = slug(channel, "channel") if channel is not None else None
+        row = self.db.execute(
+            """SELECT COUNT(*) AS c FROM listener_requests
+               WHERE (? IS NULL OR channel=?) AND status=?
+               AND NOT EXISTS (SELECT 1 FROM segments WHERE id=listener_requests.reply_segment_id
+                               AND status=?)""",
+            (cid, cid, RequestStatus.PENDING.value, SegmentStatus.QUEUED.value),
+        ).fetchone()
+        return int(row["c"])
 
     def add_listener_request(
         self,
@@ -1628,7 +1632,10 @@ class RadioStore:
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         params.append(max(1, min(int(limit), 100)))
         rows = self.db.execute(
-            f"SELECT * FROM listener_requests {where} ORDER BY created_at ASC LIMIT ?",
+            f"""SELECT *, (SELECT id FROM segments WHERE id=listener_requests.reply_segment_id
+                     AND status='queued') AS queued_segment_id
+                FROM listener_requests {where}
+                ORDER BY queued_segment_id IS NOT NULL, created_at ASC LIMIT ?""",
             params,
         ).fetchall()
         out = []
@@ -1637,6 +1644,26 @@ class RadioStore:
             d["track"] = self.get_track(d["track_id"]) if d.get("track_id") else None
             out.append(d)
         return out
+
+    def check_listener_request(self, req_id: str, channel: str, track_id: str | None) -> dict:
+        req = self.get_listener_request(req_id)
+        if not req or req["channel"] != channel:
+            raise ValueError("Listener request not found on this channel")
+        if track_id and req["track_id"] and track_id != req["track_id"]:
+            raise ValueError("Selected track does not match this listener request")
+        linked = req["reply_segment_id"]
+        if (req["status"] != RequestStatus.PENDING or
+                (linked and (self.get_segment(linked) or {}).get("status") == SegmentStatus.QUEUED)):
+            raise ValueError("Listener request already queued or handled")
+        return req
+
+    def attach_listener_request(self, req_id: str, segment: dict) -> None:
+        """Recheck the reservation after synthesis, under the writer lock."""
+        with self.transaction():
+            self.check_listener_request(req_id, segment["channel"], segment["track_id"])
+            self.db.execute(
+                "UPDATE listener_requests SET reply_segment_id=? WHERE id=?", (segment["id"], req_id),
+            )
 
     def update_listener_request(
         self,

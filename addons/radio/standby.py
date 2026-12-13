@@ -37,9 +37,11 @@ class Standby:
         self, channel: str, store: RadioStore, config: LiveConfig, voice: VoiceSynthesizer,
         *, music_dir: Path | None, vault: MediaVault | None,
         reserved_tracks: Callable[[str, float], set[str]],
+        recording_ids: Callable[[set[str]], set[str]],
     ):
         self.channel = channel
         self._reserved_tracks = reserved_tracks
+        self._recording_ids = recording_ids
         self._reserved: set[str] = set()
         self.store = store
         self.config = config
@@ -94,10 +96,11 @@ class Standby:
                     LOG.warning("Discarding failed file check for %s", self.channel)
 
     def _candidates(self, avoid: str | None, now: float):
-        recent = self.store.recently_played_track_ids(self.channel, now=now)
+        recent = self._recording_ids(self.store.recently_played_track_ids(self.channel, now=now))
         if not avoid:
             last = self.store.playlist(self.channel, limit=1)
             avoid = last[0]["track_id"] if last else None
+        previous = self._recording_ids({avoid}) if avoid else set()
         played, repeats = [], []
         for source in ROTATION[self.source_index:] + ROTATION[:self.source_index]:
             if source == TrackSource.LOCAL and not self.music_dir:
@@ -112,7 +115,7 @@ class Standby:
             )):
                 if track["seconds"] <= 0 or track["id"] in self._reserved:
                     continue
-                if track["id"] == avoid:
+                if track["id"] in previous:
                     repeats.append(track)
                 elif track["id"] in recent:
                     played.append(track)

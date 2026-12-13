@@ -249,7 +249,7 @@ TOOL_SPECS = {
         }),
     ),
     "radio_request_reply": (
-        "Mark a listener request as played, replied, or dismissed.",
+        "Dismiss a request or note a reply. A track is marked played by playout with request_id.",
         closed({
             "request_id": STR,
             "status": {"type": "string", "enum": ["played", "replied", "dismissed"]},
@@ -1616,6 +1616,7 @@ class RadioWorker:
                             "query_text": r["query_text"],
                             "note": r["note"],
                             "status": r["status"],
+                            "queued_segment_id": r["queued_segment_id"],
                             "track": keeper_track(r.get("track")),
                             "created_at": r["created_at"],
                         }
@@ -1633,6 +1634,15 @@ class RadioWorker:
                     raise Refusal("not_found", "Listener request not found")
                 now = float(self.air.clock())
                 self.air._check_host_authority(st, st.channel(existing["channel"]), actor, now)
+                if existing["status"] == new_status:
+                    return {"request_id": req_id, "channel": existing["channel"], "status": new_status.value}
+                if new_status == RequestStatus.PLAYED:
+                    raise Refusal("not_played", "Pass request_id with the track. Playback confirms the request.")
+                linked = existing.get("reply_segment_id")
+                if existing["status"] != RequestStatus.PENDING or (
+                    linked and (self.store.get_segment(linked) or {}).get("status") == "queued"
+                ):
+                    raise Refusal("already_handled", "This request is already queued or handled")
                 mark_effect()
                 self.store.update_listener_request(
                     req_id, status=new_status, handled_by=actor or "operator", now=now,

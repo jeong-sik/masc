@@ -13,6 +13,27 @@ val prepare :
     confirm the caller's durable ownership after locator publication; a failed
     confirmation prevents provider effects. Preparation errors precede dispatch. *)
 
+type read_error =
+  | Unavailable of string
+      (** Transient or environment observer unavailability (uninitialized
+          execution runtime, missing Eio filesystem capability, or non-ENOENT
+          filesystem I/O error). Cannot prove whether the execution is still
+          live or settled a result. *)
+  | Locator_missing of string
+      (** Definite ENOENT reading the persisted [locator.json]. *)
+  | Locator_corrupt of string
+      (** Definite invalid identifier, malformed JSON, or invalid locator payload. *)
+  | Projection_error of Agent_core.Agent.Execution_projection.error
+      (** Typed failure returned by {!Agent_core.Agent.open_execution_projection}. *)
+
+val read_error_to_string : read_error -> string
+
+val reopen_typed :
+  base_path:string -> keeper_name:string -> call_id:string ->
+  (t, read_error) result
+(** Typed variant of {!reopen} preserving observer unavailability vs. invalid
+    identifier classification. *)
+
 val reopen : base_path:string -> keeper_name:string -> call_id:string ->
   (t, string) result
 (** Reopen the observation handle without creating directories or acquiring a
@@ -25,6 +46,10 @@ val request_evidence : t -> Request_observation.evidence
     No requested intent is synthesized. *)
 
 val call_id : t -> string
+
+val projection_typed : t -> (Agent_core.Agent.Execution_projection.t, read_error) result
+(** Typed variant of {!projection} distinguishing transient observer/storage
+    unavailability from definite missing or corrupt locators. *)
 
 val projection : t -> (Agent_core.Agent.Execution_projection.t, string) result
 (** Open the canonical root journal through the durably stored locator.

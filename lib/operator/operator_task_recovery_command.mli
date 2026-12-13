@@ -1,17 +1,30 @@
-(** Strict operator command for recovering one owned Task to [Todo].
+(** Strict operator command for recovering one owned Task to [Todo], or
+    reconciling one repair-required verifier original of an
+    [AwaitingVerification] Task so verification can continue cleanly.
 
-    The command is an explicit compare-and-set over the observed backlog
-    version and persisted assignee. It performs no liveness or elapsed-time
+    Both modes are explicit compare-and-set operations over the observed
+    backlog version and persisted assignee (plus [expected_verification_id]
+    for verification reconciliation). Neither performs liveness or elapsed-time
     inference. *)
 
 val result_schema : string
+val verification_reconciliation_result_schema : string
+
+type mode =
+  | Recover_owned_to_todo
+  | Reconcile_verification of { expected_verification_id : string }
 
 type t =
   { task_id : string
   ; expected_assignee : string
   ; expected_version : int
   ; reason : string
+  ; mode : mode
   }
+
+type execution_result =
+  | Recovered_to_todo of Workspace.operator_task_recovery_result
+  | Reconciled_verification of Completion_authority_agent.operator_reconciliation_result
 
 type input_error =
   | Object_required of string
@@ -31,7 +44,7 @@ val execute :
   Workspace.config ->
   actor:string ->
   t ->
-  Workspace.operator_task_recovery_result Masc_domain.masc_result
+  execution_result Masc_domain.masc_result
 
 val audit :
   Workspace.config ->
@@ -44,8 +57,9 @@ val audit_json : (unit, string) result -> Yojson.Safe.t
 
 val success_json :
   audit:Yojson.Safe.t ->
+  post_commit_errors:string list ->
   t ->
-  Workspace.operator_task_recovery_result ->
+  execution_result ->
   Yojson.Safe.t
 
 val mutation_error_json :

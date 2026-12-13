@@ -92,6 +92,10 @@ val review_state_to_string : review_state -> string
 
 type review = { state : review_state; detail : string; actor : string }
 
+val review_of_run_registry : task_id:string -> verification_id:string -> review
+(** Read the last observed review attempt for one exact [(task_id, verification_id)]
+    pair from the global {!Verification_run_registry}. Observation only. *)
+
 type observed = { request : request; review : review }
 
 (** What the awaiting view reports beside its rows. [unresolved] holds each id

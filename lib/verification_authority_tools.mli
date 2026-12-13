@@ -46,6 +46,10 @@ type tool =
     the dispatch boundary; a call naming another reaches no implementation. *)
 
 val tool_name : tool -> string
+val of_tool_name : string -> tool option
+(** Parse a tool name into this review surface's closed read-only lookup
+    vocabulary. Returns [None] for [report_review_verdict] and any tool
+    outside this read-only surface. *)
 
 val create_task_review :
   config:Workspace.config -> verification_id:string -> task_id:string -> producer:string ->

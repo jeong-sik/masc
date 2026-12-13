@@ -107,6 +107,11 @@ let task_recovery_result ~tool_name ~start_time (ctx : _ context) args =
     in
     (match result with
      | Ok report ->
+       let task_id =
+         match report with
+         | Operator_task_recovery_command.Recovered_to_todo r -> r.task_id
+         | Reconciled_verification r -> r.task_id
+       in
        let observe_cache_invalidation label f =
          try
            f ();
@@ -117,7 +122,7 @@ let task_recovery_result ~tool_name ~start_time (ctx : _ context) args =
            let detail = Printf.sprintf "%s: %s" label (Printexc.to_string exn) in
            Log.Misc.error
              "operator task recovery cache invalidation failed task=%s detail=%s"
-             report.task_id
+             task_id
              detail;
            Some detail
        in
@@ -129,15 +134,15 @@ let task_recovery_result ~tool_name ~start_time (ctx : _ context) args =
          ]
          |> List.filter_map Fun.id
        in
-       let report =
-         { report with
-           post_commit_errors = report.post_commit_errors @ cache_errors
-         }
-       in
        Tool_result.make_ok
          ~tool_name
          ~start_time
-         ~data:(Operator_task_recovery_command.success_json ~audit command report)
+         ~data:
+           (Operator_task_recovery_command.success_json
+              ~audit
+              ~post_commit_errors:cache_errors
+              command
+              report)
          ()
      | Error error ->
        let data =

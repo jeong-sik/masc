@@ -15,6 +15,37 @@ val start :
     application-owned reviewer. Cancellation while queued owns no slot. *)
 val with_review_slot : (unit -> 'a) -> 'a
 
+type operator_reconciliation_result =
+  { task_id : string
+  ; verification_id : string
+  ; assignee : string
+  ; backlog_version : int
+  ; reconciled_attempt : int
+  ; repair_detail : string
+  ; review_scheduled : bool
+  }
+
+val reconcile_verification_original_r
+  :  Workspace_utils_backend_setup.config
+  -> operator_actor:string
+  -> task_id:string
+  -> expected_assignee:string
+  -> expected_version:int
+  -> expected_verification_id:string
+  -> reason:string
+  -> unit
+  -> operator_reconciliation_result Masc_domain.masc_result
+(** Explicitly reconcile one repair-required [Dispatch_pending] verifier review
+    original for an [AwaitingVerification] Task. Requires an authoritative
+    backlog read matching [expected_version], [expected_assignee] and
+    [expected_verification_id] (re-verified under the backlog lock around the
+    owner advance so no concurrent Task transition can race), refuses
+    live/awaiting executions, settled verdicts, or unavailable journal
+    observers, durably records validated operator reconciliation evidence on
+    the frontier attempt so the next attempt opens cleanly, and wakes the
+    active completion authority runtime when running. Never marks a Task [Done]
+    or discards prior execution evidence. *)
+
 module For_testing : sig
   val unless_original_publication :
     store:Verifier_review_owner.store -> verification_id:string -> task_id:string ->

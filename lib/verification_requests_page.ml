@@ -436,14 +436,12 @@ type review = { state : review_state; detail : string; actor : string }
 
 type observed = { request : request; review : review }
 
-(* Attempt observations are joined after paging, never stored in the immutable
-   request cache. They describe the reviewer, not the Task's terminal state. *)
-let review_observation (listed : listed) : observed =
+let review_of_run_registry ~task_id ~verification_id : review =
   let module R = Verification_run_registry in
   let state, detail, actor =
-    match R.get (R.global ()) ~verification_id:listed.listed_id with
+    match R.get (R.global ()) ~verification_id with
     | None -> Review_unobserved, "", ""
-    | Some run when not (String.equal run.task_id listed.listed_task_id) ->
+    | Some run when not (String.equal run.task_id task_id) ->
       Review_unobserved, "Review observation belongs to a different Task", ""
     | Some run ->
       let state, detail = match run.status with
@@ -461,7 +459,17 @@ let review_observation (listed : listed) : observed =
           | R.Review_cancelled { detail } -> Review_cancelled, detail
           | R.Superseded_by { authority } -> Review_superseded, authority in
       state, detail, run.authority_actor in
-  { request = listed.row; review = { state; detail; actor } }
+  { state; detail; actor }
+
+(* Attempt observations are joined after paging, never stored in the immutable
+   request cache. They describe the reviewer, not the Task's terminal state. *)
+let review_observation (listed : listed) : observed =
+  { request = listed.row
+  ; review =
+      review_of_run_registry
+        ~task_id:listed.listed_task_id
+        ~verification_id:listed.listed_id
+  }
 
 
 (** One page of the projection: the requests newest first, the counts beside

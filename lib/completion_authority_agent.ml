@@ -1794,6 +1794,322 @@ let start ~sw ~clock ~(config : Workspace_utils_backend_setup.config) =
     Eio.Fiber.fork_daemon ~sw (fun () -> run runtime)
 ;;
 
+type operator_reconciliation_result =
+  { task_id : string
+  ; verification_id : string
+  ; assignee : string
+  ; backlog_version : int
+  ; reconciled_attempt : int
+  ; repair_detail : string
+  ; review_scheduled : bool
+  }
+
+let require_exact_nonblank ~field value =
+  if not (String.equal value "") && String.equal value (String.trim value)
+  then Ok value
+  else
+    Error
+      (Masc_domain.System
+         (Masc_domain.System_error.ValidationError
+            (field ^ " must be non-empty without surrounding whitespace")))
+;;
+
+let reconcile_verification_original_r
+      (config : Workspace_utils_backend_setup.config)
+      ~operator_actor
+      ~task_id
+      ~expected_assignee
+      ~expected_version
+      ~expected_verification_id
+      ~reason
+      ()
+  : operator_reconciliation_result Masc_domain.masc_result
+  =
+  let* () =
+    if not (Workspace.is_initialized config)
+    then Error (Masc_domain.System Masc_domain.System_error.NotInitialized)
+    else Ok ()
+  in
+  let* _task_id = Workspace.validate_task_id_r task_id in
+  let* _expected_assignee = Workspace.validate_agent_name_r expected_assignee in
+  let* operator_actor = require_exact_nonblank ~field:"operator_actor" operator_actor in
+  let* expected_verification_id =
+    require_exact_nonblank ~field:"expected_verification_id" expected_verification_id
+  in
+  let* reason = require_exact_nonblank ~field:"reason" reason in
+  let matching_runtime () =
+    match Atomic.get active_runtime with
+    | Some runtime when String.equal runtime.config.base_path config.base_path ->
+      Some runtime
+    | Some _ | None -> None
+  in
+  let key = { task_id; verification_id = expected_verification_id } in
+  let claimed_runtime = matching_runtime () in
+  let* () =
+    match claimed_runtime with
+    | None -> Ok ()
+    | Some runtime ->
+      if claim_review runtime key
+      then Ok ()
+      else
+        Error
+          (Masc_domain.System
+             (Masc_domain.System_error.LockContention
+                { key = Printf.sprintf "%s:%s" task_id expected_verification_id
+                ; attempts = 1
+                }))
+  in
+  let check_backlog_awaiting () =
+    let* backlog =
+      Workspace_backlog.read_backlog_r config
+      |> Result.map_error (fun message ->
+        Masc_domain.System (Masc_domain.System_error.IoError message))
+    in
+    let* () =
+      if backlog.version = expected_version
+      then Ok ()
+      else
+        Error
+          (Masc_domain.Task
+             (Masc_domain.Task_error.BacklogVersionConflict
+                { expected = expected_version; actual = backlog.version }))
+    in
+    let* task = Workspace_task_lifecycle.require_for_update ~task_id backlog.tasks in
+    let* assignee, verification_id =
+      match task.task_status with
+      | Masc_domain.AwaitingVerification { assignee; verification_id; _ } ->
+        Ok (assignee, verification_id)
+      | Masc_domain.Todo
+      | Masc_domain.Claimed _
+      | Masc_domain.InProgress _
+      | Masc_domain.Done _
+      | Masc_domain.Cancelled _ ->
+        Error
+          (Masc_domain.Task
+             (Masc_domain.Task_error.InvalidState
+                (Printf.sprintf
+                   "Task %s status %s is not awaiting verification"
+                   task_id
+                   (Masc_domain.task_status_to_string task.task_status))))
+    in
+    let* () =
+      if String.equal assignee expected_assignee
+      then Ok ()
+      else
+        Error
+          (Masc_domain.Task
+             (Masc_domain.Task_error.InvalidState
+                (Printf.sprintf
+                   "Task %s assignee mismatch (expected %s, got %s)"
+                   task_id
+                   expected_assignee
+                   assignee)))
+    in
+    let* () =
+      if String.equal verification_id expected_verification_id
+      then Ok ()
+      else
+        Error
+          (Masc_domain.Task
+             (Masc_domain.Task_error.VerificationSuperseded
+                { task_id
+                ; requested = expected_verification_id
+                ; current = verification_id
+                }))
+    in
+    Ok (assignee, verification_id, backlog.version)
+  in
+  let reconciled =
+    Fun.protect
+      ~finally:(fun () ->
+        Option.iter (fun runtime -> release_review runtime key) claimed_runtime)
+      (fun () ->
+         let* assignee, verification_id, _initial_version = check_backlog_awaiting () in
+         let store = Lane_addon_store.of_config config in
+         let map_owner_error = function
+           | Verifier_review_owner.Not_found ->
+             Masc_domain.Task
+               (Masc_domain.Task_error.InvalidState
+                  (Printf.sprintf
+                     "verification %s has no retained review original"
+                     verification_id))
+           | Verifier_review_owner.Load_store_unavailable detail ->
+             Masc_domain.System
+               (Masc_domain.System_error.StorageUnavailable
+                  { store = Verifier_review_owner.scope; detail })
+           | Verifier_review_owner.Corrupt_original detail ->
+             Masc_domain.System (Masc_domain.System_error.IoError detail)
+         in
+         let* frontier =
+           Verifier_review_owner.frontier_retained
+             ~store
+             ~verification_id
+             ~installation_id:host_installation_id
+             ~package_id:host_package_id
+           |> Result.map_error map_owner_error
+         in
+         let* retained =
+           match frontier with
+           | Some retained -> Ok retained
+           | None ->
+             Error
+               (Masc_domain.Task
+                  (Masc_domain.Task_error.InvalidState
+                     (Printf.sprintf
+                        "verification %s has no retained review original requiring reconciliation"
+                        verification_id)))
+         in
+         let original = Verifier_review_owner.original retained in
+         let req = Verifier_review_original.review_request original in
+         let* () =
+           if String.equal req.Task.Anti_rationalization.task_id task_id
+              && String.equal req.agent_name assignee
+           then Ok ()
+           else
+             Error
+               (Masc_domain.Task
+                  (Masc_domain.Task_error.InvalidState
+                     (Printf.sprintf
+                        "retained review original for %s belongs to task %s (%s)"
+                        verification_id
+                        req.task_id
+                        req.agent_name)))
+         in
+         let* () =
+           match Lane_addon_request_progress.phase (Verifier_review_owner.progress retained) with
+           | Lane_addon_request_progress.Dispatch_pending _ -> Ok ()
+           | Captured | Admission_wait _ ->
+             Error
+               (Masc_domain.Task
+                  (Masc_domain.Task_error.InvalidState
+                     "original verification has not dispatched; no reconciliation required"))
+           | Judged _ | Committing _ | Commit_unknown _ | Finished _ | Conflicted _ ->
+             Error
+               (Masc_domain.Task
+                  (Masc_domain.Task_error.InvalidState
+                     "original verification already holds a retained judgment"))
+           | Rejected _ | Subdividing _ | Subdivided _ ->
+             Error
+               (Masc_domain.Task
+                  (Masc_domain.Task_error.InvalidState
+                     (Printf.sprintf
+                        "original verification attempt %d is already closed"
+                        (Verifier_review_original.attempt original))))
+         in
+         let* repair_detail =
+           match Verifier_review_worker.diagnose_pending ~base_path:config.base_path retained with
+           | Verifier_review_worker.Pending_repair_required detail -> Ok detail
+           | Pending_observation_unavailable detail ->
+             Error
+               (Masc_domain.System
+                  (Masc_domain.System_error.StorageUnavailable
+                     { store = "verifier-execution-journal"; detail }))
+           | Pending_awaiting ->
+             Error
+               (Masc_domain.Task
+                  (Masc_domain.Task_error.InvalidState
+                     "original verification execution is still active"))
+           | Pending_verdict ->
+             Error
+               (Masc_domain.Task
+                  (Masc_domain.Task_error.InvalidState
+                     "original verification execution settled a verdict; wait for completion authority commit"))
+           | Pending_no_verdict ->
+             Error
+               (Masc_domain.Task
+                  (Masc_domain.Task_error.InvalidState
+                     "original verification execution ended without unsettled effects; automatic retry applies"))
+         in
+         let evaluator_runtime =
+           match
+             Verifier_review_execution.references
+               ~original
+               (Verifier_review_owner.progress retained)
+           with
+           | Ok (_ :: _ as refs) ->
+             List.fold_left
+               (fun _ reference -> Verifier_review_execution.reference_runtime_id reference)
+               "operator_reconciled"
+               refs
+           | Ok [] | Error _ -> "operator_reconciled"
+         in
+         let reconciliation : Verifier_review_owner.operator_reconciliation =
+           { operator_actor
+           ; reason
+           ; repair_detail
+           ; reconciled_at = Time_compat.now ()
+           }
+         in
+         let result : Task.Anti_rationalization.review_result =
+           { verdict = None
+           ; evaluator_runtime
+           ; generator_runtime = Verifier_review_original.generator_runtime original
+           ; evaluator_execution = None
+           ; gate = Task.Anti_rationalization.Evaluator_unavailable
+           ; fallback_reason =
+               Some
+                 (Printf.sprintf
+                    "operator %s reconciled original (%s): %s"
+                    operator_actor
+                    repair_detail
+                    reason)
+           ; retryable_runtimes = []
+           ; model_absent_runtimes = []
+           }
+         in
+         let* evidence =
+           Verifier_review_owner.operator_reconciliation_to_json reconciliation ~result
+           |> Result.map_error (fun detail ->
+             Masc_domain.System (Masc_domain.System_error.ValidationError detail))
+         in
+         (* Re-verify backlog version and AwaitingVerification identity under the
+            backlog lock around [Verifier_review_owner.advance] so a concurrent
+            Task transition (Done / Cancelled / superseded verification) cannot
+            race between diagnosis and durable refusal publication. *)
+         Workspace_task_observation.with_backlog_lock config (fun ~record:_ ->
+           let* assignee, verification_id, backlog_version = check_backlog_awaiting () in
+           let* _ =
+             Verifier_review_owner.advance
+               ~store
+               retained
+               (Lane_addon_request_progress.Refused
+                  { stage = Lane_addon_request_progress.Execution; evidence })
+             |> Result.map_error map_owner_error
+           in
+           Ok
+             ( assignee
+             , verification_id
+             , backlog_version
+             , Verifier_review_original.attempt original
+             , repair_detail )))
+  in
+  let* assignee, verification_id, backlog_version, reconciled_attempt, repair_detail = reconciled in
+  let review_scheduled =
+    match matching_runtime () with
+    | Some runtime ->
+      request_review runtime key;
+      true
+    | None -> false
+  in
+  Log.Misc.info
+    "operator %s reconciled verification original task_id=%s verification_id=%s attempt=%d repair_detail=%s review_scheduled=%b"
+    operator_actor
+    task_id
+    verification_id
+    reconciled_attempt
+    repair_detail
+    review_scheduled;
+  Ok
+    { task_id
+    ; verification_id
+    ; assignee
+    ; backlog_version
+    ; reconciled_attempt
+    ; repair_detail
+    ; review_scheduled
+    }
+;;
+
 module For_testing = struct
   let unless_original_publication = unless_original_publication
   type nonrec commit_apply_error = commit_apply_error =

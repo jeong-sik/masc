@@ -64,6 +64,52 @@ let task_ownership_json backlog_observation =
         @ backlog_authority_fields recovered_from )
 ;;
 
+let awaiting_verification_json backlog_observation =
+  match backlog_observation with
+  | Error message ->
+    `Assoc
+      [ "available", `Bool false
+      ; "authoritative", `Bool false
+      ; "error", `String message
+      ]
+  | Ok { Workspace.observed_backlog = backlog; recovered_from } ->
+    let items =
+      List.filter_map
+        (fun (task : Masc_domain.task) ->
+           match task.task_status with
+           | Masc_domain.AwaitingVerification { assignee; verification_id; _ } ->
+             let review =
+               Verification_requests_page.review_of_run_registry
+                 ~task_id:task.id
+                 ~verification_id
+             in
+             Some
+               (`Assoc
+                 [ "task_id", `String task.id
+                 ; "title", `String task.title
+                 ; "assignee", `String assignee
+                 ; "verification_id", `String verification_id
+                 ; ( "review_state"
+                   , `String (Verification_requests_page.review_state_to_string review.state) )
+                 ; "review_detail", `String review.detail
+                 ])
+           | Masc_domain.Todo
+           | Masc_domain.Claimed _
+           | Masc_domain.InProgress _
+           | Masc_domain.Done _
+           | Masc_domain.Cancelled _ ->
+             None)
+        backlog.tasks
+    in
+    `Assoc
+      ( [ "available", `Bool true
+        ; "backlog_version", `Int backlog.version
+        ; "items", `List items
+        ; "count", `Int (List.length items)
+        ]
+        @ backlog_authority_fields recovered_from )
+;;
+
 let workspace_observation config =
   let initialized = Workspace.is_initialized config in
   if not initialized
@@ -103,6 +149,7 @@ let workspace_observation config =
       ; "task_count_authoritative", `Bool task_count_authoritative
       ; "task_count_error", task_count_error
       ; "task_ownership", task_ownership_json backlog_observation
+      ; "awaiting_verification", awaiting_verification_json backlog_observation
       ; "message_seq", `Int state.message_seq
       ]; next_deadline_unix = None; completeness})
 ;;

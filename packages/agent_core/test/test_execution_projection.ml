@@ -501,9 +501,16 @@ let test_settled_invocation_projection () =
   let reopened = projection_value (Agent.open_execution_projection ~runtime ~dir locator) in
   check int "restart projection retains the same settled occurrences" 3
     (List.length (projection_value (Projection.settled_tool_invocations reopened)));
+  let invocations = projection_value (Projection.tool_invocations reopened) in
   check (list string) "every tool a recorded reply asked for is listed, opened or not"
     ["unsettled-tool"; "never-opened-tool"]
-    (projection_value (Projection.tool_invocations reopened)).requested_tool_names
+    invocations.requested_tool_names;
+  check (list (pair string bool)) "an unattempted unsettled invocation is not listed as attempted"
+    []
+    (List.map
+       (fun (attempt : Projection.unsettled_tool_attempt) ->
+          attempt.tool_name, attempt.is_root_run)
+       invocations.unsettled_attempts)
 ;;
 
 let test_cursor_codec_is_closed_and_versioned () =
@@ -1014,7 +1021,66 @@ let test_released_writer_with_unknown_effect () =
          | Execution_owner_lost Retire ->
            fail "a lost writer hid its admitted, unsettled Tool attempt"
          | Execution_awaiting | Execution_terminal _ ->
-           fail "released writer without terminal was not observed as lost"))))
+           fail "released writer without terminal was not observed as lost");
+        let invocations = projection_value (Projection.tool_invocations projection) in
+        check (list (pair string bool)) "unsettled admitted tool attempt is named with root ownership"
+          [ "uncertain-write", true ]
+          (List.map
+             (fun (attempt : Projection.unsettled_tool_attempt) ->
+                attempt.tool_name, attempt.is_root_run)
+             invocations.unsettled_attempts))))
+;;
+
+(* An admitted, unsettled Tool invocation inside a nested child run belongs to
+   a different run_id than the root locator, so [is_root_run] is [false]. *)
+let test_nested_run_unsettled_lookup_reports_non_root () =
+  Eio_main.run (fun env ->
+    Eio.Switch.run (fun runtime_sw ->
+      let domain_mgr = Eio.Stdenv.domain_mgr env in
+      let runtime = Agent.create_execution_runtime ~sw:runtime_sw ~domain_mgr ~domain_count:1
+        |> Result.map_error Error.to_string |> value in
+      let internal_runtime = Runtime.create ~sw:runtime_sw ~domain_mgr ~domain_count:1
+        |> Result.map_error Runtime.create_error_to_string |> value in
+      let codec = Codec.of_runtime internal_runtime in
+      let dir = make_dir (Eio.Stdenv.fs env) "agent_core-projection-nested-unsettled-" in
+      Fun.protect ~finally:(fun () -> Eio.Path.rmtree ~missing_ok:true dir) (fun () ->
+        let projection = writer_value (Writer.run ~codec ~dir (fun ~sw:_ writer ->
+          let root = scope_value (Scope.start ~writer ~agent_name:"root-agent") in
+          let turn = scope_value (Scope.open_turn root ~ordinal:1) in
+          let provider = scope_value (Scope.open_provider_attempt turn ~ordinal:0 (binding ())) in
+          let parent_tool = scope_value (Scope.open_invocation provider ~invocation:(invocation ())
+            ~tool_name:"parent-tool" ~input:(`Assoc [])) in
+          ignore (scope_value (Scope.execute parent_tool ~invoke:(fun ~start_child ~tool_name:_ ~input:_ ->
+            let child = scope_value (start_child ~agent_name:"nested-lookup-agent") in
+            let child_turn = scope_value (Scope.open_turn child ~ordinal:1) in
+            let child_provider = scope_value (Scope.open_provider_attempt child_turn ~ordinal:0 (binding ())) in
+            let child_tool = scope_value (Scope.open_invocation child_provider ~invocation:(invocation ())
+              ~tool_name:"tool_read_file" ~input:(`Assoc [])) in
+            (match Scope.execute child_tool ~invoke:(fun ~start_child:_ ~tool_name:_ ~input:_ -> raise Exit) with
+             | exception Exit -> ()
+             | Ok _ -> fail "nested unsettled tool fixture unexpectedly settled"
+             | Error error -> fail (Scope.error_to_string error));
+            scope_value (Scope.abort child (Scope.Failed
+              { Event.kind = Internal_failure
+              ; detail = "nested tool interrupted"
+              ; data = None
+              }));
+            "parent settled despite nested interruption", Types.Tool_succeeded)));
+          projection_value (Agent.open_execution_projection ~runtime ~dir (public_locator root)))) in
+        (match projection_value (Agent.observe_execution projection) with
+         | Agent.Execution_owner_lost (Operator_repair_required Effect_outcome_unknown) -> ()
+         | Execution_owner_lost Retire ->
+           fail "a lost writer hid its nested unsettled Tool attempt"
+         | Execution_awaiting | Execution_terminal _ ->
+           fail "released writer without terminal was not observed as lost");
+        let invocations = projection_value (Projection.tool_invocations projection) in
+        check (list (pair string bool))
+          "nested unsettled lookup tool is reported with is_root_run = false"
+          [ "tool_read_file", false ]
+          (List.map
+             (fun (attempt : Projection.unsettled_tool_attempt) ->
+                attempt.tool_name, attempt.is_root_run)
+             invocations.unsettled_attempts))))
 ;;
 
 let () =
@@ -1026,6 +1092,8 @@ let () =
             test_released_writer_without_terminal
         ; test_case "released writer with an admitted Tool attempt reports the unknown effect" `Quick
             test_released_writer_with_unknown_effect
+        ; test_case "nested run unsettled lookup reports is_root_run=false" `Quick
+            test_nested_run_unsettled_lookup_reports_non_root
         ; test_case "typed checkpoint facts enforce ownership and reopen" `Quick
             test_checkpoint_fact_ownership_and_reopen
         ; test_case "Sys.Break publication retries after normal mutex unlock" `Quick

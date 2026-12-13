@@ -1,9 +1,11 @@
 name = "masc_operator_task_recovery_resolve"
 title = "Resolve Task Recovery"
 description = """
-Recover exactly one claimed or in-progress Task to todo. The observed \
-task_id, persisted assignee, and backlog version must all match; this tool \
-performs no liveness or elapsed-time inference."""
+Recover one Task with exact compare-and-set over observed state (no liveness \
+or elapsed-time inference). Without expected_verification_id, recovers a \
+claimed or in-progress Task to todo. With expected_verification_id, reconciles \
+an awaiting_verification Task's repair-required review original and schedules \
+a fresh verification attempt."""
 defer_loading = true
 
 [[params]]
@@ -28,4 +30,9 @@ minimum = 0
 name = "reason"
 type = "string"
 required = true
+min_length = 1
+
+[[params]]
+name = "expected_verification_id"
+type = "string"
 min_length = 1

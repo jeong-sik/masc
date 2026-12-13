@@ -19,6 +19,137 @@ type error =
   | Execution_repair_required of string
   | Persistence_unavailable of string
 
+type pending_diagnosis =
+  | Pending_awaiting
+  | Pending_observation_unavailable of string
+  | Pending_repair_required of string
+  | Pending_no_verdict
+  | Pending_verdict
+
+type pending_inspection =
+  | Inspected_awaiting
+  | Inspected_observation_unavailable of string
+  | Inspected_repair_required of string
+  | Inspected_no_verdict of
+      { endings : (string * Verifier_review_ending.t) list
+      ; candidate_observations : Yojson.Safe.t list
+      ; result : AR.review_result
+      }
+  | Inspected_verdict of AR.review_result
+
+let inspect_pending ~base_path retained =
+  let original = O.original retained in
+  match Verifier_review_execution.observe ~base_path ~original (O.progress retained) with
+  | Error detail -> Inspected_observation_unavailable detail
+  | Ok Verifier_review_execution.Awaiting -> Inspected_awaiting
+  | Ok (Repair_required detail) -> Inspected_repair_required detail
+  | Ok (Verdict result) -> Inspected_verdict result
+  | Ok (No_verdict { first; later; cause }) ->
+    let endings = first :: later in
+    (match Walk_result.read (O.progress retained) with
+     | Error detail -> Inspected_repair_required detail
+     | Ok Walk_result.No_walk_result ->
+       let executed =
+         List.fold_left
+           (fun runtimes (runtime_id, _) ->
+              if List.mem runtime_id runtimes then runtimes else runtimes @ [ runtime_id ])
+           []
+           endings
+       in
+       let last = List.fold_left (fun _ (runtime_id, _) -> runtime_id) (fst first) later in
+       Inspected_no_verdict
+         { endings
+         ; candidate_observations = []
+         ; result =
+             { AR.verdict = None
+             ; evaluator_runtime = last
+             ; generator_runtime = V.generator_runtime original
+             ; evaluator_execution = None
+             ; gate = AR.Evaluator_unavailable
+             ; fallback_reason =
+                 Some
+                   (match cause with
+                    | Verifier_review_execution.No_settled_report ->
+                      "the review walk ended before it retained a result, and no execution reported a verdict"
+                    | Answer_format_moved ->
+                      "the review walk ended before it retained a result, and the original asked for an answer \
+                       format this build no longer reads")
+             ; retryable_runtimes = executed
+             ; model_absent_runtimes = []
+             }
+         }
+     | Ok (Walk_result.Walk_result { candidates; result }) ->
+       let executed =
+         List.fold_left
+           (fun runtimes (runtime_id, _) ->
+              if List.mem runtime_id runtimes then runtimes else runtimes @ [ runtime_id ])
+           []
+           endings
+       in
+       (match O.result_of_json result with
+        | Error detail -> Inspected_repair_required detail
+        | Ok walked ->
+          (match walked.AR.verdict, walked.gate, walked.retryable_runtimes with
+           | None, AR.Evaluator_unavailable, [] ->
+             if not
+                  (List.for_all
+                     (fun (candidate : Walk_result.candidate) ->
+                        match candidate.certainty with
+                        | AR.Outcome_unknown -> List.mem candidate.runtime_id executed
+                        | Before_dispatch | Definite_refusal -> true)
+                     candidates)
+             then
+               Inspected_repair_required
+                 "walk result names a candidate whose outcome is unknown and that left no execution record"
+             else
+               let candidate_observations =
+                 List.filter_map
+                   (fun (candidate : Walk_result.candidate) ->
+                      match candidate.certainty with
+                      | AR.Outcome_unknown -> None
+                      | Before_dispatch | Definite_refusal ->
+                        Some
+                          (`Assoc
+                            [ "fact", `String (Walk_result.certainty_label candidate.certainty)
+                            ; "runtime_id", `String candidate.runtime_id
+                            ; "error_category", `String candidate.error_category
+                            ]))
+                   candidates
+               in
+               let retryable =
+                 List.fold_left
+                   (fun runtimes (candidate : Walk_result.candidate) ->
+                      match candidate.failure with
+                      | AR.Reviews_again when not (List.mem candidate.runtime_id runtimes) ->
+                        runtimes @ [ candidate.runtime_id ]
+                      | Reviews_again | Model_absent | Producer_must_act -> runtimes)
+                   []
+                   candidates
+               in
+               let fallback_reason =
+                 match cause with
+                 | Verifier_review_execution.No_settled_report -> walked.AR.fallback_reason
+                 | Answer_format_moved ->
+                   Some
+                     "the original asked for an answer format this build no longer reads, so its reports were not read"
+               in
+               Inspected_no_verdict
+                 { endings
+                 ; candidate_observations
+                 ; result = { walked with AR.retryable_runtimes = retryable; fallback_reason }
+                 }
+           | (None | Some _), (AR.Evaluator_unavailable | Structured_tool | Invalid_verdict), _ ->
+             Inspected_repair_required
+               "retained walk result is not the refusal an unknown outcome leaves")))
+
+let diagnose_pending ~base_path retained =
+  match inspect_pending ~base_path retained with
+  | Inspected_awaiting -> Pending_awaiting
+  | Inspected_observation_unavailable detail -> Pending_observation_unavailable detail
+  | Inspected_repair_required detail -> Pending_repair_required detail
+  | Inspected_no_verdict _ -> Pending_no_verdict
+  | Inspected_verdict _ -> Pending_verdict
+
 let map_load_error = function
   | O.Not_found -> Original_not_found
   | O.Load_store_unavailable detail -> Persistence_unavailable detail
@@ -47,92 +178,49 @@ let run_attempt_with ~advance_events ?prepare_observer_registration ?on_verdict 
           (Lane_addon_request_receipt.Intended (Registration,receipt))] in
     advance_events ~store retained events |> Result.map_error map_load_error in
   let observe_pending retained =
-    let* observation = Verifier_review_execution.observe
-      ~base_path ~original (O.progress retained)
-      |> Result.map_error (fun detail -> Execution_repair_required detail) in
-    match observation with
-    | Verifier_review_execution.Awaiting -> Error (Execution_pending "original execution has no terminal observation")
-    | Repair_required detail -> Error (Execution_repair_required detail)
-    | No_verdict {first;later;cause} ->
-      (* The journals settle every effect and no report is read: none settled,
-         or the original's answer format is no longer the review protocol. So
-         this attempt produced no verdict and the refusal is definite. What the
-         walk left says which runtimes may review the same original again. *)
-      let endings = first :: later in
-      let* walk = Walk_result.read (O.progress retained)
-        |> Result.map_error (fun detail -> Execution_repair_required detail) in
-      let executed = List.fold_left (fun runtimes (runtime_id,_) ->
-        if List.mem runtime_id runtimes then runtimes else runtimes @ [runtime_id]) [] endings in
-      let refuse ~candidate_observations result =
-        let evidence = `Assoc ["schema",`String "verifier_review_refusal/v1";"certainty",`String "definite";
-          "observations",`List (candidate_observations @ List.map (fun (runtime_id,ending) ->
-            Verifier_review_ending.observation ~runtime_id ending) endings);
-          "result",O.result_to_json result] in
-        let* _ = save retained (Progress.Refused {stage=Progress.Execution;evidence}) in
-        Ok result in
-      (match walk with
-       | Walk_result.No_walk_result ->
-         (* The walk was cut, so no classification survived. The successor
-            attempt walks every slot again and reads each path's rest itself. *)
-         let last = List.fold_left (fun _ (runtime_id,_) -> runtime_id) (fst first) later in
-         refuse ~candidate_observations:[] {AR.verdict=None;evaluator_runtime=last;
-           generator_runtime=V.generator_runtime original;evaluator_execution=None;
-           gate=AR.Evaluator_unavailable;
-           fallback_reason=Some (match cause with
-             | Verifier_review_execution.No_settled_report ->
-               "the review walk ended before it retained a result, and no execution reported a verdict"
-             | Answer_format_moved ->
-               "the review walk ended before it retained a result, and the original asked for an answer \
-                format this build no longer reads");
-           retryable_runtimes=executed;model_absent_runtimes=[]}
-       | Walk_result.Walk_result {candidates;result} ->
-         let* walked = O.result_of_json result
-           |> Result.map_error (fun detail -> Execution_repair_required detail) in
-         let* () = match walked.AR.verdict,walked.gate,walked.retryable_runtimes with
-           | None,AR.Evaluator_unavailable,[] -> Ok ()
-           | (None | Some _),(AR.Evaluator_unavailable | Structured_tool | Invalid_verdict),_ ->
-             Error (Execution_repair_required "retained walk result is not the refusal an unknown outcome leaves") in
-         (* A candidate whose outcome the walk did not know is resolved by its
-            own execution record; without one it stays unknown. *)
-         let* () =
-           if List.for_all (fun (candidate:Walk_result.candidate) ->
-             match candidate.certainty with
-             | AR.Outcome_unknown -> List.mem candidate.runtime_id executed
-             | Before_dispatch | Definite_refusal -> true) candidates
-           then Ok ()
-           else Error (Execution_repair_required
-             "walk result names a candidate whose outcome is unknown and that left no execution record") in
-         let candidate_observations = List.filter_map (fun (candidate:Walk_result.candidate) ->
-           match candidate.certainty with
-           | AR.Outcome_unknown -> None
-           | Before_dispatch | Definite_refusal ->
-             Some (`Assoc ["fact",`String (Walk_result.certainty_label candidate.certainty);
-               "runtime_id",`String candidate.runtime_id;
-               "error_category",`String candidate.error_category])) candidates in
-         let retryable = List.fold_left (fun runtimes (candidate:Walk_result.candidate) ->
-           match candidate.failure with
-           | AR.Reviews_again when not (List.mem candidate.runtime_id runtimes) ->
-             runtimes @ [candidate.runtime_id]
-           | Reviews_again | Model_absent | Producer_must_act -> runtimes) [] candidates in
-         let fallback_reason = match cause with
-           | Verifier_review_execution.No_settled_report -> walked.AR.fallback_reason
-           | Answer_format_moved ->
-             Some "the original asked for an answer format this build no longer reads, so its reports were not read" in
-         refuse ~candidate_observations {walked with AR.retryable_runtimes=retryable; fallback_reason})
-    | Verdict result ->
+    match inspect_pending ~base_path retained with
+    | Inspected_awaiting ->
+      Error (Execution_pending "original execution has no terminal observation")
+    | Inspected_observation_unavailable detail -> Error (Persistence_unavailable detail)
+    | Inspected_repair_required detail -> Error (Execution_repair_required detail)
+    | Inspected_no_verdict { endings; candidate_observations; result } ->
+      (* The journals settle every effect (or only read-only granted lookups
+         remained open) and no report is read: none settled, or the original's
+         answer format is no longer the review protocol. So this attempt
+         produced no verdict and the refusal is definite. What the walk left
+         says which runtimes may review the same original again. *)
+      let evidence =
+        `Assoc
+          [ "schema", `String "verifier_review_refusal/v1"
+          ; "certainty", `String "definite"
+          ; ( "observations"
+            , `List
+                (candidate_observations
+                 @ List.map
+                     (fun (runtime_id, ending) ->
+                        Verifier_review_ending.observation ~runtime_id ending)
+                     endings) )
+          ; "result", O.result_to_json result
+          ]
+      in
+      let* _ = save retained (Progress.Refused { stage = Progress.Execution; evidence }) in
+      Ok result
+    | Inspected_verdict result ->
       let* _ = retain_judgment retained result in
-      Ok result in
+      Ok result
+  in
   (* The stage says which evidence a refusal holds: an execution refusal keeps
-     the reviewer's exact result, a before-dispatch refusal only what moved. *)
+     the reviewer's exact result or an explicit operator reconciliation, and a
+     before-dispatch refusal keeps only what moved. *)
   let restore_refusal (refusal : Progress.refusal) = match refusal.stage, refusal.evidence with
     | Progress.Before_dispatch, evidence ->
       (match Change.of_json evidence with
        | Ok change -> Error (Authority_changed change)
        | Error detail -> Error (Original_corrupt detail))
-    | Progress.Execution, `Assoc fields -> (match List.assoc_opt "result" fields with
-        | Some json -> O.result_of_json json |> Result.map_error (fun detail -> Original_corrupt detail)
-        | None -> Error (Original_corrupt "retained reviewer refusal has no exact result"))
-    | Progress.Execution, _ -> Error (Original_corrupt "retained reviewer refusal is malformed") in
+    | Progress.Execution, evidence ->
+      (match O.execution_refusal_of_json evidence with
+       | Ok (O.Reviewer_refusal result | O.Operator_reconciled (_, result)) -> Ok result
+       | Error detail -> Error (Original_corrupt detail)) in
   let* result = match Progress.phase (O.progress retained) with
   | Progress.Judged json -> restored json
   | Committing commit | Commit_unknown (commit,_) | Finished commit | Conflicted (commit,_) ->

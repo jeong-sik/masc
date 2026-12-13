@@ -340,13 +340,98 @@ let retry_result evidence =
   | _::_ -> Ok ()
   | [] -> Error "original refusal has no typed safe retry"
 
+type operator_reconciliation =
+  { operator_actor : string
+  ; reason : string
+  ; repair_detail : string
+  ; reconciled_at : float
+  }
+
+let operator_reconciliation_schema = "verifier_operator_reconciliation/v1"
+
+let operator_reconciliation_of_json json =
+  match json with
+  | `Assoc fields
+    when List.sort String.compare (List.map fst fields)
+         = [ "operator_actor"; "reason"; "reconciled_at"; "repair_detail"; "result"; "schema" ]
+         && List.assoc "schema" fields = `String operator_reconciliation_schema ->
+    let nonblank key =
+      match List.assoc key fields with
+      | `String value when String.trim value <> "" -> Ok value
+      | `String _ | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `List _ | `Assoc _ ->
+        Error ("invalid operator reconciliation field " ^ key)
+    in
+    let* operator_actor = nonblank "operator_actor" in
+    let* reason = nonblank "reason" in
+    let* repair_detail = nonblank "repair_detail" in
+    let* reconciled_at =
+      match List.assoc "reconciled_at" fields with
+      | `Float value when Float.is_finite value -> Ok value
+      | `Int value -> Ok (float_of_int value)
+      | `Intlit text ->
+        (match Float.of_string_opt text with
+         | Some value when Float.is_finite value -> Ok value
+         | Some _ | None -> Error "invalid operator reconciliation reconciled_at")
+      | `Float _ | `Null | `Bool _ | `String _ | `List _ | `Assoc _ ->
+        Error "invalid operator reconciliation reconciled_at"
+    in
+    let* result = result_of_json (List.assoc "result" fields) in
+    (match result.AR.verdict, result.gate with
+     | None, AR.Evaluator_unavailable ->
+       Ok ({ operator_actor; reason; repair_detail; reconciled_at }, result)
+     | Some _, (AR.Structured_tool | AR.Invalid_verdict | AR.Evaluator_unavailable)
+     | None, (AR.Structured_tool | AR.Invalid_verdict) ->
+       Error "operator reconciliation cannot hold a verdict or non-unavailable gate")
+  | `Assoc _ | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
+    Error "invalid operator reconciliation refusal"
+
+let operator_reconciliation_to_json reconciliation ~result =
+  let json =
+    `Assoc
+      [ "schema", `String operator_reconciliation_schema
+      ; "operator_actor", `String reconciliation.operator_actor
+      ; "reason", `String reconciliation.reason
+      ; "repair_detail", `String reconciliation.repair_detail
+      ; "reconciled_at", `Float reconciliation.reconciled_at
+      ; "result", result_to_json result
+      ]
+  in
+  let+ _ = operator_reconciliation_of_json json in
+  json
+
+type execution_refusal =
+  | Reviewer_refusal of AR.review_result
+  | Operator_reconciled of operator_reconciliation * AR.review_result
+
+let execution_refusal_of_json json =
+  match json with
+  | `Assoc fields ->
+    (match List.assoc_opt "schema" fields with
+     | Some (`String schema) when String.equal schema operator_reconciliation_schema ->
+       let+ reconciliation, result = operator_reconciliation_of_json json in
+       Operator_reconciled (reconciliation, result)
+     | Some (`String "verifier_review_refusal/v1") ->
+       let+ result = terminal_review_result json in
+       Reviewer_refusal result
+     | Some _ | None ->
+       Error "original execution refusal has an unknown schema")
+  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
+    Error "original execution refusal must be an object"
+
 (* A successor needs a refusal that authorizes one: an execution refusal that
-   names a runtime to review again, or a before-dispatch refusal whose closed
-   evidence says what moved away from this original. The stage decides which
-   evidence to read. *)
+   names a runtime to review again, an explicit operator reconciliation, or a
+   before-dispatch refusal whose closed evidence says what moved away from this
+   original. The stage decides which evidence to read. *)
 let successor_authorized original (refusal : Progress.refusal) =
   match refusal.stage with
-  | Progress.Execution -> retry_result refusal.evidence
+  | Progress.Execution ->
+    let* decoded = execution_refusal_of_json refusal.evidence in
+    (match decoded with
+     | Operator_reconciled _ -> Ok ()
+     | Reviewer_refusal result ->
+       (match result.AR.retryable_runtimes with
+        | _ :: _ -> Ok ()
+        | [] -> Error "original refusal has no typed safe retry"))
   | Progress.Before_dispatch ->
     let* change = Verifier_review_authority_change.of_json refusal.evidence in
     if Verifier_review_authority_change.begins_at ~authority:(V.authority_binding original)
@@ -480,13 +565,18 @@ let next_attempt ~store ~verification_id ~installation_id ~package_id ~lookup =
         else Error (corrupt "verifier successor key differs") in
       let* child=retain_child parent successor child |> loaded in
       walk child (match rest with [] -> [] | _::tail -> tail)
-    | Progress.Rejected ({stage=Progress.Execution;evidence} as _refusal),[] ->
-      (* A refusal that cannot be read is an error; one that names no runtime
-         to review again leaves the next move to a producer or an operator. *)
-      let* refused = terminal_review_result evidence |> Result.map_error corrupt in
-      (match refused.AR.retryable_runtimes with
-       | [] -> Ok (V.attempt parent.original)
-       | _ :: _ -> allocate parent)
+    | Progress.Rejected {stage=Progress.Execution;evidence},[] ->
+      (* A refusal that cannot be read is an error; a reviewer refusal that
+         names no runtime to review again leaves the next move to a producer or
+         an operator; an explicit operator reconciliation always opens the next
+         attempt under the current lookup authority. *)
+      let* refused = execution_refusal_of_json evidence |> Result.map_error corrupt in
+      (match refused with
+       | Operator_reconciled _ -> allocate parent
+       | Reviewer_refusal result ->
+         (match result.AR.retryable_runtimes with
+          | [] -> Ok (V.attempt parent.original)
+          | _ :: _ -> allocate parent))
     | Progress.Rejected ({stage=Progress.Before_dispatch;_} as refusal),[] ->
       (* The same question met another lookup authority
          or answer format before dispatch. The next attempt asks it again with
@@ -503,6 +593,47 @@ let next_attempt ~store ~verification_id ~installation_id ~package_id ~lookup =
   | [] -> Ok 0
   | first::rest when V.attempt first.original=0 -> walk first rest
   | _::_ -> Error (corrupt "verifier inventory is missing its original first attempt")
+
+let frontier_retained ~store ~verification_id ~installation_id ~package_id =
+  let* related = related_attempts ~store ~verification_id ~installation_id ~package_id in
+  let rec walk parent rest =
+    match Progress.phase parent.record.progress, rest with
+    | (Progress.Subdividing (refusal, successor) | Progress.Subdivided (refusal, successor)),
+      child :: tail ->
+      let* () =
+        successor_authorized parent.original refusal
+        |> Result.map_error (fun d -> Corrupt_original d)
+      in
+      let* expected_key =
+        attempt_request_id ~verification_id ~attempt:(V.attempt child.original)
+        |> Result.map_error (fun d -> Corrupt_original d)
+      in
+      let* digest = V.digest child.original |> Result.map_error (fun d -> Corrupt_original d) in
+      if String.equal expected_key successor.request_id
+         && V.is_successor_of ~parent:parent.original child.original
+         && String.equal successor.request_digest digest
+      then walk child tail
+      else Error (Corrupt_original "verifier successor changed its question or intended input")
+    | Progress.Subdividing (refusal, _), [] ->
+      let* () =
+        successor_authorized parent.original refusal
+        |> Result.map_error (fun d -> Corrupt_original d)
+      in
+      Ok (Some parent)
+    | Progress.Subdivided _, [] ->
+      Error (Corrupt_original "verifier successor original is missing after parent observed its intent")
+    | (Captured | Admission_wait _ | Dispatch_pending _ | Judged _ | Committing _
+      | Commit_unknown _ | Finished _ | Conflicted _ | Rejected _), [] ->
+      Ok (Some parent)
+    | (Captured | Admission_wait _ | Dispatch_pending _ | Judged _ | Committing _
+      | Commit_unknown _ | Finished _ | Conflicted _
+      | Rejected { stage = (Progress.Before_dispatch | Progress.Execution); _ }), _ :: _ ->
+      Error (Corrupt_original "verifier child exists without its original successor intent")
+  in
+  match related with
+  | [] -> Ok None
+  | first :: rest when V.attempt first.original = 0 -> walk first rest
+  | _ :: _ -> Error (Corrupt_original "verifier inventory is missing its original first attempt")
 
 (* The checks [load_retained] makes of a record, made of a record the caller
    has just read whole with its body under the scope serializer. There is

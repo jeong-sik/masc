@@ -274,20 +274,31 @@ module type S = sig
       pre-execution gate from an admitted attempt; admitted validation errors
       can still precede the handler. This is observation, not replay authority. *)
 
+  type unsettled_tool_attempt =
+    { tool_name : string
+    ; is_root_run : bool
+    }
+
   type tool_invocations =
     { settled : settled_tool_invocation list
     ; requested_tool_names : string list
+    ; unsettled_attempts : unsettled_tool_attempt list
     }
 
   val tool_invocations : t -> (tool_invocations, error) result
   (** The tool calls of this root run, read from one snapshot. [settled] is
       what {!settled_tool_invocations} returns. [requested_tool_names] names,
       in tree order, every tool use the recorded provider responses of this
-      run asked for. A response is recorded before its first tool runs, and an
+      run asked for. [unsettled_attempts] lists every [Tool_invocation] node in
+      this root run's tree (including nested runs) that has at least one child
+      node (an admitted [Tool_attempt]) and no settled [Tool_result], in tree
+      order — the exact predicate that derives
+      [Operator_repair_required Effect_outcome_unknown]. [is_root_run] is
+      [true] only when that invocation belongs directly to the locator's
+      top-level run. A response is recorded before its first tool runs, and an
       invocation is opened only when its tool is about to run, so a requested
-      tool use may have no invocation. Whether a requested tool was attempted
-      is the recovery evidence's reading, not this list's. This is
-      observation, not replay authority. *)
+      tool use may have no invocation. This is observation, not replay
+      authority. *)
 
   val beginning_cursor : t -> cursor
   val current_cursor : t -> (cursor, error) result

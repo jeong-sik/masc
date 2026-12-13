@@ -1,6 +1,7 @@
 (** Observation of native executions durably attached to an immutable verifier
     original. No operation in this module dispatches or resumes a model. *)
 type reference
+val reference_runtime_id : reference -> string
 val keeper_name : Verifier_review_original.t -> (string, string) result
 val session_root : base_path:string -> Verifier_review_original.t -> (string, string) result
 (** Persistent private review tree, distinct from the producer and workspace. *)
@@ -50,12 +51,23 @@ val observe : base_path:string -> original:Verifier_review_original.t ->
     report more than once. Under the current answer format, that, any other
     settled report history (a report
     the pre-execution gate refused is settled without an attempt), an
-    admitted Tool attempt without a settled result, an official-client
+    admitted Tool attempt without a settled result other than a root-run
+    read-only lookup tool granted to this original
+    ({!Verification_authority_tools.of_tool_name}), an official-client
     session and a missing historical locator are [Repair_required]; none of
-    them authorizes execution.
-    A live or contended writer without a terminal remains [Awaiting]. Confirmed
-    writer loss without a canonical terminal is an ending like the others: its
-    tree is read as the lost writer last committed it.
+    them authorizes execution. An interrupted read-only lookup tool granted to
+    the original mutates no domain state and settles no report, so when every
+    unsettled attempt in the tree is such a root lookup, the ended execution is
+    read as ended without requiring manual repair.
+    A live or contended writer without a terminal remains [Awaiting] across
+    all recorded executions, even when another execution needs repair or its
+    observer is temporarily unavailable. Transient observer or storage
+    unavailability (uninitialized execution runtime, missing Eio filesystem
+    capability, or non-ENOENT I/O / storage failures) returns [Error] rather
+    than [Repair_required], so callers never misclassify an unobservable live
+    or verdict-settled run as repair-required. Confirmed writer loss without a
+    canonical terminal is an ending like the others: its tree is read as the
+    lost writer last committed it.
     A report answers the answer format its original asked for. When that
     format is no longer the review protocol, ended executions are [No_verdict]
     with [Answer_format_moved] whatever reports they settled: none is taken as

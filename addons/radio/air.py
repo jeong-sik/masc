@@ -700,7 +700,7 @@ class AirEngine:
         if row:
             state = ShiftStatus(row["status"])
             if state in (ShiftStatus.COMMITTED, ShiftStatus.ON_AIR):
-                if self.config.station.is_host(row["host"]):
+                if self.config.station.can_host_shift(row["host"]):
                     return row["host"], row, start, end
                 return None, row, start, end
             if state in (ShiftStatus.DECLINED, ShiftStatus.RELEASED):
@@ -729,7 +729,7 @@ class AirEngine:
         enabled = {c.id: c for c in st.channels if c.enabled}
         for row in self.store.outstanding_shifts(now):
             ch = enabled.get(row["channel"])
-            if ch is not None and st.is_host(row["host"]):
+            if ch is not None and st.can_host_shift(row["host"]):
                 show, start, end = ch.current_show(row["slot_start"], st.tz())
                 matches_host = not row["roster_managed"] or ch.active_host(start, st.tz()) == row["host"]
                 if (matches_host and (show or not ch.shows) and (start, end, show.title if show else ch.name)
@@ -779,13 +779,16 @@ class AirEngine:
     def _check_host_authority(self, st: StationConfig, ch: ChannelConfig, actor: str | None, now: float):
         if actor is None:
             return
-        if not st.is_host(actor):
-            raise ValueError(f"'{actor}' is not configured as a broadcast host")
         if not ch.enabled:
             raise ValueError(f"Channel '{ch.id}' is currently disabled")
         if actor in self.busy_hosts(st, now, ch.id):
             raise ValueError(f"'{actor}' is already hosting another channel")
         active_host, row, _, _ = self.effective_host(ch, now, st.tz())
+        if not st.is_host(actor) and not (
+            active_host == actor and actor in st.standby_hosts and row
+            and row["status"] in (ShiftStatus.COMMITTED, ShiftStatus.ON_AIR)
+        ):
+            raise ValueError(f"'{actor}' is not configured as a broadcast host")
         if active_host is None and (ch.shows or row):
             raise ValueError(f"Channel '{ch.id}' has no assigned host for this time")
         if active_host is not None and active_host != actor and (not st.allow_open_hosting or row):
@@ -1825,10 +1828,10 @@ class AirEngine:
                 raise ValueError("Cannot call out yourself as the next panel guest")
             if clean_callout == ask["host"]:
                 raise ValueError("Host already holds the next turn; omit callout_guest to return to the host")
-            extra_busy = self.store.active_shift_hosts(ts, exclude_channel=ch_id)
+            extra_busy = self.busy_hosts(st, ts, ch_id)
             eligible_co = {
                 p["handle"]
-                for p in st.active_panelists(ch_id, ts, exclude=speaker, extra_busy=extra_busy)
+                for p in st.active_panelists(ch_id, ts, exclude=speaker, busy=extra_busy)
                 if p["handle"] != ask["host"]
             }
             if clean_callout not in eligible_co:
@@ -1864,10 +1867,10 @@ class AirEngine:
             if not ch_post.enabled:
                 raise ValueError(f"Channel '{ch_id}' was disabled while synthesizing")
             if clean_callout is not None:
-                extra_busy_post = self.store.active_shift_hosts(post_ts, exclude_channel=ch_id)
+                extra_busy_post = self.busy_hosts(st_post, post_ts, ch_id)
                 eligible_post = {
                     p["handle"]
-                    for p in st_post.active_panelists(ch_id, post_ts, exclude=speaker, extra_busy=extra_busy_post)
+                    for p in st_post.active_panelists(ch_id, post_ts, exclude=speaker, busy=extra_busy_post)
                     if p["handle"] != ask["host"]
                 }
                 if clean_callout not in eligible_post:
@@ -2105,7 +2108,7 @@ class AirEngine:
             raise ValueError("Standby offer is no longer valid for the current show slot")
         if not st.is_participant(speaker):
             raise ValueError(f"'{speaker}' is no longer in the station participant roster")
-        busy_elsewhere = st.busy_hosts(ts, exclude_channel=ch_id) | self.store.active_shift_hosts(ts, exclude_channel=ch_id)
+        busy_elsewhere = self.busy_hosts(st, ts, ch_id)
         if speaker in busy_elsewhere:
             raise ValueError(f"'{speaker}' is currently hosting another channel")
 
@@ -2131,9 +2134,7 @@ class AirEngine:
                 raise ValueError("Show slot rolled over while synthesizing standby relief")
             if not st_post.is_participant(speaker):
                 raise ValueError(f"'{speaker}' is no longer in the station participant roster")
-            busy_post = st_post.busy_hosts(post_ts, exclude_channel=ch_id) | self.store.active_shift_hosts(
-                post_ts, exclude_channel=ch_id
-            )
+            busy_post = self.busy_hosts(st_post, post_ts, ch_id)
             if speaker in busy_post:
                 raise ValueError(f"'{speaker}' is now hosting another channel")
             latest = self.store.get_standby_offer(oid)

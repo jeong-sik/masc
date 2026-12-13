@@ -814,6 +814,10 @@ class StationConfig:
                 ordered.append(name)
         return ordered
 
+    def can_host_shift(self, actor: str | None) -> bool:
+        """A named standby can cover a specific accepted booking."""
+        return self.is_host(actor) or actor in self.standby_hosts
+
     def is_host(self, actor: str | None) -> bool:
         if actor is None:
             return True

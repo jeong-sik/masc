@@ -879,9 +879,9 @@ class RadioWorker:
             except ValueError:
                 show_info = {"title": st.name}
                 ch_name, ch_freq = ask["channel"], ""
-            ask_extra_busy = self.store.active_shift_hosts(now, exclude_channel=ask["channel"])
+            ask_extra_busy = self.air.busy_hosts(st, now, ask["channel"])
             co_panelists = [
-                p for p in st.active_panelists(ask["channel"], now, exclude=ask["guest"], extra_busy=ask_extra_busy)
+                p for p in st.active_panelists(ask["channel"], now, exclude=ask["guest"], busy=ask_extra_busy)
                 if p["handle"] != ask["host"]
             ] if ask["channel"] in {c.id for c in st.channels} else []
             participants = [
@@ -995,7 +995,7 @@ class RadioWorker:
             target_host = handle(require_str(args["host"], "host", max_len=63)) if "host" in args else actor
             if not target_host:
                 raise Refusal("invalid_input", "book requires host")
-            if not st.is_host(target_host):
+            if not st.can_host_shift(target_host):
                 raise Refusal("invalid_host", f"'{target_host}' is not configured as a broadcast host")
             slot_index = require_int(args["slot_index"], "slot_index", minimum=0, maximum=99) if "slot_index" in args else None
             if slot_index is None:
@@ -1095,7 +1095,7 @@ class RadioWorker:
             booked = st.channel(existing_shift["channel"])
             show, begin, end = booked.current_show(existing_shift["slot_start"], tz)
             if (show is None or show.title != existing_shift["show_title"]
-                    or not booked.enabled or not st.is_host(existing_shift["host"])
+                    or not booked.enabled or not st.can_host_shift(existing_shift["host"])
                     or (begin, end) != (existing_shift["slot_start"], existing_shift["slot_end"])):
                 raise Refusal("invalid_slot", "The invited programme has changed")
             conflict = self.air.shift_conflict(existing_shift["host"], booked.id, begin, end)

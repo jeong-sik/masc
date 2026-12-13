@@ -675,7 +675,7 @@
     stageWrap.hidden = !visible;
   }
 
-  function renderOnAir(data, forceResync, skipPlayerSync) {
+  function renderOnAir(data, forceResync, skipPlayerSync, extraDrift = 0) {
     if (!skipPlayerSync && window.RadioPlayer
         && typeof window.RadioPlayer.shouldDefer === "function"
         && window.RadioPlayer.shouldDefer(data)) {
@@ -684,7 +684,7 @@
     }
     const firstObservation = lastOnAir === null;
     lastOnAir = data;
-    lastOnAirReceivedAt = Date.now();
+    lastOnAirReceivedAt = Date.now() - Math.round(extraDrift * 1000);
 
     const pill = $("live-pill");
     const stateEl = $("live-state");
@@ -856,7 +856,7 @@
       handoverTimer = null;
     }
     const remSec = (data.state === "live" && data.playing && typeof data.playing.remaining === "number")
-      ? data.playing.remaining
+      ? data.playing.remaining - extraDrift
       : null;
     const tunedWaiting = data.state === "waiting"
       && window.RadioPlayer
@@ -1289,16 +1289,21 @@
 
   activeAbort = new AbortController();
   if (window.RadioPlayer && typeof window.RadioPlayer.setOnTrackEnded === "function") {
-    window.RadioPlayer.setOnTrackEnded(() => refreshOnAir());
+    window.RadioPlayer.setOnTrackEnded((event) => {
+      if (event?.discardSnapshot) {
+        lastOnAir = null;
+        if (handoverTimer) window.clearTimeout(handoverTimer);
+        handoverTimer = null;
+        renderStage(null);
+        updateProgress();
+      }
+      refreshOnAir();
+    });
   }
   if (window.RadioPlayer && typeof window.RadioPlayer.setOnPendingFlushed === "function") {
     window.RadioPlayer.setOnPendingFlushed((deferredData, extraDrift) => {
       if (deferredData && (!activeChannel || !deferredData.channel || deferredData.channel.id === activeChannel)) {
-        renderOnAir(deferredData, false, true);
-        if (Number.isFinite(extraDrift) && extraDrift > 0) {
-          lastOnAirReceivedAt = Date.now() - Math.round(extraDrift * 1000);
-          updateProgress();
-        }
+        renderOnAir(deferredData, false, true, extraDrift);
       }
     });
   }

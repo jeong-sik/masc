@@ -3,7 +3,7 @@
 Provides live search so hosts are never trapped inside a static track list:
 1. Local verified catalog (SQLite `tracks`, shared across channels)
 2. Local music directory scan (`music_dir`, safe non-escaping files)
-3. Live YouTube search via `yt-dlp` (subprocess in worker thread, SQLite commits on main loop)
+3. Live YouTube search via `yt-dlp` (cancellable subprocess, SQLite commits on main loop)
 4. Live public listener discovery via iTunes Search + YouTube oEmbed (strictly sanitized)
 """
 
@@ -47,6 +47,7 @@ AUDIO_EXTS = {".mp3", ".m4a", ".flac", ".wav", ".ogg", ".opus", ".aac"}
 MIN_TRACK_SECONDS = 45
 MAX_TRACK_SECONDS = 900
 YOUTUBE_CACHE_TTL = 600.0
+YOUTUBE_QUERY_TIMEOUT = 12.0
 DISCOVER_CACHE_TTL = 300.0
 MAX_CACHE_ENTRIES = 128
 MAX_HTTP_BYTES = 512 * 1024
@@ -273,8 +274,8 @@ class TrackSearcher:
         entries = await asyncio.to_thread(self._scan_local_files_sync)
         return self._commit_local_entries(entries)
 
-    def _fetch_youtube_candidates_sync(self, query: str, count: int) -> list[dict]:
-        """Pure subprocess yt-dlp lookup run in worker thread (never touches SQLite)."""
+    async def _fetch_youtube_candidates(self, query: str, count: int) -> list[dict]:
+        """One bounded yt-dlp lookup. Cancellation must also reap the child."""
         if not self.yt_dlp:
             return []
         fetch_n = max(4, min(count * 2, 12))
@@ -289,7 +290,22 @@ class TrackSearcher:
             f"ytsearch{fetch_n}:{query}",
         ]
         try:
-            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=12, check=False)
+            proc = await asyncio.create_subprocess_exec(
+                *cmd, stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.DEVNULL,
+            )
+            try:
+                output, _ = await asyncio.wait_for(proc.communicate(), timeout=YOUTUBE_QUERY_TIMEOUT)
+            finally:
+                if proc.returncode is None:
+                    try:
+                        proc.kill()
+                    except ProcessLookupError:
+                        pass
+                    await proc.communicate()
+        except TimeoutError:
+            LOG.warning("yt-dlp search exceeded %ss", YOUTUBE_QUERY_TIMEOUT)
+            return []
         except (OSError, subprocess.SubprocessError) as exc:
             LOG.warning("yt-dlp search failed: %s", exc)
             return []
@@ -297,7 +313,7 @@ class TrackSearcher:
             return []
         candidates: list[dict] = []
         seen: set[str] = set()
-        for line in proc.stdout.splitlines():
+        for line in output.decode("utf-8", errors="replace").splitlines():
             line = line.strip()
             if not line:
                 continue
@@ -826,7 +842,7 @@ class TrackSearcher:
             cached = self._yt_cache.get(cache_key)
             if cached and now - cached[0] <= YOUTUBE_CACHE_TTL:
                 return [dict(c) for c in cached[1]]
-            cands = await asyncio.to_thread(self._fetch_youtube_candidates_sync, q, lim)
+            cands = await self._fetch_youtube_candidates(q, lim)
             if cands:
                 self._yt_cache[cache_key] = (now, [dict(c) for c in cands])
             return cands
@@ -921,11 +937,11 @@ class TrackSearcher:
             ranked.append((rank, vid))
         return min(ranked)[1] if ranked else None
 
-    def _find_fallback_video_sync(self, artist: str, title: str, target_seconds: int) -> str | None:
+    async def _find_fallback_video(self, artist: str, title: str, target_seconds: int) -> str | None:
         if not self.yt_dlp:
             return None
         for q in (f"{artist} {title} audio", f"{artist} {title}"):
-            cands = self._fetch_youtube_candidates_sync(q, 5)
+            cands = await self._fetch_youtube_candidates(q, 5)
             vid = self._pick_fallback_candidate(cands, artist, title, target_seconds)
             if vid:
                 return vid
@@ -980,7 +996,7 @@ class TrackSearcher:
                 track["fallback_video"] = vid
             return vid
 
-        vid = await asyncio.to_thread(self._find_fallback_video_sync, artist, title, target_sec)
+        vid = await self._find_fallback_video(artist, title, target_sec)
         self._fallback_cache[tid] = (now, vid)
         if vid:
             self.store.set_track_fallback_video(tid, vid)

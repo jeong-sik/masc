@@ -46,6 +46,7 @@ from external_intake import AgentAuthenticator
 from hub import BroadcastHub
 import human_bridge
 from models import (
+    ControlCommand,
     LiveConfig,
     PlaybackMode,
     SegmentKind,
@@ -56,7 +57,7 @@ from models import (
     apple_song_id,
     soundcloud_track_url,
 )
-from search import TrackSearcher
+from search import TrackSearcher, YOUTUBE_CACHE_TTL
 from spotify_bridge import Soloist, SpotifySync
 from store import RadioStore
 from voice import VoiceSynthesizer
@@ -779,7 +780,7 @@ class BroadcastStationCoreTests(unittest.IsolatedAsyncioTestCase):
                 "seconds": 295,
                 "url": "https://music.apple.com/us/song/999000111",
             }]),
-            patch.object(online_search, "_fetch_youtube_candidates_sync", return_value=[{
+            patch.object(online_search, "_fetch_youtube_candidates", return_value=[{
                 "id": "abcDEF12345",
                 "artist": "Miki Matsubara",
                 "title": "Stay With Me",
@@ -2850,6 +2851,111 @@ vm.runInNewContext(PLAYER_JS, sandbox);
             )
             self.assertEqual(proc.returncode, 0, msg=f"Async resume test failed:\n{proc.stdout}\n{proc.stderr}")
 
+    def _fallback_track(self):
+        return self.store.upsert_track(
+            track_id="apple:1234000011", source=TrackSource.APPLE_MUSIC,
+            artist="Daylight", title="Original Song", seconds=800,
+        )
+
+    async def test_fallback_never_blocks_broadcast_or_outlives_its_last_channel(self):
+        track = self._fallback_track()
+        self.air.search = self.search
+        started, cancelled = asyncio.Event(), asyncio.Event()
+
+        async def pending(item):
+            started.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                cancelled.set()
+
+        with patch.object(self.search, "resolve_fallback_video", side_effect=pending) as lookup:
+            try:
+                with patch.object(self.voice, "synthesize", side_effect=ValueError("no speech")):
+                    with self.assertRaisesRegex(ValueError, "no speech"):
+                        await self.air.speak(actor="host-a", text="Failed", consent=True, track_id=track["id"])
+                await asyncio.sleep(0)
+                lookup.assert_not_called()
+
+                await asyncio.wait_for(self.air.speak(
+                    actor="host-a", text="First song", consent=True, track_id=track["id"],
+                ), timeout=2)
+                await asyncio.wait_for(started.wait(), timeout=2)
+                self.assertEqual(self.store.current_segment("main")["kind"], SegmentKind.VOICE)
+                await asyncio.wait_for(self.air.play_track(
+                    actor="host-b", channel="cinema", track_id=track["id"],
+                ), timeout=2)
+                self.assertEqual(self.store.current_segment("cinema")["track_id"], track["id"])
+                await self.air.control(actor=None, channel="main", command=ControlCommand.STOP)
+                await self.air.tick()
+                await asyncio.sleep(0)
+                self.assertFalse(cancelled.is_set())
+                lookup.assert_awaited_once()
+                await self.air.close_channel_runtime("cinema")
+                await asyncio.wait_for(cancelled.wait(), timeout=2)
+            finally:
+                await self.air.shutdown()
+
+    async def test_failed_fallback_can_retry_on_air_after_expiry(self):
+        track = self._fallback_track()
+        self.air.search = self.search
+        failed, retried = asyncio.Event(), asyncio.Event()
+
+        async def resolve(item):
+            if not failed.is_set():
+                failed.set()
+                raise TimeoutError("search failed")
+            self.store.set_track_fallback_video(item["id"], "22222222222")
+            retried.set()
+            return "22222222222"
+
+        with patch.object(self.search, "resolve_fallback_video", side_effect=resolve) as lookup:
+            try:
+                await self.air.play_track(actor="host-a", track_id=track["id"])
+                await asyncio.wait_for(failed.wait(), timeout=2)
+                await self.air.tick()
+                await asyncio.sleep(0)
+                lookup.assert_awaited_once()
+                self.now += YOUTUBE_CACHE_TTL + 1
+                await self.air.tick()
+                await asyncio.wait_for(retried.wait(), timeout=2)
+                self.assertEqual(self.air.public_on_air("main")["playing"]["track"]["fallback_video"],
+                                 "22222222222")
+            finally:
+                await self.air.shutdown()
+
+    async def test_fallback_subprocess_is_reaped_on_timeout_and_shutdown(self):
+        track = self._fallback_track()
+        self.air.search = TrackSearcher(self.store, yt_dlp="unused")
+        spawn = asyncio.create_subprocess_exec
+        children = []
+        started = asyncio.Event()
+
+        async def local_child(*args, **kwargs):
+            proc = await spawn(sys.executable, "-c", "import time; time.sleep(60)", **kwargs)
+            children.append(proc)
+            started.set()
+            return proc
+
+        with patch.object(asyncio, "create_subprocess_exec", side_effect=local_child):
+            try:
+                with patch("search.YOUTUBE_QUERY_TIMEOUT", 0.05):
+                    hits = await self.air.search._fetch_youtube_candidates("fixture", 1)
+                self.assertEqual(hits, [])
+                self.assertIsNotNone(children[0].returncode)
+                started.clear()
+                await self.air.play_track(actor="host-a", track_id=track["id"])
+                await asyncio.wait_for(started.wait(), timeout=2)
+                await asyncio.wait_for(self.air.shutdown(), timeout=2)
+                self.assertEqual(len(children), 2)
+                self.assertIsNotNone(children[1].returncode)
+                self.assertIsNone(self.store.get_track(track["id"])["fallback_video"])
+            finally:
+                for proc in children:
+                    if proc.returncode is None:
+                        proc.kill()
+                        await proc.wait()
+
     async def test_fallback_does_not_persist_a_different_recording(self):
         original = self.store.upsert_track(
             track_id="apple:1234000011", source=TrackSource.APPLE_MUSIC,
@@ -2877,7 +2983,7 @@ vm.runInNewContext(PLAYER_JS, sandbox);
             track_id="55555555555", source=TrackSource.YOUTUBE, artist="Daylight",
             title="Original Song Part Two", seconds=202,
         )
-        with patch.object(searcher, "_fetch_youtube_candidates_sync", return_value=candidates):
+        with patch.object(searcher, "_fetch_youtube_candidates", return_value=candidates):
             self.assertIsNone(await searcher.resolve_fallback_video(original))
         self.assertIsNone(self.store.get_track(original["id"])["fallback_video"])
         self.assertIsNone(original.get("fallback_video"))
@@ -2966,7 +3072,7 @@ vm.runInNewContext(PLAYER_JS, sandbox);
             {"id": "22222222222", "artist": "Urban Zakapa", "title": "I Don't Love You", "seconds": 256, "channel": "Urban Zakapa - Topic", "channel_is_verified": True},
             {"id": "33333333333", "artist": "React Guy", "title": "Urban Zakapa I Don't Love You Reaction", "seconds": 600, "channel": "ReactChannel", "channel_is_verified": False},
         ]
-        with patch.object(searcher, "_fetch_youtube_candidates_sync", return_value=fake_cands):
+        with patch.object(searcher, "_fetch_youtube_candidates", return_value=fake_cands):
             resolved_remote = await searcher.resolve_fallback_video(ap_remote)
         self.assertEqual(resolved_remote, "22222222222")
         self.assertEqual(self.store.get_track("apple:1118228631")["fallback_video"], "22222222222")
@@ -2974,11 +3080,11 @@ vm.runInNewContext(PLAYER_JS, sandbox);
         # Stale caller dict (missing fallback_video) must read canonical SQLite SSOT without calling yt-dlp
         stale_dict = {**ap_remote, "fallback_video": None}
         searcher._fallback_cache.clear()
-        with patch.object(searcher, "_fetch_youtube_candidates_sync", side_effect=AssertionError("must not call yt-dlp")):
+        with patch.object(searcher, "_fetch_youtube_candidates", side_effect=AssertionError("must not call yt-dlp")):
             self.assertEqual(await searcher.resolve_fallback_video(stale_dict), "22222222222")
             self.assertEqual(stale_dict["fallback_video"], "22222222222")
 
-        # 3. AirEngine.speak resolves fallback_video concurrently with TTS & exposes it in public_on_air
+        # 3. The clock starts the voice first, then resolves the queued song for public_on_air.
         sp_track = self.store.upsert_track(
             track_id="spotify:track:4cOdK2wGLETKBW3PvgPWqT",
             source=TrackSource.SPOTIFY,
@@ -2992,7 +3098,7 @@ vm.runInNewContext(PLAYER_JS, sandbox);
             search=searcher,
             clock=lambda: self.now,
         )
-        with patch.object(searcher, "_fetch_youtube_candidates_sync", return_value=[
+        with patch.object(searcher, "_fetch_youtube_candidates", return_value=[
             {"id": "dQw4w9WgXcQ", "artist": "Rick Astley", "title": "Never Gonna Give You Up", "seconds": 213, "channel": "Rick Astley - Topic", "channel_is_verified": True},
         ]):
             await air_with_search.speak(
@@ -3002,6 +3108,7 @@ vm.runInNewContext(PLAYER_JS, sandbox);
                 consent=True,
                 track_id=sp_track["id"],
             )
+            await asyncio.gather(*air_with_search._fallback_tasks.values())
         self.assertEqual(self.store.get_track(sp_track["id"])["fallback_video"], "dQw4w9WgXcQ")
         # Advance past voice to track and verify public_on_air contains fallback_video
         cur = self.store.current_segment("main")

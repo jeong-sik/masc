@@ -198,27 +198,28 @@
     if (!tuned || mySeq !== seq || !fallback || seg?.id !== fallback.segId) return;
     activeFallbackMeta = null;
     const drift = (performance.now() - lastSyncAt) / 1000 + lastSyncExtraDrift;
-    if (expiredTrack(seg, drift)) return;
+    if (expiredTrack(seg, drift)) {
+      retireAudio();
+      return;
+    }
     markFallbackVideoFailed(fallback.videoId);
     window.RadioPlayer.sync(lastSyncOnAir, drift, { force: true });
   }
 
   function flushPendingAfterVoice(expectedSeq) {
     const p = pendingAfterVoice;
-    clearPendingAfterVoice();
-    if (!p || !tuned) return false;
-    if (expectedSeq !== undefined && expectedSeq !== seq) return false;
+    if (!p || expectedSeq !== seq) return false;
     const extra = p.extraDrift + Math.max(0, (performance.now() - p.receivedAt) / 1000);
+    // The Web Audio clock can be suspended. Release the voice even on expiry.
+    stopVoice();
     if (expiredTrack(p.onAir.playing, extra)) {
-      stopVoice();
-      if (typeof onTrackEndedCb === "function") onTrackEndedCb();
+      stopAll();
+      if (typeof onTrackEndedCb === "function") onTrackEndedCb({ discardSnapshot: true });
       return true;
     }
-    if (typeof onPendingFlushedCb === "function") {
-      try { onPendingFlushedCb(p.onAir, extra); } catch (_) {}
-    }
-    // The timeout may run while Web Audio's clock is suspended.
-    stopVoice();
+    // Stop also hands the receiver the newest snapshot for the next Tune In.
+    if (typeof onPendingFlushedCb === "function") onPendingFlushedCb(p.onAir, extra);
+    if (!tuned) return true;
     window.RadioPlayer.sync(p.onAir, extra, { force: true });
     return true;
   }
@@ -485,7 +486,7 @@
     }
   }
 
-  function stopAll() {
+  function retireAudio() {
     seq += 1;
     activeSegId = null;
     activeKind = null;
@@ -499,8 +500,12 @@
     ytRetryCount = 0;
     stopVoice();
     stopTrackDecks();
-    stopVaultVideo();
     if (hearBtn) hearBtn.hidden = true;
+  }
+
+  function stopAll() {
+    retireAudio();
+    stopVaultVideo();
   }
 
   function loadYouTubeAPI() {
@@ -1276,7 +1281,7 @@
     if (mySeq !== seq || !tuned || activeSource !== "youtube") return;
     const offset = clock.position();
     if (offset >= clock.end) {
-      stopYouTube();
+      retireAudio();
       return;
     }
     applyVolume();
@@ -1470,7 +1475,7 @@
     async connectAppleMusic() {
       const inst = await ensureMusicKitConfigured();
       await inst.authorize();
-      if (tuned && lastSyncOnAir) {
+      if (tuned && lastSyncOnAir && !pendingAfterVoice) {
         const drift = ((performance.now() - lastSyncAt) / 1000) + lastSyncExtraDrift;
         window.RadioPlayer.sync(lastSyncOnAir, drift, { force: true });
       }
@@ -1482,6 +1487,7 @@
         ensureAudioContext();
         startMeterLoop();
       } else {
+        flushPendingAfterVoice(seq);
         stopAll();
       }
       return tuned;
@@ -1508,10 +1514,17 @@
       const ctx = ensureAudioContext();
       applyVolume();
       if (hearBtn) hearBtn.hidden = true;
+      const resumeSeq = seq;
       const resync = () => {
-        if (!tuned || !lastSyncOnAir || lastSyncOnAir.state !== "live") return;
+        if (!tuned || resumeSeq !== seq || flushPendingAfterVoice(resumeSeq)) return;
+        if (!lastSyncOnAir || lastSyncOnAir.state !== "live") return;
         if (!lastSyncOnAir.playing && !lastSyncOnAir.stage) return;
         const drift = ((performance.now() - lastSyncAt) / 1000) + lastSyncExtraDrift;
+        const clock = playbackClock(lastSyncOnAir.playing || lastSyncOnAir.stage);
+        if (clock.position() >= clock.end) {
+          retireAudio();
+          return;
+        }
         if (activeStageVideoId && vaultVideo && vaultVideo.paused) {
           activeStageVideoId = null;
         }
@@ -1545,9 +1558,26 @@
       return muted;
     },
     sync(onAir, extraDriftSec, opts) {
+      const receivedAt = performance.now();
+      const extraDrift = Math.max(0, Number(extraDriftSec) || 0);
+      const remSpeech = remainingVoiceTailSec(onAir);
+      if (remSpeech !== null) {
+        // Keep the current stage and audio together. New polls can refresh the
+        // next song, but cannot extend the timeout when Web Audio is suspended.
+        pendingAfterVoice = { onAir, receivedAt, extraDrift };
+        if (!voiceTailTimer) {
+          const deferSeq = seq;
+          voiceTailTimer = window.setTimeout(() => {
+            voiceTailTimer = null;
+            flushPendingAfterVoice(deferSeq);
+          }, Math.ceil(remSpeech * 1000) + 60);
+        }
+        return;
+      }
+      clearPendingAfterVoice();
       lastSyncOnAir = onAir || null;
-      lastSyncAt = performance.now();
-      lastSyncExtraDrift = Math.max(0, Number(extraDriftSec) || 0);
+      lastSyncAt = receivedAt;
+      lastSyncExtraDrift = extraDrift;
       activeChannelId = (onAir && onAir.channel && typeof onAir.channel.id === "string")
         ? onAir.channel.id
         : activeChannelId;
@@ -1618,7 +1648,6 @@
       }
 
       if (!seg) {
-        clearPendingAfterVoice();
         activeStageYtId = null;
         activeDeckKey = null;
         activeFallbackMeta = null;
@@ -1695,7 +1724,7 @@
 
       if (expiredTrack(seg, lastSyncExtraDrift)) {
         // A forced resync may use a stale response while the next poll is pending.
-        if (activeSegId === seg.id) stopTrackDecks();
+        retireAudio();
         return;
       }
 
@@ -1711,25 +1740,6 @@
         : null;
 
       if (!force && seg.id === activeSegId && stageYtKey === activeStageYtId && desiredDeckKey === activeDeckKey) return;
-
-      // Tail-safe handover: if DJ voice ment is finishing its last few seconds of catch-up speech,
-      // let the final words complete before switching into the next music track.
-      const remSpeech = remainingVoiceTailSec(onAir);
-      if (remSpeech !== null) {
-        pendingAfterVoice = {
-          onAir,
-          receivedAt: performance.now(),
-          extraDrift: lastSyncExtraDrift,
-        };
-        if (voiceTailTimer) window.clearTimeout(voiceTailTimer);
-        const deferSeq = seq;
-        voiceTailTimer = window.setTimeout(() => {
-          voiceTailTimer = null;
-          flushPendingAfterVoice(deferSeq);
-        }, Math.ceil(remSpeech * 1000) + 60);
-        return;
-      }
-      clearPendingAfterVoice();
 
       seq += 1;
       const mySeq = seq;

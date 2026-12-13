@@ -974,13 +974,19 @@
   // the original provider using the newest broadcast clock, without treating
   // the video as failed or restarting another source.
   function resumeAuthorizedApple(mySeq) {
-    if (mySeq !== seq || !tuned || outputSilent() || !lastSyncOnAir || pendingAfterVoice || awaitingFirstSnapshot
+    if (mySeq !== seq || !tuned || outputSilent() || !lastSyncOnAir || pendingAfterVoice
         || !isAppleMusicReady() || mkPlaying || mkOwner === mySeq) return;
     const embed = activeSource === "apple_music";
     const seg = lastSyncOnAir.playing;
     if (!embed && !(activeSource === "youtube" && activeFallbackMeta?.appleSong
         && activeFallbackMeta.segId === seg?.id && seg.track?.apple_song === activeFallbackMeta.appleSong
         && failedAppleSegId !== seg.id)) return;
+    if (awaitingFirstSnapshot) {
+      // A successful Connect changes the deck of an otherwise identical
+      // Apple card. The current poll still owns the handoff and its offset.
+      if (embed) resumeProvider = true;
+      return;
+    }
     const drift = (performance.now() - lastSyncAt) / 1000 + lastSyncExtraDrift;
     window.RadioPlayer.sync(lastSyncOnAir, drift, { force: embed });
     return true;
@@ -1228,7 +1234,7 @@
   function providerStalled() {
     // The selected URI, ownership of a desktop sync and confirmed playback
     // are different states. Leave an unobservable manual iframe alone.
-    if (activeSource === "spotify") return !spPlaying && !spSyncPending;
+    if (activeSource === "spotify") return Boolean(spotifyRequest || spSoloistOwned) && !spPlaying && !spSyncPending;
     if (activeSource === "youtube") return !ytPlaying;
     if (activeSource === "apple_music") {
       return Boolean(mkInitPromise) || (mkOwner !== null && (!mkPlaying || mkInstance?.isPlaying === false));

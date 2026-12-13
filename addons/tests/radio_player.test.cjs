@@ -2246,3 +2246,59 @@ test("a desktop Spotify sync retries a failed song once on return and keeps conf
     r.radio.stop();
   }
 });
+
+test("a manual Spotify card survives focus while the same song is playing", async () => {
+  const r = receiver({ SpotifyIframeApi: { createController() { throw new Error("offline"); } } });
+  r.radio.sync(spotify("A"));
+  await flush();
+  const frame = r.spotifyFrame.children[0];
+  assert.ok(frame);
+  r.radio.onVisible();
+  assert.equal(r.spotifyFrame.children[0], frame);
+  r.radio.sync(spotify("A"));
+  await flush();
+  assert.equal(r.spotifyFrame.children[0], frame);
+  r.radio.sync(spotify("B"));
+  await flush();
+  assert.notEqual(r.spotifyFrame.children[0], frame);
+  r.radio.stop();
+});
+
+test("Apple Connect completing during a return poll follows the next fresh response once", async () => {
+  for (const action of ["same", "changed", "mute", "stop"]) {
+    let approve;
+    const calls = [];
+    const r = receiver({
+      fetch: async () => ({ ok: true, json: async () => ({ token: "fixture" }) }),
+      MusicKit: { configure: async () => ({
+        isAuthorized: false, stop() {},
+        async authorize() { await new Promise(resolve => { approve = resolve; }); this.isAuthorized = true; },
+        setQueue({ song }) { calls.push(song); },
+        play() { calls.push("play"); },
+        seekToTime(at) { calls.push(at); },
+      }) },
+    });
+    r.radio.setCapabilities({ apple_music: true });
+    const previous = apple("111");
+    r.radio.sync(previous);
+    await flush();
+    const connecting = r.radio.connectAppleMusic();
+    await flush();
+    r.radio.onVisible();
+    approve();
+    assert.ok(await connecting);
+    r.radio.sync(previous);
+    await flush();
+    assert.deepEqual(calls, [], action);
+    if (action === "stop") r.radio.toggleTune();
+    if (action === "mute") r.radio.toggleMute();
+    const id = action === "changed" ? "222" : "111";
+    const live = apple(id);
+    for (const elapsed of [32, 33]) {
+      r.radio.sync({ ...live, playing: { ...live.playing, elapsed } });
+      await flush();
+    }
+    assert.deepEqual(calls, ["stop", "mute"].includes(action) ? [] : [id, "play", 32], action);
+    r.radio.stop();
+  }
+});

@@ -949,7 +949,7 @@ let header_objects_of_json = function
 
 let segment_of_string ~digest bytes =
   let invalid detail = Error (Segment_invalid { segment = digest; detail }) in
-  match Yojson.Safe.from_string bytes with
+  match Llm_provider.Compact_json.from_string bytes with
   | exception Yojson.Json_error detail -> invalid ("not JSON: " ^ detail)
   | `Assoc fields ->
     let what = "segment" in
@@ -1044,7 +1044,7 @@ let head_of_fields fields =
 
 let head_of_string text =
   let invalid detail = Error (Head_invalid detail) in
-  match Yojson.Safe.from_string text with
+  match Llm_provider.Compact_json.from_string text with
   | exception Yojson.Json_error detail -> invalid ("not JSON: " ^ detail)
   | `Assoc fields as json ->
     (match named_version fields json with
@@ -1099,7 +1099,7 @@ let bundle_entries_with ~decode_slice ~bundle bytes =
   | None -> Error (invalid "no header line")
   | Some newline ->
     let* header =
-      match Yojson.Safe.from_string (String.sub bytes 0 newline) with
+      match Llm_provider.Compact_json.from_substring bytes ~off:0 ~len:newline with
       | exception Yojson.Json_error detail -> Error (invalid ("header is not JSON: " ^ detail))
       | `Assoc fields ->
         Result.map_error invalid
@@ -1156,7 +1156,7 @@ let load_bundle ~read_object bundle =
 
 let header_object ~read_object digest =
   let* bytes = read_checked ~read_object digest in
-  match Yojson.Safe.from_string bytes with
+  match Llm_provider.Compact_json.from_string bytes with
   | exception Yojson.Json_error detail ->
     Error (Header_object_invalid { digest; detail = "not JSON: " ^ detail })
   | json -> Ok json

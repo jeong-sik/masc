@@ -227,6 +227,32 @@ let set_field name replacement (field, value) =
   if String.equal field name then field, replacement else field, value
 ;;
 
+let test_object_json_boundaries () =
+  let plan = plan_ok (O.create_memo ()) O.Turn_closes (checkpoint (turn 1)) in
+  let truncated = {|{"format":"mixed\n\uD83D\uDE00","history":{"open":[|} in
+  let detail =
+    match Yojson.Safe.from_string truncated with
+    | exception Yojson.Json_error message -> "not JSON: " ^ message
+    | _ -> Alcotest.fail "expected a truncated object"
+  in
+  let digest = O.digest_of_bytes truncated in
+  (match O.head_of_string truncated with
+   | Error (O.Head_invalid message) ->
+     Alcotest.(check string) "head JSON diagnostic" detail message
+   | Ok _ | Error _ -> Alcotest.fail "expected an unreadable head");
+  (match O.segment_of_string ~digest truncated with
+   | Error (O.Segment_invalid { segment; detail = message }) ->
+     Alcotest.(check bool) "segment address" true (segment = digest);
+     Alcotest.(check string) "segment JSON diagnostic" detail message
+   | Ok _ | Error _ -> Alcotest.fail "expected an unreadable segment");
+  let pretty = Yojson.Safe.pretty_to_string (Yojson.Safe.from_string plan.head_bytes) in
+  let restored = Result.get_ok (O.head_of_string pretty) in
+  Alcotest.(check bool) "a formatted head names the same objects"
+    true (O.head_objects restored = O.head_objects plan.head);
+  Alcotest.(check bool) "a formatted head names the same chain"
+    true (O.head_chain restored = O.head_chain plan.head)
+;;
+
 (* Counts in the head must add up in an [int], even when no objects are
    read. Exactly [max_int] remains representable. *)
 let test_an_overflowing_history_count_is_refused () =
@@ -2743,6 +2769,8 @@ let () =
     ; ( "refusals"
       , [ Alcotest.test_case "a load refuses what it cannot prove" `Quick
             test_a_load_refuses_what_it_cannot_prove
+        ; Alcotest.test_case "object JSON boundaries and diagnostics" `Quick
+            test_object_json_boundaries
         ; Alcotest.test_case "an overflowing history count is refused" `Quick
             test_an_overflowing_history_count_is_refused
         ; Alcotest.test_case "an overflowing bundle length is refused" `Quick

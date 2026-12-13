@@ -347,6 +347,25 @@ module Table : sig
   (** The pair's ledger on the list [openings] reads; [None] when there is
       none, or it names an atom off that list. Removes nothing. *)
 
+  type on_list =
+    | On_list of t  (** The pair's ledger, every atom of it on the list. *)
+    | Names_before_list
+        (** The pair's ledger names an atom before the list's first message:
+            the list is a tail that starts past it, and a list that starts
+            earlier may hold the ledger. *)
+    | Not_on_list
+        (** No ledger, or one that names a position past the list's end,
+            where a list that starts earlier ends too. *)
+
+  val lookup_on
+    :  keeper_name:string
+    -> runtime_id:string
+    -> session_id:string
+    -> openings:Runtime_model_input_tail_window.openings
+    -> on_list
+  (** {!lookup}, saying why a ledger is not on the list when a tail can say
+      it. Removes nothing. *)
+
   type in_history =
     | Holds of t  (** The pair's ledger, whose positions this history holds. *)
     | Dropped_stale

@@ -90,6 +90,7 @@ type this_turn_opening =
 
 type turn_starts =
   { boundary : Keeper_carried_front.turn_start
+  ; boundary_before_history : int option
   ; this_turn : int option
   ; continues : Keeper_turn_log_store.continuation
   }
@@ -109,44 +110,52 @@ let turn_starts ~config ~keeper_name ~trace_id ~openings =
         unknown
           (Keeper_turn_log_recorder.not_recorded_to_string
              (Keeper_turn_log_recorder.Tail_unread error))
+    ; boundary_before_history = None
     ; this_turn = None
     ; continues = Keeper_turn_log_store.No_rolled_over_turn
     }
   | Ok ((Keeper_turn_log_store.Nothing_written as tail), unit_end) ->
-    { boundary =
-        (* No turn has ended: every message is after the boundary, which a
-           tail cannot hold when it starts past message 0. *)
-        (match atom_after 0 with
-         | Runtime_model_input_tail_window.Position end_atom ->
-           Keeper_carried_front.Turn_boundary { end_atom }
-         | Runtime_model_input_tail_window.Before_list
-         | Runtime_model_input_tail_window.Past_list ->
-           unknown "no turn has ended, so the boundary is before the history in hand")
+    (* No turn has ended: every message is after the boundary, which a tail
+       cannot hold when it starts past message 0. *)
+    let no_turn_ended () =
+      unknown "no turn has ended, so the boundary is before the history in hand"
+    in
+    let boundary, boundary_before_history =
+      match atom_after 0 with
+      | Runtime_model_input_tail_window.Position end_atom ->
+        Keeper_carried_front.Turn_boundary { end_atom }, None
+      | Runtime_model_input_tail_window.Before_list -> no_turn_ended (), Some 0
+      | Runtime_model_input_tail_window.Past_list -> no_turn_ended (), None
+    in
+    { boundary
+    ; boundary_before_history
     ; this_turn = None
     ; continues = Keeper_turn_log_store.continuation ~trace_id tail unit_end
     }
   | Ok
       (( Keeper_turn_log_store.Written { point; open_turn; rows_end = _; last = _ } as tail )
       , unit_end ) ->
-    let boundary =
+    let boundary, boundary_before_history =
       if not (String.equal point.Keeper_turn_log.trace trace_id)
-      then unknown (Printf.sprintf "the turn log's last unit ends on trace %s" point.trace)
+      then unknown (Printf.sprintf "the turn log's last unit ends on trace %s" point.trace), None
       else (
         match atom_after point.closed_messages with
         | Runtime_model_input_tail_window.Position end_atom ->
-          Keeper_carried_front.Turn_boundary { end_atom }
+          Keeper_carried_front.Turn_boundary { end_atom }, None
         | Runtime_model_input_tail_window.Past_list ->
-          unknown
-            (Printf.sprintf
-               "the turn log's last unit ends after %d closed messages; the history holds %d"
-               point.closed_messages
-               (Runtime_model_input_tail_window.openings_message_end openings))
+          ( unknown
+              (Printf.sprintf
+                 "the turn log's last unit ends after %d closed messages; the history holds %d"
+                 point.closed_messages
+                 (Runtime_model_input_tail_window.openings_message_end openings))
+          , None )
         | Runtime_model_input_tail_window.Before_list ->
-          unknown
-            (Printf.sprintf
-               "the turn log's last unit ends after %d closed messages, before the history in \
-                hand starts"
-               point.closed_messages))
+          ( unknown
+              (Printf.sprintf
+                 "the turn log's last unit ends after %d closed messages, before the history in \
+                  hand starts"
+                 point.closed_messages)
+          , Some point.closed_messages ))
     in
     let this_turn =
       match open_turn with
@@ -161,6 +170,7 @@ let turn_starts ~config ~keeper_name ~trace_id ~openings =
         else None
     in
     { boundary
+    ; boundary_before_history
     ; this_turn
     ; continues = Keeper_turn_log_store.continuation ~trace_id tail unit_end
     }

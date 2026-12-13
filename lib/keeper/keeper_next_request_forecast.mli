@@ -205,16 +205,19 @@ type range_reads =
   ; openings : Runtime_model_input_tail_window.openings
         (** The openings [atom_count] and [digest_at] come from. *)
   ; continuity : Keeper_turn_driver_try_provider.continuity
-        (** {!Keeper_turn_driver_try_provider.read_keeper_continuity}; its
-            note is not logged. *)
+        (** {!Keeper_turn_driver_try_provider.read_keeper_continuity}. *)
+  ; continuity_note : Keeper_turn_driver_try_provider.continuity_note option
+        (** Why [continuity] has no read end; not logged. *)
   ; turn_start : Keeper_carried_front.turn_start
+  ; boundary_before_history : int option
+        (** {!Keeper_turn_driver_try_provider.turn_starts.boundary_before_history}. *)
   ; continues : Keeper_turn_log_store.continuation
         (** {!Keeper_turn_driver_try_provider.turn_starts.continues}: whether
             the last unit on this trace ended with a rolled-over turn. *)
   ; this_turn_start : int option
         (** Where the next turn begins: after every atom of the history
             before the wake line. *)
-  ; seed : Keeper_carried_front.seed option Lazy.t
+  ; seed_read : Keeper_carried_front.seed_read Lazy.t
         (** {!Keeper_carried_front.read_seed}, read when first forced. *)
   }
 
@@ -243,7 +246,47 @@ val first_request :
     composes it: the front is the pair's ledger while it holds, else the
     seed; the accepted start is the seed and is read only for a Librarian
     point. {!forecast} and the turn's System basis
-    ({!Keeper_turn_system}) both call it. *)
+    ({!Keeper_turn_system}) both call it over a whole history. Over a tail
+    it answers as the tail alone would, which can differ from the whole
+    history's answer; {!first_request_after} says when. *)
+
+(** Why a tail cannot answer {!first_request} as the whole history would:
+    a position the range reads names a message before the tail's first. *)
+type whole_history_required =
+  | Read_end_before_base of { closed_messages : int }
+      (** The Memory writer read to [closed_messages] closed messages. The
+          whole history carries its working state from there; the tail has
+          no read end. *)
+  | Turn_boundary_before_base of { closed_messages : int }
+      (** The turn log's last unit on this trace ends after
+          [closed_messages] closed messages (0: no unit has ended). The
+          whole history starts a range with no front there; the tail opens
+          on the newest atom alone. *)
+  | Ledger_before_base
+      (** The runtime's ledger names an atom before the tail
+          ({!Keeper_model_input_ledger.Table.Names_before_list}). The whole
+          history may hold it and start from its front; the tail starts from
+          the seed. *)
+  | Seed_before_base of { message : int }
+      (** The newest response-observed front names message [message], which
+          the range reads as its front or its accepted start. An
+          empty-history front names message 0. *)
+
+val whole_history_required_to_string : whole_history_required -> string
+
+type tail_first_request =
+  | First_request of first_request
+      (** What {!first_request} gives over the whole history, its atoms
+          counted from the tail's first. *)
+  | Whole_history_required of whole_history_required
+
+val first_request_after :
+  keeper_name:string -> trace_id:string -> runtime_id:string -> range_reads -> tail_first_request
+(** {!first_request} over reads of a tail ({!read_range} with its base as
+    [first_message]), or why the whole history is needed for it. The read
+    end and the turn boundary are checked first, then the ledger, then the
+    seed when the range reads it: when no ledger holds, or under a read end.
+    Over a whole history it is always {!First_request}. *)
 
 
 type composition =

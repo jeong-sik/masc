@@ -443,10 +443,12 @@ type range_reads =
   ; digest_at : int -> string option
   ; openings : Runtime_model_input_tail_window.openings
   ; continuity : Keeper_turn_driver_try_provider.continuity
+  ; continuity_note : Keeper_turn_driver_try_provider.continuity_note option
   ; turn_start : Keeper_carried_front.turn_start
+  ; boundary_before_history : int option
   ; continues : Keeper_turn_log_store.continuation
   ; this_turn_start : int option
-  ; seed : Keeper_carried_front.seed option Lazy.t
+  ; seed_read : Keeper_carried_front.seed_read Lazy.t
   }
 
 let read_range ~config ~keeper_name ~trace_id ~first_message history =
@@ -460,8 +462,8 @@ let read_range ~config ~keeper_name ~trace_id ~first_message history =
   let digest_at = Runtime_model_input_tail_window.opening_digest openings in
   (* The read end every candidate of the turn starts from, as the driver
      reads it once per turn. Its note is the turn's to log; a reader here
-     only looks. *)
-  let continuity, (_ : Keeper_turn_driver_try_provider.continuity_note option) =
+     only looks, and a tail entry reads it for a read end before the tail. *)
+  let continuity, continuity_note =
     match Runtime_account_access.engine_keeper_admission keeper_name with
     | Runtime_account_access.Registered_operator_keeper ->
       Keeper_turn_driver_try_provider.read_keeper_continuity
@@ -481,9 +483,11 @@ let read_range ~config ~keeper_name ~trace_id ~first_message history =
   ; digest_at
   ; openings
   ; continuity
+  ; continuity_note
   ; (* Where a candidate with no front starts: the end of the last
        completed turn on this history, as the driver reads it. *)
     turn_start = starts.Keeper_turn_driver_try_provider.boundary
+  ; boundary_before_history = starts.Keeper_turn_driver_try_provider.boundary_before_history
   ; continues = starts.Keeper_turn_driver_try_provider.continues
   ; (* The next turn is not open yet. It begins from the history as it is
        stored now, after its every atom, before the wake line. *)
@@ -492,11 +496,10 @@ let read_range ~config ~keeper_name ~trace_id ~first_message history =
        shared across fibers. A ledger that holds needs no store scan unless a
        Librarian point weighs the accepted start; candidates share the one
        read when they need it. *)
-    seed =
+    seed_read =
       lazy
         (Keeper_carried_front.read_seed
            ~config ~keeper_name ~trace_id ~scope:Keeper_carried_front.Seed_only ~openings)
-          .seed
   }
 ;;
 
@@ -504,6 +507,23 @@ type first_request =
   { carried : carried
   ; ledger_front : Keeper_carried_front.seed option
   }
+
+(* The pair's ledger while this history holds its positions. *)
+let holding reads = function
+  | Some ledger when Keeper_model_input_ledger.holds ~digest_at:reads.digest_at ledger ->
+    Some ledger
+  | Some (_ : Keeper_model_input_ledger.t) | None -> None
+;;
+
+(* Whether the composition reads the seed: as the front when no ledger
+   holds, and as the accepted start under a Librarian point. *)
+let reads_seed reads ~holding =
+  Option.is_none holding
+  ||
+  match reads.continuity with
+  | Keeper_turn_driver_try_provider.Covered _ -> true
+  | Keeper_turn_driver_try_provider.No_read_end -> false
+;;
 
 (* The front the driver reads when the turn has no Librarian point: the
    pair's ledger while this history holds its positions, else the seed the
@@ -513,13 +533,11 @@ type first_request =
    driver's own choice ({!Keeper_turn_driver_try_provider.choose_range_start}).
    A Librarian point weighs the seed alone, never the ledger: the driver reads
    the accepted start from the turn record, and only for a Librarian point. *)
-let first_request ~keeper_name ~trace_id ~runtime_id reads =
+let compose ~runtime_id reads ~holding =
+  let seed = lazy (Lazy.force reads.seed_read).Keeper_carried_front.seed in
   let ledger_front, front, counted_tokens, past_max_context, held_window =
-    match
-      Keeper_model_input_ledger.Table.lookup
-        ~keeper_name ~runtime_id ~session_id:trace_id ~openings:reads.openings
-    with
-    | Some ledger when Keeper_model_input_ledger.holds ~digest_at:reads.digest_at ledger ->
+    match holding with
+    | Some ledger ->
       let front = Keeper_carried_front.of_ledger ledger in
       (* The next request carries the turn context. It is a turn's first
          unless the turn the ledger's last request ran in is still open without
@@ -557,11 +575,11 @@ let first_request ~keeper_name ~trace_id ~runtime_id reads =
          else None)
       , Keeper_turn_driver_try_provider.held_window ~opens_turn ~input_limit ~finished_turn
           ~history_digest_at:reads.digest_at (Some ledger) )
-    | Some _ | None -> None, Lazy.force reads.seed, None, None, None
+    | None -> None, Lazy.force seed, None, None, None
   in
   let accepted =
     match reads.continuity with
-    | Keeper_turn_driver_try_provider.Covered _ -> Lazy.force reads.seed
+    | Keeper_turn_driver_try_provider.Covered _ -> Lazy.force seed
     | Keeper_turn_driver_try_provider.No_read_end -> None
   in
   { carried =
@@ -580,6 +598,125 @@ let first_request ~keeper_name ~trace_id ~runtime_id reads =
         reads.messages
   ; ledger_front
   }
+;;
+
+let first_request ~keeper_name ~trace_id ~runtime_id reads =
+  compose ~runtime_id reads
+    ~holding:
+      (holding reads
+         (Keeper_model_input_ledger.Table.lookup
+            ~keeper_name ~runtime_id ~session_id:trace_id ~openings:reads.openings))
+;;
+
+type whole_history_required =
+  | Read_end_before_base of { closed_messages : int }
+  | Turn_boundary_before_base of { closed_messages : int }
+  | Ledger_before_base
+  | Seed_before_base of { message : int }
+
+let whole_history_required_to_string = function
+  | Read_end_before_base { closed_messages } ->
+    Printf.sprintf "the Memory writer read to %d closed messages, before the tail" closed_messages
+  | Turn_boundary_before_base { closed_messages } ->
+    Printf.sprintf "the turn log's last unit ends after %d closed messages, before the tail"
+      closed_messages
+  | Ledger_before_base -> "the runtime's last request names an atom before the tail"
+  | Seed_before_base { message } ->
+    Printf.sprintf "the recorded front names message %d, before the tail" message
+;;
+
+type tail_first_request =
+  | First_request of first_request
+  | Whole_history_required of whole_history_required
+
+(* A read end the tail cannot place: the whole history reads it as a place
+   ([Covered]) where the tail reads none. Every other note says the same of
+   both. *)
+let read_end_before_base reads =
+  match reads.continuity_note with
+  | Some
+      (Keeper_turn_driver_try_provider.Read_end_unresolved
+         (Keeper_covered_point.History_starts_after { closed_messages; first_message = _ })) ->
+    Some (Read_end_before_base { closed_messages })
+  | Some
+      (Keeper_turn_driver_try_provider.Read_end_unresolved
+         ( Keeper_covered_point.Other_trace _ | Keeper_covered_point.History_shorter _
+         | Keeper_covered_point.Reset_unread _ | Keeper_covered_point.Turn_log_unread _ ))
+  | Some
+      ( Keeper_turn_driver_try_provider.No_view _
+      | Keeper_turn_driver_try_provider.Nothing_read )
+  | None -> None
+;;
+
+(* A recorded front the tail cannot place. A dropped seed whose message is
+   before the tail is one the whole history may open. An empty-history front
+   reads as the list's first atom, which is message 0 only on the whole
+   history. A refused start is not read here ([Seed_only]). *)
+let seed_before_base ~first_message (read : Keeper_carried_front.seed_read) =
+  let kept_before =
+    match read.seed with
+    | Some { Keeper_carried_front.front = Model_input_front.Empty_history; _ } when first_message > 0
+      -> Some (Seed_before_base { message = 0 })
+    | Some
+        { Keeper_carried_front.front =
+            Model_input_front.(Empty_history | At_atom _ | After_history _)
+        ; _
+        }
+    | None -> None
+  in
+  let dropped_before =
+    List.find_map
+      (function
+        | Keeper_carried_front.Dropped_seed
+            { front =
+                Model_input_front.Stored.(
+                  At_atom witness | From_first_atom witness | After_history witness)
+            ; _
+            }
+          when witness.Model_input_front.Stored.message < first_message ->
+          Some (Seed_before_base { message = witness.message })
+        | Keeper_carried_front.Dropped_seed
+            { front =
+                Model_input_front.Stored.(
+                  At_atom _ | From_first_atom _ | After_history _ | Empty_history | Floor)
+            ; _
+            }
+        | Keeper_carried_front.Dropped_refused_start _ -> None)
+      read.dropped
+  in
+  match kept_before with
+  | Some _ -> kept_before
+  | None -> dropped_before
+;;
+
+let first_request_after ~keeper_name ~trace_id ~runtime_id reads =
+  let first_message = Runtime_model_input_tail_window.openings_first_message reads.openings in
+  let ledger () =
+    match
+      Keeper_model_input_ledger.Table.lookup_on
+        ~keeper_name ~runtime_id ~session_id:trace_id ~openings:reads.openings
+    with
+    | Keeper_model_input_ledger.Table.On_list ledger -> Ok (Some ledger)
+    | Keeper_model_input_ledger.Table.Not_on_list -> Ok None
+    | Keeper_model_input_ledger.Table.Names_before_list -> Error Ledger_before_base
+  in
+  let seed ~holding =
+    if reads_seed reads ~holding
+    then seed_before_base ~first_message (Lazy.force reads.seed_read)
+    else None
+  in
+  match read_end_before_base reads, reads.boundary_before_history with
+  | Some reason, (Some _ | None) -> Whole_history_required reason
+  | None, Some closed_messages ->
+    Whole_history_required (Turn_boundary_before_base { closed_messages })
+  | None, None ->
+    (match ledger () with
+     | Error reason -> Whole_history_required reason
+     | Ok ledger ->
+       let holding = holding reads ledger in
+       (match seed ~holding with
+        | Some reason -> Whole_history_required reason
+        | None -> First_request (compose ~runtime_id reads ~holding)))
 ;;
 
 let candidate

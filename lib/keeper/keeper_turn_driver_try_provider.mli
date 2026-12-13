@@ -70,6 +70,13 @@ type turn_starts =
             than the mark is [Turn_boundary_unknown]: a request it decides
             then opens on the newest atom alone and its origin says so,
             rather than on the whole history. *)
+  ; boundary_before_history : int option
+        (** [Some n] when the last unit of the log on this trace ends after
+            [n] closed messages and the history in hand is a tail that starts
+            past message [n] ([Some 0] when no unit has ended): [boundary] is
+            then [Turn_boundary_unknown], where the whole history names a
+            boundary. [None] otherwise. The driver does not read it; a
+            reader that answers for the whole history from a tail does. *)
   ; this_turn : int option
         (** Where this turn began: the baseline of the log's open [Opened],
             for a run that wrote it before the turn's input

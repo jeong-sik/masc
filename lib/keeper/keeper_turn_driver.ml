@@ -2340,6 +2340,7 @@ let run_named
               ~openings)
         | None ->
           { Keeper_turn_driver_try_provider.boundary = Keeper_carried_front.Turn_boundary { end_atom = 0 }
+          ; boundary_before_history = None
           ; this_turn = None
           ; continues = Keeper_turn_log_store.No_rolled_over_turn
           }) in

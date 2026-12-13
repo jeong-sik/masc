@@ -1555,6 +1555,47 @@ let test_window_end () =
   check int "the recorded changes remain" 2 (List.length (missing |> member "revisions" |> to_list))
 ;;
 
+let test_unchanged_tail mode () =
+  with_balance_store @@ fun place read ->
+  let path = log_path place in
+  let store = booted place in
+  let replace at =
+    let external_image = { (Envelope.empty ~at:99. ~turn_log) with revision = 5 } in
+    write_file (snapshot_path place) (Snapshot_codec.snapshot_bytes external_image);
+    Result.get_ok (adopt ~at place (digest_of_file (snapshot_path place)))
+  in
+  let store = if mode = `After_adoption then replace 100. else store in
+  let opening = file_bytes path in
+  let one, write = committed store ~at:100000. (remember port) in
+  let through = file_bytes path in
+  let base = match mode with
+    | `Repeated_image ->
+      Result.get_ok (adopt ~at:100002. place (digest_of_file (snapshot_path place)))
+    | `New_image -> replace 100002.
+    | `After_adoption | `Live | `Checkpoint -> one
+  in
+  let plan = answer_plan base ~at:150000. ~working_state:Keep [] in
+  let _, tail = read_committed base ~at:150000. plan in
+  check bool "stable answer" true (tail.basis = tail.after);
+  let recent () = read ~now:200000. (Range_window Window_24h) in
+  let total = if mode = `New_image then 0 else 1 in
+  check_total "a stationary tail has an endpoint" (Some total) (recent ());
+  let bytes = file_bytes path in
+  let n = String.length through in
+  let suffix = String.sub bytes n (String.length bytes - n) in
+  write_file path (opening ^ encoded (Committed {write with at = 100001.}) ^ "\n" ^ suffix);
+  if mode = `Checkpoint then (
+    let _ = Result.get_ok (Store.compact_log (booted place) ~at:150001.) in ());
+  check_total "validate the rewrite before the first selected event"
+    (if mode = `New_image then Some 0 else None) (recent ());
+  if mode = `Live then
+    check_total "the wider window sees the same contradiction" None
+      (read (revisions write.revision tail.revision));
+  if mode <> `Checkpoint then (
+    write_file path bytes;
+    check_total "restoring the journal restores the endpoint" (Some total) (recent ()))
+;;
+
 let test_window_prefix () =
   with_balance_store @@ fun place read ->
   let one, _ = committed (booted place) ~at:86700. (remember port) in
@@ -1617,10 +1658,17 @@ let test_answer_window_effects compact () =
   let touched = [Types.memory_id (List.hd r1.effects.added)] in
   let changed = { r2 with effects = {Effects.empty with touched} } in
   let original = file_bytes (log_path place) in
-  let alter later =
-    let rows = List.map (fun row -> encoded (Log.Committed row) ^ "\n") (changed :: later) in
+  let alter ?(replacement = changed) later =
+    let rows = List.map (fun row -> encoded (Log.Committed row) ^ "\n") (replacement :: later) in
     write_file (log_path place) (prefix ^ String.concat "" rows)
   in
+  let ghost = Types.observed ~claim:"not in this Keeper" ~category:Fact ~now:202.
+      ~origin:{kind = Authored; trace_id = "never"} in
+  let wrong_touch = { r2 with effects = { r2.effects with touched = [Types.memory_id ghost] } } in
+  alter ~replacement:wrong_touch [];
+  check_total "a missing reobservation cannot support an earlier count" None (read range);
+  check_total "the current period cannot contain an impossible touch" None
+    (read (revisions r1.revision r2.revision));
   alter [];
   check_total "answer contradicts the last snapshot change" None (read range);
   write_file (log_path place) original;
@@ -2082,6 +2130,11 @@ let () =
         ] )
     ; ( "window"
       , [ test_case "recorded endpoint across compaction" `Quick test_window_end
+        ; test_case "rewrite before a stable tail" `Quick (test_unchanged_tail `Live)
+        ; test_case "rewrite behind a checkpoint" `Quick (test_unchanged_tail `Checkpoint)
+        ; test_case "rewrite after adoption" `Quick (test_unchanged_tail `After_adoption)
+        ; test_case "same image preserves evidence" `Quick (test_unchanged_tail `Repeated_image)
+        ; test_case "different image starts fresh" `Quick (test_unchanged_tail `New_image)
         ; test_case "prefix timestamps before the selected range" `Quick test_window_prefix
         ; test_case "snapshot disagrees with effects" `Quick test_window_inconsistent_effects
         ; test_case "answer effects need independent evidence" `Quick (test_answer_window_effects false)

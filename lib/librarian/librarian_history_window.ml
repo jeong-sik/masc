@@ -315,40 +315,6 @@ let read ~range ~max_bytes path = read_tails ~observe:ignore ~range ~max_bytes p
 
 type formation = { rows : Librarian_formation_row.t list; starts_empty : bool }
 
-(* A direct write names the ID it adds or observes and any primary
-   removal. Check that independent evidence before reducing the log to
-   ordinary IDs. Other withdrawals can only be consequences of lost support. *)
-let direct_effects (c : Librarian_log.commit) =
-  let module E = Librarian_effects in
-  let statement claim category basis =
-    let origin : Types.origin = { kind = Authored; trace_id = "" } in
-    let fact = Types.observed ~claim ~category ~origin ~now:c.at in
-    let id = Types.memory_id {fact with basis} in
-    match c.effects.added, c.effects.touched with
-    | [added], [] -> String.equal (Types.memory_id added) id
-    | [], [touched] -> String.equal touched id
-    | _ -> false
-  in
-  let removes id =
-    match c.effects.removed with
-    | (fact, _) :: rest ->
-      String.equal (Types.memory_id fact) id &&
-      List.for_all (function
-        | _, E.Support_lost _ -> true
-        | _, (Dropped _ | Merged_into _ | Revised_into _ | Superseded_by _
-             | Retracted _ | Molted _) -> false) rest
-    | [] -> false
-  in
-  match c.cause with
-  | Direct {write = Remember {claim; category; basis}; _} ->
-    statement claim category basis && List.is_empty c.effects.removed
-  | Direct {write = Supersede {old; claim; category; basis}; _} ->
-    removes old && statement claim category basis
-  | Direct {write = Retract {id; _}; _} ->
-    removes id && List.is_empty c.effects.added && List.is_empty c.effects.touched
-  | Adopt _ | Skip _ | Read _ | Make_room _ | Molt_and_synthesize _ | Checkpoint _ -> true
-;;
-
 let read_with_formation ~range ~max_bytes path =
   let module Formation = Librarian_formation_archive in
   let module Row = Librarian_formation_row in
@@ -361,7 +327,7 @@ let read_with_formation ~range ~max_bytes path =
        let empty = Librarian_envelope.empty ~at ~turn_log in
        starts_empty := List.is_empty !live && revision = empty.revision
                        && snapshot = Librarian_envelope.digest empty
-     | Committed c -> if not (direct_effects c) then consistent := false);
+     | Committed c -> if not (Librarian_history_effects.consistent c) then consistent := false);
     live := Row.of_log line :: !live
   in
   let open Result.Syntax in

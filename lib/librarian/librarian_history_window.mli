@@ -41,7 +41,8 @@ val read_with_formation
   -> string
   -> (t * formation option, Private_jsonl_scan.error) result
 (** As [read], with ordinary replay evidence from the same live bytes and
-    any predecessor segments selected by its checkpoint. The optional rows
+    any predecessor segments selected by its checkpoint. The live direct
+    write and its recorded effects must agree before ordinary projection. The optional rows
     run from the retention boundary to the observed head.
     Each source is bounded. Failure to prove a balance leaves the diff intact. *)
 

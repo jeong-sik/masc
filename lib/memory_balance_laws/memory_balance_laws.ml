@@ -5,6 +5,11 @@ let negb = function
 | true -> false
 | false -> true
 
+(** val snd : ('a1 * 'a2) -> 'a2 **)
+
+let snd = function
+| (_, y) -> y
+
 
 
 module Nat =
@@ -462,6 +467,93 @@ module Series =
 
   (** val finish : bool -> 'a1 stream -> 'a1 list **)
 
-  let finish consistent state0 =
-    if consistent then state0.all_points else state0.witnessed
+  let finish consistent0 state0 =
+    if consistent0 then state0.all_points else state0.witnessed
+ end
+
+module Direct =
+ struct
+  type 'k request =
+  | Remember of 'k
+  | Supersede of 'k * 'k
+  | Retract of 'k
+
+  type 'k reason =
+  | Replacement of 'k
+  | Retraction of bool
+  | Support_lost
+  | Other
+
+  (** val names :
+      ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 list -> 'a1 list -> bool **)
+
+  let names same id gains0 touches0 =
+    match gains0 with
+    | [] ->
+      (match touches0 with
+       | [] -> false
+       | actual :: l -> (match l with
+                         | [] -> same id actual
+                         | _ :: _ -> false))
+    | actual :: l ->
+      (match l with
+       | [] -> (match touches0 with
+                | [] -> same id actual
+                | _ :: _ -> false)
+       | _ :: _ -> false)
+
+  (** val support : ('a1 * 'a1 reason) -> bool **)
+
+  let support item =
+    match snd item with
+    | Replacement _ -> false
+    | Retraction _ -> false
+    | Support_lost -> true
+    | Other -> false
+
+  (** val removes :
+      ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 option -> ('a1 * 'a1 reason) list ->
+      bool **)
+
+  let removes same old target = function
+  | [] -> false
+  | p :: more ->
+    let (id, why) = p in
+    (&&)
+      ((&&) (same old id)
+        (match target with
+         | Some fresh ->
+           (match why with
+            | Replacement actual -> same fresh actual
+            | Retraction _ -> false
+            | Support_lost -> false
+            | Other -> false)
+         | None ->
+           (match why with
+            | Replacement _ -> false
+            | Retraction ok -> ok
+            | Support_lost -> false
+            | Other -> false))) (Stdlib.List.for_all support more)
+
+  (** val consistent :
+      ('a1 -> 'a1 -> bool) -> 'a1 request -> 'a1 list -> 'a1 list ->
+      ('a1 * 'a1 reason) list -> bool **)
+
+  let consistent same write gains0 touches0 losses0 =
+    match write with
+    | Remember id ->
+      (&&) (names same id gains0 touches0)
+        (match losses0 with
+         | [] -> true
+         | _ :: _ -> false)
+    | Supersede (old, fresh) ->
+      (&&) ((&&) (negb (same old fresh)) (names same fresh gains0 touches0))
+        (removes same old (Some fresh) losses0)
+    | Retract old ->
+      (match gains0 with
+       | [] ->
+         (match touches0 with
+          | [] -> removes same old None losses0
+          | _ :: _ -> false)
+       | _ :: _ -> false)
  end

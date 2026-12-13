@@ -21,9 +21,7 @@ let write_log path lines =
   replace path (String.concat "" (List.map encode lines))
 ;;
 
-let commit store at claim =
-  let write = Direct.Remember
-      { claim; category = Types.Constraint; basis = Types.Observed Types.Transcript } in
+let commit_write store at write =
   let by = Masc.Librarian_effects.Keeper and trace = "clock" in
   let effects =
     match Direct.plan ~by ~at ~trace_id:trace (Store.memory store).facts write with
@@ -33,6 +31,11 @@ let commit store at claim =
   match Store.commit_direct store ~at ~by ~trace write effects with
   | Committed { store; line } -> store, line
   | Recovery_required _ | Stopped _ | Not_a_snapshot _ -> fail "direct commit"
+;;
+
+let commit store at claim =
+  commit_write store at
+    (Direct.Remember { claim; category = Types.Constraint; basis = Types.Observed Types.Transcript })
 ;;
 
 type history =
@@ -149,16 +152,54 @@ let test_contradictory_successor h =
   race h h.one h.first second h.two []
 ;;
 
-let test_older_contradiction h =
-  let write () =
-    let store =
-      match Store.boot ~memory_dir:h.keepers_dir ~turns_dir:h.keepers_dir ~keeper_id ~at:12000. with
-      | Ok s -> s
-      | Error _ -> fail "reopen after the touch"
-    in
-    snd (commit store 14500. "third observation")
+let test_wrong_direct h =
+  let second = { h.second with cause = h.first.cause } in
+  write_log h.journal [h.start; Committed h.first; Committed second; Committed h.third];
+  expect "the direct claim must name the ID the change reports" h [2; 2];
+  Sys.remove h.snapshot;
+  expect "an unrelated direct claim cannot extend the empty opening" h []
+;;
+
+let reopen h =
+  match Store.boot ~memory_dir:h.keepers_dir ~turns_dir:h.keepers_dir ~keeper_id ~at:12000. with
+  | Ok s -> s
+  | Error _ -> fail "reopen after the touch"
+;;
+
+let test_replace h =
+  let first = Types.memory_id_of_claim "first observation" in
+  let second = Types.memory_id_of_claim "second observation" in
+  let supersede store at old claim =
+    commit_write store at
+      (Direct.Supersede { old; claim; category = Constraint; basis = Observed Transcript })
   in
-  let fourth = write () in
+  let existing, row = supersede (reopen h) 14500. first "second observation" in
+  expect "replace with a fact that is already held" h [1; 2; 2; 1];
+  let _, _ = supersede existing 18100. second "updated statement" in
+  expect "replace with a new ID" h [1; 2; 2; 1; 1];
+  let before = List.hd h.one.facts in
+  let bad = { row with effects = { row.effects with removed = [before, Superseded_by first] } } in
+  replace h.snapshot (bytes (Store.memory existing));
+  write_log h.journal [h.start; Committed h.first; Committed h.second; Committed h.third; Committed bad];
+  expect "a contradictory replacement target stops reconstruction" h [1]
+;;
+
+let test_support_loss h =
+  let id = Types.memory_id_of_claim "first observation" in
+  let derived = Direct.Remember
+      { claim = "derived"; category = Lesson
+      ; basis = Derived [{rule_id = "depends"; premise_ids = [id]}] } in
+  let before, _ = commit_write (reopen h) 14500. derived in
+  let after, row = commit_write before 18100. (Direct.Retract {id; reason = "withdrawn"}) in
+  check int "explicit and dependent removals" 2 (List.length row.effects.removed);
+  expect "support loss is accounted for once" h [1; 2; 2; 3; 1];
+  let _, _ = commit_write after 21700.
+      (Direct.Retract {id = Types.memory_id_of_claim "second observation"; reason = "withdrawn"}) in
+  expect "confirmed empty has an explicit zero" h [1; 2; 2; 3; 1; 0]
+;;
+
+let test_older_contradiction h =
+  let fourth = snd (commit (reopen h) 14500. "third observation") in
   expect "all four writes" h [1; 2; 2; 3];
   (* Both rows now say B was new. Undoing the later one appears to
      leave one fact after the earlier one. The next undo contradicts it. *)
@@ -205,12 +246,7 @@ let test_stable_tail h =
 ;;
 
 let test_repeated_touch h =
-  let store =
-    match Store.boot ~memory_dir:h.keepers_dir ~turns_dir:h.keepers_dir ~keeper_id ~at:12000. with
-    | Ok s -> s
-    | Error _ -> fail "reopen before reobservation"
-  in
-  let again, _ = commit store 10900. "second observation" in
+  let again, _ = commit (reopen h) 10900. "second observation" in
   expect "an unchanged last_seen supports a touch" h [1; 2; 2];
   let _, _ = commit again 7400. "second observation" in
   expect "a clock correction cannot make a valid touch impossible" h [1; 2; 2]
@@ -296,6 +332,9 @@ let () =
       ; case "snapshot races a suffix" test_published_after_scan
       ; case "wrong addition" test_wrong_addition
       ; case "different successor delta" test_contradictory_successor
+      ; case "substitution and reobservation" test_replace
+      ; case "support loss and zero" test_support_loss
+      ; case "wrong direct claim" test_wrong_direct
       ; case "repeated addition before a later rewrite" test_older_contradiction
       ; case "evidence before replay" test_observed_before_replay
       ; case "rewrite time" test_rewrite_time

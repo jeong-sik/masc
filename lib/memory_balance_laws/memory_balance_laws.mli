@@ -1,6 +1,8 @@
 
 val negb : bool -> bool
 
+val snd : ('a1 * 'a2) -> 'a2
+
 
 
 module Nat :
@@ -172,4 +174,30 @@ module Series :
   val push : 'a1 stream -> link -> 'a1 option -> 'a1 stream
 
   val finish : bool -> 'a1 stream -> 'a1 list
+ end
+
+module Direct :
+ sig
+  type 'k request =
+  | Remember of 'k
+  | Supersede of 'k * 'k
+  | Retract of 'k
+
+  type 'k reason =
+  | Replacement of 'k
+  | Retraction of bool
+  | Support_lost
+  | Other
+
+  val names : ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 list -> 'a1 list -> bool
+
+  val support : ('a1 * 'a1 reason) -> bool
+
+  val removes :
+    ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 option -> ('a1 * 'a1 reason) list ->
+    bool
+
+  val consistent :
+    ('a1 -> 'a1 -> bool) -> 'a1 request -> 'a1 list -> 'a1 list -> ('a1 * 'a1
+    reason) list -> bool
  end

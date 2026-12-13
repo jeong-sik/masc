@@ -850,16 +850,24 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
     async def test_intro_does_not_reserve_a_different_length_edit(self):
         shorter = self.add_rendition(seconds=120)
         await self.draft()
-        self.assertEqual(self.air._pick_auto_dj_track("main", self.now)["id"], shorter["id"])
+        await self.air.tick()
+        self.now += 15
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment()["track_id"], shorter["id"])
 
     async def test_pending_intro_reserves_declared_renditions_but_not_a_similar_title(self):
         other_source = self.add_rendition()
         await self.draft()
         await self.call("host-a", "radio_play", track_id=other_source["id"], rejected=True)
-        self.assertIsNone(self.air._pick_auto_dj_track("main", self.now))
+        await self.air.tick()
+        self.now += 15
+        await self.air.tick()
+        self.assertIsNone(self.store.current_segment())
         different = self.store.upsert_track(track_id="ZYXWVUTSRQP", source=TrackSource.YOUTUBE,
                                             artist="하늘", title="먼 바다", seconds=181)
-        self.assertEqual(self.air._pick_auto_dj_track("main", self.now)["id"], different["id"])
+        self.now += 2
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment()["track_id"], different["id"])
 
     async def test_slow_live_intro_does_not_start_the_same_recording_on_another_provider(self):
         self.add_rendition()

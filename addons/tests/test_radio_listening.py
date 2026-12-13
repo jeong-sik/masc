@@ -47,7 +47,8 @@ class RecordingTests(unittest.TestCase):
             cfg.chmod(0o600)
             args = installer.build_parser().parse_args([
                 "--base-path", str(root), "--masc-port", "8935", "--data-dir", str(root)])
-            installed = Path(installer.install_radio(args)["manifest_path"]).parent
+            with patch.object(installer, "_release_source", return_value="test-main"):
+                installed = Path(installer.install_radio(args)["manifest_path"]).parent
             self.assertTrue((installed / "listening.py").is_file())
             self.assertTrue((installed / "site/listening.js").is_file())
 

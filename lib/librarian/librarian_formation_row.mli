@@ -38,6 +38,9 @@ type commit =
 
 type t = Started of { snapshot : Digest.digest; revision : int } | Committed of commit
 
+val removal_of_effect : Librarian_effects.removal -> removal
+(** Apply the same ordinary replacement projection to an archived detail. *)
+
 val of_log : Librarian_log.line -> t
 val to_json : t -> Yojson.Safe.t
 val of_json : Yojson.Safe.t -> (t, Keeper_memory_os_types.wire_error) result

@@ -108,6 +108,14 @@ type direction =
 
 let same a b = String.equal a.digest b.digest && Float.equal a.seen b.seen
 
+let attach (row : Librarian_formation_row.commit) e =
+  if row.revision = e.move.at_revision && Float.equal row.at e.at
+     && List.equal same (List.map item row.added) e.added
+     && List.equal String.equal (List.map fst row.removed) e.move.losses
+  then Some {e with move = {e.move with touches = row.touched}}
+  else None
+;;
+
 (* The snapshot delta retains the complete old version of every changed
    fact. A remove/add pair with byte-identical input and output is absent
    from the delta, as is a reobservation that kept the same timestamp. *)

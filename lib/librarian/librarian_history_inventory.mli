@@ -14,6 +14,10 @@ val same_ids : t -> t -> bool
 val edit : at:float -> revision:int -> Librarian_effects.t -> edit
 val movement : edit -> string Memory_balance_laws.Stock.movement
 
+val attach : Librarian_formation_row.commit -> edit -> edit option
+(** Supply the touches that a compacted detail omits, after comparing
+    dates, ordered additions and withdrawn IDs with the formation row. *)
+
 val advance : t -> edit -> t option
 val undo : ?image:Keeper_memory_os_current_types.t -> t -> edit -> t option
 (** Check each side of the edit, including the complete loss report

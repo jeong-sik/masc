@@ -224,14 +224,41 @@ The window reader and the compactor validate the live entries before
 reducing them to formation rows. An inconsistent command or support
 loss cannot produce a new replay segment. Compaction can still record
 a checkpoint without a link to the rejected segment. No new metadata
-is written into the ordinary archive. Existing compacted rows do not
-contain the full command or its support evidence. This check cannot
-recover data that an earlier compaction already discarded.
+is written into the ordinary archive.
 
 A change of inventory by adoption prevents replay across that row.
-The earlier coordinates still locate the cut. If the old segment
-started from a known empty image, the reader can check its effects
-forward without borrowing the newly adopted inventory. When that
-opening is unknown, pre-adoption commands remain checked but cannot
-supply a starting count. An adoption of identical bytes does not
-prevent checking the actual ID set.
+The earlier coordinates still locate the cut. An empty opening can
+be checked forward. For an unknown opening, [the support checker](../memory_support/README.md)
+tests a candidate without publishing its counts. Adoption of identical
+bytes preserves evidence of the most recent actual rewrite.
+
+## Comparing a checkpoint with retained detail
+
+Each retained cold detail is observed before out-of-range bodies are
+released. The reader joins the captured changes by sequence with the
+content-addressed formation records selected by the live checkpoint.
+The folded boundary supplies coordinates only. The reader checks the
+combined history going back from the current image, including edits
+before the first selected change. It uses no additional log reads.
+
+Formation preserves the action family, full ordinary additions,
+reobservations and replacement IDs. The detailed record supplies
+withdrawn facts, reasons and the recorded source. `Detail.possible_iff`
+requires a compatible direct request of the recorded kind or an empty
+ordinary edit, which is possible for personal memory. `Detail.unique`
+covers the inferred request's IDs and variant. The original actor and
+reason of the command cannot be recovered independently. The latest
+live or archived rewrite must agree with the source kind and trace
+of the current image. Snapshot hashing uses the exact source, including
+spaces. Both live and newly archived details retain the original trace
+in the existing source field. Only event presentation trims it. An
+older archive can have lost these bytes. A conflicting trace or a
+failed digest leaves the endpoint unknown, including after compaction.
+
+The writer appends new ordinary facts after survivors. `Detail.appended_iff`
+characterizes that suffix, including the order of multiple additions.
+It applies only at a witnessed rewrite. Later changes can remove or add
+IDs. `change.added` may also contain reobservations, so the comparison
+uses the resulting facts. Hash comparisons assume stable encoding and
+collision resistance. These checks do not authenticate a coordinated
+rewrite of all the evidence.

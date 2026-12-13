@@ -34,12 +34,6 @@ type refusal =
   | Facts_inconsistent of string
   | Not_encodable of string
 
-let source_of_direct ~trace (write : Librarian_direct.write) : Current.source =
-  match write with
-  | Remember _ | Supersede _ -> { kind = Explicit_write; trace_id = trace }
-  | Retract _ -> { kind = Explicit_retract; trace_id = trace }
-;;
-
 let checked_bytes snapshot =
   let module Codec = Keeper_memory_os_snapshot_codec in
   try
@@ -86,41 +80,12 @@ let rewritten ~previous ~at ~effects ~source =
   | Invalid_argument detail | Yojson.Json_error detail -> Error (Not_encodable detail)
 ;;
 
-(* The snapshot holds the facts; the rest of an answer's effects is the
-   line's. An answer that adds, sees and removes nothing changes no byte. *)
-let changes_facts (effects : Effects.t) =
-  not
-    (List.is_empty effects.added
-     && List.is_empty effects.touched
-     && List.is_empty effects.removed)
-;;
+let changes_facts = Librarian_rewrite.changes_facts
 
-let next ~previous ~at (cause : Log.cause) effects =
-  match cause with
-  | Adopt { by = (_ : string); observed = (_ : Digest.digest) } -> Ok Unchanged
-  | Skip { hole = (_ : Log.hole) } -> Ok Unchanged
-  | Checkpoint _ -> Ok Unchanged
-  | Direct { by = (_ : Effects.actor); trace; write } ->
-    rewritten ~previous ~at ~effects ~source:(source_of_direct ~trace write)
-  | Read
-      { trace
-      ; question = (_ : Librarian_question_id.t)
-      ; shown = (_ : Log.shown)
-      ; slot = (_ : string)
-      ; missing = (_ : Librarian_unit.missing_at list)
-      }
-  | Make_room { trace; question = (_ : Librarian_question_id.t); slot = (_ : string) }
-  | Molt_and_synthesize
-      { trace
-      ; question = (_ : Librarian_question_id.t)
-      ; slot = (_ : string)
-      ; trigger = (_ : Librarian_lifecycle.molt_trigger)
-      } ->
-    if changes_facts effects
-    then
-      rewritten ~previous ~at ~effects
-        ~source:({ kind = Librarian; trace_id = trace } : Current.source)
-    else Ok Unchanged
+let next ~previous ~at cause effects =
+  match Librarian_rewrite.source cause effects with
+  | None -> Ok Unchanged
+  | Some source -> rewritten ~previous ~at ~effects ~source
 ;;
 
 let after ~(previous : Current.t) (commit : Log.commit) =

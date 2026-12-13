@@ -9,6 +9,7 @@
   keeper_memory_snapshot_read
   keeper_memory_support_queue
   librarian_snapshot_replay
+  librarian_rewrite
   librarian_history_effects
   librarian_history_inventory
   world_memory_history_check

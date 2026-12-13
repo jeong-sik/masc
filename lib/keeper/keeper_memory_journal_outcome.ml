@@ -99,22 +99,30 @@ let counts ~keepers_dir ~keeper_id ~log_path trend =
   Trend.points trend ~snapshot ~successor
 ;;
 
-let read_after_scan ~after_scan ~keepers_dir ~keeper_id =
+type scan =
+  | Missing of string
+  | Unavailable of t
+  | Scanned of
+      { keepers_dir : string
+      ; keeper_id : string
+      ; log_path : string
+      ; trend : Trend.t
+      ; last_success_at : float option
+      ; skipped_rows : skipped_rows option
+      }
+
+let scan ~keepers_dir ~keeper_id =
   let log_path = Librarian_log_store.path_for_keepers_dir ~keepers_dir ~keeper_id in
-  let previous () = Stdlib.Mutex.protect kept_mu (fun () -> Hashtbl.find_opt kept log_path) in
-  let store value = Stdlib.Mutex.protect kept_mu (fun () -> Hashtbl.replace kept log_path value) in
-  let clear () = Stdlib.Mutex.protect kept_mu (fun () -> Hashtbl.remove kept log_path) in
+  let unavailable detail =
+    let prior = Stdlib.Mutex.protect kept_mu (fun () -> Hashtbl.find_opt kept log_path) in
+    let prior = Option.value ~default:empty prior in
+    Unavailable { prior with read_error = Some detail; skipped_rows = None }
+  in
   Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
     match Unix.lstat log_path with
-    | exception Unix.Unix_error (Unix.ENOENT, _, _) ->
-      clear ();
-      empty
+    | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Missing log_path
     | exception Unix.Unix_error (err, _, _) ->
-      let prior = Option.value ~default:empty (previous ()) in
-      { prior with
-        read_error = Some (Printf.sprintf "%s: %s" log_path (Unix.error_message err))
-      ; skipped_rows = None
-      }
+      unavailable (Printf.sprintf "%s: %s" log_path (Unix.error_message err))
     | _ ->
       (match
          Librarian_log_store.fold log_path ~init:(Trend.empty, None, None)
@@ -130,28 +138,37 @@ let read_after_scan ~after_scan ~keepers_dir ~keeper_id =
                Trend.append trend line, last_success_at, skipped
              | Error reason -> trend, last_success_at, note_skipped_row skipped ~at ~reason)
        with
-       | Error err ->
-         let prior = Option.value ~default:empty (previous ()) in
-         { prior with
-           read_error = Some (Private_jsonl_scan.error_to_string err)
-         ; skipped_rows = None
-         }
+       | Error err -> unavailable (Private_jsonl_scan.error_to_string err)
        | Ok (trend, last_success_at, skipped_rows) ->
-         after_scan ();
-         let facts_by_hour =
-           counts ~keepers_dir ~keeper_id ~log_path trend
-           |> List.fold_left
-                (fun points (recorded_at, facts) ->
-                   keep_newest_hours (place { recorded_at; facts } points))
-                []
-         in
-         let outcome = { last_success_at; facts_by_hour; read_error = None; skipped_rows } in
-         store outcome;
-         outcome))
+         Scanned { keepers_dir; keeper_id; log_path; trend; last_success_at; skipped_rows }))
+;;
+
+let finish = function
+  | Missing _ -> empty
+  | Unavailable outcome -> outcome
+  | Scanned { keepers_dir; keeper_id; log_path; trend; last_success_at; skipped_rows } ->
+    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+      let facts_by_hour =
+        counts ~keepers_dir ~keeper_id ~log_path trend
+        |> List.fold_left
+             (fun points (recorded_at, facts) ->
+                keep_newest_hours (place { recorded_at; facts } points))
+             []
+      in
+      { last_success_at; facts_by_hour; read_error = None; skipped_rows })
 ;;
 
 let read ~keepers_dir ~keeper_id =
-  read_after_scan ~after_scan:Fun.id ~keepers_dir ~keeper_id
+  (* Keep both phases on the same I/O worker for a complete read. *)
+  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+    let journal = scan ~keepers_dir ~keeper_id in
+    let outcome = finish journal in
+    Stdlib.Mutex.protect kept_mu (fun () ->
+      match journal with
+      | Missing path -> Hashtbl.remove kept path
+      | Unavailable _ -> ()
+      | Scanned { log_path; _ } -> Hashtbl.replace kept log_path outcome);
+    outcome)
 ;;
 
 let within ~now points =
@@ -174,7 +191,3 @@ let facts_by_hour_to_json points =
           `Assoc [ "recorded_at", `Float point.recorded_at; "facts", `Int point.facts ])
        points)
 ;;
-
-module For_testing = struct
-  let read = read_after_scan
-end

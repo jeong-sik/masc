@@ -14,6 +14,17 @@ val undo : ?image:Keeper_memory_os_current_types.t -> Librarian_history_inventor
 type entry
 
 val entry : Librarian_log.line -> entry
+val ordinary_row : entry -> Librarian_formation_row.t
+
+type detail
+
+val detail : Librarian_memory_change.t -> detail
+val restore_segment
+  :  find:(int -> detail option)
+  -> Librarian_formation_row.t list
+  -> entry list option
+(** Rejoin bounded archival evidence by sequence. The input starts at
+    the retained boundary. The result is newest first, for [project]. *)
 
 val project
   :  current:Keeper_memory_os_current_types.t

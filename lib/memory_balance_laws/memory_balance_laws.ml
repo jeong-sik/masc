@@ -578,3 +578,93 @@ module Support =
        | [] -> false
        | _ :: _ -> same expected reported)
  end
+
+module Detail =
+ struct
+  type kind =
+  | Write
+  | Withdrawal
+
+  (** val infer :
+      kind -> 'a1 list -> 'a1 list -> ('a1 * 'a1 Direct.reason) list -> 'a1
+      Direct.request option **)
+
+  let infer source g t l =
+    match source with
+    | Write ->
+      (match l with
+       | [] ->
+         (match g with
+          | [] ->
+            (match t with
+             | [] -> None
+             | k :: l0 ->
+               (match l0 with
+                | [] -> Some (Direct.Remember k)
+                | _ :: _ -> None))
+          | k :: l0 ->
+            (match l0 with
+             | [] ->
+               (match t with
+                | [] -> Some (Direct.Remember k)
+                | _ :: _ -> None)
+             | _ :: _ -> None))
+       | p :: _ ->
+         let (x, r) = p in
+         (match r with
+          | Direct.Replacement y -> Some (Direct.Supersede (x, y))
+          | Direct.Retraction _ -> None
+          | Direct.Support_lost -> None
+          | Direct.Other -> None))
+    | Withdrawal ->
+      (match l with
+       | [] -> None
+       | p :: _ ->
+         let (x, r) = p in
+         (match r with
+          | Direct.Replacement _ -> None
+          | Direct.Retraction _ -> Some (Direct.Retract x)
+          | Direct.Support_lost -> None
+          | Direct.Other -> None))
+
+  (** val possible :
+      ('a1 -> 'a1 -> bool) -> kind -> 'a1 list -> 'a1 list -> ('a1 * 'a1
+      Direct.reason) list -> bool **)
+
+  let possible same source g t l =
+    match g with
+    | [] ->
+      (match t with
+       | [] ->
+         (match l with
+          | [] -> true
+          | _ :: _ ->
+            (match infer source g t l with
+             | Some r -> Direct.consistent same r g t l
+             | None -> false))
+       | _ :: _ ->
+         (match infer source g t l with
+          | Some r -> Direct.consistent same r g t l
+          | None -> false))
+    | _ :: _ ->
+      (match infer source g t l with
+       | Some r -> Direct.consistent same r g t l
+       | None -> false)
+
+  (** val prefix : ('a1 -> 'a1 -> bool) -> 'a1 list -> 'a1 list -> bool **)
+
+  let prefix same =
+    let rec prefix0 wanted observed =
+      match wanted with
+      | [] -> true
+      | x :: xs ->
+        (match observed with
+         | [] -> false
+         | y :: ys -> (&&) (same x y) (prefix0 xs ys))
+    in prefix0
+
+  (** val appended : ('a1 -> 'a1 -> bool) -> 'a1 list -> 'a1 list -> bool **)
+
+  let appended same gains0 final =
+    prefix same (Stdlib.List.rev gains0) (Stdlib.List.rev final)
+ end

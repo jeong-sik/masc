@@ -31,6 +31,17 @@ type t =
           Readable commits after a skipped row still contribute to the trend. *)
   }
 
+type scan
+(** A journal observation bound to its Keeper. *)
+
+val scan : keepers_dir:string -> keeper_id:string -> scan
+(** Capture the journal before consulting the snapshot. *)
+
+val finish : scan -> t
+(** Resolve the captured segment against the available snapshot. A newer
+    commit can confirm the closing balance without extending the segment.
+    Only {!read} updates the retained observation used on read failure. *)
+
 val read : keepers_dir:string -> keeper_id:string -> t
 (** Read the Keeper's commit log and project its hourly fact trend. A missing
     commit log returns no commits and no read error. Use the ordinary
@@ -55,12 +66,3 @@ val within : now:float -> facts_at_hour list -> facts_at_hour list
 
 val facts_by_hour_to_json : facts_at_hour list -> Yojson.Safe.t
 (** An array of [{"recorded_at", "facts"}] objects in the order given. *)
-
-module For_testing : sig
-  val read
-    :  after_scan:(unit -> unit)
-    -> keepers_dir:string
-    -> keeper_id:string
-    -> t
-  (** Reproduce a real publication between journal scan and snapshot read. *)
-end

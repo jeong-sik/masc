@@ -3,26 +3,23 @@
 from __future__ import annotations
 
 import asyncio
-from collections import Counter
+from collections import Counter, defaultdict, deque
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
-import math
 
-from models import PlaybackMode, SignalKind, identity, programme_window
-from voice import voice_stamp
+from models import TIMED_REST_SECONDS, TIMED_WINDOW_SECONDS, PlaybackMode, SignalKind, identity, programme_window
 
 
-def _first_slot(clip, channel, begin, end, tz, *, continuous):
+def _first_slot(clip, channel, begin, end, tz, scheduled, *, continuous):
     """Could one full play fit this programme, before other live obligations?"""
     rule = clip.rotation
     at = max(begin, rule.start) if rule.start is not None else begin
     if at >= end:
         return False
     if rule.minute is not None and rule.due_at(at, tz) is None:
-        local = datetime.fromtimestamp(at, tz)
-        # Move forward to the next due minute. Never backdate into a campaign.
-        minutes = (rule.minute - local.minute) % 60 or 60
-        at = math.floor(at) - local.second + minutes * 60
+        # A programme may open inside the grace period. Otherwise try the
+        # next real wall-clock slot, even when the offset changes by 30 minutes.
+        at = next((slot for slot in scheduled[rule.minute] if slot >= at), end)
         if at >= end or rule.due_at(at, tz) is None:
             return False
     # A continuous channel can finish a play past midnight on the next day.
@@ -63,12 +60,56 @@ def _material(clip, tz, dates, prior):
     }
 
 
+def _scheduled_times(day, minute, tz):
+    # Folded hours can have two starts. Nonexistent local times have none.
+    instants = set()
+    for hour in range(24):
+        wall = datetime.combine(day, time(hour, minute), tz)
+        for at in {wall.timestamp(), wall.replace(fold=1).timestamp()}:
+            if datetime.fromtimestamp(at, tz) == wall:
+                instants.add(at)
+    return sorted(instants)
+
+
+def _timed_shortages(ch, tz, scheduled, slots, timed, recent, shortages):
+    """Find groups of scheduled minutes that cannot all be filled, even if every break is free."""
+    for minute, clips in timed.items():
+        history = recent[minute]
+        for at in scheduled[minute]:
+            end = next((b for a, b in slots if a <= at < b), None)
+            if end is None:
+                continue
+            pool = {c.filename: c for c in clips if c.rotation.due_at(at, tz) == at
+                    and c.rotation.eligible(ch.id, at, tz, c.duration)}
+            if not pool or (ch.shows and all(at + c.duration > end for c in pool.values())):
+                continue
+            # Use the full grace period and overestimate the available
+            # pool at handover. Even the most favourable timing cannot
+            # reuse a recording inside this interval.
+            while history and at + TIMED_WINDOW_SECONDS - history[0][0] > TIMED_REST_SECONDS:
+                history.popleft()
+            history.append((at, pool))
+            choices = {}
+            for count, (first, options) in enumerate(reversed(history), start=1):
+                choices.update(options)
+                missing = count - len(choices)
+                if missing <= shortages.get(minute, {}).get("missing", 0):
+                    continue
+                shortages[minute] = {
+                    "minute": minute, "kinds": sorted({c.rotation.kind for c in choices.values()}),
+                    "first_slot": datetime.fromtimestamp(first, tz).isoformat(),
+                    "last_slot": datetime.fromtimestamp(at, tz).isoformat(),
+                    "slots": count, "recordings": len(choices), "missing": missing,
+                }
+
+
 def _preview(ch, tz, today, library, available):
     clips = [c for c in library if not c.rotation.channels or ch.id in c.rotation.channels]
     expected = {"bumper", "original"} | {c.rotation.kind for c in clips}
     periods = [(s.start_hour, s.end_hour) for s in ch.shows] or [(0, 24)]
     prior = set()
     months = []
+    recent = defaultdict(deque)
     for offset in range(-1, 3):
         start, end = _month(today, offset), _month(today, offset + 1)
         begin = datetime.combine(start, time(), tz).timestamp()
@@ -78,13 +119,20 @@ def _preview(ch, tz, today, library, available):
                       and (c.rotation.end is None or c.rotation.end > begin)
                       and (c.rotation.start is None or c.rotation.start < until)]
         used, gaps, dates = {}, {}, {}
+        timed = defaultdict(list)
+        for c in candidates:
+            if c.rotation.minute is not None:
+                timed[c.rotation.minute].append(c)
+        shortages = {}
         day = start
         while day < end:
             midnight = datetime.combine(day, time(), tz)
             slots = [programme_window(midnight, a, b) for a, b in periods]
+            scheduled = {minute: _scheduled_times(day, minute, tz) for minute in timed}
             kinds = set()
             for clip in candidates:
-                if any(_first_slot(clip, ch.id, a, b, tz, continuous=not ch.shows) for a, b in slots):
+                if any(_first_slot(clip, ch.id, a, b, tz, scheduled, continuous=not ch.shows)
+                       for a, b in slots):
                     used[clip.filename] = clip.rotation.kind
                     kinds.add(clip.rotation.kind)
                     if offset >= 0:
@@ -93,6 +141,7 @@ def _preview(ch, tz, today, library, available):
                         else:
                             dates[clip.filename][1] = day.isoformat()
             if day >= today:
+                _timed_shortages(ch, tz, scheduled, slots, timed, recent, shortages)
                 for kind in sorted(expected - kinds):
                     gaps.setdefault(kind, day.isoformat())
             day += timedelta(days=1)
@@ -102,6 +151,7 @@ def _preview(ch, tz, today, library, available):
                 "inventory": dict(Counter(used.values())),
                 "new": dict(Counter(kind for name, kind in used.items() if name not in prior)),
                 "first_day_without_material": gaps,
+                "timed_shortages": [shortages[k] for k in sorted(shortages)],
                 # A dated spot can have no playable hour. Keep it visible to the
                 # desk, but out of the available inventory and new counts.
                 "materials": [_material(c, tz, dates.get(c.filename), prior)
@@ -129,12 +179,24 @@ class Preview:
         return identity(self.channels[channel]["edition"], month)
 
 
+def _shortage_key(hit, today):
+    # An unresolved shortage on the same local schedule should not page
+    # the desk again as the first affected day rolls over.
+    def when(label):
+        if hit["first_slot"][:10] == today.isoformat():
+            return ((date.fromisoformat(label[:10]) - today).days, label[11:])
+        return label
+
+    return (hit["minute"], hit["kinds"], hit["slots"], hit["recordings"],
+            when(hit["first_slot"]), when(hit["last_slot"]))
+
+
 def _build(st, now, reel, error):
     tz = st.tz()
     day = datetime.fromtimestamp(now, tz).date()
     clips = tuple(reel.by_filename.values()) if reel else ()
     available = {c.filename for c in clips if (not error or c.rotation.evergreen_notice)
-                 and (stamp := voice_stamp(reel.root, c.filename)) and stamp == reel.verified[c.filename]}
+                 and reel.can_supply(c.filename)}
     channels = {}
     for ch in st.channels:
         if not ch.enabled or not (ch.shows or ch.default_host):
@@ -143,11 +205,12 @@ def _build(st, now, reel, error):
         materials = {row["month"]: row["materials"] for row in forecast}
         months = [{k: v for k, v in row.items() if k != "materials"} for row in forecast]
         # An ongoing gap stays one alert as today advances. Counts are a stock
-        # forecast. Panel calls, song pairs and cooldowns still own the air clock.
+        # forecast. The air clock still considers requests, scripts and actual starts.
         edition = identity(ch.id, error, materials, [
             (m["month"], m["inventory"], m["new"],
              {kind: ("ongoing" if first == day.isoformat() else first)
-              for kind, first in m["first_day_without_material"].items()})
+              for kind, first in m["first_day_without_material"].items()},
+             [_shortage_key(hit, day) for hit in m["timed_shortages"]])
             for m in months
         ])
         channels[ch.id] = {"months": months, "edition": edition, "materials": materials}

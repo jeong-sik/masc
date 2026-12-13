@@ -39,6 +39,8 @@ BRACKET_RE = re.compile(r"[\[\]<>]")
 
 MAX_CONFIG_BYTES = 512 * 1024
 AIR_TICK_SECONDS = 0.2
+TIMED_WINDOW_SECONDS = 8 * 60
+TIMED_REST_SECONDS = 4 * 3600
 
 
 class TrackSource(StrEnum):

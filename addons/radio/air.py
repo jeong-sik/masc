@@ -29,6 +29,7 @@ from media_vault import MediaVault
 from editorial import Preview, editorial_current
 from models import (
     AIR_TICK_SECONDS,
+    TIMED_REST_SECONDS,
     AskState,
     ChannelConfig,
     ControlCommand,
@@ -2026,7 +2027,7 @@ class AirEngine:
             space = left - self.store.reserved_seconds(ch.id) if left is not None and queued else left
             clip = reel.select(ch.id, music=False, remaining=space, now=now, tz=tz, timed=True,
                                last_slot=self.store.last_station_slot(ch.id),
-                               recent_timed=self.store.recent_timed_clips(ch.id, now - 4 * 3600))
+                               recent_timed=self.store.recent_timed_clips(ch.id, now - TIMED_REST_SECONDS))
         if clip is None and not timed_only:
             clip = reel.select(ch.id, music=after_notice, remaining=left, now=now, tz=tz)
             if clip is None:

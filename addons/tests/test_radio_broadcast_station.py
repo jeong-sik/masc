@@ -1366,7 +1366,8 @@ vm.runInNewContext(APP_JS, sandbox);
             "--web-port", "19424",
             "--origin", "https://radio.example.org",
         ])
-        res = installer.install_radio(args)
+        with patch.object(installer, "_release_source", return_value="test-main"):
+            res = installer.install_radio(args)
         self.assertIn("human_requests", res["webhooks"])
         self.assertIn("external_requests", res["webhooks"])
         manifest = tomllib.loads(Path(res["manifest_path"]).read_text(encoding="utf-8"))

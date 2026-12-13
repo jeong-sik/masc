@@ -1,0 +1,170 @@
+"""Exercise the actual publisher against a local Git remote and a private station."""
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import tomllib
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+class PublishTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.base = Path(temp.name).resolve()
+        self.workspace = self.base / ".masc"
+        self.workspace.mkdir(mode=0o700)
+        self.repo = self.base / "source"
+        (self.repo / "scripts").mkdir(parents=True)
+        shutil.copyfile(ROOT / "scripts/install-radio.py", self.repo / "scripts/install-radio.py")
+        shutil.copytree(ROOT / "addons/radio", self.repo / "addons/radio",
+                        ignore=shutil.ignore_patterns("__pycache__"))
+        shutil.copyfile(ROOT / "addons/protocol.py", self.repo / "addons/protocol.py")
+        self.env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_") and k != "MASC_CONFIG_DIR"}
+        # Create a hermetic fixture. Developer Git templates can install hooks
+        # that open external tools, or require a ticket in every test commit.
+        self.env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+        self.git("init", "-q", "-b", "candidate")
+        self.git("add", ".")
+        self.git("commit", "-qm", "Radio release")
+        self.git("switch", "-qc", "main")
+        self.git("clone", "-q", "--bare", ".", str(self.base / "remote.git"))
+        self.git("remote", "add", "origin", str(self.base / "remote.git"))
+        self.command = [sys.executable, "-B", str(self.repo / "scripts/install-radio.py"),
+                        "--base-path", str(self.base), "--masc-port", "8935"]
+        self.declaration = self.workspace / "config/lane-addons/radio.toml"
+        self.patch = self.workspace / "config/patches/radio.toml"
+
+    def git(self, *args):
+        return subprocess.check_output(
+            ["git", "-c", "user.name=Radio", "-c", "user.email=radio@example.invalid",
+             "-c", "commit.gpgsign=false", *args], cwd=self.repo, env=self.env, text=True,
+        ).strip()
+
+    def install(self, *args, refused=False):
+        result = subprocess.run([*self.command, *args], cwd=self.base, env=self.env, capture_output=True, text=True)
+        if refused:
+            self.assertNotEqual(result.returncode, 0)
+            return
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)
+
+    def test_preview_development_dirty_and_unpublished_commits_cannot_activate(self):
+        original = self.install()
+        self.assertEqual(original["source_commit"], self.git("rev-parse", "HEAD"))
+        previous = [(p.read_bytes(), p.stat().st_ino) for p in (self.declaration, self.patch)]
+        self.install()
+        self.git("switch", "-qc", "development")
+        preview = self.install("--dry-run", "--web-port", "19424")
+        update = ["--web-port", "19424", "--publish", preview["publish_id"]]
+        self.install(*update, refused=True)
+        self.git("switch", "-q", "main")
+        worker = self.repo / "addons/radio/worker.py"
+        worker.write_bytes(worker.read_bytes() + b"\n# uncommitted\n")
+        dirty = self.install("--dry-run")
+        self.install("--publish", dirty["publish_id"], refused=True)
+        self.git("switch", "-qc", "unpublished")
+        self.git("commit", "-qam", "Not pushed")
+        self.git("switch", "-q", "main")
+        self.git("rebase", "-q", "unpublished")
+        self.install("--publish", dirty["publish_id"], refused=True)
+        self.assertEqual(previous, [(p.read_bytes(), p.stat().st_ino) for p in (self.declaration, self.patch)])
+        self.git("push", "-q", "origin", "main")
+        result = self.install("--publish", dirty["publish_id"])
+        self.assertEqual(result["digest"], dirty["digest"])
+        self.assertNotEqual(result["digest"], original["digest"])
+        self.assertTrue(Path(original["manifest_path"]).is_file())
+
+    def test_concurrent_promotions_cannot_overwrite_the_winner(self):
+        self.install()
+        args = [["--web-port", str(port)] for port in (19424, 19425)]
+        plans = [self.install(*a, "--dry-run") for a in args]
+        for a in args:
+            self.install(*a, refused=True)
+        self.install(*args[1], "--publish", plans[0]["publish_id"], refused=True)
+        workers = [
+            subprocess.Popen([*self.command, *a, "--publish", p["publish_id"]],
+                             cwd=self.base, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            for a, p in zip(args, plans)
+        ]
+        results = [w.communicate() for w in workers]
+        codes = [w.returncode for w in workers]
+        self.assertEqual(codes.count(0), 1, results)
+        self.assertIn(b"--publish", results[1 - codes.index(0)][1])
+        self.assertEqual(tomllib.loads(self.declaration.read_text())["manifest_path"],
+                         plans[codes.index(0)]["manifest_path"])
+
+    def test_patch_edit_invalidates_plan(self):
+        self.install()
+        proposal = self.install("--web-port", "19424", "--dry-run")
+        before = self.declaration.read_bytes()
+        edit = self.patch.read_bytes() + b"\n# station edit\n"
+        self.patch.write_bytes(edit)
+        self.install("--web-port", "19424", "--publish", proposal["publish_id"], refused=True)
+        self.assertEqual(self.declaration.read_bytes(), before)
+        self.assertEqual(self.patch.read_bytes(), edit)
+
+    def test_adopted_installation_keeps_manifests_and_refuses_branch_staging(self):
+        public = self.workspace / "packages/radio"
+        prior = public / "prior/lane.toml"
+        prior.parent.mkdir(parents=True, mode=0o700)
+        prior.write_text('id = "radio"\n')
+        result = self.install()
+        self.assertEqual(prior.read_text(), 'id = "radio"\n')
+        self.assertTrue(Path(result["manifest_path"]).is_file())
+        # The pre-publisher installer must open this directory before
+        # staging a package or writing any station configuration.
+        with self.assertRaises(OSError):
+            os.close(os.open(public, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW))
+        before = self.declaration.read_bytes()
+        public.unlink()
+        public.symlink_to(self.base)
+        self.install(refused=True)
+        self.assertEqual(self.declaration.read_bytes(), before)
+
+    def test_interrupted_adoption_resumes_only_an_exact_publisher_link(self):
+        public = self.workspace / "packages/radio"
+        prior = public / "prior/lane.toml"
+        prior.parent.mkdir(parents=True, mode=0o700)
+        prior.write_text('id = "radio"\n')
+        archive = public.with_name(".radio.previous")
+        archive.mkdir()
+        self.install(refused=True)
+        archive.rmdir()
+        for other in ("radio", "./.radio.previous", str(archive), archive.name):
+            archive.symlink_to(other)
+            self.install(refused=True)
+            self.assertEqual(os.readlink(archive), other)
+            self.assertFalse(self.declaration.exists())
+            archive.unlink()
+        # Reproduce the state after activation, before exchanging names.
+        self.install()
+        active_inode = self.declaration.stat().st_ino
+        public.unlink()
+        archive.rename(public)
+        archive.symlink_to(archive.name)
+        self.assertFalse(self.install()["changed"])
+        self.assertEqual(self.declaration.stat().st_ino, active_inode)
+        self.assertEqual(os.readlink(public), archive.name)
+        self.assertEqual(prior.read_text(), 'id = "radio"\n')
+        self.assertFalse(self.install()["changed"])
+
+    def test_operator_disable_wins_even_with_fresh_preview(self):
+        self.install()
+        edit = "enabled = false\n" + self.declaration.read_text()
+        self.declaration.write_text(edit)
+        plan = self.install("--dry-run")
+        self.install("--publish", plan["publish_id"], refused=True)
+        self.assertEqual(self.declaration.read_text(), edit)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1347,7 +1347,7 @@ class AirEngine:
                     continue
                 if (started and host and started["speaker"] == host and not started["is_panel"]
                         and started["kind"] == SegmentKind.VOICE and started.get("audio_file")):
-                    self.store.record_shift_break(ch.id, start, now)
+                    self.store.record_shift_break(ch.id, start, now, segment_id=started['id'])
                 if started and started["thread_id"] and not started["is_panel"]:
                     ask = self.store.question_for_segment(started["id"])
                     if ask and self.question_live(ask, now):

@@ -290,6 +290,10 @@ CREATE TABLE IF NOT EXISTS newsroom_items (
     created_at REAL NOT NULL,
     updated_at REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS newsroom_host_reads (
+    segment_id TEXT PRIMARY KEY REFERENCES segments(id) ON DELETE CASCADE,
+    shift_id TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS news_sources (
     item_id TEXT PRIMARY KEY REFERENCES newsroom_items(id),
     channel TEXT NOT NULL,
@@ -2213,9 +2217,18 @@ class RadioStore:
             )
             return cur.rowcount
 
-    def record_shift_break(self, channel: str, slot_start: int, now: float) -> None:
+    def record_shift_break(self, channel: str, slot_start: int, now: float, *, segment_id: str) -> None:
         cid = slug(channel, "channel")
         with self.transaction():
+            # The booking can be replaced later. Capture who actually read the bulletin now.
+            self.db.execute(
+                """INSERT INTO newsroom_host_reads(segment_id,shift_id)
+                   SELECT s.id,h.id FROM segments s JOIN shifts h ON h.channel=s.channel AND h.host=s.speaker
+                   WHERE s.id=? AND s.channel=? AND h.slot_start=? AND h.status IN ('committed','on_air')
+                     AND s.started_at=? AND s.status='playing'
+                     AND EXISTS (SELECT 1 FROM newsroom_items n WHERE n.aired_segment_id=s.id AND n.status='aired')""",
+                (segment_id, cid, int(slot_start), now),
+            )
             self.db.execute(
                 """
                 UPDATE shifts
@@ -2313,9 +2326,7 @@ class RadioStore:
             WHERE channel = ? AND kind = ? AND status IN (?, ?) AND started_at < ?
               AND is_panel = 0 AND audio_file IS NOT NULL AND speaker != 'station'
               AND (NOT EXISTS (SELECT 1 FROM newsroom_items n WHERE n.aired_segment_id=segments.id)
-                   OR EXISTS (SELECT 1 FROM shifts h WHERE h.channel=segments.channel
-                              AND h.host=segments.speaker AND segments.started_at>=h.slot_start
-                              AND segments.started_at<h.slot_end))
+                   OR EXISTS (SELECT 1 FROM newsroom_host_reads r WHERE r.segment_id=segments.id))
             ORDER BY started_at DESC, status, created_at, id LIMIT 1
             """,
             (cid, SegmentKind.VOICE.value, SegmentStatus.FINISHED.value, SegmentStatus.PLAYING.value, before_ts),

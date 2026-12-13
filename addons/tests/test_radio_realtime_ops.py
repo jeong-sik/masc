@@ -1359,6 +1359,13 @@ id = "lounge"''',
         previous = self.store.previous_show_handover("main", self.clock()+1)
         self.assertEqual(previous["previous_host"], "host-a")
         self.assertEqual(previous["closing_words"], "The city desk reports.")
+        self.clock.advance(9)
+        await self.air.tick()
+        cutoff = self.clock()
+        _, start, end = self.config.station.channel("main").current_show(cutoff, self.config.station.tz())
+        self.store.upsert_shift(channel="main", slot_start=start, slot_end=end, show_title="Evening Talk",
+                                host="relief-e", now=self.clock.advance(1))
+        self.assertEqual(self.store.previous_show_handover("main", cutoff), previous)
 
     async def test_withdrawn_edition_cannot_trigger_an_alert_about_older_news(self):
         from news_wire import refresh_news

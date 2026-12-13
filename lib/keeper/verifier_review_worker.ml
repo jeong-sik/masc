@@ -39,45 +39,49 @@ type pending_inspection =
 
 let inspect_pending ~base_path retained =
   let original = O.original retained in
-  match Verifier_review_execution.observe ~base_path ~original (O.progress retained) with
-  | Error detail -> Inspected_observation_unavailable detail
-  | Ok Verifier_review_execution.Awaiting -> Inspected_awaiting
-  | Ok (Repair_required detail) -> Inspected_repair_required detail
-  | Ok (Verdict result) -> Inspected_verdict result
-  | Ok (No_verdict { first; later; cause }) ->
-    let endings = first :: later in
-    (match Walk_result.read (O.progress retained) with
-     | Error detail -> Inspected_repair_required detail
-     | Ok Walk_result.No_walk_result ->
-       let executed =
-         List.fold_left
-           (fun runtimes (runtime_id, _) ->
-              if List.mem runtime_id runtimes then runtimes else runtimes @ [ runtime_id ])
-           []
-           endings
-       in
-       let last = List.fold_left (fun _ (runtime_id, _) -> runtime_id) (fst first) later in
-       Inspected_no_verdict
-         { endings
-         ; candidate_observations = []
-         ; result =
-             { AR.verdict = None
-             ; evaluator_runtime = last
-             ; generator_runtime = V.generator_runtime original
-             ; evaluator_execution = None
-             ; gate = AR.Evaluator_unavailable
-             ; fallback_reason =
-                 Some
-                   (match cause with
-                    | Verifier_review_execution.No_settled_report ->
-                      "the review walk ended before it retained a result, and no execution reported a verdict"
-                    | Answer_format_moved ->
-                      "the review walk ended before it retained a result, and the original asked for an answer \
-                       format this build no longer reads")
-             ; retryable_runtimes = executed
-             ; model_absent_runtimes = []
-             }
-         }
+  let progress = O.progress retained in
+  match Verifier_review_execution.references ~original progress with
+  | Error detail -> Inspected_repair_required detail
+  | Ok _ ->
+    (match Verifier_review_execution.observe ~base_path ~original progress with
+     | Error detail -> Inspected_observation_unavailable detail
+     | Ok Verifier_review_execution.Awaiting -> Inspected_awaiting
+     | Ok (Repair_required detail) -> Inspected_repair_required detail
+     | Ok (Verdict result) -> Inspected_verdict result
+     | Ok (No_verdict { first; later; cause }) ->
+       let endings = first :: later in
+       (match Walk_result.read progress with
+        | Error detail -> Inspected_repair_required detail
+        | Ok Walk_result.No_walk_result ->
+          let executed =
+            List.fold_left
+              (fun runtimes (runtime_id, _) ->
+                 if List.mem runtime_id runtimes then runtimes else runtimes @ [ runtime_id ])
+              []
+              endings
+          in
+          let last = List.fold_left (fun _ (runtime_id, _) -> runtime_id) (fst first) later in
+          Inspected_no_verdict
+            { endings
+            ; candidate_observations = []
+            ; result =
+                { AR.verdict = None
+                ; evaluator_runtime = last
+                ; generator_runtime = V.generator_runtime original
+                ; evaluator_execution = None
+                ; gate = AR.Evaluator_unavailable
+                ; fallback_reason =
+                    Some
+                      (match cause with
+                       | Verifier_review_execution.No_settled_report ->
+                         "the review walk ended before it retained a result, and no execution reported a verdict"
+                       | Answer_format_moved ->
+                         "the review walk ended before it retained a result, and the original asked for an answer \
+                          format this build no longer reads")
+                ; retryable_runtimes = executed
+                ; model_absent_runtimes = []
+                }
+            }
      | Ok (Walk_result.Walk_result { candidates; result }) ->
        let executed =
          List.fold_left
@@ -140,7 +144,7 @@ let inspect_pending ~base_path retained =
                  }
            | (None | Some _), (AR.Evaluator_unavailable | Structured_tool | Invalid_verdict), _ ->
              Inspected_repair_required
-               "retained walk result is not the refusal an unknown outcome leaves")))
+               "retained walk result is not the refusal an unknown outcome leaves"))))
 
 let diagnose_pending ~base_path retained =
   match inspect_pending ~base_path retained with

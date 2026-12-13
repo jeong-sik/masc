@@ -32,10 +32,12 @@ val diagnose_pending :
 (** Read-only observation of a [Dispatch_pending] retained attempt, sharing the
     exact journal and walk-result classification used by {!run_attempt}.
     [Pending_observation_unavailable] reports transient observer or storage
-    unavailability (or unreadable execution reference bindings) separately from
-    definite [Pending_repair_required] so callers never mistake an unobservable
-    live or verdict-settled run for a repair-required one. Writes nothing and
-    dispatches no model. *)
+    unavailability separately from definite [Pending_repair_required]
+    (including corrupt or conflicting execution reference bindings on the
+    progress log) so callers neither mistake an unobservable live or
+    verdict-settled run for a repair-required one nor wedge permanently
+    corrupt reference bindings behind transient unavailability. Writes nothing
+    and dispatches no model. *)
 
 val run_attempt :
   ?prepare_observer_registration:(Task.Anti_rationalization.review_result ->

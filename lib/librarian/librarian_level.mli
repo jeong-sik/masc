@@ -4,11 +4,10 @@
     restart computes it again from the state, so the alarms that read the
     last asks stay off until the next one ends.
 
-    The names are [specs/bug-models/LibrarianWriter.tla]'s [E1] to [E5],
-    [W1] and [W3], under [E4Rule = "held_now"] and [E5Rule = "held_now"]. W2
-    reads where the Keeper's latest request started (§11.3), which the writer
-    does not hold and the model does not have: the caller reads it and
-    passes it in {!Running}. An alarm stops nothing: it is read, not a gate. *)
+    The alarm predicates and severity are extracted from
+    [proofs/writer_progress/WriterProgressLaws.v]. W2 reads where the
+    Keeper's latest request started (§11.3). The caller passes that
+    observation in {!Running}. An alarm never stops the writer. *)
 
 module Digest := Agent_core.Checkpoint_objects
 
@@ -32,8 +31,8 @@ type alarm =
       held now. *)
   | W1
   (** The writer is booting, or something is unread and there is no lane
-      value, no reading ask ended since the boot, or the last one ended on
-      the lane. *)
+      value, no reading ask ended since the boot, the last one ended on
+      the lane, or the writer rests after an earlier commit. *)
   | W2
   (** The Keeper's latest request starts past the writer's read end: a
       message between the two is in neither Memory nor the request. *)

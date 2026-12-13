@@ -1,0 +1,163 @@
+
+(** val negb : bool -> bool **)
+
+let negb = function
+| true -> false
+| false -> true
+
+
+
+(** val existsb : ('a1 -> bool) -> 'a1 list -> bool **)
+
+let existsb f =
+  let rec existsb0 = function
+  | [] -> false
+  | a :: l0 -> (||) (f a) (existsb0 l0)
+  in existsb0
+
+(** val filter : ('a1 -> bool) -> 'a1 list -> 'a1 list **)
+
+let filter f =
+  let rec filter0 = function
+  | [] -> []
+  | x :: l0 -> if f x then x :: (filter0 l0) else filter0 l0
+  in filter0
+
+type alarm =
+| E1
+| E2
+| E3
+| E4
+| E5
+| W1
+| W2
+| W3
+
+type severity =
+| Ok
+| Warn
+| Error
+
+type phase =
+| Idle
+| Asking
+| Resting
+| Bottom
+| Stopped
+
+type last_read =
+| Fresh
+| Committed
+| Fault
+| Lane
+| Refused of bool * bool
+
+type observation = { mode : phase; previous : last_read;
+                     room_result : (bool * bool) option; has_lane : bool;
+                     pending : bool; gap : bool; read_alone : bool }
+
+type writer =
+| Booting
+| Retired
+| Live of observation
+
+(** val waiting : phase -> last_read -> bool -> bool **)
+
+let waiting state last declared =
+  (||) (negb declared)
+    (match last with
+     | Fresh -> true
+     | Committed ->
+       (match state with
+        | Idle -> false
+        | Asking -> false
+        | Resting -> true
+        | Bottom -> false
+        | Stopped -> false)
+     | Fault -> false
+     | Lane -> true
+     | Refused (_, _) -> true)
+
+(** val lit : (bool -> bool -> bool -> bool) -> writer -> alarm -> bool **)
+
+let lit e4 w a =
+  match w with
+  | Booting ->
+    (match a with
+     | E1 -> false
+     | E2 -> false
+     | E3 -> false
+     | E4 -> false
+     | E5 -> false
+     | W1 -> true
+     | W2 -> false
+     | W3 -> false)
+  | Retired -> false
+  | Live sample ->
+    let { mode = state; previous = last; room_result = room; has_lane =
+      declared; pending = unread; gap = behind; read_alone = alone } = sample
+    in
+    (match a with
+     | E1 ->
+       (match state with
+        | Idle -> false
+        | Asking -> false
+        | Resting -> false
+        | Bottom -> false
+        | Stopped -> true)
+     | E2 ->
+       (match state with
+        | Idle -> false
+        | Asking -> false
+        | Resting -> false
+        | Bottom -> true
+        | Stopped -> false)
+     | E3 ->
+       (match last with
+        | Fresh -> false
+        | Committed -> false
+        | Fault -> unread
+        | Lane -> false
+        | Refused (_, _) -> false)
+     | E4 ->
+       (match last with
+        | Fresh -> false
+        | Committed -> false
+        | Fault -> false
+        | Lane -> false
+        | Refused (m, l) -> e4 unread m l)
+     | E5 ->
+       (match room with
+        | Some p -> let (m, l) = p in (&&) m l
+        | None -> false)
+     | W1 -> (&&) unread (waiting state last declared)
+     | W2 -> behind
+     | W3 -> alone)
+
+(** val order : alarm list **)
+
+let order =
+  E1 :: (E2 :: (E3 :: (E4 :: (E5 :: (W1 :: (W2 :: (W3 :: [])))))))
+
+(** val alarms : (bool -> bool -> bool -> bool) -> writer -> alarm list **)
+
+let alarms e4 w =
+  filter (lit e4 w) order
+
+(** val serious : alarm -> bool **)
+
+let serious = function
+| E1 -> true
+| E2 -> true
+| E3 -> true
+| E4 -> true
+| E5 -> true
+| W1 -> false
+| W2 -> false
+| W3 -> false
+
+(** val level : alarm list -> severity **)
+
+let level row = match row with
+| [] -> Ok
+| _ :: _ -> if existsb serious row then Error else Warn

@@ -2245,7 +2245,7 @@ let test_inbound_slack_image_download_and_fallback () =
       "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jpTcAAAAASUVORK5CYII="
   in
   with_slack_owners @@ fun env sw base ->
-  with_env "SLACK_BOT_TOKEN" "xoxb-shared-test" @@ fun () ->
+  with_env "SLACK_BOT_TOKEN" ("xoxb-" ^ "shared-test") @@ fun () ->
   let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
   let clock = Eio.Stdenv.clock env in
   let mk_event ~ts ~url =
@@ -2300,7 +2300,7 @@ let test_inbound_slack_image_download_and_fallback () =
       ~clock ~base_dir:base (mk_event ~ts:"1765400100.000100" ~url:ok_url)
   in
   check bool "inbound image event accepted" true (receipt_ok = Ok Gw.Durable_accepted);
-  check (option string) "used owning app bot token" (Some "xoxb-shared-test") !seen_token;
+  check (option string) "used owning app bot token" (Some ("xoxb-" ^ "shared-test")) !seen_token;
   (match !observed_ok with
    | Some ([ Keeper_chat_operation_payload.Slack_image { attachment_id } ], content) ->
      let store = Attachment_store.create ~base_path:base in

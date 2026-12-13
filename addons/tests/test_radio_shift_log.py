@@ -241,6 +241,38 @@ class ShiftLogTests(unittest.IsolatedAsyncioTestCase):
         self.piece(1)
         self.assertEqual((await self.report())["exchanges"], [])
 
+    async def test_instant_skip_is_a_start_but_cannot_be_a_return(self):
+        before = self.piece(3, status=SegmentStatus.SKIPPED)
+        self.store.finish_segment(before, SegmentStatus.SKIPPED, self.start + 3)
+        self.question(3, state=AskState.DECLINED, decision_delay=0)
+        after = self.piece(8, status=SegmentStatus.SKIPPED)
+        self.store.finish_segment(after, SegmentStatus.SKIPPED, self.start + 8)
+        actual = self.piece(9)
+        result = await self.report()
+        self.assertEqual(result["presenter_starts"], {"host-b": 4})
+        row, = result["exchanges"]
+        self.assertEqual(row["next_host_line"]["id"], actual)
+        self.assertEqual(row["next_host_line"]["seconds_after_decision"], 6)
+
+    async def test_instant_skip_before_the_cut_cannot_hide_a_real_return(self):
+        self.question(-10, state=AskState.DECLINED)
+        before = self.piece(-2, status=SegmentStatus.SKIPPED)
+        self.store.finish_segment(before, SegmentStatus.SKIPPED, self.start - 2)
+        actual = self.piece(1)
+        row, = (await self.report())["exchanges"]
+        self.assertEqual(row["next_host_line"]["id"], actual)
+        self.assertTrue(row["decision_from_earlier_slot"])
+
+    async def test_skipped_question_keeps_its_own_decision_across_the_cut(self):
+        ask = self.question(-3, state=AskState.DECLINED, decision_delay=0)
+        question = self.store.get_panel_ask(ask)["ask_segment_id"]
+        self.store.finish_segment(question, SegmentStatus.SKIPPED, self.start - 3)
+        actual = self.piece(1)
+        row, = (await self.report())["exchanges"]
+        self.assertEqual(row["ask_id"], ask)
+        self.assertIsNone(row["question"])
+        self.assertEqual(row["next_host_line"]["id"], actual)
+
     async def test_first_return_in_later_slot_does_not_repeat_an_earlier_recovery(self):
         self.question(-52)
         self.piece(-30)

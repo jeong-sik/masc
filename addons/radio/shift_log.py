@@ -54,18 +54,20 @@ def _events(db, channel, start, end, key, after):
     )
 
 
-def _prior_host_line(db, channel, key, host, start):
+def _prior_host_line(db, channel, key, host, start, after):
     """A return in this window can only resolve misses after the last earlier host line."""
     last = db.execute(
-        """SELECT s.id, s.started_at, s.programme_key FROM segments s
+        """SELECT s.id, s.started_at FROM segments s
            WHERE s.channel=? AND s.kind='voice' AND s.started_at < ?
+             AND s.started_at > ? AND s.programme_key=? AND s.ends_at > s.started_at
              AND s.speaker=? AND s.is_panel=0 AND NULLIF(TRIM(s.audio_file), '') IS NOT NULL
              AND s.status IN ('playing', 'finished', 'skipped')
              AND (NOT EXISTS (SELECT 1 FROM newsroom_items n WHERE n.aired_segment_id=s.id)
                   OR EXISTS (SELECT 1 FROM newsroom_host_reads r WHERE r.segment_id=s.id))
-           ORDER BY s.started_at DESC, s.rowid DESC LIMIT 1""", (channel, start, host),
+           ORDER BY s.started_at DESC, s.rowid DESC LIMIT 1""", (channel, start, after, key, host),
     ).fetchone()
-    return (last["started_at"], last["id"]) if last and last["programme_key"] == key else None
+    # A skipped question can have a decision even without a prior audible line.
+    return (last["started_at"], last["id"]) if last else (after, "")
 
 
 def _exchange(row, host_lines, start, end, continuous):
@@ -130,6 +132,7 @@ def report(store, shift, *, offset, limit):
     key = recorded or programme_identity(
         channel, shift["show_title"], start, end, shift["host"], shift["programme_booking_id"],
     )
+    presenter_starts = Counter()
     host_lines = defaultdict(list)
     breaks = Counter()
     tracks = introduced = originals = bulletins = starts = 0
@@ -180,11 +183,15 @@ def report(store, shift, *, offset, limit):
         elif row["voiced"] and not row["is_panel"]:
             bulletins += row["news_kind"] == "bulletin"
             if row["speaker"] and row["speaker"] != "station" and (not row["news_kind"] or row["host_read"]):
-                host_lines[row["speaker"]].append((at, row["id"]))
+                presenter_starts[row["speaker"]] += 1
+                # An immediate skip can share the question's start. Queue
+                # insertion order cannot prove the presenter spoke again.
+                if until > at:
+                    host_lines[row["speaker"]].append((at, row["id"]))
     gap(end)
     previous = None
     if shift["host"] in host_lines:
-        previous = _prior_host_line(store.db, channel, key, shift["host"], start)
+        previous = _prior_host_line(store.db, channel, key, shift["host"], start, after)
     rows = store.panel_turns(channel, start, end, airtime_key=key, previous_line=previous, after_programme=after)
     turns = [turn for row in rows if (turn := _exchange(row, host_lines, start, end, continuous))]
     turns.sort(key=lambda r: (r["asked_at"], r["ask_id"]))
@@ -193,7 +200,7 @@ def report(store, shift, *, offset, limit):
         "slot": {key: shift[key] for key in ("id", "channel", "slot_start", "slot_end", "show_title", "host", "status")},
         "clock": {"starts": starts, "unlogged_seconds": unlogged, "longest_gap": longest,
                   "identity_source": "airtime" if recorded else "booking"},
-        "presenter_starts": {host: len(lines) for host, lines in host_lines.items()},
+        "presenter_starts": dict(presenter_starts),
         "tracks_started": tracks, "tracks_with_intro": introduced,
         "station_breaks": dict(breaks), "originals_started": originals, "bulletins_started": bulletins,
         "questions_started": sum(r["asked_at"] >= start for r in turns),

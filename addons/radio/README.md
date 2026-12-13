@@ -432,7 +432,9 @@ and old continuous schedules can have incomplete coverage.
   are shown. A withdrawn answer is omitted even on later reads.
   After expiry or decline, `next_host_line` gives the first subsequent voice
   start by the same presenter, including an introduction, and the time from
-  the recorded decision. A null value means no such start in this window.
+  the recorded decision. An immediate skip with zero recorded duration
+  counts in `presenter_starts` but cannot establish a return. A null value
+  means there was no qualifying start in this window.
   The timing alone does not establish what the presenter was responding to.
 - For longer discussions pass `next_offset` as `offset` until null. Counts
   cover the whole window and are repeated on each page. A continuous

@@ -183,6 +183,12 @@ export interface RackModule {
   readonly uiCategory: string | null
   readonly openAsks: number
   readonly pastRecords: number
+  /** True when the declaration or running instance uses the carried `webhook` package. */
+  readonly isWebhookPackage: boolean
+  /** Output ports populated exclusively by host-signed inbound webhooks (routed via Patchbay, not Lane subscriptions). */
+  readonly webhookOutputs: readonly string[]
+  /** Action ports owned by host-signed outbound webhooks (invoked via Patchbay cables, not direct action form). */
+  readonly webhookActions: readonly string[]
 }
 
 export interface RackGroup {
@@ -437,6 +443,9 @@ function moduleOf(
     pastRecords: installationId === null
       ? 0
       : instances.filter((instance) => !isLive(instance) && configurationOf(instance)?.id === installationId).length,
+    isWebhookPackage: declaration?.package?.id === 'webhook' || record?.addon_id === 'webhook' || record?.package?.id === 'webhook',
+    webhookOutputs: declaration?.webhook_outputs ?? [],
+    webhookActions: declaration?.webhook_actions ?? [],
   }
 }
 

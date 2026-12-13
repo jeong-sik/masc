@@ -683,6 +683,8 @@ export interface LaneAddonReadingSpec {
 
 export interface LaneAddonInstanceRow {
   readonly package?: {
+    readonly id?: string
+    readonly action_tool?: string | null
     readonly presentation?: {
       readonly description: string | null
       readonly readings: readonly LaneAddonReadingSpec[]
@@ -762,6 +764,10 @@ export interface LaneAddonDeclaration {
   readonly visibility?: unknown
   /** Full binding for admins, sanitized connection-only `{ sources, records? }` projection for non-admins, or `null` when unparsable (`#57822`). */
   readonly binding?: unknown
+  /** Output ports exclusively populated by host-authenticated inbound webhooks. */
+  readonly webhook_outputs?: readonly string[]
+  /** Action ports owned by host-authenticated outbound webhooks. */
+  readonly webhook_actions?: readonly string[]
 }
 
 export interface LaneAddonConfiguration {

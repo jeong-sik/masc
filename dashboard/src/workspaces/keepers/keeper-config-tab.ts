@@ -42,11 +42,12 @@ import { currentRoute } from '../../routes/router'
 import { reloadScopeNotice } from '../settings/types'
 import { useConfigActionFocus } from '../settings/use-config-action-focus'
 import { pushShellToast } from '../../shell/shell-state'
-import { canAdminOperatorKeeper, isOperatorKeeper, isPersonKeeper, keeperOwnershipKey } from './keeper-access'
+import { canAccessKeeperPrivateContent, canAdminOperatorKeeper, isOperatorKeeper, isPersonKeeper, keeperOwnershipKey } from './keeper-access'
 import { KeeperConfigSections } from './keeper-config-sections'
 import { changedKeeperField, hasHiddenListEdit, keeperBootProblems, type KeeperFieldDraft } from './keeper-config-value'
 import { KeeperSchemaRefresh } from './keeper-schema-refresh'
 import { KeeperSchedulesCard } from './keeper-schedules-card'
+import { KeeperWebhooksCard } from './keeper-webhooks-card'
 import {
   fetchKeeperOAuthAttachedToolsApi,
   mutateKeeperSecretApi,
@@ -85,6 +86,7 @@ function resolveSectionCategoryId(
 
 export function KeeperConfigTab(props: KeeperConfigTabProps) {
   if (isPersonKeeper(props.ownership)) {
+    const canManagePersonWebhooks = canAccessKeeperPrivateContent(props.ownership, authSession.value)
     return html`
       <div className="kp-scroll-pane" data-keeper-tab="config">
         <section className="kp-card" data-testid="keeper-config-person-notice" role="status">
@@ -95,6 +97,9 @@ export function KeeperConfigTab(props: KeeperConfigTabProps) {
             개인 Keeper의 런타임 설정은 소유자가 <strong>My Personal Keepers</strong> 범위에서 관리합니다.
           </p>
         </section>
+        ${canManagePersonWebhooks && html`
+          <${KeeperWebhooksCard} keeperName=${props.keeperName} canManage=${true} />
+        `}
       </div>
     `
   }
@@ -815,6 +820,10 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
               `}
               `}
         </section>
+        <${KeeperWebhooksCard}
+          keeperName=${keeperName}
+          canManage=${canAccessKeeperPrivateContent(ownership, session)}
+        />
       </div>
     </div>
   `

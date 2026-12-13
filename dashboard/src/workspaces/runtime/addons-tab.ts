@@ -1056,6 +1056,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
       key=${declarationKey}
       sourcePath=${selectedModule.sourcePath}
       installationId=${selectedModule.installationId ?? undefined}
+      isWebhookPackage=${selectedModule.isWebhookPackage}
       settingsLink=${settingsLink}
       enabled=${selectedModule.enabled}
       listedRevision=${selectedModule.sourceRevision}
@@ -1498,14 +1499,25 @@ export function AddonsTab(props: WorkspaceViewProps) {
           `}
           ${(browser === null || selectedInstance.package?.presentation?.description || selectedInstance.package?.presentation?.readings?.length)
             ? html`<${LaneAddonReadings} instance=${selectedInstance} rows=${rows} />` : null}
-          ${selectedSchema
-            ? html`<${LaneAddonActionForm}
-                key=${`${epoch}:${selectedInstance.instance_id}:${selectedInstance.incarnation}`}
-                schema=${selectedSchema}
-                onSubmit=${(action: Record<string, unknown>) => void handleInvokeAction(selectedInstance, action)}
-                onInvalid=${(message: string) => setBanner({ kind: 'err', text: `액션 입력 오류: ${message}` })}
-              />`
-            : browser === null && html`<div className="dtable-absent">${selectedAttached ? '사용할 수 있는 작업이 없습니다.' : '지난 기록에서는 작업을 실행할 수 없습니다.'}</div>`}
+          ${(selectedModule?.isWebhookPackage === true
+            || (selectedInstance.package?.action_tool != null
+              && (selectedModule?.webhookActions.includes(selectedInstance.package.action_tool) ?? false)))
+            ? html`
+                <div className="rack-webhook-route-hint" data-testid="addon-webhook-action-hint">
+                  발신 Webhook 액션은 호스트 서명 경계로 보호되어 여기서 직접 실행할 수 없습니다.
+                  <a href="#/lanes?view=patchbay">Patchbay</a>에서 이벤트 출력을
+                  <span className="mono"> in.act:${selectedInstance.package?.action_tool ?? 'send'} </span>
+                  잭에 연결해 발신하세요.
+                </div>
+              `
+            : selectedSchema
+              ? html`<${LaneAddonActionForm}
+                  key=${`${epoch}:${selectedInstance.instance_id}:${selectedInstance.incarnation}`}
+                  schema=${selectedSchema}
+                  onSubmit=${(action: Record<string, unknown>) => void handleInvokeAction(selectedInstance, action)}
+                  onInvalid=${(message: string) => setBanner({ kind: 'err', text: `액션 입력 오류: ${message}` })}
+                />`
+              : browser === null && html`<div className="dtable-absent">${selectedAttached ? '사용할 수 있는 작업이 없습니다.' : '지난 기록에서는 작업을 실행할 수 없습니다.'}</div>`}
 
           ${(selectedInstance.host_requests?.waiting?.length ?? 0) > 0 && html`
             <div style=${{ borderTop: '1px solid var(--line-1)', paddingTop: 'var(--sp-2)' }}>

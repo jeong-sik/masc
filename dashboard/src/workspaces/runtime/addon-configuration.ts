@@ -13,6 +13,7 @@
 import {
   describeWireType,
   expectOptionalRecordArrayField,
+  expectOptionalStringArrayField,
   expectOptionalStringField,
   expectRequiredArrayField,
   expectRequiredStringField,
@@ -98,6 +99,8 @@ function decodeDeclaration(raw: unknown, context: string): LaneAddonDeclaration 
     ...(pkg === undefined ? {} : { package: pkg }),
     ...(record.visibility === undefined ? {} : { visibility: record.visibility }),
     ...(record.binding === undefined ? {} : { binding: record.binding }),
+    ...(record.webhook_outputs === undefined ? {} : { webhook_outputs: expectOptionalStringArrayField(record, 'webhook_outputs', context) }),
+    ...(record.webhook_actions === undefined ? {} : { webhook_actions: expectOptionalStringArrayField(record, 'webhook_actions', context) }),
   }
 }
 

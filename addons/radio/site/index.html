@@ -58,6 +58,7 @@
             <div class="progress-bar"><div class="progress-fill" id="progress-fill"></div></div>
             <div class="progress-times"><span id="time-elapsed">0:00</span><span id="time-total">0:00</span></div>
           </div>
+          <p id="listening-status" class="listening-status" role="status" hidden></p>
           <div class="np-links">
             <a id="ext-link" class="ext-link" target="_blank" rel="noopener noreferrer" hidden>Open on YouTube</a>
             <button type="button" id="spotify-sync-btn" class="btn-secondary" hidden>Sync Spotify</button>
@@ -78,6 +79,17 @@
         <div class="console">
           <div class="console-controls">
             <button type="button" id="tune" class="btn-primary">Tune In</button>
+            <label class="player-choice" for="preferred-player">
+              <span id="player-caption">Player</span>
+              <select id="preferred-player">
+                <option value="auto">Automatic</option>
+                <option value="station">Station audio</option>
+                <option value="youtube">YouTube</option>
+                <option value="apple_music">Apple Music</option>
+                <option value="spotify">Spotify</option>
+                <option value="soundcloud">SoundCloud</option>
+              </select>
+            </label>
             <button type="button" id="hear" class="btn-secondary" hidden>Unmute Audio</button>
             <button type="button" id="apple-connect-btn" class="btn-secondary" hidden>Connect Apple Music</button>
           </div>
@@ -170,6 +182,7 @@
     </main>
   </div>
 
+  <script src="/listening.js" defer></script>
   <script src="/player.js" defer></script>
   <script src="/app.js" defer></script>
 </body>

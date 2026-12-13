@@ -895,6 +895,7 @@
     }
 
     renderStage(data);
+    window.RadioListening?.render(data.playing);
     updateProgress();
     const nextSegId = (data.state === "live" && data.playing && data.playing.id) ? data.playing.id : null;
     if (nextSegId !== lastPlayingSegId) {
@@ -920,6 +921,7 @@
       const data = await fetchJson(`/station${qs ? "?" + qs : ""}`, ctrl.signal);
       if (mySeq !== channelSeq || myStationSeq !== stationSeq) return;
       if (data.station && data.station.name) {
+        window.RadioListening?.configure(data.station.language);
         $("station-name").textContent = data.station.name;
         document.title = data.station.name;
       }

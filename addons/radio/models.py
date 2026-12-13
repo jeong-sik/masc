@@ -629,6 +629,32 @@ class Spot:
     voice: str = "station"
 
 
+def _recordings(groups: list) -> tuple[tuple[str, ...], ...]:
+    """Only an explicit station declaration can equate catalog recordings."""
+    if not isinstance(groups, list):
+        raise ValueError("Expected [[recordings]] with a tracks list")
+    used = set()
+    result = []
+    for entry in groups:
+        if not isinstance(entry, dict) or set(entry) != {"tracks"}:
+            raise ValueError("Each recording requires a tracks list")
+        ids = entry["tracks"]
+        if not isinstance(ids, list) or len(ids) < 2:
+            raise ValueError("Provide at least two catalog IDs for the same recording")
+        for value in ids:
+            if not isinstance(value, str) or not (
+                VIDEO_RE.fullmatch(value) or SPOTIFY_URI_RE.fullmatch(value)
+                or (value.startswith("apple:") and APPLE_SONG_RE.fullmatch(value[6:]))
+                or re.fullmatch(r"(?:local|vault):[0-9a-f]{64}|sc:[0-9a-f]{32}", value)
+            ):
+                raise ValueError("Use a canonical track ID from the station catalog")
+            if value in used:
+                raise ValueError("A track ID can appear only once in [[recordings]]")
+            used.add(value)
+        result.append(tuple(ids))
+    return tuple(result)
+
+
 @dataclass(frozen=True)
 class StationConfig:
     name: str = "MASC Radio"
@@ -639,6 +665,8 @@ class StationConfig:
     country: str = "US"
     device_name: str = "MASC Radio"
     script_delivery: Delivery = Delivery.AD_LIB
+    station_music: bool = True
+    recordings: tuple[tuple[str, ...], ...] = ()
     pre_break_seconds: int = 180
     max_pre_break_seconds: int = 240
     break_reminder_seconds: int = 75
@@ -984,7 +1012,7 @@ class StationConfig:
 
     @classmethod
     def _parse_station_doc(cls, raw: dict) -> "StationConfig":
-        _strict_keys(raw, {"station", "participants", "channels", "shows"}, "station.toml")
+        _strict_keys(raw, {"station", "participants", "channels", "shows", "recordings"}, "station.toml")
 
         st = raw.get("station", {})
         if not isinstance(st, dict):
@@ -995,7 +1023,7 @@ class StationConfig:
             "standby_failover_seconds", "standby_offer_timeout_seconds",
             "idle_spot_delay_seconds", "panel_ask_timeout_seconds",
             "max_consecutive_spots", "auto_dj_enabled", "trust_cf_headers",
-            "allow_open_hosting", "default_host", "script_delivery",
+            "allow_open_hosting", "default_host", "script_delivery", "station_music",
         }, "[station]")
 
         name = plain(st.get("name", "MASC Radio"), 80)
@@ -1049,6 +1077,10 @@ class StationConfig:
         if type(allow_open) is not bool:
             raise ValueError("allow_open_hosting must be a boolean")
         script_delivery = Delivery(st.get("script_delivery", Delivery.AD_LIB.value))
+        station_music = st.get("station_music", True)
+        if type(station_music) is not bool:
+            raise ValueError("station_music must be a boolean")
+        recordings = _recordings(raw.get("recordings", []))
         default_host = handle(st["default_host"]) if st.get("default_host") else None
 
         part = raw.get("participants", {})
@@ -1114,6 +1146,7 @@ class StationConfig:
         cfg = cls(
             name=name, motto=motto, timezone=tz_name, outlet=outlet,
             language=language, country=country, device_name=device_name, script_delivery=script_delivery,
+            station_music=station_music, recordings=recordings,
             pre_break_seconds=pre_break, max_pre_break_seconds=max_pre_break,
             break_reminder_seconds=break_reminder, standby_failover_seconds=standby_failover,
             standby_offer_timeout_seconds=standby_timeout, idle_spot_delay_seconds=idle_delay,

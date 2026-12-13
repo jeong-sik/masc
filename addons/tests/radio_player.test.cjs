@@ -5,6 +5,7 @@ const fs = require("node:fs");
 const vm = require("node:vm");
 const { webcrypto } = require("node:crypto");
 
+const listening = new vm.Script(fs.readFileSync(require.resolve("../radio/site/listening.js"), "utf8"));
 const player = new vm.Script(fs.readFileSync(require.resolve("../radio/site/player.js"), "utf8"));
 const flush = () => new Promise(resolve => setImmediate(resolve));
 
@@ -75,6 +76,7 @@ function receiver(overrides = {}, options = {}) {
   };
   Object.assign(browser, overrides);
   browser.window = browser;
+  listening.runInNewContext(browser);
   player.runInNewContext(browser);
   const radio = browser.RadioPlayer;
   if (options.tune !== false) radio.toggleTune();
@@ -83,7 +85,7 @@ function receiver(overrides = {}, options = {}) {
     frame();
     return { value: elements["vu-db"].textContent, mode: elements["vu-mode"].textContent, lit };
   }
-  return { radio, audio, video, embed, decodes, starts, readMeter, spotifyFrame: elements["spotify-player"],
+  return { radio, elements, listening: browser.RadioListening, audio, video, embed, decodes, starts, readMeter, spotifyFrame: elements["spotify-player"],
     signal() { frame(); return elements["vu-mode"].textContent; }, advance(seconds) { now += seconds; } };
 }
 
@@ -2649,5 +2651,128 @@ test("a deferred natural end takes the new poll if the listener returns while sp
   await flush();
   assert.deepEqual(shown, ["next"]);
   assert.deepEqual(audio.plays, [3]);
+  radio.stop();
+});
+
+const original = {
+  title: "바람의 결", audio_url: "/interval/" + "a".repeat(64) + ".mp3", seconds: 180,
+};
+const withOriginal = snap => ({
+  ...snap, playing: { ...snap.playing, station_music: original, remaining: 118 },
+});
+
+test("a resolved video participates in selection without overriding an explicit choice", () => {
+  for (const [provider, song] of [["apple_music", apple("123")], ["spotify", spotify("A")]]) {
+    const { radio, listening } = receiver();
+    const { playing } = withOriginal(song);
+    playing.track.fallback_video = "z".repeat(11);
+    const ready = { soloist: false, apple: false };
+    assert.equal(listening.choose(playing, ready).provider, "youtube");
+    assert.equal(listening.failed(), true);
+    assert.equal(listening.choose(playing, ready).provider, "station");
+    listening.select(provider);
+    assert.equal(listening.choose(playing, ready).provider, provider);
+    listening.select("station");
+    assert.equal(listening.choose(playing, ready).provider, "station");
+    listening.select("auto");
+    assert.equal(listening.choose(playing, { soloist: true, apple: true }).provider, provider);
+    radio.stop();
+  }
+});
+
+test("disconnected listeners follow consecutive music slots without launching another app", () => {
+  const { audio, radio, embed } = receiver();
+  const song = withOriginal(apple("222"));
+  song.playing.elapsed = 182;
+  song.playing.duration = 300;
+  radio.sync(song);
+  radio.sync(song);
+  assert.deepEqual(audio.plays, [2]);
+  assert.equal(audio.loop, true);
+  assert.equal(audio.src, original.audio_url);
+  assert.equal(embed.children.length, 0);
+  radio.sync(withOriginal(spotify("A")));
+  assert.deepEqual(audio.plays, [2, 2]);
+  radio.toggleTune();
+  assert.equal(audio.loop, false);
+});
+
+test("operator-provided renditions and saved preferences reselect at live time without replay", () => {
+  const storage = new Map();
+  const localStorage = { getItem: k => storage.get(k), setItem: (k, v) => storage.set(k, v) };
+  const { audio, radio, listening, advance, embed } = receiver({ localStorage });
+  const state = withOriginal(apple("111"));
+  const local = { source: "local", audio_url: "/track/local:" + "f".repeat(64) };
+  state.playing.track.alternatives = [local, { source: "soundcloud", soundcloud_url: "https://soundcloud.com/a/b" }];
+  radio.sync(state);
+  assert.equal(audio.src, local.audio_url);
+  assert.deepEqual(audio.plays, [2]);
+  advance(3);
+  listening.select("soundcloud");
+  assert.match(embed.children[0].src, /soundcloud/);
+  listening.select("auto");
+  assert.deepEqual(audio.plays, [2, 5]);
+  assert.equal(embed.children.length, 0);
+  listening.select("station");
+  assert.deepEqual(audio.plays, [2, 5]);
+  radio.stop();
+  const second = receiver({ localStorage });
+  const yt = withOriginal(track("yt", { video: "A".repeat(11) }));
+  second.radio.sync(yt);
+  assert.equal(second.audio.src, original.audio_url);
+  second.radio.stop();
+});
+
+test("one failed rendition falls through to station music without retrying every poll", () => {
+  const { audio, radio, advance } = receiver();
+  const state = withOriginal(apple("111"));
+  state.playing.track.alternatives = [{ audio_url: "/track/local:" + "f".repeat(64) }];
+  radio.sync(state);
+  const staleError = audio.onerror;
+  advance(5);
+  staleError();
+  assert.equal(audio.src, original.audio_url);
+  assert.deepEqual(audio.plays, [2, 7]);
+  staleError();
+  radio.sync(state, 5);
+  assert.deepEqual(audio.plays, [2, 7]);
+  radio.stop();
+});
+
+test("a blocked YouTube embed changes the route once and later events cannot restart it", async () => {
+  let events;
+  const { audio, radio } = receiver({
+    location: { origin: "http://localhost" },
+    YT: {
+      Player: class {
+        constructor(el, options) { events = options.events; }
+        loadVideoById() {}
+        stopVideo() {}
+      },
+    },
+  });
+  const state = withOriginal(track("first", { video: "b".repeat(11) }));
+  radio.sync(state);
+  await flush();
+  events.onReady();
+  await flush();
+  events.onAutoplayBlocked();
+  events.onError();
+  radio.sync(state);
+  assert.deepEqual(audio.plays, [2]);
+  assert.equal(audio.src, original.audio_url);
+  radio.stop();
+});
+
+test("unavailable browser storage and invalid interval URLs never block the original embed", () => {
+  const { radio, listening, embed, audio } = receiver({
+    localStorage: { getItem() { throw Error("private"); }, setItem() { throw Error("private"); } },
+  });
+  const snap = withOriginal(apple("111"));
+  snap.playing.station_music = { ...original, audio_url: "https://other.invalid/audio.mp3" };
+  listening.select("station");
+  radio.sync(snap);
+  assert.match(embed.children[0].src, /apple/);
+  assert.deepEqual(audio.plays, []);
   radio.stop();
 });

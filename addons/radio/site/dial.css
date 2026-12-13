@@ -418,8 +418,42 @@ body {
   justify-content: space-between;
 }
 
+.player-choice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.player-choice select {
+  max-width: 100%;
+  color: var(--text);
+  background: var(--panel-alt);
+  font: inherit;
+  font-weight: 600;
+  padding: 8px 6px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.player-choice select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+.listening-status {
+  color: var(--muted);
+  font-size: 0.84rem;
+  line-height: 1.5;
+  margin: 10px 0 0;
+  overflow-wrap: anywhere;
+}
+
 .console-controls {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   align-items: center;
 }

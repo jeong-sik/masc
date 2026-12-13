@@ -30,6 +30,7 @@ from external_intake import AgentAuthenticator
 from hub import BroadcastHub
 from inputs import Refusal
 from media_vault import HEX64_RE
+from listening import station_interval
 from models import (
     LiveConfig,
     PlaybackMode,
@@ -73,6 +74,7 @@ STATIC_FILES = {
     "/index.html": ("index.html", "text/html; charset=utf-8"),
     "/dial.css": ("dial.css", "text/css; charset=utf-8"),
     "/app.js": ("app.js", "application/javascript; charset=utf-8"),
+    "/listening.js": ("listening.js", "application/javascript; charset=utf-8"),
     "/player.js": ("player.js", "application/javascript; charset=utf-8"),
     "/mark.svg": ("mark.svg", "image/svg+xml"),
 }
@@ -558,6 +560,7 @@ def build_app(
                 "name": st.name,
                 "motto": st.motto,
                 "timezone": st.timezone,
+                "language": st.language,
                 "outlet": st.outlet,
                 "mode": mode_val,
             },
@@ -574,9 +577,46 @@ def build_app(
             "schedule": air.public_channel_schedule(selected, now),
         })
 
+    def other_recordings(track_id: str):
+        for group in config.station.recordings:
+            if track_id in group:
+                for tid in group:
+                    if tid != track_id and (alternative := store.get_track(tid)):
+                        yield alternative
+                return
+
+    def active_recordings():
+        enabled_ids = {ch.id for ch in config.station.channels if ch.enabled}
+        for seg in store.playing_segments():
+            track = seg.get("track")
+            if track and seg["channel"] in enabled_ids:
+                yield track
+                if seg["ends_at"] is not None and seg["ends_at"] > air.clock():
+                    yield from other_recordings(track["id"])
+
+    async def selected_interval(segment_id: str):
+        if not config.station.station_music or not config.data_dir:
+            return None
+        async with media_sem:
+            return await asyncio.to_thread(station_interval, config.data_dir, segment_id)
+
     async def handle_on_air(request: web.Request) -> web.Response:
         cid = resolve_channel_id(request.query.get("ch"), require_enabled=True)
         payload = air.public_on_air(cid)
+        playing = payload.get("playing")
+        if playing and playing.get("track"):
+            interval = await selected_interval(playing["id"])
+            # The slot or its authority can change during the disk read.
+            payload = air.public_on_air(cid)
+            current = payload.get("playing")
+            if current and current.get("track"):
+                track = current["track"]
+                alternatives = [public_track(candidate) for candidate in other_recordings(track["id"])]
+                if alternatives:
+                    track["alternatives"] = alternatives
+                if (interval and playing["id"] == current["id"] and current["remaining"] > 0
+                        and config.station.station_music):
+                    current["station_music"] = interval.public()
         voice_buffer.describe(cid, payload)
         if hub is not None:
             stage = _public_stage_cue(cid)
@@ -825,6 +865,28 @@ def build_app(
                 request.transport.close()
         return stream_resp
 
+    async def handle_interval(request: web.Request) -> web.StreamResponse:
+        digest = request.match_info["digest"]
+        if not HEX64_RE.fullmatch(digest) or store.mode() != PlaybackMode.LIVE:
+            raise web.HTTPNotFound()
+        for seg in store.playing_segments():
+            if not seg.get("track") or not config.station.channel(seg["channel"]).enabled:
+                continue
+            interval = await selected_interval(seg["id"])
+            if not interval or interval.digest != digest:
+                continue
+            current = store.current_segment(seg["channel"])
+            if (store.mode() != PlaybackMode.LIVE or not current or current["id"] != seg["id"]
+                    or not current["ends_at"] or current["ends_at"] <= air.clock()
+                    or not config.station.channel(seg["channel"]).enabled or not config.station.station_music):
+                continue
+            return await _stream_ranged_file(
+                request, total=interval.size, content_type="audio/mpeg",
+                extra_headers={"Accept-Ranges": "bytes", "Cache-Control": "no-store"},
+                read_slice=interval.read_slice,
+            )
+        raise web.HTTPNotFound()
+
     async def handle_media(request: web.Request) -> web.StreamResponse:
         if hub is None or store.mode() != PlaybackMode.LIVE:
             raise web.HTTPNotFound()
@@ -833,11 +895,8 @@ def build_app(
             raise web.HTTPNotFound()
         enabled_ids = {ch.id for ch in config.station.channels if ch.enabled}
         active_ids = hub.stage.active_asset_ids(enabled_ids, now=float(air.clock()))
-        for seg in store.playing_segments():
-            if seg["channel"] not in enabled_ids:
-                continue
-            tr = seg.get("track")
-            if tr and tr.get("source") == TrackSource.VAULT and isinstance(tr.get("id"), str):
+        for tr in active_recordings():
+            if tr.get("source") == TrackSource.VAULT and isinstance(tr.get("id"), str):
                 active_ids.add(tr["id"].removeprefix("vault:"))
         if asset_id not in active_ids:
             raise web.HTTPNotFound()
@@ -864,13 +923,9 @@ def build_app(
         track_id = request.match_info.get("track_id", "")
         if not LOCAL_TRACK_ID_RE.fullmatch(track_id):
             raise web.HTTPNotFound()
-        enabled_ids = {ch.id for ch in config.station.channels if ch.enabled}
         local_path: str | None = None
-        for seg in store.playing_segments():
-            if seg["channel"] not in enabled_ids:
-                continue
-            tr = seg.get("track")
-            if tr and tr.get("source") == TrackSource.LOCAL and tr.get("id") == track_id and tr.get("local_path"):
+        for tr in active_recordings():
+            if tr.get("source") == TrackSource.LOCAL and tr.get("id") == track_id and tr.get("local_path"):
                 local_path = str(tr["local_path"])
                 break
         if not local_path:
@@ -1372,6 +1427,7 @@ def build_app(
     app.router.add_get("/voice/{name}", handle_voice)
     app.router.add_get("/voice-buffer/{segment:[0-9a-f]{64}}", handle_voice_buffer, allow_head=False)
     app.router.add_get("/track/{track_id}", handle_local_track)
+    app.router.add_get("/interval/{digest}.mp3", handle_interval)
     app.router.add_get("/media/{asset_id}", handle_media)
     app.router.add_get("/apple-token", handle_apple_token)
     app.router.add_post("/spotify/sync", handle_spotify_sync)

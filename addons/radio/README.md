@@ -176,6 +176,50 @@ Create an owner-only directory (`chmod 700 /path/to/radio-data`) containing:
   `--data-dir` (or overridden via `--spotify-toml`) for live Spotify keyword
   search (direct Spotify URLs also work zero-auth via Spotify oEmbed).
 
+### Listen without opening a provider for each song
+
+Choose **Tune In** once. Automatic mode follows speech and tracks on that
+channel. The player remembers a preferred provider in this browser, including
+**Station audio**. A change applies at the current position and leaves speech
+alone. With browser storage disabled the setting lasts for the page visit.
+A browser can still require an initial interaction or unmute.
+
+The web receiver uses the scheduled recording when it can start it, then
+other station-declared sources for that same recording. Add a group to
+`station.toml` for each recording. Replace both example values with canonical
+IDs from `radio_search` for the **same master and running time**.
+
+```toml
+[[recordings]]
+tracks = ["apple:123456789", "ABCDEFGHIJK"]
+```
+
+Local and vault IDs are also supported. The active slot opens only its own
+alternatives. A similar title alone never grants access to local files. The
+operator is responsible for approving any audio they serve. The station
+does not download or proxy subscription streams.
+
+When no connected player or equivalent source is available, Automatic can
+play a different, clearly labeled station instrumental for that slot. The
+scheduled song remains visible with its original link and in station history.
+The selected instrumental follows the slot clock, loops if necessary, and
+ends at the next handoff. Choosing a provider explicitly permits its official
+embed, which may need a login or gesture. Without an eligible recording or
+station master the receiver can only offer the provider and continue with
+the next segment.
+
+To publish station originals, use the external data directory's existing
+`intervals/catalog.json` approval list. Only put station-made recordings cleared
+for public playback in it. Each array entry carries `key`, `title`, `genre`,
+`digest` and `seconds`. Save each 128 kbit/s CBR MP3 without tags or a Xing
+header as `intervals/<digest>.mp3`. Use lowercase SHA-256 of the full file
+and its size in bytes divided by 16,000 for `seconds`. Keep the directory
+owner-only (0700), with private masters and catalog (0600). Publish the
+masters before replacing the catalog atomically. Only the current slot's
+selected, verified master is available via `GET /interval/<digest>.mp3`.
+Remove entries to revoke them, or set `station_music = false` under
+`[station]` to disable this pool. It is empty on a fresh installation.
+
 ### External Agent HTTP Signature Protocol
 
 When `--agent-clients` is configured, external Agents sign requests with:

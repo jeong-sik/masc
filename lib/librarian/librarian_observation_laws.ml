@@ -446,3 +446,29 @@ let standalone revision prior =
   match revision with
   | Some n -> (&&) ((=) n (Stdlib.Int.succ 0)) (negb prior)
   | None -> true
+
+module Counts =
+ struct
+  (** val foreign : int option -> int -> int -> int -> bool **)
+
+  let foreign live archived folded counted =
+    (||) ((<) folded counted)
+      (match live with
+       | Some tip -> (<) tip archived
+       | None -> false)
+
+  type plan =
+  | Live_only
+  | Lower_bound
+  | Complete
+
+  (** val select :
+      ('a1 -> int) -> bool -> bool -> int -> int -> 'a1 list -> plan **)
+
+  let select number detached intact through tip changes =
+    if detached
+    then Live_only
+    else if (&&) intact (covers number through tip changes)
+         then Complete
+         else Lower_bound
+ end

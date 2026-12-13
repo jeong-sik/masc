@@ -26,6 +26,10 @@ type t =
   ; unreadable : int
   (** Commit log lines that did not decode. What they did is not known, so
       every count is a lower bound when this is not 0. *)
+  ; lower_bound : bool
+  (** The retained archive and current journal cannot certify all counts.
+      [counts_lower_bound] is present on incomplete receipts, including a
+      detached archive, a sequence gap, or missing folded counters. *)
   ; folded : bool
   (** Older commits were folded away without their per-id counters — by a
       compaction that predates {!Memory_id_clset}, or into a sidecar [Left]

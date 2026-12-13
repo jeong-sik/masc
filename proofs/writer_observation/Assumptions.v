@@ -69,3 +69,8 @@ Print Assumptions Turn.active_window.
 Print Assumptions Turn.same_opening_after_stop.
 Print Assumptions standalone_snapshot.
 Print Assumptions missing_journal.
+Print Assumptions Counts.foreign_iff.
+Print Assumptions Counts.detached_only.
+Print Assumptions Counts.exact_iff.
+Print Assumptions Counts.every_detail.
+Print Assumptions Counts.gap_persists.

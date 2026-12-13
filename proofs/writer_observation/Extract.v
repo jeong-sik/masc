@@ -29,4 +29,5 @@ Extraction "librarian_observation_laws.ml"
   Front.joins
   Turn.send
   Turn.working_state
-  standalone.
+  standalone
+  Counts.foreign Counts.select.

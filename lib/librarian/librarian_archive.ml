@@ -118,6 +118,8 @@ type retained =
   ; counts_match : bool
   ; since : int option
   ; detached : bool
+  ; live_only : Change.t list
+  ; live_tip : int option
   ; witnessed : left list
   }
 
@@ -275,15 +277,41 @@ let id_counts_through (history : history) old =
   List.fold_left count_change base old
 ;;
 
-let memory_id_counts (history : history) =
-  let counts = id_counts_through history history.changes in
-  if history.unreadable = 0 && history.retained.counts_match && not history.retained.detached
-  then counts
-  else Memory_id_clset.mark_lower_bound counts
-;;
-
 let through_seq = Option.fold ~none:0 ~some:(fun f -> f.through_seq)
 let sequence (c : Change.t) = c.seq
+
+type lineage =
+  { active : history
+  ; counts : Memory_id_clset.t
+  ; coverage : Laws.Counts.plan
+  }
+
+let lineage (history : history) =
+  let retained = history.retained in
+  let through = through_seq history.folded in
+  let tip = match retained.live_tip with
+    | Some n -> n
+    | None -> List.fold_left (fun n c -> max n (sequence c)) through history.changes
+  in
+  let intact = history.unreadable = 0 && retained.counts_match && Option.is_none retained.since in
+  let coverage =
+    Laws.Counts.select sequence retained.detached intact through tip history.changes
+  in
+  match coverage with
+  | Live_only ->
+    let active =
+      { history with changes = retained.live_only; unsequenced = []; folded = None; id_counts = None }
+    in
+    let counts = List.fold_left count_change Memory_id_clset.empty active.changes in
+    { active; counts = Memory_id_clset.mark_lower_bound counts; coverage }
+  | Lower_bound | Complete ->
+    let counts = id_counts_through history history.changes in
+    if coverage = Complete && not counts.lower_bound
+    then { active = history; counts; coverage }
+    else { active = history; counts = Memory_id_clset.mark_lower_bound counts; coverage = Lower_bound }
+;;
+
+let memory_id_counts history = (lineage history).counts
 
 (* [left_of_history] emits surviving older removals first, then
    the last new removal of each still absent fact. Binding the count
@@ -618,7 +646,14 @@ let scan_unlocked path =
       let valid = List.length stated = rows && String.equal digest (witness_digest since stated) in
       List.filter not_copied stated, counts_match && valid
   in
-  let retained = { opaque; conflicts; counts_match; since; witnessed; detached = false } in
+  let live_tip = match last with
+    | Some (_, Log.Committed c) -> Some c.seq
+    | Some (_, Started _) -> Some 0
+    | None -> None
+  in
+  let retained =
+    { opaque; conflicts; counts_match; since; witnessed; detached = false; live_only = []; live_tip }
+  in
   let history = { unsequenced; changes; unreadable; live_lines; folded; id_counts; retained } in
   (* A new Started row may name an imported snapshot or the last file
      that survived log loss. A subsequent checkpoint replaces this row.
@@ -659,7 +694,23 @@ let scan_unlocked path =
       in
       Some (rows, Opaque_rows.cardinal live_opaque, inherited), detached
   in
-  let retained = { retained with detached } in
+  (* A checkpoint can coexist with a newer archive during the two
+     renames. Its future rows and counters must never be attributed to
+     this snapshot. Preserve the files for a fresh read or recovery. *)
+  let folded_end = through_seq folded in
+  let archived_end = match By_seq.max_binding_opt cold_versions with
+    | None -> folded_end
+    | Some (seq, _) -> max folded_end seq
+  in
+  let counted = Option.fold ~none:0 ~some:(fun (c : Memory_id_clset.t) -> c.through_seq) id_counts in
+  let detached = detached || Laws.Counts.foreign live_tip archived_end folded_end counted in
+  let live_only =
+    if not detached then []
+    else
+      List.fold_left add_change By_seq.empty live |> By_seq.bindings
+      |> List.filter_map (function _, [c] -> Some c | _, _ -> None)
+  in
+  let retained = { retained with detached; live_only } in
   Ok ({ history with retained }, last, current)
 ;;
 
@@ -683,14 +734,10 @@ let read_projection ~ledger path ~current =
                    && Option.is_none history.retained.since && suffix_covered in
   let projection, suffix_covered =
     match ledger, current_rows with
-    | false, Some (rows, _, inherited) when history.retained.detached ->
-      (* Exclude competing occurrences within this journal as usual,
-         independently of collisions with the older archive. *)
-      let changes =
-        List.fold_left add_change By_seq.empty rows |> By_seq.bindings
-        |> List.filter_map (function _, [c] -> Some c | _, _ -> None)
-      in
-      { history with unsequenced = inherited; changes }, false
+    | false, Some (_, _, inherited) when history.retained.detached ->
+      { history with unsequenced = inherited; changes = history.retained.live_only }, false
+    | false, None when history.retained.detached ->
+      { history with unsequenced = []; changes = history.retained.live_only }, false
     | true, Some (rows, unreadable, _) ->
       { history with unsequenced = []; changes = rows; unreadable },
       Laws.covers sequence 0 last_seq rows

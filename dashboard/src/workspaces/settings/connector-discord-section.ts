@@ -1,0 +1,935 @@
+import { useEffect, useMemo, useRef, useState, type ReactElement, type SyntheticEvent } from 'react'
+import type { DirectoryState, GateConnectorTarget, GatewayState } from '../../api/schemas/gate-connectors'
+import type { GateConnectorNameMapping } from '../../api/schemas/gate-connector-names'
+import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
+import { apiMutate } from '../../core/transport'
+import { html } from '../../lib/html'
+import { pushShellToast } from '../../shell/shell-state'
+import {
+  bindRequestBody,
+  canSubmitBind,
+  unbindRequestBody,
+  type BindForm,
+  type TriggerChoice,
+  type Unmentioned,
+} from '../runtime/connector-bindings'
+import { formatIsoTime } from '../runtime/types'
+import { ConnectorPolicyEditor } from './connector-policy-editor'
+import { DiscordStancePreview } from './connector-previews'
+import {
+  triggerPolicyLabelKo,
+  useConnectorAudit,
+  useConnectorNameDirectory,
+  type ConnectorAuditEntry,
+  type ConnectorSectionProps,
+} from './connectors-shared'
+
+type DiscordScope = GateConnectorTarget['target_kind']
+type DiscordSubTab = 'bindings' | 'audit'
+type PillTone = 'ok' | 'warn' | 'bad' | 'info'
+
+interface StatusBadge {
+  readonly label: string
+  readonly tone?: PillTone
+}
+
+const DISCORD_CONNECTOR_ID = 'discord'
+
+const DISCORD_SCOPE_OPTIONS: readonly { readonly value: DiscordScope; readonly label: string }[] = [
+  { value: 'channel', label: '특정 채널 1개' },
+  { value: 'server', label: '서버 전체 (모든 채널)' },
+]
+
+const DISCORD_STANCE_META: Readonly<
+  Record<
+    Unmentioned,
+    { readonly formLabel: string; readonly rowPillLabel: string; readonly tone?: PillTone }
+  >
+> = {
+  passive: {
+    formLabel: '대화 맥락만 기억하기 (추천)',
+    rowPillLabel: '멘션 없는 글: 맥락만 기억',
+    tone: 'info',
+  },
+  wake: {
+    formLabel: '중요한 글이면 스스로 깨어나기',
+    rowPillLabel: '멘션 없는 글: 중요하면 스스로 깨어남',
+    tone: 'ok',
+  },
+  ignore: {
+    formLabel: '무시하기',
+    rowPillLabel: '멘션 없는 글: 무시하기',
+  },
+}
+
+const DISCORD_STANCE_ORDER: readonly Unmentioned[] = ['passive', 'wake', 'ignore']
+
+const DISCORD_TRIGGER_OVERRIDE_OPTIONS: readonly {
+  readonly value: TriggerChoice
+  readonly label: string
+}[] = [
+  { value: '', label: '위 기본 설정 따름' },
+  { value: 'mention_or_thread', label: '@멘션하거나 스레드' },
+  { value: 'mention_only', label: '@멘션했을 때만' },
+  { value: 'all', label: '모든 글' },
+  { value: 'user_only', label: '지정 사용자 1명만' },
+]
+
+function parseDiscordScope(raw: string): DiscordScope | null {
+  switch (raw) {
+    case 'channel':
+    case 'server':
+      return raw
+    default:
+      return null
+  }
+}
+
+function parseUnmentioned(raw: string): Unmentioned | null {
+  switch (raw) {
+    case 'passive':
+    case 'wake':
+    case 'ignore':
+      return raw
+    default:
+      return null
+  }
+}
+
+function parseTriggerChoice(raw: string): TriggerChoice | null {
+  return DISCORD_TRIGGER_OVERRIDE_OPTIONS.find((opt) => opt.value === raw)?.value ?? null
+}
+
+function gatewayBadgeOf(
+  gatewayState: GatewayState | null,
+  botTokenPresent: boolean,
+  botUserName: string,
+  rowConnected: boolean,
+): StatusBadge {
+  if (gatewayState === null) {
+    return rowConnected ? { label: '연결됨', tone: 'ok' } : { label: '미설정', tone: 'warn' }
+  }
+  if (!botTokenPresent && gatewayState === 'disconnected') {
+    return { label: '미설정', tone: 'warn' }
+  }
+  switch (gatewayState) {
+    case 'connected': {
+      const trimmedBot = botUserName.trim()
+      return {
+        label: trimmedBot ? `연결됨 · @${trimmedBot}` : '연결됨',
+        tone: 'ok',
+      }
+    }
+    case 'disconnected':
+      return { label: '끊김', tone: 'warn' }
+    case 'awaiting_hello':
+      return { label: '연결 준비 중', tone: 'warn' }
+    case 'identifying':
+      return { label: '봇 인증 중', tone: 'warn' }
+    case 'resuming':
+      return { label: '세션 복구 중', tone: 'warn' }
+    case 'reconnect_pending':
+      return { label: '재연결 대기', tone: 'warn' }
+    case 'failed':
+      return { label: '연결 실패', tone: 'bad' }
+  }
+}
+
+function directoryBadgeOf(guildCount: number, state: DirectoryState): StatusBadge {
+  switch (state) {
+    case 'complete':
+      return { label: `서버 ${guildCount}곳 · 목록 확인됨`, tone: 'ok' }
+    case 'refreshing':
+      return { label: `서버 ${guildCount}곳 · 읽는 중`, tone: 'info' }
+    case 'partial':
+      return { label: `서버 ${guildCount}곳 · 일부만 읽음`, tone: 'warn' }
+    case 'not_started':
+      return { label: `서버 ${guildCount}곳 · 아직 안 읽음` }
+  }
+}
+
+function formatResolvedTargetName(kind: DiscordScope, name: string): string {
+  if (kind === 'channel') {
+    return name.startsWith('#') ? name : `#${name}`
+  }
+  return name
+}
+
+function scopeWordKo(scope: DiscordScope): string {
+  return scope === 'server' ? '서버' : '채널'
+}
+
+function auditActionLabelKo(action: string): string {
+  switch (action) {
+    case 'bind':
+      return '연결'
+    case 'unbind':
+      return '연결 해제'
+    default:
+      return action
+  }
+}
+
+function pickerPlaceholderLabel(
+  scopeWord: string,
+  filteredCount: number,
+  searchQuery: string,
+): string {
+  if (filteredCount > 0) return `${scopeWord} 선택 (${filteredCount}개)…`
+  if (searchQuery.trim() !== '') return '검색 결과가 없습니다'
+  return `불러온 ${scopeWord} 목록이 없습니다`
+}
+
+function filterMappings(
+  mappings: readonly GateConnectorNameMapping[],
+  query: string,
+): readonly GateConnectorNameMapping[] {
+  const needle = query.trim().toLowerCase()
+  if (!needle) return mappings
+  return mappings.filter(
+    (entry) =>
+      entry.name.toLowerCase().includes(needle) || entry.id.toLowerCase().includes(needle),
+  )
+}
+
+function renderAuditList(
+  audit: ReturnType<typeof useConnectorAudit>,
+  resolveAnyName: (id: string) => string | undefined,
+) {
+  if (audit.status === 'loading') {
+    return html`<div role="status" className="conn-muted">최근 변경 기록을 불러오는 중…</div>`
+  }
+  if (audit.status === 'error') {
+    return html`
+      <div role="alert" className="ap-error">
+        최근 변경 기록을 불러오지 못했습니다: ${audit.error ?? '알 수 없는 오류'}
+      </div>
+    `
+  }
+  if (audit.entries.length === 0) {
+    return html`<div className="conn-muted">기록된 변경 이력이 없습니다.</div>`
+  }
+  return html`
+    <div className="conn-row-list" data-testid="discord-audit-list">
+      ${audit.entries.map((entry: ConnectorAuditEntry, idx: number) => {
+        const resolved = resolveAnyName(entry.targetId)
+        return html`
+          <div
+            key=${`${entry.timestamp}:${entry.action}:${entry.targetId}:${idx}`}
+            className="conn-row"
+            data-testid="discord-audit-row"
+          >
+            <div className="conn-row-main">
+              <div className="conn-row-head">
+                <span className="kp-pill">${auditActionLabelKo(entry.action)}</span>
+                ${resolved
+                  ? html`<strong>${resolved}</strong><span className="conn-muted mono">${entry.targetId}</span>`
+                  : html`<strong className="mono">${entry.targetId}</strong>`}
+                <span>→ <strong>${entry.keeperName}</strong></span>
+                ${entry.previousKeeper && html`
+                  <span className="conn-muted">(이전: ${entry.previousKeeper})</span>
+                `}
+              </div>
+            </div>
+            <span className="conn-muted mono">
+              ${formatIsoTime(entry.timestamp)}${entry.actorName ? ` · ${entry.actorName}` : ''}
+            </span>
+          </div>
+        `
+      })}
+    </div>
+  `
+}
+
+export function DiscordConnectorSection({
+  row,
+  canAdmin,
+  keeperNames,
+  preselectedKeeper,
+  refreshNonce,
+  onMutated,
+}: ConnectorSectionProps): ReactElement {
+  const epoch = sessionEpoch.value
+  const mountedRef = useRef(true)
+  const lastEpochRef = useRef(epoch)
+
+  const [subTab, setSubTab] = useState<DiscordSubTab>('bindings')
+  const [targetKind, setTargetKind] = useState<DiscordScope>('channel')
+  const [searchQuery, setSearchQuery] = useState('')
+  const [manualMode, setManualMode] = useState(false)
+  const [targetId, setTargetId] = useState('')
+  const [keeperName, setKeeperName] = useState(preselectedKeeper?.trim() ?? '')
+  const [customKeeper, setCustomKeeper] = useState(false)
+  const [unmentioned, setUnmentioned] = useState<Unmentioned>('passive')
+  const [trigger, setTrigger] = useState<TriggerChoice>('')
+  const [triggerUserId, setTriggerUserId] = useState('')
+  const [submitting, setSubmitting] = useState(false)
+  const [unbindingKey, setUnbindingKey] = useState<string | null>(null)
+  const [mutationError, setMutationError] = useState<string | null>(null)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+
+  useEffect(() => {
+    const trimmed = preselectedKeeper?.trim() ?? ''
+    if (trimmed) {
+      setKeeperName(trimmed)
+      setCustomKeeper(false)
+    }
+  }, [preselectedKeeper])
+
+  useEffect(() => {
+    const epochChanged = lastEpochRef.current !== epoch
+    lastEpochRef.current = epoch
+    if (canAdmin && !epochChanged) return
+    setSubmitting(false)
+    setUnbindingKey(null)
+    setMutationError(null)
+    if (epochChanged) {
+      setTargetId('')
+      setSearchQuery('')
+      setTrigger('')
+      setTriggerUserId('')
+      setUnmentioned('passive')
+      setManualMode(false)
+      setKeeperName(preselectedKeeper?.trim() ?? '')
+      setCustomKeeper(false)
+    }
+  }, [canAdmin, epoch, preselectedKeeper])
+
+  const targets: readonly GateConnectorTarget[] = row.targets ?? []
+
+  // Resolve bound target and audit IDs to human-readable names; both scopes stay warm for admin picker.
+  const channelDirectory = useConnectorNameDirectory(DISCORD_CONNECTOR_ID, 'channel', true)
+  const serverDirectory = useConnectorNameDirectory(DISCORD_CONNECTOR_ID, 'server', true)
+  const audit = useConnectorAudit(DISCORD_CONNECTOR_ID, refreshNonce)
+
+  const channelNameById = useMemo(() => {
+    const map = new Map<string, string>()
+    for (const item of channelDirectory.mappings) {
+      map.set(item.id, item.name)
+    }
+    return map
+  }, [channelDirectory.mappings])
+
+  const serverNameById = useMemo(() => {
+    const map = new Map<string, string>()
+    for (const item of serverDirectory.mappings) {
+      map.set(item.id, item.name)
+    }
+    return map
+  }, [serverDirectory.mappings])
+
+  const availableKeepers = useMemo(() => {
+    const names = new Set<string>()
+    for (const name of keeperNames) {
+      const trimmed = name.trim()
+      if (trimmed) names.add(trimmed)
+    }
+    const pre = preselectedKeeper?.trim()
+    if (pre) names.add(pre)
+    return [...names].sort((a, b) => a.localeCompare(b))
+  }, [keeperNames, preselectedKeeper])
+
+  const activeDirectory = targetKind === 'server' ? serverDirectory : channelDirectory
+  const filteredMappings = useMemo(
+    () => filterMappings(activeDirectory.mappings, searchQuery),
+    [activeDirectory.mappings, searchQuery],
+  )
+
+  const gateway = row.gateway
+  const directory = gateway?.directory ?? null
+  const gatewayBadge = gatewayBadgeOf(
+    gateway?.gateway_state ?? null,
+    gateway?.bot_token_present ?? false,
+    directory?.bot_user_name ?? '',
+    row.connected,
+  )
+  const directoryBadge = directory
+    ? directoryBadgeOf(directory.guild_count, directory.directory_state)
+    : null
+
+  const directoryAlerts: readonly { readonly key: string; readonly text: string }[] = directory
+    ? [
+        ...(directory.directory_authentication_failed.length > 0
+          ? [{
+              key: 'auth',
+              text: `디렉터리 인증 실패: ${directory.directory_authentication_failed.join(', ')}`,
+            }]
+          : []),
+        ...(directory.directory_permission_denied.length > 0
+          ? [{
+              key: 'perm',
+              text: `디렉터리 권한 거부: ${directory.directory_permission_denied.join(', ')}`,
+            }]
+          : []),
+        ...(directory.directory_errors.length > 0
+          ? [{
+              key: 'err',
+              text: `디렉터리 오류: ${directory.directory_errors.join(', ')}`,
+            }]
+          : []),
+      ]
+    : []
+
+  const bindForm: BindForm = {
+    connectorId: DISCORD_CONNECTOR_ID,
+    shape: 'discord',
+    workspaceId: null,
+    targetKind,
+    targetId,
+    keeperName,
+    trigger,
+    triggerUserId,
+    unmentioned,
+  }
+  const busy = submitting || unbindingKey !== null
+  const canSubmit = canAdmin && !busy && canSubmitBind(bindForm)
+  const scopeWord = scopeWordKo(targetKind)
+  const trimmedTargetId = targetId.trim()
+  const selectedInFiltered = filteredMappings.some((m) => m.id === trimmedTargetId)
+  const selectedMapping = trimmedTargetId !== ''
+    ? activeDirectory.mappings.find((m) => m.id === trimmedTargetId)
+    : undefined
+  const selectedHiddenLabel = selectedMapping
+    ? `${selectedMapping.name} (${selectedMapping.id})`
+    : trimmedTargetId
+
+  const handleScopeChange = (nextRaw: string) => {
+    const next = parseDiscordScope(nextRaw)
+    if (next === null || next === targetKind) return
+    setTargetKind(next)
+    setTargetId('')
+    setSearchQuery('')
+    setMutationError(null)
+  }
+
+  const handleBindSubmit = async (ev: SyntheticEvent) => {
+    ev.preventDefault()
+    if (!canSubmit) return
+    const startEpoch = currentSessionEpoch()
+    const body = bindRequestBody(bindForm)
+    const submittedKind = targetKind
+    const submittedId = trimmedTargetId
+    const submittedKeeper = keeperName.trim()
+    setSubmitting(true)
+    setMutationError(null)
+    try {
+      const res = await apiMutate<unknown>(
+        'POST',
+        `/api/v1/gate/connector/bind?name=${encodeURIComponent(DISCORD_CONNECTOR_ID)}`,
+        body,
+      )
+      if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
+      if (!res.ok) {
+        setMutationError(`Discord 연결 추가 실패: ${res.error.message}`)
+        return
+      }
+      const resolved = submittedKind === 'server'
+        ? serverNameById.get(submittedId)
+        : channelNameById.get(submittedId)
+      const label = resolved
+        ? formatResolvedTargetName(submittedKind, resolved)
+        : `${scopeWordKo(submittedKind)} ${submittedId}`
+      setTargetId('')
+      setTriggerUserId('')
+      setSearchQuery('')
+      pushShellToast(`Discord ${label} → ${submittedKeeper} 연결을 추가했습니다.`, 'success')
+      onMutated()
+    } finally {
+      if (mountedRef.current && isEpochCurrent(startEpoch)) {
+        setSubmitting(false)
+      }
+    }
+  }
+
+  const handleUnbind = async (target: GateConnectorTarget, displayLabel: string) => {
+    if (!canAdmin || busy) return
+    const rowKey = `${target.target_kind}:${target.target_id}`
+    const startEpoch = currentSessionEpoch()
+    setUnbindingKey(rowKey)
+    setMutationError(null)
+    try {
+      const res = await apiMutate<unknown>(
+        'POST',
+        `/api/v1/gate/connector/unbind?name=${encodeURIComponent(DISCORD_CONNECTOR_ID)}`,
+        unbindRequestBody(target),
+      )
+      if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
+      if (!res.ok) {
+        setMutationError(`Discord 연결 해제 실패: ${res.error.message}`)
+        return
+      }
+      pushShellToast(`Discord ${displayLabel} 연결을 해제했습니다.`, 'success')
+      onMutated()
+    } finally {
+      if (mountedRef.current && isEpochCurrent(startEpoch)) {
+        setUnbindingKey(null)
+      }
+    }
+  }
+
+  const resolveAnyTargetName = (id: string): string | undefined => {
+    const ch = channelNameById.get(id)
+    if (ch) return formatResolvedTargetName('channel', ch)
+    return serverNameById.get(id)
+  }
+
+  return html`
+    <div
+      data-testid="discord-connector-section"
+      style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)', minWidth: 0 }}
+    >
+      <!-- Step 1: Discord Connection Status -->
+      <div className="conn-block" data-testid="discord-step-status">
+        <div className="conn-block-title">
+          <div className="kp-pill-row">
+            <h3>1. Discord 연결 상태</h3>
+            <span className="kp-pill" data-tone=${gatewayBadge.tone} data-testid="discord-gateway-pill">
+              ${gatewayBadge.label}
+            </span>
+            ${directoryBadge && html`
+              <span className="kp-pill" data-tone=${directoryBadge.tone} data-testid="discord-directory-pill">
+                ${directoryBadge.label}
+              </span>
+            `}
+            ${gateway && !gateway.bot_token_present && gateway.gateway_state !== 'disconnected' && html`
+              <span className="kp-pill" data-tone="bad">봇 토큰 미설정</span>
+            `}
+          </div>
+        </div>
+
+        <p className="conn-desc">
+          Discord 봇이 초대된 서버와 채널 목록을 자동으로 읽어옵니다. 긴 숫자 ID를 외우지 않고 이름으로 검색해 Keeper를 연결할 수 있어요.
+        </p>
+
+        ${row.error.trim() !== '' && html`
+          <div role="alert" className="ap-error" data-testid="discord-status-error">
+            ${row.error}
+          </div>
+        `}
+
+        ${directoryAlerts.map((item) => html`
+          <div key=${item.key} role="alert" className="ap-error sev-warn" data-testid="discord-directory-warning">
+            ${item.text}
+          </div>
+        `)}
+
+        <details className="ap-disclosure" data-testid="discord-setup-checklist">
+          <summary className="ap-disclosure-trigger">
+            <span>Discord 봇이 안 보이나요? 초대·권한 체크리스트</span>
+            <span className="conn-muted" aria-hidden="true">펼치기 ▾</span>
+          </summary>
+          <div className="ap-disclosure-body">
+            <ol className="conn-step-list">
+              <li>
+                Discord Developer Portal → Bot → <strong>Message Content Intent</strong>를 켜야 메시지 본문을 읽을 수 있습니다.
+              </li>
+              <li>
+                봇 초대 시 필수 권한을 부여하세요: <strong>Read Messages/View Channels</strong>(채널 보기), <strong>Send Messages</strong>(메시지 보내기), <strong>Send Messages in Threads</strong>(스레드 답장), <strong>Read Message History</strong>(메시지 기록 읽기).
+              </li>
+              <li>
+                비공개(Private) 채널은 채널 설정 → 권한·멤버에서 봇을 직접 멤버로 초대해야 목록에 표시되고 대화를 받을 수 있습니다.
+              </li>
+            </ol>
+          </div>
+        </details>
+      </div>
+
+      <!-- Step 2: Default Trigger Policy Editor -->
+      <${ConnectorPolicyEditor}
+        connector="discord"
+        currentPolicy=${gateway?.trigger_policy ?? 'mention_or_thread'}
+        canAdmin=${canAdmin}
+        onSaved=${onMutated}
+      />
+
+      <!-- Step 3: Per-Channel / Per-Server Keeper Bindings -->
+      <div className="conn-block" data-testid="discord-step-bindings">
+        <div className="conn-block-title">
+          <h3>3. 채널 · 서버별 Keeper 연결</h3>
+          <div className="ap-seg" role="radiogroup" aria-label="Discord 연결 보기">
+            <button
+              type="button"
+              role="radio"
+              className="ap-seg-btn"
+              data-testid="discord-subtab-bindings"
+              aria-checked=${subTab === 'bindings'}
+              onClick=${() => setSubTab('bindings')}
+            >
+              연결 목록 (${targets.length})
+            </button>
+            <button
+              type="button"
+              role="radio"
+              className="ap-seg-btn"
+              data-testid="discord-subtab-audit"
+              aria-checked=${subTab === 'audit'}
+              onClick=${() => setSubTab('audit')}
+            >
+              최근 변경 기록
+            </button>
+          </div>
+        </div>
+
+        ${subTab === 'bindings' && html`
+          ${mutationError !== null && html`
+            <div role="alert" className="ap-error" data-testid="discord-mutation-error">
+              ${mutationError}
+            </div>
+          `}
+
+          ${row.bindings.kind === 'unreadable' && html`
+            <div role="alert" className="ap-error" data-testid="discord-store-error">
+              바인딩 저장소를 읽지 못했습니다: ${row.bindings.error}
+            </div>
+          `}
+
+          ${row.bindings.kind === 'read' && targets.length === 0 && html`
+            <div className="conn-muted" data-testid="discord-bindings-empty">
+              ${canAdmin
+                ? '아직 연결된 Discord 채널이나 서버가 없습니다. 아래에서 채널이나 서버를 골라 Keeper를 연결해 보세요.'
+                : '아직 연결된 Discord 채널이나 서버가 없습니다.'}
+            </div>
+          `}
+
+          ${targets.length > 0 && html`
+            <div className="conn-row-list" data-testid="discord-targets-list">
+              ${targets.map((target) => {
+                const rowKey = `${target.target_kind}:${target.target_id}`
+                const resolvedRaw = target.target_kind === 'server'
+                  ? serverNameById.get(target.target_id)
+                  : channelNameById.get(target.target_id)
+                const displayName = resolvedRaw
+                  ? formatResolvedTargetName(target.target_kind, resolvedRaw)
+                  : `${scopeWordKo(target.target_kind)} ${target.target_id}`
+                const stanceInfo = DISCORD_STANCE_META[target.unmentioned]
+                const triggerLabel = target.trigger
+                  ? triggerPolicyLabelKo(target.trigger)
+                  : '위 기본 설정 따름'
+                const isUnbinding = unbindingKey === rowKey
+                return html`
+                  <div key=${rowKey} className="conn-row" data-testid="discord-target-row">
+                    <div className="conn-row-main">
+                      <div className="conn-row-head">
+                        ${target.target_kind === 'server' && html`
+                          <span className="kp-pill">서버 전체</span>
+                        `}
+                        ${resolvedRaw
+                          ? html`<strong>${displayName}</strong><span className="conn-muted mono">${target.target_id}</span>`
+                          : html`<strong className="mono">${displayName}</strong>`}
+                        <span>→ <strong>${target.keeper_name}</strong></span>
+                        <span className="kp-pill" data-tone=${stanceInfo.tone}>
+                          ${stanceInfo.rowPillLabel}
+                        </span>
+                      </div>
+                      <span className="conn-muted">응답 조건: ${triggerLabel}</span>
+                    </div>
+                    ${canAdmin && html`
+                      <div className="conn-row-actions">
+                        <button
+                          type="button"
+                          className="btn-danger btn-sm"
+                          data-testid="discord-unbind-btn"
+                          aria-label=${`${displayName} (${target.keeper_name}) 연결 해제`}
+                          disabled=${busy}
+                          onClick=${() => void handleUnbind(target, displayName)}
+                        >
+                          ${isUnbinding ? '해제 중…' : '연결 해제'}
+                        </button>
+                      </div>
+                    `}
+                  </div>
+                `
+              })}
+            </div>
+          `}
+
+          ${canAdmin && html`
+            <div className="policy-split">
+              <form
+                className="conn-form"
+                data-testid="discord-bind-form"
+                onSubmit=${(ev: SyntheticEvent) => void handleBindSubmit(ev)}
+              >
+                <strong style=${{ fontSize: 'var(--fs-12)' }}>+ Discord 채널 · 서버 연결 추가</strong>
+
+                <div className="conn-field">
+                  <label htmlFor="discord-scope-select">연결 범위</label>
+                  <select
+                    id="discord-scope-select"
+                    className="ap-select"
+                    aria-label="연결 범위"
+                    data-testid="discord-scope-select"
+                    value=${targetKind}
+                    disabled=${busy}
+                    onChange=${(e: SyntheticEvent) =>
+                      handleScopeChange((e.currentTarget as HTMLSelectElement).value)
+                    }
+                  >
+                    ${DISCORD_SCOPE_OPTIONS.map((opt) => html`
+                      <option key=${opt.value} value=${opt.value}>${opt.label}</option>
+                    `)}
+                  </select>
+                </div>
+
+                <div className="conn-field">
+                  <div className="wka-h">
+                    <label htmlFor=${manualMode ? 'discord-target-id-input' : 'discord-target-select'}>
+                      ${scopeWord} 선택
+                    </label>
+                    <button
+                      type="button"
+                      className="btn-ghost btn-sm"
+                      data-testid="discord-manual-toggle"
+                      disabled=${busy}
+                      onClick=${() => {
+                        setManualMode((prev) => !prev)
+                        setMutationError(null)
+                      }}
+                    >
+                      ${manualMode ? '목록에서 검색' : 'ID 직접 입력'}
+                    </button>
+                  </div>
+
+                  ${manualMode
+                    ? html`
+                        <input
+                          id="discord-target-id-input"
+                          type="text"
+                          className="ap-input mono"
+                          aria-label=${`${scopeWord} ID 직접 입력`}
+                          data-testid="discord-target-id-input"
+                          placeholder=${targetKind === 'server' ? 'Discord 서버(Guild) 숫자 ID' : 'Discord 채널 숫자 ID'}
+                          value=${targetId}
+                          disabled=${busy}
+                          onChange=${(e: SyntheticEvent) =>
+                            setTargetId((e.currentTarget as HTMLInputElement).value)
+                          }
+                        />
+                        <small>Discord 개발자 모드를 켜고 ${scopeWord} 우클릭 → ID 복사로 확인할 수 있어요.</small>
+                      `
+                    : html`
+                        <input
+                          type="search"
+                          className="ap-input"
+                          aria-label="채널/서버 이름 검색"
+                          data-testid="discord-target-search"
+                          placeholder="채널/서버 이름 검색…"
+                          value=${searchQuery}
+                          disabled=${busy}
+                          onChange=${(e: SyntheticEvent) =>
+                            setSearchQuery((e.currentTarget as HTMLInputElement).value)
+                          }
+                        />
+                        <select
+                          id="discord-target-select"
+                          className="ap-select"
+                          aria-label=${`${scopeWord} 목록`}
+                          data-testid="discord-target-select"
+                          value=${selectedInFiltered ? trimmedTargetId : ''}
+                          disabled=${busy}
+                          onChange=${(e: SyntheticEvent) =>
+                            setTargetId((e.currentTarget as HTMLSelectElement).value)
+                          }
+                        >
+                          <option value="">
+                            ${pickerPlaceholderLabel(scopeWord, filteredMappings.length, searchQuery)}
+                          </option>
+                          ${filteredMappings.map((item) => html`
+                            <option key=${item.id} value=${item.id}>
+                              ${item.name} (${item.id})
+                            </option>
+                          `)}
+                        </select>
+
+                        ${trimmedTargetId !== '' && !selectedInFiltered && html`
+                          <span className="conn-muted mono" data-testid="discord-selected-hidden-note">
+                            선택된 대상: ${selectedHiddenLabel}
+                          </span>
+                        `}
+
+                        ${activeDirectory.status === 'loading' && html`
+                          <span role="status" className="conn-muted">${scopeWord} 목록을 불러오는 중…</span>
+                        `}
+
+                        ${activeDirectory.hasMore && html`
+                          <div>
+                            <button
+                              type="button"
+                              className="btn-ghost btn-sm"
+                              data-testid="discord-dir-load-more"
+                              disabled=${busy || activeDirectory.status === 'loading'}
+                              onClick=${activeDirectory.loadMore}
+                            >
+                              더 불러오기
+                            </button>
+                          </div>
+                        `}
+
+                        ${activeDirectory.status === 'ready' && activeDirectory.mappings.length === 0 && html`
+                          <span className="conn-muted">
+                            읽어온 ${scopeWord} 목록이 없습니다. [ID 직접 입력]으로 숫자 ID를 입력할 수 있어요.
+                          </span>
+                        `}
+
+                        ${activeDirectory.status === 'error' && html`
+                          <div role="alert" className="ap-error">
+                            ${scopeWord} 목록을 불러오지 못했습니다: ${activeDirectory.error ?? '알 수 없는 오류'}
+                          </div>
+                          <div>
+                            <button
+                              type="button"
+                              className="btn-ghost btn-sm"
+                              data-testid="discord-dir-reload"
+                              disabled=${busy}
+                              onClick=${activeDirectory.reload}
+                            >
+                              다시 불러오기
+                            </button>
+                          </div>
+                        `}
+                      `}
+                </div>
+
+                <div className="conn-field">
+                  <div className="wka-h">
+                    <label htmlFor="discord-keeper-field">담당 Keeper</label>
+                    ${availableKeepers.length > 0 && html`
+                      <button
+                        type="button"
+                        className="btn-ghost btn-sm"
+                        data-testid="discord-keeper-custom-toggle"
+                        disabled=${busy}
+                        onClick=${() => setCustomKeeper((prev) => !prev)}
+                      >
+                        ${customKeeper ? '목록에서 선택' : '직접 입력'}
+                      </button>
+                    `}
+                  </div>
+                  ${availableKeepers.length > 0 && !customKeeper
+                    ? html`
+                        <select
+                          id="discord-keeper-field"
+                          className="ap-select"
+                          aria-label="담당 Keeper"
+                          data-testid="discord-keeper-select"
+                          value=${availableKeepers.includes(keeperName) ? keeperName : ''}
+                          disabled=${busy}
+                          onChange=${(e: SyntheticEvent) =>
+                            setKeeperName((e.currentTarget as HTMLSelectElement).value)
+                          }
+                        >
+                          <option value="">Keeper 선택…</option>
+                          ${availableKeepers.map((name) => html`
+                            <option key=${name} value=${name}>${name}</option>
+                          `)}
+                        </select>
+                      `
+                    : html`
+                        <input
+                          id="discord-keeper-field"
+                          type="text"
+                          className="ap-input"
+                          aria-label="담당 Keeper"
+                          data-testid="discord-keeper-input"
+                          placeholder="Keeper 이름 입력"
+                          value=${keeperName}
+                          disabled=${busy}
+                          onChange=${(e: SyntheticEvent) =>
+                            setKeeperName((e.currentTarget as HTMLInputElement).value)
+                          }
+                        />
+                      `}
+                </div>
+
+                <div className="conn-field">
+                  <label htmlFor="discord-stance-select">멘션 없이 올라온 글 처리</label>
+                  <select
+                    id="discord-stance-select"
+                    className="ap-select"
+                    aria-label="멘션 없이 올라온 글 처리"
+                    data-testid="discord-stance-select"
+                    value=${unmentioned}
+                    disabled=${busy}
+                    onChange=${(e: SyntheticEvent) => {
+                      const next = parseUnmentioned((e.currentTarget as HTMLSelectElement).value)
+                      if (next !== null) setUnmentioned(next)
+                    }}
+                  >
+                    ${DISCORD_STANCE_ORDER.map((stance) => html`
+                      <option key=${stance} value=${stance}>
+                        ${DISCORD_STANCE_META[stance].formLabel}
+                      </option>
+                    `)}
+                  </select>
+                </div>
+
+                <div className="conn-field">
+                  <label htmlFor="discord-trigger-select">응답 조건 (선택)</label>
+                  <select
+                    id="discord-trigger-select"
+                    className="ap-select"
+                    aria-label="응답 조건 (선택)"
+                    data-testid="discord-trigger-select"
+                    value=${trigger}
+                    disabled=${busy}
+                    onChange=${(e: SyntheticEvent) => {
+                      const next = parseTriggerChoice((e.currentTarget as HTMLSelectElement).value)
+                      if (next !== null) {
+                        setTrigger(next)
+                        if (next !== 'user_only') setTriggerUserId('')
+                      }
+                    }}
+                  >
+                    ${DISCORD_TRIGGER_OVERRIDE_OPTIONS.map((opt) => html`
+                      <option key=${opt.value} value=${opt.value}>${opt.label}</option>
+                    `)}
+                  </select>
+                </div>
+
+                ${trigger === 'user_only' && html`
+                  <div className="conn-field">
+                    <label htmlFor="discord-trigger-user-id">지정 Discord 사용자 ID</label>
+                    <input
+                      id="discord-trigger-user-id"
+                      type="text"
+                      className="ap-input mono"
+                      aria-label="지정 Discord 사용자 ID"
+                      data-testid="discord-trigger-user-id"
+                      placeholder="Discord 숫자 사용자 ID"
+                      value=${triggerUserId}
+                      disabled=${busy}
+                      onChange=${(e: SyntheticEvent) =>
+                        setTriggerUserId((e.currentTarget as HTMLInputElement).value)
+                      }
+                    />
+                  </div>
+                `}
+
+                <div style=${{ display: 'flex', justifyContent: 'flex-end' }}>
+                  <button
+                    type="submit"
+                    className="btn-primary btn-sm"
+                    data-testid="discord-bind-submit"
+                    disabled=${!canSubmit}
+                  >
+                    ${submitting ? '연결 추가 중…' : '연결 추가'}
+                  </button>
+                </div>
+              </form>
+
+              <${DiscordStancePreview} stance=${unmentioned} />
+            </div>
+          `}
+        `}
+
+        ${subTab === 'audit' && renderAuditList(audit, resolveAnyTargetName)}
+      </div>
+    </div>
+  `
+}

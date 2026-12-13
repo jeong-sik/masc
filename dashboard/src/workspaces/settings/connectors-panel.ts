@@ -23,12 +23,12 @@ import { html } from '../../lib/html'
 import { focusNavigationControl } from '../../lib/keyboard'
 import { ROUTE, settingsConnectorsPath } from '../../routes/paths'
 import { useStreamRefresh } from '../provider-credentials/stream-refresh'
+import { DiscordConnectorSection } from './connector-discord-section'
+import { SimpleConnectorSection } from './connector-simple-section'
 import { SlackConnectorSection } from './connector-slack-section'
 import {
   fetchGateConnectorsApi,
   fetchKeeperRosterNamesApi,
-  isKnownTriggerPolicy,
-  triggerPolicyLabelKo,
   type ConnectorSectionProps,
 } from './connectors-shared'
 import './connectors-panel.css'
@@ -161,67 +161,19 @@ function summarizeConnectorTile(id: string, row: GateConnectorRow | null): Conne
   return { id, displayName, tone, meta, row }
 }
 
-function ConnectorSummaryFallback({
-  row,
-  preselectedKeeper,
-}: ConnectorSectionProps): ReactElement {
-  const triggerRaw = row.gateway?.trigger_policy ?? null
-  const triggerKnown = triggerRaw !== null && isKnownTriggerPolicy(triggerRaw)
-  const keeperApps = row.gateway?.slackApps?.apps.filter((app) => app.kind === 'keeper') ?? []
-  const bindingCount = row.targets !== null
-    ? row.targets.length
-    : row.bindings.kind === 'read'
-      ? row.bindings.rows.length
-      : 0
-  const dmCount = row.directMessages?.rows.kind === 'read' ? row.directMessages.rows.rows.length : 0
-
-  return html`
-    <div className="conn-block">
-      <div className="conn-block-title">
-          <div className="kp-pill-row">
-            <h3>${row.display_name} 연결 상태</h3>
-            <span className="kp-pill" data-tone=${row.connected ? 'ok' : row.error ? 'warn' : 'default'}>
-              ${row.connected ? '연결됨' : row.status}
-            </span>
-            ${triggerRaw !== null && html`
-              <span className="kp-pill" data-tone=${triggerKnown ? 'info' : 'warn'}>
-                응답 조건: ${triggerPolicyLabelKo(triggerRaw)}
-              </span>
-            `}
-          </div>
-          ${preselectedKeeper && html`
-            <span className="kp-pill" data-tone="brass">선택된 Keeper: ${preselectedKeeper}</span>
-          `}
-        </div>
-        ${triggerRaw !== null && !triggerKnown && html`
-          <p className="conn-muted">
-            서버에 알 수 없는 응답 정책(<code className="mono">${triggerRaw}</code>)이 저장되어 있습니다.
-          </p>
-        `}
-        ${row.error && html`
-          <div className="ap-error" role="alert">${row.error}</div>
-        `}
-        <p className="conn-desc">
-          ${keeperApps.length > 0
-            ? `전용 봇 ${keeperApps.length}개 · 채널/DM 연결 ${bindingCount + dmCount}개가 등록되어 있습니다.`
-            : bindingCount + dmCount > 0
-              ? `현재 연결된 대상이 ${bindingCount + dmCount}개 있습니다.`
-              : '아직 연결된 채팅방이나 Keeper가 없습니다.'}
-        </p>
-      ${row.bindings.kind === 'unreadable' && html`
-        <div className="ap-error" role="alert">
-          바인딩 저장소를 읽지 못했습니다: ${row.bindings.error}
-        </div>
-      `}
-    </div>
-  `
-}
-
 function renderConnectorDetail(sectionProps: ConnectorSectionProps): ReactElement {
-  const body =
-    sectionProps.row.connector_id === 'slack'
-      ? html`<${SlackConnectorSection} ...${sectionProps} />`
-      : html`<${ConnectorSummaryFallback} ...${sectionProps} />`
+  let body: ReactElement
+  switch (sectionProps.row.connector_id) {
+    case 'slack':
+      body = html`<${SlackConnectorSection} ...${sectionProps} />`
+      break
+    case 'discord':
+      body = html`<${DiscordConnectorSection} ...${sectionProps} />`
+      break
+    default:
+      body = html`<${SimpleConnectorSection} ...${sectionProps} />`
+      break
+  }
   return html`
     <div className="conn-detail-stack" data-testid=${`connector-detail-${sectionProps.row.connector_id}`}>
       ${body}

@@ -234,6 +234,35 @@ class RadioRealtimeOpsTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.air.realtime_status()["channels"]["main"]["idle_seconds"], 0)
         self.assertFalse(self.store.open_standby_offers(channel="main"))
 
+    async def test_onair_cable_targets_only_the_presenter_and_guest_with_live_work(self):
+        self.air.wired_outputs = {
+            "return-host-a", "mic-host-a", "mic-host-b", "return-guest-c", "panel-guest-c",
+            "desk-news-ed", "requests",
+        }
+        await self.air.tick()
+        signals = self.store.due_signals(self.clock(), limit=50)
+        starts = {row["binding"] for row in signals if row["kind"] == SignalKind.SHIFT_START}
+        self.assertEqual(starts, {"return-host-a", "mic-host-b"})
+        self.assertFalse(any(row["binding"].startswith("return-") for row in signals
+                             if row["kind"] == SignalKind.BREAK_DUE))
+        asked = await self._keeper("host-a", "radio_speak", {
+            "channel": "main", "text": "Your thoughts?", "consent": True,
+            "ask_guest": "guest-c", "question": "What stood out?",
+        })
+        self.assertFalse(asked.get("isError"), asked)
+        await self.air.tick()
+        invitations = [row for row in self.store.due_signals(self.clock(), limit=50)
+                       if row["kind"] == SignalKind.PANEL_ASK]
+        self.assertEqual([row["binding"] for row in invitations], ["return-guest-c"])
+        reply = await self._keeper("guest-c", "radio_panel_reply", {
+            "ask_id": asked["structuredContent"]["panel_ask"]["ask_id"],
+            "decision": "decline", "reason": "Unavailable",
+        })
+        self.assertFalse(reply.get("isError"), reply)
+        replies = [row for row in self.store.due_signals(self.clock(), limit=50)
+                   if row["kind"] == SignalKind.PANEL_REPLY]
+        self.assertEqual([row["binding"] for row in replies], ["return-host-a"])
+
     async def test_panel_timeout_gives_the_presenter_the_full_relief_window(self):
         asked = await self._keeper("host-a", "radio_speak", {
             "channel": "main", "text": "Your thoughts?", "consent": True,

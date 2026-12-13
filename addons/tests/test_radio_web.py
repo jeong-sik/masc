@@ -285,6 +285,36 @@ class InstallerAndCliTests(unittest.TestCase):
                     self.assertEqual(options.dialogue_model, model)
                     self.assertTrue(options.dialogue_chime)
 
+    def test_installer_opts_in_to_one_return_output_per_participant(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "ws"
+            root.mkdir(mode=0o700)
+            (root / ".masc").mkdir(mode=0o700)
+            home = Path(tmp) / "data"
+            home.mkdir(mode=0o700)
+            station = home / "station.toml"
+            station.write_text(SAMPLE_STATION_TOML, encoding="utf-8")
+            station.chmod(0o600)
+            normal = self.installer.install_radio(self._base_args(root, home))
+            self.assertFalse(any(b.startswith("return-") for b in normal["webhooks"]))
+            plan = self.installer.install_radio(self._base_args(root, home, steer=True, dry_run=True))
+            active = self.installer.install_radio(self._base_args(root, home, steer=True, publish=plan["publish_id"]))
+            self.assertEqual(active["declaration_path"], normal["declaration_path"])
+            doc = tomllib.loads(Path(active["patch_path"]).read_text())
+            manifest = tomllib.loads(Path(active["manifest_path"]).read_text())
+            cues = [c for c in doc["cables"] if c["wake"] == "steer"]
+            people = ["host-a", "host-b", "guest-c"]
+            self.assertCountEqual([c["id"] for c in cues], ["return-" + h for h in people])
+            for cue in cues:
+                self.assertIn(cue["id"], active["webhooks"])
+                self.assertIn(cue["id"], manifest["world"]["outputs"])
+                self.assertEqual(cue["to"], f"keeper:{cue['id'][7:]}.in.inbox")
+            self.assertTrue(all(c["wake"] == "now" for c in doc["cables"]
+                                if c["id"].startswith(("panel-", "mic-"))))
+            back = self.installer.install_radio(self._base_args(root, home, dry_run=True))
+            restored = self.installer.install_radio(self._base_args(root, home, publish=back["publish_id"]))
+            self.assertEqual(normal["digest"], restored["digest"])
+
     def test_installer_preserves_venv_symlink_handles_dotted_names_and_clean_dry_run(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "ws"

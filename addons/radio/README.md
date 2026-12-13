@@ -315,6 +315,26 @@ renders it once on worker startup. There are no additional API calls.
 If rendering or publishing fails, the normal queue and invitation stay
 in effect. Omitting the flag on reinstall disables the chime.
 
+### Live return cues
+
+After upgrading the server and all readers to support [Patchbay steer](../../docs/guides/PATCHBAY-WAKE-MODEL-CORRESPONDENCE.md#active-turn-notification),
+add `--steer` to the station installation command. The installer creates one
+`return-…` output for each participating host or panelist in the same add-on,
+even if they cover several channels. It never changes the default wake policy
+for the entire Keeper. Without this flag the original wiring remains in use.
+
+Shift boundaries, preparing a break, a missing reply and active panel
+questions or answers can reach the current turn at its next tool boundary.
+A signal is a prompt to check `radio_status` and `radio_inbox` again. Speaker,
+shift, current track and question can change while a turn is occupied. The
+same request remains in the queue, so avoid repeating an answer. An invitation,
+an offer of relief, an idle notice, news or a listener request follows the
+ordinary route. A cue does not imply an appearance or a response.
+
+To retire the feature, change the return cables to `wake = "now"` and allow
+pending webhooks and Keeper receipts to drain before reinstalling without
+`--steer`. Reinstall the wiring after adding new presenters.
+
 Inspect the shipped Patchbay preset template (`11 · 방송국 운영`) with this command.
 
 ```bash

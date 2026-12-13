@@ -300,4 +300,187 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     })
     expect(requestedUrls).toContain('/api/v1/lane-addons/package-catalog')
   })
+
+  it('renders all 9 socket/hardware/audio signal triggers in Patchbay drawer, adds a UDP jack, and pokes a ready binding', async () => {
+    const signalDecl: WebhookDeclarationInventory = {
+      ...multiPortWebhookDecl,
+      installationId: 'signal-hub',
+      packageId: 'signal-triggers',
+      fileName: 'signal-hub.toml',
+      sourcePath: '/cfg/lane-addons/signal-hub.toml',
+      bindings: [
+        {
+          id: 'audio-freq',
+          identity: { kind: 'installation' },
+          direction: 'inbound',
+          port: 'audio_freq',
+          destination: null,
+          endpointPath: '/api/v1/lane-webhooks/signal-hub/audio-freq',
+          patchbayJack: 'addon:ops/signal-hub.out.audio_freq',
+          protocol: 'masc_v1',
+          secretName: 'audio_freq_key',
+          timestampToleranceSeconds: null,
+          credentialStatus: 'ready',
+          canProvision: true,
+        },
+      ],
+    }
+
+    const editCalls: Record<string, unknown>[] = []
+    const pokeCalls: Record<string, unknown>[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.startsWith('/api/v1/lane-addons/declaration?source_path=')) {
+        return jsonResponse({
+          file_name: 'signal-hub.toml',
+          source_path: '/cfg/lane-addons/signal-hub.toml',
+          source_text: 'id = "signal-hub"\nrun_id = "ops"\noperator_authority = true\n',
+          source_revision: 'a'.repeat(64),
+          installation_id: 'signal-hub',
+          enabled: true,
+          run_id: 'ops',
+          binding: { sources: [] },
+          webhook_ports: [{ id: 'audio-freq', direction: 'inbound', port: 'audio_freq' }],
+          validation: { valid: true, messages: [] },
+        })
+      }
+      if (url === '/api/v1/lane-addons/declaration/edit' && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>
+        editCalls.push(body)
+        return jsonResponse({ source_text: `${String(body.source_text)}\n[webhooks.udp-in]\n` })
+      }
+      if (url === '/api/v1/lane-addons/declaration' && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>
+        return jsonResponse({
+          document: {
+            file_name: 'signal-hub.toml',
+            source_path: '/cfg/lane-addons/signal-hub.toml',
+            source_text: String(body.source_text),
+            source_revision: 'b'.repeat(64),
+            installation_id: 'signal-hub',
+            enabled: true,
+            run_id: 'ops',
+            binding: { sources: [] },
+            webhook_ports: [
+              { id: 'audio-freq', direction: 'inbound', port: 'audio_freq' },
+              { id: 'udp-in', direction: 'inbound', port: 'udp' },
+            ],
+            validation: { valid: true, messages: [] },
+          },
+          write: { state: 'saved', durability: 'durable', detail: null },
+        })
+      }
+      if (url === '/api/v1/lane-addons/webhook-poke' && init?.method === 'POST') {
+        pokeCalls.push(JSON.parse(String(init.body)) as Record<string, unknown>)
+        return jsonResponse({ event_id: 'evt-sig-1', delivery_id: 'poke-sig-1', state: 'retained' }, 202)
+      }
+      return jsonResponse({}, 404)
+    }) as typeof fetch
+
+    const onRefresh = vi.fn()
+    const view = render(html`
+      <${PatchbayWebhooksDrawer}
+        open=${true}
+        declarations=${[signalDecl]}
+        loading=${false}
+        error=${null}
+        selectedInstallationId="signal-hub"
+        onSelectInstallation=${vi.fn()}
+        onClose=${vi.fn()}
+        onRefreshAll=${onRefresh}
+      />
+    `)
+
+    await act(async () => {
+      fireEvent.click(view.getByTestId('pb-wh-mode-signals'))
+    })
+
+    expect(view.getByTestId('pb-signal-triggers-hub')).not.toBeNull()
+    for (const kind of ['udp', 'osc', 'tcp', 'unix', 'audio_freq', 'bluetooth', 'thunderbolt_usb', 'fs_watch', 'call_poke']) {
+      expect(view.getByTestId(`pb-sig-card-${kind}`)).not.toBeNull()
+    }
+
+    // Wait for initial declaration load to clear lockedReason.
+    await vi.waitFor(() => {
+      expect((view.getByTestId('pb-sig-add-udp') as HTMLButtonElement).disabled).toBe(false)
+    })
+
+    // Add UDP Patchbay jack in 1 click.
+    await act(async () => {
+      fireEvent.click(view.getByTestId('pb-sig-add-udp'))
+    })
+    expect(editCalls).toHaveLength(1)
+    expect((editCalls[0]?.change as Record<string, unknown>)?.webhook_id).toBe('udp-in')
+
+    // Poke the already-ready audio_freq binding directly from its signal card.
+    await act(async () => {
+      fireEvent.click(view.getByTestId('pb-sig-poke-audio_freq'))
+    })
+    expect(pokeCalls).toHaveLength(1)
+    expect(pokeCalls[0]?.installation_id).toBe('signal-hub')
+    expect(pokeCalls[0]?.binding_id).toBe('audio-freq')
+    expect((pokeCalls[0]?.payload as Record<string, unknown>)?.trigger_kind).toBe('audio_freq')
+    expect(onRefresh.mock.calls.length).toBeGreaterThanOrEqual(2)
+  })
+
+  it('resets createManifest when switching tabs or closing the create form', async () => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url === '/api/v1/lane-addons/package-catalog') {
+        return jsonResponse({
+          entries: [
+            { kind: 'package', id: 'webhook', manifest_path: '/auto/packages/webhook-0.1.0/lane.toml' },
+            { kind: 'package', id: 'signal-triggers', manifest_path: '/auto/packages/signal-triggers-0.1.0/lane.toml' },
+          ],
+        })
+      }
+      return jsonResponse({}, 404)
+    }) as typeof fetch
+
+    const view = render(html`
+      <${PatchbayWebhooksDrawer}
+        open=${true}
+        declarations=${[]}
+        loading=${false}
+        error=${null}
+        selectedInstallationId=${null}
+        onSelectInstallation=${vi.fn()}
+        onClose=${vi.fn()}
+        onRefreshAll=${vi.fn()}
+      />
+    `)
+
+    // Open on webhooks tab -> discovers webhook manifest.
+    await act(async () => {
+      fireEvent.click(view.getByTestId('pb-wh-create-open'))
+    })
+    await vi.waitFor(() => {
+      const manifestInput = view.getByTestId('pb-wh-create-form').querySelectorAll('input')[2] as HTMLInputElement
+      expect(manifestInput.value).toBe('/auto/packages/webhook-0.1.0/lane.toml')
+    })
+
+    // Switch to signals tab while form is open -> resets and discovers signal-triggers manifest.
+    await act(async () => {
+      fireEvent.click(view.getByTestId('pb-wh-mode-signals'))
+    })
+    await vi.waitFor(() => {
+      const manifestInput = view.getByTestId('pb-wh-create-form').querySelectorAll('input')[2] as HTMLInputElement
+      expect(manifestInput.value).toBe('/auto/packages/signal-triggers-0.1.0/lane.toml')
+    })
+
+    // Close form, switch back to webhooks, reopen -> discovers webhook manifest again (no stale signal-triggers).
+    await act(async () => {
+      fireEvent.click(view.getByTestId('pb-wh-create-open'))
+    })
+    await act(async () => {
+      fireEvent.click(view.getByTestId('pb-wh-mode-webhooks'))
+    })
+    await act(async () => {
+      fireEvent.click(view.getByTestId('pb-wh-create-open'))
+    })
+    await vi.waitFor(() => {
+      const manifestInput = view.getByTestId('pb-wh-create-form').querySelectorAll('input')[2] as HTMLInputElement
+      expect(manifestInput.value).toBe('/auto/packages/webhook-0.1.0/lane.toml')
+    })
+  })
 })

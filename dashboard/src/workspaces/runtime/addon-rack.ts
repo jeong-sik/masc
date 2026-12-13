@@ -22,6 +22,7 @@
 import { err, ok, type Result } from '../../lib/result'
 import { describeWireType, isJsonRecord } from '../../lib/wire-decode'
 import { configurationView, type DeclarationLine, type RefusedFileLine } from './addon-configuration'
+import { isDynamicWebhookPackage } from './addon-webhooks'
 import type { LaneAddonApplication, LaneAddonAskRow, LaneAddonDeclaration, LaneAddonInstanceRow, LaneAddonsPayload } from './types'
 
 /** Mirrors `Lane_addon_sources.kind_to_string`. */
@@ -443,7 +444,9 @@ function moduleOf(
     pastRecords: installationId === null
       ? 0
       : instances.filter((instance) => !isLive(instance) && configurationOf(instance)?.id === installationId).length,
-    isWebhookPackage: declaration?.package?.id === 'webhook' || record?.addon_id === 'webhook' || record?.package?.id === 'webhook',
+    isWebhookPackage: (declaration?.package?.id !== undefined && isDynamicWebhookPackage(declaration.package.id))
+      || (record?.addon_id !== undefined && isDynamicWebhookPackage(record.addon_id))
+      || (record?.package?.id !== undefined && isDynamicWebhookPackage(record.package.id)),
     webhookOutputs: declaration?.webhook_outputs ?? [],
     webhookActions: declaration?.webhook_actions ?? [],
   }

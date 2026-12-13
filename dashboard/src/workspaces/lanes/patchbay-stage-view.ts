@@ -12,6 +12,7 @@ import { Webhook } from 'lucide-react'
 import { html } from '../../lib/html'
 import { shortJackLabel, shortPortLabel, type PatchbayPatch } from './patchbay-model'
 import {
+  isDynamicWebhookPackage,
   protocolShortLabel,
   type WebhookDeclarationInventory,
 } from '../runtime/addon-webhooks'
@@ -338,7 +339,7 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
     const others = takesSeat ? seatOccupants.filter((occupant) => occupant.address !== card.address) : []
     const reseatHere = reseating.open !== null && reseating.open.seat === card.address ? reseating.open : null
     const webhookDecl = card.kind === 'ADDON' ? (props.webhookByAddress?.get(card.address) ?? null) : null
-    const isWebhookCard = webhookDecl !== null && (webhookDecl.packageId === 'webhook' || webhookDecl.bindings.length > 0)
+    const isWebhookCard = webhookDecl !== null && (isDynamicWebhookPackage(webhookDecl.packageId) || webhookDecl.bindings.length > 0)
     const webhookUnready = webhookDecl !== null
       ? webhookDecl.bindings.filter((b) => b.credentialStatus !== 'ready').length
       : 0

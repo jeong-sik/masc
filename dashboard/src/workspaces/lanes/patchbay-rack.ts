@@ -21,6 +21,7 @@ import { html } from '../../lib/html'
 import { Webhook } from 'lucide-react'
 import {
   fetchLaneAddonWebhooks,
+  isDynamicWebhookPackage,
   protocolShortLabel,
   type WebhookBindingInventory,
   type WebhookDeclarationInventory,
@@ -928,7 +929,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
   }, [webhookDecls])
 
   const webhookSummaryStats = useMemo(() => {
-    const relevant = webhookDecls.filter((d) => d.packageId === 'webhook' || d.bindings.length > 0)
+    const relevant = webhookDecls.filter((d) => isDynamicWebhookPackage(d.packageId) || d.bindings.length > 0)
     let bindingsCount = 0
     let unreadyCount = 0
     for (const d of relevant) {
@@ -3570,8 +3571,8 @@ export function PatchbayRack(input: PatchbayRackProps) {
     const key = `addon:${addon.runId}/${addon.installationId}`
     const isExpanded = expandedStrips.has(key)
     const webhookDecl = webhookDeclByKey.get(key) ?? null
-    const isWebhookAddon = webhookDecl !== null && (webhookDecl.packageId === 'webhook' || webhookDecl.bindings.length > 0)
-    const isPureWebhook = webhookDecl?.packageId === 'webhook'
+    const isWebhookAddon = webhookDecl !== null && (isDynamicWebhookPackage(webhookDecl.packageId) || webhookDecl.bindings.length > 0)
+    const isPureWebhook = webhookDecl !== null && isDynamicWebhookPackage(webhookDecl.packageId)
     const inboundByPort = new Map<string, WebhookBindingInventory>()
     const outboundByPort = new Map<string, WebhookBindingInventory>()
     if (webhookDecl !== null) {
@@ -5753,7 +5754,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
                 }}
               >
                 <${Webhook} size=${14} aria-hidden="true" />
-                <span>Webhook</span>
+                <span>트리거 · Webhook</span>
                 ${webhookSummaryStats.bindingsCount > 0 && html`
                   <span
                     className="pb-wh-btn-count"

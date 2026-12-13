@@ -36,6 +36,10 @@ val keeper_subject : string -> (string, error) result
     immutable User_id/Keeper_id as well as the engine name. Inactive or unknown
     Keepers cannot receive or use a retained-body read grant. *)
 val resolve_inbound : config:Workspace.config -> installation_id:string -> binding_id:string -> (inbound, error) result
+val resolve_inbound_authorized : config:Workspace.config -> installation_id:string -> binding_id:string ->
+  allow_keeper:(string -> bool) -> ([ `Authorized of inbound | `Forbidden ], error) result
+(** Like [resolve_inbound], but verifies [allow_keeper] for personal [Keeper]
+    connections before reading or decoding any signing secret from disk. *)
 val resolve_outbound : config:Workspace.config -> installation_id:string -> binding_id:string -> (outbound, error) result
 val plan_outbound : config:Workspace.config -> run_id:string -> installation_id:string -> action_id:string ->
   (string Lane_addon_runtime.patchbay_executor, error) result

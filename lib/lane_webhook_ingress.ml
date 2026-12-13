@@ -119,6 +119,74 @@ let accept_http ~config ~installation_id ~binding_id ~headers ~body =
   accept_resolved_http ~allow_challenge:true ~resolve ~after_commit:(offer ~config) ~config
     ~now:(Time_compat.now ()) ~headers ~body
 
+let poke ~config ~installation_id ~binding_id ~can_trigger_keeper ~payload =
+  let* _ =
+    Lane_addon_json.canonical payload
+    |> Result.map_error (fun detail -> Invalid_payload detail)
+  in
+  let resolve () =
+    match
+      B.resolve_inbound_authorized ~config ~installation_id ~binding_id
+        ~allow_keeper:can_trigger_keeper
+    with
+    | Ok (`Authorized inbound) -> Ok inbound
+    | Ok `Forbidden -> Error Authentication_failed
+    | Error err -> Error (binding_error err)
+  in
+  let* selected = resolve () in
+  let connection = B.inbound_connection selected in
+  let base_path = config.Workspace.base_path in
+  let delivery_id = "poke:" ^ Random_id.uuid_v7 () in
+  let* wire_json =
+    match connection.protocol with
+    | Lane_webhook_config.Discord_v1 -> Error Authentication_failed
+    | Masc_v1 -> Ok (`Assoc ["delivery_id", `String delivery_id; "payload", payload])
+    | Standard_v1 | Github_v1 | Stripe_v1 | Slack_v1 | Linear_v1 | Hmac_sha256_v1 | Bearer_v1 ->
+        Ok payload
+  in
+  let body = Yojson.Safe.to_string wire_json in
+  let now = Time_compat.now () in
+  if not (String.is_valid_utf_8 body) then begin
+    record_rejection ~base_path ~connection ~now ~http_status:400
+      External_activity.Payload_invalid;
+    Error (Invalid_payload "webhook poke payload is not valid UTF-8")
+  end else
+    let* current = resolve () in
+    let* () =
+      match B.same_authority connection (B.inbound_connection current) with
+      | Ok () -> Ok ()
+      | Error err ->
+          record_rejection ~base_path ~connection ~now ~http_status:404
+            External_activity.Authority_changed;
+          Error (binding_error err)
+    in
+    let origin : S.origin = {
+      run_id = connection.run_id;
+      installation_id = connection.installation_id;
+      binding_id = connection.binding_id;
+      output_id = B.output_id selected;
+      identity = connection.identity;
+      protocol = connection.protocol;
+      principal_fingerprint = connection.principal_fingerprint;
+      authority_revision = connection.authority_revision;
+      configuration_revision = connection.configuration_revision;
+    } in
+    let* row, acceptance =
+      S.admit ~config ~origin ~observed_at:now ~delivery_id ~body
+      |> Result.map_error (function
+        | S.Conflicting_delivery ->
+            record_rejection ~base_path ~connection ~now ~http_status:409
+              External_activity.Delivery_conflict;
+            Delivery_conflict
+        | Storage_error detail ->
+            Log.Keeper.warn "webhook receipt storage failed: %s" detail;
+            Service_unavailable)
+    in
+    External_activity_capture.webhook ~base_path ~connection
+      ~key:row.event_id ~at:row.observed_at ~receipt_id:row.event_id Received;
+    offer ~config row;
+    Ok ({ event_id = row.event_id; acceptance }, delivery_id)
+
 let read_evidence ~config ~access ~event_id =
   S.evidence ~decode:Lane_webhook_wire.payload ~config ~access ~event_id
   |> Result.map (Option.map snd)

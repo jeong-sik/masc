@@ -1700,10 +1700,33 @@ let shipped_webhook_package_and_catalog () = with_directory (fun root packages _
       check bool "host process needs no image receipt" true (image=None)
   | _ -> fail "installed webhook manifest must be the one catalog package")
 
+let shipped_signal_triggers_package_and_catalog () = with_directory (fun root packages _directory ->
+  let declaration = load_in_repository ~path:(repo_file "docs/examples/lane-addons/signal-triggers.toml") |> unwrap in
+  check string "signal-triggers package identity" "signal-triggers" declaration.package.id;
+  check bool "signal-triggers is dynamic port package" true
+    (Lane_webhook_config.is_dynamic_port_package declaration.package.id);
+  check (option string) "signal-triggers send action" (Some "send") declaration.package.action_tool;
+  check (list string) "signal-triggers declares all 9 transport outputs"
+    ["audio_freq"; "bluetooth"; "call_poke"; "fs_watch"; "osc"; "tcp"; "thunderbolt_usb"; "udp"; "unix"]
+    (List.map fst declaration.package.outputs |> List.sort String.compare);
+  let folder = Filename.concat packages "signal-triggers-0.1.0" in Unix.mkdir folder 0o700;
+  let path = Filename.concat folder "lane.toml" in
+  write path (In_channel.with_open_bin (repo_file "addons/signal-triggers/lane.toml") In_channel.input_all);
+  let catalog = Lane_addon_catalog.discover ~base_path:root ~root:packages ~load_package:(fun ~path ->
+    Lane_addon_manifest.load ~path |> Result.map (fun (package:Lane_addon_types.package) ->
+      {Lane_addon_catalog.id=package.id;title=package.title;revision=package.revision;
+       description=None;ui_category=package.ui_category}) |> Result.map_error Lane_addon_manifest.error_to_string) |> unwrap in
+  match catalog.entries with
+  | [Lane_addon_catalog.Package {metadata;image;_}] ->
+      check string "installed signal-triggers folder is discoverable" "signal-triggers" metadata.id;
+      check bool "signal-triggers host process needs no image receipt" true (image=None)
+  | _ -> fail "installed signal-triggers manifest must be the one catalog package")
+
 let () = run "Lane Add-on declarative composition"
   ["configuration",
     [test_case "webhook declaration requires the plugin's actual named Patchbay jack" `Quick webhook_connections_name_real_jacks;
      test_case "webhook package installs through normal declaration and catalog" `Quick shipped_webhook_package_and_catalog;
+     test_case "signal-triggers package installs through normal declaration and catalog" `Quick shipped_signal_triggers_package_and_catalog;
      test_case "Ego installation Space is typed before publication and revisioned" `Quick ego_installation_space_is_validated_and_revisioned;
      test_case "UI category is strict metadata outside worker identity" `Quick ui_category_is_strict_display_metadata;
      test_case "exact in-flight count is read and stays outside worker identity" `Quick exact_in_flight_count_is_outside_worker_identity;

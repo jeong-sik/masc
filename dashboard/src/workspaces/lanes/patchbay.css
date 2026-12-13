@@ -3144,4 +3144,82 @@
 .pb-wh-drawer-body {
   max-height: 60dvh;
   overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+.pb-wh-mode-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1);
+}
+.pb-sig-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr));
+  gap: var(--sp-2);
+}
+.pb-sig-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-2);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-2);
+  background: var(--bg-1);
+}
+.pb-sig-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--sp-2);
+}
+.pb-sig-head h4 {
+  margin: var(--sp-1) 0 0;
+  font-size: var(--fs-13);
+  font-weight: 650;
+  color: var(--fg-1);
+}
+.pb-sig-desc {
+  margin: 0;
+  font-size: var(--fs-11);
+  color: var(--fg-2);
+  line-height: 1.45;
+}
+.pb-sig-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1);
+}
+.pb-sig-arg {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  font-size: var(--fs-11);
+  color: var(--fg-2);
+}
+.pb-sig-arg input {
+  padding: var(--sp-1) var(--sp-2);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--input-border);
+  background: var(--input-bg);
+  color: var(--fg-1);
+  font-size: var(--fs-11);
+}
+.pb-sig-cmd {
+  margin: 0;
+  padding: var(--sp-2);
+  overflow-x: auto;
+  border-radius: var(--radius-sm);
+  background: var(--bg-2);
+  font-family: var(--font-mono, monospace);
+  font-size: var(--fs-11);
+  line-height: 1.4;
+  white-space: pre;
+}
+.pb-sig-actions {
+  margin-top: auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1);
 }

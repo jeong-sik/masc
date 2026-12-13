@@ -22,6 +22,7 @@ import {
   fullEndpointUrl,
   generateWebhookKey,
   isLocalhostUrl,
+  pokeInboundWebhook,
   protocolShortLabel,
   protocolSignatureGuide,
   provisionInstallationWebhookKey,
@@ -178,10 +179,16 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
   const [keyError, setKeyError] = useState<string | null>(null)
 
   const [curlOpenId, setCurlOpenId] = useState<string | null>(null)
+  const [pokeOpenId, setPokeOpenId] = useState<string | null>(null)
+  const [pokePayloadText, setPokePayloadText] = useState('{"trigger_kind":"call_poke","message":"Patchbay 즉시 깨우기"}')
+  const [pokeBusy, setPokeBusy] = useState(false)
+  const [pokeError, setPokeError] = useState<string | null>(null)
+  const [pokeLastEventId, setPokeLastEventId] = useState<string | null>(null)
   const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null)
 
   const mountedRef = useRef(true)
   const provisionGenRef = useRef(0)
+  const pokeGenRef = useRef(0)
 
   const closeKeyDrawer = useCallback(() => {
     setKeyTargetId(null)
@@ -196,6 +203,7 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
     return () => {
       mountedRef.current = false
       provisionGenRef.current += 1
+      pokeGenRef.current += 1
     }
   }, [])
 
@@ -212,6 +220,23 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
     }
   }, [keyTargetId, inventory, closeKeyDrawer])
 
+  useEffect(() => {
+    if (pokeOpenId === null) return
+    const target = inventory?.bindings.find((b) => b.id === pokeOpenId)
+    const canPokeTarget = target !== undefined
+      && target.direction === 'inbound'
+      && target.credentialStatus === 'ready'
+      && target.canProvision
+      && inventory !== null
+      && inventory.enabled
+      && inventory.operatorAuthority
+    if (!canPokeTarget) {
+      setPokeOpenId(null)
+      setPokeError(null)
+      setPokeLastEventId(null)
+    }
+  }, [pokeOpenId, inventory])
+
   const bindings = inventory?.bindings ?? null
   const fallbackRows = bindings === null && ports !== null
     ? fallbackWebhookRows(props.installationId, props.runId, ports)
@@ -226,6 +251,43 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
     ? bindings.filter((b) => b.credentialStatus !== 'ready').length
     : 0
   const allowDynamicPorts = inventory?.allowDynamicPorts ?? false
+
+  const handlePokeBinding = async (binding: WebhookBindingInventory, event: SyntheticEvent) => {
+    event.preventDefault()
+    if (pokeBusy || keyBusy || formBusy || inventory === null || !inventory.enabled || !inventory.operatorAuthority) return
+    let parsedPayload: unknown
+    const trimmed = pokePayloadText.trim()
+    if (trimmed !== '') {
+      try {
+        parsedPayload = JSON.parse(trimmed)
+      } catch {
+        setPokeError('전송할 페이로드가 올바른 JSON 형식이 아닙니다.')
+        return
+      }
+    }
+    const startEpoch = currentSessionEpoch()
+    const gen = ++pokeGenRef.current
+    setPokeBusy(true)
+    setPokeError(null)
+    try {
+      const res = await pokeInboundWebhook({
+        installationId: inventory.installationId,
+        bindingId: binding.id,
+        payload: parsedPayload,
+      })
+      if (!mountedRef.current || pokeGenRef.current !== gen || !isEpochCurrent(startEpoch)) return
+      if (!res.ok) {
+        if (res.error.kind === 'aborted' || res.error.kind === 'epoch_stale') return
+        setPokeError(res.error.message)
+        return
+      }
+      setPokeLastEventId(res.value.eventId)
+      pushShellToast(`⚡ "${binding.id}" (out.${binding.port}) 에 즉시 신호를 쐈습니다.`, 'success')
+      props.onCredentialProvisioned()
+    } finally {
+      if (mountedRef.current && pokeGenRef.current === gen) setPokeBusy(false)
+    }
+  }
 
   const openKeyDrawer = (bindingId: string) => {
     setKeyTargetId(bindingId)
@@ -265,7 +327,7 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
 
   const handleSubmitForm = async (event: SyntheticEvent) => {
     event.preventDefault()
-    if (formBusy || keyBusy || props.lockedReason !== null || inventory === null) return
+    if (formBusy || keyBusy || pokeBusy || props.lockedReason !== null || inventory === null) return
     const parsed = validateWebhookDraft(draft, bindings ?? [], editingId)
     if (!parsed.ok) {
       setFormError(parsed.error)
@@ -292,7 +354,7 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
   }
 
   const handleRemoveBinding = async (webhookId: string) => {
-    if (formBusy || keyBusy || props.lockedReason !== null) return
+    if (formBusy || keyBusy || pokeBusy || props.lockedReason !== null) return
     setFormBusy(true)
     try {
       const saved = await props.onEditDeclaration(
@@ -304,6 +366,11 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
         setConfirmRemoveId(null)
         if (keyTargetId === webhookId) closeKeyDrawer()
         if (curlOpenId === webhookId) setCurlOpenId(null)
+        if (pokeOpenId === webhookId) {
+          setPokeOpenId(null)
+          setPokeError(null)
+          setPokeLastEventId(null)
+        }
         props.onRefreshInventory()
       }
     } finally {
@@ -312,7 +379,7 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
   }
 
   const handleEnableOperatorAuthority = async () => {
-    if (formBusy || keyBusy || props.lockedReason !== null) return
+    if (formBusy || keyBusy || pokeBusy || props.lockedReason !== null) return
     setFormBusy(true)
     try {
       const saved = await props.onEditDeclaration({ kind: 'set_operator_authority', operatorAuthority: true })
@@ -395,7 +462,7 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
               type="button"
               className="btn-ghost"
               data-testid="addon-webhook-add-btn"
-              disabled=${props.lockedReason !== null || formBusy || keyBusy || (inventory === null && formMode !== 'add')}
+              disabled=${props.lockedReason !== null || formBusy || keyBusy || pokeBusy || (inventory === null && formMode !== 'add')}
               title=${props.lockedReason ?? (inventory === null ? 'Webhook 상태를 먼저 불러와야 연결을 추가할 수 있습니다.' : undefined)}
               onClick=${() => formMode === 'add' ? closeForm() : openAddForm()}
             >${formMode === 'add' ? '추가 닫기' : '+ Webhook 연결 추가'}</button>
@@ -418,7 +485,7 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
               type="button"
               className="btn-ghost rack-wh-preset-btn"
               data-testid=${`webhook-preset-${preset.key}`}
-              disabled=${formBusy || keyBusy}
+              disabled=${formBusy || keyBusy || pokeBusy}
               onClick=${() => openAddForm(preset)}
             >+ ${preset.label}</button>
           `)}
@@ -433,7 +500,7 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
             type="button"
             className="btn-primary"
             data-testid="addon-webhook-enable-authority"
-            disabled=${props.lockedReason !== null || formBusy || keyBusy}
+            disabled=${props.lockedReason !== null || formBusy || keyBusy || pokeBusy}
             onClick=${() => void handleEnableOperatorAuthority()}
           >operator_authority 켜기</button>
         </div>
@@ -531,7 +598,7 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
                       type="button"
                       className=${binding.credentialStatus === 'ready' ? 'btn-ghost' : 'btn-primary'}
                       data-testid=${`webhook-key-btn-${binding.id}`}
-                      disabled=${keyBusy || formBusy}
+                      disabled=${keyBusy || formBusy || pokeBusy}
                       onClick=${() => keyOpen ? closeKeyDrawer() : openKeyDrawer(binding.id)}
                     >${keyOpen ? '키 입력 닫기' : binding.credentialStatus === 'ready' ? '키 교체' : '키 설정'}</button>
                   `}
@@ -542,6 +609,19 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
                       data-testid=${`webhook-curl-btn-${binding.id}`}
                       onClick=${() => setCurlOpenId((cur) => cur === binding.id ? null : binding.id)}
                     >${curlOpen ? 'curl 닫기' : 'curl 테스트'}</button>
+                  `}
+                  ${binding.direction === 'inbound' && binding.credentialStatus === 'ready' && canSaveKeyNow && html`
+                    <button
+                      type="button"
+                      className="btn-primary"
+                      data-testid=${`webhook-poke-btn-${binding.id}`}
+                      disabled=${pokeBusy || keyBusy || formBusy}
+                      onClick=${() => {
+                        setPokeError(null)
+                        setPokeLastEventId(null)
+                        setPokeOpenId((cur) => cur === binding.id ? null : binding.id)
+                      }}
+                    >${pokeOpenId === binding.id ? '찌르기 닫기' : '⚡ 지금 찌르기'}</button>
                   `}
                   ${!binding.canProvision && binding.identity.kind === 'keeper' && html`
                     <a
@@ -554,7 +634,7 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
                     type="button"
                     className="btn-ghost"
                     data-testid=${`webhook-edit-btn-${binding.id}`}
-                    disabled=${props.lockedReason !== null || formBusy || keyBusy}
+                    disabled=${props.lockedReason !== null || formBusy || keyBusy || pokeBusy}
                     onClick=${() => openEditForm(binding)}
                   >편집</button>
                   ${confirmRemoveId === binding.id
@@ -563,21 +643,59 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
                           type="button"
                           className="btn-ghost rack-wh-danger"
                           data-testid=${`webhook-remove-confirm-${binding.id}`}
-                          disabled=${props.lockedReason !== null || formBusy || keyBusy}
+                          disabled=${props.lockedReason !== null || formBusy || keyBusy || pokeBusy}
                           onClick=${() => void handleRemoveBinding(binding.id)}
                         >삭제 확인</button>
-                        <button type="button" className="btn-ghost" disabled=${formBusy || keyBusy} onClick=${() => setConfirmRemoveId(null)}>취소</button>
+                        <button type="button" className="btn-ghost" disabled=${formBusy || keyBusy || pokeBusy} onClick=${() => setConfirmRemoveId(null)}>취소</button>
                       `
                     : html`
                         <button
                           type="button"
                           className="btn-ghost"
                           data-testid=${`webhook-remove-btn-${binding.id}`}
-                          disabled=${props.lockedReason !== null || formBusy || keyBusy}
+                          disabled=${props.lockedReason !== null || formBusy || keyBusy || pokeBusy}
                           onClick=${() => setConfirmRemoveId(binding.id)}
                         >삭제</button>
                       `}
                 </div>
+
+                ${pokeOpenId === binding.id && binding.direction === 'inbound' && html`
+                  <form
+                    className="rack-wh-key-drawer"
+                    data-testid=${`webhook-poke-form-${binding.id}`}
+                    onSubmit=${(event: SyntheticEvent) => void handlePokeBinding(binding, event)}
+                  >
+                    <div className="rack-wh-key-head">
+                      <strong>⚡ ${binding.id} 즉시 찌르기 (out.${binding.port})</strong>
+                      <span className="rack-wh-key-note">호스트가 서명 영수증을 기록하고 연결된 Patchbay 케이블·Keeper를 즉시 깨웁니다.</span>
+                    </div>
+                    <div className="rack-wh-key-row">
+                      <input
+                        type="text"
+                        className="mono"
+                        aria-label=${`${binding.id} 찌르기 JSON 페이로드`}
+                        value=${pokePayloadText}
+                        disabled=${pokeBusy}
+                        onInput=${(event: SyntheticEvent) => {
+                          setPokePayloadText((event.currentTarget as HTMLInputElement).value)
+                          setPokeError(null)
+                        }}
+                      />
+                      <button
+                        type="submit"
+                        className="btn-primary"
+                        data-testid=${`webhook-poke-submit-${binding.id}`}
+                        disabled=${pokeBusy}
+                      >${pokeBusy ? '전송 중...' : '신호 쏘기'}</button>
+                    </div>
+                    ${pokeLastEventId !== null && html`
+                      <div className="rack-wh-key-note" data-testid=${`webhook-poke-receipt-${binding.id}`}>
+                        전달됨 · <code className="mono">${pokeLastEventId}</code> · <a href="#/keepers?view=connectors">커넥터 타임라인에서 원문 보기 →</a>
+                      </div>
+                    `}
+                    ${pokeError !== null && html`<div className="ap-error" role="alert">${pokeError}</div>`}
+                  </form>
+                `}
 
                 ${curlOpen && curlSnippet !== null && html`
                   <div className="rack-wh-curl-box" data-testid=${`webhook-curl-box-${binding.id}`}>

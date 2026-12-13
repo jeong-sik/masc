@@ -981,7 +981,7 @@ let install_output_request_observer ~committed ~accepted =
   output_request_observer := committed;
   output_request_accepted := accepted
 let named_output_ids e =
-  if String.equal e.package.id "webhook" then []
+  if Lane_webhook_config.is_dynamic_port_package e.package.id then []
   else List.map fst e.package.outputs |> List.filter (fun id -> not (List.mem id e.webhook_outputs))
 
 let observation_committed_observer =

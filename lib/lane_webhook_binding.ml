@@ -76,6 +76,16 @@ let materialize ~declaration:(d:Lane_addon_config.declaration) ~owner ~principal
       protocol=item.protocol;timestamp_tolerance_seconds=item.timestamp_tolerance_seconds;
       authority_revision;configuration_revision=d.revision} in
   Ok (connection,key)
+let make_inbound_authorized ~allow_keeper ~declaration ~owner ~principal ~read_key ~binding_id =
+  let* item = selected declaration binding_id in
+  match item.direction with
+  | Outbound _ -> Error Direction_mismatch
+  | Inbound {output_id} ->
+    (match item.identity with
+     | Keeper name when not (allow_keeper name) -> Ok `Forbidden
+     | Installation | Keeper _ ->
+       let+ connection,key = materialize ~declaration ~owner ~principal ~read_key item in
+       `Authorized {connection;output=output_id;key})
 let make_inbound ~declaration ~owner ~principal ~read_key ~binding_id =
   let* item = selected declaration binding_id in
   match item.direction with
@@ -116,6 +126,10 @@ let owner ~config (d:Lane_addon_config.declaration) =
 let resolve_inbound ~config ~installation_id ~binding_id =
   let* declaration = load ~config ~installation_id in
   make_inbound ~declaration ~owner:(owner ~config declaration) ~principal ~read_key:(read_key ~base_path:config.base_path) ~binding_id
+let resolve_inbound_authorized ~config ~installation_id ~binding_id ~allow_keeper =
+  let* declaration = load ~config ~installation_id in
+  make_inbound_authorized ~allow_keeper ~declaration ~owner:(owner ~config declaration)
+    ~principal ~read_key:(read_key ~base_path:config.base_path) ~binding_id
 let resolve_outbound ~config ~installation_id ~binding_id =
   let* declaration = load ~config ~installation_id in
   make_outbound ~declaration ~owner:(owner ~config declaration) ~principal ~read_key:(read_key ~base_path:config.base_path) ~binding_id

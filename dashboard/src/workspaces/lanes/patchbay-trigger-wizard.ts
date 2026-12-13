@@ -36,6 +36,7 @@ import {
   Copy,
   Eye,
   EyeOff,
+  FileJson,
   KeyRound,
   RefreshCw,
   Search,
@@ -82,6 +83,8 @@ import {
   type SignalTriggerKind,
   type WebhookDeclarationInventory,
 } from '../runtime/addon-webhooks'
+import { fetchWebhookReceipt, type WebhookReceiptEvidence } from '../keepers/external-activity'
+import { formatPayloadPreview } from './patchbay-trigger-logs'
 
 const DECLARATION_PATH = '/api/v1/lane-addons/declaration'
 const CATALOG_PATH = '/api/v1/lane-addons/package-catalog'
@@ -459,13 +462,15 @@ export interface WizardGroupOption {
 
 export interface PatchbayTriggerWizardProps {
   readonly declarations: readonly WebhookDeclarationInventory[]
+  readonly loading?: boolean
+  readonly preferredInstallationId?: string | null
   readonly keepers: readonly string[]
   readonly groups: readonly WizardGroupOption[]
   readonly activePatchName: string | null
   readonly onSelectInstallation: (installationId: string) => void
   readonly onRefreshAll: () => void
   readonly onWireCable?: (fromJack: string, toJack: string) => Promise<WizardWireOutcome>
-  readonly onOpenAdvancedTab?: (tab: 'webhooks' | 'signals') => void
+  readonly onOpenAdvancedTab?: (tab: 'webhooks' | 'signals' | 'logs') => void
 }
 
 type TargetSelection =
@@ -638,6 +643,8 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
   const [showSecret, setShowSecret] = useState(false)
   const [advancedOpen, setAdvancedOpen] = useState(false)
   const [targetInstallId, setTargetInstallId] = useState<string>(CREATE_NEW_INSTALLATION)
+  const [userPickedInstall, setUserPickedInstall] = useState(false)
+  const [awaitingInitialDecls, setAwaitingInitialDecls] = useState(false)
   const [installReconcileNotice, setInstallReconcileNotice] = useState<string | null>(null)
   const [bindingId, setBindingId] = useState('')
   const [portName, setPortName] = useState('')
@@ -653,6 +660,9 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
   const [pokeBusy, setPokeBusy] = useState(false)
   const [pokeReceipt, setPokeReceipt] = useState<PokeWebhookReceipt | null>(null)
   const [pokeError, setPokeError] = useState<string | null>(null)
+  const [pokeEvidenceBusy, setPokeEvidenceBusy] = useState(false)
+  const [pokeEvidence, setPokeEvidence] = useState<WebhookReceiptEvidence | null>(null)
+  const [pokeEvidenceError, setPokeEvidenceError] = useState<string | null>(null)
   const [retryKeyBusy, setRetryKeyBusy] = useState(false)
 
   const epoch = sessionEpoch.value
@@ -662,6 +672,8 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
   const submitGenRef = useRef(0)
   const pokeInFlightRef = useRef(false)
   const pokeGenRef = useRef(0)
+  const pokeEvidenceAbortRef = useRef<AbortController | null>(null)
+  const pokeEvidenceGenRef = useRef(0)
   const retryKeyInFlightRef = useRef(false)
   const retryKeyGenRef = useRef(0)
 
@@ -704,11 +716,13 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
     window.addEventListener('pagehide', clearEphemeralSecrets)
     return () => {
       mountedRef.current = false
+      pokeEvidenceAbortRef.current?.abort()
       submitInFlightRef.current = false
       pokeInFlightRef.current = false
       retryKeyInFlightRef.current = false
       submitGenRef.current += 1
       pokeGenRef.current += 1
+      pokeEvidenceGenRef.current += 1
       retryKeyGenRef.current += 1
       window.removeEventListener('pagehide', clearEphemeralSecrets)
       clearEphemeralSecrets()
@@ -725,16 +739,50 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
     return sessionEpoch.subscribe(handleEpochAdvance)
   }, [epoch])
 
-  // Reconcile if the selected installation disappears while the user is on Step 2.
+  // Reconcile if the selected installation disappears while the user is on Step 2,
+  // or if declarations finish loading after a cold deep-link started on CREATE_NEW_INSTALLATION.
   useEffect(() => {
-    if (step !== 2 || targetInstallId === CREATE_NEW_INSTALLATION) return
+    if (step !== 2 || selectedChoice === null || busyStage !== null) return
+    if (targetInstallId === CREATE_NEW_INSTALLATION) {
+      if (awaitingInitialDecls && !userPickedInstall) {
+        if (dynamicDecls.length > 0) {
+          const preferredPkg = selectedChoice.source === 'signal' ? 'signal-triggers' : 'webhook'
+          const eligible = dynamicDecls.filter((d) => d.bindings.length === 0 || d.bindings[0]!.identity.kind === 'installation')
+          const explicit = props.preferredInstallationId
+            ? eligible.find((d) => d.installationId === props.preferredInstallationId)
+            : undefined
+          const score = (d: WebhookDeclarationInventory) =>
+            (d.packageId === preferredPkg ? 4 : 0) + (d.enabled ? 2 : 0) + (d.operatorAuthority ? 1 : 0)
+          const best = explicit ?? eligible.slice().sort((a, b) => score(b) - score(a))[0]
+          setAwaitingInitialDecls(false)
+          if (best !== undefined) {
+            setTargetInstallId(best.installationId)
+            setInstallReconcileNotice(null)
+            const existingIds = new Set(best.bindings.map((b) => b.id))
+            const existingOutPorts = new Set(
+              best.bindings.filter((b) => b.direction === 'outbound').map((b) => b.port),
+            )
+            setBindingId((cur) => (cur === '' || existingIds.has(cur) ? uniqueId(cur || selectedChoice.defaultBindingId, existingIds) : cur))
+            if (direction === 'outbound') {
+              setPortName((cur) => (cur === '' || existingOutPorts.has(cur) ? uniquePort(cur || selectedChoice.defaultPort, existingOutPorts) : cur))
+            }
+            setIdentityKind('installation')
+          }
+        } else if (!props.loading) {
+          setAwaitingInitialDecls(false)
+        }
+      }
+      return
+    }
     if (!dynamicDecls.some((d) => d.installationId === targetInstallId)) {
+      setAwaitingInitialDecls(false)
+      setUserPickedInstall(true)
       setTargetInstallId(CREATE_NEW_INSTALLATION)
       setIdentityKind('installation')
       setIdentityKeeper(keepers[0] ?? '')
       setInstallReconcileNotice('선택했던 설치 모듈이 목록에서 사라져 새 모듈 자동 생성으로 전환했습니다.')
     }
-  }, [step, targetInstallId, dynamicDecls, keepers])
+  }, [step, selectedChoice, busyStage, targetInstallId, awaitingInitialDecls, userPickedInstall, props.loading, dynamicDecls, props.preferredInstallationId, direction, keepers])
 
   /**
    * Prefer an installation-owned (or empty) dynamic module that is already
@@ -746,6 +794,10 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
     const isOperatorOwned = (d: WebhookDeclarationInventory) =>
       d.bindings.length === 0 || d.bindings[0]!.identity.kind === 'installation'
     const eligible = dynamicDecls.filter(isOperatorOwned)
+    if (props.preferredInstallationId) {
+      const explicit = eligible.find((d) => d.installationId === props.preferredInstallationId)
+      if (explicit !== undefined) return explicit.installationId
+    }
     const score = (d: WebhookDeclarationInventory) =>
       (d.packageId === preferredPkg ? 4 : 0)
       + (d.enabled ? 2 : 0)
@@ -807,6 +859,8 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
     const installId = pickBestInstallForChoice(choice)
     setSelectedChoice(choice)
     setTargetInstallId(installId)
+    setUserPickedInstall(false)
+    setAwaitingInitialDecls(Boolean(props.loading && declarations.length === 0))
     setInstallReconcileNotice(null)
     applyDefaultsForChoiceAndDirection(choice, choice.defaultDirection, installId, true)
     setSignalArg(choice.argDefault ?? '')
@@ -828,29 +882,41 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
     setFormError(null)
     setPokeReceipt(null)
     setPokeError(null)
+    pokeEvidenceAbortRef.current?.abort()
+    pokeEvidenceGenRef.current += 1
+    setPokeEvidenceBusy(false)
+    setPokeEvidence(null)
+    setPokeEvidenceError(null)
     setCompletion(null)
     setStep(2)
   }
 
   const handleResetToStep1 = () => {
     // Cancel any in-flight Step 2/3 async effects so stale resolutions cannot touch the next trigger.
+    pokeEvidenceAbortRef.current?.abort()
     submitGenRef.current += 1
     pokeGenRef.current += 1
+    pokeEvidenceGenRef.current += 1
     retryKeyGenRef.current += 1
     submitInFlightRef.current = false
     pokeInFlightRef.current = false
     retryKeyInFlightRef.current = false
     setBusyStage(null)
     setPokeBusy(false)
+    setPokeEvidenceBusy(false)
     setRetryKeyBusy(false)
     clearEphemeralSecrets()
     setSelectedChoice(null)
+    setUserPickedInstall(false)
+    setAwaitingInitialDecls(false)
     setTargetQuery('')
     setInstallReconcileNotice(null)
     setFormError(null)
     setCompletion(null)
     setPokeReceipt(null)
     setPokeError(null)
+    setPokeEvidence(null)
+    setPokeEvidenceError(null)
     setStep(1)
   }
 
@@ -884,7 +950,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
 
   const handleSubmit = async (event: SyntheticEvent) => {
     event.preventDefault()
-    if (selectedChoice === null || submitInFlightRef.current || busyStage !== null) return
+    if (selectedChoice === null || submitInFlightRef.current || busyStage !== null || Boolean(props.loading && declarations.length === 0)) return
 
     const trimmedKey = ephemeralSecret.trim()
     if (/[\x00-\x1f\x7f]/.test(trimmedKey)) {
@@ -1264,12 +1330,52 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
         return
       }
       setPokeReceipt(res.value)
+      pokeEvidenceAbortRef.current?.abort()
+      pokeEvidenceGenRef.current += 1
+      setPokeEvidenceBusy(false)
+      setPokeEvidence(null)
+      setPokeEvidenceError(null)
       pushShellToast(`⚡ ${completion.bindingId} 테스트 신호를 Patchbay로 보냈습니다!`, 'success')
       onRefreshAllRef.current()
     } finally {
       if (pokeGenRef.current === gen) {
         pokeInFlightRef.current = false
         if (mountedRef.current) setPokeBusy(false)
+      }
+    }
+  }
+
+  const handleTogglePokeEvidence = async () => {
+    if (pokeReceipt === null) return
+    if (pokeEvidence !== null || pokeEvidenceBusy) {
+      pokeEvidenceAbortRef.current?.abort()
+      pokeEvidenceGenRef.current += 1
+      setPokeEvidenceBusy(false)
+      setPokeEvidence(null)
+      setPokeEvidenceError(null)
+      return
+    }
+    pokeEvidenceAbortRef.current?.abort()
+    const ctrl = new AbortController()
+    pokeEvidenceAbortRef.current = ctrl
+    const gen = ++pokeEvidenceGenRef.current
+    const startEpoch = currentSessionEpoch()
+    setPokeEvidenceBusy(true)
+    setPokeEvidenceError(null)
+    try {
+      const ev = await fetchWebhookReceipt(pokeReceipt.eventId, ctrl.signal)
+      if (!mountedRef.current || ctrl.signal.aborted || pokeEvidenceGenRef.current !== gen || !isEpochCurrent(startEpoch)) {
+        return
+      }
+      setPokeEvidence(ev)
+    } catch (err) {
+      if (!mountedRef.current || ctrl.signal.aborted || pokeEvidenceGenRef.current !== gen || !isEpochCurrent(startEpoch)) {
+        return
+      }
+      setPokeEvidenceError(err instanceof Error ? err.message : '수신 원문을 불러오지 못했습니다.')
+    } finally {
+      if (pokeEvidenceGenRef.current === gen && mountedRef.current) {
+        setPokeEvidenceBusy(false)
       }
     }
   }
@@ -1442,6 +1548,8 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
               className="pb-btn pb-btn--sm pb-btn--primary"
               disabled=${busyStage !== null}
               onClick=${() => {
+                setAwaitingInitialDecls(false)
+                setUserPickedInstall(true)
                 setTargetInstallId(CREATE_NEW_INSTALLATION)
                 applyDefaultsForChoiceAndDirection(selectedChoice, direction, CREATE_NEW_INSTALLATION)
               }}
@@ -1735,6 +1843,8 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
                   disabled=${busyStage !== null}
                   onChange=${(e: SyntheticEvent) => {
                     const nextId = (e.currentTarget as HTMLSelectElement).value
+                    setAwaitingInitialDecls(false)
+                    setUserPickedInstall(true)
                     setTargetInstallId(nextId)
                     setInstallReconcileNotice(null)
                     applyDefaultsForChoiceAndDirection(selectedChoice, direction, nextId)
@@ -1824,10 +1934,10 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
             type="submit"
             className="pb-btn pb-btn--sm pb-btn--primary"
             data-testid="pb-wiz-submit"
-            disabled=${busyStage !== null}
+            disabled=${busyStage !== null || Boolean(props.loading && declarations.length === 0)}
           >
             <${Sparkles} size=${14} aria-hidden="true" />
-            ${busyStage ?? '한 번에 연결하고 바로 쓰기'}
+            ${busyStage ?? (props.loading && declarations.length === 0 ? '모듈 목록 불러오는 중...' : '한 번에 연결하고 바로 쓰기')}
           </button>
         </div>
       </form>
@@ -1964,9 +2074,54 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
           <span>
             ⚡ 테스트 신호 전달됨! (event <code className="mono">${pokeReceipt.eventId}</code> · delivery <code className="mono">${pokeReceipt.deliveryId}</code>)
           </span>
-          <a className="pb-btn pb-btn--sm pb-btn--quiet" href="#/keepers?view=connectors">수발신 로그 보기 →</a>
+          <div className="pb-wiz-key-btns">
+            <button
+              type="button"
+              className="pb-btn pb-btn--sm pb-btn--quiet"
+              data-testid="pb-wiz-inspect-poke-receipt"
+              aria-expanded=${pokeEvidence !== null || pokeEvidenceBusy}
+              onClick=${() => void handleTogglePokeEvidence()}
+            >
+              <${FileJson} size=${13} aria-hidden="true" />
+              ${pokeEvidenceBusy ? '원문 읽는 중...' : pokeEvidence !== null ? '원문 닫기' : '원문 바로 확인'}
+            </button>
+            ${onOpenAdvancedTab !== undefined && html`
+              <button
+                type="button"
+                className="pb-btn pb-btn--sm pb-btn--quiet"
+                disabled=${pokeBusy || retryKeyBusy}
+                onClick=${() => {
+                  clearEphemeralSecrets()
+                  onOpenAdvancedTab('logs')
+                }}
+              >
+                실시간 로그 탭 →
+              </button>
+            `}
+          </div>
         </div>
       `}
+      ${pokeEvidenceError !== null && html`<div className="ap-error" role="alert">${pokeEvidenceError}</div>`}
+      ${pokeEvidence !== null && (() => {
+        const { preview, full } = formatPayloadPreview(pokeEvidence.payload)
+        return html`
+          <div className="pb-wiz-box" data-testid="pb-wiz-poke-evidence">
+            <div className="pb-wiz-box-head">
+              <span className="pb-log-receipt-meta mono">
+                protocol=${pokeEvidence.protocol} · out.${pokeEvidence.outputId} · sha256=${pokeEvidence.bodySha256.slice(0, 12)}…
+              </span>
+              <button
+                type="button"
+                className="pb-btn pb-btn--sm pb-btn--quiet"
+                onClick=${() => void copyText('수신 원문 JSON', full)}
+              >
+                <${Copy} size=${12} aria-hidden="true" /> JSON 복사
+              </button>
+            </div>
+            <pre className="pb-receipt-pre"><code>${preview}</code></pre>
+          </div>
+        `
+      })()}
       ${pokeError !== null && html`<div className="ap-error" role="alert">${pokeError}</div>`}
 
       ${endpointUrl !== null && html`

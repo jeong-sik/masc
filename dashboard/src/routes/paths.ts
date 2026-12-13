@@ -46,8 +46,50 @@ export const HOST_STORAGE_PATH = `${ROUTE.infraSandboxes}?section=storage`
 export const LANES_VIEW_QUERY = 'view'
 export const LANES_PATCH_QUERY = 'patch'
 export const LANES_PRACTICE_QUERY = 'practice'
+export const LANES_TRIGGERS_QUERY = 'triggers'
+export const LANES_TRIGGER_INSTALL_QUERY = 'install'
 
 export type PatchbayPractice = 'course-1' | 'example' | 'it-studio'
+export type PatchbayTriggersTab = 'wizard' | 'webhooks' | 'signals' | 'logs'
+
+export interface PatchbayTriggersRequest {
+  readonly tab: PatchbayTriggersTab
+  readonly installationId: string | null
+}
+
+export function patchbayTriggersPath(
+  tab: PatchbayTriggersTab = 'wizard',
+  installationId?: string | null,
+): string {
+  const params = new URLSearchParams({
+    [LANES_VIEW_QUERY]: 'patchbay',
+    [LANES_TRIGGERS_QUERY]: tab,
+  })
+  if (installationId && installationId.trim() !== '') {
+    params.set(LANES_TRIGGER_INSTALL_QUERY, installationId.trim())
+  }
+  return `${ROUTE.lanes}?${params}`
+}
+
+export function patchbayTriggersOf(
+  query: Readonly<Record<string, string>>,
+): PatchbayTriggersRequest | null {
+  const raw = query[LANES_TRIGGERS_QUERY]
+  if (raw === undefined) return null
+  let tab: PatchbayTriggersTab
+  switch (raw) {
+    case 'wizard':
+    case 'webhooks':
+    case 'signals':
+    case 'logs':
+      tab = raw
+      break
+    default:
+      return null
+  }
+  const rawInstall = query[LANES_TRIGGER_INSTALL_QUERY]?.trim() ?? ''
+  return { tab, installationId: rawInstall !== '' ? rawInstall : null }
+}
 
 export function patchbayPracticePath(practice: PatchbayPractice): string {
   return `${patchbayPath()}&${LANES_PRACTICE_QUERY}=${practice}`
@@ -68,9 +110,13 @@ export function patchbayPracticeOf(query: Readonly<Record<string, string>>): Pat
   }
 }
 
-export function patchbayPath(patchId?: string): string {
+export function patchbayPath(patchId?: string, triggers?: PatchbayTriggersRequest | null): string {
   const params = new URLSearchParams({ [LANES_VIEW_QUERY]: 'patchbay' })
   if (patchId) params.set(LANES_PATCH_QUERY, patchId)
+  if (triggers) {
+    params.set(LANES_TRIGGERS_QUERY, triggers.tab)
+    if (triggers.installationId) params.set(LANES_TRIGGER_INSTALL_QUERY, triggers.installationId)
+  }
   return `${ROUTE.lanes}?${params}`
 }
 

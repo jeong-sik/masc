@@ -921,6 +921,8 @@ describe('AddonWebhooksPanel and KeeperWebhooksCard UI flows', () => {
     expect(posted[0]?.binding_id).toBe('udp-in')
     expect(view.getByTestId('webhook-poke-receipt-udp-in').textContent).toContain('evt-poke-42')
     expect(onProvisioned).toHaveBeenCalledTimes(1)
+    expect(view.getByTestId('addon-webhook-open-wizard').getAttribute('href')).toBe('#/lanes?view=patchbay&triggers=wizard&install=signal-hub')
+    expect(view.getByTestId('addon-webhook-open-logs').getAttribute('href')).toBe('#/lanes?view=patchbay&triggers=logs&install=signal-hub')
   })
 
   it('safely shell-quotes optional secrets and tokens in bridge and curl builders', () => {

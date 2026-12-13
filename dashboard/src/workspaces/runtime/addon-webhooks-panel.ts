@@ -12,6 +12,7 @@
 import { html } from '../../lib/html'
 import { useCallback, useEffect, useRef, useState, type SyntheticEvent } from 'react'
 import { currentSessionEpoch, isEpochCurrent } from '../../core/auth'
+import { patchbayTriggersPath } from '../../routes/paths'
 import { pushShellToast } from '../../shell/shell-state'
 import type { WebhookPort } from './addon-declaration'
 import type { DeclarationEditChange, WebhookProtocol } from './addon-inputs'
@@ -456,7 +457,18 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
             : html` · <span className="rack-wh-pill" data-tone="err">키 점검 필요 ${unreadyCount}건</span>`)}
         </div>
         <div className="rack-webhooks-head-actions">
-          ${!props.hidePatchbayLink && html`<a className="btn-ghost" href="#/lanes?view=patchbay">Patchbay 연결</a>`}
+          ${!props.hidePatchbayLink && html`
+            <a
+              className="btn-primary"
+              data-testid="addon-webhook-open-wizard"
+              href=${`#${patchbayTriggersPath('wizard', props.installationId)}`}
+            >✨ 빠른 연결 마법사</a>
+            <a
+              className="btn-ghost"
+              data-testid="addon-webhook-open-logs"
+              href=${`#${patchbayTriggersPath('logs', props.installationId)}`}
+            >실시간 로그</a>
+          `}
           ${props.inventoryState !== 'legacy' && html`
             <button
               type="button"
@@ -469,6 +481,14 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
           `}
         </div>
       </div>
+
+      ${!props.hidePatchbayLink && allowDynamicPorts && html`
+        <div className="rack-wh-banner" data-tone="info" role="note">
+          <span>
+            웹훅 9종과 UDP·포트노크·WebSocket·MQTT·주파수(Hz)·MIDI·블루투스·USB·크론 등 17종 시그널 트리거를 Keeper 케이블까지 한 번에 연결하려면 오른쪽 위 <strong>✨ 빠른 연결 마법사</strong>를 사용하세요.
+          </span>
+        </div>
+      `}
 
       ${props.inventoryState === 'ready' && props.inventoryComplete === false && html`
         <div className="rack-wh-banner" data-tone="warn" role="status" data-testid="addon-webhook-incomplete-banner">

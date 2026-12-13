@@ -938,7 +938,7 @@ const fs = require("fs");
 const vm = require("vm");
 const assert = require("assert");
 
-async function run() {
+async function run(tuned) {
   const els = new Map();
   const makeEl = (id) => {
     const classes = new Set();
@@ -1016,7 +1016,7 @@ async function run() {
       channel: { id: "main", name: "Main", frequency: "FM 91.9", schedule_mode: "scheduled", on_schedule: true },
       state: "waiting",
       playing: null,
-      up_next: [{ id: "seg-v1", kind: "voice", speaker: "DJ", title: "DJ", duration: 2 }],
+      up_next: tuned ? [{ id: "seg-v1", kind: "voice", speaker: "DJ", title: "DJ", duration: 2 }] : [],
       reactions: {},
     },
   ];
@@ -1049,7 +1049,7 @@ async function run() {
     setInterval: () => 1,
     RadioPlayer: {
       setOnTrackEnded: (fn) => { onTrackEnded = fn; },
-      isTuned: () => true,
+      isTuned: () => tuned,
       sync: () => {},
       stop: () => {},
     },
@@ -1121,10 +1121,14 @@ async function run() {
   t3.fn();
   await new Promise((r) => setTimeout(r, 20));
   assert.strictEqual(onAirCalls, 5);
-  assert.ok(scheduledTimeouts.slice(priorTimers + 1).every(t => t.ms >= 1000), "no tight retry loop during idle");
+  if (tuned) {
+    assert.ok(scheduledTimeouts.slice(priorTimers + 1).every(t => t.ms >= 1000), "no tight retry loop during idle");
+  } else {
+    assert.strictEqual(scheduledTimeouts.length, priorTimers + 1, "an idle untuned channel only retries once");
+  }
 }
 
-run().then(() => console.log("OFF_SCHEDULE_APP_OK")).catch((e) => { console.error(e); process.exit(1); });
+run(true).then(() => run(false)).then(() => console.log("OFF_SCHEDULE_APP_OK")).catch((e) => { console.error(e); process.exit(1); });
 """
         proc_a = subprocess.run(
             [node, "-e", app_harness, str(RADIO_DIR / "site" / "app.js")],

@@ -874,14 +874,17 @@
       && window.RadioPlayer.isTuned();
     const waitingForHandover = (remSec !== null && remSec <= 12.0)
       || (data.state === "live" && !data.playing && Array.isArray(data.up_next) && data.up_next.length > 0)
+      // The next station spot can begin between polls without a queued item.
+      || (data.state === "waiting" && !data.playing && lastPlayingSegId !== null)
       || tunedWaiting;
     if (waitingForHandover) {
       const waitMs = (remSec !== null && remSec > 0)
         ? Math.max(120, Math.ceil(remSec * 1000) + 180)
         : (tunedWaiting && lastPlayingSegId === null ? 1000 : 220);
+      const scheduledChannel = channelSeq;
       handoverTimer = window.setTimeout(() => {
         handoverTimer = null;
-        refreshOnAir();
+        if (!pageSuspended && scheduledChannel === channelSeq) refreshOnAir();
       }, waitMs);
     }
     if (!skipPlayerSync && window.RadioPlayer) {

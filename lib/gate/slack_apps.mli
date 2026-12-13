@@ -69,6 +69,33 @@ val set_keeper_apps : folder_problems:folder_problem list -> (string * keeper_st
 (** Once, when the server starts, by Keeper name. Replaces every Keeper entry
     and the folder problems, and announces. *)
 
+val upsert_keeper_app : keeper_name:string -> keeper_start -> unit
+(** Atomically insert or replace [keeper_name]'s entry (starting
+    {!Slack_app.Verifying} for [Starting]), clear any stale connection,
+    workspace, ready info or startup error for that app, and announce
+    ({!Gate_connector_announce.changed}). *)
+
+val remove_keeper_app : keeper_name:string -> unit
+(** Atomically remove [keeper_name]'s own-app entry and its socket
+    observation, returning the Keeper to {!Slack_app.Shared_rows}, and
+    announce when an entry was present. *)
+
+val duplicate_bot_token_owner :
+  ?except_keeper:string -> bot_token:string -> unit -> Slack_app.t option
+(** [Some (Keeper_app { keeper_name })] when another started Keeper app
+    (other than [except_keeper]) holds [bot_token] in memory; [None]
+    otherwise. Never returns or logs any token value. *)
+
+val has_duplicate_token :
+  ?except_keeper:string ->
+  app_token:string ->
+  bot_token:string ->
+  unit ->
+  bool
+(** [true] when [app_token] or [bot_token] duplicates the shared env tokens
+    or another started Keeper app's in-memory bot token (excluding
+    [except_keeper]). Never exposes token values. *)
+
 val discovery_pending : unit -> bool
 (** [true] while the Slack connector is enabled, {!begin_keeper_app_load}
     has not yet been settled by {!set_keeper_apps}, and the shared gateway has

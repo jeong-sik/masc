@@ -299,15 +299,24 @@ data or a verified MASC attachment. Remote images never load automatically.
 assignee and reporter. **Confluence** shows the space, last editor, version
 and excerpt when present. A title opens its source when the site is known.
 Choose **여기서 보기** for headings, lists, tables and links from the recorded
-body. Click a thumbnail to enlarge it. For an external photo, click initials
-marked with a camera or **이미지 불러오기** to contact the image host. Initials
-and file names remain available if the host denies access.
+body. If the Jira response includes comments, read them with their authors
+and timestamps. A partial thread shows both the number of comments returned
+and the total when available. Click a thumbnail to enlarge it.
+
+**Profile photos** embedded in a result appear in both cards and tables.
+Click initials marked with a camera for one remote photo or choose
+**프로필 사진 보기** to load the profile photos in that result. **사진 숨기기**
+returns to initials. Your choice follows the result between cards and tables
+and does not carry over to other results. Use **이미지 불러오기** separately
+for remote attachments. Initials or file names remain if an image is unavailable.
 
 **Slack** messages show the sender, channel, local time and reactions.
 Open **여기서 보기** for attachments beyond the first three. The table
 retains file names, links and precise UTC timestamps. **GitHub** pull
-requests show their author and the share of added and deleted lines.
-**Drive** cards use readable file sizes with exact byte counts in details.
+requests show authors, requested reviewers, assignees and the share of
+added and deleted lines. **Drive** cards distinguish the owner from the
+last editor and keep exact byte counts in details. **Notion** authors and
+editors and **Asana** assignees use names and photos from the response.
 
 When a recorded [MCP tool result](https://modelcontextprotocol.io/specification/2026-07-28/server/tools)
 contains both structured data and a text copy, the card uses the structured

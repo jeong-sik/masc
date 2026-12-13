@@ -2131,3 +2131,118 @@ test("only the latest Apple song can rejoin once an abandoned queue change settl
     r.radio.stop();
   }
 });
+
+test("automatic Apple configuration cannot start the old recording during a return poll", async () => {
+  let done;
+  const calls = [];
+  const kit = {
+    isAuthorized: true, stop() {}, setQueue({ song }) { calls.push(song); },
+    play() { calls.push("play"); }, seekToTime(offset) { calls.push(offset); },
+  };
+  const r = receiver({
+    fetch: async () => ({ ok: true, json: async () => ({ token: "fixture" }) }),
+    MusicKit: { configure: () => new Promise(resolve => { done = resolve; }) },
+  });
+  r.radio.setCapabilities({ apple_music: true });
+  r.radio.sync(apple("111"));
+  await flush();
+  r.radio.onVisible();
+  done(kit);
+  await flush();
+  assert.deepEqual(calls, []);
+  const next = apple("222");
+  r.radio.sync({ ...next, playing: { ...next.playing, elapsed: 32 } });
+  await flush();
+  assert.deepEqual(calls, ["222", "play", 32]);
+  r.radio.stop();
+});
+
+test("the first fresh poll handles a pause arriving just after visibility changes", async () => {
+  const calls = [];
+  const kit = {
+    isAuthorized: true, isPlaying: false, stop() { this.isPlaying = false; },
+    setQueue() {}, play() { this.isPlaying = true; }, seekToTime(offset) { calls.push(offset); },
+  };
+  const r = receiver({
+    fetch: async () => ({ ok: true, json: async () => ({ token: "fixture" }) }),
+    MusicKit: { configure: async () => kit },
+  });
+  r.radio.setCapabilities({ apple_music: true });
+  const song = apple("111");
+  const at = elapsed => ({ ...song, playing: { ...song.playing, elapsed } });
+  r.radio.sync(at(2));
+  await flush();
+  r.radio.onVisible();
+  r.radio.sync(at(23));
+  await flush();
+  assert.deepEqual(calls, [2]);
+  r.radio.onVisible();
+  kit.isPlaying = false;
+  r.radio.sync(at(32));
+  await flush();
+  r.radio.sync(at(33));
+  await flush();
+  assert.deepEqual(calls, [2, 32]);
+  r.radio.stop();
+});
+
+test("a pending SoundCloud widget waits for fresh airtime and a late pause is recoverable", async () => {
+  for (const pending of [true, false]) {
+    const { radio, instances } = soundCloudSetup();
+    const item = soundCloud("first");
+    const at = elapsed => ({ ...item, playing: { ...item.playing, elapsed } });
+    radio.sync(at(2));
+    await flush();
+    const first = instances[0];
+    const oldReady = first.handlers.ready;
+    if (!pending) {
+      oldReady();
+      first.handlers.progress();
+    }
+    radio.onVisible();
+    if (pending) oldReady();
+    else first.handlers.pause();
+    assert.equal(first.events.filter(([event]) => event === "play").length, pending ? 0 : 1);
+    radio.sync(at(32));
+    await flush();
+    assert.equal(instances.length, 2);
+    const next = instances[1];
+    next.handlers.ready();
+    next.handlers.progress();
+    assert.deepEqual(next.events.slice(-2), [["seek", 32000], ["play"]]);
+    radio.onVisible();
+    radio.sync(at(38));
+    await flush();
+    assert.equal(instances.length, 2);
+    radio.stop();
+  }
+});
+
+test("a desktop Spotify sync retries a failed song once on return and keeps confirmed or pending playback", async () => {
+  for (const mode of ["error", "paused", "playing", "pending"]) {
+    let count = 0, finish;
+    const uri = "spotify:track:" + "A".repeat(22);
+    const ok = { ok: true, json: async () => ({ synced: true, uri }) };
+    const r = receiver({ fetch: async url => {
+      if (url !== "/spotify/sync") return ok;
+      if (++count > 1 || mode === "playing") return ok;
+      if (mode === "pending") return new Promise(resolve => { finish = () => resolve(ok); });
+      if (mode === "paused") return { ok: true, json: async () => ({ synced: false, uri }) };
+      return { ok: false, status: 503 };
+    } });
+    r.radio.setCapabilities({ spotify_soloist: true });
+    r.radio.sync(spotify("A"));
+    await flush();
+    r.radio.onVisible();
+    await flush();
+    assert.equal(count, 1);
+    r.radio.sync(spotify("A"));
+    await flush();
+    if (finish) finish();
+    await flush();
+    r.radio.sync(spotify("A"));
+    await flush();
+    assert.equal(count, mode === "error" || mode === "paused" ? 2 : 1, mode);
+    r.radio.stop();
+  }
+});

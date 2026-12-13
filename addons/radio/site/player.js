@@ -89,6 +89,7 @@
   let spPlaying = false;
   let spotifyRequest = null;
   let spSoloistOwned = false;
+  let spSyncPending = false;
   let spCommands = Promise.resolve();
 
   let mkApiPromise = null;
@@ -457,6 +458,7 @@
   function stopSpotify() {
     const shouldStopSoloist = spSoloistOwned && capabilities.spotify_soloist;
     spSoloistOwned = false;
+    spSyncPending = false;
     clearSpotifyFrame();
     if (spotifyStage) spotifyStage.hidden = true;
     if (shouldStopSoloist) stopSoloist(activeChannelId);
@@ -853,9 +855,13 @@
 
     if (desktop) {
       spSoloistOwned = true;
+      spSyncPending = true;
       mountSpotifyFallbackIframe(spotifyId);
       const result = await sendSoloist("/spotify/sync", { uri, key: syncKey || uri }, current);
-      if (current() && spSoloistOwned) spPlaying = result?.synced === true && result.uri === uri;
+      if (mySeq === seq && spSoloistOwned) {
+        spSyncPending = false;
+        spPlaying = current() && result?.synced === true && result.uri === uri;
+      }
       return;
     }
 
@@ -968,7 +974,7 @@
   // the original provider using the newest broadcast clock, without treating
   // the video as failed or restarting another source.
   function resumeAuthorizedApple(mySeq) {
-    if (mySeq !== seq || !tuned || outputSilent() || !lastSyncOnAir || pendingAfterVoice
+    if (mySeq !== seq || !tuned || outputSilent() || !lastSyncOnAir || pendingAfterVoice || awaitingFirstSnapshot
         || !isAppleMusicReady() || mkPlaying || mkOwner === mySeq) return;
     const embed = activeSource === "apple_music";
     const seg = lastSyncOnAir.playing;
@@ -1024,7 +1030,6 @@
     mkPlaying = false;
     if (isAppleMusicReady() && failedAppleSegId !== activeSegId) {
       mkOwner = mySeq;
-      mkPlaying = false;
       const superseded = () => {
         if (current()) return false;
         // The same MusicKit instance may already be playing a newer song.
@@ -1218,6 +1223,18 @@
         stopEmbed();
       }
     }
+  }
+
+  function providerStalled() {
+    // The selected URI, ownership of a desktop sync and confirmed playback
+    // are different states. Leave an unobservable manual iframe alone.
+    if (activeSource === "spotify") return !spPlaying && !spSyncPending;
+    if (activeSource === "youtube") return !ytPlaying;
+    if (activeSource === "apple_music") {
+      return Boolean(mkInitPromise) || (mkOwner !== null && (!mkPlaying || mkInstance?.isPlaying === false));
+    }
+    if (activeSource === "soundcloud") return !scPlaying && Boolean(scWidget || embedStage?.hidden);
+    return false;
   }
 
   function providerNeedsStart() {
@@ -1802,9 +1819,9 @@
         || (directAudioConnected && suspended));
       // Invalidate an unfinished start as well as an already paused deck.
       // Initialization promises may still be reused by the next live item.
-      const retryProvider = (activeSource === "spotify" && !spPlaying && !spSoloistOwned)
-        || (activeSource === "youtube" && !ytPlaying)
-        || (activeSource === "apple_music" && mkOwner !== null && (!mkPlaying || mkInstance?.isPlaying === false));
+      // A pending desktop sync owns a separate player. Let it settle, then
+      // retry a confirmed failure only on the fresh station response.
+      const retryProvider = !spSoloistOwned && providerStalled();
       // A tab may already have resumed Web Audio after a long freeze.
       // Compare elapsed clocks, independent of the speech catch-up rate.
       const missedAudio = voiceClock && audioCtx &&
@@ -1936,7 +1953,10 @@
       const buffered = updateVoiceBuffer(onAir, seg);
       const stage = onAir.stage || null;
       const restoring = fresh && awaitingFirstSnapshot;
-      const restartProvider = restoring && resumeProvider && !outputSilent() && providerNeedsStart();
+      // A pause event may race the visibility change. Recheck on the first
+      // response as well, without interrupting a deck that stayed healthy.
+      const restartProvider = restoring && !outputSilent()
+        && ((resumeProvider && providerNeedsStart()) || providerStalled());
       if (restoring) {
         // A new line after the preceding live deck is a handoff, even if
         // its first snapshot is also the first poll after regaining focus.

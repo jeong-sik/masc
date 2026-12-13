@@ -413,6 +413,7 @@ export function SimpleConnectorSection({
 
   const lastConnectorIdRef = useRef(row.connector_id)
   const lastImessageConfigKeyRef = useRef(serverImessageConfigKey)
+  const imessageBaseline = useRef(serverImessageConfig)
   const serverImessageConfigRef = useRef(serverImessageConfig)
   serverImessageConfigRef.current = serverImessageConfig
 
@@ -435,17 +436,20 @@ export function SimpleConnectorSection({
     }
   }, [])
 
-  // Sync iMessage form inputs whenever the server config snapshot changes.
+  // A poll can refresh a single setting while another field is being edited.
   useEffect(() => {
     if (lastImessageConfigKeyRef.current === serverImessageConfigKey) return
     lastImessageConfigKeyRef.current = serverImessageConfigKey
+    const previous = imessageBaseline.current
     const cfg = serverImessageConfigRef.current
-    setImessageReplyMode(cfg.reply_mode)
-    setImessagePollInterval(String(cfg.poll_interval_sec))
-    setImessageChatDbPath(cfg.chat_db_path)
-    setImessageSelfChatGuid('')
-    setClearImessageSelfChatGuid(false)
-    setImessageCursorPath(cfg.cursor_path)
+    imessageBaseline.current = cfg
+    const sync = (key: keyof ImessageConfig) => (draft: string) =>
+      draft === String(previous[key]) ? String(cfg[key]) : draft
+    setImessageReplyMode(sync('reply_mode'))
+    setImessagePollInterval(sync('poll_interval_sec'))
+    setImessageChatDbPath(sync('chat_db_path'))
+    setImessageCursorPath(sync('cursor_path'))
+    if (!cfg.self_chat_guid_configured) setClearImessageSelfChatGuid(false)
   }, [serverImessageConfigKey])
 
   // Reset form/busy state cleanly when switching between simple connectors (e.g. Telegram <-> iMessage).
@@ -874,6 +878,15 @@ export function SimpleConnectorSection({
           : '서버가 요청을 완료하지 못했습니다.'
         setImessageFeedback({ kind: 'err', text: `iMessage 설정 저장 실패: ${detail}` })
         return
+      }
+      if (active) {
+        // A saved value can be normalized or replaced by the next server snapshot.
+        const saved = { ...serverImessageConfigRef.current }
+        if ('reply_mode' in payload) saved.reply_mode = imessageReplyMode
+        if ('poll_interval_sec' in payload) saved.poll_interval_sec = parsedPoll
+        if ('chat_db_path' in payload) saved.chat_db_path = imessageChatDbPath
+        if ('cursor_path' in payload) saved.cursor_path = imessageCursorPath
+        imessageBaseline.current = saved
       }
       onMutated()
       if (!active) return
@@ -1352,7 +1365,7 @@ export function SimpleConnectorSection({
                         type="number"
                         min=${IMESSAGE_MIN_POLL_SEC}
                         max=${IMESSAGE_MAX_POLL_SEC}
-                        step="0.5"
+                        step="any"
                         className="ap-input mono"
                         aria-label="새 메시지 확인 주기"
                         data-testid="imessage-poll-interval-input"

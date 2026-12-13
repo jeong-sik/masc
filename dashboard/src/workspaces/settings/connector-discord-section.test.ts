@@ -1368,6 +1368,110 @@ describe('SimpleConnectorSection', () => {
     expect(view.queryByTestId('simple-disable-btn')).toBeNull()
   })
 
+  function imessageEditor(poll: number, onMutated: () => void, cursor = '', guid = '') {
+    return html`
+      <${SimpleConnectorSection}
+        row=${sampleIMessageRow({
+          imessage_config: {
+            reply_mode: 'self-chat',
+            poll_interval_sec: poll,
+            chat_db_path: '',
+            self_chat_guid: guid,
+            cursor_path: cursor,
+          },
+        })}
+        canAdmin=${true}
+        keeperNames=${['fixture']}
+        refreshNonce=${0}
+        onMutated=${onMutated}
+      />
+    `
+  }
+
+  it('allows editing a reply mode with a fractional iMessage interval from the server', async () => {
+    const onMutated = vi.fn()
+    globalThis.fetch = vi.fn(async () => jsonResponse({ ok: true })) as typeof fetch
+    const view = render(imessageEditor(1.25, onMutated))
+    const poll = view.getByTestId('imessage-poll-interval-input') as HTMLInputElement
+    expect(poll.validity.stepMismatch).toBe(false)
+    fireEvent.change(view.getByTestId('imessage-reply-mode-select'), { target: { value: 'source-chat' } })
+    fireEvent.click(view.getByTestId('imessage-config-submit'))
+    await waitFor(() => expect(onMutated).toHaveBeenCalledOnce())
+  })
+
+  it('preserves an iMessage draft while incorporating refreshed fields that were not edited', () => {
+    const onMutated = vi.fn()
+    const view = render(imessageEditor(2, onMutated))
+    const poll = view.getByTestId('imessage-poll-interval-input') as HTMLInputElement
+    const mode = view.getByTestId('imessage-reply-mode-select') as HTMLSelectElement
+    fireEvent.change(mode, { target: { value: 'source-chat' } })
+    view.rerender(imessageEditor(3, onMutated))
+    expect(poll.value).toBe('3')
+    expect(mode.value).toBe('source-chat')
+  })
+
+  it('updates only edited iMessage fields and preserves explicit clears', async () => {
+    const writes: unknown[] = []
+    globalThis.fetch = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      writes.push(JSON.parse(String(init?.body)))
+      return jsonResponse({ ok: true })
+    }) as typeof fetch
+    const onMutated = vi.fn()
+    const view = render(imessageEditor(2, onMutated, 'fixture.json'))
+    fireEvent.change(view.getByTestId('imessage-cursor-path-input'), { target: { value: '' } })
+    fireEvent.click(view.getByTestId('imessage-config-submit'))
+    await waitFor(() => expect(onMutated).toHaveBeenCalledOnce())
+    expect(writes).toEqual([{ cursor_path: '' }])
+  })
+
+  it('never copies the iMessage address from a snapshot into an edit or a save', async () => {
+    const writes: unknown[] = []
+    globalThis.fetch = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      writes.push(JSON.parse(String(init?.body)))
+      return jsonResponse({ ok: true })
+    }) as typeof fetch
+    const onMutated = vi.fn()
+    const view = render(imessageEditor(2, onMutated, '', 'iMessage;-;fixture@example.invalid'))
+    const input = view.getByTestId('imessage-self-chat-guid-input') as HTMLInputElement
+    expect(input.value).toBe('')
+    fireEvent.change(view.getByTestId('imessage-poll-interval-input'), { target: { value: '3' } })
+    fireEvent.click(view.getByTestId('imessage-config-submit'))
+    await waitFor(() => expect(onMutated).toHaveBeenCalledTimes(1))
+    expect(writes).toEqual([{ poll_interval_sec: 3 }])
+    view.rerender(imessageEditor(3, onMutated, '', 'iMessage;-;[redacted]'))
+    expect(input.value).toBe('')
+    fireEvent.change(input, { target: { value: 'iMessage;-;replacement' } })
+    view.rerender(imessageEditor(3, onMutated, 'cursor', 'iMessage;-;[redacted]'))
+    expect(input.value).toBe('iMessage;-;replacement')
+    fireEvent.click(view.getByTestId('imessage-config-submit'))
+    await waitFor(() => expect(onMutated).toHaveBeenCalledTimes(2))
+    expect(writes[1]).toEqual({ self_chat_guid: 'iMessage;-;replacement' })
+    expect(input.value).toBe('')
+    fireEvent.click(view.getByTestId('imessage-self-chat-guid-clear'))
+    fireEvent.click(view.getByTestId('imessage-config-submit'))
+    await waitFor(() => expect(onMutated).toHaveBeenCalledTimes(3))
+    expect(writes[2]).toEqual({ self_chat_guid: '' })
+  })
+
+  it('keeps following untouched fields after a refresh races a successful iMessage save', async () => {
+    let finish!: (response: Response) => void
+    globalThis.fetch = vi.fn(() => new Promise<Response>(resolve => { finish = resolve })) as typeof fetch
+    const onMutated = vi.fn()
+    const view = render(imessageEditor(2, onMutated, 'initial'))
+    fireEvent.change(view.getByTestId('imessage-poll-interval-input'), { target: { value: '3' } })
+    fireEvent.click(view.getByTestId('imessage-config-submit'))
+    view.rerender(imessageEditor(2, onMutated, 'during-save'))
+    const poll = view.getByTestId('imessage-poll-interval-input') as HTMLInputElement
+    const cursor = view.getByTestId('imessage-cursor-path-input') as HTMLInputElement
+    expect(poll.value).toBe('3')
+    expect(cursor.value).toBe('during-save')
+    finish(jsonResponse({ ok: true }))
+    await waitFor(() => expect(onMutated).toHaveBeenCalledOnce())
+    view.rerender(imessageEditor(4, onMutated, 'after-save'))
+    expect(poll.value).toBe('4')
+    expect(cursor.value).toBe('after-save')
+  })
+
   it('handles iMessage enable/disable toggle, runtime.toml config validation & submit, and read-only view', async () => {
     const requests: { readonly url: string; readonly method: string; readonly body: unknown }[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {

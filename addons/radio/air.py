@@ -1444,7 +1444,7 @@ class AirEngine:
         return True
 
     def _news_fits(self, item: dict, start: float, duration: float, until: float | None, *, starting=False) -> bool:
-        item = selected_article(self, item, start, commit=starting)
+        item = selected_article(self, item, start, allow_stored=True, commit=starting)
         if not item or item["status"] != NewsroomStatus.QUEUED:
             return False
         if (source := item.get("source")) and (source["verified_at"] is None or start < source["published_at"]):
@@ -2998,7 +2998,7 @@ class AirEngine:
         issued = self._programme_key(ch, ts)
         if issued is None:
             raise ValueError("Channel is off schedule")
-        src = selected_article(self, src, ts)
+        src = selected_article(self, src, ts, allow_stored=approval is not None)
         if src is None:
             raise ValueError("The original feed is no longer available")
         source = src.get("source")
@@ -3061,7 +3061,7 @@ class AirEngine:
                     if (not latest or latest["status"] not in (NewsroomStatus.PENDING, NewsroomStatus.APPROVED)
                             or self.store.wire_edition(latest) != self.store.wire_edition(item)):
                         raise ValueError("The newsroom item or its edition changed during synthesis")
-                    latest = selected_article(self, latest, post_ts, commit=True)
+                    latest = selected_article(self, latest, post_ts, allow_stored=True, commit=True)
                     if latest is None:
                         raise ValueError("The original feed was removed during synthesis")
                     source = latest.get("source")

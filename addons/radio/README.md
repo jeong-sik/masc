@@ -597,9 +597,12 @@ Patchbay notification per batch of new articles on the microphone cable.
 Rehearsal holds the alert. The worker checks for changes in the live roster
 and feed selection every 15 seconds. Removing a feed withdraws its pending
 and queued items while preserving source and script history. A network error
-keeps existing leads until their original deadlines. Invalid JSON pauses
-intake and alerts until repaired. Use an empty channels object to withdraw
-all feeds. Only alerts still awaiting delivery move to a replacement host.
+keeps existing leads until their original deadlines. If the feed configuration
+is unreadable or invalid, intake, alerts and new source checks pause. The
+editor's pick reappears after recovery if still eligible. Existing scripts
+and queued bulletins keep their stored source and original deadline. To
+withdraw all feeds, set `channels` to an empty object or remove the file.
+Only alerts still awaiting delivery move to a replacement host.
 An operator reading an edited item uses the station voice. Original author
 credit stays in the newsroom.
 

@@ -360,7 +360,7 @@ class ScriptDesk:
         if (item and item["status"] in (NewsroomStatus.PENDING, NewsroomStatus.APPROVED)
                 and source.get("edition") == self.store.wire_edition(item)):
             now = float(self.air.clock()) if starting_at is None else starting_at
-            return selected_article(self.air, item, now, commit=starting_at is not None)
+            return selected_article(self.air, item, now, allow_stored=True, commit=starting_at is not None)
         return None
 
     def submit_newsroom(

@@ -341,7 +341,7 @@ class NewsHandoffTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.voice.calls)
         self.assertIsNone((await self.news())["editor_pick"])
 
-    async def test_deleting_a_feed_while_the_microphone_is_busy_stops_the_next_bulletin(self):
+    async def queue_behind_presenter(self):
         self.assertFalse((await self.call())["isError"])
         self.assertFalse((await self.call("host-a", "radio_speak", {
             "text": "Here is the morning programme.", "channel": "main", "consent": True,
@@ -352,6 +352,44 @@ class NewsHandoffTests(unittest.IsolatedAsyncioTestCase):
         })
         self.assertFalse(sent.get("isError"), sent)
         queued, = self.store.queued_segments("main")
+        return queued
+
+    async def test_unreadable_configuration_preserves_the_verified_queue(self):
+        queued = await self.queue_behind_presenter()
+        deadline = self.store.get_newsroom_item(self.item)["source"]["expires_at"]
+        self.feeds.write_text("{")
+        self.clock.advance(8)
+        await self.air.tick()
+        self.assertIsNotNone(self.store.get_segment(queued["id"])["started_at"])
+        self.assertEqual(self.store.bulletin_source(queued["id"])["expires_at"], deadline)
+
+    async def test_invalid_selection_preserves_the_pick_but_cannot_extend_it(self):
+        self.assertFalse((await self.call())["isError"])
+        before = await self.news()
+        valid = self.feeds.read_bytes()
+        self.feeds.write_text('{"version": 1, "channels": {"main": ["unknown"]}}')
+        seen = await self.news()
+        self.assertTrue(seen["config_error"])
+        self.assertIsNone(seen["editor_pick"])
+        self.assertEqual(seen["leads"], before["leads"])
+        refused = await self.call("host-a", args={
+            "action": "resolve", "item_id": self.item, "air_now": True, "verified_source": True,
+            "consent": True, "spoken_text": "A new request during a read failure.",
+        })
+        self.assertTrue(refused["isError"])
+        self.assertFalse(self.voice.calls)
+        item, = (await self.call(args={"action": "list", "status": "approved"}))["structuredContent"]["items"]
+        self.assertEqual(item["id"], self.item)
+        self.feeds.write_bytes(valid)
+        self.assertEqual((await self.news())["editor_pick"], before["editor_pick"])
+        self.feeds.write_text("{")
+        self.clock.advance(600)
+        await self.air.tick()
+        self.assertIsNone((await self.news())["editor_pick"])
+        self.assertEqual(self.store.get_newsroom_item(self.item)["status"], "expired")
+
+    async def test_deleting_a_feed_while_the_microphone_is_busy_stops_the_next_bulletin(self):
+        queued = await self.queue_behind_presenter()
         self.feeds.unlink()
         self.clock.advance(8)
         await self.air.tick()

@@ -57,25 +57,39 @@ def load_sources(home: Path | None) -> dict[str, tuple[str, ...]]:
     return sources
 
 
-def active_sources(home: Path | None) -> dict[str, tuple[str, ...]]:
+def active_sources(home: Path | None) -> dict[str, tuple[str, ...]] | None:
+    """A failed read cannot withdraw a previously verified source."""
     try:
         return load_sources(home)
     except (OSError, ValueError, TypeError):
-        return {}
+        return None
 
 
-def selected_article(air, item: dict | None, now: float, *, commit=False) -> dict | None:
+def sources_for_channel(sources: dict[str, tuple[str, ...]] | None, channel: str) -> tuple[str, ...] | None:
+    # None preserves the stored source and its deadline. An empty tuple
+    # applies an explicit withdrawal, including removal of the file.
+    return None if sources is None else sources.get(channel, ())
+
+
+def selected_article(air, item: dict | None, now: float, *, allow_stored=False, commit=False) -> dict | None:
     """Project the remaining cross-post between syncs. Commit only inside a playout transaction."""
     if not item or not (source := item.get("source")):
         return item
-    selected = active_sources(air.config.data_dir).get(item["channel"], ())
+    selected = sources_for_channel(active_sources(air.config.data_dir), item["channel"])
+    # A new source check requires readable configuration. An existing
+    # reservation can use its verified edition until its stored deadline.
+    if selected is None and not allow_stored:
+        return None
     current = air.store.selected_feed(item["id"], source, selected, commit_at=now if commit else None)
     return {**item, "source": current} if current and now < current["expires_at"] else None
 
 
 def retire_news(air, now: float):
     # Consult the local selection only for wires reaching the stored deadline.
-    air.store.retire_news(now, sources_for=lambda channel: active_sources(air.config.data_dir).get(channel, ()))
+    def selected(channel: str):
+        return sources_for_channel(active_sources(air.config.data_dir), channel)
+
+    air.store.retire_news(now, sources_for=selected)
 
 
 def parse_feed(key: str, raw: bytes, now: float) -> list[dict]:
@@ -256,9 +270,8 @@ class PublisherPreviews:
 
 def sync_feeds(air, home) -> dict[str, tuple[str, ...]]:
     """Apply withdrawals even while paused, on restart or during network failure."""
-    try:
-        selected = load_sources(home)
-    except (OSError, ValueError, TypeError):
+    selected = active_sources(home)
+    if selected is None:
         if not air.news_config_error:
             LOG.warning("Invalid news feed configuration. Suspending news intake.")
         air.news_config_error = True

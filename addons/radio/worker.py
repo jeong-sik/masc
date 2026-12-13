@@ -66,7 +66,8 @@ from models import (
     video_id,
     workspace_root,
 )
-from news_wire import active_sources, news_loop, notify_desk, retire_news, selected_article, sync_feeds
+from news_wire import (active_sources, news_loop, notify_desk, retire_news, selected_article,
+                       sources_for_channel, sync_feeds)
 from patchbay_signal import deliver
 from protocol import INPUT_SCHEMA, OUTPUT_SCHEMA, InvalidInput, stable_id, validate_json
 from radio_mcp import closed, requests, tool_description, tool_result
@@ -897,9 +898,9 @@ class RadioWorker:
                 "news": {
                     **({"editor": st.news_editor, "editor_wired": bool(desk_binding(self.air, st.news_editor))}
                        if actor is None or st.is_newsroom(actor) else {}),
-                    "config_error": self.air.news_config_error,
+                    "config_error": self.air.news_config_error or feeds is None,
                     "refresh": self.air.news_updates.get(ch.id),
-                    "leads": self.store.unreported_leads(ch.id, now, selected=feeds.get(ch.id, ()))
+                    "leads": self.store.unreported_leads(ch.id, now, selected=sources_for_channel(feeds, ch.id))
                     if actor is None or actor == active_host or st.is_newsroom(actor) else [],
                     "editor_pick": self._editor_pick(actor, ch.id, st.news_editor, now)
                     if actor is None or actor == active_host or st.is_newsroom(actor) else None,

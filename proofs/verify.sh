@@ -153,7 +153,7 @@ verify_suite() {
 
     # 3. Extract OCaml code and forbid Obj.magic.
     coqc -Q . "$logical" Extract.v
-    python3 "$INVENTORY" complete "$logical" "$main_v" "$total"
+    python3 "$INVENTORY" complete "$logical" "$main_v" "$total" "$base"
     printf '%s\n' "$total" > checked-count
     if grep -n 'Obj\.magic' "${base}.ml" "${base}.mli"; then
       echo "ERROR: Obj.magic found in extracted OCaml for ${base}" >&2

@@ -27,6 +27,8 @@ class ProofInventoryTest(unittest.TestCase):
         lib.mkdir(parents=True)
         for ext in ("ml", "mli"):
             (lib / f"example_laws.{ext}").touch()
+        (self.stage / "example_laws.ml").touch()
+        (self.stage / "example_laws.mli").touch()
         self.index("Rules", "prf 8:11 <> safe\nprf 21:24 Nested safe\n")
         self.index("Composition", "prf 9:12 <> safe\n")
         self.queries("Assumptions", [("Sample.Rules", "<>", "safe")])
@@ -54,10 +56,10 @@ class ProofInventoryTest(unittest.TestCase):
             ("Sample.Rules", "Nested", "safe"),
             ("Sample.Composition", "<>", "safe"),
         ])
-        inventory.complete(self.stage, "Sample", "Rules.v", 3)
+        inventory.complete(self.stage, "Sample", "Rules.v", 3, "example_laws")
         self.queries("AllAssumptions", [("Sample.Rules", "<>", "safe")])
         with self.assertRaises(ValueError):
-            inventory.complete(self.stage, "Sample", "Rules.v", 1)
+            inventory.complete(self.stage, "Sample", "Rules.v", 1, "example_laws")
 
     def test_duplicates_and_foreign_proofs(self):
         for queries in [
@@ -72,13 +74,30 @@ class ProofInventoryTest(unittest.TestCase):
         (self.stage / "Assumptions.v").write_text("Check Sample.Rules.safe.\n")
         with self.assertRaises(ValueError):
             inventory.generate(self.stage, "Sample", "Rules.v", 1)
-        self.index("Assumptions", "prf 1:2 <> hidden\n")
-        with self.assertRaises(ValueError):
+        self.queries("Assumptions", [("Sample.Rules", "<>", "safe")])
+        with (self.stage / "Assumptions.glob").open("a") as out:
+            out.write("prf 1:2 <> hidden\n")
+        with self.assertRaisesRegex(ValueError, "outside the decision"):
             inventory.generate(self.stage, "Sample", "Rules.v", 1)
+
+    def test_hidden_proof_and_unregistered_generated_code(self):
+        self.queries("AllAssumptions", [
+            ("Sample.Rules", "<>", "safe"),
+            ("Sample.Rules", "Nested", "safe"),
+            ("Sample.Composition", "<>", "safe"),
+        ])
+        self.index("Extract", "prf 1:2 <> hidden\n")
+        with self.assertRaisesRegex(ValueError, "extraction directive"):
+            inventory.complete(self.stage, "Sample", "Rules.v", 3, "example_laws")
+        self.index("Extract", "")
+        (self.stage / "sub").mkdir()
+        (self.stage / "sub/other.ml").touch()
+        with self.assertRaisesRegex(ValueError, "extracted pair"):
+            inventory.complete(self.stage, "Sample", "Rules.v", 3, "example_laws")
 
     def test_redirected_output_cannot_replace_a_check(self):
         path = self.stage / "Assumptions.v"
-        path.write_text('Redirect "other" Print Assumptions safe.\nPrint Assumptions Nat.add.\n')
+        path.write_text('Redirect "other" Print Assumptions safe.\n')
         with self.assertRaises(ValueError):
             inventory.generate(self.stage, "Sample", "Rules.v", 1)
         path.write_text("Print Assumptions (* an (* inner *) comment *) safe.\n")
@@ -92,6 +111,16 @@ class ProofInventoryTest(unittest.TestCase):
         path.write_text('Definition s := "".\n(* nested (* Axiom in a comment *) *)')
         inventory.check_source(path)
 
+    def test_strings_inside_and_outside_comments(self):
+        path = self.stage / "Rules.v"
+        path.write_text('Definition s := "(* Axiom "" Parameter *)".\n'
+                        '(* "(*" nested (* "*)" *) admit *) Definition admit\' := 1.')
+        inventory.check_source(path)
+        for source in ('"(*" Axiom foo : True.', '(* "*)" *) Admitted.', '"unterminated', '(* missing'):
+            with self.subTest(source=source), self.assertRaises(ValueError):
+                path.write_text(source)
+                inventory.check_source(path)
+
     def test_reserved_unit_never_overwrites_source(self):
         with self.assertRaisesRegex(ValueError, "invalid suite"):
             inventory.check_registry(self.root, [self.rows[0].replace("Rules.v", "Allassumptions.v")])
@@ -100,6 +129,15 @@ class ProofInventoryTest(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             inventory.generate(self.stage, "Sample", "Rules.v", 1)
         self.assertEqual(path.read_text(), "existing")
+
+    def test_all_listed_still_runs_an_independent_audit(self):
+        self.queries("Assumptions", [
+            ("Sample.Rules", "<>", "safe"),
+            ("Sample.Rules", "Nested", "safe"),
+            ("Sample.Composition", "<>", "safe"),
+        ])
+        self.assertEqual(inventory.generate(self.stage, "Sample", "Rules.v", 3), 3)
+        self.assertEqual((self.stage / "AllAssumptions.v").read_text().count("Print Assumptions"), 3)
 
     def test_orphans_and_missing_extraction(self):
         inventory.check_registry(self.root, self.rows)

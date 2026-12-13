@@ -118,7 +118,12 @@ val make_health_json :
     [keeper_config_unknown_key_count] / [keeper_config_unknown_keys] /
     [keeper_config_schema_status] / [keeper_config_schema_blocking] /
     [keeper_config_schema_terminal_reason] /
-    [keeper_config_operator_action_required] / [auxiliary_startup].
+    [keeper_config_operator_action_required] / [auxiliary_startup] /
+    [tla_source_observation] / [rocq_source_observation].
+
+    The two observation sections report independent native watch coverage.
+    They omit watched paths. Read the verification query for source results.
+    Health probes never open a checkout or run a verifier.
 
     [auxiliary_startup] records synchronous startup attempts. Its [returned]
     phase is not transport readiness or worker liveness. Private exceptions

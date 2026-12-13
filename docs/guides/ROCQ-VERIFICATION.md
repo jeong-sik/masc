@@ -60,9 +60,30 @@ GraphQL selections.
 
 In Work, open a verification request from a goal or task. Press `v`
 to cycle to Rocq. The screen shows the observation time and, for
-`VERIFIED`, the time of the recorded run. Return to the tab or press `r`
-after a change to request another comparison. Observations are point-in-time.
+`VERIFIED`, the time of the recorded run. With live events connected,
+the open tab requests a new comparison when the server detects changes.
+Return to the tab or press `r` to request another comparison manually.
 The client does not run the proof compiler.
+
+### Check automatic refresh
+
+`/health` reports native watch status in `rocq_source_observation`.
+`/health?full=1` includes it in the operator summary. An `ok` watcher
+can observe a missing registry or a stale report. Use the query below
+for the actual verification state. A lost watch must be registered and
+its bindings confirmed again. Failed observation retries with backoff
+and refreshes connected clients on recovery. When observation is
+unavailable, check the health reasons and refresh manually.
+
+The server watches the registry and the report path even before the
+files exist. While both are regular files it also observes the verifier
+programs, proof files, extracted OCaml pairs and their directory rosters.
+The server uses native events on Linux and macOS. On macOS each watched
+inode requires a descriptor and replacement can temporarily hold two
+watch sets. If registration fails, check file access and descriptor
+limits. Filesystem events may coalesce. There is no periodic scan while
+coverage is active. Changes to a launch environment require a restart.
+External TLC files have separate coverage in `tla_source_observation`.
 
 The TUI uses the same path, uniqueness and count checks as the server.
 It rejects a run dated after its observation. The server emits `verifiedAt`

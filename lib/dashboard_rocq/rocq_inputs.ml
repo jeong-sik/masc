@@ -22,7 +22,6 @@ type directory = { tree : tree; depth : int; relative : string }
 type entry =
   | Folder of directory
   | Source of string
-  | Control of string
   | Blocker of string
 
 let roots =
@@ -57,7 +56,6 @@ let members ~root {tree; depth; relative} =
           include_entry (Folder {tree; depth = depth + 1; relative = file})
         | S_REG ->
           if relevant tree name then include_entry (Source file)
-          else if List.mem file Rocq_registry.control_files then include_entry (Control file)
           else loop acc rest
         | S_DIR | S_LNK | S_FIFO | S_CHR | S_BLK | S_SOCK -> include_entry (Blocker file)
   in
@@ -75,7 +73,6 @@ let inventory root =
           match item with
           | Folder child -> entries acc (child :: pending) rest
           | Source file -> entries (file :: acc) pending rest
-          | Control _ -> entries acc pending rest
           | Blocker _ -> Error Inventory
       in
       entries acc pending children

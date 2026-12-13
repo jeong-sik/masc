@@ -10,7 +10,6 @@ type directory
 type entry =
   | Folder of directory
   | Source of string
-  | Control of string
   | Blocker of string
 
 val roots : directory list
@@ -18,8 +17,9 @@ val relative : directory -> string
 val members : root:string -> directory -> ((entry * Unix.stats) list, failure) result
 (** One level of the same owned inventory for comparison and native
     observation. Paths are checkout-relative. Include subdirectories,
-    verifier inputs and entries that invalidate the inventory. Omit
-    unrelated regular files. No source contents are read. *)
+    proof and extraction files and entries that invalidate the inventory.
+    The reader and observer use [Rocq_registry.control_files] directly for
+    fixed paths. No source contents are read. *)
 
 type capture
 

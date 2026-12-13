@@ -86,7 +86,7 @@ let scan () = read @@ fun () ->
     List.iter (fun (entry, stat) ->
       match entry with
       | Inputs.Folder child -> visit child stat
-      | Source name | Control name -> add Native.File (absolute name) stat Content
+      | Source name -> add Native.File (absolute name) stat Content
       | Blocker _ -> ()) entries
   in
   (match existing Unix.lstat root with
@@ -98,13 +98,19 @@ let scan () = read @@ fun () ->
      in
      let registry = observe (absolute Rocq_registry.registry_path) in
      let report = observe (Dashboard_rocq.report_path ~root) in
-     if registry && report then
+     if registry && report then begin
+       (* The reader opens control files by their fixed paths. On a
+          case-insensitive filesystem readdir can spell them differently. *)
+       List.iter (fun name ->
+         if not (String.equal name Rocq_registry.registry_path)
+         then ignore (observe (absolute name))) Rocq_registry.control_files;
        List.iter (fun dir ->
          let path = absolute (Inputs.relative dir) in
          guard root info [path];
          match existing Unix.lstat path with
          | Some stat when stat.st_kind = Unix.S_DIR -> visit dir stat
          | None | Some _ -> ()) Inputs.roots
+     end
    | None | Some _ -> ());
   List.sort_uniq Stdlib.compare !bindings
 ;;

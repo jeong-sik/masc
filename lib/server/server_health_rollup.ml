@@ -38,6 +38,7 @@ let rolled_up_section_names =
     "schedule_runner";
     "dashboard_bundle";
     "tla_source_observation";
+    "rocq_source_observation";
     "auxiliary_startup";
     "paused_keepers";
     "keeper_config_error_count";

@@ -966,11 +966,27 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
 
     def wire_story(self, ttl=600):
         self.enable_newsroom()
+        (self.root / "news-feeds.json").write_text(json.dumps(
+            {"version": 1, "channels": {"main": ["seoul", "seoul-culture"]}},
+        ))
         return self.store.accept_lead("main", {
             "source_id": "seoul", "title": "공연 시간 변경", "publisher": "서울시",
             "url": "https://mediahub.seoul.go.kr/archives/42",
             "published_at": self.now - 60, "expires_at": self.now + ttl,
         }, self.now)
+
+    async def test_removing_feed_during_an_approved_scripts_wait_blocks_playout_before_sync(self):
+        item_id = self.wire_story()
+        await self.call("host-a", "radio_play", track_id=self.track["id"])
+        draft = await self.call("producer", "radio_newsroom", action="resolve", item_id=item_id,
+                                consent=True, air_now=True, verified_source=True, spoken_text="공연 시간이 바뀌었습니다.")
+        await self.review(EDITOR, script_id=draft["script_id"], revision=1, decision="approve")
+        line, = self.store.queued_segments("main")
+        (self.root / "news-feeds.json").unlink()
+        self.now += 181
+        await self.air.tick()
+        self.assertIsNone(self.store.get_segment(line["id"])["started_at"])
+        self.assertIsNone(self.store.bulletin_source(line["id"]))
 
     async def test_approved_wire_credits_only_the_confirmed_edition_when_it_starts(self):
         item_id = self.wire_story()

@@ -35,8 +35,8 @@ class NewsHandoffTests(unittest.IsolatedAsyncioTestCase):
         search = TrackSearcher(self.store, allow_youtube=False, allow_live_network=False)
         self.worker = RadioWorker(self.store, self.cfg, search, self.air)
         self.item = self.add_lead(1)
-        self.notes = {"action": "resolve", "item_id": self.item, "status": "approved",
-                      "editor_note": "Private desk angle", "verified_source": True}
+        self.recommend = {"action": "resolve", "item_id": self.item, "status": "approved",
+                          "verified_source": True}
 
     def add_lead(self, key):
         return self.store.accept_lead("main", {
@@ -46,7 +46,7 @@ class NewsHandoffTests(unittest.IsolatedAsyncioTestCase):
         }, self.clock())
 
     async def call(self, actor="news-ed", tool="radio_newsroom", args=None):
-        req = {"tool": tool, "arguments": self.notes if args is None else args,
+        req = {"tool": tool, "arguments": self.recommend if args is None else args,
                "caller": {"kind": "keeper", "name": actor}}
         return await self.worker.call("lane_call", req)
 
@@ -65,7 +65,7 @@ class NewsHandoffTests(unittest.IsolatedAsyncioTestCase):
         seen = await self.news()
         self.assertEqual(seen["leads"], before)
         self.assertEqual(seen["editor_pick"]["item_id"], self.item)
-        self.assertEqual(seen["editor_pick"]["note"], "Private desk angle")
+        self.assertNotIn("note", seen["editor_pick"])
         self.assertEqual(seen["editor_pick"]["editor"], "news-ed")
         self.assertEqual(seen["editor_pick"]["checked_at"], self.clock())
         self.assertTrue(seen["editor_pick"]["untrusted_content"])
@@ -78,24 +78,57 @@ class NewsHandoffTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(result.get("isError"), result)
         self.assertIsNone((await self.news()).get("editor_pick"))
 
+    async def test_time_slot_without_changing_publication_or_triggering_the_mic(self):
+        now = int(self.clock())
+        for first, last in ((now, now), (now + 4, now + 3), (now, now + 601), (now - 2, now - 1),
+                            (now - 101, now + 4), (True, now + 2), (now, now + 3.5)):
+            result = await self.call(args={**self.recommend, "recommend_from": first, "recommend_until": last})
+            self.assertTrue(result["isError"], result)
+            self.assertEqual(self.store.get_newsroom_item(self.item)["status"], "pending")
+        result = await self.call(args={**self.recommend, "recommend_from": now + 5, "recommend_until": now + 20})
+        self.assertFalse(result.get("isError"), result)
+        self.assertIsNone((await self.news())["editor_pick"])
+        self.clock.advance(5)
+        pick = (await self.news())["editor_pick"]
+        self.assertEqual((pick["recommend_from"], pick["recommend_until"]), (now + 5, now + 20))
+        self.clock.advance(15)
+        current = await self.news()
+        self.assertIsNone(current["editor_pick"])
+        self.assertEqual(current["leads"][0]["expires_at"], now + 600)
+        self.assertFalse(self.voice.calls)
+        self.assertFalse(self.store.pending_signals_count())
+
+    async def test_editor_replaced_while_approving_cannot_overwrite_the_new_desk(self):
+        retire = self.store.retire_news
+
+        def replace_editor(now):
+            retire(now)
+            self.station.write_text(self.schedule.replace('news_editor = "news-ed"', 'news_editor = "news-cal"'))
+
+        self.store.retire_news = replace_editor
+        self.assertTrue((await self.call())["isError"])
+        self.assertEqual(self.store.get_newsroom_item(self.item)["status"], "pending")
+        self.assertIsNone((await self.news())["editor_pick"])
+
     async def test_only_the_assigned_desk_or_operator_can_record_a_source_check(self):
         for who in ("host-a", "host-b", "news-cal", "guest-c"):
             self.assertTrue((await self.call(who))["isError"], who)
         for change in ({"verified_source": False}, {"verified_source": 1}, {"status": "dismissed"},
                        {"action": "submit"}, {"action": "list"}, {"channel": "lounge"},
-                       {"editor_note": " "}, {"editor_note": "x" * 481},
+                       {"editor_note": "Private desk copy"}, {"body": "Private desk copy"},
                        {"air_now": True}, {"spoken_text": "Copy"}, {"consent": True}):
-            self.assertTrue((await self.call(args={**self.notes, **change}))["isError"], change)
+            args = {**self.recommend, "recommend_until": int(self.clock()) + 60, **change}
+            self.assertTrue((await self.call(args=args))["isError"], change)
         self.assertEqual(self.store.get_newsroom_item(self.item)["status"], "pending")
-        result = await self.worker.call("lane_operator", {"tool": "radio_newsroom", "arguments": self.notes})
+        result = await self.worker.call("lane_operator", {"tool": "radio_newsroom", "arguments": self.recommend})
         self.assertFalse(result.get("isError"), result)
         pick = (await self.news())["editor_pick"]
         self.assertIsNone(pick["editor"])
-        self.assertEqual(pick["note"], self.notes["editor_note"])
+        self.assertEqual(pick["item_id"], self.item)
         self.assertEqual(pick["source"]["url"], "https://mediahub.seoul.go.kr/archives/1")
         self.assertFalse(self.voice.calls)
 
-    async def test_not_exposed_to_listeners_panels_or_other_microphones(self):
+    async def test_the_check_is_not_exposed_to_listeners_panels_or_other_microphones(self):
         self.assertFalse((await self.call())["isError"])
         for actor in ("guest-c", "host-b"):
             self.assertIsNone((await self.news(actor))["editor_pick"])
@@ -103,7 +136,7 @@ class NewsHandoffTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.news("news-cal"))["editor_pick"]["item_id"], self.item)
         for view in (self.air.public_on_air("main"),
                      await self.call("guest-c", args={"action": "list", "status": "all"})):
-            self.assertNotIn(self.notes["editor_note"], str(view))
+            self.assertNotIn("editor_pick", str(view))
         self.station.write_text(self.schedule.replace('news_editor = "news-ed"', 'news_editor = "news-cal"'))
         self.assertIsNone((await self.news())["editor_pick"])
         self.assertTrue((await self.call())["isError"])
@@ -114,7 +147,7 @@ class NewsHandoffTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse((await self.call())["isError"])
         other = self.add_lead(2)
         self.clock.advance(2)
-        self.assertFalse((await self.call(args={**self.notes, "item_id": other}))["isError"])
+        self.assertFalse((await self.call(args={**self.recommend, "item_id": other}))["isError"])
         self.assertEqual((await self.news())["editor_pick"]["item_id"], other)
         self.assertFalse((await self.call(args={
             "action": "resolve", "item_id": other, "status": "dismissed",
@@ -146,8 +179,7 @@ class NewsHandoffTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse((await self.call())["isError"])
         read = {"action": "resolve", "item_id": self.item, "air_now": True,
                 "verified_source": True, "consent": True, "spoken_text": "Seoul announced the schedule today."}
-        for change in ({"verified_source": False}, {"consent": False}, {"spoken_text": "Private desk angle"},
-                       {"spoken_text": "Private   desk\nangle", "delivery": "scripted"}):
+        for change in ({"verified_source": False}, {"consent": False}, {"spoken_text": "New edition 1"}):
             self.assertTrue((await self.call("host-a", args={**read, **change}))["isError"], change)
         self.assertFalse(self.voice.calls)
         result = await self.call("host-a", args=read)
@@ -156,9 +188,11 @@ class NewsHandoffTests(unittest.IsolatedAsyncioTestCase):
         public = self.air.public_on_air("main")["playing"]
         self.assertEqual(public["text"], read["spoken_text"])
         self.assertEqual(public["source"]["verified_at"], self.clock())
-        self.assertNotIn(self.notes["editor_note"], str(public))
+        self.assertNotIn("editor_pick", str(public))
 
-    async def test_open_script_reservation_hides_the_pitch_and_prevents_a_second_edit(self):
+    async def test_reservation_exposes_the_next_eligible_recommendation(self):
+        prior = self.add_lead(6)
+        self.assertFalse((await self.call(args={**self.recommend, "item_id": prior}))["isError"])
         self.air.wired_outputs = {"mic-host-a", "script_review", "script-host-a", "desk-news-ed"}
         self.assertFalse((await self.call())["isError"])
         sent = await self.call("host-a", args={
@@ -166,19 +200,18 @@ class NewsHandoffTests(unittest.IsolatedAsyncioTestCase):
             "verified_source": True, "consent": True, "spoken_text": "Today Seoul announced a new programme.",
         })
         self.assertFalse(sent.get("isError"), sent)
-        self.assertIsNone((await self.news())["editor_pick"])
+        self.assertEqual((await self.news())["editor_pick"]["item_id"], prior)
         self.assertTrue((await self.call())["isError"])
         self.assertFalse(self.voice.calls)
 
     async def test_check_again_after_audio_generation(self):
         self.assertFalse((await self.call())["isError"])
         original = self.voice.synthesize
-        words = "New note during recording."
+        words = "The afternoon concert starts at four."
 
         async def during_recording(*args, **kwargs):
             audio = await original(*args, **kwargs)
-            response = await self.call(args={**self.notes, "editor_note": words})
-            self.assertFalse(response.get("isError"), response)
+            self.feeds.unlink()
             return audio
 
         self.voice.synthesize = during_recording
@@ -187,7 +220,36 @@ class NewsHandoffTests(unittest.IsolatedAsyncioTestCase):
             "verified_source": True, "consent": True,
         })
         self.assertTrue(sent["isError"])
-        self.assertEqual((await self.news())["editor_pick"]["note"], words)
+        self.assertIsNone((await self.news())["editor_pick"])
         self.assertFalse(self.store.queued_segments("main"))
         self.assertIsNone(self.store.current_segment("main"))
         self.assertIsNone(self.store.get_newsroom_item(self.item)["source"]["verified_at"])
+
+    async def test_withdrawn_feed_refuses_an_old_pick_even_before_the_next_sync(self):
+        self.assertFalse((await self.call())["isError"])
+        self.feeds.unlink()
+        for delivery in ("ad_lib", "scripted"):
+            sent = await self.call("host-a", args={
+                "action": "resolve", "item_id": self.item, "air_now": True, "delivery": delivery,
+                "verified_source": True, "consent": True, "spoken_text": "Today Seoul announced a concert.",
+            })
+            self.assertTrue(sent["isError"])
+        self.assertFalse(self.voice.calls)
+        self.assertIsNone((await self.news())["editor_pick"])
+
+    async def test_deleting_a_feed_while_the_microphone_is_busy_stops_the_next_bulletin(self):
+        self.assertFalse((await self.call())["isError"])
+        self.assertFalse((await self.call("host-a", "radio_speak", {
+            "text": "Here is the morning programme.", "channel": "main", "consent": True,
+        }))["isError"])
+        sent = await self.call("host-a", args={
+            "action": "resolve", "item_id": self.item, "air_now": True, "verified_source": True,
+            "consent": True, "spoken_text": "Today Seoul announced a concert.",
+        })
+        self.assertFalse(sent.get("isError"), sent)
+        queued, = self.store.queued_segments("main")
+        self.feeds.unlink()
+        self.clock.advance(8)
+        await self.air.tick()
+        self.assertIsNone(self.store.get_segment(queued["id"])["started_at"])
+        self.assertIsNone(self.store.bulletin_source(queued["id"]))

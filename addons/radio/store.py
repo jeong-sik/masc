@@ -316,12 +316,13 @@ CREATE TABLE IF NOT EXISTS news_feed_memberships (
     expires_at REAL NOT NULL,
     PRIMARY KEY (item_id, source_id)
 );
-CREATE TABLE IF NOT EXISTS news_editor_notes (
+CREATE TABLE IF NOT EXISTS news_editor_picks (
     item_id TEXT PRIMARY KEY REFERENCES news_sources(item_id) ON DELETE CASCADE,
     edition TEXT NOT NULL,
     editor TEXT,
-    note TEXT NOT NULL,
-    checked_at REAL NOT NULL
+    checked_at REAL NOT NULL,
+    recommend_from REAL NOT NULL,
+    recommend_until REAL NOT NULL CHECK (recommend_until > recommend_from)
 );
 CREATE INDEX IF NOT EXISTS idx_newsroom_ch_status ON newsroom_items(channel, status, priority DESC, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_newsroom_seg ON newsroom_items(aired_segment_id);
@@ -2804,27 +2805,26 @@ class RadioStore:
                   AND s.published_at<=? AND ?<s.expires_at ORDER BY n.id""", (channel, now, now),
         )]
 
-    def record_editor_note(self, item: dict, editor: str | None, note: str, now: float):
+    def record_editor_pick(self, item: dict, editor: str | None, now: float, start: float, end: float):
         # An internal source check must never set the presenter's verified_at.
         self.db.execute(
-            """INSERT OR REPLACE INTO news_editor_notes(item_id, edition, editor, note, checked_at)
-               VALUES (?,?,?,?,?)""", (item["id"], self.wire_edition(item), editor, note, now),
+            """INSERT OR REPLACE INTO news_editor_picks(
+                 item_id, edition, editor, checked_at, recommend_from, recommend_until
+               ) VALUES (?,?,?,?,?,?)""", (item["id"], self.wire_edition(item), editor, now, start, end),
         )
 
-    def copies_editor_note(self, item_id: str, words: str) -> bool:
-        row = self.db.execute("SELECT note FROM news_editor_notes WHERE item_id=?", (item_id,)).fetchone()
-        return row is not None and words.split() == row["note"].split()
-
-    def current_editor_note(self, channel: str, editor: str | None, now: float) -> dict | None:
-        row = self.db.execute(
-            """SELECT e.* FROM newsroom_items n
+    def editor_picks(self, channel: str, editor: str | None, now: float) -> sqlite3.Cursor:
+        return self.db.execute(
+            """SELECT e.item_id, e.edition, e.editor, e.checked_at, e.recommend_from,
+                      MIN(e.recommend_until, s.expires_at) AS recommend_until
+                 FROM newsroom_items n
                  JOIN news_sources s ON s.item_id=n.id
-                 JOIN news_editor_notes e ON e.item_id=n.id
-                WHERE n.channel=? AND n.status='approved' AND (e.editor=? OR e.editor IS NULL)
-                  AND e.checked_at<=? AND s.published_at<=? AND ?<s.expires_at
-                ORDER BY e.checked_at DESC, e.rowid DESC LIMIT 1""", (channel, editor, now, now, now),
-        ).fetchone()
-        return dict(row) if row else None
+                 JOIN news_editor_picks e ON e.item_id=n.id
+                WHERE n.channel=:channel AND n.status='approved' AND (e.editor=:editor OR e.editor IS NULL)
+                  AND e.checked_at<=:now AND e.recommend_from<=:now AND :now<e.recommend_until
+                  AND s.published_at<=:now AND :now<s.expires_at
+                ORDER BY e.checked_at DESC, e.rowid DESC""", {"channel": channel, "editor": editor, "now": now},
+        )
 
     def edition_pending(self, channel: str, items: list[str] | None, now: float) -> bool:
         if items is None:

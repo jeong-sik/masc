@@ -12,6 +12,7 @@ from models import (
     AIR_TICK_SECONDS, NewsroomKind, NewsroomStatus, PlaybackMode, RequestStatus, SegmentStatus, SignalKind,
     binding_id, identity, plain, spoken, token,
 )
+from news_wire import source_selected
 from patchbay_signal import event_id
 
 if TYPE_CHECKING:
@@ -357,6 +358,7 @@ class ScriptDesk:
             return {**source, "created_at": first["submitted_at"]} if first else None
         item = self.store.get_newsroom_item(source["id"])
         if (item and item["status"] in (NewsroomStatus.PENDING, NewsroomStatus.APPROVED)
+                and source_selected(self.air.config.data_dir, item)
                 and source.get("edition") == self.store.wire_edition(item)):
             return item
         return None

@@ -2082,6 +2082,7 @@ id = "cinema" """))
         self.assertEqual(self.store.recent_timed_clips("main", self.now - 3600), {"station-campaign.mp3"})
 
     async def test_timed_insert_does_not_delay_a_verified_bulletin_past_expiry(self):
+        (self.data_dir / "news-feeds.json").write_text('{"version":1,"channels":{"main":["seoul"]}}')
         self.now = _kst_ts(16, 27)
         self._with_campaign()
         await self.air.speak(actor="host-a", text="This song", track_id=self.track["id"], consent=True)

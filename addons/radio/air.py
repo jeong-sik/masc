@@ -63,7 +63,7 @@ from script_desk import Approval, ScriptDesk
 from search import YOUTUBE_CACHE_TTL
 from standby import Standby
 from station_breaks import StationBreaks
-from news_wire import PublisherPreviews
+from news_wire import PublisherPreviews, source_selected
 from store import RadioStore
 from voice import DialogueChime, SpeechTiming, VoiceSynthesizer, voice_stamp
 
@@ -1446,7 +1446,8 @@ class AirEngine:
     def _news_fits(self, item: dict, start: float, duration: float, until: float | None) -> bool:
         if item["status"] != NewsroomStatus.QUEUED:
             return False
-        if (source := item.get("source")) and (source["verified_at"] is None or start < source["published_at"]):
+        if (source := item.get("source")) and (source["verified_at"] is None or start < source["published_at"]
+                                               or not source_selected(self.config.data_dir, item)):
             return False
         deadline = self.store.news_deadline(item)
         return ((deadline is None or start + duration <= deadline)
@@ -3001,8 +3002,9 @@ class AirEngine:
         expires = self.store.news_deadline({**src, "created_at": src.get("created_at", ts)})
         words = spoken(spoken_text or src.get("spoken_text") or src["body"], 480)
         if source:
-            if (not verified_source or not spoken_text or words in (src["body"], src["title"])
-                    or self.store.copies_editor_note(src["id"], words)):
+            if not source_selected(self.config.data_dir, src):
+                raise ValueError("The original feed is no longer available")
+            if not verified_source or not spoken_text or words in (src["body"], src["title"]):
                 raise ValueError("Read the linked source, confirm verified_source and supply original spoken_text")
             if source["published_at"] > ts:
                 raise ValueError("Publication is in the future")
@@ -3059,8 +3061,8 @@ class AirEngine:
                             or self.store.wire_edition(latest) != self.store.wire_edition(item)):
                         raise ValueError("The newsroom item or its edition changed during synthesis")
                     source = latest.get("source")
-                    if source and self.store.copies_editor_note(item["id"], words):
-                        raise ValueError("Use your own words instead of the current desk note")
+                    if not source_selected(self.config.data_dir, latest):
+                        raise ValueError("The original feed was removed during synthesis")
                     expires = self.store.news_deadline(latest)
                     if source and source["published_at"] > post_ts:
                         raise ValueError("Publication is in the future")

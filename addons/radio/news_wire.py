@@ -57,6 +57,17 @@ def load_sources(home: Path | None) -> dict[str, tuple[str, ...]]:
     return sources
 
 
+def source_selected(home: Path | None, item: dict) -> bool:
+    """A withdrawn wire cannot be read out in the interval before the next feed sync."""
+    source = item.get("source")
+    if not source:
+        return True
+    try:
+        return source["source_id"] in load_sources(home).get(item["channel"], ())
+    except (OSError, ValueError, TypeError):
+        return False
+
+
 def parse_feed(key: str, raw: bytes, now: float) -> list[dict]:
     """Discard bodies, images, markup and invalid timestamps at intake."""
     if len(raw) > MAX_FEED_BYTES:

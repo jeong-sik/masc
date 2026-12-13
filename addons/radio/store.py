@@ -152,7 +152,8 @@ CREATE INDEX IF NOT EXISTS idx_segments_active ON segments(status)
     WHERE status = 'queued' OR status = 'playing';
 -- Equal channel keys are ordered by rowid, including insertions with an older clock.
 CREATE INDEX IF NOT EXISTS idx_segments_channel ON segments(channel);
-CREATE INDEX IF NOT EXISTS idx_segments_history ON segments(channel, COALESCE(started_at, created_at) DESC);
+CREATE INDEX IF NOT EXISTS idx_segments_recent_status
+    ON segments(channel, COALESCE(started_at, created_at) DESC, status);
 CREATE INDEX IF NOT EXISTS idx_segments_airtime ON segments(channel, kind, started_at DESC)
     WHERE started_at IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_segments_thread ON segments(thread_id, created_at);

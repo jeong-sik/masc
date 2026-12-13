@@ -596,3 +596,107 @@ Proof.
   destruct side; [rewrite !mixed; lia | assumption].
 Qed.
 End Payload.
+
+(** Ordinary and file-backed commits have different locks. Each publisher
+    can see the other snapshot on either side of its own save. The source
+    publisher first decides admission. Only a growing proposal still
+    inside the soft limit needs another sample after it becomes visible. *)
+Module Crossing.
+Definition revisit soft before proposal :=
+  (before <? proposal) && (proposal <=? soft).
+
+Definition confirm {A} soft before proposal (read : unit -> option (nat * A)) :=
+  if revisit soft before proposal then
+    match read tt with
+    | Some (total, result) => if soft <? total then Some result else None
+    | None => None
+    end
+  else None.
+
+Theorem exactly {A} soft before proposal read (answer : A) :
+  confirm soft before proposal read = Some answer <->
+  before < proposal <= soft /\
+  exists total, read tt = Some (total,answer) /\ soft < total.
+Proof.
+  unfold confirm, revisit.
+  destruct ((before <? proposal) && (proposal <=? soft)) eqn:R.
+  2: { split; [discriminate|]. intros [[G L] _].
+       apply Nat.ltb_lt in G. apply Nat.leb_le in L. rewrite G,L in R. discriminate. }
+  rewrite andb_true_iff, Nat.ltb_lt, Nat.leb_le in R.
+  destruct (read tt) as [[total got]|].
+  - destruct (soft <? total) eqn:T.
+    + apply Nat.ltb_lt in T. split.
+      * intros E. inversion E; subst. split; [exact R|eauto].
+      * intros [_ [t [E _]]]. congruence.
+    + apply Nat.ltb_ge in T. split; [discriminate|].
+      intros [_ [t [E H]]]. inversion E; subst. lia.
+  - split; [discriminate|]. intros [_ [t [E _]]]. discriminate.
+Qed.
+
+Theorem already_requested {A} soft before proposal (read : unit -> option (nat * A)) :
+  growing soft before proposal = true -> confirm soft before proposal read = None.
+Proof.
+  unfold growing, confirm, revisit. rewrite andb_true_iff.
+  intros [L _]. apply Nat.ltb_lt in L.
+  rewrite (proj2 (Nat.leb_gt _ _) L), andb_false_r. reflexivity.
+Qed.
+
+Theorem never_on_shrink {A} soft before proposal (read : unit -> option (nat * A)) :
+  proposal <= before -> confirm soft before proposal read = None.
+Proof.
+  intros H. unfold confirm, revisit. rewrite (proj2 (Nat.ltb_ge _ _) H). reflexivity.
+Qed.
+
+Theorem read_failure {A} soft before proposal :
+  @confirm A soft before proposal (fun _ => None) = None.
+Proof. unfold confirm. now destruct (revisit soft before proposal). Qed.
+
+(** A crossing caused by two increases. Neither initial snapshot pair
+    exceeds the soft limit. The ordinary commit samples the file after
+    its own publication. The other order is covered by [confirm]. A tie
+    is resolved by the serialization order of the two visible renames. *)
+Section TwoStores.
+Variables empty ordinary_only file_only both soft : nat.
+Variables ordinary_at file_at observed_before observed_after observed_file : nat.
+Hypothesis ordinary_grows : file_only < both.
+Hypothesis source_grows : empty < file_only /\ ordinary_only < both.
+Hypothesis below : file_only <= soft /\ ordinary_only <= soft.
+Hypothesis exceeds : soft < both.
+Hypothesis before_publish : observed_before < file_at.
+Hypothesis after_publish : file_at <= observed_after.
+Hypothesis after_ordinary : ordinary_at <= observed_file.
+
+Definition source_before := if ordinary_at <=? observed_before then ordinary_only else empty.
+Definition proposal := if ordinary_at <=? observed_before then both else file_only.
+Definition confirmed := if ordinary_at <=? observed_after then both else file_only.
+Definition ordinary_notice :=
+  if file_at <=? observed_file then growing soft file_only both
+  else growing soft empty ordinary_only.
+
+Theorem last_visible_pair :
+  ordinary_notice = true \/
+  growing soft source_before proposal = true \/
+  confirm soft source_before proposal (fun _ => Some (confirmed,tt)) = Some tt.
+Proof.
+  unfold ordinary_notice. destruct (file_at <=? observed_file) eqn:F.
+  - left. unfold growing. rewrite andb_true_iff, !Nat.ltb_lt. lia.
+  - apply Nat.leb_gt in F. right.
+    unfold source_before, proposal. destruct (ordinary_at <=? observed_before) eqn:O.
+    + left. unfold growing. rewrite andb_true_iff, !Nat.ltb_lt. lia.
+    + right. apply exactly. split; [lia|].
+      unfold confirmed. assert (H : ordinary_at <= observed_after) by lia.
+      rewrite (proj2 (Nat.leb_le _ _) H).
+      exists both. auto.
+Qed.
+
+Theorem missed_without_revisit :
+  observed_before < ordinary_at -> observed_file < file_at ->
+  ordinary_notice = false /\ growing soft source_before proposal = false.
+Proof.
+  intros E F. unfold ordinary_notice, source_before, proposal, growing.
+  rewrite (proj2 (Nat.leb_gt _ _) E), (proj2 (Nat.leb_gt _ _) F).
+  destruct below as [A B]. rewrite (proj2 (Nat.ltb_ge _ _) A), (proj2 (Nat.ltb_ge _ _) B).
+  auto.
+Qed.
+End TwoStores.
+End Crossing.

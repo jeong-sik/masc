@@ -160,9 +160,23 @@ def _validate_soloist_dir(path: Path) -> Path:
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
         raise ValueError("spotify-soloist must be a private owner-only directory (chmod 700)")
     resolved = path.resolve(strict=True)
+    native_bin = resolved / "soloist"
+    native_data = resolved / "data"
+    if native_bin.exists() and native_data.exists():
+        if native_bin.is_symlink() or not native_bin.is_file() or not os.access(native_bin, os.X_OK):
+            raise ValueError("spotify-soloist soloist binary must be an executable regular file")
+        cinfo = native_bin.lstat()
+        if not stat.S_ISREG(cinfo.st_mode) or cinfo.st_uid != os.geteuid() or cinfo.st_mode & 0o022:
+            raise ValueError("spotify-soloist soloist binary must be an owner-controlled regular file")
+        if native_data.is_symlink() or not native_data.is_dir():
+            raise ValueError("spotify-soloist data/ must be a non-symlink directory")
+        dinfo = native_data.lstat()
+        if dinfo.st_uid != os.geteuid() or dinfo.st_mode & 0o022:
+            raise ValueError("spotify-soloist data/ directory must be owner-controlled")
+        return resolved
     bin_dir = resolved / "bin"
     if bin_dir.is_symlink() or not bin_dir.is_dir():
-        raise ValueError("spotify-soloist must contain a non-symlink bin/ directory")
+        raise ValueError("spotify-soloist must contain soloist+data/ or a non-symlink bin/soloist")
     binfo = bin_dir.lstat()
     if binfo.st_uid != os.geteuid() or binfo.st_mode & 0o022:
         raise ValueError("spotify-soloist bin/ directory must be owner-controlled")

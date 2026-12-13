@@ -1194,13 +1194,16 @@ async def serve(args):
             allowed_roots=allowed_roots,
         )
         store.register_close(hub.close)
-        spotify = SpotifySync(Soloist(args.spotify_soloist)) if args.spotify_soloist else None
+        spotify = (
+            SpotifySync(Soloist(args.spotify_soloist, device_name=config.station.device_name))
+            if args.spotify_soloist else None
+        )
         local = LocalPlayback(
             enabled=args.local_audio,
             music_dir=args.music_dir,
             vault_root=hub.vault.root,
             vault_file_fn=hub.vault.file_path,
-            spotify_sync=spotify,
+            spotify_sync=spotify if args.local_audio else None,
         )
         air = AirEngine(
             store,

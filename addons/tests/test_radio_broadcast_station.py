@@ -832,6 +832,32 @@ class BroadcastStationCoreTests(unittest.IsolatedAsyncioTestCase):
         await air_sp.shutdown()
         self.assertGreaterEqual(fake_sp.stopped, 1)
 
+        # 5. Native Soloist 2.0 layout (<dir>/soloist + <dir>/data/) starts managed --single-track child and stops cleanly
+        native_dir = self.root / "native-soloist"
+        native_dir.mkdir(mode=0o700)
+        (native_dir / "data").mkdir(mode=0o700)
+        (native_dir / "cache").mkdir(mode=0o700)
+        argv_log = native_dir / "argv.txt"
+        native_bin = native_dir / "soloist"
+        native_bin.write_text(
+            f"#!/bin/sh\nprintf '%s\\n' \"$@\" > {json.dumps(str(argv_log))}\nsleep 30\n",
+            encoding="utf-8",
+        )
+        os.chmod(native_bin, 0o700)
+        sync_native = SpotifySync(Soloist(native_dir, device_name="Station 24"))
+        res_start = sync_native.sync("seg:nat1", "spotify:track:4cOdK2wGLETKBW3PvgPWqT")
+        self.assertEqual(res_start["mode"], "native")
+        self.assertTrue(res_start["synced"])
+        res_dup = sync_native.sync("seg:nat1", "spotify:track:4cOdK2wGLETKBW3PvgPWqT")
+        self.assertTrue(res_dup.get("unchanged"))
+        res_stop = sync_native.stop()
+        self.assertTrue(res_stop["stopped"])
+        self.assertIsNone(sync_native._proc)
+        if argv_log.exists():
+            args_seen = argv_log.read_text(encoding="utf-8").splitlines()
+            self.assertIn("--single-track", args_seen)
+            self.assertIn("spotify:track:4cOdK2wGLETKBW3PvgPWqT", args_seen)
+
     async def test_multi_source_review_regressions_security_seeding_and_interleaving(self):
         from io import BytesIO
         import urllib.error

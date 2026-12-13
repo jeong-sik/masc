@@ -668,6 +668,7 @@ let rec zai_error_of_mcp : Mcp_client.error -> provider_error = function
   | Mcp_client.Rpc { code; _ } -> Server (Printf.sprintf "provider refused the call (%d)" code)
   | Mcp_client.Input_required _ -> Server "provider requires additional input"
   | Mcp_client.Tool_schema_changed -> Server (Mcp_client.error_to_string Mcp_client.Tool_schema_changed)
+  | Mcp_client.Tool_not_in_catalog -> Server (Mcp_client.error_to_string Mcp_client.Tool_not_in_catalog)
   | Mcp_client.Before_tool_call error -> zai_error_of_mcp error
   | Mcp_client.Malformed _ -> Parse "provider returned an unreadable MCP answer"
 
@@ -724,6 +725,7 @@ let search_via_zai ~post ~url ~api_key ~query ~limit =
     | Mcp_client.Transport _ | Mcp_client.Unsent _ | Mcp_client.Unsendable _
     | Mcp_client.Unauthorized _ | Mcp_client.Http _
     | Mcp_client.Rpc _ | Mcp_client.Input_required _ | Mcp_client.Tool_schema_changed
+    | Mcp_client.Tool_not_in_catalog
     | Mcp_client.Before_tool_call _ -> zai_error_of_mcp error
   in
   match Mcp_client.connect ~post ~url ~access_token:api_key () with

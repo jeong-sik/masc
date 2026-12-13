@@ -94,12 +94,23 @@ type error =
   | Tool_schema_changed
       (** The current catalog's input schema or read-only annotation differs
           from the bound one. Reported as a cause of [Before_tool_call]. *)
+  | Tool_not_in_catalog
+      (** The requested tool is absent from the live catalog checked before
+          sending. Reported as a cause of [Before_tool_call]. *)
   | Before_tool_call of error
       (** Catalog discovery, binding validation or header preparation failed
           before the tool request was sent. The inner error preserves the cause. *)
   | Malformed of string
 
 val error_to_string : error -> string
+
+type scope_challenge = { required_scope : string option }
+
+val insufficient_scope_challenge : error -> scope_challenge option
+(** [Some { required_scope }] when [error] is an HTTP 403 carrying an RFC 6750
+    Bearer [error="insufficient_scope"] challenge; [None] otherwise.
+    Does not unwrap {!Before_tool_call}, so callers keep pre-send and
+    post-send failure phases distinct. *)
 
 (** How a request reaches the server. Injected so the wire contract can be
     exercised against recorded answers: a test that needs network is a test
@@ -168,6 +179,10 @@ val negotiated_protocol_version : t -> string
     rather than being talked to in a dialect neither side agreed on. *)
 
 val session_id : t -> string option
+
+val cached_tools : t -> tool list option
+(** The complete catalog most recently returned by {!list_tools} on this
+    session, if any. Never holds a partial page. *)
 
 val list_tools : post:post -> t -> (tool list, error) result
 (** Read every page, treating cursors as opaque, including empty strings. A

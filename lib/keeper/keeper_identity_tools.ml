@@ -414,7 +414,7 @@ let refresh ~attachment ~transports ~(config : Workspace.config) ~keeper_name
   | Keeper_oauth_pending.Publication_failed detail -> Error detail
 ;;
 
-(* The two refusals that say the written catalog may be behind the service.
+(* The three refusals that say the written catalog may be behind the service.
    A turn offers tools from that catalog, so a catalog left behind repeats
    the refusal on every turn until someone attaches the Keeper again: from
    2026-10-28 one attached read tool was refused this way 27 times and did
@@ -423,11 +423,14 @@ let refresh ~attachment ~transports ~(config : Workspace.config) ~keeper_name
    [Name_refused_after_send] is -32601 read through the typed sum rather
    than the bare integer. It proves only that the server rejected a
    method/name, not that the tool disappeared; a fresh catalog supplies
-   that second fact. [Schema_refused_before_send] proves the service lists
-   the tool with an input schema or read-only hint other than the approved
-   one. *)
+   that second fact. [Tool_absent_before_send] proves the live catalog
+   checked before send no longer lists the requested name (e.g. a server
+   major upgrade that renamed tools). [Schema_refused_before_send] proves the
+   service lists the tool with an input schema or read-only hint other than
+   the approved one. *)
 type stale_catalog_sign =
   | Name_refused_after_send
+  | Tool_absent_before_send
   | Schema_refused_before_send
 
 let stale_catalog_sign = function
@@ -443,6 +446,7 @@ let stale_catalog_sign = function
      | Some (Mcp_error_code.Header_mismatch) | Some (Mcp_error_code.Unsupported_protocol_version)
      | Some (Mcp_error_code.Quiet _) -> None)
   | Mcp_client.Before_tool_call Mcp_client.Tool_schema_changed -> Some Schema_refused_before_send
+  | Mcp_client.Before_tool_call Mcp_client.Tool_not_in_catalog -> Some Tool_absent_before_send
   | Mcp_client.Before_tool_call
       ( Mcp_client.Transport _ | Mcp_client.Unsent _ | Mcp_client.Unsendable _
       | Mcp_client.Unauthorized _ | Mcp_client.Http _
@@ -450,11 +454,13 @@ let stale_catalog_sign = function
       | Mcp_client.Before_tool_call _ )
   | Mcp_client.Transport _ | Mcp_client.Unsent _ | Mcp_client.Unsendable _
   | Mcp_client.Unauthorized _ | Mcp_client.Http _
-  | Mcp_client.Malformed _ | Mcp_client.Input_required _ | Mcp_client.Tool_schema_changed -> None
+  | Mcp_client.Malformed _ | Mcp_client.Input_required _
+  | Mcp_client.Tool_schema_changed | Mcp_client.Tool_not_in_catalog -> None
 ;;
 
 let stale_catalog_sign_to_string = function
   | Name_refused_after_send -> "a method-not-found"
+  | Tool_absent_before_send -> "a missing-tool refusal before send"
   | Schema_refused_before_send -> "a schema refusal before send"
 ;;
 
@@ -480,13 +486,14 @@ let catalog_contains tools name =
     tools
 ;;
 
-(* A -32601 for a name the written catalog never carried is the model
-   guessing, not drift, and a listing would learn nothing. A schema refusal
-   proves the service lists the tool, so any written catalog may be behind:
-   one that lacks the tool is behind too. *)
+(* A -32601 or pre-send missing-tool refusal for a name the written catalog
+   never carried is the model guessing, not drift, and a listing would learn
+   nothing. A schema refusal proves the service lists the tool, so any
+   written catalog may be behind: one that lacks the tool is behind too. *)
 let rediscovery_due sign ~previous ~remote_name =
   match sign with
-  | Name_refused_after_send -> catalog_contains previous remote_name
+  | Name_refused_after_send | Tool_absent_before_send ->
+    catalog_contains previous remote_name
   | Schema_refused_before_send -> true
 ;;
 
@@ -503,7 +510,19 @@ let rediscover_catalog ~attachment ~mcp_post ~keeper_name ~(provider : Provider.
   match Keeper_oauth_pending.begin_catalog attachment with
   | None -> ()
   | Some publication ->
-    (match Mcp_client.list_tools ~post:mcp_post client with
+    (* Pre-send catalog refusals ([Tool_absent_before_send],
+       [Schema_refused_before_send]) follow a complete [tools/list] already
+       read on this session; reuse it so reconciliation neither doubles wire
+       traffic nor drops the update if a second listing fails transiently.
+       Post-send [-32601] always re-lists. *)
+    let listed =
+      match sign, Mcp_client.cached_tools client with
+      | (Tool_absent_before_send | Schema_refused_before_send), Some tools -> Ok tools
+      | Name_refused_after_send, (Some _ | None)
+      | (Tool_absent_before_send | Schema_refused_before_send), None ->
+        Mcp_client.list_tools ~post:mcp_post client
+    in
+    (match listed with
      | Error rediscovery_error ->
        Log.Keeper.emit Log.Warn ~keeper_name
          (Printf.sprintf
@@ -597,7 +616,8 @@ let call_proof_of_call_error : call_error -> call_proof = function
       { phase = Tool_call
       ; error =
           Mcp_client.Unauthorized _ | Mcp_client.Rpc _ | Mcp_client.Http _ | Mcp_client.Malformed _
-          | Mcp_client.Transport _ | Mcp_client.Input_required _ | Mcp_client.Tool_schema_changed
+          | Mcp_client.Transport _ | Mcp_client.Input_required _
+          | Mcp_client.Tool_schema_changed | Mcp_client.Tool_not_in_catalog
       ; _
       } -> Outcome_unknown
 ;;
@@ -668,6 +688,40 @@ let tool_result_of_call ~base_path ~inline_ceiling_bytes ~accepts_image_input ~r
     failed ~recoverable:false ~error_class:(Some Agent_core.Types.Unknown)
       ("the service returned an answer, but its model projection could not be retained: "
        ^ detail ^ "; the effect is unknown, so check its state before retrying")
+  in
+  let scope_failure ~post_send ~credential (challenge : Mcp_client.scope_challenge) =
+    let guidance =
+      match credential with
+      | This_host ->
+        "this keeper's credential for that service lacks the required scope; attach \
+         it again"
+      | Keeper_endpoint ->
+        "the GitHub login on this keeper's Remote_ssh endpoint lacks the required \
+         scope; log in again on that endpoint"
+    in
+    let base =
+      if post_send then
+        guidance
+        ^ "; the request may have reached the service, so whether it applied is \
+           unknown: read the service's state before sending it again"
+      else guidance
+    in
+    let error_class =
+      Some (if post_send then Agent_core.Types.Unknown else Agent_core.Types.Deterministic)
+    in
+    match challenge.Mcp_client.required_scope with
+    | Some raw ->
+      let scope = String.trim raw in
+      if String.equal scope "" then
+        failed ~recoverable:false ~error_class base
+      else
+        failed_with ~recoverable:false ~error_class
+          ~compose:(fun detail ->
+            if String.equal detail "" then base
+            else Printf.sprintf "%s (required scope: %s)" base detail)
+          scope
+    | None ->
+      failed ~recoverable:false ~error_class base
   in
   let tool_result = match answer with
   | Ok (result : Mcp_client.tool_result) ->
@@ -798,6 +852,43 @@ let tool_result_of_call ~base_path ~inline_ceiling_bytes ~accepts_image_input ~r
        | Keeper_endpoint ->
          "the service no longer accepts the GitHub login on this keeper's \
           Remote_ssh endpoint; log in again on that endpoint")
+  | Error (Mcp { error = Mcp_client.Http _ as error; credential; _ } as call_error) ->
+    (match Mcp_client.insufficient_scope_challenge error with
+     | Some challenge ->
+       let post_send =
+         match call_proof_of_call_error call_error with
+         | Effect_never_began -> false
+         | Outcome_unknown -> true
+       in
+       scope_failure ~post_send ~credential challenge
+     | None ->
+       let detail = Mcp_client.error_to_string error in
+       (match call_proof_of_call_error call_error with
+        | Effect_never_began ->
+          failed_with ~recoverable:true ~error_class:(Some Agent_core.Types.Deterministic)
+            ~compose:Fun.id detail
+        | Outcome_unknown ->
+          failed_with
+            ~recoverable:false
+            ~error_class:(Some Agent_core.Types.Unknown)
+            ~compose:(fun detail ->
+              Printf.sprintf
+                "%s; the request may have reached the service, so whether it applied \
+                 is unknown: read the service's state before sending it again"
+                detail)
+            detail))
+  | Error
+      (Mcp
+         { phase = (Session_open | Tool_call)
+         ; error = Mcp_client.Before_tool_call (Mcp_client.Http _ as inner)
+         ; credential
+         }) ->
+    (match Mcp_client.insufficient_scope_challenge inner with
+     | Some challenge -> scope_failure ~post_send:false ~credential challenge
+     | None ->
+       failed_with ~recoverable:true ~error_class:(Some Agent_core.Types.Deterministic)
+         ~compose:(fun detail -> "the tool request was not sent: " ^ detail)
+         (Mcp_client.error_to_string inner))
   | Error (Mcp { error = Mcp_client.Input_required _; _ }) ->
     failed ~recoverable:false ~error_class:(Some Agent_core.Types.Unknown)
       "the service requires additional input; this operation has not completed and may already have applied effects, so check its state before starting it again"
@@ -805,6 +896,10 @@ let tool_result_of_call ~base_path ~inline_ceiling_bytes ~accepts_image_input ~r
     failed ~recoverable:false ~error_class:(Some Agent_core.Types.Deterministic)
       (Mcp_client.error_to_string error
        ^ ". Refresh the service catalog and authorize a new request.")
+  | Error (Mcp { error = Mcp_client.Before_tool_call Mcp_client.Tool_not_in_catalog as error; _ }) ->
+    failed ~recoverable:false ~error_class:(Some Agent_core.Types.Deterministic)
+      (Mcp_client.error_to_string error
+       ^ ". Refresh the service catalog and choose an available tool.")
   (* Neither left, so the effect never began. Only an [Unsent] one can work
      without someone fixing the endpoint first. Matched before the generic
      arm below, which would call both worth retrying. *)
@@ -831,8 +926,9 @@ let tool_result_of_call ~base_path ~inline_ceiling_bytes ~accepts_image_input ~r
   | Error
       (Mcp
          { error =
-             ( Mcp_client.Transport _ | Mcp_client.Rpc _ | Mcp_client.Http _
-             | Mcp_client.Malformed _ | Mcp_client.Tool_schema_changed ) as error
+             ( Mcp_client.Transport _ | Mcp_client.Rpc _
+             | Mcp_client.Malformed _ | Mcp_client.Tool_schema_changed
+             | Mcp_client.Tool_not_in_catalog ) as error
          ; _
          } as call_error) ->
     let detail = Mcp_client.error_to_string error in
@@ -841,7 +937,8 @@ let tool_result_of_call ~base_path ~inline_ceiling_bytes ~accepts_image_input ~r
       | Mcp_client.Transport _ | Mcp_client.Unsent _ -> Agent_core.Types.Transient
       | Mcp_client.Unsendable _ | Mcp_client.Rpc _ | Mcp_client.Http _ | Mcp_client.Malformed _
       | Mcp_client.Unauthorized _ | Mcp_client.Input_required _ | Mcp_client.Tool_schema_changed
-      | Mcp_client.Before_tool_call _ -> Agent_core.Types.Deterministic
+      | Mcp_client.Tool_not_in_catalog | Mcp_client.Before_tool_call _ ->
+        Agent_core.Types.Deterministic
     in
     (* A remote annotation cannot prove an uncertain effect did not happen.
        Use the same transport evidence that replay uses. *)
@@ -1191,7 +1288,8 @@ let run_call ~transports ~(config : Workspace.config) ~keeper_name
                  ; error = (Mcp_client.Transport _ | Mcp_client.Unsent _ | Mcp_client.Unsendable _
                            | Mcp_client.Http _ | Mcp_client.Rpc _
                            | Mcp_client.Malformed _ | Mcp_client.Input_required _
-                           | Mcp_client.Tool_schema_changed | Mcp_client.Before_tool_call _)
+                           | Mcp_client.Tool_schema_changed | Mcp_client.Tool_not_in_catalog
+                           | Mcp_client.Before_tool_call _)
                  ; _ })) as other -> other
 ;;
 

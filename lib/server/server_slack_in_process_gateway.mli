@@ -227,10 +227,15 @@ val reconcile_rows_remain_keeper_apps : state:Mcp_server.server_state -> unit
     Keeper has zero remaining shared rows. No-op when no Keeper app is in
     [Rows_remain]. *)
 
-val set_enabled : enabled:bool -> (unit, string) result
+val set_enabled :
+  ?commit_order:Runtime.config_commit_order ->
+  enabled:bool ->
+  (unit, string) result
 (** In-process hot-enable / hot-disable for the Slack connector without
     restarting the server. Runs on the owner domain and serializes concurrent
-    lifecycle transitions.
+    lifecycle transitions. When [commit_order] is supplied, any call older than
+    an already-applied [runtime.toml] commit is treated as superseded and
+    returns [Ok ()] without overwriting newer live state.
     - When [enabled = true]: installs {!Env_config_slack.Enabled}, validates
       {!resolved_trigger_policy}, and starts the shared and per-Keeper Socket
       Mode gateway fibers on the captured host switch when not already running.

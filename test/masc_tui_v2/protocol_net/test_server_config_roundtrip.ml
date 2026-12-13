@@ -527,7 +527,25 @@ let test_connector_runtime_schema_validation_and_hot_sync () =
        with_temp_workspace (fun config ->
          let base_path = config.Workspace.base_path in
          let runtime_toml_path = Filename.concat base_path ".masc/config/runtime.toml" in
-         write_file_raw runtime_toml_path "[runtime]\ndefault = \"lane.primary\"\n";
+         write_file_raw
+           runtime_toml_path
+           "[runtime]\n\
+            default = \"test_provider.test_model\"\n\
+            \n\
+            [providers.test_provider]\n\
+            display-name = \"Test Provider\"\n\
+            protocol = \"openai-compatible-http\"\n\
+            endpoint = \"http://127.0.0.1:1\"\n\
+            \n\
+            [models.test_model]\n\
+            api-name = \"test-model\"\n\
+            max-context = 8192\n\
+            tools-support = true\n\
+            streaming = true\n\
+            \n\
+            [test_provider.test_model]\n\
+            is-default = true\n\
+            max-concurrent = 1\n";
          let raw_schema =
            Candle_cfg_api.config_schema_json ~base_path ~target:Target_runtime ()
            |> ok_or_fail "GET /api/v1/config/schema?target=runtime"
@@ -591,7 +609,7 @@ let test_connector_runtime_schema_validation_and_hot_sync () =
          Alcotest.(check bool) "classify slack.poll_interval_sec Restart_required" true
            (Candle_cfg_api.classify_runtime_key_reload_scope "slack.poll_interval_sec"
             = Candle_cfg_api.Restart_required);
-         let assert_patch_rejected label ops =
+         let assert_patch_rejected label expected_needle ops =
            let req : Wc.patch_request =
              { target = Wc.Target_runtime
              ; keeper_name = None
@@ -606,16 +624,21 @@ let test_connector_runtime_schema_validation_and_hot_sync () =
                ~body_str:(Yojson.Safe.to_string (Wc.encode_patch_request req))
                ()
            with
-           | Error _ -> ()
+           | Error (_status, err_json) ->
+             let body = Yojson.Safe.to_string err_json in
+             Alcotest.(check bool)
+               (label ^ " error names " ^ expected_needle)
+               true
+               (contains_substr ~needle:expected_needle body)
            | Ok _ -> Alcotest.fail ("expected patch to fail closed: " ^ label)
          in
-         assert_patch_rejected "invalid slack.trigger_policy"
+         assert_patch_rejected "invalid slack.trigger_policy" "slack.trigger_policy"
            [ Wc.Set_scalar { table = "slack"; key = "trigger_policy"; value = "bogus" } ];
-         assert_patch_rejected "invalid discord.trigger_policy"
+         assert_patch_rejected "invalid discord.trigger_policy" "discord.trigger_policy"
            [ Wc.Set_scalar { table = "discord"; key = "trigger_policy"; value = "bogus" } ];
-         assert_patch_rejected "wrong type slack.enabled"
+         assert_patch_rejected "wrong type slack.enabled" "slack.enabled"
            [ Wc.Set_scalar { table = "slack"; key = "enabled"; value = "yes" } ];
-         assert_patch_rejected "too-small slack.poll_interval_sec"
+         assert_patch_rejected "too-small slack.poll_interval_sec" "slack.poll_interval_sec"
            [ Wc.Set_int { table = "slack"; key = "poll_interval_sec"; value = 30 } ];
          let disable_req : Wc.patch_request =
            { target = Wc.Target_runtime

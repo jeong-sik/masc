@@ -1978,6 +1978,7 @@ let supervisor_state : supervisor_state ref = ref Never_started
 let shared_controller : fiber_controller option ref = ref None
 let keeper_controllers : (string, fiber_controller) Hashtbl.t = Hashtbl.create 8
 let next_controller_gen = Atomic.make 0
+let last_enabled_commit_order : Runtime.config_commit_order option ref = ref None
 
 (* Serialize owner-domain lifecycle transitions ([start_gateways],
    [set_enabled], [reload_keeper_app], [stop_keeper_app]) without poisoning
@@ -2116,26 +2117,28 @@ let start_supervised_shared_gateway (sup : supervisor) ~app_token =
                     (* Yield after wiring the child switch so hot-enable callers return
                        immediately instead of waiting for opening network I/O. *)
                     Eio.Fiber.yield ();
-                    if is_stopped () then Eio.Switch.fail child_sw Shared_gateway_stopped;
-                    try
-                      let bot_user_id, team_id, user_directory =
-                        resolve_shared_identity ~clock:sup.clock
-                          ~gateway_base_path:sup.gateway_base_path
-                      in
-                      if not (is_stopped ()) then
-                        run_gateway ~sw:child_sw ~env:sup.env ~state:sup.state
-                          ~ingress:sup.ingress ~clock:sup.clock
-                          ~gateway_base_path:sup.gateway_base_path
-                          ~context_cache:sup.context_cache
-                          ~app:Shared_gateway
-                          ~identity:(Slack_socket_client.Shared_identity { bot_user_id })
-                          ~app_token ?team_id ?user_directory ()
-                    with
-                    | Eio.Cancel.Cancelled _ as e -> raise e
-                    | exn ->
-                      if not (is_stopped ()) then
-                        Log.Server.error "in-process Slack gateway crashed: %s"
-                          (Printexc.to_string exn))
+                    if is_stopped () then Eio.Switch.fail child_sw Shared_gateway_stopped
+                    else begin
+                      try
+                        let bot_user_id, team_id, user_directory =
+                          resolve_shared_identity ~clock:sup.clock
+                            ~gateway_base_path:sup.gateway_base_path
+                        in
+                        if not (is_stopped ()) then
+                          run_gateway ~sw:child_sw ~env:sup.env ~state:sup.state
+                            ~ingress:sup.ingress ~clock:sup.clock
+                            ~gateway_base_path:sup.gateway_base_path
+                            ~context_cache:sup.context_cache
+                            ~app:Shared_gateway
+                            ~identity:(Slack_socket_client.Shared_identity { bot_user_id })
+                            ~app_token ?team_id ?user_directory ()
+                      with
+                      | Eio.Cancel.Cancelled _ as e -> raise e
+                      | exn ->
+                        if not (is_stopped ()) then
+                          Log.Server.error "in-process Slack gateway crashed: %s"
+                            (Printexc.to_string exn)
+                    end)
                 with
                 | Shared_gateway_stopped ->
                   Log.Server.info "stopped in-process Slack gateway"
@@ -2490,51 +2493,73 @@ let start_supervisor_for_host (host : host_runtime) =
     shared_app_token;
   List.iter (start_supervised_keeper_gateway sup) keeper_apps
 
-let set_enabled ~enabled =
+let set_enabled ?commit_order ~enabled =
   Eio_context.run_on_owner_domain (fun () ->
     with_lifecycle_lock (fun () ->
-      if enabled then begin
-        Env_config_slack.configure_connector Env_config_slack.Enabled;
-        let host_opt =
-          Stdlib.Mutex.protect controller_mu (fun () -> !host_runtime_ref)
-        in
-        match host_opt with
-        | None ->
+      let superseded =
+        match commit_order, !last_enabled_commit_order with
+        | Some order, Some prev -> Runtime.compare_config_commit_order order prev < 0
+        | Some _, None | None, (Some _ | None) -> false
+      in
+      if superseded then Ok ()
+      else begin
+        (match commit_order with
+         | Some order -> last_enabled_commit_order := Some order
+         | None -> ());
+        if enabled then begin
+          Env_config_slack.configure_connector Env_config_slack.Enabled;
+          let host_opt =
+            Stdlib.Mutex.protect controller_mu (fun () -> !host_runtime_ref)
+          in
+          match host_opt with
+          | None ->
+            Gate_connector_announce.changed ~connector_id:Gate_connector_announce.slack;
+            Ok ()
+          | Some host when Option.is_some (Eio.Switch.get_error host.sw) ->
+            Gate_connector_announce.changed ~connector_id:Gate_connector_announce.slack;
+            Error "Slack gateway host switch is shutting down"
+          | Some host -> (
+            match resolved_trigger_policy () with
+            | Error error ->
+              let detail = trigger_policy_load_error_to_string error in
+              State.record_startup_error detail;
+              Gate_connector_announce.changed ~connector_id:Gate_connector_announce.slack;
+              Log.Server.error
+                "Slack trigger-policy configuration rejected during hot-enable (%s)"
+                detail;
+              Error detail
+            | Ok configured ->
+              Connector_trigger_params.set_slack_configured configured;
+              State.clear_startup_error ();
+              let already_running =
+                Stdlib.Mutex.protect controller_mu (fun () ->
+                  match !supervisor_state with
+                  | Running sup -> Option.is_none (Eio.Switch.get_error sup.sw)
+                  | Never_started | Stopped -> false)
+              in
+              try
+                if not already_running then start_supervisor_for_host host;
+                Gate_connector_announce.changed ~connector_id:Gate_connector_announce.slack;
+                Ok ()
+              with
+              | Eio.Cancel.Cancelled _ as cancelled -> raise cancelled
+              | exn ->
+                let detail = Printexc.to_string exn in
+                cancel_all_controllers_nowait ();
+                State.record_startup_error ("Slack gateway hot-enable failed: " ^ detail);
+                Slack_apps.set_keeper_apps ~folder_problems:[] [];
+                Gate_connector_announce.changed ~connector_id:Gate_connector_announce.slack;
+                Error detail)
+        end else begin
+          Env_config_slack.configure_connector Env_config_slack.Disabled;
+          stop_all_controllers ();
+          Slack_apps.set_keeper_apps ~folder_problems:[] [];
+          Slack_apps.set_connection Slack_app.Shared Gw.Disconnected;
+          State.clear_workspace_id ();
+          State.clear_startup_error ();
           Gate_connector_announce.changed ~connector_id:Gate_connector_announce.slack;
           Ok ()
-        | Some host when Option.is_some (Eio.Switch.get_error host.sw) ->
-          Gate_connector_announce.changed ~connector_id:Gate_connector_announce.slack;
-          Error "Slack gateway host switch is shutting down"
-        | Some host -> (
-          match resolved_trigger_policy () with
-          | Error error ->
-            let detail = trigger_policy_load_error_to_string error in
-            State.record_startup_error detail;
-            Log.Server.error
-              "Slack trigger-policy configuration rejected during hot-enable (%s)"
-              detail;
-            Error detail
-          | Ok configured ->
-            Connector_trigger_params.set_slack_configured configured;
-            State.clear_startup_error ();
-            let already_running =
-              Stdlib.Mutex.protect controller_mu (fun () ->
-                match !supervisor_state with
-                | Running sup -> Option.is_none (Eio.Switch.get_error sup.sw)
-                | Never_started | Stopped -> false)
-            in
-            if not already_running then start_supervisor_for_host host;
-            Gate_connector_announce.changed ~connector_id:Gate_connector_announce.slack;
-            Ok ())
-      end else begin
-        Env_config_slack.configure_connector Env_config_slack.Disabled;
-        stop_all_controllers ();
-        Slack_apps.set_keeper_apps ~folder_problems:[] [];
-        Slack_apps.set_connection Slack_app.Shared Gw.Disconnected;
-        State.clear_workspace_id ();
-        State.clear_startup_error ();
-        Gate_connector_announce.changed ~connector_id:Gate_connector_announce.slack;
-        Ok ()
+        end
       end))
 
 let prepare_without_gateway ~state =

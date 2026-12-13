@@ -2953,7 +2953,15 @@ let validate_connector_runtime_ops ~ops toml =
            n))
 ;;
 
-let sync_runtime_connector_hot_reload ~base_path ~actor ~ops committed_text =
+let connector_policy_sync_mu = Eio.Mutex.create ()
+let last_slack_policy_commit_order : Runtime.config_commit_order option ref = ref None
+let last_discord_policy_commit_order : Runtime.config_commit_order option ref = ref None
+
+let with_connector_policy_sync_lock f =
+  if Eio_guard.is_eio_fiber () then Eio.Mutex.use_ro connector_policy_sync_mu f else f ()
+;;
+
+let sync_runtime_connector_hot_reload ~base_path ~actor ~ops ~commit_order committed_text =
   let touched_slack_enabled = ops_touch_runtime_key ~ops [ "slack"; "enabled" ] in
   let touched_slack_policy = ops_touch_runtime_key ~ops [ "slack"; "trigger_policy" ] in
   let touched_discord_policy = ops_touch_runtime_key ~ops [ "discord"; "trigger_policy" ] in
@@ -2988,8 +2996,17 @@ let sync_runtime_connector_hot_reload ~base_path ~actor ~ops committed_text =
         in
         Option.iter
           (fun parsed ->
-             Connector_trigger_params.set_slack_configured parsed;
-             Runtime_params.clear ~base_path ~actor Connector_trigger_params.slack)
+             with_connector_policy_sync_lock (fun () ->
+               let superseded =
+                 match !last_slack_policy_commit_order with
+                 | Some prev -> Runtime.compare_config_commit_order commit_order prev < 0
+                 | None -> false
+               in
+               if not superseded
+               then (
+                 last_slack_policy_commit_order := Some commit_order;
+                 Connector_trigger_params.set_slack_configured parsed;
+                 Runtime_params.clear ~base_path ~actor Connector_trigger_params.slack)))
           policy);
       if touched_discord_policy
       then (
@@ -3009,8 +3026,17 @@ let sync_runtime_connector_hot_reload ~base_path ~actor ~ops committed_text =
         in
         Option.iter
           (fun parsed ->
-             Connector_trigger_params.set_discord_configured parsed;
-             Runtime_params.clear ~base_path ~actor Connector_trigger_params.discord)
+             with_connector_policy_sync_lock (fun () ->
+               let superseded =
+                 match !last_discord_policy_commit_order with
+                 | Some prev -> Runtime.compare_config_commit_order commit_order prev < 0
+                 | None -> false
+               in
+               if not superseded
+               then (
+                 last_discord_policy_commit_order := Some commit_order;
+                 Connector_trigger_params.set_discord_configured parsed;
+                 Runtime_params.clear ~base_path ~actor Connector_trigger_params.discord)))
           policy);
       if touched_slack_enabled
       then (
@@ -3020,7 +3046,7 @@ let sync_runtime_connector_hot_reload ~base_path ~actor ~ops committed_text =
           | Field_resolution.Present true | Field_resolution.Missing -> true
           | Field_resolution.Type_mismatch _ -> false
         in
-        Server_slack_in_process_gateway.set_enabled ~enabled)
+        Server_slack_in_process_gateway.set_enabled ~commit_order ~enabled)
       else Ok ())
 ;;
 
@@ -3272,7 +3298,7 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~caller ~body_s
          (* No other target writes a new Keeper. *)
          | Target_runtime | Target_keeper _ | Target_group _ -> Ok ()
        in
-       let committed_runtime_text = ref None in
+       let committed_runtime_commit = ref None in
        let run_patch () =
          let exists = Sys.file_exists target_path in
          if target = Target_keeper_create && exists
@@ -3558,8 +3584,9 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~caller ~body_s
                                      ~runtime_config_path:target_path
                                      after_text
                                  with
-                                 | Ok _receipt ->
-                                   committed_runtime_text := Some after_text;
+                                 | Ok receipt ->
+                                   committed_runtime_commit :=
+                                     Some (after_text, receipt.Runtime.order);
                                    Workspace_dataset_event.announce
                                      Workspace_dataset_event.Runtime_config;
                                    Ok ()
@@ -3732,12 +3759,12 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~caller ~body_s
                | Ok (Ok response_json) ->
                  (* Live connector hot-reload runs outside [Runtime.with_config_lock]
                     so owner-domain switch dispatch never nests inside the config file lock. *)
-                 (match !committed_runtime_text with
+                 (match !committed_runtime_commit with
                   | None -> Ok response_json
-                  | Some committed_text ->
+                  | Some (committed_text, commit_order) ->
                     (match
                        sync_runtime_connector_hot_reload
-                         ~base_path ~actor ~ops committed_text
+                         ~base_path ~actor ~ops ~commit_order committed_text
                      with
                      | Ok () -> Ok response_json
                      | Error detail ->

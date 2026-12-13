@@ -1273,8 +1273,8 @@ let test_slack_enabled_route_persists_bool_and_hot_toggles () =
                 Env_config_slack.configure_connector previous_connector;
                 Connector_trigger_params.set_slack_configured previous_slack_policy;
                 Connector_trigger_params.set_discord_configured previous_discord_policy;
-                Runtime_params.clear Connector_trigger_params.slack;
-                Runtime_params.clear Connector_trigger_params.discord;
+                Runtime_params.clear ~base_path:dir Connector_trigger_params.slack;
+                Runtime_params.clear ~base_path:dir Connector_trigger_params.discord;
                 Channel_gate_slack_state.clear_startup_error ();
                 Slack_apps.set_keeper_apps ~folder_problems:[] [];
                 init_runtime_default_for_tests ())

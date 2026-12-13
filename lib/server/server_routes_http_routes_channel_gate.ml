@@ -1508,10 +1508,10 @@ let commit_slack_enabled_config ~runtime_path ~enabled =
                    Runtime.commit_config_text_locked
                      ~runtime_config_path:runtime_path updated_text
                  with
-                 | Ok _receipt ->
+                 | Ok receipt ->
                    Workspace_dataset_event.announce
                      Workspace_dataset_event.Runtime_config;
-                   Ok ()
+                   Ok receipt.Runtime.order
                  | Error (Runtime.Config_commit_refused detail) ->
                    Error
                      ( `Bad_request
@@ -1556,11 +1556,11 @@ let handle_gate_connector_slack_enabled state request reqd =
              in
              match commit_slack_enabled_config ~runtime_path ~enabled with
              | Error err -> err
-             | Ok () ->
+             | Ok commit_order ->
                (* Runs outside [Runtime.with_config_lock] to preserve lock
                   ordering while still serialized under
-                  [with_slack_apps_crud_lock]. *)
-               (match Server_slack_in_process_gateway.set_enabled ~enabled with
+                  [with_slack_apps_crud_lock] and fenced by [commit_order]. *)
+               (match Server_slack_in_process_gateway.set_enabled ~commit_order ~enabled with
                 | Ok () ->
                   ( `OK
                   , `Assoc

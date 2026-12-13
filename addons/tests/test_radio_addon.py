@@ -614,6 +614,23 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
             await self.air.speak(actor="host-a", text="방금 {previous_song}이었습니다.", consent=True)
         self.assertEqual(len(self.voice.calls), 1)
 
+    async def test_previous_song_uses_the_live_clock_even_before_the_next_tick(self):
+        segment = self._station_track("Over")
+        self.now = segment["ends_at"]
+        with self.assertRaisesRegex(ValueError, "previous_song"):
+            await self.air.speak(actor="host-a", text="We heard {previous_song}", consent=True)
+        self.assertFalse(self.voice.calls)
+        self.assertEqual(self.store.queued_segments("main"), [])
+
+    async def test_previous_song_expires_during_synthesis_without_a_tick(self):
+        segment = self._station_track("Almost over")
+        self.now = segment["ends_at"] - 0.1
+        self.voice.on_before_finish = lambda: setattr(self, "now", segment["ends_at"])
+        with self.assertRaisesRegex(ValueError, "previous_song"):
+            await self.air.speak(actor="host-a", text="We heard {previous_song}", consent=True)
+        self.assertEqual(self.store.queued_segments("main"), [])
+        self.assertFalse(list(self.store.audio_dir.glob("*.mp3")))
+
     async def test_intervening_auto_track_during_synthesis_discards_the_stale_recording(self):
         first = self._station_track("Host choice")
         def auto_dj():

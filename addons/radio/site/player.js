@@ -790,6 +790,7 @@
           const observe = (ev, started) => {
             const data = ev?.data;
             if (!request.current()) {
+              if (request === spotifyRequest) spPlaying = false;
               if (started || data?.isPaused === false) {
                 try { ctrl.pause(); } catch (_) {}
               }
@@ -1099,7 +1100,12 @@
       const owns = () => widget === scWidget && current();
       let started = false;
       widget.bind(PLAY_PROGRESS, () => {
-        if (owns()) scPlaying = true;
+        if (widget !== scWidget) return;
+        if (!current()) {
+          stopEmbed();
+          return;
+        }
+        scPlaying = true;
       });
       for (const event of [PAUSE, FINISH, ERROR]) {
         widget.bind(event, () => { if (widget === scWidget) scPlaying = false; });

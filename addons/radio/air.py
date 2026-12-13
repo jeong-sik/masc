@@ -1095,17 +1095,18 @@ class AirEngine:
 
     # ---- Broadcast Mutations ----
 
-    def _preceding_track(self, channel: str) -> dict:
+    def _preceding_track(self, channel: str, now: float) -> dict:
         # Only a track already on air with nothing queued can immediately
         # precede this announcement. A presenter's last pick may be older.
         current = self.store.current_segment(channel)
         if (not current or current["kind"] != SegmentKind.TRACK or not current["title"]
-                or current["started_at"] is None or self.store.next_queued(channel)):
+                or current["started_at"] is None or current["ends_at"] is None
+                or not current["started_at"] <= now < current["ends_at"] or self.store.next_queued(channel)):
             raise ValueError("{previous_song} needs a playing track and an empty queue")
         return current
 
     def _prepare_intro(
-        self, channel: str, text: str, track_id: str | None, listen_for: str | None,
+        self, channel: str, text: str, track_id: str | None, listen_for: str | None, *, now: float,
     ) -> tuple[str, dict | None, str | None, str | None]:
         track = self.store.get_track(track_id) if track_id is not None else None
         if track_id is not None and track is None:
@@ -1121,16 +1122,16 @@ class AirEngine:
                 raise ValueError("{song} placeholder requires track_id")
             labels["{song}"] = speech_label(f"{track['artist']} - {track['title']}", maximum=600)
         if "{previous_song}" in text:
-            previous = self._preceding_track(channel)
+            previous = self._preceding_track(channel, now)
             previous_id = previous["id"]
             labels["{previous_song}"] = speech_label(previous["title"], maximum=600)
         # Expand only the host's placeholders, never braces inside a title.
         words = re.sub(r"\{(?:previous_)?song\}", lambda m: labels[m[0]], text)
         return spoken(words, 600), track, point, previous_id
 
-    def _check_intro(self, channel: str, track: dict | None, previous_id: str | None) -> None:
+    def _check_intro(self, channel: str, track: dict | None, previous_id: str | None, *, now: float) -> None:
         """Recheck inside the enqueue transaction after asynchronous synthesis."""
-        if previous_id is not None and self._preceding_track(channel)["id"] != previous_id:
+        if previous_id is not None and self._preceding_track(channel, now)["id"] != previous_id:
             raise ValueError("{previous_song} changed during synthesis; refresh the introduction")
         if track is not None:
             latest = self.store.get_track(track["id"])
@@ -1168,7 +1169,7 @@ class AirEngine:
         speaker_name = st.participant_credit(speaker)
 
         words, track, clean_listen_for, previous_id = self._prepare_intro(
-            ch.id, text, track_id, listen_for,
+            ch.id, text, track_id, listen_for, now=ts,
         )
 
         clean_guest: str | None = None
@@ -1257,7 +1258,7 @@ class AirEngine:
                 raise ValueError("Host dialogue audio unavailable. Please retry this turn.")
             with self.store.transaction():
                 self.check_queue(actor, ch_post.id, post_ts, queue_revision)
-                self._check_intro(ch.id, track, previous_id)
+                self._check_intro(ch.id, track, previous_id, now=post_ts)
                 voice_seg = self.store.enqueue_segment(
                     channel=ch_post.id,
                     kind=SegmentKind.VOICE,
@@ -1779,7 +1780,7 @@ class AirEngine:
             raise ValueError(f"'{speaker}' is currently hosting another channel")
 
         words, track, clean_listen_for, previous_id = self._prepare_intro(
-            ch_id, text, track_id, listen_for,
+            ch_id, text, track_id, listen_for, now=ts,
         )
         speaker_name = st.participant_credit(speaker)
 
@@ -1807,7 +1808,7 @@ class AirEngine:
             if latest is None or latest["state"] != StandbyState.OPEN.value or post_ts >= float(latest["expires_at"]):
                 raise ValueError("Standby offer is no longer open (primary host may have returned)")
             with self.store.transaction():
-                self._check_intro(ch_id, track, previous_id)
+                self._check_intro(ch_id, track, previous_id, now=post_ts)
                 voice_seg = self.store.enqueue_segment(
                     channel=ch_id,
                     kind=SegmentKind.VOICE,

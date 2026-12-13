@@ -247,6 +247,7 @@ CREATE TABLE IF NOT EXISTS shifts (
     show_title TEXT NOT NULL DEFAULT '',
     roster_managed INTEGER NOT NULL DEFAULT 0,
     programme_booking_id TEXT,
+    airtime_key TEXT,
     host TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'committed',
     note TEXT NOT NULL DEFAULT '',
@@ -468,6 +469,8 @@ class RadioStore:
                 # Legacy notes are free text. Preserve existing assignments as
                 # explicit until they expire, even when their note says "scheduled".
                 self.db.execute("ALTER TABLE shifts ADD COLUMN roster_managed INTEGER NOT NULL DEFAULT 0")
+            if "airtime_key" not in shift_columns:
+                self.db.execute("ALTER TABLE shifts ADD COLUMN airtime_key TEXT")
             if "programme_booking_id" not in shift_columns:
                 # Keep the exact key used by existing broadcasts. A roster
                 # programme starts without a booking, even if confirmed later.
@@ -2096,7 +2099,7 @@ class RadioStore:
                 ON CONFLICT(channel, slot_start) DO UPDATE SET
                     id = excluded.id, created_at = excluded.created_at,
                     roster_managed = excluded.roster_managed,
-                    programme_booking_id = excluded.programme_booking_id,
+                    programme_booking_id = excluded.programme_booking_id, airtime_key = NULL,
                     breaks_delivered = 0, missed_breaks = 0, last_checkin_at = NULL,
                     slot_end = excluded.slot_end,
                     show_title = excluded.show_title,
@@ -2110,6 +2113,14 @@ class RadioStore:
             )
             row = self.db.execute("SELECT * FROM shifts WHERE channel = ? AND slot_start = ?", (cid, slot_start)).fetchone()
         return dict(row)
+
+    def record_shift_programme(self, shift_id: str, key: str) -> None:
+        """Bind the actual occurrence once, without changing the booking or check-in count."""
+        with self.transaction():
+            self.db.execute(
+                "UPDATE shifts SET airtime_key=? WHERE id=? AND status='on_air' AND airtime_key IS NULL",
+                (key, shift_id),
+            )
 
     def get_shift(self, channel: str, slot_start: int) -> dict | None:
         cid = slug(channel, "channel")
@@ -2328,8 +2339,21 @@ class RadioStore:
                 (now, cid, int(slot_start), ShiftStatus.COMMITTED.value, ShiftStatus.ON_AIR.value),
             )
 
-    def panel_turns(self, channel: str, start: int, end: int) -> sqlite3.Cursor:
+    def panel_turns(self, channel: str, start: int, end: int, *, airtime_key: str | None = None) -> sqlite3.Cursor:
         """Use the same question, consent and airtime checks in handovers and closed reports."""
+        first = start
+        if airtime_key:
+            # A continuous programme can start its answer after the hourly cut.
+            prior = self.db.execute(
+                """SELECT min(q.started_at) FROM segments r
+                   JOIN panel_asks a ON a.reply_segment_id=r.id
+                   JOIN segments q ON q.id=a.ask_segment_id
+                   WHERE r.channel=? AND r.started_at>=? AND r.started_at<?
+                     AND r.programme_key=? AND q.programme_key=r.programme_key""",
+                (channel, start, end, airtime_key),
+            ).fetchone()[0]
+            if prior is not None:
+                first = min(start, prior)
         return self.db.execute(
             """
             SELECT a.id, a.thread_id, a.turn_index, a.host, a.guest, a.state, a.updated_at AS decision_at,
@@ -2341,6 +2365,7 @@ class RadioStore:
                 AND NULLIF(TRIM(q.audio_file), '') IS NOT NULL AND q.text IS NOT NULL
             LEFT JOIN segments r ON r.id = a.reply_segment_id AND a.state = 'answered'
                 AND r.channel = a.channel AND r.thread_id = a.thread_id
+                AND (:key IS NULL OR r.programme_key = :key)
                 AND r.kind = 'voice' AND r.is_panel = 1 AND r.speaker = a.guest
                 AND NULLIF(TRIM(r.audio_file), '') IS NOT NULL AND r.text IS NOT NULL
                 AND (
@@ -2350,10 +2375,12 @@ class RadioStore:
                         AND r.started_at >= q.started_at AND r.started_at < :end)
                 )
             WHERE q.channel = :channel AND q.status IN ('playing', 'finished', 'skipped')
-                AND q.started_at >= :start AND q.started_at < :end
+                AND (:key IS NULL OR q.programme_key = :key)
+                AND q.started_at >= :first AND q.started_at < :end
+                AND (q.started_at >= :start OR (:key IS NOT NULL AND r.started_at >= :start))
             ORDER BY r.started_at DESC, a.turn_index DESC
             """,
-            {"channel": slug(channel, "channel"), "start": start, "end": end},
+            {"channel": slug(channel, "channel"), "start": start, "end": end, "key": airtime_key, "first": first},
         )
 
     def panel_recap(self, channel: str, start: int, end: int) -> dict | None:

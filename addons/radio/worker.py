@@ -1149,6 +1149,8 @@ class RadioWorker:
                     raise Refusal("forbidden", "Ask the newsroom or completed shift host for the report")
             if existing_shift["slot_end"] > now:
                 raise Refusal("shift_not_over", "Use radio_status until this programme ends")
+            if existing_shift["status"] != ShiftStatus.COMPLETED:
+                raise Refusal("shift_not_completed", "Only a completed assignment has a programme report")
             return shift_report(
                 self.store, existing_shift,
                 offset=require_int(args.get("offset", 0), "offset", minimum=0),

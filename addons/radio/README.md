@@ -385,10 +385,17 @@ python3 scripts/radio-ctl.py --base-path "$BASE_PATH" --masc-port "$MASC_PORT" \
   shift-report --shift-id "$SHIFT_ID" --limit 5 --offset 0
 ```
 
-The report uses the stored channel and airtime window. If the daily timetable
-has changed, keep the ID from the original booking. A replaced ID can no
-longer select a shift. The operator, current newsroom and completed host
-can read results. Use `radio_status` while the show is on air.
+The report uses the stored channel, programme identity and airtime window.
+Keep the ID from the original booking if the daily timetable changes.
+Only a completed shift can be reviewed. Replaced and cancelled IDs cannot
+read their successor’s discussion. The operator, current newsroom and
+completed host can read results. Use `radio_status` while the show is on air.
+
+`clock.identity_source` is `airtime` when the worker recorded the programme
+key on duty. For older shifts, `booking` means the report reconstructs the
+scheduled identity from the stored assignment. It excludes segments without
+a matching key. In particular, very old recordings without programme keys
+and old continuous schedules can have incomplete coverage.
 
 - Compare the booking in `slot` with `presenter_starts` for each actual speaker.
   Counts include relief and presenter-read news. A desk bulletin does not
@@ -406,8 +413,11 @@ can read results. Use `radio_status` while the show is on air.
   the recorded decision. A null value means no such start in this window.
   The timing alone does not establish what the presenter was responding to.
 - For longer discussions pass `next_offset` as `offset` until null. Counts
-  cover the whole window and are repeated on each page. Keep production
-  notes separate from the on-air exchange. Reports use durable station
+  cover the whole window and are repeated on each page. A continuous
+  programme can cross an hourly boundary. The next hour can show an earlier
+  question alongside the new answer without counting that question again.
+  A decision after the cut remains `open_at_cut` in the earlier report.
+  Keep production notes separate from the on-air exchange. Reports use durable station
   records and require no audio copies.
 
 ### Monthly rotation and campaign windows

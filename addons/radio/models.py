@@ -172,6 +172,13 @@ def identity(*values) -> str:
     return hashlib.sha256(canonical(values)).hexdigest()
 
 
+def programme_identity(channel: str, title: str | None, start: int, end: int,
+                       host: str | None, booking: str | None) -> str:
+    """A timed booking has its own key. Unscheduled audio can span hourly clock rows."""
+    occurrence = (title, start, end) if title is not None else None
+    return identity("programme-v1", channel, occurrence, host, booking)
+
+
 def slug(value: str, label: str = "slug") -> str:
     if not isinstance(value, str) or not SLUG_RE.fullmatch(value) or len(value) > 64:
         raise ValueError(f"Invalid {label}: use lowercase letters, digits, and hyphens")

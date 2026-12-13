@@ -1,0 +1,387 @@
+"""Only started playout supports a programme report."""
+
+from contextlib import redirect_stdout
+import io
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import call, patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_radio_addon import FakeVoice, MULTI_CHANNEL_TOML, _kst_ts
+from test_radio_web import _load_script
+from air import AirEngine
+from models import (AskState, LiveConfig, NewsroomKind, NewsroomStatus,
+                    SegmentKind, SegmentStatus, ShiftStatus, programme_identity)
+from search import TrackSearcher
+from store import RadioStore
+from worker import RadioWorker
+
+
+class OperatorLogTests(unittest.TestCase):
+    def test_operator_reads_the_grid_and_a_page_of_exchanges(self):
+        cli = _load_script("radio-ctl.py")
+        base = ["radio-ctl", "--base-path", "/work", "--masc-port", "8935"]
+        with patch.object(cli, "RadioOperatorClient") as instance, patch.object(cli.os, "umask"):
+            instance.return_value.invoke.return_value = {}
+            for command in (["shifts", "--date", "2026-12-14", "--channel", "main"],
+                            ["shift-report", "--shift-id", "f" * 64, "--offset", "5", "--limit", "2"]):
+                with patch.object(sys, "argv", base + command), redirect_stdout(io.StringIO()):
+                    cli.main()
+            self.assertEqual(instance.return_value.invoke.call_args_list, [
+                call("radio_shifts", {"action": "list", "channel": "main", "date": "2026-12-14"}),
+                call("radio_shifts", {"action": "report", "shift_id": "f" * 64, "offset": 5, "limit": 2}),
+            ])
+
+
+class ShiftLogTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        (root / "station.toml").write_text(MULTI_CHANNEL_TOML.replace(
+            "[participants]", '[participants]\nnewsroom = ["editor"]'
+        ))
+        self.store = RadioStore(root / "state")
+        self.addCleanup(self.store.close)
+        cfg = LiveConfig(root)
+        self.start = int(_kst_ts(16, 0))
+        self.end = int(_kst_ts(18, 0))
+        self.now = self.end
+        air = AirEngine(self.store, cfg, FakeVoice(self.store.audio_dir), clock=lambda: self.now)
+        self.addAsyncCleanup(air.shutdown)
+        self.air = air
+        self.worker = RadioWorker(self.store, cfg, TrackSearcher(self.store, allow_youtube=False), air)
+        self.shift = self.store.upsert_shift(
+            channel="cinema", slot_start=self.start, slot_end=self.end, show_title="Old title",
+            host="host-b", status=ShiftStatus.COMPLETED, now=self.start, note="private booking note",
+        )
+
+        self.key = programme_identity("cinema", "Old title", self.start, self.end, "host-b",
+                                      self.shift["programme_booking_id"])
+
+    def piece(self, at, *, kind=SegmentKind.VOICE, speaker="host-b", duration=5, text="Host intro",
+              thread=None, guest=False, channel="cinema", status=SegmentStatus.FINISHED):
+        row = self.store.enqueue_segment(
+            channel=channel, speaker=speaker, is_panel=guest, duration=duration, text=text, thread_id=thread,
+            kind=kind, programme_key=self.key, audio_file="private-file.mp3" if kind != SegmentKind.TRACK else None,
+            now=self.start,
+        )
+        if at is not None:
+            self.store.start_segment(row["id"], self.start + at)
+            self.store.finish_segment(row["id"], status, self.start + at + duration)
+        return row["id"]
+
+    def question(self, at, *, answer=None, state=AskState.EXPIRED, reply_status=SegmentStatus.FINISHED,
+                 decision_delay=6):
+        q = self.piece(at, text="Aired question", thread="one")
+        ask = self.store.create_panel_ask(
+            channel="cinema", host="host-b", guest="guest-c", ask_segment_id=q, prompt="private prompt",
+            thread_id="one", now=self.start,
+        )
+        reply = None
+        if state == AskState.ANSWERED:
+            reply = self.piece(answer, text="Answer" if answer else "private draft", speaker="guest-c",
+                               guest=True, thread="one", status=reply_status)
+        self.store.resolve_panel_ask(ask["id"], state, reply_segment_id=reply, decline_reason="private reason",
+                                     now=self.start + at + decision_delay)
+        return ask["id"]
+
+    async def report(self, actor="editor", **args):
+        request = {"tool": "radio_shifts", "arguments": {"action": "report", "shift_id": self.shift["id"], **args}}
+        if actor is None:
+            out = await self.worker.call("lane_operator", request)
+            return out["structuredContent"]["result"]
+        request["caller"] = {"kind": "keeper", "name": actor}
+        return (await self.worker.call("lane_call", request))["structuredContent"]
+
+    async def test_time_comes_from_started_intervals_and_actual_host_voices(self):
+        self.piece(-4, duration=6)
+        intro = self.piece(2)
+        track = self.piece(7, kind=SegmentKind.TRACK, duration=20)
+        self.store.attach_intro(track, intro)
+        for n, kind in enumerate(("ad", "campaign", "original", "original")):
+            at = 30 + 5 * n
+            spot = self.piece(at, kind=SegmentKind.SPOT, speaker="station")
+            self.store.record_station_play(self.store.get_segment(spot), kind, None, None)
+            if kind == "original":
+                self.store.record_interlude(spot, self.start + at + (2 if n == 2 else 5))
+        read = self.piece(50, speaker="editor")
+        self.store.create_newsroom_item(
+            channel="cinema", kind=NewsroomKind.BULLETIN, author="editor", title="Desk", body="private copy",
+            status=NewsroomStatus.AIRED, aired_segment_id=read,
+        )
+        self.piece(None, text="private tomorrow")
+        self.piece(0, channel="main", duration=7200)
+        self.piece(55, duration=7145, speaker="host-a")
+        self.piece(7200)
+        version = self.store.db.total_changes
+        report = await self.report()
+        self.assertEqual(report, await self.report(None))
+        self.assertEqual(report, await self.report("host-b"))
+        self.assertEqual(self.store.db.total_changes, version)
+        self.assertNotIn("private", json.dumps(report))
+        self.assertEqual(report["slot"]["show_title"], "Old title")
+        self.assertEqual(report["clock"]["unlogged_seconds"], 3)
+        self.assertEqual(report["clock"]["longest_gap"]["start"], self.start + 27)
+        self.assertEqual(report["presenter_starts"], {"host-a": 1, "host-b": 1})
+        self.assertEqual(report["tracks_started"], 1)
+        self.assertEqual(report["tracks_with_intro"], 1)
+        self.assertEqual(report["station_breaks"], {"ad": 1, "campaign": 1, "original": 2})
+        self.assertEqual(report["originals_started"], 1)
+        self.assertEqual(report["bulletins_started"], 1)
+
+    async def test_follow_up_uses_first_same_host_line_after_actual_expiry(self):
+        self.question(5)
+        self.piece(12, channel="main")
+        self.piece(13, speaker="host-a")
+        self.piece(14, kind=SegmentKind.SPOT, speaker="station")
+        follow = self.piece(20)
+        self.question(30, state=AskState.DECLINED)
+        self.piece(7200)
+        report = await self.report()
+        first, second = report["exchanges"]
+        self.assertEqual(first["question"], "Aired question")
+        self.assertEqual(first["outcome"], "expired")
+        self.assertEqual(first["next_host_line"]["id"], follow)
+        self.assertEqual(first["next_host_line"]["seconds_after_decision"], 9)
+        self.assertEqual(second["outcome"], "declined")
+        self.assertIsNone(second["next_host_line"])
+        self.assertNotIn("private", json.dumps(report))
+
+    async def test_paired_answers_exclude_drafts_interruptions_and_withdrawals(self):
+        first = self.question(1, answer=10, state=AskState.ANSWERED)
+        self.question(21, state=AskState.ANSWERED)
+        self.question(40, answer=50, state=AskState.ANSWERED, reply_status=SegmentStatus.SKIPPED)
+        self.question(61, state=AskState.WITHDRAWN)
+        page = await self.report(limit=1)
+        self.assertEqual(page["questions_started"], 4)
+        self.assertEqual(page["answers_started"], 2)
+        self.assertEqual(page["exchanges"][0]["ask_id"], first)
+        self.assertEqual(page["exchanges"][0]["answer"], "Answer")
+        self.assertNotIn("private", json.dumps(page))
+        more = await self.report(offset=page["next_offset"])
+        self.assertEqual([x["outcome"] for x in more["exchanges"]], ["not_aired", "interrupted", "withdrawn"])
+        self.assertTrue(all(x["answer"] is None for x in more["exchanges"]))
+        self.assertIsNone(more["next_offset"])
+
+    async def test_replacement_and_superseded_ids_cannot_read_another_show(self):
+        self.question(5, state=AskState.ANSWERED, answer=20)
+        self.key = "another-programme"
+        self.piece(4500, kind=SegmentKind.TRACK)
+        self.question(4520, state=AskState.ANSWERED, answer=4540)
+        closed = await self.report()
+        self.assertEqual(closed["questions_started"], 1)
+        self.assertEqual(closed["answers_started"], 1)
+        self.assertEqual(closed["tracks_started"], 0)
+        self.assertEqual(closed["clock"]["starts"], 2)
+        self.store.transition_shift(self.shift["id"], ShiftStatus.SUPERSEDED, now=self.end)
+        self.assertEqual((await self.report())["code"], "shift_not_completed")
+        self.assertEqual((await self.report(None))["code"], "shift_not_completed")
+
+    async def test_interrupting_an_expired_voice_does_not_extend_its_audio(self):
+        segment = self.piece(0, duration=6, status=SegmentStatus.SKIPPED)
+        self.store.finish_segment(segment, SegmentStatus.SKIPPED, self.start + 900)
+        self.assertEqual((await self.report())["clock"]["unlogged_seconds"], 7194)
+
+    async def test_an_intro_can_finish_before_a_continuous_channel_changes_hour(self):
+        intro = self.piece(-6)
+        track = self.piece(2, kind=SegmentKind.TRACK)
+        self.store.attach_intro(track, intro)
+        self.assertEqual((await self.report())["tracks_with_intro"], 1)
+        self.store.db.execute("UPDATE segments SET programme_key=NULL WHERE id=?", (intro,))
+        self.assertEqual((await self.report())["tracks_with_intro"], 0)
+
+    async def test_station_music_starts_when_the_first_note_crosses_the_cut(self):
+        spot = self.piece(-2, kind=SegmentKind.SPOT, speaker="station", duration=20)
+        self.store.record_interlude(spot, self.start + 4)
+        report = await self.report()
+        self.assertEqual(report["originals_started"], 1)
+        self.assertEqual(report["clock"]["starts"], 0)
+
+    async def test_only_the_reply_crosses_the_hour_of_a_continuous_programme(self):
+        self.key = programme_identity("cinema", None, self.start, self.end, "host-b", None)
+        self.store.transition_shift(self.shift["id"], ShiftStatus.ON_AIR, now=self.start)
+        self.store.record_shift_programme(self.shift["id"], self.key, self.start)
+        self.store.transition_shift(self.shift["id"], ShiftStatus.COMPLETED, now=self.end)
+        self.question(-7, state=AskState.ANSWERED, answer=1)
+        report = await self.report()
+        self.assertEqual(report["questions_started"], 0)
+        self.assertEqual(report["answers_started"], 1)
+        self.assertTrue(report["exchanges"][0]["question_from_earlier_slot"])
+        self.assertEqual(report["exchanges"][0]["answer"], "Answer")
+
+    async def test_decline_at_cut_and_expiry_after_it_are_recovered_once(self):
+        self.question(-6, state=AskState.DECLINED)
+        self.question(-3)
+        host = self.piece(5)
+        report = await self.report()
+        self.assertEqual(report["questions_started"], 0)
+        self.assertEqual(report["answers_started"], 0)
+        self.assertEqual([x["outcome"] for x in report["exchanges"]], ["declined", "expired"])
+        for row in report["exchanges"]:
+            self.assertEqual(row["next_host_line"]["id"], host)
+            self.assertFalse(row["decision_from_earlier_slot"])
+
+    async def test_a_question_cannot_be_its_own_return_when_a_guest_declines_immediately(self):
+        previous = self.question(-7, state=AskState.DECLINED, decision_delay=0)
+        first = self.piece(2)
+        same = self.question(10, state=AskState.DECLINED, decision_delay=0)
+        second = self.piece(17)
+        report = await self.report()
+        self.assertEqual(report["questions_started"], 1)
+        self.assertEqual([(row["ask_id"], row["next_host_line"]["id"]) for row in report["exchanges"]],
+                         [(previous, first), (same, second)])
+
+    async def test_a_different_line_starting_at_the_decision_is_a_return(self):
+        self.question(-10, state=AskState.DECLINED)
+        self.piece(-4, duration=3)
+        self.piece(1)
+        self.assertEqual((await self.report())["exchanges"], [])
+
+    async def test_first_return_in_later_slot_does_not_repeat_an_earlier_recovery(self):
+        self.question(-52)
+        self.piece(-30)
+        carry = self.question(-9, state=AskState.DECLINED)
+        self.assertFalse((await self.report())["exchanges"])
+        host = self.piece(2)
+        self.piece(15)
+        result = await self.report()
+        row, = result["exchanges"]
+        self.assertEqual(row["ask_id"], carry)
+        self.assertTrue(row["decision_from_earlier_slot"])
+        self.assertEqual(row["next_host_line"]["id"], host)
+        self.assertEqual(row["next_host_line"]["seconds_after_decision"], 5)
+        self.assertEqual(result["questions_started"], 0)
+
+    async def test_a_returning_presenter_cannot_recover_across_an_intervening_show(self):
+        intro = self.piece(-3615, duration=2)
+        self.question(-3608, state=AskState.DECLINED)
+        owner = self.key
+        self.key = "another-show"
+        self.piece(-3600, speaker="guest-c", duration=3600)
+        self.key = owner
+        self.piece(1)
+        song = self.piece(6, kind=SegmentKind.TRACK)
+        self.store.attach_intro(song, intro)
+        report = await self.report()
+        self.assertEqual(report["exchanges"], [])
+        self.assertEqual(report["tracks_with_intro"], 0)
+
+    async def test_an_intervening_programme_after_the_hour_breaks_old_links(self):
+        intro = self.piece(-20, duration=4)
+        self.question(-7, state=AskState.DECLINED)
+        owner = self.key
+        self.key = "another-show"
+        self.piece(1, speaker="guest-c", duration=13)
+        self.key = owner
+        self.piece(1201)
+        song = self.piece(1210, kind=SegmentKind.TRACK)
+        self.store.attach_intro(song, intro)
+        self.question(1220, state=AskState.ANSWERED, answer=1230)
+        report = await self.report()
+        self.assertEqual([x["outcome"] for x in report["exchanges"]], ["answered"])
+        self.assertEqual(report["tracks_with_intro"], 0)
+
+    async def test_a_silent_intervening_host_is_preserved_when_the_hour_is_reassigned(self):
+        owner = self.key
+        self.question(-7, state=AskState.DECLINED)
+        temporary = self.store.upsert_shift(
+            channel="cinema", slot_start=self.start, slot_end=self.end, show_title="Other",
+            host="host-b", status=ShiftStatus.ON_AIR, now=self.start + 1,
+        )
+        self.store.record_shift_programme(temporary["id"], "other-programme", self.start + 1)
+        self.shift = self.store.upsert_shift(
+            channel="cinema", slot_start=self.start, slot_end=self.end, show_title="Old title",
+            host="host-b", status=ShiftStatus.ON_AIR, now=self.start + 300,
+        )
+        self.store.record_shift_programme(self.shift["id"], owner, self.start + 300)
+        self.piece(305)
+        self.store.transition_shift(self.shift["id"], ShiftStatus.COMPLETED, now=self.end)
+        self.assertFalse((await self.report())["exchanges"])
+
+    async def test_an_intervening_shift_breaks_continuity_even_without_a_voice(self):
+        self.question(-3608, state=AskState.DECLINED)
+        self.piece(1)
+        gap = self.store.upsert_shift(
+            channel="cinema", slot_start=self.start - 3600, slot_end=self.start, show_title="Guest hour",
+            host="guest-c", status=ShiftStatus.INVITED, now=self.start - 3700,
+        )
+        self.assertEqual(len((await self.report())["exchanges"]), 1)
+        self.store.transition_shift(gap["id"], ShiftStatus.ON_AIR, now=self.start - 3600)
+        self.store.record_shift_programme(gap["id"], "different", self.start - 3600)
+        self.store.transition_shift(gap["id"], ShiftStatus.COMPLETED, now=self.start)
+        self.assertFalse((await self.report())["exchanges"])
+
+    async def test_silent_handoff_before_the_hour_uses_the_observed_instant(self):
+        self.question(-8, state=AskState.DECLINED)
+        entry = self.store.upsert_shift(
+            channel="cinema", slot_start=self.start - 3600, slot_end=self.start, show_title="Earlier",
+            host="guest-c", status=ShiftStatus.ON_AIR, now=self.start - 3600,
+        )
+        self.store.record_shift_programme(entry["id"], "temporary", self.start - 1)
+        self.piece(3)
+        self.assertFalse((await self.report())["exchanges"])
+
+    async def test_switching_key_without_changing_the_shift_preserves_transitions(self):
+        sid = self.shift["id"]
+        self.store.transition_shift(sid, ShiftStatus.ON_AIR, now=self.start)
+        for n, key in enumerate(("first", "first", "second", "first")):
+            self.store.record_shift_programme(sid, key, self.start + n)
+        self.assertEqual(self.store.shift_programme(sid), "first")
+        rows = self.store.db.execute(
+            "SELECT observed_at, programme_key FROM shift_airtime WHERE shift_id=? ORDER BY seq", (sid,),
+        )
+        self.assertEqual([tuple(r) for r in rows], [
+            (self.start, "first"), (self.start + 2, "second"), (self.start + 3, "first"),
+        ])
+
+    async def test_future_decision_is_not_visible_at_the_cut(self):
+        self.question(7196)
+        row, = (await self.report())["exchanges"]
+        self.assertEqual(row["outcome"], "open_at_cut")
+        self.assertIsNone(row["decision_at"])
+        self.assertIsNone(row["next_host_line"])
+
+    async def test_clock_saves_the_same_continuous_key_in_two_distinct_hours(self):
+        head, cinema = MULTI_CHANNEL_TOML.split('[[channels]]\nid = "cinema"')
+        self.air.config.station_path.write_text(
+            head.split('[[channels.shows]]')[0] + '[[channels]]\nid = "cinema"' + cinema,
+        )
+        self.air.config.reload_strict()
+        self.now = self.start + 3599
+        await self.air.tick()
+        a = self.store.get_shift("main", self.start)
+        self.now += 1
+        await self.air.tick()
+        b = self.store.get_shift("main", self.start + 3600)
+        self.assertNotEqual(a["id"], b["id"])
+        ka = self.store.shift_programme(a["id"])
+        self.assertTrue(ka)
+        self.assertEqual(ka, self.store.shift_programme(b["id"]))
+        self.assertEqual(a["breaks_delivered"], 0)
+        self.assertEqual(b["breaks_delivered"], 0)
+
+    async def test_a_new_booking_does_not_inherit_the_previous_observed_key(self):
+        offer = self.store.upsert_shift(
+            channel="main", slot_start=self.start, slot_end=self.end, show_title="First",
+            host="host-a", status=ShiftStatus.ON_AIR, now=self.start,
+        )
+        self.store.record_shift_programme(offer["id"], "observed", self.start)
+        self.store.transition_shift(offer["id"], ShiftStatus.RELEASED, now=self.start + 1)
+        new = self.store.upsert_shift(
+            channel="main", slot_start=self.start, slot_end=self.end, show_title="Second",
+            host="host-a", status=ShiftStatus.ON_AIR, now=self.start + 2,
+        )
+        self.assertNotEqual(new["id"], offer["id"])
+        self.assertIsNone(self.store.shift_programme(new["id"]))
+        self.assertEqual(self.store.shift_programme(offer["id"]), "observed")
+
+    async def test_only_closed_slots_are_reviewable_and_empty_is_not_success(self):
+        self.assertEqual((await self.report())["clock"]["unlogged_seconds"], 7200)
+        for actor in ("guest-c", "host-a"):
+            self.assertEqual((await self.report(actor))["code"], "forbidden")
+        self.now = self.end - 1
+        self.assertEqual((await self.report())["code"], "shift_not_over")

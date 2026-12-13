@@ -49,6 +49,7 @@ from models import (
     binding_id,
     handle,
     identity,
+    programme_identity,
     keeper_segment,
     keeper_track,
     plain,
@@ -303,6 +304,7 @@ class AirEngine:
         self.news_feeds: dict[str, tuple[str, ...]] | None = None
         self.news_config_error = False
         self._programme_keys: dict[str, str] = {}
+        self._observed_shifts: dict[str, tuple[str, str]] = {}
         self._idle_since: dict[str, float] = {}
         self._standby: dict[str, Standby] = {}
         self._next_boundary: float | None = None
@@ -1208,7 +1210,7 @@ class AirEngine:
                 segment = self.store.enqueue_segment(
                     channel=ch.id, kind=SegmentKind.SPOT, speaker="station", speaker_name=st.name,
                     seg_id=cue.segment_id(ended["id"]), title=st.name, audio_file=path.name,
-                    duration=cue.duration, now=now,
+                    duration=cue.duration, now=now, programme_key=ended["programme_key"],
                 )
                 started = self.store.start_segment(segment["id"], now)
                 if started is None:
@@ -1234,8 +1236,7 @@ class AirEngine:
         booking = (row["programme_booking_id"] if row and row["status"] in (
             ShiftStatus.ON_AIR, ShiftStatus.COMMITTED,
         ) else None)
-        occurrence = (show.title, start, end) if show else None
-        return identity("programme-v1", ch.id, occurrence, host, booking)
+        return programme_identity(ch.id, show.title if show else None, start, end, host, booking)
 
     def _belongs_to_programme(self, seg: dict, ch: ChannelConfig, key: str | None, now: float) -> bool:
         if key is None:
@@ -1564,6 +1565,11 @@ class AirEngine:
                     active_host = None
 
         key = self._programme_key(ch, now)
+        if key and shift_row and shift_row["status"] == ShiftStatus.ON_AIR:
+            pair = (shift_row["id"], key)
+            if self._observed_shifts.get(ch.id) != pair:
+                self.store.record_shift_programme(shift_row["id"], key, now)
+                self._observed_shifts[ch.id] = pair
         if key != self._programme_keys.get(ch.id) or key is None:
             for state in (self._idle_since, self._last_idle_key, self._last_break_key, self._spot_streak):
                 state.pop(ch.id, None)

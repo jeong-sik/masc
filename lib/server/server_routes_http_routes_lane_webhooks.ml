@@ -425,7 +425,6 @@ let webhook_tunnel_status _state _actor request reqd =
   respond_no_store ~status:`OK request reqd payload
 
 let start_webhook_tunnel _state _actor request reqd =
-  let local_target_res = Server_webhook_tunnel.resolve_local_target_origin () in
   H.Request.read_body_async_with_limit reqd ~max_bytes:max_tunnel_body_bytes
     ~on_error:(function
       | H.Request.Too_large _ ->
@@ -439,7 +438,7 @@ let start_webhook_tunnel _state _actor request reqd =
       | Error reason ->
           respond_no_store ~status:`Bad_request request reqd (`Assoc ["error", `String reason])
       | Ok provider ->
-          (match local_target_res with
+          (match Server_webhook_listener.ensure ~receive with
            | Error reason ->
                respond_no_store ~status:`Service_unavailable request reqd (`Assoc ["error", `String reason])
            | Ok local_target ->

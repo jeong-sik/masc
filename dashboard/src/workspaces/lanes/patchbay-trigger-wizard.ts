@@ -1200,6 +1200,8 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
     setRetryKeyBusy(false)
     setReplaceSecretBusy(false)
     setReplaceSecretOpen(false)
+    setTunnelStatus(null)
+    setTunnelLegacyUnsupported(false)
     setTunnelBusy(false)
     setTunnelLoading(false)
     setTunnelError(null)

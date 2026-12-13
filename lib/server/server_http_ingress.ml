@@ -456,3 +456,28 @@ let http1_handler ~trust_policy routes client_addr gluten_reqd =
 let http1_table_handler ~trust_policy table client_addr gluten_reqd =
   http1 ~trust_policy ~serve:(serve_table ~table) client_addr gluten_reqd
 ;;
+
+(* The provider connects to a separate socket. Its only handler is the
+   signed webhook receiver, even for an otherwise trusted server name. *)
+let webhook_http1_handler ~trust_policy ~receive =
+  let admitted ~request_authority request reqd =
+    let rl_key = tunnel_rate_limit_key request_authority in
+    if try_client_rate_limit_block_with_key ~exempt:false ~rl_key reqd
+    then ()
+    else if
+      Server_request_authority.trust_class request_authority
+      <> Server_request_authority.Webhook_tunnel_host
+      || not (is_webhook_tunnel_allowed_request request)
+    then respond_webhook_tunnel_scope_refused reqd
+    else
+      Server_request_authority.with_current ~peer_is_loopback:false request_authority (fun () ->
+        answering_failures reqd (fun () ->
+          let path = Http.Request.path request in
+          Server_workspace_precondition.guard ~path request reqd ~admitted:(fun () ->
+            receive request reqd)))
+  in
+  let serve ~client_addr:_ classification reqd =
+    serve_owned ~stays_with_connection:(fun () -> false) ~admitted classification reqd
+  in
+  http1 ~trust_policy ~serve
+;;

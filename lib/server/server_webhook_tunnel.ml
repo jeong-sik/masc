@@ -182,8 +182,7 @@ let configured_public_https_origin () =
     (match Server_request_authority.parse_serialized_origin trimmed with
      | Ok ({ Http_origin.scheme = Http_origin.Https; authority } as origin)
        when authority.port <> Some 0
-            && not (Host_address.is_loopback_host authority.host)
-            && not (Host_address.is_unspecified_host authority.host) ->
+            && Server_request_authority.is_public_dns_host authority.host ->
        Some (Server_request_authority.serialized_origin_to_string origin)
      | Ok { Http_origin.scheme = Http_origin.Https | Http_origin.Http; _ }
      | Error `Malformed -> None)
@@ -219,7 +218,7 @@ let detect_binary_in_path ?path_env name =
     in
     let path_dirs =
       String.split_on_char ':' raw_path
-      |> List.filter (fun dir -> String.trim dir <> "")
+      |> List.filter (fun dir -> not (Filename.is_relative dir))
     in
     let extra_dirs =
       match path_env with
@@ -246,58 +245,13 @@ let validate_loopback_http_target raw =
     Error "local webhook tunnel target must be a loopback http:// origin"
 ;;
 
-let resolve_local_target_origin () =
-  let from_fiber =
-    match Server_request_authority.current () with
-    | Some authority ->
-      (match
-         Server_request_authority.scheme authority,
-         Server_request_authority.trust_class authority
-       with
-       | Server_request_authority.Http, Server_request_authority.Configured_bind ->
-         let port = Server_request_authority.port_or_default authority in
-         if port >= 1 && port <= 65535
-         then (
-           let host = Server_request_authority.host authority in
-           if Host_address.is_loopback_host host
-              && not (String.equal (String.lowercase_ascii host) "localhost")
-           then (
-             let rendered =
-               Host_address.(url_host_to_string (url_host_of_string host))
-             in
-             Some (Printf.sprintf "http://%s:%d" rendered port))
-           else Some (Host_address.loopback_origin ~port))
-         else None
-       | ( Server_request_authority.Http
-         , ( Server_request_authority.Explicit_trusted_host
-           | Server_request_authority.Webhook_tunnel_host ) )
-       | ( Server_request_authority.Https
-         , ( Server_request_authority.Configured_bind
-           | Server_request_authority.Explicit_trusted_host
-           | Server_request_authority.Webhook_tunnel_host ) ) -> None)
-    | None -> None
-  in
-  match from_fiber with
-  | Some origin -> Ok origin
-  | None ->
-    (try
-       let raw_port = Env_config_core.masc_http_port () in
-       match int_of_string_opt (String.trim raw_port) with
-       | Some port when port >= 1 && port <= 65535 ->
-         Ok (Host_address.loopback_origin ~port)
-       | Some _ | None -> Error "configured HTTP port is invalid"
-     with
-     | Env_config_core.Config_error msg -> Error msg)
-;;
-
 type owned_fd = {
   fd : Unix.file_descr;
   mutable closed : bool;
 }
 
 let make_owned_fd fd =
-  (try Unix.set_nonblock fd with
-   | Unix.Unix_error _ -> ());
+  Unix.set_nonblock fd;
   { fd; closed = false }
 ;;
 
@@ -315,19 +269,16 @@ let rec waitpid_blocking pid =
   | Unix.Unix_error (Unix.ECHILD, _, _) -> None
 ;;
 
-(* Synchronizes tree_kill and waitpid for one spawned process so stop() never
-   signals a PGID after the reaper has already reaped pid (preventing PID-reuse
-   signal races). *)
+(* Serialize signalling and waitpid so an already-reaped PID cannot be signalled. *)
 type managed_process = {
   pid : int;
-  pgid : int;
   reap_mu : Mutex.t;
   mutable reaped : bool;
   mutable exit_status : Unix.process_status option;
 }
 
-let make_managed_process ~pid ~pgid =
-  { pid; pgid; reap_mu = Mutex.create (); reaped = false; exit_status = None }
+let make_managed_process ~pid =
+  { pid; reap_mu = Mutex.create (); reaped = false; exit_status = None }
 ;;
 
 let with_mutex mu f =
@@ -358,14 +309,34 @@ let poll_reap_nonblocking (proc : managed_process) =
       poll ()))
 ;;
 
+let signal_child proc signal =
+  (* [create_process_env] returns a foreground child, not a new process group. *)
+  let rec send () =
+    try Unix.kill proc.pid signal with
+    | Unix.Unix_error (Unix.EINTR, _, _) -> send ()
+    | Unix.Unix_error (Unix.ESRCH, _, _) -> ()
+  in
+  if not proc.reaped then send ()
+;;
+
 let kill_and_reap (proc : managed_process) =
-  with_mutex proc.reap_mu (fun () ->
-    if not proc.reaped
-    then (
-      Process_eio.tree_kill ~pgid:proc.pgid ~signal:Sys.sigterm ~grace_sec:1.5;
-      let status = waitpid_blocking proc.pid in
-      proc.reaped <- true;
-      proc.exit_status <- status))
+  with_mutex proc.reap_mu (fun () -> signal_child proc Sys.sigterm);
+  let started = Mtime_clock.counter () in
+  let rec await () =
+    match poll_reap_nonblocking proc with
+    | Some _ -> ()
+    | None when Mtime.Span.to_float_ns (Mtime_clock.count started) < 1.5e9 ->
+      Unix.sleepf 0.02;
+      await ()
+    | None ->
+      with_mutex proc.reap_mu (fun () ->
+        if not proc.reaped
+        then (
+          signal_child proc Sys.sigkill;
+          proc.exit_status <- waitpid_blocking proc.pid;
+          proc.reaped <- true))
+  in
+  await ()
 ;;
 
 let describe_exit_status = function
@@ -393,9 +364,9 @@ let tail_snippet buf =
       | _ when n <= 0 -> acc
       | x :: xs -> take (n - 1) (x :: acc) xs
     in
-    let last_lines = String.concat " | " (take 3 [] rev) in
+    let last_lines = String.concat " | " (take 3 [] rev) |> String_util.sanitize_utf8 in
     if String.length last_lines > 280
-    then Some (String.sub last_lines 0 280 ^ "...")
+    then Some (String_util.utf8_prefix ~max_bytes:280 last_lines ^ "...")
     else Some last_lines)
 ;;
 
@@ -450,10 +421,22 @@ let wait_starting_finished ~timeout_sec (slot : starting_slot) =
   loop ()
 ;;
 
+let current_state_locked () =
+  (match !state_ref with
+   | Running r ->
+     (match poll_reap_nonblocking r.proc with
+      | None -> ()
+      | Some status ->
+        Server_request_authority.clear_webhook_tunnel_origin ();
+        state_ref := Stopped { last_error = Some (describe_exit_status status) })
+   | Starting _ | Stopped _ -> ());
+  !state_ref
+;;
+
 let effective_public_https_origin () =
   let running_origin =
     with_state_lock (fun () ->
-      match !state_ref with
+      match current_state_locked () with
       | Running r -> Some r.public_origin
       | Starting _ | Stopped _ -> None)
   in
@@ -610,17 +593,27 @@ let wait_for_startup_origin ~provider ~cancel_requested ~proc ~stdout_owned
     List.iter append_diag lines;
     List.find_map parse lines
   in
+  let check_candidate origin =
+    (* Let an immediately exiting banner writer finish before reporting readiness. *)
+    Unix.sleepf startup_poll_interval_sec;
+    if Atomic.get cancel_requested
+    then Error `Cancelled
+    else
+      match poll_reap_nonblocking proc with
+      | Some status -> Error (`Exited (Some (describe_exit_status status)))
+      | None -> Ok origin
+  in
   let rec loop () =
     if Atomic.get cancel_requested
     then Error `Cancelled
     else (
       let got_out, out_lines = read_stream stdout_stream in
       match scan_lines out_lines with
-      | Some origin -> Ok origin
+      | Some origin -> check_candidate origin
       | None ->
         let got_err, err_lines = read_stream stderr_stream in
         (match scan_lines err_lines with
-         | Some origin -> Ok origin
+         | Some origin -> check_candidate origin
          | None ->
            let elapsed =
              Mtime.Span.to_float_ns (Mtime.span started (Mtime_clock.now ())) /. 1e9
@@ -631,19 +624,7 @@ let wait_for_startup_origin ~provider ~cancel_requested ~proc ~stdout_owned
            then Error (`Exited (tail_snippet diag_capture))
            else (
              match poll_reap_nonblocking proc with
-             | Some _ ->
-               (* Drain any remaining buffered pipe output before reporting exit. *)
-               let _, rem_out = read_stream stdout_stream in
-               let _, rem_err = read_stream stderr_stream in
-               let tail_lines =
-                 rem_out
-                 @ rem_err
-                 @ flush_remaining_line stdout_stream
-                 @ flush_remaining_line stderr_stream
-               in
-               (match scan_lines tail_lines with
-                | Some origin -> Ok origin
-                | None -> Error (`Exited (tail_snippet diag_capture)))
+             | Some status -> Error (`Exited (Some (describe_exit_status status)))
              | None ->
                if not got_out && not got_err then Unix.sleepf startup_poll_interval_sec;
                loop ())))
@@ -672,23 +653,63 @@ let stop () =
   | `Cancel_starting slot ->
     (match Atomic.get slot.proc with
      | Some proc ->
-       (* Nudge the child group immediately while start_supervised owns cleanup. *)
-       with_mutex proc.reap_mu (fun () ->
-         if not proc.reaped
-         then Process_eio.tree_kill ~pgid:proc.pgid ~signal:Sys.sigterm ~grace_sec:0.5)
+       (* The startup thread owns cleanup. *)
+       with_mutex proc.reap_mu (fun () -> signal_child proc Sys.sigterm)
      | None -> ());
     wait_starting_finished ~timeout_sec:5.0 slot
 ;;
 
 let () = Stdlib.at_exit (fun () -> stop ())
 
-let start_supervised ~provider ~local_target ~argv ~startup_timeout_sec () =
+let argv_for_provider ~bin ~local_target = function
+  | Cloudflared -> [ bin; "tunnel"; "--no-autoupdate"; "--url"; local_target ]
+  | Tailscale_funnel -> [ bin; "funnel"; local_target ]
+;;
+
+let provider_env () =
+  let absolute name =
+    match Sys.getenv_opt name with
+    | Some path when not (Filename.is_relative path) -> Some (name ^ "=" ^ path)
+    | Some _ | None -> None
+  in
+  Array.of_list
+    ("PATH=/usr/bin:/bin" :: "LANG=C" :: List.filter_map absolute [ "HOME"; "TMPDIR" ])
+;;
+
+let launch_provider ~bin ~provider ~local_target =
+  let close fd = try Unix.close fd with Unix.Unix_error _ -> () in
+  let pipe f =
+    let reader, writer = Unix.pipe ~cloexec:true () in
+    Fun.protect ~finally:(fun () -> close writer) (fun () ->
+      try
+        let owned = make_owned_fd reader in
+        f owned writer
+      with exn ->
+        close reader;
+        raise exn)
+  in
+  try
+    let argv = Array.of_list (argv_for_provider ~bin ~local_target provider) in
+    let env = provider_env () in
+    let input = Unix.openfile Filename.null [ Unix.O_RDONLY; Unix.O_CLOEXEC ] 0 in
+    Fun.protect ~finally:(fun () -> close input) (fun () ->
+      pipe (fun stdout_owned stdout_fd ->
+        pipe (fun stderr_owned stderr_fd ->
+          let started_at = Unix.gettimeofday () in
+          let pid = Unix.create_process_env bin argv env input stdout_fd stderr_fd in
+          Ok (make_managed_process ~pid, stdout_owned, stderr_owned, started_at))))
+  with
+  | Unix.Unix_error (err, fn, _) -> Error (fn ^ ": " ^ Unix.error_message err)
+  | Failure reason | Invalid_argument reason -> Error reason
+;;
+
+let start_supervised ~provider ~local_target ~bin ~startup_timeout_sec () =
   match validate_loopback_http_target local_target with
   | Error reason -> Error (Invalid_local_target reason)
   | Ok normalized_target ->
     let reservation =
       with_state_lock (fun () ->
-        match !state_ref with
+        match current_state_locked () with
         | Running r when r.provider = provider && String.equal r.local_target normalized_target ->
           Ok `Already_running
         | Running r when r.provider = provider ->
@@ -729,22 +750,14 @@ let start_supervised ~provider ~local_target ~argv ~startup_timeout_sec () =
             if Atomic.get slot.cancel_requested
             then finish_failed ~record_error:None Cancelled
             else (
-              match
-                Process_eio.spawn_detached
-                  ~argv
-                  ~env:(Unix.environment ())
-                  ~cwd:(Filename.get_temp_dir_name ())
-              with
+              match launch_provider ~bin ~provider ~local_target:normalized_target with
               | Error reason ->
                 let msg =
                   Printf.sprintf "failed to launch %s: %s" (provider_label provider) reason
                 in
                 finish_failed ~record_error:(Some msg) (Start_failed msg)
-              | Ok handle ->
-                let proc = make_managed_process ~pid:handle.pid ~pgid:handle.pgid in
+              | Ok (proc, stdout_owned, stderr_owned, started_at) ->
                 Atomic.set slot.proc (Some proc);
-                let stdout_owned = make_owned_fd handle.stdout_fd in
-                let stderr_owned = make_owned_fd handle.stderr_fd in
                 let cleanup_child () =
                   kill_and_reap proc;
                   close_owned stdout_owned;
@@ -786,11 +799,14 @@ let start_supervised ~provider ~local_target ~argv ~startup_timeout_sec () =
                      | Some detail -> Printf.sprintf "%s (%s)" base detail
                    in
                    finish_failed ~record_error:(Some msg) (Start_failed msg)
+                 | Error (`Exited _) when Atomic.get slot.cancel_requested ->
+                   cleanup_child ();
+                   finish_failed ~record_error:None Cancelled
                  | Error (`Exited snippet) ->
                    cleanup_child ();
                    let base =
                      Printf.sprintf
-                       "%s exited before emitting a public HTTPS URL"
+                       "%s exited during startup"
                        (provider_label provider)
                    in
                    let msg =
@@ -802,8 +818,12 @@ let start_supervised ~provider ~local_target ~argv ~startup_timeout_sec () =
                  | Ok parsed_origin ->
                    let publish_result =
                      with_state_lock (fun () ->
-                       match !state_ref with
-                       | Starting s when s.id = slot.id && not (Atomic.get slot.cancel_requested) ->
+                       match !state_ref, poll_reap_nonblocking proc with
+                       | Starting s, Some status when s.id = slot.id && not (Atomic.get slot.cancel_requested) ->
+                         let msg = describe_exit_status status in
+                         state_ref := Stopped { last_error = Some msg };
+                         Error (Start_failed msg)
+                       | Starting s, None when s.id = slot.id && not (Atomic.get slot.cancel_requested) ->
                          (match Server_request_authority.set_webhook_tunnel_origin parsed_origin with
                           | Error `Malformed ->
                             let msg =
@@ -825,13 +845,13 @@ let start_supervised ~provider ~local_target ~argv ~startup_timeout_sec () =
                                  ; public_origin = canonical
                                  ; local_target = normalized_target
                                  ; proc
-                                 ; started_at = handle.started_at
+                                 ; started_at
                                  };
                             Ok ())
-                       | Starting s when s.id = slot.id ->
+                       | Starting s, _ when s.id = slot.id ->
                          state_ref := Stopped { last_error = None };
                          Error Cancelled
-                       | Starting _ | Running _ | Stopped _ -> Error Cancelled)
+                       | (Starting _ | Running _ | Stopped _), _ -> Error Cancelled)
                    in
                    (match publish_result with
                     | Ok () ->
@@ -888,11 +908,6 @@ let resolve_provider_and_binary requested =
                "no supported HTTPS tunnel binary found on PATH; install cloudflared (brew install cloudflared) or tailscale")))
 ;;
 
-let argv_for_provider ~bin ~local_target = function
-  | Cloudflared -> [ bin; "tunnel"; "--no-autoupdate"; "--url"; local_target ]
-  | Tailscale_funnel -> [ bin; "funnel"; local_target ]
-;;
-
 let start ?provider ~local_target () =
   match validate_loopback_http_target local_target with
   | Error reason -> Error (Invalid_local_target reason)
@@ -902,7 +917,7 @@ let start ?provider ~local_target () =
       | Some _ -> `Proceed
       | None ->
         with_state_lock (fun () ->
-          match !state_ref with
+          match current_state_locked () with
           | Running r when String.equal r.local_target normalized_target -> `Already_running
           | Running _ ->
             `Target_mismatch
@@ -916,18 +931,12 @@ let start ?provider ~local_target () =
        (match resolve_provider_and_binary provider with
         | Error _ as err -> err
         | Ok (resolved_provider, bin) ->
-          let argv = argv_for_provider ~bin ~local_target:normalized_target resolved_provider in
           start_supervised
             ~provider:resolved_provider
             ~local_target:normalized_target
-            ~argv
+            ~bin
             ~startup_timeout_sec:default_startup_timeout_sec
             ()))
-;;
-
-let start_with_argv_for_test ~provider ~local_target ~argv
-    ?(startup_timeout_sec = 5.0) () =
-  start_supervised ~provider ~local_target ~argv ~startup_timeout_sec ()
 ;;
 
 let available_providers_json () =
@@ -956,7 +965,7 @@ let float_opt_json = function
 let status_json () =
   let state_str, provider_opt, public_origin_opt, local_target_opt, started_at_opt, last_error_opt =
     with_state_lock (fun () ->
-      match !state_ref with
+      match current_state_locked () with
       | Stopped { last_error } -> "stopped", None, None, None, None, last_error
       | Starting s -> "starting", Some s.provider, None, Some s.local_target, None, None
       | Running r ->

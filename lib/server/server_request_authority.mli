@@ -120,6 +120,9 @@ val serialized_origin_equal :
   serialized_origin -> serialized_origin -> bool
 (** Exact scheme/normalized-host/effective-port equality. *)
 
+val is_public_dns_host : string -> bool
+(** Whether a parsed host is a public DNS name suitable for a webhook URL. *)
+
 val set_webhook_tunnel_origin :
   string -> (serialized_origin, [ `Malformed ]) result
 (** Register the active scoped HTTPS tunnel origin for inbound webhooks.

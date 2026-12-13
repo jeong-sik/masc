@@ -94,3 +94,12 @@ val http1_table_handler
   -> Httpun.Reqd.t Gluten.Reqd.t
   -> unit
 (** {!http1_handler} over {!serve_table}. *)
+
+val webhook_http1_handler
+  :  trust_policy:Server_request_authority.trust_policy
+  -> receive:(Httpun.Request.t -> Http_reqd.t -> unit)
+  -> Eio.Net.Sockaddr.stream
+  -> Httpun.Reqd.t Gluten.Reqd.t
+  -> unit
+(** Dedicated HTTP/1 webhook socket. Only the active tunnel origin and
+    signed delivery route can reach [receive]. No general router is bound. *)

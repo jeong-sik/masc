@@ -1,14 +1,5 @@
-(** Supervised, webhook-only HTTPS tunnel manager for local MASC servers.
-
-    Spawns a foreground Quick Tunnel ([cloudflared tunnel --no-autoupdate --url])
-    or Tailscale Funnel ([tailscale funnel]) aimed strictly at the local
-    loopback HTTP listener, parses the assigned public [https://] origin, and
-    registers it with {!Server_request_authority.set_webhook_tunnel_origin}.
-
-    Requests arriving with that tunnel [Host] are tagged
-    {!Server_request_authority.Webhook_tunnel_host} and restricted at
-    {!Server_http_ingress} exclusively to
-    [POST /api/v1/lane-webhooks/<installation>/<binding>]. *)
+(** The foreground provider forwards to the dedicated webhook listener.
+    Its public HTTPS origin is admitted only for signed inbound delivery. *)
 
 type provider =
   | Cloudflared
@@ -37,17 +28,11 @@ val parse_tailscale_funnel_origin : string -> string option
 val configured_public_https_origin : unit -> string option
 (** Return the canonical public [https://] origin from
     {!Env_config_core.masc_http_base_url_opt} when it is explicitly configured
-    and non-loopback/non-unspecified. *)
+    with a public DNS name. *)
 
 val detect_binary_in_path : ?path_env:string -> string -> string option
-(** Locate an executable regular file by basename on [PATH] (plus standard
+(** Locate an executable file in absolute [PATH] directories (plus standard
     macOS Homebrew prefixes when absent from [PATH]). Does not spawn a shell. *)
-
-val resolve_local_target_origin : unit -> (string, string) result
-(** Resolve the loopback HTTP origin ([http://127.0.0.1:<port>]) of this
-    server, preferring the current fiber's cleartext [Configured_bind]
-    authority and falling back to {!Env_config_core.masc_http_port}. Must be
-    called on the request fiber before handing off to a worker thread. *)
 
 val effective_public_https_origin : unit -> string option
 (** Return the currently active public [https://] origin (running webhook
@@ -59,24 +44,13 @@ val start :
   unit ->
   (unit, start_error) result
 (** Start a supervised foreground webhook tunnel pointing at [local_target]
-    (which must be a loopback [http://] origin). Blocking up to the startup
+    (the dedicated webhook listener on loopback). Blocking up to the startup
     discovery timeout; invoke inside {!Systhread_host.run} from HTTP routes. *)
-
-val start_with_argv_for_test :
-  provider:provider ->
-  local_target:string ->
-  argv:string list ->
-  ?startup_timeout_sec:float ->
-  unit ->
-  (unit, start_error) result
-(** Test seam that supervises an explicit [argv] through the same startup
-    parser, authority registration, pipe drainer, and reaper lifecycle without
-    requiring [cloudflared] or [tailscale] to be installed on the host. *)
 
 val stop : unit -> unit
 (** Stop any running or starting webhook tunnel, clear
     {!Server_request_authority.clear_webhook_tunnel_origin}, and terminate the
-    child process group. Idempotent. *)
+    foreground child and collect its exit status. Idempotent. *)
 
 val status_json : unit -> Yojson.Safe.t
 (** Current tunnel state, active/configured public origin, scope summary, and

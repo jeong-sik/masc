@@ -2874,6 +2874,7 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
       started_at: 1734000000,
     }
     let tunnelStarted = false
+    let statusUnavailable = false
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
       const method = (init?.method ?? 'GET').toUpperCase()
@@ -2899,6 +2900,7 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
         })
       }
       if (method === 'GET' && url.endsWith('/api/v1/lane-addons/webhook-tunnel')) {
+        if (statusUnavailable) return jsonResponse({ error: "unavailable" }, 503)
         return jsonResponse(tunnelStarted ? runningStatus : stoppedStatus)
       }
       if (method === 'POST' && url.endsWith('/api/v1/lane-addons/webhook-tunnel/start')) {
@@ -2938,5 +2940,13 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-tunnel-stop')) })
     expect(view.getByTestId('pb-wiz-endpoint-url').textContent).not.toContain('trycloudflare.com')
     expect(view.getByTestId('pb-wiz-tunnel-start')).not.toBeNull()
+
+    await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-tunnel-start')) })
+    await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-add-another')) })
+    statusUnavailable = true
+    await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-quick-wh-github')) })
+    expect(view.getByTestId('pb-wiz-tunnel-error')).not.toBeNull()
+    expect(view.getByTestId('pb-wiz-endpoint-url').textContent).not.toContain('trycloudflare.com')
+    expect(view.getByTestId('pb-wiz-command').textContent).not.toContain('trycloudflare.com')
   })
 })

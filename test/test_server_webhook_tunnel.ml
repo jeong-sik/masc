@@ -4,6 +4,27 @@ module Tunnel = Server_webhook_tunnel
 module Authority = Server_request_authority
 module Ingress = Server_http_ingress
 
+let test_configured_origin () =
+  let key = "MASC_HTTP_BASE_URL" in
+  let saved = Sys.getenv_opt key in
+  Fun.protect
+    ~finally:(fun () ->
+      match saved with
+      | None -> Unix.unsetenv key
+      | Some value -> Unix.putenv key value)
+    (fun () ->
+      List.iter
+        (fun (value, expected) ->
+          Unix.putenv key value;
+          check (option string) "registration and discovery agree" expected
+            (Tunnel.configured_public_https_origin ()))
+        [ "https://events.example.org/", Some "https://events.example.org"
+        ; "https://intranet", None
+        ; "https://127.0.0.1:1234", None
+        ; "http://events.example.org", None
+        ])
+;;
+
 let test_parse_cloudflared_origin () =
   let sample =
     String.concat
@@ -167,7 +188,7 @@ let read_http_response reader =
   | None -> failf "missing content-length after %S" status_line
 ;;
 
-let send_http1_via_ingress ~trust_policy ~routes ~raw_request =
+let send_http1 ~request_handler ~raw_request =
   Eio_main.run (fun _env ->
     Eio.Switch.run (fun sw ->
       let server_fd, client_fd = Unix.socketpair Unix.PF_UNIX Unix.SOCK_STREAM 0 in
@@ -183,7 +204,7 @@ let send_http1_via_ingress ~trust_policy ~routes ~raw_request =
           Masc.Http_reqd.with_connection_switch conn_sw (fun () ->
             Httpun_eio.Server.create_connection_handler
               ~sw:conn_sw
-              ~request_handler:(Ingress.http1_handler ~trust_policy routes)
+              ~request_handler
               ~error_handler
               client_addr
               flow));
@@ -196,12 +217,74 @@ let send_http1_via_ingress ~trust_policy ~routes ~raw_request =
       read_http_response reader))
 ;;
 
+let send_http1_via_ingress ~trust_policy ~routes ~raw_request =
+  send_http1 ~request_handler:(Ingress.http1_handler ~trust_policy routes) ~raw_request
+;;
+
 let json_string_field key = function
   | `Assoc fields ->
     (match List.assoc_opt key fields with
      | Some (`String value) -> Some value
      | Some _ | None -> None)
   | _ -> None
+;;
+
+let start_fixture script =
+  let root = Unix.realpath (Filename.temp_dir "webhook-provider-" "") in
+  let previous_path = Option.value ~default:"" (Sys.getenv_opt "PATH") in
+  Fun.protect
+    ~finally:(fun () ->
+      Unix.putenv "PATH" previous_path;
+      Fs_compat.remove_tree root)
+    (fun () ->
+       let exe = Filename.concat root "cloudflared" in
+       Out_channel.with_open_bin exe (fun oc ->
+         output_string oc "#!/bin/sh\n";
+         output_string oc script);
+       Unix.chmod exe 0o700;
+       Unix.putenv "PATH" root;
+       Tunnel.start ~provider:Tunnel.Cloudflared ~local_target:"http://127.0.0.1:8935" ())
+;;
+
+let test_provider_with_another_domain () =
+  let done_ = Atomic.make false in
+  let domain =
+    Domain.spawn (fun () ->
+      while not (Atomic.get done_) do Unix.sleepf 0.01 done)
+  in
+  Fun.protect
+    ~finally:(fun () ->
+      Atomic.set done_ true;
+      Domain.join domain;
+      Tunnel.stop ())
+    (fun () ->
+       (match start_fixture "echo 'https://ci-foreground.trycloudflare.com'; exec /bin/sleep 30" with
+        | Ok () -> ()
+        | Error err -> fail (Tunnel.start_error_to_string err));
+       check (option string) "foreground child starts" (Some "running")
+         (json_string_field "state" (Tunnel.status_json ()));
+       Tunnel.stop ();
+       Tunnel.stop ();
+       check (option string) "repeated stop is safe" (Some "stopped")
+         (json_string_field "state" (Tunnel.status_json ())))
+;;
+
+let test_banner_then_immediate_exit () =
+  Fun.protect
+    ~finally:Tunnel.stop
+    (fun () ->
+       (match start_fixture "echo 'https://ci-exited.trycloudflare.com' >&2; exit 7" with
+        | Error (Tunnel.Start_failed reason) ->
+          check bool "reported the child exit" true
+            (String.starts_with ~prefix:"Cloudflare Quick Tunnel exited" reason
+             || String.starts_with ~prefix:"tunnel process exited" reason)
+        | Error ((Tunnel.Already_starting | Different_provider_running _ | Binary_not_found _
+                 | Invalid_local_target _ | Cancelled) as err) -> fail (Tunnel.start_error_to_string err)
+        | Ok () -> fail "a child that exited after its banner was reported as running");
+       check (option string) "exited child is stopped" (Some "stopped")
+         (json_string_field "state" (Tunnel.status_json ()));
+       check bool "exited child never becomes active" true
+         (Option.is_none (Authority.current_webhook_tunnel_origin ())))
 ;;
 
 let test_supervised_lifecycle_and_ingress_scope () =
@@ -231,6 +314,12 @@ let test_supervised_lifecycle_and_ingress_scope () =
          `OK)
       body
   in
+  let receive _req reqd =
+    incr webhook_hits;
+    observed_loopback := Authority.current_peer_is_loopback ();
+    respond_ok "accepted" reqd
+  in
+  let deliver = send_http1 ~request_handler:(Ingress.webhook_http1_handler ~trust_policy ~receive) in
   let routes =
     Masc.Http_server_eio.Router.create ()
     |> Server_route.get Server_route.Always_public "/dashboard" (fun _req reqd ->
@@ -242,26 +331,14 @@ let test_supervised_lifecycle_and_ingress_scope () =
     |> Server_route.prefix_post
          Server_route.Always_public
          "/api/v1/lane-webhooks/"
-         (fun _req reqd ->
-            incr webhook_hits;
-            observed_loopback := Authority.current_peer_is_loopback ();
-            respond_ok "accepted" reqd)
+         receive
   in
   Fun.protect
     ~finally:(fun () -> Tunnel.stop ())
     (fun () ->
        Tunnel.stop ();
        (match
-          Tunnel.start_with_argv_for_test
-            ~provider:Tunnel.Cloudflared
-            ~local_target:"http://127.0.0.1:8935"
-            ~argv:
-              [ "/bin/sh"
-              ; "-c"
-              ; "echo 'INF | https://ci-live-tunnel.trycloudflare.com |' >&2; sleep 30"
-              ]
-            ~startup_timeout_sec:5.0
-            ()
+          start_fixture "echo 'INF | https://ci-live-tunnel.trycloudflare.com |' >&2; exec /bin/sleep 30"
         with
         | Ok () -> ()
         | Error err -> fail (Tunnel.start_error_to_string err));
@@ -295,13 +372,10 @@ let test_supervised_lifecycle_and_ingress_scope () =
        check bool "POST /mcp refused with 403" true
          (String.starts_with ~prefix:"HTTP/1.1 403" mcp_status);
        check int "non-webhook handlers never ran" 0 !non_webhook_hits;
-       let hook_status, hook_body =
-         send_http1_via_ingress
-           ~trust_policy
-           ~routes
-           ~raw_request:
-             "POST /api/v1/lane-webhooks/webhook/github-events HTTP/1.1\r\nHost: ci-live-tunnel.trycloudflare.com\r\nContent-Length: 2\r\n\r\n{}"
+       let delivery =
+         "POST /api/v1/lane-webhooks/webhook/github-events HTTP/1.1\r\nHost: ci-live-tunnel.trycloudflare.com\r\nContent-Length: 2\r\n\r\n{}"
        in
+       let hook_status, hook_body = deliver ~raw_request:delivery in
        check bool "POST /api/v1/lane-webhooks/... admitted" true
          (String.starts_with ~prefix:"HTTP/1.1 200" hook_status);
        check string "webhook handler replied" "accepted" hook_body;
@@ -311,13 +385,8 @@ let test_supervised_lifecycle_and_ingress_scope () =
        Tunnel.stop ();
        check bool "origin cleared on stop" true
          (Option.is_none (Authority.current_webhook_tunnel_origin ()));
-       let after_status, after_body =
-         send_http1_via_ingress
-           ~trust_policy
-           ~routes
-           ~raw_request:
-             "POST /api/v1/lane-webhooks/webhook/github-events HTTP/1.1\r\nHost: ci-live-tunnel.trycloudflare.com\r\nContent-Length: 2\r\n\r\n{}"
-       in
+       let after_status, after_body = deliver ~raw_request:delivery in
+       check int "revoked receiver is not called again" 1 !webhook_hits;
        check bool "host untrusted after stop" true
          (String.starts_with ~prefix:"HTTP/1.1 400" after_status);
        check (option string) "untrusted error code"
@@ -331,16 +400,7 @@ let test_unexpected_exit_clears_authority () =
     (fun () ->
        Tunnel.stop ();
        (match
-          Tunnel.start_with_argv_for_test
-            ~provider:Tunnel.Cloudflared
-            ~local_target:"http://127.0.0.1:8935"
-            ~argv:
-              [ "/bin/sh"
-              ; "-c"
-              ; "echo 'https://ci-short-lived.trycloudflare.com' >&2; sleep 0.15; exit 7"
-              ]
-            ~startup_timeout_sec:5.0
-            ()
+          start_fixture "echo 'https://ci-short-lived.trycloudflare.com' >&2; /bin/sleep 0.25; exit 7"
         with
         | Ok () -> ()
         | Error err -> fail (Tunnel.start_error_to_string err));
@@ -369,6 +429,7 @@ let () =
     "server_webhook_tunnel"
     [ ( "origin parsing"
       , [ test_case "cloudflared quick tunnel URL" `Quick test_parse_cloudflared_origin
+        ; test_case "configured HTTPS discovery" `Quick test_configured_origin
         ; test_case "tailscale funnel URL" `Quick test_parse_tailscale_funnel_origin
         ] )
     ; ( "scope & binary discovery"
@@ -380,6 +441,8 @@ let () =
             "start registers scoped host, blocks dashboard/mcp, stop revokes"
             `Quick
             test_supervised_lifecycle_and_ingress_scope
+        ; test_case "foreground child with a second domain" `Quick test_provider_with_another_domain
+        ; test_case "startup banner followed by immediate exit" `Quick test_banner_then_immediate_exit
         ; test_case
             "unexpected child exit clears authority and records error"
             `Quick

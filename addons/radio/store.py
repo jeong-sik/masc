@@ -184,6 +184,7 @@ CREATE INDEX IF NOT EXISTS idx_asks_host ON panel_asks(host, state, created_at);
 CREATE INDEX IF NOT EXISTS idx_asks_thread ON panel_asks(thread_id, turn_index);
 CREATE INDEX IF NOT EXISTS idx_asks_reply ON panel_asks(reply_segment_id) WHERE reply_segment_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_asks_segment ON panel_asks(ask_segment_id);
+CREATE INDEX IF NOT EXISTS idx_asks_open_guest ON panel_asks(guest) WHERE state = 'open';
 
 CREATE TABLE IF NOT EXISTS listener_requests (
     id TEXT PRIMARY KEY,
@@ -1254,6 +1255,11 @@ class RadioStore:
             params,
         ).fetchall()
         return [dict(r) for r in rows]
+
+    def open_panel_guests(self) -> set[str]:
+        """Keep pending guest turns free of new relief calls, including from other channels."""
+        rows = self.db.execute("SELECT DISTINCT guest FROM panel_asks WHERE state = ?", (AskState.OPEN.value,))
+        return {row["guest"] for row in rows}
 
     def count_open_panel_asks(self, channel: str | None = None) -> int:
         if channel is not None:

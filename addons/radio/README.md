@@ -83,6 +83,8 @@ participating Keepers through Patchbay cables.
   the guest declines or withdraws.
   The [radio skill](skills/radio/SKILL.md) describes how the guest and desk
   check a source, challenge an angle and review the live exchange.
+  New standby offers skip guests with an open question on any channel.
+  They rejoin the normal rotation when their last open question closes.
   `radio_status.channel.panel_recap` is null until the first question starts
   in the current slot. It counts started questions, queued and started
   replies, declines and expirations separately. Both speakers need generated

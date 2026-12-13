@@ -1054,6 +1054,7 @@ class AirEngine:
                 excluded = (
                     {active_host}
                     | self.store.active_shift_hosts(now, exclude_channel=ch.id)
+                    | self.store.open_panel_guests()
                     | self.store.open_standby_relief_hosts(now=now)
                     | self.store.recent_standby_relief_hosts(ch.id, cooldown_since)
                 )

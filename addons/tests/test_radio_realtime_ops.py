@@ -684,6 +684,29 @@ id = "lounge"''',
         await self.air.tick()
         self.assertEqual(self.store.get_standby_offer(offer_late["id"])["state"], StandbyState.CANCELLED.value)
 
+    async def test_standby_skips_a_guest_who_owes_a_panel_answer_until_it_is_resolved(self):
+        self._write_station(STATION_TOML.replace(
+            'standby_hosts = ["relief-e"]', 'standby_hosts = ["guest-c", "relief-e"]',
+        ))
+        asked = await self._keeper("host-a", "radio_speak", {
+            "channel": "main", "ask_guest": "guest-c", "text": "Which scene?", "consent": True,
+        })
+        self.assertFalse(asked.get("isError"), asked)
+        self.clock.advance(95)
+        await self.air.tick()
+        self.assertEqual(self.store.count_open_panel_asks("main"), 1)
+        offers = self.store.open_standby_offers(channel="lounge")
+        self.assertEqual([o["relief_host"] for o in offers], ["relief-e"])
+        inbox = (await self._keeper("guest-c", "radio_inbox", {}))["structuredContent"]
+        self.assertEqual(inbox["standby_offers"], [])
+        declined = await self._keeper("guest-c", "radio_panel_reply", {
+            "ask_id": inbox["questions"][0]["ask_id"], "decision": "decline",
+        })
+        self.assertFalse(declined.get("isError"), declined)
+        self.clock.advance(125)
+        await self.air.tick()
+        self.assertIn("guest-c", self.store.open_standby_relief_hosts(now=self.clock()))
+
     async def test_standby_one_song_relief_failover_consent_and_rotation(self):
         # Main channel goes idle -> advance past standby_failover_seconds (90s)
         await self.air.tick()

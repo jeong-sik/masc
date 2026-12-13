@@ -233,12 +233,14 @@ def _toml_key(value: str) -> str:
 
 def _render_outputs_and_cables(installation: str, station: StationConfig) -> tuple[str, str, str, list[str]]:
     hosts, panelists = station.all_participants()
+    standby_hosts = station.all_standby_hosts()
+    newsroom = station.all_newsroom()
     output_blocks: list[str] = []
     webhook_blocks: list[str] = []
     cable_blocks: list[str] = []
     bindings: list[str] = ["cue", "requests", "human_requests", "external_requests"]
 
-    for h in hosts:
+    for h in [*hosts, *standby_hosts]:
         b = binding_id("mic", h)
         if b not in bindings:
             bindings.append(b)
@@ -259,6 +261,18 @@ def _render_outputs_and_cables(installation: str, station: StationConfig) -> tup
                 f'\n[[cables]]\nid = {_quote(b)}\n'
                 f'from = {_quote(f"addon:{installation}/{installation}.out.{b}")}\n'
                 f'to = {_quote(f"keeper:{g}.in.inbox")}\n'
+                'wake = "now"\nwhen = "any"\nexclude_actor = false\n'
+            )
+
+    for m in newsroom:
+        b = binding_id("desk", m)
+        if b not in bindings:
+            bindings.append(b)
+            output_blocks.append(f'\n[world.outputs.{_toml_key(b)}]\nlanes = [{_quote(f"radio/{b}")}]\n')
+            cable_blocks.append(
+                f'\n[[cables]]\nid = {_quote(b)}\n'
+                f'from = {_quote(f"addon:{installation}/{installation}.out.{b}")}\n'
+                f'to = {_quote(f"keeper:{m}.in.inbox")}\n'
                 'wake = "now"\nwhen = "any"\nexclude_actor = false\n'
             )
 

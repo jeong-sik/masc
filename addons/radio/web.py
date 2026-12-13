@@ -61,6 +61,11 @@ MAX_JSON_BODY = 4096
 MAX_AGENT_BODY = 8192
 VOICE_CACHE_MAX = 16
 RATE_MAP_MAX = 4096
+MAX_SSE_SUBSCRIBERS = 256
+MAX_SSE_PER_IP = 8
+SSE_QUEUE_MAX = 32
+SSE_KEEPALIVE_SECONDS = 15.0
+HEARTBEAT_STALE_SECONDS = 15.0
 
 LOCAL_TRACK_MIME = {
     ".mp3": "audio/mpeg",
@@ -147,6 +152,91 @@ class RateLimiter:
                 break
         self._buckets[key] = [ts]
         return True
+
+
+class EventBroadcaster:
+    """Bounded per-channel Server-Sent Events hub with global + per-IP caps and non-blocking queues."""
+
+    def __init__(self, max_subscribers: int = MAX_SSE_SUBSCRIBERS, max_per_client: int = MAX_SSE_PER_IP):
+        self.max_subscribers = max_subscribers
+        self.max_per_client = max_per_client
+        self._subscribers: dict[asyncio.Queue, tuple[str, str]] = {}
+        self._by_client: dict[str, int] = {}
+        self._closed = False
+        self._seq = 0
+
+    @property
+    def subscriber_count(self) -> int:
+        return len(self._subscribers)
+
+    def subscribe(self, channel_id: str, client_key: str = "default") -> tuple[asyncio.Queue | None, str | None]:
+        if self._closed or len(self._subscribers) >= self.max_subscribers:
+            return None, "global_cap"
+        if self._by_client.get(client_key, 0) >= self.max_per_client:
+            return None, "ip_cap"
+        q: asyncio.Queue = asyncio.Queue(maxsize=SSE_QUEUE_MAX)
+        self._subscribers[q] = (channel_id, client_key)
+        self._by_client[client_key] = self._by_client.get(client_key, 0) + 1
+        return q, None
+
+    def unsubscribe(self, q: asyncio.Queue) -> None:
+        info = self._subscribers.pop(q, None)
+        if info is not None:
+            _, client_key = info
+            left = self._by_client.get(client_key, 0) - 1
+            if left > 0:
+                self._by_client[client_key] = left
+            else:
+                self._by_client.pop(client_key, None)
+
+    def publish(
+        self,
+        channel_id: str | None,
+        reason: str,
+        *,
+        category: str = "playback",
+        data: dict | None = None,
+        now: float | None = None,
+    ) -> None:
+        if self._closed or not self._subscribers:
+            return
+        self._seq += 1
+        event: dict = {
+            "seq": self._seq,
+            "channel": channel_id or "*",
+            "category": category,
+            "reason": reason,
+            "ts": round(time.time() if now is None else float(now), 3),
+        }
+        if data:
+            event.update(data)
+        for q, (sub_ch, _) in list(self._subscribers.items()):
+            if channel_id is not None and sub_ch != channel_id:
+                continue
+            if q.full():
+                try:
+                    q.get_nowait()
+                except asyncio.QueueEmpty:
+                    pass
+            try:
+                q.put_nowait(event)
+            except asyncio.QueueFull:
+                pass
+
+    def close_all(self) -> None:
+        self._closed = True
+        for q in list(self._subscribers.keys()):
+            while q.full():
+                try:
+                    q.get_nowait()
+                except asyncio.QueueEmpty:
+                    break
+            try:
+                q.put_nowait(None)
+            except asyncio.QueueFull:
+                pass
+        self._subscribers.clear()
+        self._by_client.clear()
 
 
 def _apply_security_headers(resp: web.StreamResponse, *, csp: str = CSP) -> web.StreamResponse:
@@ -310,6 +400,7 @@ def build_app(
     agent_auth: AgentAuthenticator | None = None,
     apple_token_file: Path | None = None,
     spotify: SpotifySync | None = None,
+    sse_keepalive_seconds: float = SSE_KEEPALIVE_SECONDS,
 ) -> web.Application:
     origin_norm = _normalize_origin(allowed_origin)
     apple_csp_cache: dict[str, object] = {"stamp": None, "csp": CSP}
@@ -354,6 +445,7 @@ def build_app(
     discover_limiter = RateLimiter(limit=20, window_seconds=60.0)
     agent_ip_limiter = RateLimiter(limit=60, window_seconds=60.0)
     apple_token_limiter = RateLimiter(limit=30, window_seconds=60.0)
+    sse_connect_limiter = RateLimiter(limit=30, window_seconds=60.0)
     discover_sem = asyncio.Semaphore(2)
     media_sem = asyncio.Semaphore(4)
     voice_cache: OrderedDict[str, tuple[tuple[int, int], bytes]] = OrderedDict()
@@ -453,6 +545,18 @@ def build_app(
             return _apply_security_headers(resp, csp=current_csp())
 
     app = web.Application(middlewares=[security_middleware], client_max_size=MAX_AGENT_BODY * 2)
+    broadcaster = EventBroadcaster(max_subscribers=MAX_SSE_SUBSCRIBERS, max_per_client=MAX_SSE_PER_IP)
+
+    def _on_air_change(ch_id: str | None, reason: str, category: str = "playback", data: dict | None = None) -> None:
+        broadcaster.publish(ch_id, reason, category=category, data=data, now=float(air.clock()))
+
+    air.add_change_listener(_on_air_change)
+
+    async def _shutdown_sse(_app: web.Application) -> None:
+        air.remove_change_listener(_on_air_change)
+        broadcaster.close_all()
+
+    app.on_shutdown.append(_shutdown_sse)
 
     def _public_stage_cue(cid: str) -> dict | None:
         if hub is None or store.mode() != PlaybackMode.LIVE:
@@ -567,10 +671,11 @@ def build_app(
                 "apple_music": apple_ready,
                 "spotify_soloist": spotify_active,
                 "local_channel": air.local_channel if spotify_active else None,
+                "sse": True,
             },
             "selected_channel": selected.id,
             "channels": channels_out,
-            "schedule": selected.day_schedule(now, tz, st.credits, for_keeper=False),
+            "schedule": air.public_channel_schedule(selected, now),
         })
 
     async def handle_on_air(request: web.Request) -> web.Response:
@@ -591,6 +696,110 @@ def build_app(
             "mode": mode_val,
             "stage": _public_stage_cue(cid),
         })
+
+    async def handle_channel_schedule(request: web.Request) -> web.Response:
+        now = float(air.clock())
+        st = config.station
+        tz = st.tz()
+        cid = resolve_channel_id(request.match_info.get("channel_id"), require_enabled=True)
+        ch = st.channel(cid)
+        show, _, _ = ch.current_show(now, tz)
+        on_schedule = (show is not None) if ch.shows else True
+        return web.json_response({
+            "channel": ch.id,
+            "name": ch.name,
+            "frequency": ch.frequency,
+            "schedule_mode": ch.schedule_mode(),
+            "on_schedule": on_schedule,
+            "timezone": st.timezone,
+            "schedule": air.public_channel_schedule(ch, now),
+        })
+
+    async def handle_health(request: web.Request) -> web.Response:
+        now = float(air.clock())
+        st = config.station
+        hb = air.heartbeat_summary(now)
+        mode_val = store.mode().value
+        is_live = mode_val == PlaybackMode.LIVE.value
+        enabled = [ch for ch in st.channels if ch.enabled]
+        live_count = 0
+        if is_live:
+            for ch in enabled:
+                if store.current_segment(ch.id) is not None or (
+                    hub is not None and hub.stage.active_cue(ch.id, now=now) is not None
+                ):
+                    live_count += 1
+        hb_age = hb["heartbeat_age_s"]
+        hb_ok = (hb_age <= HEARTBEAT_STALE_SECONDS) if hb_age is not None else (hb["started_age_s"] <= HEARTBEAT_STALE_SECONDS)
+        config_ok = config.last_error is None
+        healthy = config_ok and hb_ok
+        payload = {
+            "status": "ok" if healthy else "degraded",
+            "mode": mode_val,
+            "config_ok": config_ok,
+            "channels_enabled": len(enabled),
+            "channels_live": live_count,
+            "heartbeat_age_s": hb_age,
+            "last_tick_ms": hb["last_tick_ms"],
+            "signals_pending": store.pending_signals_count(),
+            "sse_subscribers": broadcaster.subscriber_count,
+        }
+        return web.json_response(payload, status=200 if healthy else 503)
+
+    async def handle_events(request: web.Request) -> web.StreamResponse:
+        ip = client_ip(request)
+        if not sse_connect_limiter.allow(ip):
+            return web.json_response({"error": "Too many event stream connections"}, status=429)
+        cid = resolve_channel_id(request.query.get("ch"), require_enabled=True)
+        q, cap_err = broadcaster.subscribe(cid, client_key=ip)
+        if q is None:
+            if cap_err == "ip_cap":
+                return web.json_response({"error": "Too many concurrent streams from this client"}, status=429)
+            return web.json_response({"error": "Too many event subscribers"}, status=503)
+        stream_resp = web.StreamResponse(
+            status=200,
+            headers={
+                "Content-Type": "text/event-stream; charset=utf-8",
+                "Cache-Control": "no-cache, no-store, no-transform",
+                "X-Accel-Buffering": "no",
+            },
+        )
+        _apply_security_headers(stream_resp, csp=current_csp())
+        try:
+            await asyncio.wait_for(stream_resp.prepare(request), timeout=MEDIA_WRITE_TIMEOUT)
+            hello = json.dumps({"channel": cid, "mode": store.mode().value}, separators=(",", ":"))
+            await asyncio.wait_for(
+                stream_resp.write(f"event: hello\ndata: {hello}\n\n".encode("utf-8")),
+                timeout=MEDIA_WRITE_TIMEOUT,
+            )
+            while True:
+                try:
+                    ev = await asyncio.wait_for(q.get(), timeout=sse_keepalive_seconds)
+                except TimeoutError:
+                    await asyncio.wait_for(stream_resp.write(b": keepalive\n\n"), timeout=MEDIA_WRITE_TIMEOUT)
+                    continue
+                if ev is None:
+                    stream_resp.force_close()
+                    break
+                frame = f"event: cue\ndata: {json.dumps(ev, separators=(',', ':'))}\n\n".encode("utf-8")
+                await asyncio.wait_for(stream_resp.write(frame), timeout=MEDIA_WRITE_TIMEOUT)
+        except (TimeoutError, ConnectionError, OSError):
+            stream_resp.force_close()
+            if request.transport is not None:
+                request.transport.close()
+        except asyncio.CancelledError:
+            stream_resp.force_close()
+            if request.transport is not None:
+                request.transport.close()
+            raise
+        except Exception:
+            LOG.warning("SSE stream closed with unexpected error on %s", request.path, exc_info=True)
+            stream_resp.force_close()
+            if request.transport is not None:
+                request.transport.close()
+        finally:
+            broadcaster.unsubscribe(q)
+        return stream_resp
 
     async def _stream_ranged_file(
         request: web.Request,
@@ -1168,6 +1377,7 @@ def build_app(
                 # Ignore stale slot clicks cleanly and return current slot counts
                 return web.json_response({"channel": cid, "reactions": store.reaction_counts(cid, slot_start)})
         counts = store.add_reaction(cid, slot_start, kind)
+        air.notify_change(cid, "reaction", category="reaction", data={"reactions": counts})
         return web.json_response({"channel": cid, "reactions": counts})
 
     async def handle_voice(request: web.Request) -> web.StreamResponse:
@@ -1231,8 +1441,11 @@ def build_app(
     for route_path in STATIC_FILES:
         app.router.add_get(route_path, handle_static)
     app.router.add_get("/station", handle_station)
+    app.router.add_get("/channels/{channel_id}/schedule", handle_channel_schedule)
     app.router.add_get("/on-air", handle_on_air)
     app.router.add_get("/stage", handle_stage)
+    app.router.add_get("/health", handle_health)
+    app.router.add_get("/events", handle_events)
     app.router.add_get("/playlist", handle_playlist)
     app.router.add_get("/scripts", handle_scripts)
     app.router.add_get("/songs", handle_songs)

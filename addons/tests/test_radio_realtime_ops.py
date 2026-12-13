@@ -1,0 +1,1170 @@
+"""Tests for real-time broadcast guarantees, 3-way panel callout routing,
+1-song standby relief failover, per-channel schedules, and newsroom Patchbay
+inside the unified addons/radio/ architecture.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import datetime
+import json
+import os
+from pathlib import Path
+import shutil
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+from zoneinfo import ZoneInfo
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+ADDONS_DIR = REPO_ROOT / "addons"
+RADIO_DIR = ADDONS_DIR / "radio"
+INSTALL_SCRIPT = REPO_ROOT / "scripts" / "install-radio.py"
+for p in (str(RADIO_DIR), str(ADDONS_DIR)):
+    if p not in sys.path:
+        sys.path.insert(0, p)
+
+from air import AirEngine, LocalPlayback
+from hub import BroadcastHub
+from models import (
+    AskState,
+    LiveConfig,
+    NewsroomKind,
+    NewsroomStatus,
+    PlaybackMode,
+    ReplyDecision,
+    SegmentKind,
+    SegmentStatus,
+    SignalKind,
+    StandbyState,
+    StationConfig,
+    TrackSource,
+)
+from search import TrackSearcher
+from store import RadioStore
+from worker import RadioWorker, pump_signals_once
+
+try:
+    from aiohttp.test_utils import TestClient, TestServer
+    from web import EventBroadcaster, build_app
+    HAS_AIOHTTP = True
+except ModuleNotFoundError:
+    HAS_AIOHTTP = False
+
+
+STATION_TOML = """
+[station]
+name = "Unified Station"
+motto = "Always live"
+timezone = "Asia/Seoul"
+outlet = "https://radio.example.test"
+language = "ko"
+country = "KR"
+pre_break_seconds = 120
+max_pre_break_seconds = 240
+break_reminder_seconds = 60
+standby_failover_seconds = 90
+standby_offer_timeout_seconds = 120
+idle_spot_delay_seconds = 12
+auto_dj_enabled = false
+
+[participants]
+hosts = ["host-a", "host-b"]
+panelists = ["guest-c", "guest-d"]
+standby_hosts = ["relief-e"]
+newsroom = ["news-cal", "news-ed"]
+
+[participants.credits]
+host-a = "Host Alpha"
+host-b = "Host Beta"
+guest-c = "Panel Charlie"
+guest-d = "Panel Delta"
+relief-e = "Relief Echo"
+news-cal = "News Calendar"
+news-ed = "News Editor"
+
+[[channels]]
+id = "main"
+name = "Main FM"
+frequency = "FM 91.9"
+default_host = "host-a"
+
+[[channels.shows]]
+index = 0
+start_hour = 18
+end_hour = 20
+title = "Evening Talk"
+host = "host-a"
+panelists = ["guest-c", "guest-d"]
+
+[[channels]]
+id = "lounge"
+name = "Lounge"
+frequency = "FM 99.1"
+default_host = "host-b"
+
+[[channels.shows]]
+index = 0
+start_hour = 18
+end_hour = 20
+title = "Lounge Hour"
+host = "host-b"
+panelists = ["guest-c"]
+"""
+
+
+class FakeVoice:
+    ffmpeg = None
+
+    def __init__(self, audio_dir: Path):
+        self.audio_dir = audio_dir
+        self.calls: list[tuple[str, str]] = []
+
+    async def synthesize(self, speaker: str, text: str, *, key: str, language: str = "ko"):
+        self.calls.append((speaker, text))
+        name = f"voice_{len(self.calls):04d}_{abs(hash(key)) % 100000:05d}.mp3"
+        (self.audio_dir / name).write_bytes(b"ID3" + b"\x00" * 512)
+        return name, 8.0
+
+    async def synthesize_spot(self, voice: str, text: str, *, key: str, language: str = "ko", kind: str = "promo", mood: str = "bright"):
+        self.calls.append((f"spot:{voice}", text))
+        name = f"spot_{len(self.calls):04d}_{abs(hash(key)) % 100000:05d}.mp3"
+        (self.audio_dir / name).write_bytes(b"ID3" + b"\x00" * 512)
+        return name, 10.0
+
+
+class FakeClock:
+    def __init__(self, ts: float):
+        self.now = float(ts)
+
+    def __call__(self) -> float:
+        return self.now
+
+    def advance(self, seconds: float) -> float:
+        self.now += float(seconds)
+        return self.now
+
+
+class RadioRealtimeOpsTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        self.data_dir = self.root / "data"
+        self.data_dir.mkdir(mode=0o700)
+        self.state_dir = self.root / "state"
+        self.state_dir.mkdir(mode=0o700)
+        self._write_station(STATION_TOML)
+
+        # 2026-12-13 18:10 KST (inside 18:00-20:00 Evening Talk)
+        ts = datetime(2026, 12, 13, 18, 10, 0, tzinfo=ZoneInfo("Asia/Seoul")).timestamp()
+        self.clock = FakeClock(ts)
+        self.store = RadioStore(self.state_dir)
+        self.config = LiveConfig(
+            self.data_dir,
+            dynamic_provider=self.store.list_dynamic_channels,
+            schedule_provider=self.store.list_channel_slots,
+        )
+        self.voice = FakeVoice(self.store.audio_dir)
+        self.search = TrackSearcher(self.store, allow_youtube=False, allow_live_network=False)
+        self.hub = BroadcastHub(self.state_dir, clock=self.clock)
+        self.store.register_close(self.hub.close)
+        self.local = LocalPlayback(enabled=False)
+        self.air = AirEngine(
+            self.store,
+            self.config,
+            self.voice,
+            local_playback=self.local,
+            local_channel="main",
+            stage_active_fn=lambda cid, now: self.hub.stage.active_cue(cid, now=now) is not None,
+            clock=self.clock,
+        )
+        self.worker = RadioWorker(self.store, self.config, self.search, self.air, hub=self.hub)
+        self.track = self.store.upsert_track(
+            track_id="dQw4w9WgXcQ",
+            source=TrackSource.YOUTUBE,
+            artist="Test Artist",
+            title="Test Anthem",
+            seconds=260,
+            channel="main",
+        )
+
+    def tearDown(self):
+        self.store.close()
+        self._tmp.cleanup()
+
+    def _write_station(self, text: str):
+        p = self.data_dir / "station.toml"
+        p.write_text(text, encoding="utf-8")
+        os.chmod(p, 0o600)
+
+    async def _keeper(self, actor: str, tool: str, arguments: dict) -> dict:
+        resp = await self.worker.call("lane_call", {
+            "tool": tool,
+            "arguments": arguments,
+            "caller": {"kind": "keeper", "name": actor},
+        })
+        return resp
+
+    async def _operator(self, tool: str, arguments: dict) -> dict:
+        return await self.worker.call("lane_operator", {"tool": tool, "arguments": arguments})
+
+    async def test_adaptive_lookahead_and_mid_window_reminder(self):
+        # Play a 260s track on main
+        await self._keeper("host-a", "radio_play", {"channel": "main", "track_id": self.track["id"]})
+        await self.air.tick()
+        cur = self.store.current_segment("main")
+        self.assertIsNotNone(cur)
+        self.assertEqual(cur["kind"], SegmentKind.TRACK.value)
+
+        # Advance to 100s remaining (inside base pre_break_seconds=120) -> BREAK_DUE fires for main
+        self.clock.advance(160)
+        await self.air.tick()
+        sigs = self.store.due_signals(self.clock(), limit=20)
+        pre_sigs = [
+            s for s in sigs
+            if s["kind"] == SignalKind.BREAK_DUE.value and json.loads(s["payload_json"]).get("channel") == "main"
+        ]
+        self.assertEqual(len(pre_sigs), 1)
+        self.assertEqual(json.loads(pre_sigs[0]["payload_json"])["adaptive_lead_seconds"], 120)
+
+        # Advance 65s (>= break_reminder_seconds=60, 35s remaining > 5s) -> BREAK_REMINDER fires once
+        self.clock.advance(65)
+        await self.air.tick()
+        sigs2 = self.store.due_signals(self.clock(), limit=20)
+        rem_sigs = [s for s in sigs2 if s["kind"] == SignalKind.BREAK_REMINDER.value]
+        self.assertEqual(len(rem_sigs), 1)
+        rem_payload = json.loads(rem_sigs[0]["payload_json"])
+        self.assertEqual(rem_payload["reason"], "pre_break_reminder")
+        self.assertGreaterEqual(rem_payload["elapsed_since_wake_seconds"], 60)
+
+        # Tick again: reminder must NOT duplicate for the same track
+        self.clock.advance(5)
+        await self.air.tick()
+        rem_sigs_again = [s for s in self.store.due_signals(self.clock(), limit=20) if s["kind"] == SignalKind.BREAK_REMINDER.value]
+        self.assertEqual(len(rem_sigs_again), 1)
+
+        # Now host responds after 165s total wake latency (simulate slow host on second response)
+        # First response elapsed = 70s -> EMA = 70s -> lead = max(120, 70+45=115) = 120
+        await self._keeper("host-a", "radio_speak", {
+            "channel": "main",
+            "text": "돌아왔습니다! 다음 곡 가볼게요.",
+            "consent": True,
+            "track_id": self.track["id"],
+        })
+        rt = self.air.realtime_status()
+        self.assertIn("host-a", rt["host_latency_ema"])
+        self.assertAlmostEqual(rt["host_latency_ema"]["host-a"], 70.0, delta=1.0)
+
+        # Simulate a slow wake (210s response) inside the SAME slot -> EMA rises -> adaptive lead expands above 120 up to 240
+        _, slot_s, _ = self.config.station.channel("main").current_show(self.clock(), self.config.station.tz())
+        self.air._pending_wake_at[("main", "host-a")] = (slot_s, self.clock() - 210.0)
+        self.air.record_host_response("main", "host-a", self.clock(), slot_start=slot_s)
+        self.air._pending_wake_at[("main", "host-a")] = (slot_s, self.clock() - 210.0)
+        self.air.record_host_response("main", "host-a", self.clock(), slot_start=slot_s)
+        lead_after = self.air.adaptive_pre_break_seconds("host-a", self.config.station)
+        self.assertGreater(lead_after, 120.0)
+        self.assertLessEqual(lead_after, 240.0)
+
+        # P2-5 regression: stale wake from a different slot must NOT poison EMA
+        ema_before = self.air.realtime_status()["host_latency_ema"]["host-a"]
+        self.air._pending_wake_at[("main", "host-a")] = (slot_s - 7200, self.clock() - 5000.0)
+        self.assertIsNone(self.air.record_host_response("main", "host-a", self.clock(), slot_start=slot_s))
+        self.assertEqual(self.air.realtime_status()["host_latency_ema"]["host-a"], ema_before)
+
+    async def test_auto_dj_triggers_local_play_action(self):
+        # Enable auto_dj on station.toml
+        self._write_station(STATION_TOML.replace("auto_dj_enabled = false", "auto_dj_enabled = true"))
+        self.config.reload_strict()
+        played_segments: list[dict] = []
+
+        async def _fake_play(seg: dict, _audio_dir: Path):
+            played_segments.append(seg)
+
+        self.local.enabled = True
+        self.local.play_segment_async = _fake_play  # type: ignore[method-assign]
+        await self.air.tick()
+        self.clock.advance(15)
+        await self.air.tick()
+        self.assertEqual(len(played_segments), 1)
+        self.assertEqual(played_segments[0]["kind"], SegmentKind.TRACK.value)
+        self.assertEqual(played_segments[0]["speaker"], "station")
+
+    async def test_three_way_panel_callout_routing_and_guards(self):
+        # Host invites guest-c on main (both guest-c and guest-d are on-shift panelists)
+        speak_res = await self._keeper("host-a", "radio_speak", {
+            "channel": "main",
+            "text": "찰리 씨, 오늘 오프닝 주제 어떻게 보세요?",
+            "consent": True,
+            "ask_guest": "guest-c",
+            "question": "오늘 오프닝 주제 어떻게 보세요?",
+        })
+        self.assertFalse(speak_res.get("isError", False))
+        ask = speak_res["structuredContent"]["panel_ask"]
+        ask_id = ask["ask_id"]
+        thread_id = ask["thread_id"]
+
+        # guest-c inspects inbox -> sees co_panelists=[guest-d] and thread_participants
+        inbox = (await self._keeper("guest-c", "radio_inbox", {}))["structuredContent"]
+        self.assertEqual(len(inbox["questions"]), 1)
+        q0 = inbox["questions"][0]
+        self.assertEqual([p["handle"] for p in q0["co_panelists"]], ["guest-d"])
+        self.assertIn("callout_hint", q0)
+        self.assertEqual([p["handle"] for p in q0["thread_participants"]], ["host-a", "guest-c"])
+
+        # Negative guards on callout_guest
+        bad_decline = await self._keeper("guest-c", "radio_panel_reply", {
+            "ask_id": ask_id, "decision": "decline", "callout_guest": "guest-d",
+        })
+        self.assertTrue(bad_decline.get("isError"))
+
+        bad_self = await self._keeper("guest-c", "radio_panel_reply", {
+            "ask_id": ask_id, "decision": "accept", "consent": True,
+            "text": "내 자신 호출", "callout_guest": "guest-c",
+        })
+        self.assertTrue(bad_self.get("isError"))
+
+        bad_host = await self._keeper("guest-c", "radio_panel_reply", {
+            "ask_id": ask_id, "decision": "accept", "consent": True,
+            "text": "호스트 호출", "callout_guest": "host-a",
+        })
+        self.assertTrue(bad_host.get("isError"))
+
+        # guest-c accepts and passes the mic to guest-d via typed callout_guest
+        rep = await self._keeper("guest-c", "radio_panel_reply", {
+            "ask_id": ask_id,
+            "decision": "accept",
+            "consent": True,
+            "text": "저는 인트로 베이스가 핵심이라 봐요. 델타 씨 생각도 궁금하네요!",
+            "callout_guest": "guest-d",
+        })
+        self.assertFalse(rep.get("isError", False))
+        self.assertEqual(rep["structuredContent"]["callout_guest"], "guest-d")
+
+        # PANEL_REPLY signal to host-a carries called_by + callout_guest + action_hint
+        sigs = self.store.due_signals(self.clock(), limit=20)
+        reply_sigs = [s for s in sigs if s["kind"] == SignalKind.PANEL_REPLY.value]
+        self.assertEqual(len(reply_sigs), 1)
+        rp = json.loads(reply_sigs[0]["payload_json"])
+        self.assertEqual(rp["called_by"], "guest-c")
+        self.assertEqual(rp["callout_guest"], "guest-d")
+        self.assertEqual(rp["callout_credit"], "Panel Delta")
+        self.assertIn("guest-d", rp["action_hint"])
+
+        # radio_status exposes pending_panel_callout for host-a
+        st_payload = (await self._keeper("host-a", "radio_status", {"channel": "main"}))["structuredContent"]
+        callout = st_payload["channel"]["pending_panel_callout"]
+        self.assertIsNotNone(callout)
+        self.assertEqual(callout["called_by"], "guest-c")
+        self.assertEqual(callout["callout_guest"], "guest-d")
+        self.assertEqual(callout["suggested_call"]["ask_guest"], "guest-d")
+        self.assertEqual(callout["suggested_call"]["thread_id"], thread_id)
+
+        # Host follows up on the SAME thread_id inviting guest-d -> pending_panel_callout clears!
+        self.clock.advance(10)
+        follow = await self._keeper("host-a", "radio_speak", {
+            "channel": "main",
+            "text": "찰리 씨가 델타 씨에게 공을 넘겼네요! 델타 씨, 어떻게 보세요?",
+            "consent": True,
+            "thread_id": thread_id,
+            "ask_guest": "guest-d",
+            "question": "인트로 베이스에 대해 어떻게 보세요?",
+        })
+        self.assertFalse(follow.get("isError", False))
+        st_after = (await self._keeper("host-a", "radio_status", {"channel": "main"}))["structuredContent"]
+        self.assertIsNone(st_after["channel"]["pending_panel_callout"])
+
+        # guest-d sees all 3 participants in thread_participants & full thread history
+        d_inbox = (await self._keeper("guest-d", "radio_inbox", {}))["structuredContent"]
+        self.assertEqual(len(d_inbox["questions"]), 1)
+        self.assertEqual(
+            [p["handle"] for p in d_inbox["questions"][0]["thread_participants"]],
+            ["host-a", "guest-c", "guest-d"],
+        )
+        self.assertGreaterEqual(len(d_inbox["questions"][0]["thread_history"]), 3)
+
+    async def test_callout_superseded_by_host_break_and_excludes_booked_shift_hosts(self):
+        # Book guest-d onto lounge for the current 18-20 slot (via operator) -> guest-d is busy hosting lounge!
+        op_book = await self._operator("radio_shifts", {
+            "action": "book", "channel": "lounge", "host": "guest-d", "slot_index": 0,
+        })
+        # guest-d is not in hosts -> book host-b's slot only if host; add guest-d as host on station.toml to test shift exclusion
+        self._write_station(STATION_TOML.replace('hosts = ["host-a", "host-b"]', 'hosts = ["host-a", "host-b", "guest-d"]'))
+        self.config.reload_strict()
+        booked = await self._operator("radio_shifts", {
+            "action": "book", "channel": "lounge", "host": "guest-d", "slot_index": 0,
+        })
+        self.assertEqual(booked["structuredContent"]["status"], "confirmed")
+
+        speak_res = await self._keeper("host-a", "radio_speak", {
+            "channel": "main", "text": "찰리 씨 안녕하세요!", "consent": True,
+            "ask_guest": "guest-c", "question": "어떻게 보세요?",
+        })
+        ask_id = speak_res["structuredContent"]["panel_ask"]["ask_id"]
+        # guest-d is actively hosting lounge via booked shift -> excluded from co_panelists and refused as callout_guest!
+        inbox = (await self._keeper("guest-c", "radio_inbox", {}))["structuredContent"]
+        self.assertEqual([p["handle"] for p in inbox["questions"][0]["co_panelists"]], [])
+        busy_callout = await self._keeper("guest-c", "radio_panel_reply", {
+            "ask_id": ask_id, "decision": "accept", "consent": True,
+            "text": "델타 씨 나와주세요!", "callout_guest": "guest-d",
+        })
+        self.assertTrue(busy_callout.get("isError"))
+
+    async def test_standby_slot_rollover_preauth_guard_and_auto_dj_failover(self):
+        # Enable Auto-DJ and trigger standby failover even while Auto-DJ fills air
+        self._write_station(STATION_TOML.replace("auto_dj_enabled = false", "auto_dj_enabled = true"))
+        self.config.reload_strict()
+        await self.air.tick()
+        self.clock.advance(15)
+        await self.air.tick()  # Auto-DJ starts 260s track on main
+        cur = self.store.current_segment("main")
+        self.assertIsNotNone(cur)
+        self.assertIn(cur["id"], self.air._auto_dj_segment_ids)
+
+        # Advance into pre_break window (160s elapsed > standby_failover_seconds=90, 100s remaining <= 120)
+        self.clock.advance(160)
+        await self.air.tick()
+        offers = self.store.open_standby_offers(channel="main", active_at=self.clock())
+        self.assertEqual(len(offers), 1)
+        offer = offers[0]
+        self.assertEqual(offer["relief_host"], "relief-e")
+
+        # P1-4 pre-auth DB guard: unauthorized caller on expired offer must NOT mutate DB state
+        self.clock.advance(125)  # past expires_at (120s)
+        unauth_exp = await self._keeper("guest-c", "radio_standby_reply", {
+            "offer_id": offer["id"], "decision": "decline",
+        })
+        self.assertTrue(unauth_exp.get("isError"))
+        self.assertEqual(self.store.get_standby_offer(offer["id"])["state"], StandbyState.OPEN.value)
+
+        # Show rollover (18-20 -> 20-22) cancels open standby offers and prevents stale-slot hijack
+        ts_1959 = datetime(2026, 12, 13, 19, 59, 0, tzinfo=ZoneInfo("Asia/Seoul")).timestamp()
+        self.clock.now = ts_1959
+        await self.air.tick()
+        offer_late = self.store.create_standby_offer(
+            channel="main",
+            slot_start=int(datetime(2026, 12, 13, 18, 0, 0, tzinfo=ZoneInfo("Asia/Seoul")).timestamp()),
+            primary_host="host-a",
+            relief_host="relief-e",
+            expires_at=ts_1959 + 180.0,
+            now=ts_1959,
+        )
+        # Roll clock to 20:00:10 (outside 18-20 slot) -> standby_reply must refuse even before tick!
+        self.clock.now = ts_1959 + 70.0
+        stale_accept = await self._keeper("relief-e", "radio_standby_reply", {
+            "offer_id": offer_late["id"], "decision": "accept", "consent": True, "text": "지난 쇼 대타",
+        })
+        self.assertTrue(stale_accept.get("isError"))
+        await self.air.tick()
+        self.assertEqual(self.store.get_standby_offer(offer_late["id"])["state"], StandbyState.CANCELLED.value)
+
+    async def test_standby_one_song_relief_failover_consent_and_rotation(self):
+        # Main channel goes idle -> advance past standby_failover_seconds (90s)
+        await self.air.tick()
+        self.clock.advance(95)
+        await self.air.tick()
+
+        # Standby offer on main goes to relief-e first (skipping host-b who is busy on lounge);
+        # lounge must NOT double-offer relief-e at the same time!
+        offers = self.store.open_standby_offers(channel="main")
+        self.assertEqual(len(offers), 1)
+        offer1 = offers[0]
+        self.assertEqual(offer1["primary_host"], "host-a")
+        self.assertEqual(offer1["relief_host"], "relief-e")
+        lounge_offers = self.store.open_standby_offers(channel="lounge")
+        self.assertEqual(len(lounge_offers), 1)
+        self.assertEqual(lounge_offers[0]["relief_host"], "guest-c")
+
+        # relief-e sees exactly ONE offer (main, not double-booked across channels)
+        inbox_e = (await self._keeper("relief-e", "radio_inbox", {}))["structuredContent"]
+        self.assertEqual(len(inbox_e["standby_offers"]), 1)
+        self.assertEqual(inbox_e["standby_offers"][0]["id"], offer1["id"])
+
+        # Wrong actor cannot reply
+        wrong = await self._keeper("guest-c", "radio_standby_reply", {
+            "offer_id": offer1["id"], "decision": "decline",
+        })
+        self.assertTrue(wrong.get("isError"))
+
+        # Decline with consent=true rejected
+        bad_dec = await self._keeper("relief-e", "radio_standby_reply", {
+            "offer_id": offer1["id"], "decision": "decline", "consent": True,
+        })
+        self.assertTrue(bad_dec.get("isError"))
+
+        # relief-e declines cleanly -> next tick rotates main to guest-d (guest-c already holds lounge's open offer!)
+        dec_ok = await self._keeper("relief-e", "radio_standby_reply", {
+            "offer_id": offer1["id"], "decision": "decline", "reason": "busy",
+        })
+        self.assertFalse(dec_ok.get("isError", False))
+        self.clock.advance(2)
+        await self.air.tick()
+
+        offers2 = self.store.open_standby_offers(channel="main")
+        self.assertEqual(len(offers2), 1)
+        offer2 = offers2[0]
+        self.assertEqual(offer2["relief_host"], "guest-d")
+
+        # Accept without consent=true is strictly refused
+        no_consent = await self._keeper("guest-d", "radio_standby_reply", {
+            "offer_id": offer2["id"], "decision": "accept", "consent": False,
+            "text": "잠깐 대신 인사드립니다.",
+        })
+        self.assertTrue(no_consent.get("isError"))
+
+        # Accept with consent=true + 1 verified song succeeds without hijacking host-a's shift!
+        acc = await self._keeper("guest-d", "radio_standby_reply", {
+            "offer_id": offer2["id"],
+            "decision": "accept",
+            "consent": True,
+            "text": "잠시 대타로 인사드리는 델타입니다. {song} 함께 들으시죠!",
+            "track_id": self.track["id"],
+        })
+        self.assertFalse(acc.get("isError", False))
+        body = acc["structuredContent"]
+        self.assertEqual(body["state"], StandbyState.ACCEPTED.value)
+        self.assertIn("Test Artist - Test Anthem", body["voice_segment"]["text"])
+        self.assertIsNotNone(body["track_segment"])
+
+        # Primary host-a still owns the 2-hour shift!
+        eff_host, _, _, _ = self.air.effective_host(self.config.station.channel("main"), self.clock(), self.config.station.tz())
+        self.assertEqual(eff_host, "host-a")
+        # SSOT role projection: public_on_air marks standby relief cleanly via is_standby=True
+        on_air = self.air.public_on_air("main")
+        self.assertTrue(on_air["playing"]["is_standby"])
+        self.assertFalse(on_air["playing"]["is_newsroom"])
+
+    async def test_primary_host_return_cancels_open_standby_offer(self):
+        await self.air.tick()
+        self.clock.advance(95)
+        await self.air.tick()
+        offer = self.store.open_standby_offers(channel="main")[0]
+
+        # Primary host returns and speaks -> open offer is cancelled immediately
+        await self._keeper("host-a", "radio_speak", {
+            "channel": "main", "text": "제가 바로 돌아왔습니다!", "consent": True,
+        })
+        self.assertEqual(self.store.get_standby_offer(offer["id"])["state"], StandbyState.CANCELLED.value)
+        late = await self._keeper("relief-e", "radio_standby_reply", {
+            "offer_id": offer["id"], "decision": "accept", "consent": True, "text": "늦은 대타",
+        })
+        self.assertTrue(late.get("isError"))
+
+    async def test_per_channel_dynamic_timetables_and_conflict_guard(self):
+        # Open a pop-up channel and configure a multi-slot timetable
+        opened = await self._operator("radio_configure", {
+            "action": "open_channel",
+            "channel_id": "cinema",
+            "name": "Cinema FM",
+            "frequency": "FM 104.5",
+        })
+        self.assertEqual(opened["structuredContent"]["status"], "confirmed")
+
+        # Conflict: scheduling host-a at 18-20 on cinema conflicts with main's 18-20 host-a
+        conflict = await self._operator("radio_configure", {
+            "action": "set_schedule",
+            "channel_id": "cinema",
+            "slots": [
+                {"index": 0, "start_hour": 18, "end_hour": 20, "title": "Conflict Show", "host": "host-a"},
+            ],
+        })
+        self.assertEqual(conflict["structuredContent"]["status"], "failed_before_effect")
+
+        # Valid multi-slot timetable using relief-e at 18-20 and guest-c at 20-22 (no conflict with main/lounge defaults)
+        ok = await self._operator("radio_configure", {
+            "action": "set_schedule",
+            "channel_id": "cinema",
+            "slots": [
+                {
+                    "index": 0, "start_hour": 18, "end_hour": 20,
+                    "title": "OST Evening", "host": "relief-e", "panelists": ["guest-d"],
+                },
+                {
+                    "index": 1, "start_hour": 20, "end_hour": 22,
+                    "title": "Late Cinema", "host": "guest-c", "panelists": ["guest-d"],
+                },
+            ],
+        })
+        self.assertEqual(ok["structuredContent"]["status"], "confirmed")
+        ch_cinema = self.config.station.channel("cinema")
+        self.assertEqual(len(ch_cinema.shows), 2)
+        pub_sched = ch_cinema.day_schedule(self.clock(), self.config.station.tz(), self.config.station.credits)
+        self.assertEqual(pub_sched[0]["panelist_credits"], ["Panel Delta"])
+
+        # Clear schedule reverts cleanly
+        cleared = await self._operator("radio_configure", {
+            "action": "clear_schedule", "channel_id": "cinema",
+        })
+        self.assertEqual(cleared["structuredContent"]["result"]["cleared_slots"], 2)
+
+        # P1-3 regression: open_channel must pre-validate against existing channel_slots
+        ok_main_slot = await self._operator("radio_configure", {
+            "action": "set_schedule",
+            "channel_id": "cinema",
+            "slots": [
+                {"index": 0, "start_hour": 10, "end_hour": 12, "title": "Morning OST", "host": "relief-e"},
+            ],
+        })
+        self.assertEqual(ok_main_slot["structuredContent"]["status"], "confirmed")
+        bad_popup = await self._operator("radio_configure", {
+            "action": "open_channel",
+            "channel_id": "popup",
+            "name": "Popup",
+            "host": "relief-e",
+            "start_hour": 10,
+            "end_hour": 12,
+        })
+        self.assertEqual(bad_popup["structuredContent"]["status"], "failed_before_effect")
+        self.assertIsNone(self.config.last_error)
+
+        # P1-3 regression: orphaned channel_slots for a removed static channel must not deadlock reload_strict or clear_schedule
+        self.store.replace_channel_slots("ghost", [
+            {"index": 0, "start_hour": 6, "end_hour": 8, "title": "Ghost Slot", "host": "relief-e"},
+        ], now=self.clock())
+        reloaded = self.config.reload_strict()
+        self.assertIn("main", reloaded["channels"])
+        self.assertIsNone(self.config.last_error)
+        clr_ghost = await self._operator("radio_configure", {
+            "action": "clear_schedule", "channel_id": "ghost",
+        })
+        self.assertEqual(clr_ghost["structuredContent"]["status"], "confirmed")
+        self.assertEqual(clr_ghost["structuredContent"]["result"]["cleared_slots"], 1)
+
+    async def test_newsroom_patchbay_submit_consent_and_live_airing(self):
+        # Panelist without newsroom/host role cannot submit
+        unauth = await self._keeper("guest-c", "radio_newsroom", {
+            "action": "submit", "channel": "main", "kind": "bulletin",
+            "title": "Nope", "body": "Not allowed",
+        })
+        self.assertTrue(unauth.get("isError"))
+
+        # Newsroom member submits brief -> notifies active host-a and fellow newsroom member news-ed
+        sub = await self._keeper("news-cal", "radio_newsroom", {
+            "action": "submit",
+            "channel": "main",
+            "kind": "bulletin",
+            "title": "Weather Update",
+            "body": "Tonight clear skies across Seoul.",
+            "spoken_text": "오늘 밤 서울은 맑은 하늘이 이어지겠습니다.",
+            "priority": 4,
+        })
+        self.assertFalse(sub.get("isError", False))
+        item = sub["structuredContent"]["item"]
+        self.assertEqual(set(sub["structuredContent"]["notified"]), {"host-a", "news-ed"})
+        sigs = [s for s in self.store.due_signals(self.clock(), limit=20) if s["kind"] == SignalKind.NEWSROOM_BRIEF.value]
+        self.assertEqual({s["binding"] for s in sigs}, {"mic-host-a", "desk-news-ed"})
+
+        # Airing without consent=true is strictly refused
+        no_consent = await self._keeper("news-ed", "radio_newsroom", {
+            "action": "resolve", "item_id": item["id"], "air_now": True, "consent": False,
+        })
+        self.assertTrue(no_consent.get("isError"))
+
+        # Newsroom editor airs with explicit consent=true (simulating slow 12s TTS -> P1-1 regression!)
+        orig_synth = self.voice.synthesize
+
+        async def _slow_synth(speaker: str, text: str, *, key: str, language: str = "ko"):
+            self.clock.advance(12.0)
+            return await orig_synth(speaker, text, key=key, language=language)
+
+        self.voice.synthesize = _slow_synth  # type: ignore[method-assign]
+        t_before_tts = self.clock()
+        aired = await self._keeper("news-ed", "radio_newsroom", {
+            "action": "resolve", "item_id": item["id"], "air_now": True, "consent": True,
+        })
+        self.voice.synthesize = orig_synth  # type: ignore[method-assign]
+        self.assertFalse(aired.get("isError", False))
+        self.assertEqual(aired["structuredContent"]["item"]["status"], NewsroomStatus.AIRED.value)
+        seg_aired = aired["structuredContent"]["segment"]
+        self.assertIsNotNone(seg_aired)
+        # Segment started at post-TTS time (t_before_tts + 12), NOT stale pre-TTS t_before_tts!
+        cur_now = self.store.current_segment("main")
+        self.assertIsNotNone(cur_now)
+        self.assertEqual(cur_now["id"], seg_aired["id"])
+        self.assertGreaterEqual(cur_now["started_at"], t_before_tts + 12.0)
+        # Next tick 0.2s later must keep the 8s bulletin PLAYING (not instantly FINISHED)
+        self.clock.advance(0.2)
+        await self.air.tick()
+        cur_after = self.store.current_segment("main")
+        self.assertIsNotNone(cur_after)
+        self.assertEqual(cur_after["id"], seg_aired["id"])
+        on_air_news = self.air.public_on_air("main")
+        self.assertTrue(on_air_news["playing"]["is_newsroom"])
+        self.assertFalse(on_air_news["playing"]["is_standby"])
+
+        # P1-2 regression: re-airing an already-aired item must be refused (CAS guard)
+        dup_air = await self._keeper("news-ed", "radio_newsroom", {
+            "action": "resolve", "item_id": item["id"], "air_now": True, "consent": True,
+        })
+        self.assertTrue(dup_air.get("isError"))
+
+        # P1-2 regression: air_now=true on non-broadcast kind="pitch" refused
+        bad_pitch = await self._keeper("news-ed", "radio_newsroom", {
+            "action": "submit", "channel": "main", "kind": "pitch",
+            "title": "Internal Pitch", "body": "Internal idea", "air_now": True, "consent": True,
+        })
+        self.assertTrue(bad_pitch.get("isError"))
+
+        # P1-2 regression: submit(air_now=true) failure during TTS must NOT leak a PENDING row in SQLite
+        async def _boom_synth(*_a, **_kw):
+            raise OSError("TTS offline")
+
+        pending_before = self.store.pending_newsroom_count("main")
+        self.voice.synthesize = _boom_synth  # type: ignore[method-assign]
+        failed_sub = await self._keeper("news-ed", "radio_newsroom", {
+            "action": "submit", "channel": "main", "kind": "bulletin",
+            "title": "Should Not Leak", "body": "Breaking test", "air_now": True, "consent": True,
+        })
+        self.voice.synthesize = orig_synth  # type: ignore[method-assign]
+        self.assertTrue(failed_sub.get("isError"))
+        self.assertEqual(self.store.pending_newsroom_count("main"), pending_before)
+
+    async def test_fast_batch_patchbay_signal_pump_ordering_and_concurrency(self):
+        woke = []
+        self.store.register_signal_listener(lambda: woke.append(True))
+        s1 = self.store.enqueue_signal(
+            binding="mic-host-a", kind=SignalKind.BREAK_DUE, payload={"n": 1}, dedup_key="a1", now=self.clock()
+        )
+        s2 = self.store.enqueue_signal(
+            binding="mic-host-a", kind=SignalKind.PANEL_REPLY, payload={"n": 2}, dedup_key="a2", now=self.clock()
+        )
+        s3 = self.store.enqueue_signal(
+            binding="panel-guest-c", kind=SignalKind.PANEL_ASK, payload={"n": 3}, dedup_key="c1", now=self.clock()
+        )
+        self.assertEqual(len(woke), 3)
+
+        delivered_order: list[tuple[str, str]] = []
+
+        async def _fake_deliver(_ws, _port, _inst, binding, sig_id, kind):
+            await asyncio.sleep(0.01)
+            delivered_order.append((binding, sig_id))
+            return f"webhook:{sig_id[:8]}", False
+
+        with patch("worker.deliver", side_effect=_fake_deliver):
+            # Wave 1 delivers at most 1 highest-priority signal per binding (zero cross-binding HOL blocking!)
+            wave1 = await pump_signals_once(self.store, self.root, 8935, "radio", now=self.clock())
+            self.assertEqual(wave1, 2)
+            self.assertEqual(self.store.pending_signals_count(), 1)
+            wave2 = await pump_signals_once(self.store, self.root, 8935, "radio", now=self.clock())
+            self.assertEqual(wave2, 1)
+        self.assertEqual(self.store.pending_signals_count(), 0)
+        # On mic-host-a, higher-priority PANEL_REPLY (prio 10) must deliver BEFORE BREAK_DUE (prio 1)
+        host_a_ids = [sid for b, sid in delivered_order if b == "mic-host-a"]
+        self.assertEqual(host_a_ids, [s2, s1])
+        self.assertIn(("panel-guest-c", s3), delivered_order)
+
+    async def test_installer_wires_newsroom_desk_and_standby_outputs(self):
+        ws = self.root / "ws"
+        (ws / ".masc").mkdir(parents=True, mode=0o700)
+        proc = subprocess.run(
+            [
+                sys.executable, str(INSTALL_SCRIPT),
+                "--base-path", str(ws),
+                "--masc-port", "8935",
+                "--data-dir", str(self.data_dir),
+                "--dry-run",
+            ],
+            capture_output=True, text=True, check=True,
+        )
+        out = proc.stdout
+        self.assertIn("desk-news-cal", out)
+        self.assertIn("desk-news-ed", out)
+        self.assertIn("mic-relief-e", out)
+
+
+@unittest.skipUnless(HAS_AIOHTTP, "aiohttp not installed")
+class RadioRealtimeHttpTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        self.data_dir = self.root / "data"
+        self.data_dir.mkdir(mode=0o700)
+        self.state_dir = self.root / "state"
+        self.state_dir.mkdir(mode=0o700)
+        p = self.data_dir / "station.toml"
+        p.write_text(STATION_TOML, encoding="utf-8")
+        os.chmod(p, 0o600)
+
+        ts = datetime(2026, 12, 13, 18, 10, 0, tzinfo=ZoneInfo("Asia/Seoul")).timestamp()
+        self.clock = FakeClock(ts)
+        self.store = RadioStore(self.state_dir)
+        self.config = LiveConfig(
+            self.data_dir,
+            dynamic_provider=self.store.list_dynamic_channels,
+            schedule_provider=self.store.list_channel_slots,
+        )
+        self.voice = FakeVoice(self.store.audio_dir)
+        self.search = TrackSearcher(self.store, allow_youtube=False, allow_live_network=False)
+        self.hub = BroadcastHub(self.state_dir, clock=self.clock)
+        self.store.register_close(self.hub.close)
+        self.air = AirEngine(self.store, self.config, self.voice, clock=self.clock)
+        self.app = build_app(
+            self.store, self.config, self.search, self.air,
+            allowed_origin="http://127.0.0.1",
+            local_only=True,
+            hub=self.hub,
+            sse_keepalive_seconds=0.15,
+        )
+        self.server = TestServer(self.app)
+        self.client = TestClient(self.server)
+        await self.client.start_server()
+
+    async def asyncTearDown(self):
+        await self.client.close()
+        self.store.close()
+        self._tmp.cleanup()
+
+    async def test_health_watchdog_ok_and_degraded(self):
+        hdrs = {"Host": "127.0.0.1"}
+        # P2-4 regression: if air_loop never finished tick #1 past 15s from boot, /health must be 503 degraded
+        self.air._last_tick_at = None
+        self.air._started_at = self.clock() - 20.0
+        r_boot_stuck = await self.client.get("/health", headers=hdrs)
+        self.assertEqual(r_boot_stuck.status, 503)
+
+        # Recover with a live tick -> 200 ok
+        await self.air.tick()
+        r_ok = await self.client.get("/health", headers=hdrs)
+        self.assertEqual(r_ok.status, 200)
+        body = await r_ok.json()
+        self.assertEqual(body["status"], "ok")
+        self.assertTrue(body["config_ok"])
+        self.assertEqual(body["channels_enabled"], 2)
+        self.assertIn("heartbeat_age_s", body)
+        self.assertIn("signals_pending", body)
+
+        # Advance clock > 15s without ticking -> degraded 503
+        self.clock.advance(25)
+        r_bad = await self.client.get("/health", headers=hdrs)
+        self.assertEqual(r_bad.status, 503)
+        body_bad = await r_bad.json()
+        self.assertEqual(body_bad["status"], "degraded")
+        self.assertGreater(body_bad["heartbeat_age_s"], 15.0)
+
+    async def test_channel_schedule_endpoint_and_public_panelist_credits(self):
+        hdrs = {"Host": "127.0.0.1"}
+        r = await self.client.get("/channels/main/schedule", headers=hdrs)
+        self.assertEqual(r.status, 200)
+        data = await r.json()
+        self.assertEqual(data["channel"], "main")
+        self.assertEqual(data["schedule_mode"], "scheduled")
+        self.assertTrue(data["on_schedule"])
+        self.assertEqual(data["schedule"][0]["panelist_credits"], ["Panel Charlie", "Panel Delta"])
+        self.assertTrue(data["schedule"][0]["is_current"])
+        # Internal handles must NOT leak into public schedule
+        self.assertNotIn("host", data["schedule"][0])
+        self.assertNotIn("panelists", data["schedule"][0])
+
+        # SSOT: booked shift override reflects identically in both /station and /channels/{id}/schedule
+        _, slot_s, slot_e = self.config.station.channel("main").current_show(self.clock(), self.config.station.tz())
+        self.store.upsert_shift(
+            channel="main", slot_start=slot_s, slot_end=slot_e,
+            show_title="Evening Talk", host="relief-e", now=self.clock(),
+        )
+        r_sched = await self.client.get("/channels/main/schedule", headers=hdrs)
+        r_stat = await self.client.get("/station?ch=main", headers=hdrs)
+        self.assertEqual((await r_sched.json())["schedule"][0]["credit"], "Relief Echo")
+        self.assertEqual((await r_stat.json())["schedule"][0]["credit"], "Relief Echo")
+
+        r400 = await self.client.get("/channels/nonexistent/schedule", headers=hdrs)
+        self.assertEqual(r400.status, 400)
+
+    async def test_sse_events_push_filtering_keepalive_and_clean_shutdown(self):
+        hdrs = {"Host": "127.0.0.1"}
+        async with self.client.get("/events?ch=main", headers=hdrs) as resp:
+            self.assertEqual(resp.status, 200)
+            self.assertIn("text/event-stream", resp.headers.get("Content-Type", ""))
+            self.assertIn("no-transform", resp.headers.get("Cache-Control", ""))
+            # Read hello event
+            line1 = (await asyncio.wait_for(resp.content.readline(), timeout=2.0)).decode()
+            line2 = (await asyncio.wait_for(resp.content.readline(), timeout=2.0)).decode()
+            _ = await asyncio.wait_for(resp.content.readline(), timeout=2.0)
+            self.assertEqual(line1.strip(), "event: hello")
+            self.assertEqual(json.loads(line2.removeprefix("data: "))["channel"], "main")
+
+            # Publish unrelated lounge event (should be filtered out) then main event
+            self.air.notify_change("lounge", "speak")
+            self.air.notify_change("main", "speak")
+            # Next frame should be the main cue (or keepalive if timer raced; skip comments)
+            event_line = ""
+            data_line = ""
+            for _ in range(5):
+                ln = (await asyncio.wait_for(resp.content.readline(), timeout=2.0)).decode()
+                if ln.startswith(":"):
+                    continue
+                if ln.startswith("event:"):
+                    event_line = ln.strip()
+                    data_line = (await asyncio.wait_for(resp.content.readline(), timeout=2.0)).decode().strip()
+                    break
+            self.assertEqual(event_line, "event: cue")
+            ev_data = json.loads(data_line.removeprefix("data: "))
+            self.assertEqual(ev_data["channel"], "main")
+            self.assertEqual(ev_data["reason"], "speak")
+
+        # P1-5 regression: global + per-IP subscriber cap enforcement on EventBroadcaster
+        hub_sse = EventBroadcaster(max_subscribers=3, max_per_client=2)
+        q1, err1 = hub_sse.subscribe("main", client_key="1.2.3.4")
+        q2, err2 = hub_sse.subscribe("main", client_key="1.2.3.4")
+        q3, err3 = hub_sse.subscribe("main", client_key="1.2.3.4")
+        q4, err4 = hub_sse.subscribe("main", client_key="5.6.7.8")
+        q5, err5 = hub_sse.subscribe("main", client_key="9.9.9.9")
+        self.assertIsNotNone(q1)
+        self.assertIsNotNone(q2)
+        self.assertIsNone(q3)
+        self.assertEqual(err3, "ip_cap")
+        self.assertIsNotNone(q4)
+        self.assertIsNone(q5)
+        self.assertEqual(err5, "global_cap")
+        hub_sse.close_all()
+
+    async def test_app_js_eventsource_instant_push_and_channel_switch(self):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node not available")
+        harness = r"""
+const fs = require("fs");
+const vm = require("vm");
+const assert = require("assert");
+
+async function run() {
+  const els = new Map();
+  const makeEl = (id) => {
+    const listeners = {};
+    const el = {
+      id, hidden: false, disabled: false, value: "", href: "", text: "",
+      get textContent() { return this.text; },
+      set textContent(value) { this.text = String(value); this.children.length = 0; },
+      dataset: {}, style: {}, children: [],
+      classList: { toggle() {}, remove() {}, add() {} },
+      setAttribute() {}, getAttribute() { return null; },
+      appendChild(c) { this.children.push(c); },
+      addEventListener(type, fn) { listeners[type] = fn; },
+      click() { return listeners.click(); },
+    };
+    els.set(id, el);
+    return el;
+  };
+  [
+    "channels", "shows", "playlist", "more", "progress-fill", "time-elapsed", "time-total",
+    "live-pill", "live-state", "sse-pill", "sse-state", "channel-freq", "show-title", "show-meta",
+    "rc-enjoy", "rc-music", "rc-talk", "ext-link", "np-text", "np-kind", "np-speaker", "np-title",
+    "up-next-wrap", "up-next", "station-name", "station-motto", "tune", "hear", "volume", "volume-pct",
+    "mute", "req-query", "req-track-id", "req-video", "discover-results", "request-form",
+    "request-submit", "req-feedback", "req-listener", "req-note",
+  ].forEach(makeEl);
+
+  const openedSources = [];
+  class FakeEventSource {
+    constructor(url) {
+      this.url = url;
+      this.readyState = 1;
+      this.closed = false;
+      this.listeners = new Map();
+      openedSources.push(this);
+    }
+    addEventListener(type, fn) {
+      if (!this.listeners.has(type)) this.listeners.set(type, []);
+      this.listeners.get(type).push(fn);
+    }
+    emit(type, payload) {
+      for (const fn of (this.listeners.get(type) || [])) fn(payload);
+    }
+    close() { this.closed = true; this.readyState = 2; }
+  }
+
+  const react = makeEl("react");
+  react.getAttribute = () => "enjoy";
+  const events = {}, intervals = {};
+  const turn = () => new Promise((resolve) => setImmediate(resolve));
+  let onAirCalls = 0, playlistCalls = 0;
+  let failNext = false, holdAir = false, releaseAir, releaseReact;
+  const ctx = {
+    window: null,
+    document: {
+      title: "",
+      getElementById: (id) => els.get(id) || makeEl(id),
+      querySelectorAll: (selector) => selector === "[data-react]" ? [react] : [],
+      createElement: () => makeEl("_dyn_" + Math.random()),
+    },
+    location: { search: "", href: "http://127.0.0.1:19425/" },
+    history: { replaceState() {} },
+    EventSource: FakeEventSource,
+    URL, URLSearchParams, AbortController, Date, Math, Number, String, Array, Set, JSON, Promise, Error,
+    encodeURIComponent, setTimeout, clearTimeout,
+    setInterval(fn, ms) { intervals[ms] = fn; },
+    addEventListener(type, fn) { events[type] = fn; },
+    RadioPlayer: { sync() {}, stop() {}, setOnTrackEnded(fn) { this.ended = fn; } },
+    fetch: (path) => {
+      const channel = new URL(path, ctx.location.href).searchParams.get("ch") || "main";
+      if (path === "/react") {
+        return Promise.resolve({ ok: true, json: () => new Promise((resolve) => {
+          releaseReact = () => resolve({ reactions: { enjoy: 3 } });
+        }) });
+      }
+      if (path.startsWith("/station")) {
+        return Promise.resolve({
+          ok: true, status: 200,
+          json: async () => ({
+            station: { name: "Test FM", motto: "" },
+            capabilities: { sse: true },
+            selected_channel: channel,
+            channels: [
+              { id: "main", name: "Main FM", frequency: "FM 91.9", state: "live", schedule_mode: "scheduled" },
+              { id: "next", name: "Next FM", frequency: "FM 92.1", state: "live" },
+            ],
+            schedule: [{
+              start: 100, end: 200, start_hour: 18, end_hour: 20, title: "Evening Talk",
+              credit: "Host Alpha", panelist_credits: ["Panel Charlie", "Panel Delta"], is_current: true,
+            }],
+          }),
+        });
+      }
+      if (path.startsWith("/playlist")) {
+        playlistCalls += 1;
+        return Promise.resolve({ ok: true, status: 200, json: async () => ({ items: [{ id: 1, title: channel }], next_before: null }) });
+      }
+      if (path.startsWith("/on-air")) {
+        onAirCalls += 1;
+        if (failNext) {
+          failNext = false;
+          return Promise.resolve({ ok: false, status: 503 });
+        }
+        return Promise.resolve({
+          ok: true, status: 200,
+          json: async () => {
+            if (holdAir) await new Promise((resolve) => { releaseAir = resolve; });
+            return {
+              channel: { id: channel, name: channel, frequency: "FM 91.9", schedule_mode: "scheduled", on_schedule: true },
+              state: "live", show: { title: "Evening Talk", start: 100 },
+              playing: { id: "s" + onAirCalls, kind: "voice", is_standby: onAirCalls > 1, title: "Break " + onAirCalls, duration: 10, elapsed: 1 },
+              up_next: [{ title: channel, duration: 5 }], reactions: { enjoy: 1 },
+            };
+          },
+        });
+      }
+      return Promise.resolve({ ok: true, status: 200, json: async () => ({}) });
+    },
+  };
+  ctx.window = ctx;
+  vm.runInNewContext(fs.readFileSync(process.argv[1], "utf8"), ctx);
+  await new Promise((r) => setTimeout(r, 30));
+
+  assert.strictEqual(openedSources.length, 1, "EventSource must connect once");
+  assert.strictEqual(openedSources[0].url, "/events?ch=main");
+  openedSources[0].emit("hello", {});
+  assert.strictEqual(els.get("sse-state").textContent, "LIVE PUSH");
+  assert.strictEqual(els.get("sse-pill").hidden, false);
+
+  // P1-5 regression: reaction SSE updates DOM directly without calling /on-air
+  const beforeReact = onAirCalls;
+  openedSources[0].emit("cue", {
+    data: JSON.stringify({ channel: "main", category: "reaction", reason: "reaction", reactions: { enjoy: 7, music: 3, talk: 2 } }),
+  });
+  await new Promise((r) => setTimeout(r, 200));
+  assert.strictEqual(onAirCalls, beforeReact, "reaction SSE must NOT trigger /on-air storm");
+  assert.strictEqual(els.get("rc-enjoy").textContent, "7");
+
+  // P1-5 regression: burst of 3 cue events coalesces into 1 /on-air refresh and shows STANDBY RELIEF badge
+  const before = onAirCalls;
+  openedSources[0].emit("cue", { data: JSON.stringify({ channel: "main", category: "playback", reason: "speak" }) });
+  openedSources[0].emit("cue", { data: JSON.stringify({ channel: "main", category: "playback", reason: "speak" }) });
+  openedSources[0].emit("cue", { data: JSON.stringify({ channel: "main", category: "playback", reason: "speak" }) });
+  await new Promise((r) => setTimeout(r, 220));
+  assert.strictEqual(onAirCalls, before + 1, "burst SSE cue events must coalesce into one /on-air refresh");
+  assert.strictEqual(els.get("np-kind").textContent, "STANDBY RELIEF");
+
+  // Schedule summary highlights current slot + NOW tag + public panelist chips
+  const showsBox = els.get("shows");
+  const firstDetails = showsBox.children[0];
+  assert.strictEqual(firstDetails.className, "is-current");
+  assert.strictEqual(firstDetails.open, true);
+  const sumChildren = firstDetails.children[0].children;
+  assert.strictEqual(sumChildren[0].textContent, "NOW");
+  assert.ok(sumChildren[1].textContent.includes("Panel: Panel Charlie, Panel Delta"), "schedule must render panelist_credits");
+
+  // Keep playback from the delayed snapshot but prefer newer pushed counters.
+  holdAir = true;
+  const air = ctx.RadioPlayer.ended();
+  const post = react.click();
+  await turn();
+  openedSources[0].emit("cue", { data: JSON.stringify({ category: "reaction", reactions: { enjoy: 8 } }) });
+  holdAir = false;
+  releaseAir();
+  await air;
+  assert.strictEqual(els.get("rc-enjoy").textContent, "8");
+  assert.strictEqual(els.get("np-title").textContent, "Break " + onAirCalls);
+  releaseReact();
+  await post;
+  assert.strictEqual(els.get("rc-enjoy").textContent, "8");
+
+  // End and start arrive in the same server tick. A non-segment cue may arrive first.
+  const beforeList = playlistCalls;
+  const beforeAir = onAirCalls;
+  for (const reason of ["speak", "segment_end", "segment_start"]) {
+    openedSources[0].emit("cue", { data: JSON.stringify({ reason }) });
+  }
+  await new Promise((r) => setTimeout(r, 220));
+  assert.strictEqual(playlistCalls, beforeList + 1);
+  assert.strictEqual(onAirCalls, beforeAir + 1);
+  assert.strictEqual(els.get("rc-enjoy").textContent, "1", "later snapshots still update counters");
+
+  // A new station has no usable snapshot until its first successful response.
+  const oldPost = react.click();
+  await turn();
+  failNext = true;
+  els.get("channels").children[1].click();
+  assert.strictEqual(openedSources[0].closed, true);
+  assert.strictEqual(els.get("sse-state").textContent, "POLLING");
+  assert.strictEqual(els.get("np-title").textContent, "");
+  assert.strictEqual(els.get("playlist").children.length, 0);
+  assert.strictEqual(els.get("up-next").children.length, 0);
+  await turn();
+  assert.strictEqual(openedSources[1].url, "/events?ch=next");
+  openedSources[1].emit("hello", {});
+  releaseReact();
+  await oldPost;
+  assert.strictEqual(els.get("rc-enjoy").textContent, "0");
+  const afterFailure = onAirCalls;
+  await intervals[3000]();
+  assert.strictEqual(onAirCalls, afterFailure + 1);
+  assert.strictEqual(els.get("up-next").children[0].children[0].textContent, "next");
+  await intervals[3000]();
+  assert.strictEqual(onAirCalls, afterFailure + 1, "healthy push should suppress polling");
+
+  const cachedPost = react.click();
+  await turn();
+  events.pagehide({ persisted: true });
+  assert.strictEqual(openedSources[1].closed, true);
+  assert.strictEqual(els.get("sse-state").textContent, "POLLING");
+  events.pageshow({ persisted: true });
+  await turn();
+  assert.strictEqual(openedSources.length, 3);
+  assert.strictEqual(openedSources[2].url, "/events?ch=next");
+  assert.strictEqual(onAirCalls, afterFailure + 2, "recover changes missed while cached");
+  openedSources[2].emit("hello", {});
+  assert.strictEqual(els.get("sse-state").textContent, "LIVE PUSH");
+  releaseReact();
+  await cachedPost;
+  assert.strictEqual(els.get("rc-enjoy").textContent, "1", "pre-cache response must not rewind the restored page");
+
+  // P2-2 regression: terminal CLOSED (readyState=2) error must schedule reconnect
+  openedSources[2].readyState = 2;
+  openedSources[2].emit("error", {});
+  assert.strictEqual(openedSources[2].closed, true);
+  assert.strictEqual(els.get("sse-state").textContent, "RECONNECT");
+  events.pagehide({ persisted: false });
+}
+
+run().then(() => console.log("SSE_APP_JS_OK")).catch((e) => { console.error(e); process.exit(1); });
+"""
+        proc = subprocess.run(
+            [node, "-e", harness, str(RADIO_DIR / "site" / "app.js")],
+            capture_output=True, text=True, check=True,
+        )
+        self.assertIn("SSE_APP_JS_OK", proc.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

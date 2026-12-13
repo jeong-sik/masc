@@ -19,6 +19,8 @@ export = [
   "radio_inbox",
   "radio_panel_reply",
   "radio_panel_withdraw",
+  "radio_standby_reply",
+  "radio_newsroom",
   "radio_requests",
   "radio_request_reply",
   "radio_control",

@@ -62,6 +62,53 @@ body {
   color: var(--muted);
 }
 
+.masthead-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.sse-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+
+.sse-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+
+.sse-pill.is-connected {
+  border-color: rgba(78, 192, 122, 0.45);
+  color: var(--ok);
+}
+
+.sse-pill.is-connected .sse-dot {
+  background: var(--ok);
+  box-shadow: 0 0 8px var(--ok);
+}
+
+.sse-pill.is-polling {
+  border-color: rgba(226, 168, 75, 0.35);
+  color: var(--accent);
+}
+
+.sse-pill.is-polling .sse-dot {
+  background: var(--accent);
+}
+
 .status-pill {
   display: inline-flex;
   align-items: center;
@@ -282,6 +329,21 @@ body {
   border-radius: 4px;
   background: rgba(226, 168, 75, 0.18);
   color: var(--accent);
+}
+
+.kind-badge.is-panel {
+  background: rgba(96, 165, 250, 0.2);
+  color: #93c5fd;
+}
+
+.kind-badge.is-standby {
+  background: rgba(245, 158, 11, 0.24);
+  color: #fcd34d;
+}
+
+.kind-badge.is-newsroom {
+  background: rgba(224, 79, 79, 0.22);
+  color: #fca5a5;
 }
 
 .np-title {
@@ -553,13 +615,50 @@ body {
 
 .shows details {
   border-bottom: 1px solid var(--border);
-  padding: 8px 0;
+  padding: 8px 6px;
+  border-radius: 8px;
+}
+
+.shows details.is-current {
+  background: rgba(226, 168, 75, 0.09);
+  border: 1px solid rgba(226, 168, 75, 0.4);
+  margin-bottom: 6px;
+  padding: 8px 10px;
 }
 
 .shows summary {
   cursor: pointer;
   font-size: 0.88rem;
   font-weight: 600;
+}
+
+.show-now-tag {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--live);
+  color: #fff;
+  font-size: 0.66rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  vertical-align: middle;
+}
+
+.show-panels {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin: 6px 0 0 12px;
+}
+
+.panel-chip {
+  font-size: 0.72rem;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(96, 165, 250, 0.14);
+  border: 1px solid rgba(96, 165, 250, 0.3);
+  color: #bfdbfe;
 }
 
 .shows .show-desc {

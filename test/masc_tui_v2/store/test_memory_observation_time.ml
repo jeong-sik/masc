@@ -79,6 +79,7 @@ let removals () =
   let diff : Wire_knowledge.memory_diff =
     { scope = Scope_keeper "alpha"; retrieval_heat = None
     ; range = { window = None; from_rev = Some 1; to_rev = Some 2;
+                end_total = None;
                 from_unix = None; to_unix = None }
     ; body = Keeper_diff
         { counts = { total_facts_now = 0; added = 0; updated = 0; retracted = 1
@@ -100,6 +101,7 @@ let world_flow () =
   let diff : Wire_knowledge.memory_diff =
     { scope = Scope_world; retrieval_heat = None
     ; range = { window = None; from_rev = Some 1; to_rev = Some 3;
+                end_total = None;
                 from_unix = None; to_unix = None }
     ; body = World_diff
         { counts = { total_claims_now = 3; added = 3; updated = 0; retracted = 0
@@ -117,6 +119,78 @@ let world_flow () =
     (input.revisions |> List.filter dated
      |> List.map (fun (r : Masc_tui_ui.Memory_flow.revision_tick) -> r.rev));
   check int "preserve an undated addition" 1 (List.nth input.revisions 1).added
+;;
+
+let flow_count mode input =
+  (Masc_tui_ui.Memory_flow.build ~now_unix:400. ~mode input).observed_count
+;;
+
+let endpoint () =
+  let decode evidence =
+    let tick rev = `Assoc
+      ["rev", `Int rev; "at_unix", `Float (100. *. Float.of_int rev);
+       "added", `Int 1; "removed", `Int 0; "invalidated", `Int 0; "source", `String "librarian"] in
+    Wire_knowledge.decode_memory_diff (`Assoc
+      ["scope", `Assoc ["kind", `String "keeper"; "keeper", `String "alpha"];
+       "range", `Assoc (["from_rev", `Int 1; "to_rev", `Int 2] @ evidence);
+       "counts", `Assoc ["total_facts_now", `Int 3; "added", `Int 2; "updated", `Int 0;
+          "retracted", `Int 0; "invalidated", `Int 0; "journal_failures_in_window", `Int 0;
+          "journal_quarantines_in_window", `Int 0; "undecodable_journal_lines", `Int 0];
+       "coverage", `Assoc ["status", `String "complete"];
+       "retrieval_heat", `Assoc ["status", `String "incomplete"];
+       "revisions", `List [tick 1; tick 2];
+       "added", `List []; "updated", `List []; "retracted", `List []; "invalidated", `List []])
+  in
+  let input ?(to_rev = 2) data =
+    Knowledge_store.memory_flow_input_of_diff data (Window_revs {from_rev = 1; to_rev}) in
+  let diff = Result.get_ok (decode ["end_total", `Int 2]) in
+  let past = input diff in
+  check (option int) "use the past endpoint" (Some 2) past.end_total;
+  check int "two verified balances" 2 (flow_count Net_total past);
+  check (option int) "other window" None (input ~to_rev:3 diff).end_total;
+  List.iter (fun evidence ->
+    let old = input (Result.get_ok (decode evidence)) in
+    check int "unanchored changes remain" 2 (flow_count Flow_io old);
+    check int "no fallback to current stock" 0 (flow_count Net_total old))
+    [[]; ["end_total", `Null]];
+  List.iter (fun field ->
+    check bool "invalid endpoint type or sign" true (Result.is_error (decode ["end_total", field])))
+    [`Int (-1); `Bool false; `String "2"; `Float 2.5];
+  let missing = match diff.body with
+    | Keeper_diff k -> Wire_knowledge.Keeper_diff {k with counts =
+        { k.counts with history_coverage = None }}
+    | World_diff _ -> fail "wrong scope" in
+  check (option int) "no coverage statement" None (input {diff with body = missing}).end_total
+;;
+
+let world_endpoint () =
+  let tick rev at op = `Assoc
+    ["rev", `Int rev; "batch_id", `String "b"; "fact_id", `String "a";
+     "recorded_at", `String at; "op", `String op] in
+  let project ?(missing = 0) ?(undated = 0) ?(second = "2026-01-02T00:00:00Z")
+      ?(op = "retracted") () =
+    let diff = Wire_knowledge.decode_memory_diff (`Assoc
+      ["scope", `Assoc ["kind", `String "world"];
+       "range", `Assoc ["from_rev", `Int 1; "to_rev", `Int 2; "end_total", `Int 0];
+       "counts", `Assoc ["total_claims_now", `Int 7; "added", `Int 1; "updated", `Int 0;
+          "retracted", `Int 1; "incomplete_batches", `Int 0; "aborted_batches", `Int 0];
+       "history", `Assoc ["edge_changes", `Int 0; "index_updates", `Int 0;
+          "digest_commits", `Int 0; "missing_evidence", `Int missing; "retained_from_seq", `Int 1];
+       "retrieval_heat", `Assoc ["status", `String "incomplete"];
+       "unparseable_timestamps", `Int undated;
+       "revisions", `List [tick 1 "2026-01-01T00:00:00Z" "added"; tick 2 second op];
+       "added", `List []; "updated", `List []; "retracted", `List []])
+      |> Result.get_ok in
+    Knowledge_store.memory_flow_input_of_diff diff (Window_revs {from_rev = 1; to_rev = 2})
+  in
+  check (option int) "zero is a verified endpoint" (Some 0) (project ()).end_total;
+  check int "two transitions end at zero" 2 (flow_count Net_total (project ()));
+  check (option int) "missing evidence" None (project ~missing:1 ()).end_total;
+  check (option int) "unknown operation" None (project ~op:"other" ()).end_total;
+  let input = project ~second:"" ~undated:1 () in
+  check int "keep the row with an unavailable date" 2 (List.length input.revisions);
+  check int "only the dated event contributes flow" 1 (flow_count Flow_io input);
+  check int "undated cannot contribute a complete total" 0 (flow_count Net_total input)
 ;;
 
 let coverage () =
@@ -148,6 +222,8 @@ let () =
              ; test_case "timeline bounds" `Quick timeline
              ; test_case "local and UTC range" `Quick range
              ; test_case "undated World change" `Quick world_flow
+             ; test_case "Keeper range evidence" `Quick endpoint
+             ; test_case "World range evidence" `Quick world_endpoint
              ; test_case "count support loss once" `Quick removals
              ; test_case "age coverage" `Quick coverage]]
 ;;

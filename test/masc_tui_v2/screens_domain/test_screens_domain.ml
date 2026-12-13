@@ -609,6 +609,7 @@ let make_rich_model ~lang ~cols ~rows =
           window = Some "24h";
           from_rev = Some 3794;
           to_rev = Some 3828;
+          end_total = None;
           from_unix = Some (now_unix -. 86400.0);
           to_unix = Some now_unix;
         };
@@ -1545,6 +1546,7 @@ let test_knowledge_all_tabs_and_dives () =
                            window = Some "7d";
                            from_rev = Some 100;
                            to_rev = Some 105;
+                           end_total = None;
                            from_unix = None;
                            to_unix = None;
                          };

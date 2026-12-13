@@ -1348,8 +1348,8 @@ let render_keeper_diff_view ~grid ~(rect : Rect.t) ~(theme : Theme.t)
             in
             if !y < bottom then begin
               let summary =
-                Printf.sprintf "%s · %d %s · +%d ~%d -%d !%d"
-                  rev_range counts.total_facts_now
+                Printf.sprintf "%s · %s %d %s · +%d ~%d -%d !%d"
+                  rev_range (say lang ~ko:"현재" ~en:"Current") counts.total_facts_now
                   (say lang ~ko:"사실" ~en:"facts")
                   counts.added counts.updated counts.retracted counts.invalidated
               in
@@ -1670,8 +1670,8 @@ let render_world_diff_body ~grid ~(rect : Rect.t) ~(theme : Theme.t)
                     | None, None -> win_str
                   in
                   let line =
-                    Printf.sprintf "%s · %d %s · +%d ~%d -%d" rev_range
-                      counts.total_claims_now
+                    Printf.sprintf "%s · %s %d %s · +%d ~%d -%d" rev_range
+                      (say lang ~ko:"현재" ~en:"Current") counts.total_claims_now
                       (say lang ~ko:"주장" ~en:"claims")
                       counts.added counts.updated counts.retracted
                   in

@@ -222,9 +222,11 @@ val draw :
   caps:Presenter.capabilities ->
   lang:Say.lang ->
   ?show_title:bool ->
+  ?end_label:Say.t ->
   Spec.t ->
   Render_mode.layout_mode
 (** Resolve {!Render_mode.layout_mode} for [rect] and paint the chart directly
     into [Cell_grid.t], returning the resolved mode. Pass [~show_title:false]
     when embedded inside a {!Card} whose border already displays the chart title
-    so row 0 shows a clean subtitle/window + Now/Peak/Avg KPI summary only. *)
+    so row 0 shows the window and summary. [end_label] describes the
+    last value of a recorded range. Revision ticks retain their numbers. *)

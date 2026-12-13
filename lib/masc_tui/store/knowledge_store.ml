@@ -3188,6 +3188,16 @@ let mark_artifact_detail_failed ~target ~at ~reason ~retryable t =
     pending_artifact_revision = None;
   }
 
+let verified_window window (range : Wire_knowledge.memory_diff_range) =
+  match window with
+  | Window_revs {from_rev; to_rev} ->
+    Option.is_none range.window && range.from_rev = Some from_rev && range.to_rev = Some to_rev
+  | Window_24h | Window_7d | Window_30d ->
+    range.window = memory_diff_window_query window &&
+    (match range.from_unix, range.to_unix with
+     | Some lo, Some hi -> Float.is_finite lo && Float.is_finite hi && lo < hi
+     | None, _ | Some _, None -> false)
+
 let memory_flow_input_of_diff (diff : Wire_knowledge.memory_diff)
     (window : memory_diff_window) : Masc_tui_ui.Memory_flow.input =
   let win_kind =
@@ -3197,6 +3207,9 @@ let memory_flow_input_of_diff (diff : Wire_knowledge.memory_diff)
     | Window_30d -> Masc_tui_ui.Memory_flow.Window_30d
     | Window_revs { from_rev; to_rev } ->
         Masc_tui_ui.Memory_flow.Window_revs { from_rev; to_rev }
+  in
+  let endpoint complete =
+    if complete && verified_window window diff.range then diff.range.end_total else None
   in
   match diff.body with
   | Wire_knowledge.Keeper_diff { counts; revisions; _ } ->
@@ -3216,11 +3229,21 @@ let memory_flow_input_of_diff (diff : Wire_knowledge.memory_diff)
         Masc_tui_ui.Memory_flow.revisions = revs;
         from_unix = diff.range.from_unix;
         to_unix = diff.range.to_unix;
-        total_now = counts.total_facts_now;
+        end_total = endpoint
+          (counts.undecodable_journal_lines = 0 &&
+           match counts.history_coverage with
+           | Some (Complete_history | Complete_with_retention _) -> true
+           | None | Some (Partial_history _) -> false);
         is_world = false;
         window = win_kind;
       }
-  | Wire_knowledge.World_diff { counts; revisions; _ } ->
+  | Wire_knowledge.World_diff { counts; history; unparseable_timestamps; revisions; _ } ->
+      let recognized (row : Wire_knowledge.world_revision_tick) =
+        match Wire_knowledge.classify_world_revision_op row.op with
+        | World_op_added | World_op_retracted
+        | World_op_other ("updated" | "edge_added" | "index_upserted" | "digest_committed") -> true
+        | World_op_other _ -> false
+      in
       let revs =
         List.map
           (fun (r : Wire_knowledge.world_revision_tick) ->
@@ -3242,7 +3265,11 @@ let memory_flow_input_of_diff (diff : Wire_knowledge.memory_diff)
         Masc_tui_ui.Memory_flow.revisions = revs;
         from_unix = diff.range.from_unix;
         to_unix = diff.range.to_unix;
-        total_now = counts.total_claims_now;
+        end_total = endpoint
+          (counts.incomplete_batches = 0 && counts.aborted_batches = 0
+           && unparseable_timestamps = 0 && List.for_all recognized revisions
+           && Option.exists (fun (h : Wire_knowledge.world_change_history) ->
+                h.missing_evidence = 0) history);
         is_world = true;
         window = win_kind;
       }

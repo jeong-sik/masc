@@ -1016,12 +1016,13 @@ class RadioStore:
     def playlist(self, channel: str = "main", *, limit: int = 40, before: float | None = None) -> list[dict]:
         cid = slug(channel, "channel")
         lim = max(1, min(int(limit), 100))
+        # Keep the previous channel/track index order when airtimes tie.
         if before is not None:
             rows = self.db.execute(
                 """
                 SELECT * FROM segments
                 WHERE channel = ? AND kind = ? AND started_at IS NOT NULL AND started_at < ?
-                ORDER BY started_at DESC LIMIT ?
+                ORDER BY started_at DESC, track_id, rowid LIMIT ?
                 """,
                 (cid, SegmentKind.TRACK.value, before, lim),
             ).fetchall()
@@ -1030,7 +1031,7 @@ class RadioStore:
                 """
                 SELECT * FROM segments
                 WHERE channel = ? AND kind = ? AND started_at IS NOT NULL
-                ORDER BY started_at DESC LIMIT ?
+                ORDER BY started_at DESC, track_id, rowid LIMIT ?
                 """,
                 (cid, SegmentKind.TRACK.value, lim),
             ).fetchall()
@@ -1077,11 +1078,13 @@ class RadioStore:
 
     def recent_segments(self, channel: str = "main", limit: int = 10) -> list[dict]:
         cid = slug(channel, "channel")
+        # History and handover used to visit equal airtimes in channel/status
+        # index order. Keep that order even when SQLite uses a time index.
         rows = self.db.execute(
             """
             SELECT * FROM segments
             WHERE channel = ? AND status IN (?, ?, ?)
-            ORDER BY COALESCE(started_at, created_at) DESC LIMIT ?
+            ORDER BY COALESCE(started_at, created_at) DESC, status, created_at, id LIMIT ?
             """,
             (
                 cid,
@@ -1780,7 +1783,7 @@ class RadioStore:
             """
             SELECT speaker, speaker_name, text, started_at FROM segments
             WHERE channel = ? AND kind = ? AND status IN (?, ?) AND started_at < ?
-            ORDER BY started_at DESC LIMIT 1
+            ORDER BY started_at DESC, status, created_at, id LIMIT 1
             """,
             (cid, SegmentKind.VOICE.value, SegmentStatus.FINISHED.value, SegmentStatus.PLAYING.value, before_ts),
         ).fetchone()
@@ -1788,7 +1791,7 @@ class RadioStore:
             """
             SELECT title, started_at FROM segments
             WHERE channel = ? AND kind = ? AND status IN (?, ?) AND started_at < ?
-            ORDER BY started_at DESC LIMIT 1
+            ORDER BY started_at DESC, status, created_at, id LIMIT 1
             """,
             (cid, SegmentKind.TRACK.value, SegmentStatus.FINISHED.value, SegmentStatus.PLAYING.value, before_ts),
         ).fetchone()

@@ -291,11 +291,16 @@ class RadioStoreLookupTests(unittest.TestCase):
         store.start_segment(enqueue("song0000003"), 50)
         enqueue("song0000002")  # Also in recent history.
         enqueue("song0000004")
-        enqueue("song0000005", "cinema")
+        other = enqueue("song0000005", "cinema")
         enqueue(None)  # Missing track reference.
-        self.assertEqual(store.recently_played_track_ids("main", hours=1, now=3700),
-                         {"song0000002", "song0000003", "song0000004"})
+        self.assertEqual(
+            store.recently_played_track_ids("main", hours=1, now=3700),
+            {"song0000002", "song0000003", "song0000004"},
+        )
         store.cancel_queued("main")
+        store.start_segment(other, 100)
+        store.finish_segment(other, now=160)
+        self.assertEqual(store.recently_played_track_ids("main", hours=1, now=3700), {"song0000002", "song0000003"})
         self.assertEqual(store.recently_played_track_ids("main", hours=1, now=3701), {"song0000003"})
 
     def test_unstarted_skip_appears_in_history_but_does_not_replace_handover(self):
@@ -310,6 +315,21 @@ class RadioStoreLookupTests(unittest.TestCase):
         self.assertEqual([s["id"] for s in store.recent_segments("main")], ["skip", "voice"])
         self.assertIsNone(store.previous_show_handover("main", 20))
         self.assertEqual(store.previous_show_handover("main", 40)["closing_words"], "Goodnight")
+
+    def test_equal_airtimes_keep_the_previous_playlist_and_handover_order(self):
+        store = self.store
+        for tid in ("song0000001", "song0000002"):
+            store.upsert_track(track_id=tid, source=TrackSource.YOUTUBE, artist="Test", title=tid, seconds=60)
+        for sid, tid, created in (("b", "song0000002", 11), ("z", "song0000001", 10), ("a", "song0000001", 10)):
+            store.enqueue_segment(
+                seg_id=sid, kind=SegmentKind.TRACK, title=sid, track_id=tid, duration=60, now=created,
+            )
+            store.start_segment(sid, 20)
+            store.finish_segment(sid, now=80)
+        for before in (None, 21):
+            self.assertEqual([s["id"] for s in store.playlist(before=before)], ["z", "a", "b"])
+        self.assertEqual([s["id"] for s in store.recent_segments()], ["a", "z", "b"])
+        self.assertEqual(store.previous_show_handover("main", 21)["last_track"], "a")
 
 
 class StoreAndVoiceSecurityTests(unittest.TestCase):

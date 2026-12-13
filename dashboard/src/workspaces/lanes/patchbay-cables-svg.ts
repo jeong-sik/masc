@@ -474,10 +474,13 @@ export function PatchbayCablesSvg(props: PatchbayCablesSvgProps) {
             data-hop=${item.hop ? String(item.hop.hopIndex) : undefined}
           >
             <path className="pb-cable-shadow" d=${item.pathD} />
-            ${isLive && html`
+            ${(isLive || isWarm || isStandby || highlighted) && html`
               <path className="pb-cable-glow" d=${item.pathD} />
             `}
             <path id=${pathId} className="pb-cable-core" d=${item.pathD} />
+            ${!isClosedGate && flowState !== 'silent' && html`
+              <path className="pb-cable-sheen" d=${item.pathD} />
+            `}
             ${isLive && html`
               <path className="pb-cable-flow" d=${item.pathD} pathLength="100" />
             `}
@@ -555,8 +558,10 @@ export function PatchbayCablesSvg(props: PatchbayCablesSvgProps) {
                     </g>
                   `}
 
-            <circle className="pb-plug-dot" cx=${fmt(item.from.x)} cy=${fmt(item.from.y)} r="3.1" />
-            <circle className="pb-plug-dot" cx=${fmt(item.to.x)} cy=${fmt(item.to.y)} r="3.1" />
+            <circle className="pb-plug-ring" cx=${fmt(item.from.x)} cy=${fmt(item.from.y)} r="5.2" />
+            <circle className="pb-plug-dot" cx=${fmt(item.from.x)} cy=${fmt(item.from.y)} r="3.2" />
+            <circle className="pb-plug-ring" cx=${fmt(item.to.x)} cy=${fmt(item.to.y)} r="5.2" />
+            <circle className="pb-plug-dot" cx=${fmt(item.to.x)} cy=${fmt(item.to.y)} r="3.2" />
 
             ${(item.isSelected || item.isHovered) && html`
               <g className="pb-cable-tag" transform=${`translate(${fmt(item.mid.x)}, ${fmt(item.mid.y)})`}>

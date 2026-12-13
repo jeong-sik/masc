@@ -381,12 +381,18 @@ export type SignalTriggerKind =
   | 'net_presence'
   | 'call_poke'
   | 'cron_pulse'
+  | 'git_watch'
+  | 'stdin_pipe'
+  | 'http_poll'
+  | 'process_watch'
+  | 'power_battery'
 
 export type SignalTriggerCategory =
   | '소켓/네트워크'
   | '실시간 스트림/IoT'
   | '오디오/MIDI'
   | '하드웨어/OS'
+  | '개발/시스템'
   | '호출/타이머'
 
 export const SIGNAL_TRIGGER_CATEGORIES: readonly SignalTriggerCategory[] = [
@@ -394,6 +400,7 @@ export const SIGNAL_TRIGGER_CATEGORIES: readonly SignalTriggerCategory[] = [
   '실시간 스트림/IoT',
   '오디오/MIDI',
   '하드웨어/OS',
+  '개발/시스템',
   '호출/타이머',
 ]
 
@@ -515,7 +522,7 @@ export const SIGNAL_TRIGGER_TRANSPORTS: readonly SignalTriggerTransportInfo[] = 
     defaultBindingId: 'audio-freq',
     defaultPort: 'audio_freq',
     summary: 'Goertzel DFT로 특정 주파수(Hz)·초음파(18.5kHz)·DTMF 키패드 톤·박수/피크를 감지해 깨웁니다.',
-    examples: ['440Hz / 1000Hz / 18.5kHz', 'DTMF 0-9*#', '박수/피크(-20dB)'],
+    examples: ['440 / 1000 / 18500 Hz', 'DTMF 0-9*#', '박수/피크(-20dB)'],
     defaultArgLabel: '감지 주파수 (Hz, dtmf, 또는 -20dB)',
     defaultArgValue: '1000',
   },
@@ -615,6 +622,66 @@ export const SIGNAL_TRIGGER_TRANSPORTS: readonly SignalTriggerTransportInfo[] = 
     defaultArgLabel: '5필드 크론 또는 간격(초)',
     defaultArgValue: '*/5 * * * *',
   },
+  {
+    id: 'git_watch',
+    label: '로컬 Git 커밋 · 브랜치 · 태그 감시',
+    shortLabel: 'Git 감시',
+    category: '개발/시스템',
+    defaultBindingId: 'git-watch',
+    defaultPort: 'git_watch',
+    summary: '외부 웹훅·터널 없이 로컬 Git 저장소의 새 커밋·브랜치 전환·태그 생성을 감지해 Keeper를 즉시 깨웁니다.',
+    examples: ['git commit', '브랜치 전환', '릴리즈 태그', '로컬 자동 리뷰'],
+    defaultArgLabel: '로컬 Git 저장소 경로',
+    defaultArgValue: '.',
+  },
+  {
+    id: 'stdin_pipe',
+    label: '로그 스트림 · 파이프 패턴 매칭',
+    shortLabel: '로그/파이프',
+    category: '개발/시스템',
+    defaultBindingId: 'stdin-pipe',
+    defaultPort: 'stdin_pipe',
+    summary: 'tail -f·빌드 로그·임의 명령 출력을 파이프로 연결해 지정 정규식(ERROR|FATAL 등)이 뜰 때마다 깨웁니다.',
+    examples: ['tail -f app.log', 'ERROR|FATAL', '서버 장애 감지', 'stdout 파이프'],
+    defaultArgLabel: '감지할 정규식 패턴',
+    defaultArgValue: 'ERROR|FATAL',
+  },
+  {
+    id: 'http_poll',
+    label: '웹 · API · RSS 변경 / 다운 감지',
+    shortLabel: 'HTTP 감시',
+    category: '개발/시스템',
+    defaultBindingId: 'http-poll',
+    defaultPort: 'http_poll',
+    summary: '지정한 HTTP/HTTPS URL의 상태 코드 변화(다운/복구)나 본문 SHA-256 변경(RSS·API 업데이트)을 감지합니다.',
+    examples: ['헬스체크 다운', 'RSS/Atom 피드', 'JSON API 변경', '배포 완료 확인'],
+    defaultArgLabel: '감시할 HTTP/HTTPS URL',
+    defaultArgValue: 'https://status.example.com/health',
+  },
+  {
+    id: 'process_watch',
+    label: '빌드 · 프로세스 시작 / 종료 감지',
+    shortLabel: '프로세스',
+    category: '개발/시스템',
+    defaultBindingId: 'process-watch',
+    defaultPort: 'process_watch',
+    summary: 'dune·pytest·docker·xcodebuild·ffmpeg 같은 긴 작업 프로세스가 시작되거나 끝나는 순간 Keeper를 깨웁니다.',
+    examples: ['dune build 완료', 'docker/pytest', 'ffmpeg 인코딩', '장기 배치 종료'],
+    defaultArgLabel: '감시할 프로세스 이름',
+    defaultArgValue: 'dune',
+  },
+  {
+    id: 'power_battery',
+    label: '전원 AC · 배터리 임계치 감지',
+    shortLabel: '전원/배터리',
+    category: '개발/시스템',
+    defaultBindingId: 'power-battery',
+    defaultPort: 'power_battery',
+    summary: '노트북 전원 어댑터 연결·해제 또는 배터리가 지정 퍼센트 이하로 내려갈 때 Patchbay를 깨웁니다.',
+    examples: ['충전기 연결/해제', '배터리 20% 이하', 'macOS pmset', 'Linux power_supply'],
+    defaultArgLabel: '저전력 알림 기준(%)',
+    defaultArgValue: '20',
+  },
 ]
 
 const SIGNAL_TRANSPORT_BY_PORT: ReadonlyMap<string, SignalTriggerTransportInfo> = new Map(
@@ -625,12 +692,59 @@ export function signalTransportLabelForPort(port: string): string | null {
   return SIGNAL_TRANSPORT_BY_PORT.get(port)?.shortLabel ?? null
 }
 
+// The declaration stores the output and binding ID. The chosen wizard card
+// is not persisted, so creation and reopening must use this same projection.
+export function signalTransportForBinding(
+  binding: Pick<WebhookBindingInventory, 'id' | 'port' | 'direction'>,
+): SignalTriggerTransportInfo | null {
+  if (binding.direction !== 'inbound') return null
+  return SIGNAL_TRANSPORT_BY_PORT.get(binding.port)
+    ?? SIGNAL_TRIGGER_TRANSPORTS.find((transport) => transport.defaultBindingId === binding.id)
+    ?? null
+}
+
+export function signalArgumentError(kind: SignalTriggerKind, raw: string): string | null {
+  const value = raw.trim()
+  if (value === '') return null
+  if (kind === 'power_battery' && (!/^\d+$/.test(value) || Number(value) < 1 || Number(value) > 99)) {
+    return '배터리 알림 기준을 1~99 사이의 정수로 입력하세요.'
+  }
+  if (kind === 'cron_pulse' && value.split(/\s+/).length !== 5
+    && (!/^\d+(?:\.\d+)?$/.test(value) || !Number.isFinite(Number(value)) || Number(value) < 1)) {
+    return '실행 주기를 1초 이상으로 입력하거나 다섯 필드의 크론 표현식을 입력하세요.'
+  }
+  if (kind === 'serial_uart' && value.lastIndexOf('@') > 0) {
+    const baud = value.slice(value.lastIndexOf('@') + 1).trim()
+    if (!/^\d+$/.test(baud) || !Number.isSafeInteger(Number(baud)) || Number(baud) <= 0) {
+      return '장치 경로 뒤에 @와 양의 정수로 된 전송 속도를 입력하세요.'
+    }
+  }
+  if (kind === 'audio_freq' && value.toLowerCase() !== 'dtmf') {
+    const peak = /^(-\d+(?:\.\d+)?)\s*(?:db)?$/i.exec(value)
+    if (peak !== null && Number.isFinite(Number(peak[1])) && Number(peak[1]) < 0) return null
+    if (!/^\d+(?:\.\d+)?$/.test(value) || Number(value) <= 0 || Number(value) >= 48000 / 2) {
+      return '주파수는 0보다 크고 24000 미만인 Hz 숫자로 입력하세요. DTMF와 음수 dB도 지원합니다.'
+    }
+  }
+  if (kind === 'http_poll' || kind === 'sse') {
+    try {
+      const url = new URL(value)
+      const authority = /^https?:\/\/([^/?#]+)/i.exec(value)?.[1]
+      if (authority && !authority.includes('@') && !/[\s\\]/.test(value)
+        && url.hostname && url.port !== '0' && !url.hash) return null
+    } catch { /* report the invalid input below */ }
+    return '사용자 정보와 프래그먼트가 없는 HTTP 또는 HTTPS 주소를 입력하세요.'
+  }
+  return null
+}
+
 function sanitizeShellArg(value: string): string {
   return value.replace(/[\x00-\x1f\x7f]/g, '').trim()
 }
 
-function shellQuote(value: string): string {
-  return `'${sanitizeShellArg(value).replace(/'/g, "'\\''")}'`
+function shellQuote(value: string, preserveSpaces = false): string {
+  const clean = preserveSpaces ? value.replace(/[\x00-\x1f\x7f]/g, '') : sanitizeShellArg(value)
+  return `'${clean.replace(/'/g, "'\\''")}'`
 }
 
 export interface SignalBridgeCommandOptions {
@@ -652,11 +766,14 @@ export function buildSignalBridgeCommand(
   options?: SignalBridgeCommandOptions,
 ): string {
   const bridgeProto = WEBHOOK_PROTOCOL_INFO[protocol].inboundSupported ? protocol : 'masc_v1'
+  const problem = signalArgumentError(kind, argValue)
+  if (problem !== null) throw new Error(problem)
   const val = sanitizeShellArg(argValue)
   const cleanSecret = sanitizeShellArg(options?.secret ?? '')
   const cleanInboundToken = sanitizeShellArg(options?.inboundToken ?? '')
   const secretQuoted = cleanSecret !== '' ? shellQuote(cleanSecret) : "'<저장한-키>'"
-  const base = `MASC_WEBHOOK_SECRET=${secretQuoted} python3 addons/signal-triggers/bridge.py \\\n  --url ${shellQuote(endpointUrl)} \\\n  --protocol ${bridgeProto} \\`
+  const command = (runner: 'hub' | 'bridge') => `MASC_WEBHOOK_SECRET=${secretQuoted} python3 addons/signal-triggers/${runner}.py \\\n  --url ${shellQuote(endpointUrl)} \\\n  --protocol ${bridgeProto} \\`
+  const base = command('bridge')
   switch (kind) {
     case 'udp': {
       const target = shellQuote(val || '127.0.0.1:9100')
@@ -697,9 +814,10 @@ export function buildSignalBridgeCommand(
     case 'mqtt': {
       const parts = (val || '127.0.0.1:1883 home/#').split(/\s+/).filter(Boolean)
       const broker = parts[0] || '127.0.0.1:1883'
-      const topic = parts[1] || 'home/#'
-      const sampleTopic = topic.replace(/#$/, 'test').replace(/\+/g, 'room1')
-      return `${base}\n  --mqtt-broker ${shellQuote(broker)} --mqtt-topic ${shellQuote(topic)}\n# 테스트: python3 addons/signal-triggers/bridge.py --send-mqtt ${shellQuote(broker)} ${shellQuote(sampleTopic)} --data '{"motion":true}'`
+      const topics = parts.length > 1 ? parts.slice(1) : ['home/#']
+      const topicFlags = topics.map((topic) => `--mqtt-topic ${shellQuote(topic)}`).join(' ')
+      const sampleTopic = topics[0]!.replace(/#$/, 'test').replace(/\+/g, 'room1')
+      return `${base}\n  --mqtt-broker ${shellQuote(broker)} ${topicFlags}\n# 테스트: python3 addons/signal-triggers/bridge.py --send-mqtt ${shellQuote(broker)} ${shellQuote(sampleTopic)} --data '{"motion":true}'`
     }
     case 'sse': {
       const sseUrl = val || 'http://127.0.0.1:8080/events'
@@ -709,7 +827,7 @@ export function buildSignalBridgeCommand(
       if (val.toLowerCase() === 'dtmf') return `${base}\n  --audio-dtmf`
       const peakMatch = /^(-\d+(?:\.\d+)?)\s*(?:db)?$/i.exec(val)
       if (peakMatch !== null) return `${base}\n  --audio-peak-db ${peakMatch[1]}`
-      const hz = /^\d+(?:\.\d+)?$/.test(val) ? val : '1000'
+      const hz = val || '1000'
       const rateFlag = Number(hz) >= 7500 ? ' --sample-rate 48000' : ''
       return `${base}\n  --audio-freq ${hz}${rateFlag}`
     }
@@ -728,8 +846,7 @@ export function buildSignalBridgeCommand(
     case 'serial_uart': {
       const atIdx = val.lastIndexOf('@')
       const dev = (atIdx > 0 ? val.slice(0, atIdx) : val) || '/dev/cu.usbmodem1101'
-      const baudRaw = atIdx > 0 ? val.slice(atIdx + 1) : '115200'
-      const baud = /^\d+$/.test(baudRaw) ? baudRaw : '115200'
+      const baud = atIdx > 0 ? val.slice(atIdx + 1).trim() : '115200'
       return `${base}\n  --serial-device ${shellQuote(dev)} --serial-baud ${baud}`
     }
     case 'fs_watch':
@@ -756,13 +873,120 @@ export function buildSignalBridgeCommand(
       if (tokens.length === 5) {
         return `${base}\n  --cron ${shellQuote(tokens.join(' '))}`
       }
-      const intervalNum = Number(val)
-      if (/^\d+(?:\.\d+)?$/.test(val) && Number.isFinite(intervalNum) && intervalNum >= 1) {
-        return `${base}\n  --interval-sec ${val}`
+      return val === '' ? `${base}\n  --cron '*/5 * * * *'` : `${base}\n  --interval-sec ${val}`
+    }
+    case 'git_watch':
+    case 'stdin_pipe':
+    case 'http_poll':
+    case 'process_watch':
+    case 'power_battery': {
+      const hubBase = command('hub')
+      const arg = val || SIGNAL_TRANSPORT_BY_PORT.get(kind)!.defaultArgValue
+      if (kind === 'git_watch') return `${hubBase}\n  --git-watch=${shellQuote(arg)}`
+      if (kind === 'http_poll') return `${hubBase}\n  --http-poll=${shellQuote(arg)}`
+      if (kind === 'process_watch') return `${hubBase}\n  --process-watch=${shellQuote(arg)}`
+      if (kind === 'stdin_pipe') {
+        const quoted = shellQuote(argValue || arg, true)
+        return `tail -f ./app.log | ${hubBase}\n  --stdin-pattern=${quoted}`
       }
-      return `${base}\n  --cron '*/5 * * * *'`
+      return `${hubBase}\n  --power-watch --battery-below ${arg}`
     }
   }
+}
+
+export interface SignalHubBundleRoute {
+  readonly id: string
+  readonly kind: SignalTriggerKind
+  readonly endpointUrl: string
+  readonly protocol: WebhookProtocol
+  readonly arg: string
+}
+
+function makeUniqueEnvName(prefix: string, rawId: string, taken: Set<string>): string {
+  const stem = rawId.toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'ROUTE'
+  const base = `${prefix}_${/^[0-9]/.test(stem) ? `R_${stem}` : stem}`
+  let name = base
+  let n = 2
+  while (taken.has(name)) {
+    name = `${base}_${n}`
+    n += 1
+  }
+  taken.add(name)
+  return name
+}
+
+function makeUniqueRouteId(rawId: string, taken: Set<string>): string {
+  const base =
+    sanitizeShellArg(rawId)
+      .replace(/[^A-Za-z0-9._-]+/g, '-')
+      .replace(/^-+|-+$/g, '') || 'route'
+  let id = base
+  let n = 2
+  while (taken.has(id)) {
+    id = `${base}-${n}`
+    n += 1
+  }
+  taken.add(id)
+  return id
+}
+
+/**
+ * Build a single-process `hub.py --config -` command that launches multiple
+ * bound Signal Triggers concurrently while keeping every signing secret out
+ * of the JSON manifest (referenced strictly via environment variable names).
+ */
+export function buildSignalHubBundleCommand(routes: readonly SignalHubBundleRoute[]): string {
+  const usable = routes.filter((r) => r.kind !== 'stdin_pipe')
+  const skippedStdin = routes.length - usable.length
+  if (usable.length === 0) {
+    return skippedStdin > 0
+      ? '# stdin_pipe 는 파이프 입력 전용이라 개별 실행 명령을 사용해 주세요.'
+      : '# 연결된 시그널 트리거가 없습니다.'
+  }
+  const takenIds = new Set<string>()
+  const takenEnv = new Set<string>()
+  const envExports: string[] = []
+  const jsonRoutes = usable.map((route) => {
+    const problem = signalArgumentError(route.kind, route.arg)
+    if (problem !== null) throw new Error(problem)
+    const safeId = makeUniqueRouteId(route.id, takenIds)
+    const secretEnv = makeUniqueEnvName('MASC_SECRET', safeId, takenEnv)
+    envExports.push(`${secretEnv}=${shellQuote(`<${safeId}-저장한-키>`)}`)
+    const needsInboundToken = route.kind === 'websocket' || route.kind === 'call_poke'
+    const inboundTokenEnv = needsInboundToken
+      ? makeUniqueEnvName('MASC_TOKEN', safeId, takenEnv)
+      : null
+    if (inboundTokenEnv !== null) {
+      envExports.push(`${inboundTokenEnv}=${shellQuote(`<${safeId}-로컬-토큰>`)}`)
+    }
+    const bridgeProto = WEBHOOK_PROTOCOL_INFO[route.protocol].inboundSupported ? route.protocol : 'masc_v1'
+    return {
+      id: safeId,
+      kind: route.kind,
+      url: sanitizeShellArg(route.endpointUrl),
+      protocol: bridgeProto,
+      secret_env: secretEnv,
+      ...(inboundTokenEnv !== null ? { inbound_token_env: inboundTokenEnv } : {}),
+      arg: sanitizeShellArg(route.arg) || SIGNAL_TRANSPORT_BY_PORT.get(route.kind)!.defaultArgValue,
+    }
+  })
+
+  const payloadJson = JSON.stringify({ routes: jsonRoutes }, null, 2)
+  let delimiter = 'MASC_HUB_JSON'
+  while (payloadJson.includes(delimiter)) {
+    delimiter = `${delimiter}_EOF`
+  }
+  const lines: string[] = []
+  if (skippedStdin > 0) {
+    lines.push('# 참고: stdin_pipe 는 파이프 입력 전용이라 묶음 실행에서 제외됐습니다 (개별 명령 사용).')
+  }
+  lines.push(
+    ...envExports.map((line) => `${line} \\`),
+    `python3 addons/signal-triggers/hub.py --config - <<'${delimiter}'`,
+    payloadJson,
+    delimiter,
+  )
+  return lines.join('\n')
 }
 
 function expectBooleanField(record: Record<string, unknown>, field: string, context: string): boolean {

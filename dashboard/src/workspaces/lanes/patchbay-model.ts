@@ -570,7 +570,7 @@ export function moduleAddrKey(addr: ParsedModuleAddr): string {
   }
 }
 
-function splitJackMarker(raw: string, marker: '.out.' | '.in.'): readonly [string, string] | null {
+export function splitJackMarker(raw: string, marker: '.out.' | '.in.'): readonly [string, string] | null {
   const idx = raw.lastIndexOf(marker)
   if (idx <= 0) return null
   const addrRaw = raw.slice(0, idx)

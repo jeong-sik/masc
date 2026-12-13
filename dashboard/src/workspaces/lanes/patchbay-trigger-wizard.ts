@@ -4,13 +4,13 @@
  * Designed so a real human can go from 0 to a live, keyed, auto-wired Patchbay
  * trigger in 3 steps without hand-editing TOML, bouncing across tabs, or
  * manually dragging cables:
- *   1. Pick any of the 26 real triggers (9 HTTP Webhook protocols + 17 Signal
+ *   1. Pick any of the 31 real triggers (9 HTTP Webhook protocols + 22 Signal
  *      Triggers) with instant search and category filters.
  *   2. Pick a target Keeper/Group (or "wire later") + 1 minimal input + auto key.
  *   3. One click atomically creates/updates the declaration with the binding,
  *      provisions the signing key against the fresh `sourceRevision`, auto-wires
  *      the real Patchbay cable via live `onWireCable`, and unlocks an immediate
- *      `⚡ 지금 바로 찔러서 깨우기` test button + copyable setup guide.
+ *      `⚡ 테스트 신호 보내기` test button + copyable setup guide.
  *
  * Security hygiene: generated/pasted signing keys and local bridge tokens stay
  * strictly in ephemeral component memory, default to placeholders in displayed
@@ -47,6 +47,7 @@ import {
 import { apiGet, apiMutate } from '../../core'
 import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { isImeComposing } from '../../lib/keyboard'
+import { splitJackMarker } from './patchbay-model'
 import { pushShellToast } from '../../shell/shell-state'
 import { expectWireRecord } from '../../lib/wire-decode'
 import {
@@ -62,6 +63,8 @@ import {
 } from '../runtime/addon-inputs'
 import {
   buildSignalBridgeCommand,
+  signalArgumentError,
+  signalTransportForBinding,
   buildWebhookCurlExample,
   DEFAULT_STANDARD_TOLERANCE_SECONDS,
   fullEndpointUrl,
@@ -311,6 +314,8 @@ const POPULAR_SIGNALS = new Set<SignalTriggerKind>([
   'cron_pulse',
   'bluetooth',
   'fs_watch',
+  'git_watch',
+  'stdin_pipe',
 ])
 
 const SIGNAL_SETUP_STEPS: Readonly<Record<SignalTriggerKind, readonly string[]>> = {
@@ -375,12 +380,32 @@ const SIGNAL_SETUP_STEPS: Readonly<Record<SignalTriggerKind, readonly string[]>>
     '폴더에 파일이 추가·수정·삭제되면 즉시 Patchbay 이벤트가 발생합니다.',
   ],
   call_poke: [
-    '당장 테스트하려면 위 `⚡ 지금 바로 찔러서 깨우기` 버튼을 누르세요 (외부 도구 불필요).',
+    '당장 테스트하려면 위 `⚡ 테스트 신호 보내기` 버튼을 누르세요 (외부 도구 불필요).',
     'Apple 단축어·Siri·Twilio 전화/SMS와 연결하려면 아래 로컬 HTTP 브리지 명령을 실행하면 됩니다.',
   ],
   cron_pulse: [
     '아래 브리지 명령을 실행하면 지정한 크론 스케줄 또는 초 간격마다 규칙적으로 신호를 보냅니다.',
     '정기 브리핑·주기 점검 Keeper를 손쉽게 자동 기상시킬 수 있습니다.',
+  ],
+  git_watch: [
+    'MASC 저장소 루트에서 실행하세요. 기본값 .은 MASC를 감시합니다. 다른 저장소는 절대 경로를 입력하세요.',
+    '커밋·브랜치·태그 변경을 2초마다 확인해 연결된 Patchbay 잭으로 보냅니다.',
+  ],
+  stdin_pipe: [
+    '아래 명령처럼 `tail -f` 나 서버 실행 출력을 파이프(`|`)로 연결하세요.',
+    '정규식(예: `ERROR|FATAL`)과 일치하는 줄을 순서대로 보냅니다. 파이프는 묶음 실행과 별도로 실행하세요.',
+  ],
+  http_poll: [
+    '감시할 웹·API·RSS URL을 지정하고 아래 명령을 실행하면 상태 코드(다운/복구)와 본문 SHA-256 변화를 추적합니다.',
+    '사이트 장애나 피드 업데이트가 발생하자마자 Patchbay 잭이 울립니다.',
+  ],
+  process_watch: [
+    '감시할 프로세스 이름(예: `dune`, `pytest`, `docker`, `ffmpeg`)을 넣고 아래 명령을 실행하세요.',
+    '긴 빌드나 인코딩이 끝나는 순간(`all_exited: true`) Keeper가 자동으로 다음 단계를 이어받습니다.',
+  ],
+  power_battery: [
+    '아래 명령을 실행하면 macOS `pmset` / Linux `power_supply`로 전원 연결·해제와 저전력 임계치를 감시합니다.',
+    '충전기 연결·해제나 배터리 저전력 시점에 자동으로 알림·백업 Keeper를 깨울 수 있습니다.',
   ],
 }
 
@@ -470,6 +495,7 @@ export interface PatchbayTriggerWizardProps {
   readonly onSelectInstallation: (installationId: string) => void
   readonly onRefreshAll: () => void
   readonly onWireCable?: (fromJack: string, toJack: string) => Promise<WizardWireOutcome>
+  readonly onSignalConfigured?: (installation: string, binding: string, port: string, value: string) => void
   readonly onOpenAdvancedTab?: (tab: 'webhooks' | 'signals' | 'logs') => void
 }
 
@@ -952,6 +978,14 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
     event.preventDefault()
     if (selectedChoice === null || submitInFlightRef.current || busyStage !== null || Boolean(props.loading && declarations.length === 0)) return
 
+    if (selectedChoice.signalKind !== undefined) {
+      const error = signalArgumentError(selectedChoice.signalKind, signalArg)
+      if (error !== null) {
+        setFormError(error)
+        return
+      }
+    }
+
     const trimmedKey = ephemeralSecret.trim()
     if (/[\x00-\x1f\x7f]/.test(trimmedKey)) {
       setFormError('서명 키에 줄바꿈이나 제어문자가 포함되어 있습니다. 공백·줄바꿈을 제거한 키를 입력해 주세요.')
@@ -989,6 +1023,21 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
     if (!draftCheck.ok) {
       setFormError(draftCheck.error)
       return
+    }
+
+    if (selectedChoice.signalKind !== undefined) {
+      const { webhookId, spec } = draftCheck.value
+      const transport = spec.direction === 'inbound'
+        ? signalTransportForBinding({ id: webhookId, port: spec.outputId, direction: spec.direction })
+        : null
+      if (transport?.id !== selectedChoice.signalKind) {
+        setAdvancedOpen(true)
+        const reason = transport === null
+          ? '이 연결 ID와 포트만으로는 신호 종류를 확인할 수 없습니다.'
+          : `이 포트와 연결 ID는 ${transport.shortLabel} 신호로 열립니다.`
+        setFormError(`${reason} ${selectedChoice.shortLabel} 연결을 유지하려면 Patchbay 포트 이름을 ${selectedChoice.defaultPort}로 바꾸세요.`)
+        return
+      }
     }
 
     submitInFlightRef.current = true
@@ -1200,6 +1249,9 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
         ? `/api/v1/lane-webhooks/${encodeURIComponent(installId)}/${encodeURIComponent(draftCheck.value.webhookId)}`
         : null
 
+      if (selectedChoice.signalKind !== undefined) {
+        props.onSignalConfigured?.(installId, draftCheck.value.webhookId, finalPort, signalArg)
+      }
       onSelectInstallationRef.current(installId)
       refreshed = true
       onRefreshAllRef.current()
@@ -1311,6 +1363,12 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
     pokeInFlightRef.current = true
     const gen = ++pokeGenRef.current
     const startEpoch = completion.createdEpoch
+    pokeEvidenceAbortRef.current?.abort()
+    pokeEvidenceGenRef.current += 1
+    setPokeEvidenceBusy(false)
+    setPokeEvidence(null)
+    setPokeEvidenceError(null)
+    setPokeReceipt(null)
     setPokeBusy(true)
     setPokeError(null)
     try {
@@ -1330,11 +1388,6 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
         return
       }
       setPokeReceipt(res.value)
-      pokeEvidenceAbortRef.current?.abort()
-      pokeEvidenceGenRef.current += 1
-      setPokeEvidenceBusy(false)
-      setPokeEvidence(null)
-      setPokeEvidenceError(null)
       pushShellToast(`⚡ ${completion.bindingId} 테스트 신호를 Patchbay로 보냈습니다!`, 'success')
       onRefreshAllRef.current()
     } finally {
@@ -1389,6 +1442,64 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
     if (cat === 'all') return WIZARD_TRIGGER_CHOICES.length
     if (cat === 'popular') return WIZARD_TRIGGER_CHOICES.filter((c) => c.popular).length
     return WIZARD_TRIGGER_CHOICES.filter((c) => c.category === cat).length
+  }
+
+  const renderWizardWireStage = (params: {
+    readonly dir: 'inbound' | 'outbound'
+    readonly leftTitle: string
+    readonly leftSub: string
+    readonly rightTitle: string
+    readonly rightSub: string
+    readonly fromJack: string
+    readonly toJack: string
+    readonly patchLabel: string | null
+    readonly pulsing?: boolean
+    readonly testId?: string
+  }) => {
+    const wireColor = params.dir === 'outbound' ? 'var(--pb-orange)' : 'var(--pb-green)'
+    const curveD = 'M 8 18 C 54 18, 66 18, 132 18'
+    return html`
+      <div
+        className="pb-wiz-route-preview"
+        data-direction=${params.dir}
+        data-testid=${params.testId}
+      >
+        <div className="pb-wiz-wire-stage">
+          <div className="pb-wiz-wire-node">
+            <strong>${params.leftTitle}</strong>
+            <code className="mono">${params.leftSub}</code>
+          </div>
+          <svg
+            className="pb-wiz-wire-svg"
+            viewBox="0 0 140 36"
+            aria-hidden="true"
+            data-pulsing=${params.pulsing ? 'true' : 'false'}
+            style=${{ ['--wiz-wire-color' as string]: wireColor }}
+          >
+            <path className="pb-wiz-wire-shadow" d=${curveD} />
+            <path className="pb-wiz-wire-glow" d=${curveD} />
+            <path className="pb-wiz-wire-core" d=${curveD} />
+            <path className="pb-wiz-wire-sheen" d=${curveD} />
+            <path className="pb-wiz-wire-flow" d=${curveD} pathLength="100" />
+            <circle className="pb-wiz-wire-plug-ring" cx="8" cy="18" r="5.5" />
+            <circle className="pb-wiz-wire-plug" cx="8" cy="18" r="3.2" />
+            <circle className="pb-wiz-wire-plug-ring" cx="132" cy="18" r="5.5" />
+            <circle className="pb-wiz-wire-plug" cx="132" cy="18" r="3.2" />
+            <polygon className="pb-wiz-wire-chevron" points="65,13 77,18 65,23 68,18" />
+          </svg>
+          <div className="pb-wiz-wire-node">
+            <strong>${params.rightTitle}</strong>
+            <code className="mono">${params.rightSub}</code>
+          </div>
+        </div>
+        <div className="pb-wiz-wire-meta mono">
+          <span>${params.fromJack}</span>
+          <strong>→</strong>
+          <span>${params.toJack}</span>
+          ${params.patchLabel !== null && html`<small>(패치: ${params.patchLabel})</small>`}
+        </div>
+      </div>
+    `
   }
 
   const renderStepper = () => html`
@@ -1742,14 +1853,28 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
             </div>
           `}
 
-          ${plannedJacks !== null && html`
-            <div className="pb-wiz-route-preview mono" data-testid="pb-wiz-route-preview">
-              <span>${plannedJacks.fromJack}</span>
-              <strong>→</strong>
-              <span>${plannedJacks.toJack}</span>
-              ${activePatchName !== null && html`<small>(패치: ${activePatchName})</small>`}
-            </div>
-          `}
+          ${plannedJacks !== null && (() => {
+            const targetTitle = target.kind === 'keeper'
+              ? `Keeper @${target.name}`
+              : target.kind === 'group'
+                ? `그룹 · ${target.name || target.id}`
+                : ''
+            const triggerTitle = selectedChoice.shortLabel
+            const portVal = portName.trim() || selectedChoice.defaultPort
+            return renderWizardWireStage({
+              dir: direction,
+              leftTitle: direction === 'inbound' ? triggerTitle : targetTitle,
+              leftSub: direction === 'inbound' ? `out.${portVal}` : `out.${outboundEvent}`,
+              rightTitle: direction === 'inbound' ? targetTitle : triggerTitle,
+              rightSub: direction === 'inbound'
+                ? (target.kind === 'keeper' ? 'in.inbox' : `in.${groupInPort}`)
+                : `in.act:${portVal}`,
+              fromJack: plannedJacks.fromJack,
+              toJack: plannedJacks.toJack,
+              patchLabel: activePatchName,
+              testId: 'pb-wiz-route-preview',
+            })
+          })()}
         </div>
 
         ${selectedChoice.source === 'signal' && selectedChoice.argLabel && html`
@@ -1978,6 +2103,12 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
         )
     : null
 
+  const wire = completion.wireOutcome
+  const from = 'fromJack' in wire ? splitJackMarker(wire.fromJack, '.out.') : null
+  const to = 'toJack' in wire ? splitJackMarker(wire.toJack, '.in.') : null
+  const canRoute = (wire.state === 'saved' && wire.patchEnabled)
+    || (wire.state === 'already_wired' && wire.patchEnabled && !wire.unsavedDraft && !wire.hooksBlocked)
+
   const wireSummary = (() => {
     const w = completion.wireOutcome
     switch (w.state) {
@@ -2036,7 +2167,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
             onClick=${() => void handleTestPokeNow()}
           >
             <${Zap} size=${14} aria-hidden="true" />
-            ${pokeBusy ? '신호 전송 중...' : '지금 바로 찔러서 깨우기'}
+            ${pokeBusy ? '신호 전송 중...' : '테스트 신호 보내기'}
           </button>
         `}
       </div>
@@ -2069,10 +2200,22 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
         <span>${wireSummary.text}</span>
       </div>
 
+      ${from !== null && to !== null && 'fromJack' in wire && renderWizardWireStage({
+        dir: completion.direction,
+        leftTitle: completion.direction === 'inbound' ? completion.choice.shortLabel : from[0],
+        leftSub: `out.${from[1]}`,
+        rightTitle: completion.direction === 'inbound' ? to[0] : completion.choice.shortLabel,
+        rightSub: `in.${to[1]}`,
+        fromJack: wire.fromJack,
+        toJack: wire.toJack,
+        patchLabel: wire.patchName,
+        pulsing: canRoute && pokeBusy,
+      })}
+
       ${pokeReceipt !== null && html`
         <div className="pb-wiz-status-banner" data-tone="ok" role="status" data-testid="pb-wiz-poke-receipt">
           <span>
-            ⚡ 테스트 신호 전달됨! (event <code className="mono">${pokeReceipt.eventId}</code> · delivery <code className="mono">${pokeReceipt.deliveryId}</code>)
+            ⚡ 신호를 접수했습니다. Keeper 실행 여부는 별도로 확인하세요. (event <code className="mono">${pokeReceipt.eventId}</code> · delivery <code className="mono">${pokeReceipt.deliveryId}</code>)
           </span>
           <div className="pb-wiz-key-btns">
             <button

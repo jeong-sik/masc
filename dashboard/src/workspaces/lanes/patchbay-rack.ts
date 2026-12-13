@@ -34,7 +34,7 @@ import {
   PatchbayWebhooksDrawer,
   type PatchbayWebhooksDrawerTab,
 } from './patchbay-webhooks-drawer'
-import type { WizardPatchActionOutcome, WizardPatchActionTarget, WizardWireOutcome } from './patchbay-trigger-wizard'
+import type { WizardPatchActionOutcome, WizardPatchActionTarget, WizardPatchTarget, WizardWireOutcome } from './patchbay-trigger-wizard'
 import type { PatchbayPractice, PatchbayTriggersRequest } from '../../routes/paths'
 import {
   useCallback,
@@ -908,6 +908,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const [webhookDrawerTarget, setWebhookDrawerTarget] = useState<string | null>(null)
   const [webhookDrawerKeeper, setWebhookDrawerKeeper] = useState<string | null>(null)
   const [webhookDrawerTab, setWebhookDrawerTab] = useState<PatchbayWebhooksDrawerTab>('wizard')
+  const [webhookDrawerChoice, setWebhookDrawerChoice] = useState<string>()
   const [webhookDrawerReqSeq, setWebhookDrawerReqSeq] = useState(0)
   const webhookAbortRef = useRef<AbortController | null>(null)
   const webhookInFlightRef = useRef(false)
@@ -1018,10 +1019,11 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const openWebhookDrawer = useCallback((
     installationId?: string,
     tab?: PatchbayWebhooksDrawerTab,
-    options?: { readonly skipIfInFlight?: boolean; readonly keeper?: string | null },
+    options?: { readonly skipIfInFlight?: boolean; readonly choiceId?: string; readonly keeper?: string | null },
   ) => {
     if (!canMutateWebhooks) return
     setWebhookDrawerTarget(installationId ?? null)
+    setWebhookDrawerChoice(options?.choiceId)
     setWebhookDrawerKeeper(options?.keeper ?? null)
     setWebhookDrawerTab(tab ?? (installationId !== undefined ? 'webhooks' : 'wizard'))
     setWebhookDrawerReqSeq((n) => n + 1)
@@ -1041,11 +1043,12 @@ export function PatchbayRack(input: PatchbayRackProps) {
       return
     }
     if (!canMutateWebhooks) return
-    const key = JSON.stringify([req.tab, req.installationId ?? '', req.keeper ?? ''])
+    const key = JSON.stringify([req.tab, req.installationId, req.choiceId, req.keeper])
     if (consumedTriggersKeyRef.current === key) return
     consumedTriggersKeyRef.current = key
     openWebhookDrawer(req.installationId ?? undefined, req.tab, {
       skipIfInFlight: true,
+      choiceId: req.choiceId,
       keeper: req.keeper ?? null,
     })
     onConsumeRequestedTriggersRef.current?.()
@@ -3102,6 +3105,14 @@ export function PatchbayRack(input: PatchbayRackProps) {
     practice,
     gateContext,
   }
+
+  const wizardPatch: WizardPatchTarget = loading ? { kind: 'loading' }
+    : snapshot === null || loadError !== null || (draft === null && hasFormInput) ? { kind: 'unavailable' }
+    : draft === null ? { kind: 'create', id: nextUniqueSlug('trigger-flow', takenPatchIds) }
+    : {
+        kind: dirty || hooksBlockSave || isNewPatch || hasFormInput ? 'draft' : 'saved',
+        id: draft.id, name: draft.name, enabled: draft.enabled,
+      }
 
   /** Wires a cable created by the guided Trigger Setup Wizard into the live Patchbay patch. */
   const handleWizardWireCable = async (fromJack: string, toJack: string): Promise<WizardWireOutcome> => {
@@ -6297,6 +6308,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
         <${PatchbayWebhooksDrawer}
           open=${webhookDrawerOpen}
           initialTab=${webhookDrawerTab}
+          initialChoiceId=${webhookDrawerChoice}
           tabRequestSeq=${webhookDrawerReqSeq}
           declarations=${webhookDecls}
           loading=${webhookLoading}
@@ -6305,7 +6317,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
           preferredKeeper=${webhookDrawerKeeper}
           keepers=${workspaceKeeperNames}
           groups=${wizardGroups}
-          activePatchName=${activePreset === null && !inWalkthrough && draft !== null ? (draft.name || draft.id) : null}
+          wirePatch=${wizardPatch}
           onSelectInstallation=${(id: string) => setWebhookDrawerTarget(id)}
           onWireCable=${handleWizardWireCable}
           onSaveDraftPatch=${(target: WizardPatchActionTarget) => handleWizardFinalizePatch('save_draft', target)}

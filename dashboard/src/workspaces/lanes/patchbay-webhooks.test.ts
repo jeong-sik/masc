@@ -8,7 +8,7 @@ import type { ObserverListener } from '../../core/observer'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { ok, type Result } from '../../lib/result'
 import type { ApiError } from '../../core/transport'
-import { patchbayTriggersOf, patchbayTriggersPath } from '../../routes/paths'
+import { patchbayPath, patchbayTriggerSetupPath, patchbayTriggersOf, patchbayTriggersPath } from '../../routes/paths'
 import type { WebhookDeclarationInventory } from '../runtime/addon-webhooks'
 import type { PatchbaySnapshot } from './patchbay-model'
 import type { PatchbayTransport } from './patchbay-relay'
@@ -816,7 +816,9 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     await act(async () => {
       fireEvent.click(view.getByTestId('pb-wiz-choice-wh-discord'))
     })
+    expect(view.queryByTestId('pb-wiz-route-preview')).toBeNull()
     await act(async () => {
+      fireEvent.click(view.getByTestId('pb-wiz-target-keeper-maker'))
       fireEvent.input(view.getByTestId('pb-wiz-destination'), {
         target: { value: 'https://discord.com/api/webhooks/123/secret-token' },
       })
@@ -850,7 +852,10 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
       fireEvent.click(retryBtn!)
     })
     expect(keyAttempts).toBe(2)
-    expect(view.getByTestId('pb-trigger-wizard-done').textContent).toContain('연결 완료!')
+    expect(view.queryByText('서명 키 다시 저장')).toBeNull()
+    expect(view.queryByTestId('pb-wiz-test-poke')).toBeNull()
+    expect(view.getByTestId('pb-wiz-wire-status').getAttribute('data-tone')).toBe('warn')
+    expect(view.getByTestId('pb-trigger-wizard-done').textContent).not.toContain('temporary keystore lock')
   })
 
   it('does not auto-hijack a private keeper-owned declaration when selecting a trigger in the wizard', async () => {
@@ -1602,7 +1607,7 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     expect(rackView.queryByTestId('patchbay-webhooks-drawer')).toBeNull()
   })
 
-  it('prevents Enter in pb-wiz-target-search from submitting the wizard form to pre-selected keepers[0]', async () => {
+  it('prevents Enter in pb-wiz-target-search from submitting the wizard form', async () => {
     const fetchSpy = vi.fn(async () => jsonResponse({}, 404))
     globalThis.fetch = fetchSpy as typeof fetch
 
@@ -1860,6 +1865,51 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     // Draft sync and cable selection succeeded (Bar2 cable strip is active for the newly wired cable).
     expect(view.queryByTestId('patchbay-cable-strip')).not.toBeNull()
     expect(view.getByTestId('patchbay-cable-strip').textContent).toContain('maker')
+  })
+
+  it('opens a catalog choice on the target form once, without writing or choosing between two installations', async () => {
+    const path = patchbayTriggerSetupPath('wh-github')
+    const query = Object.fromEntries(new URL(path, 'https://example.test').searchParams)
+    const requestedTriggers = patchbayTriggersOf(query)
+    expect(patchbayPath('studio', requestedTriggers)).toContain('choice=wh-github')
+    expect(patchbayTriggersOf({ ...query, triggers: 'logs' })).not.toHaveProperty('choiceId')
+    const onConsume = vi.fn()
+    const mutations: string[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method && init.method !== 'GET') mutations.push(String(input))
+      return jsonResponse({}, 404)
+    }) as typeof fetch
+    const view = render(html`
+      <${PatchbayRack} isAdmin=${true} canWrite=${true}
+        transport=${makeStubTransport()} initialSnapshot=${snapshotWithWebhook}
+        initialWebhookDeclarations=${[multiPortWebhookDecl, { ...multiPortWebhookDecl, installationId: 'other' }]}
+        requestedTriggers=${requestedTriggers} onConsumeRequestedTriggers=${onConsume} />
+    `)
+    await view.findByTestId('pb-trigger-wizard-step2')
+    expect(onConsume).toHaveBeenCalledTimes(1)
+    expect(view.getByTestId('pb-wiz-route-preview').textContent).toContain('addon:default/webhook-hub.out.github_event')
+    fireEvent.change(view.getByRole('combobox', { name: '저장할 모듈' }), { target: { value: 'other' } })
+    expect(view.getByTestId('pb-wiz-route-preview').textContent).toContain('addon:ops/other.out.github_event_2')
+    fireEvent.click(view.getByRole('button', { name: '다른 트리거 고르기' }))
+    expect(view.getByTestId('pb-wiz-search')).toBeTruthy()
+    fireEvent.click(view.getByTestId('pb-wh-mode-logs'))
+    fireEvent.click(view.getByTestId('pb-wh-mode-wizard'))
+    expect(view.getByTestId('pb-wiz-search')).toBeTruthy()
+    expect(mutations).toEqual([])
+  })
+
+  it('ignores an unknown catalog ID and preserves an explicit installation as the inventory arrives', async () => {
+    const renderPicker = (id: string, declarations: WebhookDeclarationInventory[]) => html`
+      <${PatchbayTriggerWizard} declarations=${declarations} loading=${!declarations.length}
+        initialChoiceId=${id} preferredInstallationId="second" keepers=${['maker']} groups=${[]}
+        activePatchName=${null} onSelectInstallation=${vi.fn()} onRefreshAll=${vi.fn()} />
+    `
+    const view = render(renderPicker('unknown', []))
+    expect(view.getByTestId('pb-wiz-search')).toBeTruthy()
+    view.rerender(renderPicker('wh-github', []))
+    expect((view.getByTestId('pb-wiz-submit') as HTMLButtonElement).disabled).toBe(true)
+    view.rerender(renderPicker('wh-github', [multiPortWebhookDecl, { ...multiPortWebhookDecl, installationId: 'second' }]))
+    expect(view.getByTestId('pb-wiz-route-preview').textContent).toContain('addon:ops/second.out.github_event_2')
   })
 
   it('builds and strictly parses Patchbay trigger deep-link paths', () => {

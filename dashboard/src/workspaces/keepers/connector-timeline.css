@@ -50,6 +50,11 @@
   box-sizing: border-box;
 }
 .ct-controls button, .ct-controls select, .ct-line button, .ct-next { cursor: pointer; font-weight: 550; }
+.ct-actions .ct-add, .ct-actions .ct-add:enabled:hover {
+  color: var(--bg-1);
+  background: var(--info-fg);
+  border-color: var(--info-fg);
+}
 .ct-controls button:disabled { cursor: default; opacity: .55; }
 .ct-controls svg { flex: none; }
 .ct-controls button:hover, .ct-next:hover { background: var(--bg-2); color: var(--ct-ink); }
@@ -239,7 +244,9 @@
 }
 @container connector-feed (max-width: 33rem) {
   .ct-actions button { min-width: 34px; min-height: 34px; }
-  .ct-actions button span { display: none; }
+  .ct-actions button:not(.ct-add) span { display: none; }
+  .ct-title { column-gap: 6px; }
+  .ct-actions { gap: 5px; }
   .ct-options select { width: auto; max-width: 9rem; }
   .ct-options .ct-sort { margin-inline-start: 0; }
   .ct-services button { padding: 4px 7px; }

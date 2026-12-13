@@ -1,17 +1,20 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { ArrowLeft, RefreshCw } from 'lucide-react'
-import { authSession, canAccessAdmin, sessionEpoch } from '../../core/auth'
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { ArrowLeft, Plus, RefreshCw } from 'lucide-react'
+import { authSession, canAccessAdmin, canManageWorkspaceContent, sessionEpoch } from '../../core/auth'
 import { html } from '../../lib/html'
+import { createPreloadableLazy } from '../../lib/lazy-component'
 import { useConnectorPatchActivity } from './connector-patch-activity'
 import { ConnectorTimeline } from './connector-timeline'
 import { receiptRow, timelineSources, type TimelineCall, type TimelineRow, type TimelineFilters, type TimelineSource } from './connector-timeline-model'
 import { readConnectorCalls, timelinePageReader, type KeeperCalls, type TimelineReader } from './connector-timeline-read'
 import { useExternalActivity } from './external-activity'
-import { canAccessKeeperPrivateContent, keeperOwnershipKey } from './keeper-access'
+import { canAccessKeeperPrivateContent, isOperatorKeeper, keeperOwnershipKey } from './keeper-access'
 import { identityConnectionsFailure, loadKeeperIdentityConnections, readKeeperIdentityConnections } from './keeper-identity-connections'
 import { KeeperToolCallInspector } from './keeper-tool-call-inspector'
 import type { KeeperListing } from './keepers-api'
 import type { KeeperRosterItem } from './types'
+
+const setup = createPreloadableLazy(() => import('./connector-setup').then(m => m.ConnectorSetup))
 
 export interface KeeperConnectorTimelineProps {
   readonly roster: readonly KeeperRosterItem[]
@@ -26,6 +29,7 @@ export interface KeeperConnectorTimelineProps {
 interface ConnectedProps {
   readonly toolScope: string
   readonly readers: readonly string[]
+  readonly operators: readonly string[]
   readonly sourceNotice: ReactNode
   readonly unavailable: boolean
   readonly resolving: boolean
@@ -72,6 +76,7 @@ export function KeeperConnectorTimeline(props: KeeperConnectorTimelineProps) {
   ])).sort()
   const owners = readers.map(k => JSON.stringify([k.name, keeperOwnershipKey(k.ownership)])).sort()
   return html`<${ConnectedTimeline} key=${JSON.stringify([sessionEpoch.value, owners])} toolScope=${JSON.stringify(scope)}
+    operators=${readers.filter(k => isOperatorKeeper(k.ownership)).map(k => k.name)}
     readers=${readers.map(k => k.name)} sourceNotice=${sourceNotice} unavailable=${unavailable} resolving=${resolving}
     sources=${sources} partial=${partial} onKeeper=${props.onKeeper} back=${props.back} retryRoster=${props.retryRoster} />`
 }
@@ -145,7 +150,16 @@ function ConnectedTimeline(props: ConnectedProps) {
     setRead({ ...read, limit })
     void loadKeeperIdentityConnections('manual')
   }
+  const [adding, setAdding] = useState(false)
   const actions = html`
+    ${canManageWorkspaceContent(authSession.value) && html`
+      <button type="button" className="ct-add" aria-label="연결 추가" aria-haspopup="dialog" onClick=${() => setAdding(true)}>
+        <${Plus} size=${15} aria-hidden="true" /><span>연결 추가</span>
+      </button>
+      ${adding && html`<${Suspense} fallback=${html`<span role="status">설정 여는 중…</span>`}>
+        <${setup.Component} operators=${props.operators} sources=${props.sources} onClose=${() => setAdding(false)} />
+      <//>`}
+    `}
     <button type="button" disabled=${busy || !!external.pending || patchRead.kind === 'loading'} onClick=${() => { external.refresh(); patches.refresh(); refresh(read.limit) }} aria-label="새로고침" title="새로고침">
       <${RefreshCw} size=${14} aria-hidden="true" /><span>새로고침</span>
     </button>

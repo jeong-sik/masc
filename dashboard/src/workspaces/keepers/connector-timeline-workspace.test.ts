@@ -127,6 +127,43 @@ describe('Keeper workspace connector timeline', () => {
     resetRouterForTests()
   })
 
+  it('separates chat, webhook and device routes and only offers tool settings for operator Keepers', async () => {
+    const { calls } = network()
+    resetRouterForTests('/keepers?view=connectors')
+    const view = render(html`<${route} />`)
+    await view.findByText('#1 · studio revision')
+    const add = view.getByRole('button', { name: '연결 추가' })
+    add.focus()
+    fireEvent.click(add)
+    const search = await view.findByRole('searchbox', { name: '연결 검색' }, { timeout: 5000 })
+    const before = [...calls]
+    fireEvent.change(search, { target: { value: '슬랙' } })
+    expect(view.getByRole('link', { name: 'Slack' }).getAttribute('href')).toBe('#/settings/connectors?connector=slack')
+    expect(view.getByRole('link', { name: /Slack 채널 알림/ }).getAttribute('href')).toContain('choice=wh-slack')
+    fireEvent.change(search, { target: { value: 'MIDI' } })
+    expect(view.getByRole('dialog').querySelector('a')?.getAttribute('href')).toContain('choice=sig-midi')
+    fireEvent.change(search, { target: { value: '파일 변경' } })
+    expect(view.getByRole('link', { name: /파일시스템/ }).getAttribute('href')).toContain('choice=sig-fs_watch')
+    fireEvent.change(search, { target: { value: 'GitHub' } })
+    const keeper = view.getByRole('combobox', { name: '외부 도구를 사용할 Keeper' }) as HTMLSelectElement
+    expect([...keeper.options].map(option => option.value).filter(Boolean).sort()).toEqual(['art', 'offline', 'studio', 'unattached'])
+    fireEvent.change(keeper, { target: { value: 'studio' } })
+    expect(view.getByRole('link', { name: '도구 설정' }).getAttribute('href')).toBe('#/keepers/studio/config')
+    fireEvent.keyDown(search, { key: 'Escape' })
+    expect(view.queryByRole('dialog')).toBeNull()
+    expect(document.activeElement).toBe(add)
+    expect(calls).toEqual(before)
+  })
+
+  it('keeps the timeline readable without offering setup in a shared read-only session', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin', contentAccess: 'shared_read_only' })
+    network({ activity: () => activityPage([hook]) })
+    resetRouterForTests('/keepers?view=connectors')
+    const view = render(html`<${route} />`)
+    await view.findByText('HTTP 202')
+    expect(view.queryByRole('button', { name: '연결 추가' })).toBeNull()
+  })
+
   it('interleaves channel-only Keepers, webhooks without an owner and tools without inspecting private rows', async () => {
     const activity = vi.fn(() => activityPage([
       { ...incoming, id: 'd'.repeat(64), ts: 390, keeper: 'private', label: 'off-limits' },

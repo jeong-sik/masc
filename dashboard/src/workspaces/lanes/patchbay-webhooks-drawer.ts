@@ -57,6 +57,7 @@ import { PatchbayTriggerLogsPanel } from './patchbay-trigger-logs'
 import {
   PatchbayTriggerWizard,
   type WizardGroupOption,
+  type WizardPatchTarget,
   type WizardPatchActionOutcome,
   type WizardPatchActionTarget,
   type WizardWireOutcome,
@@ -71,6 +72,7 @@ export type PatchbayWebhooksDrawerTab = PatchbayTriggersTab
 export interface PatchbayWebhooksDrawerProps {
   readonly open: boolean
   readonly initialTab?: PatchbayWebhooksDrawerTab
+  readonly initialChoiceId?: string
   readonly tabRequestSeq?: number
   readonly declarations: readonly WebhookDeclarationInventory[]
   readonly loading: boolean
@@ -79,7 +81,7 @@ export interface PatchbayWebhooksDrawerProps {
   readonly preferredKeeper?: string | null
   readonly keepers?: readonly string[]
   readonly groups?: readonly WizardGroupOption[]
-  readonly activePatchName?: string | null
+  readonly wirePatch?: WizardPatchTarget
   readonly onSelectInstallation: (installationId: string) => void
   readonly onWireCable?: (fromJack: string, toJack: string) => Promise<WizardWireOutcome>
   readonly onSaveDraftPatch?: (target: WizardPatchActionTarget) => Promise<WizardPatchActionOutcome>
@@ -189,10 +191,20 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
 
   const [drawerTab, setDrawerTab] = useState<PatchbayWebhooksDrawerTab>(props.initialTab ?? 'webhooks')
   const tabSyncKey = open && props.initialTab !== undefined ? `${props.initialTab}|${props.tabRequestSeq ?? 0}` : null
+  const [wizardChoice, setWizardChoice] = useState(props.initialChoiceId)
+  // Saving selects a module for management and logs. Only navigation or an
+  // explicit module choice can ask the next trigger to reuse its wiring.
+  const [wizardInstallation, setWizardInstallation] = useState(selectedInstallationId)
   const [appliedTabSyncKey, setAppliedTabSyncKey] = useState<string | null>(tabSyncKey)
   if (tabSyncKey !== appliedTabSyncKey) {
     setAppliedTabSyncKey(tabSyncKey)
+    setWizardChoice(props.initialChoiceId)
+    setWizardInstallation(selectedInstallationId)
     if (tabSyncKey !== null) setDrawerTab(props.initialTab!)
+  }
+  const chooseInstallation = (id: string) => {
+    setWizardInstallation(id)
+    onSelectInstallation(id)
   }
   const [logsRefreshSeq, setLogsRefreshSeq] = useState(0)
   const [doc, setDoc] = useState<DeclarationDocument | null>(null)
@@ -275,6 +287,7 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
   const switchDrawerTab = (nextTab: PatchbayWebhooksDrawerTab) => {
     if (nextTab === drawerTab) return
     setDrawerTab(nextTab)
+    setWizardChoice(undefined)
     if (nextTab === 'wizard' || nextTab === 'logs') setCreateOpen(false)
     setCreateManifest('')
   }
@@ -557,14 +570,14 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
       <div className="pb-wh-drawer-head">
         <div className="pb-wh-drawer-title-group">
           <${Webhook} size=${18} aria-hidden="true" />
-          <h3>Patchbay 트리거 & Webhook 허브</h3>
+          <h3>신호 연결</h3>
           <span className="pb-wh-drawer-sub">
-            웹훅 ${WEBHOOK_PROTOCOLS.length}종과 개발·시스템·장치 신호 ${SIGNAL_TRIGGER_TRANSPORTS.length}종을 Keeper나 그룹에 연결하세요.
+            Webhook ${WEBHOOK_PROTOCOLS.length}종과 개발·시스템·기기 신호 ${SIGNAL_TRIGGER_TRANSPORTS.length}종을 패치에 연결합니다.
           </span>
         </div>
         <div className="pb-wh-drawer-head-actions">
           <a className="pb-btn pb-btn--sm pb-btn--quiet" href="#/keepers?view=connectors">
-            수발신 로그 보기
+            타임라인 열기
           </a>
           <button
             type="button"
@@ -601,7 +614,7 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
           onClick=${() => switchDrawerTab('wizard')}
         >
           <${Sparkles} size=${14} aria-hidden="true" />
-          <span>빠른 연결 마법사 (3단계 · 자동 배선)</span>
+          <span>빠른 연결</span>
         </button>
         <button
           type="button"
@@ -613,7 +626,7 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
           onClick=${() => switchDrawerTab('webhooks')}
         >
           <${Webhook} size=${14} aria-hidden="true" />
-          <span>HTTP Webhook 관리 (9종)</span>
+          <span>Webhook</span>
         </button>
         <button
           type="button"
@@ -630,7 +643,7 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
           }}
         >
           <${Radio} size=${14} aria-hidden="true" />
-          <span>개발 · 장치 신호 (${SIGNAL_TRIGGER_TRANSPORTS.length}종)</span>
+          <span>기기·시스템</span>
         </button>
         <button
           type="button"
@@ -642,23 +655,24 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
           onClick=${() => switchDrawerTab('logs')}
         >
           <${Activity} size=${14} aria-hidden="true" />
-          <span>실시간 수발신 로그</span>
+          <span>수발신 기록</span>
         </button>
       </div>
 
       ${drawerTab === 'wizard' && html`
-        <div className="pb-wh-drawer-body">
+        <div key=${tabSyncKey} className="pb-wh-drawer-body">
           ${props.error !== null && html`
             <div className="ap-error" role="alert">목록을 불러오지 못했습니다: ${props.error}</div>
           `}
           <${PatchbayTriggerWizard}
             declarations=${declarations}
             loading=${props.loading}
-            preferredInstallationId=${selectedInstallationId}
+            preferredInstallationId=${wizardInstallation}
+            initialChoiceId=${wizardChoice}
             preferredKeeper=${props.preferredKeeper ?? null}
             keepers=${props.keepers ?? []}
             groups=${props.groups ?? []}
-            activePatchName=${props.activePatchName ?? null}
+            wirePatch=${props.wirePatch}
             onSelectInstallation=${onSelectInstallation}
             onRefreshAll=${() => {
               onRefreshAll()
@@ -721,7 +735,7 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
                 onClick=${() => {
                   setCreateOpen(false)
                   setCreateManifest('')
-                  onSelectInstallation(decl.installationId)
+                  chooseInstallation(decl.installationId)
                 }}
               >
                 <span className="pb-wh-tab-dot" data-tone=${tone} aria-hidden="true"></span>
@@ -859,7 +873,7 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
                     <button
                       type="button"
                       className="btn-primary"
-                      onClick=${() => onSelectInstallation(firstDynamicDecl.installationId)}
+                      onClick=${() => chooseInstallation(firstDynamicDecl.installationId)}
                     >${firstDynamicDecl.installationId} 모듈로 전환</button>
                   `
                 : html`

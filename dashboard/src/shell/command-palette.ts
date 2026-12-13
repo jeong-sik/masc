@@ -6,7 +6,7 @@
  */
 
 import { html } from '../lib/html'
-import { HOST_STORAGE_PATH, patchbayPath, ROUTE } from '../routes/paths'
+import { HOST_STORAGE_PATH, patchbayPath, patchbayTriggersPath, ROUTE } from '../routes/paths'
 import { SETTINGS_CATEGORY_COPY, resolveCopy, type SettingsCategoryKey } from '../lib/copy'
 import { isDismissEscape, isImeComposing, isUnmodifiedKeyDown } from '../lib/keyboard'
 import {
@@ -25,6 +25,7 @@ import {
   bootstrapAuthSession,
   canAccessAdmin,
   canAccessMemberWorkspace,
+  canManageWorkspaceContent,
   type AuthSession,
 } from '../core/auth'
 import { startObserverStream } from '../core/observer'
@@ -139,6 +140,16 @@ export function buildPaletteCommands(session: AuthSession, mobile = false): read
     destination: KEEPER_TIMELINE.path,
     locked: adminLocked,
     run: () => navigate(KEEPER_TIMELINE.path),
+  })
+  cmds.push({
+    id: 'route:patchbay-trigger-setup',
+    label: 'Webhook·기기 연결',
+    category: 'Lanes',
+    keywords: ['webhook', 'trigger', 'signal', '연결 추가', '웹훅', '트리거', '신호', '기기', '패치베이'],
+    group: 'Route',
+    destination: patchbayTriggersPath(),
+    locked: !canManageWorkspaceContent(session),
+    run: () => navigate(patchbayTriggersPath()),
   })
   for (const [section, keywords] of settingShortcuts) {
     const path = `${ROUTE.settings}?section=${section}`

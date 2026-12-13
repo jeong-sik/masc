@@ -1,0 +1,110 @@
+.cs-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-modal);
+  display: grid;
+  place-items: center;
+  background: rgb(10 17 28 / 42%);
+}
+.cs-panel {
+  --cs-pad: clamp(14px, 3vw, 24px);
+  --identity-mark-size: 19px;
+  width: min(46rem, calc(100% - 32px));
+  height: min(46rem, calc(100dvh - 64px));
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--bg-1);
+  color: var(--fg-1);
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-3);
+  font-size: var(--fs-14);
+  line-height: 1.5;
+}
+.cs-panel :is(h2, h3, p) { margin: 0; }
+.cs-panel :is(button, input, select) { font: inherit; color: inherit; }
+.cs-panel :is(a, button, select) { cursor: pointer; text-decoration: none; }
+.cs-panel :is(a, button, select):focus-visible, .cs-search:focus-within {
+  outline: 2px solid var(--info-fg);
+  outline-offset: 1px;
+}
+.cs-panel svg { flex: none; }
+.cs-header { padding: var(--sp-3) var(--cs-pad); border-bottom: 1px solid var(--line-1); }
+.cs-title, .cs-search, .cs-groups, .cs-item, .cs-section h3, .cs-keeper, .cs-keeper :is(a, button), .cs-empty {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+.cs-title { justify-content: space-between; }
+.cs-title h2 { font-size: var(--fs-20); font-weight: 650; }
+.cs-title button, .cs-groups button, .cs-empty button {
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-md);
+  min-height: 34px;
+  padding-inline: 10px;
+  color: var(--fg-2);
+}
+.cs-title button { display: grid; place-items: center; }
+.cs-search {
+  padding-inline: 12px;
+  min-height: 42px;
+  margin-block: 12px;
+  color: var(--fg-2);
+  background: var(--input-bg);
+  border: 1px solid var(--input-border);
+  border-radius: var(--radius-md);
+}
+.cs-search input { width: 100%; min-width: 0; border: 0; outline: none; color: var(--fg-1); background: transparent; }
+.cs-search input:focus-visible { box-shadow: none; background: transparent; }
+.cs-groups { gap: var(--sp-1); flex-wrap: wrap; font-size: var(--fs-13); font-weight: 550; }
+.cs-panel button:enabled:hover { background: var(--bg-2); }
+.cs-groups button[aria-pressed=true], .cs-groups button[aria-pressed=true]:hover {
+  color: var(--info-fg);
+  background: var(--info-soft);
+}
+.cs-results { padding: 16px var(--cs-pad) var(--cs-pad); overflow: auto; overscroll-behavior: contain; }
+.cs-section + .cs-section { margin-top: 24px; }
+.cs-section h3 { font-size: var(--fs-14); font-weight: 650; }
+.cs-section h3 svg, .cs-empty button { color: var(--info-fg); }
+.cs-section small { color: var(--fg-2); font-size: var(--fs-12); font-weight: 450; }
+.cs-section p { color: var(--fg-2); font-size: var(--fs-13); margin: 3px 0 10px; }
+.cs-grid { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: var(--sp-2); }
+.cs-chat { grid-template-columns: repeat(4, minmax(0,1fr)); }
+.cs-item, .cs-keeper select, .cs-keeper :is(button, a) {
+  padding: 10px 12px;
+  color: var(--fg-1);
+  border: 1px solid var(--line-1);
+  background: var(--bg-1);
+  border-radius: var(--radius-lg);
+  font-size: var(--fs-13);
+  min-height: 44px;
+}
+.cs-item { justify-content: space-between; overflow-wrap: anywhere; }
+.cs-item strong { font-weight: 590; }
+.cs-item > svg { color: var(--fg-3); }
+.cs-item small { display: block; margin-top: 2px; }
+.cs-item:hover { background: var(--info-soft); border-color: var(--info-border); }
+.cs-chat .cs-item { justify-content: flex-start; }
+.cs-keeper select { flex: 1; min-width: 0; }
+.cs-keeper a { color: var(--info-fg); background: var(--info-soft); border-color: var(--info-border); }
+.cs-keeper button:disabled { opacity: .6; cursor: default; }
+.cs-empty { flex-direction: column; padding-top: 24px; color: var(--fg-2); }
+@media (max-width: 36rem) {
+  .cs-overlay { align-items: end; }
+  .cs-panel { width: 100%; height: 94dvh; border-radius: var(--radius-xl) var(--radius-xl) 0 0; }
+  .cs-groups { gap: 0; font-size: var(--fs-12); justify-content: space-between; }
+  .cs-groups button { padding-inline: 5px; min-height: 36px; }
+  .cs-grid { grid-template-columns: 1fr; }
+  .cs-chat { grid-template-columns: repeat(2, minmax(0,1fr)); }
+  .cs-search input { font-size: 16px; }
+  .cs-results { padding-bottom: calc(var(--cs-pad) + env(safe-area-inset-bottom)); }
+}
+@media (max-height: 28rem) {
+  .cs-panel { height: 100dvh; border-radius: 0; }
+  .cs-header { padding-block: 6px; }
+  .cs-search { margin-block: 6px; }
+}

@@ -1,27 +1,17 @@
 /**
- * 3-step guided Trigger & Webhook Setup Wizard inside Patchbay (`#/lanes?view=patchbay`).
+ * Guided Patchbay connections. Selecting a catalog entry only prepares a local
+ * form. Saving the declaration, provisioning a key and wiring a patch have
+ * independent outcomes. A test signal is a separate, explicit operation.
  *
- * Designed so a real human can go from 0 to a live, keyed, auto-wired Patchbay
- * trigger in 3 steps without hand-editing TOML, bouncing across tabs, or
- * manually dragging cables:
- *   1. Pick any of the 31 real triggers (9 HTTP Webhook protocols + 22 Signal
- *      Triggers) with instant search and category filters.
- *   2. Pick a target Keeper/Group (or "wire later") + 1 minimal input + auto key.
- *   3. One click atomically creates/updates the declaration with the binding,
- *      provisions the signing key against the fresh `sourceRevision`, auto-wires
- *      the real Patchbay cable via live `onWireCable`, and unlocks an immediate
- *      `⚡ 테스트 신호 보내기` test button + copyable setup guide.
- *
- * Security hygiene: generated/pasted signing keys and local bridge tokens stay
- * strictly in ephemeral component memory, default to placeholders in displayed
- * shell commands until the user explicitly opts in, and are cleared on reset,
- * drawer close, `pagehide`, `sessionEpoch` change, or unmount.
+ * Signing keys and local bridge tokens stay in component memory. Displayed
+ * commands use placeholders until the operator opts in.
  */
 
 import { html } from '../../lib/html'
 import {
   useCallback,
   useEffect,
+  useEffectEvent,
   useMemo,
   useRef,
   useState,
@@ -151,7 +141,7 @@ const HTTP_WEBHOOK_WIZARD_CHOICES: readonly WizardTriggerChoice[] = [
     popular: true,
     label: 'GitHub · Gitea · Forgejo',
     shortLabel: 'GitHub',
-    summary: 'GitHub의 PR 열림·코멘트·Push·Issue·CI 이벤트를 Patchbay에 연결합니다.',
+    summary: 'PR, 댓글, 푸시, 이슈, CI 이벤트를 패치에 연결합니다.',
     keywords: ['github', 'gitea', 'forgejo', 'bitbucket', 'pr', 'push', 'issue', 'webhook', '깃헙'],
     defaultDirection: 'inbound',
     bidirectional: true,
@@ -209,7 +199,7 @@ const HTTP_WEBHOOK_WIZARD_CHOICES: readonly WizardTriggerChoice[] = [
     popular: true,
     label: 'GitLab · n8n · Zapier · Grafana',
     shortLabel: 'Bearer/Token',
-    summary: 'Bearer / X-Gitlab-Token / X-Api-Key 헤더를 쓰는 거의 모든 자동화·모니터링 도구와 즉시 연결합니다.',
+    summary: 'Bearer, X-Gitlab-Token, X-Api-Key를 사용하는 자동화·모니터링 도구의 이벤트를 받습니다.',
     keywords: ['gitlab', 'n8n', 'zapier', 'make', 'grafana', 'alertmanager', 'bearer', 'token', '토큰'],
     defaultDirection: 'inbound',
     bidirectional: true,
@@ -285,7 +275,7 @@ const HTTP_WEBHOOK_WIZARD_CHOICES: readonly WizardTriggerChoice[] = [
     popular: false,
     label: 'Standard Webhooks 1.0 (Svix · Clerk · OpenAI)',
     shortLabel: 'Standard',
-    summary: 'Standard Webhooks 1.0(webhook-id/timestamp/signature) 규격 서비스와 타임스탬프 검증까지 완벽 연동합니다.',
+    summary: '표준 Webhook의 ID, 시각과 서명을 확인해 이벤트를 받습니다.',
     keywords: ['standard', 'svix', 'clerk', 'resend', 'openai', 'whsec'],
     defaultDirection: 'inbound',
     bidirectional: true,
@@ -461,6 +451,12 @@ export function filterWizardTriggers(
         ? WIZARD_TRIGGER_CHOICES.filter((c) => c.popular)
         : WIZARD_TRIGGER_CHOICES.filter((c) => c.category === category)
   if (tokens.length === 0) return pool
+  // A category such as 오디오/MIDI can match several related devices.
+  // Prefer names that match the search and retain catalog order within a group.
+  const nameMatches = (choice: WizardTriggerChoice) => {
+    const name = `${choice.label} ${choice.shortLabel}`.toLowerCase()
+    return tokens.every(token => name.includes(token))
+  }
   return pool.filter((choice) => {
     const haystack = [
       choice.label,
@@ -468,13 +464,15 @@ export function filterWizardTriggers(
       choice.summary,
       choice.category,
       choice.defaultProtocol,
+      choice.source === 'webhook' ? '웹훅 Webhook' : '기기 시스템 컴퓨터 신호 브리지',
+      choice.bidirectional ? '수신 발신' : choice.defaultDirection === 'outbound' ? '발신' : '수신',
       choice.signalKind ?? '',
       ...choice.keywords,
     ]
       .join(' ')
       .toLowerCase()
     return tokens.every((tok) => haystack.includes(tok))
-  })
+  }).sort((a, b) => Number(nameMatches(b)) - Number(nameMatches(a)))
 }
 
 export type WizardWireOutcome =
@@ -508,14 +506,39 @@ export interface WizardGroupOption {
   readonly name: string
 }
 
+export type WizardPatchTarget =
+  | { readonly kind: 'loading' | 'unavailable' }
+  | { readonly kind: 'create'; readonly id: string }
+  | { readonly kind: 'saved' | 'draft'; readonly id: string; readonly name: string; readonly enabled: boolean }
+
+function wiringLabel(patch: WizardPatchTarget): string {
+  switch (patch.kind) {
+    case 'loading': return '패치 목록 확인 중…'
+    case 'unavailable': return '패치 확인 불가 · 나중에 직접 연결할 수 있습니다'
+    case 'create': return `새 패치 ${patch.id} 생성 및 활성화`
+    case 'saved':
+    case 'draft': {
+      const title = patch.name && patch.name !== patch.id ? `${patch.name} (${patch.id})` : patch.id
+      return `${patch.kind === 'draft' ? '초안' : '패치'} ${title}${patch.enabled ? '' : ' · 꺼짐'}`
+    }
+  }
+}
+
+function sameWiringTarget(a?: WizardPatchTarget, b?: WizardPatchTarget): boolean {
+  if (a === undefined || b === undefined) return a === b
+  return a.kind === b.kind && 'id' in a && 'id' in b && a.id === b.id
+    && (!('enabled' in a) || ('enabled' in b && a.enabled === b.enabled))
+}
+
 export interface PatchbayTriggerWizardProps {
   readonly declarations: readonly WebhookDeclarationInventory[]
   readonly loading?: boolean
   readonly preferredInstallationId?: string | null
+  readonly initialChoiceId?: string
   readonly preferredKeeper?: string | null
   readonly keepers: readonly string[]
   readonly groups: readonly WizardGroupOption[]
-  readonly activePatchName: string | null
+  readonly wirePatch?: WizardPatchTarget
   readonly onSelectInstallation: (installationId: string) => void
   readonly onRefreshAll: () => void
   readonly onWireCable?: (fromJack: string, toJack: string) => Promise<WizardWireOutcome>
@@ -528,7 +551,11 @@ export interface PatchbayTriggerWizardProps {
 type TargetSelection =
   | { readonly kind: 'none' }
   | { readonly kind: 'keeper'; readonly name: string }
-  | { readonly kind: 'group'; readonly id: string; readonly name: string }
+  | { readonly kind: 'group'; readonly id: string }
+
+function groupLabel(group: WizardGroupOption): string {
+  return group.name && group.name !== group.id ? `${group.name} (${group.id})` : group.id
+}
 
 type GroupInPort = 'dispatch_one' | 'broadcast'
 type OutboundSourceEvent = 'turn_closed' | 'task_submitted' | 'all'
@@ -610,6 +637,35 @@ function uniquePort(base: string, existing: ReadonlySet<string>): string {
   return `${base}_${n}`
 }
 
+// An ambiguous match must not silently attach to the first installation
+// returned by the server. Never assume a private or disabled module is shared.
+function suggestedInstallation(
+  candidates: readonly WebhookDeclarationInventory[],
+  choice: WizardTriggerChoice,
+  preferred?: string | null,
+): WebhookDeclarationInventory | undefined {
+  const shared = candidates.filter(d => d.bindings.every(b => b.identity.kind === 'installation'))
+  if (preferred) return shared.find(d => d.installationId === preferred)
+  const ready = shared.filter(d => d.enabled && d.operatorAuthority)
+  const packageId = choice.source === 'signal' ? 'signal-triggers' : 'webhook'
+  const matches = ready.filter(d => d.packageId === packageId)
+  const only = matches.length === 1 ? matches[0] : ready.length === 1 ? ready[0] : undefined
+  // The Signal Hub recovers a device's transport from its canonical port.
+  // Without an explicit installation, offer a separate module instead of
+  // routing a new device down another binding's cable.
+  if (choice.source === 'signal' && only?.bindings.some(b => b.direction === 'inbound' && b.port === choice.defaultPort)) {
+    return undefined
+  }
+  return only
+}
+
+function unavailableInstallationNotice(candidates: readonly WebhookDeclarationInventory[], requestedId: string): string {
+  const isPrivate = candidates.find(d => d.installationId === requestedId)?.bindings.some(b => b.identity.kind === 'keeper')
+  return isPrivate
+    ? `요청한 모듈(${requestedId})은 Keeper 전용입니다. 새 모듈을 선택했습니다.`
+    : `연결 가능한 목록에서 요청한 모듈(${requestedId})을 찾을 수 없습니다. 새 모듈을 선택했습니다.`
+}
+
 function defaultTargetFromProps(
   keepers: readonly string[],
   groups: readonly WizardGroupOption[],
@@ -618,8 +674,9 @@ function defaultTargetFromProps(
   if (preferredKeeper) {
     return { kind: 'keeper', name: preferredKeeper }
   }
+  if (keepers.length + groups.length !== 1) return { kind: 'none' }
   if (keepers.length > 0) return { kind: 'keeper', name: keepers[0]! }
-  if (groups.length > 0) return { kind: 'group', id: groups[0]!.id, name: groups[0]!.name }
+  if (groups.length > 0) return { kind: 'group', id: groups[0]!.id }
   return { kind: 'none' }
 }
 
@@ -676,15 +733,11 @@ async function copyText(label: string, text: string): Promise<void> {
 }
 
 export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
-  const { declarations, keepers, groups, activePatchName, onOpenAdvancedTab } = props
+  const { declarations, keepers, groups, wirePatch, onOpenAdvancedTab } = props
 
   // Always invoke the latest parent callbacks across multi-step awaits.
-  const onWireCableRef = useRef(props.onWireCable)
-  onWireCableRef.current = props.onWireCable
-  const onSaveDraftPatchRef = useRef(props.onSaveDraftPatch)
-  onSaveDraftPatchRef.current = props.onSaveDraftPatch
-  const onActivatePatchRef = useRef(props.onActivatePatch)
-  onActivatePatchRef.current = props.onActivatePatch
+  const wireRef = useRef(props)
+  wireRef.current = props
   const onSelectInstallationRef = useRef(props.onSelectInstallation)
   onSelectInstallationRef.current = props.onSelectInstallation
   const onRefreshAllRef = useRef(props.onRefreshAll)
@@ -709,8 +762,6 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
   const [protocol, setProtocol] = useState<WebhookProtocol>('masc_v1')
   const [target, setTarget] = useState<TargetSelection>(() => defaultTargetFromProps(keepers, groups, props.preferredKeeper))
   const [userPickedTarget, setUserPickedTarget] = useState(false)
-  const targetUnavailable = (target.kind === 'keeper' && !keepers.includes(target.name))
-    || (target.kind === 'group' && !groups.some((group) => group.id === target.id))
   const [targetQuery, setTargetQuery] = useState('')
   const [groupInPort, setGroupInPort] = useState<GroupInPort>('dispatch_one')
   const [outboundEvent, setOutboundEvent] = useState<OutboundSourceEvent>('turn_closed')
@@ -721,8 +772,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
   const [showSecret, setShowSecret] = useState(false)
   const [advancedOpen, setAdvancedOpen] = useState(false)
   const [targetInstallId, setTargetInstallId] = useState<string>(CREATE_NEW_INSTALLATION)
-  const [userPickedInstall, setUserPickedInstall] = useState(false)
-  const [awaitingInitialDecls, setAwaitingInitialDecls] = useState(false)
+  const [pendingInstallation, setPendingInstallation] = useState<{ requestedId: string | null } | null>(null)
   const [installReconcileNotice, setInstallReconcileNotice] = useState<string | null>(null)
   const [bindingId, setBindingId] = useState('')
   const [portName, setPortName] = useState('')
@@ -857,16 +907,14 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
     setRemoteReceipt(null)
     clearTransientFields()
     setSelectedChoice(null)
-    setUserPickedInstall(false)
-    setAwaitingInitialDecls(false)
     setSearchQuery('')
     setTargetQuery('')
     setSignalArg('')
     setAdvancedOpen(false)
     setUserPickedTarget(false)
-    lastAppliedPreferredKeeperRef.current =
-      props.preferredKeeper ?? null
+    lastAppliedPreferredKeeperRef.current = props.preferredKeeper ?? null
     setTarget(defaultTargetFromProps(keepers, groups, props.preferredKeeper))
+    setPendingInstallation(null)
     setInstallReconcileNotice(null)
     setFormError(null)
     setCompletion(null)
@@ -887,7 +935,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
     }
     // A roster refresh can fill an empty default. Keep explicit selections,
     // including "connect later", until the operator picks another target.
-    if (!userPickedTarget && target.kind === 'none' && (keepers.length || groups.length)) {
+    if (!userPickedTarget && target.kind === 'none' && keepers.length + groups.length === 1) {
       setTarget(defaultTargetFromProps(keepers, groups, preferred))
     }
   }, [props.preferredKeeper, keepers, groups, userPickedTarget, target.kind])
@@ -1256,67 +1304,33 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
   useEffect(() => {
     if (step !== 2 || selectedChoice === null || busyStage !== null) return
     if (targetInstallId === CREATE_NEW_INSTALLATION) {
-      if (awaitingInitialDecls && !userPickedInstall) {
-        if (dynamicDecls.length > 0) {
-          const preferredPkg = selectedChoice.source === 'signal' ? 'signal-triggers' : 'webhook'
-          const eligible = dynamicDecls.filter((d) => d.bindings.length === 0 || d.bindings[0]!.identity.kind === 'installation')
-          const explicit = props.preferredInstallationId
-            ? eligible.find((d) => d.installationId === props.preferredInstallationId)
-            : undefined
-          const score = (d: WebhookDeclarationInventory) =>
-            (d.packageId === preferredPkg ? 4 : 0) + (d.enabled ? 2 : 0) + (d.operatorAuthority ? 1 : 0)
-          const best = explicit ?? eligible.slice().sort((a, b) => score(b) - score(a))[0]
-          setAwaitingInitialDecls(false)
-          if (best !== undefined) {
-            setTargetInstallId(best.installationId)
-            setInstallReconcileNotice(null)
-            const existingIds = new Set(best.bindings.map((b) => b.id))
-            const existingOutPorts = new Set(
-              best.bindings.filter((b) => b.direction === 'outbound').map((b) => b.port),
-            )
-            setBindingId((cur) => (cur === '' || existingIds.has(cur) ? uniqueId(cur || selectedChoice.defaultBindingId, existingIds) : cur))
-            if (direction === 'outbound') {
-              setPortName((cur) => (cur === '' || existingOutPorts.has(cur) ? uniquePort(cur || selectedChoice.defaultPort, existingOutPorts) : cur))
-            }
-            setIdentityKind('installation')
-          }
-        } else if (!props.loading) {
-          setAwaitingInitialDecls(false)
+      if (pendingInstallation && !props.loading) {
+        setPendingInstallation(null)
+        const { requestedId } = pendingInstallation
+        const best = suggestedInstallation(dynamicDecls, selectedChoice, requestedId)
+        if (best !== undefined) {
+          setTargetInstallId(best.installationId)
+          setInstallReconcileNotice(null)
+          const existingIds = new Set(best.bindings.map((b) => b.id))
+          const existingPorts = new Set(best.bindings.filter(b => b.direction === direction).map(b => b.port))
+          setBindingId((cur) => (cur === '' || existingIds.has(cur) ? uniqueId(cur || selectedChoice.defaultBindingId, existingIds) : cur))
+          setPortName(cur => selectedChoice.source === 'signal'
+            ? selectedChoice.defaultPort : uniquePort(cur || selectedChoice.defaultPort, existingPorts))
+          setIdentityKind('installation')
+        } else if (requestedId) {
+          setInstallReconcileNotice(unavailableInstallationNotice(dynamicDecls, requestedId))
         }
       }
       return
     }
     if (!dynamicDecls.some((d) => d.installationId === targetInstallId)) {
-      setAwaitingInitialDecls(false)
-      setUserPickedInstall(true)
+      setPendingInstallation(null)
       setTargetInstallId(CREATE_NEW_INSTALLATION)
       setIdentityKind('installation')
       setIdentityKeeper(keepers[0] ?? '')
       setInstallReconcileNotice('선택했던 설치 모듈이 목록에서 사라져 새 모듈 자동 생성으로 전환했습니다.')
     }
-  }, [step, selectedChoice, busyStage, targetInstallId, awaitingInitialDecls, userPickedInstall, props.loading, dynamicDecls, props.preferredInstallationId, direction, keepers])
-
-  /**
-   * Prefer an installation-owned (or empty) dynamic module that is already
-   * enabled with operator_authority so we never silently target another
-   * Keeper's private declaration.
-   */
-  const pickBestInstallForChoice = (choice: WizardTriggerChoice): string => {
-    const preferredPkg = choice.source === 'signal' ? 'signal-triggers' : 'webhook'
-    const isOperatorOwned = (d: WebhookDeclarationInventory) =>
-      d.bindings.length === 0 || d.bindings[0]!.identity.kind === 'installation'
-    const eligible = dynamicDecls.filter(isOperatorOwned)
-    if (props.preferredInstallationId) {
-      const explicit = eligible.find((d) => d.installationId === props.preferredInstallationId)
-      if (explicit !== undefined) return explicit.installationId
-    }
-    const score = (d: WebhookDeclarationInventory) =>
-      (d.packageId === preferredPkg ? 4 : 0)
-      + (d.enabled ? 2 : 0)
-      + (d.operatorAuthority ? 1 : 0)
-    const best = eligible.slice().sort((a, b) => score(b) - score(a))[0]
-    return best !== undefined ? best.installationId : CREATE_NEW_INSTALLATION
-  }
+  }, [step, selectedChoice, busyStage, targetInstallId, pendingInstallation, props.loading, dynamicDecls, direction, keepers])
 
   const computeDefaultsForChoiceAndDirection = (
     choice: WizardTriggerChoice,
@@ -1327,9 +1341,9 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
     const protoInfo = WEBHOOK_PROTOCOL_INFO[proto]
     const decl = dynamicDecls.find((d) => d.installationId === installId) ?? null
     const existingIds = new Set((decl?.bindings ?? []).map((b) => b.id))
-    const existingOutPorts = new Set(
-      (decl?.bindings ?? []).filter((b) => b.direction === 'outbound').map((b) => b.port),
-    )
+    // A Webhook can use a fresh port. Device bindings need the canonical
+    // port even if their binding ID is given a unique suffix.
+    const existingPorts = new Set((decl?.bindings ?? []).filter(b => b.direction === dir).map(b => b.port))
 
     const baseId = choice.source === 'signal'
       ? choice.defaultBindingId
@@ -1346,7 +1360,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
         : protoInfo.suggestedInboundPort
 
     const nextBindingId = uniqueId(baseId, existingIds)
-    const nextPortName = dir === 'outbound' ? uniquePort(basePort, existingOutPorts) : basePort
+    const nextPortName = choice.source === 'signal' ? basePort : uniquePort(basePort, existingPorts)
     const nextTolerance = protoInfo.toleranceMode === 'required' || protoInfo.toleranceMode === 'optional'
       ? String(DEFAULT_STANDARD_TOLERANCE_SECONDS)
       : ''
@@ -1368,29 +1382,36 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
     choice: WizardTriggerChoice,
     dir: 'inbound' | 'outbound',
     installId: string,
-    resetDestination = false,
+    change: 'trigger' | 'installation' | 'direction',
   ) => {
     const defaults = computeDefaultsForChoiceAndDirection(choice, dir, installId)
     setDirection(dir)
     setProtocol(defaults.proto)
     setBindingId(defaults.bindingId)
     setPortName(defaults.portName)
-    if (resetDestination || dir === 'inbound') setDestination('')
+    if (change === 'trigger' || dir === 'inbound') setDestination('')
     setShowSecret(false)
     setToleranceText(defaults.toleranceText)
+    // Ownership belongs to the installation, independently of the direction.
+    if (change === 'direction') return
     setIdentityKind(defaults.identityKind)
     setIdentityKeeper(defaults.identityKeeper)
   }
 
   const handleChooseTrigger = (choice: WizardTriggerChoice) => {
     if (submitInFlightRef.current || busyStage !== null) return
-    const installId = pickBestInstallForChoice(choice)
+    const requestedId = props.preferredInstallationId || null
+    // After a save the previous inventory can still show the device port as free.
+    const pending = props.loading && (declarations.length === 0 || (choice.source === 'signal' && !requestedId))
+    const suggested = pending ? undefined : suggestedInstallation(dynamicDecls, choice, requestedId)
+    const installId = suggested?.installationId ?? CREATE_NEW_INSTALLATION
     setSelectedChoice(choice)
     setTargetInstallId(installId)
-    setUserPickedInstall(false)
-    setAwaitingInitialDecls(Boolean(props.loading && declarations.length === 0))
-    setInstallReconcileNotice(null)
-    applyDefaultsForChoiceAndDirection(choice, choice.defaultDirection, installId, true)
+    setPendingInstallation(pending ? { requestedId } : null)
+    setInstallReconcileNotice(!pending && requestedId && !suggested
+      ? unavailableInstallationNotice(dynamicDecls, requestedId)
+      : null)
+    applyDefaultsForChoiceAndDirection(choice, choice.defaultDirection, installId, 'trigger')
     setSignalArg(choice.argDefault ?? '')
     setEphemeralSecret(generateWebhookKey(choice.defaultProtocol))
     setEphemeralBridgeToken(
@@ -1418,6 +1439,16 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
     setCompletion(null)
     setStep(2)
   }
+
+  // Resolve only catalog identifiers. Going back to the picker or updating the
+  // inventory must not re-select the trigger or replace edits in an open form.
+  const openInitialChoice = useEffectEvent((id: string) => {
+    const choice = WIZARD_TRIGGER_CHOICES.find(c => c.id === id)
+    if (step === 1 && choice) handleChooseTrigger(choice)
+  })
+  useEffect(() => {
+    if (props.initialChoiceId) openInitialChoice(props.initialChoiceId)
+  }, [props.initialChoiceId])
 
   const handleResetToStep1 = () => {
     if (bindingWriteInFlight()) return
@@ -1467,8 +1498,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
     setPatchActionError(null)
     clearTransientFields()
     setSelectedChoice(null)
-    setUserPickedInstall(false)
-    setAwaitingInitialDecls(false)
+    setPendingInstallation(null)
     setTargetQuery('')
     setInstallReconcileNotice(null)
     setFormError(null)
@@ -1508,6 +1538,13 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
       })
     : null
 
+  const selectedGroup = target.kind === 'group' ? groups.find(g => g.id === target.id) : undefined
+  const missingTarget = (target.kind === 'keeper' && !keepers.includes(target.name))
+    || (target.kind === 'group' && !selectedGroup)
+  const pendingPatch = target.kind !== 'none' && (wirePatch?.kind === 'loading' || wirePatch?.kind === 'unavailable')
+  const sharedInput = direction === 'inbound'
+    && selectedDecl?.bindings.some(b => b.direction === 'inbound' && b.port === portName.trim())
+  const waitingForInventory = pendingInstallation !== null || Boolean(props.loading && declarations.length === 0)
   const runConnect = async (params: {
     readonly choice: WizardTriggerChoice
     readonly direction: 'inbound' | 'outbound'
@@ -1524,7 +1561,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
     readonly target: TargetSelection
     readonly fromStep1: boolean
   }) => {
-    if (targetUnavailable || submitInFlightRef.current || busyStage !== null || Boolean(props.loading && declarations.length === 0)) return
+    if (pendingPatch || missingTarget || submitInFlightRef.current || busyStage !== null || waitingForInventory) return
 
     let movedToStep2 = false
     const failWith = (message: string) => {
@@ -1807,8 +1844,14 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
       })
 
       let wireOutcome: WizardWireOutcome = { state: 'skipped', reason: '직접 연결 선택' }
-      const wireFn = onWireCableRef.current
-      if (resolvedJacks !== null && wireFn !== undefined) {
+      const current = wireRef.current
+      const wireFn = current.onWireCable
+      const recipient = params.target
+      const targetLost = (recipient.kind === 'keeper' && !current.keepers.includes(recipient.name))
+        || (recipient.kind === 'group' && !current.groups.some(g => g.id === recipient.id))
+      if (resolvedJacks && (targetLost || !sameWiringTarget(wirePatch, current.wirePatch))) {
+        wireOutcome = { state: 'skipped', reason: '저장 중 패치 또는 대상이 바뀌어 자동 연결을 건너뛰었습니다.' }
+      } else if (resolvedJacks !== null && wireFn !== undefined) {
         setBusyStage('4/4 Patchbay 케이블 자동 연결 중...')
         wireOutcome = await wireFn(resolvedJacks.fromJack, resolvedJacks.toJack)
         if (!stillActive()) return
@@ -1869,7 +1912,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
       setStep(3)
       pushShellToast(
         keyProvisioned
-          ? `${params.choice.shortLabel} 트리거(${draftCheck.value.webhookId}) 연결 완료!`
+          ? `${params.choice.shortLabel} 설정과 서명 키를 저장했습니다.`
           : '선언은 저장됐지만 서명 키 등록이 필요합니다. 아래 안내를 확인해 주세요.',
         keyProvisioned ? 'success' : 'info',
       )
@@ -1919,23 +1962,23 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
   }
 
   const handleQuickConnect = async (choice: WizardTriggerChoice) => {
-    if (targetUnavailable || submitInFlightRef.current || busyStage !== null || Boolean(props.loading && declarations.length === 0)) return
-    const installId = pickBestInstallForChoice(choice)
-    const targetDecl = dynamicDecls.find((d) => d.installationId === installId) ?? null
-    if (targetDecl !== null && (!targetDecl.enabled || !targetDecl.operatorAuthority)) {
-      // Never silently enable or escalate operator_authority on a disabled/unmarked
-      // declaration without showing Step 2's explicit warning banner first.
+    if (pendingPatch || missingTarget || submitInFlightRef.current || busyStage !== null || waitingForInventory) return
+    const requestedId = props.preferredInstallationId || null
+    const suggested = suggestedInstallation(dynamicDecls, choice, requestedId)
+    // An unresolved preference or a choice between modules requires the setup form.
+    if (props.loading || (!suggested && (requestedId || dynamicDecls.length > 0))
+      || (suggested && (!suggested.enabled || !suggested.operatorAuthority))) {
       handleChooseTrigger(choice)
       return
     }
+    const installId = suggested?.installationId ?? CREATE_NEW_INSTALLATION
     const dir = choice.defaultDirection
     const defaults = computeDefaultsForChoiceAndDirection(choice, dir, installId)
     const freshSecret = generateWebhookKey(defaults.proto)
 
     setSelectedChoice(choice)
     setTargetInstallId(installId)
-    setUserPickedInstall(false)
-    setAwaitingInitialDecls(false)
+    setPendingInstallation(null)
     setInstallReconcileNotice(null)
     setDirection(dir)
     setProtocol(defaults.proto)
@@ -2050,7 +2093,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
       || !isEpochCurrent(completion.createdEpoch)
       || patchActionInFlightRef.current
     ) return
-    const fn = mode === 'save_draft' ? onSaveDraftPatchRef.current : onActivatePatchRef.current
+    const fn = mode === 'save_draft' ? wireRef.current.onSaveDraftPatch : wireRef.current.onActivatePatch
     if (fn === undefined) return
     const actionTarget: WizardPatchActionTarget = {
       patchId: completion.wireOutcome.patchId,
@@ -2295,19 +2338,19 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
             <code className="mono">${params.rightSub}</code>
           </div>
         </div>
-        <div className="pb-wiz-wire-meta mono">
-          <span>${params.fromJack}</span>
-          <strong>→</strong>
-          <span>${params.toJack}</span>
-          ${params.patchLabel !== null && html`<small>(패치: ${params.patchLabel})</small>`}
+        <div className="pb-wiz-wire-meta">
+          ${params.patchLabel !== null && html`<span>${params.patchLabel}</span>`}
+          <details><summary>배선 주소</summary>
+            <code>${params.fromJack} → ${params.toJack}</code>
+          </details>
         </div>
       </div>
     `
   }
 
-  const targetNotice = targetUnavailable && html`
+  const targetNotice = missingTarget && html`
     <div className="ap-error" role="alert" data-testid="pb-wiz-target-unavailable">
-      선택한 대상(${target.kind === 'keeper' ? `@${target.name}` : target.kind === 'group' ? target.name || target.id : ''})이
+      선택한 대상(${target.kind === 'keeper' ? `@${target.name}` : target.kind === 'group' ? target.id : ''})이
       현재 목록에 없습니다. 대상이 나타날 때까지 기다리거나 다른 연결 대상을 선택하세요.
     </div>
   `
@@ -2316,15 +2359,15 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
     <ol className="pb-wiz-steps" aria-label="빠른 연결 단계">
       <li data-state=${step === 1 ? 'current' : 'done'} aria-current=${step === 1 ? 'step' : undefined}>
         <span className="pb-wiz-step-num">1</span>
-        <span>무엇으로 깨울까요?</span>
+        <span>신호 선택</span>
       </li>
       <li data-state=${step === 2 ? 'current' : step > 2 ? 'done' : 'todo'} aria-current=${step === 2 ? 'step' : undefined}>
         <span className="pb-wiz-step-num">2</span>
-        <span>누구에게 연결할까요?</span>
+        <span>대상 설정</span>
       </li>
       <li data-state=${step === 3 ? 'current' : 'todo'} aria-current=${step === 3 ? 'step' : undefined}>
         <span className="pb-wiz-step-num">3</span>
-        <span>연결 완료 · 즉시 테스트</span>
+        <span>결과 확인</span>
       </li>
     </ol>
   `
@@ -2378,7 +2421,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
         </div>
 
         ${targetNotice}
-        ${(targetUnavailable || keepers.length > 0 || groups.length > 0) && (() => {
+        ${(missingTarget || keepers.length > 0 || groups.length > 0) && (() => {
           const visibleKeepers = (() => {
             const top = keepers.slice(0, 8)
             if (target.kind === 'keeper' && keepers.includes(target.name) && !top.includes(target.name)) {
@@ -2433,10 +2476,10 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
                     disabled=${busyStage !== null}
                     onClick=${() => {
                       setUserPickedTarget(true)
-                      setTarget({ kind: 'group', id: g.id, name: g.name })
+                      setTarget({ kind: 'group', id: g.id })
                     }}
                   >
-                    그룹 · ${g.name || g.id}
+                    그룹 · ${groupLabel(g)}
                   </button>
                 `
               })}
@@ -2480,7 +2523,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
                   const quickTargetLabel = target.kind === 'keeper'
                     ? `@${target.name}`
                     : target.kind === 'group'
-                      ? (target.name || target.id)
+                      ? (selectedGroup ? groupLabel(selectedGroup) : target.id)
                       : '잭만 생성'
                   return html`
                     <div key=${choice.id} className="pb-wiz-card-shell">
@@ -2505,7 +2548,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
                             className="pb-btn pb-btn--sm pb-btn--primary pb-wiz-quick-btn"
                             data-testid=${`pb-wiz-quick-${choice.id}`}
                             aria-label=${`${choice.shortLabel} 바로 연결 (${quickTargetLabel})`}
-                            disabled=${targetUnavailable || busyStage !== null || Boolean(props.loading && declarations.length === 0)}
+                            disabled=${pendingPatch || missingTarget || busyStage !== null || waitingForInventory}
                             onClick=${() => void handleQuickConnect(choice)}
                           >
                             <${Zap} size=${13} aria-hidden="true" />
@@ -2529,6 +2572,19 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
     const protoInfo = WEBHOOK_PROTOCOL_INFO[protocol]
     const needsDestination = direction === 'outbound'
     const needsTolerance = direction === 'inbound' && (protoInfo.toleranceMode === 'required' || protoInfo.toleranceMode === 'optional')
+    const endpoint = target.kind === 'keeper' ? `@${target.name}`
+      : selectedGroup ? groupLabel(selectedGroup) : null
+    // Routing changes retain an explicitly requested installation.
+    // Keep edits to ownership, credentials or module fields on the new module.
+    const pendingId = pendingInstallation?.requestedId
+    const editDraft = (edit: (event: SyntheticEvent) => void) => (event: SyntheticEvent) => {
+      if (pendingId) {
+        setInstallReconcileNotice(`${pendingId} 확인 중 설정을 수정했습니다. 변경한 내용은 새 모듈에 유지됩니다.`)
+      }
+      setPendingInstallation(null)
+      edit(event)
+    }
+    const editRoute = (edit: () => void) => pendingId ? edit : editDraft(edit)
     const willAutoEscalate = selectedDecl !== null && (!selectedDecl.enabled || !selectedDecl.operatorAuthority)
 
     return html`
@@ -2553,6 +2609,36 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
             <span>${selectedChoice.summary}</span>
           </div>
         </div>
+
+        <label className="pb-wiz-field">
+          <span>저장할 모듈</span>
+          <select aria-label="저장할 모듈"
+            value=${pendingId ?? (selectedDecl !== null ? targetInstallId : CREATE_NEW_INSTALLATION)}
+            disabled=${busyStage !== null}
+            onChange=${editDraft(e => {
+              const nextId = (e.currentTarget as HTMLSelectElement).value
+              setTargetInstallId(nextId)
+              setInstallReconcileNotice(null)
+              applyDefaultsForChoiceAndDirection(selectedChoice, direction, nextId, 'installation')
+            })}
+          >
+            ${pendingId && !dynamicDecls.some(d => d.installationId === pendingId) && html`
+              <option value=${pendingId} disabled>${pendingId} 확인 중…</option>
+            `}
+            ${dynamicDecls.map((d) => html`
+              <option key=${d.installationId} value=${d.installationId}>
+                ${d.installationId} (${d.runId} · ${d.bindings.length}개 연결)
+              </option>
+            `)}
+            <option value=${CREATE_NEW_INSTALLATION}>
+              + 새 모듈 만들기 (${uniqueId(selectedChoice.source === 'signal' ? 'signal-hub' : 'webhook-hub', new Set(declarations.map((d) => d.installationId)))})
+            </option>
+          </select>
+        </label>
+
+        ${selectedChoice.source === 'signal' && html`
+          <span className="pb-wiz-hint">기기 신호를 받으려면 저장한 뒤 해당 컴퓨터에서 브리지를 실행하세요.</span>
+        `}
 
         ${installReconcileNotice !== null && html`
           <div className="pb-wiz-status-banner" data-tone="info" role="status">${installReconcileNotice}</div>
@@ -2579,12 +2665,10 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
               type="button"
               className="pb-btn pb-btn--sm pb-btn--primary"
               disabled=${busyStage !== null}
-              onClick=${() => {
-                setAwaitingInitialDecls(false)
-                setUserPickedInstall(true)
+              onClick=${editDraft(() => {
                 setTargetInstallId(CREATE_NEW_INSTALLATION)
-                applyDefaultsForChoiceAndDirection(selectedChoice, direction, CREATE_NEW_INSTALLATION)
-              }}
+                applyDefaultsForChoiceAndDirection(selectedChoice, direction, CREATE_NEW_INSTALLATION, 'installation')
+              })}
             >
               새 설치 모듈로 분리
             </button>
@@ -2603,9 +2687,9 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
                 data-active=${direction === 'inbound' ? 'true' : 'false'}
                 data-testid="pb-wiz-dir-inbound"
                 disabled=${busyStage !== null}
-                onClick=${() => applyDefaultsForChoiceAndDirection(selectedChoice, 'inbound', targetInstallId)}
+                onClick=${editRoute(() => applyDefaultsForChoiceAndDirection(selectedChoice, 'inbound', targetInstallId, 'direction'))}
               >
-                수신 (외부 → MASC 깨우기)
+                수신 · 외부 → MASC
               </button>
               <button
                 type="button"
@@ -2615,21 +2699,20 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
                 data-active=${direction === 'outbound' ? 'true' : 'false'}
                 data-testid="pb-wiz-dir-outbound"
                 disabled=${busyStage !== null}
-                onClick=${() => applyDefaultsForChoiceAndDirection(selectedChoice, 'outbound', targetInstallId)}
+                onClick=${editRoute(() => applyDefaultsForChoiceAndDirection(selectedChoice, 'outbound', targetInstallId, 'direction'))}
               >
-                발신 (MASC → 외부 알림 보내기)
+                발신 · MASC → 외부
               </button>
             </div>
           </div>
         `}
 
-        ${targetNotice}
         <div className="pb-wiz-section">
           <div className="pb-wiz-key-head">
             <span className="pb-wiz-label">
               ${direction === 'inbound'
-                ? '신호를 받을 Keeper나 그룹을 선택하세요 (Patchbay 케이블 자동 연결)'
-                : '누구의 완료 신호를 외부로 보낼까요? (Patchbay 케이블 자동 연결)'}
+                ? '신호를 받을 대상'
+                : '완료 신호를 보낼 대상'}
             </span>
             ${keepers.length + groups.length > 8 && html`
               <input
@@ -2676,10 +2759,10 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
                   data-active=${target.kind === 'none' ? 'true' : 'false'}
                   data-testid="pb-wiz-target-none"
                   disabled=${busyStage !== null}
-                  onClick=${() => {
+                  onClick=${editRoute(() => {
                     setUserPickedTarget(true)
                     setTarget({ kind: 'none' })
-                  }}
+                  })}
                 >
                   나중에 직접 연결
                 </button>
@@ -2695,10 +2778,10 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
                       data-active=${active ? 'true' : 'false'}
                       data-testid=${`pb-wiz-target-keeper-${k}`}
                       disabled=${busyStage !== null}
-                      onClick=${() => {
+                      onClick=${editRoute(() => {
                         setUserPickedTarget(true)
                         setTarget({ kind: 'keeper', name: k })
-                      }}
+                      })}
                     >
                       Keeper @${k}
                     </button>
@@ -2716,12 +2799,12 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
                       data-active=${active ? 'true' : 'false'}
                       data-testid=${`pb-wiz-target-group-${g.id}`}
                       disabled=${busyStage !== null}
-                      onClick=${() => {
+                      onClick=${editRoute(() => {
                         setUserPickedTarget(true)
-                        setTarget({ kind: 'group', id: g.id, name: g.name })
-                      }}
+                        setTarget({ kind: 'group', id: g.id })
+                      })}
                     >
-                      그룹 · ${g.name || g.id}
+                      그룹 · ${groupLabel(g)}
                     </button>
                   `
                 })}
@@ -2741,7 +2824,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
                 aria-pressed=${groupInPort === 'dispatch_one'}
                 data-active=${groupInPort === 'dispatch_one' ? 'true' : 'false'}
                 disabled=${busyStage !== null}
-                onClick=${() => setGroupInPort('dispatch_one')}
+                onClick=${editRoute(() => setGroupInPort('dispatch_one'))}
               >1명 배정 (dispatch_one)</button>
               <button
                 type="button"
@@ -2749,7 +2832,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
                 aria-pressed=${groupInPort === 'broadcast'}
                 data-active=${groupInPort === 'broadcast' ? 'true' : 'false'}
                 disabled=${busyStage !== null}
-                onClick=${() => setGroupInPort('broadcast')}
+                onClick=${editRoute(() => setGroupInPort('broadcast'))}
               >전원 깨우기 (broadcast)</button>
             </div>
           `}
@@ -2763,7 +2846,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
                 aria-pressed=${outboundEvent === 'turn_closed'}
                 data-active=${outboundEvent === 'turn_closed' ? 'true' : 'false'}
                 disabled=${busyStage !== null}
-                onClick=${() => setOutboundEvent('turn_closed')}
+                onClick=${editRoute(() => setOutboundEvent('turn_closed'))}
               >턴 완료 시</button>
               <button
                 type="button"
@@ -2771,7 +2854,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
                 aria-pressed=${outboundEvent === 'task_submitted'}
                 data-active=${outboundEvent === 'task_submitted' ? 'true' : 'false'}
                 disabled=${busyStage !== null}
-                onClick=${() => setOutboundEvent('task_submitted')}
+                onClick=${editRoute(() => setOutboundEvent('task_submitted'))}
               >작업 제출 시</button>
               <button
                 type="button"
@@ -2779,17 +2862,22 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
                 aria-pressed=${outboundEvent === 'all'}
                 data-active=${outboundEvent === 'all' ? 'true' : 'false'}
                 disabled=${busyStage !== null}
-                onClick=${() => setOutboundEvent('all')}
+                onClick=${editRoute(() => setOutboundEvent('all'))}
               >모든 이벤트</button>
             </div>
           `}
 
-          ${plannedJacks !== null && (() => {
-            const targetTitle = target.kind === 'keeper'
-              ? `Keeper @${target.name}`
-              : target.kind === 'group'
-                ? `그룹 · ${target.name || target.id}`
-                : ''
+          ${missingTarget && html`<span role="alert" className="pb-wiz-status-banner" data-testid="pb-wiz-target-unavailable" data-tone="warn">
+            목록에서 사라진 대상입니다. 다른 대상을 고르거나 나중에 직접 연결하세요.
+          </span>`}
+          ${sharedInput && html`<span role="status" className="pb-wiz-status-banner" data-tone="warn">
+            같은 포트의 연결은 배선을 공유합니다.
+            ${selectedChoice.source === 'signal'
+              ? '별도 경로가 필요하면 저장할 모듈에서 새 모듈 만들기를 선택하세요.'
+              : '분리하려면 고급 설정에서 포트 이름을 바꾸세요.'}
+          </span>`}
+          ${plannedJacks !== null && !missingTarget && !pendingId && (() => {
+            const targetTitle = endpoint ?? ''
             const triggerTitle = selectedChoice.shortLabel
             const portVal = portName.trim() || selectedChoice.defaultPort
             return renderWizardWireStage({
@@ -2802,7 +2890,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
                 : `in.act:${portVal}`,
               fromJack: plannedJacks.fromJack,
               toJack: plannedJacks.toJack,
-              patchLabel: activePatchName,
+              patchLabel: wirePatch ? wiringLabel(wirePatch) : null,
               testId: 'pb-wiz-route-preview',
             })
           })()}
@@ -2818,7 +2906,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
               value=${signalArg}
               placeholder=${selectedChoice.argDefault || '비워 두면 전체 감지'}
               disabled=${busyStage !== null}
-              onInput=${(e: SyntheticEvent) => setSignalArg((e.currentTarget as HTMLInputElement).value)}
+              onInput=${editDraft(e => setSignalArg((e.currentTarget as HTMLInputElement).value))}
             />
           </label>
         `}
@@ -2834,7 +2922,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
               placeholder=${protoInfo.destinationPlaceholder}
               required
               disabled=${busyStage !== null}
-              onInput=${(e: SyntheticEvent) => setDestination((e.currentTarget as HTMLInputElement).value)}
+              onInput=${editDraft(e => setDestination((e.currentTarget as HTMLInputElement).value))}
             />
             ${isUrlTokenOutbound(direction, protocol) && html`
               <span className="pb-wiz-hint" data-testid="pb-wiz-url-token-note">
@@ -2864,7 +2952,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
                   type="button"
                   className="pb-btn pb-btn--sm pb-btn--quiet"
                   disabled=${busyStage !== null}
-                  onClick=${() => setEphemeralSecret(generateWebhookKey(protocol))}
+                  onClick=${editDraft(() => setEphemeralSecret(generateWebhookKey(protocol)))}
                 >
                   <${RefreshCw} size=${13} aria-hidden="true" /> 새 랜덤 키
                 </button>
@@ -2879,7 +2967,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
               placeholder=${protoInfo.keyPlaceholder}
               autoComplete="new-password"
               disabled=${busyStage !== null}
-              onInput=${(e: SyntheticEvent) => setEphemeralSecret((e.currentTarget as HTMLInputElement).value)}
+              onInput=${editDraft(e => setEphemeralSecret((e.currentTarget as HTMLInputElement).value))}
             />
             <span className="pb-wiz-hint">${protoInfo.keyHint}</span>
           </div>
@@ -2894,35 +2982,11 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
             onClick=${() => setAdvancedOpen((v) => !v)}
           >
             <${advancedOpen ? ChevronDown : ChevronRight} size=${14} aria-hidden="true" />
-            <span>고급 설정 (모듈: <code className="mono">${plannedInstallId}</code> · ID: <code className="mono">${bindingId}</code> · 포트: <code className="mono">${portName}</code>)</span>
+            <span>고급 설정 · <code className="mono">${bindingId}</code> / <code className="mono">${portName}</code></span>
           </button>
 
           ${advancedOpen && html`
             <div className="pb-wiz-adv-grid">
-              <label className="pb-wiz-field">
-                <span>설치 모듈</span>
-                <select
-                  value=${selectedDecl !== null ? targetInstallId : CREATE_NEW_INSTALLATION}
-                  disabled=${busyStage !== null}
-                  onChange=${(e: SyntheticEvent) => {
-                    const nextId = (e.currentTarget as HTMLSelectElement).value
-                    setAwaitingInitialDecls(false)
-                    setUserPickedInstall(true)
-                    setTargetInstallId(nextId)
-                    setInstallReconcileNotice(null)
-                    applyDefaultsForChoiceAndDirection(selectedChoice, direction, nextId)
-                  }}
-                >
-                  ${dynamicDecls.map((d) => html`
-                    <option key=${d.installationId} value=${d.installationId}>
-                      ${d.installationId} (${d.runId} · ${d.bindings.length}개 연결)
-                    </option>
-                  `)}
-                  <option value=${CREATE_NEW_INSTALLATION}>
-                    + 새 모듈 자동 생성 (${uniqueId(selectedChoice.source === 'signal' ? 'signal-hub' : 'webhook-hub', new Set(declarations.map((d) => d.installationId)))})
-                  </option>
-                </select>
-              </label>
               <label className="pb-wiz-field">
                 <span>연결 ID (binding id)</span>
                 <input
@@ -2930,7 +2994,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
                   className="mono"
                   value=${bindingId}
                   disabled=${busyStage !== null}
-                  onInput=${(e: SyntheticEvent) => setBindingId((e.currentTarget as HTMLInputElement).value)}
+                  onInput=${editDraft(e => setBindingId((e.currentTarget as HTMLInputElement).value))}
                 />
               </label>
               <label className="pb-wiz-field">
@@ -2940,7 +3004,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
                   className="mono"
                   value=${portName}
                   disabled=${busyStage !== null}
-                  onInput=${(e: SyntheticEvent) => setPortName((e.currentTarget as HTMLInputElement).value)}
+                  onInput=${editDraft(e => setPortName((e.currentTarget as HTMLInputElement).value))}
                 />
               </label>
               ${needsTolerance && html`
@@ -2951,7 +3015,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
                     className="mono"
                     value=${toleranceText}
                     disabled=${busyStage !== null}
-                    onInput=${(e: SyntheticEvent) => setToleranceText((e.currentTarget as HTMLInputElement).value)}
+                    onInput=${editDraft(e => setToleranceText((e.currentTarget as HTMLInputElement).value))}
                   />
                 </label>
               `}
@@ -2960,10 +3024,10 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
                 <select
                   value=${siblingIdentityLocked?.kind ?? identityKind}
                   disabled=${busyStage !== null || siblingIdentityLocked !== null}
-                  onChange=${(e: SyntheticEvent) => {
+                  onChange=${editDraft(e => {
                     const val = (e.currentTarget as HTMLSelectElement).value
                     setIdentityKind(val === 'keeper' ? 'keeper' : 'installation')
-                  }}
+                  })}
                 >
                   <option value="installation">설치 공용 (운영자 즉시 키 등록)</option>
                   <option value="keeper">특정 Keeper 전용</option>
@@ -2977,7 +3041,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
                     className="mono"
                     value=${siblingIdentityLocked?.kind === 'keeper' ? siblingIdentityLocked.keeper : identityKeeper}
                     disabled=${busyStage !== null || siblingIdentityLocked !== null}
-                    onInput=${(e: SyntheticEvent) => setIdentityKeeper((e.currentTarget as HTMLInputElement).value)}
+                    onInput=${editDraft(e => setIdentityKeeper((e.currentTarget as HTMLInputElement).value))}
                   />
                 </label>
               `}
@@ -2992,7 +3056,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
                     value=${ephemeralSecret}
                     autoComplete="new-password"
                     disabled=${busyStage !== null}
-                    onInput=${(e: SyntheticEvent) => setEphemeralSecret((e.currentTarget as HTMLInputElement).value)}
+                    onInput=${editDraft(e => setEphemeralSecret((e.currentTarget as HTMLInputElement).value))}
                   />
                 </label>
               `}
@@ -3006,16 +3070,16 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
 
         <div className="pb-wiz-foot">
           <span className="pb-wiz-hint">
-            모듈 준비 → 선언 저장 → 서명 키 등록 → Patchbay 케이블 연결까지 한 번에 자동 실행됩니다.
+            ${plannedJacks === null ? '아직 패치에 연결하지 않습니다. 대상은 나중에 고를 수 있습니다.' : '모듈과 서명 키를 저장하고 선택한 대상에 연결합니다.'}
           </span>
           <button
             type="submit"
             className="pb-btn pb-btn--sm pb-btn--primary"
             data-testid="pb-wiz-submit"
-            disabled=${targetUnavailable || busyStage !== null || Boolean(props.loading && declarations.length === 0)}
+            disabled=${pendingPatch || missingTarget || busyStage !== null || waitingForInventory}
           >
             <${Sparkles} size=${14} aria-hidden="true" />
-            ${busyStage ?? (props.loading && declarations.length === 0 ? '모듈 목록 불러오는 중...' : '한 번에 연결하고 바로 쓰기')}
+            ${busyStage ?? (waitingForInventory ? '모듈 불러오는 중…' : plannedJacks === null ? '모듈만 저장' : '연결 저장')}
           </button>
         </div>
       </form>
@@ -3107,12 +3171,12 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
     <div className="pb-wiz" data-testid="pb-trigger-wizard-done">
       ${renderStepper()}
 
-      <div className="pb-wiz-done-banner" data-tone=${completion.keyProvisioned ? 'ok' : 'warn'}>
+      <div className="pb-wiz-done-banner" data-tone=${completion.keyProvisioned && wireSummary.tone === 'ok' ? 'ok' : 'warn'}>
         <${CheckCircle2} size=${18} aria-hidden="true" />
         <div className="pb-wiz-done-copy">
           <strong>
             ${completion.keyProvisioned
-              ? `${completion.choice.label} 연결 완료!`
+              ? `${completion.choice.label} 설정과 서명 키를 저장했습니다`
               : `${completion.choice.label} 선언은 저장됐지만 서명 키 등록이 필요합니다`}
           </strong>
           <span className="mono">
@@ -3124,6 +3188,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
             type="button"
             className="pb-btn pb-btn--sm pb-btn--primary"
             data-testid="pb-wiz-test-poke"
+            aria-describedby="pb-wiz-test-note"
             disabled=${pokeBusy}
             onClick=${() => void handleTestPokeNow()}
           >
@@ -3132,6 +3197,12 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
           </button>
         `}
       </div>
+
+      ${completion.direction === 'inbound' && completion.keyProvisioned && html`
+        <span id="pb-wiz-test-note" className="pb-wiz-hint">
+          테스트 신호도 활성 패치에 전달되며 연결된 Keeper가 작업을 시작할 수 있습니다.
+        </span>
+      `}
 
       ${!completion.keyProvisioned && html`
         <div className="pb-wiz-status-banner" data-tone="warn" role="alert">
@@ -3651,7 +3722,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
           <div className="pb-wiz-box-head">
             <span className="pb-wiz-label">
               ${cleanEphemeralSecret !== ''
-                ? '방금 저장한 서명 키 (1회성 · 이 화면을 닫으면 메모리에서 즉시 삭제)'
+                ? '서명 키 · 이 화면을 닫으면 다시 볼 수 없습니다'
                 : '서명 시크릿 관리'}
             </span>
             <div className="pb-wiz-key-btns">

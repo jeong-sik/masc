@@ -311,3 +311,15 @@ module Projection =
     | Hour.Missing -> false
     | Hour.Invalid -> false
  end
+
+module Pending =
+ struct
+  (** val confirm : int -> int -> change -> int option -> int option **)
+
+  let confirm cap before row = function
+  | Some n ->
+    (match Projection.after_count cap before row with
+     | Some m -> if (=) n m then Some n else None
+     | None -> None)
+  | None -> None
+ end

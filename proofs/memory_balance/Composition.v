@@ -53,3 +53,36 @@ Theorem revision_only_mutant :
   H.choose false 4 unrelated = H.Uncertain /\
   H.choose true 4 unrelated = H.From_zero.
 Proof. split; reflexivity. Qed.
+
+Section Publication.
+Context {D : Type} (same : D -> D -> bool)
+  (equal : forall a b, same a b = true <-> a = b).
+
+Definition checked_count (named : R.image D) (made : option (R.image D)) (count : nat) :=
+  match made with
+  | Some next => if R.matches same named next then Some count else None
+  | None => None
+  end.
+
+Theorem checked_iff named made count n :
+  checked_count named made count = Some n <-> made = Some named /\ count = n.
+Proof.
+  unfold checked_count. destruct made as [next|]; [|intuition discriminate].
+  destruct (R.matches _ _ _) eqn:E.
+  - apply (R.matches_iff same equal) in E. intuition congruence.
+  - split; [discriminate|]. intros [A _]. injection A as A. subst.
+    rewrite (proj2 (R.matches_iff same equal _ _) eq_refl) in E. discriminate.
+Qed.
+
+(** If publication succeeded, writer recovery would open this very
+    image. Observation never performs or promises that publication. *)
+Theorem replay_consistent cap before row basis named observed made count n :
+  R.recover same basis named observed = R.Replay ->
+  (MemoryBalanceLaws.Pending.confirm cap before row (checked_count named made count) = Some n <->
+   R.open_image same basis named observed made true = Some named /\
+   count = n /\ MemoryBalanceLaws.transition cap before row n).
+Proof.
+  intros C. rewrite MemoryBalanceLaws.Pending.confirmed_iff, checked_iff.
+  rewrite (R.publication_required same equal basis named observed made true C). tauto.
+Qed.
+End Publication.

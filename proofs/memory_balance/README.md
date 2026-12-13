@@ -146,8 +146,13 @@ sequence and revision one.
   conflicting replay base blocks applying the pending line.
 
 `Composition.v` ties the two ways to use an image directly to
-`writer_recovery`. `Projection.inverse` checks the two directions of
-the bounded stock calculation. The adapter supplies decoded commits,
+`writer_recovery`. `replay_consistent` requires the same resulting
+image that the writer could open on successful publication. The
+writer and health reader call `Librarian_snapshot_replay.verified`
+on the full image, including personal facts, after the same basis
+check. The reader checks the resulting ordinary count against
+`Pending.confirm` and writes nothing. `Projection.inverse` checks
+the two directions of the bounded stock calculation. The adapter supplies decoded commits,
 compares the exact stored bytes through their SHA-256 digest and
 projects effects onto ordinary facts. It assumes the journal owner
 writes truthful effects and the digest identifies the bytes. Reading

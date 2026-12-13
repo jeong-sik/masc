@@ -53,3 +53,8 @@ Print Assumptions Projection.after_iff.
 Print Assumptions Projection.inverse.
 Print Assumptions Projection.successor_iff.
 Print Assumptions Projection.invalid_withdrawal.
+Print Assumptions Pending.confirmed_iff.
+Print Assumptions Pending.reversible.
+Print Assumptions Pending.forged_output_mutant.
+Print Assumptions Composition.checked_iff.
+Print Assumptions Composition.replay_consistent.

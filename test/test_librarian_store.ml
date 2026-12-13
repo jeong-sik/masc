@@ -194,6 +194,12 @@ let test_personal_evidence_survives_replay () =
   let _store, _ = committed store ~at:150. (Option.get (write next)) in
   let latest_snapshot = file_bytes (snapshot_path place) in
   write_file (snapshot_path place) previous_snapshot;
+  let module Trend = Masc.Keeper_memory_journal_outcome in
+  let pending = Trend.read ~keepers_dir:place.memory_dir ~keeper_id in
+  check (list int) "replay uses personal bytes but reports only the one ordinary fact" [1]
+    (List.map (fun (p : Trend.facts_at_hour) -> p.facts) pending.facts_by_hour);
+  check string "observation never publishes the pending snapshot" previous_snapshot
+    (file_bytes (snapshot_path place));
   let reopened = booted ~at:160. place in
   check string "replay restores the exact snapshot" latest_snapshot (file_bytes (snapshot_path place));
   let module Recall = Masc.Keeper_connector_memory_recall in

@@ -4238,6 +4238,75 @@ let test_of_history_marks_folded_history_as_lower_bounds () =
   ()
 ;;
 
+let test_source_revision_boundary () =
+  let module Source = Masc.Keeper_memory_source_current in
+  let module Notifications = Masc.Keeper_memory_commit_notifications in
+  with_temp_dir @@ fun base_path ->
+  let config = Masc.Workspace.default_config base_path in
+  let meta = make_meta "source-revision" in
+  let keeper_id = meta.name in
+  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  let sandbox = Masc.Keeper_sandbox.host_root_abs_of_meta ~config meta in
+  Fs_compat.mkdir_p sandbox;
+  let source_path = "plan.txt" in
+  let source = Filename.concat sandbox source_path in
+  let path = Source.path_for_keepers_dir ~keepers_dir ~keeper_id in
+  let save claim =
+    Source.upsert_file_fact ~ordinary_facts:(ordinary_facts_for ~keeper_id)
+      ~config ~meta ~keepers_dir ~now:1. ~claim ~source_path ()
+    |> Result.map_error Source.write_error_to_string
+  in
+  let revalidate () = Source.revalidate ~config ~meta ~keepers_dir ~now:2. () in
+  let retire delivered = Source.retire_delivered_invalidations ~keepers_dir ~keeper_id ~delivered () in
+  let expect = function Ok row -> row | Error detail -> Alcotest.fail detail in
+  let read () = match expect (Source.read_for_keepers_dir ~keepers_dir ~keeper_id) with
+    | Some snapshot -> snapshot
+    | None -> Alcotest.fail "source snapshot lost"
+  in
+  let near_limit (saved : Source.t) =
+    Fs_compat.save_file path
+      (Yojson.Safe.to_string (Source.to_json { saved with revision = Int.max_int - 1 }))
+  in
+  Fs_compat.save_file source "v1";
+  let initial = expect (save "initial") in
+  Alcotest.(check int) "first revision" 1 initial.revision;
+  near_limit initial;
+  let revisions = ref [] in
+  let stop = Notifications.subscribe (fun (event : Notifications.event) ->
+    if event.store = Source_bound && String.equal event.keeper_id keeper_id then
+      revisions := event.revision :: !revisions)
+  in
+  Fun.protect ~finally:stop @@ fun () ->
+  let refuses label f =
+    let before = Fs_compat.load_file path in
+    let published = !revisions in
+    (match f () with
+     | Error reason ->
+       Alcotest.(check bool) label true (contains ~needle:"revision exhausted" reason)
+     | Ok _ -> Alcotest.fail (label ^ " published after the final revision"));
+    Alcotest.(check string) "refusal preserves the exact snapshot" before (Fs_compat.load_file path);
+    Alcotest.(check (list int)) "refusal sends no receipt" published !revisions
+  in
+  ignore (expect (save "last"));
+  Alcotest.(check int) "last readable revision" Int.max_int (read ()).revision;
+  Alcotest.(check int) "unchanged read at capacity" 1 (List.length (expect (revalidate ())).facts);
+  refuses "upsert" (fun () -> save "too late");
+  Fs_compat.save_file source "v2";
+  refuses "invalidating read" revalidate;
+  near_limit initial;
+  let removed = (expect (revalidate ())).invalidations in
+  Alcotest.(check int) "last invalidation" 1 (List.length removed);
+  let pending = read () in
+  let other = List.map (fun (inv : Source.invalidation) -> { inv with invalidated_at = 99. }) removed in
+  Alcotest.(check int) "unrelated retirement is a no-op" 0 (expect (retire other));
+  refuses "retirement" (fun () -> retire removed);
+  near_limit pending;
+  Alcotest.(check int) "last retirement" 1 (expect (retire removed));
+  Alcotest.(check int) "no invalidations remain" 0 (List.length (read ()).invalidations);
+  Alcotest.(check (list int)) "only the three final commits publish"
+    [Int.max_int; Int.max_int; Int.max_int] !revisions
+;;
+
 let test_source_snapshot_commit_notifications () =
   let module Source = Masc.Keeper_memory_source_current in
   let module Notifications = Masc.Keeper_memory_commit_notifications in
@@ -4848,6 +4917,7 @@ let () =
     "keeper_memory_write"
     [ ( "commit notification"
       , [ tool_case "source writes and invalidations notify after locks" `Quick test_source_snapshot_commit_notifications
+        ; tool_case "source revision at capacity" `Quick test_source_revision_boundary
         ; tool_case "source tool preserves cancellation" `Quick test_source_tool_preserves_cancellation
         ; tool_case "source recall preserves cancellation" `Quick test_source_recall_preserves_cancellation ] )
     ; ( "repeat guard answer"

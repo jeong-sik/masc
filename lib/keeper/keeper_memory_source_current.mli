@@ -7,7 +7,11 @@
     sources become durable invalidations and their old claims are not returned.
 
     The persisted shape is current-only and closed. A missing file means fresh
-    empty state; no retired shape or alternate store is read. *)
+    empty state; no retired shape or alternate store is read.
+
+    Only a changed snapshot needs the next revision. At [Int.max_int]
+    upserts, invalidations and retirements that would change the file fail
+    before publication. No-op reads and retirements still succeed. *)
 
 type file_source =
   { path : string

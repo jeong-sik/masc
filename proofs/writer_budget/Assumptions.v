@@ -41,3 +41,10 @@ Print Assumptions Binding.mandate_persists.
 Print Assumptions Binding.installed_after_read.
 Print Assumptions Binding.changed_directory.
 Print Assumptions Binding.replacement_unchanged_path.
+Print Assumptions Revision.unchanged.
+Print Assumptions Revision.save_exact.
+Print Assumptions Revision.last_preserved.
+Print Assumptions Revision.first.
+Print Assumptions Revision.history.
+Print Assumptions Revision.no_wrap.
+Print Assumptions Revision.no_duplicate.

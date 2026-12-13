@@ -74,3 +74,17 @@ module Binding :
     ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> ('a1 * 'a2 option) ->
     ('a1 * 'a2 option) -> bool
  end
+
+module Revision :
+ sig
+  type 'a edit =
+  | Preserve of 'a
+  | Replace of (int -> 'a)
+
+  type 'a action =
+  | Unchanged of 'a
+  | Save of 'a
+  | Exhausted
+
+  val plan : int -> int -> 'a1 edit -> 'a1 action
+ end

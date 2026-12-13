@@ -20,4 +20,5 @@ Extraction "keeper_memory_budget_laws.ml"
   Routing.select
   Publication.finish Publication.publish
   Notices.remember Notices.deliver
-  Binding.pick Binding.stable.
+  Binding.pick Binding.stable
+  Revision.plan.

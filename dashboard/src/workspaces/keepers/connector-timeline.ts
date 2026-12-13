@@ -622,7 +622,7 @@ function TimelineView({ target, sources, rows, renderResult, notice, busy, incom
                     title=${scopeName(scope, services) + ' 범위만 보기'}
                     onClick=${() => patch({ scopes: [scope.key] })}>
                     ${scope.group !== 'binding' && html`<${scopeIcons[scope.group]} size=${14} aria-hidden="true" />`}
-                    <bdi>${scope.group === 'binding' ? receipt?.label : scope.label}</bdi>
+                    <bdi>${scope.rowLabel ?? scope.label}</bdi>
                   </button>`)}
                 ${receipt?.label && receipt.service !== 'webhook' && html`
                   <span className="ct-destination"><bdi>#${receipt.label}</bdi></span>`}

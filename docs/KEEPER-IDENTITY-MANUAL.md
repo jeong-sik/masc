@@ -191,8 +191,12 @@ or some rows were unreadable. The timeline then covers the returned Keepers.
   and Tasks together. A row matches any selected scope, then the other
   filters narrow it further. Click a scope on a row to isolate it. Project
   labels use explicit GitHub owner/repo, Sentry organization/project or
-  Atlassian cloud/project fields. Free text and result previews are never
-  searched for a project. **Task 열기** follows the recorded Task ID.
+  Atlassian site and Jira project keys. For `OPEN-42` on `studio.atlassian.net`,
+  choose `studio` for Jira and Confluence activity across that site or `OPEN`
+  for just that site's project. A hostname, site prefix and site URL share
+  a filter. Opaque cloud IDs stay separate. The timeline does not infer
+  projects from search expressions or result previews.
+  **Task 열기** follows the recorded Task ID.
 - **목록** keeps results folded until you select **결과 보기**. **상세** brings
   the cards back. **기간** includes a local hour chart. Selecting 09 shows
   09:00 through 09:59 on each selected date. The bars cover loaded activity

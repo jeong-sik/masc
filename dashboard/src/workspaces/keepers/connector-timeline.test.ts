@@ -80,6 +80,30 @@ describe('Workspace connector activity', () => {
     expect(timelineOptions(rows, { services: ['slack'], query: 'conversations_history' }).results).toHaveLength(1)
   })
 
+  it('follows Jira and Confluence on one site without mixing equal project keys across tenants', () => {
+    const site = { ...source, connections: [{ ...github, providerId: 'atlassian', providerLabel: 'Atlassian' }] }
+    const issue = 'atlassian_getJiraIssue'
+    const rows = connectorCalls(site, [
+      call(1, { tool: issue, input: { cloudId: 'https://studio.atlassian.net', issueIdOrKey: 'WEB-42' } }),
+      call(2, { tool: 'atlassian_createJiraIssue', input: { cloudId: 'studio', projectKey: 'WEB' } }),
+      call(3, { tool: 'atlassian_getConfluenceContent', input: { cloudId: 'STUDIO.atlassian.net', contentId: '451' } }),
+      call(4, { tool: issue, input: { cloudId: 'factory', issueIdOrKey: 'WEB-42' } }),
+      call(5, { tool: issue, input: { cloudId: 'https://studio.atlassian.net/wiki/', issueIdOrKey: '1234' } }),
+      call(6, { tool: issue, input: { cloudId: 'https://studio.atlassian.net/?token=private', issueIdOrKey: 'WEB-2' } }),
+      call(7, { tool: issue, input: { cloudId: 'studio', projectKey: 'OTHER', issueIdOrKey: 'WEB-2' } }),
+      call(8, { tool: 'atlassian_searchJiraIssuesUsingJql', input: { cloudId: 'studio', jql: 'key = WEB-5' } }),
+      call(9, { tool: issue, input: { cloudId: '92e57bf9-fe92-45de-a3e0-b0772144958f', issueIdOrKey: 'WEB-3' } }),
+    ])
+    const [tenant, project] = rows[0]!.scopes
+    expect(tenant).toMatchObject({ group: 'tenant', label: 'studio' })
+    expect(project).toMatchObject({ group: 'project', label: 'studio/WEB', rowLabel: 'WEB' })
+    const times = (key: string) => filterCalls(rows, { scopes: [key] }).map(r => r.entry.ts)
+    expect(times(tenant!.key)).toEqual([8, 7, 5, 3, 2, 1])
+    expect(times(project!.key)).toEqual([2, 1])
+    expect(rows[5]!.scopes).toHaveLength(0)
+    expect(rows[8]!.scopes.map(s => s.group)).toEqual(['tenant', 'project'])
+  })
+
   it('indexes task and project coordinates without indexing other arguments or preview text', () => {
     const both = { ...source, connections: [github, { ...github, providerId: 'sentry', providerLabel: 'Sentry' }] }
     const rows = connectorCalls(both, [

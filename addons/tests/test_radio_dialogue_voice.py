@@ -20,7 +20,8 @@ try:
 except ModuleNotFoundError:
     aiohttp = None
 
-MP3 = b"ID3" + b"x" * 150
+# Complete silent MPEG-1 Layer III frames, mono at 44.1 kHz and 128 kb/s.
+MP3 = (b"\xff\xfb\x90\xc0" + bytes(413)) * 3
 VOICE = "guestVoice01"
 LINE = "베이스가 먼저 들어와요."
 
@@ -83,12 +84,31 @@ class DialogueTests(unittest.IsolatedAsyncioTestCase):
         self.fallback.assert_not_called()
 
     async def test_flash_rejects_non_audio_and_incomplete_data(self):
-        for item in (response(b"{}" * 70), response(length=len(MP3) + 1), http.client.IncompleteRead(MP3)):
+        for item in (response(b"{}" * 70), response(b"ID3" + b"x" * 150), response(MP3[:-1]),
+                     response(length=len(MP3) + 1), http.client.IncompleteRead(MP3)):
             with self.subTest(item=item), patch("voice.urllib.request.urlopen", side_effect=[item]):
                 filename, _ = await self.renderer("eleven_flash_v2_5").synthesize("guest", LINE)
                 self.assertIsNone(filename)
                 self.assertEqual(list(self.audio.iterdir()), [])
-        self.assertEqual(self.fallback.call_count, 3)
+        self.assertEqual(self.fallback.call_count, 5)
+
+    async def test_failed_mastering_does_not_publish_corrupt_dialogue(self):
+        synth = self.renderer(DialogueModel.FLASH)
+        synth.ffmpeg = "ffmpeg"
+        with patch("voice.urllib.request.urlopen", return_value=response()), \
+                patch("voice.subprocess.run", return_value=MagicMock(returncode=1)):
+            filename, _ = await synth.synthesize("guest", LINE)
+        self.fallback.assert_called_once()
+        self.assertIsNone(filename)
+        self.assertEqual(list(self.audio.iterdir()), [])
+
+    def test_declared_stream_length_detects_eof_between_complete_frames(self):
+        # A mono Info frame declares its total byte count including the Info frame.
+        stream = MP3[:21] + b"Info" + (2).to_bytes(4, "big") + len(MP3).to_bytes(4, "big") + MP3[33:]
+        tagged = b"ID3\x04\0\0\0\0\0\x02ok" + stream
+        self.assertEqual(voice._check_dialogue_mp3(tagged), tagged)
+        with self.assertRaises(ValueError):
+            voice._check_dialogue_mp3(tagged[:-417])
 
     @unittest.skipUnless(aiohttp, "aiohttp unavailable")
     async def test_turbo_one_utterance_commits_audio_only_after_final(self):
@@ -113,7 +133,8 @@ class DialogueTests(unittest.IsolatedAsyncioTestCase):
         for frames in (
             [chunk(MP3)], [final], [chunk(MP3), {"error": "voice unavailable"}, final],
             [{"audio": "%", **final}], [chunk(MP3), chunk(MP3), final],
-            [chunk(b"not audio" * 14), final], [chunk(MP3), {"is_final": "true"}],
+            [chunk(b"not audio" * 14), final], [chunk(MP3[:-1]), final],
+            [chunk(MP3), {"is_final": "true"}],
         ):
             with self.subTest(frames=frames), patch.object(aiohttp.ClientSession, "ws_connect") as connect:
                 dialogue_socket(connect, frames)

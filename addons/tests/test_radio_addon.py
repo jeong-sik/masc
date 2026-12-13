@@ -653,6 +653,47 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(dialogue.calls[1][1], "I hear the bass.")
         self.assertEqual(self.voice.calls, [("host-a", "Regular show.")])
 
+    async def test_failed_dialogue_render_never_confirms_a_silent_turn(self):
+        self.air.dialogue_voice = FakeVoice(self.store.audio_dir)
+        with patch.object(self.air.dialogue_voice, "synthesize", return_value=(None, 8.0)):
+            with self.assertRaises(ValueError):
+                await self.air.speak(actor="host-a", text="Who plays here?", consent=True,
+                                     channel="main", ask_guest="guest-c", track_id=self.track["id"])
+        self.assertEqual(self.store.count_open_panel_asks(), 0)
+        self.assertIsNone(self.store.current_segment("main"))
+        self.assertEqual(self.store.queued_segments(), [])
+        turn = await self.ask_before_music()
+        aid = turn["panel_ask"]["ask_id"]
+        signals = self.store.due_signals(self.now)
+        with patch.object(self.air.dialogue_voice, "synthesize", return_value=(None, 8.0)):
+            with self.assertRaises(ValueError):
+                await self.air.speak(actor="host-a", text="Another angle.", consent=True,
+                                     channel="main", thread_id=turn["panel_ask"]["thread_id"])
+            with self.assertRaises(ValueError):
+                await self.air.panel_reply(actor="guest-c", ask_id=aid, decision=ReplyDecision.ACCEPT,
+                                           consent=True, text="Bass.")
+        self.assertEqual(self.store.get_panel_ask(aid)["state"], AskState.OPEN)
+        self.assertIsNone(self.store.get_panel_ask(aid)["reply_segment_id"])
+        self.assertEqual(self.store.due_signals(self.now), signals)
+        self.assertEqual([s["id"] for s in self.store.queued_segments()], [turn["track_segment"]["id"]])
+        await self.answer_panel(turn)
+        self.assertEqual(self.store.get_panel_ask(aid)["state"], AskState.ANSWERED)
+
+    async def test_rehearsal_preserves_open_ask_before_and_during_synthesis(self):
+        turn = await self.ask_before_music()
+        aid = turn["panel_ask"]["ask_id"]
+        before = set(self.store.audio_dir.iterdir())
+        self.air.dialogue_voice = FakeVoice(
+            self.store.audio_dir, on_before_finish=lambda: self.store.set_mode(PlaybackMode.REHEARSAL))
+        for mode, calls in ((PlaybackMode.REHEARSAL, 0), (PlaybackMode.LIVE, 1)):
+            self.store.set_mode(mode)
+            with self.assertRaises(ValueError):
+                await self.air.panel_reply(actor="guest-c", ask_id=aid, decision=ReplyDecision.ACCEPT,
+                                           consent=True, text="Bass.")
+            self.assertEqual(len(self.air.dialogue_voice.calls), calls)
+            self.assertEqual(self.store.get_panel_ask(aid)["state"], AskState.OPEN)
+            self.assertEqual(set(self.store.audio_dir.iterdir()), before)
+
     async def test_each_consent_stays_with_its_question_across_restart_and_channels(self):
         await self.air.play_track(actor="host-a", channel="main", track_id=self.track["id"])
         self.now += 1.0

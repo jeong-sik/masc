@@ -1131,6 +1131,8 @@ class AirEngine:
                     "ask_guest": clean_guest,
                 }
 
+            if effective_thread_id is not None and not audio_file:
+                raise ValueError("Host dialogue audio unavailable. Please retry this turn.")
             with self.store.transaction():
                 self.check_queue(actor, ch_post.id, post_ts, queue_revision)
                 voice_seg = self.store.enqueue_segment(
@@ -1383,6 +1385,8 @@ class AirEngine:
             if clean_callout not in eligible_co:
                 raise ValueError(f"'{clean_callout}' is not an available co-panelist on channel '{ch_id}'")
 
+        if self.store.mode() == PlaybackMode.REHEARSAL:
+            raise ValueError("Live panel replies cannot be recorded in rehearsal")
         audio_key = f"panel-reply:{aid}:{os.urandom(8).hex()}"
         audio_file, dur = await self.dialogue_voice.synthesize(speaker, words, key=audio_key, language=st.language)
         post_ts = float(self.clock()) if now is None else now
@@ -1402,6 +1406,10 @@ class AirEngine:
                 }
                 if clean_callout not in eligible_post:
                     raise ValueError(f"'{clean_callout}' is no longer available as a co-panelist on channel '{ch_id}'")
+            if self.store.mode() == PlaybackMode.REHEARSAL:
+                raise ValueError("Rehearsal started while rendering the panel reply")
+            if not audio_file:
+                raise ValueError("Panel audio unavailable. Please retry the open invitation.")
             with self.store.transaction():
                 seg = self.store.enqueue_segment(
                     channel=ch_id,

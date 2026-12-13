@@ -219,7 +219,9 @@ Both ElevenLabs options use the existing key and speaker mappings in
 consented line from the host or guest. The station buffers a complete clip
 before scheduling it, so the queue has a known duration. If the provider
 fails, the configured fallback chain can render the full line. No partial
-WebSocket clip is queued. Use `--runtime-tts` to include the workspace
+WebSocket clip is queued. A failed render leaves the turn uncommitted
+and an open invitation available for retry. Rehearsal cannot publish a
+reply to a live invitation. Use `--runtime-tts` to include the workspace
 fallback for direct ElevenLabs calls.
 
 For several quick turns, send the first question with `ask_guest`, continue

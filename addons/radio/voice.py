@@ -40,6 +40,7 @@ VOICE_ID_RE = re.compile(r"[A-Za-z0-9]{10,48}")
 MAX_MP3_BYTES = 16 * 1024 * 1024
 ELEVENLABS_BASE = "https://api.elevenlabs.io/v1/text-to-speech"
 DEFAULT_ELEVENLABS_MODEL = "eleven_multilingual_v2"
+DIALOGUE_FRAME_BYTES = 144 * 128000 // 44100  # mp3_44100_128 without the padding byte
 SUPERTONIC_STYLES = ("F1", "M1", "F2", "M2")
 
 
@@ -50,11 +51,38 @@ class DialogueModel(StrEnum):
 
 
 def _check_dialogue_mp3(audio: bytes) -> bytes:
-    # Match the voice bridge's ID3 or MPEG Layer III signature check.
-    if len(audio) <= 100 or not (
-        audio.startswith(b"ID3") or (audio[0] == 0xFF and audio[1] & 0xE6 == 0xE2)
-    ):
-        raise ValueError("Invalid dialogue audio")
+    """Check the requested mp3_44100_128 frames, including a short final read."""
+    start = 0
+    if audio.startswith(b"ID3"):
+        if len(audio) < 10 or any(b & 0x80 for b in audio[6:10]):
+            raise ValueError("Invalid ID3 size")
+        for b in audio[6:10]:
+            start = (start << 7) | b
+        start += 10
+        if audio[3] == 4 and audio[5] & 0x10:
+            start += 10  # Optional ID3v2.4 footer
+    pos = start
+    if pos + 4 > len(audio):
+        raise ValueError("Missing dialogue frames")
+    # A CBR encoder may declare the full stream size in its first Info frame.
+    info = start + 4 + (17 if audio[start + 3] >> 6 == 3 else 32)
+    if audio[info:info + 4] in (b"Info", b"Xing"):
+        flags = int.from_bytes(audio[info + 4:info + 8], "big")
+        if flags & 2:
+            offset = info + (12 if flags & 1 else 8)
+            declared = int.from_bytes(audio[offset:offset + 4], "big")
+            if declared and declared != len(audio) - start:
+                raise ValueError("Incomplete dialogue stream")
+        if len(audio) - start <= DIALOGUE_FRAME_BYTES + ((audio[start + 2] >> 1) & 1):
+            raise ValueError("Missing dialogue frames after metadata")
+    while pos < len(audio):
+        # MPEG-1 Layer III at 128 kbps, 44.1 kHz. Each frame can add a padding byte.
+        if (pos + 4 > len(audio) or audio[pos] != 0xFF
+                or audio[pos + 1] & 0xFE != 0xFA or audio[pos + 2] & 0xFC != 0x90):
+            raise ValueError("Invalid dialogue frame")
+        pos += DIALOGUE_FRAME_BYTES + ((audio[pos + 2] >> 1) & 1)
+    if pos != len(audio):
+        raise ValueError("Truncated dialogue frame")
     return audio
 
 
@@ -232,6 +260,9 @@ class VoiceSynthesizer:
         spot_mood: str | None = None,
     ) -> bytes:
         """Master voice audio with 1.0s/0.9s padding, or full CM jingle + ducked BGM mix for spots."""
+        strict = self.dialogue_model is not None and not spot_kind
+        if strict and len(raw) < 64:
+            raise ValueError("Empty dialogue input")
         if not self.ffmpeg or len(raw) < 64:
             return raw
         self.audio_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -259,7 +290,8 @@ class VoiceSynthesizer:
                 src.write_bytes(raw)
                 enc = subprocess.run(
                     [
-                        self.ffmpeg, "-y", "-v", "error", "-nostdin", "-i", str(src),
+                        self.ffmpeg, "-y", "-v", "error", "-nostdin",
+                        *(["-xerror"] if strict else []), "-i", str(src),
                         "-af", "adelay=1000:all=1,apad=pad_dur=0.9",
                         "-ar", "44100", "-codec:a", "libmp3lame", "-b:a", "128k", str(out),
                     ],
@@ -269,6 +301,8 @@ class VoiceSynthesizer:
                     return out.read_bytes()
         except (OSError, subprocess.SubprocessError) as exc:
             LOG.warning("FFmpeg audio mastering skipped (%s): %s", type(exc).__name__, exc)
+        if strict:
+            raise ValueError("Cannot decode dialogue audio")
         return raw
 
     def _load_voices(self) -> dict[str, str]:
@@ -467,7 +501,7 @@ class VoiceSynthesizer:
                 self._master_audio_bytes(proc.stdout, ".mp3", spot_kind=spot_kind, spot_mood=spot_mood),
             )
             return True
-        except (OSError, subprocess.SubprocessError) as exc:
+        except (OSError, subprocess.SubprocessError, ValueError) as exc:
             LOG.warning("MASC runtime TTS failed: %s", exc)
             self._runtime_cooldown_until = time.time() + 60.0
             return False

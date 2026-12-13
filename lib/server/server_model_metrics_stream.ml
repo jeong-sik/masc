@@ -1,7 +1,7 @@
 let stream_path = "/api/v1/models/metrics/stream"
 let max_window_minutes = 7 * 24 * 60
-let max_cached_windows = 8
-let max_cached_staleness_s = 900.0
+let max_cached_windows = Model_inference_metrics_kept.max_cached_windows
+let max_cached_staleness_s = Model_inference_metrics_kept.max_cached_staleness_s
 let cost_24h_window_minutes = 24 * 60
 
 type request = { window_minutes : int; bucket_minutes : int }
@@ -51,9 +51,7 @@ let cost_usd_of_aggregate (agg : Model_inference_metrics.aggregate) : float opti
     if count > 0 then Some sum else None
 ;;
 
-let read_snapshot_with_cost ~base_path ~(request : request) ~now kept =
-  let next, reading = Model_inference_metrics_kept.refresh ~base_path ~now
-      ~window_minutes:request.window_minutes kept in
+let snapshot_of_reading ~(request : request) ~now ~kept reading =
   let result = Model_inference_metrics.aggregate_reading
       ~window_minutes:request.window_minutes ~bucket_minutes:request.bucket_minutes reading in
   let cost_opt =
@@ -64,11 +62,18 @@ let read_snapshot_with_cost ~base_path ~(request : request) ~now kept =
   let snapshot = Result.map (fun aggregate ->
     { json = Model_inference_metrics.to_json aggregate
     ; aggregate
-    ; next_change_at = Model_inference_metrics_kept.next_change next
+    ; next_change_at = Model_inference_metrics_kept.next_change kept
         ~window_minutes:request.window_minutes ~after:now
     ; retry_read = (match reading.cost_read with Ok _ -> false | Error _ -> true)
     }) result in
-  next, cost_opt, Result.map_error Model_inference_metrics.read_error_to_string snapshot
+  cost_opt, Result.map_error Model_inference_metrics.read_error_to_string snapshot
+;;
+
+let read_snapshot_with_cost ~base_path ~(request : request) ~now kept =
+  let next, reading = Model_inference_metrics_kept.refresh ~base_path ~now
+      ~window_minutes:request.window_minutes kept in
+  let cost_opt, snapshot = snapshot_of_reading ~request ~now ~kept:next reading in
+  next, cost_opt, snapshot
 ;;
 
 let read_snapshot ~base_path ~(request : request) ~now kept =
@@ -76,105 +81,82 @@ let read_snapshot ~base_path ~(request : request) ~now kept =
   next, res
 ;;
 
-module Window_map = Map.Make (struct
-  type t = string * int
+module Path_map = Map.Make (String)
 
-  let compare (left_path, left_window) (right_path, right_window) =
-    let c = String.compare left_path right_path in
-    if c <> 0 then c else Int.compare left_window right_window
-end)
-
-type cached_kept_entry =
-  { kept_value : Model_inference_metrics_kept.t
-  ; kept_cost_usd : float option
-  ; kept_access_seq : int
-  ; kept_updated_at : float
+type cached_cost_24h_entry =
+  { kept_cost_usd : float option
+  ; cost_access_seq : int
+  ; cost_updated_at : float
   }
 
-type shared_kept_state =
-  { entries : cached_kept_entry Window_map.t
+type cost_24h_cache_state =
+  { entries : cached_cost_24h_entry Path_map.t
   ; next_seq : int
   }
 
-(* Lock-free immutable cache state updated via CAS, safe across Eio fibers and
-   pool domains. Entries older than [max_cached_staleness_s] are evicted on
-   access or insertion, and {!Model_inference_metrics_kept.refresh} folds only
-   newline-terminated JSONL lines via {!Dated_jsonl.fold_file_appended_entries_result}. *)
-let shared_kept_state : shared_kept_state Atomic.t =
-  Atomic.make { entries = Window_map.empty; next_seq = 0 }
+(* Cached 24h provider cost observations for zero-I/O peeks. Kept separate from
+   the shared cursor LRU in {!Model_inference_metrics_kept} so a transient read
+   failure neither wipes the last good cost nor extends its staleness TTL. *)
+let cost_24h_cache_state : cost_24h_cache_state Atomic.t =
+  Atomic.make { entries = Path_map.empty; next_seq = 0 }
 
-let rec update_shared_kept_state f =
-  let current = Atomic.get shared_kept_state in
+let rec update_cost_24h_cache_state f =
+  let current = Atomic.get cost_24h_cache_state in
   let next, output = f current in
-  if Atomic.compare_and_set shared_kept_state current next
+  if Atomic.compare_and_set cost_24h_cache_state current next
   then output
-  else update_shared_kept_state f
+  else update_cost_24h_cache_state f
 ;;
 
-let entry_is_fresh ~now entry =
-  now < entry.kept_updated_at
-  || now -. entry.kept_updated_at <= max_cached_staleness_s
+let cost_entry_is_fresh ~now entry =
+  now < entry.cost_updated_at
+  || now -. entry.cost_updated_at <= max_cached_staleness_s
 ;;
 
-let prune_stale_shared_kept ~now entries =
-  Window_map.filter (fun _key entry -> entry_is_fresh ~now entry) entries
+let prune_stale_cost_24h ~now entries =
+  Path_map.filter (fun _key entry -> cost_entry_is_fresh ~now entry) entries
 ;;
 
-let oldest_shared_kept_key entries =
-  Window_map.fold
+let oldest_cost_24h_key entries =
+  Path_map.fold
     (fun key entry oldest ->
        match oldest with
-       | None -> Some (key, entry.kept_access_seq)
+       | None -> Some (key, entry.cost_access_seq)
        | Some (_oldest_key, oldest_seq) ->
-         if entry.kept_access_seq < oldest_seq
-         then Some (key, entry.kept_access_seq)
+         if entry.cost_access_seq < oldest_seq
+         then Some (key, entry.cost_access_seq)
          else oldest)
     entries
     None
   |> Option.map fst
 ;;
 
-let rec evict_excess_shared_kept entries =
-  if Window_map.cardinal entries > max_cached_windows
+let rec evict_excess_cost_24h entries =
+  if Path_map.cardinal entries > max_cached_windows
   then (
-    match oldest_shared_kept_key entries with
+    match oldest_cost_24h_key entries with
     | None -> entries
     | Some oldest_key ->
-      evict_excess_shared_kept (Window_map.remove oldest_key entries))
+      evict_excess_cost_24h (Path_map.remove oldest_key entries))
   else entries
 ;;
 
-let load_shared_kept ~base_path ~window_minutes ~now ~fallback =
-  let key = base_path, window_minutes in
-  update_shared_kept_state (fun state ->
-    let entries = prune_stale_shared_kept ~now state.entries in
-    match Window_map.find_opt key entries with
-    | Some entry when now >= entry.kept_updated_at ->
-      let seq = state.next_seq + 1 in
-      let entries =
-        Window_map.add key { entry with kept_access_seq = seq } entries
-      in
-      { entries; next_seq = seq }, entry.kept_value
-    | Some _ | None -> { state with entries }, fallback)
-;;
-
-let store_shared_kept ~base_path ~window_minutes ~now ?cost_usd kept_value =
-  let key = base_path, window_minutes in
-  update_shared_kept_state (fun state ->
-    let entries = prune_stale_shared_kept ~now state.entries in
-    match Window_map.find_opt key entries with
-    | Some existing when existing.kept_updated_at > now ->
+let store_cached_cost_24h ~base_path ~now cost_usd =
+  update_cost_24h_cache_state (fun state ->
+    let entries = prune_stale_cost_24h ~now state.entries in
+    match Path_map.find_opt base_path entries with
+    | Some existing when existing.cost_updated_at > now ->
       { state with entries }, ()
     | Some _ | None ->
-      let kept_access_seq = state.next_seq + 1 in
+      let cost_access_seq = state.next_seq + 1 in
       let entries =
-        Window_map.add
-          key
-          { kept_value; kept_cost_usd = cost_usd; kept_access_seq; kept_updated_at = now }
+        Path_map.add
+          base_path
+          { kept_cost_usd = cost_usd; cost_access_seq; cost_updated_at = now }
           entries
-        |> evict_excess_shared_kept
+        |> evict_excess_cost_24h
       in
-      { entries; next_seq = kept_access_seq }, ())
+      { entries; next_seq = cost_access_seq }, ())
 ;;
 
 let snapshot_read_succeeded = function
@@ -182,36 +164,56 @@ let snapshot_read_succeeded = function
   | Ok { retry_read = true; _ } | Error _ -> false
 ;;
 
+let maybe_store_cost_24h ~base_path ~window_minutes ~now ~cost_usd result =
+  if window_minutes = cost_24h_window_minutes && snapshot_read_succeeded result
+  then store_cached_cost_24h ~base_path ~now cost_usd
+;;
+
 let read_cached_snapshot ~base_path ~(request : request) ~now =
-  let previous =
-    load_shared_kept ~base_path ~window_minutes:request.window_minutes ~now
-      ~fallback:Model_inference_metrics_kept.empty
+  let shared =
+    Model_inference_metrics_kept.refresh_shared
+      ~name:__FUNCTION__ ~base_path ~window_minutes:request.window_minutes ~now ()
   in
-  let next, cost_usd, result =
-    read_snapshot_with_cost ~base_path ~request ~now previous
+  let observed_at = shared.Model_inference_metrics_kept.observed_at in
+  let cost_usd, result =
+    snapshot_of_reading ~request ~now:observed_at
+      ~kept:shared.Model_inference_metrics_kept.kept
+      shared.Model_inference_metrics_kept.reading
   in
-  if snapshot_read_succeeded result
-  then
-    store_shared_kept
-      ~base_path
-      ~window_minutes:request.window_minutes
-      ~now
-      ?cost_usd
-      next;
+  maybe_store_cost_24h ~base_path ~window_minutes:request.window_minutes
+    ~now:observed_at ~cost_usd result;
   result
 ;;
 
+let read_cached_snapshot_now ~name ?fallback ~base_path ~(request : request) () =
+  let shared =
+    Model_inference_metrics_kept.refresh_shared_now
+      ~name ?fallback ~base_path ~window_minutes:request.window_minutes ()
+  in
+  let observed_at = shared.Model_inference_metrics_kept.observed_at in
+  let kept = shared.Model_inference_metrics_kept.kept in
+  let cost_usd, result =
+    snapshot_of_reading ~request ~now:observed_at ~kept
+      shared.Model_inference_metrics_kept.reading
+  in
+  maybe_store_cost_24h ~base_path ~window_minutes:request.window_minutes
+    ~now:observed_at ~cost_usd result;
+  observed_at, kept, result
+;;
+
 (* The value [Query.modelsMetrics] reads: the aggregate behind
-   GET /api/v1/models/metrics, read through the same retained-row cursor. It
-   arms no 24 h cost deadline: that registration belongs to the response writer
-   of the REST route, and a GraphQL answer has none. *)
+   GET /api/v1/models/metrics, read through the same shared single-flight
+   retained-row cursor. It arms no 24 h cost deadline: that registration
+   belongs to the response writer of the REST route, and a GraphQL answer
+   has none. *)
 let models_metrics_view ~base_path ~window_minutes ~bucket_minutes =
   match request_of_ints ~window_minutes ~bucket_minutes with
   | Error detail -> Error detail
   | Ok request ->
-    Pool_work.submit (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
-      read_cached_snapshot ~base_path ~request ~now:(Time_compat.now ())))
-    |> Result.map (fun (snapshot : snapshot) -> snapshot.aggregate)
+    let _observed_at, _kept, result =
+      read_cached_snapshot_now ~name:__FUNCTION__ ~base_path ~request ()
+    in
+    Result.map (fun (snapshot : snapshot) -> snapshot.aggregate) result
 ;;
 
 type rest_snapshot =
@@ -219,15 +221,26 @@ type rest_snapshot =
   ; expiry_24h : (Mcp_server.workspace_scope * float) option
   }
 
+let rest_snapshot_of_snapshot ~(scope : Mcp_server.workspace_scope) ~(request : request) snapshot =
+  let expiry_24h =
+    match snapshot.retry_read, snapshot.next_change_at with
+    | false, Some at when request.window_minutes = cost_24h_window_minutes ->
+      Some (scope, at)
+    | false, Some _ | false, None | true, (Some _ | None) -> None
+  in
+  { response_json = snapshot.json; expiry_24h }
+;;
+
 let read_workspace_rest_snapshot ~(scope : Mcp_server.workspace_scope) ~request ~now =
   read_cached_snapshot ~base_path:scope.config.base_path ~request ~now
-  |> Result.map (fun snapshot ->
-     let expiry_24h = match snapshot with
-       | { retry_read = false; next_change_at = Some at; _ }
-         when request.window_minutes = cost_24h_window_minutes -> Some (scope, at)
-       | _ -> None
-     in
-     { response_json = snapshot.json; expiry_24h })
+  |> Result.map (rest_snapshot_of_snapshot ~scope ~request)
+;;
+
+let read_workspace_rest_snapshot_now ~(scope : Mcp_server.workspace_scope) ~request =
+  let _observed_at, _kept, result =
+    read_cached_snapshot_now ~name:__FUNCTION__ ~base_path:scope.config.base_path ~request ()
+  in
+  Result.map (rest_snapshot_of_snapshot ~scope ~request) result
 ;;
 
 let respond_workspace_rest_snapshot ~state ~now ~respond snapshot =
@@ -252,30 +265,20 @@ type cost_24h_observation =
   ; cache_was_absent : bool
   }
 
-let find_fresh_shared_kept ~base_path ~window_minutes ~now =
-  let state = Atomic.get shared_kept_state in
-  match Window_map.find_opt (base_path, window_minutes) state.entries with
-  | Some entry when entry_is_fresh ~now entry -> Some entry
+let peek_cached_cost_24h_usd ~base_path ~now =
+  let state = Atomic.get cost_24h_cache_state in
+  match Path_map.find_opt base_path state.entries with
+  | Some entry when cost_entry_is_fresh ~now entry -> entry.kept_cost_usd
   | Some _ | None -> None
 ;;
 
-let peek_cached_cost_24h_usd ~base_path ~now =
-  match find_fresh_shared_kept ~base_path ~window_minutes:cost_24h_window_minutes ~now with
-  | Some entry -> entry.kept_cost_usd
-  | None -> None
-;;
-
-let observe_cost_24h_usd ~base_path ~now =
+let finish_cost_24h_observation ~base_path ~cache_was_absent shared =
   let request = { window_minutes = cost_24h_window_minutes; bucket_minutes = 0 } in
-  let cache_was_absent =
-    Option.is_none (peek_cached_cost_24h_usd ~base_path ~now)
-  in
-  let previous =
-    load_shared_kept ~base_path ~window_minutes:cost_24h_window_minutes ~now
-      ~fallback:Model_inference_metrics_kept.empty
-  in
-  let next, cost_usd, result =
-    read_snapshot_with_cost ~base_path ~request ~now previous
+  let observed_at = shared.Model_inference_metrics_kept.observed_at in
+  let cost_usd, result =
+    snapshot_of_reading ~request ~now:observed_at
+      ~kept:shared.Model_inference_metrics_kept.kept
+      shared.Model_inference_metrics_kept.reading
   in
   let read_failed, next_change_at =
     match result with
@@ -283,8 +286,31 @@ let observe_cost_24h_usd ~base_path ~now =
     | Ok snap -> snap.retry_read, snap.next_change_at
   in
   if not read_failed
-  then store_shared_kept ~base_path ~window_minutes:cost_24h_window_minutes ~now ?cost_usd next;
-  { cost_usd; read_failed; next_change_at; cache_was_absent }
+  then store_cached_cost_24h ~base_path ~now:observed_at cost_usd;
+  observed_at, { cost_usd; read_failed; next_change_at; cache_was_absent }
+;;
+
+let observe_cost_24h_usd ~base_path ~now =
+  let cache_was_absent =
+    Option.is_none (peek_cached_cost_24h_usd ~base_path ~now)
+  in
+  let shared =
+    Model_inference_metrics_kept.refresh_shared
+      ~name:__FUNCTION__ ~base_path ~window_minutes:cost_24h_window_minutes ~now ()
+  in
+  snd (finish_cost_24h_observation ~base_path ~cache_was_absent shared)
+;;
+
+let observe_cost_24h_usd_now ?(name = __FUNCTION__) ~base_path () =
+  let cache_was_absent =
+    Option.is_none
+      (peek_cached_cost_24h_usd ~base_path ~now:(Time_compat.now ()))
+  in
+  let shared =
+    Model_inference_metrics_kept.refresh_shared_now
+      ~name ~base_path ~window_minutes:cost_24h_window_minutes ()
+  in
+  finish_cost_24h_observation ~base_path ~cache_was_absent shared
 ;;
 
 let read_cost_24h_usd ~base_path ~now =
@@ -320,7 +346,8 @@ let serve ~sw ~clock ~owner ~request ~may_read reqd =
       let kept =
         ref
           ( initial_now
-          , load_shared_kept ~base_path ~window_minutes:request.window_minutes
+          , Model_inference_metrics_kept.load_shared
+              ~base_path ~window_minutes:request.window_minutes
               ~now:initial_now ~fallback:Model_inference_metrics_kept.empty )
       in
       let wake = Eio.Stream.create 1 in
@@ -343,26 +370,10 @@ let serve ~sw ~clock ~owner ~request ~may_read reqd =
         | Closed | Stalled -> false) in
       let rec deliver () =
         if current () && not (Server_sse_response.is_closed output) then (
-          let fallback_at, fallback_val = !kept in
-          let next_at, next, result = Pool_work.submit (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
-            let now = Time_compat.now () in
-            let fallback =
-              if now >= fallback_at
-              then fallback_val
-              else Model_inference_metrics_kept.empty
-            in
-            let previous =
-              load_shared_kept ~base_path ~window_minutes:request.window_minutes
-                ~now ~fallback
-            in
-            let next, cost_usd, result =
-              read_snapshot_with_cost ~base_path ~request ~now previous
-            in
-            if snapshot_read_succeeded result
-            then
-              store_shared_kept ~base_path ~window_minutes:request.window_minutes
-                ~now ?cost_usd next;
-            now, next, result)) in
+          let next_at, next, result =
+            read_cached_snapshot_now ~name:__FUNCTION__ ~fallback:(!kept)
+              ~base_path ~request ()
+          in
           kept := (next_at, next);
           match result with
           | Error detail -> ignore (send (Sse_wire.format_event_yojson (`Assoc ["error", `String detail])))

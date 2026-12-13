@@ -56,6 +56,8 @@ type readers = {
   cost_24h : now:float -> Workspace.config -> Server_model_metrics_stream.cost_24h_observation;
 }
 
+let custom_readers = Atomic.make false
+
 let readers = ref {
   shell = Server_dashboard_http_core.dashboard_shell_payloads;
   tools = (fun config -> Server_dashboard_http_runtime_info.dashboard_tools_http_result
@@ -136,9 +138,17 @@ let read_telemetry config publisher clock () =
 let read_cost_24h config clock ~shell_settled () =
   (* Wait outside the pool so even a single worker can still run Shell. *)
   Eio.Promise.await shell_settled;
-  Pool_work.submit (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
-    let observed_at = Eio.Time.now clock in
-    observed_at, (!readers).cost_24h ~now:observed_at config))
+  if not (Atomic.get custom_readers)
+  then
+    (* Coalesce outside the pool with concurrent live 24h REST/GraphQL/SSE
+       reads so cold startup runs one scan and never holds a background worker
+       while waiting. *)
+    Server_model_metrics_stream.observe_cost_24h_usd_now ~name:__FUNCTION__
+      ~base_path:config.Workspace.base_path ()
+  else
+    Pool_work.submit (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
+      let observed_at = Eio.Time.now clock in
+      observed_at, (!readers).cost_24h ~now:observed_at config))
 
 let install ~state ~sw ~clock ~mono_clock ~on_shell_published =
   Server_observation_refresh.install_scoped ~state ~sw
@@ -274,6 +284,12 @@ module For_testing = struct
     cost_24h : now:float -> Workspace.config -> Server_model_metrics_stream.cost_24h_observation;
   }
   let with_readers replacement f =
-    let previous = !readers in readers := replacement;
-    Fun.protect ~finally:(fun () -> readers := previous) f
+    let previous = !readers in
+    let previous_custom = Atomic.exchange custom_readers true in
+    readers := replacement;
+    Fun.protect
+      ~finally:(fun () ->
+        readers := previous;
+        Atomic.set custom_readers previous_custom)
+      f
 end

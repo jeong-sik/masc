@@ -46,8 +46,9 @@ let serve_keeper_costs ~(config : Workspace.config) ~window req reqd =
         (Pool_work.io ~name:__FUNCTION__ compute) in
       Server_cached_read_http.respond ~request:req reqd payload
     else
+      let json = compute () in
       let prepared = Executor_pool_ref.submit_or_inline ~name:__FUNCTION__
-        (fun () -> Server_cached_read_http.prepare_json (compute ())) in
+        (fun () -> Server_cached_read_http.prepare_json json) in
       Server_cached_read_http.respond_prepared ~request:req reqd prepared
   with Keeper_cost_inventory_unavailable detail ->
     Log.Keeper.warn "dashboard keeper costs: inventory unread: %s" detail;
@@ -165,9 +166,9 @@ let add_routes ~sw router =
              (`Assoc ["error", `String detail]) reqd
          | Ok request ->
          let scope = Mcp_server.workspace_scope state in
-         let result = Pool_work.submit (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
-           Server_model_metrics_stream.read_workspace_rest_snapshot ~scope ~request
-             ~now:(Time_compat.now ()))) in
+         let result =
+           Server_model_metrics_stream.read_workspace_rest_snapshot_now ~scope ~request
+         in
          match result with
          | Ok snapshot ->
            Server_model_metrics_stream.respond_workspace_rest_snapshot ~state ~now:Time_compat.now
@@ -181,21 +182,17 @@ let add_routes ~sw router =
        )
   |> Server_route.get (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/runtime/metrics" (fun state _agent req reqd ->
          let base_path = (Mcp_server.workspace_config state).base_path in
-         (* The history keeps each file's rows between reads, so a read after
-            a runtime_metrics push reads only the rows written since; the first
-            read of a file reads it whole, on a worker. *)
-         match
-           Executor_pool_ref.submit_or_inline ~name:__FUNCTION__ (fun () ->
-             (* NDT-OK: request-time clock for a trailing window read. *)
-             Runtime_metrics_history.read ~base_path ~now:(Unix.gettimeofday ()))
-         with
+         (* The history shares the workspace's single-flight kept cursors with
+            model-metrics readers and offloads disk/CPU work onto the pool
+            after coalescing concurrent callers. *)
+         match Runtime_metrics_history.read_now ~base_path with
          | history ->
            let _, _, runtimes = Runtime.get_default_route_and_runtimes () in
            let json = `Assoc [ "history", history;
              "specifications", `List (List.map runtime_specification_json runtimes) ] in
            Http.Response.json_value ~compress:true ~request:req json reqd
-         | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
          | exception exn ->
+           Llm_provider.Reserved_exn.reraise_if_reserved exn;
            Log.Server.warn "runtime history read failed: %s" (Printexc.to_string exn);
            Http.Response.json_value ~status:`Service_unavailable ~request:req
              (`Assoc [ "error", `String "runtime history unavailable" ]) reqd)

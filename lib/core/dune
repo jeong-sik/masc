@@ -48,7 +48,8 @@
   eval_tool_selector
   heap_roots
   alloc_profile
-  file_version_cache)
+  file_version_cache
+  single_flight)
  (libraries
   (re_export masc_string_util)
   shared_types

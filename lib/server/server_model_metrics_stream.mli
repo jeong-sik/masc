@@ -61,8 +61,16 @@ type rest_snapshot
 val read_workspace_rest_snapshot :
   scope:Masc.Mcp_server.workspace_scope -> request:request -> now:float ->
   (rest_snapshot, string) result
-(** Read through the shared cursor. A complete 24h snapshot carries its known
-    expiry and captured workspace scope to the response writer. *)
+(** Read through the shared single-flight cursor. A complete 24h snapshot
+    carries its known expiry and captured workspace scope to the response
+    writer. *)
+
+val read_workspace_rest_snapshot_now :
+  scope:Masc.Mcp_server.workspace_scope -> request:request ->
+  (rest_snapshot, string) result
+(** Live-clock counterpart to {!read_workspace_rest_snapshot}. Coalesces with
+    concurrent live model-metrics and runtime-metrics readers before entering
+    the executor pool. *)
 
 val respond_workspace_rest_snapshot :
   state:Masc.Mcp_server.server_state -> now:(unit -> float) ->
@@ -91,6 +99,13 @@ val observe_cost_24h_usd :
     When [read_failed] is true, the shared cache entry is left untouched so a
     transient store error neither wipes the last cached cost nor extends its
     staleness TTL. *)
+
+val observe_cost_24h_usd_now :
+  ?name:string -> base_path:string -> unit -> float * cost_24h_observation
+(** Live-clock counterpart to {!observe_cost_24h_usd}. Coalesces outside the
+    executor pool with concurrent live 24h model-metrics and runtime-metrics
+    readers and returns [(observed_at, observation)] sampled when the shared
+    scan starts. *)
 
 val read_cost_24h_usd :
   base_path:string -> now:float -> float option

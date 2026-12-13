@@ -417,21 +417,7 @@ let keeper_cost_row ~window_minutes ~now ~keeper_name reading =
     and counts nowhere. A row with no readable time counts while its day
     file is in the window: the count is rows that may be in the window, not
     rows known to be. *)
-let keeper_cost_aggregates
-    ~(config : Workspace.config)
-    ~(keepers : Keeper_meta_contract.keeper_meta list)
-    ~(window_minutes : int)
-    ~(now_ts : float)
-  : Keeper_cost_view.t =
-  let readings =
-    List.map
-      (fun (m : Keeper_meta_contract.keeper_meta) ->
-        m.name, refresh_keeper ~config ~keeper_name:m.name ~now:now_ts)
-      keepers
-  in
-  keep_only ~base_path:config.base_path
-    ~names:(List.map (fun (m : Keeper_meta_contract.keeper_meta) -> m.name) keepers);
-  (Atomic.get kept_changed) ~base_path:config.base_path;
+let project_keeper_cost_view ~window_minutes ~now_ts readings : Keeper_cost_view.t =
   let row_pairs =
     List.map
       (fun (keeper_name, reading) ->
@@ -467,13 +453,46 @@ let keeper_cost_aggregates
   }
 ;;
 
-(** The cost window over the Keepers the workspace lists, read now. A listed
-    Keeper whose meta has no readable row is left out: the operator snapshot's
-    [keepers_unread] reports it once, and a reader that asks this answer for
-    it finds no row and draws it unknown. [Error] is an inventory that could
-    not be read. *)
-let keeper_costs ~(config : Workspace.config) ~(window_minutes : int)
-  : (Keeper_cost_view.t, string) result =
+let keeper_cost_aggregates
+    ~(config : Workspace.config)
+    ~(keepers : Keeper_meta_contract.keeper_meta list)
+    ~(window_minutes : int)
+    ~(now_ts : float)
+  : Keeper_cost_view.t =
+  let readings =
+    List.map
+      (fun (m : Keeper_meta_contract.keeper_meta) ->
+        m.name, refresh_keeper ~config ~keeper_name:m.name ~now:now_ts)
+      keepers
+  in
+  keep_only ~base_path:config.base_path
+    ~names:(List.map (fun (m : Keeper_meta_contract.keeper_meta) -> m.name) keepers);
+  (Atomic.get kept_changed) ~base_path:config.base_path;
+  project_keeper_cost_view ~window_minutes ~now_ts readings
+;;
+
+type workspace_cost_readings =
+  { observed_at : float
+  ; readings : (string * (file_rows Kept.t, string) result) list
+  }
+
+let keeper_costs_flights : (string, (workspace_cost_readings, string) result) Single_flight.t =
+  Single_flight.create ()
+
+let keeper_costs_refresh_hook : (base_path:string -> unit) option Atomic.t =
+  Atomic.make None
+
+let check_eio_cancelled () =
+  match Eio_guard.execution_context () with
+  | Eio_guard.Eio_fiber -> Eio.Fiber.check ()
+  | Eio_guard.Non_eio -> ()
+;;
+
+let refresh_workspace_costs_once ~(config : Workspace.config)
+  : (workspace_cost_readings, string) result =
+  Option.iter
+    (fun hook -> hook ~base_path:config.base_path)
+    (Atomic.get keeper_costs_refresh_hook);
   match Keeper_meta_store.keeper_names_result config with
   | exception ((Eio.Io _ | Unix.Unix_error _ | Sys_error _) as exn) ->
       Error (Printexc.to_string exn)
@@ -482,6 +501,7 @@ let keeper_costs ~(config : Workspace.config) ~(window_minutes : int)
       let keepers =
         List.filter_map
           (fun name ->
+            check_eio_cancelled ();
             match Keeper_meta_store.read_meta_presence config name with
             | Ok (Keeper_meta_store.Meta_present m) -> Some m
             | Ok Keeper_meta_store.Meta_absent
@@ -490,9 +510,36 @@ let keeper_costs ~(config : Workspace.config) ~(window_minutes : int)
           keeper_names
       in
       (* NDT-OK: request-time clock for a cost window; a dashboard read, not durable output. *)
-      Ok
-        (keeper_cost_aggregates ~config ~keepers ~window_minutes
-           ~now_ts:(Unix.gettimeofday ()))
+      let now_ts = Unix.gettimeofday () in
+      let readings =
+        List.map
+          (fun (m : Keeper_meta_contract.keeper_meta) ->
+            check_eio_cancelled ();
+            m.name, refresh_keeper ~config ~keeper_name:m.name ~now:now_ts)
+          keepers
+      in
+      keep_only ~base_path:config.base_path
+        ~names:(List.map (fun (m : Keeper_meta_contract.keeper_meta) -> m.name) keepers);
+      (Atomic.get kept_changed) ~base_path:config.base_path;
+      Ok { observed_at = now_ts; readings }
+;;
+
+(** The cost window over the Keepers the workspace lists, read now. A listed
+    Keeper whose meta has no readable row is left out: the operator snapshot's
+    [keepers_unread] reports it once, and a reader that asks this answer for
+    it finds no row and draws it unknown. [Error] is an inventory that could
+    not be read.
+
+    All windows share one widest-window (24h) per-workspace refresh coalesced
+    via {!Single_flight} before entering the pool, then project the requested
+    [window_minutes] in memory. *)
+let keeper_costs ~(config : Workspace.config) ~(window_minutes : int)
+  : (Keeper_cost_view.t, string) result =
+  Single_flight.run keeper_costs_flights ~key:config.base_path
+    ~submit:(Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__)
+    (fun () -> refresh_workspace_costs_once ~config)
+  |> Result.map (fun { observed_at; readings } ->
+       project_keeper_cost_view ~window_minutes ~now_ts:observed_at readings)
 ;;
 
 (** Read per-keeper [.decisions.jsonl] files and return a unified,
@@ -729,3 +776,10 @@ let keeper_decisions_observation
 let keeper_decisions_json ~config ~keepers ?limit () =
   (keeper_decisions_observation ~config ~keepers ?limit ()).json
 ;;
+
+module For_testing = struct
+  let with_keeper_costs_refresh_hook hook f =
+    let previous = Atomic.exchange keeper_costs_refresh_hook (Some hook) in
+    Fun.protect ~finally:(fun () -> Atomic.set keeper_costs_refresh_hook previous) f
+  ;;
+end

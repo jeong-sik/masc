@@ -126,3 +126,9 @@ val read_page :
 (** The page the Dashboard's JSON is written from. [Error] is the
     request directory itself failing to scan, where a projection would be
     inventing knowledge; one unreadable file is in [unreadable] instead. *)
+
+val summary_counts :
+  base_path:string -> (int * Verification.unreadable_request list, string) result
+(** Count readable and unreadable requests using the same shared
+    {!Verification.listing} as {!read_page} ([All_requests]), so summary and
+    history views coalesce into one scan and never duplicate cold walks. *)

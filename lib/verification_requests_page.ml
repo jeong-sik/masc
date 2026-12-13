@@ -306,6 +306,11 @@ let listed_requests : listed V.listing = V.listing ~project:listed_of_request ()
 let load_scan ~base_path () : (listed V.scan, string) result =
   V.list_projected listed_requests base_path
 
+let summary_counts ~base_path : (int * V.unreadable_request list, string) result =
+  Result.map
+    (fun (scan : listed V.scan) -> List.length scan.V.readable, scan.V.unreadable)
+    (load_scan ~base_path ())
+
 (** Filter by task_id when the caller requested a specific task. Empty
     string is treated as "no filter" to match the HTTP contract. *)
 let filter_by_task_id (requests : listed list)

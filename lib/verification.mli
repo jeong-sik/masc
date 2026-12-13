@@ -105,8 +105,17 @@ val list_projected : 'a listing -> string -> ('a scan, string) result
     from, so a file unchanged since the last pass is stat'ed, not read or
     parsed. That includes a file that became unreadable without changing (a
     permission change, a disk error): it keeps its projection until it
-    changes. An unreadable file is not kept, so it is read again on every
-    pass.
+    changes. Deterministic content, schema, id-mismatch, or projection errors
+    on a readable file are likewise kept for that file version and increment
+    [persistence_read_drops] when read; I/O, stat, or permission failures are
+    never kept and are retried on every pass.
+
+    A settled directory snapshot validated against in-process write generations
+    and the directory's version ([dev], [ino], [size], [mtime], [ctime])
+    avoids repeating the directory walk when nothing has changed. Any
+    {!create_request} or {!delete_request} invalidates cached snapshots
+    immediately. Concurrent walks for the same listing and workspace are
+    coalesced before entering the domain pool.
 
     The walk, the reads and the projection run on the domain pool when one is
     installed ([Domain_pool_ref.submit_cpu_or_inline]), and in the caller
@@ -142,3 +151,14 @@ val create_request :
   ?request_id:string ->
   unit ->
   (verification_request, string) result
+
+module For_testing : sig
+  val with_scan_hook : (base_path:string -> unit) -> (unit -> 'a) -> 'a
+  (** Observe each full directory walk in {!list_projected} before reading
+      request files; restores the previous hook on return or exception. *)
+
+  val with_dir_settle_s : float -> (unit -> 'a) -> 'a
+  (** Override the directory timestamp settle margin used to validate cached
+      directory snapshots; restores the previous value on return or
+      exception. *)
+end

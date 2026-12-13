@@ -86,7 +86,10 @@
         && typeof video === "string" && /^[A-Za-z0-9_-]{11}$/.test(video)
         && !ready.failedFallbackVideos?.[video]
         && !originals.some(item => item.track.video === video)) {
-      originals.push({ ...candidate({ source: "youtube", video }, false, ready), fallbackVideo: true });
+      originals.push({
+        ...candidate({ source: "youtube", video }, false, ready), fallbackVideo: true,
+        appleSong: preferred === "auto" && originals[0]?.provider === "apple_music" ? seg.track.apple_song : null,
+      });
     }
     const station = seg.station_music;
     const pool = originals.filter(item => item.connected);

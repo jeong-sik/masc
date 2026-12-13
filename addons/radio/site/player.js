@@ -222,11 +222,15 @@
       retireAudio(awaitingHandoff(lastSyncOnAir, true));
       return;
     }
-    markFallbackVideoFailed(fallback.videoId);
+    changeAfterFailure(seg, fallback, drift);
+  }
+
+  function changeAfterFailure(seg, fallback, drift) {
+    if (fallback) markFallbackVideoFailed(fallback.videoId);
     window.RadioPlayer.sync(lastSyncOnAir, drift, { force: true });
     // An explicit Connect may still be awaiting consent for this exact song.
     // Link only this handoff, never a later tune-in to the same segment.
-    if (fallback.appleSong && activeSource === "apple_music" && activeSegId === fallback.segId
+    if (fallback?.appleSong && activeSource === "apple_music" && activeSegId === fallback.segId
         && seg.track?.apple_song === fallback.appleSong) {
       fallback.appleSeq = seq;
     }
@@ -382,8 +386,7 @@
         || outputSilent() || !listening) return false;
     const drift = (performance.now() - lastSyncAt) / 1000 + lastSyncExtraDrift;
     if (drift >= seg.remaining || !listening.failed()) return false;
-    if (activeFallbackMeta) markFallbackVideoFailed(activeFallbackMeta.videoId);
-    window.RadioPlayer.sync(lastSyncOnAir, drift, { force: true });
+    changeAfterFailure(seg, activeFallbackMeta, drift);
     return true;
   }
 
@@ -1243,17 +1246,18 @@
       } catch (_) {
         if (superseded()) return;
         stopAppleMusic();
-        if (retryPlayer(mySeq)) return;
         // Authorization does not guarantee playback for this recording.
         // Keep using the matching video on later polls until a new selection
         // or an explicit reconnect, without bouncing between failed players.
         const seg = lastSyncOnAir?.playing;
         if (seg?.id === activeSegId && seg.track?.apple_song === songId && fallbackVideo(seg.track)) {
           failedAppleSegId = seg.id;
+          if (retryPlayer(mySeq)) return;
           const drift = (performance.now() - lastSyncAt) / 1000 + lastSyncExtraDrift;
           window.RadioPlayer.sync(lastSyncOnAir, drift);
           return;
         }
+        if (retryPlayer(mySeq)) return;
       }
     }
     if (current()) {
@@ -2036,7 +2040,10 @@
       const inst = await ensureMusicKitConfigured();
       await inst.authorize();
       const target = fallback?.appleSeq ?? mySeq;
-      if (target === seq && inst.isAuthorized) failedAppleSegId = null;
+      if (target === seq && inst.isAuthorized) {
+        if (failedAppleSegId === activeSegId && fallback?.appleSong) listening?.reset();
+        failedAppleSegId = null;
+      }
       resumeAuthorizedApple(target);
       return Boolean(inst.isAuthorized);
     },
@@ -2432,10 +2439,13 @@
         playDirectAudio(directUrl, clock, mySeq, route?.hasNext);
       } else if (segHasYouTube) {
         activeSource = "youtube";
-        if (route?.fallbackVideo) activeFallbackMeta = { segId: seg.id, videoId: tr.video };
+        if (route?.fallbackVideo) activeFallbackMeta = { segId: seg.id, videoId: tr.video, appleSong: route.appleSong };
         playYouTube(tr.video, clock, mySeq).catch(() => {
           if (!retryPlayer(mySeq)) clearOnError();
         });
+        if (route?.appleSong && capabilities.apple_music && !mkInstance) {
+          ensureMusicKitConfigured().then(() => resumeAuthorizedApple(mySeq), () => {});
+        }
       } else if (useSpotifyFallbackYt || useAppleFallbackYt) {
         activeSource = "youtube";
         const appleSong = useAppleFallbackYt && !useSpotifyFallbackYt ? apId : null;

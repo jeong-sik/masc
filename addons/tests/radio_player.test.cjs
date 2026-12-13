@@ -1423,6 +1423,18 @@ test("an existing Apple grant takes over from the same video at live time withou
   radio.stop();
 });
 
+test("a pending Apple grant cannot replace the listener's explicit video choice", async () => {
+  const { radio, grant, events, listening } = await appleWithVideo();
+  listening.select("youtube");
+  grant(true);
+  await flush();
+  radio.sync(track("intro", { apple_song: "111", fallback_video: "a".repeat(11) }));
+  await flush();
+  assert.equal(events.includes("111"), false);
+  assert.equal(events.at(-1), "a".repeat(11));
+  radio.stop();
+});
+
 test("only explicit Apple Connect can authorize and replace the current fallback", async () => {
   const { radio, grant, events } = await appleWithVideo();
   grant(false);
@@ -1547,6 +1559,7 @@ test("an Apple playback timeout restores video and never stops a newer Apple son
     advance(8);
     timeout();
     await flush();
+    await flush(); // The fallback creates a fresh YouTube controller after the Apple handoff.
     assert.equal(current, null);
     assert.equal(events.at(-1), "a".repeat(11));
     if (newer) {
@@ -2722,7 +2735,11 @@ test("a resolved video participates in selection without overriding an explicit 
 test("desktop Spotify controls follow the chosen player, not a scheduled Spotify URI", async () => {
   const calls = [];
   const { radio, listening, elements, audio, advance } = receiver({
-    fetch: async (path, options) => { calls.push([path, JSON.parse(options.body)]); return { ok: true }; },
+    fetch: async (path, options) => {
+      const body = JSON.parse(options.body);
+      calls.push([path, body]);
+      return { ok: true, json: async () => ({ synced: true, uri: body.uri }) };
+    },
   });
   const local = { spotify_soloist: true, local_channel: "main" };
   radio.setCapabilities(local);
@@ -2800,7 +2817,7 @@ test("disconnected listeners follow consecutive music slots without launching an
   assert.equal(audio.loop, false);
 });
 
-test("operator-provided renditions and saved preferences reselect at live time without replay", () => {
+test("operator-provided renditions and saved preferences reselect at live time without replay", async () => {
   const storage = new Map();
   const localStorage = { getItem: k => storage.get(k), setItem: (k, v) => storage.set(k, v) };
   const { audio, radio, listening, advance, embed } = receiver({ localStorage });
@@ -2812,6 +2829,7 @@ test("operator-provided renditions and saved preferences reselect at live time w
   assert.deepEqual(audio.plays, [2]);
   advance(3);
   listening.select("soundcloud");
+  await flush();
   assert.match(embed.children[0].src, /soundcloud/);
   listening.select("auto");
   assert.deepEqual(audio.plays, [2, 5]);

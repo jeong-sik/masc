@@ -101,17 +101,24 @@ def _mp3_frame_duration(audio: bytes, *, fixed: bool = True) -> float:
     # still write it at the unprotected offset.
     if not audio[start + 1] & 1 and audio[info + 2:info + 6] in (b"Info", b"Xing"):
         info += 2
-    declared = 0
+    declared_bytes = declared_frames = 0
+    frames = 1
     if audio[info:info + 4] in (b"Info", b"Xing"):
+        frames = 0
         seconds = 0.0
         if info + 8 > pos:
             raise ValueError("Invalid dialogue metadata")
         flags = int.from_bytes(audio[info + 4:info + 8], "big")
-        if flags & 2:
-            offset = info + (12 if flags & 1 else 8)
+        offset = info + 8
+        if flags & 1:
             if offset + 4 > pos:
                 raise ValueError("Invalid dialogue metadata")
-            declared = int.from_bytes(audio[offset:offset + 4], "big")
+            declared_frames = int.from_bytes(audio[offset:offset + 4], "big")
+            offset += 4
+        if flags & 2:
+            if offset + 4 > pos:
+                raise ValueError("Invalid dialogue metadata")
+            declared_bytes = int.from_bytes(audio[offset:offset + 4], "big")
     while pos < len(audio):
         # ID3v1 is exactly 128 bytes and must start at a frame boundary.
         if len(audio) - pos == 128 and audio.startswith(b"TAG", pos):
@@ -119,9 +126,12 @@ def _mp3_frame_duration(audio: bytes, *, fixed: bool = True) -> float:
         size, duration = _layer3_frame(audio, pos, fixed=fixed)
         pos += size
         seconds += duration
+        frames += 1
     if pos > len(audio):
         raise ValueError("Truncated dialogue frame")
-    if seconds == 0 or (declared and declared != pos - start):
+    if not frames or (declared_frames and declared_frames != frames) or (
+        declared_bytes and declared_bytes != pos - start
+    ):
         raise ValueError("Incomplete dialogue stream")
     return seconds
 

@@ -196,6 +196,12 @@ class DialogueTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             voice._mp3_frame_duration(tagged[:-417])
 
+    def test_frame_count_only_xing_detects_missing_whole_frame(self):
+        sample = MP3[:21] + b"Xing" + (1).to_bytes(4, "big") + (2).to_bytes(4, "big") + MP3[33:]
+        self.assertAlmostEqual(voice._mp3_frame_duration(sample), 2 * 1152 / 44100)
+        with self.assertRaises(ValueError):
+            voice._mp3_frame_duration(sample[:-417])
+
     @unittest.skipUnless(aiohttp, "aiohttp unavailable")
     async def test_turbo_one_utterance_commits_audio_only_after_final(self):
         with patch.object(aiohttp.ClientSession, "ws_connect") as connect:

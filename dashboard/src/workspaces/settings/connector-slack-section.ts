@@ -707,7 +707,7 @@ export function SlackConnectorSection({
         : `${targetKeeper}의 겹치는 공용 연결 ${alreadyGoneCount}건이 이미 해제되어 있었습니다.`
       setAppFeedback({
         kind: 'ok',
-        text: `${summary} 전용 봇을 즉시 시작하려면 아래에서 토큰을 다시 적용하거나 서버를 재시작하세요.`,
+        text: `${summary} 전용 봇의 연결 상태를 다시 확인합니다.`,
       })
       pushShellToast(summary, 'success')
       appFormRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' })

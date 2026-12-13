@@ -638,6 +638,7 @@ describe('SlackConnectorSection', () => {
     expect(overlapBtn.textContent).toBe('겹치는 공용 연결 해제')
     fireEvent.click(overlapBtn)
     await waitFor(() => expect(onMutated).toHaveBeenCalledTimes(2))
+    expect(view.getByText('luna의 겹치는 공용 연결 2건을 해제했습니다. 전용 봇의 연결 상태를 다시 확인합니다.')).toBeTruthy()
     expect(requests).toEqual([
       {
         url: '/api/v1/gate/connector/unbind?name=slack',

@@ -819,8 +819,11 @@ class AirEngine:
 
     def question_live(self, ask: dict, now: float) -> bool:
         st = self.config.station
-        if (ask["state"] != AskState.OPEN
-                or ask["created_at"] + st.panel_ask_timeout_seconds <= now):
+        if ask["state"] != AskState.OPEN:
+            return False
+        origin = self.store.get_segment(ask["ask_segment_id"]) if ask.get("ask_segment_id") else None
+        started = origin["started_at"] if origin else ask["created_at"]
+        if started is not None and started + st.panel_ask_timeout_seconds <= now:
             return False
         try:
             ch = st.channel(ask["channel"])

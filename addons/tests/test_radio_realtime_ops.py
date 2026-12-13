@@ -707,6 +707,32 @@ id = "lounge"''',
         await self.air.tick()
         self.assertIn("guest-c", self.store.open_standby_relief_hosts(now=self.clock()))
 
+    async def test_standby_ignores_questions_on_disabled_and_removed_channels(self):
+        self._write_station(STATION_TOML.replace(
+            'standby_hosts = ["relief-e"]', 'standby_hosts = ["guest-c", "relief-e"]',
+        ).replace('id = "lounge"', 'id = "lounge"\nenabled = false'))
+        for channel in ("lounge", "retired"):
+            self.store.create_panel_ask(
+                channel=channel, host="host-b", guest="guest-c", prompt="Left open", now=self.clock(),
+            )
+        await self.air.tick()
+        self.clock.advance(95)
+        await self.air.tick()
+        self.assertEqual(self.store.open_standby_offers(channel="main")[0]["relief_host"], "guest-c")
+
+    async def test_standby_at_other_channels_question_deadline_does_not_depend_on_tick_order(self):
+        self._write_station(STATION_TOML.replace(
+            'standby_hosts = ["relief-e"]', 'standby_hosts = ["guest-c", "relief-e"]',
+        ))
+        asked = await self._keeper("host-b", "radio_speak", {
+            "channel": "lounge", "ask_guest": "guest-c", "text": "Which scene?", "consent": True,
+        })
+        self.assertFalse(asked.get("isError"), asked)
+        self.clock.advance(self.config.station.panel_ask_timeout_seconds)
+        await self.air.tick()
+        self.assertEqual(self.store.open_standby_offers(channel="main")[0]["relief_host"], "guest-c")
+        self.assertEqual(self.store.count_open_panel_asks("lounge"), 0)
+
     async def test_standby_one_song_relief_failover_consent_and_rotation(self):
         # Main channel goes idle -> advance past standby_failover_seconds (90s)
         await self.air.tick()

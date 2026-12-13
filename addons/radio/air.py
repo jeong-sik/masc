@@ -833,9 +833,8 @@ class AirEngine:
                         now=now,
                     )
 
-        expired_asks = self.store.expire_stale_panel_asks(
-            ch.id, now - st.panel_ask_timeout_seconds, now=now,
-        )
+        panel_cutoff = now - st.panel_ask_timeout_seconds
+        expired_asks = self.store.expire_stale_panel_asks(ch.id, panel_cutoff, now=now)
         self.store.expire_stale_standby_offers(ch.id, now)
         slot_state = (active_host, slot_start)
         prev_slot_state = self._active_slot_state.get(ch.id)
@@ -1054,7 +1053,7 @@ class AirEngine:
                 excluded = (
                     {active_host}
                     | self.store.active_shift_hosts(now, exclude_channel=ch.id)
-                    | self.store.open_panel_guests()
+                    | self.store.open_panel_guests({c.id for c in st.channels if c.enabled}, panel_cutoff)
                     | self.store.open_standby_relief_hosts(now=now)
                     | self.store.recent_standby_relief_hosts(ch.id, cooldown_since)
                 )

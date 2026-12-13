@@ -344,13 +344,21 @@ function TimelineView({ target, sources, rows, renderResult, notice, busy, incom
   // Reveal a restored service horizontally without moving the page or focus.
   useLayoutEffect(() => {
     const nav = rail.current
-    if (!nav || nav.scrollWidth <= nav.clientWidth || (filters.services?.length ?? 0) > 1) return
+    if (!nav || (filters.services?.length ?? 0) > 1) return
     const current = nav.querySelector('button[aria-pressed="true"]')
     if (!current) return
-    const bounds = nav.getBoundingClientRect()
-    const button = current.getBoundingClientRect()
-    if (button.left < bounds.left) nav.scrollLeft += button.left - bounds.left
-    else if (button.right > bounds.right) nav.scrollLeft += button.right - bounds.right
+    const reveal = () => {
+      if (nav.scrollWidth <= nav.clientWidth) return
+      const bounds = nav.getBoundingClientRect()
+      const button = current.getBoundingClientRect()
+      if (button.left < bounds.left) nav.scrollLeft += Math.floor(button.left - bounds.left)
+      else if (button.right > bounds.right) nav.scrollLeft += Math.ceil(button.right - bounds.right)
+    }
+    reveal()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(reveal)
+    observer.observe(nav)
+    return () => observer.disconnect()
   }, [filters.services, counts])
   const shown = useMemo(() => results.slice(0, limit), [results, limit])
   const lastChoice = useRef<{ later: TimelineFilters; compact: boolean; openTools: ReadonlySet<string> } | null>(null)

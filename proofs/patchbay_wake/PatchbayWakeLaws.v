@@ -10,6 +10,8 @@
       catch-all over a constructor.
     - [Selection.order] and [Selection.combine]: pick the first strongest
       wake and retain secondary contributors including passive carries.
+    - [Delivery.plan], [Delivery.bound], [Delivery.cue] and [Delivery.replay]:
+      plan the deadline and recover each Keeper offer from the frozen row.
     - [hold_update_of], [pending_after], and [progress_of]: transition and
       content-comparison functions for the abstract model below. Extraction
       does not establish that the engine uses these helpers to update its
@@ -1240,3 +1242,169 @@ Proof.
 Qed.
 End Contributors.
 End Selection.
+
+(** The outbox saves an absolute deadline, not the Keeper's tick setting.
+    Replay must never recompute a deadline against the current setting. *)
+Module Delivery.
+
+Definition cue w :=
+  match w with
+  | Wake_steer => true
+  | Wake_now | Wake_at_tick | Wake_carry => false
+  end.
+
+Section Binding.
+Context {Source Keeper : Type}.
+Variable same_source : Source -> Source -> bool.
+Variable same_keeper : Keeper -> Keeper -> bool.
+
+(** [selected] is present only for a direct, named add-on output to a Keeper
+    inbox. [output] is present only for a committed add-on output. *)
+Definition bound (selected : option (Source * Keeper)) (output : option Source)
+    (recipient : Keeper) :=
+  match selected, output with
+  | Some (s, k), Some o => same_source s o && same_keeper k recipient
+  | None, _ | Some _, None => false
+  end.
+
+Hypothesis source_exact : forall x y, same_source x y = true <-> x = y.
+Hypothesis keeper_exact : forall x y, same_keeper x y = true <-> x = y.
+
+Theorem bound_iff selected output recipient :
+  bound selected output recipient = true <->
+  exists s, selected = Some (s, recipient) /\ output = Some s.
+Proof.
+  destruct selected as [[s k]|], output as [o|]; cbn [bound].
+  - rewrite andb_true_iff, source_exact, keeper_exact. split.
+    + intros [-> ->]. exists o. auto.
+    + intros [x [H G]]. inversion H. inversion G. auto.
+  - split; [discriminate|intros [? [_ H]]; discriminate].
+  - split; [discriminate|intros [? [H _]]; discriminate].
+  - split; [discriminate|intros [? [H _]]; discriminate].
+Qed.
+End Binding.
+
+Inductive offer (T : Type) :=
+| Carried
+| Scheduled (due : T) (steer : bool).
+Arguments Carried {T}.
+Arguments Scheduled {T} _ _.
+
+Section Clock.
+Context {T : Type}.
+Variable finite : T -> bool.
+Variable same no_later : T -> T -> bool.
+
+Definition plan (w : wake_mode) (now : T) (next_tick : unit -> T) :=
+  match w with
+  | Wake_steer | Wake_now => Some now
+  | Wake_at_tick => Some (next_tick tt)
+  | Wake_carry => None
+  end.
+
+Definition replay (w : wake_mode) (direct has_active : bool) (now : T)
+    (due : option T) : option (offer T) :=
+  if finite now then
+    match w, due with
+    | Wake_carry, None => if has_active then None else Some Carried
+    | Wake_steer, Some t =>
+        if direct && finite t && same now t then Some (Scheduled t true) else None
+    | Wake_now, Some t =>
+        if finite t && same now t then Some (Scheduled t false) else None
+    | Wake_at_tick, Some t =>
+        if finite t && no_later now t then Some (Scheduled t false) else None
+    | Wake_carry, Some _ | Wake_steer, None | Wake_now, None | Wake_at_tick, None => None
+    end
+  else None.
+
+Theorem carried_iff w direct active now due :
+  replay w direct active now due = Some Carried <->
+  finite now = true /\ w = Wake_carry /\ due = None /\ active = false.
+Proof.
+  unfold replay. destruct (finite now), w, due, active;
+    repeat match goal with |- context [if ?b then _ else _] => destruct b end;
+    intuition congruence.
+Qed.
+
+Theorem scheduled_iff w direct active now due t steer :
+  replay w direct active now due = Some (Scheduled t steer) <->
+  finite now = true /\ due = Some t /\ finite t = true /\ steer = cue w /\
+  ((w = Wake_steer /\ direct = true /\ same now t = true) \/
+   (w = Wake_now /\ same now t = true) \/
+   (w = Wake_at_tick /\ no_later now t = true)).
+Proof.
+  unfold replay. destruct (finite now), w, due as [d|]; cbn [cue]; try intuition congruence.
+  all: repeat match goal with
+       | |- context [if ?b then _ else _] => destruct b eqn:?
+       end; rewrite ?andb_true_iff, ?andb_false_iff in *; intuition congruence.
+Qed.
+
+Theorem steer_bound w direct active now due t :
+  replay w direct active now due = Some (Scheduled t true) ->
+  w = Wake_steer /\ direct = true /\ same now t = true.
+Proof.
+  rewrite scheduled_iff. destruct w; cbn [cue]; intuition congruence.
+Qed.
+
+Theorem accepted_active w direct active now due result :
+  replay w direct active now due = Some result ->
+  Selection.active w = match result with Carried => false | Scheduled _ _ => true end.
+Proof.
+  destruct result; [rewrite carried_iff | rewrite scheduled_iff];
+    destruct w; cbn [Selection.active]; intuition congruence.
+Qed.
+
+Theorem plan_replays w direct active now tick :
+  finite now = true -> same now now = true ->
+  (w = Wake_at_tick -> finite (tick tt) = true /\ no_later now (tick tt) = true) ->
+  (w = Wake_steer -> direct = true) -> (w = Wake_carry -> active = false) ->
+  replay w direct active now (plan w now tick) =
+  Some (match w with
+        | Wake_steer => Scheduled now true
+        | Wake_now => Scheduled now false
+        | Wake_at_tick => Scheduled (tick tt) false
+        | Wake_carry => Carried
+        end).
+Proof.
+  intros F E L D A. destruct w; cbn [plan].
+  - apply scheduled_iff. cbn [cue]. auto 9.
+  - apply scheduled_iff. cbn [cue]. auto 9.
+  - destruct (L eq_refl). apply scheduled_iff. cbn [cue]. auto 9.
+  - apply carried_iff. auto.
+Qed.
+
+Theorem stable_tick w direct active now next next' :
+  w <> Wake_at_tick ->
+  plan w now next = plan w now next' /\
+  replay w direct active now (plan w now next) =
+  replay w direct active now (plan w now next').
+Proof. destruct w; cbn [plan]; intuition congruence. Qed.
+End Clock.
+End Delivery.
+
+(** The scheduler owns the original occurrence and persists only its chosen
+    deadline and contributors. The old tick setting and wake mode are gone. *)
+Module Occurrence.
+Section Window.
+Context {T : Type}.
+Variable valid : T -> bool.
+Variable no_later : T -> T -> bool.
+
+Definition accepts (start wake : T) :=
+  valid start && valid wake && no_later start wake.
+
+Theorem window_iff start wake :
+  accepts start wake = true <->
+  valid start = true /\ valid wake = true /\ no_later start wake = true.
+Proof. unfold accepts. rewrite !andb_true_iff. tauto. Qed.
+
+Theorem selected_in_window (same : T -> T -> bool) w direct active start due wake cue :
+  (forall a b, same a b = true -> no_later a b = true) ->
+  Delivery.replay valid same no_later w direct active start due =
+    Some (Delivery.Scheduled wake cue) ->
+  accepts start wake = true.
+Proof.
+  intros E R. apply Delivery.scheduled_iff in R. apply window_iff. intuition eauto.
+Qed.
+End Window.
+End Occurrence.

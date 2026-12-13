@@ -2327,7 +2327,7 @@ let resolve_cable_meta_from_answers ~answers ~use_feedback_answers ~is_feedback
            ~default:(FC.wake_mode_to_string default_wake) "wake_mode" answers)
         (fun raw ->
           match FC.wake_mode_of_string raw with
-          | Some w when FC.equal_wake_mode w FC.Wake_steer && not (FC.allows_steer cable.from_jack cable.to_jack) ->
+          | Some w when Patchbay_wake_laws.Delivery.cue w && not (FC.allows_steer cable.from_jack cable.to_jack) ->
               Error (Invalid_answer
                 { field_id = "wake_mode"; detail = "steer requires a direct add-on output to a Keeper inbox" })
           | Some w -> Ok w

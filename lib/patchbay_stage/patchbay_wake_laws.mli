@@ -68,3 +68,27 @@ module Selection :
     wake_mode -> 'a1 -> 'a1 list -> 'a1 list -> 'a1 list -> 'a1 list -> 'a1
     list * 'a1 list
  end
+
+module Delivery :
+ sig
+  val cue : wake_mode -> bool
+
+  val bound :
+    ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> ('a1 * 'a2) option -> 'a1
+    option -> 'a2 -> bool
+
+  type 't offer =
+  | Carried
+  | Scheduled of 't * bool
+
+  val plan : wake_mode -> 'a1 -> (unit -> 'a1) -> 'a1 option
+
+  val replay :
+    ('a1 -> bool) -> ('a1 -> 'a1 -> bool) -> ('a1 -> 'a1 -> bool) ->
+    wake_mode -> bool -> bool -> 'a1 -> 'a1 option -> 'a1 offer option
+ end
+
+module Occurrence :
+ sig
+  val accepts : ('a1 -> bool) -> ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 -> bool
+ end

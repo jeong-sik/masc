@@ -297,6 +297,13 @@ val stage_deliveries :
     external delivery. An Act without a selection remains unverified. A
     repeated request ID can only recover the same port and input. *)
 
+val keeper_offer : pending_delivery -> (float Patchbay_wake_laws.Delivery.offer, string) result
+(** Recover the original Keeper handoff from the frozen plan. Reject non-Keeper
+    targets and inconsistent routes, timing or activity before any handoff. *)
+
+val check_delivery : pending_delivery -> (unit, string) result
+(** Validate a staged or decoded outbox entry before accepting the state. *)
+
 (** Live producer custody: retain/enqueue atomically, record staged receiver IDs
     with routing, and release only after their durable ACK and producer ACK. *)
 val retain_terminal_source : ?subject_inputs:Patchbay_frozen_input.t list ->

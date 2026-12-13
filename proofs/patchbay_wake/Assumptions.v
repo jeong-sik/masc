@@ -35,3 +35,12 @@ Print Assumptions Selection.first_maximum.
 Print Assumptions Selection.contributions.
 Print Assumptions Selection.visits.
 Print Assumptions Selection.visits_subset.
+Print Assumptions Delivery.bound_iff.
+Print Assumptions Delivery.carried_iff.
+Print Assumptions Delivery.scheduled_iff.
+Print Assumptions Delivery.steer_bound.
+Print Assumptions Delivery.accepted_active.
+Print Assumptions Delivery.plan_replays.
+Print Assumptions Delivery.stable_tick.
+Print Assumptions Occurrence.window_iff.
+Print Assumptions Occurrence.selected_in_window.

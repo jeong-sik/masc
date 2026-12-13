@@ -195,3 +195,83 @@ module Selection =
         (if active secondary_mode then secondary :: visits else visits)
         primary_visits))
  end
+
+module Delivery =
+ struct
+  (** val cue : wake_mode -> bool **)
+
+  let cue = function
+  | Wake_steer -> true
+  | Wake_now -> false
+  | Wake_at_tick -> false
+  | Wake_carry -> false
+
+  (** val bound :
+      ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> ('a1 * 'a2) option ->
+      'a1 option -> 'a2 -> bool **)
+
+  let bound same_source same_keeper selected output recipient =
+    match selected with
+    | Some p ->
+      let (s, k) = p in
+      (match output with
+       | Some o -> (&&) (same_source s o) (same_keeper k recipient)
+       | None -> false)
+    | None -> false
+
+  type 't offer =
+  | Carried
+  | Scheduled of 't * bool
+
+  (** val plan : wake_mode -> 'a1 -> (unit -> 'a1) -> 'a1 option **)
+
+  let plan w now next_tick =
+    match w with
+    | Wake_steer -> Some now
+    | Wake_now -> Some now
+    | Wake_at_tick -> Some (next_tick ())
+    | Wake_carry -> None
+
+  (** val replay :
+      ('a1 -> bool) -> ('a1 -> 'a1 -> bool) -> ('a1 -> 'a1 -> bool) ->
+      wake_mode -> bool -> bool -> 'a1 -> 'a1 option -> 'a1 offer option **)
+
+  let replay finite same no_later w direct has_active now due =
+    if finite now
+    then (match w with
+          | Wake_steer ->
+            (match due with
+             | Some t ->
+               if (&&) ((&&) direct (finite t)) (same now t)
+               then Some (Scheduled (t, true))
+               else None
+             | None -> None)
+          | Wake_now ->
+            (match due with
+             | Some t ->
+               if (&&) (finite t) (same now t)
+               then Some (Scheduled (t, false))
+               else None
+             | None -> None)
+          | Wake_at_tick ->
+            (match due with
+             | Some t ->
+               if (&&) (finite t) (no_later now t)
+               then Some (Scheduled (t, false))
+               else None
+             | None -> None)
+          | Wake_carry ->
+            (match due with
+             | Some _ -> None
+             | None -> if has_active then None else Some Carried))
+    else None
+ end
+
+module Occurrence =
+ struct
+  (** val accepts :
+      ('a1 -> bool) -> ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 -> bool **)
+
+  let accepts valid no_later start wake =
+    (&&) ((&&) (valid start) (valid wake)) (no_later start wake)
+ end

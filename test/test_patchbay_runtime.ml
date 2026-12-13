@@ -158,7 +158,7 @@ let test_turn_tick_boundary_and_carry_path () =
   | Error err -> Alcotest.fail err
 
 let test_emit_trigger_wake_modes_and_persistence () =
-  with_workspace @@ fun ~base_path:_ ~config_root ~config ->
+  with_workspace @@ fun ~base_path ~config_root ~config ->
   let patch_path = Filename.concat (Filename.concat config_root "patches") "wakes.toml" in
   write_raw patch_path
     "[patch]\nname = \"Wake Modes\"\ndescription = \"\"\nenabled = true\n\
@@ -190,6 +190,19 @@ let test_emit_trigger_wake_modes_and_persistence () =
       actor = Some "submitter";
     }
   in
+  let state_path = Patchbay_runtime.state_file_path ~config_root in
+  let refuses = function
+    | Error { Patchbay_runtime.refusal = State_malformed; _ } -> ()
+    | Error err -> Alcotest.fail (Patchbay_runtime.emit_error_to_string err)
+    | Ok _ -> Alcotest.fail "invalid times cannot be checkpointed" in
+  List.iter (fun now -> refuses (Patchbay_runtime.emit_trigger ~config ~now env))
+    [Float.infinity; -1.; 1_700_000_000_000.];
+  Runtime_account_access.For_testing.with_published (Host_tool {base_path}) (fun () ->
+    let private_input = { env with event_id = "webhook:" ^ String.make 64 'a' } in
+    List.iter (fun now -> refuses (Patchbay_runtime.emit_trigger ~config ~now private_input))
+      [Float.infinity; -1.; 1_700_000_000_000.]);
+  Alcotest.(check bool) "a failed plan leaves no corrupt checkpoint" false (Sys.file_exists state_path);
+  Alcotest.(check int) "a failed plan cannot schedule a Keeper" 0 (List.length (read_schedules config));
   let effects =
     match Patchbay_runtime.emit_trigger ~config ~now env with
     | Ok effs -> effs
@@ -199,8 +212,13 @@ let test_emit_trigger_wake_modes_and_persistence () =
   in
   Alcotest.(check int) "3 Wake_keeper effects dispatched" 3 (List.length effects);
   (* Durable patchbay-state.json exists and records cable_last_activity with now_unix. *)
-  let state_path = Patchbay_runtime.state_file_path ~config_root in
   Alcotest.(check bool) "state file created" true (Sys.file_exists state_path);
+  let before = read_raw state_path in
+  List.iter (fun now ->
+      let pending = Patchbay_runtime.prepare_turn_closure ~now ~keeper_name:"alpha" ~started:None in
+      refuses (Patchbay_runtime.admit_turn_closure ~config pending))
+    [Float.nan; -1.; 1_700_000_000_000.];
+  Alcotest.(check string) "an invalid deferred source preserves the checkpoint" before (read_raw state_path);
   let persisted =
     match Patchbay_engine.state_of_yojson (Yojson.Safe.from_string (read_raw state_path)) with
     | Ok st -> st
@@ -770,6 +788,49 @@ let with_installed_runtime ~config f =
 (* Recorded-at times for these tests. *)
 let t0 = 1_700_000_100.0
 
+let test_invalid_deadline_holds_only_its_source () =
+  let module E = Patchbay_engine in
+  with_workspace @@ fun ~base_path:_ ~config_root ~config ->
+  with_turn_tick (Keepalive.Every 60.) @@ fun () ->
+  write_carry_patch ~config_root ~name:"stagger"
+    [{|[[cables]]
+id="reader"
+from="domain:tasks.out.task_submitted"
+to="keeper:gamma.in.inbox"
+wake="at_tick"
+|}];
+  let add event_id now st =
+    E.enqueue_source st ~now ~owner:Owner_in_backlog (task_submitted ~event_id ~task_id:event_id) in
+  let original = E.empty_state
+      |> add "before-epoch" (-1.)
+      |> add "unreachable-tick" Schedule_domain.max_unix_seconds
+      |> add "independent" t0 in
+  let path = Patchbay_runtime.state_file_path ~config_root in
+  write_raw path (E.state_to_yojson original |> Yojson.Safe.to_string);
+  let held st =
+    let first = Option.get (E.first_ready_source st) in
+    let second = Option.get (E.first_ready_source ~deferred:[first.sequence] st) in
+    [first; second] in
+  let expected = held original in
+  let check () =
+    let result = Patchbay_runtime.retry_pending_deliveries ~config in
+    let after = read_raw path |> Yojson.Safe.from_string |> E.state_of_yojson |> Result.get_ok in
+    Alcotest.(check bool) "both exact observations remain in custody" true (held after = expected);
+    let deferred = List.map (fun (row:E.pending_source) -> row.sequence) expected in
+    Alcotest.(check bool) "the independent source advanced" true
+      (Option.is_none (E.first_ready_source ~deferred after));
+    let events = read_schedules config |> List.map (fun req ->
+        let receipt = Schedule_payload_projection.patchbay_wake_receipt req |> Result.get_ok |> Option.get in
+        receipt.event.event_id) in
+    Alcotest.(check (list string)) "independent schedule appears once" ["independent"] events;
+    match result with
+    | Error { Patchbay_runtime.refusal = Routing_inputs_unavailable; _ } -> ()
+    | Error error -> Alcotest.fail (Patchbay_runtime.emit_error_to_string error)
+    | Ok () -> Alcotest.fail "the held observations must be reported"
+  in
+  check ();
+  check ()
+
 let enqueue_causal_schedule ~base_path ~keeper_name (request : Schedule_domain.schedule_request) =
     let occurrence_id = Schedule_occurrence_id.make ~schedule_instance_id:request.schedule_instance_id
         ~schedule_id:request.schedule_id ~due_at:request.due_at
@@ -1249,8 +1310,8 @@ let test_every_fact_reads_as_work () =
 
 let test_schedule_reply_waits_for_active_cable () =
   with_workspace @@ fun ~base_path:_ ~config_root ~config ->
-  let emit pass =
-    Patchbay_runtime.emit_schedule_tick ~config ~pass ~now:1_700_000_101.0 ~due_at:1_700_000_100.0
+  let emit ?(now=1_700_000_101.) ?(due_at=1_700_000_100.) pass =
+    Patchbay_runtime.emit_schedule_tick ~config ~pass ~now ~due_at
       ~schedule_id:"radio.am" ~occurrence_id:"clock-1" ~keeper_name:"gamma"
       ~message:"Prepare jazz." ~needs_reply:true in
   let expect_retry label = Alcotest.(check bool) label true (Result.is_error (emit Claimed)) in
@@ -1279,7 +1340,16 @@ when = "any"
   connect "carry";
   expect_retry "a preview never freezes an unclaimed route";
   connect "now";
+  List.iter (fun pass ->
+      Alcotest.(check bool) "invalid observation never takes a claim" true
+        (Result.is_error (emit ~now:Float.nan pass));
+      Alcotest.(check bool) "invalid due time never takes a claim" true
+        (Result.is_error (emit ~due_at:Float.infinity pass)))
+    [Patchbay_runtime.Preview; Claimed];
   let original = deliver Claimed ~fresh:true in
+  Alcotest.(check (float 0.)) "dispatch may run after its planned deadline" 1_700_000_100. original.wake_at;
+  Alcotest.(check bool) "a frozen wake cannot predate its occurrence" true
+    (Result.is_error (emit ~due_at:1_700_000_101. Claimed));
   connect "carry";
   Alcotest.(check bool) "a claimed route survives rewiring" true (deliver Claimed ~fresh:false = original);
   Alcotest.(check int) "no derived schedule escapes the original" 0 (schedule_count config)
@@ -3702,7 +3772,9 @@ let test_group_survives_departing_closer () =
       (Printf.sprintf "[keeper]\nname=%S\ngroup=\"builders\"\ninstructions=\"work\"\n" name))
       ["maker"; "first-peer"; "next-peer"];
     write_carry_patch ~config_root ~name:"handoff" [
-      "[[cables]]\nid=\"submitted\"\nfrom=\"domain:tasks.out.task_submitted\"\nto=\"group:builders.in.dispatch_one\"\nwake=\"now\"\nexclude_actor=true\n";
+      Printf.sprintf "[[cables]]\nid=\"submitted\"\nfrom=\"domain:tasks.out.task_submitted\"\nto=\"group:builders.in.dispatch_one\"\nwake=%S\nexclude_actor=true\n"
+        (if boundary = `Tick_limit then "at_tick" else "now");
+      carry_cable ~id:"closed" ~from:"keeper:maker.out.turn_closed" ~to_:"keeper:close-audit.in.inbox";
       carry_cable ~id:"idle" ~from:"group:builders.out.all_idle" ~to_:"keeper:idle-reader.in.inbox"];
     let event = task_submitted ~event_id:"work-before-close" ~task_id:"original-task" in
     Runtime_account_access.For_testing.with_published (Host_tool {base_path}) (fun () ->
@@ -3714,10 +3786,29 @@ let test_group_survives_departing_closer () =
       | [item] -> item | _ -> Alcotest.fail "the Task did not enter group custody" in
     let account_names = match boundary with
       | `Nobody_left -> ["first-peer"]
-      | `Disabled_restart | `Unregistered | `Busy_restart -> ["first-peer";"next-peer"] in
+      | `Tick_limit | `Disabled_restart | `Unregistered | `Busy_restart -> ["first-peer";"next-peer"] in
     Masc_test_rbac_fixture.with_fixture ~base_path ~operator_keepers:account_names (fun accounts ->
       let recover () = Result.get_ok (Patchbay_runtime.retry_pending_deliveries ~config) in
       (match boundary with
+       | `Tick_limit ->
+           with_turn_tick (Keepalive.Every 60.) (fun () ->
+             let close = Patchbay_runtime.prepare_turn_closure
+                 ~now:Schedule_domain.max_unix_seconds ~keeper_name:"maker" ~started:None in
+             Result.get_ok (Patchbay_runtime.admit_turn_closure ~config close);
+             let retry () =
+               (match Patchbay_runtime.retry_pending_deliveries ~config with
+                | Error {refusal = Routing_inputs_unavailable; _} -> ()
+                | Error error -> Alcotest.fail (Patchbay_runtime.emit_error_to_string error)
+                | Ok () -> Alcotest.fail "idle deadline hold was not reported");
+               Alcotest.(check int) "the same idle check remains" 1
+                 (List.length (E.pending_idle_checks (state ())));
+               Alcotest.(check bool) "the original waiting item remains" true (inbox () = [original]);
+               Alcotest.(check int) "the close remains independent of its idle check" 1
+                 (List.length (read_carry_items (carry_path ~config_root "close-audit")));
+               Alcotest.(check (list string)) "no premature group schedule" [] (woken_keepers config)
+             in
+             retry (); retry ());
+           with_turn_tick Keepalive.Off recover
        | `Unregistered | `Nobody_left ->
            let close = Patchbay_runtime.prepare_turn_closure ~now:t0 ~keeper_name:"maker" ~started:None in
            Result.get_ok (Patchbay_runtime.admit_turn_closure ~config close)
@@ -3771,7 +3862,7 @@ let test_group_survives_departing_closer () =
             Alcotest.(check string) "the receiver retained the original Task event"
               original.envelope.event_id receipt.event.event_id
         | _ -> Alcotest.fail "expected exactly one original group delivery"
-      end))) [`Unregistered;`Disabled_restart;`Busy_restart;`Nobody_left]
+      end))) [`Tick_limit;`Unregistered;`Disabled_restart;`Busy_restart;`Nobody_left]
 
 let cut_after_group_wake_reservation base_path =
   Eio_main.run @@ fun env ->
@@ -4574,6 +4665,8 @@ let () =
             test_turn_closed_before_the_first_request_gets_a_minted_id
         ; Alcotest.test_case "a verdict event is named by its verification"
             `Quick test_verdict_event_is_named_by_its_verification
+        ; Alcotest.test_case "one invalid deadline holds only its source"
+            `Quick test_invalid_deadline_holds_only_its_source
         ; Alcotest.test_case "a direct add-on cue steers only the selected recipient"
             `Quick test_steer_is_a_property_of_the_selected_output
         ; Alcotest.test_case "a wake and a carry line read one event the same"

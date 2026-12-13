@@ -218,13 +218,16 @@ let load_state_unlocked ~config_root :
 
 let save_state_unlocked ~config_root (state_json : Yojson.Safe.t) :
     (unit, emit_error) result =
-  Result.map_error (refused State_unsaved)
-    (match ensure_dir config_root with
-    | Error _ as err -> err
-    | Ok () ->
-        let path = state_file_path ~config_root in
-        let body = Yojson.Safe.pretty_to_string state_json ^ "\n" in
-        Fs_compat.save_file_atomic_strict path body)
+  (* Yojson 3's pretty printer can emit non-standard float literals. The
+     standard encoder fails before replacing a readable checkpoint, including
+     for a deferred source that has no Keeper delivery yet. *)
+  match Yojson.Safe.to_string ~suf:"\n" state_json with
+  | exception Yojson.Json_error detail -> Error (refused State_malformed detail)
+  | body ->
+      let open Result.Syntax in
+      let* () = ensure_dir config_root |> Result.map_error (refused State_unsaved) in
+      Fs_compat.save_file_atomic_strict (state_file_path ~config_root) body
+      |> Result.map_error (refused State_unsaved)
 
 (* The state file's lock around [f]. Not having the lock is
    [State_lock_failed]; [f]'s own refusal comes back as it is. *)
@@ -1385,11 +1388,19 @@ let log_routing_effect = function
   | Patchbay_engine.Wake_keeper _ | Trigger_addon_refresh _ | Trigger_addon_act _
   | Trigger_fusion_deliberate _ -> ()
 
+let valid_schedule_time time = Result.is_ok (Schedule_domain.valid_unix_seconds "deadline" time)
+
+let check_window ?(refusal=State_malformed) ~start wake =
+  if Patchbay_wake_laws.Occurrence.accepts valid_schedule_time ( <= ) start wake then Ok ()
+  else Error (refused refusal "Keeper deadline is outside the scheduling window")
+
+let check_observed_at now =
+  Schedule_domain.valid_unix_seconds "Patchbay observation time" now
+  |> Result.map ignore |> Result.map_error (refused State_malformed)
+
 let due_for ~now (wake : Patchbay_engine.keeper_wake) =
-  match wake.wake with
-  | Patchbay_first_class.Wake_steer | Wake_now -> Some now
-  | Wake_at_tick -> Some (Keeper_keepalive_signal.next_turn_tick ~now ~keeper_name:wake.keeper_name)
-  | Wake_carry -> None
+  Patchbay_wake_laws.Delivery.plan wake.wake now (fun () ->
+    Keeper_keepalive_signal.next_turn_tick ~now ~keeper_name:wake.keeper_name)
 
 (* Each transition rereads the current state under its lock. Other cables can
    route while an external receiver is taking custody of this delivery. *)
@@ -1411,7 +1422,7 @@ let private_wake (wake:Patchbay_engine.keeper_wake) =
 
 (* These identities come from the native account zone's published in-memory
    snapshot. No storage or receiver call occurs while the engine holds its lock. *)
-let stage_deliveries ?goal_event ?addon_executor_for ~now state effects =
+let stage_deliveries ?goal_event ?addon_executor_for ?(deadline_refusal=State_malformed) ~now state effects =
   let open Result.Syntax in
   let module E = Patchbay_engine in
   let rec resolve seen = function
@@ -1425,11 +1436,22 @@ let stage_deliveries ?goal_event ?addon_executor_for ~now state effects =
              Error (refused reason ("the account zone cannot identify the Keeper recipient " ^ wake.keeper_name)))
     | (E.Wake_keeper _ | Enqueued_group_inbox _ | Emit_derived_trigger _ | Quorum_understaffed _
        | Trigger_addon_refresh _ | Trigger_addon_act _ | Trigger_fusion_deliberate _) :: rest -> resolve seen rest in
-  let+ recipients = resolve StringMap.empty effects in
+  let* recipients = resolve StringMap.empty effects in
   let recipient_for (wake:E.keeper_wake) =
     if private_wake wake then StringMap.find wake.keeper_name recipients
     else E.Public_input in
-  E.stage_deliveries ?goal_event ?addon_executor_for ~recipient_for ~now ~due_for:(due_for ~now) state effects
+  let next, staged =
+    E.stage_deliveries ?goal_event ?addon_executor_for ~recipient_for ~now ~due_for:(due_for ~now) state effects in
+  let rec validate = function
+    | [] -> Ok (next, staged)
+    | (item : E.pending_delivery) :: rest ->
+        let* () = match item.target with
+          | Keeper {due_at = Some wake; _} ->
+              check_window ~refusal:deadline_refusal ~start:item.planned_at wake
+          | Keeper {due_at = None; _} | Addon_refresh _ | Addon_observation _ | Addon_act _ | Fusion _ -> Ok () in
+        let* () = E.check_delivery item |> Result.map_error (refused State_malformed) in
+        validate rest in
+  validate staged
 
 let delivery_target_label (target : Patchbay_engine.delivery_target) =
   match target with
@@ -1546,10 +1568,11 @@ let rec offer_delivery ~changed ~ended ~config ~config_root id =
                          | E.Addon_act_held (Authority_unavailable | Authority_changed | Worker_not_ready); _ } as item), inputs) ->
       let patch_id = item.primary.ref_patch_id and cable_id = item.primary.ref_cable_id in
       match item.target with
-      | E.Keeper { name; wake; also_via; active_via; due_at; evidence_recipient } ->
+      | E.Keeper { name; also_via; active_via; evidence_recipient; _ } ->
+          let* offer = E.keeper_offer item |> Result.map_error (refused State_malformed) in
+          let steer = match offer with Carried -> false | Scheduled (_, cue) -> cue in
           let receipt =
-            { E.steer = Patchbay_first_class.equal_wake_mode wake Wake_steer;
-              primary = item.primary; also_via; active_via; event = item.event } in
+            { E.steer; primary = item.primary; also_via; active_via; event = item.event } in
           let deliver publish =
             let grant expected_principal =
               accept (let* () = Lane_webhook_ingress_store.grant_keeper ~config ~keeper:name ~expected_principal item.event in
@@ -1566,20 +1589,19 @@ let rec offer_delivery ~changed ~ended ~config ~config_root id =
             | None -> Error "the selected Fusion result has no Keeper principal"
             | Some principal ->
                 Result.map Option.some (Patchbay_keeper_fusion_result.grant ~config ~keeper:name ~principal ~schedule_id receipt) in
-          (match wake, due_at with
-           | Patchbay_first_class.Wake_carry, None ->
+          (match offer with
+           | Carried ->
                deliver (fun principal ->
                  let* fusion_result = private_result ~schedule_id:None principal in
                  persist_carry_receipt ~config_root ~now:item.planned_at ~keeper_name:name ?fusion_result receipt)
-           | (Wake_steer | Wake_now | Wake_at_tick), Some due_at ->
+           | Scheduled (due_at, _) ->
                deliver (fun principal ->
                  let schedule_id = schedule_id_for_wake ~keeper_name:name ~patch_id ~cable_id ~event_id:item.event.event_id ~due_at in
                  let* result = private_result ~schedule_id:(Some schedule_id) principal in
                  let* () = match result with
                    | None -> Ok ()
                    | Some fusion_result -> persist_carry_receipt ~config_root ~now:item.planned_at ~keeper_name:name ~fusion_result receipt in
-                 enqueue_keeper_wake ~config ~now:item.planned_at ~due_at ~keeper_name:name receipt)
-           | (Wake_carry | Wake_steer | Wake_now | Wake_at_tick), _ -> Error (refused State_malformed "Keeper delivery timing disagrees with its wake"))
+                 enqueue_keeper_wake ~config ~now:item.planned_at ~due_at ~keeper_name:name receipt))
       | E.Addon_refresh { run_id; installation_id } ->
           (match refresh_instances ~config ~run_id ~installation_id with
            | Error reason -> accept (Error reason)
@@ -1723,11 +1745,17 @@ let stage_trigger ~config ~config_root ~enabled_patches ~now ~from_goal_ledger
   match enabled_patches, queued_source with
   | [], None when not from_goal_ledger -> Ok ([], [], false)
   | [], _ | _ :: _, _ -> (
+      let open Result.Syntax in
       let now = match now with Some t -> t | None -> Time_compat.now () in
+      (* A legacy observation can be finite but outside the scheduler's
+         range. Keep it readable. If it needs an impossible schedule, hold
+         its exact sequence and still route independent sources. *)
+      let* deadline_refusal = match queued_source with
+        | None -> let+ () = check_observed_at now in State_malformed
+        | Some _ -> Ok Routing_inputs_unavailable in
       let needs = preload_needs_of_patches enabled_patches in
       let step = prepare_trigger_step ~config ~now ~subject_owner ~needs enabled_patches in
       let module E = Patchbay_engine in
-      let open Result.Syntax in
       with_addon_plans ~config ~config_root (fun plans ->
             let* prior = load_state_unlocked ~config_root in
             let loaded = prior in
@@ -1762,7 +1790,7 @@ let stage_trigger ~config ~config_root ~enabled_patches ~now ~from_goal_ledger
                 (* Resolve private recipients before committing the Join slots
                    and the native delivery obligations. *)
                 (match stage_deliveries ?goal_event:(if from_goal_ledger then Some envelope else None)
-                         ~addon_executor_for ~now routed effects with
+                         ~addon_executor_for ~deadline_refusal ~now routed effects with
                  | Error error when not from_goal_ledger && Option.is_none queued_source
                                     && (equal_emit_refusal error.refusal Webhook_input_unavailable
                                      || equal_emit_refusal error.refusal Keeper_recipient_unavailable) ->
@@ -1909,10 +1937,10 @@ let evaluate_pending_idles ~config =
   let config_root = config_root_of config in
   let* snapshot = load_state_unlocked ~config_root in
   let checks = E.pending_idle_checks snapshot in
-  if checks = [] then Ok () else
+  if checks = [] then Ok [] else
   let base_path = config.Workspace.base_path in
   match available_group_rosters ~base_path ~config_root with
-  | None -> Ok ()
+  | None -> Ok []
   | Some (rosters, unreadable) ->
   let observations = List.filter_map (fun (row:E.pending_source) ->
     Option.map (fun check ->
@@ -1926,19 +1954,23 @@ let evaluate_pending_idles ~config =
               roster, unreadable = [] && Option.is_some roster
         in
         row,roster,complete) row.idle_check) checks in
-  let* due = change_delivery ~config_root (fun state ->
-    List.fold_left (fun (st,deliveries) ((row:E.pending_source),roster,complete) ->
+  let* due, held = change_delivery ~config_root (fun state ->
+    List.fold_left (fun ((st,(deliveries,held)) as prior) ((row:E.pending_source),roster,complete) ->
       let next,wake = E.decide_idle_check st ~expected:row ~roster ~complete in
       match wake with
-      | None -> next,deliveries
+      | None -> next,(deliveries,held)
       | Some wake ->
-        (match stage_deliveries ~now:row.observed_at next [wake] with
-         | Ok (staged,added) -> staged,List.rev_append added deliveries
-         | Error _ -> st,deliveries)) (state,[]) observations) in
+        (match stage_deliveries ~deadline_refusal:Routing_inputs_unavailable ~now:row.observed_at next [wake] with
+         | Ok (staged,added) -> staged,(List.rev_append added deliveries,held)
+         | Error error when equal_emit_refusal error.refusal Routing_inputs_unavailable ->
+             (* The failed check, not the waiting item it tried to deliver,
+                owns the observation time. Keep both in the original state. *)
+             st,(deliveries,(row.envelope.event_id,error)::held)
+         | Error _ -> prior)) (state,([],[])) observations) in
   (match offer_deliveries ~routing_changed:(due <> []) ~config ~config_root (List.rev due) with
    | Ok () -> ()
    | Error error -> Log.Keeper.warn "patchbay_runtime: idle member delivery remains pending: %s" (emit_error_to_string error));
-  Ok ()
+  Ok held
 
 type source_drain_report = { held : (string * emit_error) list }
 
@@ -1950,7 +1982,7 @@ let source_drain_result ?event_id report =
     | Some event_id -> List.assoc_opt event_id report.held in
   match held with None -> Ok () | Some error -> Error error
 
-let drain_ready_sources ~config =
+let drain_ready_sources ~config ~idle_holds_rev =
   let open Result.Syntax in
   let rec drain deferred held =
     let* snapshot = load_state_unlocked ~config_root:(config_root_of config) in
@@ -1976,7 +2008,7 @@ let drain_ready_sources ~config =
                && source.order = Patchbay_engine.Requested_addon_output ->
             drain (source.sequence :: deferred) held
         | Error error -> Error error in
-  drain [] []
+  drain [] idle_holds_rev
 
 let drain_sources_with ~config =
   let open Result.Syntax in
@@ -1991,8 +2023,8 @@ let drain_sources_with ~config =
     | _ :: _ ->
         change_delivery ~config_root (fun state -> List.fold_left Patchbay_engine.settle_measurement state confirmed, ()) in
   let* () = resolve_board_sources ~config in
-  let* () = evaluate_pending_idles ~config in
-  drain_ready_sources ~config
+  let* idle_holds_rev = evaluate_pending_idles ~config in
+  drain_ready_sources ~config ~idle_holds_rev
 
 let drain_sources ~config =
   Result.bind (drain_sources_with ~config) (source_drain_result ?event_id:None)
@@ -2121,10 +2153,19 @@ let emit_schedule_tick ~config ~pass ~now ~due_at ~schedule_id ~occurrence_id ~k
   let open Result.Syntax in
   let module E = Patchbay_engine in
   let config_root = config_root_of config in
-  let decision state = E.schedule_decision state ~schedule_id ~occurrence_id in
+  let check = function
+    | E.Tick_only -> Ok ()
+    | Wake_scheduled_keeper row -> check_window ~start:due_at row.wake_at in
+  let decision state =
+    let saved = E.schedule_decision state ~schedule_id ~occurrence_id in
+    let+ () = match saved with None -> Ok () | Some decision -> check decision in
+    saved in
   let route () =
+    let* () = check_observed_at now in
+    let* _ = Schedule_domain.valid_unix_seconds "due_at" due_at |> Result.map_error (refused State_malformed) in
     let* snapshot = load_state_unlocked ~config_root in
-    match decision snapshot with
+    let* saved = decision snapshot in
+    match saved with
     | Some decision -> Ok { decision; newly_routed = false }
     | None ->
         let* patches = readable_patches ~config_root in
@@ -2134,9 +2175,10 @@ let emit_schedule_tick ~config ~pass ~now ~due_at ~schedule_id ~occurrence_id ~k
             (Schedule_due { schedule_id; occurrence_id; keeper_name; message }) in
         let plan state =
           let routed, effects = step state event in
-          let+ selected, passive =
+          let* selected, passive =
             E.scheduled_inbox ~due_for:(due_for ~now:due_at) ~keeper_name ~needs_reply effects
             |> Result.map_error (refused Keeper_recipient_unavailable) in
+          let+ () = check selected in
           routed, selected, passive
         in
         match pass with
@@ -2146,7 +2188,8 @@ let emit_schedule_tick ~config ~pass ~now ~due_at ~schedule_id ~occurrence_id ~k
         | Claimed ->
             let* tick, passive, deliveries = with_state_lock ~config_root (fun () ->
               let* state = load_state_unlocked ~config_root in
-              match decision state with
+              let* saved = decision state in
+              match saved with
               | Some decision -> Ok ({ decision; newly_routed = false }, [], [])
               | None ->
                   let* routed, selected, passive = plan state in
@@ -2242,6 +2285,8 @@ let persist_source ~config ?now ?idle_check ?required_task ?(required_measuremen
   let config_root = config_root_of config in
   let now = Option.value ~default:(Time_compat.now ()) now in
   if patches_known_absent ~config_root then Ok false else
+  let open Result.Syntax in
+  let* () = check_observed_at now in
   let order = match required_task with
     | None -> Patchbay_engine.Independent_source
     | Some sequence ->
@@ -2706,6 +2751,7 @@ type code_source_resolution =
 
 let park_code_source ~config closed source =
   let open Result.Syntax in
+  let* () = check_observed_at closed.observed_at in
   let idle_check = group_check_for_close ~config ~profile_group:closed.profile_group closed.event in
   let+ () = change_delivery ~config_root:(config_root_of config) (fun state ->
     let row : Patchbay_engine.pending_code_source = {

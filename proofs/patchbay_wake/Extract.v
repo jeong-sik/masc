@@ -23,4 +23,6 @@ Extraction "patchbay_wake_laws.ml"
   hold_update_of
   pending_after
   progress_of
-  Selection.order Selection.combine.
+  Selection.order Selection.combine
+  Delivery.cue Delivery.bound Delivery.plan Delivery.replay
+  Occurrence.accepts.

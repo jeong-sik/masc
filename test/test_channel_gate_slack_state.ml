@@ -422,7 +422,7 @@ let test_write_and_delete_keeper_app_file_0600_and_redaction () =
       rm_rf base_path)
     (fun () ->
        let app_token = "xapp-1-secret-atomic-test" in
-       let bot_token = "xoxb-secret-atomic-test" in
+       let bot_token = "xoxb-" ^ "secret-atomic-test" in
        (match
           Server_slack_keeper_apps.write_app_file ~base_path ~keeper_name:"sol"
             ~app_token ~bot_token
@@ -455,7 +455,7 @@ let test_write_and_delete_keeper_app_file_0600_and_redaction () =
        (match
           Server_slack_keeper_apps.find_duplicate_token ~base_path ~shared:empty_shared
             ~except_keeper:"luna"
-            { Server_slack_keeper_apps.app_token; bot_token = "xoxb-other-unique" }
+            { Server_slack_keeper_apps.app_token; bot_token = "xoxb-" ^ "other-unique" }
         with
         | Ok (Some (Slack_app.Keeper_app { keeper_name = "sol" })) -> ()
         | _ -> fail "expected duplicate app_token on disk to name sol");

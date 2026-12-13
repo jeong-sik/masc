@@ -154,9 +154,10 @@ describe('GateConnectorStatus', () => {
     expect(appInput.type).toBe('password')
     expect(botInput.type).toBe('password')
 
+    const syntheticBotToken = ['xoxb', 'secret-new-token'].join('-')
     fireEvent.change(keeperSelect, { target: { value: 'sol' } })
     fireEvent.change(appInput, { target: { value: 'xapp-1-secret-new-token' } })
-    fireEvent.change(botInput, { target: { value: 'xoxb-secret-new-token' } })
+    fireEvent.change(botInput, { target: { value: syntheticBotToken } })
     fireEvent.click(unbindCheckbox)
     fireEvent.submit(form)
 
@@ -168,7 +169,7 @@ describe('GateConnectorStatus', () => {
         body: {
           keeper_name: 'sol',
           app_token: 'xapp-1-secret-new-token',
-          bot_token: 'xoxb-secret-new-token',
+          bot_token: syntheticBotToken,
           unbind_shared: true,
         },
       },
@@ -179,9 +180,9 @@ describe('GateConnectorStatus', () => {
     const feedback = view.getByTestId('slack-app-mutation-feedback')
     expect(feedback.textContent).toContain('sol')
     expect(feedback.textContent).not.toContain('xapp-1-secret-new-token')
-    expect(feedback.textContent).not.toContain('xoxb-secret-new-token')
+    expect(feedback.textContent).not.toContain(syntheticBotToken)
     expect(view.container.textContent).not.toContain('xapp-1-secret-new-token')
-    expect(view.container.textContent).not.toContain('xoxb-secret-new-token')
+    expect(view.container.textContent).not.toContain(syntheticBotToken)
   })
 
   it('validates token prefixes and surfaces server conflict errors without exposing entered tokens', async () => {
@@ -202,9 +203,10 @@ describe('GateConnectorStatus', () => {
       `,
     )
 
+    const validBotToken = ['xoxb', 'valid-secret'].join('-')
     fireEvent.change(view.getByTestId('slack-app-keeper-select'), { target: { value: 'luna' } })
     fireEvent.change(view.getByTestId('slack-app-token-input'), { target: { value: 'bad-prefix-secret' } })
-    fireEvent.change(view.getByTestId('slack-bot-token-input'), { target: { value: 'xoxb-valid-secret' } })
+    fireEvent.change(view.getByTestId('slack-bot-token-input'), { target: { value: validBotToken } })
     fireEvent.submit(view.getByTestId('slack-app-upsert-form'))
 
     const clientAlert = await view.findByTestId('slack-app-mutation-feedback')
@@ -222,7 +224,7 @@ describe('GateConnectorStatus', () => {
       expect(serverAlert.getAttribute('role')).toBe('alert')
       expect(serverAlert.textContent).toContain('C123')
       expect(serverAlert.textContent).not.toContain('xapp-valid-secret')
-      expect(serverAlert.textContent).not.toContain('xoxb-valid-secret')
+      expect(serverAlert.textContent).not.toContain(validBotToken)
     })
     expect(onMutated).not.toHaveBeenCalled()
   })

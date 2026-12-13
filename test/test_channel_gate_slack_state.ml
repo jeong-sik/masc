@@ -629,7 +629,10 @@ let test_connector_credentials_store_0600_redaction_and_precedence () =
             }
         with
         | Ok (Some (Slack_app.Keeper_app { keeper_name = "sol" })) -> ()
-        | _ -> fail "expected shared token matching sol's app_token to conflict");
+        | Ok (Some (Slack_app.Keeper_app { keeper_name = _ } | Slack_app.Shared))
+        | Ok None
+        | Error _ ->
+          fail "expected shared token matching sol's app_token to conflict");
        check (result bool string) "first delete removes file" (Ok true)
          (Server_connector_credentials.delete_discord_bot_token ~base_path);
        check (result bool string) "second delete ignores ENOENT" (Ok false)

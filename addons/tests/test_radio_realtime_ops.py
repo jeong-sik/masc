@@ -1156,6 +1156,48 @@ id = "lounge"''',
             return await self._keeper(name, "radio_newsroom", args)
         return first
 
+    async def test_preview_shares_a_cross_post_but_keeps_channel_specific_credit(self):
+        from news_wire import refresh_news
+        (self.data_dir / "news-feeds.json").write_text(json.dumps(dict(
+            version=1, channels={"main": ["seoul"], "lounge": ["seoul-culture"]})))
+
+        async def feed(_):
+            return self._rss(self.clock() - 60)
+
+        await refresh_news(self.air, self.data_dir, feed)
+        release = asyncio.Event()
+
+        async def slow(_):
+            await release.wait()
+            return self._article_head()
+
+        rows = []
+        with patch("news_wire._publisher_bytes", side_effect=slow) as fetch:
+            try:
+                for channel in ("main", "lounge"):
+                    item, = self.store.list_newsroom_items(channel=channel)
+                    args = {"action": "read_source", "channel": channel, "item_id": item["id"]}
+                    row = await self._keeper("news-ed", "radio_newsroom", args)
+                    self.assertEqual(row["structuredContent"]["state"], "checking")
+                    rows.append((args, item))
+            finally:
+                release.set()
+                await asyncio.gather(*(task for _, task in self.air.publisher_previews.jobs.values()))
+            for args, item in rows:
+                row = await self._keeper("news-ed", "radio_newsroom", args)
+                result = row["structuredContent"]
+                self.assertEqual(result["state"], "ready")
+                self.assertEqual(result["source"], item["source"])
+                self.assertEqual(result["item_id"], item["id"])
+            self.assertNotEqual(rows[0][1]["source"]["publisher"], rows[1][1]["source"]["publisher"])
+            fetch.assert_awaited_once()
+
+    def test_preview_requires_more_than_a_whitespace_normalized_headline(self):
+        from news_wire import article_summary
+        page = self._article_head().replace(b"Piano &amp; strings on Saturday.", b"Concert update")
+        with self.assertRaises(ValueError):
+            article_summary(page, "Concert  update", "https://mediahub.seoul.go.kr/archives/42")
+
     async def test_source_preview_is_a_read_only_publisher_summary(self):
         item = await self._add_lead()
         args = {"action": "read_source", "channel": "main", "item_id": item["id"]}

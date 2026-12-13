@@ -162,7 +162,8 @@ def article_summary(raw: bytes, title: str, url: str) -> str:
     head = _ArticleHead()
     head.feed(raw.decode("utf-8-sig"))
     head.close()
-    if (head.meta.get("og:url") != url or plain(head.meta.get("og:title"), 140) != " ".join(title.split())):
+    title = " ".join(title.split())
+    if head.meta.get("og:url") != url or plain(head.meta.get("og:title"), 140) != title:
         raise ValueError("Article changed since intake")
     summary = plain(head.meta.get("og:description"), 1200)
     if summary == title or "<" in summary or ">" in summary:
@@ -206,7 +207,9 @@ class PublisherPreviews:
             return True, None
         self.retire(now)
         source = item["source"]
-        key = identity(item["id"], item["title"], source)
+        # Each channel keeps its own credit and deadline. Readers of the same
+        # published edition can share the publisher's page and summary.
+        key = identity(source["url"], source["published_at"], " ".join(item["title"].split()))
         if key not in self.jobs:
             # Match the worker's existing background lookup concurrency.
             # A busy desk returns checking without accumulating more jobs.

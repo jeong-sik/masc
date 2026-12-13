@@ -27,6 +27,10 @@ let with_source f =
     [ "lib/demo/demo_laws.ml"; "lib/demo/demo_laws.mli"; "proofs/demo/Assumptions.v"
     ; "proofs/demo/Composition.v"; "proofs/demo/Demo.v"; "proofs/demo/Extract.v"
     ; "proofs/proof_inventory.py"; "proofs/verification_report.py"; "proofs/verify.sh" ];
+  Unix.mkdir (path "external") 0o700;
+  Unix.mkdir (path "external/other") 0o700;
+  List.iter (fun name -> write ("external/other/" ^ name) "MODULE External")
+    [".tla"; "  .tla"; "Valid.tla"];
   with_env "MASC_SPECS_DIR" (path "external") @@ fun () ->
   with_env "MASC_LAUNCH_SOURCE_ROOT" root @@ fun () ->
   let fetch () =
@@ -61,7 +65,12 @@ let test_lifecycle () =
   (match read (fetch ()) with
    | R.Not_run [{ name = "demo"; listed = 2; _ }] -> () | _ -> fail "registry alone");
   write "artifacts/rocq/verified.json" report;
-  (match read (fetch ()) with
+  let both = fetch () in
+  (match Work.decode_verification_specs both with
+   | Ok { entries = [{ name = "Valid"; _ }]; _ } -> ()
+   | Error msg -> fail msg
+   | Ok _ -> fail "only named external modules are listed");
+  (match read both with
    | R.Verified { results = [suite, n]; verified_at; _ } ->
      check string "decision" "proofs/demo/Demo.v" suite.proof;
      check string "extraction" "lib/demo/demo_laws" suite.extraction;

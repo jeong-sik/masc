@@ -18,6 +18,8 @@ let make_fixture_dir () =
   write_file (Filename.concat boundary "RuntimeStrategy.tla") "MODULE RuntimeStrategy\n";
   write_file (Filename.concat boundary "RuntimeStrategy.cfg") "SPECIFICATION Spec\n";
   write_file (Filename.concat boundary "RuntimeStrategy-buggy.cfg") "SPECIFICATION SpecBuggy\n";
+  write_file (Filename.concat boundary ".tla") "MODULE Missing\n";
+  write_file (Filename.concat boundary "  .tla") "MODULE Blank\n";
   write_file (Filename.concat boundary "ZOnlyTla.tla") "MODULE ZOnlyTla\n";
   write_file (Filename.concat bugs "Overflow.tla") "MODULE Overflow\n";
   write_file (Filename.concat bugs "Overflow.cfg") "SPECIFICATION Spec\n";

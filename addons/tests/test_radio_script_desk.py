@@ -1,6 +1,5 @@
 """Exercise script review via the installed radio tools and their signed outbox."""
 
-import asyncio
 import json
 from pathlib import Path
 import sys
@@ -17,7 +16,7 @@ from models import LiveConfig, PlaybackMode, RequestStatus, SignalKind, TrackSou
 from patchbay_signal import event_id
 from search import TrackSearcher
 from store import RadioStore
-from worker import RadioWorker, signal_loop
+from worker import RadioWorker, pump_signals_once
 
 
 EDITOR = "copy-editor"
@@ -164,10 +163,8 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
                 victim = next(x for x in (first, other) if x["script_id"] != sent[0])
                 self.air.scripts.cancel(None, victim["script_id"], 1)
             return "receipt", False
-        with patch("worker.deliver", side_effect=deliver), \
-             patch("worker.asyncio.sleep", side_effect=asyncio.CancelledError):
-            with self.assertRaises(asyncio.CancelledError):
-                await signal_loop(self.store, self.root, 8935, "radio")
+        with patch("worker.deliver", side_effect=deliver):
+            await pump_signals_once(self.store, self.root, 8935, "radio", now=self.now)
         self.assertEqual(len(sent), 1)
         result = await self.call(None, "radio_scripts", script_id=sent[0])
         self.assertEqual(result["delivery"]["status"], "retained")
@@ -435,10 +432,8 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
                 sent.append(data)
                 return b"body\n503", b""
         with patch("patchbay_signal.asyncio.create_subprocess_exec", return_value=FakeCurl()), \
-             patch("worker.asyncio.sleep", side_effect=asyncio.CancelledError), \
              patch("worker.time.time", return_value=self.now):
-            with self.assertRaises(asyncio.CancelledError):
-                await signal_loop(self.store, ws / ".masc", 8935, "radio")
+            await pump_signals_once(self.store, ws / ".masc", 8935, "radio", now=self.now)
         self.assertEqual(len(sent), 1)
         body = json.loads(json.loads(sent[0].decode().split("data-binary = ")[1]))
         self.assertEqual(body["payload"], {"kind": SignalKind.SCRIPT_REVIEW, "channel": "main", **ref})

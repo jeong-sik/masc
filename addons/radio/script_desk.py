@@ -400,7 +400,8 @@ class ScriptDesk:
                 if voice and row["track_segment_id"] and not self._fits_intro(row, seg, now):
                     reason = reason or "intro_too_late"
                 if voice and guest and ((not station.is_panelist(guest) and not station.allow_open_hosting)
-                                        or guest in station.busy_hosts(now, exclude_channel=channel)):
+                                        or guest in station.busy_hosts(now, exclude_channel=channel)
+                                        or guest in self.store.active_shift_hosts(now, exclude_channel=channel)):
                     reason = reason or "guest_unavailable"
                 if reason:
                     self.db.execute(

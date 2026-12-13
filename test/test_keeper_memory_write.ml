@@ -4251,9 +4251,9 @@ let test_source_revision_boundary () =
   let source_path = "plan.txt" in
   let source = Filename.concat sandbox source_path in
   let path = Source.path_for_keepers_dir ~keepers_dir ~keeper_id in
-  let save claim =
+  let save ?(now = 1.) claim =
     Source.upsert_file_fact ~ordinary_facts:(ordinary_facts_for ~keeper_id)
-      ~config ~meta ~keepers_dir ~now:1. ~claim ~source_path ()
+      ~config ~meta ~keepers_dir ~now ~claim ~source_path ()
     |> Result.map_error Source.write_error_to_string
   in
   let revalidate () = Source.revalidate ~config ~meta ~keepers_dir ~now:2. () in
@@ -4268,7 +4268,7 @@ let test_source_revision_boundary () =
       (Yojson.Safe.to_string (Source.to_json { saved with revision = Int.max_int - 1 }))
   in
   Fs_compat.save_file source "v1";
-  let initial = expect (save "initial") in
+  let initial = expect (save ~now:253402300799. "initial") in
   Alcotest.(check int) "first revision" 1 initial.revision;
   near_limit initial;
   let revisions = ref [] in
@@ -4287,6 +4287,11 @@ let test_source_revision_boundary () =
     Alcotest.(check string) "refusal preserves the exact snapshot" before (Fs_compat.load_file path);
     Alcotest.(check (list int)) "refusal sends no receipt" published !revisions
   in
+  let before = Fs_compat.load_file path in
+  Alcotest.(check bool) "unrenderable source time is refused" true
+    (Result.is_error (save ~now:1e18 "initial"));
+  Alcotest.(check string) "timestamp refusal precedes publication" before (Fs_compat.load_file path);
+  Alcotest.(check (list int)) "no receipt for invalid time" [] !revisions;
   ignore (expect (save "last"));
   Alcotest.(check int) "last readable revision" Int.max_int (read ()).revision;
   Alcotest.(check int) "unchanged read at capacity" 1 (List.length (expect (revalidate ())).facts);

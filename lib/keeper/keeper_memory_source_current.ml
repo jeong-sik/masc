@@ -137,6 +137,12 @@ let valid_sha256 value = Option.is_some (Keeper_memory_file.digest_of_wire value
 
 let finite_nonnegative value = Float.is_finite value && value >= 0.0
 
+(* Both the rendered budget line and the tool receipt need a UTC date.
+   A finite Unix timestamp can still overflow gmtime. *)
+let valid_first_seen value =
+  finite_nonnegative value && Result.is_ok (Time_codec.rfc3339_of_unix_checked value)
+;;
+
 let sha256 content = Keeper_memory_file.(digest_to_wire (digest content))
 
 let render_fact ?(verified = true) fact =
@@ -207,14 +213,14 @@ let fact_of_json = function
        , List.assoc_opt "source" fields
      with
      | Some (`String claim), Some (`Float first_seen), Some source
-       when non_empty claim && finite_nonnegative first_seen ->
+       when non_empty claim && valid_first_seen first_seen ->
        let+ source = source_of_json source in
        { claim; first_seen; source }
      | Some (`String claim), Some (`Int first_seen), Some source
-       when non_empty claim && first_seen >= 0 ->
+       when non_empty claim && valid_first_seen (float_of_int first_seen) ->
        let+ source = source_of_json source in
        { claim; first_seen = float_of_int first_seen; source }
-     | _ -> Error "fact needs a non-blank claim and a non-negative first_seen")
+     | _ -> Error "fact needs a non-blank claim and a non-negative first_seen in the RFC 3339 range")
   | _ -> Error "fact is not a JSON object"
 ;;
 
@@ -615,11 +621,11 @@ let upsert_file_fact
   then Error (Source_read_failed (Source_path_rejected "source_path must be non-empty"))
   else if not (non_empty claim)
   then Error (Store_write_failed "source-bound memory claim must be non-empty")
-  else if not (finite_nonnegative now)
+  else if not (valid_first_seen now)
   then
     Error
       (Store_write_failed
-         "source-bound memory timestamp must be finite and non-negative")
+         "source-bound memory timestamp must be non-negative and in the RFC 3339 range")
   else
       let propose (location : Keeper_memory_os_render.location) incoming_source (previous : t option) =
         let previous_facts, previous_invalidations, first_seen =

@@ -149,11 +149,15 @@ val list_keeper_ids_for_keepers_dir : keepers_dir:string -> string list
     so a deploy that changes the shape has to be told before it switches
     over, and nothing else reads the whole store. *)
 
+(** A fact's [first_seen] must be non-negative and renderable as RFC 3339
+    UTC seconds. An invalid fact makes the source measurement unavailable. *)
 val read_for_keepers_dir :
   keepers_dir:string -> keeper_id:string -> (t option, string) result
 
 (** Upsert the single current claim for [source_path]. Read and hash the
-    source under this Keeper's source-store lock. With [expected_sha256],
+    source under this Keeper's source-store lock. [now] must meet the same
+    calendar constraint as [first_seen], even when refreshing an unchanged
+    fact, because the receipt renders the new update time. With [expected_sha256],
     a mismatch returns [Source_changed_since_read] before changing memory. A
     successful replacement clears the pending invalidation for that path.
 

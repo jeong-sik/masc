@@ -20,13 +20,50 @@ from typing import Any, Callable
 from urllib.parse import parse_qs
 
 
+MAX_JSON_DEPTH = 64
+
+
 def _reject_non_finite_constant(constant: str) -> Any:
     raise ValueError(f"Non-finite JSON constant: {constant}")
 
 
-def strict_json_loads(text: str) -> Any:
-    """Parse JSON while rejecting NaN/Infinity constants."""
-    return json.loads(text, parse_constant=_reject_non_finite_constant)
+def _check_json_nesting_depth(text: str, *, max_depth: int = MAX_JSON_DEPTH) -> None:
+    if max_depth <= 0:
+        raise ValueError("max_depth must be positive")
+    # Fast upper-bound short-circuit: nesting depth can never exceed total openers.
+    if text.count("[") + text.count("{") <= max_depth:
+        return
+    depth = 0
+    in_string = False
+    escaped = False
+    for ch in text:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_string = False
+        else:
+            if ch == '"':
+                in_string = True
+            elif ch in ("[", "{"):
+                depth += 1
+                if depth > max_depth:
+                    raise ValueError(f"JSON nesting depth exceeds limit ({max_depth})")
+            elif ch in ("]", "}"):
+                if depth > 0:
+                    depth -= 1
+
+
+def strict_json_loads(text: str, *, max_depth: int = MAX_JSON_DEPTH) -> Any:
+    """Parse JSON while rejecting NaN/Infinity constants and excessive nesting depth."""
+    if isinstance(text, str):
+        _check_json_nesting_depth(text, max_depth=max_depth)
+    try:
+        return json.loads(text, parse_constant=_reject_non_finite_constant)
+    except RecursionError as exc:
+        raise ValueError(f"JSON nesting depth exceeds limit ({max_depth})") from exc
 
 # ── Wake-on-LAN (UDP magic packet) ──────────────────────────────────────
 
@@ -891,16 +928,19 @@ def mqtt_encode_connect(
     return bytes([MQTT_CONNECT << 4]) + mqtt_encode_remaining_length(len(body)) + body
 
 
-def _validate_mqtt_topic_filter(topic: str) -> None:
+def validate_mqtt_topic_filter(topic: str) -> None:
     """Validate an MQTT 3.1.1 §4.7 topic filter."""
     if not topic or "\x00" in topic:
-        raise ValueError("MQTT SUBSCRIBE topic filter must be non-empty and must not contain NUL")
+        raise ValueError(f"Invalid MQTT SUBSCRIBE topic filter: {topic!r}")
     parts = topic.split("/")
     for i, part in enumerate(parts):
         if "#" in part and (part != "#" or i != len(parts) - 1):
             raise ValueError(f"Invalid MQTT '#' wildcard in topic filter: {topic!r}")
         if "+" in part and part != "+":
             raise ValueError(f"Invalid MQTT '+' wildcard in topic filter: {topic!r}")
+
+
+_validate_mqtt_topic_filter = validate_mqtt_topic_filter
 
 
 def mqtt_encode_subscribe(packet_id: int, topics: list[str], *, qos: int = 0) -> bytes:
@@ -911,7 +951,7 @@ def mqtt_encode_subscribe(packet_id: int, topics: list[str], *, qos: int = 0) ->
         raise ValueError(f"Unsupported MQTT QoS: {qos}")
     body = bytearray(struct.pack("!H", packet_id & 0xFFFF))
     for topic in topics:
-        _validate_mqtt_topic_filter(topic)
+        validate_mqtt_topic_filter(topic)
         body.extend(_mqtt_str(topic))
         body.append(qos)
     return bytes([(MQTT_SUBSCRIBE << 4) | 0x02]) + mqtt_encode_remaining_length(len(body)) + bytes(body)
@@ -1000,7 +1040,10 @@ def mqtt_decode_publish(flags: int, body: bytes) -> dict[str, Any]:
 
 def mqtt_topic_matches(pattern: str, topic: str) -> bool:
     """Match an MQTT topic against a subscription filter (`+` single-level, `#` multi-level)."""
-    if not pattern or not topic:
+    if not pattern or not topic or "\x00" in pattern or "\x00" in topic:
+        return False
+    # MQTT 3.1.1 §4.7.1: published topic names must not contain wildcard characters.
+    if "+" in topic or "#" in topic:
         return False
     # MQTT 3.1.1 §4.7.2: leading '#' or '+' wildcards must never match '$'-prefixed topics.
     if topic.startswith("$") and (pattern.startswith("#") or pattern.startswith("+")):
@@ -1267,12 +1310,15 @@ def _try_decode_rtp_midi(raw: bytes) -> list[dict[str, Any]] | None:
         cmd_len = header_byte & 0x0F
         cmd_start = offset + 1
     cmd_end = cmd_start + cmd_len
-    if cmd_len == 0 or cmd_end > len(raw):
+    if cmd_end > len(raw):
         return None
     # If J=0 (no recovery journal), RTP-MIDI payload must match packet boundary (unless P bit padding).
     has_padding = bool(raw[0] & 0x20)
     if not j_flag and not has_padding and cmd_end != len(raw):
         return None
+    if cmd_len == 0:
+        # RFC 6295 §3.1: when LEN == 0, Z must be 0; valid keepalive/journal-only packet has no MIDI events.
+        return None if z_flag else []
     cmd_slice = raw[cmd_start:cmd_end]
     if z_flag:
         pos = 0
@@ -1288,9 +1334,15 @@ def _try_decode_rtp_midi(raw: bytes) -> list[dict[str, Any]] | None:
     return decoded if decoded else None
 
 
+_APPLE_MIDI_CONTROL_CMDS = frozenset((b"IN", b"OK", b"NO", b"BY", b"CK", b"RS", b"RL"))
+
+
 def decode_midi_bytes(raw: bytes) -> list[dict[str, Any]]:
     """Decode raw MIDI 1.0 bytes OR an RTP-MIDI (RFC 6295) UDP packet."""
     if not raw:
+        return []
+    # AppleMIDI / Network MIDI session control packets (0xFFFF + 2-byte command).
+    if len(raw) >= 4 and raw[:2] == b"\xff\xff" and raw[2:4] in _APPLE_MIDI_CONTROL_CMDS:
         return []
     rtp = _try_decode_rtp_midi(raw)
     if rtp is not None:

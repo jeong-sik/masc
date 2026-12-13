@@ -3,7 +3,8 @@ OSC, Wake-on-LAN, TCP, Unix Domain Socket, Goertzel audio Hz/DTMF/peak,
 Bluetooth, Thunderbolt/USB, filesystem watcher, and HTTP Call/Poke listeners."""
 from __future__ import annotations
 
-from datetime import datetime
+import contextlib
+from datetime import datetime, timedelta, timezone
 import errno
 import hashlib
 import hmac
@@ -14,6 +15,7 @@ import os
 from pathlib import Path
 import shutil
 import socket
+import ssl
 import struct
 import subprocess
 import sys
@@ -21,6 +23,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
@@ -41,7 +44,14 @@ from bridge import (  # noqa: E402
     UdpTriggerListener,
     UnixSocketTriggerListener,
     WebSocketTriggerListener,
+    _BoundedThreadingHTTPServer,
+    _open_bound_socket,
     _parse_host_port,
+    _probe_wifi_ssid,
+    _redact_url,
+    _sse_recv_chunk,
+    _validate_sse_redirect,
+    main as bridge_main,
     run_audio_frequency_watcher,
     run_cron_pulse_watcher,
     run_device_watcher,
@@ -64,6 +74,7 @@ from detectors import (  # noqa: E402
     MQTT_PUBACK,
     MQTT_SUBSCRIBE,
     MQTT_SUBACK,
+    SseEventParser,
     build_wol_magic_packet,
     decode_midi_bytes,
     decode_osc_packet,
@@ -87,6 +98,9 @@ from detectors import (  # noqa: E402
     parse_macos_thunderbolt_usb_json,
     parse_macos_wifi_ssid,
     scan_directory_snapshot,
+    strict_json_loads,
+    validate_mqtt_topic_filter,
+    ws_accept_key,
     ws_encode_frame,
     synthesize_dtmf_pcm16,
     synthesize_pcm16_sine,
@@ -1569,81 +1583,985 @@ class SignalTriggersTests(unittest.TestCase):
             midi_stop.set()
             t_m.join(timeout=2)
 
-        # 4. HttpCallPokeListener on ::1 (IPv6 loopback)
-        call_events: list[dict] = []
-        call_stop = threading.Event()
-        call_l = HttpCallPokeListener(("::1", 0), call_events.append, auth_token="v6-call-tok")
-        t_c = threading.Thread(target=call_l.serve, args=(call_stop,), daemon=True)
-        t_c.start()
+        # 4. HttpCallPokeListener on [::1] (bracketed IPv6 literal)
+        http_events: list[dict] = []
+        http_stop = threading.Event()
+        http_l = HttpCallPokeListener(("[::1]", 0), http_events.append, auth_token="v6-http-tok")
+        self.assertEqual(http_l.bound_addr[0], "::1")
+        t_http = threading.Thread(target=http_l.serve, args=(http_stop,), daemon=True)
+        t_http.start()
         try:
             req = Request(
-                f"http://[::1]:{call_l.bound_addr[1]}/poke",
-                data=b'{"caller":"v6"}',
+                f"http://[::1]:{http_l.bound_addr[1]}/poke",
+                data=b'{"v6_http":true}',
                 headers={
                     "Content-Type": "application/json",
-                    "Authorization": "Bearer v6-call-tok",
+                    "Authorization": "Bearer v6-http-tok",
                 },
                 method="POST",
             )
-            with urlopen(req, timeout=2) as resp:
+            with urlopen(req, timeout=3.0) as resp:
                 self.assertEqual(resp.status, 202)
-            deadline = time.time() + 2.0
-            while not call_events and time.time() < deadline:
-                time.sleep(0.02)
-            self.assertEqual(len(call_events), 1)
-            self.assertEqual(call_events[0]["trigger_kind"], "call_poke")
-            self.assertEqual(call_events[0]["data"]["caller"], "v6")
+            self.assertEqual(len(http_events), 1)
+            self.assertEqual(http_events[0]["data"]["v6_http"], True)
         finally:
-            call_stop.set()
-            t_c.join(timeout=2)
+            http_stop.set()
+            t_http.join(timeout=2)
 
-    def test_cli_mqtt_topic_prevalidation_nul_rejection_and_ipv6_net_presence_format(self):
-        import bridge
-        from detectors import mqtt_decode_publish, mqtt_encode_publish, mqtt_encode_subscribe
+        # 5. UdpTriggerListener on ::1
+        udp_events: list[dict] = []
+        udp_stop = threading.Event()
+        udp_l = UdpTriggerListener(("::1", 0), udp_events.append)
+        t_udp = threading.Thread(target=udp_l.serve, args=(udp_stop,), daemon=True)
+        t_udp.start()
+        try:
+            send_udp(f"[::1]:{udp_l.bound_addr[1]}", b'{"udp6":1}')
+            deadline = time.time() + 2.0
+            while not udp_events and time.time() < deadline:
+                time.sleep(0.02)
+            self.assertEqual(len(udp_events), 1)
+            self.assertEqual(udp_events[0]["data"]["udp6"], 1)
+            self.assertTrue(udp_events[0]["peer"].startswith("[::1]:"))
+        finally:
+            udp_stop.set()
+            t_udp.join(timeout=2)
 
-        # 1. Invalid --mqtt-topic fails CLI parsing upfront via SystemExit (never silent daemon crash)
-        for bad_topic in ("bad/#/topic", "bad/+extra", "", "bad/\x00/topic"):
-            with self.assertRaises(SystemExit) as cm:
-                bridge.main([
-                    "--url", "http://127.0.0.1:8935/webhooks/sig",
-                    "--secret", "test-secret",
-                    "--mqtt-broker", "127.0.0.1:1883",
-                    "--mqtt-topic", bad_topic,
-                ])
-            self.assertEqual(cm.exception.code, 2)
+        # 6. TcpTriggerListener + send_tcp on ::1
+        tcp_events: list[dict] = []
+        tcp_stop = threading.Event()
+        tcp_l = TcpTriggerListener(("::1", 0), tcp_events.append)
+        t_tcp = threading.Thread(target=tcp_l.serve, args=(tcp_stop,), daemon=True)
+        t_tcp.start()
+        try:
+            send_tcp(f"[::1]:{tcp_l.bound_addr[1]}", b'{"tcp6":2}')
+            deadline = time.time() + 2.0
+            while not tcp_events and time.time() < deadline:
+                time.sleep(0.02)
+            self.assertEqual(len(tcp_events), 1)
+            self.assertEqual(tcp_events[0]["data"]["tcp6"], 2)
+            self.assertTrue(tcp_events[0]["peer"].startswith("[::1]:"))
+        finally:
+            tcp_stop.set()
+            t_tcp.join(timeout=2)
 
-        # 2. MQTT NUL byte rejected in subscribe, publish encode, and publish decode (MQTT 3.1.1 §1.5.3 / §4.7.3-2)
-        with self.assertRaises(ValueError):
-            mqtt_encode_subscribe(1, ["sensors/\x00/temp"], qos=0)
-        with self.assertRaises(ValueError):
-            mqtt_encode_publish("sensors/\x00/temp", b"1")
-        bad_topic_bytes = b"a\x00b"
-        raw_pub_body = len(bad_topic_bytes).to_bytes(2, "big") + bad_topic_bytes + b"ok"
-        with self.assertRaises(ValueError):
-            mqtt_decode_publish(0x00, raw_pub_body)
+        # 7. TCP PortKnockListener on ::1 (2-port sequence)
+        tcp_knock_events: list[dict] = []
+        tk_stop = threading.Event()
+        tk = PortKnockListener("::1", [0, 0], tcp_knock_events.append, protocol="tcp")
+        self.assertEqual(tk.address_family, socket.AF_INET6)
+        t_tk = threading.Thread(target=tk.serve, args=(tk_stop,), daemon=True)
+        t_tk.start()
+        try:
+            for port in tk.bound_ports:
+                with socket.create_connection(("::1", port), timeout=2.0):
+                    pass
+            deadline = time.time() + 2.0
+            while not tcp_knock_events and time.time() < deadline:
+                time.sleep(0.02)
+            self.assertEqual(len(tcp_knock_events), 1)
+            self.assertEqual(tcp_knock_events[0]["peer"], "::1")
+            self.assertEqual(tcp_knock_events[0]["protocol"], "tcp")
+        finally:
+            tk_stop.set()
+            t_tk.join(timeout=2)
 
-        # 3. IPv6 tcp_target in run_net_presence_watcher formats bracketed host:port via _format_peer_addr
-        ups = iter([True, False])
-        net_events: list[dict] = []
-        net_stop = threading.Event()
+        # 8. run_net_presence_watcher formats IPv6 tcp_target as [::1]:port
+        np_events: list[dict] = []
+        np_stop = threading.Event()
+        states = iter([True, False])
 
         def probe_v6(_target: tuple[str, int]) -> bool:
             try:
-                return next(ups)
+                return next(states)
             except StopIteration:
-                net_stop.set()
+                np_stop.set()
                 return False
 
         run_net_presence_watcher(
-            emit=net_events.append,
-            stop=net_stop,
+            emit=np_events.append,
+            stop=np_stop,
             tcp_target=("::1", 9999),
-            watch_wifi=False,
             poll_interval=0.01,
             tcp_probe=probe_v6,
         )
-        self.assertEqual(len(net_events), 1)
-        self.assertEqual(net_events[0]["target"], "[::1]:9999")
+        self.assertEqual(len(np_events), 1)
+        self.assertEqual(np_events[0]["target"], "[::1]:9999")
+
+    def test_localhost_prefers_ipv4_single_family_and_resolved_loopback_guard(self):
+        # 1. Even when getaddrinfo("localhost") puts AF_INET6 first (macOS),
+        #    hostname binds prefer AF_INET and PortKnockListener uses one family.
+        fake_infos = [
+            (socket.AF_INET6, socket.SOCK_DGRAM, 0, "", ("::1", 0, 0, 0)),
+            (socket.AF_INET, socket.SOCK_DGRAM, 0, "", ("127.0.0.1", 0)),
+        ]
+        with mock.patch.object(socket, "getaddrinfo", return_value=fake_infos):
+            s, bound = _open_bound_socket("localhost", 0, socket.SOCK_DGRAM, allow_remote_bind=False)
+            try:
+                self.assertEqual(s.family, socket.AF_INET)
+                self.assertEqual(bound[0], "127.0.0.1")
+            finally:
+                s.close()
+
+        fake_tcp_infos = [
+            (socket.AF_INET6, socket.SOCK_STREAM, 0, "", ("::1", 0, 0, 0)),
+            (socket.AF_INET, socket.SOCK_STREAM, 0, "", ("127.0.0.1", 0)),
+        ]
+        with mock.patch.object(socket, "getaddrinfo", return_value=fake_tcp_infos):
+            pk = PortKnockListener("localhost", [0, 0, 0], lambda _e: None, protocol="tcp")
+            try:
+                self.assertEqual(pk.address_family, socket.AF_INET)
+                self.assertEqual(pk.bound_host, "127.0.0.1")
+                self.assertEqual(len({s.family for s in pk._sockets}), 1)
+            finally:
+                pk.close()
+
+        # 2. Poisoned /etc/hosts resolving "localhost" to a non-loopback IP is rejected.
+        poisoned = [(socket.AF_INET, socket.SOCK_STREAM, 0, "", ("192.0.2.55", 0))]
+        with mock.patch.object(socket, "getaddrinfo", return_value=poisoned):
+            with self.assertRaises(ValueError):
+                _open_bound_socket("localhost", 0, socket.SOCK_STREAM, allow_remote_bind=False)
+            with self.assertRaises(ValueError):
+                _BoundedThreadingHTTPServer(("localhost", 0), BaseHTTPRequestHandler, allow_remote_bind=False)
+
+        # 3. send_udp prefers AF_INET for localhost and when broadcast=True.
+        udp_l = UdpTriggerListener(("127.0.0.1", 0), lambda _e: None)
+        try:
+            port = udp_l.bound_addr[1]
+            fake_udp_infos = [
+                (socket.AF_INET6, socket.SOCK_DGRAM, 0, "", ("::1", port, 0, 0)),
+                (socket.AF_INET, socket.SOCK_DGRAM, 0, "", ("127.0.0.1", port)),
+            ]
+            with mock.patch.object(socket, "getaddrinfo", return_value=fake_udp_infos):
+                send_udp(f"localhost:{port}", b"v4-preferred", broadcast=True)
+            data, peer = udp_l.sock.recvfrom(1024)
+            self.assertEqual(data, b"v4-preferred")
+            self.assertEqual(peer[0], "127.0.0.1")
+        finally:
+            udp_l.sock.close()
+
+    def test_sse_url_redaction_redirects_tls_pending_idle_and_backoff(self):
+        # 1. _redact_url removes userinfo, query string, and fragment.
+        self.assertEqual(
+            _redact_url("https://alice:s3cr3t@api.example.com:8443/events/live?token=abc#top"),
+            "https://api.example.com:8443/events/live",
+        )
+        self.assertEqual(
+            _redact_url("http://user:pw@[::1]:8080/sse?api_key=xyz"),
+            "http://[::1]:8080/sse",
+        )
+
+        # 2. _validate_sse_redirect origin normalization, downgrade rejection, and SSRF IP blocking.
+        def fake_resolver(ip: str):
+            fam = socket.AF_INET6 if ":" in ip else socket.AF_INET
+            sa = (ip, 443, 0, 0) if fam == socket.AF_INET6 else (ip, 443)
+            return lambda _h, _p, _f, _t: [(fam, socket.SOCK_STREAM, 0, "", sa)]
+
+        # Same origin with mixed case and explicit default port 443.
+        _u, same, _infos = _validate_sse_redirect(
+            "https://Example.COM:443/a",
+            "https://example.com/b",
+            allow_private_targets=False,
+            resolver=fake_resolver("93.184.216.34"),
+        )
+        self.assertTrue(same)
+
+        # Cross-origin to public IP allowed with same_origin=False.
+        _u2, same2, _infos2 = _validate_sse_redirect(
+            "https://a.example/events",
+            "https://b.example/events",
+            allow_private_targets=False,
+            resolver=fake_resolver("93.184.216.34"),
+        )
+        self.assertFalse(same2)
+
+        # https -> http downgrade rejected.
+        with self.assertRaises(ValueError):
+            _validate_sse_redirect(
+                "https://a.example/events",
+                "http://a.example/events",
+                allow_private_targets=False,
+                resolver=fake_resolver("93.184.216.34"),
+            )
+
+        # Non-loopback origin redirecting to loopback/link-local/private/unspecified/multicast rejected.
+        for bad_ip in (
+            "127.0.0.1",
+            "::1",
+            "169.254.169.254",
+            "fe80::1",
+            "10.0.0.1",
+            "172.16.0.1",
+            "192.168.1.1",
+            "fc00::1",
+            "0.0.0.0",
+            "::",
+            "224.0.0.1",
+            "ff02::1",
+        ):
+            with self.assertRaises(ValueError, msg=f"Should reject redirect to {bad_ip}"):
+                _validate_sse_redirect(
+                    "https://public.example/events",
+                    "https://evil.example/next",
+                    allow_private_targets=False,
+                    resolver=fake_resolver(bad_ip),
+                )
+        with self.assertRaises(ValueError):
+            _validate_sse_redirect(
+                "https://public.example/events",
+                "https://localhost/events",
+                allow_private_targets=False,
+                resolver=fake_resolver("93.184.216.34"),
+            )
+
+        # 3. Live cross-origin redirect strips BOTH Authorization and Last-Event-ID,
+        #    and emitted payload + stderr logs redact URL userinfo & query secrets.
+        target_headers: list[dict[str, str]] = []
+
+        class TargetSseHandler(BaseHTTPRequestHandler):
+            def do_GET(self_h):
+                target_headers.append({k.lower(): v for k, v in self_h.headers.items()})
+                body = b"id: t1\ndata: {\"ok\":true}\n\n"
+                self_h.send_response(200)
+                self_h.send_header("Content-Type", "text/event-stream")
+                self_h.send_header("Content-Length", str(len(body)))
+                self_h.end_headers()
+                self_h.wfile.write(body)
+
+            def log_message(self_h, _fmt, *_args):
+                return
+
+        target_srv = ThreadingHTTPServer(("127.0.0.1", 0), TargetSseHandler)
+        t_target = threading.Thread(target=target_srv.serve_forever, daemon=True)
+        t_target.start()
+        target_port = target_srv.server_address[1]
+
+        redirect_attempts = 0
+
+        class RedirectSseHandler(BaseHTTPRequestHandler):
+            def do_GET(self_h):
+                nonlocal redirect_attempts
+                redirect_attempts += 1
+                if redirect_attempts == 1:
+                    # Emit one event with id=prev-1, then disconnect so reconnect sends Last-Event-ID.
+                    body = b"retry: 200\nid: prev-1\ndata: first\n\n"
+                    self_h.send_response(200)
+                    self_h.send_header("Content-Type", "text/event-stream")
+                    self_h.send_header("Content-Length", str(len(body)))
+                    self_h.end_headers()
+                    self_h.wfile.write(body)
+                else:
+                    # Cross-origin redirect (different port) must strip Authorization & Last-Event-ID.
+                    self_h.send_response(302)
+                    self_h.send_header("Location", f"http://127.0.0.1:{target_port}/dest")
+                    self_h.end_headers()
+
+            def log_message(self_h, _fmt, *_args):
+                return
+
+        redir_srv = ThreadingHTTPServer(("127.0.0.1", 0), RedirectSseHandler)
+        t_redir = threading.Thread(target=redir_srv.serve_forever, daemon=True)
+        t_redir.start()
+        redir_port = redir_srv.server_address[1]
+
+        sse_events: list[dict] = []
+        stop_redir = threading.Event()
+
+        def on_redir_ev(ev: dict) -> None:
+            sse_events.append(ev)
+            if len(sse_events) >= 2:
+                stop_redir.set()
+
+        secret_url = f"http://alice:topsecret@127.0.0.1:{redir_port}/feed?api_key=verysecret#frag"
+        t_sub = threading.Thread(
+            target=run_sse_subscriber,
+            kwargs={
+                "url": secret_url,
+                "emit": on_redir_ev,
+                "stop": stop_redir,
+                "auth_token": "bearer-secret-tok",
+            },
+            daemon=True,
+        )
+        t_sub.start()
+        try:
+            deadline = time.time() + 4.0
+            while len(sse_events) < 2 and time.time() < deadline:
+                time.sleep(0.02)
+            self.assertEqual(len(sse_events), 2)
+            for ev in sse_events:
+                self.assertEqual(ev["url"], f"http://127.0.0.1:{redir_port}/feed")
+                self.assertNotIn("topsecret", ev["url"])
+                self.assertNotIn("verysecret", ev["url"])
+            self.assertEqual(len(target_headers), 1)
+            self.assertNotIn("authorization", target_headers[0])
+            self.assertNotIn("last-event-id", target_headers[0])
+        finally:
+            stop_redir.set()
+            t_sub.join(timeout=2)
+            redir_srv.shutdown()
+            redir_srv.server_close()
+            target_srv.shutdown()
+            target_srv.server_close()
+
+        # 4. _sse_recv_chunk drains buffered TLS `pending()` bytes WITHOUT waiting on select().
+        class FakeSslSocket:
+            def __init__(self, chunks: list[bytes]) -> None:
+                self._chunks = list(chunks)
+
+            def pending(self) -> int:
+                return len(self._chunks[0]) if self._chunks else 0
+
+            def recv(self, n: int) -> bytes:
+                if not self._chunks:
+                    return b""
+                head = self._chunks.pop(0)
+                if len(head) > n:
+                    self._chunks.insert(0, head[n:])
+                    return head[:n]
+                return head
+
+            def fileno(self) -> int:
+                raise AssertionError("select.select must not be called while ssl_sock.pending() > 0")
+
+        fake_ssl = FakeSslSocket([b"data: buffered-tls\n\n"])
+        got = _sse_recv_chunk(
+            fake_ssl,  # type: ignore[arg-type]
+            4096,
+            stop=threading.Event(),
+            deadline=time.monotonic() + 2.0,
+        )
+        self.assertEqual(got, b"data: buffered-tls\n\n")
+
+        # 5. Real HTTPS/TLS SSE stream (when openssl CLI is available to mint ephemeral cert).
+        openssl_bin = shutil.which("openssl")
+        if openssl_bin is not None:
+            with tempfile.TemporaryDirectory() as tmp:
+                cert_path = Path(tmp) / "cert.pem"
+                key_path = Path(tmp) / "key.pem"
+                subprocess.run(
+                    [
+                        openssl_bin,
+                        "req",
+                        "-x509",
+                        "-newkey",
+                        "rsa:2048",
+                        "-keyout",
+                        str(key_path),
+                        "-out",
+                        str(cert_path),
+                        "-days",
+                        "1",
+                        "-nodes",
+                        "-subj",
+                        "/CN=127.0.0.1",
+                        "-addext",
+                        "subjectAltName=IP:127.0.0.1",
+                    ],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    check=True,
+                    timeout=10,
+                )
+                srv_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+                srv_ctx.load_cert_chain(certfile=str(cert_path), keyfile=str(key_path))
+                cli_ctx = ssl.create_default_context(cafile=str(cert_path))
+
+                class TlsSseHandler(BaseHTTPRequestHandler):
+                    def do_GET(self_h):
+                        body = b"id: tls-1\nevent: ping\ndata: {\"tls\":true}\n\n"
+                        self_h.send_response(200)
+                        self_h.send_header("Content-Type", "text/event-stream")
+                        self_h.send_header("Content-Length", str(len(body)))
+                        self_h.end_headers()
+                        self_h.wfile.write(body)
+
+                    def log_message(self_h, _fmt, *_args):
+                        return
+
+                tls_srv = ThreadingHTTPServer(("127.0.0.1", 0), TlsSseHandler)
+                tls_srv.socket = srv_ctx.wrap_socket(tls_srv.socket, server_side=True)
+                t_tls_srv = threading.Thread(target=tls_srv.serve_forever, daemon=True)
+                t_tls_srv.start()
+                tls_events: list[dict] = []
+                tls_stop = threading.Event()
+
+                def on_tls_ev(ev: dict) -> None:
+                    tls_events.append(ev)
+                    tls_stop.set()
+
+                t_tls_sub = threading.Thread(
+                    target=run_sse_subscriber,
+                    kwargs={
+                        "url": f"https://127.0.0.1:{tls_srv.server_address[1]}/tls-events?token=hide",
+                        "emit": on_tls_ev,
+                        "stop": tls_stop,
+                        "ssl_context": cli_ctx,
+                    },
+                    daemon=True,
+                )
+                t_tls_sub.start()
+                try:
+                    deadline = time.time() + 4.0
+                    while not tls_events and time.time() < deadline:
+                        time.sleep(0.02)
+                    self.assertEqual(len(tls_events), 1)
+                    self.assertEqual(tls_events[0]["data"]["tls"], True)
+                    self.assertEqual(
+                        tls_events[0]["url"],
+                        f"https://127.0.0.1:{tls_srv.server_address[1]}/tls-events",
+                    )
+                finally:
+                    tls_stop.set()
+                    t_tls_sub.join(timeout=2)
+                    tls_srv.shutdown()
+                    tls_srv.server_close()
+
+        # 6. Idle timeout recovers half-open silent SSE peer; wrong Content-Type rejected;
+        #    backoff grows on flapping header-only 200s and resets only after a valid event.
+        flap_count = 0
+
+        class FlappingSseHandler(BaseHTTPRequestHandler):
+            def do_GET(self_h):
+                nonlocal flap_count
+                flap_count += 1
+                if flap_count in (1, 2):
+                    # Valid 200 headers + short retry, but NO valid event -> must NOT reset backoff.
+                    body = b"retry: 200\n: comment only\n"
+                    self_h.send_response(200)
+                    self_h.send_header("Content-Type", "text/event-stream")
+                    self_h.send_header("Content-Length", str(len(body)))
+                    self_h.end_headers()
+                    self_h.wfile.write(body)
+                elif flap_count == 3:
+                    # Wrong Content-Type -> rejected without resetting backoff.
+                    self_h.send_response(200)
+                    self_h.send_header("Content-Type", "text/plain")
+                    self_h.send_header("Content-Length", "2")
+                    self_h.end_headers()
+                    self_h.wfile.write(b"ok")
+                else:
+                    # Valid event -> resets backoff to 1.0!
+                    body = b"id: ok-1\ndata: recovered\n\n"
+                    self_h.send_response(200)
+                    self_h.send_header("Content-Type", "text/event-stream")
+                    self_h.send_header("Content-Length", str(len(body)))
+                    self_h.end_headers()
+                    self_h.wfile.write(body)
+
+            def log_message(self_h, _fmt, *_args):
+                return
+
+        class RecordingStopEvent(threading.Event):
+            def __init__(self, max_waits: int) -> None:
+                super().__init__()
+                self.waits: list[float] = []
+                self._max_waits = max_waits
+
+            def wait(self, timeout: float | None = None) -> bool:
+                if timeout is not None:
+                    self.waits.append(timeout)
+                if len(self.waits) >= self._max_waits:
+                    self.set()
+                    return True
+                return self.is_set()
+
+        flap_srv = ThreadingHTTPServer(("127.0.0.1", 0), FlappingSseHandler)
+        t_flap = threading.Thread(target=flap_srv.serve_forever, daemon=True)
+        t_flap.start()
+        rec_stop = RecordingStopEvent(max_waits=4)
+        stderr_buf = io.StringIO()
+        try:
+            with contextlib.redirect_stderr(stderr_buf):
+                run_sse_subscriber(
+                    url=f"http://user:pw_leak@127.0.0.1:{flap_srv.server_address[1]}/flap?key=q_leak",
+                    emit=lambda _e: None,
+                    stop=rec_stop,
+                )
+            # Attempts 1, 2, 3 had no valid event -> backoff grows 1.0, 2.0, 4.0;
+            # Attempt 4 delivered a valid event -> backoff resets to 1.0!
+            self.assertEqual(rec_stop.waits[:4], [1.0, 2.0, 4.0, 1.0])
+            self.assertNotIn("pw_leak", stderr_buf.getvalue())
+            self.assertNotIn("q_leak", stderr_buf.getvalue())
+        finally:
+            flap_srv.shutdown()
+            flap_srv.server_close()
+
+        # 7. Silent half-open SSE peer hits configurable idle_timeout and reconnects.
+        silent_attempts = 0
+        silent_release = threading.Event()
+
+        class SilentPeerHandler(BaseHTTPRequestHandler):
+            def do_GET(self_h):
+                nonlocal silent_attempts
+                silent_attempts += 1
+                self_h.send_response(200)
+                self_h.send_header("Content-Type", "text/event-stream")
+                self_h.end_headers()
+                if silent_attempts == 1:
+                    self_h.wfile.write(b": hello\n")
+                    self_h.wfile.flush()
+                    silent_release.wait(timeout=3.0)
+                else:
+                    self_h.wfile.write(b"id: s2\ndata: alive\n\n")
+                    self_h.wfile.flush()
+
+            def log_message(self_h, _fmt, *_args):
+                return
+
+        silent_srv = ThreadingHTTPServer(("127.0.0.1", 0), SilentPeerHandler)
+        t_silent_srv = threading.Thread(target=silent_srv.serve_forever, daemon=True)
+        t_silent_srv.start()
+        silent_events: list[dict] = []
+        silent_stop = threading.Event()
+
+        def on_silent(ev: dict) -> None:
+            silent_events.append(ev)
+            silent_stop.set()
+
+        t_silent = threading.Thread(
+            target=run_sse_subscriber,
+            kwargs={
+                "url": f"http://127.0.0.1:{silent_srv.server_address[1]}/silent",
+                "emit": on_silent,
+                "stop": silent_stop,
+                "idle_timeout": 0.25,
+            },
+            daemon=True,
+        )
+        t_silent.start()
+        try:
+            deadline = time.time() + 4.0
+            while not silent_events and time.time() < deadline:
+                time.sleep(0.02)
+            self.assertEqual(len(silent_events), 1)
+            self.assertEqual(silent_events[0]["id"], "s2")
+            self.assertGreaterEqual(silent_attempts, 2)
+        finally:
+            silent_stop.set()
+            silent_release.set()
+            t_silent.join(timeout=2)
+            silent_srv.shutdown()
+            silent_srv.server_close()
+
+    def test_mqtt_suback_backoff_nul_validation_and_cli_prevalidation(self):
+        # 1. NUL bytes and published wildcards rejected across MQTT codecs.
+        with self.assertRaises(ValueError):
+            validate_mqtt_topic_filter("home/\x00/door")
+        with self.assertRaises(ValueError):
+            mqtt_encode_subscribe(1, ["home/\x00/door"])
+        with self.assertRaises(ValueError):
+            mqtt_encode_publish("home/\x00/door", b"hi")
+        bad_nul_body = struct.pack("!H", 6) + b"a\x00/b/c" + b"hi"
+        with self.assertRaises(ValueError):
+            mqtt_decode_publish(0, bad_nul_body)
+        self.assertFalse(mqtt_topic_matches("home/#", "home/\x00/a"))
+        self.assertFalse(mqtt_topic_matches("home/\x00/#", "home/a"))
+        self.assertFalse(mqtt_topic_matches("home/#", "home/+/a"))
+        self.assertFalse(mqtt_topic_matches("home/#", "home/#"))
+
+        # 2. main() pre-validates --mqtt-topic before spawning threads.
+        for bad_topic in ("home/#/tail", "home/a+/x", "home/\x00/x", ""):
+            with contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit) as ctx:
+                    bridge_main([
+                        "--url", "http://127.0.0.1:8935/hook",
+                        "--secret", "sec",
+                        "--mqtt-broker", "127.0.0.1:1883",
+                        "--mqtt-topic", bad_topic,
+                    ])
+                self.assertEqual(ctx.exception.code, 2)
+
+        # 3. MQTT backoff grows on SUBACK 0x80 / mismatched pid / wrong length,
+        #    and resets to 1.0 only on valid matching SUBACK.
+        broker_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        broker_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        broker_sock.bind(("127.0.0.1", 0))
+        broker_sock.listen(8)
+        broker_sock.settimeout(0.25)
+        broker_port = broker_sock.getsockname()[1]
+        broker_stop = threading.Event()
+        attempt_num = 0
+
+        def read_pkt(conn: socket.socket) -> tuple[int, bytes]:
+            first = conn.recv(1)
+            if not first:
+                raise EOFError
+            pkt_type = first[0] >> 4
+
+            def read_exact(n: int) -> bytes:
+                out = bytearray()
+                while len(out) < n:
+                    ch = conn.recv(n - len(out))
+                    if not ch:
+                        raise EOFError
+                    out.extend(ch)
+                return bytes(out)
+
+            rem = mqtt_decode_remaining_length(read_exact)
+            body = read_exact(rem) if rem > 0 else b""
+            return pkt_type, body
+
+        def run_suback_broker() -> None:
+            nonlocal attempt_num
+            try:
+                while not broker_stop.is_set():
+                    try:
+                        conn, _ = broker_sock.accept()
+                    except socket.timeout:
+                        continue
+                    attempt_num += 1
+                    with conn:
+                        conn.settimeout(2.0)
+                        try:
+                            read_pkt(conn)  # CONNECT
+                            conn.sendall(bytes([MQTT_CONNACK << 4, 2, 0, 0]))
+                            read_pkt(conn)  # SUBSCRIBE (2 topics, pid=1)
+                            if attempt_num == 1:
+                                # Rejected return code 0x80
+                                conn.sendall(bytes([MQTT_SUBACK << 4, 4]) + struct.pack("!H", 1) + b"\x00\x80")
+                            elif attempt_num == 2:
+                                # Wrong packet_id (99 != 1)
+                                conn.sendall(bytes([MQTT_SUBACK << 4, 4]) + struct.pack("!H", 99) + b"\x00\x00")
+                            elif attempt_num == 3:
+                                # Wrong length (1 return code instead of 2)
+                                conn.sendall(bytes([MQTT_SUBACK << 4, 3]) + struct.pack("!H", 1) + b"\x00")
+                            else:
+                                # Valid matching SUBACK for 2 topics, then clean close
+                                conn.sendall(bytes([MQTT_SUBACK << 4, 4]) + struct.pack("!H", 1) + b"\x00\x00")
+                        except (EOFError, OSError):
+                            pass
+            finally:
+                broker_sock.close()
+
+        class RecordingStopEvent(threading.Event):
+            def __init__(self, max_waits: int) -> None:
+                super().__init__()
+                self.waits: list[float] = []
+                self._max_waits = max_waits
+
+            def wait(self, timeout: float | None = None) -> bool:
+                if timeout is not None:
+                    self.waits.append(timeout)
+                if len(self.waits) >= self._max_waits:
+                    self.set()
+                    return True
+                return self.is_set()
+
+        t_broker = threading.Thread(target=run_suback_broker, daemon=True)
+        t_broker.start()
+        rec_stop = RecordingStopEvent(max_waits=4)
+        try:
+            with contextlib.redirect_stderr(io.StringIO()):
+                run_mqtt_subscriber(
+                    broker=f"127.0.0.1:{broker_port}",
+                    topics=["a/#", "b/+"],
+                    emit=lambda _e: None,
+                    stop=rec_stop,
+                )
+            self.assertEqual(rec_stop.waits[:4], [1.0, 2.0, 4.0, 1.0])
+        finally:
+            broker_stop.set()
+            t_broker.join(timeout=2)
+
+    def test_json_depth_cap_port_knock_csrf_serial_tty_and_ws_client_hardening(self):
+        # B1: Deep JSON raises ValueError (not RecursionError) and falls back cleanly.
+        deep_2000 = "[" * 2000 + "]" * 2000
+        with self.assertRaises(ValueError):
+            strict_json_loads(deep_2000)
+        with self.assertRaises(ValueError):
+            strict_json_loads("[" * 65 + "]" * 65)
+        self.assertIsInstance(strict_json_loads("[" * 64 + "]" * 64), list)
+        self.assertEqual(strict_json_loads('{"s":"' + "[" * 200 + '"}')["s"], "[" * 200)
+
+        mqtt_deep_pkt = struct.pack("!H", 4) + b"a/b1" + deep_2000.encode("utf-8")
+        decoded_mqtt = mqtt_decode_publish(0, mqtt_deep_pkt)
+        self.assertEqual(decoded_mqtt["format"], "text")
+
+        sse_p = SseEventParser()
+        sse_p.feed_line(f"data: {deep_2000}")
+        sse_ev = sse_p.feed_line("")
+        self.assertIsNotNone(sse_ev)
+        assert sse_ev is not None
+        self.assertEqual(sse_ev["format"], "text")
+
+        # B2: Loopback TCP PortKnockListener rejects HTTP/1.x, HTTP/2 preface, and TLS ClientHello.
+        knock_events: list[dict] = []
+        k_stop = threading.Event()
+        knock = PortKnockListener("127.0.0.1", [0, 0], knock_events.append, protocol="tcp", tcp_inspect_sec=0.12)
+        p1, p2 = knock.bound_ports
+        t_k = threading.Thread(target=knock.serve, args=(k_stop,), daemon=True)
+        t_k.start()
+        try:
+            for probe in (
+                b"GET / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+                b"POST /knock HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+                b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n",
+                b"\x16\x03\x01\x00\x05hello",
+            ):
+                for port in (p1, p2):
+                    with socket.create_connection(("127.0.0.1", port), timeout=2.0) as s:
+                        s.sendall(probe)
+                        s.shutdown(socket.SHUT_WR)
+                        s.recv(64)
+            time.sleep(0.2)
+            self.assertEqual(knock_events, [])
+
+            # Genuine 0-byte connect+close knocks still complete immediately on EOF.
+            for port in (p1, p2):
+                with socket.create_connection(("127.0.0.1", port), timeout=2.0):
+                    pass
+            deadline = time.time() + 2.0
+            while not knock_events and time.time() < deadline:
+                time.sleep(0.02)
+            self.assertEqual(len(knock_events), 1)
+        finally:
+            k_stop.set()
+            t_k.join(timeout=2)
+
+        # B3: Serial/UART watcher and main() reject non-TTY char devices and /dev/ptmx.
+        for bad_dev in ("/dev/null", "/dev/zero", "/dev/ptmx"):
+            if Path(bad_dev).exists():
+                with self.assertRaises(PermissionError):
+                    run_serial_uart_watcher(
+                        device=bad_dev,
+                        emit=lambda _e: None,
+                        stop=threading.Event(),
+                        configure_termios=False,
+                    )
+                with contextlib.redirect_stderr(io.StringIO()):
+                    with self.assertRaises(SystemExit) as ctx:
+                        bridge_main([
+                            "--url", "http://127.0.0.1:8935/hook",
+                            "--secret", "sec",
+                            "--serial-device", bad_dev,
+                        ])
+                    self.assertEqual(ctx.exception.code, 2)
+
+        # B6 + A7: send_ws hardening (bad inputs, :0 port, default Host omission,
+        #          multi-Connection headers, oversized header, handshake timeout).
+        for bad_ws_url, bad_tok in (
+            ("ws://127.0.0.1:9103/bad path", None),
+            ("ws://127.0.0.1:9103/한글", None),
+            ("ws://127.0.0.1:9103/", "bad token"),
+            ("ws://127.0.0.1:9103/", "한글토큰"),
+            ("ws://bad host:9103/", None),
+        ):
+            with self.assertRaises(ValueError):
+                send_ws(bad_ws_url, b"hi", token=bad_tok)
+
+        # Explicit :0 port preserved (not coerced to 80).
+        seen_connect_targets: list[tuple[str, int]] = []
+
+        def record_connect(addr: tuple[str, int], timeout: float = 5.0):
+            seen_connect_targets.append((addr[0], addr[1]))
+            raise OSError("stop-here")
+
+        with mock.patch.object(socket, "create_connection", side_effect=record_connect):
+            with self.assertRaises(OSError):
+                send_ws("ws://127.0.0.1:0/", b"hi")
+        self.assertEqual(seen_connect_targets, [("127.0.0.1", 0)])
+
+        # Default Host port omission + multi-valued Connection headers.
+        c_sock, s_sock = socket.socketpair()
+        captured_req: list[str] = []
+
+        def fake_ws_server() -> None:
+            with s_sock:
+                req_raw = s_sock.recv(4096).decode("ascii", "replace")
+                captured_req.append(req_raw)
+                ws_key = ""
+                for line in req_raw.split("\r\n"):
+                    if line.lower().startswith("sec-websocket-key:"):
+                        ws_key = line.split(":", 1)[1].strip()
+                accept = ws_accept_key(ws_key)
+                s_sock.sendall(
+                    (
+                        "HTTP/1.1 101 Switching Protocols\r\n"
+                        "Upgrade: websocket\r\n"
+                        "Connection: keep-alive\r\n"
+                        "Connection: Upgrade\r\n"
+                        f"Sec-WebSocket-Accept: {accept}\r\n\r\n"
+                    ).encode("ascii")
+                )
+                s_sock.recv(4096)
+
+        t_fws = threading.Thread(target=fake_ws_server, daemon=True)
+        t_fws.start()
+        with mock.patch.object(socket, "create_connection", return_value=c_sock):
+            send_ws("ws://example.test:80/live", b'{"ok":true}')
+        t_fws.join(timeout=2)
+        self.assertIn("Host: example.test\r\n", captured_req[0])
+        self.assertNotIn("Host: example.test:80", captured_req[0])
+
+        # Oversized (> 8192) single-chunk handshake response rejected.
+        c_big, s_big = socket.socketpair()
+
+        def big_hdr_server() -> None:
+            with s_big:
+                s_big.recv(4096)
+                s_big.sendall(b"HTTP/1.1 101 OK\r\nX-Pad: " + b"A" * 9000 + b"\r\n\r\n")
+
+        t_big = threading.Thread(target=big_hdr_server, daemon=True)
+        t_big.start()
+        with mock.patch.object(socket, "create_connection", return_value=c_big):
+            with self.assertRaises(RuntimeError):
+                send_ws("ws://127.0.0.1:9103/", b"hi")
+        t_big.join(timeout=2)
+
+        # Handshake timeout enforced on stalled server.
+        c_slow, s_slow = socket.socketpair()
+        slow_release = threading.Event()
+
+        def slow_hdr_server() -> None:
+            with s_slow:
+                s_slow.recv(4096)
+                slow_release.wait(timeout=2.0)
+
+        t_slow = threading.Thread(target=slow_hdr_server, daemon=True)
+        t_slow.start()
+        try:
+            with mock.patch.object(socket, "create_connection", return_value=c_slow):
+                with self.assertRaises(TimeoutError):
+                    send_ws("ws://127.0.0.1:9103/", b"hi", handshake_timeout=0.15)
+        finally:
+            slow_release.set()
+            t_slow.join(timeout=2)
+
+    def test_midi_control_packets_cron_catchup_dst_wifi_error_and_rate_limiter_isolation(self):
+        # B7: AppleMIDI control packets and empty RTP-MIDI keepalives return [] (no phantom notes).
+        phantom_note = encode_midi_message("note_on", 1, 60, 127)
+        for cmd in (b"IN", b"OK", b"NO", b"BY", b"CK", b"RS", b"RL"):
+            pkt = b"\xff\xff" + cmd + b"\x00\x00\x00\x02" + phantom_note
+            self.assertEqual(decode_midi_bytes(pkt), [], msg=f"AppleMIDI {cmd!r} must return []")
+        # Plain empty RTP-MIDI keepalive (cmd_len=0, J=0).
+        empty_rtp = bytes([0x80, 0x61]) + b"\x00" * 10 + bytes([0x00])
+        self.assertEqual(decode_midi_bytes(empty_rtp), [])
+        # Journal-only RTP-MIDI keepalive (cmd_len=0, J=1) whose journal contains note-like bytes.
+        journal_rtp = bytes([0x80, 0x61]) + b"\x00" * 10 + bytes([0x40]) + phantom_note
+        self.assertEqual(decode_midi_bytes(journal_rtp), [])
+
+        # B8: O(1) interval catch-up after huge monotonic jump + DST fall-back fold/utcoffset.
+        with self.assertRaises(ValueError):
+            run_cron_pulse_watcher(emit=lambda _e: None, stop=threading.Event(), interval_sec=0.001)
+
+        # Simulate a 10-year monotonic jump between tick 1 and tick 2.
+        mono_values = iter([1000.0, 1000.06, 1000.06 + 315_360_000.0, 1000.12 + 315_360_000.0, 1000.20 + 315_360_000.0])
+        last_mono = 1000.20 + 315_360_000.0
+
+        def fake_mono() -> float:
+            nonlocal last_mono
+            try:
+                last_mono = next(mono_values)
+            except StopIteration:
+                pass
+            return last_mono
+
+        jump_events: list[dict] = []
+        jump_stop = threading.Event()
+
+        def on_jump(ev: dict) -> None:
+            jump_events.append(ev)
+            if len(jump_events) >= 2:
+                jump_stop.set()
+
+        t0 = time.monotonic()
+        run_cron_pulse_watcher(
+            emit=on_jump,
+            stop=jump_stop,
+            interval_sec=0.05,
+            monotonic_fn=fake_mono,
+        )
+        self.assertLess(time.monotonic() - t0, 1.0)
+        self.assertEqual(len(jump_events), 2)
+
+        # DST fall-back: 01:30 EDT (fold=0) and 01:30 EST (fold=1) both trigger once each.
+        edt = timezone(timedelta(hours=-4))
+        est = timezone(timedelta(hours=-5))
+        dst_times = iter([
+            datetime(2026, 11, 1, 1, 30, tzinfo=edt, fold=0),
+            datetime(2026, 11, 1, 1, 30, tzinfo=edt, fold=0),  # duplicate -> deduped
+            datetime(2026, 11, 1, 1, 30, tzinfo=est, fold=1),  # fall-back repeat -> fires!
+            datetime(2026, 11, 1, 1, 30, tzinfo=est, fold=1),  # duplicate -> deduped
+        ])
+        dst_events: list[dict] = []
+        dst_stop = threading.Event()
+
+        def next_dst_dt() -> datetime:
+            try:
+                return next(dst_times)
+            except StopIteration:
+                dst_stop.set()
+                return datetime(2026, 11, 1, 1, 30, tzinfo=est, fold=1)
+
+        class FastStopEvent(threading.Event):
+            def wait(self, timeout: float | None = None) -> bool:
+                return self.is_set()
+
+        dst_stop = FastStopEvent()
+        run_cron_pulse_watcher(
+            emit=dst_events.append,
+            stop=dst_stop,
+            cron_schedule=parse_cron_expression("30 1 1 11 *"),
+            now_fn=next_dst_dt,
+        )
+        self.assertEqual(len(dst_events), 2)
+
+        # B9: macOS ipconfig getsummary non-zero exit raises OSError (not None).
+        def fake_subproc_run(cmd, **_kwargs):
+            if cmd[0] == "networksetup":
+                return subprocess.CompletedProcess(cmd, 0, stdout=b"Current Wi-Fi Network: <redacted>\n")
+            return subprocess.CompletedProcess(cmd, 1, stdout=b"")
+
+        with (
+            mock.patch("bridge.platform.system", return_value="Darwin"),
+            mock.patch("bridge._detect_macos_wifi_interface", return_value="en0"),
+            mock.patch("bridge.subprocess.run", side_effect=fake_subproc_run),
+        ):
+            with self.assertRaises(OSError):
+                _probe_wifi_ssid()
+
+        # B10: main() gives every listener its own isolated TokenBucketRateLimiter.
+        seen_limiters: list[TokenBucketRateLimiter] = []
+
+        class StubListener:
+            def __init__(self, *args, rate_limiter=None, **kwargs) -> None:
+                assert rate_limiter is not None
+                seen_limiters.append(rate_limiter)
+                self.bound_addr = ("127.0.0.1", 0)
+                self.bound_ports = (0,)
+                self.sock = mock.Mock()
+                self.server = mock.Mock()
+
+            def serve(self, stop: threading.Event) -> None:
+                stop.set()
+
+            def close(self) -> None:
+                return
+
+        with (
+            mock.patch("bridge.UdpTriggerListener", side_effect=StubListener),
+            mock.patch("bridge.TcpTriggerListener", side_effect=StubListener),
+            mock.patch("bridge.HttpCallPokeListener", side_effect=StubListener),
+            mock.patch("bridge.WebSocketTriggerListener", side_effect=StubListener),
+            mock.patch("bridge.PortKnockListener", side_effect=StubListener),
+            mock.patch("bridge.MidiUdpTriggerListener", side_effect=StubListener),
+            mock.patch("bridge.signal.signal"),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            rc = bridge_main([
+                "--url", "http://127.0.0.1:8935/hook",
+                "--secret", "sec",
+                "--udp-listen", "127.0.0.1:0",
+                "--tcp-listen", "127.0.0.1:0",
+                "--http-call-listen", "127.0.0.1:0",
+                "--http-call-token", "tok",
+                "--ws-listen", "127.0.0.1:0",
+                "--port-knock", "127.0.0.1:0",
+                "--midi-udp", "127.0.0.1:0",
+            ])
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(seen_limiters), 6)
+        self.assertEqual(len({id(rl) for rl in seen_limiters}), 6)
 
 
 if __name__ == "__main__":

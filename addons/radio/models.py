@@ -38,6 +38,7 @@ PRIVATE_RE = re.compile(r"(?i)(?:https?://|www\.|://|/Users/|/home/|(?:\d[ -]?){
 BRACKET_RE = re.compile(r"[\[\]<>]")
 
 MAX_CONFIG_BYTES = 512 * 1024
+AIR_TICK_SECONDS = 0.2
 
 
 class TrackSource(StrEnum):
@@ -47,6 +48,11 @@ class TrackSource(StrEnum):
     APPLE_MUSIC = "apple_music"
     SOUNDCLOUD = "soundcloud"
     VAULT = "vault"
+
+
+class Delivery(StrEnum):
+    SCRIPTED = "scripted"
+    AD_LIB = "ad_lib"
 
 
 class SegmentKind(StrEnum):
@@ -135,6 +141,9 @@ class ReactionKind(StrEnum):
 
 
 class SignalKind(StrEnum):
+    SCRIPT_REVIEW = "radio_script_review"
+    SCRIPT_CHANGES = "radio_script_changes"
+    SCRIPT_QUEUED = "radio_script_queued"
     BREAK_DUE = "radio_break_due"
     BREAK_REMINDER = "radio_break_reminder"
     SHIFT_START = "radio_shift_start"
@@ -629,6 +638,7 @@ class StationConfig:
     language: str = "ko"
     country: str = "US"
     device_name: str = "MASC Radio"
+    script_delivery: Delivery = Delivery.AD_LIB
     pre_break_seconds: int = 180
     max_pre_break_seconds: int = 240
     break_reminder_seconds: int = 75
@@ -985,7 +995,7 @@ class StationConfig:
             "standby_failover_seconds", "standby_offer_timeout_seconds",
             "idle_spot_delay_seconds", "panel_ask_timeout_seconds",
             "max_consecutive_spots", "auto_dj_enabled", "trust_cf_headers",
-            "allow_open_hosting", "default_host",
+            "allow_open_hosting", "default_host", "script_delivery",
         }, "[station]")
 
         name = plain(st.get("name", "MASC Radio"), 80)
@@ -1038,6 +1048,7 @@ class StationConfig:
         allow_open = st.get("allow_open_hosting", False)
         if type(allow_open) is not bool:
             raise ValueError("allow_open_hosting must be a boolean")
+        script_delivery = Delivery(st.get("script_delivery", Delivery.AD_LIB.value))
         default_host = handle(st["default_host"]) if st.get("default_host") else None
 
         part = raw.get("participants", {})
@@ -1102,7 +1113,7 @@ class StationConfig:
         cls._validate_cross_channel_hosts(ch_tuple)
         cfg = cls(
             name=name, motto=motto, timezone=tz_name, outlet=outlet,
-            language=language, country=country, device_name=device_name,
+            language=language, country=country, device_name=device_name, script_delivery=script_delivery,
             pre_break_seconds=pre_break, max_pre_break_seconds=max_pre_break,
             break_reminder_seconds=break_reminder, standby_failover_seconds=standby_failover,
             standby_offer_timeout_seconds=standby_timeout, idle_spot_delay_seconds=idle_delay,

@@ -46,7 +46,6 @@ from models import (
     binding_id,
     directory,
     handle,
-    https_url,
     identity,
     normalize_text,
     plain,
@@ -263,6 +262,38 @@ CREATE TABLE IF NOT EXISTS newsroom_items (
 CREATE INDEX IF NOT EXISTS idx_newsroom_ch_status ON newsroom_items(channel, status, priority DESC, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_newsroom_seg ON newsroom_items(aired_segment_id);
 
+CREATE TABLE IF NOT EXISTS radio_scripts (
+    script_id TEXT PRIMARY KEY,
+    channel TEXT NOT NULL,
+    author TEXT NOT NULL,
+    programme TEXT NOT NULL,
+    context_json TEXT NOT NULL,
+    revision INTEGER NOT NULL,
+    state TEXT NOT NULL,
+    cancellation_reason TEXT,
+    voice_segment_id TEXT REFERENCES segments(id),
+    track_segment_id TEXT REFERENCES segments(id)
+);
+CREATE INDEX IF NOT EXISTS idx_radio_scripts_programme ON radio_scripts(programme, state);
+
+CREATE INDEX IF NOT EXISTS idx_radio_scripts_pending ON radio_scripts(channel, state);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_radio_scripts_voice ON radio_scripts(voice_segment_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_radio_scripts_track ON radio_scripts(track_segment_id);
+
+CREATE TABLE IF NOT EXISTS radio_script_versions (
+    script_id TEXT NOT NULL REFERENCES radio_scripts(script_id),
+    revision INTEGER NOT NULL,
+    copy_json TEXT NOT NULL,
+    submitted_at REAL NOT NULL,
+    review_event_id TEXT UNIQUE,
+    reviewer TEXT,
+    decision TEXT,
+    feedback TEXT,
+    suggestion TEXT,
+    reviewed_at REAL,
+    PRIMARY KEY(script_id, revision)
+);
+
 CREATE TABLE IF NOT EXISTS signals (
     id TEXT PRIMARY KEY,
     binding TEXT NOT NULL,
@@ -285,6 +316,7 @@ CREATE INDEX IF NOT EXISTS idx_signals_coalesce ON signals(coalesce_key, deliver
 def _signal_priority(kind: SignalKind | str) -> int:
     k = str(kind)
     if k in (
+        SignalKind.SCRIPT_REVIEW, SignalKind.SCRIPT_CHANGES, SignalKind.SCRIPT_QUEUED,
         SignalKind.PANEL_ASK,
         SignalKind.PANEL_REPLY,
         SignalKind.STANDBY_OFFER,
@@ -2086,6 +2118,26 @@ class RadioStore:
             )
         return [{**dict(r), "state": StandbyState.EXPIRED.value, "decline_reason": "timeout", "updated_at": now} for r in rows]
 
+    def retire_host_calls(self, channel: str, host: str, now: float) -> None:
+        """A submitted script supersedes only this host's unsent calls for help."""
+        with self.transaction():
+            self.db.execute(
+                """UPDATE standby_offers SET state = ?, decline_reason = 'primary_returned', updated_at = ?
+                   WHERE channel = ? AND primary_host = ? AND state = ?""",
+                (StandbyState.CANCELLED.value, now, channel, host, StandbyState.OPEN.value),
+            )
+            self.db.execute(
+                """UPDATE signals SET terminal_error = 'primary_returned'
+                   WHERE delivered_at IS NULL AND terminal_error IS NULL
+                     AND kind IN (?, ?, ?) AND json_extract(payload_json, '$.channel') = ?
+                     AND ((kind = ? AND json_extract(payload_json, '$.primary_host') = ?)
+                          OR (json_extract(payload_json, '$.host') = ?
+                              AND json_extract(payload_json, '$.reason')
+                                  IN ('idle', 'station_fill', 'pre_break', 'pre_break_reminder')))""",
+                (SignalKind.BREAK_DUE.value, SignalKind.BREAK_REMINDER.value, SignalKind.STANDBY_OFFER.value,
+                 channel, SignalKind.STANDBY_OFFER.value, host, host),
+            )
+
     def cancel_open_standby_offers(self, channel_id: str, *, reason: str = "primary_returned", now: float | None = None) -> int:
         cid = slug(channel_id, "channel")
         ts = time.time() if now is None else now
@@ -2214,6 +2266,7 @@ class RadioStore:
         status: NewsroomStatus,
         handled_by: str,
         aired_segment_id: str | None = None,
+        spoken_text: str | None = None,
         now: float | None = None,
     ) -> dict | None:
         ts = time.time() if now is None else now
@@ -2221,13 +2274,15 @@ class RadioStore:
             cur = self.db.execute(
                 """
                 UPDATE newsroom_items
-                SET status = ?, handled_by = ?, aired_segment_id = COALESCE(?, aired_segment_id), updated_at = ?
+                SET status = ?, handled_by = ?, aired_segment_id = COALESCE(?, aired_segment_id),
+                    spoken_text = COALESCE(?, spoken_text), updated_at = ?
                 WHERE id = ? AND status IN (?, ?)
                 """,
                 (
                     status.value,
                     handled_by,
                     aired_segment_id,
+                    spoken_text,
                     ts,
                     item_id,
                     NewsroomStatus.PENDING.value,
@@ -2252,21 +2307,25 @@ class RadioStore:
             ).fetchone()
         return int(row["c"]) if row else 0
 
+    def segment_roles(self, ids: list[str]) -> dict[str, str]:
+        """Look up actual roles for a live segment or a whole page of aired scripts."""
+        if not ids:
+            return {}
+        placeholders = ",".join("?" for _ in ids)
+        rows = self.db.execute(
+            f"""SELECT aired_segment_id, 'newsroom' FROM newsroom_items
+                WHERE aired_segment_id IN ({placeholders})
+                UNION ALL
+                SELECT accepted_segment_id, 'standby' FROM standby_offers
+                WHERE accepted_segment_id IN ({placeholders})""",
+            [*ids, *ids],
+        )
+        return dict(rows)
+
     def segment_role(self, segment_id: str) -> str | None:
-        """Authoritative SSOT role lookup for a segment from standby_offers and newsroom_items."""
         if not isinstance(segment_id, str) or not segment_id:
             return None
-        if self.db.execute(
-            "SELECT 1 FROM standby_offers WHERE accepted_segment_id = ? LIMIT 1",
-            (segment_id,),
-        ).fetchone() is not None:
-            return "standby"
-        if self.db.execute(
-            "SELECT 1 FROM newsroom_items WHERE aired_segment_id = ? LIMIT 1",
-            (segment_id,),
-        ).fetchone() is not None:
-            return "newsroom"
-        return None
+        return self.segment_roles([segment_id]).get(segment_id)
 
     # ---- Patchbay Signal Outbox ----
 
@@ -2344,15 +2403,24 @@ class RadioStore:
             ("superseded" if expired else None, now + 1.0, signal_id),
         )
 
+    def signal_pending(self, signal_id: str) -> bool:
+        return self.db.execute(
+            "SELECT 1 FROM signals WHERE id=? AND delivered_at IS NULL AND terminal_error IS NULL",
+            (signal_id,),
+        ).fetchone() is not None
+
     def mark_signal_delivered(self, signal_id: str, receipt_id: str, now: float):
         with self.transaction():
             self.db.execute(
-                "UPDATE signals SET delivered_at = ?, receipt_id = ? WHERE id = ?",
+                """UPDATE signals SET delivered_at = ?, receipt_id = ?
+                   WHERE id = ? AND delivered_at IS NULL AND terminal_error IS NULL""",
                 (now, receipt_id, signal_id),
             )
 
     def fail_signal(self, signal_id: str, now: float, *, terminal: str | None = None):
         with self.transaction():
+            if not self.signal_pending(signal_id):
+                return
             row = self.db.execute("SELECT attempts FROM signals WHERE id = ?", (signal_id,)).fetchone()
             attempts = (int(row["attempts"]) if row else 0) + 1
             if terminal is not None:

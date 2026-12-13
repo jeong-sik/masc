@@ -502,6 +502,13 @@ let judged ~task_id ~producer outcome =
   P.Verdict_given {event_id = "verdict-" ^ task_id; task_id;
     verification_id = "verification-" ^ task_id; verdict = outcome;
     goal_ids = []; producer = Some producer; actor = Some "verifier-run"}
+let radio_output output_id =
+  let event_id = "radio-" ^ output_id in
+  P.Addon_output_committed {
+    event_id; parents = None; run_id = "radio"; installation_id = "radio"; output_id;
+    output_ref = {kind = FC.Addon_output_ref; id = "radio/radio:" ^ output_id;
+      revision_digest = event_id} }
+
 let tool tool_name =
   P.Tool_settled {event_id = "tool-" ^ tool_name; tool_name; outcome = P.Succeeded; actor = Some "maker"}
 
@@ -577,7 +584,8 @@ let dispatch_walks =
            revision_digest = "sample"}}; approve; reject];
     walk "preset-broadcast-station"
       [roster "broadcast-producers" ["maker"]; roster "broadcast-directors" ["director"];
-       roster "broadcast-hosts" ["host"]; roster "broadcast-panel" ["panelist"]]
+       roster "broadcast-hosts" ["host"];
+       roster "broadcast-editors" ["editor"]]
       [P.Addon_output_committed {event_id = "ext-req"; parents = None; run_id = "radio";
          installation_id = "radio"; output_id = "external_requests";
          output_ref = {kind = FC.Addon_output_ref; id = "radio/radio:external_requests";
@@ -586,7 +594,8 @@ let dispatch_walks =
          installation_id = "radio"; output_id = "human_requests";
          output_ref = {kind = FC.Addon_output_ref; id = "radio/radio:human_requests";
            revision_digest = "hum-1"}};
-       tool "radio_generate"; tool "radio_cue"; tool "radio_speak";
+       tool "radio_generate"; tool "radio_cue";
+       radio_output "script_review";
        submit; resubmit; reject; approve] ]
 
 let test_every_template_has_a_walk () =
@@ -627,7 +636,8 @@ let test_repeat_escalates_at_the_blocked_reviewer () =
      roster "studio-leads" ["lead"]] ["a"; "b"];
   check "preset-broadcast-station"
     [roster "broadcast-producers" ["maker"]; roster "broadcast-directors" ["director"];
-     roster "broadcast-hosts" ["lead"]; roster "broadcast-panel" ["panelist"]] ["director"]
+     roster "broadcast-hosts" ["lead"];
+     roster "broadcast-editors" ["editor"]] ["director"]
 
 let test_campaign_joins_only_the_same_task () =
   let groups = [roster "campaign-squad" ["maker"]; roster "campaign-leads" ["lead"]] in
@@ -765,7 +775,8 @@ let test_broadcast_station_routes_requests_media_speech_and_qc () =
     roster "broadcast-producers" ["maker"];
     roster "broadcast-directors" ["director"];
     roster "broadcast-hosts" ["host"];
-    roster "broadcast-panel" ["panelist"];
+
+    roster "broadcast-editors" ["editor"];
   ] in
   let step = route_preset "preset-broadcast-station" groups in
   let ext_req = P.Addon_output_committed {
@@ -787,7 +798,9 @@ let test_broadcast_station_routes_requests_media_speech_and_qc () =
   let state, fx = step state (tool "radio_cue") in
   check_wakes "stage cue wakes a host" ["host"] fx;
   let state, fx = step state (tool "radio_speak") in
-  check_wakes "live host speech wakes a panelist" ["panelist"] fx;
+  check_wakes "a tool result alone does not open the panel" [] fx;
+  let state, fx = step state (radio_output "script_review") in
+  check_wakes "submitted copy goes to the editor" ["editor"] fx;
   let state, fx = step state (task ~actor:"maker" "show-task" P.Submitted) in
   check_wakes "producer submission reaches director review" ["director"] fx;
   let _, fx = step state (judged ~task_id:"show-task" ~producer:"maker" S.Verdict_rejected) in

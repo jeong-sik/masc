@@ -1563,7 +1563,9 @@ vm.runInNewContext(APP_JS, sandbox);
         self.assertFalse(preset["patch"]["enabled"])
         self.assertFalse(preset["patch"]["operator_authority"])
         self.assertEqual(preset["patch"]["cover"], "goal-campaign")
-        self.assertEqual(len(preset["cables"]), 10)
+        routes = {c["from"]: c["to"] for c in preset["cables"]}
+        self.assertEqual(routes["addon:radio/radio.out.script_review"], "group:broadcast-editors.in.dispatch_one")
+        self.assertNotIn("tool:radio_speak.out.succeeded", routes)
 
         # radio-ctl.py parses all new operator subcommands cleanly
         p = ctl.build_parser()

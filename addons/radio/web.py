@@ -1128,12 +1128,16 @@ def build_app(
             kind=None if kind == "all" else kind,
         )
         items = []
+        roles = store.segment_roles([seg["id"] for seg in rows[:limit]])
         for seg in rows[:limit]:
+            role = roles.get(seg["id"])
             items.append({
                 "id": seg["id"],
                 "channel": seg["channel"],
                 "kind": seg["kind"],
                 "is_panel": bool(seg["is_panel"]),
+                "is_newsroom": role == "newsroom",
+                "is_standby": role == "standby",
                 "speaker": seg["speaker_name"] or st.participant_credit(seg["speaker"]),
                 "title": seg["title"],
                 "text": seg["text"],

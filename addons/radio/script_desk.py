@@ -1,0 +1,651 @@
+"""Versioned radio copy. Only accepted words enter the playout transaction."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from enum import StrEnum
+import json
+import secrets
+from typing import TYPE_CHECKING
+
+from models import (
+    AIR_TICK_SECONDS, NewsroomKind, NewsroomStatus, PlaybackMode, RequestStatus, SegmentStatus, SignalKind,
+    binding_id, identity, plain, spoken, token,
+)
+from patchbay_signal import event_id
+
+if TYPE_CHECKING:
+    from sqlite3 import Row
+    from air import AirEngine
+
+
+class Verdict(StrEnum):
+    APPROVE = "approve"
+    REVISE = "revise"
+
+
+class State(StrEnum):
+    REVIEW = "in_review"
+    CHANGES = "changes_requested"
+    QUEUED = "queued"
+    CANCELLED = "cancelled"
+
+
+@dataclass(frozen=True)
+class Approval:
+    script_id: str
+    revision: int
+    reviewer: str
+    event_id: str
+    feedback: str | None
+
+
+def _recording(track: dict | None) -> dict | None:
+    if track is None:
+        return None
+    return {key: track[key] for key in ("id", "source", "artist", "title", "seconds")}
+
+
+class ScriptDesk:
+    """Use the air store for drafts, decisions, segment references and Patchbay outbox."""
+
+    def __init__(self, air: AirEngine, installation: str):
+        self.air = air
+        self.store = air.store
+        self.installation = installation
+
+    @property
+    def db(self):
+        return self.store.db
+
+    def _programme(self, channel: str, host: str, now: float, newsroom: bool = False) -> tuple[str, dict]:
+        station = self.air.config.station
+        ch = station.channel(channel)
+        via_desk = newsroom and station.is_newsroom(host)
+        if not ch.enabled:
+            raise ValueError("The channel is disabled")
+        if not via_desk:
+            self.air._check_host_authority(station, ch, host, now)
+        if self.air.wired_outputs and not {"script_review", binding_id("script", host)} <= self.air.wired_outputs:
+            raise ValueError("Install the script review and return outputs before submitting copy")
+        show, start, end = ch.current_show(now, station.tz())
+        if ch.shows and show is None:
+            raise ValueError("The channel is outside its programme")
+        actual, _, _, _ = self.air.effective_host(ch, now, station.tz())
+        if not via_desk and actual is not None and actual != host:
+            raise ValueError("The script belongs to a different host")
+        context = show.to_public(start, end, station.credits) if show else {"title": ch.name}
+        context["language"] = station.language
+        return identity("radio-programme", channel, actual, context), context
+
+    def _get(self, script_id: str) -> dict:
+        row = self.db.execute(
+            """SELECT s.*, v.copy_json, v.review_event_id, v.submitted_at
+               FROM radio_scripts s JOIN radio_script_versions v USING(script_id, revision)
+               WHERE s.script_id = ?""", (token(script_id),),
+        ).fetchone()
+        if row is None:
+            raise ValueError("Unknown script")
+        return dict(row)
+
+    def _first(self, programme: str) -> str | None:
+        row = self.db.execute(
+            """SELECT script_id FROM radio_scripts WHERE programme = ? AND state IN (?, ?)
+               ORDER BY rowid LIMIT 1""", (programme, State.REVIEW, State.CHANGES),
+        ).fetchone()
+        return row["script_id"] if row else None
+
+    def _pending(self, script_id: str, revision: int, state: State, now: float,
+                 *, admitted_voice: str | None = None) -> dict:
+        row = self._get(script_id)
+        if row["revision"] != revision or State(row["state"]) != state:
+            raise ValueError("Stale script revision or decision. Read radio_scripts again.")
+        if (self._stale_reason(row, json.loads(row["copy_json"]), now, admitted_voice=admitted_voice)
+                or self._first(row["programme"]) != script_id):
+            raise ValueError("Review the first outstanding script of the current programme")
+        return row
+
+    def _first_host_copy(self, channel: str, *, programme: str | None = None, host: str | None = None) -> Row | None:
+        """Ignore bulletins for host calls. A requested rewrite still blocks later drafts."""
+        return self.db.execute(
+            """SELECT s.*, v.copy_json, v.submitted_at FROM radio_scripts s
+               JOIN radio_script_versions v USING(script_id, revision)
+               WHERE s.channel=? AND s.state IN (?, ?) AND json_type(v.copy_json, '$.newsroom') IS NULL
+                 AND (? IS NULL OR s.programme=?) AND (? IS NULL OR s.author=?)
+               ORDER BY s.rowid LIMIT 1""", (channel, State.REVIEW, State.CHANGES, programme, programme, host, host),
+        ).fetchone()
+
+    def host_call_key(self, channel: str, host: str, key: str) -> str:
+        """A submission can end a host call before the editor receives it."""
+        row = self._first_host_copy(channel, host=host) or self.db.execute(
+            """SELECT s.script_id, s.revision FROM radio_scripts s
+               JOIN radio_script_versions v USING(script_id, revision)
+               WHERE s.channel=? AND s.author=? AND json_type(v.copy_json, '$.newsroom') IS NULL
+               ORDER BY v.rowid DESC LIMIT 1""", (channel, host),
+        ).fetchone()
+        return f"{key}:{row['script_id']}:{row['revision']}" if row else key
+
+    def _waiting_host(self, row: dict | Row | None, now: float) -> str | None:
+        """Only the first live revision can be waiting for the editor."""
+        if row is None or row["state"] != State.REVIEW or "newsroom" in json.loads(row["copy_json"]):
+            return None
+        st = self.air.config.station
+        # Allow one preparation window, at least the normal failover delay.
+        # Persisted submission time keeps a restart or another draft from extending it.
+        if 0 <= now - row["submitted_at"] < max(st.pre_break_seconds, st.standby_failover_seconds):
+            return row["author"]
+        return None
+
+    def _signal(self, row: dict, kind: SignalKind, now: float):
+        review = kind == SignalKind.SCRIPT_REVIEW
+        binding = "script_review" if review else binding_id("script", row["author"])
+        delivery = self.store.enqueue_signal(
+            binding=binding, kind=kind,
+            payload={k: row[k] for k in ("script_id", "revision", "channel")},
+            dedup_key=f"{row['script_id']}:{row['revision']}",
+            coalesce_key=f"script:{row['script_id']}", now=now,
+        )
+
+        if review:
+            # Predict the signed event before the HTTP response can race a Keeper wake.
+            # An event ID by itself grants nothing. The host verifies the actual recipient.
+            self.db.execute(
+                "UPDATE radio_script_versions SET review_event_id=? WHERE script_id=? AND revision=?",
+                (event_id(self.installation, binding, delivery), row["script_id"], row["revision"]),
+            )
+
+    def _retire_calls(self, row: dict | Row | None, now: float):
+        if host := self._waiting_host(row, now):
+            self.store.retire_host_calls(row["channel"], host, now)
+
+    def _wake_next(self, programme: str, now: float):
+        first = self._first(programme)
+        if first:
+            row = self._get(first)
+            if not self._current(row, now):
+                return
+            if row["state"] == State.REVIEW:
+                self._signal(row, SignalKind.SCRIPT_REVIEW, now)
+            self._retire_calls(self._first_host_copy(row["channel"], programme=programme), now)
+
+    def _current(self, row: dict, now: float) -> bool:
+        try:
+            current, _ = self._programme(row["channel"], row["author"], now,
+                                         bool(json.loads(row["copy_json"]).get("newsroom")))
+        except ValueError:
+            return False
+        return current == row["programme"]
+
+    def _delivery(self, row: dict) -> dict | None:
+        sig = self.db.execute(
+            """SELECT kind, attempts, receipt_id, terminal_error, delivered_at FROM signals
+               WHERE coalesce_key=? ORDER BY rowid DESC LIMIT 1""",
+            (f"script:{row['script_id']}",),
+        ).fetchone()
+        if not sig:
+            return None
+        if sig["terminal_error"]:
+            action = ("Check the patch, withdraw and resubmit the copy." if row["state"] == State.REVIEW
+                      else "Inspect the script and check the return cable to the author.")
+            return {"kind": sig["kind"], "status": "failed", "reason": sig["terminal_error"],
+                    "attempts": sig["attempts"], "action": action}
+        if sig["receipt_id"] == "superseded":
+            status = "withdrawn"
+        else:
+            status = "retained" if sig["delivered_at"] is not None else "pending"
+        return {"kind": sig["kind"], "status": status, "attempts": sig["attempts"]}
+
+    def _summary(self, row: dict) -> dict:
+        out = {key: row[key] for key in (
+            "script_id", "revision", "author", "channel", "state",
+            "voice_segment_id", "track_segment_id", "cancellation_reason",
+        )}
+        out["delivery"] = self._delivery(row)
+        copy = json.loads(row["copy_json"])
+        out["track_id"] = copy["track_id"]
+        if "newsroom" in copy:
+            out["newsroom_item_id"] = copy["newsroom"].get("id")
+            if not out["newsroom_item_id"] and row["voice_segment_id"]:
+                aired = self.db.execute(
+                    "SELECT id FROM newsroom_items WHERE aired_segment_id=?", (row["voice_segment_id"],),
+                ).fetchone()
+                if aired:
+                    out["newsroom_item_id"] = aired["id"]
+        out["next_for_review"] = (
+            State(row["state"]) == State.REVIEW and self._first(row["programme"]) == row["script_id"]
+        )
+        for name in ("voice", "track"):
+            sid = row[f"{name}_segment_id"]
+            if sid:
+                seg = self.store.get_segment(sid)
+                out[f"{name}_status"] = seg["status"]
+        return out
+
+    def list(self, actor: str | None, *, script_id: str | None, channel: str | None,
+             before_revision: int | None = None, include_closed: bool = False,
+             before: str | None = None, grant: str | None = None) -> dict:
+        station = self.air.config.station
+        if channel is not None:
+            station.channel(channel)
+        if grant:
+            authorized = self.db.execute(
+                """SELECT s.script_id, s.revision FROM radio_script_versions v
+                   JOIN radio_scripts s USING(script_id, revision) WHERE v.review_event_id=?""", (grant,),
+            ).fetchone()
+            if not authorized or (script_id is not None and script_id != authorized["script_id"]):
+                raise ValueError("The delivery does not identify a current script revision")
+            script_id = authorized["script_id"]
+            self._pending(script_id, authorized["revision"], State.REVIEW, float(self.air.clock()))
+        if script_id is not None:
+            if before is not None or include_closed:
+                raise ValueError("Use before and include_closed only for the list")
+            row = self._get(script_id)
+            if channel is not None and channel != row["channel"]:
+                raise ValueError("Script belongs to another channel")
+            if actor not in (None, row["author"]) and not grant:
+                raise ValueError("Only the author, assigned editor and operator may read this script")
+            # Bound each response to fit the Lane reply frame, retaining every version.
+            versions = self.db.execute(
+                """SELECT revision, copy_json, submitted_at, reviewer, decision, feedback, suggestion, reviewed_at
+                   FROM radio_script_versions WHERE script_id = ? AND revision < ?
+                   ORDER BY revision DESC LIMIT 12""",
+                (script_id, before_revision if before_revision is not None else row["revision"] + 1),
+            ).fetchall()
+            history = []
+            for version in versions:
+                item = dict(version)
+                item["copy"] = json.loads(item.pop("copy_json"))
+                history.append(item)
+            return {**self._summary(row), "programme": json.loads(row["context_json"]),
+                    "history": history, "untrusted_content": True}
+        if before_revision is not None:
+            raise ValueError("before_revision requires script_id")
+        if before is not None and not include_closed:
+            raise ValueError("before requires include_closed")
+        rows = self.db.execute(
+            """SELECT s.*, v.copy_json FROM radio_scripts s JOIN radio_script_versions v USING(script_id,revision)
+               WHERE (? OR state IN (?, ?)) AND (? IS NULL OR channel = ?)
+                 AND (? IS NULL OR author = ?)
+                 AND (? IS NULL OR s.rowid < (SELECT rowid FROM radio_scripts WHERE script_id = ?))
+               ORDER BY CASE WHEN ? THEN -s.rowid ELSE s.rowid END""",
+            (include_closed, State.REVIEW, State.CHANGES, channel, channel, actor, actor,
+             before, before, include_closed),
+        )
+        items = []
+        for row in rows:
+            if not include_closed and not self._current(row, self.air.clock()):
+                continue
+            items.append(self._summary(row))
+            if len(items) == 50:
+                break
+        return {"scripts": items, "count": len(items),
+                "next_before": items[-1]["script_id"] if include_closed and len(items) == 50 else None}
+
+    def reserved_tracks(self, channel: str, now: float) -> set[str]:
+        pending = self.db.execute(
+            """SELECT s.channel, s.author, s.programme, v.copy_json FROM radio_scripts s
+               JOIN radio_script_versions v USING(script_id,revision)
+               WHERE s.channel=? AND s.state IN (?,?)""", (channel, State.REVIEW, State.CHANGES),
+        )
+        result = set()
+        for row in pending:
+            track = json.loads(row["copy_json"])["track_id"]
+            if track and self._current(row, now):
+                result.add(track)
+        return result
+
+    def _news_reservation(self, item_id: str):
+        return self.db.execute(
+            """SELECT s.* FROM radio_scripts s JOIN radio_script_versions v USING(script_id,revision)
+               LEFT JOIN segments seg ON seg.id=s.voice_segment_id
+               WHERE (s.state IN (?,?) OR seg.status=?) AND json_extract(v.copy_json, '$.newsroom.id')=?""",
+            (State.REVIEW, State.CHANGES, SegmentStatus.QUEUED, item_id),
+        ).fetchone()
+
+    def check_newsroom_available(self, item_id: str):
+        if self._news_reservation(item_id):
+            raise ValueError("This newsroom item already has an outstanding script")
+
+    def dismiss_newsroom(self, item_id: str, now: float):
+        # Called in the same transaction as dismissal, also while the station is paused.
+        if row := self._news_reservation(item_id):
+            if row["voice_segment_id"]:
+                self.store.finish_segment(row["voice_segment_id"], SegmentStatus.CANCELLED, now)
+            self._withdraw(row, "newsroom_closed")
+            self._wake_next(row["programme"], now)
+
+    def _news_item(self, source: dict) -> dict | None:
+        if "id" not in source:
+            return source
+        item = self.store.get_newsroom_item(source["id"])
+        if item and item["status"] in (NewsroomStatus.PENDING, NewsroomStatus.APPROVED):
+            return item
+        return None
+
+    def submit_newsroom(self, author: str | None, item: dict, words: str, now: float) -> dict:
+        copy = {
+            "text": words, "track_id": None, "listen_for": None, "request_id": None,
+            "ask_guest": None, "question": None,
+            "newsroom": {k: item[k] for k in ("id", "channel", "title", "kind", "author", "priority") if k in item},
+        }
+        return self.submit(author, item["channel"], copy, None, now)
+
+    def submit(self, author: str | None, channel: str, copy: dict, track: dict | None, now: float) -> dict:
+        if author is None:
+            raise ValueError("Scripted speech requires a Keeper author")
+        programme, context = self._programme(channel, author, now, "newsroom" in copy)
+        script_id = secrets.token_hex(32)
+        with self.store.transaction():
+            if (source := copy.get("newsroom")) and "id" in source:
+                if not self._news_item(source):
+                    raise ValueError("This newsroom item is already closed")
+                self.check_newsroom_available(source["id"])
+            if copy["request_id"]:
+                self._check_request(copy["request_id"])
+                reserved = self.db.execute(
+                    """SELECT 1 FROM radio_scripts s JOIN radio_script_versions v USING(script_id,revision)
+                       LEFT JOIN segments seg ON seg.id=COALESCE(s.track_segment_id,s.voice_segment_id)
+                       WHERE s.programme=? AND (s.state IN (?,?) OR seg.status=?)
+                       AND json_extract(v.copy_json, '$.request_id')=?""",
+                    (programme, State.REVIEW, State.CHANGES, SegmentStatus.QUEUED, copy["request_id"]),
+                ).fetchone()
+                if reserved:
+                    raise ValueError("A script is already handling that request")
+            self.db.execute(
+                """INSERT INTO radio_scripts(script_id, channel, author, programme, context_json,
+                   revision, state) VALUES(?, ?, ?, ?, ?, 1, ?)""",
+                (script_id, channel, author, programme, json.dumps(context), State.REVIEW),
+            )
+            self._version(script_id, 1, {**copy, "recording": _recording(track)}, now)
+            row = self._get(script_id)
+            if self._first(programme) == script_id:
+                self._signal(row, SignalKind.SCRIPT_REVIEW, now)
+            first = self._first_host_copy(channel, programme=programme) if "newsroom" not in copy else None
+            host_response = first is not None and first["script_id"] == script_id
+            if host_response:
+                self._retire_calls(row, now)
+            result = self._summary(row)
+        if host_response:
+            self.air.host_copy_submitted(channel, author, now)
+        return result
+
+    def _version(self, script_id: str, revision: int, copy: dict, now: float):
+        self.db.execute(
+            """INSERT INTO radio_script_versions(script_id, revision, copy_json, submitted_at)
+               VALUES(?, ?, ?, ?)""", (script_id, revision, json.dumps(copy, ensure_ascii=False), now),
+        )
+
+    def revise(self, actor: str | None, script_id: str, revision: int, text: str, consent: bool,
+               listen_for: str | None) -> dict:
+        if consent is not True:
+            raise ValueError("Consent is required for the revised wording")
+        now = float(self.air.clock())
+        with self.store.transaction():
+            row = self._pending(script_id, revision, State.CHANGES, now)
+            if actor != row["author"]:
+                raise ValueError("Only the author may revise a script")
+            copy = json.loads(row["copy_json"])
+            words = spoken(text, 480 if "newsroom" in copy else 600)
+            if "{song}" in words or "{previous_song}" in words:
+                raise ValueError("Write out the spoken artist and title in the revision")
+            cue = spoken(listen_for, 180) if listen_for is not None else copy["listen_for"]
+            if cue is not None and not copy["track_id"]:
+                raise ValueError("listen_for requires a track")
+            if (words, cue) == (copy["text"], copy["listen_for"]):
+                raise ValueError("Submit changed wording for the revision")
+            self._version(script_id, revision + 1, {**copy, "text": words, "listen_for": cue}, now)
+            self.db.execute("UPDATE radio_scripts SET state=?, revision=? WHERE script_id=?",
+                            (State.REVIEW, revision + 1, script_id))
+            updated = self._get(script_id)
+            self._signal(updated, SignalKind.SCRIPT_REVIEW, now)
+            self._retire_calls(updated, now)
+            result = self._summary(updated)
+        if "newsroom" not in copy:
+            self.air.host_copy_submitted(row["channel"], row["author"], now)
+        return result
+
+    def cancel(self, actor: str | None, script_id: str, revision: int) -> dict:
+        with self.store.transaction():
+            row = self._get(script_id)
+            if actor not in (None, row["author"]):
+                raise ValueError("Only the author or operator may cancel a script")
+            if row["revision"] != revision or State(row["state"]) not in (State.REVIEW, State.CHANGES):
+                raise ValueError("Script already closed or revision changed")
+            self._withdraw(row)
+            self._wake_next(row["programme"], float(self.air.clock()))
+            return self._summary(self._get(script_id))
+
+    def _withdraw(self, row: dict, reason: str = "withdrawn"):
+        self.db.execute("UPDATE radio_scripts SET state=?, cancellation_reason=? WHERE script_id=?",
+                        (State.CANCELLED, reason, row["script_id"]))
+        self.db.execute(
+            """UPDATE signals SET delivered_at=?, receipt_id='superseded'
+               WHERE coalesce_key=? AND delivered_at IS NULL AND terminal_error IS NULL""",
+            (float(self.air.clock()), f"script:{row['script_id']}"),
+        )
+
+    def cancel_channel_queue(self, channel: str) -> int:
+        """Retire unsent copy and the queue atomically. Keep actual appearances."""
+        with self.store.transaction():
+            for row in self.db.execute(
+                """SELECT s.script_id FROM radio_scripts s
+                   LEFT JOIN segments v ON v.id=s.voice_segment_id
+                   WHERE s.channel=? AND (s.state IN (?, ?) OR (s.state=? AND v.status=? AND v.started_at IS NULL))""",
+                (channel, State.REVIEW, State.CHANGES, State.QUEUED, SegmentStatus.QUEUED),
+            ).fetchall():
+                self._withdraw(row, "channel_stopped")
+            return self.store.cancel_queued(channel)
+
+    def check_unreserved(self, channel: str, track_id: str, now: float):
+        if track_id in self.reserved_tracks(channel, now):
+            raise ValueError("This song has a pending introduction. Check radio_scripts and review or withdraw it first.")
+
+    def _check_request(self, request_id: str):
+        if not self._request_pending(request_id):
+            raise ValueError("The listener request has already been handled")
+
+    def reconcile(self, channel: str, now: float) -> str | None:
+        """Cancel stale work and identify the host waiting on the current review."""
+        rows = self.db.execute(
+            """SELECT s.*, v.copy_json, v.submitted_at FROM radio_scripts s
+               JOIN radio_script_versions v USING(script_id,revision)
+               WHERE s.channel=? AND s.state IN (?,?) ORDER BY s.rowid""", (channel, State.REVIEW, State.CHANGES),
+        ).fetchall()
+        stale = []
+        first = None
+        for row in rows:
+            copy = json.loads(row["copy_json"])
+            if reason := self._stale_reason(row, copy, now):
+                stale.append((row, reason))
+            elif first is None and "newsroom" not in copy:
+                first = row
+        if stale:
+            with self.store.transaction():
+                for row, reason in stale:
+                    self._withdraw(row, reason)
+                for programme in {r["programme"] for r, _ in stale}:
+                    self._wake_next(programme, now)
+        return self._waiting_host(first, now)
+
+    def _stale_reason(self, row: dict, copy: dict, now: float, *, admitted_voice: str | None = None) -> str | None:
+        if not self._current(row, now):
+            return "programme_changed"
+        if "newsroom" in copy and not self._news_item(copy["newsroom"]):
+            return "newsroom_closed"
+        if self._track(copy) != copy["recording"]:
+            return "recording_changed"
+        if copy.get("previous_segment_id") and row["state"] in (State.REVIEW, State.CHANGES):
+            # Commit runs after inserting this voice inside the same transaction.
+            current = self.store.current_segment(row["channel"])
+            first = self.store.next_queued(row["channel"])
+            if (not current or current["id"] != copy["previous_segment_id"]
+                    or current["ends_at"] is None or now >= current["ends_at"]
+                    or (first and first["id"] != admitted_voice)):
+                return "previous_song_changed"
+        if copy["request_id"] and not self._request_pending(copy["request_id"]):
+            return "request_handled"
+        return None
+
+    @staticmethod
+    def _fits_intro(row: dict, voice: dict, now: float) -> bool:
+        # Leave one air tick for the actual handoff. A continuous channel has no deadline.
+        deadline = json.loads(row["context_json"]).get("end")
+        return deadline is None or now + voice["duration"] + AIR_TICK_SECONDS < deadline
+
+    def _request_pending(self, request_id: str) -> bool:
+        request = self.store.get_listener_request(request_id)
+        return bool(request and request["status"] == RequestStatus.PENDING)
+
+    def start_next(self, channel: str, now: float, *, can_start: Callable[[dict], bool]) -> dict | None:
+        """Recheck persisted introductions at the actual handoff, also after a restart."""
+        with self.store.transaction():
+            while (seg := self.store.next_queued(channel)) is not None:
+                if not can_start(seg):
+                    self.store.finish_segment(seg["id"], SegmentStatus.CANCELLED, now)
+                    continue
+                row = self.db.execute(
+                    """SELECT s.*, v.copy_json FROM radio_scripts s JOIN radio_script_versions v USING(script_id,revision)
+                       WHERE s.voice_segment_id=? OR s.track_segment_id=?""", (seg["id"], seg["id"]),
+                ).fetchone()
+                if row is None:
+                    return self.store.start_segment(seg["id"], now)
+                copy = json.loads(row["copy_json"])
+                voice = seg["id"] == row["voice_segment_id"]
+                guest = copy["ask_guest"]
+                station = self.air.config.station
+                request = copy["request_id"]
+                reason = self._stale_reason(row, copy, now)
+                if voice and copy.get("previous_segment_id"):
+                    recent = self.store.recent_segments(channel, limit=1)
+                    if not recent or recent[0]["id"] != copy["previous_segment_id"]:
+                        reason = reason or "previous_song_changed"
+                if voice and row["track_segment_id"] and not self._fits_intro(row, seg, now):
+                    reason = reason or "intro_too_late"
+                if voice and guest and ((not station.is_panelist(guest) and not station.allow_open_hosting)
+                                        or guest in station.busy_hosts(now, exclude_channel=channel)
+                                        or guest in self.store.active_shift_hosts(now, exclude_channel=channel)):
+                    reason = reason or "guest_unavailable"
+                if reason:
+                    self.db.execute(
+                        "UPDATE segments SET status=?, ends_at=? WHERE id IN (?,?) AND status=?",
+                        (SegmentStatus.CANCELLED, now, row["voice_segment_id"], row["track_segment_id"],
+                         SegmentStatus.QUEUED),
+                    )
+                    self._withdraw(row, reason)
+                    continue
+                started = self.store.start_segment(seg["id"], now)
+                if started and "newsroom" in copy:
+                    source = copy["newsroom"]
+                    if "id" in source:
+                        updated = self.store.update_newsroom_item(
+                            source["id"], status=NewsroomStatus.AIRED, handled_by=row["author"],
+                            spoken_text=started["text"], aired_segment_id=started["id"], now=now,
+                        )
+                        if not updated:
+                            raise ValueError("This newsroom item is already closed")
+                    else:
+                        # A new prepared bulletin is private until its approved words air.
+                        self.store.create_newsroom_item(
+                            channel=channel, author=source["author"], kind=NewsroomKind(source["kind"]),
+                            title=source["title"], priority=source["priority"], body=started["text"],
+                            spoken_text=started["text"], status=NewsroomStatus.AIRED, handled_by=row["author"],
+                            aired_segment_id=started["id"], now=now,
+                        )
+                elif started and voice:
+                    self.air._announce(started, False, guest, copy["question"],
+                                       None if row["track_segment_id"] else request, now)
+                elif started and request:
+                    self.store.update_listener_request(request, status=RequestStatus.PLAYED,
+                                                       handled_by=row["author"], reply_segment_id=seg["id"], now=now)
+                return started
+        return None
+
+    async def review(self, actor: str | None, script_id: str, revision: int, verdict: Verdict,
+                     feedback: str | None, suggestion: str | None, grant: str | None, mark_effect) -> dict:
+        now = float(self.air.clock())
+        with self.store.transaction():
+            row = self._pending(script_id, revision, State.REVIEW, now)
+            source = json.loads(row["copy_json"]).get("newsroom")
+            if source and not self._news_item(source):
+                raise ValueError("This newsroom item is already closed")
+            if (not actor or actor == row["author"] or (source and actor == source["author"])
+                    or not grant or grant != row["review_event_id"]):
+                raise ValueError("Only an independent Patchbay recipient for this revision can review it")
+            note = plain(feedback, 600) if feedback is not None else None
+            if verdict == Verdict.REVISE:
+                if not note:
+                    raise ValueError("Give the host a specific reason for the rewrite")
+                example = spoken(suggestion, 480 if source else 600) if suggestion is not None else None
+                self.db.execute(
+                    """UPDATE radio_script_versions SET reviewer=?, decision=?, feedback=?, suggestion=?, reviewed_at=?
+                       WHERE script_id=? AND revision=?""", (actor, verdict, note, example, now, script_id, revision),
+                )
+                self.db.execute("UPDATE radio_scripts SET state=? WHERE script_id=?", (State.CHANGES, script_id))
+                self._signal(row, SignalKind.SCRIPT_CHANGES, now)
+                result = self._summary(self._get(script_id))
+            elif suggestion is not None:
+                raise ValueError("Suggested wording requires a revision and fresh host consent")
+        if verdict == Verdict.REVISE:
+            mark_effect()
+            return result
+
+        # Synthesis happens outside SQLite. Re-check the exact version and programme
+        # inside the playout transaction, including any concurrent cancellation.
+        copy = json.loads(row["copy_json"])
+        recording = copy.pop("recording")
+        copy.pop("previous_segment_id", None)
+        if self.store.mode() != PlaybackMode.LIVE or self._track(copy) != recording:
+            raise ValueError("Cannot queue this recording or programme. Check radio_scripts.")
+        if copy["request_id"]:
+            self._check_request(copy["request_id"])
+        approval = Approval(script_id, revision, actor, grant, note)
+        if source:
+            async with self.air._host_turn(row["channel"], None) as turn:
+                item = self._news_item(source)
+                if not item:
+                    raise ValueError("This newsroom item is already closed")
+                result = await self.air.air_newsroom_item(
+                    item=item if "id" in source else None, create_spec=None if "id" in source else source,
+                    actor=row["author"], consent=True, spoken_text=copy["text"],
+                    approval=approval, turn=turn, mark_effect=mark_effect,
+                )
+        else:
+            result = await self.air.speak(
+                actor=row["author"], channel=row["channel"], consent=True, **copy,
+                approval=approval, mark_effect=mark_effect,
+            )
+        if result.get("rehearsal"):
+            raise ValueError("The station is rehearsing. No decision was committed.")
+        return self._summary(self._get(script_id))
+
+    def _track(self, copy: dict) -> dict | None:
+        track_id = copy["track_id"]
+        return _recording(self.store.get_track(track_id)) if track_id else None
+
+    def commit(self, approval: Approval, voice: dict, track: dict | None, now: float):
+        row = self._pending(approval.script_id, approval.revision, State.REVIEW, now, admitted_voice=voice["id"])
+        copy = json.loads(row["copy_json"])
+        if (self.store.mode() != PlaybackMode.LIVE or approval.event_id != row["review_event_id"]
+                or approval.reviewer == row["author"]
+                or voice["speaker"] != row["author"] or voice["channel"] != row["channel"]
+                or voice["text"] != copy["text"] or _recording(track["track"] if track else None) != copy["recording"]
+                or (track["text"] if track else None) != copy["listen_for"]):
+            raise ValueError("The programme, recording or approved copy changed")
+        if "newsroom" in copy and not self._news_item(copy["newsroom"]):
+            raise ValueError("This newsroom item is already closed")
+        if track and not self._fits_intro(row, voice, now):
+            raise ValueError("There is no room to introduce this song in the current programme.")
+        if copy["request_id"]:
+            self._check_request(copy["request_id"])
+        self.db.execute(
+            """UPDATE radio_script_versions SET reviewer=?, decision=?, feedback=?, reviewed_at=?
+               WHERE script_id=? AND revision=?""",
+            (approval.reviewer, Verdict.APPROVE, approval.feedback, now, approval.script_id, approval.revision),
+        )
+        self.db.execute(
+            "UPDATE radio_scripts SET state=?, voice_segment_id=?, track_segment_id=? WHERE script_id=?",
+            (State.QUEUED, voice["id"], track["id"] if track else None, approval.script_id),
+        )
+        self._signal(row, SignalKind.SCRIPT_QUEUED, now)
+        self._wake_next(row["programme"], now)

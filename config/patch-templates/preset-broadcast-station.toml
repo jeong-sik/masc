@@ -1,8 +1,9 @@
 # Full Keeper-operated multimedia broadcast station: external-agent/human requests,
-# media generation, stage cues, live host/panel dialogue, director QC switch, and radio refresh.
+# media, invitations, script review, director QC and radio refresh. Panel invitations and script
+# returns are wired to the named participants by install-radio.py.
 [patch]
 name = "방송국 · 멀티채널 제작·라이브·요청 송출"
-description = "External agent and human requests wake producers and directors; generated media and stage cues wake hosts; live speech wakes panel; producer task submissions route to directors with approve->radio refresh or reject->revise owner, and stalled review escalates to hosts."
+description = "원고는 검수 Keeper가 읽고 수정 의견은 작성자에게 돌아갑니다. 승인된 원고와 곡을 차례로 등록하고 패널은 설치 시 만든 개별 초대 연결로 부릅니다. 편성 검수와 송출 갱신은 별도로 처리합니다."
 enabled = false
 operator_authority = false
 archetype = "pipeline"
@@ -46,12 +47,12 @@ when = "any"
 exclude_actor = true
 
 [[cables]]
-id = "live-speak-to-panel"
-from = "tool:radio_speak.out.succeeded"
-to = "group:broadcast-panel.in.dispatch_one"
+id = "script-to-editor"
+from = "addon:radio/radio.out.script_review"
+to = "group:broadcast-editors.in.dispatch_one"
 wake = "now"
 when = "any"
-exclude_actor = true
+exclude_actor = false
 
 [[cables]]
 id = "prod-to-dir-review"

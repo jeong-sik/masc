@@ -8,8 +8,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 import json
 import math
-from pathlib import Path
+import os
+from pathlib import Path, PurePath
 import re
+import stat
 import struct
 from typing import Any
 from urllib.parse import parse_qs
@@ -106,8 +108,15 @@ def encode_osc_packet(address: str, *args: Any) -> bytes:
     return _encode_osc_string(address) + _encode_osc_string("".join(tags)) + bytes(payload)
 
 
-def decode_osc_message(raw: bytes) -> dict[str, Any]:
+MAX_OSC_ARGS = 256
+MAX_OSC_BUNDLE_ELEMENTS = 128
+MAX_OSC_BUNDLE_DEPTH = 8
+
+
+def decode_osc_message(raw: bytes, *, max_args: int = MAX_OSC_ARGS) -> dict[str, Any]:
     """Decode one OSC 1.0 message into `{"address": str, "args": list}`."""
+    if max_args < 0:
+        raise ValueError("max_args must be non-negative")
     if not raw or not raw.startswith(b"/"):
         raise ValueError("Not an OSC message")
     address, pos = _read_osc_string(raw, 0)
@@ -116,6 +125,8 @@ def decode_osc_message(raw: bytes) -> dict[str, Any]:
     typetags, pos = _read_osc_string(raw, pos)
     if not typetags.startswith(","):
         raise ValueError("Invalid OSC typetag string")
+    if len(typetags) - 1 > max_args:
+        raise ValueError(f"Too many OSC arguments (max {max_args})")
     args: list[Any] = []
     for tag in typetags[1:]:
         if tag == "i":
@@ -156,9 +167,15 @@ def decode_osc_message(raw: bytes) -> dict[str, Any]:
     return {"address": address, "args": args}
 
 
-def decode_osc_packet(raw: bytes, *, max_depth: int = 16) -> list[dict[str, Any]]:
-    """Decode an OSC message or `#bundle` packet into a list of OSC messages."""
-    if max_depth <= 0:
+def _decode_osc_packet_inner(
+    raw: bytes,
+    *,
+    depth_left: int,
+    remaining_elements: list[int],
+    max_elements: int,
+    max_args: int,
+) -> list[dict[str, Any]]:
+    if depth_left <= 0:
         raise ValueError("OSC bundle nesting too deep")
     if raw.startswith(b"#bundle\x00"):
         if len(raw) < 16:
@@ -172,10 +189,40 @@ def decode_osc_packet(raw: bytes, *, max_depth: int = 16) -> list[dict[str, Any]
             pos += 4
             if size <= 0 or size % 4 != 0 or pos + size > len(raw):
                 raise ValueError("Invalid OSC bundle element length")
-            messages.extend(decode_osc_packet(raw[pos:pos + size], max_depth=max_depth - 1))
+            remaining_elements[0] -= 1
+            if remaining_elements[0] < 0:
+                raise ValueError(f"Too many OSC bundle elements (max {max_elements})")
+            messages.extend(
+                _decode_osc_packet_inner(
+                    raw[pos:pos + size],
+                    depth_left=depth_left - 1,
+                    remaining_elements=remaining_elements,
+                    max_elements=max_elements,
+                    max_args=max_args,
+                )
+            )
             pos += size
         return messages
-    return [decode_osc_message(raw)]
+    return [decode_osc_message(raw, max_args=max_args)]
+
+
+def decode_osc_packet(
+    raw: bytes,
+    *,
+    max_depth: int = MAX_OSC_BUNDLE_DEPTH,
+    max_elements: int = MAX_OSC_BUNDLE_ELEMENTS,
+    max_args: int = MAX_OSC_ARGS,
+) -> list[dict[str, Any]]:
+    """Decode an OSC message or `#bundle` packet into a list of OSC messages."""
+    if max_elements < 0:
+        raise ValueError("max_elements must be non-negative")
+    return _decode_osc_packet_inner(
+        raw,
+        depth_left=max_depth,
+        remaining_elements=[max_elements],
+        max_elements=max_elements,
+        max_args=max_args,
+    )
 
 
 def decode_udp_payload(raw: bytes) -> dict[str, Any]:
@@ -503,19 +550,52 @@ def diff_device_sets(
 # ── Filesystem Watcher ──────────────────────────────────────────────────
 
 
+def validate_fs_glob_pattern(glob_pattern: str) -> str:
+    """Validate that `glob_pattern` is a safe relative pattern with no `..` traversal."""
+    if not glob_pattern or "\x00" in glob_pattern:
+        raise ValueError(f"Invalid glob pattern: {glob_pattern!r}")
+    if PurePath(glob_pattern).is_absolute() or glob_pattern.startswith(("/", "\\")):
+        raise ValueError(f"Absolute glob pattern is forbidden: {glob_pattern!r}")
+    parts = re.split(r"[/\\]", glob_pattern)
+    if ".." in parts:
+        raise ValueError(f"Parent traversal ('..') in glob pattern is forbidden: {glob_pattern!r}")
+    return glob_pattern
+
+
 def scan_directory_snapshot(root: Path, glob_pattern: str = "*") -> dict[str, tuple[int, int]]:
     """Return `{relative_path: (mtime_ns, size)}` for matching regular files under `root`."""
+    validate_fs_glob_pattern(glob_pattern)
     snap: dict[str, tuple[int, int]] = {}
-    if not root.exists():
+    try:
+        root_res = root.resolve(strict=True)
+    except OSError:
         return snap
-    for path in root.glob(glob_pattern):
+    if not root_res.is_dir():
+        return snap
+    for path in root_res.glob(glob_pattern):
         try:
-            if path.is_symlink():
+            rel = path.relative_to(root_res)
+            cur = root_res
+            escaped = False
+            for part in rel.parts[:-1]:
+                cur = cur / part
+                parent_st = os.lstat(cur)
+                if stat.S_ISLNK(parent_st.st_mode) or not stat.S_ISDIR(parent_st.st_mode):
+                    escaped = True
+                    break
+            if escaped:
                 continue
-            if path.is_file():
-                st = path.stat()
-                snap[str(path.relative_to(root))] = (st.st_mtime_ns, st.st_size)
-        except OSError:
+            st = os.lstat(path)
+            if not stat.S_ISREG(st.st_mode):
+                continue
+            resolved = path.resolve(strict=True)
+            if not resolved.is_relative_to(root_res):
+                continue
+            res_st = os.stat(resolved)
+            if (res_st.st_dev, res_st.st_ino) != (st.st_dev, st.st_ino):
+                continue
+            snap[str(rel)] = (st.st_mtime_ns, st.st_size)
+        except (OSError, ValueError):
             continue
     return snap
 

@@ -15,6 +15,7 @@ import base64
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import hashlib
 import hmac
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -48,6 +49,7 @@ from detectors import (  # noqa: E402
     parse_macos_thunderbolt_usb_json,
     scan_directory_snapshot,
     strict_json_loads,
+    validate_fs_glob_pattern,
 )
 
 _UMASK_LOCK = threading.Lock()
@@ -153,12 +155,91 @@ class MascWebhookSender:
 
 EmitFn = Callable[[dict[str, Any]], None]
 
+DEFAULT_MAX_LINES_PER_CONNECTION = 64
+DEFAULT_RATE_LIMIT_PER_SEC = 20.0
+DEFAULT_RATE_LIMIT_BURST = 40.0
 
-def _parse_host_port(spec: str) -> tuple[str, int]:
+_HTTP_METHOD_PREFIXES = (
+    "GET ",
+    "POST ",
+    "PUT ",
+    "DELETE ",
+    "HEAD ",
+    "OPTIONS ",
+    "PATCH ",
+    "CONNECT ",
+    "TRACE ",
+)
+
+
+def _looks_like_http_line(line: str) -> bool:
+    return line.startswith(_HTTP_METHOD_PREFIXES) or line.lower().startswith("host:")
+
+
+def _is_loopback_host(host: str) -> bool:
+    cleaned = host.strip()
+    if cleaned.startswith("[") and cleaned.endswith("]"):
+        cleaned = cleaned[1:-1]
+    if cleaned.lower() == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(cleaned).is_loopback
+    except ValueError:
+        return False
+
+
+def _validate_bind_host(host: str, *, allow_remote_bind: bool = False) -> None:
+    if allow_remote_bind:
+        return
+    if not _is_loopback_host(host):
+        raise ValueError(
+            f"Refusing to bind non-loopback address {host!r} without --allow-remote-bind"
+        )
+
+
+def _parse_host_port(spec: str, *, allow_remote: bool = True) -> tuple[str, int]:
     host, sep, port_str = spec.rpartition(":")
     if not sep:
         raise ValueError(f"Expected HOST:PORT, got {spec!r}")
-    return host or "127.0.0.1", int(port_str)
+    cleaned_host = host.strip()
+    if cleaned_host.startswith("[") and cleaned_host.endswith("]"):
+        cleaned_host = cleaned_host[1:-1]
+    resolved_host = cleaned_host or "127.0.0.1"
+    port = int(port_str)
+    if not (0 <= port <= 65535):
+        raise ValueError(f"Port out of range (0-65535): {port}")
+    if not allow_remote:
+        _validate_bind_host(resolved_host, allow_remote_bind=False)
+    return resolved_host, port
+
+
+class TokenBucketRateLimiter:
+    """Thread-safe token-bucket rate limiter shared across trigger listeners."""
+
+    def __init__(
+        self,
+        *,
+        rate_per_sec: float = DEFAULT_RATE_LIMIT_PER_SEC,
+        burst: float = DEFAULT_RATE_LIMIT_BURST,
+    ) -> None:
+        if rate_per_sec <= 0 or burst <= 0:
+            raise ValueError("rate_per_sec and burst must be positive")
+        self._rate = float(rate_per_sec)
+        self._capacity = float(burst)
+        self._tokens = float(burst)
+        self._last = time.monotonic()
+        self._lock = threading.Lock()
+
+    def allow(self, cost: float = 1.0) -> bool:
+        with self._lock:
+            now = time.monotonic()
+            elapsed = max(0.0, now - self._last)
+            self._last = now
+            self._tokens = min(self._capacity, self._tokens + elapsed * self._rate)
+            if self._tokens >= cost:
+                self._tokens -= cost
+                return True
+            return False
 
 
 # ── Real Socket & Hardware Listeners ────────────────────────────────────
@@ -174,10 +255,14 @@ class UdpTriggerListener:
         *,
         osc_only: bool = False,
         osc_address_prefix: str | None = None,
+        allow_remote_bind: bool = False,
+        rate_limiter: TokenBucketRateLimiter | None = None,
     ) -> None:
+        _validate_bind_host(bind_addr[0], allow_remote_bind=allow_remote_bind)
         self.emit = emit
         self.osc_only = osc_only
         self.osc_address_prefix = osc_address_prefix
+        self._rate_limiter = rate_limiter if rate_limiter is not None else TokenBucketRateLimiter()
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         try:
             self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -206,6 +291,8 @@ class UdpTriggerListener:
                         messages = [m for m in messages if m["address"].startswith(self.osc_address_prefix)]
                     if not messages:
                         continue
+                    if not self._rate_limiter.allow():
+                        continue
                     self.emit({
                         "trigger_kind": "osc",
                         "peer": f"{peer[0]}:{peer[1]}",
@@ -214,6 +301,8 @@ class UdpTriggerListener:
                     })
                 else:
                     decoded = decode_udp_payload(data)
+                    if not self._rate_limiter.allow():
+                        continue
                     self.emit({
                         "trigger_kind": "udp",
                         "peer": f"{peer[0]}:{peer[1]}",
@@ -234,9 +323,17 @@ class TcpTriggerListener:
         *,
         max_line_bytes: int = 65536,
         max_clients: int = 32,
+        max_lines_per_connection: int = DEFAULT_MAX_LINES_PER_CONNECTION,
+        allow_remote_bind: bool = False,
+        rate_limiter: TokenBucketRateLimiter | None = None,
     ) -> None:
+        _validate_bind_host(bind_addr[0], allow_remote_bind=allow_remote_bind)
+        if max_lines_per_connection <= 0:
+            raise ValueError("max_lines_per_connection must be positive")
         self.emit = emit
         self.max_line_bytes = max_line_bytes
+        self.max_lines_per_connection = max_lines_per_connection
+        self._rate_limiter = rate_limiter if rate_limiter is not None else TokenBucketRateLimiter()
         self._client_slots = threading.BoundedSemaphore(max_clients)
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         try:
@@ -255,6 +352,9 @@ class TcpTriggerListener:
                 conn.settimeout(2.0)
                 buf = bytearray()
                 oversized = False
+                aborted = False
+                first_line_seen = False
+                lines_emitted = 0
                 while True:
                     try:
                         chunk = conn.recv(4096)
@@ -268,21 +368,41 @@ class TcpTriggerListener:
                         raw_line = bytes(buf[:nl])
                         del buf[: nl + 1]
                         if len(raw_line) > self.max_line_bytes:
+                            if not first_line_seen:
+                                aborted = True
+                                break
                             continue
                         line = raw_line.decode("utf-8", "replace").strip()
-                        if line:
-                            self._dispatch_line(line, peer_label)
+                        if not line:
+                            continue
+                        if not first_line_seen:
+                            first_line_seen = True
+                            if _looks_like_http_line(line):
+                                aborted = True
+                                break
+                        if lines_emitted >= self.max_lines_per_connection:
+                            aborted = True
+                            break
+                        lines_emitted += 1
+                        self._dispatch_line(line, peer_label)
+                    if aborted:
+                        break
                     if len(buf) > self.max_line_bytes:
                         oversized = True
                         break
-                if not oversized and buf:
+                if not aborted and not oversized and buf:
                     leftover = bytes(buf).decode("utf-8", "replace").strip()
                     if leftover:
-                        self._dispatch_line(leftover, peer_label)
+                        if not first_line_seen and _looks_like_http_line(leftover):
+                            return
+                        if lines_emitted < self.max_lines_per_connection:
+                            self._dispatch_line(leftover, peer_label)
         finally:
             self._client_slots.release()
 
     def _dispatch_line(self, line: str, peer_label: str) -> None:
+        if not self._rate_limiter.allow():
+            return
         try:
             payload: dict[str, Any] = {"format": "json", "data": strict_json_loads(line)}
         except (json.JSONDecodeError, ValueError):
@@ -306,16 +426,26 @@ class TcpTriggerListener:
                 if not self._client_slots.acquire(blocking=False):
                     conn.close()
                     continue
-                threading.Thread(
-                    target=self._handle_client,
-                    args=(conn, f"{peer[0]}:{peer[1]}"),
-                    daemon=True,
-                ).start()
+                try:
+                    threading.Thread(
+                        target=self._handle_client,
+                        args=(conn, f"{peer[0]}:{peer[1]}"),
+                        daemon=True,
+                    ).start()
+                except Exception as err:  # noqa: BLE001
+                    self._client_slots.release()
+                    try:
+                        conn.close()
+                    except OSError:
+                        pass
+                    sys.stderr.write(f"[signal-triggers] TCP worker thread failed to start: {err}\n")
+                    sys.stderr.flush()
         finally:
             self.sock.close()
 
 
-def _safe_unlink_owned_socket(path: Path) -> None:
+def _prepare_unix_socket_path(path: Path) -> None:
+    """Validate an existing path before bind; unlink only stale owned sockets."""
     try:
         st = os.lstat(path)
     except FileNotFoundError:
@@ -324,7 +454,28 @@ def _safe_unlink_owned_socket(path: Path) -> None:
         raise PermissionError(f"Refusing to overwrite non-socket path: {path}")
     if st.st_uid != os.geteuid():
         raise PermissionError(f"Refusing to remove socket not owned by current user: {path}")
-    path.unlink()
+    probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    stale = False
+    try:
+        probe.settimeout(0.2)
+        probe.connect(str(path))
+    except ConnectionRefusedError:
+        stale = True
+    except OSError:
+        stale = False
+    finally:
+        probe.close()
+    if stale:
+        try:
+            cur_st = os.lstat(path)
+        except FileNotFoundError:
+            return
+        if (
+            stat.S_ISSOCK(cur_st.st_mode)
+            and cur_st.st_uid == os.geteuid()
+            and (cur_st.st_dev, cur_st.st_ino) == (st.st_dev, st.st_ino)
+        ):
+            path.unlink()
 
 
 class UnixSocketTriggerListener:
@@ -337,13 +488,20 @@ class UnixSocketTriggerListener:
         *,
         max_bytes: int = 65536,
         max_clients: int = 32,
+        max_lines_per_connection: int = DEFAULT_MAX_LINES_PER_CONNECTION,
+        rate_limiter: TokenBucketRateLimiter | None = None,
     ) -> None:
+        if max_lines_per_connection <= 0:
+            raise ValueError("max_lines_per_connection must be positive")
         self.socket_path = socket_path
         self.emit = emit
         self.max_bytes = max_bytes
+        self.max_lines_per_connection = max_lines_per_connection
+        self._rate_limiter = rate_limiter if rate_limiter is not None else TokenBucketRateLimiter()
         self._client_slots = threading.BoundedSemaphore(max_clients)
+        self._bound_inode: tuple[int, int] | None = None
         socket_path.parent.mkdir(parents=True, exist_ok=True)
-        _safe_unlink_owned_socket(socket_path)
+        _prepare_unix_socket_path(socket_path)
         self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         try:
             # Create the socket node atomically with mode 0o600 (no post-bind chmod race).
@@ -353,15 +511,41 @@ class UnixSocketTriggerListener:
                     self.sock.bind(str(socket_path))
                 finally:
                     os.umask(prev_umask)
+            bound_st = os.lstat(socket_path)
+            self._bound_inode = (bound_st.st_dev, bound_st.st_ino)
             self.sock.listen(16)
             self.sock.settimeout(0.25)
         except Exception:
             self.sock.close()
+            self._unlink_bound_socket()
+            raise
+
+    def _unlink_bound_socket(self) -> None:
+        bound_inode = self._bound_inode
+        if bound_inode is None:
+            return
+        self._bound_inode = None
+        try:
+            st = os.lstat(self.socket_path)
+        except FileNotFoundError:
+            return
+        except OSError:
+            return
+        if (
+            stat.S_ISSOCK(st.st_mode)
+            and st.st_uid == os.geteuid()
+            and (st.st_dev, st.st_ino) == bound_inode
+        ):
             try:
-                _safe_unlink_owned_socket(socket_path)
+                self.socket_path.unlink()
             except OSError:
                 pass
-            raise
+
+    def close(self) -> None:
+        try:
+            self.sock.close()
+        finally:
+            self._unlink_bound_socket()
 
     def _handle_client(self, conn: socket.socket) -> None:
         try:
@@ -381,9 +565,15 @@ class UnixSocketTriggerListener:
                 text = bytes(chunks).decode("utf-8", "replace").strip()
                 if not text:
                     return
+                lines_emitted = 0
                 for line in text.splitlines():
                     line = line.strip()
                     if not line:
+                        continue
+                    if lines_emitted >= self.max_lines_per_connection:
+                        break
+                    lines_emitted += 1
+                    if not self._rate_limiter.allow():
                         continue
                     try:
                         body: dict[str, Any] = {"format": "json", "data": strict_json_loads(line)}
@@ -410,89 +600,266 @@ class UnixSocketTriggerListener:
                 if not self._client_slots.acquire(blocking=False):
                     conn.close()
                     continue
-                threading.Thread(target=self._handle_client, args=(conn,), daemon=True).start()
+                try:
+                    threading.Thread(
+                        target=self._handle_client,
+                        args=(conn,),
+                        daemon=True,
+                    ).start()
+                except Exception as err:  # noqa: BLE001
+                    self._client_slots.release()
+                    try:
+                        conn.close()
+                    except OSError:
+                        pass
+                    sys.stderr.write(f"[signal-triggers] Unix worker thread failed to start: {err}\n")
+                    sys.stderr.flush()
         finally:
-            self.sock.close()
+            self.close()
+
+
+class _BoundedThreadingHTTPServer(ThreadingHTTPServer):
+    """ThreadingHTTPServer that bounds concurrency BEFORE spawning worker threads."""
+
+    daemon_threads = True
+    allow_reuse_address = True
+
+    def __init__(
+        self,
+        server_address: tuple[str, int],
+        RequestHandlerClass: type[BaseHTTPRequestHandler],
+        *,
+        max_concurrent: int = 32,
+    ) -> None:
+        if max_concurrent <= 0:
+            raise ValueError("max_concurrent must be positive")
+        self._slots = threading.BoundedSemaphore(max_concurrent)
+        super().__init__(server_address, RequestHandlerClass)
+
+    def process_request_thread(self, request: Any, client_address: Any) -> None:
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._slots.release()
+
+    def process_request(self, request: Any, client_address: Any) -> None:
+        if not self._slots.acquire(blocking=False):
             try:
-                _safe_unlink_owned_socket(self.socket_path)
+                body = b'{"ok":false,"error":"too many concurrent requests"}'
+                resp = (
+                    b"HTTP/1.1 503 Service Unavailable\r\n"
+                    b"Content-Type: application/json\r\n"
+                    b"Connection: close\r\n"
+                    + f"Content-Length: {len(body)}\r\n\r\n".encode("ascii")
+                    + body
+                )
+                request.settimeout(0.5)
+                request.sendall(resp)
             except OSError:
                 pass
+            finally:
+                self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except Exception as err:  # noqa: BLE001
+            self._slots.release()
+            self.shutdown_request(request)
+            sys.stderr.write(f"[signal-triggers] HTTP worker thread failed to start: {err}\n")
+            sys.stderr.flush()
 
 
 class HttpCallPokeListener:
     """Real HTTP listener for Twilio Voice/SMS calls, Apple Shortcuts, and local Poke triggers."""
 
-    def __init__(self, bind_addr: tuple[str, int], emit: EmitFn, *, max_concurrent: int = 32) -> None:
+    def __init__(
+        self,
+        bind_addr: tuple[str, int],
+        emit: EmitFn,
+        *,
+        auth_token: str | None = None,
+        allow_unauthenticated_local: bool = False,
+        allow_remote_bind: bool = False,
+        max_concurrent: int = 32,
+        rate_limiter: TokenBucketRateLimiter | None = None,
+    ) -> None:
+        _validate_bind_host(bind_addr[0], allow_remote_bind=allow_remote_bind)
+        if auth_token is not None:
+            if not auth_token.strip():
+                raise ValueError("HttpCallPokeListener auth_token must be non-empty")
+            expected_token_bytes: bytes | None = auth_token.encode("utf-8")
+        elif allow_unauthenticated_local:
+            if not _is_loopback_host(bind_addr[0]):
+                raise ValueError(
+                    "allow_unauthenticated_local is only permitted on loopback addresses"
+                )
+            expected_token_bytes = None
+        else:
+            raise ValueError(
+                "HttpCallPokeListener requires auth_token (set --http-call-token / "
+                "MASC_SIGNAL_HTTP_TOKEN or pass --allow-unauthenticated-local-http on loopback)"
+            )
+
         self.emit = emit
-        slots = threading.BoundedSemaphore(max_concurrent)
+        limiter = rate_limiter if rate_limiter is not None else TokenBucketRateLimiter()
 
         class Handler(BaseHTTPRequestHandler):
             timeout = 5.0
 
-            def _send_json(self_h, status: int, body: dict[str, Any]) -> None:
+            def _send_json(
+                self_h,
+                status: int,
+                body: dict[str, Any],
+                *,
+                extra_headers: dict[str, str] | None = None,
+                send_body: bool = True,
+                close: bool = False,
+            ) -> None:
                 raw = json.dumps(body).encode("utf-8")
+                if close:
+                    self_h.close_connection = True
                 self_h.send_response(status)
                 self_h.send_header("Content-Type", "application/json")
                 self_h.send_header("Content-Length", str(len(raw)))
+                if extra_headers:
+                    for key, value in extra_headers.items():
+                        self_h.send_header(key, value)
+                if close:
+                    self_h.send_header("Connection", "close")
                 self_h.end_headers()
-                self_h.wfile.write(raw)
+                if send_body:
+                    self_h.wfile.write(raw)
 
-            def _handle(self_h) -> None:
-                if not slots.acquire(blocking=False):
-                    self_h._send_json(503, {"ok": False, "error": "too many concurrent requests"})
-                    return
-                try:
-                    raw_len = self_h.headers.get("Content-Length")
-                    if raw_len is None or raw_len.strip() == "":
-                        length = 0
-                    else:
-                        try:
-                            length = int(raw_len.strip())
-                        except ValueError:
-                            self_h._send_json(400, {"ok": False, "error": "invalid Content-Length"})
-                            return
-                    if length < 0:
-                        self_h._send_json(400, {"ok": False, "error": "negative Content-Length"})
-                        return
-                    if length > 262144:
-                        self_h._send_json(413, {"ok": False, "error": "payload too large"})
-                        return
-                    try:
-                        raw_body = self_h.rfile.read(length) if length > 0 else b""
-                    except (socket.timeout, OSError):
-                        self_h._send_json(408, {"ok": False, "error": "request body timeout"})
-                        return
-                    if len(raw_body) < length:
-                        self_h._send_json(400, {"ok": False, "error": "truncated request body"})
-                        return
-                    parsed_url = urlsplit(self_h.path)
-                    ctype = self_h.headers.get("Content-Type", "")
-                    decoded = parse_call_webhook_payload(ctype, raw_body, parsed_url.query)
-                    try:
-                        emit({
-                            "trigger_kind": "call_poke",
-                            "method": self_h.command,
-                            "path": parsed_url.path,
-                            **decoded,
-                            "observed_at": time.time(),
-                        })
-                    except Exception:  # noqa: BLE001
-                        self_h._send_json(502, {"ok": False, "error": "upstream MASC delivery failed"})
-                        return
-                    self_h._send_json(202, {"ok": True, "triggered": True})
-                finally:
-                    slots.release()
+            def _reject_method_not_allowed(self_h, *, send_body: bool = True) -> None:
+                self_h._send_json(
+                    405,
+                    {"ok": False, "error": "method not allowed; use POST"},
+                    extra_headers={"Allow": "POST"},
+                    send_body=send_body,
+                    close=True,
+                )
 
-            def do_GET(self_h) -> None:
-                self_h._handle()
+            def _is_authorized(self_h) -> bool:
+                if expected_token_bytes is None:
+                    return True
+                auth_header = self_h.headers.get("Authorization")
+                signal_token = self_h.headers.get("X-Signal-Token")
+                candidates: list[str] = []
+                if auth_header is not None:
+                    parts = auth_header.strip().split(None, 1)
+                    if len(parts) != 2 or parts[0].lower() != "bearer" or not parts[1]:
+                        return False
+                    candidates.append(parts[1])
+                if signal_token is not None:
+                    if not signal_token:
+                        return False
+                    candidates.append(signal_token)
+                if not candidates:
+                    return False
+                return all(
+                    hmac.compare_digest(c.encode("utf-8"), expected_token_bytes)
+                    for c in candidates
+                )
 
             def do_POST(self_h) -> None:
-                self_h._handle()
+                if self_h.headers.get("Origin") is not None:
+                    self_h._send_json(
+                        403,
+                        {"ok": False, "error": "cross-origin requests are forbidden"},
+                        close=True,
+                    )
+                    return
+                sec_fetch_site = (self_h.headers.get("Sec-Fetch-Site") or "").strip().lower()
+                if sec_fetch_site == "cross-site":
+                    self_h._send_json(
+                        403,
+                        {"ok": False, "error": "cross-site requests are forbidden"},
+                        close=True,
+                    )
+                    return
+                if not self_h._is_authorized():
+                    self_h._send_json(
+                        401,
+                        {"ok": False, "error": "unauthorized"},
+                        extra_headers={"WWW-Authenticate": "Bearer"},
+                        close=True,
+                    )
+                    return
+                if self_h.headers.get("Transfer-Encoding") is not None:
+                    self_h._send_json(
+                        411,
+                        {"ok": False, "error": "Transfer-Encoding is not supported; send Content-Length"},
+                        close=True,
+                    )
+                    return
+                cl_headers = self_h.headers.get_all("Content-Length") or []
+                if len(cl_headers) > 1:
+                    self_h._send_json(400, {"ok": False, "error": "duplicate Content-Length"}, close=True)
+                    return
+                raw_len = cl_headers[0] if cl_headers else None
+                if raw_len is None or raw_len.strip() == "":
+                    length = 0
+                else:
+                    try:
+                        length = int(raw_len.strip())
+                    except ValueError:
+                        self_h._send_json(400, {"ok": False, "error": "invalid Content-Length"}, close=True)
+                        return
+                if length < 0:
+                    self_h._send_json(400, {"ok": False, "error": "negative Content-Length"}, close=True)
+                    return
+                if length > 262144:
+                    self_h._send_json(413, {"ok": False, "error": "payload too large"}, close=True)
+                    return
+                try:
+                    raw_body = self_h.rfile.read(length) if length > 0 else b""
+                except (socket.timeout, OSError):
+                    self_h._send_json(408, {"ok": False, "error": "request body timeout"}, close=True)
+                    return
+                if len(raw_body) < length:
+                    self_h._send_json(400, {"ok": False, "error": "truncated request body"}, close=True)
+                    return
+                if not limiter.allow():
+                    self_h._send_json(429, {"ok": False, "error": "rate limit exceeded"})
+                    return
+                parsed_url = urlsplit(self_h.path)
+                ctype = self_h.headers.get("Content-Type", "")
+                decoded = parse_call_webhook_payload(ctype, raw_body, parsed_url.query)
+                try:
+                    emit({
+                        "trigger_kind": "call_poke",
+                        "method": self_h.command,
+                        "path": parsed_url.path,
+                        **decoded,
+                        "observed_at": time.time(),
+                    })
+                except Exception:  # noqa: BLE001
+                    self_h._send_json(502, {"ok": False, "error": "upstream MASC delivery failed"})
+                    return
+                self_h._send_json(202, {"ok": True, "triggered": True})
+
+            def do_GET(self_h) -> None:
+                self_h._reject_method_not_allowed(send_body=True)
+
+            def do_HEAD(self_h) -> None:
+                self_h._reject_method_not_allowed(send_body=False)
+
+            def do_PUT(self_h) -> None:
+                self_h._reject_method_not_allowed(send_body=True)
+
+            def do_DELETE(self_h) -> None:
+                self_h._reject_method_not_allowed(send_body=True)
+
+            def do_PATCH(self_h) -> None:
+                self_h._reject_method_not_allowed(send_body=True)
+
+            def do_OPTIONS(self_h) -> None:
+                self_h._reject_method_not_allowed(send_body=True)
 
             def log_message(self_h, _fmt: str, *_args: Any) -> None:
                 return
 
-        self.server = ThreadingHTTPServer(bind_addr, Handler)
+        self.server = _BoundedThreadingHTTPServer(bind_addr, Handler, max_concurrent=max_concurrent)
         self.server.timeout = 0.25
         self.bound_addr: tuple[str, int] = (self.server.server_address[0], int(self.server.server_address[1]))
 
@@ -546,14 +913,18 @@ def run_device_watcher(
     name_filter: str | None = None,
 ) -> None:
     """Poll hardware bus (Bluetooth or Thunderbolt/USB) and emit connect/disconnect diffs."""
+    previous: dict[str, dict[str, Any]] | None = None
     try:
         previous = probe()
     except (OSError, subprocess.SubprocessError, ValueError):
-        previous = {}
+        previous = None
     while not stop.wait(poll_interval):
         try:
             current = probe()
         except (OSError, subprocess.SubprocessError, ValueError):
+            continue
+        if previous is None:
+            previous = current
             continue
         for ev in diff_device_sets(previous, current, name_filter=name_filter):
             emit({"trigger_kind": kind, **ev, "observed_at": time.time()})
@@ -706,6 +1077,25 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--tcp-listen", help="TCP bind HOST:PORT (newline-delimited JSON/text)")
     parser.add_argument("--unix-socket", help="AF_UNIX local socket path")
     parser.add_argument("--http-call-listen", help="HTTP Call/Twilio/Poke bind HOST:PORT")
+    parser.add_argument(
+        "--http-call-token",
+        default=os.environ.get("MASC_SIGNAL_HTTP_TOKEN", ""),
+        help="Shared inbound bearer/X-Signal-Token required by --http-call-listen (or MASC_SIGNAL_HTTP_TOKEN)",
+    )
+    parser.add_argument(
+        "--http-call-token-file",
+        help="Read inbound token for --http-call-listen from file (strips trailing newline)",
+    )
+    parser.add_argument(
+        "--allow-unauthenticated-local-http",
+        action="store_true",
+        help="Explicitly allow unauthenticated --http-call-listen on loopback addresses only",
+    )
+    parser.add_argument(
+        "--allow-remote-bind",
+        action="store_true",
+        help="Allow UDP/OSC/TCP/HTTP listeners to bind non-loopback addresses (e.g. 0.0.0.0)",
+    )
     parser.add_argument("--audio-freq", type=float, help="Target audio frequency in Hz (e.g. 1000)")
     parser.add_argument("--audio-dtmf", action="store_true", help="Enable DTMF dual-tone keypad decoder")
     parser.add_argument("--audio-peak-db", type=float, help="Acoustic sound peak threshold in dBFS (e.g. -20)")
@@ -789,25 +1179,66 @@ def main(argv: list[str] | None = None) -> int:
         t.start()
         threads.append(t)
 
+    shared_rate_limiter = TokenBucketRateLimiter()
     try:
         if args.udp_listen:
-            listener = UdpTriggerListener(_parse_host_port(args.udp_listen), emit)
+            listener = UdpTriggerListener(
+                _parse_host_port(args.udp_listen, allow_remote=args.allow_remote_bind),
+                emit,
+                allow_remote_bind=args.allow_remote_bind,
+                rate_limiter=shared_rate_limiter,
+            )
             sys.stderr.write(f"[signal-triggers] UDP listening on {listener.bound_addr}\n")
             spawn("udp", lambda l=listener: l.serve(stop))
         if args.osc_listen:
-            osc = UdpTriggerListener(_parse_host_port(args.osc_listen), emit, osc_only=True, osc_address_prefix=args.osc_prefix)
+            osc = UdpTriggerListener(
+                _parse_host_port(args.osc_listen, allow_remote=args.allow_remote_bind),
+                emit,
+                osc_only=True,
+                osc_address_prefix=args.osc_prefix,
+                allow_remote_bind=args.allow_remote_bind,
+                rate_limiter=shared_rate_limiter,
+            )
             sys.stderr.write(f"[signal-triggers] OSC listening on {osc.bound_addr}\n")
             spawn("osc", lambda o=osc: o.serve(stop))
         if args.tcp_listen:
-            tcp = TcpTriggerListener(_parse_host_port(args.tcp_listen), emit)
+            tcp = TcpTriggerListener(
+                _parse_host_port(args.tcp_listen, allow_remote=args.allow_remote_bind),
+                emit,
+                allow_remote_bind=args.allow_remote_bind,
+                rate_limiter=shared_rate_limiter,
+            )
             sys.stderr.write(f"[signal-triggers] TCP listening on {tcp.bound_addr}\n")
             spawn("tcp", lambda c=tcp: c.serve(stop))
         if args.unix_socket:
-            unix_l = UnixSocketTriggerListener(Path(args.unix_socket), emit)
+            unix_l = UnixSocketTriggerListener(
+                Path(args.unix_socket),
+                emit,
+                rate_limiter=shared_rate_limiter,
+            )
             sys.stderr.write(f"[signal-triggers] Unix socket listening on {unix_l.socket_path}\n")
             spawn("unix", lambda u=unix_l: u.serve(stop))
         if args.http_call_listen:
-            call_l = HttpCallPokeListener(_parse_host_port(args.http_call_listen), emit_checked)
+            http_token: str | None = None
+            if args.http_call_token_file:
+                http_token = Path(args.http_call_token_file).read_text(encoding="utf-8").strip()
+                if not http_token:
+                    parser.error("--http-call-token-file is empty")
+            elif args.http_call_token:
+                http_token = args.http_call_token
+            if not http_token and not args.allow_unauthenticated_local_http:
+                parser.error(
+                    "--http-call-listen requires --http-call-token, --http-call-token-file, "
+                    "MASC_SIGNAL_HTTP_TOKEN, or explicit --allow-unauthenticated-local-http on loopback"
+                )
+            call_l = HttpCallPokeListener(
+                _parse_host_port(args.http_call_listen, allow_remote=args.allow_remote_bind),
+                emit_checked,
+                auth_token=http_token or None,
+                allow_unauthenticated_local=args.allow_unauthenticated_local_http,
+                allow_remote_bind=args.allow_remote_bind,
+                rate_limiter=shared_rate_limiter,
+            )
             sys.stderr.write(f"[signal-triggers] HTTP Call/Poke listening on {call_l.bound_addr}\n")
             spawn("http-call", lambda h=call_l: h.serve(stop))
         if args.audio_freq is not None or args.audio_dtmf or args.audio_peak_db is not None:
@@ -831,6 +1262,7 @@ def main(argv: list[str] | None = None) -> int:
             spawn("thunderbolt_usb", lambda: run_device_watcher(
                 kind="thunderbolt_usb", probe=_probe_thunderbolt_usb, emit=emit, stop=stop, name_filter=args.usb_filter))
         if args.fs_watch:
+            validate_fs_glob_pattern(args.fs_glob)
             sys.stderr.write(f"[signal-triggers] Filesystem watcher active on {args.fs_watch}\n")
             spawn("fs_watch", lambda: run_fs_watcher(
                 directory=Path(args.fs_watch), glob_pattern=args.fs_glob, emit=emit, stop=stop))

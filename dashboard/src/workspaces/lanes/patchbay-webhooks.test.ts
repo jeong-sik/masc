@@ -422,4 +422,65 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     expect((pokeCalls[0]?.payload as Record<string, unknown>)?.trigger_kind).toBe('audio_freq')
     expect(onRefresh.mock.calls.length).toBeGreaterThanOrEqual(2)
   })
+
+  it('resets createManifest when switching tabs or closing the create form', async () => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url === '/api/v1/lane-addons/package-catalog') {
+        return jsonResponse({
+          entries: [
+            { kind: 'package', id: 'webhook', manifest_path: '/auto/packages/webhook-0.1.0/lane.toml' },
+            { kind: 'package', id: 'signal-triggers', manifest_path: '/auto/packages/signal-triggers-0.1.0/lane.toml' },
+          ],
+        })
+      }
+      return jsonResponse({}, 404)
+    }) as typeof fetch
+
+    const view = render(html`
+      <${PatchbayWebhooksDrawer}
+        open=${true}
+        declarations=${[]}
+        loading=${false}
+        error=${null}
+        selectedInstallationId=${null}
+        onSelectInstallation=${vi.fn()}
+        onClose=${vi.fn()}
+        onRefreshAll=${vi.fn()}
+      />
+    `)
+
+    // Open on webhooks tab -> discovers webhook manifest.
+    await act(async () => {
+      fireEvent.click(view.getByTestId('pb-wh-create-open'))
+    })
+    await vi.waitFor(() => {
+      const manifestInput = view.getByTestId('pb-wh-create-form').querySelectorAll('input')[2] as HTMLInputElement
+      expect(manifestInput.value).toBe('/auto/packages/webhook-0.1.0/lane.toml')
+    })
+
+    // Switch to signals tab while form is open -> resets and discovers signal-triggers manifest.
+    await act(async () => {
+      fireEvent.click(view.getByTestId('pb-wh-mode-signals'))
+    })
+    await vi.waitFor(() => {
+      const manifestInput = view.getByTestId('pb-wh-create-form').querySelectorAll('input')[2] as HTMLInputElement
+      expect(manifestInput.value).toBe('/auto/packages/signal-triggers-0.1.0/lane.toml')
+    })
+
+    // Close form, switch back to webhooks, reopen -> discovers webhook manifest again (no stale signal-triggers).
+    await act(async () => {
+      fireEvent.click(view.getByTestId('pb-wh-create-open'))
+    })
+    await act(async () => {
+      fireEvent.click(view.getByTestId('pb-wh-mode-webhooks'))
+    })
+    await act(async () => {
+      fireEvent.click(view.getByTestId('pb-wh-create-open'))
+    })
+    await vi.waitFor(() => {
+      const manifestInput = view.getByTestId('pb-wh-create-form').querySelectorAll('input')[2] as HTMLInputElement
+      expect(manifestInput.value).toBe('/auto/packages/webhook-0.1.0/lane.toml')
+    })
+  })
 })

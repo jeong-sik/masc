@@ -597,7 +597,7 @@ let test_installation_http_provision_and_inventory () =
                   check string "github_v1 poke evidence protocol" "github_v1"
                     Yojson.Safe.Util.(gh_evidence |> member "protocol" |> to_string);
                   check string "github_v1 poke payload readable directly via evidence" "opened"
-                    Yojson.Safe.Util.(gh_evidence |> member "payload" |> member "action" |> to_string))))))))))))
+                    Yojson.Safe.Util.(gh_evidence |> member "payload" |> member "action" |> to_string))))))))))
 
 let test_all_webhook_protocols_and_dynamic_ports () =
   with_declaration (fun ~base_path ~packages:_ ~directory:_ ~path:_ ~load d ->

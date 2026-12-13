@@ -3,19 +3,24 @@ OSC, Wake-on-LAN, TCP, Unix Domain Socket, Goertzel audio Hz/DTMF/peak,
 Bluetooth, Thunderbolt/USB, filesystem watcher, and HTTP Call/Poke listeners."""
 from __future__ import annotations
 
+import errno
 import hashlib
 import hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
 import json
+import os
 from pathlib import Path
 import shutil
 import socket
+import struct
+import subprocess
 import sys
 import tempfile
 import threading
 import time
 import unittest
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from stdio_fixture import run_stdio
@@ -29,9 +34,12 @@ from bridge import (  # noqa: E402
     INBOUND_BRIDGE_PROTOCOLS,
     MascWebhookSender,
     TcpTriggerListener,
+    TokenBucketRateLimiter,
     UdpTriggerListener,
     UnixSocketTriggerListener,
+    _parse_host_port,
     run_audio_frequency_watcher,
+    run_device_watcher,
     send_tcp,
     send_udp,
     send_unix,
@@ -266,17 +274,21 @@ class SignalTriggersTests(unittest.TestCase):
         self.assertEqual(parsed["fields"]["CallSid"], "CA123")
 
         secret = "test-call-secret"
+        call_token = "local-call-token"
         ingress = _MockMascIngress(secret)
         stop = threading.Event()
         sender = MascWebhookSender(url=ingress.url, secret=secret, protocol="masc_v1")
-        call_l = HttpCallPokeListener(("127.0.0.1", 0), lambda p: sender.emit(p))
+        call_l = HttpCallPokeListener(("127.0.0.1", 0), lambda p: sender.emit(p), auth_token=call_token)
         t_call = threading.Thread(target=call_l.serve, args=(stop,), daemon=True)
         t_call.start()
         try:
             req = Request(
                 f"http://127.0.0.1:{call_l.bound_addr[1]}/call",
                 data=b"CallSid=CA999&From=%2B15551234567&CallStatus=ringing",
-                headers={"Content-Type": "application/x-www-form-urlencoded"},
+                headers={
+                    "Content-Type": "application/x-www-form-urlencoded",
+                    "Authorization": f"Bearer {call_token}",
+                },
                 method="POST",
             )
             with urlopen(req, timeout=3.0) as resp:
@@ -321,9 +333,6 @@ class SignalTriggersTests(unittest.TestCase):
                 self.assertTrue(headers["X-MASC-Signature"].startswith("sha256="))
 
     def test_security_and_edge_case_hardening(self):
-        import struct
-        from urllib.error import HTTPError
-
         # 1. Nested OSC bundle recursion cap raises ValueError (not RecursionError).
         leaf = encode_osc_packet("/ok", 1)
         nested = leaf
@@ -366,15 +375,25 @@ class SignalTriggersTests(unittest.TestCase):
         stop = threading.Event()
         def failing_emit(_payload):
             raise RuntimeError("upstream down")
-        call_l = HttpCallPokeListener(("127.0.0.1", 0), failing_emit)
+        call_l = HttpCallPokeListener(("127.0.0.1", 0), failing_emit, auth_token="edge-tok")
         t_call = threading.Thread(target=call_l.serve, args=(stop,), daemon=True)
         t_call.start()
         try:
             with socket.create_connection(call_l.bound_addr, timeout=2.0) as raw_s:
-                raw_s.sendall(b"POST /call HTTP/1.1\r\nHost: localhost\r\nContent-Length: -5\r\n\r\n")
+                raw_s.sendall(
+                    b"POST /call HTTP/1.1\r\n"
+                    b"Host: localhost\r\n"
+                    b"Authorization: Bearer edge-tok\r\n"
+                    b"Content-Length: -5\r\n\r\n"
+                )
                 resp_head = raw_s.recv(256).decode("ascii", "replace")
                 self.assertIn("400", resp_head)
-            req = Request(f"http://127.0.0.1:{call_l.bound_addr[1]}/call", data=b"{}", method="POST")
+            req = Request(
+                f"http://127.0.0.1:{call_l.bound_addr[1]}/call",
+                data=b"{}",
+                headers={"Authorization": "Bearer edge-tok"},
+                method="POST",
+            )
             with self.assertRaises(HTTPError) as ctx:
                 urlopen(req, timeout=3.0)
             self.assertEqual(ctx.exception.code, 502)
@@ -382,6 +401,355 @@ class SignalTriggersTests(unittest.TestCase):
         finally:
             stop.set()
             t_call.join(timeout=2)
+
+    def test_http_call_listener_auth_method_csrf_transfer_encoding_and_concurrency(self):
+        # Requires auth_token by default, and forbids unauthenticated remote bind.
+        with self.assertRaises(ValueError):
+            HttpCallPokeListener(("127.0.0.1", 0), lambda _p: None)
+        with self.assertRaises(ValueError):
+            HttpCallPokeListener(
+                ("0.0.0.0", 0),
+                lambda _p: None,
+                allow_unauthenticated_local=True,
+                allow_remote_bind=True,
+            )
+
+        emitted: list[dict] = []
+        stop = threading.Event()
+        token = "valid-http-signal-token"
+        call_l = HttpCallPokeListener(("127.0.0.1", 0), emitted.append, auth_token=token)
+        t_call = threading.Thread(target=call_l.serve, args=(stop,), daemon=True)
+        t_call.start()
+        base_url = f"http://127.0.0.1:{call_l.bound_addr[1]}/call"
+        try:
+            # 1. GET rejected with 405 + Allow: POST.
+            with self.assertRaises(HTTPError) as ctx:
+                urlopen(Request(base_url, headers={"Authorization": f"Bearer {token}"}, method="GET"), timeout=3.0)
+            self.assertEqual(ctx.exception.code, 405)
+            self.assertEqual(ctx.exception.headers.get("Allow"), "POST")
+            ctx.exception.close()
+
+            # 2. Cross-origin Origin header rejected with 403.
+            with self.assertRaises(HTTPError) as ctx:
+                urlopen(
+                    Request(
+                        base_url,
+                        data=b"{}",
+                        headers={"Authorization": f"Bearer {token}", "Origin": "https://evil.example"},
+                        method="POST",
+                    ),
+                    timeout=3.0,
+                )
+            self.assertEqual(ctx.exception.code, 403)
+            ctx.exception.close()
+
+            # 3. Sec-Fetch-Site: cross-site rejected with 403.
+            with self.assertRaises(HTTPError) as ctx:
+                urlopen(
+                    Request(
+                        base_url,
+                        data=b"{}",
+                        headers={"Authorization": f"Bearer {token}", "Sec-Fetch-Site": "cross-site"},
+                        method="POST",
+                    ),
+                    timeout=3.0,
+                )
+            self.assertEqual(ctx.exception.code, 403)
+            ctx.exception.close()
+
+            # 4. Missing or wrong auth token rejected with 401.
+            for hdrs in [{}, {"Authorization": "Bearer wrong-token"}, {"X-Signal-Token": "wrong-token"}]:
+                with self.assertRaises(HTTPError) as ctx:
+                    urlopen(Request(base_url, data=b"{}", headers=hdrs, method="POST"), timeout=3.0)
+                self.assertEqual(ctx.exception.code, 401)
+                ctx.exception.close()
+
+            # 5. Transfer-Encoding: chunked rejected with 411.
+            with socket.create_connection(call_l.bound_addr, timeout=2.0) as raw_s:
+                raw_s.sendall(
+                    b"POST /call HTTP/1.1\r\n"
+                    b"Host: 127.0.0.1\r\n"
+                    + f"Authorization: Bearer {token}\r\n".encode("ascii")
+                    + b"Transfer-Encoding: chunked\r\n\r\n0\r\n\r\n"
+                )
+                resp_head = raw_s.recv(512).decode("ascii", "replace")
+                self.assertIn("411", resp_head)
+
+            self.assertEqual(len(emitted), 0)
+
+            # 6. Authenticated POST succeeds via Bearer and via X-Signal-Token.
+            for hdrs in [{"Authorization": f"Bearer {token}"}, {"X-Signal-Token": token}]:
+                with urlopen(
+                    Request(base_url, data=b'{"ok":true}', headers=hdrs, method="POST"),
+                    timeout=3.0,
+                ) as resp:
+                    self.assertEqual(resp.status, 202)
+            self.assertEqual(len(emitted), 2)
+        finally:
+            stop.set()
+            t_call.join(timeout=2)
+
+        # 7. Concurrency gate rejects excess connection with 503 BEFORE spawning a thread.
+        entered = threading.Event()
+        release = threading.Event()
+
+        def slow_emit(_payload: dict) -> None:
+            entered.set()
+            release.wait(timeout=3.0)
+
+        stop2 = threading.Event()
+        limited = HttpCallPokeListener(("127.0.0.1", 0), slow_emit, auth_token=token, max_concurrent=1)
+        t_lim = threading.Thread(target=limited.serve, args=(stop2,), daemon=True)
+        t_lim.start()
+        try:
+            url2 = f"http://127.0.0.1:{limited.bound_addr[1]}/call"
+            first_status: list[int] = []
+
+            def run_first() -> None:
+                with urlopen(
+                    Request(url2, data=b"{}", headers={"Authorization": f"Bearer {token}"}, method="POST"),
+                    timeout=5.0,
+                ) as resp:
+                    first_status.append(resp.status)
+
+            t_req1 = threading.Thread(target=run_first, daemon=True)
+            t_req1.start()
+            self.assertTrue(entered.wait(timeout=2.0))
+
+            with self.assertRaises(HTTPError) as ctx:
+                urlopen(
+                    Request(url2, data=b"{}", headers={"Authorization": f"Bearer {token}"}, method="POST"),
+                    timeout=2.0,
+                )
+            self.assertEqual(ctx.exception.code, 503)
+            ctx.exception.close()
+
+            release.set()
+            t_req1.join(timeout=3.0)
+            self.assertEqual(first_status, [202])
+        finally:
+            release.set()
+            stop2.set()
+            t_lim.join(timeout=2)
+
+    def test_tcp_listener_blocks_http_csrf_caps_lines_and_guards_remote_bind(self):
+        # 1. Non-loopback binds rejected unless allow_remote_bind=True.
+        for bad_host in ("0.0.0.0", "::", "192.168.1.50", ""):
+            with self.assertRaises(ValueError):
+                TcpTriggerListener((bad_host, 0), lambda _p: None)
+            with self.assertRaises(ValueError):
+                UdpTriggerListener((bad_host, 0), lambda _p: None)
+            with self.assertRaises(ValueError):
+                HttpCallPokeListener((bad_host, 0), lambda _p: None, auth_token="tok")
+        with self.assertRaises(ValueError):
+            _parse_host_port("0.0.0.0:9101", allow_remote=False)
+        self.assertEqual(_parse_host_port("127.0.0.1:9101", allow_remote=False), ("127.0.0.1", 9101))
+        self.assertEqual(_parse_host_port("localhost:9101", allow_remote=False), ("localhost", 9101))
+
+        # 2. Cross-protocol HTTP CSRF payloads abort immediately with 0 emitted triggers.
+        emitted: list[dict] = []
+        stop = threading.Event()
+        tcp = TcpTriggerListener(
+            ("127.0.0.1", 0),
+            emitted.append,
+            max_lines_per_connection=5,
+            rate_limiter=TokenBucketRateLimiter(rate_per_sec=100.0, burst=100.0),
+        )
+        t_tcp = threading.Thread(target=tcp.serve, args=(stop,), daemon=True)
+        t_tcp.start()
+        try:
+            for csrf_payload in (
+                b'POST / HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 14\r\n\r\n{"evil":true}\n',
+                b"GET /poke HTTP/1.1\r\nHost: localhost\r\n\r\n",
+                b'Host: 127.0.0.1:9101\r\n{"evil":2}\n',
+            ):
+                with socket.create_connection(tcp.bound_addr, timeout=2.0) as s:
+                    s.sendall(csrf_payload)
+                    s.shutdown(socket.SHUT_WR)
+                    s.recv(64)
+            time.sleep(0.15)
+            self.assertEqual(len(emitted), 0)
+
+            # 3. Per-connection line cap bounds single connection flood.
+            flood = "".join(f'{{"n":{i}}}\n' for i in range(25)).encode("utf-8")
+            with socket.create_connection(tcp.bound_addr, timeout=2.0) as s:
+                s.sendall(flood)
+                s.shutdown(socket.SHUT_WR)
+                s.recv(64)
+            deadline = time.time() + 2.0
+            while len(emitted) < 5 and time.time() < deadline:
+                time.sleep(0.02)
+            time.sleep(0.1)
+            self.assertEqual(len(emitted), 5)
+        finally:
+            stop.set()
+            t_tcp.join(timeout=2)
+
+    def test_osc_decode_caps_args_bundle_elements_and_depth(self):
+        # 256 args allowed; 257 args rejected.
+        ok_pkt = encode_osc_packet("/ok", *range(256))
+        decoded = decode_osc_packet(ok_pkt)
+        self.assertEqual(len(decoded[0]["args"]), 256)
+
+        too_many_args = encode_osc_packet("/too-many", *range(257))
+        with self.assertRaises(ValueError):
+            decode_osc_packet(too_many_args)
+
+        # 128 bundle elements allowed; 129 rejected.
+        leaf = encode_osc_packet("/m", 1)
+        elem = struct.pack(">i", len(leaf)) + leaf
+        bundle_128 = b"#bundle\x00" + b"\x00" * 8 + (elem * 128)
+        self.assertEqual(len(decode_osc_packet(bundle_128)), 128)
+        bundle_129 = b"#bundle\x00" + b"\x00" * 8 + (elem * 129)
+        with self.assertRaises(ValueError):
+            decode_osc_packet(bundle_129)
+
+        # Nested bundle tree exceeding 128 total elements rejected (shared budget).
+        sub_bundle = b"#bundle\x00" + b"\x00" * 8 + (elem * 20)
+        sub_elem = struct.pack(">i", len(sub_bundle)) + sub_bundle
+        nested_many = b"#bundle\x00" + b"\x00" * 8 + (sub_elem * 7)  # 7 + 140 > 128
+        with self.assertRaises(ValueError):
+            decode_osc_packet(nested_many)
+
+        # Depth > 8 rejected.
+        deep = leaf
+        for _ in range(9):
+            deep = b"#bundle\x00" + b"\x00" * 8 + struct.pack(">i", len(deep)) + deep
+        with self.assertRaises(ValueError):
+            decode_osc_packet(deep)
+
+    def test_scan_directory_snapshot_blocks_traversal_and_symlink_escapes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            root = base / "inbox"
+            outside = base / "outside"
+            root.mkdir()
+            outside.mkdir()
+            (outside / "secret.txt").write_text("top-secret", encoding="utf-8")
+            (root / "real_sub").mkdir()
+            (root / "real_sub" / "ok.txt").write_text("hello", encoding="utf-8")
+            # Symlink parent escaping root & direct file symlink escaping root.
+            os.symlink(outside, root / "escape_dir")
+            os.symlink(outside / "secret.txt", root / "escape_file.txt")
+
+            with self.assertRaises(ValueError):
+                scan_directory_snapshot(root, "/tmp/*")
+            with self.assertRaises(ValueError):
+                scan_directory_snapshot(root, "../outside/*")
+            with self.assertRaises(ValueError):
+                scan_directory_snapshot(root, "real_sub/../../outside/*")
+
+            snap = scan_directory_snapshot(root, "**/*")
+            self.assertEqual(set(snap.keys()), {str(Path("real_sub") / "ok.txt")})
+            snap_shallow = scan_directory_snapshot(root, "*/*")
+            self.assertEqual(set(snap_shallow.keys()), {str(Path("real_sub") / "ok.txt")})
+
+    def test_unix_socket_listener_preserves_rival_socket_on_eaddrinuse(self):
+        emitted: list[dict] = []
+        stop = threading.Event()
+        with tempfile.TemporaryDirectory() as tmp:
+            sock_path = Path(tmp) / "rival.sock"
+            first = UnixSocketTriggerListener(sock_path, emitted.append, max_lines_per_connection=3)
+            orig_st = os.lstat(sock_path)
+            t_first = threading.Thread(target=first.serve, args=(stop,), daemon=True)
+            t_first.start()
+            try:
+                with self.assertRaises(OSError) as ctx:
+                    UnixSocketTriggerListener(sock_path, lambda _p: None)
+                self.assertEqual(ctx.exception.errno, errno.EADDRINUSE)
+
+                # Rival socket must remain untouched with identical (dev, ino).
+                after_st = os.lstat(sock_path)
+                self.assertEqual((after_st.st_dev, after_st.st_ino), (orig_st.st_dev, orig_st.st_ino))
+
+                # First listener still accepts and enforces per-connection line cap.
+                send_unix(str(sock_path), b'{"i":1}\n{"i":2}\n{"i":3}\n{"i":4}\n{"i":5}\n')
+                deadline = time.time() + 2.0
+                while len(emitted) < 3 and time.time() < deadline:
+                    time.sleep(0.02)
+                time.sleep(0.1)
+                self.assertEqual(len(emitted), 3)
+            finally:
+                stop.set()
+                t_first.join(timeout=2)
+            # Shutdown unlinks our own bound socket cleanly.
+            self.assertFalse(sock_path.exists())
+
+            # Shutdown does NOT unlink a path whose inode changed after bind.
+            other_path = Path(tmp) / "replaced.sock"
+            listener = UnixSocketTriggerListener(other_path, lambda _p: None)
+            try:
+                other_path.unlink()
+                replacement = Path(tmp) / "replaced.sock"
+                replacement.write_text("do-not-delete", encoding="utf-8")
+                listener.close()
+                self.assertEqual(replacement.read_text(encoding="utf-8"), "do-not-delete")
+            finally:
+                listener.close()
+
+    def test_rate_limiter_throttles_http_and_tcp_bursts(self):
+        limiter = TokenBucketRateLimiter(rate_per_sec=0.1, burst=2.0)
+        emitted: list[dict] = []
+        stop = threading.Event()
+        call_l = HttpCallPokeListener(
+            ("127.0.0.1", 0),
+            emitted.append,
+            auth_token="rl-tok",
+            rate_limiter=limiter,
+        )
+        t_call = threading.Thread(target=call_l.serve, args=(stop,), daemon=True)
+        t_call.start()
+        url = f"http://127.0.0.1:{call_l.bound_addr[1]}/call"
+        try:
+            for _ in range(2):
+                with urlopen(
+                    Request(url, data=b"{}", headers={"Authorization": "Bearer rl-tok"}, method="POST"),
+                    timeout=3.0,
+                ) as resp:
+                    self.assertEqual(resp.status, 202)
+            with self.assertRaises(HTTPError) as ctx:
+                urlopen(
+                    Request(url, data=b"{}", headers={"Authorization": "Bearer rl-tok"}, method="POST"),
+                    timeout=3.0,
+                )
+            self.assertEqual(ctx.exception.code, 429)
+            ctx.exception.close()
+            self.assertEqual(len(emitted), 2)
+        finally:
+            stop.set()
+            t_call.join(timeout=2)
+
+    def test_device_watcher_establishes_baseline_after_initial_probe_failure(self):
+        stop = threading.Event()
+        emitted: list[dict] = []
+        calls = 0
+        dev_a = {"id": "usb-a", "name": "Dock A", "transport": "usb"}
+        dev_b = {"id": "usb-b", "name": "YubiKey B", "transport": "usb"}
+
+        def flaky_probe() -> dict[str, dict]:
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                raise subprocess.TimeoutExpired(cmd=["system_profiler"], timeout=10)
+            if calls == 2:
+                return {"usb-a": dev_a}
+            if calls == 3:
+                return {"usb-a": dev_a, "usb-b": dev_b}
+            stop.set()
+            return {"usb-b": dev_b}
+
+        run_device_watcher(
+            kind="thunderbolt_usb",
+            probe=flaky_probe,
+            emit=emitted.append,
+            stop=stop,
+            poll_interval=0.01,
+        )
+        # Call 1 failed, Call 2 established baseline (0 events), Call 3 added usb-b, Call 4 removed usb-a.
+        self.assertEqual([(e["event"], e["device"]["id"]) for e in emitted], [
+            ("connected", "usb-b"),
+            ("disconnected", "usb-a"),
+        ])
 
 
 if __name__ == "__main__":

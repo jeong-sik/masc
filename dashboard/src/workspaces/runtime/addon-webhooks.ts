@@ -542,7 +542,7 @@ export function buildSignalBridgeCommand(
       return `${base}\n  --fs-watch ${shellQuote(val || './inbox')}`
     case 'call_poke': {
       const listen = val || '127.0.0.1:9102'
-      return `${base}\n  --http-call-listen ${shellQuote(listen)}\n# 테스트: curl -X POST ${shellQuote(`http://${listen}/call`)} -d 'CallSid=CA01&CallStatus=ringing'`
+      return `MASC_SIGNAL_HTTP_TOKEN='<호출-토큰>' ${base}\n  --http-call-listen ${shellQuote(listen)}\n# 테스트: curl -X POST -H 'Authorization: Bearer <호출-토큰>' ${shellQuote(`http://${listen}/call`)} -d 'CallSid=CA01&CallStatus=ringing'`
     }
   }
 }

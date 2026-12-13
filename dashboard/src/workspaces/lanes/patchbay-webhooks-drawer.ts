@@ -167,8 +167,17 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
     return () => document.removeEventListener('keydown', onKey)
   }, [open, onClose])
 
+  const switchDrawerTab = (nextTab: 'webhooks' | 'signals') => {
+    if (nextTab === drawerTab) return
+    setDrawerTab(nextTab)
+    setCreateManifest('')
+  }
+
   useEffect(() => {
-    if (!open || !createOpen) return
+    if (!open || !createOpen) {
+      setCreateManifest('')
+      return
+    }
     const preferredPkg = drawerTab === 'signals' ? 'signal-triggers' : 'webhook'
     const exactExisting = declarations.find((d) => d.packageId === preferredPkg && d.manifestPath !== null)?.manifestPath ?? null
     if (exactExisting !== null) {
@@ -395,6 +404,7 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
       }
       setCreateOpen(false)
       setCreateId('')
+      setCreateManifest('')
       setCreateError(null)
       onSelectInstallation(id)
       pushShellToast(`새 트리거 설치 "${id}" 를 만들었습니다.`, 'success')
@@ -458,7 +468,7 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
           className="pb-wh-tab"
           data-active=${drawerTab === 'webhooks' ? 'true' : 'false'}
           data-testid="pb-wh-mode-webhooks"
-          onClick=${() => setDrawerTab('webhooks')}
+          onClick=${() => switchDrawerTab('webhooks')}
         >
           <${Webhook} size=${14} aria-hidden="true" />
           <span>HTTP Webhook 프로토콜 (9종) + 즉시 찌르기</span>
@@ -471,7 +481,7 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
           data-active=${drawerTab === 'signals' ? 'true' : 'false'}
           data-testid="pb-wh-mode-signals"
           onClick=${() => {
-            setDrawerTab('signals')
+            switchDrawerTab('signals')
             if (picked !== null && !picked.allowDynamicPorts && firstDynamicDecl !== null) {
               onSelectInstallation(firstDynamicDecl.installationId)
             }
@@ -517,6 +527,7 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
                 data-testid=${`pb-wh-tab-${decl.installationId}`}
                 onClick=${() => {
                   setCreateOpen(false)
+                  setCreateManifest('')
                   onSelectInstallation(decl.installationId)
                 }}
               >
@@ -532,7 +543,12 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
           className="pb-btn pb-btn--sm pb-btn--quiet"
           data-testid="pb-wh-create-open"
           onClick=${() => {
-            setCreateOpen((v) => !v)
+            if (createOpen) {
+              setCreateOpen(false)
+              setCreateManifest('')
+            } else {
+              setCreateOpen(true)
+            }
             setCreateError(null)
           }}
         >
@@ -764,7 +780,7 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
                                   <button
                                     type="button"
                                     className="pb-btn pb-btn--sm pb-btn--quiet"
-                                    onClick=${() => setDrawerTab('webhooks')}
+                                    onClick=${() => switchDrawerTab('webhooks')}
                                   >
                                     ${!picked.operatorAuthority ? 'authority 설정하러 가기 →' : '키/상태 확인하러 가기 →'}
                                   </button>

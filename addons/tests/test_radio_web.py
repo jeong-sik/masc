@@ -1755,6 +1755,11 @@ class MultiChannelWebReceiverTests(unittest.IsolatedAsyncioTestCase):
             title="Midnight Mandu", audio_file="spot_mandu_12345.mp3", now=self.now - 40,
         )
         self.store.start_segment(s_spot["id"], self.now - 40)
+        from models import NewsroomKind, NewsroomStatus
+        self.store.create_newsroom_item(
+            kind=NewsroomKind.SPOT, author="producer", title=s_spot["title"], body=s_spot["text"],
+            status=NewsroomStatus.AIRED, aired_segment_id=s_spot["id"], now=self.now - 40,
+        )
 
         # Queued (unstarted) voice must NOT appear in /scripts yet
         self.store.enqueue_segment(
@@ -1769,6 +1774,9 @@ class MultiChannelWebReceiverTests(unittest.IsolatedAsyncioTestCase):
         d_all = await r_all.json()
         self.assertEqual([x["id"] for x in d_all["items"]], [s_spot["id"], s_panel["id"]])
         self.assertEqual(d_all["items"][0]["kind"], "spot")
+        self.assertTrue(d_all["items"][0]["is_newsroom"])
+        self.assertFalse(d_all["items"][0]["is_standby"])
+        self.assertFalse(d_all["items"][1]["is_newsroom"])
         self.assertTrue(d_all["items"][1]["is_panel"])
         for item in d_all["items"]:
             self.assertNotIn("audio_file", item)

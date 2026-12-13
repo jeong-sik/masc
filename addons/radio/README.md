@@ -374,8 +374,8 @@ authorize a review. No editor name or group membership belongs in station data.
 3. Send prepared introductions with `delivery="scripted"` on `radio_speak`
    or `radio_play` with an intro. For prepared bulletins and promos, the
    `radio_newsroom` submit and resolve actions accept the same setting
-   with `air_now=true` and `consent=true`. A queued item becomes aired at
-   playout. Its original author and speaker cannot review their own item.
+   with `air_now=true` and `consent=true`. A scripted item becomes aired when
+   playout starts. Its original author and speaker cannot review their own item.
    To make review the station default set
    `script_delivery = "scripted"` under `[station]` in `station.toml`.
    Without that setting the default is `ad_lib`. Live improvisation

@@ -9,7 +9,7 @@ import secrets
 from typing import TYPE_CHECKING
 
 from models import (
-    AIR_TICK_SECONDS, NewsroomStatus, PlaybackMode, RequestStatus, SegmentStatus, SignalKind,
+    AIR_TICK_SECONDS, NewsroomKind, NewsroomStatus, PlaybackMode, RequestStatus, SegmentStatus, SignalKind,
     binding_id, identity, plain, spoken, token,
 )
 from patchbay_signal import event_id
@@ -98,7 +98,7 @@ class ScriptDesk:
         row = self._get(script_id)
         if row["revision"] != revision or State(row["state"]) != state:
             raise ValueError("Stale script revision or decision. Read radio_scripts again.")
-        if not self._current(row, now) or self._first(row["programme"]) != script_id:
+        if self._stale_reason(row, json.loads(row["copy_json"]), now) or self._first(row["programme"]) != script_id:
             raise ValueError("Review the first outstanding script of the current programme")
         return row
 
@@ -163,7 +163,13 @@ class ScriptDesk:
         copy = json.loads(row["copy_json"])
         out["track_id"] = copy["track_id"]
         if "newsroom" in copy:
-            out["newsroom_item_id"] = copy["newsroom"]["id"]
+            out["newsroom_item_id"] = copy["newsroom"].get("id")
+            if not out["newsroom_item_id"] and row["voice_segment_id"]:
+                aired = self.db.execute(
+                    "SELECT id FROM newsroom_items WHERE aired_segment_id=?", (row["voice_segment_id"],),
+                ).fetchone()
+                if aired:
+                    out["newsroom_item_id"] = aired["id"]
         out["next_for_review"] = (
             State(row["state"]) == State.REVIEW and self._first(row["programme"]) == row["script_id"]
         )
@@ -247,28 +253,39 @@ class ScriptDesk:
                 result.add(track)
         return result
 
-    def check_newsroom_available(self, item_id: str):
-        pending = self.db.execute(
-            """SELECT 1 FROM radio_scripts s JOIN radio_script_versions v USING(script_id,revision)
+    def _news_reservation(self, item_id: str):
+        return self.db.execute(
+            """SELECT s.* FROM radio_scripts s JOIN radio_script_versions v USING(script_id,revision)
                LEFT JOIN segments seg ON seg.id=s.voice_segment_id
                WHERE (s.state IN (?,?) OR seg.status=?) AND json_extract(v.copy_json, '$.newsroom.id')=?""",
             (State.REVIEW, State.CHANGES, SegmentStatus.QUEUED, item_id),
         ).fetchone()
-        if pending:
+
+    def check_newsroom_available(self, item_id: str):
+        if self._news_reservation(item_id):
             raise ValueError("This newsroom item already has an outstanding script")
 
+    def dismiss_newsroom(self, item_id: str, now: float):
+        # Called in the same transaction as dismissal, also while the station is paused.
+        if row := self._news_reservation(item_id):
+            if row["voice_segment_id"]:
+                self.store.finish_segment(row["voice_segment_id"], SegmentStatus.CANCELLED, now)
+            self._withdraw(row, "newsroom_closed")
+            self._wake_next(row["programme"], now)
+
     def _news_item(self, source: dict) -> dict | None:
+        if "id" not in source:
+            return source
         item = self.store.get_newsroom_item(source["id"])
         if item and item["status"] in (NewsroomStatus.PENDING, NewsroomStatus.APPROVED):
             return item
         return None
 
     def submit_newsroom(self, author: str | None, item: dict, words: str, now: float) -> dict:
-        self.check_newsroom_available(item["id"])
         copy = {
             "text": words, "track_id": None, "listen_for": None, "request_id": None,
             "ask_guest": None, "question": None,
-            "newsroom": {k: item[k] for k in ("id", "title", "kind", "author")},
+            "newsroom": {k: item[k] for k in ("id", "channel", "title", "kind", "author", "priority") if k in item},
         }
         return self.submit(author, item["channel"], copy, None, now)
 
@@ -278,6 +295,10 @@ class ScriptDesk:
         programme, context = self._programme(channel, author, now, "newsroom" in copy)
         script_id = secrets.token_hex(32)
         with self.store.transaction():
+            if (source := copy.get("newsroom")) and "id" in source:
+                if not self._news_item(source):
+                    raise ValueError("This newsroom item is already closed")
+                self.check_newsroom_available(source["id"])
             if copy["request_id"]:
                 self._check_request(copy["request_id"])
                 reserved = self.db.execute(
@@ -437,12 +458,22 @@ class ScriptDesk:
                     continue
                 started = self.store.start_segment(seg["id"], now)
                 if started and "newsroom" in copy:
-                    updated = self.store.update_newsroom_item(
-                        copy["newsroom"]["id"], status=NewsroomStatus.AIRED, handled_by=row["author"],
-                        spoken_text=started["text"], aired_segment_id=started["id"], now=now,
-                    )
-                    if not updated:
-                        raise ValueError("This newsroom item is already closed")
+                    source = copy["newsroom"]
+                    if "id" in source:
+                        updated = self.store.update_newsroom_item(
+                            source["id"], status=NewsroomStatus.AIRED, handled_by=row["author"],
+                            spoken_text=started["text"], aired_segment_id=started["id"], now=now,
+                        )
+                        if not updated:
+                            raise ValueError("This newsroom item is already closed")
+                    else:
+                        # A new prepared bulletin is private until its approved words air.
+                        self.store.create_newsroom_item(
+                            channel=channel, author=source["author"], kind=NewsroomKind(source["kind"]),
+                            title=source["title"], priority=source["priority"], body=started["text"],
+                            spoken_text=started["text"], status=NewsroomStatus.AIRED, handled_by=row["author"],
+                            aired_segment_id=started["id"], now=now,
+                        )
                 elif started and voice:
                     self.air._announce(started, False, guest, copy["question"],
                                        None if row["track_segment_id"] else request, now)
@@ -496,7 +527,8 @@ class ScriptDesk:
                 if not item:
                     raise ValueError("This newsroom item is already closed")
                 result = await self.air.air_newsroom_item(
-                    item=item, actor=row["author"], consent=True, spoken_text=copy["text"],
+                    item=item if "id" in source else None, create_spec=None if "id" in source else source,
+                    actor=row["author"], consent=True, spoken_text=copy["text"],
                     approval=approval, turn=turn, mark_effect=mark_effect,
                 )
         else:

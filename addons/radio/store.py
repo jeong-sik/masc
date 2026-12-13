@@ -2287,21 +2287,25 @@ class RadioStore:
             ).fetchone()
         return int(row["c"]) if row else 0
 
+    def segment_roles(self, ids: list[str]) -> dict[str, str]:
+        """Look up actual roles for a live segment or a whole page of aired scripts."""
+        if not ids:
+            return {}
+        placeholders = ",".join("?" for _ in ids)
+        rows = self.db.execute(
+            f"""SELECT aired_segment_id, 'newsroom' FROM newsroom_items
+                WHERE aired_segment_id IN ({placeholders})
+                UNION ALL
+                SELECT accepted_segment_id, 'standby' FROM standby_offers
+                WHERE accepted_segment_id IN ({placeholders})""",
+            [*ids, *ids],
+        )
+        return dict(rows)
+
     def segment_role(self, segment_id: str) -> str | None:
-        """Authoritative SSOT role lookup for a segment from standby_offers and newsroom_items."""
         if not isinstance(segment_id, str) or not segment_id:
             return None
-        if self.db.execute(
-            "SELECT 1 FROM standby_offers WHERE accepted_segment_id = ? LIMIT 1",
-            (segment_id,),
-        ).fetchone() is not None:
-            return "standby"
-        if self.db.execute(
-            "SELECT 1 FROM newsroom_items WHERE aired_segment_id = ? LIMIT 1",
-            (segment_id,),
-        ).fetchone() is not None:
-            return "newsroom"
-        return None
+        return self.segment_roles([segment_id]).get(segment_id)
 
     # ---- Patchbay Signal Outbox ----
 

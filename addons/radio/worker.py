@@ -1273,12 +1273,17 @@ class RadioWorker:
             new_status = NewsroomStatus(
                 require_enum(args.get("status"), "status", {"approved", "aired", "dismissed"})
             )
+            with self.store.transaction():
+                if new_status == NewsroomStatus.AIRED:
+                    self.air.scripts.check_newsroom_available(item_id)
+                updated = self.store.update_newsroom_item(
+                    item_id, status=new_status, handled_by=actor or "operator", now=now,
+                )
+                if updated is None:
+                    raise Refusal("invalid_state", "Newsroom item was already aired or dismissed")
+                if new_status == NewsroomStatus.DISMISSED:
+                    self.air.scripts.dismiss_newsroom(item_id, now)
             mark_effect()
-            updated = self.store.update_newsroom_item(
-                item_id, status=new_status, handled_by=actor or "operator", now=now,
-            )
-            if updated is None:
-                raise Refusal("invalid_state", "Newsroom item was already aired or dismissed")
             return {"item": updated}
 
         raise Refusal("invalid_action", f"Unsupported newsroom action: {action}")

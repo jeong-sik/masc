@@ -501,6 +501,13 @@
     }
   }
 
+  function speechLabel(seg, hostLabel, spotLabel) {
+    if (seg.kind === "spot") return seg.is_newsroom ? "NEWSROOM SPOT" : spotLabel;
+    if (seg.is_standby) return "STANDBY RELIEF";
+    if (seg.is_newsroom) return "NEWSROOM";
+    return seg.is_panel ? "PANEL" : hostLabel;
+  }
+
   function renderScripts() {
     const list = $("script-log");
     const moreBtn = $("scripts-more");
@@ -534,7 +541,7 @@
 
         const badge = document.createElement("span");
         badge.className = "script-badge";
-        badge.textContent = isSpot ? "CM / SPOT" : (isPanel ? "PANEL" : "DJ");
+        badge.textContent = speechLabel(item, "DJ", "CM / SPOT");
         meta.appendChild(badge);
 
         const speaker = document.createElement("span");
@@ -752,13 +759,11 @@
         local: "MUSIC · LOCAL",
         vault: "MUSIC · VAULT",
       };
-      const voiceLabel = seg.is_standby
-        ? "STANDBY RELIEF"
-        : (seg.is_newsroom ? "NEWSROOM" : (seg.is_panel ? "PANEL" : "HOST"));
+      const speech = speechLabel(seg, "HOST", "SPOT");
       const kindMap = {
-        voice: voiceLabel,
+        voice: speech,
         track: (seg.track && srcLabelMap[seg.track.source]) || "MUSIC",
-        spot: seg.is_newsroom ? "NEWSROOM SPOT" : "SPOT",
+        spot: speech,
       };
       npKindEl.textContent = kindMap[seg.kind] || "LIVE";
       if (npKindEl && npKindEl.classList) {

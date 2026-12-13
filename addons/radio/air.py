@@ -1439,13 +1439,7 @@ class AirEngine:
                 else:
                     created_ask = self._announce(voice_seg, track is not None, clean_guest, clean_prompt,
                                                  request_id, post_ts)
-                # Only reclaim a filler started during this render. The interruption
-                # commits with the intro and song, never on failed or withdrawn work.
-                if turn.fill_id and self.store.mode() == PlaybackMode.LIVE:
-                    current = self.store.current_segment(ch_post.id)
-                    if current and current["id"] == turn.fill_id:
-                        status = SegmentStatus.FINISHED if current["ends_at"] <= post_ts else SegmentStatus.SKIPPED
-                        self.store.finish_segment(turn.fill_id, status, post_ts)
+                self._reclaim_fill(ch_post.id, turn, post_ts)
         except BaseException:
             if audio_file:
                 _safe_unlink(self.store.audio_dir / audio_file)
@@ -1473,6 +1467,15 @@ class AirEngine:
                 "turn_index": created_ask["turn_index"],
             } if created_ask else None,
         }
+
+    def _reclaim_fill(self, channel: str, turn: _Booth, now: float):
+        # The interruption commits with the completed recording. Never cut
+        # another host's song or a fill that preceded this synthesis.
+        if turn.fill_id and self.store.mode() == PlaybackMode.LIVE:
+            current = self.store.current_segment(channel)
+            if current and current["id"] == turn.fill_id:
+                status = SegmentStatus.FINISHED if current["ends_at"] <= now else SegmentStatus.SKIPPED
+                self.store.finish_segment(turn.fill_id, status, now)
 
     def _announce(self, voice_seg: dict, voice_track: bool, clean_guest: str | None,
                   clean_prompt: str | None, request_id: str | None, post_ts: float) -> dict | None:
@@ -1975,6 +1978,8 @@ class AirEngine:
         if speaker in busy_elsewhere:
             raise ValueError(f"'{speaker}' is currently hosting another channel")
 
+        if track_id is not None:
+            self.scripts.check_unreserved(ch_id, track_id, ts)
         words, track, clean_listen_for, previous_id = self._prepare_intro(
             ch_id, text, track_id, listen_for, now=ts,
         )
@@ -2004,6 +2009,10 @@ class AirEngine:
             if latest is None or latest["state"] != StandbyState.OPEN.value or post_ts >= float(latest["expires_at"]):
                 raise ValueError("Standby offer is no longer open (primary host may have returned)")
             with self.store.transaction():
+                if not audio_file:
+                    raise ValueError("Standby speech synthesis failed. The offer remains open.")
+                if track_id:
+                    self.scripts.check_unreserved(ch_id, track_id, post_ts)
                 self._check_intro(ch_id, track, previous_id, now=post_ts)
                 voice_seg = self.store.enqueue_segment(
                     channel=ch_id,
@@ -2103,15 +2112,10 @@ class AirEngine:
             if delivery is None:
                 delivery = st.script_delivery if actor else Delivery.AD_LIB
             if delivery == Delivery.SCRIPTED:
-                with self.store.transaction():
-                    draft_item = item or self.store.create_newsroom_item(
-                        channel=ch.id, kind=kind, author=src["author"], title=src["title"], body=src["body"],
-                        spoken_text=words, priority=int(src.get("priority", 2)), now=ts,
-                    )
-                    draft = self.scripts.submit_newsroom(actor, draft_item, words, ts)
+                draft = self.scripts.submit_newsroom(actor, src, words, ts)
                 if mark_effect:
                     mark_effect()
-                return {**draft, "item": draft_item}
+                return draft
             if item:
                 self.scripts.check_newsroom_available(item["id"])
 
@@ -2131,8 +2135,6 @@ class AirEngine:
                 if not audio_file or turn is None:
                     raise ValueError("The reviewed newsroom recording is unavailable")
                 self._check_turn(ch.id, turn)
-            elif item:
-                self.scripts.check_newsroom_available(item["id"])
             st_post = self.config.station
             ch_post = st_post.channel(ch.id)
             if not ch_post.enabled or self.store.mode() != PlaybackMode.LIVE:
@@ -2140,6 +2142,8 @@ class AirEngine:
             if actor is not None and not st_post.is_newsroom(actor):
                 self._check_host_authority(st_post, ch_post, actor, post_ts)
             with self.store.transaction():
+                if approval is None and item:
+                    self.scripts.check_newsroom_available(item["id"])
                 seg = self.store.enqueue_segment(
                     channel=ch.id,
                     kind=seg_kind,
@@ -2153,6 +2157,7 @@ class AirEngine:
                 )
                 if approval is not None:
                     self.scripts.commit(approval, seg, None, post_ts)
+                    self._reclaim_fill(ch.id, turn, post_ts)
                     updated = item
                 elif create_spec is not None:
                     updated = self.store.create_newsroom_item(

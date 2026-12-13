@@ -295,6 +295,7 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         item_id = initial["item"]["id"]
         resolve = {"action": "resolve", "item_id": item_id, "air_now": True, "consent": True}
         draft = await self.call("producer", "radio_newsroom", **resolve)
+        await self.call("producer", "radio_newsroom", **resolve, rejected=True)
         ref = {"script_id": draft["script_id"], "revision": 1}
         await self.call("producer", "radio_newsroom", **resolve, delivery="ad_lib", rejected=True)
         await self.review("writer", **ref, decision="approve", rejected=True)
@@ -309,6 +310,8 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.voice.calls, [("producer", revised)])
         self.assertEqual(self.store.get_newsroom_item(item_id)["status"], "pending")
         await self.call("producer", "radio_newsroom", **resolve, rejected=True)
+        await self.call("producer", "radio_newsroom", action="resolve", item_id=item_id,
+                        status="aired", rejected=True)
         self.now += 181
         await self.air.tick()
         current = self.air.public_on_air("main")["playing"]
@@ -325,20 +328,63 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         await self.call("writer", "radio_newsroom", **submit, rejected=True)
         self.assertEqual(self.store.pending_newsroom_count("main"), 0)
         self.air.wired_outputs.add("script-writer")
-        first = await self.call("writer", "radio_newsroom", **submit)
+        await self.call("writer", "radio_newsroom", **{**submit, "air_now": False}, rejected=True)
+        item = await self.call("writer", "radio_newsroom", action="submit", channel="main", kind="spot",
+                               title="편성", body="편성표가 바뀝니다.")
+        first = await self.call("writer", "radio_newsroom", action="resolve", item_id=item["item"]["id"],
+                                air_now=True, consent=True, spoken_text=submit["body"])
         ref = {"script_id": first["script_id"], "revision": 1}
         following = await self.draft()
         self.assertIsNone(self.event(following))
+        grant = self.event(ref)
+        self.store.set_mode(PlaybackMode.OFF)
         await self.call("producer", "radio_newsroom", action="resolve", item_id=first["newsroom_item_id"],
                         status="dismissed")
+        await self.call(EDITOR, "radio_scripts", grant=grant, rejected=True)
+        self.assertIsNone(self.event(ref))
+        self.store.set_mode(PlaybackMode.LIVE)
         await self.review(EDITOR, **ref, decision="approve", rejected=True)
-        await self.air.tick()
         self.assertIsNotNone(self.event(following))
         self.assertFalse(self.voice.calls)
         await self.call("host-a", "radio_script_cancel", **following)
         second = await self.call("writer", "radio_newsroom", **submit)
-        await self.review(EDITOR, script_id=second["script_id"], revision=1, decision="approve")
+        self.assertIsNone(second["newsroom_item_id"])
+        briefs = await self.call("guest-c", "radio_newsroom", action="list", status="all")
+        self.assertNotIn(submit["body"], json.dumps(briefs, ensure_ascii=False))
+        approved = await self.review(EDITOR, script_id=second["script_id"], revision=1, decision="approve")
         self.assertEqual(self.air.public_on_air("main")["playing"]["kind"], "spot")
+        item = self.store.get_newsroom_item(approved["newsroom_item_id"])
+        self.assertEqual(item["status"], "aired")
+        self.assertEqual(item["aired_segment_id"], approved["voice_segment_id"])
+
+    async def test_standby_does_not_duplicate_a_reserved_introduction(self):
+        _, _, start, _ = self.air.effective_host(
+            self.cfg_live.station.channel("main"), self.now, self.cfg_live.station.tz())
+        offer = self.store.create_standby_offer(channel="main", primary_host="host-a", slot_start=start,
+                                                relief_host="guest-c", now=self.now, expires_at=self.now + 90)
+        ref = await self.draft()
+        args = dict(offer_id=offer["id"], consent=True, decision="accept", text=WORDS, track_id=self.track["id"])
+        await self.call("guest-c", "radio_standby_reply", **args, rejected=True)
+        self.assertFalse(self.voice.calls)
+        self.assertEqual(self.store.get_standby_offer(offer["id"])["state"], "open")
+        await self.call("host-a", "radio_script_cancel", **ref)
+        await self.call("guest-c", "radio_standby_reply", **args)
+        self.assertEqual(self.store.next_queued()["track_id"], self.track["id"])
+
+    async def test_a_dismissed_queued_bulletin_never_appears_on_air(self):
+        self.enable_newsroom()
+        await self.call("host-a", "radio_play", track_id=self.track["id"])
+        item = await self.call("writer", "radio_newsroom", action="submit", channel="main", kind="bulletin",
+                               title="새 소식", body="잠시 후 만나요.")
+        ref = await self.call("producer", "radio_newsroom", action="resolve", item_id=item["item"]["id"],
+                              air_now=True, consent=True)
+        approved = await self.review(EDITOR, script_id=ref["script_id"], revision=1, decision="approve")
+        self.assertEqual(approved["voice_status"], "queued")
+        await self.call("writer", "radio_newsroom", action="resolve", item_id=item["item"]["id"], status="dismissed")
+        status = await self.call("producer", "radio_scripts", script_id=ref["script_id"])
+        self.assertEqual((status["state"], status["voice_status"]), ("cancelled", "cancelled"))
+        self.assertFalse(self.store.queued_segments())
+        self.assertIsNone(self.store.get_newsroom_item(item["item"]["id"])["aired_segment_id"])
 
     async def test_installation_cable_ids_and_guest_routing(self):
         installer = _load_script("install-radio.py")

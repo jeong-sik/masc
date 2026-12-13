@@ -65,9 +65,14 @@ let decode ~observed_at (input : Wire.rocq_snapshot) =
     when not (List.is_empty results) && List.for_all present [verified_at; coqc; ocaml]
          && String.length inputs_sha256 = 64
          && String.for_all (function '0' .. '9' | 'a' .. 'f' -> true | _ -> false) inputs_sha256 ->
-    (match Time_codec.parse_rfc3339 verified_at with
-     | Ok at when at > 0. && Float.is_integer at && Float.is_finite observed_at && at <= observed_at ->
-       Ok (Verified { verified_at; coqc; ocaml; inputs_sha256; results })
+    (* A v1 report is published at a whole UTC second. Check its actual
+       spelling so subsecond inputs cannot disappear in float conversion. *)
+    (match Time_codec.parse_rfc3339_whole_seconds verified_at with
+     | Ok at when at > 0. && Float.is_finite observed_at && at <= observed_at ->
+       (match Time_codec.rfc3339_of_unix_checked at with
+        | Ok canonical when String.equal verified_at canonical ->
+          Ok (Verified { verified_at; coqc; ocaml; inputs_sha256; results })
+        | Ok _ | Error _ -> invalid "verifiedAt")
      | Ok _ | Error _ -> invalid "verifiedAt")
   | (VERIFIED | UNAVAILABLE | NOT_RUN | STALE), _, _, _, _, _ -> invalid "status"
 ;;

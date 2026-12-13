@@ -109,10 +109,36 @@ let test_external_failure () =
     check bool "do not recover malformed proof evidence" true
       (Result.is_error (Work.decode_verification_specs (reply fields)))
   in
+  let legacy =
+    change "generatedAt" (`String "2026-01-01T00:00:00.125+09:00")
+    |> List.remove_assoc "rocq" in
+  (match Work.decode_verification_specs (reply legacy) with
+   | Ok { rocq = None; external_specs = External_specs { entries = [_]; _ }; _ } -> ()
+   | _ -> fail "a legacy observation keeps offset precision and external entries");
   fail_closed (change "generatedAt" (`String "not-a-time"));
   fail_closed (("rocq", `Null) :: snapshot);
   fail_closed (("entries", `List [`Null]) ::
     List.remove_assoc "entries" (change "rocq" (`Assoc [])))
+;;
+
+let test_observed_before_whole_second () =
+  with_source @@ fun write fetch ->
+  write "proofs/suites.tsv" "proofs/demo\tMascDemo\tDemo.v\tdemo_laws\tlib/demo\t2\n";
+  write "artifacts/rocq/verified.json" report;
+  let snapshot = Yojson.Safe.Util.(fetch () |> member "data" |> member "verificationSpecs"
+                                   |> to_assoc) in
+  let run = List.assoc "rocq" snapshot |> Yojson.Safe.Util.to_assoc in
+  let change key value data = (key, value) :: List.remove_assoc key data in
+  let run = change "verifiedAt" (`String "2026-01-01T00:00:00Z") run in
+  let observe at =
+    let fields = snapshot |> change "rocq" (`Assoc run) |> change "generatedAt" (`String at) in
+    Work.decode_verification_specs (`Assoc ["data", `Assoc ["verificationSpecs", `Assoc fields]])
+  in
+  check bool "fraction before the whole second stays earlier" true
+    (Result.is_error (observe "2025-12-31T23:59:59.999999999Z"));
+  match observe "2026-01-01T09:00:00.000000001+09:00" with
+  | Ok { rocq = Some (R.Verified _); _ } -> ()
+  | _ -> fail "an observation after the whole second is valid"
 ;;
 
 let test_inconsistent () =
@@ -143,6 +169,7 @@ let test_inconsistent () =
   malformed (("status", `String "NOT_RUN") :: verified [good]);
   bad "coqc" (`String (String.make 201 'c'));
   bad "verifiedAt" (`String "2026-01-01T00:00:01Z");
+  bad "verifiedAt" (`String "2026-01-01T00:00:00.000000001Z");
   bad "verifiedAt" (`String "1970-01-01T00:00:00Z");
   bad "verifiedAt" (`String "2025-02-29T00:00:00Z");
   malformed (("status", `String "VERIFIED") :: ("suites", `List [item (`Int 2)]) :: details);
@@ -162,5 +189,6 @@ let () =
   run "tui_graphql_rocq"
     [ "roundtrip", [ test_case "registry, result, drift, read failure" `Quick test_lifecycle
                    ; test_case "separate external data errors" `Quick test_external_failure
+                   ; test_case "observation clock precision" `Quick test_observed_before_whole_second
                    ; test_case "inconsistent verification result" `Quick test_inconsistent ] ]
 ;;

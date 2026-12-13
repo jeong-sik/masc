@@ -3031,7 +3031,7 @@ let decode_verification_specs json =
       Error ("verificationSpecs GraphQL decode failed: " ^ msg)
   in
   let observed updated_at rocq external_specs =
-    let* observed_at = Time_codec.parse_rfc3339 updated_at
+    let* observed_at = Time_codec.parse_rfc3339_whole_seconds updated_at
       |> Result.map_error (fun _ -> "invalid verificationSpecs.generatedAt") in
     let* rocq = match rocq with
       | None -> Ok None

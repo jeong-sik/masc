@@ -56,11 +56,24 @@ on:
 permissions:
   contents: read
 
-# Supersede an older run of the same PR. A PR-stage check has no receipt to
-# protect, so cancelling a stale head is safe and keeps the queue short.
-concurrency:
-  group: pr-type-check-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+# No `concurrency` group: no run of this workflow cancels another.
+#
+# A cancelled run leaves `changes` and `type-check` check runs with a
+# cancelled conclusion on its head, and when one head has several check
+# suites GitHub judges the required checks by the check run in the newest
+# suite, cancelled or not. A restack force-pushes a layer's head and its base
+# within about a second, and GitHub then starts two runs for the same head
+# (both `synchronize`). The per-pull-request group this file had cancelled
+# one of the two; when the cancelled one was the newer suite, the approved
+# pull request stayed BLOCKED ("2 of 2 required status checks are
+# cancelled", task-4888). A group keyed by the head does not help: the two
+# runs share the head, so the group still cancels one, or with
+# `cancel-in-progress: false` cancels the one left pending when a third run
+# of that head arrives.
+#
+# Cost: a push of a new head no longer cancels the run of the previous head,
+# which now runs to the end. Most runs skip `type-check` and end in under a
+# minute; a run that type-checks takes up to about ten minutes of a runner.
 
 jobs:
   changes:

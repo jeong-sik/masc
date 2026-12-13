@@ -32,3 +32,56 @@ supplies a complete window and a count for that window's end. Checking
 the origin of that count, source coverage, sorting timestamps and
 rendering the result are separate from the arithmetic proof. A locally
 consistent series alone cannot certify those inputs.
+
+## Selecting the count at the end of a past window
+
+The server supplies a snapshot head and two lists in reverse journal
+order. The first list spans the changes after the requested range, the
+second the changes in it. Sequence numbers advance once per commit.
+Several commits may leave the same snapshot revision in place.
+
+`Window.end_total` runs the same bounded inverse step on both lists.
+`Window.cut_iff` characterizes success in terms of two adjacent chains,
+a matching anchor and complete coverage. `Window.contiguous` and
+`Window.no_gap` check every sequence position across their join.
+`Window.projected` gives the same history relation that the TUI uses.
+`Window.exact_endpoint` relates the reported total to both the opening
+balance and the later snapshot count.
+
+The proof takes the source checks as inputs. For Keeper reads,
+`Server_memory_balance.keeper` compares the ordinary snapshot's exact
+bytes and revision with the terminal journal row. It compares all
+retained coordinates with the live log and the ordinary formation
+segments named by the live checkpoint. A folded prefix must be entirely
+before the request. Each preceding recorded change must also have
+occurred before it. From the first selected change onward the reader
+checks predecessor digests, revision steps, timestamps and the ordinary
+IDs added or removed. A snapshot adoption in that suffix breaks the
+calculation. A personal-only write can change the digest while leaving
+the ordinary count unchanged. The latest actual rewrite must agree with
+the snapshot's net change in ordinary IDs. A reobservation can change a
+payload on both sides without changing the count. When the original
+start names the canonical empty snapshot, the reversed IDs must return
+to that empty set. Imported or compacted starts cannot certify emptiness
+by revision alone. A live direct write must name the IDs it affects.
+The cold summary must match the last observed cold sequence even when
+the live head has advanced.
+
+An unverified initial set with remaining IDs and several rewrites needs
+a matching first rewrite digest. After two or more later rewrites, the
+reader also reconstructs the last rewrite in the selected window and
+checks its digest. It replays ordinary additions, touches and withdrawals
+in store order. Only those boundary candidates are serialized. If private
+content or missing earlier bodies prevent an exact match, the total
+stays unknown. This does not authenticate each intermediate payload
+against a coordinated alteration of multiple journal entries.
+
+The response exposes a nullable `range.end_total`. Lost detail, missing
+proof, output truncation or no selected changes leaves it null. The
+timeline and the separately named current count still describe what
+was observed. Formation reads use an additional bounded byte budget
+equal to the existing history byte limit and a row budget equal to the
+retained detail limit plus one predecessor. A deployment can therefore
+have a readable timeline without enough evidence for a total. Trust
+still rests on the local writer, the retention summary and content
+digests. A coordinated rewrite of every store is outside this model.

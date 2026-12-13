@@ -465,9 +465,10 @@ let keeper_diff_json ~now ~config ~keeper_id ~range =
   let binding = Keeper_memory_writers.binding ~base_path:config.Workspace.base_path in
   let keepers_dir = binding.keepers_dir in
   let log_path = Librarian_log_store.path_for_keepers_dir ~keepers_dir ~keeper_id in
-  match Cur.read_for_keepers_dir ~keepers_dir ~keeper_id with
+  match Cur.read_with_deferred_snapshot_digest ~keepers_dir ~keeper_id with
   | Error detail -> error_result Env.Store_unavailable ("snapshot read failed: " ^ detail)
-  | Ok snapshot ->
+  | Ok captured ->
+    let snapshot = Option.map fst captured in
     let current = Option.fold ~none:[] ~some:(fun (s : Cur.t) -> s.facts) snapshot in
     let revision = Option.fold ~none:0 ~some:(fun (s : Cur.t) -> s.revision) snapshot in
     let filter, window, lo_time, hi_time, from_rev =
@@ -480,16 +481,22 @@ let keeper_diff_json ~now ~config ~keeper_id ~range =
     let max_bytes = Keeper_memory_os_render.hard_backstop_bytes
         ~maximum_bytes:(Env_config.KeeperMemoryOs.facts_max_bytes ()) in
     match Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-      Librarian_history_window.read ~range:filter ~max_bytes log_path) with
+      let open Result.Syntax in
+      let* history, formation = Librarian_history_window.read_with_formation
+          ~range:filter ~max_bytes log_path in
+      let diff = Diff.project_window ~range:filter ~current ~revision history in
+      let captured = Option.map (fun (s, digest) -> s, (digest () : Agent_core.Checkpoint_objects.digest :> string)) captured in
+      let end_total = Server_memory_balance.keeper ~snapshot:captured
+          ~range:filter ~history ~diff ~formation in
+      Ok (history, diff, end_total)) with
     | Error error -> error_result Env.Store_unavailable
                        ("memory history read failed: " ^ Private_jsonl_scan.error_to_string error)
-    | Ok history ->
+    | Ok (history, diff, end_total) ->
       let to_rev = match range with
         | Range_window _ -> None
         | Range_revs { to_rev = Some rev; _ } -> Some rev
         | Range_revs { to_rev = None; _ } -> Some (List.fold_left (fun hi (c : Librarian_memory_change.t) ->
             max hi c.revision) revision history.changes) in
-      let diff = Diff.project_window ~range:filter ~current ~revision history in
       let visible = Hashtbl.create 64 in
       let remember fact = Hashtbl.replace visible (Types.memory_id fact) () in
       List.iter remember current;
@@ -583,6 +590,9 @@ let keeper_diff_json ~now ~config ~keeper_id ~range =
             ~some:(fun (f : Librarian_archive.folded) -> lo > f.max_revision) history.folded -> 0
         | Revisions (lo, _), (first : Librarian_memory_change.t) :: _ when lo > first.revision -> 0
         | Revisions _, _ -> history.unsequenced_count in
+      let beyond_snapshot = match range with
+        | Range_revs { to_rev = Some upper; _ } -> upper > revision
+        | Range_revs { to_rev = None; _ } | Range_window _ -> false in
       let retention_applies = Option.fold ~none:false ~some:(Librarian_history_window.intersects filter) history.folded in
       let retention = match history.folded with None -> `Null | Some f ->
         `Assoc ["through_seq", `Int f.through_seq; "min_revision", `Int f.min_revision;
@@ -593,6 +603,7 @@ let keeper_diff_json ~now ~config ~keeper_id ~range =
         (`Assoc
            [ "scope", `Assoc [ "kind", `String "keeper"; "keeper", `String keeper_id ]
            ; "range", `Assoc [ "window", Json_util.string_opt_to_json window
+                             ; "end_total", int_opt (if partial || beyond_snapshot then None else end_total)
                              ; "from_rev", int_opt (match from_rev with Some _ -> from_rev | None -> first_rev diff.ticks)
                              ; "to_rev", int_opt (match to_rev with Some _ -> to_rev | None -> first_rev (List.rev diff.ticks))
                              ; "from_unix", Json_util.float_opt_to_json lo_time; "to_unix", Json_util.float_opt_to_json hi_time ]

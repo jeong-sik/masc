@@ -1475,6 +1475,247 @@ let with_clock_store f =
 
 let bad_times = [ 1e18; 253402300800.; -0.5; Float.nan; Float.infinity; Float.neg_infinity ]
 
+let with_balance_store run =
+  let base_path = Filename.temp_dir "memory-balance" "" in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) @@ fun () ->
+  let config = Masc.Workspace.default_config base_path in
+  let memory_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  let place = { memory_dir; turns_dir = Filename.concat base_path "turns" } in
+  Fs_compat.mkdir_p memory_dir;
+  Fs_compat.mkdir_p place.turns_dir;
+  start_turn_log place;
+  let read ?(now = 400.) range =
+    let module Route = Server_dashboard_http_memory_v2 in
+    match Route.diff_json ~now ~config ~scope:(Scope_keeper keeper_id) ~range () with
+    | Error (_, json) -> fail (Yojson.Safe.to_string json)
+    | Ok json -> Yojson.Safe.Util.member "data" json
+  in
+  run place read
+;;
+
+let revisions a b : Server_dashboard_http_memory_v2.diff_range =
+  Range_revs { from_rev = a; to_rev = Some b }
+;;
+
+let check_total name expected data =
+  let open Yojson.Safe.Util in
+  let range = member "range" data in
+  check bool "explicit endpoint status" true (List.mem_assoc "end_total" (to_assoc range));
+  check (option int) name expected (range |> member "end_total" |> to_int_option)
+;;
+
+let test_window_end () =
+  let open Yojson.Safe.Util in
+  with_balance_store @@ fun place read ->
+  let one, r1 = committed (booted place) ~at:201. (remember port) in
+  let two, r2 = committed one ~at:202. (remember owner) in
+  let three, r3 = committed two ~at:203. (remember "the build is ready") in
+  let first_two = revisions r1.revision r2.revision in
+  let data = read first_two in
+  check int "current inventory stays separate" 3
+    (data |> member "counts" |> member "total_facts_now" |> to_int);
+  check_total "undo a later addition" (Some 2) data;
+  check_total "past time window" (Some 2) (read ~now:202.5 (Range_window Window_24h));
+  check_total "current window" (Some 3) (read (revisions r2.revision r3.revision));
+  check_total "no changes" None (read (revisions 0 0));
+  check_total "unobserved endpoint" None (read (revisions r1.revision (r3.revision + 1)));
+  check_total "open upper bound is the observed revision" (Some 3)
+    (read (Range_revs {from_rev = r1.revision; to_rev = None}));
+  let compacted = Result.get_ok (Store.compact_log three ~at:204.) |> fst in
+  check_total "one compaction" (Some 2) (read first_two);
+  let four, _ = committed compacted ~at:205. (remember "the test is green") in
+  let compacted_again, _ = Result.get_ok (Store.compact_log four ~at:206.) in
+  check_total "two linked segments" (Some 2) (read first_two);
+  let dir = Masc.Librarian_formation_archive.directory_for_keepers_dir
+      ~keepers_dir:place.memory_dir ~keeper_id in
+  let names = Sys.readdir dir in
+  check int "two referenced segments" 2 (Array.length names);
+  let module Formation = Masc.Librarian_formation_archive in
+  let head = Option.get (Formation.previous_segment (Store.tail compacted_again)) in
+  let bytes = Array.fold_left (fun n name ->
+      n + String.length (file_bytes (Filename.concat dir name))) 0 names in
+  let bounded max_bytes max_rows =
+    Formation.read_suffix ~log_path:(log_path place) ~predecessor:0 ~max_bytes ~max_rows head
+  in
+  let rows = Result.get_ok (bounded bytes Int.max_int) |> List.length in
+  check bool "exact limits" true (Result.is_ok (bounded bytes rows));
+  check bool "aggregate bytes, not per segment" true (Result.is_error (bounded (bytes - 1) rows));
+  check bool "aggregate rows, not per segment" true (Result.is_error (bounded bytes (rows - 1)));
+  write_file (Filename.concat dir names.(0)) "[]";
+  let missing = read first_two in
+  check_total "broken segment prevents a balance" None missing;
+  check int "the recorded changes remain" 2 (List.length (missing |> member "revisions" |> to_list))
+;;
+
+let test_window_prefix () =
+  with_balance_store @@ fun place read ->
+  let one, _ = committed (booted place) ~at:86700. (remember port) in
+  let two, _ = committed one ~at:50. (remember owner) in
+  let three, _ = committed two ~at:150. (remember "confirmed") in
+  let range : Server_dashboard_http_memory_v2.diff_range = Range_window Window_24h in
+  let data () = read ~now:86500. range in
+  check_total "future change before a selected change" None (data ());
+  let _ = Result.get_ok (Store.compact_log three ~at:160.) in
+  let path = Log_store.archive_path_of_log_path (log_path place) in
+  let rewrite line =
+    let module Change = Masc.Librarian_memory_change in
+    match Change.of_json (Yojson.Safe.from_string line) with
+    | Ok c when c.seq = 1 -> Change.to_json { c with at = 40. } |> Yojson.Safe.to_string
+    | Ok _ | Error _ -> line
+  in
+  let lines = In_channel.with_open_bin path In_channel.input_lines in
+  write_file path (String.concat "\n" (List.map rewrite lines) ^ "\n");
+  let revised = data () in
+  let open Yojson.Safe.Util in
+  check string "diff still contains a contiguous sequence" "complete"
+    (revised |> member "coverage" |> member "status" |> to_string);
+  check_total "the selected segment contradicts the archive prefix" None revised
+;;
+
+let test_window_inconsistent_effects () =
+  with_balance_store @@ fun place read ->
+  let one, r1 = committed (booted place) ~at:201. (remember port) in
+  let two, r2 = committed one ~at:202. (remember owner) in
+  let prefix = file_bytes (log_path place) in
+  let start = List.hd (String.split_on_char '\n' prefix) in
+  let range = revisions r1.revision r1.revision in
+  let check_missing label entries =
+    let rows = List.map (fun c -> encoded (Log.Committed c)) entries in
+    write_file (log_path place) (String.concat "\n" (start :: rows) ^ "\n");
+    check_total label None (read range);
+    write_file (log_path place) prefix
+  in
+  let lost = { r2 with effects = { r2.effects with added = [] } } in
+  check_missing "latest addition missing from effects" [r1; lost];
+  let touched = { lost with effects = {lost.effects with touched = [Types.memory_id (List.hd r1.effects.added)]} } in
+  check_missing "a touch cannot replace a new snapshot ID" [r1; touched];
+  let _, r3 = committed two ~at:203. (remember "third") in
+  check_missing "intermediate addition after known empty start" [r1; touched; r3]
+;;
+
+let test_answer_window_effects compact () =
+  with_balance_store @@ fun place read ->
+  let one, r1 = committed (booted place) ~at:201. (remember port) in
+  let one = if compact then Result.get_ok (Store.compact_log one ~at:201.5) |> fst else one in
+  let prefix = file_bytes (log_path place) in
+  let plan =
+    answer_plan one ~at:202. ~working_state:Keep
+      [Add {claim = owner; category = Types.Fact; basis = Types.Observed Types.Transcript;
+            from_units = ["u1"]}]
+  in
+  let two, r2 = read_committed one ~at:202. plan in
+  let range = revisions r1.revision r1.revision in
+  check_total "verified answer" (Some 1) (read range);
+  let touched = [Types.memory_id (List.hd r1.effects.added)] in
+  let changed = { r2 with effects = {Effects.empty with touched} } in
+  let original = file_bytes (log_path place) in
+  let alter later =
+    let rows = List.map (fun row -> encoded (Log.Committed row) ^ "\n") (changed :: later) in
+    write_file (log_path place) (prefix ^ String.concat "" rows)
+  in
+  alter [];
+  check_total "answer contradicts the last snapshot change" None (read range);
+  write_file (log_path place) original;
+  let _, r3 = committed two ~at:203. (remember "third") in
+  check_total "earlier stock survives two later writes" (Some 1) (read range);
+  alter [r3];
+  check_total "an empty origin cannot contain a leftover ID" None (read range);
+  check_total "a wrong middle change cannot validate the whole range" None
+    (read (revisions r1.revision r3.revision))
+;;
+
+let test_imported_window () =
+  with_balance_store @@ fun place read ->
+  let imported = with_clock_store (fun scratch ->
+      let _, _ = committed (booted scratch) ~at:151. (remember "imported") in
+      file_bytes (snapshot_path scratch)) in
+  write_file (snapshot_path place) imported;
+  let one, r1 = committed (booted place) ~at:201. (remember port) in
+  let two, r2 = committed one ~at:202. (remember owner) in
+  let _, r3 = committed two ~at:203. (remember "third") in
+  check_total "the reconstructed prior includes the imported fact" (Some 2)
+    (read (revisions r1.revision r1.revision));
+  check_total "latest view after import" (Some 4) (read (revisions r2.revision r3.revision))
+;;
+
+let test_window_footer () =
+  with_balance_store @@ fun place read ->
+  let one, r1 = committed (booted place) ~at:201. (remember port) in
+  let two, r2 = committed one ~at:202. (remember owner) in
+  let range = revisions r1.revision r2.revision in
+  let live = file_bytes (log_path place) in
+  let compacted = Result.get_ok (Store.compact_log two ~at:203.) |> fst in
+  let checkpoint = file_bytes (log_path place) in
+  let path = Log_store.archive_path_of_log_path (log_path place) in
+  let lines = In_channel.with_open_bin path In_channel.input_lines in
+  let rec extend = function
+    | `List [`String "librarian.coverage.v1" as kind; n; m; time; bad; damage; conflicts; `Int seq; folded] ->
+      `List [kind; n; m; time; bad; damage; conflicts; `Int (seq + 3); folded]
+    | `List [`String "librarian.coverage.v2" as kind; since; n; digest; base] ->
+      `List [kind; since; n; digest; extend base]
+    | _ -> fail "missing coverage"
+  in
+  let footer = List.hd (List.rev lines) in
+  let prefix = List.rev (List.tl (List.rev lines)) in
+  let rewrite rows = write_file path (String.concat "\n" rows ^ "\n") in
+  rewrite (prefix @ [Yojson.Safe.to_string (extend (Yojson.Safe.from_string footer))]);
+  let partial label =
+    let open Yojson.Safe.Util in
+    let response = read range in
+    check_total label None response;
+    check string "limited coverage" "partial"
+      (response |> member "coverage" |> member "status" |> to_string);
+    check int "both additions remain alongside the checkpoint" 2
+      (response |> member "revisions" |> to_list
+       |> List.fold_left (fun n row -> n + (row |> member "added" |> to_int)) 0)
+  in
+  partial "unwitnessed archive head";
+  rewrite (footer :: lines);
+  partial "two coverage rows";
+  rewrite lines;
+  check_total "one matching footer" (Some 2) (read range);
+  write_file (log_path place) live;
+  check_total "archive published before live rename" (Some 2) (read range);
+  write_file (log_path place) checkpoint;
+  let _ = committed compacted ~at:204. (remember "further change") in
+  check_total "live can be ahead of cold" (Some 2) (read range)
+;;
+
+let test_window_undo_removal () =
+  with_balance_store @@ fun place read ->
+  let one, r1 = committed (booted place) ~at:201. (remember port) in
+  let id = Types.memory_id (List.hd (Store.memory one).facts) in
+  let _, r2 = committed one ~at:202. (Direct.Retract {id; reason = "no longer active"}) in
+  check_total "add back a later withdrawal" (Some 1) (read (revisions r1.revision r1.revision));
+  check_total "confirmed empty balance" (Some 0) (read (revisions r2.revision r2.revision))
+;;
+
+let test_window_rejects_mismatch () =
+  with_balance_store @@ fun place read ->
+  let one, r1 = committed (booted place) ~at:201. (remember port) in
+  let _, r2 = committed one ~at:202. (remember owner) in
+  let range = revisions r1.revision r2.revision in
+  let snap = file_bytes (snapshot_path place) and log = file_bytes (log_path place) in
+  write_file (snapshot_path place) (" " ^ snap);
+  check_total "matching revision with different bytes" None (read range);
+  write_file (snapshot_path place) snap;
+  let start = List.hd (String.split_on_char '\n' log) in
+  let replace (entry : Log.commit) =
+    write_file (log_path place)
+      (String.concat "\n" [start; encoded (Committed r1); encoded (Committed entry); ""])
+  in
+  replace {r2 with seq = 3};
+  check_total "later gap" None (read (revisions r1.revision r1.revision));
+  replace {r2 with basis = r1.basis};
+  check_total "unlinked predecessor" None (read range);
+  replace {r2 with at = 200.};
+  check_total "reversed clock" None (read range);
+  write_file (log_path place) log;
+  check_total "restored evidence" (Some 2) (read range);
+  let _ = Result.get_ok (adopt ~at:203. place (digest_of_file (snapshot_path place))) in
+  check_total "an adoption is not a witnessed delta" None (read range)
+;;
+
 let test_start_time () =
   with_clock_store @@ fun place ->
   let denied at =
@@ -1830,6 +2071,17 @@ let () =
         ; test_case "a line that does not make its snapshot" `Quick
             test_a_line_that_does_not_make_its_snapshot
         ; test_case "files that cannot be read" `Quick test_files_that_cannot_be_read
+        ] )
+    ; ( "window"
+      , [ test_case "recorded endpoint across compaction" `Quick test_window_end
+        ; test_case "prefix timestamps before the selected range" `Quick test_window_prefix
+        ; test_case "snapshot disagrees with effects" `Quick test_window_inconsistent_effects
+        ; test_case "answer effects need independent evidence" `Quick (test_answer_window_effects false)
+        ; test_case "same evidence after compaction" `Quick (test_answer_window_effects true)
+        ; test_case "an imported initial snapshot" `Quick test_imported_window
+        ; test_case "archive footer is part of the evidence" `Quick test_window_footer
+        ; test_case "past withdrawals and an empty count" `Quick test_window_undo_removal
+        ; test_case "inconsistent snapshot or successor" `Quick test_window_rejects_mismatch
         ] )
     ; ( "adopt"
       , [ test_case "a diverged snapshot" `Quick test_adopt_a_diverged_snapshot

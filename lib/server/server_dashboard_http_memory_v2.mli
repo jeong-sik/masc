@@ -62,7 +62,9 @@ val diff_json :
     diff reports [observed_rev], the latest ledger revision at its read
     snapshot, independent of the requested range. A revision can carry
     a public [replacement] when its recorded edge and both endpoint
-    claims are visible at that snapshot. *)
+    claims are visible at that snapshot. The Keeper [range.end_total] counts
+    ordinary facts at the end of the requested window. It is null without
+    complete history linked to the captured snapshot. *)
 
 val add_routes : Http_server_eio.Router.t -> Http_server_eio.Router.t
 (** Register [/api/v1/memory/world] and [/api/v1/memory/diff]. *)

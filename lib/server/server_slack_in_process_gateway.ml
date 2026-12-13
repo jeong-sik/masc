@@ -2493,7 +2493,7 @@ let start_supervisor_for_host (host : host_runtime) =
     shared_app_token;
   List.iter (start_supervised_keeper_gateway sup) keeper_apps
 
-let set_enabled ?commit_order ~enabled =
+let set_enabled ?commit_order ~enabled () =
   Eio_context.run_on_owner_domain (fun () ->
     with_lifecycle_lock (fun () ->
       let superseded =

@@ -1560,7 +1560,7 @@ let handle_gate_connector_slack_enabled state request reqd =
                (* Runs outside [Runtime.with_config_lock] to preserve lock
                   ordering while still serialized under
                   [with_slack_apps_crud_lock] and fenced by [commit_order]. *)
-               (match Server_slack_in_process_gateway.set_enabled ~commit_order ~enabled with
+               (match Server_slack_in_process_gateway.set_enabled ~commit_order ~enabled () with
                 | Ok () ->
                   ( `OK
                   , `Assoc

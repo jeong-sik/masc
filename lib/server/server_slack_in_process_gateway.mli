@@ -230,6 +230,7 @@ val reconcile_rows_remain_keeper_apps : state:Mcp_server.server_state -> unit
 val set_enabled :
   ?commit_order:Runtime.config_commit_order ->
   enabled:bool ->
+  unit ->
   (unit, string) result
 (** In-process hot-enable / hot-disable for the Slack connector without
     restarting the server. Runs on the owner domain and serializes concurrent

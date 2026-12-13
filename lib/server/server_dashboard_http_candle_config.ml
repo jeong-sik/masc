@@ -3046,7 +3046,7 @@ let sync_runtime_connector_hot_reload ~base_path ~actor ~ops ~commit_order commi
           | Field_resolution.Present true | Field_resolution.Missing -> true
           | Field_resolution.Type_mismatch _ -> false
         in
-        Server_slack_in_process_gateway.set_enabled ~commit_order ~enabled)
+        Server_slack_in_process_gateway.set_enabled ~commit_order ~enabled ())
       else Ok ())
 ;;
 

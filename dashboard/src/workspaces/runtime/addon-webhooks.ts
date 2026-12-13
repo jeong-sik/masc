@@ -381,12 +381,18 @@ export type SignalTriggerKind =
   | 'net_presence'
   | 'call_poke'
   | 'cron_pulse'
+  | 'git_watch'
+  | 'stdin_pipe'
+  | 'http_poll'
+  | 'process_watch'
+  | 'power_battery'
 
 export type SignalTriggerCategory =
   | '소켓/네트워크'
   | '실시간 스트림/IoT'
   | '오디오/MIDI'
   | '하드웨어/OS'
+  | '개발/시스템'
   | '호출/타이머'
 
 export const SIGNAL_TRIGGER_CATEGORIES: readonly SignalTriggerCategory[] = [
@@ -394,6 +400,7 @@ export const SIGNAL_TRIGGER_CATEGORIES: readonly SignalTriggerCategory[] = [
   '실시간 스트림/IoT',
   '오디오/MIDI',
   '하드웨어/OS',
+  '개발/시스템',
   '호출/타이머',
 ]
 
@@ -615,6 +622,66 @@ export const SIGNAL_TRIGGER_TRANSPORTS: readonly SignalTriggerTransportInfo[] = 
     defaultArgLabel: '5필드 크론 또는 간격(초)',
     defaultArgValue: '*/5 * * * *',
   },
+  {
+    id: 'git_watch',
+    label: '로컬 Git 커밋 · 브랜치 · 태그 감시',
+    shortLabel: 'Git 감시',
+    category: '개발/시스템',
+    defaultBindingId: 'git-watch',
+    defaultPort: 'git_watch',
+    summary: '외부 웹훅·터널 없이 로컬 Git 저장소의 새 커밋·브랜치 전환·태그 생성을 감지해 Keeper를 즉시 깨웁니다.',
+    examples: ['git commit', '브랜치 전환', '릴리즈 태그', '로컬 자동 리뷰'],
+    defaultArgLabel: '로컬 Git 저장소 경로',
+    defaultArgValue: '.',
+  },
+  {
+    id: 'stdin_pipe',
+    label: '로그 스트림 · 파이프 패턴 매칭',
+    shortLabel: '로그/파이프',
+    category: '개발/시스템',
+    defaultBindingId: 'stdin-pipe',
+    defaultPort: 'stdin_pipe',
+    summary: 'tail -f·빌드 로그·임의 명령 출력을 파이프로 연결해 지정 정규식(ERROR|FATAL 등)이 뜰 때마다 깨웁니다.',
+    examples: ['tail -f app.log', 'ERROR|FATAL', '서버 장애 감지', 'stdout 파이프'],
+    defaultArgLabel: '감지할 정규식 패턴',
+    defaultArgValue: 'ERROR|FATAL',
+  },
+  {
+    id: 'http_poll',
+    label: '웹 · API · RSS 변경 / 다운 감지',
+    shortLabel: 'HTTP 감시',
+    category: '개발/시스템',
+    defaultBindingId: 'http-poll',
+    defaultPort: 'http_poll',
+    summary: '지정한 HTTP/HTTPS URL의 상태 코드 변화(다운/복구)나 본문 SHA-256 변경(RSS·API 업데이트)을 감지합니다.',
+    examples: ['헬스체크 다운', 'RSS/Atom 피드', 'JSON API 변경', '배포 완료 확인'],
+    defaultArgLabel: '감시할 HTTP/HTTPS URL',
+    defaultArgValue: 'https://status.example.com/health',
+  },
+  {
+    id: 'process_watch',
+    label: '빌드 · 프로세스 시작 / 종료 감지',
+    shortLabel: '프로세스',
+    category: '개발/시스템',
+    defaultBindingId: 'process-watch',
+    defaultPort: 'process_watch',
+    summary: 'dune·pytest·docker·xcodebuild·ffmpeg 같은 긴 작업 프로세스가 시작되거나 끝나는 순간 Keeper를 깨웁니다.',
+    examples: ['dune build 완료', 'docker/pytest', 'ffmpeg 인코딩', '장기 배치 종료'],
+    defaultArgLabel: '감시할 프로세스 이름',
+    defaultArgValue: 'dune',
+  },
+  {
+    id: 'power_battery',
+    label: '전원 AC · 배터리 임계치 감지',
+    shortLabel: '전원/배터리',
+    category: '개발/시스템',
+    defaultBindingId: 'power-battery',
+    defaultPort: 'power_battery',
+    summary: '노트북 전원 어댑터 연결·해제 또는 배터리가 지정 퍼센트 이하로 내려갈 때 Patchbay를 깨웁니다.',
+    examples: ['충전기 연결/해제', '배터리 20% 이하', 'macOS pmset', 'Linux power_supply'],
+    defaultArgLabel: '저전력 알림 기준(%)',
+    defaultArgValue: '20',
+  },
 ]
 
 const SIGNAL_TRANSPORT_BY_PORT: ReadonlyMap<string, SignalTriggerTransportInfo> = new Map(
@@ -762,7 +829,122 @@ export function buildSignalBridgeCommand(
       }
       return `${base}\n  --cron '*/5 * * * *'`
     }
+    case 'git_watch': {
+      const hubBase = `MASC_WEBHOOK_SECRET=${secretQuoted} python3 addons/signal-triggers/hub.py \\\n  --url ${shellQuote(endpointUrl)} \\\n  --protocol ${bridgeProto} \\`
+      return `${hubBase}\n  --git-watch=${shellQuote(val || '.')}`
+    }
+    case 'stdin_pipe': {
+      const hubBase = `MASC_WEBHOOK_SECRET=${secretQuoted} python3 addons/signal-triggers/hub.py \\\n  --url ${shellQuote(endpointUrl)} \\\n  --protocol ${bridgeProto} \\`
+      return `tail -f ./app.log | ${hubBase}\n  --stdin-pattern=${shellQuote(val || 'ERROR|FATAL')}`
+    }
+    case 'http_poll': {
+      const hubBase = `MASC_WEBHOOK_SECRET=${secretQuoted} python3 addons/signal-triggers/hub.py \\\n  --url ${shellQuote(endpointUrl)} \\\n  --protocol ${bridgeProto} \\`
+      return `${hubBase}\n  --http-poll=${shellQuote(val || 'https://status.example.com/health')}`
+    }
+    case 'process_watch': {
+      const hubBase = `MASC_WEBHOOK_SECRET=${secretQuoted} python3 addons/signal-triggers/hub.py \\\n  --url ${shellQuote(endpointUrl)} \\\n  --protocol ${bridgeProto} \\`
+      return `${hubBase}\n  --process-watch=${shellQuote(val || 'dune')}`
+    }
+    case 'power_battery': {
+      const hubBase = `MASC_WEBHOOK_SECRET=${secretQuoted} python3 addons/signal-triggers/hub.py \\\n  --url ${shellQuote(endpointUrl)} \\\n  --protocol ${bridgeProto} \\`
+      const pctNum = Number(val)
+      const pct = /^\d+$/.test(val) && Number.isSafeInteger(pctNum) && pctNum >= 1 && pctNum <= 99 ? val : '20'
+      return `${hubBase}\n  --power-watch --battery-below ${pct}`
+    }
   }
+}
+
+export interface SignalHubBundleRoute {
+  readonly id: string
+  readonly kind: SignalTriggerKind
+  readonly endpointUrl: string
+  readonly protocol: WebhookProtocol
+  readonly arg: string
+}
+
+function makeUniqueEnvName(prefix: string, rawId: string, taken: Set<string>): string {
+  const stem = rawId.toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'ROUTE'
+  const base = `${prefix}_${/^[0-9]/.test(stem) ? `R_${stem}` : stem}`
+  let name = base
+  let n = 2
+  while (taken.has(name)) {
+    name = `${base}_${n}`
+    n += 1
+  }
+  taken.add(name)
+  return name
+}
+
+function makeUniqueRouteId(rawId: string, taken: Set<string>): string {
+  const base =
+    sanitizeShellArg(rawId)
+      .replace(/[^A-Za-z0-9._-]+/g, '-')
+      .replace(/^-+|-+$/g, '') || 'route'
+  let id = base
+  let n = 2
+  while (taken.has(id)) {
+    id = `${base}-${n}`
+    n += 1
+  }
+  taken.add(id)
+  return id
+}
+
+/**
+ * Build a single-process `hub.py --config -` command that launches multiple
+ * bound Signal Triggers concurrently while keeping every signing secret out
+ * of the JSON manifest (referenced strictly via environment variable names).
+ */
+export function buildSignalHubBundleCommand(routes: readonly SignalHubBundleRoute[]): string {
+  const usable = routes.filter((r) => r.kind !== 'stdin_pipe')
+  const skippedStdin = routes.length - usable.length
+  if (usable.length === 0) {
+    return skippedStdin > 0
+      ? '# stdin_pipe 는 파이프 입력 전용이라 개별 실행 명령을 사용해 주세요.'
+      : '# 연결된 시그널 트리거가 없습니다.'
+  }
+  const takenIds = new Set<string>()
+  const takenEnv = new Set<string>()
+  const envExports: string[] = []
+  const jsonRoutes = usable.map((route) => {
+    const safeId = makeUniqueRouteId(route.id, takenIds)
+    const secretEnv = makeUniqueEnvName('MASC_SECRET', safeId, takenEnv)
+    envExports.push(`${secretEnv}=${shellQuote(`<${safeId}-저장한-키>`)}`)
+    const needsInboundToken = route.kind === 'websocket' || route.kind === 'call_poke'
+    const inboundTokenEnv = needsInboundToken
+      ? makeUniqueEnvName('MASC_TOKEN', safeId, takenEnv)
+      : null
+    if (inboundTokenEnv !== null) {
+      envExports.push(`${inboundTokenEnv}=${shellQuote(`<${safeId}-로컬-토큰>`)}`)
+    }
+    const bridgeProto = WEBHOOK_PROTOCOL_INFO[route.protocol].inboundSupported ? route.protocol : 'masc_v1'
+    return {
+      id: safeId,
+      kind: route.kind,
+      url: sanitizeShellArg(route.endpointUrl),
+      protocol: bridgeProto,
+      secret_env: secretEnv,
+      ...(inboundTokenEnv !== null ? { inbound_token_env: inboundTokenEnv } : {}),
+      arg: sanitizeShellArg(route.arg),
+    }
+  })
+
+  const payloadJson = JSON.stringify({ routes: jsonRoutes }, null, 2)
+  let delimiter = 'MASC_HUB_JSON'
+  while (payloadJson.includes(delimiter)) {
+    delimiter = `${delimiter}_EOF`
+  }
+  const lines: string[] = []
+  if (skippedStdin > 0) {
+    lines.push('# 참고: stdin_pipe 는 파이프 입력 전용이라 묶음 실행에서 제외됐습니다 (개별 명령 사용).')
+  }
+  lines.push(
+    ...envExports.map((line) => `${line} \\`),
+    `python3 addons/signal-triggers/hub.py --config - <<'${delimiter}'`,
+    payloadJson,
+    delimiter,
+  )
+  return lines.join('\n')
 }
 
 function expectBooleanField(record: Record<string, unknown>, field: string, context: string): boolean {

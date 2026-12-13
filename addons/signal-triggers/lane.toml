@@ -57,6 +57,21 @@ all_lanes = true
 [world.outputs.cron_pulse]
 all_lanes = true
 
+[world.outputs.git_watch]
+all_lanes = true
+
+[world.outputs.stdin_pipe]
+all_lanes = true
+
+[world.outputs.http_poll]
+all_lanes = true
+
+[world.outputs.process_watch]
+all_lanes = true
+
+[world.outputs.power_battery]
+all_lanes = true
+
 [world.actions]
 tool = "send"
 
@@ -64,5 +79,5 @@ tool = "send"
 max_reply_bytes = 262144
 
 [interface]
-presentation = '''{"description":"Multi-protocol signal triggers (UDP/WoL, OSC, TCP, Unix Socket, Port Knock, WebSocket, MQTT, SSE, Audio Hz/DTMF/Peak, MIDI, Serial/UART, Bluetooth, Thunderbolt/USB, Filesystem, Network/Wi-Fi, Cron/Pulse, Call/Poke) wired into Patchbay via signed host ingress."}'''
+presentation = '''{"description":"Multi-protocol signal triggers (22 transports: UDP/WoL, OSC, TCP, Unix Socket, Port Knock, WebSocket, MQTT, SSE, Audio Hz/DTMF/Peak, MIDI, Serial/UART, Bluetooth, Thunderbolt/USB, Filesystem, Network/Wi-Fi, Cron/Pulse, Call/Poke, Git Watch, Stdin Log Pipe, HTTP Poll, Process Watch, Power/Battery) wired into Patchbay via signed host ingress."}'''
 binding_schema = '''{"type":"object","additionalProperties":false,"required":["sources"],"properties":{"sources":{"type":"array","maxItems":0,"items":{"type":"object","properties":{},"additionalProperties":false}}}}'''

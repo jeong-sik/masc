@@ -2296,16 +2296,26 @@
 .pb-cable-core {
   fill: none;
   stroke: var(--cord-color);
-  stroke-width: 3.1;
+  stroke-width: 3.3;
   stroke-linecap: round;
   pointer-events: none;
   transition: stroke-width 120ms ease, opacity 120ms ease;
 }
 
+.pb-cable-sheen {
+  fill: none;
+  stroke: #ffffff;
+  stroke-width: 0.95;
+  stroke-linecap: round;
+  opacity: 0.34;
+  pointer-events: none;
+  transition: opacity 120ms ease;
+}
+
 .pb-cable-flow {
   fill: none;
   stroke: var(--pb-flow-ink);
-  stroke-width: 1.75;
+  stroke-width: 1.85;
   stroke-linecap: round;
   stroke-dasharray: 10 22;
   pointer-events: none;
@@ -2317,29 +2327,52 @@
   to { stroke-dashoffset: 0; }
 }
 
-/* State 2: `warm` (통과 이력) — crisp static colored curve, ZERO moving beads */
+/* State 2: `warm` (통과 이력) — crisp luminous static curve with subtle specular sheen */
+.pb-cable--warm .pb-cable-glow {
+  stroke-width: 7.5;
+  opacity: 0.2;
+}
+
 .pb-cable--warm .pb-cable-core {
-  stroke-width: 2.55;
-  opacity: 0.88;
+  stroke-width: 2.85;
+  opacity: 0.94;
+}
+
+.pb-cable--warm .pb-cable-sheen {
+  opacity: 0.28;
 }
 
 .pb-cable--warm .pb-cable-shadow {
-  stroke-width: 4;
-  opacity: 0.7;
+  stroke-width: 4.5;
+  opacity: 0.72;
 }
 
-/* State 3: `standby` (첫 신호 대기) — calm thin neutral-tinted curve */
+/* State 3: `standby` (첫 신호 대기) — unmistakably visible calm silicone curve */
+.pb-cable--standby .pb-cable-glow {
+  stroke-width: 6.5;
+  opacity: 0.14;
+}
+
 .pb-cable--standby .pb-cable-core {
-  stroke-width: 1.9;
-  opacity: 0.38;
+  stroke-width: 2.35;
+  opacity: 0.74;
+}
+
+.pb-cable--standby .pb-cable-sheen {
+  opacity: 0.2;
 }
 
 .pb-cable--standby .pb-cable-shadow {
-  opacity: 0.25;
+  stroke-width: 4;
+  opacity: 0.45;
 }
 
 .pb-cable--standby .pb-plug-dot {
-  opacity: 0.45;
+  opacity: 0.88;
+}
+
+.pb-cable--standby .pb-plug-ring {
+  opacity: 0.48;
 }
 
 /* `silent` (울리지 않음): the server says nothing rings the sending jack, so the cord is drawn broken. */
@@ -2410,13 +2443,25 @@
 
 .pb-cable--dimmed { opacity: 0.12; }
 
+.pb-plug-ring {
+  fill: none;
+  stroke: var(--cord-color);
+  stroke-width: 1.35;
+  opacity: 0.65;
+  pointer-events: none;
+}
+
 .pb-plug-dot {
   fill: var(--cord-color);
+  stroke: var(--pb-chassis-bg);
+  stroke-width: 1.1;
   pointer-events: none;
 }
 
 .pb-cable--closed .pb-plug-dot { fill: var(--pb-closed); }
+.pb-cable--closed .pb-plug-ring { stroke: var(--pb-closed); opacity: 0.35; }
 .pb-cable--state-stalled .pb-plug-dot { fill: var(--pb-ochre); }
+.pb-cable--state-stalled .pb-plug-ring { stroke: var(--pb-ochre); }
 
 .pb-comet-tail {
   fill: var(--pb-bead-fill);
@@ -2452,9 +2497,9 @@
   fill: var(--cord-color);
 }
 
-.pb-dir-arrow--warm polygon { opacity: 0.9; }
-.pb-dir-arrow--standby polygon { opacity: 0.44; }
-.pb-dir-arrow--silent polygon { opacity: 0.4; }
+.pb-dir-arrow--warm polygon { opacity: 0.95; }
+.pb-dir-arrow--standby polygon { opacity: 0.82; }
+.pb-dir-arrow--silent polygon { opacity: 0.48; }
 
 .pb-stop-mark circle {
   fill: var(--pb-chassis-bg);
@@ -2738,7 +2783,8 @@
   .pb-bead,
   .pb-bead-halo,
   .pb-comet-tail,
-  .pb-cable-flow {
+  .pb-cable-flow,
+  .pb-wiz-wire-flow {
     display: none;
   }
   .pb-root [data-walkthrough-target="true"] {
@@ -3452,21 +3498,133 @@
 }
 .pb-wiz-route-preview {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
+  flex-direction: column;
   gap: var(--sp-1);
-  padding: var(--sp-1) var(--sp-2);
+  padding: var(--sp-2);
   border-radius: var(--radius-sm);
-  border: 1px solid color-mix(in srgb, var(--pb-blue) 35%, var(--line-2));
-  background: color-mix(in srgb, var(--pb-blue) 7%, var(--bg-1));
+  border: 1px solid color-mix(in srgb, var(--pb-blue) 32%, var(--line-2));
+  background: color-mix(in srgb, var(--pb-blue) 6%, var(--bg-1));
   font-size: var(--fs-11);
   color: var(--fg-1);
 }
-.pb-wiz-route-preview strong {
+.pb-wiz-route-preview[data-direction="outbound"] {
+  border-color: color-mix(in srgb, var(--pb-orange) 36%, var(--line-2));
+  background: color-mix(in srgb, var(--pb-orange) 6%, var(--bg-1));
+}
+.pb-wiz-wire-stage {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(7rem, 11rem) minmax(0, 1fr);
+  align-items: center;
+  gap: var(--sp-1);
+}
+.pb-wiz-wire-node {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-0);
+  padding: var(--sp-1) var(--sp-2);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-2);
+  background: var(--bg-2);
+  min-width: 0;
+}
+.pb-wiz-wire-node strong {
+  font-size: var(--fs-12);
+  font-weight: 600;
+  color: var(--fg-1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pb-wiz-wire-node code {
+  font-size: var(--fs-11);
+  color: var(--fg-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pb-wiz-wire-svg {
+  width: 100%;
+  height: 2.25rem;
+  display: block;
+  overflow: visible;
+}
+.pb-wiz-wire-shadow {
+  fill: none;
+  stroke: var(--pb-shadow-cord);
+  stroke-width: 5;
+  stroke-linecap: round;
+  transform: translateY(1.5px);
+  opacity: 0.7;
+}
+.pb-wiz-wire-glow {
+  fill: none;
+  stroke: var(--wiz-wire-color, var(--pb-blue));
+  stroke-width: 9;
+  stroke-linecap: round;
+  opacity: 0.24;
+  transition: opacity 160ms ease, stroke-width 160ms ease;
+}
+.pb-wiz-wire-core {
+  fill: none;
+  stroke: var(--wiz-wire-color, var(--pb-blue));
+  stroke-width: 3;
+  stroke-linecap: round;
+}
+.pb-wiz-wire-sheen {
+  fill: none;
+  stroke: #ffffff;
+  stroke-width: 0.9;
+  stroke-linecap: round;
+  opacity: 0.36;
+}
+.pb-wiz-wire-flow {
+  fill: none;
+  stroke: var(--pb-flow-ink);
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-dasharray: 10 22;
+  animation: pb-signal-stream 1.9s linear infinite;
+}
+.pb-wiz-wire-svg[data-pulsing="true"] .pb-wiz-wire-glow {
+  stroke-width: 12;
+  opacity: 0.45;
+}
+.pb-wiz-wire-svg[data-pulsing="true"] .pb-wiz-wire-flow {
+  stroke-width: 2.2;
+  stroke-dasharray: 14 10;
+  animation-duration: 0.65s;
+}
+.pb-wiz-wire-plug-ring {
+  fill: none;
+  stroke: var(--wiz-wire-color, var(--pb-blue));
+  stroke-width: 1.4;
+  opacity: 0.7;
+}
+.pb-wiz-wire-plug {
+  fill: var(--wiz-wire-color, var(--pb-blue));
+  stroke: var(--bg-1);
+  stroke-width: 1.2;
+}
+.pb-wiz-wire-chevron {
+  fill: var(--wiz-wire-color, var(--pb-blue));
+  stroke: var(--bg-1);
+  stroke-width: 1.2;
+  stroke-linejoin: round;
+  paint-order: stroke fill;
+}
+.pb-wiz-wire-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1);
+  color: var(--fg-3);
+  font-size: var(--fs-11);
+}
+.pb-wiz-wire-meta strong {
   color: var(--pb-blue);
 }
-.pb-wiz-route-preview small {
-  color: var(--fg-3);
+.pb-wiz-route-preview[data-direction="outbound"] .pb-wiz-wire-meta strong {
+  color: var(--pb-orange);
 }
 .pb-wiz-field {
   display: flex;

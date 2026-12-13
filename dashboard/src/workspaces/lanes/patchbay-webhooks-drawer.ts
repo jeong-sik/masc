@@ -4,11 +4,13 @@
  * Two integrated views right inside Patchbay:
  * 1. Webhook 커넥터 (9종): GitHub, Stripe, Slack, Discord, Linear, Standard,
  *    HMAC-SHA256, Bearer/GitLab, MASC + 1-click ⚡ 지금 찌르기 (Poke).
- * 2. 소켓 · 하드웨어 · 주파수 트리거 (17종): UDP/WoL, 포트 노킹, TCP, Unix Socket,
- *    Wi-Fi/Net, WebSocket, MQTT, SSE, Audio Hz/DTMF/Peak, OSC, MIDI, Bluetooth,
- *    Thunderbolt/USB, Serial/UART, Filesystem Watch, Call/Twilio/Poke, Cron/Pulse
- *    — with 1-click Patchbay jack provisioning, live Poke, category filters,
- *    and pre-filled `addons/signal-triggers/bridge.py` launcher commands.
+ * 2. 소켓 · 하드웨어 · 주파수 · 개발/시스템 트리거 (22종): UDP/WoL, 포트 노킹,
+ *    TCP, Unix Socket, Wi-Fi/Net, WebSocket, MQTT, SSE, Audio Hz/DTMF/Peak, OSC,
+ *    MIDI, Bluetooth, Thunderbolt/USB, Serial/UART, Filesystem Watch,
+ *    Call/Twilio/Poke, Cron/Pulse, Git 감시, 로그/파이프, HTTP 감시, 프로세스 감시,
+ *    전원/배터리 — with 1-click Patchbay jack provisioning, live Poke, category
+ *    filters, single-trigger `bridge.py`/`hub.py` commands, and 1-click multi-route
+ *    bundle execution.
  */
 
 import { html } from '../../lib/html'
@@ -30,6 +32,7 @@ import {
 } from '../runtime/addon-inputs'
 import {
   buildSignalBridgeCommand,
+  buildSignalHubBundleCommand,
   fullEndpointUrl,
   isDynamicWebhookPackage,
   isSafeWebhookComponent,
@@ -39,6 +42,7 @@ import {
   WEBHOOK_CREDENTIAL_STATUS_INFO,
   WEBHOOK_PROTOCOL_INFO,
   WEBHOOK_PROTOCOLS,
+  type SignalHubBundleRoute,
   type SignalTriggerCategory,
   type SignalTriggerKind,
   type SignalTriggerTransportInfo,
@@ -803,8 +807,62 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
           `}
           <div className="rack-wh-banner" data-tone="info" role="note">
             <span>
-              선택된 <code className="mono">${picked.installationId}</code> 모듈에 각 프로토콜 전용 Patchbay 잭(<code className="mono">out.udp</code>, <code className="mono">out.port_knock</code>, <code className="mono">out.websocket</code>, <code className="mono">out.mqtt</code>, <code className="mono">out.audio_freq</code>, <code className="mono">out.midi</code> 등 총 ${SIGNAL_TRIGGER_TRANSPORTS.length}종)을 1클릭으로 추가하고, <code className="mono">addons/signal-triggers/bridge.py</code> 또는 <strong>⚡ 즉시 찌르기</strong>로 연결된 Keeper·그룹을 바로 깨우세요.
+              선택된 <code className="mono">${picked.installationId}</code> 모듈에 각 프로토콜 전용 Patchbay 잭(<code className="mono">out.udp</code>, <code className="mono">out.git_watch</code>, <code className="mono">out.stdin_pipe</code>, <code className="mono">out.mqtt</code>, <code className="mono">out.audio_freq</code>, <code className="mono">out.midi</code> 등 총 ${SIGNAL_TRIGGER_TRANSPORTS.length}종)을 1클릭으로 추가하고, <code className="mono">bridge.py</code>/<code className="mono">hub.py</code> 또는 <strong>⚡ 즉시 찌르기</strong>로 연결된 Keeper·그룹을 바로 깨우세요.
             </span>
+            ${(() => {
+              const nonStdin = SIGNAL_TRIGGER_TRANSPORTS.filter((tr) => tr.id !== 'stdin_pipe')
+              const matchedByKind = new Map<SignalTriggerKind, WebhookDeclarationInventory['bindings'][number]>()
+              const usedBindingIds = new Set<string>()
+              // Pass 1: exact port matches across all transports so a binding's explicit port
+              // always wins over another transport's defaultBindingId fallback.
+              for (const tr of nonStdin) {
+                const byPort = picked.bindings.find(
+                  (b) => b.direction === 'inbound' && b.port === tr.defaultPort && !usedBindingIds.has(b.id),
+                )
+                if (byPort && byPort.endpointPath !== null) {
+                  matchedByKind.set(tr.id, byPort)
+                  usedBindingIds.add(byPort.id)
+                }
+              }
+              // Pass 2: fallback match by defaultBindingId for transports without an exact port match.
+              for (const tr of nonStdin) {
+                if (matchedByKind.has(tr.id)) continue
+                const byId = picked.bindings.find(
+                  (b) => b.direction === 'inbound' && b.id === tr.defaultBindingId && !usedBindingIds.has(b.id),
+                )
+                if (byId && byId.endpointPath !== null) {
+                  matchedByKind.set(tr.id, byId)
+                  usedBindingIds.add(byId.id)
+                }
+              }
+              const bundleRoutes: SignalHubBundleRoute[] = []
+              for (const tr of nonStdin) {
+                const bound = matchedByKind.get(tr.id)
+                if (!bound || bound.endpointPath === null) continue
+                const argKey = `${picked.installationId}:${tr.id}`
+                const trimmedArg = (signalArgs[argKey] ?? '').trim()
+                bundleRoutes.push({
+                  id: bound.id,
+                  kind: tr.id,
+                  endpointUrl: fullEndpointUrl(bound.endpointPath),
+                  protocol: bound.protocol,
+                  arg: trimmedArg !== '' ? trimmedArg : tr.defaultArgValue,
+                })
+              }
+              if (bundleRoutes.length < 2) return null
+              const bundleCmd = buildSignalHubBundleCommand(bundleRoutes)
+              return html`
+                <button
+                  type="button"
+                  className="pb-btn pb-btn--sm pb-btn--primary"
+                  data-testid="pb-sig-copy-bundle"
+                  onClick=${() => void copyText(`묶음 실행 스크립트 (${bundleRoutes.length}종)`, bundleCmd)}
+                >
+                  <${Copy} size=${13} aria-hidden="true" />
+                  연결된 ${bundleRoutes.length}종 한 번에 실행 복사
+                </button>
+              `
+            })()}
           </div>
           <div className="pb-sig-filters" role="tablist" aria-label="시그널 트리거 카테고리 필터">
             <button
@@ -844,9 +902,10 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
           </div>
           <div className="pb-sig-grid">
             ${SIGNAL_TRIGGER_TRANSPORTS.filter((tr) => signalCategory === 'all' || tr.category === signalCategory).map((tr) => {
-              const bound = picked.bindings.find(
-                (b) => b.direction === 'inbound' && (b.port === tr.defaultPort || b.id === tr.defaultBindingId),
-              ) ?? null
+              const bound =
+                picked.bindings.find((b) => b.direction === 'inbound' && b.port === tr.defaultPort)
+                ?? picked.bindings.find((b) => b.direction === 'inbound' && b.id === tr.defaultBindingId)
+                ?? null
               const argKey = `${picked.installationId}:${tr.id}`
               const argVal = signalArgs[argKey] ?? tr.defaultArgValue
               const endpointUrl = bound?.endpointPath ? fullEndpointUrl(bound.endpointPath) : null

@@ -413,6 +413,7 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
       'websocket', 'mqtt', 'sse',
       'audio_freq', 'osc', 'midi',
       'bluetooth', 'thunderbolt_usb', 'serial_uart', 'fs_watch',
+      'git_watch', 'stdin_pipe', 'http_poll', 'process_watch', 'power_battery',
       'call_poke', 'cron_pulse',
     ]) {
       expect(view.getByTestId(`pb-sig-card-${kind}`)).not.toBeNull()
@@ -548,16 +549,19 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     expect((pokeCalls[0]?.payload as Record<string, unknown>)?.source).toBe('patchbay_canvas')
   })
 
-  it('indexes all 26 triggers (9 HTTP webhooks + 17 signal triggers) with search & category filtering', () => {
-    expect(WIZARD_TRIGGER_CHOICES).toHaveLength(26)
-    expect(filterWizardTriggers('', 'all')).toHaveLength(26)
+  it('indexes all 31 triggers (9 HTTP webhooks + 22 signal triggers) with search & category filtering', () => {
+    expect(WIZARD_TRIGGER_CHOICES).toHaveLength(31)
+    expect(filterWizardTriggers('', 'all')).toHaveLength(31)
     expect(filterWizardTriggers('', 'http_webhook')).toHaveLength(9)
-    expect(filterWizardTriggers('', 'popular').length).toBeGreaterThanOrEqual(8)
-    // Searching while on 'popular' tab searches across all 26 triggers so non-popular triggers like MQTT/MIDI are found.
+    expect(filterWizardTriggers('', '개발/시스템')).toHaveLength(5)
+    expect(filterWizardTriggers('', 'popular').length).toBeGreaterThanOrEqual(10)
+    // Searching while on 'popular' tab searches across all 31 triggers so non-popular triggers like MQTT/MIDI/process_watch are found.
     const mqttHits = filterWizardTriggers('mqtt', 'popular')
     expect(mqttHits.map((c) => c.id)).toContain('sig-mqtt')
     const midiHits = filterWizardTriggers('건반 midi', 'popular')
     expect(midiHits.map((c) => c.id)).toContain('sig-midi')
+    const procHits = filterWizardTriggers('dune 프로세스', 'popular')
+    expect(procHits.map((c) => c.id)).toContain('sig-process_watch')
     expect(filterWizardTriggers('깃헙', 'http_webhook').map((c) => c.id)).toEqual(['wh-github'])
   })
 
@@ -2246,5 +2250,46 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     })
     expect(view.getByTestId('pb-wiz-route-preview').textContent).toContain('addon:default/webhook-hub.out.github_event')
     expect(view.getByTestId('pb-wiz-route-preview').textContent).not.toContain('webhook-secondary')
+  })
+
+  it('shows 1-click multi-route bundle launcher button in Signal Hub when 2+ non-stdin signal triggers are bound', async () => {
+    const multiSignalDecl: WebhookDeclarationInventory = {
+      ...multiPortWebhookDecl,
+      installationId: 'signal-hub',
+      packageId: 'signal-triggers',
+      bindings: [
+        {
+          ...multiPortWebhookDecl.bindings[0]!,
+          id: 'git-watch',
+          port: 'git_watch',
+          endpointPath: '/api/v1/lane-webhooks/signal-hub/git-watch',
+          patchbayJack: 'addon:ops/signal-hub.out.git_watch',
+          protocol: 'masc_v1',
+        },
+        {
+          ...multiPortWebhookDecl.bindings[0]!,
+          id: 'udp-in',
+          port: 'udp',
+          endpointPath: '/api/v1/lane-webhooks/signal-hub/udp-in',
+          patchbayJack: 'addon:ops/signal-hub.out.udp',
+          protocol: 'masc_v1',
+        },
+      ],
+    }
+    const view = render(html`
+      <${PatchbayWebhooksDrawer}
+        open=${true}
+        initialTab="signals"
+        declarations=${[multiSignalDecl]}
+        loading=${false}
+        error=${null}
+        selectedInstallationId="signal-hub"
+        onSelectInstallation=${vi.fn()}
+        onClose=${vi.fn()}
+        onRefreshAll=${vi.fn()}
+      />
+    `)
+    const btn = view.getByTestId('pb-sig-copy-bundle')
+    expect(btn.textContent).toContain('연결된 2종 한 번에 실행 복사')
   })
 })

@@ -62,7 +62,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends coq ocaml-nox d
     && rm -rf /var/lib/apt/lists/*
 EOF
     fi
-    docker_args=(--rm --network none -e MASC_ROCQ_DIRECT=1 -v "${ROOT}:/repo")
+    docker_args=(--rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp
+                 -e MASC_ROCQ_DIRECT=1 -v "$ROOT:/repo")
     if [[ "$BLESS" -eq 0 ]]; then
       docker_args=(--rm --network none -e MASC_ROCQ_DIRECT=1 -v "${ROOT}:/repo:ro")
     fi
@@ -194,28 +195,22 @@ verify_suite() {
     ocamlopt -w +4+32+69 -w +33+37 -warn-error +a -c "${base}.mli" "${base}.ml"
   )
 
-  # 5. Either bless or verify byte-for-byte parity with committed lib/ files.
-  for ext in mli ml; do
-    local gen="${stage}/${base}.${ext}"
-    local committed="${ROOT}/${target_dir}/${base}.${ext}"
-    if [[ "$BLESS" -eq 1 ]]; then
-      if [[ -L "$committed" || ( -e "$committed" && ! -f "$committed" ) ]]; then
-        echo "ERROR: invalid extraction destination $committed" >&2
-        exit 1
-      fi
-      cat "$gen" > "$committed"
-      echo "Blessed ${target_dir}/${base}.${ext}"
-    else
+  # 5. Regeneration is deferred until all suites pass.
+  local verified comparison=byte-identical
+  if [[ "$BLESS" -eq 1 ]]; then
+    comparison="ready for regeneration"
+  else
+    for ext in mli ml; do
+      local gen="$stage/$base.$ext"
+      local committed="$ROOT/$target_dir/$base.$ext"
       if [[ ! -f "$committed" ]]; then
         echo "ERROR: missing committed extraction ${target_dir}/${base}.${ext} (run bash proofs/verify.sh --bless)" >&2
         exit 1
       fi
       diff -u "$committed" "$gen"
-    fi
-  done
+    done
+  fi
 
-  local verified comparison=byte-identical
-  if [[ "$BLESS" -eq 1 ]]; then comparison=regenerated; fi
   verified="$(cat "$stage/checked-count")"
   echo "OK: $proof_dir ($verified/$verified declarations closed, $expected_theorems listed, 0 Obj.magic, warnings clean, $comparison)"
 }
@@ -223,3 +218,7 @@ verify_suite() {
 for spec in "${SUITES[@]}"; do
   verify_suite "$spec"
 done
+
+if [[ "$BLESS" -eq 1 ]]; then
+  python3 -I -B "$INVENTORY" install "$WORK" "${SUITES[@]}"
+fi

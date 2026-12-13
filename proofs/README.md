@@ -605,6 +605,12 @@ collecting evidence for changed extractions.
 
 ## Regenerating After a Proof Edit
 
+Use a stable checkout during regeneration. The command checks every suite
+and every destination before installing outputs. Each file is replaced
+separately so a hard link cannot truncate another file. An interrupted
+installation can leave a mixture of old and new files. Rerun regeneration
+and verify the resulting checkout before using it.
+
 ```sh
 bash proofs/verify.sh --bless
 bash proofs/verify.sh

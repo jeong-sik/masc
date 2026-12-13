@@ -20,8 +20,6 @@ CONTROL = inventory.CONTROL
 
 def inputs(root, suites):
     """The exact files verified. Bind composition and compiler directives too."""
-    if (root / CONTROL[0]).read_text().splitlines() != [s.replace("|", "\t") for s in suites]:
-        raise ValueError("the verifier and suite registry disagree")
     files = list(CONTROL)
     for spec in suites:
         directory, _, main, base, target, _ = spec.split("|")

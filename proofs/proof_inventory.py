@@ -3,6 +3,7 @@
 from argparse import ArgumentParser
 from collections import Counter
 from pathlib import Path
+from tempfile import TemporaryDirectory
 import os
 import re
 import sys
@@ -144,6 +145,11 @@ def check_registry(root, rows, *, bless=False):
     for name in CONTROL:
         if not (root / name).is_file():
             raise ValueError(f"missing verifier input: {name}")
+    # Bash read can silently drop embedded NUL bytes. All modes must use
+    # exactly the same TSV, with or without a single final newline.
+    expected_rows = "\n".join(row.replace("|", "\t") for row in rows).encode("ascii")
+    if (root / CONTROL[0]).read_bytes() not in (expected_rows, expected_rows + b"\n"):
+        raise ValueError("the verifier and suite registry disagree")
     if sources != actual:
         raise ValueError(f"unregistered or missing proof source: {sorted(sources ^ actual)}")
     for source in sorted(sources):
@@ -256,12 +262,41 @@ def complete(stage, logical, main, total, base):
         raise ValueError(f"{logical}: expected only the extracted pair for {base}")
 
 
+def install_pair(stage, destination, base):
+    # Stage both files before replacing either. A direct overwrite would
+    # truncate any other file sharing its inode, including a proof source.
+    with TemporaryDirectory(dir=destination) as tmp:
+        pending = []
+        for ext in ("mli", "ml"):
+            output = destination / f"{base}.{ext}"
+            if output.is_symlink() or (output.exists() and not output.is_file()):
+                raise ValueError(f"invalid extraction destination: {output}")
+            new = Path(tmp) / output.name
+            new.write_bytes((stage / output.name).read_bytes())
+            if output.exists():
+                new.chmod(output.stat().st_mode & 0o777)
+            pending.append((new, output))
+        for new, output in pending:
+            new.replace(output)
+
+
+def install(root, work, rows):
+    check_registry(root, rows, bless=True)
+    for row in rows:
+        _, _, _, base, target, _ = row.split("|")
+        install_pair(work / base, root / target, base)
+        print(f"Blessed {target}/{base}.mli and {target}/{base}.ml")
+
+
 def main():
     parser = ArgumentParser(description=__doc__)
     modes = parser.add_subparsers(dest="mode", required=True)
     registry = modes.add_parser("registry")
     registry.add_argument("--bless", action="store_true")
     registry.add_argument("rows", nargs="+")
+    publish = modes.add_parser("install")
+    publish.add_argument("work", type=Path)
+    publish.add_argument("rows", nargs="+")
     for name in ("generate", "complete"):
         proof = modes.add_parser(name)
         proof.add_argument("logical")
@@ -272,6 +307,8 @@ def main():
     args = parser.parse_args()
     if args.mode == "registry":
         check_registry(Path(__file__).resolve().parents[1], args.rows, bless=args.bless)
+    elif args.mode == "install":
+        install(Path(__file__).resolve().parents[1], args.work, args.rows)
     elif args.mode == "generate":
         print(generate(Path.cwd(), args.logical, args.main, args.expected))
     else:

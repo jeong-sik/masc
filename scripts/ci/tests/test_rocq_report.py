@@ -142,6 +142,19 @@ class VerificationReportTest(unittest.TestCase):
             self.assertIn(b"tab-separated", result.stderr)
             self.assertEqual(result.stdout, b"")
 
+    def test_registry_bytes_must_survive_shell_parsing(self):
+        for name in reports.CONTROL[1:]:
+            shutil.copyfile(ROOT / name, self.root / name)
+        self.registry.write_bytes(self.registry.read_bytes().replace(b"2\n", b"2\0\n"))
+        for args in ([], ["--json"], ["--bless"]):
+            result = subprocess.run(
+                ["bash", self.root / "proofs/verify.sh", *args],
+                env=dict(os.environ, MASC_ROCQ_DIRECT="1"), capture_output=True,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(b"registry", result.stderr)
+            self.assertEqual(result.stdout, b"")
+
     def test_an_old_verifier_cannot_emit_an_empty_or_unrelated_receipt(self):
         for script in ("exit 0", "echo ok", "echo '{}'",
                        """echo '{"schema":"masc.rocq.verification.v1","suites":[null]}'"""):
@@ -189,6 +202,13 @@ class VerificationReportTest(unittest.TestCase):
         self.assertEqual(other.read_bytes(), b"code\n")
         target.rmdir()
         (directory / "Unused.v").mkdir()
+        prior = directory / "Sample.v"
+        source_bytes = prior.read_bytes()
+        os.link(prior, target)
+        verify("--bless")
+        self.assertEqual(prior.read_bytes(), source_bytes)
+        self.assertFalse(prior.samefile(target))
+        target.unlink()
         verify("--bless")
         self.assertIn("OK: proofs/sample", verify())
         self.assertFalse((self.root / ".rocq-stage").exists())

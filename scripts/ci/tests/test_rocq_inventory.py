@@ -25,6 +25,7 @@ class ProofInventoryTest(unittest.TestCase):
             self.index(name, "")
         for control in inventory.CONTROL:
             (self.root / control).touch()
+        (self.root / "proofs/suites.tsv").write_text(self.rows[0].replace("|", "\t"))
         (self.stage / "Extract.v").write_text('Extraction "example_laws.ml" sample.\n')
         lib = self.root / "lib/example"
         lib.mkdir(parents=True)
@@ -167,7 +168,7 @@ class ProofInventoryTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "regular file"):
             inventory.check_registry(self.root, self.rows, bless=True)
         original.unlink()
-        original.touch()
+        original.write_text(self.rows[0].replace("|", "\t"))
         (self.root / "lib/alias").symlink_to(self.root / "lib/example", target_is_directory=True)
         with self.assertRaisesRegex(ValueError, "linked directory"):
             inventory.check_registry(self.root, self.rows)
@@ -183,6 +184,16 @@ class ProofInventoryTest(unittest.TestCase):
         output.parent.rmdir()
         with self.assertRaisesRegex(ValueError, "invalid extraction destination"):
             inventory.check_registry(self.root, self.rows, bless=True)
+
+    def test_incomplete_pair_does_not_modify_the_destination(self):
+        folder = self.root / "lib/example"
+        before = set(folder.iterdir())
+        (self.stage / "example_laws.mli").write_bytes(b"new")
+        (self.stage / "example_laws.ml").unlink()
+        with self.assertRaises(FileNotFoundError):
+            inventory.install_pair(self.stage, folder, "example_laws")
+        self.assertEqual(set(folder.iterdir()), before)
+        self.assertEqual((folder / "example_laws.mli").read_bytes(), b"")
 
     def test_inventory_uses_regular_files_and_exact_suffixes(self):
         for name in ("unused_laws.ml.bak.ml", "other_laws.mli.old.mli"):

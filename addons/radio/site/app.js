@@ -895,7 +895,7 @@
     }
 
     renderStage(data);
-    window.RadioListening?.render(data.playing);
+    window.RadioListening?.render(window.RadioListening.slot(data));
     updateProgress();
     const nextSegId = (data.state === "live" && data.playing && data.playing.id) ? data.playing.id : null;
     if (nextSegId !== lastPlayingSegId) {

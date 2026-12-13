@@ -66,7 +66,7 @@
     const connected = provider === "apple_music" ? ready.apple
       : provider === "spotify" ? primary && ready.soloist
       : provider !== "soundcloud";
-    return { key: provider + ":" + code, provider, track, primary, connected };
+    return { key: [provider, code, connected].join(":"), provider, track, primary, connected };
   }
 
   function options(seg, ready) {
@@ -92,6 +92,13 @@
       ? [...favorites, ...fallback, ...pool, ...originals]
       : [...favorites, ...pool, ...fallback, ...originals];
     return ordered.filter(item => !unavailable.has(item.key));
+  }
+
+  function slot(data) {
+    if (data?.playing) return data.playing;
+    const stage = data?.stage;
+    if (!stage?.track || stage.audio_url) return null;
+    return { ...stage, kind: "track", text: stage.subtitle, started_at: stage.started };
   }
 
   function choose(seg, ready) {
@@ -156,5 +163,5 @@
 
   configure(document.documentElement?.lang);
   if (picker) picker.addEventListener("change", () => select(picker.value));
-  window.RadioListening = { choose, failed, reset, render, configure, select };
+  window.RadioListening = { slot, choose, failed, reset, render, configure, select };
 })();

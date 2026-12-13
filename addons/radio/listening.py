@@ -54,6 +54,7 @@ class Interval:
     digest: str
     title: str
     stamp: tuple
+    approval: bytes
 
     @property
     def size(self) -> int:
@@ -70,6 +71,9 @@ class Interval:
                     return None
                 stream.seek(start)
                 data = stream.read(end - start + 1)
+                current = read_private_file(self.folder / "catalog.json", secret=True)
+                if hashlib.sha256(current).digest() != self.approval:
+                    return None
                 return data if _stamp(stream) == self.stamp else None
         except (ValueError, OSError):
             return None
@@ -81,7 +85,8 @@ def station_interval(data_dir: Path | None, segment_id: str) -> Interval | None:
         return None
     folder = data_dir / "intervals"
     try:
-        rows = json.loads(read_private_file(folder / "catalog.json", secret=True))
+        catalog = read_private_file(folder / "catalog.json", secret=True)
+        rows = json.loads(catalog)
     except (OSError, ValueError, RecursionError):
         return None
     if not isinstance(rows, list) or not rows:
@@ -102,7 +107,25 @@ def station_interval(data_dir: Path | None, segment_id: str) -> Interval | None:
             if not math.isclose(stamp[0] / _BYTES_PER_SECOND, seconds, abs_tol=1 / _BYTES_PER_SECOND):
                 continue
             if _verified(folder, digest, stamp):
-                return Interval(folder, digest, title, stamp)
+                return Interval(folder, digest, title, stamp, hashlib.sha256(catalog).digest())
         except (ValueError, OSError):
             continue
     return None
+
+
+@dataclass
+class LocalMaster:
+    """A local catalog ID identifies a path. Pin its bytes for the lifetime of a stream."""
+
+    digest: str
+    stamp: tuple | None = None
+
+    def matches(self, stream) -> bool:
+        info = os.fstat(stream.fileno())
+        stamp = (info.st_dev, info.st_ino, info.st_size, info.st_ctime_ns, info.st_mtime_ns)
+        if self.stamp is None:
+            if hashlib.file_digest(stream, "sha256").hexdigest() != self.digest:
+                return False
+            self.stamp = stamp
+            return self.matches(stream)
+        return stamp == self.stamp

@@ -194,8 +194,14 @@ IDs from `radio_search` for the **same master and running time**.
 tracks = ["apple:123456789", "ABCDEFGHIJK"]
 ```
 
-Local and vault IDs are also supported. The active slot opens only its own
-alternatives. A similar title alone never grants access to local files. The
+Local and vault IDs are also supported. For a local ID add
+`[recordings.local_sha256]` immediately below that group, with each quoted
+local ID as a key and the SHA-256 of the audio file as its value. This binds
+the approval to its contents even when a new file replaces the same path.
+The receiver skips catalog alternatives whose duration in whole seconds
+differs from the slot's original duration. A standalone provider stage cue
+uses the same selection until a segment takes precedence.
+The active slot opens only its own alternatives. A similar title alone never grants access to local files. The
 operator is responsible for approving any audio they serve. The station
 does not download or proxy subscription streams.
 

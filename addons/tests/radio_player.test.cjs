@@ -2776,3 +2776,100 @@ test("unavailable browser storage and invalid interval URLs never block the orig
   assert.deepEqual(audio.plays, []);
   radio.stop();
 });
+
+test("a standalone music cue follows the same preferences until a real segment takes over", async () => {
+  const { radio, audio, embed, listening, advance, decodes } = receiver();
+  const stage = { id: "cue", title: "무대", elapsed: 2, remaining: 30, started: 100,
+    apple_music: "222", track: { source: "apple_music", apple_song: "222" }, station_music: original };
+  const state = { state: "live", channel: { id: "main" }, now: 102, stage, playing: null };
+  radio.sync(state);
+  assert.equal(audio.src, original.audio_url);
+  advance(2);
+  listening.select("apple_music");
+  assert.match(embed.children[0].src, /apple/);
+  listening.select("station");
+  assert.deepEqual(audio.plays, [2, 4]);
+  radio.sync({ ...state, playing: voice(6, 0) });
+  await flush();
+  assert.equal(decodes.length, 1);
+  assert.equal(audio.loop, false);
+  assert.equal(embed.children.length, 0);
+  radio.stop();
+});
+
+test("a stalled metadata load, stalled play or early EOF falls through using current airtime", async () => {
+  for (const fault of ["metadata", "play", "short"]) {
+    const timers = new Map();
+    const { radio, audio, advance } = receiver({
+      setTimeout(fn, ms) { timers.set(fn, ms); return fn; },
+      clearTimeout(fn) { timers.delete(fn); },
+    });
+    const snap = withOriginal(apple("111"));
+    snap.playing.track.alternatives = [{ audio_url: "/track/local:" + "e".repeat(64) }];
+    if (fault === "metadata") audio.readyState = 0;
+    if (fault === "play") audio.play = () => new Promise(() => {});
+    radio.sync(snap);
+    await flush();
+    advance(9);
+    audio.readyState = 1;
+    audio.play = media().play;
+    if (fault === "short") audio.onended();
+    else {
+      assert.equal(timers.size, 1);
+      [...timers.keys()][0]();
+    }
+    await flush();
+    assert.equal(audio.src, original.audio_url);
+    assert.equal(audio.plays.at(-1), 11);
+    radio.stop();
+    assert.equal(timers.size, 0);
+  }
+});
+
+test("late YouTube errors from another song cannot fail a subsequent YouTube load", async () => {
+  const controllers = [];
+  const { radio, audio } = receiver({
+    location: { origin: "http://localhost" },
+    YT: { PlayerState: { PLAYING: 1, ENDED: 0 }, Player: class {
+      constructor(el, options) { controllers.push(options.events); }
+      loadVideoById() {}
+      stopVideo() {}
+      destroy() {}
+    } },
+  });
+  for (const id of ["a", "b"]) {
+    radio.sync(withOriginal(track(id, { video: id.repeat(11) })));
+    await flush();
+    controllers.at(-1).onReady();
+    await flush();
+  }
+  controllers[0].onError();
+  controllers[0].onAutoplayBlocked();
+  controllers[0].onStateChange({ data: 1 });
+  assert.deepEqual(audio.plays, []);
+  controllers[1].onError();
+  assert.equal(audio.src, original.audio_url);
+  radio.stop();
+});
+
+test("a MusicKit grant revoked while queueing cannot start playback", async () => {
+  let release;
+  let plays = 0;
+  const kit = { isAuthorized: true, authorize() {}, stop() {},
+    setQueue: () => new Promise(resolve => { release = resolve; }),
+    play() { plays++; } };
+  const { radio, audio } = receiver({
+    fetch: async () => ({ ok: true, json: async () => ({ token: "fixture" }) }),
+    MusicKit: { configure: async () => kit },
+  });
+  radio.setCapabilities({ apple_music: true });
+  await radio.connectAppleMusic();
+  radio.sync(withOriginal(apple("123")));
+  await flush();
+  kit.isAuthorized = false;
+  release();
+  await flush();
+  assert.equal(plays, 0);
+  assert.equal(audio.src, original.audio_url);
+  radio.stop();
+});

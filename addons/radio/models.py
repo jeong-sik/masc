@@ -629,14 +629,20 @@ class Spot:
     voice: str = "station"
 
 
-def _recordings(groups: list) -> tuple[tuple[str, ...], ...]:
+@dataclass(frozen=True)
+class Recording:
+    tracks: tuple[str, ...]
+    local_sha256: dict[str, str]
+
+
+def _recordings(groups: list) -> tuple[Recording, ...]:
     """Only an explicit station declaration can equate catalog recordings."""
     if not isinstance(groups, list):
         raise ValueError("Expected [[recordings]] with a tracks list")
     used = set()
     result = []
     for entry in groups:
-        if not isinstance(entry, dict) or set(entry) != {"tracks"}:
+        if not isinstance(entry, dict) or "tracks" not in entry or set(entry) - {"tracks", "local_sha256"}:
             raise ValueError("Each recording requires a tracks list")
         ids = entry["tracks"]
         if not isinstance(ids, list) or len(ids) < 2:
@@ -651,7 +657,11 @@ def _recordings(groups: list) -> tuple[tuple[str, ...], ...]:
             if value in used:
                 raise ValueError("A track ID can appear only once in [[recordings]]")
             used.add(value)
-        result.append(tuple(ids))
+        pins = entry.get("local_sha256", {})
+        local = {value for value in ids if value.startswith("local:")}
+        if not isinstance(pins, dict) or set(pins) != local:
+            raise ValueError("Provide a local_sha256 table pinning each local recording to its file contents")
+        result.append(Recording(tuple(ids), {k: token(v) for k, v in pins.items()}))
     return tuple(result)
 
 
@@ -666,7 +676,7 @@ class StationConfig:
     device_name: str = "MASC Radio"
     script_delivery: Delivery = Delivery.AD_LIB
     station_music: bool = True
-    recordings: tuple[tuple[str, ...], ...] = ()
+    recordings: tuple[Recording, ...] = ()
     pre_break_seconds: int = 180
     max_pre_break_seconds: int = 240
     break_reminder_seconds: int = 75

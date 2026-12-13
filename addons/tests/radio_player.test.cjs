@@ -557,3 +557,22 @@ test("a deferred song that expired while suspended retires the previous video an
   assert.deepEqual(audio.plays, []);
   radio.stop();
 });
+
+test("an intro and outro carried on the other stereo channel still determine the handover", async () => {
+  for (const side of [0, 1]) {
+    const { radio, decodes, starts, advance } = receiver();
+    const short = new Float32Array(8000).fill(0.2, 2500, 3500);
+    const long = new Float32Array(8000).fill(0.2, 1000, 7500);
+    radio.sync({ state: "live", playing: voice(8, 2), up_next: [{ kind: "track" }] });
+    await flush();
+    decodes.shift()({
+      duration: 8, sampleRate: 1000, numberOfChannels: 2,
+      getChannelData: i => i === side ? long : short,
+    });
+    await flush();
+    assert.equal(starts[0].offset, 0.92);
+    advance(4);
+    assert.equal(radio.shouldDefer({ state: "live", playing: song(0) }), true);
+    radio.stop();
+  }
+});

@@ -1294,6 +1294,12 @@
         lastOnAir = null;
         if (handoverTimer) window.clearTimeout(handoverTimer);
         handoverTimer = null;
+        $("np-title").textContent = "Tuning...";
+        $("np-kind").textContent = "";
+        $("np-speaker").textContent = "";
+        $("np-text").hidden = true;
+        $("ext-link").hidden = true;
+        $("up-next-wrap").hidden = true;
         renderStage(null);
         updateProgress();
       }

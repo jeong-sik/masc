@@ -224,42 +224,35 @@
     return true;
   }
 
-  function detectSpeechOnset(decoded) {
-    if (!decoded || typeof decoded.getChannelData !== "function"
-        || !Number.isFinite(decoded.sampleRate) || decoded.sampleRate <= 0) {
-      return null;
-    }
-    const samples = decoded.getChannelData(0);
-    if (!samples || !samples.length) return null;
+  function speechBounds(decoded) {
     const sr = decoded.sampleRate;
-    const limit = Math.min(samples.length, Math.floor(sr * 4.5));
-    const step = Math.max(1, Math.floor(sr * 0.002));
-    for (let i = 0; i < limit; i += step) {
-      if (Math.abs(samples[i]) >= 0.003) {
-        return Math.max(0, (i / sr) - 0.08);
+    const duration = decoded.duration;
+    let first = Infinity;
+    let last = -1;
+    if (Number.isFinite(sr) && sr > 0 && typeof decoded.getChannelData === "function") {
+      for (let channel = 0; channel < (decoded.numberOfChannels || 1); channel++) {
+        const samples = decoded.getChannelData(channel);
+        if (!samples) continue;
+        const limit = Math.min(samples.length, Math.floor(sr * 4.5), first);
+        for (let i = 0; i < limit; i++) {
+          if (Math.abs(samples[i]) >= 0.003) {
+            first = i;
+            break;
+          }
+        }
+        for (let i = samples.length - 1; i > last; i--) {
+          if (Math.abs(samples[i]) >= 0.003) {
+            last = i;
+            break;
+          }
+        }
       }
     }
-    return null;
-  }
-
-  function detectSpeechEnd(decoded) {
-    if (!decoded || !Number.isFinite(decoded.duration) || decoded.duration <= 0) {
-      return null;
-    }
-    if (typeof decoded.getChannelData !== "function"
-        || !Number.isFinite(decoded.sampleRate) || decoded.sampleRate <= 0) {
-      return decoded.duration;
-    }
-    const samples = decoded.getChannelData(0);
-    if (!samples || !samples.length) return decoded.duration;
-    const sr = decoded.sampleRate;
-    const step = Math.max(1, Math.floor(sr * 0.005));
-    for (let i = samples.length - 1; i >= 0; i -= step) {
-      if (Math.abs(samples[i]) >= 0.003) {
-        return Math.min(decoded.duration, (i / sr) + 0.15);
-      }
-    }
-    return decoded.duration;
+    return {
+      onset: Number.isFinite(first) ? Math.max(0, first / sr - 0.08) : null,
+      end: last < 0 ? duration : Math.min(duration, last / sr + 0.15),
+      lastSample: last,
+    };
   }
 
   // Capture this response's airtime. Later polls can arrive before metadata or
@@ -282,20 +275,6 @@
     } catch (_) {
       return false;
     }
-  }
-
-  // A late join may skip trailing padding, but never borrow airtime from
-  // the next segment to finish an intro. Check all channels of the tail.
-  function hasAudioAfter(decoded, offset) {
-    if (offset >= decoded.duration) return false;
-    const start = Math.floor(offset * decoded.sampleRate);
-    for (let channel = 0; channel < (decoded.numberOfChannels || 1); channel++) {
-      const samples = decoded.getChannelData(channel);
-      for (let i = samples.length - 1; i >= start; i--) {
-        if (Math.abs(samples[i]) >= 0.003) return true;
-      }
-    }
-    return false;
   }
 
   function decodeAudioCompat(ctx, buf) {
@@ -1145,7 +1124,7 @@
     let startOffset = liveOffset;
     let catchupRate = 1.0;
     let catchupSec = 0;
-    const onset = detectSpeechOnset(decoded);
+    const { onset, end: speechEnd, lastSample } = speechBounds(decoded);
     // Handover can preserve the tail across music, but the next voice
     // or an idle station replaces this audio immediately.
     const canDeferTrack = lastSyncOnAir?.up_next?.[0]?.kind === "track";
@@ -1158,7 +1137,7 @@
         const rate = 1 + Math.min(0.06, Math.max(0.03, lag / (span * 0.75)));
         const airtime = clock.end - liveOffset;
         const speedup = Math.min(lag, airtime * (rate - 1));
-        if (canDeferTrack || !hasAudioAfter(decoded, onset + airtime + speedup)) {
+        if (canDeferTrack || lastSample < Math.floor((onset + airtime + speedup) * decoded.sampleRate)) {
           startOffset = onset;
           catchupRate = rate;
           catchupSec = lag / (rate - 1);
@@ -1177,8 +1156,7 @@
       src.playbackRate.setValueAtTime(1.0, at + catchupSec);
     }
     if (hasCtxClock && Number.isFinite(decoded.duration)) {
-      const speechEnd = detectSpeechEnd(decoded);
-      const targetEnd = Math.max(startOffset, speechEnd !== null ? speechEnd : decoded.duration);
+      const targetEnd = Math.max(startOffset, speechEnd);
       const remSpeechAudio = Math.max(0, targetEnd - startOffset);
       let speechPlaySec = remSpeechAudio;
       if (catchupRate > 1.0 && catchupSec > 0) {

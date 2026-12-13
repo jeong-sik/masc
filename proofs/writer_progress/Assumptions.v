@@ -144,3 +144,7 @@ Print Assumptions Dispatch.interrupted_before.
 Print Assumptions Dispatch.interrupted_after.
 Print Assumptions Dispatch.sent_never_resurrects.
 Print Assumptions Dispatch.stale_retry_mutant.
+Print Assumptions Composition.Confirmed.receipt_before_follow.
+Print Assumptions Composition.Confirmed.same_ask_is_spent.
+Print Assumptions Composition.Confirmed.hidden_growth_preserved.
+Print Assumptions Composition.Confirmed.primary_only_mutant.

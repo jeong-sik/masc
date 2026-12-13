@@ -371,6 +371,87 @@ let test_one_writer_per_keeper () =
 
 (* Close the workspace during a protected write. Both callers outlive
    the writer. Only the request it has started may reach the journal. *)
+let declared : Machine.declared =
+  let lane_slot : Masc.Librarian_memory_lane.slot_key =
+    { id = "claude_code.fast"
+    ; target = Cli { runtime_id = "claude_code.fast"; api_name = "claude-sonnet-5"; binding = cli_binding }
+    ; window = 200_000
+    }
+  in
+  { value =
+      { question =
+          { prompt = "memory prompt"
+          ; answer_schemas =
+              { Masc.Librarian_memory_lane.range = `Assoc [ "type", `String "object" ]
+              ; item_alone = `Assoc [ "type", `String "object" ]
+              ; room = `Assoc [ "type", `String "object" ]
+              }
+          ; max_output_tokens = 4096
+          ; thinking = None
+          }
+      ; http = []
+      ; cli = [ lane_slot ]
+      ; unadmitted = []
+      }
+  ; resolved = { Runtime_exact_output_registry.selected_slots = []; cli_slots = [] }
+  }
+;;
+
+(* The snapshot and journal are installed while the switch is closing.
+   The protected step can answer, but its new room fiber cannot start. *)
+let test_shutdown_after_growth () =
+  let module Render = Masc.Keeper_memory_os_render in
+  with_clock_switch (fun ~clock outer ->
+    Eio.Time.with_timeout_exn clock 10.0 @@ fun () ->
+    Masc_test_deps.with_file_owned_values
+      [ Env_config.KeeperMemoryOs.facts_max_bytes_env_key, "200" ] @@ fun () ->
+    let keeper_id = "keeper-a" in
+    let f = fixture ~sw:outer [ keeper_id ] in
+    let place = f.place keeper_id in
+    let entered, notify = Eio.Promise.create () in
+    let closing, release = Eio.Promise.create () in
+    let launches = Atomic.make 0 in
+    let ask_room _ = Atomic.incr launches; Masc.Librarian_room_result.Room_failed Raised in
+    let owner =
+      Writer.create ~now:(ticking ()) ~registered:(fun () -> true)
+        ~declared:(fun () -> Some declared) ~stores:(Masc_test_deps.stores_of_place place)
+        ~ask:Masc_test_deps.never_asks ~ask_room ~start_turn_log:(fun () -> Ok ()) place
+    in
+    let on_growth _ ~keeper_id:_ =
+      Eio.Promise.resolve notify ();
+      Eio.Promise.await closing;
+      None
+    in
+    Fun.protect ~finally:(fun () -> Render.set_molt_receiver None) @@ fun () ->
+    Render.set_molt_receiver (Some
+      { unavailable = on_growth; request = (fun _ ~keeper_id:_ _ -> fail "unexpected remote wake") });
+    let receipt = Eio.Switch.run (fun sw ->
+      Eio.Fiber.fork_daemon ~sw (fun () ->
+        Fun.protect ~finally:(fun () -> Eio.Promise.resolve release ()) Eio.Fiber.await_cancel);
+      Eio.Fiber.fork_daemon ~sw (fun () -> Writer.run owner; `Stop_daemon);
+      let answer =
+        Eio.Fiber.fork_promise ~sw:outer (fun () ->
+          Writer.write owner ~by:Effects.Keeper ~trace:"turn" (remember (String.make 220 'x')))
+      in
+      Eio.Promise.await entered;
+      answer)
+    in
+    let module Journal = Masc.Librarian_log_store in
+    let path = Journal.path_for_keepers_dir ~keepers_dir:place.memory_dir ~keeper_id in
+    (match Journal.read_tail path with
+     | Ok (Written { last = Committed line; _ }) -> check int "one committed line" 1 line.seq
+     | _ -> fail "missing journal entry");
+    (match Eio.Promise.await_exn receipt with
+     | Answered answer -> check string "confirmed before dispatch" "written as commit 1" (write_text answer)
+     | Ended -> fail "a committed request became retryable");
+    check int "no fiber started on the closing switch" 0 (Atomic.get launches);
+    match (Writer.handoff owner).growth with
+    | Some { current_bytes; threshold_bytes } ->
+      check int "the new growth crossed the normal limit" 200 threshold_bytes;
+      check bool "the unissued reason is recoverable" true (current_bytes > threshold_bytes)
+    | None -> fail "the newly computed request was lost")
+;;
+
 let test_shutdown_before_queued_write () =
   with_clock_switch (fun ~clock outer ->
     Eio.Time.with_timeout_exn clock 10.0 @@ fun () ->
@@ -822,31 +903,6 @@ let test_world_promotions_dispatch_once_across_compact_and_subsequent_events () 
     in
     Writers.set_world_promotions_callback writers
       (Some (fun ~keeper_id promos -> dispatched := (keeper_id, promos) :: !dispatched));
-    let lane_slot : Masc.Librarian_memory_lane.slot_key =
-      { id = "claude_code.fast"
-      ; target = Cli { runtime_id = "claude_code.fast"; api_name = "claude-sonnet-5"; binding = cli_binding }
-      ; window = 200_000
-      }
-    in
-    let declared : Machine.declared =
-      { value =
-          { question =
-              { prompt = "memory prompt"
-              ; answer_schemas =
-                  { Masc.Librarian_memory_lane.range = `Assoc [ "type", `String "object" ]
-                  ; item_alone = `Assoc [ "type", `String "object" ]
-                  ; room = `Assoc [ "type", `String "object" ]
-                  }
-              ; max_output_tokens = 4096
-              ; thinking = None
-              }
-          ; http = []
-          ; cli = [ lane_slot ]
-          ; unadmitted = []
-          }
-      ; resolved = { Runtime_exact_output_registry.selected_slots = []; cli_slots = [] }
-      }
-    in
     Writers.declaration_changed writers (Some declared);
     let sync_write trace claim =
       Writers.write writers "keeper-a" ~by:Effects.Keeper ~trace (remember claim)
@@ -900,6 +956,7 @@ let () =
         ; test_case "has one writer" `Quick test_one_writer_per_keeper
         ; test_case "shutdown before a queued write leaves the journal intact" `Quick
             test_shutdown_before_queued_write
+        ; test_case "shutdown between install and dispatch" `Quick test_shutdown_after_growth
         ; test_case "stopped and resumed" `Quick test_stopped_and_resumed
         ] )
     ; ( "the registry"

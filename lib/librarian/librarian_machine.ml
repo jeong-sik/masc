@@ -29,10 +29,15 @@ module Withdrawal = Questions.Withdrawal
 module Ticket = struct
   (* No mutable content is exposed or updated. The mailbox and its
      fiber retain a unique allocation for as long as either needs it. *)
-  type t = int ref
+  type t = (int * Pending_molt_lattice.t) ref
 
-  let issue ~after = ref (Questions.number Int.max_int (Int.max 0 after))
-  let number (t : t) = !t
+  let issue_molt ~after batch =
+    ref (Questions.number Int.max_int (Int.max 0 after), batch)
+  ;;
+
+  let issue ~after = issue_molt ~after Pending_molt_lattice.bottom
+  let number (t : t) = fst !t
+  let batch (t : t) = snd !t
   let same (a : t) (b : t) = a == b
 end
 
@@ -196,7 +201,9 @@ let molt_trace = function
 ;;
 
 let start_molt t ~at store ~(declared : declared) trigger =
-  let ask = Ticket.issue ~after:t.last_ask in
+  (* The label may name only the epoch. Carry the whole batch until
+     dispatch, including growth created by the commit that issued it. *)
+  let ask = Ticket.issue_molt ~after:t.last_ask t.pending_molt in
   let asking : asking =
     { ask
     ; since = at
@@ -419,14 +426,6 @@ let stopped_with_pending ~lane ~last_ask ~pending_molt stop =
 
 let stopped ~lane ~last_ask stop =
   stopped_with_pending ~lane ~last_ask ~pending_molt:Pending_molt_lattice.bottom stop
-;;
-
-let interrupted phase ~before ~taken ~published stop =
-  let pending_molt =
-    Pending_molt_lattice.recover phase ~before:before.pending_molt ~taken
-      ~published:published.pending_molt
-  in
-  stopped_with_pending ~lane:published.lane ~last_ask:published.last_ask ~pending_molt stop
 ;;
 
 let booted_with_pending place ~at ~lane ~last_ask ~pending_molt (opened : (Store.t, Store.stop) result) =
@@ -1496,4 +1495,18 @@ let fiber_change ~before ~after =
   | Start asking -> Start asking
   | Cancel -> Cancel
   | Replace asking -> Cancel_then_start asking
+;;
+
+let interrupted phase ~before ~taken ~published stop =
+  let starting =
+    match fiber_change ~before ~after:published with
+    | Start asking | Cancel_then_start asking -> Ticket.batch asking.ask
+    | Keep | Cancel -> Pending_molt_lattice.bottom
+  in
+  let pending_molt =
+    Pending_molt_lattice.recover phase ~before:before.pending_molt
+      ~taken:(Pending_molt_lattice.join taken starting)
+      ~published:published.pending_molt
+  in
+  stopped_with_pending ~lane:published.lane ~last_ask:published.last_ask ~pending_molt stop
 ;;

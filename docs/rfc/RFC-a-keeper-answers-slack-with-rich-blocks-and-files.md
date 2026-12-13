@@ -66,7 +66,7 @@ Slack 이 블록을 거절하면 Keeper 는 `invalid_blocks` 한 낱말만 받�
 | 블록 보내기 | `keeper_surface_post` 의 `blocks`(50개까지, Slack 만). 턴을 끝내는 도구이고 Gate 를 거친다(`keeper_tool_in_process_runtime.ml:1895-1905`) |
 | 거절 이유 | `Slack_api { error }` 만 남는다(`keeper_chat_slack.ml:501-504`) |
 | 블록 + 파일 | 거절한다. 도구 입구(`keeper_tool_in_process_runtime.ml:2810-2817`)와 승인 뒤 다시 보낼 때(`keeper_connector_post_replay.ml:244-248`) 두 곳이다. 파일 올리기 요청에 `blocks` 칸이 없다(`lib/gate/slack_rest_client.ml:941-977`) |
-| 답 스트림 | 청크는 `markdown_text`·`task_update`·`plan_update` 셋이다(`lib/gate/slack_chat_stream.ml:25-28`). 도구를 부르면 그때까지의 스트림을 멈추고 지운다(`keeper_chat_slack.ml:1553-1586`). 끝에 붙는 블록은 링크·이미지·오디오·피드백 버튼뿐이다(`keeper_chat_slack.ml:2430-2466`) |
+| 답 스트림 | 청크는 `markdown_text`·`task_update`·`plan_update` 셋이다(`lib/gate/slack_chat_stream.ml:25-28`). 도구를 부를 때 스트림에 글이 있으면 그 스트림을 멈추고 지운다(`keeper_chat_slack.ml:2366-2368`, `:1553-1586`). 카드만 있는 스트림은 남는다. 끝에 붙는 블록은 링크·이미지·오디오·피드백 버튼뿐이다(`keeper_chat_slack.ml:2430-2466`) |
 | 답에 쓴 마크다운 표 | 표로 그려진다(§6) |
 | 턴이 만든 이미지 | 스트림이 끝난 뒤 파일로 따로 올린다(`keeper_chat_slack.ml:1346-1378`) |
 | 받은 이미지 | Socket Mode ack 3초 안에 2초 예산으로 내려받는다(`server_slack_in_process_gateway.ml:597-600`). triggered 길에서만 받는다 |
@@ -211,16 +211,25 @@ Builder 안의 JSON 을 그대로 옮기지 않는다. 사용 조건을 확인�
 이 턴이 온 Slack 대화의 스레드에 `chat.postMessage` 로 블록 메시지를 바로 올린다.
 
 - 받는 것: `content`(알림·검색에 쓰이는 대체 글, 필수), `blocks` 나 `template`+`values`, 이미지 `attachment_ids`.
-- 보낼 곳은 고를 수 없다. 이 턴이 온 채널과 스레드, 그 턴을 받은 앱이다. `keeper_surface_slack_session` 이 「이 턴이 온 DM」을 찾는 것과 같은 턴 정보를 쓴다.
+- 보낼 곳은 고를 수 없다. 이 턴이 온 채널과 스레드, 그 턴을 받은 앱이다.
+- 올리기 전에 연결을 다시 확인한다. Gate 가 없으니 이 두 검사가 막는 자리다.
+  - `keeper_surface_slack_session` 처럼 그 채널에 닿는 길을 다시 찾고, 앱 토큰의 길이 다르면 거절한다(`keeper_tool_in_process_runtime.ml:2606-2630`).
+  - 답 스트림처럼 그 채널이 아직 이 Keeper 를 가리키는지 본다(`server_routes_http_keeper_stream.ml:3398-3407`). 턴 도중에 연결이 풀렸으면 올리지 않는다.
 - 이 턴이 Slack 대화에서 오지 않았으면 거절한다. 이유와 함께 `keeper_surface_post` 를 쓰라고 알린다.
 - 턴을 끝내지 않는다. Slack 의 결과(§3.1)를 바로 돌려준다. 거절되면 Keeper 가 같은 턴에서 고쳐 다시 보낼 수 있다.
-- 한 스레드에서 보이는 순서는 「블록 메시지 → 최종 답」이다. 최종 답은 도구가 끝난 뒤 새 스트림으로 온다.
 - 스트림을 거치지 않으니 스트림이 지워져도 블록 메시지는 남는다.
 
-**Gate 를 거치지 않는다.** 보낼 곳이 이 턴의 답과 같은 스레드이고, 받는 사람도 같다.
-대신 답 글이 이미 거치는 두 검사를 똑같이 거친다.
+**보이는 순서.** 메시지의 자리는 처음 올린 시각에 정해진다.
+이 도구의 카드가 도구가 돌기 전에 답 스트림을 연다(`keeper_chat_slack.ml:1621-1655`). 최종 답은 그 스트림에 붙는다(`:1850-1867`, `:2189-2197`).
+그래서 보통은 「도구 카드와 최종 답 → 블록 메시지」 순서다. 답 아래에 표가 오는 셈이다.
+그 스트림이 지워지고 새로 열리면 답이 블록 아래로 간다. 순서는 정해지지 않는다.
+도구 설명에 「위」·「아래」 같은 자리 말로 블록을 가리키지 말라고 적는다.
 
-- 블록 안의 모든 글에서 `<!…>`·`<@…>` 를 답 글처럼 풀어 쓴다(`escape_markdown_mentions`, `keeper_chat_slack.ml:213-231`). 이 도구로는 `@channel` 이나 사람 멘션을 울릴 수 없다.
+**Gate 를 거치지 않는다.** 보낼 곳이 이 턴의 답과 같은 스레드이고, 받는 사람도 같다.
+대신 위의 연결 확인과 아래 검사를 거친다. 멘션 풀어 쓰기와 첨부 규칙은 답 글과 자동 미디어가 이미 따르는 규칙이다.
+
+- `content` 와 블록 안의 모든 글에서 `<!…>`·`<@…>` 를 답 글처럼 풀어 쓴다(`escape_markdown_mentions`, `keeper_chat_slack.ml:213-231`).
+- `rich_text` 안의 멘션 요소(`broadcast`·`user`·`usergroup`)는 글이 아니라 구조라서 위 검사가 못 본다. 이 요소가 있으면 거절한다. 층 4 시험에 넣는다.
 - `attachment_ids` 는 턴이 끝난 뒤 자동으로 올리는 미디어와 같은 규칙이다. 이 Keeper 가 읽을 수 있는 `Model_generated` 첨부만 받는다(`keeper_chat_slack.ml:1127-1184`). 사람이 올린 파일이나 다른 대화의 첨부를 다른 곳에 옮기려면 Gate 를 거치는 `keeper_surface_post` 를 쓴다.
 - 블록은 `keeper_surface_post` 와 같이 비밀값 가리기(`Keeper_secret_redaction.redact_json`)를 거친다.
 
@@ -230,7 +239,7 @@ Builder 안의 JSON 을 그대로 옮기지 않는다. 사용 조건을 확인�
 ### 3.5 받은 파일을 턴 시작 때 모두 내려받는다
 
 - ack 할 때는 파일의 id·이름·크기·종류·`url_private_download` 만 operation 에 싣는다. 3초 창 안의 2초 예산을 지운다.
-- 턴을 시작할 때 그 앱의 봇 토큰으로 내려받는다. Discord 도 턴 시작 때 받는다(`lib/server/server_discord_inbound_media.ml:103-106`).
+- 턴을 시작할 때 그 앱의 봇 토큰으로 내려받는다. Discord 도 턴 시작 때 받는다(`lib/server/server_routes_http_keeper_stream.ml:663`).
   - Discord 는 원래 메시지를 다시 읽어 주소를 새로 받는다. Slack 의 `url_private` 는 토큰으로 받는 주소라 다시 읽지 않는다.
   - 내려받기 전에 그 채널이 아직 그 Keeper 에 연결돼 있는지는 Discord 처럼 확인한다(`server_discord_inbound_media.ml:126`).
 - 이미지 상한은 지금의 `max_image_bytes` 그대로다. 다른 파일은 첨부 저장소 상한(동영상 아닌 파일 20 MiB, 동영상 50 MiB)이다. 새 상한을 만들지 않는다.
@@ -257,7 +266,7 @@ Builder 안의 JSON 을 그대로 옮기지 않는다. 사용 조건을 확인�
 - 받는 Keeper 를 확인한다. Keeper 앱이면 그 앱의 Keeper 여야 한다. 공유 앱이면 그 채널에 연결된 Keeper 여야 한다. 도구 승인 버튼이 연결을 확인하는 방법과 같다(`server_slack_in_process_gateway.ml:1234`). 다른 Keeper 이름을 적은 버튼은 여기서 걸러진다. 그래서 보낼 때는 따로 검사하지 않는다.
 - 누른 사람은 그 채널에서 멘션으로 그 Keeper 를 부를 수 있는 사람이어야 한다. 아니면 도구 승인 버튼처럼 그 사람에게만 보이는 안내를 보낸다.
 - Keeper 에게는 triggered 길로 간다. 본문은 「<사람>이 <메시지 링크>의 「승인」 버튼을 눌렀어요 (value=approve)」 다. 스레드는 그 메시지의 스레드다.
-- 클릭의 중복 키는 `slack-action-<action_ts>` 다. 메시지 ts 를 쓰면 투표 메시지의 두 번째 클릭이 첫 클릭과 같은 것으로 버려진다(`server_slack_in_process_gateway.ml:794`).
+- 클릭은 메시지 ts 대신 `action_ts` 로 센다. operation 중복 키는 `slack-action-<action_ts>` 다(지금 메시지는 `slack-msg-<ts>`, `server_slack_in_process_gateway.ml:794`). 주의 기록 키(`slack:<conv>:<ts>`, `:287-298`)와 `external_message_id`(`:242`)도 `action_ts` 를 쓴다. 메시지 ts 를 쓰면 투표 메시지의 두 번째 클릭이 첫 클릭과 같은 것으로 버려진다.
 - `once` 버튼이면 masc 가 그 `actions` 블록을 「<사람>이 「승인」을 눌렀어요」 한 줄로 바꾼다(`chat.update`). 바뀌기 전에 거의 같이 눌린 클릭은 각각 Keeper 에게 간다. Keeper 는 두 클릭을 모두 본다.
 
 도구 승인 버튼(`masc_tool_approval_*`)은 지금 규칙 그대로다.
@@ -282,11 +291,11 @@ PR 하나는 출력 20k 토큰 안이다. native stack 으로 쌓는다.
 
 | 층 | 내용 | 확인 |
 |---|---|---|
-| 0 | 이 RFC. 시험 앱에 `files:read`·`files:write` 를 더해 남은 실측을 한다(§8 앞 세 줄) | §6 표의 「재지 못함」 줄이 채워진다 |
+| 0 | 이 RFC. 시험 앱에 `files:read`·`files:write` 를 더해 남은 실측을 한다(§8 앞 세 줄, §6 의 세션 스레드 줄) | §6 표의 「재지 못함」 줄이 채워진다 |
 | 1 | 거절 이유 돌려주기(§3.1) | 일부러 `alert` 블록을 보낸 Keeper 결과에 json-pointer 문장이 있다 |
 | 2 | 블록 + 파일(§3.2) | `data_table` 과 PNG 한 장이 한 메시지에 보인다 |
 | 3 | 템플릿 읽기·검사·채우기, 읽기 도구, seed 8개(§3.3) | seed 8개를 예시로 채워 보낸 결과가 모두 `ok` 다 |
-| 4 | 턴을 끝내지 않는 블록 도구(§3.4) | 한 턴에서 표 메시지를 올리고, 거절된 블록을 고쳐 다시 올리고, 최종 답까지 낸다. `<!channel>` 을 넣은 블록이 아무도 울리지 않는다 |
+| 4 | 턴을 끝내지 않는 블록 도구(§3.4) | 한 턴에서 표 메시지를 올리고, 거절된 블록을 고쳐 다시 올리고, 최종 답까지 낸다. `<!channel>` 을 넣은 블록이 아무도 울리지 않고, `broadcast` 요소를 넣은 블록은 거절된다 |
 | 5 | 받은 파일(§3.5). 저장소 `Text` 형식은 5a, Slack 내려받기 자리 옮기기는 5b 다 | PDF·CSV·PNG 를 보낸 턴에서 Keeper 가 셋의 내용을 말한다 |
 | 6 | 템플릿 버튼(§3.6) | `approval` 버튼을 누르면 Keeper 턴이 생기고 버튼이 한 줄로 바뀐다. `poll` 에 두 사람이 누르면 턴이 둘이다 |
 
@@ -308,6 +317,7 @@ PR 하나는 출력 20k 토큰 안이다. native stack 으로 쌓는다.
 | 공유하지 않은 파일의 `slack_file` | 재지 못함(층 0) |
 | `data_table` 의 최대 줄 수 | 재지 못함(층 0). 문서에 없다 |
 | 스트림한 메시지나 블록 메시지를 `chat.update` 로 고치기 | 재지 못함(층 6) |
+| 세션이 `processing` 이고 스트림이 열린 DM 스레드에 보통 메시지를 올리면 | 재지 못함(층 0). 진행 표시와 정지 버튼이 어떻게 되는지 본다 |
 
 ## 7. 운영자가 할 일
 

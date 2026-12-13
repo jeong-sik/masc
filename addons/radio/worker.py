@@ -2147,7 +2147,11 @@ async def reload_station_breaks(air: AirEngine, data_dir: Path | None, previous)
         if revision is not None and air.store.get_meta("station_reel_required") != "yes":
             air.store.set_meta("station_reel_required", "yes")
         # Validate against the still-playing reel. Suspend it only on failure.
-        measurements = air.store.station_measurements()
+        try:
+            measurements = air.store.station_measurements()
+        except sqlite3.Error:
+            LOG.warning("Duration cache unavailable. Measuring the library again.")
+            measurements = {}
         replacement = await asyncio.to_thread(load_breaks, data_dir, air.store.audio_dir, measurements=measurements)
         if replacement is None and air.uses_station_breaks:
             raise ValueError("Active station library was removed")
@@ -2159,7 +2163,10 @@ async def reload_station_breaks(air: AirEngine, data_dir: Path | None, previous)
             else:
                 for ch in air.config.station.channels:
                     for music in (False, True):
-                        replacement.recent[ch.id, music] = air.store.recent_station_starts(ch.id, music=music)
+                        try:
+                            replacement.recent[ch.id, music] = air.store.recent_station_starts(ch.id, music=music)
+                        except sqlite3.Error:
+                            LOG.warning("Starting %s without its rotation history", ch.id)
             lengths = {name: clip.duration for name, clip in replacement.by_filename.items()}
             if lengths != measurements:
                 try:

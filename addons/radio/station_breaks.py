@@ -270,7 +270,8 @@ def load_breaks(data_dir: Path | None, audio_dir: Path, *,
         # Only a previously measured, content-addressed file can skip the external
         # probe. Check the master and playback copy on every load, including restart.
         length = (measurements or {}).get(clip.filename)
-        if type(length) not in (int, float) or not math.isfinite(length) or length <= 0:
+        if (type(length) not in (int, float) or not 0 < length <= duration + 0.05
+                or abs(duration - length) > 0.05 or (offset is not None and offset >= length)):
             length = probe_audio_duration(shutil.which("ffmpeg") or "ffmpeg", target)
         if (length is None or not math.isfinite(length) or length <= 0
                 or abs(duration - length) > 0.05 or (offset is not None and offset >= length)):

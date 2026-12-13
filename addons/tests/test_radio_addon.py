@@ -1970,7 +1970,20 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
             await reload_station_breaks(self.air, self.data_dir, None)
             self.assertEqual(probe.call_count, 3)
             await self.air.tick(self.now)
-            self.now += 15
+            notice = self.store.current_segment("main")
+            self.assertEqual(notice["title"], "Notice")
+            self.air = AirEngine(self.store, self.config, self.voice, clock=lambda: self.now)
+            cached = self.store.station_measurements()
+            cached[notice["audio_file"]] += 1
+            self.store.save_station_measurements(cached)
+            probe.reset_mock()
+            self.now += 3
+            await reload_station_breaks(self.air, self.data_dir, None)
+            self.assertFalse(self.air.breaks_error)
+            probe.assert_called_once()
+            await self.air.tick(self.now)
+            self.assertEqual(self.store.current_segment("main")["id"], notice["id"])
+            self.now += 12
             await self.air.tick(self.now)
             first = self.store.current_segment("main")
             self.assertIn(first["title"], ("Song one", "Song two"))
@@ -1989,6 +2002,8 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
             manifest.write_text(json.dumps(dict(version=1, clips=entries)))
             await reload_station_breaks(self.air, self.data_dir, None)
             self.assertTrue(self.air.breaks_error)
+            probe.assert_called_once()
+            probe.reset_mock()
             entries[0]["seconds"] = 15
             raw = b"ID3Replacement"
             entries[0]["sha256"] = hashlib.sha256(raw).hexdigest()
@@ -1998,6 +2013,16 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
             await reload_station_breaks(self.air, self.data_dir, None)
             self.assertFalse(self.air.breaks_error)
             probe.assert_called_once()
+            import sqlite3
+            self.air.breaks = None
+            probe.reset_mock()
+            with patch.object(self.store, "station_measurements", side_effect=sqlite3.OperationalError()), \
+                 patch.object(self.store, "recent_station_starts", side_effect=sqlite3.OperationalError()), \
+                 patch.object(self.store, "save_station_measurements", side_effect=sqlite3.OperationalError()):
+                await reload_station_breaks(self.air, self.data_dir, None)
+                self.assertFalse(self.air.breaks_error)
+                self.assertTrue(self.air.breaks.ready())
+                self.assertEqual(probe.call_count, 3)
             target.write_bytes(b"Changed")
             await reload_station_breaks(self.air, self.data_dir, None)
             self.assertTrue(self.air.breaks_error)

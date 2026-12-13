@@ -21,6 +21,7 @@ import secrets
 import shutil
 import subprocess
 import threading
+import sqlite3
 import time
 
 from inputs import Refusal
@@ -1815,6 +1816,11 @@ class AirEngine:
         if reel is None:
             return None
         left = slot_end - now if ch.shows else None
+        if ch.id not in self._spot_streak:
+            try:
+                self._spot_streak[ch.id] = int(self.store.follows_station_notice(ch.id, key))
+            except sqlite3.Error:
+                LOG.warning("No station history available on %s", ch.id)
         after_notice = self._spot_streak.get(ch.id, 0) > 0
         tz = st.tz()
         queued = self.store.next_queued(ch.id)

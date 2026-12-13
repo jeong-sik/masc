@@ -185,11 +185,13 @@ function normalizedImessageConfig(raw: ImessageConfig | undefined): ImessageConf
   const poll = raw && Number.isFinite(raw.poll_interval_sec)
     ? raw.poll_interval_sec
     : IMESSAGE_DEFAULT_POLL_SEC
+  const selfChatGuid = raw?.self_chat_guid ?? ''
   return {
     reply_mode: raw?.reply_mode ?? '',
     poll_interval_sec: poll,
     chat_db_path: raw?.chat_db_path ?? '',
-    self_chat_guid: raw?.self_chat_guid ?? '',
+    self_chat_guid: selfChatGuid,
+    self_chat_guid_configured: raw?.self_chat_guid_configured ?? selfChatGuid.trim() !== '',
     cursor_path: raw?.cursor_path ?? '',
   }
 }
@@ -397,19 +399,22 @@ export function SimpleConnectorSection({
   const [telegramTokenDeleting, setTelegramTokenDeleting] = useState(false)
   const [telegramTokenFeedback, setTelegramTokenFeedback] = useState<FeedbackBanner | null>(null)
 
-  // iMessage config form state
+  // iMessage config form state (`imessageSelfChatGuid` is write-only so masked/env PII never round-trips)
   const [imessageReplyMode, setImessageReplyMode] = useState(serverImessageConfig.reply_mode)
   const [imessagePollInterval, setImessagePollInterval] = useState(
     String(serverImessageConfig.poll_interval_sec),
   )
   const [imessageChatDbPath, setImessageChatDbPath] = useState(serverImessageConfig.chat_db_path)
-  const [imessageSelfChatGuid, setImessageSelfChatGuid] = useState(serverImessageConfig.self_chat_guid)
+  const [imessageSelfChatGuid, setImessageSelfChatGuid] = useState('')
+  const [clearImessageSelfChatGuid, setClearImessageSelfChatGuid] = useState(false)
   const [imessageCursorPath, setImessageCursorPath] = useState(serverImessageConfig.cursor_path)
   const [imessageSaving, setImessageSaving] = useState(false)
   const [imessageFeedback, setImessageFeedback] = useState<FeedbackBanner | null>(null)
 
   const lastConnectorIdRef = useRef(row.connector_id)
   const lastImessageConfigKeyRef = useRef(serverImessageConfigKey)
+  const serverImessageConfigRef = useRef(serverImessageConfig)
+  serverImessageConfigRef.current = serverImessageConfig
 
   useEffect(() => {
     mountedRef.current = true
@@ -434,17 +439,20 @@ export function SimpleConnectorSection({
   useEffect(() => {
     if (lastImessageConfigKeyRef.current === serverImessageConfigKey) return
     lastImessageConfigKeyRef.current = serverImessageConfigKey
-    setImessageReplyMode(serverImessageConfig.reply_mode)
-    setImessagePollInterval(String(serverImessageConfig.poll_interval_sec))
-    setImessageChatDbPath(serverImessageConfig.chat_db_path)
-    setImessageSelfChatGuid(serverImessageConfig.self_chat_guid)
-    setImessageCursorPath(serverImessageConfig.cursor_path)
-  }, [serverImessageConfig, serverImessageConfigKey])
+    const cfg = serverImessageConfigRef.current
+    setImessageReplyMode(cfg.reply_mode)
+    setImessagePollInterval(String(cfg.poll_interval_sec))
+    setImessageChatDbPath(cfg.chat_db_path)
+    setImessageSelfChatGuid('')
+    setClearImessageSelfChatGuid(false)
+    setImessageCursorPath(cfg.cursor_path)
+  }, [serverImessageConfigKey])
 
   // Reset form/busy state cleanly when switching between simple connectors (e.g. Telegram <-> iMessage).
   useEffect(() => {
     if (lastConnectorIdRef.current === row.connector_id) return
     lastConnectorIdRef.current = row.connector_id
+    const cfg = serverImessageConfigRef.current
     mutationSeqRef.current += 1
     inFlightRef.current = false
     toggleFlightRef.current += 1
@@ -467,16 +475,17 @@ export function SimpleConnectorSection({
     setTelegramTokenSaving(false)
     setTelegramTokenDeleting(false)
     setTelegramTokenFeedback(null)
-    setImessageReplyMode(serverImessageConfig.reply_mode)
-    setImessagePollInterval(String(serverImessageConfig.poll_interval_sec))
-    setImessageChatDbPath(serverImessageConfig.chat_db_path)
-    setImessageSelfChatGuid(serverImessageConfig.self_chat_guid)
-    setImessageCursorPath(serverImessageConfig.cursor_path)
+    setImessageReplyMode(cfg.reply_mode)
+    setImessagePollInterval(String(cfg.poll_interval_sec))
+    setImessageChatDbPath(cfg.chat_db_path)
+    setImessageSelfChatGuid('')
+    setClearImessageSelfChatGuid(false)
+    setImessageCursorPath(cfg.cursor_path)
     setImessageSaving(false)
     setImessageFeedback(null)
     setKeeperName(preselectedKeeper?.trim() ?? '')
     setCustomKeeper(false)
-  }, [row.connector_id, preselectedKeeper, serverImessageConfig])
+  }, [row.connector_id, preselectedKeeper, serverImessageConfigKey])
 
   useEffect(() => {
     const trimmed = preselectedKeeper?.trim() ?? ''
@@ -513,16 +522,18 @@ export function SimpleConnectorSection({
     setImessageSaving(false)
     setImessageFeedback(null)
     if (epochChanged) {
+      const cfg = serverImessageConfigRef.current
       setChannelId('')
       setKeeperName(preselectedKeeper?.trim() ?? '')
       setCustomKeeper(false)
-      setImessageReplyMode(serverImessageConfig.reply_mode)
-      setImessagePollInterval(String(serverImessageConfig.poll_interval_sec))
-      setImessageChatDbPath(serverImessageConfig.chat_db_path)
-      setImessageSelfChatGuid(serverImessageConfig.self_chat_guid)
-      setImessageCursorPath(serverImessageConfig.cursor_path)
+      setImessageReplyMode(cfg.reply_mode)
+      setImessagePollInterval(String(cfg.poll_interval_sec))
+      setImessageChatDbPath(cfg.chat_db_path)
+      setImessageSelfChatGuid('')
+      setClearImessageSelfChatGuid(false)
+      setImessageCursorPath(cfg.cursor_path)
     }
-  }, [canAdmin, epoch, preselectedKeeper, serverImessageConfig])
+  }, [canAdmin, epoch, preselectedKeeper, serverImessageConfigKey])
 
   useEffect(() => {
     setConfirmDisable(false)
@@ -687,7 +698,13 @@ export function SimpleConnectorSection({
         && activeConnectorRef.current === startConnectorId
         && tokenFlightRef.current === flightId
       if (!res.ok) {
+        if (res.error.status === 503) {
+          onMutated()
+        }
         if (!active) return
+        if (res.error.status === 503) {
+          setTelegramTokenInput('')
+        }
         setTelegramTokenFeedback({ kind: 'err', text: `Telegram 봇 토큰 저장 실패: ${res.error.message}` })
         return
       }
@@ -779,8 +796,10 @@ export function SimpleConnectorSection({
   const handleImessageConfigSubmit = async (ev: SyntheticEvent) => {
     ev.preventDefault()
     if (!canAdmin || kind !== 'imessage' || imessageBusyRef.current) return
+    const trimmedReplyMode = imessageReplyMode.trim()
     const trimmedPoll = imessagePollInterval.trim()
     const parsedPoll = Number(trimmedPoll)
+    const pollChanged = trimmedPoll !== String(serverImessageConfig.poll_interval_sec)
     if (
       trimmedPoll === ''
       || !Number.isFinite(parsedPoll)
@@ -793,6 +812,36 @@ export function SimpleConnectorSection({
       })
       return
     }
+    const trimmedChatDbPath = imessageChatDbPath.trim()
+    const trimmedSelfChatGuid = imessageSelfChatGuid.trim()
+    const trimmedCursorPath = imessageCursorPath.trim()
+
+    // Send only fields actually modified by the operator so untouched env-backed
+    // paths and masked self_chat_guid values are never overwritten into runtime.toml.
+    const payload: Record<string, string | number> = {}
+    if (trimmedReplyMode !== serverImessageConfig.reply_mode) {
+      payload.reply_mode = trimmedReplyMode
+    }
+    if (pollChanged && parsedPoll !== serverImessageConfig.poll_interval_sec) {
+      payload.poll_interval_sec = parsedPoll
+    }
+    if (trimmedChatDbPath !== serverImessageConfig.chat_db_path) {
+      payload.chat_db_path = trimmedChatDbPath
+    }
+    if (clearImessageSelfChatGuid) {
+      payload.self_chat_guid = ''
+    } else if (trimmedSelfChatGuid !== '') {
+      payload.self_chat_guid = trimmedSelfChatGuid
+    }
+    if (trimmedCursorPath !== serverImessageConfig.cursor_path) {
+      payload.cursor_path = trimmedCursorPath
+    }
+
+    if (Object.keys(payload).length === 0) {
+      setImessageFeedback({ kind: 'ok', text: '변경된 iMessage 설정이 없습니다.' })
+      return
+    }
+
     const startEpoch = currentSessionEpoch()
     const startConnectorId = row.connector_id
     const flightId = ++imessageFlightRef.current
@@ -803,13 +852,7 @@ export function SimpleConnectorSection({
       const res = await apiMutate<{ readonly ok?: boolean; readonly error?: string }>(
         'POST',
         '/api/v1/gate/connector/imessage/config',
-        {
-          reply_mode: imessageReplyMode.trim(),
-          poll_interval_sec: parsedPoll,
-          chat_db_path: imessageChatDbPath.trim(),
-          self_chat_guid: imessageSelfChatGuid.trim(),
-          cursor_path: imessageCursorPath.trim(),
-        },
+        payload,
       )
       if (!isEpochCurrent(startEpoch)) return
       const active =
@@ -817,6 +860,9 @@ export function SimpleConnectorSection({
         && activeConnectorRef.current === startConnectorId
         && imessageFlightRef.current === flightId
       if (!res.ok) {
+        if (res.error.status === 503) {
+          onMutated()
+        }
         if (!active) return
         setImessageFeedback({ kind: 'err', text: `iMessage 설정 저장 실패: ${res.error.message}` })
         return
@@ -831,6 +877,8 @@ export function SimpleConnectorSection({
       }
       onMutated()
       if (!active) return
+      setImessageSelfChatGuid('')
+      setClearImessageSelfChatGuid(false)
       setImessageFeedback({
         kind: 'ok',
         text: 'iMessage 설정을 runtime.toml에 저장하고 즉시 적용했습니다.',
@@ -1325,7 +1373,7 @@ export function SimpleConnectorSection({
                     </summary>
                     <div className="ap-disclosure-body conn-kv-stack">
                       <p className="conn-muted">
-                        특수한 macOS 환경이 아니라면 비워 두세요. 빈 칸으로 저장하면 서버 기본 경로를 사용합니다.
+                        수정한 항목만 <code>runtime.toml</code>에 저장됩니다. 값을 비워 저장하면 <code>runtime.toml</code> 재정의가 제거되며(해당 <code>MASC_IMESSAGE_*</code> 환경변수가 설정된 경우 환경변수가 적용됨), 별도 설정이 없으면 서버 기본값을 사용합니다.
                       </p>
                       <div className="conn-field">
                         <label htmlFor="imessage-chat-db-path-input">메시지 DB 경로 (<code>chat_db_path</code>)</label>
@@ -1344,20 +1392,43 @@ export function SimpleConnectorSection({
                         />
                       </div>
                       <div className="conn-field">
-                        <label htmlFor="imessage-self-chat-guid-input">나와의 채팅 GUID (<code>self_chat_guid</code>)</label>
+                        <label htmlFor="imessage-self-chat-guid-input">
+                          나와의 채팅 GUID (<code>self_chat_guid</code>)
+                          ${serverImessageConfig.self_chat_guid_configured && html`
+                            <span className="kp-pill" data-tone="info" style=${{ marginLeft: 'var(--sp-2)' }}>설정됨</span>
+                          `}
+                        </label>
                         <input
                           id="imessage-self-chat-guid-input"
                           type="text"
                           className="ap-input mono"
                           aria-label="나와의 채팅 GUID"
                           data-testid="imessage-self-chat-guid-input"
-                          placeholder="비워 두면 자동 탐지"
+                          placeholder=${serverImessageConfig.self_chat_guid_configured
+                            ? '변경할 때만 새 값 입력 (현재 값은 보안상 마스킹됨)'
+                            : '비워 두면 자동 탐지'}
                           value=${imessageSelfChatGuid}
-                          disabled=${imessageSaving}
+                          disabled=${imessageSaving || clearImessageSelfChatGuid}
                           onChange=${(e: SyntheticEvent) =>
                             setImessageSelfChatGuid((e.currentTarget as HTMLInputElement).value)
                           }
                         />
+                        ${serverImessageConfig.self_chat_guid_configured && html`
+                          <label className="conn-muted" style=${{ display: 'inline-flex', alignItems: 'center', gap: 'var(--sp-2)', marginTop: 'var(--sp-1)' }}>
+                            <input
+                              type="checkbox"
+                              data-testid="imessage-self-chat-guid-clear"
+                              checked=${clearImessageSelfChatGuid}
+                              disabled=${imessageSaving}
+                              onChange=${(e: SyntheticEvent) => {
+                                const checked = (e.currentTarget as HTMLInputElement).checked
+                                setClearImessageSelfChatGuid(checked)
+                                if (checked) setImessageSelfChatGuid('')
+                              }}
+                            />
+                            <span>저장된 <code>runtime.toml</code> <code>self_chat_guid</code> 비우기</span>
+                          </label>
+                        `}
                       </div>
                       <div className="conn-field">
                         <label htmlFor="imessage-cursor-path-input">읽은 위치 커서 경로 (<code>cursor_path</code>)</label>
@@ -1406,10 +1477,10 @@ export function SimpleConnectorSection({
                       <strong className="mono">${serverImessageConfig.chat_db_path}</strong>
                     </div>
                   `}
-                  ${serverImessageConfig.self_chat_guid !== '' && html`
-                    <div className="conn-kv-item">
+                  ${serverImessageConfig.self_chat_guid_configured && html`
+                    <div className="conn-kv-item" data-testid="imessage-readonly-selfchat">
                       <span className="conn-muted">self_chat_guid</span>
-                      <strong className="mono">${serverImessageConfig.self_chat_guid}</strong>
+                      <span className="kp-pill" data-tone="info" data-testid="imessage-readonly-selfchat-pill">설정됨</span>
                     </div>
                   `}
                   ${serverImessageConfig.cursor_path !== '' && html`

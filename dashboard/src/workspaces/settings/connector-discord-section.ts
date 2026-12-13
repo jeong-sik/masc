@@ -665,7 +665,13 @@ export function DiscordConnectorSection({
       if (!isEpochCurrent(startEpoch)) return
       const active = mountedRef.current && tokenFlightRef.current === flightId
       if (!res.ok) {
+        if (res.error.status === 503) {
+          onMutated()
+        }
         if (!active) return
+        if (res.error.status === 503) {
+          setBotTokenInput('')
+        }
         setTokenFeedback({ kind: 'err', text: `Discord 봇 토큰 저장 실패: ${res.error.message}` })
         return
       }

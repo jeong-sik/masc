@@ -1004,7 +1004,8 @@ describe('SimpleConnectorSection', () => {
     expect(guideText).toContain('전체 디스크 접근 권한')
     expect(guideText).toContain('메시지')
     expect(guideText).toContain('self-chat')
-    expect(guideText).toContain('MASC_IMESSAGE_REPLY_MODE=source-chat')
+    expect(guideText).toContain('source-chat')
+    expect(guideText).toContain('2. iMessage 설정')
 
     expect(view.queryByTestId('simple-bind-form')).toBeNull()
     expect(view.queryAllByTestId('simple-unbind-btn')).toHaveLength(0)
@@ -1446,7 +1447,42 @@ describe('SimpleConnectorSection', () => {
       },
     })
 
-    // Non-admin renders read-only iMessage config summary without form
+    // Partial dirty submit: editing only poll_interval_sec must NOT overwrite untouched paths or self_chat_guid
+    requests.length = 0
+    view.rerender(
+      html`
+        <${SimpleConnectorSection}
+          row=${sampleIMessageRow({
+            enabled: true,
+            connected: true,
+            status: 'connected',
+            imessage_config: {
+              reply_mode: 'source-chat',
+              poll_interval_sec: 5,
+              chat_db_path: '/env/chat.db',
+              self_chat_guid: 'iMessage;-;***6789',
+              self_chat_guid_configured: true,
+              cursor_path: '/env/cursor.json',
+            },
+          })}
+          canAdmin=${true}
+          keeperNames=${['alpha']}
+          refreshNonce=${0}
+          onMutated=${onMutated}
+        />
+      `,
+    )
+    expect((view.getByTestId('imessage-self-chat-guid-input') as HTMLInputElement).value).toBe('')
+    fireEvent.change(view.getByTestId('imessage-poll-interval-input'), { target: { value: '7.5' } })
+    fireEvent.submit(view.getByTestId('imessage-config-form'))
+    await waitFor(() => expect(onMutated).toHaveBeenCalledTimes(3))
+    expect(requests[0]).toEqual({
+      url: '/api/v1/gate/connector/imessage/config',
+      method: 'POST',
+      body: { poll_interval_sec: 7.5 },
+    })
+
+    // Non-admin renders read-only iMessage config summary without form and NEVER exposes raw self_chat_guid
     view.rerender(
       html`
         <${SimpleConnectorSection}
@@ -1458,7 +1494,8 @@ describe('SimpleConnectorSection', () => {
               reply_mode: 'source-chat',
               poll_interval_sec: 5,
               chat_db_path: '/custom/chat.db',
-              self_chat_guid: '',
+              self_chat_guid: 'iMessage;-;+821098765432',
+              self_chat_guid_configured: true,
               cursor_path: '',
             },
           })}
@@ -1474,5 +1511,7 @@ describe('SimpleConnectorSection', () => {
     expect(readonlyBlock.textContent).toContain('source-chat')
     expect(readonlyBlock.textContent).toContain('5초')
     expect(readonlyBlock.textContent).toContain('/custom/chat.db')
+    expect(view.getByTestId('imessage-readonly-selfchat-pill').textContent?.trim()).toBe('설정됨')
+    expect(readonlyBlock.textContent).not.toContain('+821098765432')
   })
 })

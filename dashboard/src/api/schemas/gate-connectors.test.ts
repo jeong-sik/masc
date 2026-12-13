@@ -182,7 +182,8 @@ describe('parseGateConnectorsResponse', () => {
       reply_mode: 'source-chat',
       poll_interval_sec: 1.5,
       chat_db_path: '/tmp/chat.db',
-      self_chat_guid: 'iMessage;-;+821012345678',
+      self_chat_guid: 'iMessage;-;***5678',
+      self_chat_guid_configured: true,
       cursor_path: '/tmp/cursor.json',
     }
     const { connectors } = parseGateConnectorsResponse({

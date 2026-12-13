@@ -487,6 +487,12 @@ export function SlackConnectorSection({
       setBotToken('')
       setConfirmDeleteKeeper(null)
     }
+    if (nextTab !== 'shared') {
+      setSharedAppToken('')
+      setSharedBotToken('')
+      setShowSharedCredForm(false)
+      setConfirmDeleteSharedCred(false)
+    }
     setActiveTab(nextTab)
   }
 
@@ -887,12 +893,12 @@ export function SlackConnectorSection({
     if (!canAdmin || sharedCredBusyRef.current) return
     const trimmedApp = sharedAppToken.trim()
     const trimmedBot = sharedBotToken.trim()
-    if (!trimmedApp.startsWith('xapp-') || trimmedApp.length <= 'xapp-'.length || hasWhitespace(trimmedApp)) {
-      setSharedCredFeedback({ kind: 'err', text: '앱 연결 토큰은 공백 없이 xapp- 로 시작해야 합니다.' })
+    if (!isValidSlackToken(trimmedApp, 'xapp-')) {
+      setSharedCredFeedback({ kind: 'err', text: '앱 연결 토큰은 공백·제어문자 없이 xapp- 뒤에 실제 값이 있어야 합니다.' })
       return
     }
-    if (!trimmedBot.startsWith('xoxb-') || trimmedBot.length <= 'xoxb-'.length || hasWhitespace(trimmedBot)) {
-      setSharedCredFeedback({ kind: 'err', text: '봇 토큰은 공백 없이 xoxb- 로 시작해야 합니다.' })
+    if (!isValidSlackToken(trimmedBot, 'xoxb-')) {
+      setSharedCredFeedback({ kind: 'err', text: '봇 토큰은 공백·제어문자 없이 xoxb- 뒤에 실제 값이 있어야 합니다.' })
       return
     }
     const startEpoch = currentSessionEpoch()
@@ -909,7 +915,14 @@ export function SlackConnectorSection({
       if (!isEpochCurrent(startEpoch)) return
       const active = mountedRef.current && sharedCredFlightRef.current === flightId
       if (!res.ok) {
+        if (res.error.status === 503) {
+          onMutated()
+        }
         if (!active) return
+        if (res.error.status === 503) {
+          setSharedAppToken('')
+          setSharedBotToken('')
+        }
         setSharedCredFeedback({ kind: 'err', text: `공용 봇 토큰 저장 실패: ${res.error.message}` })
         return
       }

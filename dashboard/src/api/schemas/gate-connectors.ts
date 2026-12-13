@@ -59,6 +59,7 @@ const ImessageConfigSchema = object({
   poll_interval_sec: number(),
   chat_db_path: string(),
   self_chat_guid: string(),
+  self_chat_guid_configured: optional(boolean()),
   cursor_path: string(),
 })
 

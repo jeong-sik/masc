@@ -42,7 +42,7 @@ from models import (
 import radio_mcp
 from search import TrackSearcher
 from stdio_fixture import run_stdio
-from station_breaks import StationBreaks, StationClip, load_breaks
+from station_breaks import Rotation, StationBreaks, StationClip, load_breaks
 from store import RadioStore
 from voice import DialogueChime, SpeechTiming, VoiceSynthesizer
 from worker import OPERATOR_ONLY_TOOLS, READ_TOOLS, RadioWorker
@@ -1751,6 +1751,94 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
         for clip in clips:
             (self.store.audio_dir / clip.filename).write_bytes(b"ID3EXAMPLE")
         self.air.breaks = StationBreaks(self.store.audio_dir, clips)
+
+    def test_calendar_fences_month_campaign_and_channel_until_the_last_sample(self):
+        tz = ZoneInfo("Asia/Seoul")
+        at = datetime(2027, 1, 1, tzinfo=tz).timestamp()
+        winter = Rotation.parse({"kind": "original", "months": [12], "channels": ["cinema"]})
+        self.assertTrue(winter.eligible("cinema", at - 31, tz, 31))
+        self.assertFalse(winter.eligible("cinema", at - 30, tz, 31))
+        self.assertFalse(winter.eligible("main", at - 31, tz, 31))
+        self.assertFalse(winter.eligible("cinema", at, tz, 31))
+        payload = {"kind": "campaign", "minute": 0,
+                   "starts_at": "2026-12-31T15:00:00+00:00", "ends_at": "2027-01-01T00:01:00+09:00"}
+        jan = Rotation.parse(payload)
+        self.assertTrue(jan.eligible("main", at, tz, 60))
+        self.assertFalse(jan.eligible("main", at - 1, tz, 60))
+        self.assertFalse(jan.eligible("main", at + .01, tz, 60))
+        self.assertEqual(jan.due_at(at + 479.99, tz), at)
+        self.assertIsNone(jan.due_at(at + 480, tz))
+        for row in ({"kind": "ad"}, {"kind": "ad", "minute": 30}, {"kind": "news"},
+                    {**payload, "ends_at": "2027-01-01T00:00:00"}, {**payload, "minute": False},
+                    {**payload, "months": [0]}, {**payload, "months": []},
+                    {**payload, "channels": []}, {**payload, "channels": ["a/b"]}):
+            with self.assertRaises(ValueError):
+                Rotation.parse(row)
+
+    def _with_campaign(self):
+        self._add_breaks()
+        campaign = StationClip("Campaign", "Station campaign", "station-campaign.mp3", 9, None,
+                               Rotation("campaign", (6,), ("main",), self.now - 60, self.now + 86400, 30))
+        (self.store.audio_dir / campaign.filename).write_bytes(b"ID3CAMPAIGN")
+        self.air.breaks = StationBreaks(self.store.audio_dir,
+                                         self.air.breaks.short + self.air.breaks.music + [campaign])
+
+    async def test_campaign_waits_for_song_and_gives_the_mic_back_without_splitting_the_pair(self):
+        self.now = _kst_ts(16, 27)
+        self._with_campaign()
+        await self.air.speak(actor="host-a", text="A song for the afternoon", track_id=self.track["id"],
+                             consent=True)
+        self.now += 6
+        await self.air.tick(self.now)
+        self.assertEqual(self.store.current_segment("main")["kind"], "track")
+        await self.air.speak(actor="host-a", text="Returning after the song", track_id=self.track["id"],
+                             consent=True)
+        self.now = _kst_ts(16, 30)
+        await self.air.tick(self.now)
+        self.assertEqual(self.store.current_segment("main")["kind"], "track")
+        self.now = self.store.current_segment("main")["ends_at"]
+        await self.air.tick(self.now)
+        self.assertEqual(self.store.current_segment("main")["title"], "Campaign")
+        self.assertIsNone(self.store.last_station_slot("cinema"))
+        self.assertEqual(self.store.last_station_slot("main"), _kst_ts(16, 30))
+        self._with_campaign()  # worker replacement must not reset slot deduplication
+        self.now += 9
+        await self.air.tick(self.now)
+        self.assertEqual(self.store.current_segment("main")["text"], "Returning after the song")
+        self.now += 6
+        await self.air.tick(self.now)
+        self.assertEqual(self.store.current_segment("main")["kind"], "track")
+        self.now = self.store.current_segment("main")["ends_at"]
+        await self.air.tick(self.now)
+        self.assertNotEqual(self.store.current_segment("main")["title"], "Campaign")
+        self.assertEqual(len(self.store.playlist("main", now=self.now)), 2)
+        self.assertEqual(self.store.recent_timed_clips("main", self.now - 3600), {"station-campaign.mp3"})
+
+    async def test_calendar_reload_holds_timed_media_on_error_and_restores_on_valid_publication(self):
+        from worker import reload_station_breaks
+        self._with_campaign()
+        first = self.air.breaks
+        index = self.data_dir / "station-breaks.json"
+        index.write_text("{")
+        rev = await reload_station_breaks(self.air, self.data_dir, None)
+        self.assertIsNone(rev)
+        self.assertTrue(first.suspended)
+        self.now = _kst_ts(16, 30)
+        await self.air.tick(self.now)
+        self.assertEqual(self.store.current_segment("main")["title"], "Station notice")
+        self.assertFalse(self.worker._status_payload("host-a", "main")["channel"]["station_breaks_ready"])
+        index.write_text("updated")
+        self._with_campaign()
+        second, self.air.breaks = self.air.breaks, first
+        with patch("worker.load_breaks", return_value=second) as load:
+            rev = await reload_station_breaks(self.air, self.data_dir, rev)
+            self.assertIsNotNone(rev)
+            self.assertIs(self.air.breaks, second)
+            self.assertFalse(self.air.breaks_error)
+            self.assertEqual(self.worker._status_payload("host-a", "main")["channel"]
+                             ["station_calendar"]["eligible"]["campaign"], 1)
+            await reload_station_breaks(self.air, self.data_dir, rev)
+            load.assert_called_once()
 
     async def test_station_notice_and_announced_original_cover_even_an_unassigned_show(self):
         self._add_breaks()

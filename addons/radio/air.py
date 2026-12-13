@@ -1338,8 +1338,10 @@ class AirEngine:
                 self._programme_keys[ch.id] = key
 
         cur = self.store.current_segment(ch.id)
+        ended_song = False
         if cur is not None:
             elapsed = cur["ends_at"] is not None and now >= cur["ends_at"]
+            ended_song = elapsed and cur["kind"] == SegmentKind.TRACK and cur["programme_key"] == key
             missing = not self._audio_ready(cur)
             if elapsed or missing or not self._matches_programme(cur, ch, key, now):
                 ended = cur if elapsed and not missing else None
@@ -1353,6 +1355,13 @@ class AirEngine:
                     local_action = ("stop", None)
                 cur = None
 
+        if (ended_song and key and self.breaks and self.store.next_queued(ch.id)
+                and not self.store.count_open_panel_asks(ch.id) and not self.store.count_pending_requests(ch.id)):
+            # A timed notice may precede a host returning from music. Never
+            # insert it between a host introduction and its song or panel reply.
+            cur = self._start_station_break(ch, st, now, key, slot_end, timed_only=True)
+            if cur and ch.id == self.local_channel:
+                local_action = ("play", cur)
         if cur is None and self.store.next_queued(ch.id) is not None:
             cur = self._next_air(ch, key, now, slot_end, active_host, slot_start)
             if cur is not None:
@@ -1724,19 +1733,31 @@ class AirEngine:
         return local_action
 
     def _start_station_break(self, ch: ChannelConfig, st: StationConfig, now: float,
-                             key: str, slot_end: int) -> dict | None:
+                             key: str, slot_end: int, *, timed_only: bool = False) -> dict | None:
         reel = self.breaks
         if reel is None:
             return None
         left = slot_end - now if ch.shows else None
         after_notice = self._spot_streak.get(ch.id, 0) > 0
-        clip = reel.select(ch.id, music=after_notice, remaining=left)
-        if clip is None:
-            clip = reel.select(ch.id, music=not after_notice, remaining=left)
+        tz = st.tz()
+        queued = self.store.next_queued(ch.id)
+        if timed_only and (not queued or queued["kind"] != SegmentKind.VOICE or queued["is_panel"]
+                           or not self._voice_ready(queued) or not self._matches_programme(queued, ch, key, now)):
+            return None
+        clip = None
+        if not self.store.count_open_panel_asks(ch.id) and not self.store.count_pending_requests(ch.id):
+            space = left - queued["duration"] if left is not None and queued else left
+            clip = reel.select(ch.id, music=False, remaining=space, now=now, tz=tz, timed=True,
+                               last_slot=self.store.last_station_slot(ch.id),
+                               recent_timed=self.store.recent_timed_clips(ch.id, now - 4 * 3600))
+        if clip is None and not timed_only:
+            clip = reel.select(ch.id, music=after_notice, remaining=left, now=now, tz=tz)
+            if clip is None:
+                clip = reel.select(ch.id, music=not after_notice, remaining=left, now=now, tz=tz)
         if clip is None:
             return None
         with self.store.transaction():
-            if self.store.current_segment(ch.id) or self.store.next_queued(ch.id):
+            if self.store.current_segment(ch.id) or (not timed_only and self.store.next_queued(ch.id)):
                 return None
             seg = self.store.enqueue_segment(
                 channel=ch.id, kind=SegmentKind.SPOT, programme_key=key,
@@ -1747,6 +1768,8 @@ class AirEngine:
             if started is None:
                 self.store.finish_segment(seg["id"], SegmentStatus.CANCELLED, now)
                 return None
+            self.store.record_station_play(started, clip.rotation.kind, clip.rotation.due_at(now, tz),
+                                           clip.rotation.end)
             if clip.music_after is not None:
                 self.store.record_interlude(seg["id"], now + clip.music_after)
         reel.started(ch.id, clip)

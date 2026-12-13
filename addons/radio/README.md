@@ -303,7 +303,8 @@ python3 scripts/prepare-radio-breaks.py --data-dir "$RADIO_HOME" \
 The preparation tool renders station announcements and checks the masters
 before atomically publishing `station-breaks.json`. It never prepares DJ or guest
 speech. Apply the package and check `channel.station_breaks_ready`. The worker
-loads the library at startup. After a gap the clock starts a short notice,
+loads the library at startup and checks for a replacement every three seconds.
+When there is a gap the clock starts a short notice,
 then an announced excerpt only if the presenter still has no queued item.
 An available host takes the next boundary. The original enters the playlist
 when its music starts. A channel outside its schedule remains off air.
@@ -313,6 +314,46 @@ Without it, the existing station configuration controls idle spots and
 automatic catalog selection. The voice cache keeps seven days of recordings.
 The playlist, scripts, discussion history and station masters remain in place.
 A guest can withdraw a recording earlier.
+
+### Monthly rotation and campaign windows
+
+Use calendar months in the station time zone. A winter original can have
+`"months": [12, 1, 2]`. Give each ad and campaign a specific start, end and
+hourly minute. This example is one entry in the plan alongside an unrestricted
+station ID and an introduced original.
+
+```json
+{
+  "kind": "campaign",
+  "title": "Support local shows",
+  "notice": "A station campaign. Check the calendar at your local music venue.",
+  "channels": ["main"],
+  "months": [11, 12],
+  "starts_at": "2026-11-01T00:00:00+09:00",
+  "ends_at": "2027-01-01T00:00:00+09:00",
+  "minute": 0
+}
+```
+
+The start is inclusive. The last sample must finish by the end. An omitted
+channel or month filter includes every channel or month. Empty filters are
+invalid. Keep one unrestricted ID in the plan for a short cut to the next
+programme. The clock can shorten that ID at handover.
+
+Within eight minutes of a scheduled minute the desk can use an idle boundary
+or a completed song before a host line. A live conversation, an outstanding
+listener request or too little time left defers the insert. Missed slots expire.
+The ledger prevents double delivery in the same slot across worker restarts.
+The same ad or campaign recording has a four-hour rest between slots per
+channel. Spot selection cannot fix the presenter's choice of the next song.
+
+Run the preparation command with `--stage-only` to review
+`station-breaks.next.json` before replacing the active file on the same
+filesystem. Version 2 includes the calendar. Old version 1 libraries remain
+readable as undated material. Install a calendar-aware worker before publishing
+version 2. Check `radio_status.channel.station_calendar` for the local month,
+counts, soonest expiry and update errors. A broken update keeps evergreen IDs
+available and suspends dated inserts until validation succeeds.
 
 ## Installation & Patchbay Wiring
 

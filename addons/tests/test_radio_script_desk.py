@@ -810,6 +810,134 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.store.get_newsroom_item(item_id)["status"], "aired")
         self.assertEqual(self.store.get_newsroom_item(item_id)["spoken_text"], revised)
 
+    async def test_reviewed_guest_is_withdrawn_while_music_can_still_cover_the_rewrite(self):
+        await self.call("host-a", "radio_play", track_id=self.track["id"])
+        ref = await self.draft(ask_guest="guest-c", track_id=None, text="오늘의 첫 장면을 골라 주시겠어요?")
+        await self.review(EDITOR, **ref, decision="approve")
+        ch = self.cfg_live.station.channel("main")
+        self.assertTrue(self.air.next_break(ch, self.now)["script_ready"])
+        self.cfg.write_text(STATION.replace('panelists = ["host-b", "guest-c"]', 'panelists = ["host-b"]'))
+        self.cfg_live.reload_strict()
+        self.now += 130
+        ch = self.cfg_live.station.channel("main")
+        self.assertFalse(self.air.next_break(ch, self.now)["script_ready"])
+        self.assertFalse(self.air.public_on_air("main")["up_next"])
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment()["kind"], SegmentKind.TRACK)
+        state = await self.call(None, "radio_scripts", script_id=ref["script_id"])
+        self.assertEqual((state["state"], state["delivery"]["status"]), ("cancelled", "withdrawn"))
+        self.assertIn(SignalKind.BREAK_DUE, self.main_wakes())
+        self.assertFalse(self.air.next_break(ch, self.now)["other_work_allowed"])
+
+    async def test_show_replacement_withdraws_the_private_queue_receipt_and_paired_song(self):
+        await self.call("host-a", "radio_speak", delivery="ad_lib", consent=True, text="Welcome")
+        ref = await self.draft()
+        await self.review(EDITOR, **ref, decision="approve")
+        self.cfg.write_text(STATION.replace("All-Day Main", "Late edition"))
+        self.cfg_live.reload_strict()
+        with patch("worker.deliver", return_value=("ok", False)) as send:
+            await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+        self.assertNotIn(SignalKind.SCRIPT_QUEUED, [c.args[5] for c in send.call_args_list])
+        await self.air.tick()
+        state = await self.call(None, "radio_scripts", script_id=ref["script_id"])
+        self.assertEqual((state["state"], state["voice_status"], state["track_status"]),
+                         ("cancelled", "cancelled", "cancelled"))
+        self.assertEqual(state["delivery"]["status"], "withdrawn")
+
+    async def test_late_reviewed_question_without_a_song_does_not_open_the_mic(self):
+        self.now = _kst_ts(23, 59) + 56
+        ref = await self.draft(ask_guest="guest-c", track_id=None, text="오늘 장면은 어땠나요?")
+        await self.review(EDITOR, **ref, decision="approve", rejected=True)
+        self.assertFalse(self.store.open_panel_asks(channel="main"))
+        self.assertFalse(self.store.current_segment())
+        self.assertFalse(self.store.queued_segments())
+
+    async def test_late_ad_lib_question_is_not_cut_and_paged_across_handover(self):
+        self.now = _kst_ts(23, 59) + 56
+        await self.call("host-a", "radio_speak", delivery="ad_lib", consent=True, text="마지막 한마디는?",
+                        ask_guest="guest-c", rejected=True)
+        self.assertFalse(self.store.open_panel_asks(channel="main"))
+        self.assertFalse(self.store.current_segment())
+        self.assertFalse(self.store.queued_segments())
+
+    async def test_answer_that_cannot_finish_before_cut_does_not_notify_the_host(self):
+        self.now = _kst_ts(23, 59) + 51
+        ref = await self.draft(ask_guest="guest-c", track_id=None, text="마지막 한마디는?")
+        await self.review(EDITOR, **ref, decision="approve")
+        ask, = self.store.open_panel_asks(channel="main")
+        await self.call("guest-c", "radio_panel_reply", ask_id=ask["id"], decision="accept", consent=True,
+                        text="오늘 함께한 이야기, 오래 기억할게요.", rejected=True)
+        self.assertFalse(self.store.queued_segments())
+        self.assertFalse(any(s["kind"] == SignalKind.PANEL_REPLY for s in self.store.due_signals(self.now)))
+        self.assertEqual(self.store.get_panel_ask(ask["id"])["state"], "open")
+
+    async def test_private_unpublished_bulletin_expires_during_review(self):
+        ref = await self.first_bulletin()
+        self.now += 7190
+        following = await self.draft(track_id=None, text="다음 소식입니다.")
+        self.assertIsNone(self.event(following))
+        self.now += 10
+        await self.air.tick()
+        state = await self.call(None, "radio_scripts", script_id=ref["script_id"])
+        self.assertEqual(state["state"], "cancelled")
+        self.assertIsNotNone(self.event(following))
+        self.assertFalse(self.voice.calls)
+
+    async def test_timed_ad_does_not_expire_a_reviewed_bulletin(self):
+        from station_breaks import Rotation, StationBreaks, StationClip
+        self.now = _kst_ts(16, 26) + 59
+        item_id = self.wire_story(ttl=190)
+        await self.call("host-a", "radio_play", track_id=self.track["id"])
+        draft = await self.call("producer", "radio_newsroom", action="resolve", item_id=item_id,
+                                consent=True, air_now=True, verified_source=True, spoken_text="잠시 후 문을 엽니다.")
+        await self.review(EDITOR, script_id=draft["script_id"], revision=1, decision="approve")
+        filename = "station-spot.mp3"
+        (self.store.audio_dir / filename).write_bytes(b"ID3" + bytes(512))
+        for name in ("station-id.mp3", "station-song.mp3"):
+            (self.store.audio_dir / name).write_bytes(b"ID3" + bytes(512))
+        self.air.breaks = StationBreaks(self.store.audio_dir, [
+            StationClip("bumper", "Notice", "station-id.mp3", 5.0, None, Rotation("bumper")),
+            StationClip("original", "Station song", "station-song.mp3", 20.0, 3.0, Rotation("original")),
+            StationClip("ad", "Station spot", filename, 10.0, None,
+                        Rotation("ad", minute=30, start=self.now - 60, end=self.now + 3600)),
+        ])
+        self.now += 181
+        await self.air.tick()
+        self.assertEqual(self.store.get_newsroom_item(item_id)["status"], "aired")
+        self.assertTrue(self.air.public_on_air("main")["playing"]["is_newsroom"])
+
+    async def test_feed_withdrawal_reopens_the_host_call_during_the_current_song(self):
+        item_id = self.wire_story()
+        await self.call("host-a", "radio_play", track_id=self.track["id"])
+        draft = await self.call("host-a", "radio_newsroom", action="resolve", item_id=item_id,
+                                consent=True, air_now=True, verified_source=True, spoken_text="공연장 소식입니다.")
+        await self.review(EDITOR, script_id=draft["script_id"], revision=1, decision="approve")
+        self.store.withdraw_feeds({}, self.now)
+        self.now += 130
+        await self.air.tick()
+        state = self.air.next_break(self.cfg_live.station.channel("main"), self.now)
+        self.assertFalse(state["script_ready"])
+        self.assertFalse(state["other_work_allowed"])
+        self.assertIn(SignalKind.BREAK_DUE, self.main_wakes())
+        self.assertFalse(self.store.queued_segments())
+
+    async def test_live_and_archived_credits_use_the_same_remaining_publisher(self):
+        item_id = self.wire_story()
+        self.store.accept_lead("main", {
+            "source_id": "seoul-culture", "title": "공연 시간 변경", "publisher": "서울시 문화",
+            "url": "https://mediahub.seoul.go.kr/archives/42",
+            "published_at": self.now - 60, "expires_at": self.now + 720,
+        }, self.now)
+        await self.call("host-a", "radio_play", track_id=self.track["id"])
+        await self.call("producer", "radio_newsroom", action="resolve", item_id=item_id, delivery="ad_lib",
+                        consent=True, air_now=True, verified_source=True, spoken_text="공연 시간이 바뀌었습니다.")
+        self.store.withdraw_feeds({"main": ("seoul",)}, self.now)
+        self.now += 181
+        await self.air.tick()
+        current = self.air.public_on_air("main")["playing"]
+        self.assertEqual(current["title"], current["source"]["publisher"])
+        self.assertEqual(current["title"], "서울시")
+
     async def test_a_reviewed_bulletin_reserves_its_reader_while_private(self):
         self.enable_newsroom()
         await self.call("host-a", "radio_play", track_id=self.track["id"])

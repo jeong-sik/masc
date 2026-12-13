@@ -28,6 +28,7 @@ from inputs import Refusal
 from media_vault import MediaVault
 from editorial import Preview, editorial_current
 from models import (
+    AIR_TICK_SECONDS,
     AskState,
     ChannelConfig,
     ControlCommand,
@@ -1191,6 +1192,8 @@ class AirEngine:
     def _matches_programme(self, seg: dict, ch: ChannelConfig, key: str | None, now: float) -> bool:
         if not self._belongs_to_programme(seg, ch, key, now):
             return False
+        if seg["status"] == SegmentStatus.QUEUED and not self.scripts.can_queue(seg["id"], now):
+            return False
         if not seg["is_panel"] and not seg["thread_id"]:
             if seg["speaker"] not in (None, "station") and self.store.is_relief_segment(seg["id"]):
                 st = self.config.station
@@ -1297,6 +1300,7 @@ class AirEngine:
             with self.store.transaction():
                 for segment_id in stale:
                     self.store.finish_segment(segment_id, SegmentStatus.CANCELLED, now)
+                    self.scripts.cancel_unplayed(segment_id, "programme_changed", now)
         return len(queued) > len(stale)
 
     def _voice_ready(self, segment: dict) -> bool:
@@ -1331,7 +1335,8 @@ class AirEngine:
         ready = bool(first and first["kind"] == SegmentKind.VOICE
                      and not first["is_panel"] and first["speaker"] == host
                      and (not ch.shows or earliest + first["duration"] <= end)
-                     and self._voice_ready(first))
+                     and self._voice_ready(first)
+                     and self.scripts.can_queue(first["id"], now, start_at=earliest))
         if ready and (news := self.store.segment_news(first["id"])):
             ready = self._news_fits(news, earliest, first["duration"], end if ch.shows else None)
         until = None
@@ -1382,6 +1387,27 @@ class AirEngine:
         return ((deadline is None or start + duration <= deadline)
                 and (until is None or start + duration <= until))
 
+    def _check_panel_room(self, ch: ChannelConfig, line: dict, now: float):
+        """Use playout order, including a timely answer moving ahead of a paired song."""
+        if not ch.shows:
+            return
+        _, _, end = ch.current_show(now, self.config.station.tz())
+        current = self.current_air(ch, now)
+        cut = current["ends_at"] if current else now
+        # Only read the ordered queue when its total length could cross the boundary.
+        if cut + self.store.reserved_seconds(ch.id) + AIR_TICK_SECONDS < end:
+            return
+        offset = 0
+        while batch := self.store.queued_segments(ch.id, limit=100, offset=offset):
+            for seg in batch:
+                cut += seg["duration"]
+                if seg["id"] == line["id"]:
+                    if cut + AIR_TICK_SECONDS >= end:
+                        raise ValueError("Not enough airtime for the panel turn before handover")
+                    return
+            offset += len(batch)
+        raise ValueError("Panel turn is no longer queued")
+
     def _next_air(self, ch: ChannelConfig, key: str | None, now: float, end: int,
                   host: str | None, start: int) -> dict | None:
         with self.store.transaction():
@@ -1390,8 +1416,11 @@ class AirEngine:
                     (self.stage_active_fn and self.stage_active_fn(ch.id, now))
                     or (ch.shows and (seg["created_at"] < start or now + seg["duration"] > end))
                 )
-                if stale_notice or not self._matches_programme(seg, ch, key, now):
+                late_panel = (ch.shows and seg["thread_id"] and now + seg["duration"] + AIR_TICK_SECONDS >= end
+                              and (seg["is_panel"] or self.store.question_for_segment(seg["id"])))
+                if stale_notice or late_panel or not self._matches_programme(seg, ch, key, now):
                     self.store.finish_segment(seg["id"], SegmentStatus.CANCELLED, now)
+                    self.scripts.cancel_unplayed(seg["id"], "programme_changed", now)
                     continue
                 news = self.store.segment_news(seg["id"])
                 if news:
@@ -1400,6 +1429,7 @@ class AirEngine:
                         continue
                 if not self._audio_ready(seg):
                     self.store.finish_segment(seg["id"], SegmentStatus.FAILED, now)
+                    self.scripts.cancel_unplayed(seg["id"], "recording_unavailable", now)
                     continue
                 if seg["kind"] == SegmentKind.TRACK and self.store.missing_intro(seg["id"]):
                     self.store.finish_segment(seg["id"], SegmentStatus.CANCELLED, now)
@@ -2223,6 +2253,9 @@ class AirEngine:
                         now=post_ts,
                     )
                     self.store.attach_intro(track_seg["id"], voice_seg["id"])
+                if (clean_guest and ch_post.shows and
+                        post_ts + dur + AIR_TICK_SECONDS >= ch_post.current_show(post_ts, st_post.tz())[2]):
+                    raise ValueError("Not enough airtime to ask a question before handover")
                 if approval is not None:
                     self.scripts.commit(approval, voice_seg, track_seg, post_ts)
                 else:
@@ -2555,6 +2588,7 @@ class AirEngine:
                 )
                 if not ok:
                     raise ValueError("Panel ask was withdrawn or closed while synthesizing")
+                self._check_panel_room(ch_post, seg, post_ts)
                 reply_payload: dict = {
                     "channel": ch_id,
                     "ask_id": aid,

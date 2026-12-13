@@ -2670,6 +2670,16 @@ class RadioStore:
             "UPDATE news_sources SET source_id=?,publisher=?,expires_at=? WHERE item_id=?",
             (feed["source_id"], feed["publisher"], feed["expires_at"], item_id),
         )
+        self.db.execute(
+            """UPDATE segments SET title=? WHERE status='queued' AND id IN (
+                 SELECT aired_segment_id FROM newsroom_items WHERE id=?
+                 UNION ALL
+                 SELECT r.voice_segment_id FROM radio_scripts r
+                 JOIN radio_script_versions v USING(script_id,revision)
+                 JOIN segments line ON line.id=r.voice_segment_id AND line.status='queued'
+                 WHERE json_extract(v.copy_json,'$.newsroom.id')=?
+               )""", (feed["publisher"], item_id, item_id),
+        )
 
     def withdraw_feeds(self, sources: dict[str, tuple[str, ...]], now: float):
         """Retain evidence but withdraw pending or queued items from retired feeds."""
@@ -2773,7 +2783,13 @@ class RadioStore:
 
     def has_queued_news(self, channel: str) -> bool:
         return self.db.execute(
-            "SELECT 1 FROM newsroom_items WHERE channel=? AND status='queued' LIMIT 1", (channel,),
+            """SELECT 1 FROM newsroom_items WHERE channel=?1 AND status='queued'
+               UNION ALL
+               SELECT 1 FROM segments line
+               JOIN radio_scripts s ON s.voice_segment_id=line.id
+               JOIN radio_script_versions v USING(script_id,revision)
+               WHERE line.channel=?1 AND line.status='queued' AND s.state='queued'
+                 AND json_type(v.copy_json, '$.newsroom') IS NOT NULL LIMIT 1""", (channel,),
         ).fetchone() is not None
 
     @staticmethod

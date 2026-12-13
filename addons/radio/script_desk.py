@@ -358,6 +358,9 @@ class ScriptDesk:
             if not verified_source:
                 raise ValueError("Check the publisher before submitting this bulletin")
             copy["newsroom"]["edition"] = self._edition(item)
+        if "id" not in item:
+            # Revisions do not extend a private bulletin's original lifetime.
+            copy["newsroom"]["created_at"] = now
         return self.submit(author, item["channel"], copy, None, now)
 
     def submit(self, author: str | None, channel: str, copy: dict, track: dict | None, now: float) -> dict:
@@ -481,6 +484,18 @@ class ScriptDesk:
 
     def reconcile(self, channel: str, now: float) -> str | None:
         """Cancel stale work and identify the host waiting on the current review."""
+        # Check approved pairs while the current song can still cover a rewrite.
+        pending = self.db.execute(
+            self._QUEUED + " WHERE line.channel=? AND line.status='queued' AND s.state='queued'",
+            (channel,),
+        ).fetchall()
+        if pending:
+            current = self.store.current_segment(channel)
+            start = max(now, current["ends_at"] or now) if current else now
+            for row in pending:
+                if reason := self._queue_reason(row, now, start_at=start):
+                    with self.store.transaction():
+                        self._cancel_pair(row, reason, now)
         rows = self.db.execute(
             """SELECT s.*, v.copy_json, v.submitted_at FROM radio_scripts s
                JOIN radio_script_versions v USING(script_id,revision)
@@ -509,10 +524,9 @@ class ScriptDesk:
             item = self._news_item(copy["newsroom"])
             if not item:
                 return "newsroom_closed"
-            if "id" in item:
-                deadline = self.store.news_deadline(item)
-                if deadline is not None and now >= deadline:
-                    return "newsroom_closed"
+            deadline = self.store.news_deadline({"created_at": row["submitted_at"], **item})
+            if deadline is not None and now >= deadline:
+                return "newsroom_closed"
         if self._track(copy) != copy["recording"]:
             return "recording_changed"
         if copy.get("previous_segment_id") and row["state"] in (State.REVIEW, State.CHANGES):
@@ -537,49 +551,85 @@ class ScriptDesk:
         request = self.store.get_listener_request(request_id)
         return bool(request and request["status"] == RequestStatus.PENDING)
 
+    _QUEUED = """SELECT s.*, v.copy_json, v.submitted_at, line.duration, line.started_at,
+                        line.status AS voice_status
+                 FROM radio_scripts s JOIN radio_script_versions v USING(script_id,revision)
+                 JOIN segments line ON line.id=s.voice_segment_id"""
+
+    def _queued(self, segment_id: str):
+        return self.db.execute(
+            self._QUEUED + " WHERE s.voice_segment_id=? OR s.track_segment_id=?",
+            (segment_id, segment_id),
+        ).fetchone()
+
+    def _queue_reason(self, row, now: float, *, start_at: float, starting: bool = False) -> str | None:
+        """Validate the pending pair without resolving the air queue recursively."""
+        if row["state"] != State.QUEUED:
+            return "withdrawn"
+        copy = json.loads(row["copy_json"])
+        if reason := self._stale_reason(row, copy, now):
+            return reason
+        if row["started_at"] is not None:
+            return None
+        if row["voice_status"] != SegmentStatus.QUEUED:
+            return "recording_unavailable"
+        channel = row["channel"]
+        station = self.air.config.station
+        if "newsroom" in copy:
+            item = self._news_item(copy["newsroom"])
+            deadline = self.store.news_deadline({"created_at": row["submitted_at"], **item})
+            until = json.loads(row["context_json"]).get("end")
+            finish = start_at + row["duration"]
+            if ((deadline is not None and finish > deadline) or (until is not None and finish > until)
+                    or (item.get("source") and item["source"]["published_at"] > now)):
+                return "bulletin_too_late"
+            if row["author"] in self.air.busy_hosts(station, now, channel):
+                return "presenter_unavailable"
+        if starting and copy.get("previous_segment_id"):
+            recent = self.store.recent_segments(channel, limit=1)
+            if not recent or recent[0]["id"] != copy["previous_segment_id"]:
+                return "previous_song_changed"
+        guest = copy["ask_guest"]
+        if (row["track_segment_id"] or guest) and not self._fits_intro(row, row, start_at):
+            return "intro_too_late"
+        if guest and (not station.panel_allowed(station.channel(channel), now, guest)
+                      or guest in self.air.busy_hosts(station, now, channel)):
+            return "guest_unavailable"
+        return None
+
+    def can_queue(self, segment_id: str, now: float, *, start_at: float | None = None) -> bool:
+        row = self._queued(segment_id)
+        return row is None or self._queue_reason(
+            row, now, start_at=now if start_at is None else start_at,
+        ) is None
+
+    def _cancel_pair(self, row, reason: str, now: float):
+        self.db.execute(
+            "UPDATE segments SET status=?, ends_at=? WHERE id IN (?,?) AND status=?",
+            (SegmentStatus.CANCELLED, now, row["voice_segment_id"], row["track_segment_id"],
+             SegmentStatus.QUEUED),
+        )
+        if row["started_at"] is None:
+            self._withdraw(row, reason)
+
+    def cancel_unplayed(self, segment_id: str, reason: str, now: float):
+        row = self._queued(segment_id)
+        if row and row["state"] == State.QUEUED:
+            self._cancel_pair(row, reason, now)
+
     def start_item(self, seg: dict, now: float, *, until: float | None) -> dict | None:
         """Check the exact queue item inside the station's playout transaction."""
         channel = seg["channel"]
-        row = self.db.execute(
-            """SELECT s.*, v.copy_json, v.submitted_at FROM radio_scripts s JOIN radio_script_versions v USING(script_id,revision)
-               WHERE s.voice_segment_id=? OR s.track_segment_id=?""", (seg["id"], seg["id"]),
-        ).fetchone()
+        row = self._queued(seg["id"])
         if row is None:
             return self.store.start_segment(seg["id"], now, until=until)
+        if reason := self._queue_reason(row, now, start_at=now, starting=True):
+            self._cancel_pair(row, reason, now)
+            return None
         copy = json.loads(row["copy_json"])
         voice = seg["id"] == row["voice_segment_id"]
         guest = copy["ask_guest"]
-        station = self.air.config.station
         request = copy["request_id"]
-        reason = self._stale_reason(row, copy, now)
-        if not reason and "newsroom" in copy:
-            # The reviewed recording stays private until playout. Recheck
-            # the entire spoken interval if the queue has slipped.
-            item = self._news_item(copy["newsroom"])
-            deadline = self.store.news_deadline({"created_at": row["submitted_at"], **item})
-            finish = now + seg["duration"]
-            if ((deadline is not None and finish > deadline) or (until is not None and finish > until)
-                    or (item.get("source") and item["source"]["published_at"] > now)):
-                reason = "bulletin_too_late"
-            elif row["author"] in self.air.busy_hosts(station, now, channel):
-                reason = "presenter_unavailable"
-        if voice and copy.get("previous_segment_id"):
-            recent = self.store.recent_segments(channel, limit=1)
-            if not recent or recent[0]["id"] != copy["previous_segment_id"]:
-                reason = reason or "previous_song_changed"
-        if voice and row["track_segment_id"] and not self._fits_intro(row, seg, now):
-            reason = reason or "intro_too_late"
-        if voice and guest and (not station.panel_allowed(station.channel(channel), now, guest)
-                                or guest in self.air.busy_hosts(station, now, channel)):
-            reason = reason or "guest_unavailable"
-        if reason:
-            self.db.execute(
-                "UPDATE segments SET status=?, ends_at=? WHERE id IN (?,?) AND status=?",
-                (SegmentStatus.CANCELLED, now, row["voice_segment_id"], row["track_segment_id"],
-                 SegmentStatus.QUEUED),
-            )
-            self._withdraw(row, reason)
-            return None
         started = self.store.start_segment(seg["id"], now, until=until)
         if started and "newsroom" in copy:
             source = copy["newsroom"]
@@ -684,8 +734,8 @@ class ScriptDesk:
             raise ValueError("The programme, recording or approved copy changed")
         if "newsroom" in copy and not self._news_item(copy["newsroom"]):
             raise ValueError("This newsroom item is already closed")
-        if track and not self._fits_intro(row, voice, now):
-            raise ValueError("There is no room to introduce this song in the current programme.")
+        if (track or copy.get("ask_guest")) and not self._fits_intro(row, voice, now):
+            raise ValueError("There is no room for the introduction and handoff in this programme.")
         if copy["request_id"]:
             self._check_request(copy["request_id"])
         self.db.execute(

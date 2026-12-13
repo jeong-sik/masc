@@ -693,6 +693,10 @@ authorize a review. No editor name or group membership belongs in station data.
    with `verified_source=true`. A review applies to that headline, URL and
    publication time. If the edition changes, recheck it before resubmitting.
    A bulletin that cannot finish before expiry or handover stays off air.
+   While a song plays, a roster change or a withdrawn source can cancel an
+   approved line, its unplayed song and its pending queue notification. Check
+   `channel.next_break` again on each call. A timed spot waits for queued news.
+   A private bulletin keeps its original deadline through revisions.
    To make review the station default set
    `script_delivery = "scripted"` under `[station]` in `station.toml`.
    Without that setting the default is `ad_lib`. Live improvisation

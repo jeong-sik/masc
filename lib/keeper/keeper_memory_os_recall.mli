@@ -53,7 +53,19 @@ type turn_settlement_status =
   | Turn_not_committed
 
 val render_demand_notice
-  :  ?writer_current:(unit -> bool)
+  :  memory_select_route:Keeper_request_tool_access.route
+  -> memory_search_available:bool
+  -> config:Workspace.config
+  -> keepers_dir:string
+  -> keeper_id:string
+  -> observed:(Keeper_recall_artifact.pin_observation, string) result
+  -> rendered_recall
+
+(** Like {!render_demand_notice}, guarded by [writer_current]. When
+    [writer_current ()] returns [false], digest cache writes, pin retirement,
+    ordinary digest proofs, and delivered source invalidations are withheld. *)
+val render_demand_notice_if_current
+  :  writer_current:(unit -> bool)
   -> memory_select_route:Keeper_request_tool_access.route
   -> memory_search_available:bool
   -> config:Workspace.config
@@ -63,8 +75,7 @@ val render_demand_notice
   -> rendered_recall
 
 val render_if_enabled_with_delivered
-  :  ?writer_current:(unit -> bool)
-  -> ?artifact_reader_available:bool
+  :  ?artifact_reader_available:bool
   -> ?memory_search_available:bool
   -> ?memory_select_route:Keeper_request_tool_access.route
   -> config:Workspace.config
@@ -93,8 +104,7 @@ val render_if_enabled_for_workspace_with_delivered
   -> (string * rendered_recall) option
 
 val render_if_enabled
-  :  ?writer_current:(unit -> bool)
-  -> ?artifact_reader_available:bool
+  :  ?artifact_reader_available:bool
   -> ?memory_search_available:bool
   -> ?memory_select_route:Keeper_request_tool_access.route
   -> config:Workspace.config

@@ -994,7 +994,7 @@ let test_recall_withholds_stale_cache_when_writer_changes () =
     Masc.Keeper_recall_artifact.observe_current ~config ~keeper_id ~kind:Memory_os
   in
   let rendered =
-    Recall.render_demand_notice
+    Recall.render_demand_notice_if_current
       ~writer_current:(fun () -> false)
       ~memory_select_route:Unavailable
       ~memory_search_available:true

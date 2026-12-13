@@ -76,11 +76,19 @@ val load_or_compile
 
 (** The digest and the rows behind [inline_memory_ids], in render order. The
     rows are the supplied facts, so they keep the versions of this read of the
-    snapshot. When [should_cache] returns [false], the disk cache is neither
-    read nor updated (used to avoid writing a stale cache after a writer table
-    replacement). *)
+    snapshot. *)
 val load_or_compile_with_emitted_facts
-  :  ?should_cache:(unit -> bool)
+  :  keepers_dir:string
+  -> keeper_id:string
+  -> revision:int
+  -> facts:Keeper_memory_os_types.fact list
+  -> digest * (string * Keeper_memory_os_types.fact) list
+
+(** Like {!load_or_compile_with_emitted_facts}, but skips reading or updating
+    the disk cache file when [should_cache ()] returns [false] (used to avoid
+    writing a stale cache after a writer table replacement). *)
+val load_or_compile_with_emitted_facts_if_current
+  :  should_cache:(unit -> bool)
   -> keepers_dir:string
   -> keeper_id:string
   -> revision:int

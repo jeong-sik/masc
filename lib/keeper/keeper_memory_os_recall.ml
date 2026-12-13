@@ -158,7 +158,7 @@ let prove_ordinary_digest ~snapshot_revision ~snapshot_digest emitted =
   collect [] emitted
 ;;
 
-let render_demand_notice ?(writer_current = fun () -> true)
+let render_demand_notice_if_current ~writer_current
     ~memory_select_route ~memory_search_available ~config ~keepers_dir ~keeper_id
     ~observed =
   let ordinary_state =
@@ -178,7 +178,7 @@ let render_demand_notice ?(writer_current = fun () -> true)
     | Available (snapshot, snapshot_digest) ->
       let revision = snapshot.Keeper_memory_os_current.revision in
       let digest, emitted =
-        Keeper_memory_digest.load_or_compile_with_emitted_facts
+        Keeper_memory_digest.load_or_compile_with_emitted_facts_if_current
           ~should_cache:writer_current
           ~keepers_dir ~keeper_id ~revision ~facts:snapshot.facts
       in
@@ -234,6 +234,18 @@ let render_demand_notice ?(writer_current = fun () -> true)
   ; ordinary_digest
   ; delivered_invalidations
   }
+;;
+
+let render_demand_notice ~memory_select_route ~memory_search_available ~config ~keepers_dir
+    ~keeper_id ~observed =
+  render_demand_notice_if_current
+    ~writer_current:(fun () -> true)
+    ~memory_select_route
+    ~memory_search_available
+    ~config
+    ~keepers_dir
+    ~keeper_id
+    ~observed
 ;;
 
 type artifact_publication =
@@ -356,7 +368,7 @@ let render_with_source_revalidation ~writer_current ~memory_search_available
 
 let enabled () = Env_config.KeeperMemoryOs.recall_enabled ()
 
-let render_if_enabled_with_delivered ?(writer_current = fun () -> true)
+let render_if_enabled_with_delivered_checked ~writer_current
     ?(artifact_reader_available = true) ?(memory_search_available = true)
     ?(memory_select_route = Keeper_request_tool_access.Unavailable) ~config ~meta ~keepers_dir ~keeper_id ~now () =
   if not (enabled ())
@@ -379,7 +391,7 @@ let render_if_enabled_with_delivered ?(writer_current = fun () -> true)
               | Error _ -> Keeper_request_tool_access.Unavailable) in
          if memory_select_route <> Keeper_request_tool_access.Unavailable
             || memory_search_available || not artifact_reader_available then
-           render_demand_notice ~writer_current ~memory_select_route ~memory_search_available ~config ~keepers_dir
+           render_demand_notice_if_current ~writer_current ~memory_select_route ~memory_search_available ~config ~keepers_dir
              ~keeper_id ~observed
          else
            render_with_source_revalidation ~writer_current ~memory_search_available ~artifact_reader_available
@@ -397,6 +409,21 @@ let render_if_enabled_with_delivered ?(writer_current = fun () -> true)
          })
 ;;
 
+let render_if_enabled_with_delivered ?artifact_reader_available ?memory_search_available
+    ?memory_select_route ~config ~meta ~keepers_dir ~keeper_id ~now () =
+  render_if_enabled_with_delivered_checked
+    ~writer_current:(fun () -> true)
+    ?artifact_reader_available
+    ?memory_search_available
+    ?memory_select_route
+    ~config
+    ~meta
+    ~keepers_dir
+    ~keeper_id
+    ~now
+    ()
+;;
+
 let render_if_enabled_for_workspace_with_delivered
       ?artifact_reader_available ?memory_search_available ?memory_select_route
       ~(config : Workspace.config) ~meta ~keeper_id ~now () =
@@ -404,7 +431,7 @@ let render_if_enabled_for_workspace_with_delivered
   let writer_current () = Keeper_memory_writers.current ~base_path:config.base_path binding in
   Option.map
     (fun rendered -> binding.keepers_dir, rendered)
-    (render_if_enabled_with_delivered
+    (render_if_enabled_with_delivered_checked
        ~writer_current
        ?artifact_reader_available
        ?memory_search_available
@@ -417,12 +444,11 @@ let render_if_enabled_for_workspace_with_delivered
        ())
 ;;
 
-let render_if_enabled ?writer_current ?artifact_reader_available ?memory_search_available
+let render_if_enabled ?artifact_reader_available ?memory_search_available
     ?memory_select_route ~config ~meta ~keepers_dir ~keeper_id ~now () =
   Option.map
     (fun rendered -> rendered.text)
     (render_if_enabled_with_delivered
-       ?writer_current
        ?artifact_reader_available
        ?memory_search_available
        ?memory_select_route

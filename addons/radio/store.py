@@ -1997,40 +1997,26 @@ class RadioStore:
         slot_end: int,
         *,
         exclude_id: str | None = None,
+        current: Callable[[dict], bool] | None = None,
     ) -> dict | None:
-        clean_host = handle(host)
-        cid = slug(channel, "channel")
-        if exclude_id is not None:
-            row = self.db.execute(
-                """
-                SELECT id, channel, slot_start, slot_end FROM shifts
-                WHERE host = ? AND channel != ? AND id != ?
-                  AND status IN (?, ?)
-                  AND slot_start < ? AND slot_end > ?
-                LIMIT 1
-                """,
-                (
-                    clean_host, cid, exclude_id,
-                    ShiftStatus.COMMITTED.value, ShiftStatus.ON_AIR.value,
-                    int(slot_end), int(slot_start),
-                ),
-            ).fetchone()
-        else:
-            row = self.db.execute(
-                """
-                SELECT id, channel, slot_start, slot_end FROM shifts
-                WHERE host = ? AND channel != ?
-                  AND status IN (?, ?)
-                  AND slot_start < ? AND slot_end > ?
-                LIMIT 1
-                """,
-                (
-                    clean_host, cid,
-                    ShiftStatus.COMMITTED.value, ShiftStatus.ON_AIR.value,
-                    int(slot_end), int(slot_start),
-                ),
-            ).fetchone()
-        return dict(row) if row is not None else None
+        rows = self.db.execute(
+            """
+            SELECT id, channel, slot_start, slot_end, show_title, host, roster_managed FROM shifts
+            WHERE host = ? AND channel != ? AND (? IS NULL OR id != ?)
+              AND status IN (?, ?)
+              AND slot_start < ? AND slot_end > ?
+            """,
+            (
+                handle(host), slug(channel, "channel"), exclude_id, exclude_id,
+                ShiftStatus.COMMITTED.value, ShiftStatus.ON_AIR.value, int(slot_end), int(slot_start),
+            ),
+        )
+        # Several shorter shifts can overlap the same proposed programme.
+        for row in rows:
+            candidate = dict(row)
+            if current is None or current(candidate):
+                return candidate
+        return None
 
     def upsert_shift(
         self,

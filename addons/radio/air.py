@@ -834,6 +834,19 @@ class AirEngine:
         if expected is not None and self.queue_revision(actor, channel, now) != expected:
             raise Refusal("queue_changed", "Read radio_status again and review the queue before resubmitting.")
 
+    @staticmethod
+    def _shift_matches_roster(ch: ChannelConfig | None, row: dict, tz) -> bool:
+        if ch is None or not ch.enabled:
+            return False
+        show, start, end = ch.current_show(row["slot_start"], tz)
+        if not show and ch.shows:
+            return False
+        if row["roster_managed"] and ch.active_host(start, tz) != row["host"]:
+            return False
+        return (start, end, show.title if show else ch.name) == (
+            row["slot_start"], row["slot_end"], row["show_title"],
+        )
+
     def effective_host(self, ch: ChannelConfig, now: float, tz) -> tuple[str | None, dict | None, int, int]:
         """Use the accepted replacement for this exact occurrence, then the recurring roster."""
         show, start, end = ch.current_show(now, tz)
@@ -863,7 +876,13 @@ class AirEngine:
                 row = None
         if scheduled:
             # A timetable reload may introduce a conflict with an already accepted cover.
-            if self.store.find_shift_conflict(scheduled, ch.id, start, end):
+            # The next tick retires bookings for removed programmes. A read
+            # in between must not hide the new presenter or modify the ledger.
+            def current(other):
+                channel = next((c for c in self.config.station.channels if c.id == other["channel"]), None)
+                return self._shift_matches_roster(channel, other, tz)
+
+            if self.store.find_shift_conflict(scheduled, ch.id, start, end, current=current):
                 return None, row, start, end
         return scheduled, row, start, end
 
@@ -882,17 +901,12 @@ class AirEngine:
     def _reconcile_roster(self, st: StationConfig, now: float):
         enabled = {c.id: c for c in st.channels if c.enabled}
         for row in self.store.outstanding_shifts(now):
-            ch = enabled.get(row["channel"])
-            if ch is not None:
-                show, start, end = ch.current_show(row["slot_start"], st.tz())
-                matches_host = not row["roster_managed"] or ch.active_host(start, st.tz()) == row["host"]
-                if (matches_host and (show or not ch.shows) and (start, end, show.title if show else ch.name)
-                        == (row["slot_start"], row["slot_end"], row["show_title"])):
-                    if not st.can_host_shift(row["host"]):
-                        self.store.transition_shift(
-                            row["id"], ShiftStatus.RELEASED, now=now, note="presenter_removed",
-                        )
-                    continue
+            if self._shift_matches_roster(enabled.get(row["channel"]), row, st.tz()):
+                if not st.can_host_shift(row["host"]):
+                    self.store.transition_shift(
+                        row["id"], ShiftStatus.RELEASED, now=now, note="presenter_removed",
+                    )
+                continue
             self.store.transition_shift(row["id"], ShiftStatus.SUPERSEDED, now=now, note="programme_removed")
         # A paused channel may have an intro and a question before its first shift.
         # Keep enabled channels' work for the normal programme-key check.

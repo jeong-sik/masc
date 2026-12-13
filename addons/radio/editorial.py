@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 import math
 
-from models import PlaybackMode, SignalKind, identity
+from models import PlaybackMode, SignalKind, identity, programme_window
 from voice import voice_stamp
 
 
@@ -81,8 +81,7 @@ def _preview(ch, tz, today, library, available):
         day = start
         while day < end:
             midnight = datetime.combine(day, time(), tz)
-            slots = [((midnight + timedelta(hours=a)).timestamp(), (midnight + timedelta(hours=b)).timestamp())
-                     for a, b in periods]
+            slots = [programme_window(midnight, a, b) for a, b in periods]
             kinds = set()
             for clip in candidates:
                 if any(_first_slot(clip, ch.id, a, b, tz, continuous=not ch.shows) for a, b in slots):

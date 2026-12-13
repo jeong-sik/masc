@@ -648,6 +648,83 @@ id = "cinema" """))
             self.assertEqual(show["end"], datetime(2026, 3, 9, 3, tzinfo=tz).timestamp())
             self.assertEqual(show["host"], "host-b")
 
+    async def test_partial_clock_gap_keeps_preview_booking_and_active_host_together(self):
+        self.cfg_path.write_text(MULTI_CHANNEL_TOML.replace("Asia/Seoul", "Pacific/Chatham")
+                                 .replace("start_hour = 16", "start_hour = 3")
+                                 .replace("end_hour = 18", "end_hour = 4")
+                                 .replace('hosts = ["host-a", "host-b"]', 'hosts = ["host-a", "host-b", "guest-c"]'))
+        self.config.reload_strict()
+        zone = self.config.station.tz()
+        self.now = datetime(2026, 9, 27, 1, 40, tzinfo=zone).timestamp()
+        # The clock jumps from 02:45 to 03:45, leaving fifteen minutes of this slot.
+        start = datetime(2026, 9, 27, 3, 45, tzinfo=zone).timestamp()
+        end = datetime(2026, 9, 27, 4, tzinfo=zone).timestamp()
+        status = await self._call_op("radio_status", {"channel": "cinema"})
+        preview = status["structuredContent"]["result"]["channel"]["next_show"]
+        self.assertEqual((preview["start"], preview["end"]), (start, end))
+        booking = await self._call_op("radio_shifts", dict(action="book", channel="cinema",
+                                                          slot_index=0, host="guest-c"))
+        booked = booking["structuredContent"]["result"]["shift"]
+        self.assertEqual((booked["slot_start"], booked["slot_end"]), (start, end))
+        grid = await self._call_op("radio_shifts", dict(action="list", channel="cinema"))
+        self.assertEqual([s["shift_id"] for s in grid["structuredContent"]["result"]["shifts"]], [booked["id"]])
+
+        self.now = start + 300
+        status = await self._call_op("radio_status", {"channel": "cinema"})
+        channel = status["structuredContent"]["result"]["channel"]
+        self.assertEqual((channel["show"]["start"], channel["active_host"]), (start, "guest-c"))
+        self.assertEqual(channel["next_show"]["start"], datetime(2026, 9, 28, 3, tzinfo=zone).timestamp())
+
+    async def test_clock_rollback_does_not_reopen_an_earlier_programme(self):
+        self.cfg_path.write_text(MULTI_CHANNEL_TOML.replace("Asia/Seoul", "Pacific/Chatham")
+                                 .replace("start_hour = 16", "start_hour = 3")
+                                 .replace("end_hour = 18", "end_hour = 4"))
+        self.config.reload_strict()
+        zone = self.config.station.tz()
+        # 03:45 becomes 02:45 after the programme has already started.
+        self.now = datetime(2026, 4, 5, 2, 50, fold=1, tzinfo=zone).timestamp()
+        result = await self._call_op("radio_status", {"channel": "cinema"})
+        channel = result["structuredContent"]["result"]["channel"]
+        self.assertEqual(channel["active_host"], "host-b")
+        self.assertEqual(channel["show"]["start"], datetime(2026, 4, 5, 3, fold=0, tzinfo=zone).timestamp())
+        self.assertEqual(channel["next_show"]["start"], datetime(2026, 4, 6, 3, tzinfo=zone).timestamp())
+
+    async def test_wholly_skipped_programme_cannot_occupy_the_next_shift(self):
+        self.cfg_path.write_text(MULTI_CHANNEL_TOML.replace("Asia/Seoul", "America/New_York")
+                                 .replace("start_hour = 16", "start_hour = 2")
+                                 .replace("end_hour = 18", "end_hour = 3"))
+        self.config.reload_strict()
+        self.now = datetime(2026, 3, 8, 1, 59, tzinfo=self.config.station.tz()).timestamp()
+        grid = await self._call_op("radio_shifts", dict(action="list", channel="cinema"))
+        self.assertEqual(grid["structuredContent"]["result"]["shifts"], [])
+        result = await self._call_keeper("host-b", "radio_shifts",
+                                         dict(action="book", channel="cinema", slot_index=0))
+        self.assertTrue(result["isError"], result)
+        self.assertEqual(result["structuredContent"]["code"], "invalid_slot")
+
+    async def test_preview_drops_a_retired_booking_before_the_next_tick(self):
+        self._add_substitute()
+        self.now = _kst_ts(14)
+        await self.air.tick(self.now)
+        booking = await self._call_op("radio_shifts", dict(action="book", channel="main",
+                                                          slot_index=0, host="guest-c"))
+        shift_id = booking["structuredContent"]["result"]["shift"]["id"]
+        updated = self.cfg_path.read_text().replace('host = "host-b"', 'host = "guest-c"')
+
+        async def preview(text):
+            self.cfg_path.write_text(text)
+            self.config.reload_strict()
+            original = self.store.get_shift_by_id(shift_id)
+            result = await self._call_op("radio_status", {"channel": "cinema"})
+            self.assertEqual(self.store.get_shift_by_id(shift_id), original)
+            return result["structuredContent"]["result"]["channel"]["next_show"]["host"]
+
+        self.assertIsNone(await preview(updated))  # The accepted cover is still on air.
+        retired = updated.replace('id = "main"', 'id = "main"\nenabled = false')
+        self.assertEqual(await preview(retired), "guest-c")
+        await self.air.tick(self.now)
+        self.assertEqual(self.store.get_shift_by_id(shift_id)["status"], "superseded")
+
     async def test_status_can_inspect_later_queue_entries_without_writing(self):
         # Stale items still participate in the revision, not in visible offsets.
         for i in range(101):

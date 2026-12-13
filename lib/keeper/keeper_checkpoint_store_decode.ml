@@ -35,15 +35,36 @@ let decode_head_proven_off_scheduler ~session_dir (content : string) =
       Objects.load_proven ~read_object:(Keeper_checkpoint_object_store.read ~session_dir) head
       |> Result.map (fun (checkpoint, proof) -> head, checkpoint, proof))
 
-(* A tail of the head from the latest closed-turn boundary at or before
-   [from], with the proof of that head for the tail ({!Objects.load_tail}). *)
-let decode_head_tail_off_scheduler ~session_dir ~from (content : string) =
+(* On a pool worker, keep the sequence of blocking object reads on one
+   system thread. The store still opens and validates each file. Stop at
+   object boundaries once the worker observes cancellation. Outside a
+   worker, keep the per-file path so decoding never occupies a shared I/O
+   host on behalf of an inline caller. *)
+let decode_with_objects ~session_dir content decode =
   offload_checkpoint_cpu (fun () ->
     match Objects.head_of_string content with
     | Error _ as error -> error
     | Ok head ->
-      Objects.load_tail ~read_object:(Keeper_checkpoint_object_store.read ~session_dir) ~from head
-      |> Result.map (fun (checkpoint, proof) -> head, checkpoint, proof))
+      let read_object = Keeper_checkpoint_object_store.read ~session_dir in
+      if Executor_pool_ref.in_worker_context () then
+        Eio_guard.run_in_systhread_with_cancel_check ~label:__FUNCTION__
+          (fun ~check ->
+             let read_checked digest =
+               check ();
+               let result = read_object digest in
+               check ();
+               result
+             in
+             decode ~read_object:read_checked head)
+      else decode ~read_object head)
+;;
+
+(* A tail of the head from the latest closed-turn boundary at or before
+   [from], with the proof of that head for the tail ({!Objects.load_tail}). *)
+let decode_head_tail_off_scheduler ~session_dir ~from (content : string) =
+  decode_with_objects ~session_dir content (fun ~read_object head ->
+    Objects.load_tail ~read_object ~from head
+    |> Result.map (fun (checkpoint, proof) -> head, checkpoint, proof))
 
 let decode_head_read_only_off_scheduler ~session_dir (content : string) =
   offload_checkpoint_cpu (fun () ->

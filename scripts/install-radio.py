@@ -1,0 +1,465 @@
+#!/usr/bin/env python3
+"""Provision the unified multi-channel Radio Lane Add-on, webhooks, and Patchbay cables.
+
+Reads an external station data directory (never storing personal station files
+inside the MASC repository), stages an immutable package digest under
+`<base>/.masc/packages/<installation>/<digest>/`, creates owner-only webhook
+signing keys, and writes the Lane Add-on declaration and Patchbay patch TOMLs.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import stat
+import sys
+import tempfile
+import tomllib
+from urllib.parse import urlsplit
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+ADDONS_DIR = REPO_ROOT / "addons"
+RADIO_PKG_DIR = ADDONS_DIR / "radio"
+sys.dont_write_bytecode = True
+for p in (str(RADIO_PKG_DIR), str(ADDONS_DIR)):
+    if p not in sys.path:
+        sys.path.insert(0, p)
+
+from models import StationConfig, binding_id, directory, read_private_file, slug, workspace_root
+from patchbay_signal import signing_key
+
+PACKAGE_FILES = (
+    "air.py",
+    "inputs.py",
+    "models.py",
+    "patchbay_signal.py",
+    "radio_mcp.py",
+    "say_live.py",
+    "search.py",
+    "store.py",
+    "voice.py",
+    "web.py",
+    "worker.py",
+    "skills/radio/SKILL.md",
+    "site/index.html",
+    "site/dial.css",
+    "site/app.js",
+    "site/player.js",
+    "site/mark.svg",
+)
+
+
+def _quote(value: str) -> str:
+    return json.dumps(str(value), ensure_ascii=False)
+
+
+def _validate_port(value: int | None, name: str) -> int | None:
+    if value is None:
+        return None
+    if type(value) is not int or not (1 <= value <= 65535):
+        raise ValueError(f"{name} must be an integer between 1 and 65535")
+    return value
+
+
+def _validate_origin(value: str | None) -> str | None:
+    if value is None:
+        return None
+    raw = value.strip()
+    parsed = urlsplit(raw)
+    if parsed.username is not None or parsed.password is not None or parsed.query or parsed.fragment or parsed.path not in ("", "/"):
+        raise ValueError("origin must be a bare scheme://host[:port]")
+    if parsed.scheme == "https" and parsed.hostname:
+        return raw.rstrip("/")
+    if parsed.scheme == "http" and parsed.hostname in ("127.0.0.1", "localhost"):
+        return raw.rstrip("/")
+    raise ValueError("origin must use https:// or loopback http://127.0.0.1[:port]")
+
+
+def _ensure_safe_subdir(parent: Path, name: str) -> Path:
+    """Create or open a direct non-symlink owner-controlled child directory."""
+    parent_fd = os.open(parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        try:
+            os.mkdir(name, mode=0o700, dir_fd=parent_fd)
+        except FileExistsError:
+            pass
+        child_fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent_fd)
+        try:
+            info = os.fstat(child_fd)
+            if info.st_uid != os.geteuid() or info.st_mode & 0o022:
+                raise ValueError(f"{parent / name} must be an owner-controlled non-symlink directory")
+        finally:
+            os.close(child_fd)
+    finally:
+        os.close(parent_fd)
+    return parent / name
+
+
+def _validate_regular_no_symlink(path: Path, label: str, *, executable: bool = False, secret: bool = False) -> Path:
+    if path.is_symlink():
+        raise ValueError(f"{label} must not be a symlink")
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode):
+        raise ValueError(f"{label} must be a regular file")
+    if secret:
+        read_private_file(path, max_bytes=4096, secret=True)
+    if executable and not os.access(path, os.X_OK):
+        raise ValueError(f"{label} must be executable")
+    return path.resolve(strict=True)
+
+
+def _validate_data_dir(path: Path) -> Path:
+    if path.is_symlink():
+        raise ValueError("data-dir must not be a symlink")
+    info = path.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o022:
+        raise ValueError("data-dir must be an owner-controlled directory (chmod 700)")
+    return path.resolve(strict=True)
+
+
+def _atomic_write_private(target: Path, content: str):
+    if target.is_symlink():
+        raise ValueError(f"Refusing to overwrite symlink: {target}")
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{target.name}.", dir=target.parent)
+    tmp_path = Path(tmp_name)
+    try:
+        os.chmod(tmp_path, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as out:
+            out.write(content)
+        os.replace(tmp_path, target)
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+
+def _package_digest(staging: Path) -> str:
+    h = hashlib.sha256()
+    for p in sorted(staging.rglob("*")):
+        if p.is_symlink():
+            raise ValueError(f"Unexpected symlink in package: {p.name}")
+        if p.is_file():
+            rel = str(p.relative_to(staging)).encode("utf-8")
+            h.update(rel + b"\0" + hashlib.sha256(p.read_bytes()).hexdigest().encode("ascii") + b"\n")
+    return h.hexdigest()
+
+
+def _toml_key(value: str) -> str:
+    if value and all(c.isalnum() or c in "-_" for c in value):
+        return value
+    return _quote(value)
+
+
+def _render_outputs_and_cables(installation: str, station: StationConfig) -> tuple[str, str, str, list[str]]:
+    hosts, panelists = station.all_participants()
+    output_blocks: list[str] = []
+    webhook_blocks: list[str] = []
+    cable_blocks: list[str] = []
+    bindings: list[str] = ["cue", "requests"]
+
+    for h in hosts:
+        b = binding_id("mic", h)
+        if b not in bindings:
+            bindings.append(b)
+            output_blocks.append(f'\n[world.outputs.{_toml_key(b)}]\nlanes = [{_quote(f"radio/{b}")}]\n')
+            cable_blocks.append(
+                f'\n[[cables]]\nid = {_quote(b)}\n'
+                f'from = {_quote(f"addon:{installation}/{installation}.out.{b}")}\n'
+                f'to = {_quote(f"keeper:{h}.in.inbox")}\n'
+                'wake = "now"\nwhen = "any"\nexclude_actor = false\n'
+            )
+
+    for g in panelists:
+        b = binding_id("panel", g)
+        if b not in bindings:
+            bindings.append(b)
+            output_blocks.append(f'\n[world.outputs.{_toml_key(b)}]\nlanes = [{_quote(f"radio/{b}")}]\n')
+            cable_blocks.append(
+                f'\n[[cables]]\nid = {_quote(b)}\n'
+                f'from = {_quote(f"addon:{installation}/{installation}.out.{b}")}\n'
+                f'to = {_quote(f"keeper:{g}.in.inbox")}\n'
+                'wake = "now"\nwhen = "any"\nexclude_actor = false\n'
+            )
+
+    for h in hosts:
+        req_cid = binding_id("requests", h)
+        cable_blocks.append(
+            f'\n[[cables]]\nid = {_quote(req_cid)}\n'
+            f'from = {_quote(f"addon:{installation}/{installation}.out.requests")}\n'
+            f'to = {_quote(f"keeper:{h}.in.inbox")}\n'
+            'wake = "carry"\nwhen = "any"\nexclude_actor = false\n'
+        )
+
+    for b in bindings:
+        webhook_blocks.append(
+            f'\n[[webhooks]]\nid = {_quote(b)}\n'
+            'direction = "inbound"\nprotocol = "masc_v1"\n'
+            'identity = { kind = "installation" }\n'
+            f'output_id = {_quote(b)}\n'
+            'secret_name = "signing"\n'
+        )
+
+    patch_toml = (
+        "[patch]\n"
+        f"name = {_quote(station.name)}\n"
+        f"description = {_quote(station.motto or 'Multi-channel radio broadcast patch')}\n"
+        "enabled = true\n"
+        "operator_authority = false\n"
+        + "".join(cable_blocks)
+    )
+    return "".join(output_blocks), "".join(webhook_blocks), patch_toml, bindings
+
+
+def _render_manifest(
+    *,
+    installation: str,
+    python_bin: str,
+    base_path: Path,
+    masc_port: int,
+    data_dir: Path | None,
+    music_dir: Path | None,
+    web_port: int | None,
+    local_port: int | None,
+    origin: str | None,
+    ffmpeg: str | None,
+    elevenlabs_key_file: Path | None,
+    voice_python: str | None,
+    voice_model_dir: Path | None,
+    local_audio: bool,
+    local_channel: str | None,
+    no_youtube: bool,
+    extra_outputs: str,
+) -> str:
+    source = (RADIO_PKG_DIR / "lane.toml").read_text(encoding="utf-8")
+    parsed = tomllib.loads(source)
+    cmd = list(parsed["command"])
+    cmd[0] = python_bin
+    cmd.extend(["--base-path", str(base_path), "--masc-port", str(masc_port), "--installation", installation])
+    if data_dir is not None:
+        cmd.extend(["--data-dir", str(data_dir)])
+    if music_dir is not None:
+        cmd.extend(["--music-dir", str(music_dir)])
+    if web_port is not None:
+        cmd.extend(["--web-port", str(web_port)])
+    if local_port is not None:
+        cmd.extend(["--local-port", str(local_port)])
+    if origin is not None:
+        cmd.extend(["--origin", origin])
+    if ffmpeg is not None:
+        cmd.extend(["--ffmpeg", ffmpeg])
+    if elevenlabs_key_file is not None:
+        cmd.extend(["--elevenlabs-key-file", str(elevenlabs_key_file)])
+    if voice_python is not None:
+        cmd.extend(["--voice-python", voice_python])
+    if voice_model_dir is not None:
+        cmd.extend(["--voice-model-dir", str(voice_model_dir)])
+    if local_audio:
+        cmd.append("--local-audio")
+    if local_channel is not None:
+        cmd.extend(["--local-channel", local_channel])
+    if no_youtube:
+        cmd.append("--no-youtube")
+
+    lines = []
+    for line in source.splitlines():
+        if line.startswith("id = "):
+            lines.append(f"id = {_quote(installation)}")
+        elif line.startswith("command = "):
+            lines.append("command = " + json.dumps(cmd, ensure_ascii=False))
+        else:
+            lines.append(line)
+    return "\n".join(lines) + "\n" + extra_outputs
+
+
+def _resolve_config_dir(workspace: Path, explicit: Path | None) -> Path:
+    if explicit is not None:
+        raw = explicit
+    else:
+        env_val = os.environ.get("MASC_CONFIG_DIR", "").strip()
+        raw = Path(env_val) if env_val else (workspace / "config")
+    if raw.is_symlink():
+        raise ValueError("config directory must not be a symlink")
+    raw.mkdir(parents=True, exist_ok=True, mode=0o700)
+    info = raw.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o022:
+        raise ValueError("config directory must be owner-controlled")
+    return raw
+
+
+def _preserve_venv_executable(raw_path: str, label: str) -> str:
+    """Return an absolute path without dereferencing a venv python symlink (preserves pyvenv.cfg)."""
+    abs_path = Path(os.path.abspath(raw_path))
+    parent_resolved = abs_path.parent.resolve(strict=True)
+    preserved = parent_resolved / abs_path.name
+    if not preserved.is_file() or not os.access(preserved, os.X_OK):
+        raise ValueError(f"{label} is not an executable file: {raw_path}")
+    return str(preserved)
+
+
+def install_radio(args) -> dict:
+    installation = slug(args.installation, "installation")
+    masc_port = _validate_port(args.masc_port, "masc-port")
+    assert masc_port is not None
+    web_port = _validate_port(args.web_port, "web-port")
+    local_port = _validate_port(args.local_port, "local-port")
+    origin = _validate_origin(args.origin) if args.origin else None
+    local_channel = slug(args.local_channel, "local-channel") if args.local_channel else None
+
+    python_bin = _preserve_venv_executable(args.python or sys.executable, "python")
+
+    ffmpeg_bin = None
+    if args.ffmpeg:
+        ff = Path(args.ffmpeg)
+        if not ff.is_file() or not os.access(ff, os.X_OK):
+            raise ValueError(f"ffmpeg binary is not executable: {args.ffmpeg}")
+        ffmpeg_bin = str(ff.resolve())
+
+    key_file = _validate_regular_no_symlink(args.elevenlabs_key_file, "elevenlabs-key-file", secret=True) if args.elevenlabs_key_file else None
+    voice_python = _preserve_venv_executable(args.voice_python, "voice-python") if args.voice_python else None
+    voice_model_dir = _validate_data_dir(args.voice_model_dir) if args.voice_model_dir else None
+    data_dir = _validate_data_dir(args.data_dir) if args.data_dir else None
+    music_dir = _validate_data_dir(args.music_dir) if args.music_dir else None
+
+    base_path = Path(args.base_path).resolve(strict=True)
+    workspace = workspace_root(base_path)
+    config_dir = (
+        (Path(args.config_dir) if args.config_dir else (Path(os.environ.get("MASC_CONFIG_DIR", "").strip()) if os.environ.get("MASC_CONFIG_DIR", "").strip() else workspace / "config"))
+        if args.dry_run
+        else _resolve_config_dir(workspace, args.config_dir)
+    )
+
+    station_toml_path = (data_dir / "station.toml") if data_dir else None
+    station = StationConfig.load(station_toml_path if (station_toml_path and station_toml_path.exists()) else None)
+    if local_channel is not None:
+        station.channel(local_channel)
+
+    extra_outputs, webhook_blocks, patch_toml, bindings = _render_outputs_and_cables(installation, station)
+    manifest_text = _render_manifest(
+        installation=installation,
+        python_bin=python_bin,
+        base_path=base_path,
+        masc_port=masc_port,
+        data_dir=data_dir,
+        music_dir=music_dir,
+        web_port=web_port,
+        local_port=local_port,
+        origin=origin,
+        ffmpeg=ffmpeg_bin,
+        elevenlabs_key_file=key_file,
+        voice_python=voice_python,
+        voice_model_dir=voice_model_dir,
+        local_audio=bool(args.local_audio),
+        local_channel=local_channel,
+        no_youtube=bool(args.no_youtube),
+        extra_outputs=extra_outputs,
+    )
+
+    stage_parent = None if args.dry_run else _ensure_safe_subdir(_ensure_safe_subdir(workspace, "packages"), installation)
+    with tempfile.TemporaryDirectory(prefix=".stage-", dir=stage_parent) as tmp_stage:
+        staging = Path(tmp_stage)
+        os.chmod(staging, 0o700)
+        proto_src = ADDONS_DIR / "protocol.py"
+        if not proto_src.is_file() or proto_src.is_symlink():
+            raise ValueError("Missing addons/protocol.py")
+        shutil.copyfile(proto_src, staging / "protocol.py")
+        os.chmod(staging / "protocol.py", 0o600)
+
+        for rel in PACKAGE_FILES:
+            src = RADIO_PKG_DIR / rel
+            if not src.is_file() or src.is_symlink():
+                raise ValueError(f"Missing radio package file: {rel}")
+            dst = staging / rel
+            dst.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            shutil.copyfile(src, dst)
+            os.chmod(dst, 0o600)
+
+        manifest_dst = staging / "lane.toml"
+        manifest_dst.write_text(manifest_text, encoding="utf-8")
+        os.chmod(manifest_dst, 0o600)
+
+        digest = _package_digest(staging)
+        expected_rel_files = sorted(str(p.relative_to(staging)) for p in staging.rglob("*") if p.is_file())
+        target = workspace / "packages" / installation / digest
+        if not args.dry_run:
+            if target.exists() or target.is_symlink():
+                if target.is_symlink():
+                    raise ValueError(f"Package target must not be a symlink: {target}")
+                tinfo = target.lstat()
+                if not stat.S_ISDIR(tinfo.st_mode) or tinfo.st_uid != os.geteuid() or tinfo.st_mode & 0o022:
+                    raise ValueError(f"Existing package directory has unsafe permissions: {target}")
+                existing_files = sorted(str(p.relative_to(target)) for p in target.rglob("*") if p.is_file())
+                if existing_files != expected_rel_files or _package_digest(target) != digest:
+                    raise ValueError(f"Existing package directory {target.name} does not match expected digest")
+            else:
+                os.replace(staging, target)
+                staging.mkdir(mode=0o700)
+
+    manifest_path = target / "lane.toml"
+    declaration_toml = (
+        f"id = {_quote(installation)}\n"
+        f"run_id = {_quote(installation)}\n"
+        "operator_authority = true\n"
+        f"manifest_path = {_quote(str(manifest_path))}\n"
+        + webhook_blocks
+        + "\n[binding]\nsources = []\n"
+    )
+
+    decl_path = config_dir / "lane-addons" / f"{installation}.toml"
+    patch_path = config_dir / "patches" / f"{installation}.toml"
+    if not args.dry_run:
+        for b in bindings:
+            signing_key(workspace, installation, b, create=True)
+        _ensure_safe_subdir(config_dir, "lane-addons")
+        _ensure_safe_subdir(config_dir, "patches")
+        _atomic_write_private(decl_path, declaration_toml)
+        _atomic_write_private(patch_path, patch_toml)
+
+    return {
+        "installation": installation,
+        "digest": digest,
+        "manifest_path": str(manifest_path),
+        "declaration_path": str(decl_path),
+        "patch_path": str(patch_path),
+        "channels": [ch.id for ch in station.channels],
+        "webhooks": bindings,
+        "declaration_toml": declaration_toml,
+        "patch_toml": patch_toml,
+    }
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--base-path", type=Path, required=True, help="MASC workspace base path")
+    parser.add_argument("--masc-port", type=int, required=True, help="Local MASC server port")
+    parser.add_argument("--installation", default="radio", help="Lane Add-on installation slug")
+    parser.add_argument("--config-dir", type=Path, help="Override MASC config dir (default <base>/.masc/config)")
+    parser.add_argument("--data-dir", type=Path, help="External station config dir (station.toml, voices.json, spots.json)")
+    parser.add_argument("--music-dir", type=Path, help="Optional local audio files directory")
+    parser.add_argument("--python", type=str, help="Python executable for the radio worker (e.g. venv with aiohttp)")
+    parser.add_argument("--ffmpeg", type=str, help="Path to ffmpeg binary")
+    parser.add_argument("--elevenlabs-key-file", type=Path, help="chmod 600 file containing ElevenLabs API key")
+    parser.add_argument("--voice-python", type=str, help="Optional Python binary with local Supertonic TTS")
+    parser.add_argument("--voice-model-dir", type=Path, help="Optional local Supertonic model directory")
+    parser.add_argument("--web-port", type=int, help="Embedded web receiver port")
+    parser.add_argument("--local-port", type=int, help="Optional secondary loopback web port")
+    parser.add_argument("--origin", type=str, help="Public web origin URL (e.g. https://radio.example.org)")
+    parser.add_argument("--local-audio", action="store_true", help="Enable local host speaker output")
+    parser.add_argument("--local-channel", type=str, help="Channel slug played on local speaker")
+    parser.add_argument("--no-youtube", action="store_true", help="Disable live YouTube search")
+    parser.add_argument("--dry-run", action="store_true", help="Stage package and print summary without writing declaration/patch")
+    return parser
+
+
+def main():
+    os.umask(0o077)
+    args = build_parser().parse_args()
+    result = install_radio(args)
+    summary = {k: v for k, v in result.items() if k not in ("declaration_toml", "patch_toml")}
+    print(json.dumps(summary, ensure_ascii=False, indent=2))
+
+
+if __name__ == "__main__":
+    main()

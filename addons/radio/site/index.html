@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Live Radio Receiver</title>
+  <link rel="icon" href="/mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/dial.css">
+</head>
+<body>
+  <div class="shell">
+    <header class="masthead">
+      <div class="brand">
+        <img src="/mark.svg" alt="" class="brand-mark" width="36" height="36">
+        <div>
+          <h1 id="station-name">Live Radio</h1>
+          <p id="station-motto" class="muted"></p>
+        </div>
+      </div>
+      <div class="status-pill" id="live-pill">
+        <span class="dot" id="live-dot"></span>
+        <span id="live-state">CONNECTING</span>
+      </div>
+    </header>
+
+    <nav id="channels" class="channel-bar" aria-label="Broadcast channels"></nav>
+
+    <main class="grid">
+      <section class="card deck" aria-label="On air deck">
+        <div class="show-head">
+          <div>
+            <div class="freq-tag" id="channel-freq">CH 1</div>
+            <h2 id="show-title">Tuning...</h2>
+            <p id="show-meta" class="muted"></p>
+          </div>
+          <div class="reactions" aria-label="Listener reactions">
+            <button type="button" class="chip" data-react="enjoy">Nice <span id="rc-enjoy">0</span></button>
+            <button type="button" class="chip" data-react="music">Track <span id="rc-music">0</span></button>
+            <button type="button" class="chip" data-react="talk">Talk <span id="rc-talk">0</span></button>
+          </div>
+        </div>
+
+        <div class="now-playing">
+          <div class="np-meta">
+            <span class="kind-badge" id="np-kind">STANDBY</span>
+            <span class="muted" id="np-speaker"></span>
+          </div>
+          <div class="np-title" id="np-title">Waiting for next broadcast segment</div>
+          <p class="np-text" id="np-text" hidden></p>
+          <div class="progress-wrap">
+            <div class="progress-bar"><div class="progress-fill" id="progress-fill"></div></div>
+            <div class="progress-times"><span id="time-elapsed">0:00</span><span id="time-total">0:00</span></div>
+          </div>
+          <div class="np-links">
+            <a id="ext-link" class="ext-link" target="_blank" rel="noopener noreferrer" hidden>Open on YouTube</a>
+          </div>
+        </div>
+
+        <div class="console">
+          <div class="console-controls">
+            <button type="button" id="tune" class="btn-primary">Tune In</button>
+            <button type="button" id="hear" class="btn-secondary" hidden>Unmute Audio</button>
+          </div>
+
+          <div class="meter-block" aria-label="Audio level meter">
+            <div class="meter-head">
+              <span id="vu-mode" class="vu-mode">VU</span>
+              <span id="vu-db" class="vu-db">-inf dB</span>
+            </div>
+            <canvas id="vu-meter" width="240" height="20"></canvas>
+          </div>
+
+          <div class="volume-block">
+            <button type="button" id="mute" class="btn-icon" aria-label="Toggle mute">VOL</button>
+            <input type="range" id="volume" min="0" max="100" value="85" aria-label="Volume">
+            <span id="volume-pct" class="vol-pct">85%</span>
+          </div>
+        </div>
+
+        <div id="yt-stage" class="yt-stage" hidden>
+          <div id="yt-player"></div>
+        </div>
+
+        <div id="up-next-wrap" class="up-next" hidden>
+          <h3>Up Next</h3>
+          <ul id="up-next"></ul>
+        </div>
+      </section>
+
+      <aside class="sidebar">
+        <section class="card">
+          <h3>Request a Song or Message</h3>
+          <form id="request-form" class="req-form">
+            <label>
+              <span>Your name</span>
+              <input id="req-listener" type="text" maxlength="40" placeholder="Listener">
+            </label>
+            <label>
+              <span>Song, artist, or YouTube link</span>
+              <input id="req-query" type="text" maxlength="160" placeholder="Search tracks or paste YouTube URL" autocomplete="off">
+            </label>
+            <div id="discover-results" class="discover-list" hidden></div>
+            <label>
+              <span>Message for the host (optional)</span>
+              <textarea id="req-note" rows="2" maxlength="240" placeholder="Say hello or share a story"></textarea>
+            </label>
+            <input id="req-track-id" type="hidden">
+            <input id="req-video" type="hidden">
+            <div class="form-row">
+              <button type="submit" id="request-submit" class="btn-primary">Send Request</button>
+              <span id="req-feedback" class="muted"></span>
+            </div>
+          </form>
+        </section>
+
+        <section class="card">
+          <h3>Recently Played</h3>
+          <ul id="playlist" class="playlist"></ul>
+          <button type="button" id="more" class="btn-secondary full" hidden>Load Older Tracks</button>
+        </section>
+
+        <section class="card">
+          <h3>Channel Schedule</h3>
+          <div id="shows" class="shows"></div>
+        </section>
+      </aside>
+    </main>
+  </div>
+
+  <script src="/player.js" defer></script>
+  <script src="/app.js" defer></script>
+</body>
+</html>

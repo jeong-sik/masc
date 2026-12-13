@@ -148,8 +148,13 @@ waiting for its turn. Leave the room for the presenter and listener requests.
 Read `radio_status` for the signalled channel. Only handle your assigned desk.
 
 - For `calendar_review`, compare inventory and new material across the three
-  months in `channel.station_calendar.months`. Check the earliest gap, season
-  changes and expiring spots. Prepare a dated proposal for the operator. Keep
+  months in `channel.station_calendar.months`. Read each month with
+  `radio_newsroom(action="calendar", channel=..., month="YYYY-MM", edition=...)`.
+  Use the edition from `channel.station_calendar`. Follow `next_offset` as
+  `offset` until null. Restart on an edition change. Check notices, expiring
+  windows and the earliest gap. Flag a null `first_playable_on` because no
+  scheduled programme can fit the recording that month. Prepare a dated
+  proposal for the operator. Keep
   music introductions, ownership and campaign limits intact. Check existing
   notes before sending anything. Leave actual play counts to the air log.
 - For `news_review`, verify dates and facts in the original sources. Coordinate

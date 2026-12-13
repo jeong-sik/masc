@@ -35,6 +35,23 @@ def _month(day, delta):
     return date(day.year + year, month + 1, 1)
 
 
+def _material(clip, tz, dates, prior):
+    rule = clip.rotation
+
+    def local(ts):
+        return datetime.fromtimestamp(ts, tz).isoformat() if ts is not None else None
+
+    return {
+        "recording_id": identity("station-clip", clip.filename),
+        "title": clip.title, "kind": rule.kind, "notice": clip.notice,
+        "seconds": clip.duration, "music_after": clip.music_after,
+        "minute": rule.minute, "starts_at": local(rule.start), "ends_at": local(rule.end),
+        "first_playable_on": dates[0] if dates else None,
+        "last_playable_on": dates[1] if dates else None,
+        "new": bool(dates and clip.filename not in prior),
+    }
+
+
 def _preview(ch, tz, today, library, available):
     clips = [c for c in library if not c.rotation.channels or ch.id in c.rotation.channels]
     expected = {"bumper", "original"} | {c.rotation.kind for c in clips}
@@ -43,9 +60,13 @@ def _preview(ch, tz, today, library, available):
     months = []
     for offset in range(-1, 3):
         start, end = _month(today, offset), _month(today, offset + 1)
-        candidates = [c for c in clips if c.filename in available and
-                      (not c.rotation.months or start.month in c.rotation.months)]
-        used, gaps = {}, {}
+        begin = datetime.combine(start, time(), tz).timestamp()
+        until = datetime.combine(end, time(), tz).timestamp()
+        candidates = [c for c in clips if c.filename in available
+                      and (not c.rotation.months or start.month in c.rotation.months)
+                      and (c.rotation.end is None or c.rotation.end > begin)
+                      and (c.rotation.start is None or c.rotation.start < until)]
+        used, gaps, dates = {}, {}, {}
         day = start
         while day < end:
             midnight = datetime.combine(day, time(), tz)
@@ -56,6 +77,11 @@ def _preview(ch, tz, today, library, available):
                 if any(_first_slot(clip, ch.id, a, b, tz, continuous=not ch.shows) for a, b in slots):
                     used[clip.filename] = clip.rotation.kind
                     kinds.add(clip.rotation.kind)
+                    if offset >= 0:
+                        if clip.filename not in dates:
+                            dates[clip.filename] = [day.isoformat(), day.isoformat()]
+                        else:
+                            dates[clip.filename][1] = day.isoformat()
             if day >= today:
                 for kind in sorted(expected - kinds):
                     gaps.setdefault(kind, day.isoformat())
@@ -66,6 +92,10 @@ def _preview(ch, tz, today, library, available):
                 "inventory": dict(Counter(used.values())),
                 "new": dict(Counter(kind for name, kind in used.items() if name not in prior)),
                 "first_day_without_material": gaps,
+                # A dated spot can have no playable hour. Keep it visible to the
+                # desk, but out of the available inventory and new counts.
+                "materials": [_material(c, tz, dates.get(c.filename), prior)
+                              for c in sorted(candidates, key=lambda c: (c.rotation.kind, c.filename))],
             })
         prior = set(used)
     return months
@@ -95,16 +125,18 @@ def _build(st, now, reel, error):
     for ch in st.channels:
         if not ch.enabled or not (ch.shows or ch.default_host):
             continue
-        months = _preview(ch, tz, day, clips, available)
+        forecast = _preview(ch, tz, day, clips, available)
+        materials = {row["month"]: row["materials"] for row in forecast}
+        months = [{k: v for k, v in row.items() if k != "materials"} for row in forecast]
         # An ongoing gap stays one alert as today advances. Counts are a stock
         # forecast. Panel calls, song pairs and cooldowns still own the air clock.
-        edition = identity(error, [
+        edition = identity(ch.id, error, materials, [
             (m["month"], m["inventory"], m["new"],
              {kind: ("ongoing" if first == day.isoformat() else first)
               for kind, first in m["first_day_without_material"].items()})
             for m in months
         ])
-        channels[ch.id] = {"months": months, "edition": edition}
+        channels[ch.id] = {"months": months, "edition": edition, "materials": materials}
     return Preview(day, st.revision, reel, error, now, channels)
 
 

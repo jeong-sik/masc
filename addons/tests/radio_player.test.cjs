@@ -45,6 +45,7 @@ function receiver(overrides = {}, options = {}) {
     "vu-db": {}, "vu-mode": {},
     hear: mount(), "direct-audio": audio, "vault-video": video, "embed-stage": embed,
     "spotify-sync-btn": mount(), "spotify-stage": mount(), "spotify-player": mount(), "yt-player": mount(),
+    ...options.display,
   };
   const decodes = [];
   const starts = [];
@@ -842,6 +843,124 @@ test("an abandoned MusicKit queue uses the current embed until the old call sett
   await flush();
   assert.equal(embed.children.length, 0);
   assert.deepEqual(queued, ["111", "333"]);
+});
+
+function videoReceiver(options = {}) {
+  const loads = [], seeks = [], stops = [];
+  let at = 0, events;
+  const receiverState = receiver({
+    location: { origin: "http://localhost" },
+    YT: {
+      PlayerState: { PLAYING: 1, PAUSED: 2, ENDED: 0 },
+      Player: class {
+        constructor(el, opts) { events = opts.events; queueMicrotask(events.onReady); }
+        loadVideoById({ startSeconds }) { loads.push(startSeconds); }
+        stopVideo() { stops.push(at); }
+        getCurrentTime() { return at; }
+        seekTo(seconds, ahead) {
+          seeks.push([seconds, ahead]);
+          // Some players post a second state change after accepting a seek.
+          events.onStateChange({ data: 1 });
+        }
+      },
+    },
+  }, options);
+  return {
+    ...receiverState, loads, seeks, stops,
+    playing(seconds) { at = seconds; events.onStateChange({ data: 1 }); },
+    position(seconds) { at = seconds; },
+    failed() { events.onError({ data: 5 }); },
+  };
+}
+
+test("a song that resumed just before focus catches up once on the fresh station clock", async () => {
+  const r = videoReceiver();
+  const first = track("jazz", { video: "A".repeat(11) });
+  r.radio.sync(first);
+  await flush();
+  r.playing(2);
+  r.advance(96);
+  r.position(12);
+  r.radio.onVisible();
+  r.radio.sync(first);
+  assert.deepEqual(r.seeks, []);
+  const now = { ...first, playing: { ...first.playing, elapsed: 98, remaining: 22 } };
+  r.radio.sync(now, 0.5);
+  assert.deepEqual(r.seeks, [[98.5, true]]);
+  r.playing(12);
+  r.radio.sync({ ...now });
+  assert.deepEqual(r.seeks, [[98.5, true]]);
+  assert.deepEqual(r.loads, [2]);
+  r.radio.stop();
+});
+
+test("a late YouTube start joins live once, never rewinding a healthy listener", async () => {
+  for (const [at, expected] of [[0, [[17, true]]], [16.6, []], [18, []]]) {
+    const r = videoReceiver();
+    r.radio.sync(track("jazz", { video: "A".repeat(11) }));
+    await flush();
+    r.advance(15);
+    r.playing(at);
+    r.playing(0);
+    assert.deepEqual(r.seeks, expected);
+    assert.deepEqual(r.loads, [2]);
+    r.radio.stop();
+  }
+});
+
+test("a delayed hidden frame never starts a seek", async () => {
+  const r = videoReceiver({ visibility: "hidden" });
+  r.radio.sync(track("jazz", { video: "A".repeat(11) }));
+  await flush();
+  r.advance(15);
+  r.playing(0);
+  assert.deepEqual(r.seeks, []);
+  r.radio.stop();
+});
+
+test("after a provider error the live retry replaces a false playback notice and clears on success", async () => {
+  const display = { "listening-status": {}, "np-title": {}, "np-kind": {}, "np-text": {}, hear: {} };
+  const r = videoReceiver({ display });
+  r.listening.configure("ko-KR");
+  const entry = track("jazz", { video: "A".repeat(11) });
+  r.radio.sync(entry);
+  await flush();
+  r.listening.render(entry.playing);
+  const start = display["listening-status"].textContent;
+  r.failed();
+  r.advance(5);
+  r.radio.sync(entry, 5);
+  await flush();
+  r.failed();
+  const blocked = display["listening-status"].textContent;
+  assert.notEqual(blocked, start);
+  assert.equal(display.hear.hidden, false);
+  assert.equal(r.radio.youtubePlayback(), "retry");
+  r.advance(11);
+  r.radio.unmuteNow();
+  await flush();
+  r.playing(18);
+  assert.deepEqual(r.loads, [2, 7, 18]);
+  assert.equal(r.radio.youtubePlayback(), "playing");
+  assert.equal(display.hear.hidden, true);
+  assert.notEqual(blocked, display["listening-status"].textContent);
+  r.radio.stop();
+});
+
+test("a YouTube start after the live cut leaves the next voice in charge", async () => {
+  const r = videoReceiver();
+  r.radio.sync(track("jazz", { video: "A".repeat(11) }));
+  await flush();
+  r.advance(119);
+  r.playing(0);
+  assert.equal(r.stops.length, 1);
+  assert.deepEqual(r.seeks, []);
+  r.radio.sync({ state: "live", playing: voice(8, 0) });
+  await flush();
+  r.decodes[0](speech(8));
+  await flush();
+  assert.equal(r.starts.length, 1);
+  r.radio.stop();
 });
 
 test("late YouTube readiness skips the expired track and permits the next one", async () => {

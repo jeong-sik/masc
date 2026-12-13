@@ -145,8 +145,7 @@
     controls.lang = lang;
     element("player-caption").textContent = language ? "재생기" : "Player";
     help.textContent = language ? "듣는 법" : "How to listen";
-    const hear = element("hear");
-    if (hear) hear.textContent = language ? "소리 켜기" : "Unmute Audio";
+    updateHear(false);
     const list = element("listen-steps");
     list.textContent = "";
     for (const text of steps[language]) {
@@ -302,7 +301,16 @@
     return true;
   }
 
+  function updateHear(retry) {
+    const hear = element("hear");
+    if (!hear) return;
+    const text = retry ? (language ? "현재 시점에서 다시 재생" : "Retry at live position")
+      : (language ? "소리 켜기" : "Unmute Audio");
+    if (hear.textContent !== text) hear.textContent = text;
+  }
+
   function reset() {
+    updateHear(false);
     segmentId = null;
     selected = null;
     unavailable.clear();
@@ -317,6 +325,8 @@
       if (original) link.textContent = (language ? "원곡 보기 · " : "Song link · ") + original;
     }
     const route = seg?.id === segmentId ? selected : null;
+    const youtube = route?.provider === "youtube" ? window.RadioPlayer?.youtubePlayback?.() : null;
+    updateHear(youtube === "retry");
     status.hidden = !route;
     if (!route) return;
     const title = document.getElementById("np-title");
@@ -337,6 +347,12 @@
       note = route.connected
         ? (language ? "다음 멘트와 음악도 자동으로 이어집니다." : "Speech and music continue automatically.")
         : (language ? "이 재생기는 로그인이나 재생 허용이 필요할 수 있어요." : "This player may require sign-in or permission to play.");
+    }
+    if (youtube === "waiting") {
+      note = language ? "YouTube에서 재생을 준비하고 있어요." : "Waiting for YouTube playback.";
+    } else if (youtube === "retry") {
+      note = language ? "YouTube 재생이 멈췄어요. 다시 시도하거나 재생기를 바꿔 보세요. 다음 멘트는 자동으로 이어집니다."
+        : "YouTube playback stopped. Retry or choose a different player. Speech will resume automatically.";
     }
     if (status.textContent !== note) status.textContent = note;
   }

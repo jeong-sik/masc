@@ -969,10 +969,39 @@ class AirEngine:
         rows = self.store.open_standby_offers(channel=channel, relief_host=relief_host, active_at=now, limit=limit)
         return [offer for offer in rows if self.standby_current(offer, now)]
 
+    def _question_can_air(self, ch: ChannelConfig, line: dict, now: float) -> bool:
+        """A guest is needed only while the queued question still has an airtime."""
+        if not self._voice_ready(line):
+            return False
+        try:
+            self._check_panel_room(ch, line, now)
+        except ValueError:
+            return False
+        return True
+
     def _unavailable_for_relief(self, st: StationConfig, now: float, channel: str) -> set[str]:
-        return self.busy_hosts(st, now, channel, include_guests=True) | self.store.open_panel_guests(
-            {c.id for c in st.channels if c.enabled}, now - st.panel_ask_timeout_seconds,
+        enabled = {ch.id: ch for ch in st.channels if ch.enabled}
+
+        def current(ask: dict) -> bool:
+            # Recheck the other programme before its next tick. A valid
+            # question queued behind music still reserves its guest.
+            try:
+                ch = enabled[ask["channel"]]
+                origin = self._check_guest_duty(st, ch, ask, now)
+            except ValueError:
+                return False
+            return not origin or origin["status"] != SegmentStatus.QUEUED or self._question_can_air(ch, origin, now)
+
+        invited = self.store.open_panel_guests(
+            set(enabled), now - st.panel_ask_timeout_seconds, current=current,
         )
+        # Until a reviewed question starts, only the desk knows its guest.
+        for guest, line in self.scripts.queued_questions():
+            ch = enabled.get(line["channel"])
+            if (ch and self._matches_programme(line, ch, self._programme_key(ch, now), now)
+                    and self._question_can_air(ch, line, now)):
+                invited.add(guest)
+        return self.busy_hosts(st, now, channel, include_guests=True) | invited
 
     def schedule(self, ch: ChannelConfig, now: float, st: StationConfig) -> list[dict]:
         tz = st.tz()
@@ -1009,13 +1038,12 @@ class AirEngine:
             return False
         try:
             ch = st.channel(ask["channel"])
-            self._check_guest_duty(st, ch, ask, now)
+            source = self._check_guest_duty(st, ch, ask, now)
         except ValueError:
             return False
-        source = self.store.get_segment(ask["ask_segment_id"]) if ask.get("ask_segment_id") else None
         return ch.enabled and (not source or source["started_at"] is not None)
 
-    def _check_guest_duty(self, st: StationConfig, ch: ChannelConfig, ask: dict, now: float):
+    def _check_guest_duty(self, st: StationConfig, ch: ChannelConfig, ask: dict, now: float) -> dict | None:
         host, _, start, _ = self.effective_host(ch, now, st.tz())
         origin = self.store.get_segment(ask["ask_segment_id"]) if ask.get("ask_segment_id") else None
         if ask["state"] == AskState.OPEN:
@@ -1033,6 +1061,7 @@ class AirEngine:
                                                      SegmentStatus.SKIPPED)
                                or not self._matches_programme(origin, ch, self._programme_key(ch, now), now)))):
             raise ValueError("The inviting host's programme has ended")
+        return origin
 
     def _has_live_question(self, channel: str, now: float) -> bool:
         return any(self.question_live(ask, now) for ask in self.store.open_panel_asks(channel=channel, limit=100))
@@ -1873,11 +1902,12 @@ class AirEngine:
                 cooldown_since = max(silent_info[2], now - 600.0)
                 excluded = (
                     {active_host}
-                    | self._unavailable_for_relief(st, now, ch.id)
                     | self.store.open_standby_relief_hosts(now=now)
                     | self.store.recent_standby_relief_hosts(ch.id, cooldown_since)
                 )
-                candidates = st.standby_candidates(ch.id, now, exclude=excluded)
+                candidates = st.standby_candidates(
+                    ch.id, now, exclude=excluded, busy=self._unavailable_for_relief(st, now, ch.id),
+                )
                 if candidates:
                     relief = candidates[0]
                     offer = self.store.create_standby_offer(

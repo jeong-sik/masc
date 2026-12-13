@@ -1138,6 +1138,53 @@ id = "lounge"''',
         await self.air.tick()
         self.assertEqual(self.store.count_open_panel_asks("lounge"), 0)
 
+    async def test_removed_panel_guest_can_cover_earlier_channel_on_same_tick(self):
+        await self._stale_panel_does_not_hold_relief('panelists = ["guest-c"]', 'panelists = []')
+
+    async def test_replaced_show_releases_its_panel_before_other_channels_tick(self):
+        await self._stale_panel_does_not_hold_relief("Lounge Hour", "Different programme")
+
+    async def _stale_panel_does_not_hold_relief(self, before, after):
+        station = STATION_TOML.replace(
+            'standby_hosts = ["relief-e"]', 'standby_hosts = ["guest-c", "relief-e"]',
+        )
+        self._write_station(station)
+        await self.air.tick()
+        self.clock.advance(85)
+        result = await self._keeper("host-b", "radio_speak", {
+            "channel": "lounge", "ask_guest": "guest-c", "text": "Ready?", "consent": True,
+        })
+        self.assertFalse(result.get("isError"), result)
+        ask, = self.store.open_panel_asks(channel="lounge")
+        self.assertTrue(self.air.question_live(ask, self.clock()))
+        self.assertIn("guest-c", self.air._unavailable_for_relief(self.config.station, self.clock(), "main"))
+        self._write_station(station.replace(before, after))
+        self.clock.advance(6)
+        self.assertFalse(self.air.question_live(ask, self.clock()))
+        await self.air.tick()
+        self.assertEqual(self.store.count_open_panel_asks("lounge"), 0)
+        offer, = self.store.open_standby_offers(channel="main")
+        self.assertEqual(offer["relief_host"], "guest-c")
+        self.assertTrue(self.air.standby_current(offer, self.clock()))
+
+    async def test_accepted_full_shift_releases_previous_host_for_other_channels(self):
+        self._write_station(STATION_TOML.replace(
+            'standby_hosts = ["relief-e"]', 'standby_hosts = ["host-b", "relief-e"]',
+        ))
+        st = self.config.station
+        ch = st.channel("lounge")
+        show, start, end = ch.current_show(self.clock(), st.tz())
+        self.store.upsert_shift(channel="lounge", slot_start=start, slot_end=end,
+                                show_title=show.title, host="relief-e", now=self.clock())
+        await self.air.tick()
+        self.assertEqual(self.air.effective_host(ch, self.clock(), st.tz())[0], "relief-e")
+        self.assertNotIn("host-b", self.air._unavailable_for_relief(st, self.clock(), "main"))
+        self.clock.advance(95)
+        await self.air.tick()
+        offer, = self.store.open_standby_offers(channel="main")
+        self.assertEqual(offer["relief_host"], "host-b")
+        self.assertTrue(self.air.standby_current(offer, self.clock()))
+
     async def test_standby_one_song_relief_failover_consent_and_rotation(self):
         # Main channel goes idle -> advance past standby_failover_seconds (90s)
         await self.air.tick()

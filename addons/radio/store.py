@@ -17,6 +17,7 @@ Patchbay outbox:
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from contextlib import contextmanager
 import json
 import logging
@@ -1621,9 +1622,12 @@ class RadioStore:
             {"cutoff": cutoff_ts, "id": ask_id},
         ).fetchone() is not None
 
-    def open_panel_guests(self, enabled_channels: set[str], cutoff_ts: float) -> set[str]:
-        rows = self.db.execute("SELECT a.channel, a.guest " + self._OPEN_PANEL_SQL, {"cutoff": cutoff_ts})
-        return {row["guest"] for row in rows if row["channel"] in enabled_channels}
+    def open_panel_guests(
+        self, enabled_channels: set[str], cutoff_ts: float, *, current: Callable[[dict], bool] | None = None,
+    ) -> set[str]:
+        rows = self.db.execute("SELECT a.* " + self._OPEN_PANEL_SQL, {"cutoff": cutoff_ts})
+        return {row["guest"] for row in rows if row["channel"] in enabled_channels
+                and (current is None or current(dict(row)))}
 
     def count_open_panel_asks(self, channel: str | None = None) -> int:
         if channel is not None:

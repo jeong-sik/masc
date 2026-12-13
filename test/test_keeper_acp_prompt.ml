@@ -1,0 +1,170 @@
+open Alcotest
+open Masc
+module Acp = Runtime_acp_client
+module Host = Keeper_official_client_host
+module Outbox = Keeper_client_tool_outbox
+module Prompt = Keeper_acp_prompt
+
+let keeper_name = "acp-receipts"
+let limit = Acp.antigravity_message_max_bytes
+let ok = function Ok value -> value | Error detail -> fail detail
+
+let prepared : Host.prepared_turn =
+  { messages = []
+  ; system_prompt = "Keep the caller's results."
+  ; start_context = "Current observations"
+  ; composed_context = None
+  ; turn_observation = None
+  ; tools = []
+  ; reasoning_effort = None
+  }
+;;
+
+let with_receipt bytes check_run =
+  Eio_main.run @@ fun _ ->
+  Eio.Switch.run @@ fun sw ->
+  let base_path = Filename.temp_dir "acp-results-" "" in
+  Eio.Switch.on_release sw (fun () -> Fs_compat.remove_tree base_path);
+  let origin = Keeper_continuation_channel.unrouted "ACP test" in
+  ok
+    (Outbox.retain ~base_path ~keeper_name ~origin
+       { thread_id = "thread"
+       ; turn_id = "turn"
+       ; call_id = "previous-call"
+       ; tool_name = "Read"
+       ; arguments = Outbox.Known (`Assoc [])
+       ; response = `String (String.make bytes 'r')
+       });
+  let run =
+    Outbox.run_carrier ~base_path ~keeper_name ~artifact_reader_available:true
+      ~viewer:Unowned_only ~read_media:None
+  in
+  let snapshot, carrier = ok (Outbox.run_carrier_load run) in
+  check_run ~base_path carrier;
+  let pending = ok (Outbox.load ~base_path ~keeper_name ~viewer:Unowned_only) in
+  check (list string) "composition did not consume a receipt"
+    (Outbox.receipt_ids snapshot) (Outbox.receipt_ids pending)
+;;
+
+let start ?(driver = Acp.Antigravity) ?(use_meta_append = true)
+    ?(project_within = fun ~history_budget:_ -> fail "unexpected history cut")
+    carrier ~goal turn =
+  match Prompt.start ~keeper_name ~driver ~carrier ~use_meta_append ~started_at:0.
+          ~goal ~project_within turn with
+  | Ok start -> start
+  | Error (Keeper_acp_start_fit.Over _) -> fail "host would cut this message"
+  | Error (Keeper_acp_start_fit.Failed _) -> fail "start projection failed"
+;;
+
+let check_address ~base_path ~inline carrier =
+  check bool "results sent by address" true (Outbox.carrier_form carrier = By_address);
+  let sha256 = Agent_core_sha256.(to_hex (digest_string inline)) in
+  let store = Tool_blob_store.create ~base_path in
+  match Tool_blob_store.fetch store ~sha256 with
+  | Ok (Some body) -> check string "all inline bytes recoverable" inline body
+  | Ok None -> fail "missing result blob"
+  | Error error -> fail (Tool_blob_store.fetch_error_to_string error)
+;;
+
+let test_start () =
+  List.iter
+    (fun use_meta_append ->
+       with_receipt limit @@ fun ~base_path carrier ->
+       let inline = String.concat "\n\n" (Outbox.carrier_context carrier) in
+       let history = [ Agent_core.Types.user_msg "retain this history" ] in
+       let turn = { prepared with messages = history } in
+       let sent = start ~use_meta_append carrier ~goal:"continue" turn in
+       check_address ~base_path ~inline carrier;
+       check bool "whole history and the selected results" true
+         (sent.messages = history @ Option.to_list (Outbox.carrier_message carrier));
+       check bool "opening is within the host limit" true (String.length sent.prompt <= limit);
+       check (option string) "separate system channel"
+         (if use_meta_append then Some turn.system_prompt else None) sent.system_prompt_append)
+    [ true; false ]
+;;
+
+let test_boundaries () =
+  with_receipt 4096 @@ fun ~base_path:_ carrier ->
+  let first = start carrier ~goal:"x" prepared in
+  let goal = String.make (limit - String.length first.prompt + 1) 'g' in
+  let sent = start carrier ~goal prepared in
+  check int "exact limit fits" limit (String.length sent.prompt);
+  check bool "at the limit stays inline" true (Outbox.carrier_form carrier = Inline);
+  let over = goal ^ "x" in
+  ignore (start ~driver:Kimi_code ~use_meta_append:false carrier ~goal:over prepared);
+  check bool "unmeasured host stays inline" true (Outbox.carrier_form carrier = Inline);
+  let sent = start carrier ~goal:over prepared in
+  check bool "one byte over switches" true (Outbox.carrier_form carrier = By_address);
+  check bool "the shorter form fits" true (String.length sent.prompt <= limit)
+;;
+
+let test_resume () =
+  with_receipt 4096 @@ fun ~base_path carrier ->
+  let inline = String.concat "\n\n" (Outbox.carrier_context carrier) in
+  let resume held system_notice =
+    Prompt.resume ~keeper_name ~driver:Antigravity ~carrier ~held ~system_notice
+      ~goal:"continue" prepared
+  in
+  let original = resume [] None in
+  let held = original.held_context in
+  let too_long = Some (String.make limit 's') in
+  let unchanged = resume held too_long in
+  check bool "unrelated overrun leaves held receipts alone" true
+    (unchanged.held_context = held && Outbox.carrier_form carrier = Inline);
+  let notice = Some (String.make (limit - String.length original.prompt) 's') in
+  let sent = resume [] notice in
+  check_address ~base_path ~inline carrier;
+  check bool "notice plus new delta fits" true (String.length sent.prompt <= limit);
+  let messages = Option.to_list (Outbox.carrier_message carrier) in
+  let addressed = Host.start_held_context ~turn_observation:None messages in
+  check bool "settlement records the delivered form" true
+    (sent.held_context = addressed && addressed <> held);
+  let next = resume sent.held_context None in
+  let empty = Host.resume_prompt ~goal:"continue" ~held:[] ~turn_observation:None [] in
+  check string "next resume omits unchanged results" empty.prompt next.prompt
+;;
+
+let test_failed_write () =
+  with_receipt limit @@ fun ~base_path carrier ->
+  let original = Outbox.carrier_context carrier in
+  let store = Tool_blob_store.create ~base_path in
+  Out_channel.with_open_bin (Tool_blob_store.root_dir store) (fun _ -> ());
+  let project_within ~history_budget:_ = Ok [] in
+  match Prompt.start ~keeper_name ~driver:Antigravity ~carrier ~use_meta_append:true
+          ~started_at:0. ~goal:"continue" ~project_within prepared with
+  | Error (Keeper_acp_start_fit.Over _) ->
+    check bool "no dangling address" true (Outbox.carrier_form carrier = Inline);
+    check (list string) "retained bytes unchanged" original (Outbox.carrier_context carrier)
+  | Ok _ | Error (Keeper_acp_start_fit.Failed _) -> fail "expected the original size refusal"
+;;
+
+let test_cuts_and_floor () =
+  with_receipt limit @@ fun ~base_path:_ carrier ->
+  let long = String.make limit 'l' in
+  let turn = { prepared with messages = [ Agent_core.Types.user_msg long ] } in
+  let project_within ~history_budget:_ =
+    check bool "switch precedes any history cut" true (Outbox.carrier_form carrier = By_address);
+    Ok []
+  in
+  let sent = start ~project_within carrier ~goal:"continue" turn in
+  check bool "only history was cut" true
+    (sent.messages = Option.to_list (Outbox.carrier_message carrier));
+  match Prompt.start ~keeper_name ~driver:Antigravity ~carrier ~use_meta_append:true
+          ~started_at:0. ~goal:long ~project_within prepared with
+  | Error (Keeper_acp_start_fit.Over over) ->
+    check int "host limit preserved" limit over.max_bytes;
+    check bool "the non-droppable parts still exceed it" true (over.message_bytes > limit)
+  | Ok _ | Error (Keeper_acp_start_fit.Failed _) -> fail "expected a typed refusal"
+;;
+
+let () =
+  run "ACP retained results"
+    [ "prompt",
+      [ test_case "both start channels keep history and recoverable results" `Quick test_start
+      ; test_case "only a measured overrun triggers a switch" `Quick test_boundaries
+      ; test_case "resume uses the actual delta and settles the new digest" `Quick test_resume
+      ; test_case "a failed blob write keeps the results inline" `Quick test_failed_write
+      ; test_case "history shrinks after results and the floor is refused" `Quick test_cuts_and_floor
+      ]
+    ]
+;;

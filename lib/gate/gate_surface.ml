@@ -136,27 +136,37 @@ let discord_server_surfaces ~keeper_name =
    a-keeper-has-its-own-slack-app §3.6: all Slack surfaces come from one
    {!Channel_gate_slack_state.of_keeper} reading, with [alive] read from the
    app this Keeper actually reaches (its own app or the shared app, never
-   connector-wide [connected]). *)
+   connector-wide [connected]). On [Through_rows], direct messages are read
+   separately so a corrupt [direct_messages.json] preserves healthy channel
+   surfaces alongside the failure notice. *)
 let slack_surfaces ~keeper_name =
   match Channel_gate_connector.find Channel_gate_slack_state.connector_id with
   | None -> [], []
   | Some _ ->
-    (match Channel_gate_slack_state.of_keeper ~keeper_name () with
+    (match
+       Channel_gate_slack_state.of_keeper ~read_direct_messages:false
+         ~keeper_name ()
+     with
      | Error error ->
        [], [ { connector_id = Channel_gate_slack_state.connector_id; error } ]
      | Ok (Channel_gate_slack_state.Through_own_app { team_id }) ->
        let alive = Slack_apps.connected_for_keeper ~keeper_name in
        [ { surface = Slack_app { workspace_id = team_id }; alive } ], []
      | Ok (Channel_gate_slack_state.Unreachable _) -> [], []
-     | Ok (Channel_gate_slack_state.Through_rows { channels; direct_messages; _ }) ->
+     | Ok (Channel_gate_slack_state.Through_rows { channels; _ }) ->
        let alive = Slack_apps.connected_for_keeper ~keeper_name in
-       let dm_surfaces =
-         List.map
-           (fun team_id ->
-              { surface = Slack { workspace_id = Some team_id; channel_id = None }
-              ; alive
-              })
-           direct_messages
+       let dm_surfaces, dm_failures =
+         match Channel_gate_slack_state.bound_direct_messages ~keeper_name with
+         | Error error ->
+           [], [ { connector_id = Channel_gate_slack_state.connector_id; error } ]
+         | Ok direct_messages ->
+           ( List.map
+               (fun team_id ->
+                  { surface = Slack { workspace_id = Some team_id; channel_id = None }
+                  ; alive
+                  })
+               direct_messages
+           , [] )
        in
        let channel_surfaces =
          List.map
@@ -166,7 +176,7 @@ let slack_surfaces ~keeper_name =
               })
            channels
        in
-       dm_surfaces @ channel_surfaces, [])
+       dm_surfaces @ channel_surfaces, dm_failures)
 
 let connected_surfaces_for_keeper ~keeper_name =
   let server_surfaces, server_failures = discord_server_surfaces ~keeper_name in

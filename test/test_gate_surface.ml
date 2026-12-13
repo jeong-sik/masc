@@ -279,6 +279,45 @@ let test_own_slack_app_listed_with_own_liveness () =
            }
            dropped.surfaces))
 
+let test_corrupt_dm_file_preserves_slack_channel_surfaces () =
+  Channel_gate_connector.register (module Channel_gate_slack_state);
+  let previous = Sys.getenv_opt "MASC_BASE_PATH" in
+  let dir = Filename.temp_dir "gate-surface-dm-corrupt" "" in
+  Unix.putenv "MASC_BASE_PATH" dir;
+  Fun.protect
+    ~finally:(fun () ->
+      Unix.putenv "MASC_BASE_PATH" (Option.value previous ~default:"");
+      remove_tree dir)
+    (fun () ->
+      (match
+         Channel_gate_slack_state.bind ~channel_id:"C123"
+           ~keeper_name:"surface-keeper" ~actor_name:"test"
+       with
+       | Ok _ -> ()
+       | Error detail -> fail detail);
+      let dm_path =
+        Filename.concat
+          (Filename.dirname (Slack_apps.apps_dir ~base_path:dir))
+          Channel_gate_slack_dm_binding.filename
+      in
+      Yojson.Safe.to_file dm_path (`Assoc [ ("bad", `Int 1) ]);
+      let snapshot =
+        Surface.connected_surfaces_for_keeper ~keeper_name:"surface-keeper"
+      in
+      check bool "healthy Slack channel surface is preserved" true
+        (List.mem
+           { Surface.surface =
+               Surface.Slack { workspace_id = None; channel_id = Some "C123" }
+           ; alive = false
+           }
+           snapshot.surfaces);
+      match snapshot.failures with
+      | [ failure ] ->
+        check string "DM read failure is reported for slack" "slack"
+          failure.connector_id
+      | failures ->
+        failf "expected one slack failure, got %d" (List.length failures))
+
 let test_discord_not_connected_without_run_loop () =
   check bool "no gateway => not connected" false
     (Channel_gate_discord_state.connected ())
@@ -306,5 +345,7 @@ let () =
             test_direct_messages_row_listed_as_a_workspace_surface;
           test_case "an Own_app Keeper lists its Slack app with own liveness" `Quick
             test_own_slack_app_listed_with_own_liveness;
+          test_case "corrupt Slack DM file preserves healthy channel surfaces"
+            `Quick test_corrupt_dm_file_preserves_slack_channel_surfaces;
         ] );
     ]

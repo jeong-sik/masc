@@ -1360,6 +1360,8 @@ let start ~sw ~env ~state =
   | exception exn ->
     let backtrace = Printexc.get_raw_backtrace () in
     (* The auxiliary supervisor isolates startup exceptions. Release any
-       restored replies before returning the original cause to it. *)
+       restored replies and settle pending discovery before returning the
+       original cause to it. *)
     State.record_startup_error "Slack gateway startup failed";
+    Slack_apps.set_keeper_apps ~folder_problems:[] [];
     Printexc.raise_with_backtrace exn backtrace

@@ -1105,9 +1105,15 @@ let test_resumed_slack_reply_waits_for_its_app () =
       [ keeper_name, Slack_apps.Starting { bot_token = "own-test" } ]
   in
   Slack_apps.begin_keeper_app_load ();
+  check bool "discovery is pending while loading" true (Slack_apps.discovery_pending ());
+  check bool "keeper_route_status reports Discovery_pending while loading" true
+    (Slack_apps.keeper_route_status ~keeper_name = Slack_apps.Discovery_pending);
   let first = resume () in
   check_pending "the app inventory is unknown, so no shared reply" first;
   start ();
+  check bool "discovery settles after set_keeper_apps" false (Slack_apps.discovery_pending ());
+  check bool "keeper_route_status reports Route Own_app after load" true
+    (Slack_apps.keeper_route_status ~keeper_name = Slack_apps.Route Slack_app.Own_app);
   check_pending "a verifying app has no terminal reply yet" first;
   Slack_apps.set_connection app Slack_gateway_state.Awaiting_hello;
   check_pending "a socket alone does not select an app" first;
@@ -1126,6 +1132,9 @@ let test_resumed_slack_reply_waits_for_its_app () =
   Slack_apps.begin_keeper_app_load ();
   let failed = resume () in
   Slack_apps.set_startup_error Slack_app.Shared (Some "test startup error");
+  check bool "startup error settles discovery_pending" false (Slack_apps.discovery_pending ());
+  check bool "startup error settles keeper_route_status" true
+    (Slack_apps.keeper_route_status ~keeper_name = Slack_apps.Route Slack_app.Shared_rows);
   check bool "startup failure is terminal" true
     (Eio.Promise.await_exn failed = Error (Slack_app.Slack_config_invalid "Slack gateway startup failed"));
   Slack_apps.begin_keeper_app_load ();

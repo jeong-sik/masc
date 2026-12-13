@@ -70,16 +70,24 @@ val set_keeper_apps : folder_problems:folder_problem list -> (string * keeper_st
     and the folder problems, and announces. *)
 
 val discovery_pending : unit -> bool
-(** [true] while the Slack connector is enabled and {!begin_keeper_app_load}
-    has not yet been settled by {!set_keeper_apps}. Callers outside the
-    delivery-wait path use this to avoid treating an undiscovered Keeper as
-    {!Slack_app.Shared_rows}. *)
+(** [true] while the Slack connector is enabled, {!begin_keeper_app_load}
+    has not yet been settled by {!set_keeper_apps}, and the shared gateway has
+    no recorded startup error. Callers outside the delivery-wait path use this
+    to avoid treating an undiscovered Keeper as {!Slack_app.Shared_rows}. *)
 
 val keeper_app : keeper_name:string -> Slack_app.keeper_app_entry option
 (** [None] when the Keeper had no app file at startup. *)
 
 val keeper_route : keeper_name:string -> Slack_app.keeper_route
 (** [Own_app] exactly when the entry is [Started _]. *)
+
+type keeper_route_status =
+  | Discovery_pending
+  | Route of Slack_app.keeper_route
+
+val keeper_route_status : keeper_name:string -> keeper_route_status
+(** Atomic single-snapshot read of discovery status and {!keeper_route} for
+    [keeper_name]. *)
 
 val claim_keeper_hello :
   keeper_name:string ->

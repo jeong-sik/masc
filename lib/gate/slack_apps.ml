@@ -80,18 +80,31 @@ let entry_of_slot : slot -> Slack_app.keeper_app_entry = function
 let keeper_app ~keeper_name =
   Option.map entry_of_slot (Name_map.find_opt keeper_name (Atomic.get table).keepers)
 
-let keeper_route ~keeper_name : Slack_app.keeper_route =
-  match Name_map.find_opt keeper_name (Atomic.get table).keepers with
+let is_discovery_pending current =
+  match Env_config_slack.connector_state () with
+  | Env_config_slack.Enabled -> (
+    match (entry_in current.apps Slack_app.Shared).startup_error, current.inventory with
+    | None, Loading -> true
+    | Some _, (Loading | Loaded) | None, Loaded -> false)
+  | Env_config_slack.Disabled | Env_config_slack.Invalid_configuration _ -> false
+
+let keeper_route_in current ~keeper_name : Slack_app.keeper_route =
+  match Name_map.find_opt keeper_name current.keepers with
   | Some (With_app _) -> Own_app
   | Some (Without_app _) | None -> Shared_rows
 
-let discovery_pending () =
-  match Env_config_slack.connector_state () with
-  | Env_config_slack.Enabled ->
-    (match (Atomic.get table).inventory with
-     | Loading -> true
-     | Loaded -> false)
-  | Env_config_slack.Disabled | Env_config_slack.Invalid_configuration _ -> false
+let keeper_route ~keeper_name = keeper_route_in (Atomic.get table) ~keeper_name
+
+let discovery_pending () = is_discovery_pending (Atomic.get table)
+
+type keeper_route_status =
+  | Discovery_pending
+  | Route of Slack_app.keeper_route
+
+let keeper_route_status ~keeper_name =
+  let current = Atomic.get table in
+  if is_discovery_pending current then Discovery_pending
+  else Route (keeper_route_in current ~keeper_name)
 
 type keeper_start =
   | Not_starting of Slack_app.not_started

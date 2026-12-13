@@ -235,6 +235,69 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         await self.review(EDITOR, **close, decision="approve")
         self.assertEqual(self.store.current_segment()["kind"], "voice")
 
+    async def test_approved_catalog_text_is_not_expanded_again(self):
+        track = self.store.upsert_track(track_id="ZYXWVUTSRQP", source=TrackSource.YOUTUBE,
+                                        artist="하늘", title="{previous_song}", seconds=181)
+        ref = await self.draft(track_id=track["id"], text="다음은 {song}")
+        await self.review(EDITOR, **ref, decision="approve")
+        self.assertEqual(self.voice.calls, [("host-a", "다음은 하늘 - {previous_song}")])
+
+    async def test_revised_words_cannot_introduce_a_previous_song_placeholder(self):
+        ref = await self.draft(track_id=None, text="다음은 합창입니다.")
+        await self.review(EDITOR, **ref, decision="revise", feedback=NOTE)
+        await self.call("host-a", "radio_script_revise", **ref, consent=True,
+                        text="앞 곡은 {previous_song}", rejected=True)
+        updated = await self.call("host-a", "radio_script_revise", **ref, consent=True, text=REVISION)
+        self.assertEqual(updated["revision"], 2)
+
+    async def back_announcement(self):
+        first = self.store.upsert_track(track_id="ZYXWVUTSRQP", source=TrackSource.YOUTUBE,
+                                        artist="바람", title="가을", seconds=181)
+        await self.call("host-a", "radio_play", channel="main", track_id=first["id"])
+        previous = self.store.current_segment()
+        ref = await self.draft(track_id=None, text="방금 들으신 곡은 {previous_song}입니다.")
+        return previous, ref
+
+    async def test_reviewed_back_announcement_follows_the_exact_segment_after_restart(self):
+        previous, ref = await self.back_announcement()
+        self.open_worker()
+        approved = await self.review(EDITOR, **ref, decision="approve")
+        self.now = previous["ends_at"]
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment()["id"], approved["voice_segment_id"])
+        self.assertIn("바람 - 가을", self.store.current_segment()["text"])
+
+    async def test_stale_back_announcement_releases_independent_review(self):
+        previous, ref = await self.back_announcement()
+        independent = await self.draft(track_id=None, text=REVISION)
+        await self.call("host-a", "radio_play", channel="main", track_id=self.track["id"])
+        self.now = previous["ends_at"]
+        await self.air.tick()
+        await self.review(EDITOR, **ref, decision="approve", rejected=True)
+        item = await self.call(None, "radio_scripts", script_id=ref["script_id"])
+        self.assertEqual(item["cancellation_reason"], "previous_song_changed")
+        await self.review(EDITOR, **independent, decision="approve")
+
+    async def test_back_announcement_expires_during_approval_synthesis(self):
+        previous, ref = await self.back_announcement()
+        self.voice.on_before_finish = lambda: setattr(self, "now", previous["ends_at"])
+        await self.review(EDITOR, **ref, decision="approve", rejected=True)
+        self.assertFalse(self.store.queued_segments())
+
+    async def test_restored_queue_rechecks_the_track_before_a_back_announcement(self):
+        previous, ref = await self.back_announcement()
+        approved = await self.review(EDITOR, **ref, decision="approve")
+        # Restore an interrupted handoff with another recording ahead of the approved voice.
+        await self.call("host-a", "radio_play", channel="main", track_id=self.track["id"])
+        other = self.store.queued_segments()[-1]
+        self.now = previous["ends_at"]
+        self.store.finish_segment(previous["id"], now=self.now)
+        playing = self.store.start_segment(other["id"], self.now)
+        self.open_worker()
+        self.now = playing["ends_at"]
+        await self.air.tick()
+        self.assertEqual(self.store.get_segment(approved["voice_segment_id"])["status"], "cancelled")
+
     async def test_recheck_intro_after_waiting_and_retire_unrecoverable_recording_change(self):
         self.now = _kst_ts(23, 59) + 50
         await self.call("host-a", "radio_speak", text=REVISION, delivery="ad_lib", consent=True)

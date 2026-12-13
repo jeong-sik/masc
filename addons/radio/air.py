@@ -1186,6 +1186,7 @@ class AirEngine:
 
     def _prepare_intro(
         self, channel: str, text: str, track_id: str | None, listen_for: str | None, *, now: float,
+        expand: bool = True,
     ) -> tuple[str, dict | None, str | None, str | None]:
         track = self.store.get_track(track_id) if track_id is not None else None
         if track_id is not None and track is None:
@@ -1193,6 +1194,11 @@ class AirEngine:
         point = spoken(listen_for, 180) if listen_for is not None else None
         if point is not None and track is None:
             raise ValueError("listen_for requires track_id")
+
+        # A reviewed script has already been expanded. Braces in a catalog
+        # title belong to the approved copy, not a new host instruction.
+        if not expand:
+            return spoken(text, 600), track, point, None
 
         labels = {}
         previous_id = None
@@ -1299,7 +1305,7 @@ class AirEngine:
         speaker_name = st.participant_credit(speaker)
 
         words, track, clean_listen_for, previous_id = self._prepare_intro(
-            ch.id, text, track_id, listen_for, now=ts,
+            ch.id, text, track_id, listen_for, now=ts, expand=approval is None,
         )
 
         clean_guest: str | None = None
@@ -1356,6 +1362,7 @@ class AirEngine:
                     "text": words, "track_id": track_id, "listen_for": clean_listen_for,
                     "ask_guest": clean_guest, "question": clean_prompt if question is not None else None,
                     "thread_id": thread_id, "request_id": request_id,
+                    **({"previous_segment_id": previous_id} if previous_id is not None else {}),
                 }, track, ts)
                 if mark_effect is not None:
                     mark_effect()

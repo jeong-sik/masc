@@ -95,11 +95,13 @@ class ScriptDesk:
         ).fetchone()
         return row["script_id"] if row else None
 
-    def _pending(self, script_id: str, revision: int, state: State, now: float) -> dict:
+    def _pending(self, script_id: str, revision: int, state: State, now: float,
+                 *, admitted_voice: str | None = None) -> dict:
         row = self._get(script_id)
         if row["revision"] != revision or State(row["state"]) != state:
             raise ValueError("Stale script revision or decision. Read radio_scripts again.")
-        if self._stale_reason(row, json.loads(row["copy_json"]), now) or self._first(row["programme"]) != script_id:
+        if (self._stale_reason(row, json.loads(row["copy_json"]), now, admitted_voice=admitted_voice)
+                or self._first(row["programme"]) != script_id):
             raise ValueError("Review the first outstanding script of the current programme")
         return row
 
@@ -339,7 +341,7 @@ class ScriptDesk:
                 raise ValueError("Only the author may revise a script")
             copy = json.loads(row["copy_json"])
             words = spoken(text, 480 if "newsroom" in copy else 600)
-            if "{song}" in words:
+            if "{song}" in words or "{previous_song}" in words:
                 raise ValueError("Write out the spoken artist and title in the revision")
             cue = spoken(listen_for, 180) if listen_for is not None else copy["listen_for"]
             if cue is not None and not copy["track_id"]:
@@ -410,13 +412,21 @@ class ScriptDesk:
                 for programme in {r["programme"] for r, _ in stale}:
                     self._wake_next(programme, now)
 
-    def _stale_reason(self, row: dict, copy: dict, now: float) -> str | None:
+    def _stale_reason(self, row: dict, copy: dict, now: float, *, admitted_voice: str | None = None) -> str | None:
         if not self._current(row, now):
             return "programme_changed"
         if "newsroom" in copy and not self._news_item(copy["newsroom"]):
             return "newsroom_closed"
         if self._track(copy) != copy["recording"]:
             return "recording_changed"
+        if copy.get("previous_segment_id") and row["state"] in (State.REVIEW, State.CHANGES):
+            # Commit runs after inserting this voice inside the same transaction.
+            current = self.store.current_segment(row["channel"])
+            first = self.store.next_queued(row["channel"])
+            if (not current or current["id"] != copy["previous_segment_id"]
+                    or current["ends_at"] is None or now >= current["ends_at"]
+                    or (first and first["id"] != admitted_voice)):
+                return "previous_song_changed"
         if copy["request_id"] and not self._request_pending(copy["request_id"]):
             return "request_handled"
         return None
@@ -450,6 +460,10 @@ class ScriptDesk:
                 station = self.air.config.station
                 request = copy["request_id"]
                 reason = self._stale_reason(row, copy, now)
+                if voice and copy.get("previous_segment_id"):
+                    recent = self.store.recent_segments(channel, limit=1)
+                    if not recent or recent[0]["id"] != copy["previous_segment_id"]:
+                        reason = reason or "previous_song_changed"
                 if voice and row["track_segment_id"] and not self._fits_intro(row, seg, now):
                     reason = reason or "intro_too_late"
                 if voice and guest and ((not station.is_panelist(guest) and not station.allow_open_hosting)
@@ -524,6 +538,7 @@ class ScriptDesk:
         # inside the playout transaction, including any concurrent cancellation.
         copy = json.loads(row["copy_json"])
         recording = copy.pop("recording")
+        copy.pop("previous_segment_id", None)
         if self.store.mode() != PlaybackMode.LIVE or self._track(copy) != recording:
             raise ValueError("Cannot queue this recording or programme. Check radio_scripts.")
         if copy["request_id"]:
@@ -553,7 +568,7 @@ class ScriptDesk:
         return _recording(self.store.get_track(track_id)) if track_id else None
 
     def commit(self, approval: Approval, voice: dict, track: dict | None, now: float):
-        row = self._pending(approval.script_id, approval.revision, State.REVIEW, now)
+        row = self._pending(approval.script_id, approval.revision, State.REVIEW, now, admitted_voice=voice["id"])
         copy = json.loads(row["copy_json"])
         if (self.store.mode() != PlaybackMode.LIVE or approval.event_id != row["review_event_id"]
                 or approval.reviewer == row["author"]

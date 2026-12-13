@@ -329,7 +329,7 @@ let fact_match_fields (m : fact_match) =
     ; "category", `String m.category
     ; "basis", Keeper_memory_os_types.basis_to_json m.basis
     ; "store", `String (fact_store_to_string m.store)
-    ; "first_seen", `String (Masc_domain.iso8601_of_unix_seconds m.first_seen)
+    ; "first_seen", Keeper_memory_time.json m.first_seen
     ; "source_path", `String source.path
     ; "source_sha256", `String source.sha256
     ]
@@ -1489,9 +1489,7 @@ let keeper_memory_write_with_outcome
                [ "rows_written", `Int 1
                ; "revision", `Int snapshot.revision
                  (* Same persisted-stamp echo as the current-snapshot branch. *)
-               ; ( "recorded_at"
-                 , `String
-                     (Masc_domain.iso8601_of_unix_seconds snapshot.updated_at) )
+               ; "recorded_at", Keeper_memory_time.json snapshot.updated_at
                ; Write_receipt_key.outcome, `String "persisted_source_bound_current"
                ; Write_receipt_key.store, `String "source_bound_current_memory"
                ; Write_receipt_key.source_path, `String source_path
@@ -1587,7 +1585,7 @@ let keeper_memory_write_with_outcome
                        prose claims — hand-typed timestamps in claims have
                        drifted by whole hours (lane-smith, 2026-09-01: a
                        02:42Z event recorded as "03:42Z"). *)
-                  ; "recorded_at", `String (Masc_domain.iso8601_of_unix_seconds commit.at)
+                  ; "recorded_at", Keeper_memory_time.json commit.at
                   ; Write_receipt_key.outcome, `String "persisted_current_snapshot"
                   ; Write_receipt_key.store, `String "current_memory_snapshot"
                   ; Write_receipt_key.memory_id, `String memory_id
@@ -1736,7 +1734,7 @@ let keeper_memory_retract_with_outcome
          ~ok:true
          ~error_kind:No_memory_retract_error
          ([ "revision", `Int commit.revision
-          ; "recorded_at", `String (Masc_domain.iso8601_of_unix_seconds commit.at)
+          ; "recorded_at", Keeper_memory_time.json commit.at
           ; "outcome", `String "retracted_current_fact"
           ; "store", `String "current_memory_snapshot"
           ; "memory_id", `String memory_id

@@ -1,6 +1,6 @@
 open Keeper_memory_os_types
 
-let recorded_at fact = Masc_domain.iso8601_of_unix_seconds fact.first_seen
+let recorded_at fact = Keeper_memory_time.label fact.first_seen
 
 (* A Board source is rendered as the ids the Board tools accept, so the model
    can open it; no prose is added here. *)

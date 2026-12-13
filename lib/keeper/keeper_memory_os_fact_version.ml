@@ -7,14 +7,34 @@ let fields ~claim ~category ~basis ~first_seen ~memory_id ~origin ~last_seen =
   ; "category", `String category
   ; "basis", Types.basis_to_json basis
   ; "store", `String store_wire_name
-  ; "first_seen", `String (Masc_domain.iso8601_of_unix_seconds first_seen)
+  ; "first_seen", Keeper_memory_time.json first_seen
   ; "memory_id", `String memory_id
   ; "origin", `String (Types.origin_kind_to_string origin)
-  ; "last_seen", `String (Masc_domain.iso8601_of_unix_seconds last_seen)
+  ; "last_seen", Keeper_memory_time.json last_seen
   ]
 ;;
 
+(* Versions in durable provenance used the host's previous UTC spelling.
+   Only a null display can need an extended year. Never convert outside
+   signed time_t. A time gmtime could not print has no prior spelling. *)
+let historical_time seconds =
+  if seconds < -.0x1p63 || seconds >= 0x1p63 || not (Float.is_finite seconds)
+  then `Null
+  else
+    match Masc_domain.iso8601_of_unix_seconds seconds with
+    | value -> `String value
+    | exception (Unix.Unix_error _ | Invalid_argument _) -> `Null
+;;
+
 let of_fields ~first_seen ~last_seen fields =
+  let fields =
+    if List.exists (function (_, `Null) -> true | _ -> false) fields then
+      List.map (function
+        | ("first_seen" as key), `Null -> key, historical_time first_seen
+        | ("last_seen" as key), `Null -> key, historical_time last_seen
+        | field -> field) fields
+    else fields
+  in
   Snapshot_protocol.revision_of_json
     ~namespace:"sha256"
     (`Assoc

@@ -367,7 +367,8 @@ val fact_to_json : fact -> Yojson.Safe.t
 
 val fact_to_tool_json : fact -> Yojson.Safe.t
 (** Memory tool output uses UTC ISO 8601 strings for [first_seen] and
-    [last_seen]. The persisted form uses numeric Unix seconds. *)
+    [last_seen], or JSON null for a historical value outside RFC 3339.
+    The persisted form uses numeric Unix seconds. *)
 
 (** Inverse of {!fact_to_json}. The current shape is closed and field-exact.
     A rejection names the field it failed on, which is how a refused snapshot

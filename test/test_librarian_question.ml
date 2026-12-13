@@ -384,6 +384,28 @@ let external_person_observation_keeps_its_scope () =
   check (list string) "same nickname cites a different message" [ other_message_id ] (evidence_for other)
 ;;
 
+let unavailable_times_do_not_drop_the_question () =
+  let fact = { (observed "Monday") with first_seen = 1e18; last_seen = 201.75 } in
+  let old_units = List.map (fun (unit : Read_unit.t) -> { unit with at = 1e18 }) (units ()) in
+  let question, text = ask [fact] old_units in
+  let label prefix =
+    let line = List.find (String.starts_with ~prefix) (String.split_on_char '\n' text) in
+    String.sub line (String.length prefix) (String.length line - String.length prefix)
+    |> Yojson.Safe.from_string |> Yojson.Safe.Util.to_list
+  in
+  let row = List.hd (label "memory: ") |> Yojson.Safe.Util.to_assoc in
+  check bool "unavailable insertion" true (List.assoc "first_seen" row = `Null);
+  check bool "valid observation" true
+    (List.assoc "last_seen" row = `String (Masc_domain.iso8601_of_unix_seconds 201.75));
+  let sent = label "units: " in
+  check int "all units" (List.length old_units) (List.length sent);
+  List.iter (fun unit ->
+     check bool "unavailable close" true
+       (List.assoc "closed_at" (Yojson.Safe.Util.to_assoc unit) = `Null)) sent;
+  let again, _ = ask [fact] old_units in
+  check bool "repeatable question" true (Question_id.equal question.id again.id)
+;;
+
 let same_inputs_same_bytes () =
   let question, text = ask (facts ()) (units ()) in
   let again, text_again = ask (facts ()) (units ()) in
@@ -572,7 +594,8 @@ let () =
   run
     "librarian_question"
     [ ( "question"
-      , [ test_case "the same inputs give the same bytes" `Quick same_inputs_same_bytes
+      , [ test_case "legacy dates" `Quick unavailable_times_do_not_drop_the_question
+        ; test_case "the same inputs give the same bytes" `Quick same_inputs_same_bytes
         ; test_case "an external person's observation keeps its scope" `Quick
             external_person_observation_keeps_its_scope
         ; test_case "the item alone shows no Memory" `Quick the_item_alone_shows_no_memory

@@ -3,9 +3,7 @@ module Inheritance = Librarian_recovery_laws.Inheritance
 module Types = Keeper_memory_os_types
 module By_id = Map.Make (String)
 
-let valid at =
-  Float.is_finite at && at >= 0. && Result.is_ok (Time_codec.rfc3339_of_unix_checked at)
-;;
+let valid = Keeper_memory_time.valid
 
 let refuse (problem : Clock.problem) =
   let field =

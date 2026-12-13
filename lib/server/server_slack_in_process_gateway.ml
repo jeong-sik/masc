@@ -2373,7 +2373,11 @@ let reconcile_rows_remain_keeper_apps_locked ~state =
              (* Retry only binding-read failures. Any remaining row replaces
                 the stale error, and an empty result continues to app loading. *)
              Some (snap.keeper_name, [], [])
-           | Slack_app.Not_started (Slack_app.Refused _) | Slack_app.Started _ ->
+           | Slack_app.Not_started
+               (Slack_app.Refused
+                  ( Slack_app.Invalid_file _ | Slack_app.Missing_token _
+                  | Slack_app.Same_token_as _ ))
+           | Slack_app.Started _ ->
              None)
         (Slack_apps.snapshot ()).keepers
     in

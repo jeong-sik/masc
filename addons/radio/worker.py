@@ -29,6 +29,7 @@ if not (HERE / "protocol.py").is_file():
     sys.path.append(str(HERE.parent))
 
 from air import AirEngine, LocalPlayback
+from editorial import awaiting_refresh, desk_binding, refresh_calendar
 from external_intake import AgentAuthenticator, INTAKE_KINDS, INTAKE_STATUSES, RESOLVE_STATUSES
 from hub import BroadcastHub
 from human_bridge import DECISIONS, REQUEST_KINDS, STATUSES as HUMAN_STATUSES
@@ -683,6 +684,13 @@ class RadioWorker:
         calendar = self.air.breaks.status(ch.id, now, tz) if self.air.breaks else {
             "ready": False, "update_error": self.air.breaks_error,
         }
+        if actor is None or st.is_newsroom(actor):
+            preview = self.air.calendar_preview
+            if preview and preview.current(self.air, st, now) and ch.id in preview.channels:
+                calendar["checked_at"] = preview.checked_at
+                calendar["months"] = preview.channels[ch.id]["months"]
+            calendar["editor"] = st.calendar_editor
+            calendar["editor_wired"] = bool(desk_binding(self.air, st.calendar_editor))
         remaining_track = None
         if cur and cur["kind"] == "track" and cur.get("ends_at"):
             remaining_track = max(0, int(round(float(cur["ends_at"]) - now)))
@@ -848,6 +856,8 @@ class RadioWorker:
                 "standby_offers": self.air.standby_offers(now, channel=ch.id, limit=5),
                 "pending_newsroom_count": self.store.pending_newsroom_count(ch.id, now=now),
                 "news": {
+                    **({"editor": st.news_editor, "editor_wired": bool(desk_binding(self.air, st.news_editor))}
+                       if actor is None or st.is_newsroom(actor) else {}),
                     "config_error": self.air.news_config_error,
                     "refresh": self.air.news_updates.get(ch.id),
                     "leads": self.store.unreported_leads(ch.id, now)
@@ -2066,7 +2076,8 @@ async def deliver_signal(air: AirEngine, workspace: Path, port: int, installatio
     now = float(air.clock())
     payload = json.loads(sig["payload_json"])
     wire = sig["kind"] == SignalKind.NEWSROOM_BRIEF and payload.get("source") == "wire"
-    if wire and air.news_config_error:
+    editorial = sig["kind"] == SignalKind.NEWSROOM_BRIEF and payload.get("source") == "editorial"
+    if (wire and air.news_config_error) or (editorial and awaiting_refresh(air, sig["binding"], payload, now)):
         store.defer_signal(sig["id"], now + 15)
         return
     if not air.signal_current(sig, payload, now):
@@ -2081,6 +2092,13 @@ async def deliver_signal(air: AirEngine, workspace: Path, port: int, installatio
                 notify_desk(air, payload["channel"], sig["id"], now, payload.get("items"))
             return
         with store.transaction():
+            if (editorial and payload.get("reason") == "news_review"
+                    and store.edition_pending(payload["channel"], payload.get("items"), now)):
+                # If a desk was revoked between shows, do not carry an unread
+                # assignment into the next shift as though it had been delivered.
+                key = f"news_desk:{payload['channel']}"
+                if store.get_meta(key) == sig["binding"]:
+                    store.set_meta(key, "")
             if sig["kind"] == SignalKind.STANDBY_OFFER:
                 store.resolve_standby_offer(payload["offer_id"], StandbyState.CANCELLED,
                                             decline_reason="assignment_changed", now=now)
@@ -2187,6 +2205,10 @@ async def reload_station_breaks(air: AirEngine, data_dir: Path | None, previous)
 
 async def station_break_loop(air, data_dir, revision):
     while True:
+        try:
+            await refresh_calendar(air)
+        except Exception as exc:
+            LOG.warning("Station preview unavailable (%s)", type(exc).__name__)
         await asyncio.sleep(30 if air.breaks_error else 3)
         revision = await reload_station_breaks(air, data_dir, revision)
 

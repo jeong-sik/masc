@@ -360,6 +360,45 @@ its playback copy. It reuses the measured duration from the station database
 only for an identical recording. New audio needs a fresh measurement.
 A channel resumes its own recent rotation using actual play history.
 
+### Plan the next season
+
+Optionally assign an existing newsroom member to each desk in the
+`[participants]` table of `station.toml`. Upgrade the worker before adding the
+keys. Keep the existing host and panel roster in that table.
+
+```toml
+[participants]
+newsroom = ["fm-calendar", "fm-editor", "fm-chief"]
+calendar_editor = "fm-calendar"
+news_editor = "fm-editor"
+```
+
+The operator and newsroom can see `channel.station_calendar.months` in
+`radio_status`. Each row covers a whole local calendar month, starting with
+the current month. `inventory` counts distinct recordings fitting at least
+one programme. `new` counts recordings entering rotation compared with the
+prior month. `first_day_without_material` flags the first day from today on
+with no eligible recording of a configured kind. For example, an ad ending
+before the only programme of the day leaves a gap. An on-demand channel
+without a schedule has no forecast. These counts describe available stock.
+Actual plays still depend on live requests, interviews, timing and rest periods.
+
+An assigned calendar editor receives a `calendar_review` on the channel's
+named desk cable when the month or stock summary changes. Review all three
+months together. Rotate introductions and music, confirm each ad or campaign
+window and prepare replacements before a gap. A change to the files or
+schedule updates the forecast off the air clock. The clock also checks the
+library every fifteen minutes. Only the operator publishes replacement audio.
+
+`news_review` asks the assigned news editor to verify fresh leads. A failed
+feed can send `news_unavailable` once per channel and local date. Check the
+`news.refresh` field for the affected sources. Both desks use
+`radio_newsroom_brief` with the channel and reason. Each requires the named
+`desk-<keeper>` output and Patchbay cable. Check `editor_wired` in
+`station_calendar` or `news` for the output and check delivery receipts for the
+cable. Omitting an editor keeps the existing presenter workflow. No editor
+alert starts playback or adds a repeating Keeper job.
+
 ### Live news desk
 
 To opt in, put an owner-controlled `news-feeds.json` next to `station.toml`.
@@ -376,8 +415,8 @@ time sets the deadline. A retry or worker restart cannot refresh an old item.
 The same article in both feeds produces one lead with the longer deadline.
 If you remove that feed, the other feed's original deadline applies when
 the newsroom has already seen the article there.
-Only an active channel receives leads. The desk sends one Patchbay notification
-for a batch of new articles. It uses the assigned presenter's microphone cable.
+Only an active channel receives leads. The current presenter receives one
+Patchbay notification per batch of new articles on the microphone cable.
 Rehearsal holds the alert. The worker checks for changes in the live roster
 and feed selection every 15 seconds. Removing a feed withdraws its pending
 and queued items while preserving source and script history. A network error

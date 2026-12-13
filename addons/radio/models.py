@@ -699,6 +699,8 @@ class StationConfig:
     newsroom: tuple[str, ...] = ()
     channels: tuple[ChannelConfig, ...] = (ChannelConfig(id="main", name="Main", frequency="CH 1"),)
     revision: str = ""
+    calendar_editor: str | None = None
+    news_editor: str | None = None
 
     def tz(self) -> ZoneInfo:
         return ZoneInfo(self.timezone)
@@ -1104,7 +1106,8 @@ class StationConfig:
         part = raw.get("participants", {})
         if not isinstance(part, dict):
             raise ValueError("[participants] must be a table")
-        _strict_keys(part, {"hosts", "panelists", "standby_hosts", "newsroom", "credits"}, "[participants]")
+        _strict_keys(part, {"hosts", "panelists", "standby_hosts", "newsroom", "credits",
+                            "calendar_editor", "news_editor"}, "[participants]")
         raw_hosts = part.get("hosts", [])
         raw_panels = part.get("panelists", [])
         raw_standby = part.get("standby_hosts", [])
@@ -1116,6 +1119,15 @@ class StationConfig:
         panelists = tuple(handle(p) for p in raw_panels)
         standby_hosts = tuple(handle(s) for s in raw_standby)
         newsroom = tuple(handle(n) for n in raw_newsroom)
+
+        def editor(role: str) -> str | None:
+            if role not in part:
+                return None
+            name = handle(part[role])
+            if name not in newsroom:
+                raise ValueError(f"participants.{role} must be a member of participants.newsroom")
+            return name
+
         credits_raw = part.get("credits", {})
         if not isinstance(credits_raw, dict):
             raise ValueError("[participants.credits] must be a table")
@@ -1174,6 +1186,7 @@ class StationConfig:
             allow_open_hosting=allow_open, default_host=default_host,
             credits=credits, hosts=hosts, panelists=panelists,
             standby_hosts=standby_hosts, newsroom=newsroom, channels=ch_tuple,
+            calendar_editor=editor("calendar_editor"), news_editor=editor("news_editor"),
         )
         return replace(cfg, revision=identity("station-config-v2", asdict(cfg)))
 

@@ -23,6 +23,7 @@ import { html } from '../../lib/html'
 import { focusNavigationControl } from '../../lib/keyboard'
 import { ROUTE, settingsConnectorsPath } from '../../routes/paths'
 import { useStreamRefresh } from '../provider-credentials/stream-refresh'
+import { SlackConnectorSection } from './connector-slack-section'
 import {
   fetchGateConnectorsApi,
   fetchKeeperRosterNamesApi,
@@ -175,9 +176,8 @@ function ConnectorSummaryFallback({
   const dmCount = row.directMessages?.rows.kind === 'read' ? row.directMessages.rows.rows.length : 0
 
   return html`
-    <div className="conn-detail-stack" data-testid=${`connector-detail-${row.connector_id}`}>
-      <div className="conn-block">
-        <div className="conn-block-title">
+    <div className="conn-block">
+      <div className="conn-block-title">
           <div className="kp-pill-row">
             <h3>${row.display_name} 연결 상태</h3>
             <span className="kp-pill" data-tone=${row.connected ? 'ok' : row.error ? 'warn' : 'default'}>
@@ -208,18 +208,25 @@ function ConnectorSummaryFallback({
               ? `현재 연결된 대상이 ${bindingCount + dmCount}개 있습니다.`
               : '아직 연결된 채팅방이나 Keeper가 없습니다.'}
         </p>
-        ${row.bindings.kind === 'unreadable' && html`
-          <div className="ap-error" role="alert">
-            바인딩 저장소를 읽지 못했습니다: ${row.bindings.error}
-          </div>
-        `}
-      </div>
+      ${row.bindings.kind === 'unreadable' && html`
+        <div className="ap-error" role="alert">
+          바인딩 저장소를 읽지 못했습니다: ${row.bindings.error}
+        </div>
+      `}
     </div>
   `
 }
 
 function renderConnectorDetail(sectionProps: ConnectorSectionProps): ReactElement {
-  return html`<${ConnectorSummaryFallback} ...${sectionProps} />`
+  const body =
+    sectionProps.row.connector_id === 'slack'
+      ? html`<${SlackConnectorSection} ...${sectionProps} />`
+      : html`<${ConnectorSummaryFallback} ...${sectionProps} />`
+  return html`
+    <div className="conn-detail-stack" data-testid=${`connector-detail-${sectionProps.row.connector_id}`}>
+      ${body}
+    </div>
+  `
 }
 
 type ConnectorsLoadState =

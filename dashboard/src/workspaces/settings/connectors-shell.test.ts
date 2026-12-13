@@ -243,6 +243,12 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
       if (url === '/api/v1/gate/connectors') {
         return jsonResponse({ connectors: SAMPLE_CONNECTORS })
       }
+      if (url.startsWith('/api/v1/gate/connectors/') && url.endsWith('/audit')) {
+        return jsonResponse({ entries: [] })
+      }
+      if (url.startsWith('/api/v1/gate/connector/names')) {
+        return jsonResponse({ mappings: [], next: null })
+      }
       return jsonResponse({ error: 'unexpected' }, 500)
     }) as typeof fetch
 
@@ -260,8 +266,10 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     })
 
     // Zero speculative 403 schema or admin-only fetches
-    expect(requestedUrls).toEqual(['/api/v1/gate/connectors'])
+    expect(requestedUrls).toContain('/api/v1/gate/connectors')
     expect(requestedUrls.some((u) => u.includes('/api/v1/config/schema'))).toBe(false)
+    expect(requestedUrls.some((u) => u.includes('/api/v1/config/effective'))).toBe(false)
+    expect(requestedUrls.some((u) => u.includes('/api/v1/gate/keepers'))).toBe(false)
 
     // Left navigation shows ONLY 메신저 커넥터 (no Storage or admin schema categories)
     const nav = within(view.getByRole('navigation', { name: '설정 카테고리' }))
@@ -287,6 +295,12 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
       }
       if (url === '/api/v1/gate/keepers') {
         return jsonResponse({ keepers: [{ name: 'sangsu' }, { name: 'luna' }, { name: 'sol' }] })
+      }
+      if (url.startsWith('/api/v1/gate/connectors/') && url.endsWith('/audit')) {
+        return jsonResponse({ entries: [] })
+      }
+      if (url.startsWith('/api/v1/gate/connector/names')) {
+        return jsonResponse({ mappings: [], next: null })
       }
       return jsonResponse({ error: 'unexpected' }, 404)
     }) as typeof fetch

@@ -99,3 +99,11 @@ module Payload :
 
   val retained : int -> int option -> bool
  end
+
+module Crossing :
+ sig
+  val revisit : int -> int -> int -> bool
+
+  val confirm :
+    int -> int -> int -> (unit -> (int * 'a1) option) -> 'a1 option
+ end

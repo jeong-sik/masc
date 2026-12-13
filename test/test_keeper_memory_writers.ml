@@ -357,6 +357,67 @@ let test_source_notifies_only_its_workspace () =
   | _ -> fail "source growth was not latched"
 ;;
 
+(* The source read of ordinary memory precedes its rename. Force an
+   ordinary commit in that gap. Neither proposal exceeds 500 bytes on
+   its own. The last visible pair must still wake the registered writer. *)
+let test_overlapping_publications () =
+  with_writer_pair @@ fun ~keeper_id ~left ~right:_ ~active ~stopped:_ ~save ->
+  let ordinary = String.make 180 'o' in
+  let load keepers_dir =
+    match Current.read_for_keepers_dir ~keepers_dir ~keeper_id with
+    | Ok (Some snapshot) -> snapshot.facts
+    | Ok None -> []
+    | Error detail -> fail detail
+  in
+  let captured = ref false in
+  let ordinary_facts ~keepers_dir =
+    let prior = load keepers_dir in
+    if not !captured then (
+      captured := true;
+      check int "neither snapshot was present" 0 (List.length prior);
+      check string "ordinary commit precedes source publication"
+        "written" (write left keeper_id ordinary));
+    Ok prior
+  in
+  let source = must_save (save ~ordinary_facts left 180) in
+  let dir = (Host.binding ~base_path:left.base_path).keepers_dir in
+  let bytes = Masc.Keeper_memory_os_render.facts_payload_bytes
+      ~ordinary_facts:(load dir) ~source_lines:(Source.budget_lines (Some source)) in
+  check bool "visible pair exceeds the threshold" true (bytes > 500);
+  let _ = Writers.resume active keeper_id in
+  let held = match List.assoc_opt keeper_id (Writers.held active) with
+    | Some (Held state) -> state.pending_molt.growth
+    | Some Held_booting | Some Held_retired | None -> fail "expected a live writer"
+  in
+  check (option (pair int int)) "crossing retained even when both first samples fit"
+    (Some (bytes, 500))
+    (Option.map (fun (g : Masc.Pending_molt_lattice.growth) -> g.current_bytes, g.threshold_bytes) held)
+;;
+
+let test_after_save_recheck () =
+  let exercise second =
+    with_writer_pair @@ fun ~keeper_id ~left ~right:_ ~active ~stopped:_ ~save ->
+    let samples = ref 0 in
+    let read ~keepers_dir =
+      incr samples;
+      if !samples = 1 then Ok []
+      else File_lock_eio.with_lock (Source.path_for_keepers_dir ~keepers_dir ~keeper_id) second
+    in
+    let saved = must_save (save ~ordinary_facts:read left 90) in
+    check int "read again outside the lock" 2 !samples;
+    check int "the installed write stays successful" 1 saved.revision;
+    check bool "no invented crossing" true (List.is_empty (Writers.statuses active));
+    samples := 0;
+    ignore (must_save (save ~ordinary_facts:read left 30));
+    check int "shrinking source does not recheck" 1 !samples;
+    samples := 0;
+    ignore (must_save (save ~ordinary_facts:read left 700));
+    check int "already above the soft limit never requests twice" 1 !samples
+  in
+  exercise (fun () -> Error "read unavailable");
+  exercise (fun () -> failwith "read failed")
+;;
+
 let test_source_wake_survives_callback_failure () =
   let exercise interrupt_notification =
     with_writer_pair @@ fun ~keeper_id ~left ~right:_ ~active ~stopped ~save ->
@@ -1122,6 +1183,8 @@ let () =
         ; test_case "replace during source verification" `Quick test_replacement_during_verification
         ; test_case "context status writer change outcomes" `Quick
             test_context_status_writer_change_outcomes
+        ; test_case "overlapping ordinary and source writes" `Quick test_overlapping_publications
+        ; test_case "recheck after the confirmed save" `Quick test_after_save_recheck
         ; test_case "one growth receiver" `Quick test_source_notifies_only_its_workspace
         ; test_case "source wake on callback failure" `Quick test_source_wake_survives_callback_failure
         ; test_case "source mixed failures" `Quick test_source_mixed_failures

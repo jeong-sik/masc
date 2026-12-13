@@ -6,50 +6,50 @@ a Librarian molt. The default, 524,288 bytes (512 KiB), is in the runtime.toml
 the build carries. A value that is not a positive integer is refused when the
 file loads, and the server does not start with it.
 
-What a commit measures depends on what it writes:
+The budget counts rendered ordinary facts, every source-bound fact at its
+unverified size, and pending source invalidations. Each pair of adjacent
+lines costs one newline. Growing the total above the threshold requests a
+Librarian molt. A molt needs a declared lane and may leave the total above
+the threshold, especially when source facts alone exceed it.
 
-- A Librarian commit, including an explicit `keeper_memory_write` without a
-  source path, measures the ordinary current facts alone. When it grows them
-  past the threshold, the write is committed and requests a molt. The molt
-  needs a declared Librarian lane and may leave the memory the same size.
-- A source-bound memory commit measures ordinary and source-bound facts
-  together. When it grows that total past the threshold, it asks the Librarian for
-  the same molt. While the Librarian's molt receiver is not installed or is
-  stopped, a source-bound commit that grows the total past four times the threshold
-  is refused.
+- A direct Librarian write and a confirmed reading commit measure the same
+  source snapshot on both sides of their ordinary edit. When that snapshot
+  cannot be read, the writer logs the failure and uses ordinary bytes as a
+  lower bound. A missing measurement cannot clear an outstanding request.
+  Room-making and molt answers do not recursively request another growth
+  molt. Size alone never rejects an ordinary commit.
+- A source-bound write samples ordinary facts before saving. If the
+  receiver is absent or stopped, growth above four times the threshold
+  at that point is refused. For growth still within the soft threshold,
+  the writer samples ordinary facts again after saving and releasing the
+  source lock. This catches overlapping growth when each proposal first
+  saw the other's old snapshot. A failed recheck is logged. It cannot
+  undo the save or turn it into a refusal.
+
+Each store publishes its own snapshot. With readable snapshots and a
+stable threshold, the later publication in an overlapping pair of increases
+can see the combined crossing. The two files have no shared transaction or
+atomic combined size limit.
 
 Archived originals and conversation history are outside the current memory and
 do not count toward the threshold.
 
-The current memory recall path supplies a discovery notice and on-demand
-retrieval, rather than injecting all stored facts.
+When search is available, recall supplies a discovery notice for on-demand
+retrieval. Use `keeper_memory_search(source="dropped")` for facts that left
+without a replacement or `source="absorbed"` for originals merged, revised
+or superseded. `source="all"` includes both. Historical results remain
+non-current. Revalidate the original evidence before writing again.
 
-Historical lookup uses `keeper_memory_search(source="dropped")` for journaled
-removals, or `source="absorbed"` for originals merged into newer claims.
-`source="all"` includes both. Dropped results carry their original basis,
-removal time, source and reason and are explicitly non-current. Retrieval does
-not promote them. Revalidate original evidence before an explicit memory write;
-the normal write path retains identity deduplication and truth maintenance.
-
-The dropped corpus is derived from the complete removal journal, with latest
-mentions and current membership excluding re-added facts. A broken journal
-produces a retrieval failure (or partial-read metadata alongside other `all`
-results), not a clean miss. A removal with an explicit reason prepares a recovery
-receipt before replacing the current snapshot. If journal finalization fails,
-the receipt retains the reason and the snapshot retains the complete original.
-Later writers must finish that journal entry before replacing this evidence.
-Search reports the pending archive explicitly until a writer recovers it.
-All journal appenders and interrupted-tail recovery share a stable lock, so
-recovery cannot truncate another process's live append. If a snapshot cannot
-be decoded and is quarantined, its pending removal receipt moves aside first;
-both files retain their original bytes while subsequent writes can start fresh.
-This also covers explicit retractions and supersessions. Older missing journal
-entries are not reconstructed; absence is still not proof that a fact never
-existed. Entries without reason-bearing removals remain best-effort observations.
+[Keeper_memory_left](../../lib/keeper/keeper_memory_left.mli) reads the
+[compacted archive and live commit log](../../lib/librarian/librarian_archive.mli).
+The last removal counts only while the fact remains absent. A later
+addition supersedes that removal. History can be incomplete before the
+cutover or where rows are unreadable. Absence does not establish that a
+fact never existed. See [recovery guidance](KEEPER-MEMORY-RECOVERY.md).
 
 ## Explicit memory writes
 
-`keeper_memory_write` and `keeper_memory_retract` route directly to the
+Ordinary `keeper_memory_write` and `keeper_memory_retract` calls route directly to the
 Keeper's single Memory writer (`Librarian_writer`), which commits a single line
 to `<keeper>.memory-log.jsonl` and atomically rewrites
 `<keeper>.memory-current.json`. The legacy admission queue, range-commit

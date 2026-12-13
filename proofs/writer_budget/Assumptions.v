@@ -59,3 +59,9 @@ Print Assumptions Payload.release_exact.
 Print Assumptions Payload.wake_survives.
 Print Assumptions Payload.joined_crossing.
 Print Assumptions Payload.one_side_shrinks.
+Print Assumptions Crossing.exactly.
+Print Assumptions Crossing.already_requested.
+Print Assumptions Crossing.never_on_shrink.
+Print Assumptions Crossing.read_failure.
+Print Assumptions Crossing.last_visible_pair.
+Print Assumptions Crossing.missed_without_revisit.

@@ -681,7 +681,7 @@ let upsert_file_fact
         Ok
           ( Revision.Replace (fun revision ->
               { revision; updated_at = now; trace_id = trace_id meta; facts; invalidations })
-          , (location, budget_outcome) )
+          , (location, previous_bytes, source_lines, budget_outcome) )
       in
       let store_error detail = Store_write_failed detail in
       let build location previous =
@@ -695,8 +695,33 @@ let upsert_file_fact
           Result.map_error store_error (propose location source previous)
       in
       let keeper_id = meta.Keeper_meta_contract.name in
-      let on_saved (location, outcome) =
-        Keeper_memory_os_render.notify_molt_if_recommended ~location ~keeper_id outcome
+      let on_saved ((location : Keeper_memory_os_render.location), previous, source_lines, outcome) =
+        let module Render = Keeper_memory_os_render in
+        let notify = Render.notify_molt_if_recommended ~location ~keeper_id in
+        match (outcome : Render.facts_budget_outcome) with
+        | Molt_recommended _ | Backstop_exceeded _ -> notify outcome
+        | Within_threshold { maximum_bytes; total_bytes; _ } ->
+          (* An ordinary commit can read the old source after the source
+             proposal read the old ordinary snapshot. Confirm the crossing
+             on the saved source and a fresh ordinary observation. *)
+          let failed detail =
+            Log.Keeper.warn ~keeper_name:keeper_id
+              "source memory saved, aggregate growth recheck unavailable: %s" detail;
+            None
+          in
+          let read () =
+            try
+              match ordinary_facts ~keepers_dir:location.keepers_dir with
+              | Error detail -> failed detail
+              | Ok ordinary_facts ->
+                let now = Render.measure_facts_budget ~maximum_bytes ~ordinary_facts ~source_lines in
+                Some (now.total_bytes, Render.Molt_recommended now)
+            with exn ->
+              Llm_provider.Reserved_exn.reraise_if_reserved exn;
+              failed (Printexc.to_string exn)
+          in
+          Keeper_memory_budget_laws.Crossing.confirm maximum_bytes previous total_bytes read
+          |> Option.iter notify
       in
       with_commit_notification ~on_saved ~keepers_dir ~keeper_id (fun ~keepers_dir on_commit ->
         let location : Keeper_memory_os_render.location =

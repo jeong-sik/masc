@@ -22,4 +22,5 @@ Extraction "keeper_memory_budget_laws.ml"
   Notices.remember Notices.deliver
   Binding.pick Binding.stable
   Revision.plan
-  Payload.join Payload.bytes Payload.retained.
+  Payload.join Payload.bytes Payload.retained
+  Crossing.confirm.

@@ -157,13 +157,15 @@ val read_for_keepers_dir :
     a mismatch returns [Source_changed_since_read] before changing memory. A
     successful replacement clears the pending invalidation for that path.
 
-    [ordinary_facts] receives the canonical directory used by the locked
-    update. The source-store lock covers one observation of the facts and the
-    proposed and previous aggregate payloads. The ordinary writer can advance
-    independently. Only growth above the emergency limit without a healthy
-    receiver is refused. A confirmed save owns its growth notification even
-    when lock cleanup or the revision callback raises. Delivery is attempted
-    after the lock unwinds, before the attempt observer. *)
+    [ordinary_facts] reads from the canonical directory used by the locked
+    update. Admission uses one observation for both aggregate sizes. Only
+    growth above the emergency limit without a healthy receiver is refused.
+    The ordinary writer can advance independently. For growth inside the
+    soft limit the supplier can be called once more after a confirmed save,
+    outside the lock, to detect a crossing between admission and publication.
+    This observation cannot reject an installed snapshot. Delivery runs
+    after the lock unwinds, before the attempt observer, even when lock
+    cleanup or the revision callback raises. *)
 val upsert_file_fact :
   ?clock:float Eio.Time.clock_ty Eio.Resource.t
   -> ?expected_sha256:Keeper_memory_file.digest

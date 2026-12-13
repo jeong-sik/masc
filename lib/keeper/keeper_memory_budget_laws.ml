@@ -204,3 +204,23 @@ module Payload =
   | Some n -> (<) soft n
   | None -> true
  end
+
+module Crossing =
+ struct
+  (** val revisit : int -> int -> int -> bool **)
+
+  let revisit soft before proposal =
+    (&&) ((<) before proposal) ((<=) proposal soft)
+
+  (** val confirm :
+      int -> int -> int -> (unit -> (int * 'a1) option) -> 'a1 option **)
+
+  let confirm soft before proposal read =
+    if revisit soft before proposal
+    then (match read () with
+          | Some p ->
+            let (total, result) = p in
+            if (<) soft total then Some result else None
+          | None -> None)
+    else None
+ end

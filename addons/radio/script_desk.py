@@ -330,9 +330,17 @@ class ScriptDesk:
             self._withdraw(row, "newsroom_closed")
             self._wake_next(row["programme"], now)
 
-    def _news_item(self, source: dict) -> dict | None:
+    def _news_item(self, source: dict, script_id: str) -> dict | None:
         if "id" not in source:
-            return source
+            if "created_at" in source or source["kind"] != NewsroomKind.BULLETIN:
+                return source
+            # Private bulletins stored before the upgrade have no creation
+            # time in their copy. A rewrite must not reset the original clock.
+            first = self.db.execute(
+                "SELECT submitted_at FROM radio_script_versions WHERE script_id=? AND revision=1",
+                (script_id,),
+            ).fetchone()
+            return {**source, "created_at": first["submitted_at"]} if first else None
         item = self.store.get_newsroom_item(source["id"])
         if (item and item["status"] in (NewsroomStatus.PENDING, NewsroomStatus.APPROVED)
                 and source.get("edition") == self.store.wire_edition(item)):
@@ -363,7 +371,7 @@ class ScriptDesk:
         script_id = secrets.token_hex(32)
         with self.store.transaction():
             if (source := copy.get("newsroom")) and "id" in source:
-                if not self._news_item(source):
+                if not self._news_item(source, script_id):
                     raise ValueError("This newsroom item is already closed")
                 self.check_newsroom_available(source["id"])
             if copy["request_id"]:
@@ -514,10 +522,10 @@ class ScriptDesk:
         if not self._current(row, now):
             return "programme_changed"
         if "newsroom" in copy:
-            item = self._news_item(copy["newsroom"])
+            item = self._news_item(copy["newsroom"], row["script_id"])
             if not item:
                 return "newsroom_closed"
-            deadline = self.store.news_deadline({"created_at": row["submitted_at"], **item})
+            deadline = self.store.news_deadline(item)
             if deadline is not None and now >= deadline:
                 return "newsroom_closed"
         if self._track(copy) != copy["recording"]:
@@ -569,8 +577,8 @@ class ScriptDesk:
         channel = row["channel"]
         station = self.air.config.station
         if "newsroom" in copy:
-            item = self._news_item(copy["newsroom"])
-            deadline = self.store.news_deadline({"created_at": row["submitted_at"], **item})
+            item = self._news_item(copy["newsroom"], row["script_id"])
+            deadline = self.store.news_deadline(item)
             until = json.loads(row["context_json"]).get("end")
             finish = start_at + row["duration"]
             if ((deadline is not None and finish > deadline) or (until is not None and finish > until)
@@ -660,7 +668,7 @@ class ScriptDesk:
         with self.store.transaction():
             row = self._pending(script_id, revision, State.REVIEW, now)
             source = json.loads(row["copy_json"]).get("newsroom")
-            if source and not self._news_item(source):
+            if source and not self._news_item(source, script_id):
                 raise ValueError("This newsroom item is already closed")
             if (not actor or actor == row["author"] or (source and actor == source["author"])
                     or not grant or grant != row["review_event_id"]):
@@ -695,11 +703,11 @@ class ScriptDesk:
         approval = Approval(script_id, revision, actor, grant, note)
         if source:
             async with self.air._host_turn(row["channel"], None) as turn:
-                item = self._news_item(source)
+                item = self._news_item(source, script_id)
                 if not item:
                     raise ValueError("This newsroom item is already closed")
                 result = await self.air.air_newsroom_item(
-                    item=item if "id" in source else None, create_spec=None if "id" in source else source,
+                    item=item if "id" in source else None, create_spec=None if "id" in source else item,
                     actor=row["author"], consent=True, spoken_text=copy["text"],
                     verified_source=bool(source.get("edition")), approval=approval, turn=turn, mark_effect=mark_effect,
                 )
@@ -725,7 +733,7 @@ class ScriptDesk:
                 or voice["text"] != copy["text"] or _recording(track["track"] if track else None) != copy["recording"]
                 or (track["text"] if track else None) != copy["listen_for"]):
             raise ValueError("The programme, recording or approved copy changed")
-        if "newsroom" in copy and not self._news_item(copy["newsroom"]):
+        if "newsroom" in copy and not self._news_item(copy["newsroom"], row["script_id"]):
             raise ValueError("This newsroom item is already closed")
         if (track or copy.get("ask_guest")) and not self._fits_intro(row, voice, now):
             raise ValueError("There is no room for the introduction and handoff in this programme.")

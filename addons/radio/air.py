@@ -1060,7 +1060,9 @@ class AirEngine:
             self.store.retire_news(ts)
         if ts - self._last_retire >= 300.0:
             self._last_retire = ts
-            self.store.expire_old_queue(ts)
+            with self.store.transaction():
+                for segment_id in self.store.expire_old_queue(ts):
+                    self.scripts.cancel_unplayed(segment_id, "queue_expired", ts)
             if self.store.mode() != PlaybackMode.LIVE:
                 self.store.reconcile_orphaned_playing(ts)
             protected = {buf.spot.audio_file for buf in self._standby.values() if buf.spot}

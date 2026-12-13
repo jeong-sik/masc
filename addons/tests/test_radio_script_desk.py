@@ -109,6 +109,23 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         await self.air.tick()
         self.assertEqual(self.main_wakes(), [SignalKind.BREAK_DUE])
 
+    async def test_abandoned_intro_cancels_queued_receipt_but_keeps_playout_credit(self):
+        self.cfg.write_text(STATION.split("  [[channels.shows]]", 1)[0])
+        self.cfg_live.reload_strict()
+        spoken = await self.draft(track_id=None, text="We will take a short break.")
+        aired = await self.review(EDITOR, **spoken, decision="approve")
+        self.assertEqual(aired["voice_status"], "playing")
+        ref = await self.draft()
+        accepted = await self.review(EDITOR, **ref, decision="approve")
+        self.assertEqual(accepted["voice_status"], "queued")
+        await self.call(None, "radio_control", command="pause")
+        self.now += 8 * 86400
+        await self.air.tick()
+        late = await self.call(None, "radio_scripts", script_id=ref["script_id"])
+        self.assertEqual((late["voice_status"], late["track_status"]), ("cancelled", "cancelled"))
+        self.assertEqual((late["state"], late["delivery"]["status"]), ("cancelled", "withdrawn"))
+        self.assertNotEqual(self.air.scripts._get(spoken["script_id"])["state"], "cancelled")
+
     async def test_withdrawal_can_wake_an_idle_host_in_the_same_minute(self):
         self.cfg.write_text(STATION.replace("[station]", "[station]\nauto_dj_enabled = false", 1))
         await self.air.tick()
@@ -870,6 +887,30 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.store.queued_segments())
         self.assertFalse(any(s["kind"] == SignalKind.PANEL_REPLY for s in self.store.due_signals(self.now)))
         self.assertEqual(self.store.get_panel_ask(ask["id"])["state"], "open")
+
+    async def test_revised_private_bulletin_from_an_older_station_keeps_the_first_deadline(self):
+        ref = await self.first_bulletin()
+        await self.review(EDITOR, **ref, decision="revise", feedback=NOTE)
+        self.now += 7100
+        await self.call("writer", "radio_script_revise", **ref, consent=True, text="Meet us at the station.")
+        ref["revision"] += 1
+        # Before the upgrade no private copy carried its own creation time.
+        self.store.db.execute(
+            "UPDATE radio_script_versions SET copy_json=json_remove(copy_json,'$.newsroom.created_at')"
+            " WHERE script_id=?", (ref["script_id"],),
+        )
+        await self.air.shutdown()
+        self.open_worker()
+        self.enable_newsroom()
+        self.now += 99
+        await self.air.tick()
+        self.assertIsNotNone(self.event(ref))
+        self.now += 1
+        await self.air.tick()
+        self.assertIsNone(self.event(ref))
+        status = await self.call(None, "radio_scripts", script_id=ref["script_id"])
+        self.assertEqual(status["state"], "cancelled")
+        await self.review(EDITOR, **ref, decision="approve", rejected=True)
 
     async def test_private_unpublished_bulletin_expires_during_review(self):
         ref = await self.first_bulletin()

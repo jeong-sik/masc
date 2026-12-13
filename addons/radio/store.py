@@ -3123,12 +3123,20 @@ class RadioStore:
 
     AUDIO_RETENTION_SECONDS = 7 * 24 * 3600
 
-    def expire_old_queue(self, now: float):
-        # Continuous channels have no schedule transition to invalidate an abandoned queue.
-        self.db.execute(
-            """UPDATE segments SET status=? WHERE status=? AND created_at < ?""",
-            (SegmentStatus.CANCELLED.value, SegmentStatus.QUEUED.value, now - self.AUDIO_RETENTION_SECONDS),
-        )
+    def expire_old_queue(self, now: float) -> list[str]:
+        # The caller retires the receipts of abandoned, unplayed introductions
+        # in the same transaction, even on a paused continuous channel.
+        cutoff = now - self.AUDIO_RETENTION_SECONDS
+        stale = self.db.execute(
+            "SELECT id FROM segments WHERE status=? AND created_at < ?",
+            (SegmentStatus.QUEUED.value, cutoff),
+        ).fetchall()
+        if stale:
+            self.db.execute(
+                "UPDATE segments SET status=? WHERE status=? AND created_at < ?",
+                (SegmentStatus.CANCELLED.value, SegmentStatus.QUEUED.value, cutoff),
+            )
+        return [row["id"] for row in stale]
 
     def retire_expired_audio(self, max_age_seconds: int = AUDIO_RETENTION_SECONDS, now: float | None = None,
                              *, protected: set[str] | None = None, library: set[str] | None = None) -> int:

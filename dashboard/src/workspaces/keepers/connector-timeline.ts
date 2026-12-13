@@ -14,7 +14,8 @@ import {
   fetchWebhookReceipt, providers,
   type WebhookReceiptEvidence,
 } from './external-activity'
-import { calendarDay, receiptStatus, rowKeeper, timelineOptions, type TimelineOutcome, type TimelineCall, type TimelineRow, type TimelineFilters, type TimelineSource } from './connector-timeline-model'
+import { recentRange, rememberedGroup, type TimelinePreferences } from './connector-timeline-preferences'
+import { receiptStatus, rowKeeper, timelineOptions, type TimelineOutcome, type TimelineCall, type TimelineRow, type TimelineFilters, type TimelineSource } from './connector-timeline-model'
 import { activityScope, webhookScope, type ActivityScope } from './connector-timeline-scope'
 import { displayZone, HourPicker, HourSummary, hourLabel, scopeIcons, scopeIndex, scopeName, ScopePicker } from './connector-timeline-facets'
 import './connector-timeline.css'
@@ -42,6 +43,8 @@ const clock = new Intl.DateTimeFormat('ko-KR', { hour: '2-digit', minute: '2-dig
 type RenderResult = (row: TimelineCall) => ReactNode
 interface TimelineProps {
   readonly target?: ConnectorTimelineTarget
+  readonly preferences?: TimelinePreferences
+  readonly directWebhook?: boolean
   readonly sources: readonly TimelineSource[]
   readonly rows: readonly TimelineRow[]
   readonly renderResult: RenderResult
@@ -177,9 +180,13 @@ function useExpandedRows() {
 }
 
 export function ConnectorTimeline(props: TimelineProps) {
-  // Only the display mode survives a new target. The parent still scopes it
-  // to the current session and Keeper owners.
-  const [compact, setCompact] = useState(false)
+  // A link changes the selection, never the display mode or expanded rows
+  // of the previous target. Only the display mode survives the remount.
+  const [compact, changeMode] = useState(() => props.preferences?.view.compact ?? false)
+  const setCompact = (next: boolean) => {
+    changeMode(next)
+    props.preferences?.update({ compact: next })
+  }
   return html`<${TimelineView} key=${JSON.stringify(props.target)} ...${props}
     compact=${compact} setCompact=${setCompact} />`
 }
@@ -190,9 +197,10 @@ interface TimelineViewProps extends TimelineProps {
 }
 
 function TimelineView({ target, sources, rows, renderResult, notice, busy, incomplete, moreReceipts, sourcesReady,
-  actions, onKeeper, onService, onSelection, onFilter, onResetTarget, compact, setCompact }: TimelineViewProps) {
+  actions, onKeeper, onService, onSelection, onFilter, onResetTarget, compact, setCompact,
+  preferences, directWebhook }: TimelineViewProps) {
   const [entry] = useState(() => timelineEntry(target))
-  const [filters, setFilters] = useState<TimelineFilters>(entry.filters)
+  const [filters, setFilters] = useState<TimelineFilters>(() => target ? entry.filters : preferences?.view.filters ?? empty)
   const [panel, setPanel] = useState<Panel | null>(null)
   const [needle, setNeedle] = useState('')
   const [limit, setLimit] = useState(batch)
@@ -218,22 +226,27 @@ function TimelineView({ target, sources, rows, renderResult, notice, busy, incom
     const pane = node?.closest('.ct-pane')
     if (pane) pane.scrollTop = 0
     else if (node && node.getBoundingClientRect().top < 0) node.scrollIntoView?.({ block: 'start' })
-  }, [filters, panel])
+  }, [filters, panel, preferences?.view.webhooks])
   const patch = (values: TimelineFilters) => {
-    setFilters(prev => ({ ...prev, ...(values.services || 'flow' in values ? { tool: undefined } : {}), ...values }))
+    const updated = {
+      ...filters,
+      ...(values.services || 'flow' in values ? { tool: undefined } : {}),
+      ...('from' in values || 'to' in values ? { recentDays: undefined } : {}),
+      ...values,
+    }
+    setFilters(updated)
+    if (!target && !('query' in values)) preferences?.update({ filters: updated })
     returnToStart()
   }
   const reset = () => {
     setFilters(empty)
+    preferences?.update({ filters: empty })
     returnToStart()
     close()
     if (target) onResetTarget?.()
   }
-  const recent = (days: number) => {
-    const today = new Date()
-    const from = new Date(today)
-    from.setDate(from.getDate() - days + 1)
-    patch({ from: calendarDay(from), to: calendarDay(today) })
+  const recent = (days: 1 | 7 | 30) => {
+    patch(recentRange(days))
     close()
   }
   useEffect(() => {
@@ -354,11 +367,11 @@ function TimelineView({ target, sources, rows, renderResult, notice, busy, incom
     && (!filters.tool || filters.tool.startsWith('receipt:'))
     && (!filters.outcome || ['succeeded', 'failed', 'unsettled'].includes(filters.outcome))
     && (!filters.scopes?.length || filters.scopes.some(key => {
-      const group = scopes.get(key)?.scope.group
+      const group = scopes.get(key)?.scope.group ?? rememberedGroup(key)
       return group === 'tenant' || group === 'installation' || group === 'binding'
     }))
   const reversedDates = filters.from && filters.to && filters.from > filters.to
-  const active = filters.flow || filters.keepers?.length || filters.services?.length || filters.scopes?.length || hasDates || hasHour || !!filters.outcome
+  const active = filters.oldest || filters.tool || filters.flow || filters.keepers?.length || filters.services?.length || filters.scopes?.length || hasDates || hasHour || !!filters.outcome
   return html`
     <div className="ct-view" data-compact=${compact} ref=${start}>
       <div className="ct-controls" ref=${bar}>
@@ -468,6 +481,7 @@ function TimelineView({ target, sources, rows, renderResult, notice, busy, incom
             ${filters.tool && chip('tool', tools.get(filters.tool) ?? filters.tool, () => patch({ tool: undefined }))}
             ${hasDates && chip('date', (filters.from || '처음') + ' – ' + (filters.to || '끝'), () => patch({ from: '', to: '' }))}
             ${filters.outcome && chip('outcome', outcomes[filters.outcome], () => patch({ outcome: undefined }))}
+            ${target && onResetTarget && html`<button type="button" onClick=${onResetTarget}>내 보기로</button>`}
             <button type="button" className="ct-reset" onClick=${reset}>필터 초기화</button>
           </div>
         `}
@@ -484,7 +498,27 @@ function TimelineView({ target, sources, rows, renderResult, notice, busy, incom
               ${services.get(id)} <small>${count.toLocaleString()}</small>
             </button>`)}
         </nav>`}
-      <div className="ct-notice">${notice}</div>
+      <div className="ct-notice">
+        ${preferences && !directWebhook && html`
+          <label className="ct-webhook-mode" data-quiet=${preferences.view.webhooks !== 'all'}
+            title="표시할 기록만 고릅니다. Webhook 수신·발신과 트리거는 계속 동작합니다.">
+            <${Webhook} size=${14} aria-hidden="true" />
+            <select value=${preferences.view.webhooks} aria-label="Webhook 표시"
+              onChange=${(e: ChangeEvent<HTMLSelectElement>) => {
+                const webhooks = input(e)
+                if (webhooks === 'all' || webhooks === 'problems' || webhooks === 'hidden') {
+                  preferences.update({ webhooks })
+                  returnToStart()
+                }
+              }}>
+              <option value="all">Webhook 모두</option>
+              <option value="problems">Webhook 문제만</option>
+              <option value="hidden">Webhook 숨김</option>
+            </select>
+          </label>`}
+        ${notice}
+        ${preferences?.saveFailed && html`<span role="status" className="ct-partial">이 기기에 보기 설정을 저장할 수 없습니다.</span>`}
+      </div>
       ${reversedDates ? html`<p role="alert">종료일을 시작일과 같거나 더 늦게 선택하세요.</p>`
         : !shown.length && html`<div className="ct-empty" role="status">
           ${busy ? '외부 활동을 확인하고 있습니다…'

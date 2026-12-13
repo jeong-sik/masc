@@ -9,6 +9,7 @@ import { releaseAllViewStreams } from '../../core/view-stream-slot'
 import { currentRoute, resetRouterForTests } from '../../routes/router'
 import { connectorTimelinePath } from '../../routes/paths'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { recentRange, timelinePreferenceKey } from './connector-timeline-preferences'
 import { KeepersWorkspace } from './index'
 import { loadKeeperRosterSource, readKeeperRosterSources } from './keepers-api'
 import { readKeeperIdentityConnections, type IdentityConnection } from './keeper-identity-connections'
@@ -543,7 +544,7 @@ describe('Keeper workspace connector timeline', () => {
     expect(originals).toEqual(['studio'])
   })
 
-  it.each(['session', 'owners'])('resets list mode when the %s boundary changes', async boundary => {
+  it.each(['session', 'owners'])('preserves only the display mode when the %s boundary changes for the same account', async boundary => {
     const roster = keepers.slice(0, 2)
     network({ roster })
     resetRouterForTests('/keepers?view=connectors')
@@ -557,8 +558,114 @@ describe('Keeper workspace connector timeline', () => {
       roster[1] = { name: 'art', ownership: { kind: 'person', owner_account_id: 'other' } }
       await act(async () => { await loadKeeperRosterSource('listing', 'manual') })
     }
-    await view.findByText('#1 · studio revision')
-    expect(view.getByRole('button', { name: '상세' }).getAttribute('aria-pressed')).toBe('true')
+    await view.findByRole('button', { name: '목록', pressed: true })
+    await view.findByRole('article', { name: 'studio · GitHub · PR 조회' })
+    await waitFor(() => expect(!!view.queryByRole('article', { name: 'art · GitHub · PR 조회' })).toBe(boundary === 'session'))
+    expect(view.queryByText('#1 · studio revision')).toBeNull()
+  })
+
+  it('restores scoped filters without persisting searches, tool bodies or link targets', async () => {
+    const roster = [{ name: 'unattached', ownership: operator }]
+    const activity = vi.fn(() => activityPage([{ ...incoming, tenant_id: 'T1' }, hook]))
+    network({ roster, activity })
+    resetRouterForTests('/keepers?view=connectors')
+    const view = render(html`<${route} />`)
+    fireEvent.click(await view.findByRole('button', { name: 'Slack · T1 범위만 보기' }))
+    fireEvent.click(view.getByRole('button', { name: '목록' }))
+    fireEvent.click(view.getByRole('button', { name: '최신순' }))
+    fireEvent.change(view.getByRole('searchbox', { name: /Keeper, 서비스/ }), { target: { value: 'private text' } })
+    fireEvent.change(view.getByRole('combobox', { name: '활동 상태' }), { target: { value: 'succeeded' } })
+    const key = timelinePreferenceKey(authSession.value)!
+    const stored = window.localStorage.getItem(key)
+    expect(stored).not.toContain('private text')
+    expect(stored).not.toContain(incoming.label)
+    view.unmount()
+    const again = render(html`<${route} />`)
+    await again.findByText('#product-reviews')
+    expect(again.queryByText('HTTP 202')).toBeNull()
+    expect(again.getByRole('button', { name: '목록', pressed: true })).toBeTruthy()
+    expect(again.getByRole('button', { name: '오래된 순' })).toBeTruthy()
+    expect((again.getByRole('combobox', { name: '활동 상태' }) as HTMLSelectElement).value).toBe('succeeded')
+    act(() => resetRouterForTests(connectorTimelinePath({ kind: 'webhook', installation: 'builds' })))
+    await again.findByText('HTTP 202')
+    expect(window.localStorage.getItem(key)).toBe(stored)
+    fireEvent.click(again.getByRole('button', { name: '내 보기로' }))
+    await again.findByText('#product-reviews')
+    expect(again.queryByText('HTTP 202')).toBeNull()
+    fireEvent.click(again.getByRole('button', { name: '필터 초기화' }))
+    again.unmount()
+    const reset = render(html`<${route} />`)
+    await reset.findByText('HTTP 202')
+    expect(reset.getByText('#product-reviews')).toBeTruthy()
+    expect(reset.getByRole('button', { name: '최신순' })).toBeTruthy()
+  })
+
+  it.each(['account', 'workspace'])('keeps Webhook visibility local to the %s and releases a direct link back to it', async kind => {
+    const activity = vi.fn((url: URL) => activityPage(url.searchParams.has('webhooks') ? [incoming] : [incoming, hook]))
+    const { calls } = network({ activity, roster: keepers.filter(k => ['studio', 'unattached'].includes(k.name)) })
+    resetRouterForTests('/keepers?view=connectors')
+    const view = render(html`<${route} />`)
+    await view.findByText('HTTP 202')
+    fireEvent.change(view.getByRole('combobox', { name: 'Webhook 표시' }), { target: { value: 'hidden' } })
+    await waitFor(() => expect(view.queryByText('HTTP 202')).toBeNull())
+    await view.findByText('#product-reviews')
+    act(() => resetRouterForTests(connectorTimelinePath({ kind: 'webhook', installation: 'builds' })))
+    await view.findByText('HTTP 202')
+    fireEvent.click(view.getByRole('button', { name: '내 보기로' }))
+    await view.findByText('#product-reviews')
+    expect(view.queryByText('HTTP 202')).toBeNull()
+    expect(calls).toEqual(['studio'])
+    view.unmount()
+    const restored = render(html`<${route} />`)
+    await restored.findByText('#product-reviews')
+    expect(restored.queryByText('HTTP 202')).toBeNull()
+    expect(activity.mock.calls.at(-1)![0].searchParams.get('webhooks')).toBe('hidden')
+    act(() => {
+      authSession.value = makeSignedInSession(kind === 'account' ? { accountId: 'other' } : { workspaceId: 'other' })
+      bumpSessionEpoch()
+    })
+    await restored.findByText('HTTP 202')
+    expect((restored.getByRole('combobox', { name: 'Webhook 표시' }) as HTMLSelectElement).value).toBe('all')
+  })
+
+  it('restarts only receipt pagination on visibility changes and discards late pages', async () => {
+    let finish!: (value: Response) => void
+    const delayed = new Promise<Response>(resolve => { finish = resolve })
+    const problem = { ...hook, state: 'unconfirmed', http_status: 502 }
+    const activity = vi.fn((url: URL) => {
+      const mode = url.searchParams.get('webhooks')
+      const before = url.searchParams.get('before')
+      if (!mode) return before ? delayed : activityPage([incoming], incoming.id)
+      return before ? activityPage([problem]) : activityPage([incoming], incoming.id)
+    })
+    network({ activity, roster: [{ name: 'unattached', ownership: operator }] })
+    resetRouterForTests('/keepers?view=connectors')
+    const view = render(html`<${route} />`)
+    fireEvent.click(await view.findByRole('button', { name: '이전 수발신 더 보기' }))
+    await waitFor(() => expect(activity).toHaveBeenCalledTimes(2))
+    fireEvent.change(view.getByRole('combobox', { name: 'Webhook 표시' }), { target: { value: 'problems' } })
+    fireEvent.click(await view.findByRole('button', { name: '이전 수발신 더 보기' }))
+    await view.findByText('HTTP 502')
+    await act(async () => finish(activityPage([hook])))
+    expect(view.queryByText('HTTP 202')).toBeNull()
+    expect(activity.mock.calls.slice(2).map(([url]) => Object.fromEntries(url.searchParams))).toEqual([
+      { webhooks: 'problems' }, { webhooks: 'problems', before: incoming.id },
+    ])
+  })
+
+  it('recomputes a saved date shortcut on the next visit while retaining an explicit hour of zero', async () => {
+    const key = timelinePreferenceKey(authSession.value)!
+    const old = { ...recentRange(7, new Date(2021, 11, 31)), hour: 0 }
+    window.localStorage.setItem(key, JSON.stringify({ compact: false, webhooks: 'all', filters: old }))
+    const midnight = new Date()
+    midnight.setHours(0, 0, 0, 0)
+    network({ roster: [], activity: () => activityPage([{ ...hook, ts: midnight.getTime() / 1000 }]) })
+    resetRouterForTests('/keepers?view=connectors')
+    const view = render(html`<${route} />`)
+    await view.findByText('HTTP 202')
+    fireEvent.click(view.getByRole('button', { name: /^기간/ }))
+    expect((view.getByLabelText('시작일') as HTMLInputElement).value).toBe(recentRange(7).from)
+    expect(view.getByRole('button', { name: /^00:00–00:59/, pressed: true })).toBeTruthy()
   })
 
   it('changes between a messenger and Keeper tool history without restarting either source', async () => {

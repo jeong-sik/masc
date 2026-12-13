@@ -181,28 +181,38 @@ export function decodeActivity(raw: unknown): Page {
   return { entries, next }
 }
 
+export type WebhookVisibility = 'all' | 'problems' | 'hidden'
+
 interface Request {
   readonly before: string | null
 }
 interface History extends Page {
+  readonly webhooks: WebhookVisibility
   readonly pending: Request | null
   readonly failed: Request | null
 }
 
-const first: Request = { before: null }
-const empty: History = { entries: [], next: null, pending: first, failed: null }
+function firstPage(webhooks: WebhookVisibility): History {
+  return { webhooks, entries: [], next: null, pending: { before: null }, failed: null }
+}
 
 // Mounted under the account, observer and roster ownership key. The external
 // reader is independent of all per-Keeper tool queues and result pages.
-export function useExternalActivity() {
-  const [history, setHistory] = useState<History>(empty)
+export function useExternalActivity(webhooks: WebhookVisibility = 'all') {
+  const [history, setHistory] = useState<History>(() => firstPage(webhooks))
+  // A cursor belongs to the view that produced it. Reset only receipt pages,
+  // without restarting any of the tool and patch reads.
+  if (history.webhooks !== webhooks) setHistory(firstPage(webhooks))
   const pending = history.pending
   useEffect(() => {
     if (!pending) return
     const controller = new AbortController()
     const epoch = currentSessionEpoch()
     const current = () => !controller.signal.aborted && currentSessionEpoch() === epoch
-    const path = '/api/v1/external-activity' + (pending.before ? '?before=' + encodeURIComponent(pending.before) : '')
+    const params = new URLSearchParams()
+    if (webhooks !== 'all') params.set('webhooks', webhooks)
+    if (pending.before) params.set('before', pending.before)
+    const path = '/api/v1/external-activity' + (params.size ? '?' + params.toString() : '')
     const failed = () => {
       if (current()) setHistory(old => old.pending !== pending ? old : { ...old, pending: null, failed: pending })
     }
@@ -213,19 +223,19 @@ export function useExternalActivity() {
         setHistory(old => {
           if (old.pending !== pending) return old
           const page = result.value
-          if (pending.before === null) return { ...page, pending: null, failed: null }
+          if (pending.before === null) return { webhooks, ...page, pending: null, failed: null }
           const seen = new Set(old.entries.map(e => e.id))
           const last = old.entries.at(-1)
           if (!last || page.entries.some(entry => entry.ts > last.ts || seen.has(entry.id))) {
             return { ...old, pending: null, failed: pending }
           }
-          return { entries: [...old.entries, ...page.entries], next: page.next, pending: null, failed: null }
+          return { webhooks, entries: [...old.entries, ...page.entries], next: page.next, pending: null, failed: null }
         })
       }, failed)
     return () => controller.abort()
-  }, [pending])
+  }, [pending, webhooks])
 
-  const refresh = useCallback(() => setHistory({ ...empty, pending: { before: null } }), [])
+  const refresh = useCallback(() => setHistory(firstPage(webhooks)), [webhooks])
   const requestMore = useCallback(() => setHistory(old => {
     if (old.pending || (!old.failed && !old.next)) return old
     return { ...old, pending: old.failed ?? { before: old.next }, failed: null }

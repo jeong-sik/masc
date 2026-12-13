@@ -181,6 +181,7 @@ export interface TimelineFilters {
   readonly query?: string
   readonly scopes?: readonly string[]
   readonly hour?: number
+  readonly recentDays?: 1 | 7 | 30
   readonly from?: string
   readonly to?: string
   readonly tool?: string

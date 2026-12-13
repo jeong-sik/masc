@@ -55,10 +55,42 @@ let test_invalid_slice () =
     | Ok _ -> fail "strict read skipped a broken row")
 ;;
 
+let test_filtered_capture () =
+  with_transcript valid (fun ~base_dir ~path:_ ->
+    let select (row : Store.chat_message) = String.equal row.id "b" in
+    match decoded (Store.load_captured_result ~select ~base_dir ~keeper_name) with
+    | [ row ] ->
+      check string "selected message" "next" (Store.captured_row_message row).content;
+      let json = Store.captured_row_to_json row in
+      let raw = Yojson.Safe.Util.(json |> member "raw_line" |> to_string) in
+      check string "keeps spaces and CR but not LF" padded raw;
+      (match Store.captured_row_of_json json with
+       | Ok restored ->
+         check bool "same source after restoration" true (Store.captured_row_same_source row restored)
+       | Error detail -> fail detail)
+    | _ -> fail "expected one selected row")
+;;
+
+let test_bad_unselected_row () =
+  with_transcript broken (fun ~base_dir ~path ->
+    let seen = ref [] in
+    let select (row : Store.chat_message) =
+      seen := row.id :: !seen;
+      false
+    in
+    match Store.load_captured_result ~select ~base_dir ~keeper_name with
+    | Error error ->
+      check string "validates unselected rows" (path ^ ":3") error.location;
+      check (list string) "stops calling the selector on failure" [ "a" ] !seen
+    | Ok _ -> fail "capture failed to validate a broken row")
+;;
+
 let () =
   run "Keeper chat transcript"
     [ ( "read"
       , [ test_case "trimmed slices preserve escapes and order" `Quick test_trimmed_slices
         ; test_case "an invalid slice is local to its physical row" `Quick test_invalid_slice
+        ; test_case "selected rows retain exact source bytes" `Quick test_filtered_capture
+        ; test_case "capture validates before selection" `Quick test_bad_unselected_row
         ] ) ]
 ;;

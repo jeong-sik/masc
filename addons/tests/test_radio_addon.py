@@ -598,6 +598,20 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.store.current_segment("main")["title"], "Station choice")
         self.assertEqual(list(self.store.audio_dir.glob("*.mp3")), [])
 
+    async def test_track_labels_use_the_final_speech_budget(self):
+        title = "가" * 120
+        nxt = self.store.upsert_track(
+            track_id="B" * 11, source=TrackSource.YOUTUBE, artist="Singer", title=title, seconds=130,
+        )
+        self._station_track(f"Live - {title}")
+        words = "방금 {previous_song}, 이어서 {song}입니다."
+        with self.assertRaisesRegex(ValueError, "Shorten spoken text"):
+            await self.air.speak(
+                actor="host-a", channel="main", text=words + "요" * 350, track_id=nxt["id"], consent=True,
+            )
+        await self.air.speak(actor="host-a", channel="main", text=words, track_id=nxt["id"], consent=True)
+        self.assertEqual(self.voice.calls, [("host-a", f"방금 Live - {title}, 이어서 Singer - {title}입니다.")])
+
     async def test_track_changed_during_host_or_standby_synthesis_is_not_queued(self):
         for standby in (False, True):
             with self.subTest(standby=standby):

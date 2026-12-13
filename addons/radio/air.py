@@ -1119,11 +1119,11 @@ class AirEngine:
         if "{song}" in text:
             if track is None:
                 raise ValueError("{song} placeholder requires track_id")
-            labels["{song}"] = speech_label(f"{track['artist']} - {track['title']}")
+            labels["{song}"] = speech_label(f"{track['artist']} - {track['title']}", maximum=600)
         if "{previous_song}" in text:
             previous = self._preceding_track(channel)
             previous_id = previous["id"]
-            labels["{previous_song}"] = speech_label(previous["title"])
+            labels["{previous_song}"] = speech_label(previous["title"], maximum=600)
         # Expand only the host's placeholders, never braces inside a title.
         words = re.sub(r"\{(?:previous_)?song\}", lambda m: labels[m[0]], text)
         return spoken(words, 600), track, point, previous_id

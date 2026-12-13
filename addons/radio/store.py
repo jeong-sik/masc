@@ -143,6 +143,9 @@ CREATE TABLE IF NOT EXISTS segments (
 );
 CREATE INDEX IF NOT EXISTS idx_segments_channel_status ON segments(channel, status, created_at, id);
 CREATE INDEX IF NOT EXISTS idx_segments_channel_track ON segments(channel, track_id, started_at);
+CREATE INDEX IF NOT EXISTS idx_segments_channel_kind_started
+    ON segments(channel, kind, started_at DESC, id DESC)
+    WHERE started_at IS NOT NULL AND TRIM(COALESCE(text, '')) != '';
 CREATE INDEX IF NOT EXISTS idx_segments_thread ON segments(thread_id, created_at);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_segments_one_playing ON segments(channel) WHERE status = 'playing';
 
@@ -991,30 +994,30 @@ class RadioStore:
         """Read newest scripts first. Use the segment ID to continue within ties."""
         cid = slug(channel, "channel")
         lim = max(1, min(int(limit), 100))
-        if kind == SegmentKind.VOICE.value:
-            kinds = (SegmentKind.VOICE.value,)
-        elif kind == SegmentKind.SPOT.value:
-            kinds = (SegmentKind.SPOT.value,)
-        else:
-            kinds = (SegmentKind.VOICE.value, SegmentKind.SPOT.value)
-        placeholders = ",".join("?" for _ in kinds)
-        params: list[object] = [cid, *kinds]
-        where = (
-            f"channel = ? AND kind IN ({placeholders}) "
+        kinds: tuple[str, ...] = (SegmentKind.VOICE.value, SegmentKind.SPOT.value)
+        if kind not in (None, "all"):
+            if kind not in kinds:
+                raise ValueError("kind must be 'all', 'voice', or 'spot'")
+            kinds = (kind,)
+        query = (
+            "SELECT * FROM segments WHERE channel = ? AND kind = ? "
             "AND started_at IS NOT NULL AND TRIM(COALESCE(text, '')) != ''"
         )
+        cursor: list[object] = []
         if before_id is not None:
             if before is None or not before_id:
                 raise ValueError("before_id requires a timestamp and a non-empty segment ID")
-            where += " AND (started_at, id) < (?, ?)"
-            params.extend((float(before), before_id))
+            query += " AND (started_at, id) < (?, ?)"
+            cursor.extend((float(before), before_id))
         elif before is not None:
-            where += " AND started_at < ?"
-            params.append(float(before))
-        params.append(lim)
+            query += " AND started_at < ?"
+            cursor.append(float(before))
+        # Merge ordered index ranges. IN across both kinds needs a temporary sort.
+        sql = " UNION ALL ".join(query for _ in kinds)
+        params = [value for k in kinds for value in (cid, k, *cursor)]
         rows = self.db.execute(
-            f"SELECT * FROM segments WHERE {where} ORDER BY started_at DESC, id DESC LIMIT ?",
-            params,
+            f"{sql} ORDER BY started_at DESC, id DESC LIMIT ?",
+            [*params, lim],
         ).fetchall()
         return [self._row_to_segment(r) for r in rows]
 

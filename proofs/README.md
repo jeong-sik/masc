@@ -574,10 +574,14 @@ output goes to stderr. Publish only after the command succeeds. For example,
 run these commands from the checkout root.
 
 ```sh
-mkdir -p artifacts/rocq
-receipt=$(mktemp artifacts/rocq/run.XXXXXXXX)
-bash proofs/verify.sh --json >"$receipt" &&
+(
+  set -e
+  mkdir -p artifacts/rocq
+  receipt=$(mktemp artifacts/rocq/run.XXXXXXXX)
+  trap 'rm -f "$receipt"' EXIT
+  bash proofs/verify.sh --json >"$receipt"
   mv "$receipt" artifacts/rocq/verified.json
+)
 ```
 
 The verifier runs the copied script against a private snapshot. It checks

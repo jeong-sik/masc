@@ -26,6 +26,13 @@ for arg in "$@"; do
     --bless) BLESS=1 ;;
     --json) JSON=1 ;;
     --with-tests) WITH_TESTS=1 ;;
+    --capture-stage)
+      # Internal handoff to the parent that owns a disposable snapshot.
+      if [[ $# != 1 || "$ROOT" != "${MASC_ROCQ_CAPTURE_ROOT:-}" ]]; then
+        echo "verify.sh: expected an isolated verification snapshot" >&2
+        exit 2
+      fi
+      ;;
     -h|--help)
       sed -n '2,17p' "$0"
       exit 0
@@ -78,6 +85,10 @@ for control in suites.tsv verify.sh proof_inventory.py verification_report.py; d
 done
 
 # Directory, logical namespace, entry point, extraction, target, listed proofs.
+if [[ ! -s "$ROOT/proofs/suites.tsv" ]]; then
+  echo "verify.sh: empty proof registry" >&2
+  exit 1
+fi
 SUITES=()
 while IFS= read -r row || [[ -n "$row" ]]; do
   if [[ "$row" == *'|'* ]]; then
@@ -106,7 +117,7 @@ if [[ "$JSON" == 1 ]]; then
   exec python3 -I -B "$REPORT" run "${SUITES[@]}"
 fi
 
-if [[ $# == 0 && "$ROOT" == "${MASC_ROCQ_CAPTURE_ROOT:-}" ]]; then
+if [[ "${1:-}" == "--capture-stage" ]]; then
   # The parent owns this private copy, reads the staged artifacts and
   # removes the entire copy after reporting. No report comes from stdout.
   WORK="$ROOT/.rocq-stage"
@@ -131,7 +142,11 @@ verify_suite() {
   # The registry preflight also checks every proof source for assumptions.
   local stage="$WORK/$base"
   mkdir -p "$stage"
-  cp "$ROOT/$proof_dir"/*.v "$stage/"
+  local source="$ROOT/$proof_dir"
+  cp "$source/$main_v" "$source/Assumptions.v" "$source/Extract.v" "$stage/"
+  if [[ -f "$source/Composition.v" ]]; then
+    cp "$source/Composition.v" "$stage/"
+  fi
 
   (
     cd "$stage"
@@ -184,7 +199,11 @@ verify_suite() {
     local gen="${stage}/${base}.${ext}"
     local committed="${ROOT}/${target_dir}/${base}.${ext}"
     if [[ "$BLESS" -eq 1 ]]; then
-      cp "$gen" "$committed"
+      if [[ -L "$committed" || ( -e "$committed" && ! -f "$committed" ) ]]; then
+        echo "ERROR: invalid extraction destination $committed" >&2
+        exit 1
+      fi
+      cat "$gen" > "$committed"
       echo "Blessed ${target_dir}/${base}.${ext}"
     else
       if [[ ! -f "$committed" ]]; then
@@ -195,9 +214,10 @@ verify_suite() {
     fi
   done
 
-  local verified
+  local verified comparison=byte-identical
+  if [[ "$BLESS" -eq 1 ]]; then comparison=regenerated; fi
   verified="$(cat "$stage/checked-count")"
-  echo "OK: ${proof_dir} (${verified}/${verified} declarations closed, ${expected_theorems} listed, 0 Obj.magic, warnings clean, byte-identical)"
+  echo "OK: $proof_dir ($verified/$verified declarations closed, $expected_theorems listed, 0 Obj.magic, warnings clean, $comparison)"
 }
 
 for spec in "${SUITES[@]}"; do

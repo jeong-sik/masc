@@ -112,7 +112,7 @@ class ProofInventoryTest(unittest.TestCase):
         path.write_text('Redirect "other" Print Assumptions safe.\n')
         with self.assertRaises(ValueError):
             inventory.generate(self.stage, "Sample", "Rules.v", 1)
-        path.write_text("Print Assumptions (* an (* inner *) comment *) safe.\n")
+        path.write_text("Print Assumptions (* an (* inner *) comment *) safe(* tail *).\n")
         self.assertEqual(inventory.generate(self.stage, "Sample", "Rules.v", 1), 3)
 
     def test_comments_keep_keyword_boundaries(self):
@@ -170,6 +170,28 @@ class ProofInventoryTest(unittest.TestCase):
         original.touch()
         (self.root / "lib/alias").symlink_to(self.root / "lib/example", target_is_directory=True)
         with self.assertRaisesRegex(ValueError, "linked directory"):
+            inventory.check_registry(self.root, self.rows)
+
+    def test_bless_cannot_copy_into_an_output_directory(self):
+        output = self.root / "lib/example/example_laws.ml"
+        output.unlink()
+        output.mkdir()
+        with self.assertRaisesRegex(ValueError, "invalid extraction destination"):
+            inventory.check_registry(self.root, self.rows, bless=True)
+        output.rmdir()
+        output.with_suffix(".mli").unlink()
+        output.parent.rmdir()
+        with self.assertRaisesRegex(ValueError, "invalid extraction destination"):
+            inventory.check_registry(self.root, self.rows, bless=True)
+
+    def test_inventory_uses_regular_files_and_exact_suffixes(self):
+        for name in ("unused_laws.ml.bak.ml", "other_laws.mli.old.mli"):
+            (self.root / "lib" / name).touch()
+        (self.root / "lib/unused_laws.ml").mkdir()
+        (self.stage / "Unused.v").mkdir()
+        inventory.check_registry(self.root, self.rows)
+        (self.stage / ".v").touch()
+        with self.assertRaisesRegex(ValueError, "proof source"):
             inventory.check_registry(self.root, self.rows)
 
     def test_unproved_declarations_in_a_compiler_index_are_rejected(self):

@@ -174,19 +174,28 @@ class VerificationReportTest(unittest.TestCase):
         def verify(*args, success=True):
             result = subprocess.run(
                 ["bash", self.root / "proofs/verify.sh", *args],
-                env=dict(os.environ, MASC_ROCQ_DIRECT="1", SOURCE="/unexpected"),
+                env=dict(os.environ, MASC_ROCQ_DIRECT="1", MASC_ROCQ_CAPTURE_ROOT=str(self.root)),
                 capture_output=True, text=True,
             )
             self.assertEqual(result.returncode == 0, success, result.stderr)
             return result.stdout
 
+        target = self.root / "lib/demo/sample_laws.ml"
+        other = target.with_suffix(".mli")
+        target.unlink()
+        target.mkdir()
+        self.assertNotIn("Blessed", verify("--bless", success=False))
+        self.assertEqual(list(target.iterdir()), [])
+        self.assertEqual(other.read_bytes(), b"code\n")
+        target.rmdir()
+        (directory / "Unused.v").mkdir()
         verify("--bless")
         self.assertIn("OK: proofs/sample", verify())
+        self.assertFalse((self.root / ".rocq-stage").exists())
         receipt = json.loads(verify("--json"))
         self.assertEqual(receipt["inputs_sha256"], reports.fingerprint(self.root, self.suites))
         self.assertEqual(receipt["suites"][0]["listed"], 2)
         self.assertEqual(receipt["suites"][0]["closed"], 5)
-        target = self.root / "lib/demo/sample_laws.ml"
         good = target.read_bytes()
         target.write_bytes(good + b"x")
         verify(success=False)

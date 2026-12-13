@@ -112,7 +112,7 @@ def run(root, suites):
         original = fingerprint(root, suites, source)
         check(source, suites, original)
         child = subprocess.run(
-            ["bash", source / "proofs/verify.sh"],
+            ["bash", source / "proofs/verify.sh", "--capture-stage"],
             env=dict(os.environ, MASC_ROCQ_DIRECT="1", MASC_ROCQ_CAPTURE_ROOT=str(source)),
             stdout=subprocess.PIPE, check=True,
         )

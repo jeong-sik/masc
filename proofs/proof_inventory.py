@@ -140,7 +140,7 @@ def check_registry(root, rows, *, bless=False):
     unique(namespaces, "namespace")
     unique(modules, "extraction")
 
-    actual = {p for p in files_below(root / "proofs") if p.suffix == ".v"}
+    actual = {p for p in files_below(root / "proofs") if p.name.endswith(".v")}
     for name in CONTROL:
         if not (root / name).is_file():
             raise ValueError(f"missing verifier input: {name}")
@@ -151,6 +151,12 @@ def check_registry(root, rows, *, bless=False):
     generated = {
         path for path in files_below(root / "lib") if path.name.endswith(("_laws.ml", "_laws.mli"))
     }
+    if bless:
+        # Missing files are allowed. Check every destination before writing
+        # any suite, so a directory cannot turn into a nested output.
+        for output in sorted(outputs - generated):
+            if output.exists() or not output.parent.is_dir():
+                raise ValueError(f"invalid extraction destination: {output}")
     if generated - outputs or (not bless and outputs - generated):
         raise ValueError(f"unregistered or missing extraction: {sorted(outputs ^ generated)}")
 
@@ -195,7 +201,7 @@ def checked_names(stage, logical, unit, expected):
     # below supply output to the closure check.
     allowed = (
         r"(?:(?:From\s+[\w.']+\s+)?Require\s+(?:Import\s+)?[\w.']+"
-        r"|Set\s+Printing\s+All|Print\s+Assumptions\s+[\w.']+)\."
+        r"|Set\s+Printing\s+All|Print\s+Assumptions\s+[\w.']+)\s*\."
     )
     commands = re.split(r"(?<=\.)\s+", source.strip())
     if any(not re.fullmatch(allowed, command) for command in commands):

@@ -865,14 +865,17 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.store.current_segment("main")["id"], track["id"])
         self.assertEqual((await self.finish_current())["id"], reply["id"])
 
+    def install_notice(self):
+        spots = self.data_dir / "spots.json"
+        spots.write_text(json.dumps([{"id": "notice", "title": "Notice", "words": "Stay tuned."}]))
+        spots.chmod(0o600)
+
     async def test_spot_after_chime_rechecks_the_exact_pending_turn(self):
         self.air.dialogue_chime = DialogueChime(b"station-id", 3.0)
         await self.ask_without_track()
         await self.finish_current()
         await self.finish_current()
-        spots = self.data_dir / "spots.json"
-        spots.write_text(json.dumps([{"id": "notice", "title": "Notice", "words": "Stay tuned."}]))
-        spots.chmod(0o600)
+        self.install_notice()
         render = await self.voice.synthesize("station", "Stay tuned.")
         with patch.object(self.voice, "synthesize_spot", return_value=render):
             await self.air._enqueue_spot("main")
@@ -885,6 +888,51 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
             self.air.stage_active_fn = None
             await self.air._enqueue_spot("main")
             self.assertIsNone(self.store.next_queued("main"))
+
+    async def test_notice_after_chime_cannot_cross_into_the_next_show_or_off_air(self):
+        self.install_notice()
+        self.air.dialogue_chime = DialogueChime(b"station-id", 3.0)
+
+        async def slow_notice(*args, **kwargs):
+            self.now += 4
+            return await self.voice.synthesize("station", "Stay tuned.")
+
+        for channel, host, closing in (("cinema", "host-b", 17), ("main", "host-a", 23)):
+            self.now = _kst_ts(closing, 59) + 39
+            await self.air.speak(actor=host, channel=channel, text="What happened?",
+                                 ask_guest="guest-c", consent=True)
+            self.assertEqual((await self.finish_current(channel))["kind"], SegmentKind.SPOT)
+            self.assertIsNone(await self.finish_current(channel))
+            self.now += self.config.station.idle_spot_delay_seconds
+            with patch.object(self.voice, "synthesize_spot", side_effect=slow_notice):
+                await self.air._enqueue_spot(channel)
+            self.assertIsNone(self.store.next_queued(channel))
+
+    async def test_queued_notice_cannot_start_in_a_later_slot(self):
+        self.install_notice()
+        self.now = _kst_ts(17, 59) + 50
+        render = await self.voice.synthesize("station", "Stay tuned.")
+        with patch.object(self.voice, "synthesize_spot", return_value=render):
+            await self.air._enqueue_spot("cinema")
+        queued = self.store.next_queued("cinema")
+        self.now += 11
+        await self.air.tick()
+        self.assertIsNone(self.store.current_segment("cinema"))
+        self.assertEqual(self.store.get_segment(queued["id"])["status"], SegmentStatus.CANCELLED)
+
+    async def test_continuous_channel_keeps_a_notice_rendered_across_the_hour(self):
+        self.install_notice()
+        self.cfg_path.write_text(MULTI_CHANNEL_TOML.split("[[channels.shows]]", 1)[0])
+        self.assertEqual(self.config.station.channel("main").schedule_mode(), "continuous")
+        self.now = _kst_ts(17, 59) + 58
+
+        async def slow_notice(*args, **kwargs):
+            self.now += 4
+            return await self.voice.synthesize("station", "Stay tuned.")
+
+        with patch.object(self.voice, "synthesize_spot", side_effect=slow_notice):
+            await self.air._enqueue_spot("main")
+        self.assertEqual(self.store.next_queued("main")["kind"], SegmentKind.SPOT)
 
     async def test_no_chime_for_declined_stage_or_off_air_turns(self):
         self.air.dialogue_chime = DialogueChime(b"station-id", 3.0)

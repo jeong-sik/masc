@@ -731,6 +731,14 @@ class AirEngine:
 
         if cur is None and self.store.mode() == PlaybackMode.LIVE:
             nxt = self.store.next_queued(ch.id)
+            # A rendered notice can outlive its slot between admission and
+            # the next clock tick. Leave the rest of the queue in place.
+            while nxt and nxt["kind"] == SegmentKind.SPOT and ch.shows:
+                show, start, end = ch.current_show(now, st.tz())
+                if show and start <= nxt["created_at"] and now + nxt["duration"] <= end:
+                    break
+                self.store.finish_segment(nxt["id"], SegmentStatus.CANCELLED, now)
+                nxt = self.store.next_queued(ch.id)
             if nxt is not None:
                 started = self.store.start_segment(nxt["id"], now)
                 if started is not None:

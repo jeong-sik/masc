@@ -558,7 +558,7 @@ cursor:
 - 모든 케이블은 같은 길로 Keeper 에게 간다. 그 길은 Keeper 의 사건 큐(`Keeper_event_queue`)다.
 - 케이블이 고르는 것은 깨우는 때 하나다. 바로(`now`), 다음 틱(`at_tick`), 깨우지 않고 다음 턴에 실림(`carry`)이다.
 - 패치베이의 carry 영수증 파일, 턴 첫 요청의 `--- Since your last turn ---` 칸, 영수증 소비 표시는 지운다.
-- 코드 좌표는 `origin/main` `e6c0891024e`(#58137 병합 뒤)에서 읽었다.
+- 코드 좌표는 `origin/main` `e6c0891024e`(#58137 병합 뒤)에서 읽었다. 이 제안 이후 #59167에서 `steer`가 추가됐다. `steer`는 `now`와 같은 즉시 예약에 진행 중인 턴을 위한 알림을 더한다. 현행 판정표와 추출 경로는 §7.14에 있다.
 
 #### 7.7.1 지금은 두 길이다
 
@@ -716,7 +716,7 @@ cursor:
   - 사라짐: 큐가 넣기를 거절했거나, 행도 기록도 없다.
   - 엔진이 묻는 모양(`wake_fates : keeper_name -> event_id -> wake_fate`)은 그대로다. 런타임의 `read_wake_fates` 만 바뀐다.
   - 운명은 행 id 로 찾는다. 같은 사건의 carry 행도 같은 id 라서 함께 보인다. 그 가지는 앞 깨움의 운명을 보고 다시 보낼지 거른다(그 가지 `lib/patchbay/patchbay_engine.ml:609-623`). 그 거름이 carry 행도 본다.
-  - `pending` 은 지금처럼 `now`·`at_tick` 만 켠다(§7.14 표).
+  - 턴을 여는 `steer`·`now`·`at_tick`만 모델의 `pending`을 켠다(§7.14 표).
   - E1 이 먼저 병합되면 이 RFC 의 구현이 `read_wake_fates` 를 고친다. 구현이 먼저면 E1 이 큐를 읽는다.
 - 패치베이가 한 일을 적는 기록(통과 기록, passage record. 첫 PR 은 아직 열리지 않았다):
   - 첫 PR 은 carry 줄을 적지 않는다. 그래서 이 RFC 를 구현하기 전까지 `wake = "carry"` 케이블은 랙에서 0회로 보인다.
@@ -725,7 +725,7 @@ cursor:
   - 길과 상관없이 한 전달은 깨운 줄 하나다. 큐 길에서는 큐 행 id 를 적는다. 예약 길이었다면 예약 id 를 적었다.
   - 그 행을 받은 턴은 다른 깨움을 받은 턴과 같은 줄(지금 이름 `Turn_opened`)에 그 행 id 를 적는다.
   - `passageTotals` 는 carry 전달을 다른 깨움과 같이 센다. 깨움 수에 들고, 그 행을 받은 턴은 받은 턴 수에 든다.
-- 랙의 깨움 고르기: 값 셋(`NOW`·`AT_TICK`·`CARRY`)과 TOML 값(`now`·`at_tick`·`carry`)은 그대로다(`dashboard/src/workspaces/lanes/patchbay-model.ts:17`, `:350-354`). 저장한 패치는 그대로 읽힌다.
+- 랙에서 고르는 케이블 모드는 `STEER`·`NOW`·`AT_TICK`·`CARRY`다. `dashboard/src/workspaces/lanes/patchbay-model.ts`의 `wakeOptionsFor`는 애드온 개별 출력과 Keeper 수신함의 직결에만 `STEER`를 제공한다. `wakeModeToToml`은 모드를 각각 `steer`·`now`·`at_tick`·`carry`로 저장한다. 예약 시점은 세 가지로 유지한다.
 - 따라해보기 가이드(`docs/guides/patchbay-walkthrough.md`): main 은 carry 가 「아직 서버에 없다」고 적는다(`:35`). #58148 이 #58137 의 동작으로 고친다. 이 RFC 의 구현 PR 이 다시 고친다.
   - `--- Since your last turn ---` 칸 대신 큐 행으로 실린다.
   - 대화 턴에는 실리지 않는다.
@@ -835,27 +835,27 @@ cursor:
 [RFC-a-patch-cable-connects-named-jacks-across-modules.md](RFC-a-patch-cable-connects-named-jacks-across-modules.md)(아래 「케이블 RFC」) §6.2 의 깨움 판정은 Rocq suite `patchbay_wake` 가 증명한다.
 
 - 증명 원본은 `proofs/patchbay_wake/PatchbayWakeLaws.v` 다. `bash proofs/verify.sh` 가 `proofs/README.md` 의 다섯 관문으로 검사한다.
-- 추출본은 `lib/patchbay/patchbay_wake_laws.{ml,mli}`다. 엔진의 `check_sample_hold`는 실제 원인 리비전과 수신자별 방문에서 `hold`를 계산하고 `decide`에 전달한다. 이 호출의 `pending` 인자는 `false`다. 서로 다른 입력의 보존과 같은 사건의 여러 케이블을 통한 깨움 병합은 엔진·수신 큐에서 처리한다. 아래 Rocq 판정표는 주어진 입력으로 내리는 결정을 증명한다. 실제 영수증의 선택·저장·복구는 §6.2의 실행 시나리오에서 확인한다.
+- 추출본은 `lib/patchbay_stage/patchbay_wake_laws.{ml,mli}`다. 엔진의 `check_sample_hold`는 실제 원인 리비전과 수신자별 방문에서 `hold`를 계산하고 `decide`에 전달한다. 이 호출의 `pending` 인자는 `false`다. 서로 다른 입력의 보존과 같은 사건의 여러 케이블을 통한 깨움 병합은 엔진·수신 큐에서 처리한다. 아래 Rocq 판정표는 주어진 입력으로 내리는 결정을 증명한다. 실제 영수증의 선택·저장·복구는 §6.2의 실행 시나리오에서 확인한다.
 - 모델과 엔진의 대응은 [PATCHBAY-WAKE-MODEL-CORRESPONDENCE.md](../guides/PATCHBAY-WAKE-MODEL-CORRESPONDENCE.md) 에 적는다.
 
-추출 판정표의 입력은 네 가지다.
+추출 판정표는 네 가지 입력으로 64개 조합을 구분한다.
 
-- `wake`는 `now`·`at_tick`·`carry` 중 하나다. 애드온의 개별 출력을 Keeper 수신함에 직결한 `steer`도 이 판정에는 `now`로 들어간다. [진행 중인 턴에 표시하는 단계](../guides/PATCHBAY-WAKE-MODEL-CORRESPONDENCE.md#active-turn-notification)는 예약을 받은 뒤에 일어난다.
+- 엔진과 추출 모듈은 같은 `wake_mode` 타입을 쓴다. 애드온의 개별 출력을 Keeper 수신함에 직결한 케이블은 `steer`를 선택할 수 있다. `steer`와 `now`는 별도 값이며, 같은 도착·턴 시작 이력에서 두 방식의 중복 억제 판정과 최종 저장 상태가 같다는 것을 `steer_trace`가 증명한다. [진행 중인 턴에 표시하는 단계](../guides/PATCHBAY-WAKE-MODEL-CORRESPONDENCE.md#active-turn-notification)는 예약을 받은 뒤에 일어난다.
 - 대상 종류: 턴 있는 대상(`Mod_keeper`·`Mod_group`)과 턴 없는 대상(`Mod_addon`·`Mod_fusion`)이다.
 - `pending`: 이 저장 칸으로 깨우기를 보낸 뒤, 깨운 Keeper 의 턴이 아직 시작되지 않았다는 표시다. 열쇠는 저장 칸과 같은 `(patch_id, cable_id, subject_key)` 다.
 - 저장 값과 견준 결과: 저장 값이 없거나, 이번 비교 값과 같거나, 다르다. 같으면 알렸는지 표시도 본다.
 
 | 대상 | `wake` | `pending` | 저장 값 없음·다름 | 같음, 안 알림 | 같음, 알림 |
 |---|---|---|---|---|---|
-| 턴 있음 | `now`·`at_tick` | 켜짐 | 합침 | 합침 | 합침 |
-| 턴 있음 | `now`·`at_tick` | 꺼짐 | 전함 | 막고 알림 | 막고 조용히 |
+| 턴 있음 | `steer`·`now`·`at_tick` | 켜짐 | 합침 | 합침 | 합침 |
+| 턴 있음 | `steer`·`now`·`at_tick` | 꺼짐 | 전함 | 막고 알림 | 막고 조용히 |
 | 턴 있음 | `carry` | 보지 않음 | 전함 | 막고 조용히 | 막고 조용히 |
 | 턴 없음 | 보지 않음 | 보지 않음 | 전함 | 막고 알림 | 막고 조용히 |
 
 - 합침(`Coalesce`)은 새 깨우기를 보내지 않고 막힘도 알리지 않는다. 저장 값도 그대로 둔다(케이블 RFC §6.2-2).
 - 전하면 저장 값을 이번 비교 값으로 바꾸고 알림 표시를 지운다. 막고 알리면 알림 표시를 켠다. 나머지는 저장 칸을 그대로 둔다.
-- `pending` 은 턴 있는 대상에 `now`·`at_tick` 으로 전할 때만 켠다. 판정은 `pending` 을 끄지 않는다.
-- carry 는 턴을 열지 않는다. 봉투는 깨움 없이 Keeper 큐에 들어가 다음 턴이 읽는다(§7.7). 그래서 carry 는 `pending` 을 켜지 않는다.
+- 이 모델은 턴 있는 대상에 `steer`·`now`·`at_tick`으로 전할 때만 `pending`을 켠다. 턴 시작이 `pending`을 끈다.
+- `carry`는 턴을 열거나 `pending`을 켜지 않는다. 현행 런타임은 대기 영수증 파일에 적고 다음 턴이 읽는다(§7.7.1).
 - 진척(§7.5)은 `(Keeper, 종류, ref id)` 의 마지막 내용과 견준다. 처음 보는 내용과 바뀐 내용은 센다. 마지막 내용과 같으면 세지 않는다.
 - 턴 없는 대상은 `wake` 를 보지 않는다. 엔진이 Add-on·Fusion 으로 가는 케이블의 `wake` 를 쓰지 않기 때문이다. 그래서 케이블 RFC §6.2-2 의 carry 규칙은 턴 있는 대상에만 해당한다.
 
@@ -865,13 +865,13 @@ cursor:
 2. 판정마다 그 판정이 나오는 입력을 모두 적고 증명했다. 적은 입력이면 늘 그 판정이고, 다른 입력에서는 나오지 않는다.
 3. 턴 있는 대상의 carry 는 합치지도 알리지도 않는다. `pending` 도 보지 않는다.
 4. 턴 없는 대상은 합치지 않는다. `wake` 와 `pending` 은 판정을 바꾸지 않는다.
-5. 전하면 알림 표시가 지워진다. 알림 표시는 막고 알릴 때만 켜진다. `pending` 은 턴 있는 대상에 `now`·`at_tick` 으로 전할 때만 켜진다.
+5. 전하면 알림 표시가 지워진다. 알림 표시는 막고 알릴 때만 켜진다. `pending` 은 턴 있는 대상에 `steer`·`now`·`at_tick` 으로 전할 때만 켜진다.
 6. 마지막 내용과 같은 내용만 진척으로 세지 않는다.
 7. 한 저장 칸에 도착과 턴 시작이 아무 순서로 들어오는 모델에서 아래가 성립한다. 이 추상 모델의 턴 시작은 그 저장 칸의 `pending`을 지운다.
    - 빈 고리에서 멈춘다. 모든 도착의 비교 값이 같으면 전하는 것은 많아야 한 번이다. 그 값이 처음부터 저장돼 있으면 한 번도 전하지 않는다.
    - 같은 조건에서 막힘 알림도 많아야 한 번이다.
    - 알림이 빠지지 않는다. 턴 있는 대상의 carry 가 아니면, 전한 뒤 같은 값이 와서 처음 막힐 때 알린다.
-   - 진척이 다시 연다. 비교 값이 저장 값과 다르면 전한다. 턴 있는 대상에 `now`·`at_tick` 깨우기가 걸려 있을 때만 합친다.
+   - 진척이 다시 연다. 비교 값이 저장 값과 다르면 전한다. 턴 있는 대상에 `steer`·`now`·`at_tick` 깨우기가 걸려 있을 때만 합친다.
    - 진척이 있으면 멈추지 않는다. 한 바퀴는 도착 하나와 그 깨우기의 턴 시작이다. `pending` 이 꺼진 채 시작하고 바퀴마다 비교 값이 바뀌면, 몇 바퀴든 바퀴마다 전한다. 숫자 홉 상한이 없다(케이블 RFC §6.2-6).
    - 합친 도착은 아직 시작하지 않은 턴을 기다린다. `pending` 이 꺼진 채 시작하면, 합친 도착마다 그 앞에 `pending` 을 켠 전함이 있다. 그 전함 뒤로는 턴 시작이 없다.
    - 비교 값은 같은지로만 쓰인다. 비교 값을 다른 번호로 바꿔도, 다른 두 값이 같은 번호가 되지 않으면 판정이 그대로다.

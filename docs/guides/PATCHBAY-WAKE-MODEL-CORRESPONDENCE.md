@@ -137,7 +137,7 @@ the first, so every block announces.
 [`proofs/verify.sh`](../../proofs/verify.sh) checks the `patchbay_wake` suite in
 the pinned `Coq 8.20.1` + `OCaml 5.3.0` container: no `Admitted` or axioms, every
 theorem `Closed under the global context`, no `Obj.magic`, a warning-free
-extraction, and byte parity with the committed `lib/patchbay` files.
+extraction, and byte parity with the committed `lib/patchbay_stage` files.
 
 | Theorem | Proved property |
 | --- | --- |

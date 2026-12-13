@@ -41,3 +41,37 @@ val load : config:Workspace.config -> shared:shared_tokens -> (loaded, string) r
 (** Reads the app files of the declared Keepers and the binding rows, then
     {!decide}s. [Error] when the Keeper names or the folder cannot be read;
     no Keeper app starts then. *)
+
+val binding_rows_for :
+  keeper_name:string -> (rows, Channel_gate_binding_store.binding_store_error) result
+(** Shared-app channel and direct-message binding rows currently naming
+    [keeper_name]. *)
+
+val find_duplicate_token :
+  base_path:string ->
+  shared:shared_tokens ->
+  except_keeper:string ->
+  tokens ->
+  (Slack_app.t option, string) result
+(** Check whether [tokens] duplicates a token used by [shared], an in-memory
+    started Keeper app (other than [except_keeper]), or another Keeper's
+    [.toml] file under {!Slack_apps.apps_dir}. Never returns or logs any
+    token value. *)
+
+val write_app_file :
+  base_path:string ->
+  keeper_name:string ->
+  app_token:string ->
+  bot_token:string ->
+  (unit, string) result
+(** Atomically write [<base>/.masc/connectors/slack/apps/<safe_filename keeper>.toml]
+    via temp file + [0o600] permissions + atomic rename, creating the parent
+    apps directory with [0o700]. Never includes tokens in error messages. *)
+
+val delete_app_file :
+  base_path:string ->
+  keeper_name:string ->
+  (bool, string) result
+(** Delete [keeper_name]'s app file if present. Returns [Ok true] when a file
+    was removed, [Ok false] when it was already absent, or [Error] on I/O
+    failure. *)

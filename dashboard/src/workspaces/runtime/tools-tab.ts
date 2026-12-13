@@ -863,6 +863,38 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
   useEffect(() => {
     if (section !== 'oauth') {
       void loadSubSection(section, 'mount')
+      if (section !== 'connectors' || !canAdminTools || keeperOptions.length > 0) return undefined
+      let cancelled = false
+      void (async () => {
+        const seen = new Set<string>()
+        const names: string[] = []
+        const addName = (raw: unknown) => {
+          if (typeof raw !== 'string') return
+          const t = raw.trim()
+          if (t && !seen.has(t)) {
+            seen.add(t)
+            names.push(t)
+          }
+        }
+        const gateRes = await apiGet<{ readonly keepers?: readonly { readonly name?: string }[] }>(
+          '/api/v1/gate/keepers', { timeoutMs: DEFAULT_GET_TIMEOUT_MS },
+        )
+        if (cancelled) return
+        if (gateRes.ok && Array.isArray(gateRes.value.keepers)) {
+          for (const k of gateRes.value.keepers) addName(k?.name)
+        }
+        if (names.length === 0) {
+          const configured = await fetchConfiguredKeeperGroups()
+          if (cancelled) return
+          if (configured.ok) configured.value.configuredKeeperNames.forEach(addName)
+        }
+        if (!cancelled && names.length > 0 && isEpochCurrent(epoch)) {
+          setKeeperRoster({ epoch, names })
+        }
+      })()
+      return () => {
+        cancelled = true
+      }
     } else if (section === 'oauth') {
       if (!canReadMember) return
       let cancelled = false
@@ -921,7 +953,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
       }
     }
     return undefined
-  }, [section, epoch, canReadMember])
+  }, [section, epoch, canReadMember, canAdminTools])
 
   const loadKeeperOAuth = async (keeperName: string) => {
     if (!canAccessMemberWorkspace(authSession.peek())) return
@@ -1548,7 +1580,20 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
                         </span>
                       </div>
                       ${c.error && html`<div style=${{ fontSize: 'var(--fs-11)', color: 'var(--err-fg)' }}>${c.error}</div>`}
-                      ${c.gateway && html`<${GateConnectorStatus} gateway=${c.gateway} />`}
+                      ${c.gateway && html`
+                        <${GateConnectorStatus}
+                          gateway=${c.gateway}
+                          canAdmin=${canAdminTools}
+                          keeperNames=${keeperOptions}
+                          onMutated=${() => {
+                            void resourceCache.fetch<GateConnectorsResponse>(
+                              'runtime:gate-connectors',
+                              fetchGateConnectors,
+                              { reason: 'manual' },
+                            )
+                          }}
+                        />
+                      `}
                       <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)' }}>
                         <${ConnectorBindingRows}
                           row=${c}

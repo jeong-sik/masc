@@ -328,7 +328,8 @@ or the other):
    **Observability → Tools · 도구와 연동 → Gate 커넥터**
    (`#/observability/tools?section=connectors`).
 2. **Per-Keeper dedicated app (`.masc/connectors/slack/apps/<keeper>.toml`)**:
-   one Slack app per Keeper (`chmod 600`), read at server startup:
+   one Slack app per Keeper (`0o600` file inside a `0o700` `apps/` directory),
+   loaded at server startup and live hot-reloaded without restarting the server:
 
 ```toml
 app_token = "xapp-..."
@@ -337,7 +338,9 @@ bot_token = "xoxb-..."
 
    Every event the Keeper's own app receives goes straight to that Keeper with
    no binding row. Remove any shared-app binding row pointing at that Keeper
-   before restarting (remaining rows keep the app `rows_remain` and
+   before switching to a dedicated app (remaining rows keep a startup file in
+   `rows_remain`, `POST /api/v1/gate/connector/slack/apps` refuses `409 Conflict`
+   unless `unbind_shared: true` is passed, and
    `POST /api/v1/gate/connector/bind?name=slack` refuses `409 Conflict` for an
    `Own_app` Keeper). `keeper_surface_post` and `keeper_surface_react` reach
    every channel or DM the app belongs to by Slack channel/DM ID (`C…`, `G…`,
@@ -349,45 +352,90 @@ bot_token = "xoxb-..."
    (`GateConnectorGateway.slackApps`), and the Dashboard's Gate 커넥터 card and
    Keeper marks.
 
+   **Dashboard live hot-reload CRUD (Admin session required):**
+   - `POST /api/v1/gate/connector/slack/apps` with strict JSON body
+     `{ "keeper_name", "app_token", "bot_token", "unbind_shared"? }`:
+     validates Keeper existence (`404`), token prefixes (`xapp-` / `xoxb-`, `400`),
+     duplicate tokens against the shared app env or another Keeper's app (`409`),
+     and remaining shared channel/DM bindings (`409` listing `remaining_channels`
+     and `remaining_direct_messages` unless `unbind_shared: true`, which atomically
+     unbinds them with audit log entries first). Atomically writes the `0o600`
+     TOML file (immediately picked up by `Keeper_secret_redaction` so tokens are
+     redacted from Keeper outputs), cancels any previous Socket Mode fiber for
+     that Keeper, updates `Slack_apps`, and forks a new supervised gateway fiber
+     immediately with zero server restart. Returns `200 OK` with token-free
+     Slack status JSON (tokens are never echoed in responses, errors, or logs).
+   - `DELETE /api/v1/gate/connector/slack/apps` with strict JSON body
+     `{ "keeper_name" }` (or query `?keeper=<name>`): validates Keeper existence
+     (`404`), removes the TOML file, cancels the Keeper's running Socket Mode
+     fiber, and removes its `Slack_apps` entry so the Keeper returns to
+     shared-app routing immediately without restarting the server. Returns
+     `200 OK` with token-free Slack status JSON.
+   - In the Dashboard (**Observability → Tools · 도구와 연동 → Gate 커넥터**),
+     Admin sessions see the inline **전용 앱 추가 / 토큰 교체** form (password-masked
+     token inputs cleared on submit, optional `기존 공유 바인딩 자동 해제` toggle)
+     and per-row **토큰 교체** / **제거** (with inline confirmation) controls;
+     non-admin sessions see read-only status only.
+
 Slack-specific setup (`features.agent_view`):
 
 1. https://api.slack.com/apps → **Create New App → From a manifest** (use
    `features.agent_view`, not deprecated `assistant_view`):
    - `features.agent_view`: `agent_description` and up to 4 `suggested_prompts`.
-   - `features.app_home`: `messages_tab_enabled: true`, `messages_tab_read_only_enabled: false`.
+   - `features.app_home`: `messages_tab_enabled: true`,
+     `messages_tab_read_only_enabled: false`, `agent_tasks_enabled: true`
+     (enables Slack's native `agent_view` Tasks tab).
 2. **Socket Mode** → enable → generate App-Level Token with `connections:write` → `xapp-…`.
 3. **OAuth & Permissions** → Bot Token Scopes: `assistant:write`, `chat:write`,
    `app_mentions:read`, `im:history`, `im:read`, `channels:history`,
    `channels:read`, `groups:history`, `groups:read`, `reactions:read`,
-   `reactions:write`, `users:read` → install → `xoxb-…`. Omit `chat:write.public` unless the bot
-   should post to public channels it was not invited to; add `im:write` only if
-   the Keeper should open new DMs. `reactions:read` authorizes the `reaction_added`
-   bot event, `reactions:write` lets `keeper_surface_react`
-   call `reactions.add`, and `users:read` lets the gateway call `bots.info` (app ID
-   verification for per-Keeper apps) and `users.info` (`Slack_user_directory`).
+   `reactions:write`, `users:read`, `files:read`, `files:write` → install →
+   `xoxb-…`. Omit `chat:write.public` unless the bot should post to public
+   channels it was not invited to; add `im:write` only if the Keeper should open
+   new DMs. `reactions:read` authorizes the `reaction_added` bot event,
+   `reactions:write` lets `keeper_surface_react` call `reactions.add`,
+   `users:read` lets the gateway call `bots.info` (app ID verification for
+   per-Keeper apps) and `users.info` (`Slack_user_directory`), `files:read`
+   authorizes downloading inbound Slack image attachments, and `files:write`
+   authorizes uploading outbound media and files via Slack's external upload API.
 4. **Event Subscriptions** → enable → subscribe bot events: `app_mention`,
    `message.im`, `message.channels`, `message.groups`, `reaction_added`,
    `agent_session_stopped`, `app_home_opened`, `app_context_changed`,
    `agent_session_title_changed`. (`message.channels` and `message.groups` are
    required for joined-thread replies and ambient channel messages.)
-5. **Interactivity & Shortcuts** → enable. Over Socket Mode no request URL is needed. Feedback button clicks arrive as `interactive` envelopes.
+5. **Interactivity & Shortcuts** → enable. Over Socket Mode no request URL is
+   needed. Both feedback button clicks and interactive tool-approval Approve /
+   Deny button clicks arrive as `interactive` (`block_actions`) envelopes.
 
 A Slack turn marks its reply's agent session `processing` with
 `agents.sessions.setStatus` (scope `chat:write`) when it starts, `suspended`
 while paused for operator tool approval (`Tool_approval_requested`, returning
 to `processing` on `Tool_approval_settled`), and `active` when it finishes,
-errors, or is interrupted. On a newly opened root DM thread, the initial
-`agents.sessions.setStatus` (`processing`) call also includes an optional
-`title` derived from the opening prompt (at most 80 UTF-8 codepoints) so the
-session is created and titled atomically without overwriting later user edits.
+errors, or is interrupted. Keepers can also rename an active Slack agent session
+(`agents.sessions.rename`) or explicitly close it (`Session_closed`). On a newly
+opened root DM thread, the initial `agents.sessions.setStatus` (`processing`)
+call also includes an optional `title` derived from the opening prompt (at most
+80 UTF-8 codepoints) so the session is created and titled atomically without
+overwriting later user edits.
+
 Observational `agent_view` events (`app_home_opened`, `app_context_changed`,
 `agent_session_title_changed`) are recorded in gateway metrics and acknowledged
-without starting turns; viewing-context entities (`context.entities[]` /
-`app_context.entities[]`) carried on `message.im` are persisted into the
-operation's `surface_context` (`[Co-view context]`) so the Keeper receives
-what the user was viewing in Slack. The session exists
-only for an app with `features.agent_view` in its manifest. Slack shows a stop
-button while the session is `processing`; pressing it sends
+without starting turns:
+- **`app_context_changed` viewing-context cache**: a bounded, thread-safe
+  in-memory cache (`lib/gate/slack_context_cache.ml`) keyed by
+  `(app, team_id, user_id)` (with `(app, team_id)` fallback when Slack omits
+  `user_id`) is updated on `app_context_changed` and `app_home_opened` (and
+  cleared when `context_entities` is empty). Viewing-context entities carried on
+  `message.im` — or recalled from this cache when `message.im` omits inline
+  `context_entities` — are persisted into the operation's `surface_context`
+  (`[Co-view context]`) so the Keeper sees what the user is viewing in Slack.
+- **Dynamic suggested prompts**: when `app_home_opened` arrives for the Messages
+  tab (`tab = "messages"`) on a resolved Keeper, the gateway best-effort calls
+  `assistant.threads.setSuggestedPrompts` (omitting `thread_ts` per Slack
+  `agent_view` rules) with up to 4 Keeper-tailored prompts without blocking ACK.
+
+The session exists only for an app with `features.agent_view` in its manifest.
+Slack shows a stop button while the session is `processing`; pressing it sends
 `agent_session_stopped` (`lib/server/server_slack_session_stop.ml`). The
 gateway finds the Keeper the way it finds a message's (the channel row, else
 the workspace's direct-messages row), interrupts that Keeper's running work for
@@ -397,18 +445,52 @@ Owner does not claim it in between. An interrupted turn still sets the session
 stop's `event_ts` stops, so a stop Slack delivers late does not reach a message
 posted after it. The Keeper itself is not paused.
 
-A Slack reply is one stream message (`chat.startStream`, `chat.appendStream`,
-`chat.stopStream`; scope `chat:write`, no new event). Streams that start with
-tool calls use `task_display_mode: "plan"` so task cards render inside Slack's
-collapsible plan block; each tool call starts `in_progress` and ends `complete`
-or `error`, the reply goes in when the run ends, and text a provider wrote
-before a tool call never does. A reply past 12,000 markdown characters goes on
-in messages of its own in the thread. Past 50 cards, or once Slack ends the
-stream 10 minutes after it started, a new stream message carries the open cards
-on. A turn without an answer deletes its stream. A channel stream names its
-recipient (the user and workspace of the message the turn answers); a reply
-with no thread or no recipient is a plain `chat.postMessage`
-(`lib/gate/slack_chat_stream.ml`, `lib/keeper/keeper_chat_slack_cards.ml`).
+**Live text streaming & plan updates**: A Slack reply is one stream message
+(`chat.startStream`, `chat.appendStream`, `chat.stopStream`; scope `chat:write`,
+no new event). `Text_delta` tokens stream live as `Markdown_text` chunks while
+strictly preserving RFC `a-connector-reply-is-the-turns-answer`: if a tool call
+starts after pre-tool narration text was already streamed, the narration stream
+is discarded/replaced cleanly so zero pre-tool narration survives in the final
+channel reply. Streams with tool calls use `task_display_mode: "plan"` and emit
+`Plan_update` chunks alongside task cards (`in_progress` → `complete` / `error`)
+inside Slack's collapsible plan block. At `Run_finished`, matching streamed
+prefixes append only the remaining suffix plus `feedback_buttons` in
+`chat.stopStream`; replies past 12,000 markdown characters continue in follow-up
+thread messages. Past 50 cards, or once Slack ends the stream 10 minutes after
+it started, a new stream message carries the open cards on. A turn without a
+visible answer deletes its stream. A channel stream names its recipient (the
+user and workspace of the message the turn answers); a reply with no thread or
+no recipient falls back to plain `chat.postMessage`
+(`lib/gate/slack_chat_stream.ml`, `lib/keeper/keeper_chat_slack.ml`,
+`lib/keeper/keeper_chat_slack_cards.ml`).
+
+**Interactive tool approval buttons**: When a Slack turn pauses on
+`Tool_approval_requested` (while session status is `suspended`), MASC posts a
+Block Kit approval prompt (`lib/gate/slack_tool_approval.ml`) in the thread with
+**승인** (`primary`) and **거절** (`danger`) buttons showing the tool name,
+redacted argument preview, and reason. Interactive clicks are accepted only when
+the click arrives on the owning Slack app/channel AND the clicking Slack user is
+authorized for that pending approval (preventing third-party bystanders in a
+shared channel from approving someone else's privileged tool call). Authorized
+clicks settle the approval through `Keeper_tool_approval_registry`, return the
+session to `processing`, and replace the buttons via `chat.update` on
+`Tool_approval_settled`, error, or interruption so stale buttons cannot be
+clicked after settlement.
+
+**Multimodal files (`files:read` & `files:write`)**:
+- *Inbound images (`files:read`)*: supported image attachments (`image/png`,
+  `image/jpeg`, `image/gif`, `image/webp`) on inbound Slack messages are
+  downloaded with the owning app's bot token through a strict HTTPS Slack-host
+  guard (`*.slack.com` / `files.slack.com`, never forwarding the `Authorization`
+  header across non-Slack redirects) under the bounded image byte limit,
+  persisted via `Keeper_attachment_store`, and materialized as `user_blocks` on
+  the Keeper turn. If `files:read` is missing or download fails, text metadata
+  fallback keeps the message intact so inbound messages are never dropped.
+- *Outbound file uploads (`files:write`)*: Keeper-generated local media and
+  `keeper_surface_post` file attachments upload via Slack's 3-step external
+  upload flow (`files.getUploadURLExternal` → binary `POST` to Slack upload URL
+  → `files.completeUploadExternal`), falling back gracefully to URL blocks when
+  no local file exists or upload fails.
 
 The answer carries feedback buttons (`context_actions` with
 `feedback_buttons`) under its last piece. Each button's `value` names the
@@ -453,6 +535,10 @@ partial sends record successful message IDs and do not imply automatic resume.
 
 Connection state comes from `GET /api/v1/gate/connectors`. Keeper bindings use
 `POST /api/v1/gate/connector/bind?name=<id>` and
-`POST /api/v1/gate/connector/unbind?name=<id>`. Configuration panels provide
-credential/permission instructions. Gateways start with the server; connection
+`POST /api/v1/gate/connector/unbind?name=<id>`. Per-Keeper dedicated Slack apps
+use `POST /api/v1/gate/connector/slack/apps` and
+`DELETE /api/v1/gate/connector/slack/apps` (Admin session required) with live
+hot-reload and zero server restart. Configuration panels provide
+credential/permission instructions. Gateways start with the server (and
+per-Keeper Slack apps can be added, rotated, or removed live); connection
 configuration and actual remote connectivity are separate observations.

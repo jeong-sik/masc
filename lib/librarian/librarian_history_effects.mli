@@ -19,5 +19,7 @@ val project
   -> Librarian_formation_row.t list option
 (** Validate live entries, newest first, before returning ordinary rows
     in commit order. [None] withholds evidence for a contradictory write.
-    No historical fact bodies or personal IDs from support checks are
-    published with the rows. *)
+    Adoption separates inventories. Earlier rows can locate the cut, but
+    they cannot justify counts in the new inventory. A known empty
+    opening permits an independent forward check of that older segment.
+    No personal IDs from support checks are published with the rows. *)

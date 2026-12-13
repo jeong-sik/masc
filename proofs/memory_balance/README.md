@@ -227,3 +227,11 @@ a checkpoint without a link to the rejected segment. No new metadata
 is written into the ordinary archive. Existing compacted rows do not
 contain the full command or its support evidence. This check cannot
 recover data that an earlier compaction already discarded.
+
+A change of inventory by adoption prevents replay across that row.
+The earlier coordinates still locate the cut. If the old segment
+started from a known empty image, the reader can check its effects
+forward without borrowing the newly adopted inventory. When that
+opening is unknown, pre-adoption commands remain checked but cannot
+supply a starting count. An adoption of identical bytes does not
+prevent checking the actual ID set.

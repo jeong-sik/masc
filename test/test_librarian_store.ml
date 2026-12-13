@@ -1808,6 +1808,27 @@ let test_support_evidence forged () =
   check_total "archived support witness" expected (read range)
 ;;
 
+let test_post_adoption_window () =
+  with_balance_store @@ fun place read ->
+  let id = Types.memory_id_of_claim port in
+  let one, _ = committed (booted place) ~at:201. (remember port) in
+  let basis = Types.Derived [{rule_id = "route"; premise_ids = [id]}] in
+  let two, _ = committed one ~at:202. (Direct.Remember {claim = "routing"; category = Lesson; basis}) in
+  let _, _ = committed two ~at:203. (Direct.Retract {id; reason = "gone"}) in
+  let external_image = { (Envelope.empty ~at:204. ~turn_log) with revision = 5 } in
+  write_file (snapshot_path place) (Snapshot_codec.snapshot_bytes external_image);
+  let adopted = Result.get_ok (adopt ~at:205. place (digest_of_file (snapshot_path place))) in
+  let latest, entry = committed adopted ~at:206. (remember owner) in
+  let range = revisions entry.revision entry.revision in
+  check_total "a prior loss cannot obscure a new inventory" (Some 1) (read range);
+  check_total "the adoption itself still cuts the history" None
+    (read (revisions 5 entry.revision));
+  let checkpoint, _ = Result.get_ok (Store.compact_log latest ~at:207.) in
+  check bool "the independent post-adoption segment is available" true
+    (Option.is_some (Masc.Librarian_formation_archive.previous_segment (Store.tail checkpoint)));
+  check_total "the new inventory survives compaction" (Some 1) (read range)
+;;
+
 let test_window_rejects_mismatch () =
   with_balance_store @@ fun place read ->
   let one, r1 = committed (booted place) ~at:201. (remember port) in
@@ -2209,6 +2230,7 @@ let () =
         ; test_case "the first direct command matters" `Quick test_first_projection_row
         ; test_case "support evidence survives compaction" `Quick (test_support_evidence false)
         ; test_case "a false missing premise cannot be archived" `Quick (test_support_evidence true)
+        ; test_case "support loss before a new inventory" `Quick test_post_adoption_window
         ; test_case "inconsistent snapshot or successor" `Quick test_window_rejects_mismatch
         ] )
     ; ( "adopt"

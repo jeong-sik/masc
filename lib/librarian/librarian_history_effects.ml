@@ -74,14 +74,51 @@ let valid evidence ~before ~after =
       losses
 ;;
 
-type entry = { row : Row.t; evidence : t }
+type entry = { row : Row.t; evidence : t; starts_empty : bool }
 
 let entry line =
-  let evidence = match line with
-    | Librarian_log.Started _ -> Checked []
-    | Committed c -> inspect c
+  let evidence, starts_empty = match line with
+    | Librarian_log.Started s ->
+      let empty = Librarian_envelope.empty ~at:s.at ~turn_log:s.turn_log in
+      Checked [], s.revision = empty.revision && Librarian_envelope.digest empty = s.snapshot
+    | Committed c -> inspect c, false
   in
-  { row = Row.of_log line; evidence }
+  { row = Row.of_log line; evidence; starts_empty }
+;;
+
+let movement (c : Row.commit) : string Stock.movement =
+  { at_revision = c.revision; dated = Keeper_memory_time.displayable c.at
+  ; gains = List.map Types.memory_id c.added; losses = List.map fst c.removed
+  ; touches = c.touched }
+;;
+
+let update = Stock.update Ids.mem Ids.remove Ids.add Int.max_int
+
+let replaces_inventory (c : Row.commit) =
+  match c.action with
+  | Adopt -> c.basis <> c.after
+  | Direct | Read _ | Make_room _ | Synthesize _ | Skip | Checkpoint -> false
+;;
+
+(* A different adopted snapshot has no arithmetic relationship to its
+   predecessor. Check an independently known opening forwards. Older
+   imported segments still carry coordinates and command evidence. *)
+let older_segment entries =
+  let rec check stock = function
+    | [] -> true
+    | { evidence = Invalid; _ } :: _ -> false
+    | { row = Row.Started _; starts_empty; evidence = Checked _ } :: more ->
+      check (if starts_empty then Some (Ids.empty, 0) else None) more
+    | { row = Row.Committed c; evidence = Checked _ as evidence; _ } :: more ->
+      match stock with
+      | None -> check None more
+      | Some _ when replaces_inventory c -> check None more
+      | Some ((before, _) as held) ->
+        match update held (movement c) with
+        | Some ((after, _) as next) when valid evidence ~before ~after -> check (Some next) more
+        | Some _ | None -> false
+  in
+  check None (List.rev entries)
 ;;
 
 (* Without a loss of support there is no need to reconstruct an inventory
@@ -90,36 +127,24 @@ let project ~current entries =
   let requires_stock item =
     match item.evidence with Checked [] -> false | Invalid | Checked (_ :: _) -> true
   in
-  let adopted : Row.action -> bool = function
-    | Adopt -> true
-    | Direct | Read _ | Make_room _ | Synthesize _ | Skip | Checkpoint -> false
+  let rec verify ((after, _) as stock) = function
+    | [] -> true
+    | { evidence = Invalid; _ } :: _ -> false
+    | { row = Row.Started _; starts_empty; evidence = Checked _ } :: more ->
+      (not starts_empty || Ids.is_empty after) && older_segment more
+    | { row = Row.Committed c; evidence = Checked _ as evidence; _ } :: more ->
+      if replaces_inventory c then older_segment more
+      else
+        match update stock (Stock.reverse (movement c)) with
+        | Some ((before, _) as prior) when valid evidence ~before ~after -> verify prior more
+        | Some _ | None -> false
   in
-  let rec verify stock rows = function
-    | [] -> Some rows
-    | { evidence = Invalid; _ } :: _ -> None
-    | { row; evidence = Checked losses as evidence } :: more ->
-      let rows = row :: rows in
-      match row, stock with
-      | Row.Started _, _ | Row.Committed _, None ->
-        if List.is_empty losses then verify None rows more else None
-      | Row.Committed c, Some _ when adopted c.action ->
-        (* No proof may cross an adoption into a different inventory. *)
-        if List.is_empty losses then verify None rows more else None
-      | Row.Committed c, Some ((after, _) as held) ->
-        let movement : string Stock.movement =
-          { at_revision = c.revision; dated = Keeper_memory_time.displayable c.at
-          ; gains = List.map Types.memory_id c.added; losses = List.map fst c.removed
-          ; touches = c.touched }
-        in
-        match Stock.update Ids.mem Ids.remove Ids.add Int.max_int held (Stock.reverse movement) with
-        | Some ((before, _) as prior) when valid evidence ~before ~after ->
-          verify (Some prior) rows more
-        | Some _ | None -> None
-  in
-  if not (List.exists requires_stock entries) then Some (List.rev_map (fun e -> e.row) entries)
-  else
+  let confirmed =
+    not (List.exists requires_stock entries) ||
     let after = List.fold_left (fun ids fact ->
       if Types.is_ordinary fact then Ids.add (Types.memory_id fact) ids else ids)
       Ids.empty current in
-    verify (Some (after, Ids.cardinal after)) [] entries
+    verify (after, Ids.cardinal after) entries
+  in
+  if confirmed then Some (List.rev_map (fun e -> e.row) entries) else None
 ;;

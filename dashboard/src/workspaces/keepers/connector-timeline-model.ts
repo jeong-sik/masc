@@ -69,7 +69,8 @@ export interface TimelinePatch {
   readonly id: string
   readonly ts: number
   readonly patchId: string
-  readonly patchName: string | null
+  readonly patch: { readonly kind: 'stored'; readonly name: string } | { readonly kind: 'missing' | 'unverified' }
+  readonly deliveryId: string | null
   readonly cableId: string
   readonly from: string | null
   readonly to: string | null
@@ -77,7 +78,7 @@ export interface TimelinePatch {
   readonly connection: { providerId: 'patchbay'; providerLabel: 'Patchbay' }
   readonly operation: '마지막 신호' | '전달 대기'
   readonly outcome: 'signal' | 'pending' | 'attention'
-  readonly instant: Date
+  readonly instant: Date | null
   readonly day: string
   readonly scopes: readonly ActivityScope[]
   readonly search: string
@@ -100,7 +101,9 @@ function operationKey(row: TimelineRow) {
     case 'tool': return row.entry.tool
     case 'in':
     case 'out': return 'receipt:' + row.receipt.kind
-    case 'patch': return row.outcome === 'signal' ? 'patch:signal' : 'patch:delivery'
+    // Patch signals and deliveries use the status picker. They are not
+    // individual operations a Keeper can run.
+    case 'patch': return null
   }
 }
 
@@ -212,7 +215,7 @@ export function timelineOptions<T extends TimelineRow>(rows: readonly T[], filte
     const keeper = rowKeeper(row)
     const operationId = operationKey(row)
     const matchesFlow = !filters.flow || row.flow === filters.flow
-    if (singleService === provider && matchesFlow) tools.set(operationId, row.operation)
+    if (operationId !== null && singleService === provider && matchesFlow) tools.set(operationId, row.operation)
     if (keepers.size && (keeper === null || !keepers.has(keeper))) continue
     if (selectedScopes.size && !row.scopes.some(scope => selectedScopes.has(scope.key))) continue
     if (filters.outcome && filters.outcome !== row.outcome) continue

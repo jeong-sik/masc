@@ -46,15 +46,18 @@ type PatchRead =
 
 const connection = { providerId: 'patchbay', providerLabel: 'Patchbay' } as const
 
-function observation(input: Pick<TimelinePatch, 'id' | 'patchId' | 'patchName' | 'cableId' | 'ts' | 'from' | 'to' | 'status' | 'outcome'>): TimelinePatch {
-  const { ts, patchId, patchName, cableId, status, from, to } = input
+function observation(input: Pick<TimelinePatch, 'id' | 'patchId' | 'patch' | 'deliveryId' | 'cableId' | 'ts' | 'from' | 'to' | 'status' | 'outcome'>): TimelinePatch {
+  const { ts, patchId, patch, deliveryId, cableId, status, from, to } = input
   const operation = input.outcome === 'signal' ? '마지막 신호' : '전달 대기'
-  const instant = new Date(ts * 1000)
-  if (!Number.isFinite(ts) || ts <= 0 || !Number.isFinite(instant.getTime())) throw new Error('Invalid patch time')
+  // The engine accepts finite Unix timestamps, including zero. Preserve
+  // other cables and the delivery even if one date exceeds the JS Date range.
+  const time = new Date(ts * 1000)
+  const instant = Number.isFinite(ts) && Number.isFinite(time.getTime()) ? time : null
   return {
-    ...input, flow: 'patch', operation, instant, day: calendarDay(instant), connection,
+    ...input, flow: 'patch', operation, instant, day: instant ? calendarDay(instant) : '', connection,
     scopes: [activityScope('patch', patchId)],
-    search: normalizeActivity(['Patchbay 패치베이', patchId, patchName, cableId, status, from, to, operation].join(' ')),
+    search: normalizeActivity(['Patchbay 패치베이', patchId, patch.kind === 'stored' ? patch.name : null,
+      cableId, status, from, to, operation, deliveryId === null ? null : '#' + deliveryId].join(' ')),
   }
 }
 
@@ -64,13 +67,20 @@ function patchActivity(data: Snapshot): Observation {
   if (data.state.__typename === 'PatchbayStateAbsent') return { rows: [], issue: issues[0] ?? null }
   if (data.state.__typename !== 'PatchbayStateLoaded') throw new Error('Patchbay state unavailable')
   const names = new Map(data.patches.map(patch => [patch.id, patch.name]))
+  // A refusal can name a file or the whole directory. Its label cannot
+  // reliably identify which patch is absent from an incomplete scan.
+  const storedPatch = (id: string): TimelinePatch['patch'] => {
+    const name = names.get(id)
+    if (name !== undefined) return { kind: 'stored', name }
+    return { kind: data.refusedPatches.length ? 'unverified' : 'missing' }
+  }
   const rows: TimelinePatch[] = []
   for (const patch of data.patches) {
     for (const cable of patch.cables) {
       if (cable.lastFiredAt == null) continue
       rows.push(observation({
         id: JSON.stringify(['signal', patch.id, cable.id]), ts: cable.lastFiredAt,
-        patchId: patch.id, patchName: patch.name, cableId: cable.id,
+        patchId: patch.id, patch: storedPatch(patch.id), deliveryId: null, cableId: cable.id,
         outcome: 'signal', status: '현재 배선', from: cable.fromJack, to: cable.toJack,
       }))
     }
@@ -84,11 +94,13 @@ function patchActivity(data: Snapshot): Observation {
     const info = deliveryStatusInfo[delivery.status]
     rows.push(observation({
       id: JSON.stringify(['pending', delivery.patchId, delivery.cableId, delivery.deliveryId]),
-      ts: delivery.plannedAt, patchId: delivery.patchId, patchName: names.get(delivery.patchId) ?? null,
+      ts: delivery.plannedAt, patchId: delivery.patchId, patch: storedPatch(delivery.patchId),
+      deliveryId: delivery.deliveryId,
       cableId: delivery.cableId, outcome: info.attention ? 'attention' : 'pending', status: info.label,
       from: delivery.fromJack ?? null, to: delivery.toJack ?? null,
     }))
   }
+  if (rows.some(row => !row.instant)) issues.push('일부 패치의 시각을 확인할 수 없습니다.')
   return { rows, issue: issues.length ? [...new Set(issues)].join(' ') : null }
 }
 

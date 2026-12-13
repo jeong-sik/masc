@@ -10,7 +10,7 @@ import { addonSettingsPath, entityPath, patchbayPath, ROUTE } from '../../routes
 import { IdentityMark } from '../../components/common/identity-mark'
 import {
   ACTIVITY_DETAIL_LABELS,
-  fetchWebhookReceipt,
+  fetchWebhookReceipt, providers,
   type WebhookReceiptEvidence,
 } from './external-activity'
 import { calendarDay, receiptStatus, rowKeeper, timelineOptions, type TimelineOutcome, type TimelineCall, type TimelineRow, type TimelineFilters, type TimelineSource } from './connector-timeline-model'
@@ -19,7 +19,7 @@ import './connector-timeline.css'
 
 const outcomes = {
   succeeded: '완료', failed: '실패', deferred: '보류', unsettled: '미확정', malformed: '상태 확인 불가',
-  signal: '마지막 신호', pending: '전달 대기', attention: '전달 확인 필요',
+  signal: '마지막 신호', pending: '전달 처리 중', attention: '전달 확인 필요',
 } satisfies Record<TimelineOutcome, string>
 
 const choicesByFlow = [
@@ -295,6 +295,14 @@ export function ConnectorTimeline({ sources, rows, renderResult, notice, busy, i
   const selected = panel === 'keepers' ? filters.keepers : filters.services
   const hasDates = !!(filters.from || filters.to)
   const hasHour = filters.hour !== undefined
+  const canPageReceipts = moreReceipts && filters.flow !== 'tool' && filters.flow !== 'patch'
+    && (!filters.services?.length || filters.services.some(id => Object.hasOwn(providers, id)))
+    && (!filters.tool || filters.tool.startsWith('receipt:'))
+    && (!filters.outcome || ['succeeded', 'failed', 'unsettled'].includes(filters.outcome))
+    && (!filters.scopes?.length || filters.scopes.some(key => {
+      const group = scopes.get(key)?.scope.group
+      return group === 'tenant' || group === 'installation'
+    }))
   const reversedDates = filters.from && filters.to && filters.from > filters.to
   const active = filters.flow || filters.keepers?.length || filters.services?.length || filters.scopes?.length || hasDates || hasHour || !!filters.outcome
   return html`
@@ -376,7 +384,7 @@ export function ConnectorTimeline({ sources, rows, renderResult, notice, busy, i
             </div>
             <${HourPicker} counts=${hours} selected=${filters.hour} choose=${(hour?: number) => patch({ hour })} />
           ` : panel === 'scopes' ? html`
-            <${ScopePicker} index=${scopes} services=${services} selected=${filters.scopes ?? []} needle=${needle}
+            <${ScopePicker} key=${needle} index=${scopes} services=${services} selected=${filters.scopes ?? []} needle=${needle}
               toggle=${(key: string) => patch({ scopes: toggle(filters.scopes, key) })} />
           ` : html`
             <div className="ct-choices">
@@ -425,7 +433,7 @@ export function ConnectorTimeline({ sources, rows, renderResult, notice, busy, i
         : !shown.length && html`<div className="ct-empty" role="status">
           ${busy ? '외부 활동을 확인하고 있습니다…'
             : incomplete ? '조회가 불완전합니다. 위의 목록과 기록 상태를 확인하세요.'
-              : moreReceipts && filters.flow !== 'tool' && filters.flow !== 'patch' ? '불러온 기록에 일치하는 활동이 없습니다. 이전 수발신 더 보기로 범위를 넓혀 보세요.'
+              : canPageReceipts ? '불러온 기록에 일치하는 활동이 없습니다. 이전 수발신 더 보기로 범위를 넓혀 보세요.'
                 : active || filters.query ? '불러온 기록에 일치하는 활동이 없습니다.' : '조회한 기록에 외부 활동이 없습니다.'}
         </div>`}
       <div className="ct-list">
@@ -438,9 +446,11 @@ export function ConnectorTimeline({ sources, rows, renderResult, notice, busy, i
             ? switches.get(row.entry.keeper)?.find(c => c.providerId === connection.providerId)?.state : null
           const status = receipt ? receiptStatus[receipt.state] : row.flow === 'patch' ? row.status : outcomes[outcome]
           const day = instant ? dateLabel.format(instant) : '시각 미기록'
+          const operation = row.flow === 'patch' && row.deliveryId !== null
+            ? row.operation + ' #' + row.deliveryId : row.operation
           return html`<div key=${row.id}>
             ${(i === 0 || shown[i - 1]?.day !== row.day) && html`<h3 className="ct-day">${day}</h3>`}
-            <article className="ct-row" data-flow=${row.flow} aria-label=${(row.flow === 'patch' ? row.patchId : keeper ?? '공용') + ' · ' + label + ' · ' + row.operation}>
+            <article className="ct-row" data-flow=${row.flow} aria-label=${(row.flow === 'patch' ? row.patchId : keeper ?? '공용') + ' · ' + label + ' · ' + operation}>
               <div className="ct-line">
                 <time dateTime=${instant?.toISOString()} title=${instant?.toISOString()}>${instant ? clock.format(instant) : '—'}</time>
                 <button type="button" className="ct-service" data-provider=${connection.providerId} aria-label=${label + '만 보기'}
@@ -450,10 +460,10 @@ export function ConnectorTimeline({ sources, rows, renderResult, notice, busy, i
                 <span className="ct-operation" title=${row.flow === 'tool' ? row.entry.tool : undefined}>
                   ${receipt && html`<${row.flow === 'in' ? ArrowDownLeft : ArrowUpRight} size=${15} aria-hidden="true" />`}
                   ${receipt?.service === 'webhook'
-                    ? html`<span className="sr-only">${row.operation}</span>` : row.operation}
+                    ? html`<span className="sr-only">${operation}</span>` : operation}
                 </span>
                 ${row.flow === 'patch' ? html`
-                  ${row.patchName && row.patchName !== row.patchId && html`<strong className="ct-patch-name"><bdi>${row.patchName}</bdi></strong>`}
+                  ${row.patch.kind === 'stored' && row.patch.name !== row.patchId && html`<strong className="ct-patch-name"><bdi>${row.patch.name}</bdi></strong>`}
                 ` : keeper === null ? html`<span className="ct-scope">공용</span>` : html`
                   <button type="button" className="ct-keeper" aria-label=${keeper + ' Keeper만 보기'}
                     onClick=${() => patch({ keepers: [keeper] })}>@<bdi>${keeper}</bdi></button>`}
@@ -471,10 +481,10 @@ export function ConnectorTimeline({ sources, rows, renderResult, notice, busy, i
                   </span>`}
                 ${row.flow === 'patch' && html`<bdi className="ct-destination">${row.cableId}</bdi>`}
                 ${outcome !== 'signal' && html`<span className="ct-outcome" data-state=${outcome}>${status}</span>`}
-                ${row.flow === 'patch' && (row.patchName !== null
+                ${row.flow === 'patch' && (row.patch.kind === 'stored'
                   ? html`<a className="ct-webhook-link ct-patch-open" href=${'#' + patchbayPath(row.patchId)}
                       aria-label=${row.patchId + ' 패치 열기'}>패치 열기</a>`
-                  : html`<span className="ct-scope">저장된 패치 없음</span>`)}
+                  : html`<span className="ct-scope">${row.patch.kind === 'missing' ? '저장된 패치 없음' : '패치 저장 여부 미확인'}</span>`)}
                 ${receipt?.service === 'webhook' && receipt.detail && html`
                   <span className="ct-detail" data-state=${outcome}>${ACTIVITY_DETAIL_LABELS[receipt.detail]}</span>
                 `}

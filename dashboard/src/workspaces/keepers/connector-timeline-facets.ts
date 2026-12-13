@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { Cable, Check, Clock3, FolderGit2, Layers3, ListTodo, Webhook } from 'lucide-react'
 import { html } from '../../lib/html'
 import { scopeGroups, type ActivityScope } from './connector-timeline-scope'
@@ -16,7 +17,8 @@ export function scopeIndex(rows: readonly TimelineRow[]) {
 }
 
 export function scopeName(scope: ActivityScope, services: ReadonlyMap<string, string>) {
-  return scope.service ? (services.get(scope.service) ?? scope.service) + ' · ' + scope.label : scope.label
+  const origin = scope.service ? services.get(scope.service) ?? scope.service : scopeGroups[scope.group]
+  return origin + ' · ' + scope.label
 }
 
 export const scopeIcons = {
@@ -32,26 +34,35 @@ interface ScopePickerProps {
 }
 
 export function ScopePicker({ index, services, needle, selected, toggle }: ScopePickerProps) {
+  const pageSize = 32
+  const [limits, setLimits] = useState<Record<string, number>>({})
   const match = needle.trim().normalize('NFC').toLowerCase()
   const picked = new Set(selected)
   const options = Array.from(index.values()).filter(({ scope }) =>
-    (scopeGroups[scope.group] + ' ' + scopeName(scope, services)).normalize('NFC').toLowerCase().includes(match))
+    (scopeGroups[scope.group] + ' ' + (scope.service ? scopeName(scope, services) : scope.label))
+      .normalize('NFC').toLowerCase().includes(match))
   return html`
     <div className="ct-scope-options">
       <p>선택한 범위 중 하나에 속하는 활동을 모아 봅니다. 건수는 불러온 기록 기준입니다.</p>
       ${Object.entries(scopeGroups).map(([key, title]) => {
         const items = options.filter(({ scope }) => scope.group === key)
         if (!items.length) return null
+        const limit = limits[key] ?? pageSize
         return html`<section key=${key}>
           <h3>${title}</h3>
           <div className="ct-choices">
-            ${items.map(({ scope, count }) => html`
+            ${items.slice(0, limit).map(({ scope, count }) => html`
               <button key=${scope.key} type="button" aria-pressed=${picked.has(scope.key)}
-                onClick=${() => toggle(scope.key)}>
+                aria-label=${scopeName(scope, services)} onClick=${() => toggle(scope.key)}>
                 <${scopeIcons[scope.group]} size=${15} aria-hidden="true" />
-                <bdi>${scopeName(scope, services)}</bdi><small aria-hidden="true">${count.toLocaleString()}</small>
+                <bdi>${scope.service ? scopeName(scope, services) : scope.label}</bdi>
+                <small aria-hidden="true">${count.toLocaleString()}</small>
                 ${picked.has(scope.key) && html`<${Check} size=${15} aria-hidden="true" />`}
               </button>`)}
+            ${items.length > limit && html`<button type="button"
+              onClick=${() => setLimits(prev => ({ ...prev, [key]: limit + pageSize }))}>
+              ${title} 더 보기 · ${(items.length - limit).toLocaleString()}개 남음
+            </button>`}
           </div>
         </section>`
       })}

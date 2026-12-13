@@ -340,14 +340,16 @@ let ask_room t ~at store ~(declared : declared) ~trace =
    the bottom's verdict. If a chunked per-category molt pass is in progress,
    drain its remaining non-empty categories first; otherwise dispatch any
    latched structural molt request before resuming normal turn reading. *)
+let schedule_full place t ~at store ~fallback =
+  match
+    Pending_molt_lattice.schedule ~needed:(growth_still_needed place store) t.lane t.pending_molt
+  with
+  | Launch (declared, trigger) -> start_molt t ~at store ~declared trigger
+  | Hold pending_molt -> fallback { t with pending_molt }
+;;
+
 let schedule place t ~at store ~fallback =
-  let after_chunks t =
-    match
-      Pending_molt_lattice.schedule ~needed:(growth_still_needed place store) t.lane t.pending_molt
-    with
-    | Launch (declared, trigger) -> start_molt t ~at store ~declared trigger
-    | Hold pending_molt -> fallback { t with pending_molt }
-  in
+  let after_chunks t = schedule_full place t ~at store ~fallback in
   match t.pending_molt_categories, t.lane with
   | Some (molt_trigger, cats), Some declared ->
     (match Advance.take (category_has_facts store) cats with
@@ -526,10 +528,11 @@ let no_answer place t ~at store (asking : asking) ~asked (question : Read_result
     | Some declared -> declared.value.http @ declared.value.cli
   in
   let still_declared = Bottom_laws.select Lane.equal_slot_key declared_now slots in
-  let lane_moved =
-    match t.lane with
-    | None -> true
-    | Some declared -> not (Lane.equal declared.value asking.lane.value)
+  let module Change = Librarian_progress_laws.LaneChange in
+  let replaced =
+    Change.replaced Lane.equal asking.lane.value
+      (Option.map (fun (declared : declared) -> declared.value) t.lane)
+      (List.is_empty still_declared)
   in
   (* What the result was, for the row (§12.2): whether a slot declared now
      said nothing is read against the lane value declared now, as the
@@ -541,7 +544,6 @@ let no_answer place t ~at store (asking : asking) ~asked (question : Read_result
   in
   let lane_result ~one_item = Last.Lane { one_item; silent; basis = question.basis; slots } in
   let ended ~one_item t = { t with last_read = Some (lane_result ~one_item) } in
-  let replaced = List.is_empty still_declared && lane_moved in
   let rest t last = { t with state = Resting store; last_read = Some last } in
   let bottom which =
     let t = { t with bottom = Bottom.learn t.bottom which question.id slots } in
@@ -581,16 +583,15 @@ let no_answer place t ~at store (asking : asking) ~asked (question : Read_result
            | Silent (_ : Librarian_slot_outcome.silence) -> false)
         still_declared
     in
-    if refused
-    then
-      next_ask place
-        { (ended ~one_item:false t) with
-          narrowing = Librarian_width.refused t.narrowing ~asked wider
-        }
-        ~at store
-    else if replaced
-    then next_ask place (ended ~one_item:false t) ~at store
-    else rest t (lane_result ~one_item:false)
+    (match Change.wide replaced refused with
+     | Narrow ->
+       next_ask place
+         { (ended ~one_item:false t) with
+           narrowing = Librarian_width.refused t.narrowing ~asked wider
+         }
+         ~at store
+     | Retry -> next_ask place (ended ~one_item:false t) ~at store
+     | Pause -> rest t (lane_result ~one_item:false))
   | Read_range (_ : Librarian_width.width), One_item -> bottom With_memory
   | Read_item_alone, (One_item | Wider _) -> bottom Alone
 ;;
@@ -1025,11 +1026,14 @@ let same_lane (held : declared option) (next : declared option) =
 (* A molt request while the store is open and no ask is in flight: with a
    lane, one molt ask discharges everything held and the request together,
    labelled by the highest-ranked reason; without one, the request is held. *)
-let molts_requested_open t ~at store incoming =
-  let held = Pending_molt_lattice.join t.pending_molt incoming in
-  match t.lane, Pending_molt_lattice.primary held with
-  | Some declared, Some trigger -> start_molt t ~at store ~declared trigger
-  | None, (Some _ | None) | Some _, None -> { t with pending_molt = held }
+let molts_requested_open place t ~at store incoming =
+  let pending_molt = Pending_molt_lattice.join t.pending_molt incoming in
+  let held = { t with pending_molt } in
+  match t.lane with
+  | None -> held
+  | Some _ ->
+    (* A growth notice may have waited behind a direct withdrawal. *)
+    schedule_full place held ~at store ~fallback:Fun.id
 ;;
 
 let molts_requested_stopped place t stop incoming =
@@ -1102,7 +1106,7 @@ let table place t ~at event =
      currently in flight or no lane is declared yet so requests are never
      silently dropped. Never driven by wall-clock TTL or numeric score weights. *)
   | ( (Idle { store; seen_turns = (_ : turn_version option) } | Resting store | Refused_at_bottom store)
-    , Molts_requested incoming ) -> molts_requested_open t ~at store incoming
+    , Molts_requested incoming ) -> molts_requested_open place t ~at store incoming
   | Asking _, Molts_requested incoming ->
     { t with pending_molt = Pending_molt_lattice.join t.pending_molt incoming }
   | Stopped stop, Molts_requested incoming -> molts_requested_stopped place t stop incoming
@@ -1173,7 +1177,7 @@ let write place t ~at ~by ~trace write =
   let maybe_start_growth_molt ~fallback store growth =
     match growth with
     | Some trigger ->
-      molts_requested_open (fallback store) ~at store (Pending_molt_lattice.of_trigger trigger)
+      molts_requested_open place (fallback store) ~at store (Pending_molt_lattice.of_trigger trigger)
     | None -> fallback store
   in
   match t.state with

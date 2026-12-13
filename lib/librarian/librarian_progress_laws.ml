@@ -383,3 +383,28 @@ module Schedule =
         | None -> Hold active)
      | None -> Hold active)
  end
+
+module LaneChange =
+ struct
+  type action =
+  | Retry
+  | Narrow
+  | Pause
+
+  (** val wide : bool -> bool -> action **)
+
+  let wide replaced0 refused =
+    if replaced0 then Retry else if refused then Narrow else Pause
+
+  (** val moved : ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 option -> bool **)
+
+  let moved same issued = function
+  | Some current -> negb (same current issued)
+  | None -> true
+
+  (** val replaced :
+      ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 option -> bool -> bool **)
+
+  let replaced same issued now empty =
+    (&&) empty (moved same issued now)
+ end

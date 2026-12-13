@@ -891,6 +891,18 @@ let test_a_refusal_narrows () =
     Machine.decide place value ~at:300.0
       (ended value ask (No_answer { question; slots = [ fast, Refused (Sized Input_too_large) ] }))
   in
+  let moved =
+    Machine.decide place value ~at:200.0 (Declaration_changed (Some (declared [ wide ])))
+  in
+  let fresh = refused moved 1 { units = 4; head_items = 2 } in
+  check string "a foreign result cannot park the new walk"
+    "asking #2, holding: " (state_text fresh);
+  check string "its old refusal cannot narrow it" "all" (asked_text fresh);
+  let ended_current =
+    Machine.decide place fresh ~at:301.0
+      (ended fresh 2 (No_answer { question = question place fresh; slots = [ wide, Silent Busy ] }))
+  in
+  check string "only one reissue for that change" "resting, holding: " (state_text ended_current);
   let units = refused value 1 { units = 4; head_items = 2 } in
   check string "four units refused: two" "2 units" (asked_text units);
   let fewer = refused units 2 { units = 2; head_items = 2 } in
@@ -2654,6 +2666,32 @@ let test_skip_line_passes_no_other_line () =
   check string "a stopped store" "the store is stopped: store unwritable" (act_text answer)
 ;;
 
+let test_growth_expires_before_delivery () =
+  let place, held = holding_port () in
+  let bytes state =
+    Masc.Keeper_memory_os_render.facts_payload_bytes
+      ~ordinary_facts:(Store.memory (open_store state)).facts ~source_lines:[]
+  in
+  let current_bytes = bytes held in
+  let ready = Machine.decide place held ~at:210.0 (Declaration_changed (Some (declared [ fast ]))) in
+  let shrunk, _ =
+    write place ready ~at:212.0 (Direct.Retract { id = Types.memory_id_of_claim port; reason = "moved" })
+  in
+  let threshold_bytes = bytes shrunk in
+  check bool "the previous measurement would qualify" true (current_bytes > threshold_bytes);
+  let growth =
+    Masc.Pending_molt_lattice.of_trigger (Memory_growth_molt_requested { current_bytes; threshold_bytes })
+  in
+  let next = Machine.decide place shrunk ~at:213.0 (Molts_requested growth) in
+  check string "a delayed growth request cannot ask about a shrunken store"
+    "idle, holding: " (state_text next);
+  let both =
+    Masc.Pending_molt_lattice.latch growth (Compaction_epoch_advanced { epoch_id = 9 })
+  in
+  let next = Machine.decide place next ~at:214.0 (Molts_requested both) in
+  check string "the unconditional reason still runs" "making room" (asked_of next)
+;;
+
 let test_compaction_when_an_alone_read_loses_its_head () =
   let place = started_place () in
   let header = length place in
@@ -2936,7 +2974,8 @@ let () =
   run "librarian_machine"
     [ "boot", [ test_case "opens or stops, and asks" `Quick test_boot ]
     ; ( "chunked molt"
-      , [ test_case "compaction after a cut" `Quick test_compaction_when_an_alone_read_loses_its_head
+      , [ test_case "growth expires before delivery" `Quick test_growth_expires_before_delivery
+        ; test_case "compaction after a cut" `Quick test_compaction_when_an_alone_read_loses_its_head
         ; test_case "compaction during a parked read" `Quick test_compaction_during_a_parked_read
         ; test_case "Fits_none falls back to per-category chunked molt without looping" `Quick
             test_fits_none_triggers_per_category_chunked_molt

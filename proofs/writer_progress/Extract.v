@@ -20,4 +20,5 @@ Extraction "librarian_progress_laws.ml"
   Completion.resolve
   Advance.confirm Advance.take
   Molt.bottom Molt.vacant Molt.join Molt.offer Molt.recover
-  Schedule.schedule.
+  Schedule.schedule
+  LaneChange.replaced LaneChange.wide.

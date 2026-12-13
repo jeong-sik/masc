@@ -950,3 +950,92 @@ Theorem failed_hint_stale :
   schedule needed (@None bool) pending = Hold pending.
 Proof. split; reflexivity. Qed.
 End Schedule.
+
+(** Only the original walk can supply observations. If the lane moved
+    and no result belongs to it, reissue the question instead of treating
+    a different walk as a silent provider on the new lane. *)
+Module LaneChange.
+Inductive action := Retry | Narrow | Pause.
+Definition wide replaced refused :=
+  if replaced : bool then Retry else if refused : bool then Narrow else Pause.
+
+Section Changes.
+Context {L : Type} (same : L -> L -> bool).
+Hypothesis identical : forall x, same x x = true.
+
+Definition moved (issued : L) (now : option L) :=
+  match now with None => true | Some current => negb (same current issued) end.
+Definition replaced issued now (empty : bool) := empty && moved issued now.
+
+Theorem no_rest_on_foreign issued now refusal :
+  moved issued now = true ->
+  wide (replaced issued now true) refusal = Retry.
+Proof. intro H. unfold replaced. now rewrite H. Qed.
+
+Theorem overlapping issued now :
+  replaced issued now false = false.
+Proof. reflexivity. Qed.
+
+Theorem same_walk issued empty :
+  replaced issued (Some issued) empty = false.
+Proof. unfold replaced, moved. now rewrite identical, andb_false_r. Qed.
+
+Record account := Account {
+  declared : option L;
+  owner : option L;
+  changes : nat;
+  redirects : nat
+}.
+Inductive event :=
+  | Published (to : option L)
+  | Issued
+  | Refusal (empty : bool)
+  | Cancelled
+  | Other.
+Definition advance s e :=
+  let lane := declared s in let origin := owner s in
+  let count := changes s in let used := redirects s in
+  match e with
+  | Published to => Account to origin (S count) used
+  | Issued => Account lane lane count used
+  | Refusal empty =>
+    let charged := match origin with
+      | None => false
+      | Some i => replaced i lane empty
+      end in
+    Account lane None count (if charged then S used else used)
+  | Cancelled => Account lane None count used
+  | Other => s
+  end.
+
+Definition balanced s :=
+  redirects s <= changes s /\
+  forall l, owner s = Some l -> moved l (declared s) = true -> redirects s < changes s.
+
+Theorem preserved s e : balanced s -> balanced (advance s e).
+Proof.
+  intros [U R]. destruct e; cbn.
+  - unfold balanced. cbn. split; intros; lia.
+  - unfold balanced. cbn. split; [assumption|].
+    intros l E. rewrite E. unfold moved. rewrite identical. discriminate.
+  - unfold balanced. cbn. split; [|discriminate].
+    destruct (owner s) as [i|] eqn:I; [|exact U].
+    unfold replaced. destruct empty; cbn; [|exact U].
+    destruct (moved i (declared s)) eqn:M; [now apply (R i eq_refl M)|exact U].
+  - unfold balanced. cbn. split; [exact U|discriminate].
+  - now split.
+Qed.
+
+Theorem foreign_lane_once_per_change initial events :
+  let final := fold_left advance events (Account initial None 0 0) in
+  redirects final <= changes final.
+Proof.
+  assert (B : forall s, balanced s -> balanced (fold_left advance events s)).
+  { induction events as [|e tail IH]; intros s I; cbn; [exact I|].
+    apply IH. now apply preserved. }
+  assert (I : balanced (Account initial None 0 0)).
+  { unfold balanced. cbn. split; [lia|discriminate]. }
+  exact (proj1 (B _ I)).
+Qed.
+End Changes.
+End LaneChange.

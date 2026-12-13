@@ -273,7 +273,11 @@ class InstallerAndCliTests(unittest.TestCase):
             (data / "station.toml").chmod(0o600)
             for model in ("runtime", "eleven_flash_v2_5", "eleven_v4_turbo"):
                 with self.subTest(model=model):
-                    result = self.installer.install_radio(self._base_args(root, data, dialogue_model=model))
+                    args = self._base_args(root, data, dialogue_model=model, dry_run=True)
+                    preview = self.installer.install_radio(args)
+                    args.dry_run = False
+                    args.publish = preview["publish_id"]
+                    result = self.installer.install_radio(args)
                     cmd = tomllib.loads(Path(result["manifest_path"]).read_text())["command"]
                     argv = [arg.replace("{max_reply_bytes}", "524288") for arg in cmd[cmd.index("worker.py") + 1:]]
                     self.assertEqual(build_parser().parse_args(argv).dialogue_model, model)

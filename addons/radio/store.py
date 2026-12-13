@@ -260,6 +260,8 @@ CREATE TABLE IF NOT EXISTS shifts (
     UNIQUE(channel, slot_start)
 );
 CREATE INDEX IF NOT EXISTS idx_shifts_host_window ON shifts(host, slot_start, slot_end, status);
+CREATE INDEX IF NOT EXISTS idx_shifts_interrupted ON shifts(channel, updated_at, id)
+    WHERE status IN ('superseded', 'released');
 
 CREATE TABLE IF NOT EXISTS standby_offers (
     id TEXT PRIMARY KEY,
@@ -365,6 +367,12 @@ CREATE TABLE IF NOT EXISTS shift_airtime (
 CREATE INDEX IF NOT EXISTS idx_shift_airtime_channel ON shift_airtime(channel, observed_at);
 CREATE INDEX IF NOT EXISTS idx_shift_airtime_id ON shift_airtime(shift_id, seq);
 
+-- The channel can close between hourly assignments, with no active shift.
+CREATE TABLE IF NOT EXISTS channel_closures (
+    channel TEXT NOT NULL, closed_at REAL NOT NULL, segment_id TEXT NOT NULL REFERENCES segments(id),
+    PRIMARY KEY(channel, closed_at, segment_id), UNIQUE(segment_id)
+);
+
 -- Keep each displaced commitment and its own contribution counts. A new
 -- invitation never reuses the decision handle of an earlier appearance.
 CREATE TABLE IF NOT EXISTS shift_history (
@@ -376,6 +384,8 @@ CREATE TABLE IF NOT EXISTS shift_history (
     last_checkin_at REAL, created_at REAL NOT NULL, updated_at REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_shift_history_slot ON shift_history(channel, slot_start, seq);
+CREATE INDEX IF NOT EXISTS idx_shift_history_interrupted ON shift_history(channel, updated_at, id)
+    WHERE status IN ('superseded', 'released');
 CREATE TRIGGER IF NOT EXISTS shift_history_transition
 BEFORE UPDATE OF id, status ON shifts
 WHEN OLD.id != NEW.id OR OLD.status != NEW.status
@@ -2107,6 +2117,22 @@ class RadioStore:
             row = self.db.execute("SELECT * FROM shifts WHERE channel = ? AND slot_start = ?", (cid, slot_start)).fetchone()
         return dict(row)
 
+    def on_air_channels(self) -> set[str]:
+        """Include a slot that ended before the first tick after restart."""
+        return {row[0] for row in self.db.execute("SELECT DISTINCT channel FROM shifts WHERE status='on_air'")}
+
+    def record_channel_closure(self, channel: str, now: float) -> None:
+        """Keep the last starts, including ties with a same-clock restart."""
+        self.db.execute(
+            """INSERT INTO channel_closures(channel, closed_at, segment_id)
+               SELECT channel, :now, id FROM segments
+                WHERE channel=:channel AND started_at=(
+                    SELECT MAX(started_at) FROM segments WHERE channel=:channel AND started_at<=:now
+                )
+                ON CONFLICT DO NOTHING""",
+            {"channel": channel, "now": now},
+        )
+
     def shift_programme(self, shift_id: str) -> str | None:
         row = self.db.execute(
             "SELECT programme_key FROM shift_airtime WHERE shift_id=? ORDER BY seq DESC LIMIT 1", (shift_id,),
@@ -2265,6 +2291,9 @@ class RadioStore:
                     raise ValueError(
                         f"Host '{row['host']}' already has an overlapping shift commitment on channel '{conflict['channel']}'"
                     )
+            if (row["status"] == ShiftStatus.ON_AIR and status in (ShiftStatus.RELEASED, ShiftStatus.SUPERSEDED)
+                    and self.shift_programme(shift_id) is not None):
+                self.record_channel_closure(row["channel"], ts)
             self.db.execute(
                 """
                 UPDATE shifts
@@ -2391,6 +2420,9 @@ class RadioStore:
             WHERE q.channel = :channel AND q.status IN ('playing', 'finished', 'skipped')
                 AND (:key IS NULL OR q.programme_key = :key)
                 AND q.started_at >= :first AND q.started_at < :end
+                AND (:last_other IS NULL OR q.started_at>:last_other)
+                AND (:key IS NULL OR NOT EXISTS (SELECT 1 FROM channel_closures c
+                     WHERE c.channel=q.channel AND c.closed_at=q.started_at AND c.segment_id=q.id))
                 AND (q.started_at >= :start OR (:key IS NOT NULL AND (
                     r.started_at >= :start OR (a.state IN ('declined','expired') AND a.updated_at < :end
                       AND (a.updated_at >= :start OR a.updated_at > :after

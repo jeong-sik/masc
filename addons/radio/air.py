@@ -902,6 +902,11 @@ class AirEngine:
 
     def _reconcile_roster(self, st: StationConfig, now: float):
         enabled = {c.id: c for c in st.channels if c.enabled}
+        # The last shift can have expired before the first tick of this hour.
+        previous = self.store.on_air_channels() if self._roster is None else self._observed_shifts.keys()
+        for channel in previous - enabled.keys():
+            self.store.record_channel_closure(channel, now)
+            self._observed_shifts.pop(channel, None)
         for row in self.store.outstanding_shifts(now):
             if self._shift_matches_roster(enabled.get(row["channel"]), row, st.tz()):
                 if not st.can_host_shift(row["host"]):
@@ -2802,6 +2807,8 @@ class AirEngine:
             for row in self.store.outstanding_shifts(ts):
                 if row["channel"] == channel_id:
                     self.store.transition_shift(row["id"], ShiftStatus.SUPERSEDED, now=ts, note="channel_closed")
+            self.store.record_channel_closure(channel_id, ts)
+            self._observed_shifts.pop(channel_id, None)
             self.store.stop_handoff(channel_id)
             cancelled = self.scripts.cancel_channel_queue(channel_id)
             closed_asks = self.store.close_channel_asks(channel_id, now=ts)

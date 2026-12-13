@@ -1530,20 +1530,30 @@ async def serve(args):
 
         await requests(worker, args.max_reply_bytes, args.installation, version)
     finally:
-        for task in tasks:
-            task.cancel()
-        if tasks:
-            await asyncio.gather(*tasks, return_exceptions=True)
-        if web_shutdown is not None:
-            await web_shutdown()
-        if air is not None:
-            await air.shutdown()
-        if spotify is not None:
+        try:
+            for task in tasks:
+                task.cancel()
+            if tasks:
+                await asyncio.gather(*tasks, return_exceptions=True)
+            if web_shutdown is not None:
+                try:
+                    await web_shutdown()
+                except Exception as exc:
+                    LOG.warning("Radio web server shutdown failed: %s", exc)
+            if air is not None:
+                try:
+                    await air.shutdown()
+                except Exception as exc:
+                    LOG.warning("Air engine shutdown failed: %s", exc)
+        finally:
             try:
-                await asyncio.to_thread(spotify.stop)
-            except Exception as exc:
-                LOG.warning("Spotify Soloist shutdown stop failed: %s", exc)
-        store.close()
+                if spotify is not None:
+                    try:
+                        await asyncio.to_thread(spotify.stop)
+                    except Exception as exc:
+                        LOG.warning("Spotify Soloist shutdown stop failed: %s", exc)
+            finally:
+                store.close()
 
 
 def build_parser() -> argparse.ArgumentParser:

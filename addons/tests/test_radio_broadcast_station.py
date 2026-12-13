@@ -14,6 +14,7 @@ Covers:
 
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime
 import hashlib
 import hmac
@@ -2136,6 +2137,49 @@ main().then(() => console.log("APP_STAGE_OK")).catch((e) => { console.error(e); 
         self.assertEqual(terminated, [1])
         self.assertIsNone(lp._proc)
 
+        # 2b. P3/P2 race guard: async vault_file_fn superseded by stop_async or newer segment must NOT start stale audio
+        entered = asyncio.Event()
+        release = asyncio.Event()
+        vault_result: list[Path | None] = [self.hub.vault.root / "dummy.mp3"]
+
+        async def _slow_vault_file(_asset_id: str) -> Path | None:
+            entered.set()
+            await release.wait()
+            return vault_result[0]
+
+        started_files: list[Path] = []
+        lp_race = LocalPlayback(
+            enabled=True,
+            vault_root=self.hub.vault.root,
+            vault_file_fn=_slow_vault_file,
+        )
+        vault_seg = {
+            "id": "seg-vault-race",
+            "channel": "main",
+            "track": {"id": "vault:" + "a" * 64, "source": TrackSource.VAULT},
+        }
+        with patch.object(lp_race, "_start_file_sync", side_effect=lambda _g, p, _r: started_files.append(p)):
+            # Case A: stop_async() runs while vault SHA-256 verification is pending -> must stay stopped
+            t_play = asyncio.create_task(lp_race.play_segment_async(vault_seg, self.store.audio_dir))
+            await entered.wait()
+            await lp_race.stop_async()
+            release.set()
+            await t_play
+            self.assertEqual(started_files, [])
+            self.assertIsNone(lp_race.playing_channel)
+
+            # Case B: newer segment supersedes while slow vault_file_fn returns None -> must NOT kill newer segment
+            entered.clear()
+            release.clear()
+            vault_result[0] = None
+            t_play2 = asyncio.create_task(lp_race.play_segment_async(vault_seg, self.store.audio_dir))
+            await entered.wait()
+            newer_gen = lp_race._bump_gen("pop")
+            release.set()
+            await t_play2
+            self.assertEqual(lp_race._current_gen(), newer_gen)
+            self.assertEqual(lp_race.playing_channel, "pop")
+
         # 3. P2: worker.serve() stops SpotifySync in finally even when --local-audio is False
         native_dir = self.root / "native-soloist-shutdown"
         native_dir.mkdir(mode=0o700)
@@ -2162,6 +2206,18 @@ main().then(() => console.log("APP_STAGE_OK")).catch((e) => { console.error(e); 
         ])
         self.assertFalse(serve_args.local_audio)
         with patch.object(radio_worker, "requests", side_effect=_noop_requests), \
+             patch.object(SpotifySync, "stop", _spy_sp_stop):
+            await radio_worker.serve(serve_args)
+        self.assertGreaterEqual(len(stop_calls), 1)
+
+        # 3b. P2 exception safety: serve() still calls SpotifySync.stop() even if air.shutdown() fails
+        stop_calls.clear()
+
+        async def _boom_shutdown(_self_air):
+            raise RuntimeError("simulated air shutdown error")
+
+        with patch.object(radio_worker, "requests", side_effect=_noop_requests), \
+             patch.object(AirEngine, "shutdown", _boom_shutdown), \
              patch.object(SpotifySync, "stop", _spy_sp_stop):
             await radio_worker.serve(serve_args)
         self.assertGreaterEqual(len(stop_calls), 1)
@@ -2258,12 +2314,25 @@ const assert = require("assert");
   assert.strictEqual(da.muted, true);
   assert.strictEqual(da.volume, 0.25);
 
-  // Now Tune In (connects MediaElementSource) and unmute + restore volume
+  // Now Tune In (connects MediaElementSource), unmute, restore volume, and playDirectAudio via sync()
   assert.strictEqual(P.toggleTune(), true);
   assert.strictEqual(da.muted, false, "connecting directAudio to WebAudio must clear pre-tune muted=true");
   assert.strictEqual(da.volume, 1, "connecting directAudio to WebAudio must reset directAudio.volume=1");
   assert.strictEqual(P.toggleMute(), false);
   P.setVolume(80);
+  const mediaUrl = "/media/" + "a".repeat(64);
+  P.sync({
+    state: "live",
+    channel: { id: "main" },
+    playing: {
+      id: "seg-da-1",
+      kind: "track",
+      elapsed: 4,
+      track: { source: "vault", audio_url: mediaUrl },
+    },
+  }, 0);
+  assert.strictEqual(da.src, mediaUrl, "playDirectAudio must load the vault audio URL");
+  assert.strictEqual(da.paused, false, "playDirectAudio must start playback");
   assert.strictEqual(da.muted, false);
   assert.strictEqual(da.volume, 1, "applyVolume must keep directAudio.volume=1 once WebAudio gain controls output");
   assert.strictEqual(gainValue, 0.8);
@@ -2275,6 +2344,107 @@ const assert = require("assert");
                 check=True, capture_output=True, text=True, timeout=15,
             )
             self.assertIn("DIRECT_AUDIO_OK", proc_da.stdout)
+
+            # 7. P3: app.js /discover click preserves item.ref for non-catalog spotify/apple_music/soundcloud
+            discover_click_harness = r"""
+const fs = require("fs");
+const vm = require("vm");
+const assert = require("assert");
+
+async function main() {
+  const els = new Map();
+  const makeEl = (id) => {
+    const el = {
+      id, hidden: false, disabled: false, value: "", textContent: "", className: "",
+      href: "", type: "", dataset: {}, children: [], listeners: {},
+      classList: { toggle() {}, add() {}, remove() {} },
+      addEventListener(ev, fn) { (this.listeners[ev] ||= []).push(fn); },
+      appendChild(c) { this.children.push(c); return c; },
+      setAttribute() {}, removeAttribute() {},
+    };
+    if (id) els.set(id, el);
+    return el;
+  };
+  [
+    "channels", "shows", "playlist", "more", "progress-fill", "time-elapsed", "time-total",
+    "live-pill", "live-state", "channel-freq", "show-title", "show-meta",
+    "rc-enjoy", "rc-music", "rc-talk", "ext-link", "np-text", "np-kind", "np-speaker", "np-title",
+    "up-next-wrap", "up-next", "station-name", "station-motto", "tune", "hear", "volume", "volume-pct",
+    "mute", "req-query", "req-track-id", "req-video", "discover-results", "request-form",
+    "request-submit", "req-feedback", "req-listener", "req-note",
+  ].forEach(makeEl);
+
+  const discoverItems = [
+    { provider: "spotify", artist: "Sp Artist", title: "Sp Song", store: "Spotify", ref: "spotify:track:4cOdK2wGLETKBW3PvgPWqT" },
+    { provider: "apple_music", artist: "Ap Artist", title: "Ap Song", store: "Apple Music", ref: "https://music.apple.com/us/song/1559667895" },
+    { provider: "soundcloud", artist: "Sc Artist", title: "Sc Song", store: "SoundCloud", ref: "https://soundcloud.com/user/track-name" },
+    { provider: "catalog", id: "local:abc123", artist: "Cat Artist", title: "Cat Song", store: "Catalog", ref: "local:abc123" },
+    { provider: "itunes", artist: "It Artist", title: "It Song", store: "Apple Music", ref: "It Artist - It Song" },
+  ];
+
+  let scheduledDiscover = null;
+  const ctx = {
+    window: null,
+    document: {
+      title: "",
+      getElementById: (id) => els.get(id) || makeEl(id),
+      querySelectorAll: () => [],
+      createElement: () => makeEl(""),
+    },
+    location: { search: "", href: "http://127.0.0.1:19425/" },
+    history: { replaceState() {} },
+    URL, URLSearchParams, AbortController, Date, Math, Number, String, Array, Set, JSON, Promise, Error,
+    encodeURIComponent,
+    setTimeout: (fn, ms) => { if (ms === 300) { scheduledDiscover = fn; return 42; } return setTimeout(fn, ms); },
+    clearTimeout: () => {},
+    setInterval: () => 1,
+    RadioPlayer: { sync() {}, stop() {} },
+    fetch: (path) => {
+      if (path.startsWith("/discover")) {
+        return Promise.resolve({ ok: true, status: 200, json: async () => ({ items: discoverItems }) });
+      }
+      if (path.startsWith("/station")) {
+        return Promise.resolve({ ok: true, status: 200, json: async () => ({ station: { name: "Test FM", motto: "" }, selected_channel: "main", channels: [], schedule: [] }) });
+      }
+      if (path.startsWith("/playlist")) {
+        return Promise.resolve({ ok: true, status: 200, json: async () => ({ items: [], next_before: null }) });
+      }
+      return Promise.resolve({ ok: true, status: 200, json: async () => ({ channel: { id: "main" }, state: "live", up_next: [], reactions: {} }) });
+    },
+  };
+  ctx.window = ctx;
+  vm.runInNewContext(fs.readFileSync(process.argv[1], "utf8"), ctx);
+  await new Promise((r) => setTimeout(r, 20));
+
+  const reqQuery = els.get("req-query");
+  reqQuery.value = "https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT";
+  for (const fn of reqQuery.listeners.input || []) fn();
+  assert.ok(scheduledDiscover, "input handler must schedule discover fetch");
+  await scheduledDiscover();
+
+  const btns = els.get("discover-results").children;
+  assert.strictEqual(btns.length, 5);
+  const expected = [
+    ["spotify:track:4cOdK2wGLETKBW3PvgPWqT", ""],
+    ["https://music.apple.com/us/song/1559667895", ""],
+    ["https://soundcloud.com/user/track-name", ""],
+    ["Cat Artist - Cat Song", "local:abc123"],
+    ["It Artist - It Song", ""],
+  ];
+  for (let i = 0; i < expected.length; i += 1) {
+    for (const fn of btns[i].listeners.click || []) fn();
+    assert.strictEqual(els.get("req-query").value, expected[i][0], `item ${i} req-query mismatch`);
+    assert.strictEqual(els.get("req-track-id").value, expected[i][1], `item ${i} req-track-id mismatch`);
+  }
+  console.log("DISCOVER_REF_OK");
+}
+main().catch((e) => { console.error(e); process.exit(1); });
+"""
+            proc_disc = subprocess.run(
+                [node, "-e", discover_click_harness, str(RADIO_DIR / "site" / "app.js")],
+                check=True, capture_output=True, text=True, timeout=15,
+            )
+            self.assertIn("DISCOVER_REF_OK", proc_disc.stdout)
 
     async def test_two_hour_shift_commitments_handover_and_anti_abandonment(self):
         shift_toml = """

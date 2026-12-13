@@ -203,12 +203,25 @@ class LocalPlayback:
             return
         if tr and tr.get("source") == TrackSource.VAULT and self.vault_root and self.vault_file_fn:
             asset_id = str(tr["id"]).removeprefix("vault:")
-            res = self.vault_file_fn(asset_id)
-            vpath = await res if inspect.isawaitable(res) else res
+            gen = self._bump_gen(ch_id)
+            try:
+                res = self.vault_file_fn(asset_id)
+                vpath = await res if inspect.isawaitable(res) else res
+            except BaseException:
+                with self._state_lock:
+                    if self._gen == gen:
+                        self._playing_channel = None
+                raise
+            if gen != self._current_gen():
+                return
             if vpath is not None:
-                gen = self._bump_gen(ch_id)
                 await asyncio.to_thread(self._start_file_sync, gen, vpath, self.vault_root)
                 return
+            with self._state_lock:
+                if self._gen == gen:
+                    self._playing_channel = None
+            await asyncio.to_thread(self._stop_sync, gen)
+            return
         await self.stop_async()
 
 

@@ -58,7 +58,11 @@ participating Keepers through Patchbay cables.
   standby tools check the selection again after speech synthesis. If the
   preceding track or queue has changed, refresh the channel before rewriting.
   Catalog refreshes keep the existing entry while it is queued or playing on
-  any channel. Track IDs and file paths do not verify the contents of a file
+  any channel. Queue revisions, pages, and playout use insertion order so a
+  second selection cannot split an introduction from its recording. When the
+  artist, title, or duration changes, the station drops the previous fallback
+  video and ignores late lookups for that earlier version.
+  Track IDs and file paths do not verify the contents of a file
   replaced in place. Literal artist and song names in free text remain the
   presenter's responsibility.
 - **Multi-turn host ↔ panelist conversations**: Hosts can invite available

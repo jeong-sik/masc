@@ -685,7 +685,12 @@ class RadioStore:
                     channel = CASE WHEN excluded.channel != '' THEN excluded.channel ELSE tracks.channel END,
                     url = CASE WHEN excluded.url != '' THEN excluded.url ELSE tracks.url END,
                     local_path = COALESCE(excluded.local_path, tracks.local_path),
-                    fallback_video = COALESCE(excluded.fallback_video, tracks.fallback_video),
+                    fallback_video = CASE
+                        WHEN excluded.fallback_video IS NOT NULL THEN excluded.fallback_video
+                        WHEN tracks.artist = excluded.artist AND tracks.title = excluded.title
+                             AND tracks.seconds = excluded.seconds THEN tracks.fallback_video
+                        ELSE NULL
+                    END,
                     tags_json = CASE WHEN excluded.tags_json != '[]' THEN excluded.tags_json ELSE tracks.tags_json END
                 -- Queued and playing segments resolve the catalog by ID. Keep
                 -- their recording stable until every channel has released it.
@@ -947,7 +952,7 @@ class RadioStore:
                    UNION ALL
                    SELECT MAX(rowid) FROM segments WHERE channel = ?1
                )
-               ORDER BY created_at, id""",
+               ORDER BY rowid""",
             (channel,),
         )
         return [tuple(row) for row in rows]

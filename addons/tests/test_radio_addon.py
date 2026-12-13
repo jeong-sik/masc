@@ -564,6 +564,38 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
         )
         return self.store.start_segment(row["id"], self.now)
 
+    async def test_fresh_queue_revisions_keep_intros_next_to_tracks_across_pages_and_playout(self):
+        current = self._station_track("First track")
+        self.store.upsert_track(
+            track_id="apple:123456789", source=TrackSource.APPLE_MUSIC, artist="B", title="Other", seconds=130,
+        )
+        expected = []
+        for i in range(6):
+            revision = self.air.queue_revision("host-a", "main", self.now)
+            result = await self.air.play_track(
+                actor="host-a", channel="main", consent=True,
+                track_id=self.track["id"] if i % 2 == 0 else "apple:123456789",
+                intro="{previous_song}에 이어 {song}" if not i else "이어서 {song}",
+                queue_revision=revision,
+            )
+            expected.extend([result["voice_segment"]["id"], result["track_segment"]["id"]])
+            self.now += 0.0005
+
+        visible = []
+        offset = 0
+        while offset is not None:
+            status = await self._call_keeper("host-a", "radio_status", {"channel": "main", "queue_offset": offset})
+            page = status["structuredContent"]["channel"]
+            visible.extend(item["id"] for item in page["queued"])
+            offset = page["next_queue_offset"]
+        self.assertEqual(visible, expected)
+
+        for wanted in expected:
+            self.now = current["ends_at"] + 0.01
+            await self.air.tick()
+            current = self.store.current_segment("main")
+            self.assertEqual(current["id"], wanted)
+
     async def test_back_announcement_uses_the_last_aired_recording_on_this_channel(self):
         first = self._station_track("Host choice")
         self.store.finish_segment(first["id"], now=self.now + 180)

@@ -1282,7 +1282,7 @@ class AirEngine:
                         title=f"{track['artist']} - {track['title']}",
                         track_id=track["id"],
                         thread_id=effective_thread_id,
-                        now=post_ts + 0.001,
+                        now=post_ts,
                     )
                 if clean_guest is not None:
                     created_ask = self.store.create_panel_ask(
@@ -1835,7 +1835,7 @@ class AirEngine:
                         text=clean_listen_for,
                         title=f"{track['artist']} - {track['title']}",
                         track_id=track["id"],
-                        now=post_ts + 0.001,
+                        now=post_ts,
                     )
         except BaseException:
             if audio_file:

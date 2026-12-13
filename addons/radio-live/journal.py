@@ -4,8 +4,8 @@ import json
 from pathlib import Path
 import sqlite3
 
-from exchange import directory, token
-from radio_plan import DAY, canonical, number, slot
+from exchange import directory, handle, token
+from radio_plan import DAY, SLOT, canonical, exact, identity, number, slot
 
 VOTES = ("enjoy", "music", "talk")
 
@@ -30,11 +30,15 @@ class Journal:
             programme TEXT NOT NULL, status TEXT NOT NULL, submitted INTEGER, words TEXT, kind TEXT,
             next_song TEXT, voiced REAL, until REAL, recording TEXT, size INTEGER, retired INTEGER);
           CREATE INDEX IF NOT EXISTS by_shift ON breaks(start,issued);
+          CREATE TABLE IF NOT EXISTS break_calls(
+            ticket TEXT PRIMARY KEY REFERENCES breaks(ticket), scope BLOB NOT NULL, choices BLOB NOT NULL, song BLOB);
           CREATE TABLE IF NOT EXISTS music(
             ticket TEXT PRIMARY KEY REFERENCES breaks(ticket), start INTEGER NOT NULL,
             placed REAL NOT NULL, until REAL NOT NULL, video TEXT NOT NULL, artist TEXT NOT NULL,
             title TEXT NOT NULL, starts INTEGER NOT NULL DEFAULT 0, failures INTEGER NOT NULL DEFAULT 0);
           CREATE INDEX IF NOT EXISTS by_placement ON music(placed DESC);
+          CREATE TABLE IF NOT EXISTS active_music(
+            id INTEGER PRIMARY KEY CHECK(id=1), ticket TEXT NOT NULL REFERENCES music(ticket));
           CREATE TABLE IF NOT EXISTS choices(
             id TEXT PRIMARY KEY, start INTEGER NOT NULL, at REAL NOT NULL, selection TEXT NOT NULL,
             taken_by TEXT REFERENCES music(ticket));
@@ -52,11 +56,14 @@ class Journal:
 
     def interrupted(self, now):
         """A fresh launch can only mark interrupted work. It must never resume a recording."""
+        slot(now)
         with self.db:
             self.db.execute("UPDATE breaks SET status='cancelled' WHERE status IN ('awaiting','submitted')")
             self.db.execute("""UPDATE breaks SET status='cut',until=MAX(voiced,MIN(until,?))
                                WHERE status='speaking'""", (now,))
-            self.db.execute("UPDATE music SET until=MAX(placed,?) WHERE until>?", (now, now))
+            self.db.execute("""UPDATE music SET until=MAX(placed,?) WHERE until>?
+                               AND ticket IN (SELECT ticket FROM active_music)""", (now, now))
+            self.db.execute("DELETE FROM active_music")
 
     def note(self, now, action, ticket=None):
         with self.db:
@@ -64,19 +71,60 @@ class Journal:
                             (now, slot(now), ticket, action))
 
     def begin(self, call, programme):
+        exact(call, ("ticket", "host", "invitation", "format", "start", "issued", "deadline", "mode", "context"))
+        key, start = token(call["ticket"]), call["start"]
+        index = number(start)
+        handle(call["host"])
+        token(call["invitation"])
+        token(call["format"])
+        signed = identity("live-mic-v1", {k: v for k, v in call.items() if k != "ticket"})
+        if (call["mode"] != self.mode or key != signed
+                or type(call["issued"]) is not int or type(call["deadline"]) is not int
+                or not start <= call["issued"] < call["deadline"] <= start + SLOT
+                or not isinstance(programme, dict) or type(programme.get("index")) is not int
+                or (programme.get("start"), programme.get("end"), programme["index"]) != (start, start + SLOT, index)
+                or not isinstance(call["context"], dict) or not isinstance(call["context"].get("allow"), list)
+                or not isinstance(call["context"].get("songs", []), list)):
+            raise ValueError("Microphone does not match this journal and shift")
+        # Retain the signed identifiers and offered choices, not the conversation prompt.
+        scope = {k: v for k, v in call.items() if k != "context"}
+        choices = {"allow": call["context"]["allow"],
+                   "songs": [identity(song) for song in call["context"].get("songs", [])]}
         with self.db:
             self.db.execute("""INSERT INTO breaks(ticket,start,issued,host,programme,status)
                                VALUES(?,?,?,?,?,'awaiting')""",
-                            (call["ticket"], call["start"], call["issued"], call["host"], canonical(programme)))
+                            (key, start, call["issued"], call["host"], canonical(programme)))
+            self.db.execute("INSERT INTO break_calls(ticket,scope,choices) VALUES(?,?,?)",
+                            (key, canonical(scope), canonical(choices)))
 
     def submit(self, answer):
+        key = token(answer["ticket"])
+        proof = self.db.execute("SELECT scope,choices FROM break_calls WHERE ticket=?", (key,)).fetchone()
+        if not proof:
+            raise ValueError("Unknown microphone")
+        scope, choices = json.loads(proof["scope"]), json.loads(proof["choices"])
+        song, kind, submitted = answer.get("next"), answer.get("kind"), answer.get("submitted")
+        if (scope["mode"] != self.mode or canonical({k: answer.get(k) for k in scope}) != proof["scope"]
+                or type(submitted) is not int or not scope["issued"] <= submitted < scope["deadline"]
+                or kind not in choices["allow"] or kind not in ("play", "talk", "close")
+                or (kind == "play") != (song is not None)
+                or (song is not None and (not isinstance(song, dict) or identity(song) not in choices["songs"]
+                    or type(song.get("seconds")) is not int or not 0 < song["seconds"] < SLOT))):
+            raise ValueError("Answer belongs to another break or choice")
         with self.db:
             row = self.db.execute("""UPDATE breaks SET status='submitted',submitted=?,words=?,kind=?,next_song=?
                                    WHERE ticket=? AND status='awaiting'""",
-                                  (answer["submitted"], answer["words"], answer["kind"],
-                                   answer["next"]["id"] if answer["next"] else None, answer["ticket"]))
+                                  (submitted, answer["words"], kind, song["id"] if song else None, key))
             if not row.rowcount:
                 raise ValueError("This break has already closed")
+            if song:
+                self.db.execute("UPDATE break_calls SET song=? WHERE ticket=?", (canonical(song), key))
+
+    def selection(self, key):
+        row = self.db.execute("SELECT song FROM break_calls WHERE ticket=?", (token(key),)).fetchone()
+        if not row:
+            raise ValueError("Unknown microphone")
+        return json.loads(row["song"]) if row["song"] else None
 
     def cancel(self, key, now, reason):
         with self.db:
@@ -86,34 +134,61 @@ class Journal:
                             (now, slot(now), key, reason))
 
     def announce(self, key, now, seconds, digest, size):
+        start = slot(now)
+        song = self.selection(key)
+        proof = self.db.execute("SELECT scope FROM break_calls WHERE ticket=?", (key,)).fetchone()
+        if now >= json.loads(proof["scope"])["deadline"]:
+            raise ValueError("This microphone has expired")
+        if (type(seconds) not in (int, float) or not 0 < seconds <= SLOT or type(size) is not int or size <= 0
+                or now + seconds + (song["seconds"] if song else 0) > start + SLOT):
+            raise ValueError("Introduction and song must fit this shift")
         with self.db:
             row = self.db.execute("""UPDATE breaks SET voiced=?,until=?,recording=?,size=?,status='speaking'
-                                   WHERE ticket=? AND status='submitted' AND start=?""",
-                                  (now, now + seconds, token(digest), size, token(key), slot(now)))
+                                   WHERE ticket=? AND status='submitted' AND start=? AND issued<=? AND submitted<=?""",
+                                  (now, now + seconds, token(digest), size, key, start, now, now))
             if not row.rowcount:
                 raise ValueError("No current submitted break")
 
     def finish(self, key, now, song=None):
         """A record can go on air only after its own introduction has finished."""
+        start = slot(now)
+        selected = self.selection(key)
+        if ((selected is None) != (song is None)
+                or (song and (song.video, song.artist, song.title, song.seconds) !=
+                    (selected["id"], selected["artist"], selected["title"], selected["seconds"]))):
+            raise ValueError("Song differs from the presenter's choice")
+        until = now + (song.seconds if song else 0)
         with self.db:
             row = self.db.execute("""UPDATE breaks SET status='finished' WHERE ticket=? AND status='speaking'
-                                  AND until<=? AND next_song IS ?""", (token(key), now, song.video if song else None))
+                                  AND until<=? AND next_song IS ? AND ?<=start+?""",
+                                  (key, now, song.video if song else None, until, SLOT))
             if row.rowcount != 1:
-                raise ValueError("Incomplete, unmatched or repeated introduction")
+                raise ValueError("Incomplete, late or repeated introduction")
             if song:
-                start = slot(now)
-                row = self.db.execute("""INSERT INTO music(ticket,start,placed,until,video,artist,title)
-                                      SELECT ticket,start,?,?,?,?,? FROM breaks WHERE ticket=? AND start=?""",
-                                      (now, now+song.seconds, song.video, song.artist, song.title, key, start))
-                if not row.rowcount:
-                    raise ValueError("Programme already changed")
+                if self.db.execute("""SELECT 1 FROM active_music JOIN music USING(ticket)
+                                      WHERE until>?""", (now,)).fetchone():
+                    raise ValueError("Another song is still playing")
+                self.db.execute("""INSERT INTO music(ticket,start,placed,until,video,artist,title)
+                                   VALUES(?,?,?,?,?,?,?)""", (key, start, now, until, song.video, song.artist, song.title))
+                self.db.execute("INSERT OR REPLACE INTO active_music VALUES(1,?)", (key,))
                 self.db.execute("""UPDATE choices SET taken_by=? WHERE start<=? AND (? - start) % ? = 0
                                    AND selection=? AND taken_by IS NULL AND at<=?""",
                                 (key, start, start, DAY, song.video, now))
 
+    def end_music(self, key, now):
+        """Retire the current placement so a later rollback cannot truncate it."""
+        slot(now)
+        with self.db:
+            row = self.db.execute("""DELETE FROM active_music WHERE ticket=? AND ticket IN
+                                     (SELECT ticket FROM music WHERE until<=?)""", (token(key), now))
+            if not row.rowcount:
+                raise ValueError("No completed active song")
+
     def cut(self, key, now, reason):
         with self.db:
-            self.db.execute("UPDATE music SET until=MAX(placed,MIN(until,?)) WHERE ticket=?", (now, key))
+            self.db.execute("""UPDATE music SET until=MAX(placed,MIN(until,?)) WHERE ticket=?
+                               AND ticket IN (SELECT ticket FROM active_music)""", (now, key))
+            self.db.execute("DELETE FROM active_music WHERE ticket=?", (key,))
             self.db.execute("UPDATE breaks SET status='cut',until=MAX(voiced,MIN(until,?)) "
                             "WHERE ticket=? AND status='speaking'", (now, key))
             self.db.execute("INSERT INTO transitions(at,start,ticket,action) VALUES(?,?,?,?)",
@@ -137,15 +212,22 @@ class Journal:
         if choice not in VOTES:
             raise ValueError("Unknown vote")
         with self.db:
-            self.db.execute("INSERT OR IGNORE INTO feedback VALUES(?,?,?,?)", (token(key), slot(now), now, choice))
+            start = slot(now)
+            row = self.db.execute("INSERT OR IGNORE INTO feedback VALUES(?,?,?,?)", (token(key), start, now, choice))
+            if not row.rowcount:
+                prior = self.db.execute("SELECT start,vote FROM feedback WHERE id=?", (key,)).fetchone()
+                if tuple(prior) != (start, choice):
+                    raise ValueError("Vote identifier already used")
 
     def report(self, now, key, outcome):
         if outcome not in ("started", "unavailable"):
             raise ValueError("Unknown playback result")
         with self.db:
             self.db.execute("""UPDATE music SET starts=starts+?,failures=failures+?
-                               WHERE ticket=? AND placed<=? AND until>?""",
-                            (int(outcome == "started"), int(outcome == "unavailable"), token(key), now, now))
+                               WHERE ticket=? AND start=? AND placed<=? AND until>? AND until<=start+?
+                               AND ticket IN (SELECT ticket FROM active_music)""",
+                            (int(outcome == "started"), int(outcome == "unavailable"),
+                             token(key), slot(now), now, now, SLOT))
 
     def requests(self, now):
         return dict(self.db.execute("""SELECT selection,count(*) FROM choices WHERE start<=? AND (? - start) % ? = 0

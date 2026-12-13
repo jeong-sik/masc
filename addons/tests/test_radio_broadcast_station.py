@@ -824,6 +824,9 @@ class BroadcastStationCoreTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await search.search(query, limit=1))[0]["id"], "ytRecord001")
         path.write_bytes(b"RIFF-test")
         self.assertEqual((await search.search("North Quartet Last Train", limit=1))[0]["source"], "local")
+        path.unlink()
+        path.mkdir()
+        self.assertEqual((await search.search("North Quartet Last Train", limit=1))[0]["id"], "ytRecord001")
 
     async def test_search_returns_the_committed_version_on_the_first_live_refresh(self):
         search = TrackSearcher(self.store, yt_dlp="yt-dlp", allow_live_network=False)

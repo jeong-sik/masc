@@ -232,7 +232,8 @@ type observation =
   }
 
 val observe
-  :  digest_at:(int -> string option)
+  :  ?opens_turn:bool
+  -> digest_at:(int -> string option)
   -> t option
   -> request
   -> usage option
@@ -240,7 +241,10 @@ val observe
 (** Pure step. [None] starts a ledger from the request. [digest_at] is
     {!Runtime_model_input_tail_window.atom_opening_digest} over the history
     [request] was composed from; the last request's positions are checked
-    against it, and a block appended from it is named by it. *)
+    against it, and a block appended from it is named by it. When
+    [opens_turn] is supplied, it overrides the turn-opening inference from
+    {!opens_turn} (for example, an equal-boundary continuation of a
+    rolled-over turn). *)
 
 val usage_of_counts : input_tokens:int -> cache_read_input_tokens:int option -> usage option
 (** [None] unless [input_tokens] is positive: a zero-filled usage is the
@@ -320,6 +324,19 @@ module Table : sig
   (** {!observe} on the list [openings] reads, the one [request] was composed
       from. A stored ledger that names an atom off that list restarts as
       [History_reset]. *)
+
+  val observe_with_opens_turn
+    :  opens_turn:bool
+    -> keeper_name:string
+    -> runtime_id:string
+    -> session_id:string
+    -> openings:Runtime_model_input_tail_window.openings
+    -> request:request
+    -> usage:usage option
+    -> observation
+  (** Like {!observe}, passing the caller's explicit [opens_turn] decision into
+      turn-growth tracking so equal-boundary rollover continuations agree with
+      request composition. *)
 
   val lookup
     :  keeper_name:string

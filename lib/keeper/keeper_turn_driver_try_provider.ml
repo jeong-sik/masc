@@ -971,6 +971,10 @@ type sent_request =
            range a seed or a Librarian point opened ahead of the turn
            boundary is answered from that boundary
            ([turn_boundary_resend_sequence]). *)
+  ; opens_turn : bool
+        (* Composition's turn-opening decision for this request, including
+           equal-boundary continuations after a rollover and narrowed retries
+           of an unanswered opening request. *)
   }
 
 (* What one candidate carries between its requests and the retry policy
@@ -3331,6 +3335,13 @@ let bounded_model_input_projection
          Keeper_model_input_ledger.Carried_atoms { front_digest; end_digest }
        | None, (Some _ | None) | Some _, None -> Keeper_model_input_ledger.No_atom_carried
      in
+     let opens_turn_for_ledger =
+       opens_turn
+       ||
+       match state.rollover.opening with
+       | Opening_composed { answer = Opening_not_answered; _ } -> turn_context
+       | Opening_not_composed | Opening_composed { answer = Opening_answered _; _ } -> false
+     in
      state.last_request
      := Some
           { request =
@@ -3347,6 +3358,7 @@ let bounded_model_input_projection
               }
           ; openings = history_openings
           ; origin = view.composed.origin
+          ; opens_turn = opens_turn_for_ledger
           });
     (match view.transmitted, result with
      | Ok _, Ok _ ->
@@ -3843,7 +3855,7 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : attempt_state) (
             (function
               | Agent_core.Hooks.AfterTurn { response; _ } ->
                 (match !last_request with
-                 | Some { request; openings; _ } ->
+                 | Some { request; openings; opens_turn; _ } ->
                    let runtime_id = ctx.request_runtime_id () in
                    let observe_response ~transmitted_atoms model_input_front =
                      Option.iter
@@ -3908,7 +3920,8 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : attempt_state) (
                               (Agent_core.Types.reported_cache_read_input_tokens response))
                    in
                    let observation =
-                     Keeper_model_input_ledger.Table.observe
+                     Keeper_model_input_ledger.Table.observe_with_opens_turn
+                       ~opens_turn
                        ~keeper_name:ctx.keeper_name
                        ~runtime_id
                        ~session_id:(ledger_session ctx)

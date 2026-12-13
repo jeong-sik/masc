@@ -1002,6 +1002,51 @@ let test_a_dispatch_that_resumes_the_open_turn_opens_no_turn () =
     (Some (1_100 + 30_100)) (peak_left_as_markers unnamed)
 ;;
 
+(* An equal-boundary continuation after a rolled-over turn carries the same
+   [turn_boundary] as the previous request, so [opens_turn_after] alone says
+   [false]. When the caller passes [~opens_turn:true] from request composition,
+   both a moved window ([evicted_atoms > 0]) and an unmoved window fold the
+   finished turn's growth into [largest] and record the continuation's own
+   [opened_at] so the following turn keeps predictive peak headroom. *)
+let test_rolled_over_equal_boundary_continuation_opens_turn_when_signaled () =
+  let markers = Ledger.Left_as_markers in
+  let prior =
+    observe_turns
+      [ true, Some 4, markers, 1_000; false, Some 4, markers, 31_000
+      ; true, Some 10, markers, 1_100; false, Some 10, markers, 31_100 ]
+  in
+  let moved_req =
+    request ~turn_context:true ~turn_boundary:10 ~finished_turn:markers
+      ~first_atom:6 ~atom_count:18 ()
+  in
+  let without_signal =
+    Ledger.observe ~digest_at:(history ~atom_count:18) (Some prior) moved_req
+      (Some (usage 900))
+  in
+  check (option int) "without explicit opens_turn, equal-boundary move drops opened_at" None
+    (peak_left_as_markers without_signal.ledger);
+  let with_signal =
+    Ledger.observe ~opens_turn:true ~digest_at:(history ~atom_count:18) (Some prior) moved_req
+      (Some (usage 900))
+  in
+  check int "with opens_turn:true, moved continuation records turn_opened_at" 900
+    Yojson.Safe.Util.(Ledger.to_json with_signal.ledger |> member "turn_opened_at" |> to_int);
+  check (option int) "with opens_turn:true, moved continuation folds ended turn growth"
+    (Some (900 + 30_100)) (peak_left_as_markers with_signal.ledger);
+  let same_window_req =
+    request ~turn_context:true ~turn_boundary:10 ~finished_turn:markers
+      ~first_atom:0 ~atom_count:18 ()
+  in
+  let same_window =
+    Ledger.observe ~opens_turn:true ~digest_at:(history ~atom_count:18) (Some prior)
+      same_window_req (Some (usage 1_200))
+  in
+  check int "with opens_turn:true, unmoved continuation starts new turn_opened_at" 1_200
+    Yojson.Safe.Util.(Ledger.to_json same_window.ledger |> member "turn_opened_at" |> to_int);
+  check (option int) "with opens_turn:true, unmoved continuation folds ended turn growth"
+    (Some (1_200 + 30_100)) (peak_left_as_markers same_window.ledger)
+;;
+
 (* What a turn builds on is what the request that opens it did with the turn
    before, not what that turn's own requests did. *)
 let test_the_request_that_opens_a_turn_says_what_it_builds_on () =
@@ -1159,6 +1204,8 @@ let () =
             test_an_uncounted_first_request_gives_its_turn_no_first_count
         ; test_case "a dispatch that resumes the open turn opens no turn" `Quick
             test_a_dispatch_that_resumes_the_open_turn_opens_no_turn
+        ; test_case "an equal-boundary rollover continuation opens a turn when signaled" `Quick
+            test_rolled_over_equal_boundary_continuation_opens_turn_when_signaled
         ; test_case "the request that opens a turn says what it builds on" `Quick
             test_the_request_that_opens_a_turn_says_what_it_builds_on
         ; test_case "a turn left as markers grows from the first request before it" `Quick

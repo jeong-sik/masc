@@ -934,6 +934,28 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.air.active_shift("guest-c", self.now)["id"], booked["structuredContent"]["result"]["shift"]["id"])
         self.assertIsNone(self.air.active_shift("host-b", self.now))
 
+    async def test_a_replaced_programme_never_inherits_a_previous_booking_in_any_grid(self):
+        self._add_substitute()
+        self.now = _kst_ts(14)
+        booked = await self._call_op("radio_shifts", {
+            "action": "book", "channel": "cinema", "slot_index": 0, "host": "guest-c",
+        })
+        self.assertEqual(booked["structuredContent"]["status"], "confirmed")
+        original = booked["structuredContent"]["result"]["shift"]["id"]
+        self.cfg_path.write_text(self.cfg_path.read_text().replace("Afternoon Cinema", "Festival"))
+        self.config.reload_strict()
+        for _ in range(2):
+            async def grid(**extra):
+                return (await self._call_keeper("host-b", "radio_shifts", {
+                    "action": "list", "channel": "cinema", **extra,
+                }))["structuredContent"]["shifts"]
+            row, = await grid()
+            self.assertEqual((row["host"], row["status"], row["shift_id"]), ("host-b", "scheduled", None))
+            self.assertEqual(await grid(host="guest-c"), [])
+            status = await self._call_keeper("host-b", "radio_status", {"channel": "cinema"})
+            self.assertNotIn(original, [s["id"] for s in status["structuredContent"]["channel"]["upcoming_shifts"]])
+            await self.air.tick(self.now)
+
     async def test_panel_duty_change_closes_question_and_wakes_original_host(self):
         self.now = _kst_ts(16, 0) - 7
         original = await self._call_keeper("host-a", "radio_speak", {

@@ -683,12 +683,14 @@ class RadioWorker:
         if handover is not None:
             _, prior_start, prior_end = ch.current_show(slot_start - 1, tz)
             handover["panel_recap"] = self.store.panel_recap(ch.id, prior_start, prior_end)
+        if shift_row and (shift_row["host"] != active_host or shift_row["status"] == ShiftStatus.INVITED):
+            shift_row = None
         active_shift = {
-            "id": shift_row["id"] if shift_row and shift_row["host"] == active_host else None,
+            "id": shift_row["id"] if shift_row else None,
             "channel": ch.id,
             "host": active_host,
             "show_title": show.title if show else ch.name,
-            "status": (shift_row["status"] if shift_row and shift_row["host"] == active_host
+            "status": (shift_row["status"] if shift_row
                        else ("scheduled" if active_host else "unassigned")),
             "slot_start": slot_start,
             "slot_end": slot_end,
@@ -718,7 +720,11 @@ class RadioWorker:
                 "breaks_delivered": int(my_shift["breaks_delivered"]),
                 "duty_rule": "You are ON DUTY at this DJ booth until slot_end; stay focused on this programme through the final handover.",
             }
-        upcoming_shifts = self.store.list_shifts(channel=ch.id, since=now, limit=8)
+        upcoming_shifts = [
+            row for row in self.store.list_shifts(channel=ch.id, since=now, limit=100)
+            if row["status"] in (ShiftStatus.INVITED, ShiftStatus.COMMITTED, ShiftStatus.ON_AIR)
+            and self.air.effective_host(ch, row["slot_start"], tz)[1] == row
+        ][:8]
 
         channels_summary = []
         for c in st.channels:
@@ -942,21 +948,14 @@ class RadioWorker:
             ch_id = slug(require_str(args["channel"], "channel", max_len=64), "channel") if "channel" in args else None
             host_filter = handle(require_str(args["host"], "host", max_len=63)) if "host" in args else None
             day = _parse_day(require_str(args["date"], "date", max_len=16) if "date" in args else None)
-            day_start = int(day.timestamp())
-            day_end = int((day + timedelta(days=1)).timestamp())
             channels = [st.channel(ch_id)] if ch_id else [c for c in st.channels if c.enabled]
             grid = []
             for c in channels:
-                existing = {
-                    int(s["slot_start"]): s
-                    for s in self.store.list_shifts(channel=c.id, since=day_start, until=day_end, limit=48)
-                }
                 for show in c.shows:
                     s_ts = int((day + timedelta(hours=show.start_hour)).timestamp())
                     e_ts = int((day + timedelta(hours=show.end_hour)).timestamp())
-                    row = existing.get(s_ts)
-                    eff_host, _, _, _ = self.air.effective_host(c, s_ts, tz)
-                    if row and row["status"] == ShiftStatus.COMPLETED:
+                    eff_host, row, _, _ = self.air.effective_host(c, s_ts, tz)
+                    if row and row["status"] == ShiftStatus.COMPLETED and e_ts <= now:
                         eff_host = row["host"]
                     if host_filter and eff_host != host_filter and (not row or row["host"] != host_filter):
                         continue
@@ -1011,7 +1010,7 @@ class RadioWorker:
                 raise Refusal("past_slot", "Cannot book a shift that has already ended")
             note = require_str(args["note"], "note", max_len=200) if "note" in args else ""
             # Guard against hijacking another host's already-committed/on-air 2-hour shift on this channel
-            existing_slot = self.store.get_shift(ch.id, s_ts)
+            _, existing_slot, _, _ = self.air.effective_host(ch, s_ts, tz)
             if (
                 actor is not None
                 and existing_slot is not None

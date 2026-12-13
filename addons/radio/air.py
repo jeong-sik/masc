@@ -703,8 +703,10 @@ class AirEngine:
                 if self.config.station.is_host(row["host"]):
                     return row["host"], row, start, end
                 return None, row, start, end
-            if state in (ShiftStatus.DECLINED, ShiftStatus.RELEASED) and row["host"] == scheduled:
-                return None, row, start, end
+            if state in (ShiftStatus.DECLINED, ShiftStatus.RELEASED):
+                if row["host"] == scheduled:
+                    return None, row, start, end
+                row = None
         if scheduled:
             # A timetable reload may introduce a conflict with an already accepted cover.
             if self.store.find_shift_conflict(scheduled, ch.id, start, end):
@@ -2425,7 +2427,7 @@ class AirEngine:
         elif eff_host or ch.default_host:
             show_payload = {
                 "start": slot_start, "end": slot_end, "title": ch.name,
-                "credit": st.participant_credit(eff_host or ch.active_host(ts, tz)),
+                "credit": st.participant_credit(eff_host) if eff_host else None,
             }
         else:
             show_payload = None

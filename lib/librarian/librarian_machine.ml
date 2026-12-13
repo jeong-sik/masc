@@ -530,7 +530,7 @@ let no_answer place t ~at store (asking : asking) ~asked (question : Read_result
   let still_declared = Bottom_laws.select Lane.equal_slot_key declared_now slots in
   let module Change = Librarian_progress_laws.LaneChange in
   let replaced =
-    Change.replaced Lane.equal issued
+    Change.replaced Lane.equal asking.lane.value
       (Option.map (fun (declared : declared) -> declared.value) t.lane)
       (List.is_empty still_declared)
   in

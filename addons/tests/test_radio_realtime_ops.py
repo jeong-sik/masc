@@ -1615,7 +1615,7 @@ async function run() {
             capabilities: { sse: true },
             selected_channel: channel,
             channels: [
-              { id: "main", name: "Main FM", frequency: "FM 91.9", state: "live", schedule_mode: "scheduled" },
+              { id: "main", name: "Main FM", frequency: "FM 91.9", state: "waiting", schedule_mode: "scheduled" },
               { id: "next", name: "Next FM", frequency: "FM 92.1", state: "live" },
             ],
             schedule: [{
@@ -1678,6 +1678,9 @@ async function run() {
   await new Promise((r) => setTimeout(r, 220));
   assert.strictEqual(onAirCalls, before + 1, "burst SSE cue events must coalesce into one /on-air refresh");
   assert.strictEqual(els.get("np-kind").textContent, "STANDBY RELIEF");
+  const dialStatus = (i) => els.get("channels").children[i].children.find(c => c.className.includes("ch-state-pill"));
+  assert.strictEqual(dialStatus(0).textContent, els.get("live-state").textContent,
+    "the active channel follows pushed playout even when the station catalog said waiting");
 
   // Schedule summary highlights current slot + NOW tag + public panelist chips
   const showsBox = els.get("shows");
@@ -1713,6 +1716,40 @@ async function run() {
   assert.strictEqual(playlistCalls, beforeList + 1);
   assert.strictEqual(onAirCalls, beforeAir + 1);
   assert.strictEqual(els.get("rc-enjoy").textContent, "1", "later snapshots still update counters");
+
+  // While a voice drains, retuning must use the newer station snapshot.
+  let tuned = true, holdVoice = true;
+  const synced = [];
+  ctx.RadioPlayer.toggleTune = () => (tuned = !tuned);
+  ctx.RadioPlayer.sync = (data) => {
+    if (holdVoice) return "deferred";
+    synced.push(data.playing.id);
+  };
+  const displayed = els.get("np-title").textContent;
+  await ctx.RadioPlayer.ended();
+  assert.strictEqual(els.get("np-title").textContent, displayed);
+  holdVoice = false;
+  els.get("tune").click();
+  els.get("tune").click();
+  assert.deepStrictEqual(synced, ["s" + onAirCalls]);
+  assert.strictEqual(els.get("np-title").textContent, "Break " + onAirCalls);
+
+  for (let i = 0; i < 2; i++) {
+    failNext = true;
+    await ctx.RadioPlayer.ended();
+  }
+  els.get("tune").click();
+  await intervals[30000]();
+  await turn();
+  assert.strictEqual(els.get("live-state").textContent, "RECONNECTING");
+  assert.strictEqual(dialStatus(0).textContent, "RECONNECTING");
+  assert.strictEqual(els.get("np-title").textContent, "");
+  assert.strictEqual(els.get("ext-link").hidden, true);
+  assert.ok(els.get("shows").children.length && els.get("playlist").children.length);
+  els.get("tune").click();
+  await turn();
+  assert.strictEqual(dialStatus(0).textContent, "ON AIR");
+  assert.strictEqual(synced.at(-1), "s" + onAirCalls);
 
   // A new station has no usable snapshot until its first successful response.
   const oldPost = react.click();

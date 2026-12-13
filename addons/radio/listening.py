@@ -1,0 +1,131 @@
+"""Station-approved recordings for the public receiver. No provider audio is copied."""
+
+from __future__ import annotations
+
+from contextlib import contextmanager
+from dataclasses import dataclass
+from functools import lru_cache
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import stat
+
+from models import identity, plain, read_private_file, token
+
+# The station interval format is a 128 kbit/s CBR MP3, without tags or a Xing header.
+_BYTES_PER_SECOND = 16_000
+_MAX_BYTES = 128 * 1024 * 1024
+
+
+def _stamp(stream) -> tuple:
+    info = os.fstat(stream.fileno())
+    if (not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077 or info.st_uid != os.geteuid()
+            or info.st_nlink != 1 or not 0 < info.st_size <= _MAX_BYTES):
+        raise ValueError("Expected an owner-only interval master")
+    return info.st_size, info.st_dev, info.st_ino, info.st_ctime_ns, info.st_mtime_ns
+
+
+@contextmanager
+def _master(folder: Path, digest: str):
+    parent = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        info = os.fstat(parent)
+        if info.st_uid != os.geteuid() or info.st_mode & 0o077:
+            raise ValueError("Expected an owner-only interval directory")
+        fd = os.open(token(digest) + ".mp3", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+    finally:
+        os.close(parent)
+    with os.fdopen(fd, "rb") as stream:
+        yield stream
+
+
+@lru_cache(maxsize=128)
+def _verified(folder: Path, digest: str, stamp: tuple) -> bool:
+    with _master(folder, digest) as stream:
+        return (_stamp(stream) == stamp and hashlib.file_digest(stream, "sha256").hexdigest() == digest
+                and _stamp(stream) == stamp)
+
+
+@dataclass(frozen=True)
+class Interval:
+    folder: Path
+    digest: str
+    title: str
+    stamp: tuple
+    approval: bytes
+
+    @property
+    def size(self) -> int:
+        return self.stamp[0]
+
+    def public(self) -> dict:
+        return {"title": self.title, "seconds": self.size / _BYTES_PER_SECOND,
+                "audio_url": f"/interval/{self.digest}.mp3"}
+
+    def read_slice(self, start: int, end: int) -> bytes | None:
+        try:
+            with _master(self.folder, self.digest) as stream:
+                if _stamp(stream) != self.stamp:
+                    return None
+                stream.seek(start)
+                data = stream.read(end - start + 1)
+                current = read_private_file(self.folder / "catalog.json", secret=True)
+                if hashlib.sha256(current).digest() != self.approval:
+                    return None
+                return data if _stamp(stream) == self.stamp else None
+        except (ValueError, OSError):
+            return None
+
+
+def station_interval(data_dir: Path | None, segment_id: str) -> Interval | None:
+    """Resolve a stable selection off the event loop, rechecking approval and file identity."""
+    if not data_dir:
+        return None
+    folder = data_dir / "intervals"
+    try:
+        catalog = read_private_file(folder / "catalog.json", secret=True)
+        rows = json.loads(catalog)
+    except (OSError, ValueError, RecursionError):
+        return None
+    if not isinstance(rows, list) or not rows:
+        return None
+    # The owner chooses the entire pool. A title or a filename alone confers no approval.
+    first = int(identity("radio-interval", segment_id), 16) % len(rows)
+    for row in rows[first:] + rows[:first]:
+        try:
+            if not isinstance(row, dict) or set(row) != {"key", "title", "genre", "seconds", "digest"}:
+                continue
+            digest = token(row["digest"])
+            title = plain(row["title"], 180)
+            seconds = row["seconds"]
+            if type(seconds) not in (int, float) or not 0 < seconds <= _MAX_BYTES / _BYTES_PER_SECOND:
+                continue
+            with _master(folder, digest) as stream:
+                stamp = _stamp(stream)
+            if not math.isclose(stamp[0] / _BYTES_PER_SECOND, seconds, abs_tol=1 / _BYTES_PER_SECOND):
+                continue
+            if _verified(folder, digest, stamp):
+                return Interval(folder, digest, title, stamp, hashlib.sha256(catalog).digest())
+        except (ValueError, OSError):
+            continue
+    return None
+
+
+@dataclass
+class LocalMaster:
+    """A local catalog ID identifies a path. Pin its bytes for the lifetime of a stream."""
+
+    digest: str
+    stamp: tuple | None = None
+
+    def matches(self, stream) -> bool:
+        info = os.fstat(stream.fileno())
+        stamp = (info.st_dev, info.st_ino, info.st_size, info.st_ctime_ns, info.st_mtime_ns)
+        if self.stamp is None:
+            if hashlib.file_digest(stream, "sha256").hexdigest() != self.digest:
+                return False
+            self.stamp = stamp
+            return self.matches(stream)
+        return stamp == self.stamp

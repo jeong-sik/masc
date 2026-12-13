@@ -489,6 +489,85 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(self.event(next_ref))
         await self.review(EDITOR, **next_ref, decision="approve")
 
+    async def test_script_reserves_the_request_through_rewrite_and_the_actual_song_start(self):
+        rid = self.request()
+        ref = await self.draft(request_id=rid)
+        reply = dict(channel="main", text="또 다른 답변입니다.", request_id=rid, consent=True, delivery="ad_lib")
+        await self.call("host-a", "radio_speak", **reply, rejected=True)
+        await self.review(EDITOR, **ref, decision="revise", feedback=NOTE)
+        await self.call("host-a", "radio_speak", **reply, rejected=True)
+        self.assertFalse(self.voice.calls)
+        await self.call("host-a", "radio_script_revise", **ref, text=REVISION, consent=True)
+        ref["revision"] += 1
+        item = await self.review(EDITOR, **ref, decision="approve")
+        self.assertEqual(item["voice_status"], "playing")
+        self.open_worker()
+        await self.call("host-a", "radio_speak", **reply, rejected=True)
+        await self.call("host-a", "radio_play", track_id=self.track["id"], request_id=rid, rejected=True)
+        await self.call("host-a", "radio_play", track_id=self.track["id"], rejected=True)
+        await self.call("host-a", "radio_request_reply", request_id=rid, status="replied", rejected=True)
+        listed = await self.call("host-a", "radio_requests", channel="main")
+        self.assertEqual(listed["requests"][0]["queued_segment_id"], item["track_segment_id"])
+        self.assertEqual(self.store.get_listener_request(rid)["status"], "pending")
+        self.assertEqual([s["id"] for s in self.store.queued_segments()], [item["track_segment_id"]])
+        self.now += 6
+        await self.air.tick()
+        req = self.store.get_listener_request(rid)
+        self.assertEqual((req["status"], req["reply_segment_id"]), ("played", item["track_segment_id"]))
+        await self.call("host-a", "radio_play", track_id=self.track["id"], request_id=rid, rejected=True)
+        self.assertFalse(self.store.queued_segments())
+
+    async def test_stopping_the_intro_releases_the_request_without_play_history(self):
+        rid = self.request()
+        ref = await self.draft(request_id=rid)
+        item = await self.review(EDITOR, **ref, decision="approve")
+        await self.call("host-a", "radio_play", track_id=self.track["id"], request_id=rid, rejected=True)
+        await self.call("host-a", "radio_control", channel="main", command="stop")
+        self.assertEqual(self.store.get_segment(item["track_segment_id"])["status"], "cancelled")
+        self.assertEqual(self.store.get_listener_request(rid)["status"], "pending")
+        self.assertFalse(self.store.playlist("main"))
+        await self.call("host-a", "radio_play", track_id=self.track["id"], request_id=rid)
+        self.assertEqual(self.store.get_listener_request(rid)["status"], "played")
+        self.assertEqual(len(self.store.playlist("main")), 1)
+
+    async def test_direct_request_cannot_be_claimed_by_a_script_or_attached_to_another_recording(self):
+        rid = self.request()
+        other = self.store.upsert_track(track_id="ZYXWVUTSRQP", source=TrackSource.YOUTUBE,
+                                        artist="다른 가수", title="다른 노래", seconds=92)
+        await self.call("host-a", "radio_speak", **{**self.speech, "track_id": other["id"]},
+                        request_id=rid, rejected=True)
+        await self.call("host-a", "radio_speak", channel="main", text="먼저 소식입니다.", consent=True,
+                        delivery="ad_lib")
+        await self.call("host-a", "radio_play", track_id=self.track["id"], request_id=rid)
+        self.assertEqual(self.store.get_listener_request(rid)["status"], "pending")
+        await self.call("host-a", "radio_speak", **self.speech, request_id=rid, rejected=True)
+        self.now += 6
+        await self.air.tick()
+        self.assertEqual(self.store.get_listener_request(rid)["status"], "played")
+
+    async def test_queued_voice_reply_only_counts_when_the_approved_voice_starts(self):
+        await self.call("host-a", "radio_speak", channel="main", text="오늘의 소식입니다.", consent=True,
+                        delivery="ad_lib")
+        rid = self.request()
+        ref = await self.draft(text="신청 사연 고맙습니다.", track_id=None, request_id=rid)
+        item = await self.review(EDITOR, **ref, decision="approve")
+        self.assertEqual(self.store.get_listener_request(rid)["status"], "pending")
+        await self.call("host-a", "radio_request_reply", request_id=rid, status="played", rejected=True)
+        self.now += 6
+        await self.air.tick()
+        req = self.store.get_listener_request(rid)
+        self.assertEqual((req["status"], req["reply_segment_id"]), ("replied", item["voice_segment_id"]))
+
+    async def test_ad_lib_does_not_commit_a_request_resolved_during_render(self):
+        rid = self.request()
+        self.voice.on_before_finish = lambda: self.store.update_listener_request(
+            rid, status=RequestStatus.DISMISSED, now=self.now)
+        await self.call("host-a", "radio_speak", **self.speech, delivery="ad_lib", request_id=rid, rejected=True)
+        self.assertEqual(self.store.get_listener_request(rid)["status"], "dismissed")
+        self.assertFalse(self.store.queued_segments())
+        self.assertIsNone(self.store.current_segment())
+        self.assertFalse(list(self.store.audio_dir.iterdir()))
+
     def restore_changed_recording(self):
         # A normal refresh now pins a queued recording. Simulate restoring
         # an older queue whose catalog already differs from the approved copy.
@@ -761,6 +840,52 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(routes["addon:radio/radio.out.panel-guest-c"], "keeper:guest-c.in.inbox")
         self.assertEqual(routes["addon:radio/radio.out.script-review-1"], "keeper:review-1.in.inbox")
         self.assertEqual(routes["addon:radio/radio.out.script-relief-e"], "keeper:relief-e.in.inbox")
+
+    def add_rendition(self, seconds=181):
+        self.cfg.write_text(STATION + '\n[[recordings]]\ntracks = ["ABCDEFGHIJK", "apple:112244"]\n')
+        self.cfg_live.reload_strict()
+        return self.store.upsert_track(track_id="apple:112244", source=TrackSource.APPLE_MUSIC,
+                                       artist="하늘", title="먼 바다", seconds=seconds)
+
+    async def test_intro_does_not_reserve_a_different_length_edit(self):
+        shorter = self.add_rendition(seconds=120)
+        await self.draft()
+        await self.air.tick()
+        self.now += 15
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment()["track_id"], shorter["id"])
+
+    async def test_pending_intro_reserves_declared_renditions_but_not_a_similar_title(self):
+        other_source = self.add_rendition()
+        await self.draft()
+        await self.call("host-a", "radio_play", track_id=other_source["id"], rejected=True)
+        await self.air.tick()
+        self.now += 15
+        await self.air.tick()
+        self.assertIsNone(self.store.current_segment())
+        different = self.store.upsert_track(track_id="ZYXWVUTSRQP", source=TrackSource.YOUTUBE,
+                                            artist="하늘", title="먼 바다", seconds=181)
+        self.now += 2
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment()["track_id"], different["id"])
+
+    async def test_slow_live_intro_does_not_start_the_same_recording_on_another_provider(self):
+        self.add_rendition()
+        await self.air.tick()
+        render = self.voice.synthesize
+
+        async def slow(*args, **kwargs):
+            self.now += 15
+            await self.air.tick()
+            self.now += 3
+            return await render(*args, **kwargs)
+
+        self.voice.synthesize = slow
+        await self.call("host-a", "radio_speak", **self.speech, delivery="ad_lib")
+        self.assertFalse(self.store.playlist("main"))
+        self.now += 6
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment()["track_id"], self.track["id"])
 
     async def test_auto_dj_does_not_steal_song_while_copy_is_in_review(self):
         other = self.store.upsert_track(

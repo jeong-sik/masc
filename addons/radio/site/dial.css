@@ -246,6 +246,15 @@ body {
   align-items: start;
 }
 
+@media (max-width: 540px) {
+  .masthead-status {
+    flex: none;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 5px;
+  }
+}
+
 @media (max-width: 860px) {
   .grid {
     grid-template-columns: 1fr;
@@ -353,6 +362,17 @@ body {
   font-weight: 700;
 }
 
+.brand,
+.ch-info,
+#show-meta,
+.np-title,
+.np-text,
+.listening-status,
+.script-body {
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
 .np-text {
   margin: 10px 0 0;
   padding: 10px 12px;
@@ -418,8 +438,41 @@ body {
   justify-content: space-between;
 }
 
+.player-choice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.player-choice select {
+  max-width: 100%;
+  color: var(--text);
+  background: var(--panel-alt);
+  font: inherit;
+  font-weight: 600;
+  padding: 8px 6px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.player-choice select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+.listening-status {
+  color: var(--muted);
+  font-size: 0.84rem;
+  line-height: 1.5;
+  margin: 10px 0 0;
+}
+
 .console-controls {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   align-items: center;
 }
@@ -869,7 +922,6 @@ body {
   line-height: 1.55;
   color: var(--text);
   white-space: pre-wrap;
-  word-break: break-word;
 }
 
 .script-empty {

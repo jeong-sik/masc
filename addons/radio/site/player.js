@@ -11,6 +11,11 @@
   const VOICE_PATH_RE = /^\/voice\/[A-Za-z0-9_-]{8,80}\.mp3$/;
   const MEDIA_PATH_RE = /^\/media\/[0-9a-f]{64}$/;
   const TRACK_PATH_RE = /^\/track\/local:[A-Za-z0-9_-]{8,80}$/;
+  const INTERVAL_PATH_RE = /^\/interval\/[0-9a-f]{64}\.mp3$/;
+  const listening = window.RadioListening;
+  let activeRoute = null;
+  let intervalTimer = null;
+  let directStartup = null;
   const LED_COUNT = 24;
   const VOICE_FETCH_TIMEOUT_MS = 12000;
   const VOICE_CACHE_MAX = 4;
@@ -82,6 +87,8 @@
   let ytApiPromise = null;
   let ytInitPromise = null;
   let ytPlayer = null;
+  let ytLoadSeq = null;
+  let ytLoadKey = null;
   let ytPlaying = false;
   let ytVideoId = null;
   let ytBlockTimer = null;
@@ -92,8 +99,7 @@
   let spApiUnavailable = false;
   let spPlaying = false;
   let spotifyRequest = null;
-  let spSoloistOwned = false;
-  let spSyncPending = false;
+  let spSoloist = null;
   let spCommands = Promise.resolve();
 
   let mkApiPromise = null;
@@ -117,6 +123,7 @@
   const vuDbEl = document.getElementById("vu-db");
   const ytStage = document.getElementById("yt-stage");
   const spotifyStage = document.getElementById("spotify-stage");
+  const spotifySync = document.getElementById("spotify-sync-btn");
   const embedStage = document.getElementById("embed-stage");
   const directAudio = document.getElementById("direct-audio");
   const vaultVideo = document.getElementById("vault-video");
@@ -173,13 +180,6 @@
     pendingAfterVoice = null;
   }
 
-  function isHostSpotifyActive() {
-    return Boolean(
-      capabilities.spotify_soloist
-      && (!capabilities.local_channel || !activeChannelId || activeChannelId === capabilities.local_channel)
-    );
-  }
-
   function isAppleMusicReady() {
     return Boolean(capabilities.apple_music && mkInstance && mkInstance.isAuthorized);
   }
@@ -222,11 +222,15 @@
       retireAudio(awaitingHandoff(lastSyncOnAir, true));
       return;
     }
-    markFallbackVideoFailed(fallback.videoId);
+    changeAfterFailure(seg, fallback, drift);
+  }
+
+  function changeAfterFailure(seg, fallback, drift) {
+    if (fallback) markFallbackVideoFailed(fallback.videoId);
     window.RadioPlayer.sync(lastSyncOnAir, drift, { force: true });
     // An explicit Connect may still be awaiting consent for this exact song.
     // Link only this handoff, never a later tune-in to the same segment.
-    if (fallback.appleSong && activeSource === "apple_music" && activeSegId === fallback.segId
+    if (fallback?.appleSong && activeSource === "apple_music" && activeSegId === fallback.segId
         && seg.track?.apple_song === fallback.appleSong) {
       fallback.appleSeq = seq;
     }
@@ -376,9 +380,21 @@
     return { end, position: () => initial + (performance.now() - at) / 1000 };
   }
 
-  function seekLive(media, clock) {
-    const offset = clock.position();
-    if (offset >= clock.end || offset >= media.duration) return false;
+  function retryPlayer(mySeq) {
+    const seg = listening?.slot(lastSyncOnAir);
+    if (!tuned || mySeq !== seq || activeKind !== "track" || !seg || seg.id !== activeSegId
+        || outputSilent() || !listening) return false;
+    const drift = (performance.now() - lastSyncAt) / 1000 + lastSyncExtraDrift;
+    if (drift >= seg.remaining || !listening.failed()) return false;
+    changeAfterFailure(seg, activeFallbackMeta, drift);
+    return true;
+  }
+
+  function seekLive(media, clock, repeat = false) {
+    let offset = clock.position();
+    if (offset >= clock.end) return false;
+    if (repeat && Number.isFinite(media.duration) && media.duration > 0) offset %= media.duration;
+    if (offset >= media.duration) return false;
     try {
       media.currentTime = offset;
       return true;
@@ -389,9 +405,14 @@
 
   // A browser may resume the media deck just before visibilitychange.
   // Only move forward, once. Ordinary clock jitter must not restart playback.
-  function catchUpMedia(media, clock) {
-    const at = clock.position();
-    if (at >= clock.end || at >= media.duration) return false;
+  function catchUpMedia(media, clock, repeat = false) {
+    let at = clock.position();
+    if (at >= clock.end) return false;
+    if (repeat && Number.isFinite(media.duration) && media.duration > 0) {
+      at %= media.duration;
+      return Math.abs(at - media.currentTime) <= 1 || seekLive(media, clock, true);
+    }
+    if (at >= media.duration) return false;
     return at - media.currentTime <= 1 || seekLive(media, clock);
   }
 
@@ -462,8 +483,13 @@
 
   function stopDirectAudio() {
     directAudioActive = false;
+    if (directStartup) window.clearTimeout(directStartup);
+    directStartup = null;
+    if (intervalTimer) window.clearTimeout(intervalTimer);
+    intervalTimer = null;
     directAudioPlaying = false;
     if (directAudio) {
+      directAudio.loop = false;
       directAudio.onended = null;
       directAudio.onerror = null;
       if (directLoadedHandler) {
@@ -480,6 +506,7 @@
 
   function stopYouTube() {
     ytVideoId = null;
+    ytLoadKey = null;
     ytPlaying = false;
     if (ytBlockTimer) {
       window.clearTimeout(ytBlockTimer);
@@ -518,16 +545,39 @@
           credentials: "same-origin",
           signal: abort.signal,
           body: JSON.stringify(payload),
-        }).then(response => response.ok ? response.json() : null));
+        }).then(response => response.ok ? response.json() : false));
       } catch (_) {
         abort.abort();
+        return false;
       }
     });
     return spCommands;
   }
 
-  function stopSoloist(channel) {
-    return sendSoloist("/spotify/stop", channel ? { channel } : {});
+  function canUseDesktop() {
+    return Boolean(capabilities.spotify_soloist
+      && (!capabilities.local_channel || !activeChannelId || activeChannelId === capabilities.local_channel));
+  }
+
+  function setDesktopOwner(owner) {
+    spSoloist = owner;
+    if (spotifySync) spotifySync.hidden = !owner;
+    if (spotifyStage) spotifyStage.inert = Boolean(owner);
+  }
+
+  function syncDesktop(owner, force) {
+    const { channel, uri, key, clock, current } = owner;
+    owner.pending = (owner.pending || 0) + 1;
+    return sendSoloist("/spotify/sync", { uri, key, force }, () => {
+      // A queued click may outlive both the selected recording and the channel.
+      if (owner !== spSoloist || !current() || !canUseDesktop()
+          || activeChannelId !== channel || clock.position() >= clock.end) return false;
+      owner.sent = true;
+      return true;
+    }).then(result => {
+      if (owner === spSoloist && current()) spPlaying = result?.synced === true && result.uri === uri;
+      return result;
+    }).finally(() => { owner.pending -= 1; });
   }
 
   function discardSpotifyController(ctrl) {
@@ -546,12 +596,11 @@
   }
 
   function stopSpotify() {
-    const shouldStopSoloist = spSoloistOwned && capabilities.spotify_soloist;
-    spSoloistOwned = false;
-    spSyncPending = false;
+    const owner = spSoloist;
+    setDesktopOwner(null);
     clearSpotifyFrame();
     if (spotifyStage) spotifyStage.hidden = true;
-    if (shouldStopSoloist) stopSoloist(activeChannelId);
+    if (owner?.sent) sendSoloist("/spotify/stop", owner.channel ? { channel: owner.channel } : {});
   }
 
   function stopAppleMusic() {
@@ -618,6 +667,8 @@
     activeFallbackMeta = null;
     hadLiveSegment = false;
     observation = null;
+    activeRoute = null;
+    listening?.reset();
     activeStageYtId = null;
     lastSyncOnAir = null;
     if (!keepBuffer) discardNextVoice();
@@ -752,7 +803,13 @@
             resolve(p);
           },
           onStateChange: (ev) => {
-            if ((settled && p !== ytPlayer) || previousVideoEvent(ev)) return;
+            if (p !== ytPlayer || ytLoadSeq !== seq) {
+              if (ev.data === YT.PlayerState.PLAYING) {
+                try { p.stopVideo(); } catch (_) {}
+              }
+              return;
+            }
+            if (previousVideoEvent(ev)) return;
             const isPlaying = ev.data === YT.PlayerState.PLAYING;
             if (isPlaying && (!tuned || activeSource !== "youtube")) {
               ytPlaying = false;
@@ -778,8 +835,12 @@
               }
             }
           },
+          onAutoplayBlocked: () => {
+            if (p === ytPlayer && ytLoadSeq === seq && tuned && activeSource === "youtube"
+                && !retryPlayer(ytLoadSeq) && hearBtn) hearBtn.hidden = false;
+          },
           onError: (ev) => {
-            if ((settled && p !== ytPlayer) || previousVideoEvent(ev)) return;
+            if ((settled && (p !== ytPlayer || ytLoadSeq !== seq)) || previousVideoEvent(ev)) return;
             ytPlaying = false;
             if (ytBlockTimer) {
               window.clearTimeout(ytBlockTimer);
@@ -794,6 +855,7 @@
               return;
             }
             if (tuned && activeSource === "youtube" && activeSegId) {
+              if (retryPlayer(ytLoadSeq)) return;
               const failedSegId = activeSegId;
               if (ytRetrySegId !== failedSegId) {
                 ytRetrySegId = failedSegId;
@@ -925,7 +987,7 @@
     }));
   }
 
-  async function playSpotify(spotifyId, clock, mySeq, syncKey) {
+  async function playSpotify(spotifyId, clock, mySeq, syncKey, allowDesktop = true) {
     if (!SPOTIFY_ID_RE.test(spotifyId)) return;
     stopVoice();
     stopDirectAudio();
@@ -939,20 +1001,17 @@
       return;
     }
     const uri = `spotify:track:${spotifyId}`;
-    const desktop = isHostSpotifyActive();
-    if (spSoloistOwned && !desktop) stopSpotify();
+    const desktop = allowDesktop && canUseDesktop();
+    if (spSoloist && !desktop) stopSpotify();
     else clearSpotifyFrame();
     if (spotifyStage) spotifyStage.hidden = false;
 
     if (desktop) {
-      spSoloistOwned = true;
-      spSyncPending = true;
+      const owner = { channel: activeChannelId, uri, key: syncKey || uri, clock, current, sent: Boolean(spSoloist?.sent) };
+      setDesktopOwner(owner);
       mountSpotifyFallbackIframe(spotifyId);
-      const result = await sendSoloist("/spotify/sync", { uri, key: syncKey || uri }, current);
-      if (mySeq === seq && spSoloistOwned) {
-        spSyncPending = false;
-        spPlaying = current() && result?.synced === true && result.uri === uri;
-      }
+      const result = await syncDesktop(owner, false);
+      if (result === false && spSoloist === owner && current()) retryPlayer(mySeq);
       return;
     }
 
@@ -982,6 +1041,7 @@
         return;
       }
       clearSpotifyFrame();
+      if (retryPlayer(mySeq)) return;
       mountSpotifyFallbackIframe(spotifyId);
     }
   }
@@ -1128,7 +1188,12 @@
     if (isAppleMusicReady() && failedAppleSegId !== activeSegId) {
       mkOwner = mySeq;
       const superseded = () => {
-        if (current()) return false;
+        if (current() && mkOwner === mySeq) {
+          if (capabilities.apple_music && mkInstance.isAuthorized) return false;
+          stopAppleMusic();
+          window.RadioPlayer.reselect();
+          return true;
+        }
         // The same MusicKit instance may already be playing a newer song.
         if (mkOwner === null || mkOwner === mySeq) stopAppleMusic();
         return true;
@@ -1187,14 +1252,16 @@
         const seg = lastSyncOnAir?.playing;
         if (seg?.id === activeSegId && seg.track?.apple_song === songId && fallbackVideo(seg.track)) {
           failedAppleSegId = seg.id;
+          if (retryPlayer(mySeq)) return;
           const drift = (performance.now() - lastSyncAt) / 1000 + lastSyncExtraDrift;
           window.RadioPlayer.sync(lastSyncOnAir, drift);
           return;
         }
+        if (retryPlayer(mySeq)) return;
       }
     }
     if (current()) {
-      if (mkOwner !== null) stopAppleMusic();
+      if (mkPlaying || mkOwner !== null) stopAppleMusic();
       mountAppleEmbedIframe(songId);
     }
   }
@@ -1313,7 +1380,7 @@
     }
     if (outputSilent()) {
       discardNextVoice();
-      if (activeSource === "spotify" || spPlaying || spSoloistOwned) {
+      if (activeSource === "spotify" || spPlaying || spSoloist) {
         stopSpotify();
       }
       if (embedStage && !embedStage.hidden) {
@@ -1325,7 +1392,7 @@
   function providerStalled() {
     // The selected URI, ownership of a desktop sync and confirmed playback
     // are different states. Leave an unobservable manual iframe alone.
-    if (activeSource === "spotify") return Boolean(spotifyRequest || spSoloistOwned) && !spPlaying && !spSyncPending;
+    if (activeSource === "spotify") return Boolean(spotifyRequest || spSoloist) && !spPlaying && !spSoloist?.pending;
     if (activeSource === "youtube") return !ytPlaying;
     if (activeSource === "apple_music") {
       return Boolean(mkInitPromise) || (mkOwner !== null && (!mkPlaying || mkInstance?.isPlaying === false));
@@ -1607,8 +1674,9 @@
     voiceClock = hasCtxClock ? { at, wall: performance.now() } : null;
   }
 
-  function playDirectAudio(url, clock, mySeq) {
-    if (!directAudio || (!TRACK_PATH_RE.test(url) && !MEDIA_PATH_RE.test(url))) return;
+  function playDirectAudio(url, clock, mySeq, hasBackup = false) {
+    const repeat = INTERVAL_PATH_RE.test(url);
+    if (!directAudio || (!TRACK_PATH_RE.test(url) && !MEDIA_PATH_RE.test(url) && !repeat)) return;
     stopVoice();
     stopYouTube();
     stopSpotify();
@@ -1618,7 +1686,26 @@
     const ctx = ensureAudioContext();
     applyVolume();
     directAudioActive = true;
+    function clearStartup() {
+      if (directStartup) window.clearTimeout(directStartup);
+      directStartup = null;
+    }
+    function failed() {
+      if (mySeq !== seq || !tuned) return;
+      clearStartup();
+      directAudioPlaying = false;
+      if (!retryPlayer(mySeq) && hearBtn) hearBtn.hidden = false;
+    }
+    if (hasBackup) directStartup = window.setTimeout(failed, PROVIDER_READY_MS);
+    directAudio.loop = repeat;
     directAudio.src = url;
+    if (repeat && Number.isFinite(clock.end)) {
+      intervalTimer = window.setTimeout(() => {
+        if (!tuned || mySeq !== seq) return;
+        stopDirectAudio();
+        if (onTrackEndedCb) onTrackEndedCb();
+      }, Math.max(0, Math.ceil((clock.end - clock.position()) * 1000)));
+    }
     const startPlay = async () => {
       if (directLoadedHandler === startPlay) directLoadedHandler = null;
       if (mySeq !== seq || !tuned) return;
@@ -1632,36 +1719,34 @@
           hearBtn.hidden = false;
         }
       }
-      if (!seekLive(directAudio, clock)) return;
+      if (!seekLive(directAudio, clock, repeat)) {
+        if (clock.position() < clock.end) retryPlayer(mySeq);
+        return;
+      }
       try {
         await directAudio.play();
-        if (mySeq === seq && tuned && !directAudio.paused && !directAudio.ended) {
-          // play() can be held for the entire time a tab was hidden.
-          if (!catchUpMedia(directAudio, clock)) stopDirectAudio();
-          else directAudioPlaying = true;
-        }
+        if (mySeq !== seq || !tuned) return;
+        clearStartup();
+        if (directAudio.paused || directAudio.ended) return;
+        // play() may have been held for the entire time the tab was hidden.
+        if (!catchUpMedia(directAudio, clock, repeat)) stopDirectAudio();
+        else directAudioPlaying = true;
       } catch (_) {
-        if (mySeq !== seq) return;
-        directAudioPlaying = false;
-        if (tuned && hearBtn) hearBtn.hidden = false;
+        failed();
       }
     };
     directAudio.onended = () => {
-      if (mySeq !== seq) return;
+      if (mySeq !== seq || !tuned) return;
       directAudioPlaying = false;
-      if (tuned && mySeq === seq && typeof onTrackEndedCb === "function") {
+      clearStartup();
+      // Catalog duration is rounded to whole seconds. Ordinary EOF refreshes
+      // the live timeline, a short or truncated rendition tries another route.
+      if (clock.position() + 1 < clock.end && retryPlayer(mySeq)) return;
+      if (typeof onTrackEndedCb === "function") {
         try { onTrackEndedCb(); } catch (_) {}
       }
     };
-    directAudio.onerror = () => {
-      if (mySeq !== seq) return;
-      directAudioPlaying = false;
-      if (mySeq === seq) {
-        activeSegId = null;
-        activeKind = null;
-        activeSource = null;
-      }
-    };
+    directAudio.onerror = failed;
     if (directAudio.readyState >= 1) {
       startPlay();
     } else {
@@ -1678,6 +1763,17 @@
     stopAppleMusic();
     stopEmbed();
     if (ytStage) ytStage.hidden = false;
+    // YouTube error and blocked events carry no load ID. Give consecutive
+    // songs distinct iframe owners so late events cannot fail the next song.
+    const loadKey = JSON.stringify([activeChannelId, activeSegId, videoId]);
+    if (ytPlayer && ytLoadSeq !== null && ytLoadKey !== loadKey) {
+      const old = ytPlayer;
+      ytPlayer = null;
+      ytLoadSeq = null;
+      ytInitPromise = null;
+      resetYouTubeMount(old);
+    }
+    ytPlaying = false;
     const p = await ensureYouTubePlayer();
     if (mySeq !== seq || !tuned || activeSource !== "youtube") return;
     const offset = clock.position();
@@ -1688,7 +1784,10 @@
     applyVolume();
     ytVideoId = videoId;
     ytPlaying = false;
+    ytLoadSeq = mySeq;
+    ytLoadKey = loadKey;
     p.loadVideoById({ videoId, startSeconds: Math.floor(offset) });
+    if (mySeq !== seq || !tuned) return;
     if (!muted && typeof p.unMute === "function") {
       p.unMute();
     }
@@ -1697,8 +1796,8 @@
     }
     if (ytBlockTimer) window.clearTimeout(ytBlockTimer);
     ytBlockTimer = window.setTimeout(() => {
-      if (mySeq === seq && tuned && activeSource === "youtube" && !ytPlaying && hearBtn) {
-        hearBtn.hidden = false;
+      if (mySeq === seq && tuned && activeSource === "youtube" && !ytPlaying) {
+        if (!retryPlayer(mySeq) && hearBtn) hearBtn.hidden = false;
       }
     }, 1800);
   }
@@ -1863,7 +1962,7 @@
     if (tuned) startMeterLoop();
     const tune = document.getElementById("tune");
     if (tune && tuned) {
-      tune.textContent = "Stop";
+      tune.textContent = listening?.tuneLabel(true) || "Stop";
       tune.classList.add("is-tuned");
     }
     const slider = document.getElementById("volume");
@@ -1889,7 +1988,7 @@
     returnFromCache = false;
     const tuneBtn = document.getElementById("tune");
     if (tuneBtn && !tuned) {
-      tuneBtn.textContent = "Tune In";
+      tuneBtn.textContent = listening?.tuneLabel(false) || "Tune In";
       tuneBtn.classList.remove("is-tuned");
     }
   });
@@ -1900,9 +1999,14 @@
     isTuned() {
       return tuned;
     },
-    stopSoloist,
     syncSoloist(channel) {
-      return sendSoloist("/spotify/sync", { channel, force: true }, () => !outputSilent());
+      if (!spSoloist || (channel && channel !== spSoloist.channel)) return Promise.resolve(false);
+      return syncDesktop(spSoloist, true);
+    },
+    reselect() {
+      if (!tuned || !listening?.slot(lastSyncOnAir)?.track || activeKind !== "track") return;
+      const drift = (performance.now() - lastSyncAt) / 1000 + lastSyncExtraDrift;
+      window.RadioPlayer.sync(lastSyncOnAir, drift);
     },
     setOnHandoff(fn) {
       onHandoffCb = typeof fn === "function" ? fn : null;
@@ -1924,6 +2028,10 @@
           spotify_soloist: Boolean(caps.spotify_soloist),
           local_channel: typeof caps.local_channel === "string" ? caps.local_channel : null,
         };
+        if (spSoloist && !canUseDesktop()) {
+          stopSpotify();
+          window.RadioPlayer.reselect();
+        }
       }
     },
     async connectAppleMusic() {
@@ -1932,7 +2040,10 @@
       const inst = await ensureMusicKitConfigured();
       await inst.authorize();
       const target = fallback?.appleSeq ?? mySeq;
-      if (target === seq && inst.isAuthorized) failedAppleSegId = null;
+      if (target === seq && inst.isAuthorized) {
+        if (failedAppleSegId === activeSegId && fallback?.appleSong) listening?.reset();
+        failedAppleSegId = null;
+      }
       resumeAuthorizedApple(target);
       return Boolean(inst.isAuthorized);
     },
@@ -1957,7 +2068,7 @@
       // Initialization promises may still be reused by the next live item.
       // A pending desktop sync owns a separate player. Let it settle, then
       // retry a confirmed failure only on the fresh station response.
-      const retryProvider = !spSoloistOwned && providerStalled();
+      const retryProvider = !spSoloist && providerStalled();
       // A tab may already have resumed Web Audio after a long freeze.
       // Compare elapsed clocks, independent of the speech catch-up rate.
       const missedAudio = voiceClock && audioCtx &&
@@ -2099,7 +2210,7 @@
         if (["waiting", "off_schedule"].includes(onAir?.state)) observation = stamp;
         return;
       }
-      const seg = onAir.playing || null;
+      const seg = listening?.slot(onAir) || onAir.playing || null;
       const buffered = updateVoiceBuffer(onAir, seg);
       const witnessed = Boolean(opts?.download || (previous && stamp && previous.channel === stamp.channel
         && (previous.id === seg?.id ? previous.witnessed : previous.now <= seg?.started_at)));
@@ -2118,7 +2229,7 @@
         restoredVoice = handoff ? null : (seg || stage)?.id ?? null;
         resumeProvider = false;
         if (directAudioPlaying && seg?.id === activeSegId
-            && !catchUpMedia(directAudio, playbackClock(seg))) stopDirectAudio();
+            && !catchUpMedia(directAudio, playbackClock(seg), directAudio.loop)) stopDirectAudio();
         if (vaultPlaying && stage?.id === activeStageVideoId
             && !catchUpMedia(vaultVideo, playbackClock(stage))) stopVaultVideo();
       }
@@ -2137,16 +2248,23 @@
         seg && (seg.kind === "voice" || seg.kind === "spot") && seg.audio_url
         && (VOICE_PATH_RE.test(seg.audio_url) || MEDIA_PATH_RE.test(seg.audio_url))
       );
-      const tr = seg && seg.kind === "track" ? seg.track : null;
+      const route = listening?.choose(seg, {
+        failedFallbackVideos,
+        apple: Boolean(capabilities.apple_music && mkInstance?.isAuthorized),
+        soloist: canUseDesktop(),
+      });
+      const tr = seg && seg.kind === "track" ? route?.track || seg.track : null;
+      listening?.render(seg);
       const segHasYouTube = Boolean(tr && tr.video && VIDEO_RE.test(tr.video));
-      const fallbackYt = fallbackVideo(tr);
+      const fallbackYt = route ? null : fallbackVideo(tr);
       const spId = tr ? extractSpotifyId(tr.spotify_id || tr.spotify_uri) : null;
       const apId = tr && typeof tr.apple_song === "string" && APPLE_SONG_RE.test(tr.apple_song) ? tr.apple_song : null;
       const scUrl = tr ? safeSoundCloudUrl(tr.soundcloud_url || tr.url) : null;
-      const directUrl = tr && typeof tr.audio_url === "string" && (TRACK_PATH_RE.test(tr.audio_url) || MEDIA_PATH_RE.test(tr.audio_url))
+      const directUrl = tr && typeof tr.audio_url === "string" && (TRACK_PATH_RE.test(tr.audio_url) || MEDIA_PATH_RE.test(tr.audio_url)
+          || (route?.substitute && INTERVAL_PATH_RE.test(tr.audio_url)))
         ? tr.audio_url
         : null;
-      const useSpotifyFallbackYt = Boolean(spId && !isHostSpotifyActive() && fallbackYt);
+      const useSpotifyFallbackYt = Boolean(spId && !canUseDesktop() && fallbackYt);
       const useAppleFallbackYt = Boolean(apId && fallbackYt
         && (!isAppleMusicReady() || failedAppleSegId === seg.id));
       const segHasAudio = Boolean(
@@ -2283,8 +2401,15 @@
         : stageYtKey ? `stage-yt:${stageYtKey}`
         : null;
 
-      if (!force && seg.id === activeSegId && stageYtKey === activeStageYtId && desiredDeckKey === activeDeckKey) return;
-
+      // MusicKit authorization can finish inside the first play request.
+      // The next poll then has a connected route for the song already playing.
+      const sameApplePlayer = route?.provider === "apple_music" && route.connected && mkOwner === seq;
+      if (!force && seg.id === activeSegId && stageYtKey === activeStageYtId
+          && desiredDeckKey === activeDeckKey && (activeRoute === (route?.key || null) || sameApplePlayer)) {
+        activeRoute = route?.key || null;
+        return;
+      }
+      activeRoute = route?.key || null;
       const panelHandoff = seg.is_panel === true && ["voice", "track", "spot"].includes(activeKind)
         && activeSegId !== null && seg.id !== activeSegId;
       seq += 1;
@@ -2316,11 +2441,17 @@
           if (mySeq === seq && !finishHandoff(continuousVoice)) clearOnError();
         });
       } else if (directUrl) {
-        activeSource = tr.source || "local";
-        playDirectAudio(directUrl, clock, mySeq);
+        activeSource = route?.substitute ? "station" : tr.source || "local";
+        playDirectAudio(directUrl, clock, mySeq, route?.hasNext);
       } else if (segHasYouTube) {
         activeSource = "youtube";
-        playYouTube(tr.video, clock, mySeq).catch(clearOnError);
+        if (route?.fallbackVideo) activeFallbackMeta = { segId: seg.id, videoId: tr.video, appleSong: route.appleSong };
+        playYouTube(tr.video, clock, mySeq).catch(() => {
+          if (!retryPlayer(mySeq)) clearOnError();
+        });
+        if (route?.appleSong && capabilities.apple_music && !mkInstance) {
+          ensureMusicKitConfigured().then(() => resumeAuthorizedApple(mySeq), () => {});
+        }
       } else if (useSpotifyFallbackYt || useAppleFallbackYt) {
         activeSource = "youtube";
         const appleSong = useAppleFallbackYt && !useSpotifyFallbackYt ? apId : null;
@@ -2331,7 +2462,7 @@
         }
       } else if (spId) {
         activeSource = "spotify";
-        playSpotify(spId, clock, mySeq, `seg:${seg.id}`);
+        playSpotify(spId, clock, mySeq, `seg:${seg.id}`, route?.primary !== false);
       } else if (apId) {
         activeSource = "apple_music";
         playAppleMusic(apId, clock, mySeq);

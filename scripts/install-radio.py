@@ -45,6 +45,7 @@ PACKAGE_FILES = (
     "hub.py",
     "human_bridge.py",
     "inputs.py",
+    "listening.py",
     "media_vault.py",
     "models.py",
     "patchbay_signal.py",
@@ -66,6 +67,7 @@ PACKAGE_FILES = (
     "site/dial.css",
     "site/app.js",
     "site/player.js",
+    "site/listening.js",
     "site/mark.svg",
 )
 

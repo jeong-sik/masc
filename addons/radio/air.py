@@ -35,7 +35,6 @@ from models import (
     NewsroomStatus,
     PlaybackMode,
     ReplyDecision,
-    RequestStatus,
     SegmentKind,
     SegmentStatus,
     ShiftStatus,
@@ -564,14 +563,14 @@ class AirEngine:
         reserved = self.scripts.reserved_tracks(channel, now)
         turn = self._host_turns.get(channel)
         if turn is not None and turn.preparing_track is not None:
-            reserved.add(turn.preparing_track)
+            reserved.update(self.scripts.recording_ids({turn.preparing_track}))
         return reserved
 
     def _buffer(self, channel: str) -> Standby:
         if channel not in self._standby:
             self._standby[channel] = Standby(
                 channel, self.store, self.config, self.voice, music_dir=self.local.music_dir, vault=self.vault,
-                reserved_tracks=self._standby_reserved,
+                reserved_tracks=self._standby_reserved, recording_ids=self.scripts.recording_ids,
             )
         return self._standby[channel]
 
@@ -1357,9 +1356,7 @@ class AirEngine:
         req_row = None
         if request_id is not None:
             req_id = token(request_id)
-            req_row = self.store.get_listener_request(req_id)
-            if req_row is None or req_row["channel"] != ch.id:
-                raise ValueError("Listener request not found on this channel")
+            req_row = self.store.check_listener_request(req_id, ch.id, track_id)
 
         if self.store.mode() == PlaybackMode.REHEARSAL:
             return {
@@ -1385,8 +1382,11 @@ class AirEngine:
                     mark_effect()
                 return result
 
-        if approval is None and track_id:
-            self.scripts.check_unreserved(ch.id, track_id, ts)
+        if approval is None:
+            if track_id:
+                self.scripts.check_unreserved(ch.id, track_id, ts)
+            if req_row:
+                self.scripts.check_request_available(ch.id, req_row["id"], ts)
         # Only the broadcast clock schedules lookups for committed segments.
         audio_key = f"speak:{ch.id}:{speaker}:{ts}:{os.urandom(6).hex()}"
         if self.dialogue_voice and effective_thread_id is not None:
@@ -1460,8 +1460,11 @@ class AirEngine:
                 if approval is not None:
                     self.scripts.commit(approval, voice_seg, track_seg, post_ts)
                 else:
-                    created_ask = self._announce(voice_seg, track is not None, clean_guest, clean_prompt,
-                                                 request_id, post_ts)
+                    created_ask = self._announce(voice_seg, clean_guest, clean_prompt, post_ts)
+                if req_row:
+                    if approval is None:
+                        self.scripts.check_request_available(ch_post.id, req_row["id"], post_ts)
+                    self.store.attach_listener_request(req_row["id"], track_seg or voice_seg)
                 self._reclaim_fill(ch_post.id, turn, post_ts)
         except BaseException:
             if audio_file:
@@ -1500,8 +1503,8 @@ class AirEngine:
                 status = SegmentStatus.FINISHED if current["ends_at"] <= now else SegmentStatus.SKIPPED
                 self.store.finish_segment(turn.fill_id, status, now)
 
-    def _announce(self, voice_seg: dict, voice_track: bool, clean_guest: str | None,
-                  clean_prompt: str | None, request_id: str | None, post_ts: float) -> dict | None:
+    def _announce(self, voice_seg: dict, clean_guest: str | None,
+                  clean_prompt: str | None, post_ts: float) -> dict | None:
         channel = voice_seg["channel"]
         speaker = voice_seg["speaker"]
         words = voice_seg["text"]
@@ -1533,14 +1536,6 @@ class AirEngine:
                     ),
                 },
                 dedup_key=f"ask:{created_ask['id']}",
-                now=post_ts,
-            )
-        if request_id:
-            self.store.update_listener_request(
-                request_id,
-                status=RequestStatus.PLAYED if voice_track else RequestStatus.REPLIED,
-                handled_by=speaker,
-                reply_segment_id=voice_seg["id"],
                 now=post_ts,
             )
         _, slot_s, _ = self.config.station.channel(channel).current_show(post_ts, self.config.station.tz())
@@ -1593,9 +1588,7 @@ class AirEngine:
         req_row = None
         if request_id is not None:
             req_id = token(request_id)
-            req_row = self.store.get_listener_request(req_id)
-            if req_row is None or req_row["channel"] != ch.id:
-                raise ValueError("Listener request not found on this channel")
+            req_row = self.store.check_listener_request(req_id, ch.id, track_id)
 
         mode = self.store.mode()
         if mode == PlaybackMode.REHEARSAL:
@@ -1606,6 +1599,8 @@ class AirEngine:
         speaker = actor or eff_host or st.default_host or "station"
         with self.store.transaction():
             self.check_queue(actor, ch.id, ts, queue_revision)
+            if req_row:
+                self.scripts.check_request_available(ch.id, req_row["id"], ts)
             if mark_effect is not None:
                 mark_effect()
             seg = self.store.enqueue_segment(
@@ -1621,13 +1616,9 @@ class AirEngine:
             _, slot_s, _ = ch.current_show(ts, st.tz())
             self.store.record_shift_break(ch.id, slot_s, ts)
             if req_row is not None:
-                self.store.update_listener_request(
-                    req_row["id"],
-                    status=RequestStatus.PLAYED,
-                    handled_by=speaker,
-                    reply_segment_id=seg["id"],
-                    now=ts,
-                )
+                self.store.attach_listener_request(req_row["id"], seg)
+        if mark_effect is not None:
+            mark_effect()
         self.record_host_response(ch.id, speaker, ts, slot_start=slot_s)
         self._pre_break_sent.pop(ch.id, None)
         self._host_silent_since.pop(ch.id, None)

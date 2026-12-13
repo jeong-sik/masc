@@ -282,18 +282,31 @@ class ScriptDesk:
         return {"scripts": items, "count": len(items),
                 "next_before": items[-1]["script_id"] if include_closed and len(items) == 50 else None}
 
+    def recording_ids(self, track_ids: set[str]) -> set[str]:
+        """Reserve only station-declared renditions with the same catalog duration."""
+        result = set(track_ids)
+        for group in self.air.config.station.recordings:
+            if track_ids.isdisjoint(group.tracks):
+                continue
+            durations = {tid: tr["seconds"] for tid in group.tracks if (tr := self.store.get_track(tid))}
+            selected = {seconds for tid, seconds in durations.items() if tid in track_ids}
+            result.update(tid for tid, seconds in durations.items() if seconds in selected)
+        return result
+
     def reserved_tracks(self, channel: str, now: float) -> set[str]:
         pending = self.db.execute(
             """SELECT s.channel, s.author, s.programme, v.copy_json FROM radio_scripts s
                JOIN radio_script_versions v USING(script_id,revision)
-               WHERE s.channel=? AND s.state IN (?,?)""", (channel, State.REVIEW, State.CHANGES),
+               LEFT JOIN segments track ON track.id=s.track_segment_id
+               WHERE s.channel=? AND (s.state IN (?,?) OR track.status=?)""",
+            (channel, State.REVIEW, State.CHANGES, SegmentStatus.QUEUED),
         )
         result = set()
         for row in pending:
             track = json.loads(row["copy_json"])["track_id"]
             if track and self._current(row, now):
                 result.add(track)
-        return result
+        return self.recording_ids(result)
 
     def _news_reservation(self, item_id: str):
         return self.db.execute(
@@ -343,15 +356,7 @@ class ScriptDesk:
                 self.check_newsroom_available(source["id"])
             if copy["request_id"]:
                 self._check_request(copy["request_id"])
-                reserved = self.db.execute(
-                    """SELECT 1 FROM radio_scripts s JOIN radio_script_versions v USING(script_id,revision)
-                       LEFT JOIN segments seg ON seg.id=COALESCE(s.track_segment_id,s.voice_segment_id)
-                       WHERE s.programme=? AND (s.state IN (?,?) OR seg.status=?)
-                       AND json_extract(v.copy_json, '$.request_id')=?""",
-                    (programme, State.REVIEW, State.CHANGES, SegmentStatus.QUEUED, copy["request_id"]),
-                ).fetchone()
-                if reserved:
-                    raise ValueError("A script is already handling that request")
+                self.check_request_available(channel, copy["request_id"], now)
             self.db.execute(
                 """INSERT INTO radio_scripts(script_id, channel, author, programme, context_json,
                    revision, state) VALUES(?, ?, ?, ?, ?, 1, ?)""",
@@ -439,7 +444,20 @@ class ScriptDesk:
 
     def check_unreserved(self, channel: str, track_id: str, now: float):
         if track_id in self.reserved_tracks(channel, now):
-            raise ValueError("This song has a pending introduction. Check radio_scripts and review or withdraw it first.")
+            raise ValueError("This song has a pending or queued introduction. Check radio_scripts before playing it.")
+
+    def check_request_available(self, channel: str, request_id: str, now: float):
+        # A rewrite holds the request before there is a segment to reserve.
+        rows = self.db.execute(
+            """SELECT s.channel, s.author, s.programme, v.copy_json FROM radio_scripts s
+               JOIN radio_script_versions v USING(script_id,revision)
+               LEFT JOIN segments seg ON seg.id=COALESCE(s.track_segment_id,s.voice_segment_id)
+               WHERE s.channel=? AND (s.state IN (?,?) OR seg.status=?)
+               AND json_extract(v.copy_json, '$.request_id')=?""",
+            (channel, State.REVIEW, State.CHANGES, SegmentStatus.QUEUED, request_id),
+        )
+        if any(self._current(row, now) for row in rows):
+            raise ValueError("A script is already handling that request")
 
     def _check_request(self, request_id: str):
         if not self._request_pending(request_id):
@@ -553,11 +571,14 @@ class ScriptDesk:
                             aired_segment_id=started["id"], now=now,
                         )
                 elif started and voice:
-                    self.air._announce(started, False, guest, copy["question"],
-                                       None if row["track_segment_id"] else request, now)
-                elif started and request:
-                    self.store.update_listener_request(request, status=RequestStatus.PLAYED,
-                                                       handled_by=row["author"], reply_segment_id=seg["id"], now=now)
+                    self.air._announce(started, guest, copy["question"], now)
+                # Earlier queues did not link the request until its segment started.
+                if (started and request and (not voice or not row["track_segment_id"])
+                        and self._request_pending(request)):
+                    self.store.update_listener_request(
+                        request, status=RequestStatus.REPLIED if voice else RequestStatus.PLAYED,
+                        handled_by=row["author"], reply_segment_id=seg["id"], now=now,
+                    )
                 return started
         return None
 

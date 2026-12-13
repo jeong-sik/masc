@@ -151,6 +151,25 @@ class PlayoutTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([s["id"] for s in self.store.queued_segments()],
                          [first["track_segment"]["id"], second["track_segment"]["id"]])
 
+    async def test_only_song_is_not_started_and_cut_short_before_its_intro(self):
+        await self.air.tick()
+        render = self.voice.synthesize
+
+        async def slow(*args, **kwargs):
+            self.now += 15
+            await self.air.tick()
+            self.now += 3
+            return await render(*args, **kwargs)
+
+        self.voice.synthesize = slow
+        with patch.object(self.store, "list_tracks", return_value=[self.store.get_track(self.first)]):
+            pair = await self.air.speak(actor="host-a", text="첫 곡은 {song}.", consent=True, track_id=self.first)
+        self.assertEqual(self.store.current_segment()["id"], pair["voice_segment"]["id"])
+        self.assertFalse(self.store.playlist("main"))
+        self.now += 6
+        await self.air.tick()
+        self.assertEqual([s["id"] for s in self.store.playlist("main")], [pair["track_segment"]["id"]])
+
     async def test_failed_render_commit_keeps_auto_dj_on_air(self):
         await self.air.tick()
         render = self.voice.synthesize

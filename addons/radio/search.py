@@ -185,7 +185,8 @@ class TrackSearcher:
         self._discover_cache: dict[str, tuple[float, list[dict]]] = {}
         self._spotify_token: tuple[str, float] | None = None
         self._spotify_cooldown_until: float = 0.0
-        self._spotify_stamp_seen: tuple[int, int] | None = None
+        self._spotify_stamp_seen: tuple[int, ...] | None = None
+        self._spotify_gen: int = 0
         self._spotify_lock = threading.Lock()
 
     def _prune_cache(self, cache: dict[str, tuple[float, list[dict]]], ttl: float, now: float):
@@ -417,12 +418,12 @@ class TrackSearcher:
                 pass
         return meta
 
-    def _spotify_stamp(self) -> tuple[int, int] | None:
+    def _spotify_stamp(self) -> tuple[int, ...] | None:
         if self.spotify_toml is None:
             return None
         try:
             st = self.spotify_toml.lstat()
-            return (st.st_mtime_ns, st.st_size)
+            return (st.st_ino, st.st_mode, st.st_uid, st.st_nlink, st.st_mtime_ns, st.st_ctime_ns, st.st_size)
         except OSError:
             return None
 
@@ -430,14 +431,9 @@ class TrackSearcher:
         if self.spotify_toml is None:
             return None
         try:
-            self.spotify_toml.lstat()
+            return load_spotify_toml(self.spotify_toml)
         except FileNotFoundError:
             return None
-        except OSError as exc:
-            LOG.warning("Could not read spotify.toml safely: %s", type(exc).__name__)
-            return None
-        try:
-            return load_spotify_toml(self.spotify_toml)
         except (OSError, ValueError) as exc:
             LOG.warning("Could not read spotify.toml safely: %s", type(exc).__name__)
             return None
@@ -447,16 +443,18 @@ class TrackSearcher:
 
     def invalidate_spotify_token(self) -> None:
         with self._spotify_lock:
+            self._spotify_gen += 1
             self._spotify_token = None
             self._spotify_cooldown_until = 0.0
             self._spotify_stamp_seen = None
 
     def _spotify_access_token_sync(self) -> str | None:
         now = time.time()
-        stamp = self._spotify_stamp()
         with self._spotify_lock:
+            stamp = self._spotify_stamp()
             if stamp != self._spotify_stamp_seen:
                 self._spotify_stamp_seen = stamp
+                self._spotify_gen += 1
                 self._spotify_token = None
                 self._spotify_cooldown_until = 0.0
             if stamp is None:
@@ -465,10 +463,11 @@ class TrackSearcher:
                 return self._spotify_token[0]
             if now < self._spotify_cooldown_until:
                 return None
+            gen = self._spotify_gen
         creds = self._load_spotify_credentials()
         if creds is None:
             with self._spotify_lock:
-                if self._spotify_stamp_seen == stamp:
+                if self._spotify_gen == gen and self._spotify_token is None:
                     self._spotify_cooldown_until = now + 60.0
             return None
         cid, sec = creds
@@ -487,30 +486,33 @@ class TrackSearcher:
             with _NO_REDIRECT_OPENER.open(req, timeout=6.0) as resp:
                 if getattr(resp, "status", 200) != 200:
                     with self._spotify_lock:
-                        if self._spotify_stamp_seen == stamp:
+                        if self._spotify_gen == gen and self._spotify_token is None:
                             self._spotify_cooldown_until = now + 60.0
                     return None
                 raw = resp.read(65536)
                 parsed = json.loads(raw.decode("utf-8", errors="replace"))
         except (OSError, urllib.error.URLError, json.JSONDecodeError, ValueError):
             with self._spotify_lock:
-                if self._spotify_stamp_seen == stamp:
+                if self._spotify_gen == gen and self._spotify_token is None:
                     self._spotify_cooldown_until = now + 60.0
             return None
         tok = parsed.get("access_token") if isinstance(parsed, dict) else None
         exp = parsed.get("expires_in", 3600) if isinstance(parsed, dict) else 3600
         if not isinstance(tok, str) or not tok:
             with self._spotify_lock:
-                if self._spotify_stamp_seen == stamp:
+                if self._spotify_gen == gen and self._spotify_token is None:
                     self._spotify_cooldown_until = now + 60.0
             return None
         if type(exp) not in (int, float) or not math.isfinite(exp):
             exp = 3600
         ttl = max(60.0, min(float(exp) - 30.0, 3500.0))
         with self._spotify_lock:
-            if self._spotify_stamp_seen == stamp:
+            if self._spotify_gen == gen:
                 self._spotify_token = (tok, now + ttl)
-        return tok
+                return tok
+            if self._spotify_token is not None and now < self._spotify_token[1]:
+                return self._spotify_token[0]
+        return None
 
     def _search_spotify_api_sync(self, query: str, limit: int, country: str = "US") -> list[dict]:
         tok = self._spotify_access_token_sync()

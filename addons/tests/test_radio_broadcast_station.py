@@ -1436,6 +1436,8 @@ vm.runInNewContext(APP_JS, sandbox);
             '[spotify]\nclient_id = "cid1"\nclient_secret = "sec1"\nextra = "nope"\n',
             '[other]\nclient_id = "cid1"\nclient_secret = "sec1"\n',
             '[spotify]\nclient_id = "cid 1"\nclient_secret = "sec1"\n',
+            '[spotify]\nclient_id = " cid1"\nclient_secret = "sec1"\n',
+            '[spotify]\nclient_id = "cid:1"\nclient_secret = "sec1"\n',
             '[spotify]\nclient_id = ""\nclient_secret = "sec1"\n',
         ):
             sp_path.write_text(bad_toml, encoding="utf-8")
@@ -1443,7 +1445,20 @@ vm.runInNewContext(APP_JS, sandbox);
             with self.assertRaises(ValueError):
                 load_spotify_toml(sp_path)
 
-        # 3. Hot-reload on mtime/size change invalidates cached token and cooldown automatically
+        # Malformed TOML and swapped secret-as-key never leak secrets via str(exc) or __cause__
+        secret_canary = "SUPER_SECRET_CANARY_987654321"
+        for leaky_toml in (
+            f'[spotify]\nclient_id = "cid1"\n{secret_canary} = "oops"\n',
+            f'[spotify]\nclient_id = "{secret_canary}\n',
+        ):
+            sp_path.write_text(leaky_toml, encoding="utf-8")
+            os.chmod(sp_path, 0o600)
+            with self.assertRaises(ValueError) as ctx:
+                load_spotify_toml(sp_path)
+            self.assertIsNone(ctx.exception.__cause__)
+            self.assertNotIn(secret_canary, str(ctx.exception))
+
+        # 3. Hot-reload on mtime/size/mode changes invalidates cached token & cooldown automatically
         sp_path.write_text('[spotify]\nclient_id = "cid-a"\nclient_secret = "sec-a"\n', encoding="utf-8")
         os.chmod(sp_path, 0o600)
 
@@ -1468,14 +1483,39 @@ vm.runInNewContext(APP_JS, sandbox);
             self.assertEqual(sp_search._spotify_access_token_sync(), "tok-1")
             self.assertEqual(calls["n"], 1)
 
-            # Simulate cooldown active, then update spotify.toml with new credentials (different size/mtime)
-            sp_search._spotify_cooldown_until = 9e12
-            sp_path.write_text('[spotify]\nclient_id = "cid-rotated"\nclient_secret = "sec-rotated"\n', encoding="utf-8")
+            # Loosening permissions (600 -> 644) immediately revokes cached token; fixing (644 -> 600) clears cooldown
+            os.chmod(sp_path, 0o644)
+            self.assertIsNone(sp_search._spotify_access_token_sync())
+            self.assertGreater(sp_search._spotify_cooldown_until, 0.0)
             os.chmod(sp_path, 0o600)
             self.assertEqual(sp_search._spotify_access_token_sync(), "tok-2")
             self.assertEqual(calls["n"], 2)
 
-        # 4. Operator radio_configure status/reload exposes spotify_web_api boolean & fails closed on bad spotify.toml
+            # Simulate cooldown active, then update spotify.toml with new credentials (different size/mtime)
+            sp_search._spotify_cooldown_until = 9e12
+            sp_path.write_text('[spotify]\nclient_id = "cid-rotated"\nclient_secret = "sec-rotated"\n', encoding="utf-8")
+            os.chmod(sp_path, 0o600)
+            self.assertEqual(sp_search._spotify_access_token_sync(), "tok-3")
+            self.assertEqual(calls["n"], 3)
+
+            # In-flight invalidate_spotify_token() prevents caching/returning stale token or arming cooldown
+            sp_search.invalidate_spotify_token()
+            def _open_with_midflight_invalidation(_req, timeout=6.0):
+                sp_search.invalidate_spotify_token()
+                return _TokResp("stale-tok")
+            with patch.object(search_mod._NO_REDIRECT_OPENER, "open", side_effect=_open_with_midflight_invalidation):
+                self.assertIsNone(sp_search._spotify_access_token_sync())
+                self.assertIsNone(sp_search._spotify_token)
+                self.assertEqual(sp_search._spotify_cooldown_until, 0.0)
+
+            def _open_error_with_midflight_invalidation(_req, timeout=6.0):
+                sp_search.invalidate_spotify_token()
+                raise OSError("transient network error")
+            with patch.object(search_mod._NO_REDIRECT_OPENER, "open", side_effect=_open_error_with_midflight_invalidation):
+                self.assertIsNone(sp_search._spotify_access_token_sync())
+                self.assertEqual(sp_search._spotify_cooldown_until, 0.0)
+
+        # 4. Operator radio_configure status/reload exposes spotify_web_api boolean & fails closed on bad/symlink spotify.toml
         w = RadioWorker(self.store, self.config, sp_search, self.air, hub=self.hub)
         st_res = await w.call("lane_operator", {"tool": "radio_configure", "arguments": {"action": "status"}})
         self.assertEqual(st_res["structuredContent"]["status"], "confirmed")
@@ -1493,6 +1533,28 @@ vm.runInNewContext(APP_JS, sandbox);
             self.assertEqual(rel_bad["structuredContent"]["status"], "failed_before_effect")
         finally:
             os.chmod(sp_path, 0o600)
+
+        # Malformed TOML / swapped secret key fails closed without leaking secret in MCP response
+        sp_path.write_text(f'[spotify]\nclient_id = "cid"\n{secret_canary} = "oops"\n', encoding="utf-8")
+        os.chmod(sp_path, 0o600)
+        rel_leaky = await w.call("lane_operator", {"tool": "radio_configure", "arguments": {"action": "reload"}})
+        self.assertEqual(rel_leaky["structuredContent"]["status"], "failed_before_effect")
+        self.assertNotIn(secret_canary, json.dumps(rel_leaky))
+
+        # Valid symlink and broken symlink fail reload with failed_before_effect (not outcome_unknown)
+        real_sp = self.root / "real-spotify.toml"
+        real_sp.write_text('[spotify]\nclient_id = "cid-real"\nclient_secret = "sec-real"\n', encoding="utf-8")
+        os.chmod(real_sp, 0o600)
+        sp_path.unlink()
+        sp_path.symlink_to(real_sp)
+        try:
+            rel_sym = await w.call("lane_operator", {"tool": "radio_configure", "arguments": {"action": "reload"}})
+            self.assertEqual(rel_sym["structuredContent"]["status"], "failed_before_effect")
+            real_sp.unlink()
+            rel_broken = await w.call("lane_operator", {"tool": "radio_configure", "arguments": {"action": "reload"}})
+            self.assertEqual(rel_broken["structuredContent"]["status"], "failed_before_effect")
+        finally:
+            sp_path.unlink(missing_ok=True)
 
     async def test_panelist_human_reply_with_empty_wired_outputs(self):
         """CR P2: installed/empty wired_outputs must route panelist HUMAN_REPLY to panel-<guest>, not mic-<guest>."""

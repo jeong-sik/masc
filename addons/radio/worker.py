@@ -353,8 +353,8 @@ TOOL_SPECS = {
         }, ("action",)),
     ),
     "radio_configure": (
-        "Operator-only tool: inspect status, reload external station.toml/spots.json, open/close pop-up channels, "
-        "or set/clear per-channel multi-slot timetables.",
+        "Operator-only tool: inspect status, reload external station.toml/spots.json/spotify.toml, "
+        "open/close pop-up channels, or set/clear per-channel multi-slot timetables.",
         closed({
             "action": {
                 "type": "string",
@@ -1228,7 +1228,7 @@ class RadioWorker:
                 ],
                 "spots": len(self.config.spots),
                 "tracks": self.store.count_tracks(),
-                "spotify_web_api": self.search.has_spotify_credentials(),
+                "spotify_web_api": await asyncio.to_thread(self.search.has_spotify_credentials),
             }
         if action == "reload":
             # Pre-read optional seed library and validate optional spotify.toml outside event loop before mutating live config
@@ -1237,14 +1237,7 @@ class RadioWorker:
                 seed_bytes = await asyncio.to_thread(
                     read_private_file, self.config.seed_library_path, max_bytes=MAX_SEED_BYTES, secret=False
                 )
-            if self.search.spotify_toml is not None:
-                try:
-                    self.search.spotify_toml.lstat()
-                    sp_present = True
-                except FileNotFoundError:
-                    sp_present = False
-                if sp_present:
-                    await asyncio.to_thread(load_spotify_toml, self.search.spotify_toml)
+            sp_ready = await asyncio.to_thread(_validate_optional_spotify_toml, self.search.spotify_toml)
             info = self.config.reload_strict()
             mark_effect()
             self.search.invalidate_spotify_token()
@@ -1255,7 +1248,7 @@ class RadioWorker:
                 **info,
                 "seeded_tracks": seeded,
                 "local_tracks": local_scanned,
-                "spotify_web_api": self.search.has_spotify_credentials(),
+                "spotify_web_api": sp_ready,
             }
 
         if action == "open_channel":
@@ -1845,6 +1838,18 @@ async def signal_loop(store: RadioStore, workspace: Path | None, port: int | Non
         store.unregister_signal_listener(wake_event.set)
 
 
+def _validate_optional_spotify_toml(path: Path | None) -> bool:
+    if path is None:
+        return False
+    try:
+        load_spotify_toml(path)
+        return True
+    except FileNotFoundError:
+        return False
+    except OSError as exc:
+        raise ValueError(f"spotify.toml cannot be read safely: {exc.strerror or type(exc).__name__}") from None
+
+
 async def serve(args):
     version, wired_outputs = _load_wired_outputs(HERE / "lane.toml")
     workspace = workspace_root(args.base_path) if args.base_path else None
@@ -1988,7 +1993,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--base-path", type=Path)
     parser.add_argument("--masc-port", type=int)
     parser.add_argument("--installation", default=NAME)
-    parser.add_argument("--data-dir", type=Path, help="External station config dir (station.toml, voices.json, spots.json, library.json)")
+    parser.add_argument("--data-dir", type=Path, help="External station config dir (station.toml, voices.json, spots.json, library.json, spotify.toml)")
     parser.add_argument("--music-dir", type=Path, help="Optional local audio files folder")
     parser.add_argument("--media-dir", type=Path, help="Optional local images/video/audio folder allowed for Keeper vault registration")
     parser.add_argument("--mode", choices=("live", "rehearsal", "off"), default=None)

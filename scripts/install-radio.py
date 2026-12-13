@@ -461,15 +461,24 @@ def install_radio(args) -> dict:
     sp_toml_raw = getattr(args, "spotify_toml", None)
     spotify_toml = None
     if sp_toml_raw:
-        spotify_toml = _validate_regular_no_symlink(
-            sp_toml_raw, "spotify-toml", secret=True, max_bytes=8192
-        )
-        load_spotify_toml(Path(spotify_toml))
+        sp_path = Path(sp_toml_raw)
+        if sp_path.is_symlink():
+            raise ValueError("spotify-toml must not be a symlink")
+        try:
+            load_spotify_toml(sp_path)
+        except OSError as exc:
+            raise ValueError(f"spotify-toml cannot be read safely: {exc.strerror or type(exc).__name__}") from None
+        spotify_toml = sp_path.resolve(strict=True)
     elif data_dir is not None:
         auto_sp = data_dir / "spotify.toml"
-        if auto_sp.exists() or auto_sp.is_symlink():
-            _validate_regular_no_symlink(auto_sp, "spotify.toml", secret=True, max_bytes=8192)
+        if auto_sp.is_symlink():
+            raise ValueError("spotify.toml must not be a symlink")
+        try:
             load_spotify_toml(auto_sp)
+        except FileNotFoundError:
+            pass
+        except OSError as exc:
+            raise ValueError(f"spotify.toml cannot be read safely: {exc.strerror or type(exc).__name__}") from None
     soloist_raw = getattr(args, "spotify_soloist", None)
     spotify_soloist = _validate_soloist_dir(soloist_raw) if soloist_raw else None
     image_gen_raw = getattr(args, "image_gen", None)
@@ -599,7 +608,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--masc-port", type=int, required=True, help="Local MASC server port")
     parser.add_argument("--installation", default="radio", help="Lane Add-on installation slug")
     parser.add_argument("--config-dir", type=Path, help="Override MASC config dir (default <base>/.masc/config)")
-    parser.add_argument("--data-dir", type=Path, help="External station config dir (station.toml, voices.json, spots.json)")
+    parser.add_argument("--data-dir", type=Path, help="External station config dir (station.toml, voices.json, spots.json, spotify.toml)")
     parser.add_argument("--music-dir", type=Path, help="Optional local audio files directory")
     parser.add_argument("--media-dir", type=Path, help="Optional local images/video/audio directory allowed for Keeper vault registration")
     parser.add_argument("--python", type=str, help="Python executable for the radio worker (e.g. venv with aiohttp)")

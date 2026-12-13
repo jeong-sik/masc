@@ -1108,24 +1108,25 @@ def load_spotify_toml(path: Path) -> tuple[str, str]:
     raw_bytes = read_private_file(path, max_bytes=8192, secret=True)
     try:
         raw = tomllib.loads(raw_bytes.decode("utf-8"))
-    except (UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
-        raise ValueError(f"Invalid spotify.toml: {exc}") from exc
-    _strict_keys(raw, {"spotify"}, "spotify.toml")
+    except (UnicodeDecodeError, tomllib.TOMLDecodeError):
+        raise ValueError("Invalid spotify.toml: expected valid UTF-8 TOML") from None
+    if set(raw) != {"spotify"}:
+        raise ValueError("spotify.toml must contain only a [spotify] table")
     sp = raw.get("spotify")
     if not isinstance(sp, dict):
         raise ValueError("[spotify] must be a table in spotify.toml")
-    _strict_keys(sp, {"client_id", "client_secret"}, "[spotify]")
+    if set(sp) != {"client_id", "client_secret"}:
+        raise ValueError("[spotify] must contain only client_id and client_secret")
     cid = sp.get("client_id")
     sec = sp.get("client_secret")
     if not isinstance(cid, str) or not isinstance(sec, str):
         raise ValueError("spotify.client_id and spotify.client_secret must be strings")
-    cid = cid.strip()
-    sec = sec.strip()
     if (
         not cid
         or not sec
         or len(cid) > 256
         or len(sec) > 256
+        or ":" in cid
         or any(c.isspace() or unicodedata.category(c).startswith("C") for c in cid + sec)
     ):
         raise ValueError("spotify.client_id and spotify.client_secret must be non-empty single tokens")

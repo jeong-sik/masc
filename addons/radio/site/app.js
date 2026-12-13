@@ -6,6 +6,7 @@
   const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
   const MEDIA_PATH_RE = /^\/media\/[0-9a-f]{64}$/;
   const PLAYLIST_PAGE_SIZE = 20;
+  const SCRIPT_PAGE_SIZE = 20;
   const ON_AIR_FAIL_STOP_THRESHOLD = 2;
 
   const params = new URLSearchParams(window.location.search);
@@ -15,6 +16,7 @@
   let onAirSeq = 0;
   let stationSeq = 0;
   let playlistSeq = 0;
+  let scriptSeq = 0;
   let discoverSeq = 0;
   let activeAbort = null;
   let onAirAbort = null;
@@ -23,9 +25,13 @@
   let currentSlotStart = null;
   let lastOnAir = null;
   let lastOnAirReceivedAt = 0;
+  let lastPlayingSegId = null;
   let lastShowsKey = "";
   let playlistItems = [];
   let playlistNextBefore = null;
+  let scriptItems = [];
+  let scriptNextBefore = null;
+  let scriptFilter = "all";
   let discoverTimer = null;
   let handoverTimer = null;
 
@@ -114,6 +120,7 @@
     onAirSeq += 1;
     stationSeq += 1;
     playlistSeq += 1;
+    scriptSeq += 1;
     onAirFailures = 0;
     for (const ctrl of [activeAbort, onAirAbort, stationAbort]) {
       if (ctrl) {
@@ -129,9 +136,12 @@
     activeAbort = new AbortController();
     syncUrlChannel(chId);
     lastOnAir = null;
+    lastPlayingSegId = null;
     currentSlotStart = null;
     playlistItems = [];
     playlistNextBefore = null;
+    scriptItems = [];
+    scriptNextBefore = null;
     lastShowsKey = "";
     if (window.RadioPlayer) window.RadioPlayer.stop();
     stopSpotifyIfEnabled(prevChannel);
@@ -298,6 +308,93 @@
       }
     }
     if (moreBtn) moreBtn.hidden = !playlistNextBefore;
+  }
+
+  function renderScripts(items, append) {
+    const list = $("script-log");
+    const moreBtn = $("scripts-more");
+    if (!list) return;
+    if (append) {
+      const existingIds = new Set(scriptItems.map((x) => x.id));
+      for (const item of items) {
+        if (!existingIds.has(item.id)) scriptItems.push(item);
+      }
+    } else if (scriptItems.length > 0) {
+      const known = new Set(items.map((x) => x.id));
+      const tail = scriptItems.filter((x) => !known.has(x.id));
+      scriptItems = [...items, ...tail];
+    } else {
+      scriptItems = [...items];
+    }
+
+    const liveId = (lastOnAir && lastOnAir.state === "live" && lastOnAir.playing)
+      ? lastOnAir.playing.id
+      : null;
+
+    list.textContent = "";
+    if (!scriptItems.length) {
+      const li = document.createElement("li");
+      li.className = "muted script-empty";
+      li.textContent = scriptFilter === "spot"
+        ? "No CM or station spots aired on this channel yet"
+        : (scriptFilter === "voice"
+          ? "No DJ or panel scripts on this channel yet"
+          : "No broadcast scripts recorded on this channel yet");
+      list.appendChild(li);
+    } else {
+      for (const item of scriptItems) {
+        const li = document.createElement("li");
+        const isSpot = item.kind === "spot";
+        const isPanel = !isSpot && Boolean(item.is_panel);
+        const isLive = Boolean(liveId && item.id === liveId);
+        li.className = "script-entry"
+          + (isSpot ? " is-spot" : (isPanel ? " is-panel" : " is-host"))
+          + (isLive ? " is-live" : "");
+
+        const meta = document.createElement("div");
+        meta.className = "script-meta";
+
+        const badge = document.createElement("span");
+        badge.className = "script-badge";
+        badge.textContent = isSpot ? "CM / SPOT" : (isPanel ? "PANEL" : "DJ");
+        meta.appendChild(badge);
+
+        const speaker = document.createElement("span");
+        speaker.className = "script-speaker";
+        speaker.textContent = item.speaker || (isSpot ? "Station" : "Host");
+        meta.appendChild(speaker);
+
+        if (isSpot && item.title && item.title !== item.speaker) {
+          const titleEl = document.createElement("span");
+          titleEl.className = "script-title";
+          titleEl.textContent = `· ${item.title}`;
+          meta.appendChild(titleEl);
+        }
+
+        if (isLive) {
+          const liveTag = document.createElement("span");
+          liveTag.className = "script-live-tag";
+          liveTag.textContent = "ON AIR";
+          meta.appendChild(liveTag);
+        }
+
+        const timeEl = document.createElement("time");
+        timeEl.className = "script-time";
+        timeEl.textContent = item.started_at
+          ? new Date(item.started_at * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+          : "";
+        meta.appendChild(timeEl);
+
+        const body = document.createElement("p");
+        body.className = "script-body";
+        body.textContent = item.text || "";
+
+        li.appendChild(meta);
+        li.appendChild(body);
+        list.appendChild(li);
+      }
+    }
+    if (moreBtn) moreBtn.hidden = !scriptNextBefore;
   }
 
   function updateProgress() {
@@ -595,6 +692,23 @@
     if (window.RadioPlayer) {
       window.RadioPlayer.sync(data, 0, forceResync ? { force: true } : undefined);
     }
+    const nextSegId = (data.state === "live" && data.playing && data.playing.id) ? data.playing.id : null;
+    if (nextSegId !== lastPlayingSegId) {
+      const hadPrev = lastPlayingSegId !== null;
+      lastPlayingSegId = nextSegId;
+      if (hadPrev) {
+        if (data.playing && (data.playing.kind === "voice" || data.playing.kind === "spot")) {
+          refreshScripts(null);
+        } else if (data.playing && data.playing.kind === "track") {
+          refreshPlaylist(null);
+          refreshScripts(null);
+        } else if (scriptItems.length) {
+          renderScripts(scriptItems, false);
+        }
+      } else if (scriptItems.length) {
+        renderScripts(scriptItems, false);
+      }
+    }
   }
 
   async function refreshStation() {
@@ -713,9 +827,33 @@
     } catch (_) {}
   }
 
+  async function refreshScripts(before) {
+    const mySeq = channelSeq;
+    const myFilter = scriptFilter;
+    const myScriptSeq = before ? scriptSeq : (scriptSeq += 1);
+    const sig = activeAbort ? activeAbort.signal : undefined;
+    try {
+      const q = new URLSearchParams();
+      if (activeChannel) q.set("ch", activeChannel);
+      q.set("limit", String(SCRIPT_PAGE_SIZE));
+      if (myFilter && myFilter !== "all") q.set("kind", myFilter);
+      if (before) q.set("before", String(before));
+      const data = await fetchJson(`/scripts?${q.toString()}`, sig);
+      if (mySeq !== channelSeq || myFilter !== scriptFilter || (!before && myScriptSeq !== scriptSeq)) return;
+      const hasMore = Array.isArray(data.items) && data.items.length >= SCRIPT_PAGE_SIZE && Boolean(data.next_before);
+      if (before) {
+        scriptNextBefore = hasMore ? data.next_before : null;
+        renderScripts(data.items, true);
+      } else {
+        if (!scriptItems.length) scriptNextBefore = hasMore ? data.next_before : null;
+        renderScripts(data.items, false);
+      }
+    } catch (_) {}
+  }
+
   async function refreshAll() {
     await refreshStation();
-    await Promise.all([refreshOnAir(), refreshPlaylist(null)]);
+    await Promise.all([refreshOnAir(), refreshPlaylist(null), refreshScripts(null)]);
   }
 
   // Live YouTube t= offset computed at click time
@@ -912,6 +1050,30 @@
     if (playlistNextBefore) refreshPlaylist(playlistNextBefore);
   });
 
+  const scriptsMoreBtn = $("scripts-more");
+  if (scriptsMoreBtn) {
+    scriptsMoreBtn.addEventListener("click", () => {
+      if (scriptNextBefore) refreshScripts(scriptNextBefore);
+    });
+  }
+
+  document.querySelectorAll("[data-script-filter]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const nextFilter = btn.getAttribute("data-script-filter") || "all";
+      if (nextFilter === scriptFilter) return;
+      scriptFilter = nextFilter;
+      scriptSeq += 1;
+      scriptItems = [];
+      scriptNextBefore = null;
+      document.querySelectorAll("[data-script-filter]").forEach((b) => {
+        const active = (b.getAttribute("data-script-filter") || "all") === scriptFilter;
+        b.classList.toggle("is-selected", active);
+        b.setAttribute("aria-pressed", active ? "true" : "false");
+      });
+      refreshScripts(null);
+    });
+  });
+
   activeAbort = new AbortController();
   if (window.RadioPlayer && typeof window.RadioPlayer.setOnTrackEnded === "function") {
     window.RadioPlayer.setOnTrackEnded(() => refreshOnAir());
@@ -921,6 +1083,7 @@
   window.setInterval(() => {
     refreshStation();
     refreshPlaylist(null);
+    refreshScripts(null);
   }, 30000);
   window.setInterval(updateProgress, 1000);
 })();

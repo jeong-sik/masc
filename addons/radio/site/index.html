@@ -26,6 +26,7 @@
     <nav id="channels" class="channel-bar" aria-label="Broadcast channels"></nav>
 
     <main class="grid">
+      <div class="main-col">
       <section class="card deck" aria-label="On air deck">
         <div class="show-head">
           <div>
@@ -107,6 +108,20 @@
           <ul id="up-next"></ul>
         </div>
       </section>
+
+      <section class="card script-card" aria-label="Broadcast script history">
+        <div class="script-head">
+          <h3>Script History</h3>
+          <div class="script-filters" role="group" aria-label="Filter script history">
+            <button type="button" class="chip is-selected" data-script-filter="all" aria-pressed="true">All</button>
+            <button type="button" class="chip" data-script-filter="voice" aria-pressed="false">DJ &amp; Panel</button>
+            <button type="button" class="chip" data-script-filter="spot" aria-pressed="false">CM &amp; Spots</button>
+          </div>
+        </div>
+        <ol id="script-log" class="script-log"></ol>
+        <button type="button" id="scripts-more" class="btn-secondary full" hidden>Load Older Scripts</button>
+      </section>
+      </div>
 
       <aside class="sidebar">
         <section class="card">

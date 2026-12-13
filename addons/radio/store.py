@@ -826,6 +826,39 @@ class RadioStore:
             ).fetchall()
         return [self._row_to_segment(r) for r in rows]
 
+    def script_history(
+        self,
+        channel: str = "main",
+        *,
+        limit: int = 30,
+        before: float | None = None,
+        kind: str | None = None,
+    ) -> list[dict]:
+        """Return chronological (newest-first) broadcast script history for voice & spot segments."""
+        cid = slug(channel, "channel")
+        lim = max(1, min(int(limit), 100))
+        if kind == SegmentKind.VOICE.value:
+            kinds = (SegmentKind.VOICE.value,)
+        elif kind == SegmentKind.SPOT.value:
+            kinds = (SegmentKind.SPOT.value,)
+        else:
+            kinds = (SegmentKind.VOICE.value, SegmentKind.SPOT.value)
+        placeholders = ",".join("?" for _ in kinds)
+        params: list[object] = [cid, *kinds]
+        where = (
+            f"channel = ? AND kind IN ({placeholders}) "
+            "AND started_at IS NOT NULL AND TRIM(COALESCE(text, '')) != ''"
+        )
+        if before is not None:
+            where += " AND started_at < ?"
+            params.append(float(before))
+        params.append(lim)
+        rows = self.db.execute(
+            f"SELECT * FROM segments WHERE {where} ORDER BY started_at DESC, id DESC LIMIT ?",
+            params,
+        ).fetchall()
+        return [self._row_to_segment(r) for r in rows]
+
     def recent_segments(self, channel: str = "main", limit: int = 10) -> list[dict]:
         cid = slug(channel, "channel")
         rows = self.db.execute(

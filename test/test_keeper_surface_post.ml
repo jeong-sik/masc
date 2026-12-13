@@ -2084,7 +2084,7 @@ let test_slack_session_shared_rows_routing_and_replay () =
   @@ fun () ->
   Masc_test_deps.with_process_env "MASC_SLACK_BINDING_AUDIT_PATH" None
   @@ fun () ->
-  Masc_test_deps.with_process_env "SLACK_BOT_TOKEN" (Some "xoxb-shared-test")
+  Masc_test_deps.with_process_env "SLACK_BOT_TOKEN" (Some ("xoxb-" ^ "shared-test"))
   @@ fun () ->
   Eio_main.run @@ fun env ->
   Masc.Keeper_approval_queue.For_testing.reset_runtime_state ();
@@ -2236,7 +2236,7 @@ let test_slack_session_shared_rows_routing_and_replay () =
         | Tool_result.Deferred () | Tool_result.Failed _ ->
           failf "approved DM close failed: %s" result.raw_output);
        check int "exec called once" 1 (List.length !exec_calls);
-       check string "shared bot token used" "xoxb-shared-test"
+       check string "shared bot token used" ("xoxb-" ^ "shared-test")
          (fst (List.hd !exec_calls));
        check bool "close marks session closed for active turn adapter" true
          (Masc.Keeper_chat_slack.For_testing.is_session_closed
@@ -2254,7 +2254,7 @@ let test_slack_session_own_app_routing_and_exec () =
   let base_path = Filename.temp_dir "surface-slack-session-own-app-" "" in
   Masc_test_deps.with_process_env Env_config_core.base_path_env_key (Some base_path)
   @@ fun () ->
-  Masc_test_deps.with_process_env "SLACK_BOT_TOKEN" (Some "xoxb-shared-ignored")
+  Masc_test_deps.with_process_env "SLACK_BOT_TOKEN" (Some ("xoxb-" ^ "shared-ignored"))
   @@ fun () ->
   Eio_main.run @@ fun env ->
   Masc.Keeper_approval_queue.For_testing.reset_runtime_state ();

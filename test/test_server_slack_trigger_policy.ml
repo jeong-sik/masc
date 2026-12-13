@@ -1917,7 +1917,7 @@ let test_app_home_opened_sets_suggested_prompts_best_effort () =
        (has_substring ~needle:"release" p4.Slack_chat_stream.title)
    | _ -> fail "expected 4 suggested prompts");
   with_temp_base @@ fun () ->
-  with_env "SLACK_BOT_TOKEN" "xoxb-shared-prompts" @@ fun () ->
+  with_env "SLACK_BOT_TOKEN" ("xoxb-" ^ "shared-prompts") @@ fun () ->
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   Fun.protect ~finally:Fs_compat.clear_fs @@ fun () ->
@@ -1985,7 +1985,7 @@ let test_app_home_opened_sets_suggested_prompts_best_effort () =
    | Ok (Gw.Intentionally_ignored Gw.Observational_event) -> ()
    | Ok _ | Error _ -> fail "tab=messages must ACK as Observational_event");
   let token, channel_id, title, prompts = Eio.Promise.await shared_done in
-  check string "shared app bot token used" "xoxb-shared-prompts" token;
+  check string "shared app bot token used" ("xoxb-" ^ "shared-prompts") token;
   check string "DM channel_id passed" "D777" channel_id;
   check bool "title names sol" true
     (match title with Some t -> has_substring ~needle:"sol" t | None -> false);

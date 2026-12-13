@@ -1227,3 +1227,128 @@ Theorem discarded_no_adoption s stopped next :
 Proof. destruct stopped; reflexivity. Qed.
 End Adoption.
 End Head.
+
+(** Each transition is linearized by a successful compare-and-set on
+    one owner's mailbox. Only that owner drains. Sealing runs after the
+    last event and lock release, or when publication failed before boot.
+    The caller retries a rejected send against the registry. *)
+Module Handoff.
+Import Molt.
+
+Inductive slot := Receiving (queued : held) | Sealed (pending : held).
+
+Definition send s incoming :=
+  match s with
+  | Receiving q => Some (Receiving (join q incoming), wake q incoming)
+  | Sealed _ => None
+  end.
+
+Definition take s :=
+  match s with
+  | Receiving q => (Receiving bottom, q)
+  | Sealed _ => (s, bottom)
+  end.
+
+Definition seal pending s :=
+  match s with
+  | Receiving q => Sealed (join pending q)
+  | Sealed _ => s
+  end.
+
+Definition carry s :=
+  match s with Receiving _ => bottom | Sealed h => h end.
+
+Definition seed h := (Receiving h, negb (vacant h)).
+
+Theorem irreversible s p :
+  (forall i, send (seal p s) i = None) /\
+  (forall later, seal later (seal p s) = seal p s) /\
+  take (seal p s) = (seal p s, bottom).
+Proof. destruct s; repeat split; reflexivity. Qed.
+
+Theorem accepted_or_retry s incoming :
+  (exists q, s = Receiving q /\
+    send s incoming = Some (Receiving (join q incoming), wake q incoming)) \/
+  (exists h, s = Sealed h /\ send s incoming = None).
+Proof. destruct s; [left | right]; eexists; auto. Qed.
+
+Theorem accepted_survives s i next signal pending :
+  send s i = Some (next, signal) ->
+  includes (carry (seal pending next)) pending /\
+  includes (carry (seal pending next)) i.
+Proof.
+  destruct s as [q|]; [|discriminate]. intro H. inversion H; subst.
+  change (includes (join pending (join q i)) pending /\
+          includes (join pending (join q i)) i).
+  destruct (unite pending (join q i)) as [P Q].
+  split; [exact P | eapply inherits; [exact Q|apply (proj2 (unite q i))]].
+Qed.
+
+(** A racing offer is either in the old queue captured by seal or
+    retried after the new reservation. Both outcomes agree, including
+    the total number of wake tokens needed by the successor. *)
+Theorem both_linearizations p q i :
+  let early := carry (seal p (Receiving (join q i))) in
+  let late := carry (seal p (Receiving q)) in
+  early = join late i /\
+  ((if snd (seed late) then 1 else 0) + (if wake late i then 1 else 0)) =
+    (if snd (seed early) then 1 else 0).
+Proof.
+  change (join p (join q i) = join (join p q) i /\
+    ((if negb (vacant (join p q)) then 1 else 0) +
+     (if wake (join p q) i then 1 else 0)) =
+    (if negb (vacant (join p (join q i))) then 1 else 0)).
+  rewrite assoc. split; [reflexivity|].
+  unfold wake. rewrite (vacant_join (join p q) i).
+  now destruct (vacant (join p q)), (vacant i).
+Qed.
+
+Theorem seeded_wake h :
+  take (fst (seed h)) = (Receiving bottom, h) /\
+  (snd (seed h) = true <-> vacant h = false).
+Proof. split; [reflexivity | apply negb_true_iff]. Qed.
+
+Theorem aborted_successor h :
+  carry (seal bottom (fst (seed h))) = h.
+Proof. apply unit_left. Qed.
+
+(** A consumed reason is no longer in the queue. Only the machine's
+    *unissued* reasons survive. A later offer still gets through. *)
+Theorem issued_does_not_replay q p :
+  carry (seal p (fst (take (Receiving q)))) = p.
+Proof. change (join p bottom = p). now rewrite comm, unit_left. Qed.
+
+Theorem interruption_keeps_taken prior q published fresh :
+  let stop := recover prior (snd (take (Receiving q))) published in
+  let h := carry (seal stop (Receiving fresh)) in
+  includes h q /\ includes h fresh.
+Proof.
+  cbn zeta.
+  change (includes (join (recover prior q published) fresh) q /\
+          includes (join (recover prior q published) fresh) fresh).
+  destruct (unite (recover prior q published) fresh) as [A B].
+  split; [eapply inherits; [exact A|apply (proj1 (proj2 (recovers_pending prior q published)))]|exact B].
+Qed.
+
+Theorem repeated_handover h offers :
+  let final := fold_left (fun acc package =>
+    carry (seal bottom (Receiving (join acc package)))) offers h in
+  final = fold_left join offers h /\ includes final h.
+Proof.
+  cbn zeta. revert h. induction offers as [|x xs IH]; intro h.
+  - split; [reflexivity | apply idem].
+  - change (let first := join bottom (join h x) in
+              let final := fold_left (fun acc package => join bottom (join acc package)) xs first in
+              final = fold_left join xs (join h x) /\ includes final h).
+    rewrite unit_left. destruct (IH (join h x)) as [E I].
+    split; [exact E|eapply inherits; [exact I | apply (proj1 (unite h x))]].
+Qed.
+
+Theorem forgotten_offer_mutant :
+  let pending := Held (Some 9) None in
+  let fresh := Held None (Some (Growth 640 500)) in
+  let handed := carry (seal pending (Receiving fresh)) in
+  handed = Held (Some 9) (Some (Growth 640 500)) /\
+  ~ includes bottom handed /\ ~ includes pending handed.
+Proof. repeat split; discriminate || reflexivity. Qed.
+End Handoff.

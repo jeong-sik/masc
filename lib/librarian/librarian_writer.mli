@@ -57,11 +57,13 @@ type status =
 (** A writer that is [Booting] and does nothing until {!run}. What is sent
     to it before then waits in its mailbox.
 
+    - [pending] carries only unissued work from a retired predecessor.
+      It is latched before the initial lane declaration.
     - [now] stamps every line.
     - [registered] says whether the Keeper is in the Keeper registry: a
       {!retire} that finds it there is dropped.
     - [declared] is the declaration of now. The writer boots with none and
-      reads this as its first event, again for every
+      reads this after any inherited wake, again for every
       {!declaration_changed} and after each boot during {!resume}.
     - [ask] asks one question ({!Librarian_ask.run}) about the Keeper's
       stores [stores]. It and [ask_room] run in a fiber under the writer's
@@ -74,7 +76,8 @@ type status =
       [Store_unwritable], with its text in the log. The writer only calls
       it: it writes no turn log line itself. *)
 val create
-  :  ?on_world_promotions:(keeper_id:string -> Librarian_lifecycle.world_promotion list -> unit)
+  :  ?pending:Pending_molt_lattice.t
+  -> ?on_world_promotions:(keeper_id:string -> Librarian_lifecycle.world_promotion list -> unit)
   -> now:(unit -> float)
   -> registered:(unit -> bool)
   -> declared:(unit -> Librarian_machine.declared option)
@@ -123,6 +126,10 @@ type held =
 
 val held : t -> held
 
+(** Stable after [Retired]. Includes the machine's unissued work and all
+    accepted offers that did not reach it before the owner ended. *)
+val handoff : t -> Pending_molt_lattice.t
+
 (** A [Closed] or a [Reset] line was appended to the Keeper's turn log. The
     hint carries nothing: the writer reads the turn log. *)
 val turn_closed : t -> unit
@@ -141,12 +148,16 @@ val compaction_epoch_advanced : t -> epoch_id:int -> unit
 
 (** Non-blocking structural molt notification (e.g., Memory OS growth past
     soft consolidation threshold). Joins atomically into a per-Keeper
-    {!Pending_molt_lattice} mailbox using {!Pending_molt_lattice.offer},
+    {!Pending_molt_lattice.Mailbox.mailbox} mailbox,
     so no request overwrites another, and enqueues at most one wake token into
     the writer's mailbox. The wake delivers everything joined since the last
     one as a single [Molts_requested]. If this event raises, the stopped
     owner retains the payload until a resume. This queue is in memory. *)
 val request_molt : t -> trigger:Librarian_lifecycle.molt_trigger -> unit
+
+(** Registry path. [false] means the owner has sealed its mailbox. Retry
+    against the current table. [true] includes a notice in transit. *)
+val offer_molt : t -> trigger:Librarian_lifecycle.molt_trigger -> bool
 
 type 'answer asked =
   | Answered of 'answer

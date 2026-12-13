@@ -434,7 +434,11 @@ let test_off_and_on_again () =
   with_switch (fun sw ->
     let f = fixture ~sw [ "keeper-a" ] in
     check string "while registered" "written as commit 1" (write f "keeper-a" port);
+    Writers.compaction_epoch_advanced f.writers "keeper-a" ~epoch_id:5;
     f.registered := [];
+    let trigger = Masc.Librarian_lifecycle.Compaction_epoch_advanced { epoch_id = 6 } in
+    check bool "a live owner cannot accept for an absent Keeper" false
+      (Writers.request_molt f.writers "keeper-a" ~trigger);
     Writers.pulse f.writers [];
     (* Retirement runs asynchronously on the writers' switch so a retiring
        writer never stalls the global maintenance pulse. *)
@@ -454,7 +458,12 @@ let test_off_and_on_again () =
       (write f "keeper-a" owner);
     check (list string) "by a new writer that read the log the first one left"
       [ "keeper-a: open at commit 2" ]
-      (statuses f))
+      (statuses f);
+    match Writers.held f.writers with
+    | [ _, Writer.Held state ] ->
+      check bool "completed removal discards the previous lifetime's pending work" true
+        (Masc.Pending_molt_lattice.is_bottom state.pending_molt)
+    | _ -> fail "missing the re-registered writer")
 ;;
 
 let test_retire_before_the_files_go () =
@@ -528,6 +537,35 @@ let test_lookup_failure_after_publication () =
       (fun () -> ignore (view_text f "keeper-a" : string));
     check (list string) "the failed lookup releases the reservation" [] (statuses f);
     check string "a fresh writer can commit" "written as commit 1" (write f "keeper-a" port))
+;;
+
+let test_growth_during_reservation_failure () =
+  with_switch (fun sw ->
+    let offered = ref false in
+    let inject = ref (fun () -> ()) in
+    let before_lookup () = if not !offered then !inject () in
+    let f = fixture ~sw ~before_lookup [ "keeper-a" ] in
+    inject := (fun () ->
+      if statuses f <> [] then (
+        offered := true;
+        Writers.compaction_epoch_advanced f.writers "keeper-a" ~epoch_id:7;
+        Writers.compaction_epoch_advanced f.writers "keeper-a" ~epoch_id:9;
+        let trigger = Masc.Librarian_lifecycle.Memory_growth_molt_requested
+            { current_bytes = 640; threshold_bytes = 500 } in
+        check bool "a concurrent offer was accepted" true
+          (Writers.request_molt f.writers "keeper-a" ~trigger);
+        failwith "registration interrupted"));
+    check_raises "the failed lookup still propagates" (Failure "registration interrupted")
+      (fun () -> ignore (view_text f "keeper-a" : string));
+    check string "the retry makes a working owner" "written as commit 1" (write f "keeper-a" port);
+    match List.assoc_opt "keeper-a" (Writers.held f.writers) with
+    | Some (Writer.Held state) ->
+      check (option int) "retry receives the newest pending epoch" (Some 9)
+        state.pending_molt.compaction_epoch;
+      check (option int) "retry receives pending growth" (Some 640)
+        (Option.map (fun (g : Masc.Pending_molt_lattice.growth) -> g.current_bytes)
+           state.pending_molt.growth)
+    | _ -> fail "expected a live writer")
 ;;
 
 let test_removal_checks_writer_after_membership () =
@@ -790,6 +828,8 @@ let () =
             test_retire_before_writer_publication
         ; test_case "the registry raises after publication" `Quick
             test_lookup_failure_after_publication
+        ; test_case "accepted notices survive an interrupted reservation" `Quick
+            test_growth_during_reservation_failure
         ; test_case "a concurrent writer is retired after checking membership" `Quick
             test_removal_checks_writer_after_membership
         ; test_case "the pulse" `Quick test_pulse_gives_every_registered_keeper_its_writer

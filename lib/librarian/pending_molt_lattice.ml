@@ -75,3 +75,45 @@ let schedule ~needed lane held =
 let without_growth t = { t with growth = None }
 
 let to_json t = `List (List.map Librarian_lifecycle.molt_trigger_to_json (triggers t))
+
+module Mailbox = struct
+  module Handoff = Librarian_progress_laws.Handoff
+
+  type mailbox = Handoff.slot Atomic.t
+
+  let create pending =
+    let slot, wake = Handoff.seed pending in
+    Atomic.make slot, wake
+  ;;
+
+  let send mailbox trigger =
+    let incoming = of_trigger trigger in
+    let rec retry () =
+      let before = Atomic.get mailbox in
+      match Handoff.send before incoming with
+      | None -> None
+      | Some (next, wake) ->
+        if Atomic.compare_and_set mailbox before next then Some wake else retry ()
+    in
+    retry ()
+  ;;
+
+  let rec take mailbox =
+    let before = Atomic.get mailbox in
+    let next, taken = Handoff.take before in
+    if Atomic.compare_and_set mailbox before next then taken else take mailbox
+  ;;
+
+  let rec seal mailbox ~pending =
+    let before = Atomic.get mailbox in
+    let next = Handoff.seal pending before in
+    if not (Atomic.compare_and_set mailbox before next) then seal mailbox ~pending
+  ;;
+
+  let sealed mailbox =
+    match Atomic.get mailbox with Handoff.Receiving _ -> false | Sealed _ -> true
+  ;;
+
+  let carry mailbox = Handoff.carry (Atomic.get mailbox)
+end
+;;

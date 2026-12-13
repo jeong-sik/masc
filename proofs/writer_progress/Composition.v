@@ -1976,3 +1976,55 @@ Proof.
 Qed.
 
 End Controls.
+
+(** The table and the coalescing mailbox share a linearization point.
+    The owner signals Retired by sealing its slot after switch cleanup.
+    A reservation inherits that exact sealed payload before its first
+    lane observation. Losing reservations do not consume the payload. *)
+Module Takeover.
+Module T := W.Table.
+Module H := P.Handoff.
+Module M := P.Molt.
+
+Definition delivered slot :=
+  snd (H.take (fst (H.seed (H.carry slot)))).
+
+Theorem rejoin_transfers old fresh q pending incoming next wake :
+  H.send (H.Receiving q) incoming = Some (next, wake) ->
+  let closing := T.State true false (Some (old,T.Retiring)) [old] in
+  let gone := T.State true false (Some (old,T.Retired)) [] in
+  let candidate := T.change gone fresh in
+  let running := T.State true false (Some (fresh,T.Launched)) [fresh] in
+  let packet := delivered (H.seal pending next) in
+  (forall other, ~ T.step T.Install closing other) /\
+  T.step T.Ended closing gone /\
+  T.step T.Install gone candidate /\
+  T.step T.Boot candidate running /\
+  M.includes packet pending /\ M.includes packet incoming.
+Proof.
+  intro A. cbn zeta.
+  pose proof (T.register_during_retirement old)
+    as [_ [_ [_ [blocked [_ [ended _]]]]]].
+  split; [exact blocked|]. split; [exact ended|].
+  split; [eapply T.Claim with (observed := Some (old,T.Retired)) (first := T.on);
+          reflexivity|].
+  split.
+  - exact (@T.Launch (T.State true false (Some (fresh,T.Pending)) []) fresh eq_refl eq_refl).
+  - exact (H.accepted_survives (H.Receiving q) incoming pending A).
+Qed.
+
+Theorem failed_confirmation candidate successor pending :
+  let s := T.State true false (Some (candidate,T.Pending)) [] in
+  let stopped := T.State true false (Some (candidate,T.Retired)) [] in
+  T.step T.Drop s stopped /\
+  T.step T.Install stopped (T.change stopped successor) /\
+  delivered (H.seal M.bottom (fst (H.seed pending))) = pending.
+Proof.
+  cbn zeta. split.
+  - exact (@T.Abort (T.State true false (Some (candidate,T.Pending)) []) candidate eq_refl).
+  - split.
+    + eapply T.Claim with (observed := Some (candidate,T.Retired)) (first := T.on);
+        reflexivity.
+    + apply H.aborted_successor.
+Qed.
+End Takeover.

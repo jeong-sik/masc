@@ -619,20 +619,27 @@ let parse_remote_register_body body =
                  Error "unexpected field in Linear remote registration request"
                else
                  let* keeper = required_string fields "credential_keeper" in
-                 let* team_id = optional_string fields "team_id" in
+                 let* team_id =
+                   match List.assoc_opt "team_id" fields with
+                   | None | Some `Null -> Ok None
+                   | Some _ ->
+                       let+ id = required_string fields "team_id" in
+                       Some id
+                 in
                  let* all_public_teams =
                    match List.assoc_opt "all_public_teams" fields with
                    | None | Some `Null -> Ok (Option.is_none team_id)
                    | Some (`Bool b) -> Ok b
                    | Some _ -> Error "all_public_teams must be a boolean"
                  in
+                 let* scope = Server_webhook_remote_register.linear_scope ~team_id ~all_public_teams in
                  let* resource_types = optional_string_list fields "resource_types" in
                  let+ label = optional_string fields "label" in
                  Register_linear {
                    installation_id;
                    binding_id;
                    expected_source_revision;
-                   request = { keeper; team_id; all_public_teams; resource_types; label };
+                   request = { keeper; scope; resource_types; label };
                  }
            | _ -> Error "provider must be github or linear")
     | _ -> Error "remote registration request requires a JSON object"
@@ -680,6 +687,8 @@ let register_remote_webhook state _actor request reqd =
                 | Server_webhook_remote_register.Forbidden _ -> `Forbidden, []
                 | Server_webhook_remote_register.Binding_error _ -> `Conflict, []
                 | Server_webhook_remote_register.Credential_unavailable _ -> `Service_unavailable, []
+                | Server_webhook_remote_register.Github_creation_unconfirmed { status; _ } ->
+                    `Bad_gateway, ["code", `String "registration_unconfirmed"; "remote_status", `Int status]
                 | Server_webhook_remote_register.Remote_rejected { status; _ } ->
                     `Bad_gateway, ["remote_status", `Int status]
                 | Server_webhook_remote_register.Transport_failed _ -> `Bad_gateway, []

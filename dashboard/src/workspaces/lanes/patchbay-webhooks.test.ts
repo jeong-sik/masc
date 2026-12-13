@@ -3035,6 +3035,11 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
       if (method === 'POST' && url.endsWith('/api/v1/lane-addons/webhook-remote/register')) {
         const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
         registerPayloads.push(body)
+        if (body.provider === 'linear') return jsonResponse({
+          provider: 'linear', remote_id: 'linear-1', target_label: 'Linear',
+          endpoint_url: 'https://webhooks.example.test/api/v1/lane-webhooks/webhook/linear',
+          events: ['Issue'], active, manage_url: null,
+        }, 201)
         return jsonResponse({
           provider: 'github',
           remote_id: '778899',
@@ -3134,6 +3139,20 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     expect(receipt.getAttribute('data-tone')).toBe('warn')
     expect(receipt.textContent).toContain('비활성')
     expect(receipt.textContent).toContain('#778899')
+  })
+
+  it.each([true, false])('sends only the selected Linear scope after switching teams (public %s)', async all => {
+    const { view, registerPayloads } = renderRemoteWizard()
+    await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-cat-http_webhook')) })
+    await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-quick-wh-linear')) })
+    fireEvent.click(view.getByText('특정 팀 선택'))
+    expect((view.getByTestId('pb-wiz-remote-team-select') as HTMLSelectElement).value).toBe('team-1')
+    if (all) fireEvent.click(view.getByText('모든 공개 팀'))
+    await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-remote-submit')) })
+    expect(registerPayloads).toHaveLength(1)
+    expect(registerPayloads[0]).toMatchObject({ provider: 'linear', all_public_teams: all })
+    if (all) expect(registerPayloads[0]).not.toHaveProperty('team_id')
+    else expect(registerPayloads[0]?.team_id).toBe('team-1')
   })
 
   it('does not reuse a previous Linear team list after a failed change of Keeper', async () => {

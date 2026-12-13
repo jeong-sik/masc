@@ -218,7 +218,39 @@ let test_register_github_direct_success_and_errors () =
   | Ok _ -> fail "expected 500 failure"
 ;;
 
+let test_github_unconfirmed_creation () =
+  List.iter
+    (fun (status, response) ->
+      let calls = ref 0 in
+      let http_post ~url:_ ~headers:_ ~body:_ =
+        incr calls;
+        Ok (status, response)
+      in
+      let result =
+        Reg.register_github_direct
+          ~http_post
+          ~token:""
+          ~repo_slug:"example/project"
+          ~endpoint_url:"https://example.invalid/hook"
+          ~secret:""
+          ~events:[ "push" ]
+          ()
+      in
+      check int "no automatic retry" 1 !calls;
+      match result with
+      | Error (Reg.Github_creation_unconfirmed err) ->
+        check int "preserves remote status" status err.status
+      | Error err -> fail (Reg.register_error_to_string err)
+      | Ok _ -> fail "a successful status without a hook ID cannot prove creation")
+    [ 201, "{}"; 201, {|{"id":null}|}; 201, "[]"; 201, "truncated"; 204, "" ]
+;;
+
 let test_register_linear_direct_and_teams () =
+  let scope team_id all_public_teams =
+    match Reg.linear_scope ~team_id ~all_public_teams with
+    | Ok scope -> scope
+    | Error detail -> fail detail
+  in
   let last_auth = ref None in
   let last_body = ref "" in
   let stub_teams ~url ~headers ~body:_ =
@@ -248,8 +280,7 @@ let test_register_linear_direct_and_teams () =
        ~token:"oauth_tok_abcde"
        ~endpoint_url:"https://demo.trycloudflare.com/api/v1/lane-webhooks/webhook/linear"
        ~secret:"lin_secret_xyz123"
-       ~team_id:(Some "team-1")
-       ~all_public_teams:false
+       ~scope:(scope (Some "team-1") false)
        ~resource_types:[ "Issue"; "Comment" ]
        ~label:"MASC (webhook/linear)"
        ()
@@ -268,11 +299,17 @@ let test_register_linear_direct_and_teams () =
           (match List.assoc_opt "variables" fields with
            | Some (`Assoc vars) ->
              (match List.assoc_opt "input" vars with
-              | Some (`Assoc inp) -> List.assoc_opt "teamId" inp = Some (`String "team-1")
+              | Some (`Assoc inp) ->
+                List.assoc_opt "teamId" inp = Some (`String "team-1")
+                && not (List.mem_assoc "allPublicTeams" inp)
               | Some _ | None -> false)
            | Some _ | None -> false)
         | _ -> false));
-  let stub_bad_req_dup ~url:_ ~headers:_ ~body:_ =
+  let stub_bad_req_dup ~url:_ ~headers:_ ~body =
+    let open Yojson.Safe.Util in
+    let input = Yojson.Safe.from_string body |> member "variables" |> member "input" in
+    check bool "all public teams" true (input |> member "allPublicTeams" |> to_bool);
+    check bool "no single team" false (List.mem_assoc "teamId" (to_assoc input));
     Ok (400, {|{"errors":[{"message":"Duplicate webhook URL"}]}|})
   in
   (match
@@ -281,8 +318,7 @@ let test_register_linear_direct_and_teams () =
        ~token:"oauth_tok_abcde"
        ~endpoint_url:"https://demo.trycloudflare.com/api/v1/lane-webhooks/webhook/linear"
        ~secret:"lin_secret_xyz123"
-       ~team_id:None
-       ~all_public_teams:true
+       ~scope:(scope None true)
        ~resource_types:[ "Issue" ]
        ~label:"MASC"
        ()
@@ -290,21 +326,12 @@ let test_register_linear_direct_and_teams () =
    | Error (Reg.Duplicate_webhook _) -> ()
    | Error err -> failf "expected Duplicate_webhook on Linear HTTP 400, got %s" (Reg.register_error_to_string err)
    | Ok _ -> fail "expected Linear duplicate error");
-  match
-    Reg.register_linear_direct
-      ~http_post:stub_create
-      ~token:"oauth_tok_abcde"
-      ~endpoint_url:"https://demo.trycloudflare.com/api/v1/lane-webhooks/webhook/linear"
-      ~secret:"lin_secret_xyz123"
-      ~team_id:None
-      ~all_public_teams:false
-      ~resource_types:[ "Issue" ]
-      ~label:"MASC"
-      ()
-  with
-  | Error (Reg.Invalid_request _) -> ()
-  | Error err -> failf "expected Invalid_request, got %s" (Reg.register_error_to_string err)
-  | Ok _ -> fail "expected missing team_id / all_public_teams to fail"
+  List.iter
+    (fun (team_id, all_public_teams) ->
+      match Reg.linear_scope ~team_id ~all_public_teams with
+      | Error _ -> ()
+      | Ok _ -> fail "accepted an ambiguous or missing Linear scope")
+    [ Some "team-1", true; Some " ", true; Some " ", false; None, false ]
 ;;
 
 let () =
@@ -319,6 +346,10 @@ let () =
             "GitHub hook registration, duplicate 422, and secret non-reflection"
             `Quick
             test_register_github_direct_success_and_errors
+        ; test_case
+            "GitHub creation without a usable receipt is unconfirmed"
+            `Quick
+            test_github_unconfirmed_creation
         ; test_case
             "Linear team listing and webhookCreate mutation"
             `Quick

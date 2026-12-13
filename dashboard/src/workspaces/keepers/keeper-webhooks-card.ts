@@ -268,10 +268,10 @@ export function KeeperWebhooksCard(props: KeeperWebhooksCardProps) {
                   href=${`#${patchbayTriggersPath('wizard', null, keeperName)}`}
                   style=${{ color: 'var(--info-fg)', textDecoration: 'underline', marginLeft: '4px', marginRight: '4px' }}
                 >+ Webhook 연결</a>
-                으로 GitHub·Slack·Discord·Linear 등을 두 번 클릭해 바로 연결하거나,
+                에서 이 Keeper를 수신자로 선택할 수 있습니다. 바로 연결로 만든 Webhook은 설치 모듈에 저장되며 Patchbay에서 관리합니다.
                 <a href="#/lanes/addons" style=${{ color: 'var(--info-fg)', textDecoration: 'underline', marginLeft: '4px' }}>Add-ons</a>에서
                 <span className="mono"> identity = { kind = "keeper", keeper = "${keeperName}" } </span>
-                연결을 직접 선언할 수 있습니다.
+                연결을 선언하면 이 목록에서 서명 키를 승인할 수 있습니다.
               `
             : html`
                 관리자가 Add-ons에서

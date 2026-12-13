@@ -20,10 +20,13 @@ type github_request = {
   credential : credential_source;
 }
 
+type linear_scope =
+  | All_public_teams
+  | One_team of string
+
 type linear_request = {
   keeper : string;
-  team_id : string option;
-  all_public_teams : bool;
+  scope : linear_scope;
   resource_types : string list;
   label : string option;
 }
@@ -52,6 +55,7 @@ type register_error =
   | Binding_error of string
   | Credential_unavailable of string
   | Duplicate_webhook of string
+  | Github_creation_unconfirmed of { status : int; reason : string }
   | Remote_rejected of { status : int; message : string }
   | Transport_failed of string
 
@@ -69,6 +73,10 @@ let register_error_to_string = function
   | Binding_error msg -> msg
   | Credential_unavailable msg -> msg
   | Duplicate_webhook msg -> msg
+  | Github_creation_unconfirmed { reason; _ } ->
+    Printf.sprintf
+      "GitHub에서 Webhook을 이미 만들었을 수 있습니다. 다시 시도하기 전에 저장소의 Settings → Webhooks에서 수신 주소를 확인하세요. (%s)"
+      reason
   | Remote_rejected { message; _ } -> message
   | Transport_failed msg -> msg
 ;;
@@ -249,6 +257,16 @@ let validate_linear_team_id raw =
           trimmed
   then Ok trimmed
   else Error "Linear team_id is invalid"
+;;
+
+let linear_scope ~team_id ~all_public_teams =
+  match team_id, all_public_teams with
+  | None, true -> Ok All_public_teams
+  | Some raw, false ->
+    let+ team = validate_linear_team_id raw in
+    One_team team
+  | Some _, true -> Error "team_id and all_public_teams = true cannot be used together"
+  | None, false -> Error "Linear webhook registration requires a team_id or all_public_teams = true"
 ;;
 
 let truncate_utf8 ~max_bytes s =
@@ -445,7 +463,7 @@ let handle_github_response ~secrets ~owner ~repo ~endpoint_url ~events ~status ~
   if status >= 200 && status < 300
   then
     parse_github_hook_response ~owner ~repo ~endpoint_url ~fallback_events:events body
-    |> Result.map_error (fun message -> Remote_rejected { status; message })
+    |> Result.map_error (fun reason -> Github_creation_unconfirmed { status; reason })
   else (
     let details = extract_github_error_details body in
     match status with
@@ -590,26 +608,15 @@ let list_linear_teams ?(http_post = default_http_post) ~token () =
 ;;
 
 let register_linear_direct ?(http_post = default_http_post) ~token ~endpoint_url
-    ~secret ~team_id ~all_public_teams ~resource_types ~label () =
+    ~secret ~scope ~resource_types ~label () =
   let* validated_types =
     validate_linear_resource_types resource_types
     |> Result.map_error (fun m -> Invalid_request m)
   in
-  let* scope_field, target_label =
-    if all_public_teams
-    then Ok (("allPublicTeams", `Bool true), "Linear (모든 공개 팀)")
-    else (
-      match team_id with
-      | None ->
-        Error
-          (Invalid_request
-             "Linear webhook registration requires either all_public_teams = true or a team_id")
-      | Some raw_id ->
-        let+ valid_id =
-          validate_linear_team_id raw_id
-          |> Result.map_error (fun m -> Invalid_request m)
-        in
-        ("teamId", `String valid_id), Printf.sprintf "Linear team %s" valid_id)
+  let scope_field, target_label =
+    match scope with
+    | All_public_teams -> ("allPublicTeams", `Bool true), "Linear (모든 공개 팀)"
+    | One_team id -> ("teamId", `String id), Printf.sprintf "Linear team %s" id
   in
   let input =
     `Assoc
@@ -963,8 +970,7 @@ let register_linear ?(http_post = default_http_post) ~config ~installation_id
         ~token
         ~endpoint_url
         ~secret
-        ~team_id:request.team_id
-        ~all_public_teams:request.all_public_teams
+        ~scope:request.scope
         ~resource_types:request.resource_types
         ~label
         ())

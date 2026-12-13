@@ -445,17 +445,18 @@ export type RemoteWebhookRegistrationRequest =
       readonly credentialKeeper?: string | null
       readonly events: readonly string[]
     }
-  | {
+  | ({
       readonly provider: 'linear'
       readonly installationId: string
       readonly bindingId: string
       readonly expectedSourceRevision: string
       readonly credentialKeeper: string
-      readonly allPublicTeams: boolean
-      readonly teamId?: string | null
       readonly resourceTypes: readonly string[]
       readonly label?: string | null
-    }
+    } & (
+      | { readonly allPublicTeams: true; readonly teamId?: never }
+      | { readonly allPublicTeams: false; readonly teamId: string }
+    ))
 
 export interface RemoteWebhookRegistrationReceipt {
   readonly provider: RemoteWebhookProvider
@@ -1557,7 +1558,7 @@ export function registerRemoteWebhook(
           expected_source_revision: req.expectedSourceRevision,
           credential_keeper: req.credentialKeeper,
           all_public_teams: req.allPublicTeams,
-          ...(req.allPublicTeams ? {} : { team_id: req.teamId ?? null }),
+          ...(req.allPublicTeams ? {} : { team_id: req.teamId }),
           resource_types: [...req.resourceTypes],
           ...(req.label ? { label: req.label } : {}),
         }

@@ -796,7 +796,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
     props.preferredKeeper ?? null,
   )
 
-  const clearEphemeralSecrets = useCallback(() => {
+  const clearTransientFields = useCallback(() => {
     setEphemeralSecret('')
     setEphemeralBridgeToken('')
     setDestination('')
@@ -855,7 +855,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
     setRemoteBusy(false)
     setRemoteError(null)
     setRemoteReceipt(null)
-    clearEphemeralSecrets()
+    clearTransientFields()
     setSelectedChoice(null)
     setUserPickedInstall(false)
     setAwaitingInitialDecls(false)
@@ -894,7 +894,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
 
   useEffect(() => {
     mountedRef.current = true
-    window.addEventListener('pagehide', clearEphemeralSecrets)
+    window.addEventListener('pagehide', clearTransientFields)
     return () => {
       mountedRef.current = false
       pokeEvidenceAbortRef.current?.abort()
@@ -915,10 +915,10 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
       tunnelMutGenRef.current += 1
       remoteLoadGenRef.current += 1
       remoteSubmitGenRef.current += 1
-      window.removeEventListener('pagehide', clearEphemeralSecrets)
-      clearEphemeralSecrets()
+      window.removeEventListener('pagehide', clearTransientFields)
+      clearTransientFields()
     }
-  }, [clearEphemeralSecrets])
+  }, [clearTransientFields])
 
   useEffect(() => {
     const handleEpochAdvance = (nextEpoch: number) => {
@@ -1216,8 +1216,9 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
               bindingId: completion.bindingId,
               expectedSourceRevision: completion.sourceRevision,
               credentialKeeper: selectedCred.keeper ?? '',
-              allPublicTeams: remoteAllPublicTeams,
-              teamId: remoteAllPublicTeams ? null : remoteTeamId,
+              ...(remoteAllPublicTeams
+                ? { allPublicTeams: true as const }
+                : { allPublicTeams: false as const, teamId: remoteTeamId }),
               resourceTypes: remoteEvents.length > 0 ? remoteEvents : remoteTargets.defaultEvents,
               label: `MASC (${completion.installationId}/${completion.bindingId})`,
             })
@@ -1464,7 +1465,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
     setRemoteReceipt(null)
     setPatchActionBusy(false)
     setPatchActionError(null)
-    clearEphemeralSecrets()
+    clearTransientFields()
     setSelectedChoice(null)
     setUserPickedInstall(false)
     setAwaitingInitialDecls(false)
@@ -1861,7 +1862,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
       })
       if (keyProvisioned && isUrlTokenOutbound(params.direction, params.protocol)) {
         // Host approval key is never needed on Step 3 for URL-token outbound webhooks; clear immediately.
-        clearEphemeralSecrets()
+        clearTransientFields()
       }
 
       completedStep3 = true
@@ -2126,7 +2127,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
       if (!stillActive()) return
       if (res.ok) {
         if (isUrlTokenOutbound(completion.direction, completion.protocol)) {
-          clearEphemeralSecrets()
+          clearTransientFields()
         }
         setCompletion((cur) => cur === null ? null : { ...cur, keyProvisioned: true, keyCanRetry: false, keyError: null })
         pushShellToast('서명 키를 저장했습니다. 이제 바로 테스트할 수 있습니다.', 'success')
@@ -3218,7 +3219,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
                 className="pb-btn pb-btn--sm pb-btn--quiet"
                 disabled=${pokeBusy || retryKeyBusy}
                 onClick=${() => {
-                  clearEphemeralSecrets()
+                  clearTransientFields()
                   onOpenAdvancedTab('logs')
                 }}
               >
@@ -3539,6 +3540,11 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
                             }}
                           >특정 팀 선택</button>
                         </div>
+                        ${remoteAllPublicTeams && html`
+                          <span className="pb-wiz-hint">
+                            이 워크스페이스의 모든 공개 팀에서 선택한 이벤트를 받습니다.
+                          </span>
+                        `}
                         ${!remoteAllPublicTeams && remoteTargets.teams.length > 0 && html`
                           <select
                             className="pb-wiz-input"
@@ -3657,7 +3663,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
                   type="button"
                   className="pb-btn pb-btn--sm pb-btn--quiet"
                   data-testid="pb-wiz-clear-secret"
-                  onClick=${clearEphemeralSecrets}
+                  onClick=${clearTransientFields}
                 ><${Trash2} size=${13} aria-hidden="true" /> 키 지우기</button>
               `}
               ${completion.direction === 'inbound' && completion.choice.source === 'webhook' && html`
@@ -3787,7 +3793,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
             className="pb-btn pb-btn--sm pb-btn--quiet"
             disabled=${pokeBusy || bindingWriteBusy}
             onClick=${() => {
-              clearEphemeralSecrets()
+              clearTransientFields()
               onOpenAdvancedTab(completion.choice.source === 'signal' ? 'signals' : 'webhooks')
             }}
           >

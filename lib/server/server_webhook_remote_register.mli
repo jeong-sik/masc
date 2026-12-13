@@ -28,10 +28,15 @@ type github_request = {
   credential : credential_source;
 }
 
+type linear_scope
+
+val linear_scope : team_id:string option -> all_public_teams:bool -> (linear_scope, string) result
+(** Choose exactly one team or all public teams. A blank or malformed ID
+    cannot expand a team-specific subscription to every public team. *)
+
 type linear_request = {
   keeper : string;
-  team_id : string option;
-  all_public_teams : bool;
+  scope : linear_scope;
   resource_types : string list;
   label : string option;
 }
@@ -60,6 +65,7 @@ type register_error =
   | Binding_error of string
   | Credential_unavailable of string
   | Duplicate_webhook of string
+  | Github_creation_unconfirmed of { status : int; reason : string }
   | Remote_rejected of { status : int; message : string }
   | Transport_failed of string
 
@@ -114,8 +120,7 @@ val register_linear_direct :
   token:string ->
   endpoint_url:string ->
   secret:string ->
-  team_id:string option ->
-  all_public_teams:bool ->
+  scope:linear_scope ->
   resource_types:string list ->
   label:string ->
   unit ->

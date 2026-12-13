@@ -2691,7 +2691,7 @@ const assert = require("assert");
             )
             self.assertIn("DIRECT_AUDIO_OK", proc_da.stdout)
 
-            # 7. P3: app.js /discover click preserves item.ref for non-catalog spotify/apple_music/soundcloud
+            # Discovery and submission must agree on the selected recording, even after edits.
             discover_click_harness = r"""
 const fs = require("fs");
 const vm = require("vm");
@@ -2726,8 +2726,16 @@ async function main() {
     { provider: "soundcloud", artist: "Sc Artist", title: "Sc Song", store: "SoundCloud", ref: "https://soundcloud.com/user/track-name" },
     { provider: "catalog", id: "local:abc123", artist: "Cat Artist", title: "Cat Song", store: "Catalog", ref: "local:abc123" },
     { provider: "itunes", artist: "It Artist", title: "It Song", store: "Apple Music", ref: "It Artist - It Song" },
+    { provider: "itunes", artist: "It Artist", title: "Live cut", apple_song: "123456789" },
+    { provider: "youtube", artist: "You Artist", title: "You Song", video: "abcdefghijk" },
   ];
 
+  // Clearing a list in the browser also detaches all previous result buttons.
+  const box = els.get("discover-results");
+  Object.defineProperty(box, "textContent", { set() { this.children = []; } });
+  const submitted = [];
+  let post = () => Promise.resolve({ ok: true, status: 201, json: async () => ({ accepted: true }) });
+  let lookup = async () => ({ ok: true, json: async () => ({ items: discoverItems }) });
   let scheduledDiscover = null;
   const ctx = {
     window: null,
@@ -2745,9 +2753,11 @@ async function main() {
     clearTimeout: () => {},
     setInterval: () => 1,
     RadioPlayer: { sync() {}, stop() {} },
-    fetch: (path) => {
-      if (path.startsWith("/discover")) {
-        return Promise.resolve({ ok: true, status: 200, json: async () => ({ items: discoverItems }) });
+    fetch: (path, options) => {
+      if (path.startsWith("/discover")) return lookup(path, options);
+      if (path === "/request") {
+        submitted.push(JSON.parse(options.body));
+        return post();
       }
       if (path.startsWith("/station")) {
         return Promise.resolve({ ok: true, status: 200, json: async () => ({ station: { name: "Test FM", motto: "" }, selected_channel: "main", channels: [], schedule: [] }) });
@@ -2763,25 +2773,83 @@ async function main() {
   await new Promise((r) => setTimeout(r, 20));
 
   const reqQuery = els.get("req-query");
-  reqQuery.value = "https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT";
-  for (const fn of reqQuery.listeners.input || []) fn();
-  assert.ok(scheduledDiscover, "input handler must schedule discover fetch");
-  await scheduledDiscover();
-
-  const btns = els.get("discover-results").children;
-  assert.strictEqual(btns.length, 5);
+  const field = (id) => els.get(id).value;
+  const input = (q) => {
+    reqQuery.value = q;
+    scheduledDiscover = null;
+    for (const fn of reqQuery.listeners.input) fn();
+  };
+  const click = b => b.listeners.click.forEach(fn => fn());
+  const submit = () => els.get("request-form").listeners.submit[0]({preventDefault(){}});
   const expected = [
     ["spotify:track:4cOdK2wGLETKBW3PvgPWqT", ""],
     ["https://music.apple.com/us/song/1559667895", ""],
     ["https://soundcloud.com/user/track-name", ""],
     ["Cat Artist - Cat Song", "local:abc123"],
     ["It Artist - It Song", ""],
+    ["It Artist - Live cut", ""],
+    ["You Artist - You Song", ""],
   ];
-  for (let i = 0; i < expected.length; i += 1) {
-    for (const fn of btns[i].listeners.click || []) fn();
-    assert.strictEqual(els.get("req-query").value, expected[i][0], `item ${i} req-query mismatch`);
-    assert.strictEqual(els.get("req-track-id").value, expected[i][1], `item ${i} req-track-id mismatch`);
+  for (let i = 0; i < expected.length; i++) {
+    input(i ? "밤" : "https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT");
+    assert.ok(scheduledDiscover);
+    await scheduledDiscover();
+    const btns = box.children;
+    assert.strictEqual(btns.length, expected.length);
+    click(btns[i]);
+    assert.strictEqual(field("req-query"), expected[i][0]);
+    assert.strictEqual(field("req-track-id"), expected[i][1]);
+    assert.strictEqual(box.hidden, true);
+    assert.strictEqual(submitted.length, i);
+    await submit();
+    assert.strictEqual(submitted[i].query, i === 5 ? "https://music.apple.com/us/song/123456789" : expected[i][0]);
+    assert.strictEqual(submitted[i].track_id || "", expected[i][1]);
+    assert.strictEqual(submitted[i].video || "", i === 6 ? "abcdefghijk" : "");
   }
+  // A late lookup, detached button or composed keystroke cannot restore a stale choice.
+  input("밤");
+  await scheduledDiscover();
+  const old = box.children[3];
+  let release;
+  lookup = () => new Promise(r => { release = r; });
+  input("next");
+  assert.strictEqual(box.hidden, true);
+  const earlier = scheduledDiscover();
+  input("last");
+  click(old);
+  assert.strictEqual(field("req-track-id"), "");
+  assert.strictEqual(field("req-query"), "last");
+  lookup = async () => ({ ok: false, status: 429 });
+  await scheduledDiscover();
+  const afterError = els.get("discover-status").textContent;
+  assert.ok(afterError);
+  release({ ok: true, json: async () => ({ items: discoverItems }) });
+  await earlier;
+  assert.strictEqual(box.hidden, true);
+  assert.strictEqual(els.get("discover-status").textContent, afterError);
+  reqQuery.listeners.compositionstart[0]();
+  input("ㅂ");
+  assert.strictEqual(scheduledDiscover, null);
+  reqQuery.value = "밤";
+  reqQuery.listeners.compositionend[0]();
+  assert.ok(scheduledDiscover);
+  let keyBlocked = false;
+  reqQuery.listeners.keydown[0]({ key: "Enter", preventDefault() { keyBlocked = true; } });
+  assert.ok(keyBlocked);
+  assert.strictEqual(submitted.length, expected.length);
+  // Do not erase the next draft or submit the same song twice during a slow POST.
+  post = () => new Promise(r => { release = r; });
+  const pending = submit();
+  await submit();
+  assert.strictEqual(submitted.length, expected.length + 1);
+  assert.strictEqual(submitted.at(-1).query, "밤");
+  input("새 곡");
+  els.get("req-note").value = "다음 신청";
+  release({ ok: true, status: 201, json: async () => ({ accepted: true }) });
+  await pending;
+  assert.strictEqual(field("req-query"), "새 곡");
+  assert.strictEqual(field("req-note"), "다음 신청");
+  assert.strictEqual(els.get("request-submit").disabled, false);
   console.log("DISCOVER_REF_OK");
 }
 main().catch((e) => { console.error(e); process.exit(1); });

@@ -2569,3 +2569,85 @@ test("Apple Connect completing during a return poll follows the next fresh respo
     r.radio.stop();
   }
 });
+
+test("a restored guest joins the live word when the station actually supplies a clock", async () => {
+  const { radio, starts, decodes } = receiver();
+  radio.sync(station(10, song(1)));
+  radio.onVisible();
+  radio.sync(station(46, { ...voice(40, 15), is_panel: true }));
+  await flush();
+  decodes.shift()(speech(40));
+  await flush();
+  assert.deepEqual(starts.map(s => s.offset), [15]);
+  radio.stop();
+});
+
+test("a completed guest cannot send stale voice handoff data before the return poll", async () => {
+  const { radio, decodes, starts, audio, advance } = receiver();
+  const shown = [];
+  radio.setOnHandoff(data => shown.push(data.playing.id));
+  radio.sync(station(10, null));
+  radio.sync(station(14, { ...voice(5, 4), is_panel: true }));
+  await flush();
+  decodes.shift()(speech(5));
+  await flush();
+  advance(1);
+  assert.equal(radio.sync(station(15, { ...song(0), remaining: 100 }, "intro")), "deferred");
+  radio.onVisible();
+  starts[0].source.onended();
+  await flush();
+  assert.deepEqual(shown, []);
+  assert.deepEqual(audio.plays, []);
+  radio.sync(station(21, { ...song(6), remaining: 94 }, "intro"));
+  assert.deepEqual(audio.plays, [6]);
+  radio.stop();
+});
+
+test("a restore poll following a voice decode has no phantom voice to drain", async () => {
+  const { radio, decodes, advance, audio, starts } = receiver();
+  radio.sync(station(10, null));
+  radio.sync(station(14, voice(5, 4)));
+  await flush();
+  radio.onVisible();
+  decodes.shift()(speech(5));
+  await flush();
+  assert.equal(starts.length, 0);
+  advance(2);
+  const result = radio.sync(station(16, { ...song(1), remaining: 60 }, "intro"));
+  radio.stop();
+  assert.notEqual(result, "deferred");
+  assert.deepEqual(audio.plays, [1]);
+});
+
+test("a guest already on air when the listener returns from an idle station starts at live time", async () => {
+  const { radio, starts, decodes } = receiver();
+  radio.sync(station(10, null));
+  radio.onVisible();
+  radio.sync(station(46, { ...voice(40, 15), is_panel: true }));
+  await flush();
+  decodes.shift()(speech(40));
+  await flush();
+  assert.deepEqual(starts.map(s => s.offset), [15]);
+  radio.stop();
+});
+
+test("a deferred natural end takes the new poll if the listener returns while speech is playing", async () => {
+  const { radio, decodes, starts, audio, advance } = receiver();
+  const shown = [];
+  radio.setOnHandoff(data => shown.push(data.playing.id));
+  radio.sync(station(10, null));
+  radio.sync(station(14, { ...voice(5, 4), is_panel: true }));
+  await flush();
+  decodes.shift()(speech(5));
+  await flush();
+  advance(1);
+  assert.equal(radio.sync(station(15, { ...song(0), remaining: 100 }, "intro")), "deferred");
+  radio.onVisible();
+  const latest = { ...song(3), id: "next", remaining: 97 };
+  assert.equal(radio.sync(station(18, latest, "intro")), "deferred");
+  starts[0].source.onended();
+  await flush();
+  assert.deepEqual(shown, ["next"]);
+  assert.deepEqual(audio.plays, [3]);
+  radio.stop();
+});

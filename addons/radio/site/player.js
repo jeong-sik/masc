@@ -293,6 +293,12 @@
   function finishHandoff(turn) {
     if (!turn || turn !== continuousVoice) return false;
     releaseTurn(turn);
+    // A pending handoff belongs to the old poll until the return poll
+    // confirms it. Do not publish its card or start a stale recording.
+    if (awaitingFirstSnapshot) {
+      turn.next?.download?.controller.abort();
+      return false;
+    }
     if (!turn.next || !tuned || turn.seq !== seq) return false;
     const { data, received, drift, download, after } = turn.next;
     const extra = drift + (performance.now() - received) / 1000;
@@ -1481,6 +1487,7 @@
     // A tab may have returned during download, decryption or decoding.
     // Keep the decoded bytes but never start from an unconfirmed poll.
     if (awaitingFirstSnapshot) {
+      if (turn) stopVoice();
       activeSegId = null;
       activeDeckKey = null;
       return;
@@ -1523,7 +1530,7 @@
     // or an idle station replaces this audio immediately.
     const canDeferTrack = lastSyncOnAir?.up_next?.[0]?.kind === "track";
     const maxCatchup = isTransition ? 6.0 : 5.5;
-    if (turn) {
+    if (turn && !restoring) {
       startOffset = Math.min(liveOffset, onset ?? 0);
     } else if (!restoring && onset !== null && liveOffset > onset && (liveOffset - onset) <= maxCatchup) {
       const lag = liveOffset - onset;
@@ -2048,7 +2055,14 @@
     },
     sync(onAir, extraDriftSec, opts) {
       if (awaitingFirstSnapshot && onAir && snapshotBeforeReturn === onAir) return;
-      if (tuned && holdForVoice(onAir, extraDriftSec)) return "deferred";
+      if (tuned && (!awaitingFirstSnapshot || voiceSource) && holdForVoice(onAir, extraDriftSec)) {
+        if (awaitingFirstSnapshot) {
+          restoredItem = onAir.playing?.id ?? null;
+          awaitingFirstSnapshot = false;
+          snapshotBeforeReturn = null;
+        }
+        return "deferred";
+      }
       const previous = observation;
       const receivedAt = performance.now();
       const extraDrift = Math.max(0, Number(extraDriftSec) || 0);

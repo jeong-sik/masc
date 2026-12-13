@@ -251,6 +251,35 @@ class ShiftLogTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(report["exchanges"], [])
         self.assertEqual(report["tracks_with_intro"], 0)
 
+    async def test_an_intervening_programme_after_the_hour_breaks_old_links(self):
+        intro = self.piece(-20, duration=4)
+        self.question(-7, state=AskState.DECLINED)
+        owner = self.key
+        self.key = "another-show"
+        self.piece(1, speaker="guest-c", duration=13)
+        self.key = owner
+        self.piece(1201)
+        song = self.piece(1210, kind=SegmentKind.TRACK)
+        self.store.attach_intro(song, intro)
+        self.question(1220, state=AskState.ANSWERED, answer=1230)
+        report = await self.report()
+        self.assertEqual([x["outcome"] for x in report["exchanges"]], ["answered"])
+        self.assertEqual(report["tracks_with_intro"], 0)
+
+    async def test_a_silent_intervening_host_is_preserved_when_the_hour_is_reassigned(self):
+        owner = self.key
+        self.question(-7, state=AskState.DECLINED)
+        self.store.upsert_shift(channel="cinema", slot_start=self.start, slot_end=self.end, show_title="Other",
+                                host="guest-c", status=ShiftStatus.ON_AIR, now=self.start + 1)
+        self.shift = self.store.upsert_shift(
+            channel="cinema", slot_start=self.start, slot_end=self.end, show_title="Old title",
+            host="host-b", status=ShiftStatus.ON_AIR, now=self.start + 300,
+        )
+        self.store.record_shift_programme(self.shift["id"], owner)
+        self.piece(305)
+        self.store.transition_shift(self.shift["id"], ShiftStatus.COMPLETED, now=self.end)
+        self.assertFalse((await self.report())["exchanges"])
+
     async def test_an_intervening_shift_breaks_continuity_even_without_a_voice(self):
         self.question(-3608, state=AskState.DECLINED)
         self.piece(1)

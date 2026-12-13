@@ -146,6 +146,12 @@ waiting for its turn. Leave the room for the presenter and listener requests.
 
 
 Read `radio_status` for the signalled channel. Only handle your assigned desk.
+Check `channel.next_show` before planning a handover. Use the topic and audience
+of that occurrence and its expected `host`. An `invited_host` and the panel list
+are candidates. Confirm the live assignment at the change of programme. If an
+older worker omits the field, check `radio_shifts(action="list", channel=..., date="YYYY-MM-DD")`
+for the relevant local date. Keep publication and event dates explicit so
+"next Saturday" cannot change meaning when a brief crosses midnight.
 
 - For `calendar_review`, compare inventory and new material across the three
   months in `channel.station_calendar.months`. Read each month with

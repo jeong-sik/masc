@@ -573,12 +573,14 @@ class ChannelConfig:
         st_ts, en_ts = _day_window(now, tz, hour, hour + 1)
         return None, st_ts, en_ts
 
-    def next_show(self, now: float, tz: ZoneInfo, credits: dict[str, str]) -> dict | None:
-        if not self.shows:
+    def next_show(self, now: float, tz: ZoneInfo, credits: dict[str, str], *, for_keeper=False) -> dict | None:
+        if not self.enabled or not self.shows:
             return None
-        for row in self.day_schedule(now, tz, credits, for_keeper=False):
-            if row["start"] > now:
-                return row
+        # At the current cut, even a station with one daily show has a next occurrence.
+        current, _, end = self.current_show(now, tz)
+        for row in self.day_schedule(end if current else now, tz, credits, for_keeper=for_keeper):
+            if now < row["start"] < row["end"]:
+                return {**row, "is_current": False}
         return None
 
     def active_host(self, now: float, tz: ZoneInfo) -> str | None:

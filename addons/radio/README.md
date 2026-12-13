@@ -311,6 +311,19 @@ assignment takes priority over the recurring roster. The shift ledger and
 playlist count actual starts. An invitation, a webhook receipt and a queued
 recording each describe a different step.
 
+For the next programme, read `radio_status.channel.next_show`. This is the
+next scheduled start, even during a song, between shows or after midnight.
+The station uses local time for the timetable. Convert `start` and `end` from
+Unix seconds with `station.timezone`. The preview includes the topic, audience,
+sound, direction and potential panelists. It stays null on continuous,
+on-demand and disabled channels, or while configuration has an error.
+
+`scheduled_host` is the recurring presenter. `host` is the presenter currently
+expected at that start, with an accepted substitute or null for an open slot.
+`invited_host` is an outstanding invitation. `shift_id` and `booking_status`
+can be null until a booking exists. Previewing a slot neither reserves it nor
+confirms anyone's attendance. Recheck the active show and booth at the cut.
+
 During music, prepare one live host line with `radio_speak`. Check
 `radio_status.channel.next_break` before another task. The line must belong to
 the current host, have playable audio and fit before handover.

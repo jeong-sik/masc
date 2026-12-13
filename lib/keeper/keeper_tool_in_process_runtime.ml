@@ -2024,7 +2024,7 @@ let discord_reaction_channel ~meta ?continuation_channel requested =
    (Slack enforces membership); a shared-rows Keeper reaches bound channels
    and the DM this turn came from (RFC a-slack-app-is-one-keepers-agent §3.1,
    RFC a-keeper-has-its-own-slack-app §3.6). *)
-let slack_reaction_channel ~(meta : keeper_meta) ?continuation_channel requested =
+let slack_reaction_channel_with_route ~(meta : keeper_meta) ?continuation_channel requested =
   let conversation_channel =
     match continuation_channel with
     | Some (Keeper_continuation_channel.Slack { channel_id; _ }) -> Some channel_id
@@ -2065,7 +2065,8 @@ let slack_reaction_channel ~(meta : keeper_meta) ?continuation_channel requested
      | Some "" -> Error (Invalid_channel_request "channel_id must not be empty")
      | Some channel_id ->
        let channel_id = String.trim channel_id in
-       if Keeper_surface_post.valid_slack_channel_id channel_id then Ok channel_id
+       if Keeper_surface_post.valid_slack_channel_id channel_id then
+         Ok (Slack_app.Own_app, channel_id)
        else
          Error
            (Invalid_channel_request
@@ -2101,7 +2102,8 @@ let slack_reaction_channel ~(meta : keeper_meta) ?continuation_channel requested
     in
     (match requested with
      | Some "" -> Error (Invalid_channel_request "channel_id must not be empty")
-     | Some channel_id when allowed channel_id -> Ok channel_id
+     | Some channel_id when allowed channel_id ->
+       Ok (Slack_app.Shared_rows, channel_id)
      | Some channel_id ->
        Error
          (Invalid_channel_request
@@ -2109,7 +2111,7 @@ let slack_reaction_channel ~(meta : keeper_meta) ?continuation_channel requested
                meta.name app_not_started_suffix))
      | None ->
        (match bound_channels with
-        | [ channel_id ] -> Ok channel_id
+        | [ channel_id ] -> Ok (Slack_app.Shared_rows, channel_id)
         | [] ->
           Error
             (No_channel_binding
@@ -2121,6 +2123,11 @@ let slack_reaction_channel ~(meta : keeper_meta) ?continuation_channel requested
                   "channel_id is required; this keeper has %d bound Slack channels: %s"
                   (List.length channels)
                   (String.concat ", " channels)))))
+;;
+
+let slack_reaction_channel ~(meta : keeper_meta) ?continuation_channel requested =
+  Result.map snd
+    (slack_reaction_channel_with_route ~meta ?continuation_channel requested)
 ;;
 
 (* Whether Slack applied a reaction that answered with an error. Slack says
@@ -2491,34 +2498,51 @@ let replay_connector_slack_session_impl
   @@ fun () ->
   (* Re-check channel reachability after Gate approval so a channel or DM
      unbound while approval waited gets no Slack session mutation. *)
-  match slack_reaction_channel ~meta ?continuation_channel (Some control.channel_id) with
+  match
+    slack_reaction_channel_with_route ~meta ?continuation_channel
+      (Some control.channel_id)
+  with
   | Error selection_error -> channel_selection_refusal selection_error
-  | Ok (_ : string) ->
-    (match Slack_apps.bot_token_for ~keeper_name:meta.name with
+  | Ok (expected_route, (_ : string)) ->
+    let route_matches expected actual =
+      match expected, actual with
+      | Slack_app.Own_app, Slack_app.Own_app
+      | Slack_app.Shared_rows, Slack_app.Shared_rows -> true
+      | Slack_app.Own_app, Slack_app.Shared_rows
+      | Slack_app.Shared_rows, Slack_app.Own_app -> false
+    in
+    (match Slack_apps.route_token ~keeper_name:meta.name with
      | Error token_error ->
        fail
          ~class_:Tool_result.Runtime_failure
          ~effect_disposition:Tool_result.Proven_pre_effect
          ("slack session control failed: no Slack bot token: "
           ^ Slack_app.token_error_to_string token_error)
-     | Ok token ->
-       (match exec ~token control with
-        | Ok () ->
-          (match control.action with
-           | Keeper_surface_slack_session.Close ->
-             Keeper_chat_slack.mark_session_closed ~keeper_name:meta.name
-               ~channel_id:control.channel_id ~thread_ts:control.thread_ts
-           | Keeper_surface_slack_session.Rename _ -> ());
-          Keeper_tool_execution.success
-            (Keeper_surface_slack_session.result_json control)
-        | Error stream_error ->
-          let detail =
-            Format.asprintf "%a" Slack_chat_stream.pp_error stream_error
-          in
-          fail
-            ~class_:Tool_result.Runtime_failure
-            ~effect_disposition:(slack_stream_disposition stream_error)
-            ("slack session control failed: " ^ detail)))
+     | Ok (actual_route, token) ->
+       if not (route_matches expected_route actual_route) then
+         fail
+           ~class_:Tool_result.Runtime_failure
+           ~effect_disposition:Tool_result.Proven_pre_effect
+           "Slack route changed between target validation and token selection; \
+            refusing to mutate session with a mismatched bot token"
+       else
+         (match exec ~token control with
+          | Ok () ->
+            (match control.action with
+             | Keeper_surface_slack_session.Close ->
+               Keeper_chat_slack.mark_session_closed ~keeper_name:meta.name
+                 ~channel_id:control.channel_id ~thread_ts:control.thread_ts
+             | Keeper_surface_slack_session.Rename _ -> ());
+            Keeper_tool_execution.success
+              (Keeper_surface_slack_session.result_json control)
+          | Error stream_error ->
+            let detail =
+              Format.asprintf "%a" Slack_chat_stream.pp_error stream_error
+            in
+            fail
+              ~class_:Tool_result.Runtime_failure
+              ~effect_disposition:(slack_stream_disposition stream_error)
+              ("slack session control failed: " ^ detail)))
 ;;
 
 let replay_connector_slack_session_with_outcome

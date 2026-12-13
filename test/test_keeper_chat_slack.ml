@@ -1540,7 +1540,7 @@ let test_stream_plan_mode_and_session_title_builders () =
        (String.ends_with ~suffix:"…" truncated)
    | None -> fail "expected truncated Hangul title");
   let prompts_body =
-    Slack_chat_stream.build_set_suggested_prompts_body ~channel_id:"D123"
+    Slack_chat_stream.For_testing.build_set_suggested_prompts_body ~channel_id:"D123"
       ~title:"무엇을 도와드릴까요?"
       ~prompts:
         [ { title = "요약"; message = "최근 대화를 요약해줘" }

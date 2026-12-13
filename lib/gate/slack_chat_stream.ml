@@ -230,21 +230,15 @@ let set_session_status ?clock ?timeout_sec ~wait ~token ~channel_id ~thread_ts
   Result.map ignore
     (call ?clock ?timeout_sec ~wait ~token ~meth:"agents.sessions.setStatus" fields)
 
-let build_rename_session_body ~channel_id ~thread_ts ~title =
-  `Assoc
-    [ "channel_id", `String channel_id
-    ; "thread_ts", `String thread_ts
-    ; "title", `String title
-    ]
+let rename_session_fields ~channel_id ~thread_ts ~title =
+  [ "channel_id", `String channel_id
+  ; "thread_ts", `String thread_ts
+  ; "title", `String title
+  ]
 
 let rename_session ?clock ?timeout_sec ~wait ~token ~channel_id ~thread_ts
     ~title () =
-  let fields =
-    [ "channel_id", `String channel_id
-    ; "thread_ts", `String thread_ts
-    ; "title", `String title
-    ]
-  in
+  let fields = rename_session_fields ~channel_id ~thread_ts ~title in
   Result.map ignore
     (call ?clock ?timeout_sec ~wait ~token ~meth:"agents.sessions.rename" fields)
 
@@ -284,9 +278,6 @@ let set_suggested_prompts_fields ~channel_id ?title ~prompts () =
   [ "channel_id", `String channel_id ]
   @ title_field
   @ [ "prompts", `List (List.map suggested_prompt_json normalized) ]
-
-let build_set_suggested_prompts_body ~channel_id ?title ~prompts () =
-  `Assoc (set_suggested_prompts_fields ~channel_id ?title ~prompts ())
 
 let set_suggested_prompts ?clock ?timeout_sec ~wait ~token ~channel_id ?title
     ~prompts () =
@@ -344,4 +335,10 @@ module For_testing = struct
       ~chunks () =
     `Assoc
       (start_fields ~channel_id ~thread_ts ~recipient ?task_display_mode ~chunks ())
+
+  let build_rename_session_body ~channel_id ~thread_ts ~title =
+    `Assoc (rename_session_fields ~channel_id ~thread_ts ~title)
+
+  let build_set_suggested_prompts_body ~channel_id ?title ~prompts () =
+    `Assoc (set_suggested_prompts_fields ~channel_id ?title ~prompts ())
 end

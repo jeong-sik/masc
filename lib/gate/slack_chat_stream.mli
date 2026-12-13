@@ -193,22 +193,7 @@ val build_set_session_status_body :
   status:session_status ->
   unit ->
   Yojson.Safe.t
-(** Pure [agents.sessions.setStatus] JSON payload builder, exposed for unit
-    tests. *)
-
-val build_rename_session_body :
-  channel_id:string -> thread_ts:string -> title:string -> Yojson.Safe.t
-(** Pure [agents.sessions.rename] JSON payload builder, exposed for unit tests. *)
-
-val build_set_suggested_prompts_body :
-  channel_id:string ->
-  ?title:string ->
-  prompts:suggested_prompt list ->
-  unit ->
-  Yojson.Safe.t
-(** Pure [assistant.threads.setSuggestedPrompts] JSON payload builder, exposed
-    for unit tests. Omits [thread_ts] and keeps at most
-    {!max_suggested_prompts} non-empty prompts. *)
+(** Pure [agents.sessions.setStatus] JSON payload builder. *)
 
 module For_testing : sig
   val build_start_body :
@@ -220,4 +205,19 @@ module For_testing : sig
     unit ->
     Yojson.Safe.t
   (** Pure [chat.startStream] JSON payload builder, exposed for unit tests. *)
+
+  val build_rename_session_body :
+    channel_id:string -> thread_ts:string -> title:string -> Yojson.Safe.t
+  (** Pure [agents.sessions.rename] JSON payload builder, exposed for unit
+      tests. *)
+
+  val build_set_suggested_prompts_body :
+    channel_id:string ->
+    ?title:string ->
+    prompts:suggested_prompt list ->
+    unit ->
+    Yojson.Safe.t
+  (** Pure [assistant.threads.setSuggestedPrompts] JSON payload builder, exposed
+      for unit tests. Omits [thread_ts] and keeps at most
+      {!max_suggested_prompts} non-empty prompts. *)
 end

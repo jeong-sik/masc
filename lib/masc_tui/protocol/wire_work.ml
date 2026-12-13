@@ -2789,7 +2789,10 @@ type tla_spec_entry = {
   mtime_iso : string;
 }
 
+module Rocq = Wire_rocq
+
 type verification_specs = {
+  rocq : Rocq.t option;
   updated_at : string;
   specs_dir : string option;
   entries : tla_spec_entry list;
@@ -3023,8 +3026,13 @@ let decode_verification_specs json =
       (Ok []) snap.entries
     |> Result.map List.rev
   in
+  let* rocq = match snap.rocq with
+    | None -> Ok None
+    | Some snapshot -> Result.map Option.some (Rocq.decode snapshot)
+  in
   Ok
     {
+      rocq;
       updated_at = snap.generated_at;
       specs_dir = nonblank_opt snap.specs_dir;
       entries;

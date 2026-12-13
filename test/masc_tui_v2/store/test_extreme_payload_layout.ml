@@ -820,6 +820,7 @@ let test_skill_and_exact_run_and_file_and_verification_inspectors () =
     |> Work_store.apply_verification_specs ~observed_at:t0
          {
            updated_at = "2026-12-01T12:00:00Z";
+           rocq = None;
            specs_dir = Some ("/very/long/path/" ^ String.make 80 'd');
            entries =
              [

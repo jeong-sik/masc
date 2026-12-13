@@ -158,3 +158,133 @@ let load ~(config : Workspace.config) ~shared =
     let stray_files = List.filter (fun name -> not (List.exists (String.equal name) known)) names in
     let channel_rows = Channel_gate_slack_state.read_bindings_result () in
     Ok { decisions = decide ~shared ~rows_for:(rows_for ~channel_rows) files; stray_files }
+
+let binding_rows_for ~keeper_name =
+  let channel_rows = Channel_gate_slack_state.read_bindings_result () in
+  rows_for ~channel_rows keeper_name
+
+let read_apps_dir_entries ~base_path =
+  let dir = Slack_apps.apps_dir ~base_path in
+  Eio_guard.run_in_systhread ~label:"slack-apps-readdir" (fun () ->
+    match Sys.readdir dir with
+    | names -> Ok (Array.to_list names |> List.sort String.compare)
+    | exception Sys_error detail ->
+      (match Unix.lstat dir with
+       | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok []
+       | exception Unix.Unix_error _ -> Error ("Slack app folder unread: " ^ detail)
+       | (_ : Unix.stats) -> Error ("Slack app folder unread: " ^ detail)))
+
+let find_duplicate_token ~base_path ~shared ~except_keeper tokens =
+  if uses_a_shared_token shared tokens then
+    Ok (Some Slack_app.Shared)
+  else
+    match
+      Slack_apps.duplicate_bot_token_owner ~except_keeper ~bot_token:tokens.bot_token ()
+    with
+    | Some _ as owner -> Ok owner
+    | None ->
+      let open Result.Syntax in
+      let* names = read_apps_dir_entries ~base_path in
+      let dir = Slack_apps.apps_dir ~base_path in
+      let self_filename = Filename.basename (Slack_apps.app_file ~base_path ~keeper_name:except_keeper) in
+      let conflict =
+        List.find_map
+          (fun name ->
+             if String.equal name self_filename || not (Filename.check_suffix name ".toml") then
+               None
+             else
+               match read_app_file (Filename.concat dir name) with
+               | Ok other_tokens when shares_a_token tokens other_tokens ->
+                 let other_keeper =
+                   match Filename.chop_suffix_opt ~suffix:".toml" name with
+                   | Some keeper -> keeper
+                   | None -> name
+                 in
+                 Some (Slack_app.Keeper_app { keeper_name = other_keeper })
+               | Ok _ | Error _ -> None)
+          names
+      in
+      Ok conflict
+
+let format_app_file ~app_token ~bot_token =
+  Otoml.Printer.to_string
+    (Otoml.TomlTable
+       [ ("app_token", Otoml.TomlString app_token)
+       ; ("bot_token", Otoml.TomlString bot_token)
+       ])
+
+let ensure_apps_dir ~base_path =
+  let dir = Slack_apps.apps_dir ~base_path in
+  let parent = Filename.dirname dir in
+  try
+    Fs_compat.mkdir_p parent;
+    Eio_guard.run_in_systhread ~label:"slack-apps-mkdir" (fun () ->
+      (try Unix.mkdir dir 0o700 with Unix.Unix_error (Unix.EEXIST, _, _) -> ());
+      let st = Unix.lstat dir in
+      if st.Unix.st_kind <> Unix.S_DIR then
+        Error ("Slack app directory path is not a directory: " ^ dir)
+      else (
+        Unix.chmod dir 0o700;
+        Ok dir))
+  with
+  | Eio.Cancel.Cancelled _ as exn -> raise exn
+  | Unix.Unix_error (err, fn, _) ->
+    Error
+      (Printf.sprintf "cannot prepare Slack apps directory (%s): %s" fn (Unix.error_message err))
+  | Sys_error detail -> Error ("cannot prepare Slack apps directory: " ^ detail)
+
+type write_error =
+  | Write_before_rename of string
+  | Write_after_rename of string
+
+let write_error_to_string = function
+  | Write_before_rename detail | Write_after_rename detail -> detail
+
+let write_app_file ~base_path ~keeper_name ~app_token ~bot_token =
+  match ensure_apps_dir ~base_path with
+  | Error detail -> Error (Write_before_rename detail)
+  | Ok _dir ->
+    let path = Slack_apps.app_file ~base_path ~keeper_name in
+    let content = format_app_file ~app_token ~bot_token in
+    match
+      Fs_compat.write_file_atomic_strict_staged path ~write:(fun oc ->
+        Unix.fchmod (Unix.descr_of_out_channel oc) 0o600;
+        output_string oc content;
+        flush oc)
+    with
+    | Ok () -> Ok ()
+    | Error failure ->
+      (match failure.exception_ with
+       | Eio.Cancel.Cancelled _ ->
+         Printexc.raise_with_backtrace failure.exception_ failure.backtrace
+       | _ ->
+         let detail = Fs_compat.atomic_replace_failure_to_string failure in
+         (match failure.stage with
+          | Fs_compat.Before_rename -> Error (Write_before_rename detail)
+          | Fs_compat.After_rename -> Error (Write_after_rename detail)))
+
+let fsync_dir_best_effort dir =
+  try
+    let fd = Unix.openfile dir [ Unix.O_RDONLY; Unix.O_CLOEXEC ] 0 in
+    Fun.protect
+      ~finally:(fun () -> try Unix.close fd with Unix.Unix_error _ -> ())
+      (fun () ->
+         try Unix.fsync fd with
+         | Unix.Unix_error _ -> ())
+  with
+  | Unix.Unix_error _ -> ()
+
+let delete_app_file ~base_path ~keeper_name =
+  let path = Slack_apps.app_file ~base_path ~keeper_name in
+  try
+    Eio_guard.run_in_systhread ~label:"slack-apps-delete" (fun () ->
+      match Unix.unlink path with
+      | () ->
+        fsync_dir_best_effort (Filename.dirname path);
+        Ok true
+      | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok false)
+  with
+  | Eio.Cancel.Cancelled _ as exn -> raise exn
+  | Unix.Unix_error (err, fn, _) ->
+    Error (Printf.sprintf "cannot delete Slack app file (%s): %s" fn (Unix.error_message err))
+  | Sys_error detail -> Error ("cannot delete Slack app file: " ^ detail)

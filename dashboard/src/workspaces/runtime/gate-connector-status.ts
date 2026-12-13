@@ -1,7 +1,9 @@
 // Operator status of a connector with a gateway socket (Discord, Slack).
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react'
 import { copyToClipboard } from '../../components/common/copyable-code'
+import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
+import { apiMutate } from '../../core/transport'
 import { html } from '../../lib/html'
 import type {
   DirectoryState,
@@ -53,6 +55,7 @@ const SLACK_AGENT_MANIFEST_JSON = JSON.stringify(
         home_tab_enabled: false,
         messages_tab_enabled: true,
         messages_tab_read_only_enabled: false,
+        agent_tasks_enabled: true,
       },
       bot_user: { display_name: 'masc-keeper', always_online: true },
     },
@@ -71,6 +74,8 @@ const SLACK_AGENT_MANIFEST_JSON = JSON.stringify(
           'reactions:read',
           'reactions:write',
           'users:read',
+          'files:read',
+          'files:write',
         ],
       },
     },
@@ -106,11 +111,43 @@ function slackAppPhaseView(app: SlackAppRow): { readonly label: string; readonly
 }
 
 type CopyState = 'idle' | 'copied' | 'failed'
+type MutationFeedback = { readonly kind: 'ok' | 'err'; readonly text: string }
 
-function SlackAppsList({ slackApps }: { readonly slackApps: SlackAppsStatus }) {
+const COMPACT_INPUT_STYLE = {
+  padding: 'var(--sp-0) var(--sp-1)',
+  background: 'var(--input-bg)',
+  border: '1px solid var(--input-border)',
+  borderRadius: 'var(--radius-sm)',
+  fontSize: 'var(--fs-11)',
+}
+
+function SlackAppsList({
+  slackApps,
+  canAdmin,
+  keeperNames,
+  onMutated,
+}: {
+  readonly slackApps: SlackAppsStatus
+  readonly canAdmin: boolean
+  readonly keeperNames: readonly string[]
+  readonly onMutated?: () => void
+}) {
   const [copyState, setCopyState] = useState<CopyState>('idle')
+  const [keeperName, setKeeperName] = useState('')
+  const [customKeeper, setCustomKeeper] = useState(false)
+  const [appToken, setAppToken] = useState('')
+  const [botToken, setBotToken] = useState('')
+  const [unbindShared, setUnbindShared] = useState(false)
+  const [submitting, setSubmitting] = useState(false)
+  const [confirmDeleteKeeper, setConfirmDeleteKeeper] = useState<string | null>(null)
+  const [deletingKeeper, setDeletingKeeper] = useState<string | null>(null)
+  const [feedback, setFeedback] = useState<MutationFeedback | null>(null)
+
+  const epoch = sessionEpoch.value
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const mountedRef = useRef(true)
+  const lastEpochRef = useRef(epoch)
+
   useEffect(() => {
     mountedRef.current = true
     return () => {
@@ -121,6 +158,50 @@ function SlackAppsList({ slackApps }: { readonly slackApps: SlackAppsStatus }) {
       }
     }
   }, [])
+
+  useEffect(() => {
+    const epochChanged = lastEpochRef.current !== epoch
+    lastEpochRef.current = epoch
+    if (canAdmin && !epochChanged) return
+    if (epochChanged) {
+      setKeeperName('')
+      setCustomKeeper(false)
+    }
+    setAppToken('')
+    setBotToken('')
+    setUnbindShared(false)
+    setConfirmDeleteKeeper(null)
+    setDeletingKeeper(null)
+    setSubmitting(false)
+    setFeedback(null)
+  }, [canAdmin, epoch])
+
+  const selectKeeperTarget = (nextKeeper: string, nextCustom?: boolean) => {
+    if (nextKeeper !== keeperName) {
+      setAppToken('')
+      setBotToken('')
+      setUnbindShared(false)
+    }
+    setKeeperName(nextKeeper)
+    if (nextCustom !== undefined) {
+      setCustomKeeper(nextCustom)
+    }
+  }
+
+  const availableKeepers = useMemo(() => {
+    const names = new Set<string>()
+    for (const name of keeperNames) {
+      const trimmed = name.trim()
+      if (trimmed) names.add(trimmed)
+    }
+    for (const app of slackApps.apps) {
+      if (app.kind === 'keeper' && app.keeper_name) {
+        names.add(app.keeper_name)
+      }
+    }
+    return [...names].sort((a, b) => a.localeCompare(b))
+  }, [keeperNames, slackApps.apps])
+
   const copyManifest = () => {
     void copyToClipboard(SLACK_AGENT_MANIFEST_JSON).then((ok) => {
       if (!mountedRef.current) return
@@ -133,7 +214,92 @@ function SlackAppsList({ slackApps }: { readonly slackApps: SlackAppsStatus }) {
       }, 1800)
     })
   }
+
+  const handleUpsert = async (ev: SyntheticEvent) => {
+    ev.preventDefault()
+    if (!canAdmin || submitting || deletingKeeper !== null) return
+    const targetKeeper = keeperName.trim()
+    const trimmedApp = appToken.trim()
+    const trimmedBot = botToken.trim()
+    if (!targetKeeper) {
+      setFeedback({ kind: 'err', text: '대상 Keeper를 선택하거나 입력하세요.' })
+      return
+    }
+    if (!trimmedApp.startsWith('xapp-')) {
+      setFeedback({ kind: 'err', text: 'App-Level Token 은 xapp- 로 시작해야 합니다.' })
+      return
+    }
+    if (!trimmedBot.startsWith('xoxb-')) {
+      setFeedback({ kind: 'err', text: 'Bot Token 은 xoxb- 로 시작해야 합니다.' })
+      return
+    }
+    const startEpoch = currentSessionEpoch()
+    setSubmitting(true)
+    setFeedback(null)
+    try {
+      const res = await apiMutate<unknown>(
+        'POST',
+        '/api/v1/gate/connector/slack/apps',
+        {
+          keeper_name: targetKeeper,
+          app_token: trimmedApp,
+          bot_token: trimmedBot,
+          unbind_shared: unbindShared,
+        },
+      )
+      if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
+      if (!res.ok) {
+        setFeedback({ kind: 'err', text: `전용 앱 적용 실패: ${res.error.message}` })
+        return
+      }
+      setAppToken('')
+      setBotToken('')
+      setUnbindShared(false)
+      setFeedback({
+        kind: 'ok',
+        text: `${targetKeeper} 전용 Slack 앱을 저장하고 즉시 핫리로드했습니다.`,
+      })
+      onMutated?.()
+    } finally {
+      if (mountedRef.current && isEpochCurrent(startEpoch)) {
+        setSubmitting(false)
+      }
+    }
+  }
+
+  const handleDelete = async (targetKeeper: string) => {
+    if (!canAdmin || submitting || deletingKeeper !== null) return
+    const startEpoch = currentSessionEpoch()
+    setDeletingKeeper(targetKeeper)
+    setFeedback(null)
+    try {
+      const res = await apiMutate<unknown>(
+        'DELETE',
+        '/api/v1/gate/connector/slack/apps',
+        { keeper_name: targetKeeper },
+      )
+      if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
+      setConfirmDeleteKeeper(null)
+      if (!res.ok) {
+        setFeedback({ kind: 'err', text: `전용 앱 제거 실패: ${res.error.message}` })
+        return
+      }
+      setFeedback({
+        kind: 'ok',
+        text: `${targetKeeper} 전용 Slack 앱을 제거하고 공유 라우팅으로 되돌렸습니다.`,
+      })
+      onMutated?.()
+    } finally {
+      if (mountedRef.current && isEpochCurrent(startEpoch)) {
+        setDeletingKeeper(null)
+      }
+    }
+  }
+
   const copyLabel = copyState === 'copied' ? '복사됨' : copyState === 'failed' ? '복사 실패' : 'Manifest 복사'
+  const busy = submitting || deletingKeeper !== null
+  const canSubmitUpsert = !busy && keeperName.trim() !== '' && appToken.trim() !== '' && botToken.trim() !== ''
+
   return html`
     <div data-testid="slack-apps-status" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)', marginTop: 'var(--sp-1)', paddingTop: 'var(--sp-1)', borderTop: '1px solid var(--line-1)' }}>
       <div style=${{ fontWeight: 600, color: 'var(--fg-3)' }}>Slack 앱 목록</div>
@@ -152,11 +318,70 @@ function SlackAppsList({ slackApps }: { readonly slackApps: SlackAppsStatus }) {
           app.remaining_channels.length > 0 ? `채널 ${app.remaining_channels.join(', ')}` : null,
           app.remaining_direct_messages.length > 0 ? `DM ${app.remaining_direct_messages.join(', ')}` : null,
         ].filter((part): part is string => part !== null)
+        const rowKeeper = app.kind === 'keeper' ? app.keeper_name : null
+        const confirming = rowKeeper !== null && confirmDeleteKeeper === rowKeeper
         return html`
           <div key=${key} data-testid="slack-app-row" data-app-kind=${app.kind} data-app-phase=${app.phase} style=${{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
-            <div style=${{ display: 'flex', justifyContent: 'space-between', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
+            <div style=${{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
               <span className="mono">${title}</span>
-              <span style=${{ color: view.color }}>${view.label}</span>
+              <div style=${{ display: 'flex', alignItems: 'center', gap: 'var(--sp-1)', flexWrap: 'wrap' }}>
+                <span style=${{ color: view.color }}>${view.label}</span>
+                ${canAdmin && rowKeeper !== null && (confirming
+                  ? html`
+                      <span style=${{ color: 'var(--warn-fg)' }}>제거할까요?</span>
+                      <button
+                        type="button"
+                        className="btn-ghost"
+                        data-testid="slack-app-delete-confirm"
+                        style=${{ padding: '0 var(--sp-1)', fontSize: 'var(--fs-11)', color: 'var(--err-fg)' }}
+                        disabled=${busy}
+                        onClick=${() => void handleDelete(rowKeeper)}
+                      >
+                        ${deletingKeeper === rowKeeper ? '제거 중…' : '제거 확인'}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-ghost"
+                        data-testid="slack-app-delete-cancel"
+                        style=${{ padding: '0 var(--sp-1)', fontSize: 'var(--fs-11)' }}
+                        disabled=${busy}
+                        onClick=${() => setConfirmDeleteKeeper(null)}
+                      >
+                        취소
+                      </button>
+                    `
+                  : html`
+                      <button
+                        type="button"
+                        className="btn-ghost"
+                        data-testid="slack-app-rotate-btn"
+                        aria-label=${`${rowKeeper} 토큰 교체`}
+                        style=${{ padding: '0 var(--sp-1)', fontSize: 'var(--fs-11)' }}
+                        disabled=${busy}
+                        onClick=${() => {
+                          selectKeeperTarget(rowKeeper, false)
+                          setConfirmDeleteKeeper(null)
+                          setFeedback(null)
+                        }}
+                      >
+                        토큰 교체
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-ghost"
+                        data-testid="slack-app-delete-btn"
+                        aria-label=${`${rowKeeper} 전용 앱 제거`}
+                        style=${{ padding: '0 var(--sp-1)', fontSize: 'var(--fs-11)', color: 'var(--err-fg)' }}
+                        disabled=${busy}
+                        onClick=${() => {
+                          setConfirmDeleteKeeper(rowKeeper)
+                          setFeedback(null)
+                        }}
+                      >
+                        제거
+                      </button>
+                    `)}
+              </div>
             </div>
             ${metaParts.length > 0 && html`<div className="mono" style=${{ color: 'var(--fg-3)' }}>${metaParts.join(' · ')}</div>`}
             ${remainingParts.length > 0 && html`<div style=${{ color: 'var(--warn-fg)' }}>공유 바인딩 제거 필요: ${remainingParts.join(' / ')}</div>`}
@@ -167,11 +392,123 @@ function SlackAppsList({ slackApps }: { readonly slackApps: SlackAppsStatus }) {
       ${slackApps.stray_files.length > 0 && html`
         <div style=${{ color: 'var(--warn-fg)' }}>Keeper 와 맞지 않는 파일: <span className="mono">${slackApps.stray_files.join(', ')}</span></div>
       `}
+      ${feedback && html`
+        <div
+          role=${feedback.kind === 'err' ? 'alert' : 'status'}
+          data-testid="slack-app-mutation-feedback"
+          style=${{ color: feedback.kind === 'err' ? 'var(--err-fg)' : 'var(--ok-fg)' }}
+        >
+          ${feedback.text}
+        </div>
+      `}
+      ${canAdmin && html`
+        <form
+          data-testid="slack-app-upsert-form"
+          onSubmit=${(ev: SyntheticEvent) => void handleUpsert(ev)}
+          style=${{
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 'var(--sp-1)',
+            marginTop: 'var(--sp-1)',
+            padding: 'var(--sp-1)',
+            border: '1px solid var(--line-1)',
+            borderRadius: 'var(--radius-sm)',
+            background: 'var(--bg-1)',
+          }}
+        >
+          <div style=${{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 'var(--sp-1)' }}>
+            <strong style=${{ color: 'var(--fg-2)' }}>전용 앱 추가 / 토큰 교체</strong>
+            ${availableKeepers.length > 0 && html`
+              <button
+                type="button"
+                className="btn-ghost"
+                disabled=${busy}
+                style=${{ padding: '0 var(--sp-1)', fontSize: 'var(--fs-11)' }}
+                onClick=${() => selectKeeperTarget('', !customKeeper)}
+              >
+                ${customKeeper ? '목록에서 선택' : '직접 입력'}
+              </button>
+            `}
+          </div>
+          ${availableKeepers.length > 0 && !customKeeper
+            ? html`
+                <select
+                  className="ap-select"
+                  aria-label="대상 Keeper"
+                  data-testid="slack-app-keeper-select"
+                  value=${availableKeepers.includes(keeperName) ? keeperName : ''}
+                  disabled=${busy}
+                  style=${COMPACT_INPUT_STYLE}
+                  onChange=${(e: SyntheticEvent) =>
+                    selectKeeperTarget((e.currentTarget as HTMLSelectElement).value)
+                  }
+                >
+                  <option value="">Keeper 선택…</option>
+                  ${availableKeepers.map((name) => html`<option key=${name} value=${name}>${name}</option>`)}
+                </select>
+              `
+            : html`
+                <input
+                  type="text"
+                  aria-label="대상 Keeper"
+                  data-testid="slack-app-keeper-input"
+                  placeholder="keeper_name"
+                  value=${keeperName}
+                  disabled=${busy}
+                  style=${COMPACT_INPUT_STYLE}
+                  onChange=${(e: SyntheticEvent) =>
+                    selectKeeperTarget((e.currentTarget as HTMLInputElement).value)
+                  }
+                />
+              `}
+          <input
+            type="password"
+            autoComplete="off"
+            aria-label="App-Level Token (xapp-...)"
+            data-testid="slack-app-token-input"
+            placeholder="App-Level Token (xapp-...)"
+            value=${appToken}
+            disabled=${busy}
+            style=${COMPACT_INPUT_STYLE}
+            onChange=${(e: SyntheticEvent) => setAppToken((e.currentTarget as HTMLInputElement).value)}
+          />
+          <input
+            type="password"
+            autoComplete="off"
+            aria-label="Bot Token (xoxb-...)"
+            data-testid="slack-bot-token-input"
+            placeholder="Bot Token (xoxb-...)"
+            value=${botToken}
+            disabled=${busy}
+            style=${COMPACT_INPUT_STYLE}
+            onChange=${(e: SyntheticEvent) => setBotToken((e.currentTarget as HTMLInputElement).value)}
+          />
+          <label style=${{ display: 'flex', alignItems: 'center', gap: 'var(--sp-1)', color: 'var(--fg-2)' }}>
+            <input
+              type="checkbox"
+              data-testid="slack-app-unbind-shared-checkbox"
+              checked=${unbindShared}
+              disabled=${busy}
+              onChange=${(e: SyntheticEvent) => setUnbindShared((e.currentTarget as HTMLInputElement).checked)}
+            />
+            <span>기존 공유 바인딩 자동 해제</span>
+          </label>
+          <button
+            type="submit"
+            className="btn-primary"
+            data-testid="slack-app-upsert-submit"
+            disabled=${!canSubmitUpsert}
+            style=${{ alignSelf: 'flex-start', padding: 'var(--sp-0) var(--sp-2)', fontSize: 'var(--fs-11)' }}
+          >
+            ${submitting ? '적용 중…' : '적용 (즉시 핫리로드)'}
+          </button>
+        </form>
+      `}
       <details data-testid="slack-agent-setup-guide" style=${{ marginTop: 'var(--sp-1)' }}>
         <summary style=${{ cursor: 'pointer', color: 'var(--fg-3)' }}>Agent-Bot 설정 안내 (Slack agent_view)</summary>
         <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)', marginTop: 'var(--sp-1)', color: 'var(--fg-3)' }}>
           <div>1. <span className="mono">공유 앱</span>: 서버 환경에 <span className="mono">SLACK_APP_TOKEN</span>·<span className="mono">SLACK_BOT_TOKEN</span> 설정 후 아래에서 <strong>DM 전체</strong> 또는 <strong>채널</strong> 바인딩</div>
-          <div>2. <span className="mono">Keeper 전용 앱</span>: <span className="mono">${'.masc/connectors/slack/apps/<keeper>.toml'}</span> 에 <span className="mono">app_token</span>·<span className="mono">bot_token</span> 작성(공유 바인딩 제거) 후 서버 재시작</div>
+          <div>2. <span className="mono">Keeper 전용 앱</span>: 위 관리자 폼에서 등록·교체하면 <span className="mono">${'.masc/connectors/slack/apps/<keeper>.toml'}</span> 에 <span className="mono">0600</span> 권한으로 저장되고 서버 재시작 없이 즉시 핫리로드됩니다</div>
           <div style=${{ display: 'flex', alignItems: 'center', gap: 'var(--sp-2)' }}>
             <span>Slack App Manifest (<span className="mono">features.agent_view</span>)</span>
             <button type="button" className="btn-ghost" style=${{ padding: '0 var(--sp-1)', fontSize: 'var(--fs-11)' }} onClick=${copyManifest}>
@@ -188,7 +525,17 @@ function SlackAppsList({ slackApps }: { readonly slackApps: SlackAppsStatus }) {
   `
 }
 
-export function GateConnectorStatus({ gateway }: { readonly gateway: GateConnectorGateway }) {
+export function GateConnectorStatus({
+  gateway,
+  canAdmin = false,
+  keeperNames = [],
+  onMutated,
+}: {
+  readonly gateway: GateConnectorGateway
+  readonly canAdmin?: boolean
+  readonly keeperNames?: readonly string[]
+  readonly onMutated?: () => void
+}) {
   const directory = gateway.directory
   const slackApps = gateway.slackApps
   const sharedEnvAbsent = !gateway.bot_token_present && gateway.app_token_present === false
@@ -239,7 +586,14 @@ export function GateConnectorStatus({ gateway }: { readonly gateway: GateConnect
       ${failures
         .filter(([, scopes]) => scopes.length > 0)
         .map(([label, scopes]) => html`<div key=${label} style=${{ color: 'var(--warn-fg)' }}>${label}: ${scopes.join(', ')}</div>`)}
-      ${slackApps && html`<${SlackAppsList} slackApps=${slackApps} />`}
+      ${slackApps && html`
+        <${SlackAppsList}
+          slackApps=${slackApps}
+          canAdmin=${canAdmin}
+          keeperNames=${keeperNames}
+          onMutated=${onMutated}
+        />
+      `}
     </div>
   `
 }

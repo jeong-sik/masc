@@ -198,3 +198,20 @@ val start :
     propagates through [~sw]. Resolves and publishes the configured trigger
     policy before disabled/credential admission. Invalid policy is retained
     as the startup error even when no app token is configured. *)
+
+val reload_keeper_app :
+  state:Mcp_server.server_state ->
+  keeper_name:string ->
+  app_token:string ->
+  bot_token:string ->
+  (unit, string) result
+(** Live hot-reload for one Keeper's dedicated Slack app: cancels any prior
+    gateway fiber for [keeper_name], updates {!Slack_apps.upsert_keeper_app}
+    to [Starting], and immediately forks a supervised gateway fiber when the
+    in-process gateway supervisor is running. Returns [Error] (and marks the
+    Keeper app {!Slack_app.Gateway_unavailable} rather than leaving it wedged
+    in [Verifying]) when the gateway supervisor failed startup or has stopped. *)
+
+val stop_keeper_app : keeper_name:string -> unit
+(** Cancel any running dedicated Slack app fiber for [keeper_name] and remove
+    its entry via {!Slack_apps.remove_keeper_app}. *)

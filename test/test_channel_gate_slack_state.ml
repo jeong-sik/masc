@@ -354,6 +354,130 @@ let test_shared_app_phase_tracks_hello_and_closed_keeper_state () =
                   .Slack_apps.connection
                 = Slack_gateway_state.Disconnected)))))
 
+let test_upsert_and_remove_keeper_app_announces_and_resets_stale_state () =
+  without_env "SLACK_APP_TOKEN" (fun () ->
+    without_env "SLACK_BOT_TOKEN" (fun () ->
+      let heard = ref 0 in
+      Gate_connector_announce.install (fun ~connector_id ->
+        if String.equal connector_id Channel_gate_slack_state.connector_id then incr heard);
+      Fun.protect
+        ~finally:(fun () ->
+          Slack_apps.set_keeper_apps ~folder_problems:[] [];
+          Slack_apps.set_connection (Slack_app.Keeper_app { keeper_name = "sol" })
+            Slack_gateway_state.Disconnected;
+          Gate_connector_announce.install (fun ~connector_id:_ -> ()))
+        (fun () ->
+           Slack_apps.set_keeper_apps ~folder_problems:[]
+             [ "sol", Slack_apps.Starting { bot_token = "xoxb-sol-old" } ];
+           let sol_app = Slack_app.Keeper_app { keeper_name = "sol" } in
+           Slack_apps.set_connection sol_app
+             (Slack_gateway_state.Failed Slack_app.Gateway_unavailable);
+           let before_upsert = !heard in
+           Slack_apps.upsert_keeper_app ~keeper_name:"sol"
+             (Slack_apps.Starting { bot_token = "xoxb-sol-new" });
+           check int "upsert announces connector change" (before_upsert + 1) !heard;
+           (match Slack_apps.keeper_app ~keeper_name:"sol" with
+            | Some (Slack_app.Started Slack_app.Verifying) -> ()
+            | _ -> fail "expected upsert to reset keeper app entry to Verifying");
+           (match (Slack_apps.find sol_app).connection with
+            | Slack_gateway_state.Disconnected -> ()
+            | _ -> fail "expected upsert to reset stale Failed connection to Disconnected");
+           check bool "keeper route is Own_app" true
+             (Slack_apps.keeper_route ~keeper_name:"sol" = Slack_app.Own_app);
+           check bool "duplicate bot token detected for another keeper" true
+             (Slack_apps.duplicate_bot_token_owner ~except_keeper:"luna"
+                ~bot_token:"xoxb-sol-new" ()
+              = Some (Slack_app.Keeper_app { keeper_name = "sol" }));
+           check bool "self rotation is not flagged as duplicate" true
+             (Option.is_none
+                (Slack_apps.duplicate_bot_token_owner ~except_keeper:"sol"
+                   ~bot_token:"xoxb-sol-new" ()));
+           let before_remove = !heard in
+           Slack_apps.remove_keeper_app ~keeper_name:"sol";
+           check int "remove announces connector change" (before_remove + 1) !heard;
+           check bool "keeper entry removed" true
+             (Option.is_none (Slack_apps.keeper_app ~keeper_name:"sol"));
+           check bool "keeper returns to Shared_rows" true
+             (Slack_apps.keeper_route ~keeper_name:"sol" = Slack_app.Shared_rows);
+           Slack_apps.remove_keeper_app ~keeper_name:"sol";
+           check int "second remove does not announce again" (before_remove + 1) !heard)))
+
+let test_write_and_delete_keeper_app_file_0600_and_redaction () =
+  let base_path =
+    Filename.concat
+      (Filename.get_temp_dir_name ())
+      (Printf.sprintf "masc-slack-app-crud-%d-%d" (Unix.getpid ()) (Random.bits ()))
+  in
+  Unix.mkdir base_path 0o755;
+  let rec rm_rf path =
+    match Unix.lstat path with
+    | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
+    | st ->
+      if st.Unix.st_kind = Unix.S_DIR then (
+        Sys.readdir path |> Array.iter (fun name -> rm_rf (Filename.concat path name));
+        Unix.rmdir path)
+      else Unix.unlink path
+  in
+  Fun.protect
+    ~finally:(fun () ->
+      Slack_apps.set_keeper_apps ~folder_problems:[] [];
+      rm_rf base_path)
+    (fun () ->
+       let app_token = "xapp-1-secret-atomic-test" in
+       let bot_token = "xoxb-" ^ "secret-atomic-test" in
+       (match
+          Server_slack_keeper_apps.write_app_file ~base_path ~keeper_name:"sol"
+            ~app_token ~bot_token
+        with
+        | Ok () -> ()
+        | Error err ->
+          fail ("write_app_file failed: " ^ Server_slack_keeper_apps.write_error_to_string err));
+       let dir = Slack_apps.apps_dir ~base_path in
+       let path = Slack_apps.app_file ~base_path ~keeper_name:"sol" in
+       let dir_perm = (Unix.lstat dir).Unix.st_perm land 0o777 in
+       let file_perm = (Unix.lstat path).Unix.st_perm land 0o777 in
+       check int "apps dir is 0o700" 0o700 dir_perm;
+       check int "app file is 0o600" 0o600 file_perm;
+       (match Server_slack_keeper_apps.read_app_file path with
+        | Ok { Server_slack_keeper_apps.app_token = a; bot_token = b } ->
+          check string "read back app_token" app_token a;
+          check string "read back bot_token" bot_token b
+        | Error _ -> fail "expected written app file to parse cleanly");
+       let redaction =
+         Masc.Keeper_secret_redaction.snapshot ~base_path ~keeper_name:"other"
+       in
+       let redacted =
+         Masc.Keeper_secret_redaction.redact_text redaction
+           (Printf.sprintf "leaked %s and %s" app_token bot_token)
+       in
+       check string "newly written app file tokens are immediately redacted"
+         "leaked [REDACTED] and [REDACTED]" redacted;
+       let empty_shared : Server_slack_keeper_apps.shared_tokens =
+         { shared_app_token = None; shared_bot_token = None }
+       in
+       (match
+          Server_slack_keeper_apps.find_duplicate_token ~base_path ~shared:empty_shared
+            ~except_keeper:"luna"
+            { Server_slack_keeper_apps.app_token; bot_token = "xoxb-" ^ "other-unique" }
+        with
+        | Ok (Some (Slack_app.Keeper_app { keeper_name = "sol" })) -> ()
+        | _ -> fail "expected duplicate app_token on disk to name sol");
+       (match
+          Server_slack_keeper_apps.find_duplicate_token ~base_path ~shared:empty_shared
+            ~except_keeper:"sol" { Server_slack_keeper_apps.app_token; bot_token }
+        with
+        | Ok None -> ()
+        | _ -> fail "expected same keeper rotation to not conflict with itself");
+       (match Server_slack_keeper_apps.delete_app_file ~base_path ~keeper_name:"sol" with
+        | Ok true -> ()
+        | Ok false -> fail "expected delete_app_file to report removal"
+        | Error detail -> fail ("delete_app_file failed: " ^ detail));
+       check bool "app file removed from disk" false (Sys.file_exists path);
+       (match Server_slack_keeper_apps.delete_app_file ~base_path ~keeper_name:"sol" with
+        | Ok false -> ()
+        | Ok true -> fail "expected second delete_app_file to report absent"
+        | Error detail -> fail ("second delete_app_file failed: " ^ detail)))
+
 let () =
   run "channel_gate_slack_state"
     [ ( "availability"
@@ -382,6 +506,10 @@ let () =
             test_keeper_app_only_server_is_available_and_lists_app_rows
         ; test_case "shared app phase tracks hello and closed keeper gateway state" `Quick
             test_shared_app_phase_tracks_hello_and_closed_keeper_state
+        ; test_case "upsert and remove keeper app announce and reset stale state" `Quick
+            test_upsert_and_remove_keeper_app_announces_and_resets_stale_state
+        ; test_case "atomic 0o600 app file write/delete and immediate redaction" `Quick
+            test_write_and_delete_keeper_app_file_0600_and_redaction
         ] )
     ]
 ;;

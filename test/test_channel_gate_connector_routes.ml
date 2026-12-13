@@ -626,6 +626,246 @@ let test_slack_bind_refused_409_for_own_app_keeper () =
               in
               check int "DM bind refused 409 for Own_app keeper" 409 status)))))
 
+let test_slack_apps_routes_require_admin_session () =
+  with_temp_base_path (fun env _dir state fx ->
+    let clock = Eio.Stdenv.clock env in
+    Eio.Switch.run (fun sw ->
+      let admin_headers =
+        Masc_test_rbac_fixture.admin_headers ~origin:"http://127.0.0.1:8935" ~unsafe:true fx
+      in
+      let admin_pat = Masc_test_rbac_fixture.pat_headers fx.admin_pat in
+      let worker_pat = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
+      let path = "/api/v1/gate/connector/slack/apps" in
+      List.iter
+        (fun meth ->
+           let anon_status, _ =
+             parse_http_response (dispatch_gate_route ~meth ~sw ~clock state ~headers:[] path)
+           in
+           check int (meth ^ " anonymous 401") 401 anon_status;
+           let worker_status, _ =
+             parse_http_response
+               (dispatch_gate_route ~meth ~sw ~clock state ~headers:worker_pat path)
+           in
+           check int (meth ^ " worker PAT 403") 403 worker_status;
+           let admin_pat_status, _ =
+             parse_http_response
+               (dispatch_gate_route ~meth ~sw ~clock state ~headers:admin_pat path)
+           in
+           check int (meth ^ " admin PAT 403") 403 admin_pat_status;
+           let admin_status, _ =
+             parse_http_response
+               (dispatch_gate_route ~meth ~body:"{}" ~sw ~clock state ~headers:admin_headers path)
+           in
+           check int (meth ^ " admin session reaches handler 400") 400 admin_status)
+        [ "POST"; "DELETE" ]))
+
+let test_slack_apps_crud_validation_conflicts_unbind_and_no_token_echo () =
+  init_runtime_default_for_tests ();
+  with_temp_base_path (fun env dir state fx ->
+    with_env Env_config_core.base_path_env_key (Some dir) (fun () ->
+      with_sidecar_paths "slack" dir (fun () ->
+        with_env "SLACK_APP_TOKEN" (Some "xapp-shared-secret-000") (fun () ->
+          with_env "SLACK_BOT_TOKEN" (Some ("xoxb-" ^ "shared-secret-000")) (fun () ->
+            Channel_gate_connector.register (module Channel_gate_slack_state);
+            write_bindable_keeper (Mcp_server.workspace_config state) "sol";
+            write_bindable_keeper (Mcp_server.workspace_config state) "luna";
+            Fun.protect
+              ~finally:(fun () ->
+                Server_slack_in_process_gateway.stop_keeper_app ~keeper_name:"sol";
+                Server_slack_in_process_gateway.stop_keeper_app ~keeper_name:"luna";
+                Slack_apps.set_keeper_apps ~folder_problems:[] [])
+              (fun () ->
+                let clock = Eio.Stdenv.clock env in
+                Eio.Switch.run (fun sw ->
+                  let headers =
+                    Masc_test_rbac_fixture.admin_headers
+                      ~origin:"http://127.0.0.1:8935" ~unsafe:true fx
+                  in
+                  let request ~meth ?(body = "") path =
+                    let raw = dispatch_gate_route ~meth ~body ~sw ~clock state ~headers path in
+                    let status, json = parse_http_response raw in
+                    (status, json, raw)
+                  in
+                  let path = "/api/v1/gate/connector/slack/apps" in
+                  (* 1. Unknown keeper -> 404 *)
+                  let status, _, raw =
+                    request ~meth:"POST"
+                      ~body:{|{"keeper_name":"ghost","app_token":"xapp-ghost-111","bot_token":"xoxb-ghost-222"}|}
+                      path
+                  in
+                  check int "unknown keeper returns 404" 404 status;
+                  check bool "404 never echoes app_token" false (contains ~needle:"xapp-ghost-111" raw);
+                  check bool "404 never echoes bot_token" false (contains ~needle:"xoxb-ghost-222" raw);
+
+                  (* 2. Invalid token prefixes -> 400 without echoing submitted token *)
+                  let status, _, raw =
+                    request ~meth:"POST"
+                      ~body:{|{"keeper_name":"sol","app_token":"bad-app-secret","bot_token":"xoxb-sol-111"}|}
+                      path
+                  in
+                  check int "invalid app_token prefix returns 400" 400 status;
+                  check bool "400 never echoes bad app_token" false (contains ~needle:"bad-app-secret" raw);
+                  let status, _, raw =
+                    request ~meth:"POST"
+                      ~body:{|{"keeper_name":"sol","app_token":"xapp-sol-111","bot_token":"bad-bot-secret"}|}
+                      path
+                  in
+                  check int "invalid bot_token prefix returns 400" 400 status;
+                  check bool "400 never echoes bad bot_token" false (contains ~needle:"bad-bot-secret" raw);
+
+                  (* 3. Unknown field -> 400 *)
+                  let status, _, _ =
+                    request ~meth:"POST"
+                      ~body:{|{"keeper_name":"sol","app_token":"xapp-sol-111","bot_token":"xoxb-sol-111","extra":true}|}
+                      path
+                  in
+                  check int "unknown field rejected 400" 400 status;
+
+                  (* 4. Duplicate with shared env token -> 409 without echoing token *)
+                  let status, _, raw =
+                    request ~meth:"POST"
+                      ~body:{|{"keeper_name":"sol","app_token":"xapp-shared-secret-000","bot_token":"xoxb-sol-111"}|}
+                      path
+                  in
+                  check int "duplicate shared app_token returns 409" 409 status;
+                  check bool "409 never echoes shared token" false
+                    (contains ~needle:"xapp-shared-secret-000" raw);
+
+                  (* 5. Remaining shared bindings block with 409 unless unbind_shared=true *)
+                  (match
+                     Channel_gate_slack_state.bind ~channel_id:"C123" ~keeper_name:"sol"
+                       ~actor_name:"dashboard"
+                   with
+                   | Ok _ -> ()
+                   | Error err -> fail err);
+                  (match
+                     Channel_gate_slack_state.bind_direct_messages ~team_id:"T123"
+                       ~keeper_name:"sol" ~actor_name:"dashboard"
+                   with
+                   | Ok _ -> ()
+                   | Error err -> fail err);
+                  let app_tok_1 = "xapp-1-sol-secret-token-v1" in
+                  let bot_tok_1 = "xoxb-" ^ "sol-secret-token-v1" in
+                  let body_no_unbind =
+                    Printf.sprintf
+                      {|{"keeper_name":"sol","app_token":%S,"bot_token":%S}|}
+                      app_tok_1 bot_tok_1
+                  in
+                  let status, json, raw = request ~meth:"POST" ~body:body_no_unbind path in
+                  check int "remaining bindings return 409" 409 status;
+                  check (list string) "409 lists remaining channels" [ "C123" ]
+                    (json |> U.member "remaining_channels" |> U.to_list |> List.map U.to_string);
+                  check (list string) "409 lists remaining DMs" [ "T123" ]
+                    (json |> U.member "remaining_direct_messages" |> U.to_list |> List.map U.to_string);
+                  check bool "409 does not create app file" false
+                    (Sys.file_exists (Slack_apps.app_file ~base_path:dir ~keeper_name:"sol"));
+                  check bool "409 never echoes app_token" false (contains ~needle:app_tok_1 raw);
+                  check bool "409 never echoes bot_token" false (contains ~needle:bot_tok_1 raw);
+
+                  (* 6. unbind_shared=true unbinds shared rows, writes 0o600 TOML, hot-reloads, never echoes tokens *)
+                  let body_with_unbind =
+                    Printf.sprintf
+                      {|{"keeper_name":"sol","app_token":%S,"bot_token":%S,"unbind_shared":true}|}
+                      app_tok_1 bot_tok_1
+                  in
+                  let status, json, raw = request ~meth:"POST" ~body:body_with_unbind path in
+                  check int "upsert with unbind_shared returns 200" 200 status;
+                  check bool "200 never echoes app_token" false (contains ~needle:app_tok_1 raw);
+                  check bool "200 never echoes bot_token" false (contains ~needle:bot_tok_1 raw);
+                  check int "shared channel bindings cleared" 0
+                    (json |> U.member "configured_bindings" |> U.to_list |> List.length);
+                  check int "shared DM bindings cleared" 0
+                    (json |> U.member "configured_direct_messages" |> U.to_list |> List.length);
+                  let audit_actions =
+                    json |> U.member "recent_audit" |> U.to_list
+                    |> List.filter_map (fun row -> row |> U.member "action" |> U.to_string_option)
+                  in
+                  check bool "unbind audit entries recorded" true
+                    (List.length (List.filter (String.equal "unbind") audit_actions) >= 2);
+                  let sol_file = Slack_apps.app_file ~base_path:dir ~keeper_name:"sol" in
+                  check bool "app file exists on disk" true (Sys.file_exists sol_file);
+                  check int "app file permissions are 0o600" 0o600
+                    ((Unix.lstat sol_file).Unix.st_perm land 0o777);
+                  check int "apps dir permissions are 0o700" 0o700
+                    ((Unix.lstat (Slack_apps.apps_dir ~base_path:dir)).Unix.st_perm land 0o777);
+                  let apps = json |> U.member "slack_apps" |> U.member "apps" |> U.to_list in
+                  check bool "sol appears in token-free slack_apps" true
+                    (List.exists
+                       (fun row ->
+                          row |> U.member "kind" |> U.to_string = "keeper"
+                          && row |> U.member "keeper_name" |> U.to_string_option = Some "sol"
+                          && row |> U.member "phase" |> U.to_string = "verifying")
+                       apps);
+
+                  (* 7. Duplicate token with another Keeper app returns 409 *)
+                  let dup_body =
+                    Printf.sprintf
+                      {|{"keeper_name":"luna","app_token":%S,"bot_token":%S}|}
+                      app_tok_1 ("xoxb-" ^ "luna-unique-999")
+                  in
+                  let status, _, raw = request ~meth:"POST" ~body:dup_body path in
+                  check int "duplicate another keeper app_token returns 409" 409 status;
+                  check bool "409 never echoes other keeper token" false
+                    (contains ~needle:app_tok_1 raw);
+
+                  (* 8. Self-rotation succeeds and updates file atomically *)
+                  let bot_tok_2 = "xoxb-" ^ "sol-secret-token-v2" in
+                  let rotate_body =
+                    Printf.sprintf
+                      {|{"keeper_name":"sol","app_token":%S,"bot_token":%S}|}
+                      app_tok_1 bot_tok_2
+                  in
+                  let status, _, raw = request ~meth:"POST" ~body:rotate_body path in
+                  check int "self token rotation returns 200" 200 status;
+                  check bool "rotate response never echoes new bot_token" false
+                    (contains ~needle:bot_tok_2 raw);
+                  (match Server_slack_keeper_apps.read_app_file sol_file with
+                   | Ok { Server_slack_keeper_apps.bot_token; _ } ->
+                     check string "rotated bot_token persisted" bot_tok_2 bot_token
+                   | Error _ -> fail "expected rotated app file to parse");
+
+                  (* 9. DELETE unknown keeper -> 404 *)
+                  let status, _, _ =
+                    request ~meth:"DELETE" ~body:{|{"keeper_name":"ghost"}|} path
+                  in
+                  check int "delete unknown keeper returns 404" 404 status;
+
+                  (* 10. DELETE removes file and Slack_apps entry *)
+                  let status, json, _ =
+                    request ~meth:"DELETE" ~body:{|{"keeper_name":"sol"}|} path
+                  in
+                  check int "delete existing keeper app returns 200" 200 status;
+                  check bool "app file removed" false (Sys.file_exists sol_file);
+                  check bool "sol removed from Slack_apps" true
+                    (Option.is_none (Slack_apps.keeper_app ~keeper_name:"sol"));
+                  let apps_after = json |> U.member "slack_apps" |> U.member "apps" |> U.to_list in
+                  check bool "sol absent from slack_apps response" false
+                    (List.exists
+                       (fun row -> row |> U.member "keeper_name" |> U.to_string_option = Some "sol")
+                       apps_after);
+
+                  (* 11. DELETE via ?keeper=<name> query param also works *)
+                  let status, _, _ =
+                    request ~meth:"DELETE" (path ^ "?keeper=sol")
+                  in
+                  check int "delete via query param returns 200" 200 status;
+
+                  (* 12. Shared gateway startup_error rejects POST with 503 and never wedges keeper *)
+                  Channel_gate_slack_state.record_startup_error "invalid trigger_policy";
+                  Fun.protect
+                    ~finally:(fun () -> Channel_gate_slack_state.clear_startup_error ())
+                    (fun () ->
+                       let status, _, raw =
+                         request ~meth:"POST" ~body:rotate_body path
+                       in
+                       check int "gateway startup_error returns 503" 503 status;
+                       check bool "503 never echoes bot_token" false
+                         (contains ~needle:bot_tok_2 raw);
+                       check bool "503 does not create app file" false
+                         (Sys.file_exists sol_file);
+                       check bool "503 does not wedge keeper in Verifying" true
+                         (Option.is_none (Slack_apps.keeper_app ~keeper_name:"sol"))))))))))
+
 let test_keeper_status_http_200_valid_keeper () =
   init_runtime_default_for_tests ();
   with_temp_base_path (fun env _dir state fx ->
@@ -928,6 +1168,10 @@ let () =
             test_slack_direct_messages_bind_over_the_route;
           test_case "Slack bind returns 409 for Own_app keeper" `Quick
             test_slack_bind_refused_409_for_own_app_keeper;
+          test_case "POST and DELETE /api/v1/gate/connector/slack/apps require admin session" `Quick
+            test_slack_apps_routes_require_admin_session;
+          test_case "Slack apps CRUD validates, checks conflicts/unbind_shared, writes 0o600, never echoes tokens" `Quick
+            test_slack_apps_crud_validation_conflicts_unbind_and_no_token_echo;
           test_case "sandbox reads do not monopolize one worker" `Quick
             test_sandbox_reads_share_a_single_worker_without_waiting_for_each_other;
         ] );

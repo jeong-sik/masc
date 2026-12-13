@@ -132,20 +132,66 @@ let begin_keeper_app_load () =
        }) : table);
   announce ()
 
+let slot_of_start = function
+  | Not_starting reason -> Without_app reason
+  | Starting { bot_token } -> With_app { state = Slack_app.Verifying; bot_token }
+
 let set_keeper_apps ~folder_problems starts =
   let keepers =
     List.fold_left
       (fun keepers (keeper_name, start) ->
-         let slot =
-           match start with
-           | Not_starting reason -> Without_app reason
-           | Starting { bot_token } -> With_app { state = Slack_app.Verifying; bot_token }
-         in
-         Name_map.add keeper_name slot keepers)
+         Name_map.add keeper_name (slot_of_start start) keepers)
       Name_map.empty starts
   in
   ignore (update (fun current -> { current with keepers; inventory = Loaded; folder_problems }) : table);
   announce ()
+
+let upsert_keeper_app ~keeper_name start =
+  let app = Slack_app.Keeper_app { keeper_name } in
+  let slot = slot_of_start start in
+  let app_filename = Common.safe_filename keeper_name ^ app_file_extension in
+  ignore
+    (update (fun current ->
+       let folder_problems =
+         List.filter
+           (function
+             | Stray_file name -> not (String.equal name app_filename)
+             | Folder_unread _ -> true)
+           current.folder_problems
+       in
+       { current with
+         apps = App_map.remove app current.apps
+       ; keepers = Name_map.add keeper_name slot current.keepers
+       ; folder_problems
+       })
+     : table);
+  announce ()
+
+let remove_keeper_app ~keeper_name =
+  let app = Slack_app.Keeper_app { keeper_name } in
+  let previous =
+    update (fun current ->
+      { current with
+        apps = App_map.remove app current.apps
+      ; keepers = Name_map.remove keeper_name current.keepers
+      })
+  in
+  if Name_map.mem keeper_name previous.keepers || App_map.mem app previous.apps then
+    announce ()
+
+let duplicate_bot_token_owner ?except_keeper ~bot_token () =
+  let is_except keeper_name = Option.equal String.equal (Some keeper_name) except_keeper in
+  Name_map.fold
+    (fun keeper_name slot found ->
+       match found with
+       | Some _ -> found
+       | None ->
+         match slot with
+         | With_app { state = _; bot_token = other_bot }
+           when (not (is_except keeper_name)) && String.equal other_bot bot_token ->
+           Some (Slack_app.Keeper_app { keeper_name })
+         | With_app _ | Without_app _ -> None)
+    (Atomic.get table).keepers None
 
 let with_state keepers ~keeper_name ~bot_token state =
   Name_map.add keeper_name (With_app { state; bot_token }) keepers

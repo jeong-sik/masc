@@ -1925,6 +1925,45 @@ let test_slack_files_args_and_replay () =
          | Error detail -> fail detail
        in
        let store = Attachment_store.create ~base_path in
+       let ephemeral_id =
+         match
+           Attachment_store.put ~declared_mime:"image/png" ~filename:"draft.png"
+             ~origin:Attachment_store.Model_generated ~created_by:"alice"
+             ~retention:(Attachment_store.Ephemeral { keeper = "alice" })
+             store ~bytes:(tiny_png ^ "slack-ephemeral")
+         with
+         | Ok (m : Attachment_store.meta) -> m.id
+         | Error err -> fail (Attachment_store.put_error_to_string err)
+       in
+       let retention_of id =
+         match Attachment_store.get_meta store ~id with
+         | Ok (Some (m : Attachment_store.meta)) -> m.retention
+         | Ok None -> fail "Slack ephemeral attachment vanished"
+         | Error err -> fail (Attachment_store.get_error_to_string err)
+       in
+       let ephemeral = Attachment_store.Ephemeral { keeper = "alice" } in
+       check bool "another keeper's ephemeral Slack file is refused" true
+         (Result.is_error
+            (Masc.Keeper_tool_in_process_runtime.For_testing.slack_files_held
+               ~base_path ~keeper:"bob" (SP.Slack_files (ephemeral_id, []))));
+       check bool "refused Slack check leaves file ephemeral" true
+         (retention_of ephemeral_id = ephemeral);
+       (match
+          Masc.Keeper_tool_in_process_runtime.For_testing.slack_files_held
+            ~base_path ~keeper:"alice" (SP.Slack_files (ephemeral_id, []))
+        with
+        | Ok () -> ()
+        | Error detail -> fail detail);
+       check bool "passed Slack hold check leaves file ephemeral" true
+         (retention_of ephemeral_id = ephemeral);
+       (match
+          Masc.Keeper_tool_in_process_runtime.For_testing.slack_files_promoted
+            ~base_path (SP.Slack_files (ephemeral_id, []))
+        with
+        | Ok () -> ()
+        | Error detail -> fail detail);
+       check bool "promoted Slack file becomes durable" true
+         (retention_of ephemeral_id = Attachment_store.Durable);
        let png_id =
          match
            Attachment_store.put ~declared_mime:"image/png" ~filename:"chart.png"

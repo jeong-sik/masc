@@ -241,9 +241,23 @@ let connector_post_replay_of_gate_input input =
           fields
       with
       | [ `List blocks ] ->
-        Ok
-          (Replay_slack_post
-             { input; channel_id; thread_ts; content; blocks; mention_user_ids; files })
+        (match files, blocks with
+         | Keeper_surface_post.Slack_files _, _ :: _ ->
+           Error
+             "approved Slack connector_post cannot combine blocks with \
+              attachment_ids"
+         | Keeper_surface_post.Slack_files _, []
+         | Keeper_surface_post.Slack_text_only, _ ->
+           Ok
+             (Replay_slack_post
+                { input
+                ; channel_id
+                ; thread_ts
+                ; content
+                ; blocks
+                ; mention_user_ids
+                ; files
+                }))
       | [ _ ] ->
         Error "approved connector_post blocks must be an array"
       | [] ->
@@ -262,9 +276,15 @@ let connector_post_replay_target = function
   | Replay_native_post {route;_} -> Keeper_surface_post.To_native route
   | Replay_discord_post { channel_id; _ } ->
     Keeper_surface_post.To_discord { channel_id }
-  | Replay_slack_post { channel_id; thread_ts; blocks; _ } ->
+  | Replay_slack_post { channel_id; thread_ts; blocks; files; _ } ->
     Keeper_surface_post.To_slack
-      { channel_id; thread_ts; blocks = Some blocks }
+      { channel_id
+      ; thread_ts
+      ; blocks =
+          (match files with
+           | Keeper_surface_post.Slack_files _ -> None
+           | Keeper_surface_post.Slack_text_only -> Some blocks)
+      }
 ;;
 
 (* What a connector_post approval is about, in one line: where the post

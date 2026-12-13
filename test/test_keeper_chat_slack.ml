@@ -1961,7 +1961,7 @@ let test_local_media_uploads_and_fallback () =
        Fs_compat.mkdir_p audio_dir;
        let audio_bytes = "ID3\x03\x00\x00\x00\x00\x00\x00test-mp3" in
        Fs_compat.save_file (Filename.concat audio_dir "voice_tok.mp3") audio_bytes;
-       let run_with ~upload_file events =
+       let run_with ?base_url ~upload_file events =
          let sent_blocks = ref [] in
          let outcomes = ref [] in
          let stream = Masc.Keeper_chat_events.create () in
@@ -1972,7 +1972,7 @@ let test_local_media_uploads_and_fallback () =
            ~send_blocks:(fun ~content:_ ~blocks ->
              sent_blocks := blocks @ !sent_blocks;
              Ok ())
-           ~base_path ~upload_file
+           ~base_path ~upload_file ?base_url
            ~on_send_result:(fun r -> outcomes := r :: !outcomes)
            ();
          (!sent_blocks, List.rev !outcomes)
@@ -2027,9 +2027,11 @@ let test_local_media_uploads_and_fallback () =
          (List.rev !uploads);
        check bool "no fallback image URL block emitted when upload succeeded" false
          (List.exists (fun b -> contains (json_string b) "\"type\":\"image\"") blocks);
-       (* 2. Upload failure falls back gracefully to URL image/audio blocks. *)
+       (* 2. Upload failure falls back to valid HTTPS image/audio blocks when
+          an HTTPS base_url is configured, and omits relative image_url blocks
+          when base_url is absent so Slack Block Kit never rejects the reply. *)
        let fallback_blocks, fallback_outcomes =
-         run_with
+         run_with ~base_url:"https://masc.example.com"
            ~upload_file:(fun ~filename:_ ~title:_ ~content_type:_ ~bytes:_ ->
              Error (Masc.Keeper_chat_slack.Slack_api { error = "missing_scope" }))
            [ Masc.Keeper_chat_events.Run_started { run_id = "r2"; thread_id = "t2" }
@@ -2046,16 +2048,53 @@ let test_local_media_uploads_and_fallback () =
            ]
        in
        check bool "fallback turn settled Ok" true (fallback_outcomes = [ Ok () ]);
-       check bool "image fallback block retained on upload failure" true
-         (List.exists (fun b -> contains (json_string b) "\"type\":\"image\"") fallback_blocks);
+       check bool "HTTPS image fallback block retained on upload failure" true
+         (List.exists
+            (fun b ->
+               contains (json_string b) "\"type\":\"image\""
+               && contains (json_string b) ("https://masc.example.com" ^ local_url))
+            fallback_blocks);
        check bool "audio fallback block retained on upload failure" true
          (List.exists (fun b -> contains (json_string b) "Voice message") fallback_blocks);
-       (* 3. External URL (even with /api/v1/attachments/<id> path) stays a URL
-          block without calling upload_file, and audio traversal tokens are
-          never resolved outside the audio directory. *)
+       let rel_fallback_blocks, rel_fallback_outcomes =
+         run_with
+           ~upload_file:(fun ~filename:_ ~title:_ ~content_type:_ ~bytes:_ ->
+             Error (Masc.Keeper_chat_slack.Slack_api { error = "missing_scope" }))
+           [ Masc.Keeper_chat_events.Run_started { run_id = "r2b"; thread_id = "t2b" }
+           ; Masc.Keeper_chat_events.Image_block
+               { url = local_url; caption = Some "Relative only" }
+           ; reply_details "Text still sends without relative image block."
+           ; Masc.Keeper_chat_events.Run_finished { run_id = "r2b" }
+           ]
+       in
+       check bool "relative fallback turn still settled text Ok" true
+         (rel_fallback_outcomes = [ Ok () ]);
+       check bool "relative image_url is never emitted as a Block Kit image" false
+         (List.exists (fun b -> contains (json_string b) "\"type\":\"image\"")
+            rel_fallback_blocks);
+       let _media_only_blocks, media_only_outcomes =
+         run_with
+           ~upload_file:(fun ~filename:_ ~title:_ ~content_type:_ ~bytes:_ ->
+             Error (Masc.Keeper_chat_slack.Slack_api { error = "missing_scope" }))
+           [ Masc.Keeper_chat_events.Run_started { run_id = "r2c"; thread_id = "t2c" }
+           ; Masc.Keeper_chat_events.Attachment_emitted
+               { attachment_id = meta.id
+               ; role = Masc.Keeper_chat_events.Attachment_assistant
+               ; tool_call_id = None
+               ; caption = None
+               }
+           ; Masc.Keeper_chat_events.Run_finished { run_id = "r2c" }
+           ]
+       in
+       check bool "media-only upload failure is not masked as Ok" true
+         (media_only_outcomes
+          = [ Error (Masc.Keeper_chat_slack.Slack_api { error = "missing_scope" }) ]);
+       (* 3. External URL (including matching path on a foreign host) stays a URL
+          block without reading the local attachment store or calling upload_file,
+          and audio traversal tokens never resolve outside the audio directory. *)
        let ext_uploads = ref 0 in
        let ext_blocks, _ =
-         run_with
+         run_with ~base_url:"https://masc.example.com"
            ~upload_file:(fun ~filename:_ ~title:_ ~content_type:_ ~bytes:_ ->
              incr ext_uploads;
              Ok "F_EXT")
@@ -2063,7 +2102,9 @@ let test_local_media_uploads_and_fallback () =
            ; Masc.Keeper_chat_events.Image_block
                { url = "https://example.com/remote.png"; caption = None }
            ; Masc.Keeper_chat_events.Image_block
-               { url = "https://evil.example.com" ^ local_url; caption = None }
+               { url = "https://evil.example" ^ local_url; caption = None }
+           ; Masc.Keeper_chat_events.Image_block
+               { url = local_url ^ "/extra"; caption = None }
            ; Masc.Keeper_chat_events.Audio_block
                { token = "../audio/voice_tok"
                ; mime = "audio/mpeg"
@@ -2080,20 +2121,24 @@ let test_local_media_uploads_and_fallback () =
          (List.exists
             (fun b -> contains (json_string b) "https://example.com/remote.png")
             ext_blocks);
-       (* 4. Attachment_emitted (no title/fallback) before Image_block merges
-          both title and fallback_block so a failed upload still emits the
-          image URL block. *)
+       check bool "foreign-origin attachment URL stays URL block" true
+         (List.exists
+            (fun b -> contains (json_string b) ("https://evil.example" ^ local_url))
+            ext_blocks);
+       (* 4. Attachment_emitted (Attachment_assistant, no title/fallback) before
+          Image_block merges both title and HTTPS fallback_block so a failed
+          upload still emits the image URL block. *)
        let merged_titles = ref [] in
        let merged_blocks, merged_outcomes =
-         run_with
+         run_with ~base_url:"https://masc.example.com"
            ~upload_file:(fun ~filename:_ ~title ~content_type:_ ~bytes:_ ->
              merged_titles := title :: !merged_titles;
              Error (Masc.Keeper_chat_slack.Slack_api { error = "missing_scope" }))
            [ Masc.Keeper_chat_events.Run_started { run_id = "r4"; thread_id = "t4" }
            ; Masc.Keeper_chat_events.Attachment_emitted
                { attachment_id = meta.id
-               ; role = Masc.Keeper_chat_events.Attachment_tool
-               ; tool_call_id = Some "tc-1"
+               ; role = Masc.Keeper_chat_events.Attachment_assistant
+               ; tool_call_id = None
                ; caption = None
                }
            ; Masc.Keeper_chat_events.Image_block
@@ -2113,13 +2158,13 @@ let test_local_media_uploads_and_fallback () =
                contains (json_string b) "\"type\":\"image\""
                && contains (json_string b) "Merged caption")
             merged_blocks);
-       (* 5. Another keeper's ephemeral attachment is denied by can_keeper_read
-          and never uploaded to Slack. *)
+       (* 5. Another keeper's ephemeral Model_generated attachment is denied by
+          can_keeper_read and never uploaded or leaked as a fallback block. *)
        let other_png = tiny_png ^ "other-keeper-bytes" in
        let other_meta =
          match
            Attachment_store.put ~declared_mime:"image/png" ~filename:"secret.png"
-             ~origin:Attachment_store.Tool_capture ~created_by:"other-keeper"
+             ~origin:Attachment_store.Model_generated ~created_by:"other-keeper"
              ~retention:(Attachment_store.Ephemeral { keeper = "other-keeper" })
              store ~bytes:other_png
          with
@@ -2128,16 +2173,16 @@ let test_local_media_uploads_and_fallback () =
        in
        let other_url = Attachment_store.url_of_id other_meta.id in
        let other_uploads = ref 0 in
-       let _other_blocks, other_outcomes =
-         run_with
+       let other_blocks, other_outcomes =
+         run_with ~base_url:"https://masc.example.com"
            ~upload_file:(fun ~filename:_ ~title:_ ~content_type:_ ~bytes:_ ->
              incr other_uploads;
              Ok "F_LEAK")
            [ Masc.Keeper_chat_events.Run_started { run_id = "r5"; thread_id = "t5" }
            ; Masc.Keeper_chat_events.Attachment_emitted
                { attachment_id = other_meta.id
-               ; role = Masc.Keeper_chat_events.Attachment_tool
-               ; tool_call_id = Some "tc-2"
+               ; role = Masc.Keeper_chat_events.Attachment_assistant
+               ; tool_call_id = None
                ; caption = None
                }
            ; Masc.Keeper_chat_events.Image_block
@@ -2149,7 +2194,100 @@ let test_local_media_uploads_and_fallback () =
        check bool "cross-keeper turn settled Ok" true
          (other_outcomes = [ Ok () ]);
        check int "other keeper ephemeral attachment is never uploaded" 0
-         !other_uploads)
+         !other_uploads;
+       check bool "denied cross-keeper local attachment does not leak as image block"
+         false
+         (List.exists (fun b -> contains (json_string b) "\"type\":\"image\"")
+            other_blocks);
+       (* 6. Tool captures, Connector_inbound images, Attachment_tool events, and
+          traversal audio tokens are never implicitly auto-uploaded or leaked as
+          fallback blocks. *)
+       let tool_capture_meta =
+         match
+           Attachment_store.put ~declared_mime:"image/png" ~filename:"browser.png"
+             ~origin:Attachment_store.Tool_capture ~created_by:feedback_keeper
+             ~retention:(Attachment_store.Ephemeral { keeper = feedback_keeper })
+             store ~bytes:(tiny_png ^ "tool-capture")
+         with
+         | Ok m -> m
+         | Error err -> fail (Attachment_store.put_error_to_string err)
+       in
+       let inbound_meta =
+         match
+           Attachment_store.put ~declared_mime:"image/png" ~filename:"inbound.png"
+             ~origin:Attachment_store.Connector_inbound ~created_by:"U123"
+             ~retention:Attachment_store.Durable store ~bytes:(tiny_png ^ "inbound")
+         with
+         | Ok m -> m
+         | Error err -> fail (Attachment_store.put_error_to_string err)
+       in
+       let blocked_uploads = ref 0 in
+       let blocked_blocks, blocked_outcomes =
+         run_with ~base_url:"https://masc.example.com"
+           ~upload_file:(fun ~filename:_ ~title:_ ~content_type:_ ~bytes:_ ->
+             incr blocked_uploads;
+             Ok "F_BLOCKED")
+           [ Masc.Keeper_chat_events.Run_started { run_id = "r6"; thread_id = "t6" }
+           ; Masc.Keeper_chat_events.Attachment_emitted
+               { attachment_id = meta.id
+               ; role = Masc.Keeper_chat_events.Attachment_tool
+               ; tool_call_id = Some "tc-1"
+               ; caption = None
+               }
+           ; Masc.Keeper_chat_events.Attachment_emitted
+               { attachment_id = tool_capture_meta.id
+               ; role = Masc.Keeper_chat_events.Attachment_assistant
+               ; tool_call_id = None
+               ; caption = None
+               }
+           ; Masc.Keeper_chat_events.Attachment_emitted
+               { attachment_id = inbound_meta.id
+               ; role = Masc.Keeper_chat_events.Attachment_assistant
+               ; tool_call_id = None
+               ; caption = None
+               }
+           ; Masc.Keeper_chat_events.Image_block
+               { url = Attachment_store.url_of_id tool_capture_meta.id
+               ; caption = Some "Private capture"
+               }
+           ; Masc.Keeper_chat_events.Audio_block
+               { token = "../voice_tok"
+               ; mime = "audio/mpeg"
+               ; message_text = "Traversal"
+               ; duration_sec = None
+               }
+           ; reply_details "Blocked implicit uploads."
+           ; Masc.Keeper_chat_events.Run_finished { run_id = "r6" }
+           ]
+       in
+       check bool "blocked implicit upload turn settled Ok" true
+         (blocked_outcomes = [ Ok () ]);
+       check int "tool captures, inbound images, and traversal tokens never upload" 0
+         !blocked_uploads;
+       check bool "denied tool capture never leaks as fallback image block" false
+         (List.exists (fun b -> contains (json_string b) "\"type\":\"image\"")
+            blocked_blocks);
+       check bool "traversal audio token never leaks as fallback voice block" false
+         (List.exists (fun b -> contains (json_string b) "../voice_tok")
+            blocked_blocks);
+       (* 7. Loopback localhost base_url matches self-origin attachment URLs. *)
+       let localhost_uploads = ref 0 in
+       let _localhost_blocks, localhost_outcomes =
+         run_with ~base_url:"http://localhost:8935"
+           ~upload_file:(fun ~filename:_ ~title:_ ~content_type:_ ~bytes:_ ->
+             incr localhost_uploads;
+             Ok "F_LOCAL")
+           [ Masc.Keeper_chat_events.Run_started { run_id = "r7"; thread_id = "t7" }
+           ; Masc.Keeper_chat_events.Image_block
+               { url = "http://localhost:8935" ^ local_url; caption = Some "Local" }
+           ; reply_details "Localhost self-origin."
+           ; Masc.Keeper_chat_events.Run_finished { run_id = "r7" }
+           ]
+       in
+       check bool "localhost self-origin turn settled Ok" true
+         (localhost_outcomes = [ Ok () ]);
+       check int "localhost self-origin attachment uploads natively" 1
+         !localhost_uploads)
 
 let test_tool_approval_prompt_post_and_settle_updates_message () =
   let posted = ref [] in

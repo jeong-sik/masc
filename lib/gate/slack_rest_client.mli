@@ -363,9 +363,6 @@ type downloaded_file = {
   content_type : string option;
 }
 
-val max_download_redirects : int
-(** Maximum redirect hops followed when downloading a Slack private file. *)
-
 val validate_slack_file_url : string -> (string, string) result
 (** Strict SSRF guard for Slack file download and external upload URLs.
     Accepts only HTTPS URLs targeting [slack.com] or a valid subdomain of

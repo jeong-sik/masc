@@ -298,8 +298,8 @@ let projected_row_line raw_line (message : chat_message) =
       ~mentions:message.mentions ?turn_ref:message.turn_ref
       ?failure_kind:message.failure_kind
       ?stream_lifecycle:message.stream_lifecycle ?approval_lifecycle:message.approval_lifecycle
-      ?provenance:message.delivery_provenance () |> Yojson.Safe.from_string in
-  match Yojson.Safe.from_string raw_line, encoded with
+      ?provenance:message.delivery_provenance () |> Llm_provider.Compact_json.from_string in
+  match Llm_provider.Compact_json.from_string raw_line, encoded with
   | `Assoc raw, `Assoc fields ->
     `Assoc (List.map (fun (key, value) ->
       key, if List.mem key redacted_row_fields then
@@ -314,14 +314,13 @@ let captured_row_of_json = function
      | `String raw_line, `String projected_line ->
        let decode line =
          try
-           let value = Yojson.Safe.from_string line in
+           let value = Llm_provider.Compact_json.from_string line in
            match value with
            | `Assoc fields when List.length fields = List.length (List.sort_uniq String.compare (List.map fst fields)) ->
-             (match parse_transcript_row_strict ~path:"captured chat row"
-                ~redaction:Keeper_secret_redaction.empty ~position:(Line_number 1) line with
+             (match parse_transcript_json_strict ~path:"captured chat row"
+                ~redaction:Keeper_secret_redaction.empty ~position:(Line_number 1) value with
               | `Message message when Float.is_finite message.ts -> Ok (fields, message)
               | `Message _ -> Error "captured chat timestamp is not finite"
-              | `Blank -> Error "blank captured chat row"
               | `Unreadable error -> Error (strict_decode_error_to_string error))
            | _ -> Error "invalid or duplicate captured chat row fields"
          with Yojson.Json_error detail -> Error detail in

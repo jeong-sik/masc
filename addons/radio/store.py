@@ -1301,6 +1301,12 @@ class RadioStore:
         ).fetchall()
         return [row["audio_file"] for row in reversed(rows)]
 
+    def interlude_cut_before_music(self, segment_id: str) -> bool:
+        return self.db.execute(
+            """SELECT 1 FROM interludes i JOIN segments s ON s.id=i.segment_id
+                 WHERE i.segment_id=? AND i.music_at>=s.ends_at""", (segment_id,),
+        ).fetchone() is not None
+
     def follows_station_notice(self, channel: str, programme_key: str) -> bool:
         # Consult the very last start, even when it was a presenter or a song.
         row = self.db.execute(

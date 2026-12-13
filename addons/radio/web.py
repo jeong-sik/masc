@@ -80,6 +80,7 @@ STATIC_FILES = {
 CSP = (
     "default-src 'self'; "
     "script-src 'self' https://www.youtube.com https://s.ytimg.com "
+    "https://w.soundcloud.com/player/api.js "
     "https://open.spotify.com/embed/iframe-api/v1 https://open.spotifycdn.com https://embed-cdn.spotifycdn.com; "
     "frame-src https://www.youtube.com https://www.youtube-nocookie.com https://open.spotify.com https://embed.music.apple.com https://w.soundcloud.com; "
     "img-src 'self' data: https://i.ytimg.com https://i.scdn.co https://*.mzstatic.com; "
@@ -94,6 +95,7 @@ CSP = (
 CSP_WITH_APPLE = (
     "default-src 'self'; "
     "script-src 'self' https://www.youtube.com https://s.ytimg.com "
+    "https://w.soundcloud.com/player/api.js "
     "https://open.spotify.com/embed/iframe-api/v1 https://open.spotifycdn.com https://embed-cdn.spotifycdn.com "
     "https://js-cdn.music.apple.com; "
     "frame-src https://www.youtube.com https://www.youtube-nocookie.com https://open.spotify.com https://*.music.apple.com https://w.soundcloud.com; "

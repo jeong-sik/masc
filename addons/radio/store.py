@@ -727,6 +727,11 @@ class RadioStore:
                 ).fetchall()
             return [self._row_to_track(r) for r in rows]
 
+        return self.matching_tracks(query, source=source)[:lim]
+
+    def matching_tracks(self, query: str, *, source: str | None = None) -> list[dict]:
+        """Return ranked rows so mixed searches can filter unavailable files before truncating."""
+        needle = normalize_text(query)
         # When searching by query, scan full catalog so older seeded/local tracks stay searchable
         if source:
             rows = self.db.execute(
@@ -738,6 +743,8 @@ class RadioStore:
                 "SELECT * FROM tracks ORDER BY added_at DESC",
             ).fetchall()
         tracks = [self._row_to_track(r) for r in rows]
+        if not needle:
+            return tracks
         raw_tokens = [normalize_text(tok) for tok in query.split() if normalize_text(tok)]
         fillers = {
             "the", "and", "for", "with", "from", "of", "in", "on", "to", "at", "by",
@@ -768,7 +775,7 @@ class RadioStore:
                 if hits >= min_hits:
                     scored.append((hits * 20, tr))
         scored.sort(key=lambda pair: (-pair[0], -pair[1]["added_at"]))
-        return [tr for _, tr in scored[:lim]]
+        return [tr for _, tr in scored]
 
     def count_tracks(self) -> int:
         row = self.db.execute("SELECT COUNT(*) AS c FROM tracks").fetchone()

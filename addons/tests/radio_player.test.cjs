@@ -28,10 +28,13 @@ function mount() {
 
 function receiver(overrides = {}, onDecode = () => {}) {
   let now = 0;
+  let render;
   const audio = media();
   const video = media();
   const embed = mount();
   const elements = {
+    "vu-mode": {},
+    "vu-meter": { width: 240, height: 20, getContext() { return { clearRect() {}, fillRect() {} }; } },
     "direct-audio": audio, "vault-video": video, "embed-stage": embed,
     "spotify-stage": mount(), "spotify-player": mount(), "yt-player": mount(),
   };
@@ -41,7 +44,7 @@ function receiver(overrides = {}, onDecode = () => {}) {
     document: { getElementById: id => elements[id] || null, createElement: mount },
     performance: { now: () => now * 1000 },
     AbortController, URL, setTimeout, clearTimeout,
-    requestAnimationFrame() {}, addEventListener() {},
+    requestAnimationFrame(fn) { render = fn; return 1; }, addEventListener() {},
     fetch: async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(1) }),
     AudioContext: class {
       get state() { return "running"; }
@@ -64,7 +67,10 @@ function receiver(overrides = {}, onDecode = () => {}) {
   player.runInNewContext(browser);
   const radio = browser.RadioPlayer;
   radio.toggleTune();
-  return { radio, audio, video, embed, decodes, starts, advance(seconds) { now += seconds; } };
+  return {
+    radio, audio, video, embed, decodes, starts, spotifyFrame: elements["spotify-player"], advance(seconds) { now += seconds; },
+    signal() { render(); return elements["vu-mode"].textContent; },
+  };
 }
 
 function speech(duration) {
@@ -186,7 +192,7 @@ function spotifySetup() {
     SpotifyIframeApi: {
       createController(el, { uri }, done) {
         ready = () => done({
-          loadUri(next) { uri = next; },
+          addListener(event, fn) { if (event === "ready") fn(); },
           seek(position) { events.push(["seek", position]); },
           play() { events.push(["play", uri]); },
           pause() { events.push(["pause"]); },
@@ -224,13 +230,15 @@ test("Spotify cannot start while silent and resumes the live song once", async (
   radio.setVolume(30);
   radio.setVolume(40);
   await flush();
+  connect();
+  await flush();
   assert.deepEqual(events.filter(([action]) => action === "play"),
     [["play", "spotify:track:" + "B".repeat(22)]]);
   radio.setVolume(0);
   assert.deepEqual(events.at(-1), ["pause"]);
 });
 
-test("zero volume removes autoplay embeds and keeps them off across a change", () => {
+test("zero volume removes autoplay embeds and keeps them off across a change", async () => {
   const { radio, embed } = receiver();
   radio.sync(apple("111"));
   assert.equal(embed.children.length, 1);
@@ -241,6 +249,7 @@ test("zero volume removes autoplay embeds and keeps them off across a change", (
   radio.toggleMute();
   assert.equal(embed.children.length, 0);
   radio.setVolume(20);
+  await flush();
   assert.equal(embed.children.length, 1);
   assert.match(embed.children[0].src, /soundcloud/);
 });
@@ -313,7 +322,10 @@ test("late Spotify playback events respect zero volume", async () => {
     SpotifyIframeApi: {
       createController(el, opts, ready) {
         ready({
-          addListener(event, fn) { listener = fn; },
+          addListener(event, fn) {
+            if (event === "ready") fn();
+            if (event === "playback_update") listener = fn;
+          },
           pause() { playing = false; },
           play() { playing = true; },
         });
@@ -353,18 +365,20 @@ test("a delayed Soloist stop completes before the next sync", async () => {
   ]);
 });
 
-test("a pending browser controller survives a switch to Soloist and back", async () => {
+test("a pending browser controller cannot take over on a switch to Soloist and back", async () => {
   let connect;
   const played = [];
-  const cards = [];
-  const { radio } = receiver({
+  const { radio, spotifyFrame } = receiver({
     SpotifyIframeApi: {
       createController(el, { uri }, ready) {
         const frame = mount();
         el.appendChild(frame);
         connect = () => {
           assert.ok(el.children.includes(frame));
-          ready({ loadUri(next) { uri = next; cards.push(next); }, pause() {}, play() { played.push(uri); } });
+          ready({
+            addListener(event, fn) { if (event === "ready") fn(); },
+            pause() {}, play() { played.push(uri); },
+          });
         };
       },
     },
@@ -378,10 +392,13 @@ test("a pending browser controller survives a switch to Soloist and back", async
   await flush();
   connect();
   await flush();
-  assert.deepEqual(cards, ["spotify:track:" + "B".repeat(22)]);
+  assert.equal(spotifyFrame.children.length, 1);
+  assert.ok(spotifyFrame.children[0].src.includes("B".repeat(22)));
   assert.deepEqual(played, []);
   radio.stop();
   play("C", "other");
+  await flush();
+  connect();
   await flush();
   assert.deepEqual(played, ["spotify:track:" + "C".repeat(22)]);
 });
@@ -395,7 +412,10 @@ test("timed-out Spotify startup can retry without a late controller taking over"
     clearTimeout() {},
     SpotifyIframeApi: {
       createController(el, { uri }, done) {
-        callbacks.push(() => done({ play() { played.push(uri); }, pause() {} }));
+        callbacks.push(() => done({
+          addListener(event, fn) { if (event === "ready") fn(); },
+          play() { played.push(uri); }, pause() {},
+        }));
       },
     },
   });
@@ -741,4 +761,545 @@ test("an end poll before the station clock advances retains only the matching ne
   radio.sync(liveVoice(key));
   assert.equal(Buffer.from(await ready).toString(), "the broadcast intro");
   assert.deepEqual(requests, [`/voice-buffer/${nextId}?ch=main`]);
+});
+
+function deferredSpotify() {
+  const events = [];
+  const handlers = {};
+  let loaded;
+  let ready = false;
+  const r = receiver({
+    SpotifyIframeApi: {
+      createController(_mount, { uri }, done) {
+        loaded = uri;
+        done({
+          addListener(event, callback) { handlers[event] = callback; },
+          loadUri(next) { loaded = next; },
+          seek(offset) { events.push(["seek", offset]); },
+          play() { events.push([ready ? "play" : "too early", loaded]); },
+          pause() { events.push(["pause"]); },
+        });
+      },
+    },
+  });
+  return { ...r, events, handlers, activate() { ready = true; handlers.ready?.(); } };
+}
+
+test("Spotify waits for embed readiness and plays only the latest live track", async () => {
+  const { radio, events, activate, advance } = deferredSpotify();
+  radio.sync(spotify("A"));
+  await flush();
+  radio.sync(spotify("B"));
+  await flush();
+  assert.deepEqual(events, [["pause"]]);
+  advance(3);
+  activate();
+  await flush();
+  assert.deepEqual(events, [["pause"], ["seek", 5], ["play", "spotify:track:" + "B".repeat(22)]]);
+  radio.sync(spotify("B"));
+  activate();
+  await flush();
+  assert.equal(events.filter(([action]) => action === "play").length, 1);
+});
+
+test("Spotify ready after mute, tune-out or the track boundary cannot start audio", async () => {
+  for (const retire of [
+    ({ radio }) => radio.setVolume(0),
+    ({ radio }) => radio.toggleTune(),
+    ({ advance }) => advance(119),
+    ({ radio }) => radio.sync({ state: "live", playing: song(1) }),
+  ]) {
+    const state = deferredSpotify();
+    state.radio.sync(spotify("A"));
+    await flush();
+    retire(state);
+    state.activate();
+    await flush();
+    assert.deepEqual(state.events.filter(([action]) => action !== "pause"), []);
+  }
+});
+
+test("an already authorized Apple Music listener can tune in without connecting again", async () => {
+  const calls = [];
+  const { radio, embed } = receiver({
+    fetch: async () => ({ ok: true, json: async () => ({ token: "fixture" }) }),
+    MusicKit: { configure: async () => ({
+      isAuthorized: true,
+      authorize() { calls.push("unexpected auth"); },
+      setQueue({ song }) { calls.push(song); },
+      play() { calls.push("play"); },
+      seekToTime(time) { calls.push(time); },
+    }) },
+  });
+  radio.setCapabilities({ apple_music: true });
+  radio.sync(apple("111"));
+  await flush();
+  radio.sync(apple("222"));
+  await flush();
+  assert.deepEqual(calls, ["111", "play", 2, "222", "play", 2]);
+  assert.equal(embed.children.length, 0);
+});
+
+test("automatic Apple Music setup does not ask a new listener to authorize", async () => {
+  let authorizations = 0;
+  const { radio, embed } = receiver({
+    fetch: async () => ({ ok: true, json: async () => ({ token: "fixture" }) }),
+    MusicKit: { configure: async () => ({
+      isAuthorized: false, authorize() { authorizations += 1; },
+    }) },
+  });
+  radio.setCapabilities({ apple_music: true });
+  radio.sync(apple("111"));
+  await flush();
+  assert.equal(authorizations, 0);
+  assert.match(embed.children[0].src, /song\/111/);
+  radio.setVolume(0);
+  assert.equal(embed.children.length, 0);
+});
+
+test("a slow authorized Apple Music session cannot start a past show", async () => {
+  const played = [];
+  let complete;
+  const { radio, embed } = receiver({
+    fetch: async () => ({ ok: true, json: async () => ({ token: "fixture" }) }),
+    MusicKit: { configure: () => new Promise(resolve => { complete = resolve; }) },
+  });
+  radio.setCapabilities({ apple_music: true });
+  radio.sync(apple("111"));
+  await flush();
+  assert.ok(complete);
+  radio.sync({ state: "live", playing: song(12) });
+  complete({ isAuthorized: true, setQueue({ song }) { played.push(song); }, play() {} });
+  await flush();
+  assert.deepEqual(played, []);
+  assert.equal(embed.children.length, 0);
+});
+
+function soundCloudSetup() {
+  const instances = [];
+  const Widget = element => {
+    const events = [];
+    const handlers = {};
+    instances.push({ element, events, handlers });
+    return {
+      bind(name, fn) { handlers[name] = fn; },
+      unbind(name) { delete handlers[name]; },
+      setVolume(value) { events.push(["volume", value]); },
+      seekTo(offset) { events.push(["seek", offset]); },
+      play() { events.push(["play"]); },
+      pause() { events.push(["pause"]); },
+    };
+  };
+  Widget.Events = {
+    READY: "ready", PLAY_PROGRESS: "progress", PAUSE: "pause", FINISH: "finish", ERROR: "error",
+  };
+  const r = receiver({ SC: { Widget } });
+  return { ...r, instances };
+}
+
+const soundCloud = name => track(name, { soundcloud_url: "https://soundcloud.com/band/" + name });
+
+test("SoundCloud starts at the live millisecond offset once the widget is ready", async () => {
+  const { radio, advance, instances, embed } = soundCloudSetup();
+  radio.setVolume(65);
+  radio.sync(soundCloud("first"));
+  await flush();
+  assert.equal(instances.length, 1);
+  const { element, handlers, events } = instances[0];
+  assert.equal(element, embed.children[0]);
+  assert.deepEqual(events, []);
+  advance(1.25);
+  handlers.ready();
+  handlers.ready?.();
+  assert.deepEqual(events, [["volume", 65], ["seek", 3250], ["play"]]);
+  radio.setVolume(18);
+  assert.deepEqual(events.at(-1), ["volume", 18]);
+  radio.toggleMute();
+  assert.deepEqual(events.at(-1), ["pause"]);
+  assert.equal(embed.children.length, 0);
+});
+
+test("late SoundCloud ready cannot start a previous selection or an expired song", async () => {
+  for (const cancel of [
+    ({ radio }) => radio.sync(soundCloud("second")),
+    ({ radio }) => radio.sync(apple("111")),
+    ({ radio }) => radio.toggleTune(),
+    ({ radio }) => radio.setVolume(0),
+    ({ advance }) => advance(120),
+  ]) {
+    const state = soundCloudSetup();
+    state.radio.sync(soundCloud("first"));
+    await flush();
+    const first = state.instances[0];
+    assert.ok(first);
+    const ready = first.handlers.ready;
+    cancel(state);
+    await flush();
+    ready();
+    assert.ok(!first.events.some(([method]) => method === "play"));
+  }
+});
+
+test("failed MusicKit setup can be retried and a stale result never replaces it", async () => {
+  let timeout, late, attempts = 0;
+  const played = [];
+  const { radio, embed } = receiver({
+    setTimeout(fn) { timeout = fn; }, clearTimeout() {},
+    fetch: async () => ({ ok: true, json: async () => ({ token: "fixture" }) }),
+    MusicKit: { configure() {
+      if (++attempts === 1) return new Promise(resolve => { late = resolve; });
+      return { isAuthorized: true, setQueue({ song }) { played.push(song); }, play() {} };
+    } },
+  });
+  radio.setCapabilities({ apple_music: true });
+  radio.sync(apple("111"));
+  await flush();
+  timeout();
+  await flush();
+  assert.match(embed.children[0].src, /song\/111/);
+  radio.sync(apple("222"));
+  await flush();
+  late({ isAuthorized: false });
+  await flush();
+  radio.sync(apple("333"));
+  await flush();
+  assert.deepEqual(played, ["222", "333"]);
+});
+
+test("SoundCloud waits for the script before exposing a live iframe", async () => {
+  let api;
+  const embed = mount();
+  const { radio } = receiver({
+    document: {
+      getElementById(id) { return id === "embed-stage" ? embed : null; },
+      createElement: mount,
+      head: { appendChild(script) { api = script; } },
+    },
+  });
+  radio.sync(soundCloud("first"));
+  await flush();
+  assert.equal(embed.children.length, 0);
+  radio.sync(soundCloud("second"));
+  api.onerror();
+  await flush();
+  assert.equal(embed.children.length, 1);
+  assert.match(decodeURIComponent(embed.children[0].src), /band\/second/);
+});
+
+test("an unavailable Spotify SDK replaces the previous manual card without another timeout", async () => {
+  const frame = mount();
+  const scripts = [];
+  const { radio } = receiver({
+    document: {
+      getElementById(id) {
+        if (id === "spotify-player") return frame;
+        if (id === "spotify-stage") return mount();
+        return null;
+      },
+      head: { appendChild(script) { scripts.push(script); } },
+      createElement: mount,
+    },
+  });
+  radio.sync(spotify("A"));
+  scripts[0].onerror();
+  await flush();
+  assert.ok(frame.children[0].src.includes("A".repeat(22)));
+  radio.sync(spotify("B"));
+  assert.equal(frame.children.length, 0);
+  await flush();
+  assert.ok(frame.children[0].src.includes("B".repeat(22)));
+  assert.equal(scripts.length, 1);
+  radio.toggleTune();
+  assert.equal(frame.children.length, 0);
+});
+
+test("Spotify confirms only the current URI and disposes each superseded controller", async () => {
+  const controllers = [];
+  const { radio, signal, advance } = receiver({
+    SpotifyIframeApi: {
+      createController(el, { uri }, ready) {
+        const handlers = {};
+        const record = { uri, handlers, destroyed: false, played: false };
+        controllers.push(record);
+        ready({
+          addListener(event, fn) { handlers[event] = fn; },
+          play() { record.played = true; }, pause() { record.played = false; },
+          destroy() { record.destroyed = true; },
+        });
+      },
+    },
+  });
+  const silent = signal();
+  radio.sync(spotify("A"));
+  await flush();
+  const a = controllers[0];
+  a.handlers.ready();
+  await flush();
+  assert.equal(signal(), silent);
+  a.handlers.playback_started({ data: { playingURI: a.uri } });
+  assert.notEqual(signal(), silent);
+  radio.sync(spotify("B"));
+  await flush();
+  const b = controllers[1];
+  assert.ok(a.destroyed && !a.played);
+  b.handlers.playback_update({ data: { playingURI: a.uri, isPaused: false } });
+  a.handlers.playback_started({ data: { playingURI: a.uri } });
+  assert.equal(signal(), silent);
+  advance(119);
+  b.handlers.ready();
+  await flush();
+  assert.ok(b.destroyed && !b.played);
+});
+
+test("Soloist only signals synchronization after success for the selected URI", async () => {
+  const current = "spotify:track:" + "A".repeat(22);
+  for (const result of [
+    { ok: false, status: 503 },
+    { ok: true, json: async () => ({ synced: false, uri: current }) },
+    { ok: true, json: async () => ({ synced: true, uri: "other" }) },
+    { ok: true, json: async () => ({ synced: true, uri: current }) },
+  ]) {
+    const { radio, signal } = receiver({ fetch: async () => result });
+    radio.setCapabilities({ spotify_soloist: true });
+    const silent = signal();
+    radio.sync(spotify("A"));
+    assert.equal(signal(), silent);
+    await flush();
+    const info = await result.json?.();
+    assert.equal(signal() !== silent, Boolean(info?.synced && info.uri === current));
+    radio.stop();
+  }
+});
+
+test("a late Apple authorization leaves the live Spotify controller alone", async () => {
+  let approve;
+  const events = [];
+  const { radio } = receiver({
+    fetch: async () => ({ ok: true, json: async () => ({ token: "fixture" }) }),
+    MusicKit: { configure: async () => ({
+      isAuthorized: false,
+      async authorize() { await new Promise(resolve => { approve = resolve; }); this.isAuthorized = true; },
+    }) },
+    SpotifyIframeApi: { createController(el, { uri }, ready) {
+      ready({
+        addListener(event, fn) { if (event === "ready") fn(); },
+        play() { events.push(["play", uri]); }, pause() { events.push(["stop"]); },
+      });
+    } },
+  });
+  radio.setCapabilities({ apple_music: true });
+  radio.sync(apple("111"));
+  await flush();
+  const connecting = radio.connectAppleMusic();
+  await flush();
+  radio.sync(spotify("A"));
+  await flush();
+  approve();
+  assert.ok(await connecting);
+  await flush();
+  assert.deepEqual(events, [["play", "spotify:track:" + "A".repeat(22)]]);
+});
+
+async function appleWithVideo(overrides = {}, browser = {}) {
+  let grant, video;
+  const events = [];
+  const state = receiver({
+    ...browser,
+    location: { origin: "http://localhost" },
+    fetch: async () => ({ ok: true, json: async () => ({ token: "fixture" }) }),
+    MusicKit: { configure: () => new Promise(resolve => { grant = authorized => resolve({
+      isAuthorized: authorized,
+      authorize() { events.push("connect"); this.isAuthorized = true; },
+      setQueue({ song }) { events.push(song); },
+      play() { events.push("play"); },
+      seekToTime(time) { events.push(time); },
+      ...overrides,
+    }); }) },
+    YT: { Player: class {
+      constructor(el, options) { video = options.events; setImmediate(() => video.onReady()); }
+      loadVideoById({ videoId }) { events.push(videoId); }
+      playVideo() {}
+      stopVideo() { events.push("stop video"); }
+    } },
+  });
+  state.radio.setCapabilities({ apple_music: true });
+  state.radio.sync(track("intro", { apple_song: "111", fallback_video: "a".repeat(11) }));
+  await flush();
+  await flush();
+  assert.deepEqual(events, ["a".repeat(11)]);
+  assert.ok(grant);
+  return { ...state, events, grant, video };
+}
+
+test("an existing Apple grant takes over from the same video at live time without a poll", async () => {
+  const { radio, advance, grant, events } = await appleWithVideo();
+  advance(3);
+  grant(true);
+  await flush();
+  assert.deepEqual(events, ["a".repeat(11), "stop video", "111", "play", 5]);
+  radio.stop();
+});
+
+test("only explicit Apple Connect can authorize and replace the current fallback", async () => {
+  const { radio, grant, events } = await appleWithVideo();
+  grant(false);
+  await flush();
+  assert.deepEqual(events, ["a".repeat(11)]);
+  assert.equal(await radio.connectAppleMusic(), true);
+  await flush();
+  assert.deepEqual(events, ["a".repeat(11), "connect", "stop video", "111", "play", 2]);
+  radio.stop();
+});
+
+test("a delayed Apple grant leaves another song, silence, and an expired segment alone", async () => {
+  for (const interrupt of [
+    ({ radio }) => radio.sync({ state: "live", playing: song(1) }),
+    ({ radio }) => radio.toggleTune(),
+    ({ radio }) => radio.toggleMute(),
+    ({ radio }) => radio.setVolume(0),
+    ({ advance }) => advance(119),
+  ]) {
+    const state = await appleWithVideo();
+    interrupt(state);
+    state.grant(true);
+    await flush();
+    assert.ok(!state.events.includes("111"));
+    state.radio.stop();
+  }
+});
+
+test("unmuting restores an Apple grant with the newest broadcast position", async () => {
+  for (const restore of [r => r.toggleMute(), r => r.unmuteNow()]) {
+    const { radio, grant, events, advance } = await appleWithVideo();
+    radio.toggleMute();
+    const latest = track("intro", { apple_song: "111", fallback_video: "a".repeat(11) });
+    latest.playing.elapsed = 39;
+    radio.sync(latest);
+    grant(true);
+    await flush();
+    assert.deepEqual(events, ["a".repeat(11)]);
+    advance(2);
+    restore(radio);
+    await flush();
+    assert.deepEqual(events, ["a".repeat(11), "stop video", "111", "play", 41]);
+    radio.stop();
+  }
+});
+
+test("a fallback error after airtime retains the sealed next intro for its scheduled handoff", async () => {
+  const { key, wire } = await encryptedIntro();
+  const requests = [];
+  let events, decoded;
+  const ready = new Promise(resolve => { decoded = resolve; });
+  const { radio, advance, decodes } = receiver({
+    crypto: webcrypto, TextEncoder, location: { origin: "http://localhost" },
+    async fetch(url) { requests.push(url); return { ok: true, arrayBuffer: async () => wire }; },
+    YT: { Player: class {
+      constructor(el, options) { events = options.events; }
+      loadVideoById() {}
+      stopVideo() {}
+    } },
+  }, decoded);
+  const snapshot = track("short", { apple_song: "123", fallback_video: "a".repeat(11) });
+  snapshot.playing.remaining = 0.25;
+  radio.sync({ ...beforeVoice(), ...snapshot, up_next: [{ id: nextId, kind: "voice" }] });
+  await flush();
+  events.onReady();
+  await flush();
+  advance(0.5);
+  events.onError({ data: 150 });
+  assert.equal(decodes.length, 0);
+  radio.sync(liveVoice(key));
+  assert.equal(Buffer.from(await ready).toString(), "the broadcast intro");
+  assert.deepEqual(requests, [`/voice-buffer/${nextId}?ch=main`]);
+  radio.stop();
+});
+
+test("Connect completing after video failure only restores the same Apple handoff", async () => {
+  for (const retune of [false, true]) {
+    let approve;
+    const { radio, grant, video, events, embed, advance } = await appleWithVideo({
+      async authorize() { await new Promise(resolve => { approve = resolve; }); this.isAuthorized = true; },
+    });
+    grant(false);
+    await flush();
+    const connecting = radio.connectAppleMusic();
+    await flush();
+    video.onError({ data: 150 });
+    await flush();
+    assert.match(embed.children[0].src, /song\/111/);
+    if (retune) {
+      radio.toggleTune();
+      radio.toggleTune();
+      radio.sync(track("intro", { apple_song: "111", fallback_video: "a".repeat(11) }));
+    }
+    advance(3);
+    approve();
+    await connecting;
+    await flush();
+    assert.equal(events.includes("111"), !retune);
+    if (!retune) {
+      assert.equal(embed.children.length, 0);
+      assert.deepEqual(events.slice(-3), ["111", "play", 5]);
+    }
+    radio.stop();
+  }
+});
+
+test("an Apple playback timeout restores video and never stops a newer Apple song", async () => {
+  for (const newer of [false, true]) {
+    let finish, current, timeout;
+    const { radio, grant, events, advance } = await appleWithVideo({
+      setQueue({ song }) { current = song; },
+      play() { if (current === "111") return new Promise(resolve => { finish = resolve; }); },
+      stop() { current = null; },
+    }, {
+      setTimeout(fn) { timeout = fn; return fn; },
+      clearTimeout(fn) { if (timeout === fn) timeout = null; },
+    });
+    grant(true);
+    await flush();
+    assert.equal(current, "111");
+    assert.ok(timeout);
+    advance(8);
+    timeout();
+    await flush();
+    assert.equal(current, null);
+    assert.equal(events.at(-1), "a".repeat(11));
+    if (newer) {
+      radio.sync(apple("222"));
+      await flush();
+    } else {
+      current = "111";
+    }
+    finish();
+    await flush();
+    assert.equal(current, newer ? "222" : null);
+    radio.stop();
+  }
+});
+
+test("an unavailable authorized Apple recording resumes its video once, then allows Connect to retry", async () => {
+  for (const method of ["setQueue", "play", "seekToTime"]) {
+    let calls = 0;
+    const { radio, events, grant } = await appleWithVideo({
+      async [method](arg) {
+        if (++calls === 1) throw Error("unavailable");
+        if (method === "seekToTime") events.push(arg);
+      },
+    });
+    grant(true);
+    await flush();
+    const current = track("intro", { apple_song: "111", fallback_video: "a".repeat(11) });
+    radio.sync(current);
+    radio.sync(current);
+    await flush();
+    assert.equal(calls, 1);
+    assert.equal(events.filter(x => x === "a".repeat(11)).length, 2);
+    assert.equal(await radio.connectAppleMusic(), true);
+    await flush();
+    assert.equal(calls, 2);
+    assert.equal(events.at(-1), 2);
+    radio.stop();
+  }
 });

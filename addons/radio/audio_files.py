@@ -101,7 +101,7 @@ def read_local_track_slice_safe(
         if not rel.parts:
             return None
         cur_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-    except OSError:
+    except (OSError, RuntimeError, ValueError):
         return None
     try:
         for part in rel.parts[:-1]:
@@ -113,7 +113,7 @@ def read_local_track_slice_safe(
         return None
     finally:
         os.close(cur_fd)
-    with os.fdopen(fd, "rb") as stream:
+    try:
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode) or not (0 < info.st_size <= MAX_LOCAL_TRACK_BYTES):
             return None
@@ -125,8 +125,11 @@ def read_local_track_slice_safe(
         if start < 0 or end < start or end >= total:
             return None
         expected_len = end - start + 1
-        stream.seek(start)
-        data = stream.read(expected_len)
+        data = os.pread(fd, expected_len, start)
         if len(data) != expected_len:
             return None
         return total, mime, data
+    except OSError:
+        return None
+    finally:
+        os.close(fd)

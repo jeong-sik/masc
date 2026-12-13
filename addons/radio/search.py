@@ -25,6 +25,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from audio_files import LOCAL_TRACK_ID_RE, LOCAL_TRACK_MIME, read_local_track_slice_safe
+from media_vault import MediaVault
 from models import (
     APPLE_SONG_RE,
     VIDEO_RE,
@@ -43,7 +45,6 @@ from store import RadioStore
 
 LOG = logging.getLogger("radio.search")
 
-AUDIO_EXTS = {".mp3", ".m4a", ".flac", ".wav", ".ogg", ".opus", ".aac"}
 MIN_TRACK_SECONDS = 45
 MAX_TRACK_SECONDS = 900
 YOUTUBE_CACHE_TTL = 600.0
@@ -76,9 +77,34 @@ def _yt_rank_key(cand: dict, query_norm: str) -> tuple:
     )
 
 
+_SEPARATORS = (" - ", " – ", " — ", " | ")
+
+
+def _query_label(value: str) -> str:
+    return " ".join(value.casefold().split())
+
+
+def _matches_label(query: str, item: dict) -> bool:
+    artist = _query_label(item["artist"])
+    title = _query_label(item["title"])
+    return any(query == artist + sep + title for sep in (*_SEPARATORS, " "))
+
+
+def _suggestion_rank(query: str, item: dict) -> int:
+    # Matching labels help a host choose. They never authorize a playout swap.
+    if not _matches_label(query, item):
+        return 3
+    if item.get("source") in (TrackSource.LOCAL, TrackSource.VAULT):
+        return 0
+    if (item.get("source", TrackSource.YOUTUBE) == TrackSource.YOUTUBE
+            and (item.get("channel") or "").casefold() == f"{item['artist']} - Topic".casefold()):
+        return 1
+    return 2
+
+
 def _split_artist_title(raw_title: str, uploader: str) -> tuple[str, str]:
     cleaned_uploader = uploader.replace(" - Topic", "").strip()
-    for sep in (" - ", " – ", " — ", " | "):
+    for sep in _SEPARATORS:
         if sep in raw_title:
             left, right = raw_title.split(sep, 1)
             if left.strip() and right.strip():
@@ -218,7 +244,7 @@ class TrackSearcher:
             dirnames[:] = safe_dirs
             for fname in filenames:
                 fpath = Path(dirpath) / fname
-                if fpath.suffix.lower() not in AUDIO_EXTS:
+                if fpath.suffix.lower() not in LOCAL_TRACK_MIME:
                     continue
                 try:
                     linfo = fpath.lstat()
@@ -276,7 +302,7 @@ class TrackSearcher:
         entries = await asyncio.to_thread(self._scan_local_files_sync)
         return self._commit_local_entries(entries)
 
-    async def _fetch_youtube_candidates(self, query: str, count: int) -> list[dict]:
+    async def _fetch_youtube_candidates(self, query: str, count: int, *, mixed: bool = False) -> list[dict]:
         """One bounded yt-dlp lookup. Cancellation must also reap the child."""
         if not self.yt_dlp:
             return []
@@ -362,6 +388,9 @@ class TrackSearcher:
             })
         query_norm = normalize_text(query)
         candidates.sort(key=lambda c: _yt_rank_key(c, query_norm))
+        if mixed:
+            label = _query_label(query)
+            candidates.sort(key=lambda c: _suggestion_rank(label, c))
         return candidates[:count]
 
     def _commit_youtube_candidates(self, candidates: list[dict], actor: str | None) -> list[dict]:
@@ -727,6 +756,30 @@ class TrackSearcher:
                     continue
         return out
 
+    async def _mixed_catalog(
+        self, rows: list[dict], label: str, shortlist: int, vault: MediaVault | None,
+    ) -> list[dict]:
+        """Verify station audio before truncating. Keep vault DB reads on their owning thread."""
+        await asyncio.to_thread(rows.sort, key=lambda row: _suggestion_rank(label, row))
+        kept = []
+        for row in rows:
+            if len(kept) >= shortlist and not _matches_label(label, row):
+                break
+            if row["source"] == TrackSource.LOCAL:
+                path = row.get("local_path")
+                if not self.music_dir or not path or not LOCAL_TRACK_ID_RE.fullmatch(row["id"]):
+                    continue
+                if not await asyncio.to_thread(read_local_track_slice_safe, self.music_dir, path):
+                    continue
+            elif row["source"] == TrackSource.VAULT:
+                asset = row["id"].removeprefix("vault:")
+                if vault is None or not await vault.file_path_async(asset) or not vault.audio_ready(asset):
+                    continue
+            kept.append(row)
+            if len(kept) == 40:
+                break
+        return kept
+
     async def search(
         self,
         query: str,
@@ -736,6 +789,7 @@ class TrackSearcher:
         actor: str | None = None,
         channel: str = "main",
         allow_live_youtube: bool = True,
+        vault: MediaVault | None = None,
         country: str = "US",
     ) -> list[dict]:
         lim = max(1, min(int(limit), 20))
@@ -814,19 +868,31 @@ class TrackSearcher:
             return []
 
         # 1. Local catalog matches (shared station catalog across all sources)
-        results: list[dict] = []
-        seen_ids: set[str] = set()
+        by_id: dict[str, dict] = {}
         src_filter = None if source in ("all", "catalog") else source
         unplayed_by_src: dict[str, int] = {}
-        for tr in self.store.list_tracks(query=q, source=src_filter, limit=min(lim * 2, 40)):
-            if tr["id"] not in seen_ids:
-                seen_ids.add(tr["id"])
-                results.append(dict(tr))
-                if tr["id"] not in recently:
-                    unplayed_by_src[tr["source"]] = unplayed_by_src.get(tr["source"], 0) + 1
+        norm_q = _query_label(q)
+
+        def priority(item: dict) -> int:
+            return _suggestion_rank(norm_q, item)
+
+        # Only expand the normal shortlist for full labels. Unrelated matches
+        # further down the catalog must not suppress a provider lookup.
+        shortlist = min(lim * 2, 40)
+        mixed = source == "all"
+        if mixed:
+            catalog = await self._mixed_catalog(self.store.matching_tracks(q), norm_q, shortlist, vault)
+        else:
+            catalog = self.store.list_tracks(query=q, source=src_filter, limit=shortlist)
+        full_query = mixed and (
+            any(sep in norm_q for sep in _SEPARATORS) or any(_matches_label(norm_q, t) for t in catalog)
+        )
+        for tr in catalog:
+            by_id[tr["id"]] = tr
+            if tr["id"] not in recently and (not full_query or _matches_label(norm_q, tr)):
+                unplayed_by_src[tr["source"]] = unplayed_by_src.get(tr["source"], 0) + 1
 
         now = time.time()
-        norm_q = normalize_text(q)
         safe_cc = _safe_country(country)
 
         # 2. Fetch live providers concurrently so source="all" truly mixes Spotify + Apple Music + YouTube
@@ -867,12 +933,12 @@ class TrackSearcher:
             return cands
 
         async def _fetch_yt() -> list[dict]:
-            cache_key = f"{norm_q}:{lim}"
+            cache_key = f"{source}:{norm_q}:{lim}"
             self._prune_cache(self._yt_cache, YOUTUBE_CACHE_TTL, now)
             cached = self._yt_cache.get(cache_key)
             if cached and now - cached[0] <= YOUTUBE_CACHE_TTL:
                 return [dict(c) for c in cached[1]]
-            cands = await self._fetch_youtube_candidates(q, lim)
+            cands = await self._fetch_youtube_candidates(q, lim, mixed=mixed)
             if cands:
                 self._yt_cache[cache_key] = (now, [dict(c) for c in cands])
             return cands
@@ -897,21 +963,21 @@ class TrackSearcher:
                 else:
                     committed = self._commit_youtube_candidates(cands, actor)
                 for tr in committed:
-                    if tr["id"] not in seen_ids:
-                        seen_ids.add(tr["id"])
-                        results.append(dict(tr))
+                    # A provider can refresh a partial catalog match in this same search.
+                    by_id[tr["id"]] = tr
 
         # Group by source and round-robin interleave unplayed first, then recently_played,
         # so source="all" always delivers genuine multi-source variety instead of one provider monopolizing!
-        annotated = [{**tr, "recently_played": tr["id"] in recently} for tr in results]
+        annotated = [{**tr, "recently_played": tr["id"] in recently} for tr in by_id.values()]
         if source == "all":
             preferred_order = ("spotify", "apple_music", "youtube", "soundcloud", "vault", "local")
 
             def _interleave(items: list[dict]) -> list[dict]:
                 buckets: dict[str, list[dict]] = {}
-                for it in items:
+                for it in sorted(items, key=priority):
                     buckets.setdefault(it["source"], []).append(it)
                 keys = [k for k in preferred_order if k in buckets] + [k for k in buckets if k not in preferred_order]
+                keys.sort(key=lambda key: priority(buckets[key][0]))
                 merged: list[dict] = []
                 if not keys:
                     return merged
@@ -922,9 +988,11 @@ class TrackSearcher:
                             merged.append(buckets[k][i])
                 return merged
 
-            unplayed = [tr for tr in annotated if not tr["recently_played"]]
-            played = [tr for tr in annotated if tr["recently_played"]]
-            out = _interleave(unplayed) + _interleave(played)
+            out = []
+            for played in (False, True):
+                rows = [tr for tr in annotated if tr["recently_played"] == played]
+                out.extend(_interleave([tr for tr in rows if _matches_label(norm_q, tr)]))
+                out.extend(_interleave([tr for tr in rows if not _matches_label(norm_q, tr)]))
             return out[:lim]
 
         annotated.sort(key=lambda tr: (bool(tr["recently_played"]),))

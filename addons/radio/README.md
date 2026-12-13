@@ -264,6 +264,56 @@ downloads on mute, channel change or tune out and respects browser data saver.
 Local tracks, vault tracks and external music services keep their existing
 playback rules.
 
+## Live handover and station breaks
+
+One installation owns the shared station clock. Each enabled channel has its own
+presenter, queue, listeners and next break. Check the current programme on the
+channel before accepting an invitation. Only an accepted, non-overlapping
+assignment takes priority over the recurring roster. The shift ledger and
+playlist count actual starts. An invitation, a webhook receipt and a queued
+recording each describe a different step.
+
+During music, prepare one live host line with `radio_speak`. Check
+`radio_status.channel.next_break` before another task. The line must belong to
+the current host, have playable audio and fit before handover.
+`other_work_until` is an exclusive Unix timestamp. An incoming request,
+a live panel question, the start of the next item or a shift change can end
+that window sooner. Return to the live clock after every wake.
+
+For a station with its own continuity library, prepare a private JSON array.
+Each item needs a title and the actual spoken notice. Put the disclosure at
+the beginning of each ad. An original requires an approved master named
+`intervals/<sha256>.mp3` in the external station directory. Its notice
+identifies the station and the piece before the first note.
+
+```json
+[
+  {"kind":"bumper","title":"Station ID","notice":"You are listening to Evening Radio."},
+  {"kind":"original","title":"Summer hill","notice":"A short excerpt of Summer hill, our own instrumental.",
+   "original_sha256":"<64 lowercase hex digits>","station_owned":true,"excerpt_seconds":28}
+]
+```
+
+```sh
+python3 scripts/prepare-radio-breaks.py --data-dir "$RADIO_HOME" \
+  --plan "$RADIO_HOME/station-break-plan.json" \
+  --elevenlabs-key-file "$RADIO_HOME/elevenlabs.key"
+```
+
+The preparation tool renders station announcements and checks the masters
+before atomically publishing `station-breaks.json`. It never prepares DJ or guest
+speech. Apply the package and check `channel.station_breaks_ready`. The worker
+loads the library at startup. After a gap the clock starts a short notice,
+then an announced excerpt only if the presenter still has no queued item.
+An available host takes the next boundary. The original enters the playlist
+when its music starts. A channel outside its schedule remains off air.
+
+With this library enabled, Keeper song choices need a live introduction.
+Without it, the existing station configuration controls idle spots and
+automatic catalog selection. The voice cache keeps seven days of recordings.
+The playlist, scripts, discussion history and station masters remain in place.
+A guest can withdraw a recording earlier.
+
 ## Installation & Patchbay Wiring
 
 Upgrade MASC to a server that supports `world.tools.replacement_check` before

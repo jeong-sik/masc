@@ -71,6 +71,7 @@ from script_desk import Verdict
 from search import TrackSearcher, _probe_duration_sync
 from spotify_bridge import Soloist, SpotifySync
 from stage import CUE_MODES
+from station_breaks import load_breaks
 from store import LIVE_ONLY_SIGNALS, MAX_SEED_BYTES, RadioStore
 from voice import DialogueChime, DialogueModel, VoiceSynthesizer
 
@@ -819,6 +820,7 @@ class RadioWorker:
                 "script_delivery": st.script_delivery.value,
                 "active_shift": active_shift,
                 "next_break": self.air.next_break(ch, now),
+                "station_breaks_ready": self.air.breaks is not None,
                 "upcoming_shifts": upcoming_shifts,
                 "show": (
                     {
@@ -2178,6 +2180,10 @@ async def serve(args):
             search=search,
         )
         air.reconcile_on_boot()
+        try:
+            air.breaks = await asyncio.to_thread(load_breaks, args.data_dir, store.audio_dir)
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            LOG.error("Station breaks unavailable (%s). Continuing live service.", type(exc).__name__)
         worker = RadioWorker(store, config, search, air, hub=hub)
 
         loop = asyncio.get_running_loop()

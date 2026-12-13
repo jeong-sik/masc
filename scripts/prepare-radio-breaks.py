@@ -1,0 +1,127 @@
+#!/usr/bin/env python3
+"""Render approved station notices and original excerpts before switching the air library."""
+
+import argparse
+import asyncio
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import tomllib
+
+HERE = Path(__file__).resolve().parents[1] / "addons" / "radio"
+sys.path.insert(0, str(HERE))
+from models import directory, plain, read_private_file, spoken
+from spot_mix import probe_audio_duration
+from voice import MAX_MP3_BYTES, VoiceSynthesizer, _atomic_write_mp3
+
+
+def duration(ffmpeg, path):
+    value = probe_audio_duration(ffmpeg, path)
+    if value is None or not math.isfinite(value) or value <= 0:
+        raise ValueError(f"Cannot determine audio duration of {path.name}")
+    return value
+
+
+def original_excerpt(ffmpeg, intro, source, seconds):
+    """Keep the station announcement and the first note in one decodable stream."""
+    with tempfile.TemporaryDirectory() as tmp:
+        output = Path(tmp) / "mix.mp3"
+        subprocess.run([
+            ffmpeg, "-nostdin", "-v", "error", "-i", str(intro), "-i", "pipe:0",
+            "-filter_complex",
+            "[0:a]aresample=44100,aformat=channel_layouts=stereo[voice];"
+            f"[1:a]atrim=0:{seconds},asetpts=PTS-STARTPTS,aresample=44100,"
+            f"aformat=channel_layouts=stereo,afade=t=in:d=0.4,afade=t=out:st={seconds-2}:d=2[music];"
+            "[voice][music]concat=n=2:v=0:a=1[mix]",
+            "-map", "[mix]", "-b:a", "160k", str(output),
+        ], input=source, check=True, timeout=45)
+        return output.read_bytes()
+
+
+async def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--data-dir", type=Path, required=True)
+    parser.add_argument("--plan", type=Path, required=True)
+    parser.add_argument("--elevenlabs-key-file", type=Path)
+    parser.add_argument("--voice-python")
+    parser.add_argument("--voice-model-dir", type=Path)
+    args = parser.parse_args()
+    root = args.data_dir
+    dest = directory(root / "station-breaks")
+    cache = directory(dest / "announcements")
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg or not shutil.which("ffprobe"):
+        raise RuntimeError("ffmpeg and ffprobe required")
+    voice = VoiceSynthesizer(
+        cache, voices_path=root / "voices.json", elevenlabs_key_file=args.elevenlabs_key_file,
+        voice_python=args.voice_python, voice_model_dir=args.voice_model_dir,
+        bgm_dirs=(root / "intervals",), ffmpeg=ffmpeg,
+    )
+    plan = json.loads(read_private_file(args.plan))
+    language = tomllib.loads(read_private_file(root / "station.toml").decode())["station"]["language"]
+    clips = []
+    for row in plan:
+        title = plain(row["title"], 120)
+        notice = spoken(row["notice"], 480)
+        kind = row["kind"]
+        if kind not in ("original", "ad", "bumper", "promo"):
+            raise ValueError("Unexpected break type")
+        offset = None
+        key = "break:" + hashlib.sha256(notice.encode()).hexdigest()
+        if kind == "original":
+            digest = row["original_sha256"]
+            if not re.fullmatch(r"[a-f0-9]{64}", digest) or row.get("station_owned") is not True:
+                raise ValueError("An original needs an explicit station-owned asset")
+            source = read_private_file(root / "intervals" / (digest + ".mp3"), max_bytes=MAX_MP3_BYTES)
+            if hashlib.sha256(source).hexdigest() != digest:
+                raise ValueError("Original recording differs from its approval")
+            seconds = float(row["excerpt_seconds"])
+            if not math.isfinite(seconds) or seconds <= 2:
+                raise ValueError("Missing excerpt or insufficient duration for the fade")
+            name, _ = await voice.synthesize("station", notice, key=key, language=language)
+            if not name:
+                raise ValueError(f"No announcement for {title}")
+            offset = duration(ffmpeg, cache / name)
+            raw = original_excerpt(ffmpeg, cache / name, source, seconds)
+        else:
+            name, _ = await voice.synthesize_spot(
+                "station", notice, key=key, language=language,
+                kind=kind, mood=row.get("mood", "jazz"),
+            )
+            if not name:
+                raise ValueError(f"No station audio for {title}")
+            raw = read_private_file(cache / name, max_bytes=MAX_MP3_BYTES)
+        if not raw or len(raw) > MAX_MP3_BYTES:
+            raise ValueError("Station break is not a playable size")
+        sha = hashlib.sha256(raw).hexdigest()
+        target = dest / (sha + ".mp3")
+        _atomic_write_mp3(target, raw)
+        length = duration(ffmpeg, target)
+        if offset is not None and length < offset + seconds - 0.2:
+            raise ValueError("Original excerpt ended early")
+        clips.append(dict(sha256=sha, title=title, notice=notice, seconds=length, music_after=offset))
+        print(kind, title, round(length, 2), flush=True)
+    if {c["music_after"] is None for c in clips} != {True, False}:
+        raise ValueError("Both plain announcements and introduced music are required")
+    if len({c["sha256"] for c in clips}) != len(clips):
+        raise ValueError("Duplicate recording")
+    fd, temp = tempfile.mkstemp(dir=root, prefix=".breaks-")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as out:
+            json.dump(dict(version=1, clips=clips), out, ensure_ascii=False, indent=2)
+            out.flush()
+            os.fsync(out.fileno())
+        os.replace(temp, root / "station-breaks.json")
+    finally:
+        Path(temp).unlink(missing_ok=True)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

@@ -58,6 +58,7 @@ from script_desk import Approval, ScriptDesk
 from audio_files import stat_voice_safe
 from search import YOUTUBE_CACHE_TTL
 from standby import Standby
+from station_breaks import StationBreaks
 from store import RadioStore
 from voice import DialogueChime, SpeechTiming, VoiceSynthesizer
 
@@ -285,6 +286,8 @@ class AirEngine:
         self._shutting_down = False
 
         # Per-channel runtime clocks & spot guards
+        self.breaks: StationBreaks | None = None
+        self._spot_streak: dict[str, int] = {}
         self._programme_keys: dict[str, str] = {}
         self._idle_since: dict[str, float] = {}
         self._standby: dict[str, Standby] = {}
@@ -1000,7 +1003,7 @@ class AirEngine:
         if ts - self._last_retire >= 300.0:
             self._last_retire = ts
             protected = {buf.spot.audio_file for buf in self._standby.values() if buf.spot}
-            self.store.retire_expired_audio(now=ts, protected=protected)
+            self.store.retire_expired_audio(now=ts, protected=protected, library=self.breaks.library if self.breaks else None)
         return pending_action
 
     def _panel_blocks_programming(self, channel: str) -> bool:
@@ -1496,7 +1499,8 @@ class AirEngine:
             buffer.at_boundary = True
             return local_action
         # Report the timeout above, but don't count another guest's turn as host silence.
-        if self._has_live_question(ch.id, now) and self._panel_blocks_programming(ch.id):
+        has_open_panel = self._has_live_question(ch.id, now) and self._panel_blocks_programming(ch.id)
+        if has_open_panel:
             self._reset_host_wait(ch.id)
             buffer.clear()
             buffer.at_boundary = True
@@ -1507,7 +1511,8 @@ class AirEngine:
                         self._next_boundary = started["ends_at"]
                     self.notify_change(ch.id, "segment_start")
                     return ("play", started) if ch.id == self.local_channel else local_action
-            return local_action
+            if not self.breaks:
+                return local_action
 
         waiting_for_review = active_host is not None and active_host == reviewing_host
         if waiting_for_review:
@@ -1516,7 +1521,7 @@ class AirEngine:
 
         if (not waiting_for_review and cur is not None and cur["kind"] == SegmentKind.TRACK and cur["ends_at"] is not None
                 and (not ch.shows or cur["ends_at"] < slot_end)
-                and not panel_just_closed and active_host and shift_row):
+                and not has_open_panel and not panel_just_closed and active_host and shift_row):
             remaining = cur["ends_at"] - now
             if remaining > 0 and (not has_queued or not self.next_break(ch, now)["script_ready"]):
                 # Start writing while the song plays. The existing pre-break
@@ -1570,7 +1575,14 @@ class AirEngine:
         stopped = self.store.stopped_at(ch.id) if cur is None else None
         stop_grace = stopped is not None and now < stopped + st.idle_spot_delay_seconds
         started_fill = False
-        if not has_queued:
+        if self.breaks and not has_queued and cur is None and not stop_grace:
+            cur = self._start_station_break(ch, st, now, key, slot_end)
+            if cur:
+                started_fill = True
+                self.notify_change(ch.id, "segment_start")
+                if ch.id == self.local_channel:
+                    local_action = ("play", cur)
+        if not has_queued and not self.breaks:
             automatic = st.auto_dj_enabled and active_host is not None
             # A finished chime releases the station, but the guest may still
             # answer. Only start a complete song during that handoff.
@@ -1610,7 +1622,7 @@ class AirEngine:
         needs_host = started_fill and ch.id not in self._host_silent_since
         if (cur is None or needs_host) and not has_queued:
             idle_start = self._idle_since.get(ch.id, now)
-            if active_host and not panel_just_closed:
+            if active_host and not has_open_panel and not panel_just_closed:
                 reason = "station_fill" if started_fill else "idle"
                 episode = cur["id"] if started_fill else int(now // 60)
                 ikey = f"{reason}:{ch.id}:{active_host}:{slot_start}:{episode}"
@@ -1636,7 +1648,7 @@ class AirEngine:
 
         # Standby 1-song relief failover when primary host stays silent past standby_failover_seconds
         silent_info = self._host_silent_since.get(ch.id)
-        if (active_host and not has_queued and st.standby_failover_seconds > 0
+        if (active_host and not has_queued and not has_open_panel and st.standby_failover_seconds > 0
                 and silent_info is not None and silent_info[:2] == slot_state
                 and now - silent_info[2] >= st.standby_failover_seconds):
             dead_air_due = cur is None or cur["kind"] == SegmentKind.SPOT
@@ -1691,6 +1703,36 @@ class AirEngine:
                         now=now,
                     )
         return local_action
+
+    def _start_station_break(self, ch: ChannelConfig, st: StationConfig, now: float,
+                             key: str, slot_end: int) -> dict | None:
+        reel = self.breaks
+        if reel is None:
+            return None
+        left = slot_end - now if ch.shows else None
+        after_notice = self._spot_streak.get(ch.id, 0) > 0
+        clip = reel.select(ch.id, music=after_notice, remaining=left)
+        if clip is None:
+            clip = reel.select(ch.id, music=not after_notice, remaining=left)
+        if clip is None:
+            return None
+        with self.store.transaction():
+            if self.store.current_segment(ch.id) or self.store.next_queued(ch.id):
+                return None
+            seg = self.store.enqueue_segment(
+                channel=ch.id, kind=SegmentKind.SPOT, programme_key=key,
+                duration=clip.duration, speaker="station", speaker_name=st.name,
+                text=clip.notice, title=clip.title, audio_file=clip.filename, now=now,
+            )
+            started = self.store.start_segment(seg["id"], now, until=slot_end if ch.shows else None)
+            if started is None:
+                self.store.finish_segment(seg["id"], SegmentStatus.CANCELLED, now)
+                return None
+            if clip.music_after is not None:
+                self.store.record_interlude(seg["id"], now + clip.music_after)
+        reel.started(ch.id, clip)
+        self._spot_streak[ch.id] = 1 if clip.music_after is None else 0
+        return started
 
     # ---- Broadcast Mutations ----
 
@@ -2092,6 +2134,8 @@ class AirEngine:
         st = self.config.station
         ch = self._resolve_channel(channel, actor, ts)
         self._check_host_authority(st, ch, actor, ts)
+        if self.breaks is not None and actor is not None:
+            raise ValueError("This station requires a live introduction. Use radio_speak with track_id.")
 
         track = self.store.get_track(track_id)
         if track is None:

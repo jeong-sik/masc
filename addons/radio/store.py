@@ -175,6 +175,11 @@ CREATE TABLE IF NOT EXISTS track_intros (
     intro_segment_id TEXT NOT NULL REFERENCES segments(id)
 );
 
+CREATE TABLE IF NOT EXISTS interludes (
+    segment_id TEXT PRIMARY KEY REFERENCES segments(id),
+    music_at REAL NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS panel_asks (
     id TEXT PRIMARY KEY,
     channel TEXT NOT NULL DEFAULT 'main',
@@ -1204,29 +1209,33 @@ class RadioStore:
         ).fetchone()
         return row is not None and (row["status"] != SegmentStatus.FINISHED or row["started_at"] is None)
 
-    def playlist(self, channel: str = "main", *, limit: int = 40, before: float | None = None) -> list[dict]:
+    def record_interlude(self, seg_id: str, music_at: float):
+        self.db.execute("INSERT INTO interludes(segment_id, music_at) VALUES (?,?)", (seg_id, music_at))
+
+    def playlist(self, channel: str = "main", *, limit: int = 40, before: float | None = None,
+                 now: float | None = None) -> list[dict]:
         cid = slug(channel, "channel")
         lim = max(1, min(int(limit), 100))
-        # Keep the previous channel/track index order when airtimes tie.
-        if before is not None:
-            rows = self.db.execute(
-                """
-                SELECT * FROM segments
-                WHERE channel = ? AND kind = ? AND started_at IS NOT NULL AND started_at < ?
-                ORDER BY started_at DESC, track_id, rowid LIMIT ?
-                """,
-                (cid, SegmentKind.TRACK.value, before, lim),
-            ).fetchall()
-        else:
-            rows = self.db.execute(
-                """
-                SELECT * FROM segments
-                WHERE channel = ? AND kind = ? AND started_at IS NOT NULL
-                ORDER BY started_at DESC, track_id, rowid LIMIT ?
-                """,
-                (cid, SegmentKind.TRACK.value, lim),
-            ).fetchall()
-        return [self._row_to_segment(r) for r in rows]
+        ts = time.time() if now is None else now
+        rows = self.db.execute(
+            """
+            SELECT s.*, i.music_at, COALESCE(i.music_at, s.started_at) AS song_start
+              FROM segments s LEFT JOIN interludes i ON i.segment_id=s.id
+             WHERE s.channel=? AND s.started_at IS NOT NULL
+               AND (s.kind=? OR (i.music_at <= ? AND i.music_at < s.ends_at))
+               AND (? IS NULL OR COALESCE(i.music_at, s.started_at) < ?)
+             ORDER BY song_start DESC, s.track_id, s.rowid LIMIT ?
+            """,
+            (cid, SegmentKind.TRACK.value, ts, before, before, lim),
+        ).fetchall()
+        songs = []
+        for row in rows:
+            item = self._row_to_segment(row)
+            if row["music_at"] is not None:
+                item["started_at"] = row["music_at"]
+                item["duration"] = row["ends_at"] - row["music_at"]
+            songs.append(item)
+        return songs
 
     def script_history(
         self,
@@ -2682,16 +2691,15 @@ class RadioStore:
                     (attempts, now + backoff, signal_id),
                 )
 
-    def retire_expired_audio(self, max_age_seconds: int = 3600, now: float | None = None,
-                             *, protected: set[str] | None = None) -> int:
+    def retire_expired_audio(self, max_age_seconds: int = 7 * 24 * 3600, now: float | None = None,
+                             *, protected: set[str] | None = None, library: set[str] | None = None) -> int:
         ts = time.time() if now is None else now
         active_rows = self.db.execute(
-            """SELECT audio_file FROM segments WHERE audio_file IS NOT NULL
-               AND (status = 'queued' OR status = 'playing')"""
-        )
-        active_names = {r["audio_file"] for r in active_rows if r["audio_file"]}
-        if protected:
-            active_names.update(protected)
+            """SELECT DISTINCT audio_file FROM segments WHERE audio_file IS NOT NULL
+                 AND (status IN (?, ?) OR COALESCE(ends_at, started_at, created_at) >= ?)""",
+            (SegmentStatus.QUEUED.value, SegmentStatus.PLAYING.value, ts - max_age_seconds),
+        ).fetchall()
+        active_names = {r["audio_file"] for r in active_rows if r["audio_file"]} | (library or set()) | (protected or set())
         removed = 0
         dir_fd = os.open(self.audio_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         try:

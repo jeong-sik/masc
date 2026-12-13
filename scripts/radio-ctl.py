@@ -155,7 +155,7 @@ class RadioOperatorClient:
                     "GET" if data is None else "POST",
                     path,
                     headers=self.headers,
-                    body=None if data is None else json.dumps(data, ensure_ascii=False),
+                    body=None if data is None else json.dumps(data, ensure_ascii=False).encode("utf-8"),
                 )
                 with conn.getresponse() as resp:
                     if resp.status != 200:

@@ -57,6 +57,7 @@ PACKAGE_FILES = (
     "spotify_bridge.py",
     "stage.py",
     "standby.py",
+    "station_breaks.py",
     "store.py",
     "voice.py",
     "voice_buffer.py",

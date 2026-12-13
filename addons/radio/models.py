@@ -384,6 +384,12 @@ def read_private_file(path: Path, *, max_bytes: int = MAX_CONFIG_BYTES, secret: 
 
 # ---- Explicit Safe Projections (never leak host paths or internal handles) ----
 
+def playing_at(segment: dict | None, now: float) -> bool:
+    """Listeners only see the airing interval. The clock still owns unfinished rows."""
+    return (segment is not None and segment.get("started_at") is not None
+            and segment.get("ends_at") is not None and segment["started_at"] <= now < segment["ends_at"])
+
+
 def public_track(track: dict | None) -> dict | None:
     if track is None:
         return None

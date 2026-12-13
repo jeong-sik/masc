@@ -38,6 +38,7 @@ from models import (
     TrackSource,
     apple_song_id,
     plain,
+    playing_at,
     public_track,
     read_private_file,
     slug,
@@ -516,6 +517,8 @@ def build_app(
             has_schedule = bool(ch.shows)
             on_schedule = (show is not None) if has_schedule else True
             cur = store.current_segment(ch.id) if is_live else None
+            if not playing_at(cur, now):
+                cur = None
             stage = hub.stage.active_cue(ch.id, now=now) if (is_live and cur is None and hub is not None) else None
             ch_state = (
                 "live" if (is_live and (cur is not None or stage is not None))
@@ -617,7 +620,7 @@ def build_app(
         live_count = 0
         if is_live:
             for ch in enabled:
-                if store.current_segment(ch.id) is not None or (
+                if playing_at(store.current_segment(ch.id), now) or (
                     hub is not None and hub.stage.active_cue(ch.id, now=now) is not None
                 ):
                     live_count += 1
@@ -1293,7 +1296,7 @@ def build_app(
             return False
         enabled = {ch.id for ch in config.station.channels if ch.enabled}
         return any(
-            seg.get("audio_file") == name and seg["channel"] in enabled
+            seg.get("audio_file") == name and seg["channel"] in enabled and playing_at(seg, float(air.clock()))
             for seg in store.playing_segments()
         )
 
@@ -1308,7 +1311,7 @@ def build_app(
             raise web.HTTPNotFound()
         cached = voice_cache.get(name)
         if cached is not None and cached[0] == live_stat:
-            data = cached[1]
+            stamp, data = cached
             voice_cache.move_to_end(name)
         else:
             loaded = await asyncio.to_thread(_read_voice_safe, store.audio_dir, name)
@@ -1321,7 +1324,7 @@ def build_app(
             while len(voice_cache) > VOICE_CACHE_MAX:
                 voice_cache.popitem(last=False)
 
-        if not voice_active(name):
+        if _stat_voice_safe(store.audio_dir, name) != stamp or not voice_active(name):
             voice_cache.pop(name, None)
             raise web.HTTPNotFound()
         total = len(data)

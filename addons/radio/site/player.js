@@ -466,7 +466,7 @@
     }
   }
 
-  function retireAudio() {
+  function retireAudio(keepBuffer = false) {
     seq += 1;
     activeSegId = null;
     activeKind = null;
@@ -476,7 +476,7 @@
     hadLiveSegment = false;
     activeStageYtId = null;
     lastSyncOnAir = null;
-    discardNextVoice();
+    if (!keepBuffer) discardNextVoice();
     ytRetrySegId = null;
     ytRetryCount = 0;
     stopVoice();
@@ -484,8 +484,8 @@
     if (hearBtn) hearBtn.hidden = true;
   }
 
-  function stopAll() {
-    retireAudio();
+  function stopAll(keepBuffer = false) {
+    retireAudio(keepBuffer);
     stopVaultVideo();
   }
 
@@ -1094,6 +1094,18 @@
     }
   }
 
+  // A poll from onended can reach the server between the last sample and
+  // the clock committing its successor. Retain only the sealed bytes of the
+  // same candidate, never the expired playing state or an old decryption key.
+  function awaitingHandoff(onAir) {
+    if (!onAir || !nextVoice || !nextVoice.data || outputSilent() || !onAir.channel
+        || onAir.channel.id !== nextVoice.channel || performance.now() > nextVoice.until) return false;
+    if (onAir.state !== "waiting" && !(onAir.state === "live" && onAir.playing
+        && onAir.playing.id === nextVoice.after && onAir.playing.remaining === 0)) return false;
+    const first = onAir.up_next && onAir.up_next[0];
+    return first ? first.id === nextVoice.id : nextVoice.station;
+  }
+
   function updateVoiceBuffer(onAir, seg) {
     const channel = onAir.channel && onAir.channel.id;
     const eligible = channel && seg && !outputSilent() && window.crypto && window.crypto.subtle
@@ -1103,9 +1115,16 @@
       && typeof seg.buffer_key === "string" && /^[a-f0-9]{64}$/.test(seg.buffer_key)
       ? { ...nextVoice, key: seg.buffer_key } : null;
     const id = eligible && onAir.next_voice_id;
-    if (nextVoice && (id !== nextVoice.id || channel !== nextVoice.channel)) discardNextVoice();
+    if (nextVoice && (id !== nextVoice.id || channel !== nextVoice.channel) && !awaitingHandoff(onAir)) {
+      discardNextVoice();
+    }
     if (!nextVoice && typeof id === "string" && /^[a-f0-9]{64}$/.test(id) && id !== seg.id) {
-      nextVoice = { id, channel, controller: new AbortController(), data: null };
+      const remaining = Math.max(0, (Number(seg.remaining) || 0) - lastSyncExtraDrift);
+      nextVoice = {
+        id, channel, after: seg.id, station: Array.isArray(onAir.up_next) && !onAir.up_next.length,
+        until: performance.now() + (remaining + 2) * 1000,
+        controller: new AbortController(), data: null,
+      };
       preloadVoice(nextVoice);
     }
     return active;
@@ -1621,7 +1640,7 @@
         : activeChannelId;
       if (!tuned) return;
       if (!onAir || onAir.state !== "live") {
-        stopAll();
+        stopAll(awaitingHandoff(onAir));
         return;
       }
       const seg = onAir.playing || null;
@@ -1763,7 +1782,7 @@
 
       if (expiredTrack(seg, lastSyncExtraDrift)) {
         // A forced resync may use a stale response while the next poll is pending.
-        retireAudio();
+        retireAudio(awaitingHandoff(onAir));
         return;
       }
 

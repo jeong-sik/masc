@@ -45,6 +45,7 @@ from models import (
     keeper_segment,
     keeper_track,
     plain,
+    playing_at,
     public_track,
     speech_label,
     spoken,
@@ -1882,6 +1883,8 @@ class AirEngine:
         eff_host, _, _, _ = self.effective_host(ch, ts, tz)
         mode = self.store.mode()
         cur = self.store.current_segment(ch.id)
+        if not playing_at(cur, ts):
+            cur = None
         queued = self.store.queued_segments(ch.id, limit=5)
 
         has_schedule = bool(ch.shows)

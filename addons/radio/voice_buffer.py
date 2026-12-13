@@ -9,7 +9,7 @@ from pathlib import Path
 import secrets
 
 from audio_files import AudioStamp, read_voice_safe, stat_voice_safe
-from models import PlaybackMode, SegmentKind
+from models import PlaybackMode, SegmentKind, playing_at
 
 try:
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -59,7 +59,7 @@ class VoiceBuffer:
         ch = st.channel(channel)
         current = self.store.current_segment(channel)
         now = float(self.air.clock())
-        if not ch.enabled or not current or not current.get("ends_at"):
+        if not ch.enabled or not playing_at(current, now):
             return None
         if not 0 < current["ends_at"] - now <= LOOKAHEAD_SECONDS:
             return None
@@ -73,12 +73,16 @@ class VoiceBuffer:
     def describe(self, channel: str, payload: dict):
         """Only a currently airing segment can release the key to its own bytes."""
         current = payload.get("playing")
-        if not self.available or payload["state"] != "live" or not current or current["remaining"] <= 0:
+        if not self.available or payload["state"] != "live" or not current:
             return
         entry = self.cache.get((channel, current["id"]))
         if (entry and current["audio_url"] == f"/voice/{entry.filename}"
                 and stat_voice_safe(self.store.audio_dir, entry.filename) == entry.stamp):
-            current["buffer_key"] = entry.key.hex()
+            live = self.store.current_segment(channel)
+            if (self.store.mode() == PlaybackMode.LIVE and self.air.config.station.channel(channel).enabled
+                    and playing_at(live, float(self.air.clock())) and live["id"] == current["id"]
+                    and live["audio_file"] == entry.filename):
+                current["buffer_key"] = entry.key.hex()
         if current["remaining"] <= LOOKAHEAD_SECONDS:
             candidate = self._next(channel)
             if candidate:

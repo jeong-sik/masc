@@ -1230,6 +1230,33 @@ class MultiChannelWebReceiverTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("buffer_key", await (await self.client.get("/on-air?ch=main")).text())
 
     @unittest.skipUnless(voice_buffer.AESGCM, "cryptography is optional")
+    async def test_expired_or_future_playing_row_cannot_release_voice_or_buffer_key(self):
+        name, segment = await self._voice_behind_music()
+        self.now += 50
+        self.assertEqual((await self.client.get(f"/voice-buffer/{segment}?ch=main")).status, 200)
+        self.now += 10
+        await self.air.tick()
+        current = self.store.current_segment("main")
+        url = f"/voice/{name}"
+        self.assertEqual((await self.client.get(url)).status, 200)
+        for self.now in (current["ends_at"], current["started_at"] - 0.1):
+            self.assertEqual(self.store.current_segment("main")["id"], segment)
+            self.assertEqual((await self.client.get(url, headers={"Range": "bytes=0-3"})).status, 404)
+            self.assertIsNone((await (await self.client.get("/on-air?ch=main")).json())["playing"])
+            station = await (await self.client.get("/station?ch=main")).json()
+            self.assertNotEqual(station["channels"][0]["state"], "live")
+        self.now = current["started_at"]
+        read = radio_web._read_voice_safe
+
+        def across_boundary(*args, **kwargs):
+            result = read(*args, **kwargs)
+            self.now = current["ends_at"]
+            return result
+
+        with patch.object(radio_web, "_read_voice_safe", side_effect=across_boundary):
+            self.assertEqual((await self.client.get(url)).status, 404)
+
+    @unittest.skipUnless(voice_buffer.AESGCM, "cryptography is optional")
     async def test_cancelled_voice_or_changed_file_never_releases_its_key(self):
         name, old = await self._voice_behind_music()
         self.now += 50

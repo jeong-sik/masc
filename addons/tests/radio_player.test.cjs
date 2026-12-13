@@ -680,3 +680,24 @@ test("buffering respects data saver and never fetches arbitrary or unconfirmed U
     assert.deepEqual(calls, []);
   }
 });
+
+test("an end poll before the station clock advances retains only the matching next voice", async () => {
+  const { key, wire } = await encryptedIntro();
+  const requests = [];
+  let decoded;
+  const ready = new Promise(resolve => { decoded = resolve; });
+  const { radio, advance, decodes } = receiver({
+    crypto: webcrypto, TextEncoder,
+    async fetch(url) { requests.push(url); return { ok: true, arrayBuffer: async () => wire }; },
+  }, decoded);
+  const next = [{ id: nextId, kind: "voice" }];
+  radio.sync({ ...beforeVoice(), up_next: next });
+  await flush();
+  advance(15);
+  radio.sync({ state: "live", channel: { id: "main" }, playing: { ...song(165), remaining: 0 }, up_next: next });
+  radio.sync({ state: "waiting", channel: { id: "main" }, playing: null, up_next: next });
+  assert.equal(decodes.length, 0);
+  radio.sync(liveVoice(key));
+  assert.equal(Buffer.from(await ready).toString(), "the broadcast intro");
+  assert.deepEqual(requests, [`/voice-buffer/${nextId}?ch=main`]);
+});

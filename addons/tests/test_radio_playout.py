@@ -107,8 +107,12 @@ class PlayoutTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_fifo_survives_clock_step_restart_and_cancelled_rows(self):
         for sid, when in (("c", 20), ("b", 20), ("a", 19)):
-            self.store.enqueue_segment(seg_id=sid, kind=SegmentKind.VOICE, duration=3, now=when)
-        self.store.finish_segment("b", SegmentStatus.CANCELLED, now=20)
+            name, duration = await self.voice.synthesize("host-a", sid, key=sid)
+            ch = self.air.config.station.channel("main")
+            self.store.enqueue_segment(seg_id=sid, kind=SegmentKind.VOICE, duration=duration, now=self.now + when - 20,
+                                       speaker="host-a", text=sid, audio_file=name,
+                                       programme_key=self.air._programme_key(ch, self.now))
+        self.store.finish_segment("b", SegmentStatus.CANCELLED, now=self.now)
         reopened = RadioStore(self.store.state_dir)
         self.addCleanup(reopened.close)
         self.assertEqual([s["id"] for s in reopened.queued_segments()], ["c", "a"])

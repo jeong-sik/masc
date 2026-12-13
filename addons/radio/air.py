@@ -1723,7 +1723,7 @@ class AirEngine:
         try:
             self._check_turn(ch.id, turn)
             if not audio_file:
-                raise ValueError("Speech synthesis failed. The introduction and track were not queued.")
+                raise ValueError("Speech synthesis unavailable. The introduction and track were not queued.")
             # Re-verify invariants after async TTS synthesis before committing DB side effects
             st_post = self.config.station
             ch_post = st_post.channel(ch.id)
@@ -1786,7 +1786,7 @@ class AirEngine:
                     if approval is None:
                         self.scripts.check_request_available(ch_post.id, req_row["id"], post_ts)
                     self.store.attach_listener_request(req_row["id"], track_seg or voice_seg)
-                self._reclaim_fill(ch_post.id, turn, post_ts)
+                takeover = self._reclaim_fill(ch_post, turn, post_ts)
         except BaseException:
             if audio_file:
                 _safe_unlink(self.store.audio_dir / audio_file)
@@ -1799,6 +1799,8 @@ class AirEngine:
         self._host_silent_since.pop(ch_post.id, None)
         self.store.cancel_open_standby_offers(ch_post.id, reason="primary_returned", now=post_ts)
         self.notify_change(ch_post.id, "speak")
+        if takeover:
+            await self._play_takeover(takeover)
         if self.store.mode() == PlaybackMode.LIVE and self.current_air(ch_post, post_ts) is None:
             await self.tick(post_ts)
 
@@ -1814,14 +1816,31 @@ class AirEngine:
             } if created_ask else None,
         }
 
-    def _reclaim_fill(self, channel: str, turn: _Booth, now: float):
-        # The interruption commits with the completed recording. Never cut
-        # another host's song or a fill that preceded this synthesis.
-        if turn.fill_id and self.store.mode() == PlaybackMode.LIVE:
-            current = self.store.current_segment(channel)
-            if current and current["id"] == turn.fill_id:
-                status = SegmentStatus.FINISHED if current["ends_at"] <= now else SegmentStatus.SKIPPED
-                self.store.finish_segment(turn.fill_id, status, now)
+    def _reclaim_fill(self, ch: ChannelConfig, turn: _Booth, now: float) -> dict | None:
+        # Commit the cut, new item and presenter credit together. A failed
+        # admission must leave the original fill playing with its old deadline.
+        if not turn.fill_id or self.store.mode() != PlaybackMode.LIVE:
+            return None
+        current = self.store.current_segment(ch.id)
+        if not current or current["id"] != turn.fill_id:
+            return None
+        status = SegmentStatus.FINISHED if current["ends_at"] <= now else SegmentStatus.SKIPPED
+        self.store.finish_segment(turn.fill_id, status, now)
+        host, _, start, end = self.effective_host(ch, now, self.config.station.tz())
+        started = self._next_air(ch, self._programme_key(ch, now), now, end, host, start)
+        if not started:
+            raise ValueError("The new item cannot take over the live channel")
+        return started
+
+    async def _play_takeover(self, started: dict):
+        channel = started["channel"]
+        self._idle_since.pop(channel, None)
+        self._last_idle_key.pop(channel, None)
+        self._buffer(channel).on_start(started, idle_notice=self._idle_notice(started))
+        self.notify_change(channel, "segment_start")
+        if channel == self.local_channel:
+            await self._apply_local_action(("play", started))
+        await self.tick()
 
     def _announce(self, voice_seg: dict, clean_guest: str | None,
                   clean_prompt: str | None, post_ts: float) -> dict | None:
@@ -2514,7 +2533,7 @@ class AirEngine:
                 )
                 if approval is not None:
                     self.scripts.commit(approval, seg, None, post_ts)
-                    self._reclaim_fill(ch.id, turn, post_ts)
+                    takeover = self._reclaim_fill(ch_post, turn, post_ts)
                     updated = item
                 elif create_spec is not None:
                     updated = self.store.create_newsroom_item(
@@ -2549,6 +2568,8 @@ class AirEngine:
         if mark_effect is not None:
             mark_effect()
         self.notify_change(ch.id, "newsroom_air")
+        if approval is not None and takeover:
+            await self._play_takeover(takeover)
         if self.store.current_segment(ch.id) is None and self.store.mode() == PlaybackMode.LIVE:
             await self.tick(post_ts)
         return {"item": updated, "segment": keeper_segment(seg)}

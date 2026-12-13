@@ -585,8 +585,7 @@ let draw_ratio_bar_run ?clip grid ~x ~y ~width ~(theme : Theme.t) ~bg ~unicode
     done;
     width
 
-let format_header_legend ~lang (series : Series.t) =
-  let now_lbl = Say.resolve lang (Say.make ~ko:"현재" ~en:"Now") in
+let format_header_legend ~lang ~now_lbl (series : Series.t) =
   let peak_lbl = Say.resolve lang (Say.make ~ko:"최대" ~en:"Peak") in
   let avg_lbl = Say.resolve lang (Say.make ~ko:"평균" ~en:"Avg") in
   let now_v = Format_val.format_observed series.unit series.current ~lang in
@@ -620,7 +619,7 @@ let put_styled_runs grid ~clip ~x ~y runs =
 let runs_display_width runs =
   List.fold_left (fun acc (s, _) -> acc + Grapheme.display_width s) 0 runs
 
-let draw_ts_header grid ~clip ~x ~y ~w ~(theme : Theme.t) ~bg ~lang ~show_title
+let draw_ts_header grid ~now_lbl ~clip ~x ~y ~w ~(theme : Theme.t) ~bg ~lang ~show_title
     ~title_with_hotkey ~window ~show_inline_legend (series : Series.t) =
   let win_str = Time_window.label window in
   let dot_style = Typography.whisper ~bg ~italic:false theme in
@@ -645,7 +644,6 @@ let draw_ts_header grid ~clip ~x ~y ~w ~(theme : Theme.t) ~bg ~lang ~show_title
   let right_runs =
     if not show_inline_legend then []
     else
-      let now_lbl = Say.resolve lang (Say.make ~ko:"현재" ~en:"Now") in
       let peak_lbl = Say.resolve lang (Say.make ~ko:"최대" ~en:"Peak") in
       let avg_lbl = Say.resolve lang (Say.make ~ko:"평균" ~en:"Avg") in
       let now_v = Format_val.format_observed series.unit series.current ~lang in
@@ -884,8 +882,12 @@ let paint_area_rows grid ~clip ~x ~y ~cols ~rows ~down ~glyphs ~floor ~ceiling
           done
         done
 
-let draw_x_ticks grid ~clip ~x ~y ~cols ~(theme : Theme.t) ~bg window =
+let draw_x_ticks grid ~end_label ~clip ~x ~y ~cols ~(theme : Theme.t) ~bg window =
   let start_lbl, mid_lbl, end_lbl = Time_window.ticks window in
+  let end_lbl = match window, end_label with
+    | (Time_window.Last_5m | Last_1h | Last_24h | Last_7d | Last_14d | Last_30d), Some label ->
+        label
+    | (Next_7d | Rev_span _), Some _ | _, None -> end_lbl in
   let style = Typography.whisper ~bg theme in
   let sw = Grapheme.display_width start_lbl in
   let mw = Grapheme.display_width mid_lbl in
@@ -957,7 +959,11 @@ let apportion_floats ~width weights =
       Array.to_list cells
 
 let draw grid ~(rect : Rect.t) ~(theme : Theme.t) ~(caps : Presenter.capabilities)
-    ~lang ?(show_title = true) (spec : Spec.t) =
+    ~lang ?(show_title = true) ?end_label (spec : Spec.t) =
+  let end_label = Option.map (Say.resolve lang) end_label in
+  let now_lbl = match end_label with
+    | Some label -> label
+    | None -> Say.resolve lang (Say.make ~ko:"현재" ~en:"Now") in
   let mode = Render_mode.resolve ~avail_w:rect.w ~avail_h:rect.h ~caps spec in
   if Rect.is_empty rect then mode
   else begin
@@ -976,7 +982,7 @@ let draw grid ~(rect : Rect.t) ~(theme : Theme.t) ~(caps : Presenter.capabilitie
      | ( Spec.Time_series { series; scale; window },
          Render_mode.Full_area_chart
            { glyphs; plot_cols; plot_rows; show_y_axis; show_x_ticks; show_inline_legend } ) ->
-         draw_ts_header grid ~clip:rect ~x:rect.x ~y:rect.y ~w:rect.w ~theme ~bg
+         draw_ts_header grid ~now_lbl ~clip:rect ~x:rect.x ~y:rect.y ~w:rect.w ~theme ~bg
            ~lang ~show_title ~title_with_hotkey ~window ~show_inline_legend series;
          let gutter = if show_y_axis then 8 else 0 in
          let plot_x = rect.x + gutter in
@@ -1005,7 +1011,7 @@ let draw grid ~(rect : Rect.t) ~(theme : Theme.t) ~(caps : Presenter.capabilitie
              ~rows:plot_rows ~down:false ~glyphs ~floor ~ceiling ~theme ~bg
              ~gradient:series.gradient series.samples;
            if show_x_ticks && plot_y + plot_rows < Rect.bottom rect then
-             draw_x_ticks grid ~clip:rect ~x:plot_x ~y:(plot_y + plot_rows)
+             draw_x_ticks grid ~end_label ~clip:rect ~x:plot_x ~y:(plot_y + plot_rows)
                ~cols:plot_cols ~theme ~bg window
          end
      | ( Spec.Time_series { series; _ },
@@ -1037,7 +1043,7 @@ let draw grid ~(rect : Rect.t) ~(theme : Theme.t) ~(caps : Presenter.capabilitie
          cx := !cx + drawn + 1;
          ignore (Cell_grid.put_text ~clip:rect grid ~x:!cx ~y:rect.y ~style:val_style now_str);
          if rect.h >= 2 then begin
-           let sub = format_header_legend ~lang series in
+           let sub = format_header_legend ~lang ~now_lbl series in
            let sub_style = Typography.whisper ~bg theme in
            ignore
              (Cell_grid.put_text ~clip:rect grid ~x:rect.x ~y:(rect.y + 1)
@@ -1113,7 +1119,7 @@ let draw grid ~(rect : Rect.t) ~(theme : Theme.t) ~(caps : Presenter.capabilitie
              ~rows:half_rows ~down:true ~glyphs ~floor:dn_floor ~ceiling:dn_ceil
              ~theme ~bg ~gradient:lower.gradient lower.samples;
            if down_y + half_rows < Rect.bottom rect then
-             draw_x_ticks grid ~clip:rect ~x:plot_x ~y:(down_y + half_rows)
+             draw_x_ticks grid ~end_label ~clip:rect ~x:plot_x ~y:(down_y + half_rows)
                ~cols:plot_cols ~theme ~bg window
          end
      | ( Spec.Dual_inverted { upper; lower; _ },

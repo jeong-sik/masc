@@ -61,6 +61,34 @@ let test_revision_axis () =
     (trajectory 2 3 [first; last] 2)
 ;;
 
+let test_time_placement () =
+  let tick rev at_unix : Flow.revision_tick = {rev; at_unix; added = 1; removed = 0} in
+  let first = tick 1 1800. and second = tick 2 86400. in
+  let series ?(is_world = false) mode revisions =
+    let input : Flow.input =
+      { revisions; from_unix = Some 100.5; to_unix = Some 86500.5; end_total = Some 2
+      ; is_world; window = Window_24h } in
+    Flow.build ~now_unix:86500.5 ~mode input
+  in
+  (match (series Flow_io [first; tick 2 0.]).spec.kind with
+   | Dual_inverted {upper; _} ->
+     check bool "place an early event in its original hour" true
+       (upper.samples.(0) = Value 1. && upper.samples.(Array.length upper.samples - 1) = Zero)
+   | _ -> fail "flow expected");
+  check int "no clamping of an earlier event" 1
+    (series Flow_io [first; tick 2 100.]).observed_count;
+  check int "later than the observed horizon" 0
+    (series Net_total [first; tick 2 86501.]).observed_count;
+  check int "World RFC3339 has one-second precision" 2
+    (series ~is_world:true Net_total [tick 1 100.; second]).observed_count;
+  check int "a duplicate World sequence is not an extra delta" 0
+    (series ~is_world:true Net_total [first; first]).observed_count;
+  check int "a second stock change requires a new revision" 0
+    (series Net_total [first; first]).observed_count;
+  check int "unchanged checkpoint stays in the same revision" 2
+    (series Net_total [first; {first with added = 0}]).observed_count
+;;
+
 let test_balance () =
   let module Balance = Memory_balance_laws in
   let tick revision added removed : Balance.change =
@@ -79,5 +107,6 @@ let () =
   run "memory_flow_observations"
     ["net", [test_case "unplaced changes" `Quick test_missing_change
            ; test_case "revision positions" `Quick test_revision_axis
+           ; test_case "time placement and repeated revisions" `Quick test_time_placement
            ; test_case "bounded balances" `Quick test_balance]]
 ;;

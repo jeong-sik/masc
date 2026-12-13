@@ -3,8 +3,8 @@
     Zero synthetic/fabricated points:
     - Empty observed revisions emit empty sample arrays ([| |]) plus an honest
       window-expansion subtitle.
-    - Single observed revision emits a single sample plus an explicit
-      ["1 observed revision (rN)"] whisper subtitle.
+    - A lone revision is placed in its actual time bucket. A revision
+      axis with one observation narrows to that revision.
     - [Flow_io] renders a mirrored {!Chart.Spec.Dual_inverted} Braille chart
       ([added] UP in [Efficiency] gradient; [removed] (including invalidations) /
       [retracted] DOWN in [Warm_flow] gradient).

@@ -65,11 +65,19 @@ let bucket_count_for = function
   | Window_30d -> 30
   | Window_revs { from_rev; to_rev } -> 1 + Int.min 47 (to_rev - from_rev)
 
-let in_range window (row : revision_tick) =
-  match window with
+let in_range (inp : input) (row : revision_tick) =
+  match inp.window with
   | Window_revs { from_rev; to_rev } ->
       0 <= from_rev && from_rev <= row.rev && row.rev <= to_rev
-  | Window_24h | Window_7d | Window_30d -> true
+  | Window_24h | Window_7d | Window_30d ->
+      match inp.from_unix, inp.to_unix with
+      | Some lo, Some hi when Float.is_finite lo && Float.is_finite hi && lo < hi ->
+          (* World transmits whole seconds. Its first event can be in
+             the same second as a fractional lower bound. *)
+          let lo = if inp.is_world then Float.floor lo else lo in
+          lo <= row.at_unix && row.at_unix <= hi
+      | None, _ | _, None -> true
+      | Some _, Some _ -> false
 
 (* Split an inclusive range into n buckets. The first offset in bucket i
    is ceil((span + 1) * i / n). Split the quotient before multiplying so
@@ -88,7 +96,7 @@ let finite_pos = Memory_instant.known
 
 let resolve_time_bounds ~now_unix (inp : input) (valid : revision_tick list) =
   match inp.from_unix, inp.to_unix with
-  | Some a, Some b when finite_pos a && finite_pos b && b > a -> (a, b)
+  | Some a, Some b when Float.is_finite a && Float.is_finite b && b > a -> (a, b)
   | _ -> (
       match inp.window with
       | Window_revs _ -> (0., 0.)
@@ -127,13 +135,20 @@ let stats_of_array (arr : int array) =
     , Observed.known ~observed_at:Clock.Mono.zero pk
     , Observed.known ~observed_at:Clock.Mono.zero avg )
 
-let balances window total rows =
+let balances (inp : input) total rows =
   let module Balance = Memory_balance_laws in
   let nonnegative (r : revision_tick) = r.rev >= 0 && r.added >= 0 && r.removed >= 0 in
-  if total < 0 || not (List.for_all nonnegative rows) then None
+  let rec consistent previous = function
+    | [] -> true
+    | (row : revision_tick) :: rest ->
+        nonnegative row &&
+        (row.rev <> previous || (not inp.is_world && row.added = 0 && row.removed = 0))
+        && consistent row.rev rest
+  in
+  if total < 0 || not (consistent (-1) rows) then None
   else
     let newest_first = List.rev_map (fun (r : revision_tick) ->
-      { Balance.revision = r.rev; placed = finite_pos r.at_unix && in_range window r;
+      { Balance.revision = r.rev; placed = finite_pos r.at_unix && in_range inp r;
         added = r.added; removed = r.removed }) rows in
     Balance.reconstruct Int.max_int total newest_first
 
@@ -148,9 +163,9 @@ let build ~now_unix ~mode (inp : input) =
   let valid, balance, incomplete =
     match mode with
     | Flow_io ->
-      List.filter (fun (r : revision_tick) -> finite_pos r.at_unix && in_range inp.window r) ordered, None, false
+      List.filter (fun (r : revision_tick) -> finite_pos r.at_unix && in_range inp r) ordered, None, false
     | Net_total ->
-      match Option.bind inp.end_total (fun n -> balances inp.window n ordered) with
+      match Option.bind inp.end_total (fun n -> balances inp n ordered) with
       | Some _ as series -> ordered, series, false
       | None -> [], None, true
   in
@@ -236,7 +251,9 @@ let build ~now_unix ~mode (inp : input) =
         observed_count = 0;
       }
   | _ ->
-      let n_buckets = if observed_count = 1 then 1 else bucket_count_for inp.window in
+      let n_buckets = match inp.window, valid with
+        | Window_revs _, [_] -> 1
+        | (Window_revs _ | Window_24h | Window_7d | Window_30d), _ -> bucket_count_for inp.window in
       let bucket : revision_tick -> int =
         match inp.window with
         | Window_revs { from_rev; to_rev } ->
@@ -330,6 +347,8 @@ let build ~now_unix ~mode (inp : input) =
         observed_count;
       }
 
+let end_label = Say.make ~ko:"구간 끝" ~en:"End"
+
 let draw grid ~(rect : Rect.t) ~(theme : Theme.t) ~caps ~lang ~now_unix ~mode
     inp =
   if Rect.is_empty rect then ()
@@ -365,7 +384,7 @@ let draw grid ~(rect : Rect.t) ~(theme : Theme.t) ~caps ~lang ~now_unix ~mode
           Rect.make ~x:rect.x ~y:rect.y ~w:rect.w ~h:(rect.h - 1)
         in
         ignore
-          (Chart.draw grid ~rect:chart_r ~theme ~caps ~lang ~show_title:true
+          (Chart.draw grid ~end_label ~rect:chart_r ~theme ~caps ~lang ~show_title:true
              built.spec);
         let sub_txt = Say.resolve lang sub in
         ignore
@@ -375,7 +394,7 @@ let draw grid ~(rect : Rect.t) ~(theme : Theme.t) ~caps ~lang ~now_unix ~mode
              (Grapheme.truncate_to_width ~max_width:rect.w sub_txt))
     | _ ->
         ignore
-          (Chart.draw grid ~rect ~theme ~caps ~lang ~show_title:true built.spec)
+          (Chart.draw grid ~end_label ~rect ~theme ~caps ~lang ~show_title:true built.spec)
 
 type merge_tick = {
   rev : int;
@@ -492,7 +511,7 @@ let draw_merge_velocity grid ~(rect : Rect.t) ~(theme : Theme.t) ~caps ~lang
     | 1, Some sub when rect.h >= 3 ->
         let chart_r = Rect.make ~x:rect.x ~y:rect.y ~w:rect.w ~h:(rect.h - 1) in
         let mode =
-          Chart.draw grid ~rect:chart_r ~theme ~caps ~lang ~show_title:true
+          Chart.draw grid ~end_label ~rect:chart_r ~theme ~caps ~lang ~show_title:true
             built.spec
         in
         let chart_rows = used_rows_for_chart_mode ~rect_h:chart_r.h mode in
@@ -504,6 +523,6 @@ let draw_merge_velocity grid ~(rect : Rect.t) ~(theme : Theme.t) ~caps ~lang
         sub_y - rect.y + 1
     | _ ->
         let mode =
-          Chart.draw grid ~rect ~theme ~caps ~lang ~show_title:true built.spec
+          Chart.draw grid ~end_label ~rect ~theme ~caps ~lang ~show_title:true built.spec
         in
         used_rows_for_chart_mode ~rect_h:rect.h mode

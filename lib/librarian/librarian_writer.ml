@@ -82,6 +82,8 @@ type interval = int ref
 type observation =
   (Store.stop, interval * Log_line.line) Librarian_observation_laws.observation
 
+type initial_read = On_boot | On_demand
+
 type t =
   { place : Machine.place
   ; on_world_promotions : (keeper_id:string -> Librarian_lifecycle.world_promotion list -> unit) option
@@ -93,6 +95,7 @@ type t =
   ; ask_room : Librarian_ask.room_input -> Librarian_room_result.t
   ; start_turn_log : unit -> (unit, string) result
   ; mailbox : event Eio.Stream.t
+  ; first_read : Stdlib.Mutex.t option Atomic.t
   ; pending_molt_mailbox : Mailbox.mailbox
   ; held : held Atomic.t
   ; between : observation option Atomic.t
@@ -584,7 +587,7 @@ let live t ~sw =
            ~answer:(answer_stopped event))
   in
   (* A writer boots with no lane value, so the boot does not ask. The
-     declaration follows any inherited wake in its mailbox. *)
+     declaration follows any inherited wake, on boot or on first use. *)
   let first () =
     let opened = boot () in
     let state =
@@ -604,13 +607,19 @@ let live t ~sw =
          ~answer:(fun (_ : Store.stop) -> ()))
 ;;
 
-let create ?(pending = Pending_molt_lattice.bottom) ?on_world_promotions
+let create ?(initial_read = On_boot) ?(pending = Pending_molt_lattice.bottom) ?on_world_promotions
     ~now ~registered ~declared ~stores ~ask ~ask_room ~start_turn_log place =
   let gone, ended = Eio.Promise.create () in
   let mailbox = Eio.Stream.create max_int in
   let pending_molt_mailbox, wake = Mailbox.create pending in
   if wake then Eio.Stream.add mailbox Molt_wake;
-  Eio.Stream.add mailbox Declaration_changed;
+  let first_read =
+    match initial_read with
+    | On_boot ->
+      Eio.Stream.add mailbox Declaration_changed;
+      None
+    | On_demand -> Some (Stdlib.Mutex.create ())
+  in
   { place
   ; on_world_promotions
   ; now
@@ -621,6 +630,7 @@ let create ?(pending = Pending_molt_lattice.bottom) ?on_world_promotions
   ; ask_room
   ; start_turn_log
   ; mailbox
+  ; first_read = Atomic.make first_read
   ; pending_molt_mailbox
   ; held = Atomic.make Held_booting
   ; between = Atomic.make None
@@ -675,7 +685,26 @@ let ask t event =
 
 let turn_closed t = Eio.Stream.add t.mailbox Turn_closed
 let pulse t = Eio.Stream.add t.mailbox Pulse
-let declaration_changed t = Eio.Stream.add t.mailbox Declaration_changed
+(* The first demand and a change of the table's declaration can race.
+   Serialize just the enqueue to the unbounded mailbox. Once that event is
+   in the queue every demand can proceed without the mutex. A notification
+   before it is redundant: the writer samples the table at dequeue. *)
+let send_declaration t ~first =
+  let send () = Eio.Stream.add t.mailbox Declaration_changed in
+  match Atomic.get t.first_read with
+  | None -> if not first then send ()
+  | Some lock ->
+    Stdlib.Mutex.protect lock (fun () ->
+      match Atomic.get t.first_read with
+      | None -> if not first then send ()
+      | Some _ ->
+        if first then (
+          send ();
+          Atomic.set t.first_read None))
+;;
+
+let request_reading t = send_declaration t ~first:true
+let declaration_changed t = send_declaration t ~first:false
 
 let offer_molt t ~trigger =
   match Mailbox.send t.pending_molt_mailbox trigger with

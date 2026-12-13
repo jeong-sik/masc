@@ -284,6 +284,66 @@ let test_a_closed_turn_is_told_to_the_writer () =
       check (list string) "its closed line made the Keeper's writer" [ "keeper-a" ] (writers ())))
 ;;
 
+(* A real admission, with a writer whose store cannot finish opening
+   until the turn lets it. No view captured here can serve the request. *)
+let test_open_during_turn_preparation () =
+  with_workspace (fun config ->
+    Eio.Switch.run (fun sw ->
+      let name = "keeper-a" in
+      let opening, started = Eio.Promise.create () in
+      let opened, release = Eio.Promise.create () in
+      let boots = Atomic.make 0 in
+      let start_turn_log keeper =
+        Atomic.incr boots;
+        Eio.Promise.resolve started ();
+        Eio.Promise.await opened;
+        store_start config keeper
+      in
+      let writers =
+        Host.start ~sw ~ask:Masc_test_deps.never_asks
+          ~ask_room:Masc_test_deps.never_makes_room ~start_turn_log ~config
+      in
+      register config name;
+      register config "idle-keeper";
+      let place : Recorder.place =
+        { keepers_dir = Masc.Workspace.keepers_runtime_dir config
+        ; base_path = config.base_path
+        ; keeper_name = name
+        ; session_dir = config.base_path
+        ; session_id = "trace-1"
+        }
+      in
+      let read () =
+        Masc.Keeper_covered_point.read ~config ~keeper_name:name ~trace_id:place.session_id
+          ~openings:(Runtime_model_input_tail_window.openings [])
+      in
+      let module Turn = Masc.Keeper_turn_log_turn in
+      Turn.around ~place
+        ~turn_ref:(Ids.Turn_ref.make ~trace_id:place.session_id ~absolute_turn:1)
+        ~runtime:"test-runtime" ~task:Turn_log.No_task ~stimuli:[] ~succeeded:(fun () -> true)
+        (fun turn ->
+          Fun.protect ~finally:(fun () -> Eio.Promise.resolve release ()) (fun () ->
+            check (list string) "admission alone is not a hint" [] (List.map fst (Writers.statuses writers));
+            Turn.prepare_memory_read turn;
+            check (list string) "only the admitted Keeper opens" [ name ]
+              (List.map fst (Writers.statuses writers));
+            Eio.Promise.await opening;
+            match read () with
+            | Error `Booting -> ()
+            | Ok _ | Error (`Stopped _ | `Writers_not_started | `No_writer) ->
+              fail "the blocked store cannot give the request a read end");
+          check string "a direct write waits for the same store" "written"
+            (write config name "the port is 8935");
+          (match read () with
+           | Ok { place = Nothing_read; working_state = None } -> ()
+           | Ok { place = Nothing_read; working_state = Some _ }
+           | Ok { place = (Covered _ | Front_unresolved _); _ }
+           | Error _ -> fail "the request must read the open writer again");
+          check int "no extra log rows before closing" 2 (turn_log_rows config name));
+      check int "the admitted turn still closed" 3 (turn_log_rows config name);
+      check int "one writer across preparation, reads and close" 1 (Atomic.get boots)))
+;;
+
 module Source = Masc.Keeper_memory_source_current
 
 let with_writer_pair ?(pool = false) body =
@@ -1449,6 +1509,8 @@ let () =
       , [ test_case "are the registry's" `Quick test_writers_are_the_registry_s
         ; test_case "write the workspace's files" `Quick test_files_are_the_workspace_s
         ; test_case "a Keeper without a turn log" `Quick test_a_keeper_without_a_turn_log
+        ; test_case "open a store during turn preparation without waiting" `Quick
+            test_open_during_turn_preparation
         ; test_case "a closed turn is told to the writer" `Quick
             test_a_closed_turn_is_told_to_the_writer
         ] )

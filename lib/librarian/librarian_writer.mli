@@ -54,6 +54,10 @@ type status =
   | Stopped of Librarian_store.stop
   | Retired (** The fiber has ended. This writer takes nothing more. *)
 
+(** During prompt preparation the store may open before the first ask
+    for its contents. *)
+type initial_read = On_boot | On_demand
+
 (** A writer that is [Booting] and does nothing until {!run}. What is sent
     to it before then waits in its mailbox.
 
@@ -63,8 +67,9 @@ type status =
     - [registered] says whether the Keeper is in the Keeper registry: a
       {!retire} that finds it there is dropped.
     - [declared] is the declaration of now. The writer boots with none and
-      reads this after any inherited wake, again for every
-      {!declaration_changed} and after each boot during {!resume}.
+      reads it after any inherited wake. With [On_demand] the table calls
+      {!request_reading} at the first real use. The writer then observes
+      every {!declaration_changed} and each boot during {!resume}.
     - [ask] asks one question ({!Librarian_ask.run}) about the Keeper's
       stores [stores]. It and [ask_room] run in a fiber under the writer's
       switch. The writer also turns an ordinary exception escaping
@@ -76,7 +81,8 @@ type status =
       [Store_unwritable], with its text in the log. The writer only calls
       it: it writes no turn log line itself. *)
 val create
-  :  ?pending:Pending_molt_lattice.t
+  :  ?initial_read:initial_read
+  -> ?pending:Pending_molt_lattice.t
   -> ?on_world_promotions:(keeper_id:string -> Librarian_lifecycle.world_promotion list -> unit)
   -> now:(unit -> float)
   -> registered:(unit -> bool)
@@ -103,6 +109,11 @@ val run : t -> unit
     shutting down) as retired and resolves its completion promise so callers
     blocked in {!write} / {!resume} / {!adopt} cannot hang. *)
 val abort_unstarted : t -> unit
+
+(** Enqueue the current declaration once if this writer was created with
+    [On_demand]. The table does this before handing it to a caller. Never
+    waits for boot, a mailbox reply, or an ask. *)
+val request_reading : t -> unit
 
 val status : t -> status
 

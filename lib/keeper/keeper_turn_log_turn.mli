@@ -24,6 +24,12 @@
 (** A turn taken up. It carries whether its [Opened] is in the log. *)
 type t
 
+(** Give the Memory writer a chance to open its store during preparation of
+    an admitted fleet turn. This never waits for the writer or keeps its view.
+    A request still has to read and validate the current view against its
+    own history. A turn without an [Opened] line does nothing here. *)
+val prepare_memory_read : t -> unit
+
 (** What the store answered to the save that closes the turn. *)
 type closing_save =
   | Saved

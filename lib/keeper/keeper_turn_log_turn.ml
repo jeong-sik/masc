@@ -21,6 +21,25 @@ type t =
   ; resumable : bool Atomic.t
   }
 
+(* A cold writer answers its first view request with [Booting]. Let its
+   own fiber open the store while the turn assembles its prompt. This is
+   neither a [Turn_closed] hint nor evidence of a read end. Only the
+   driver's later [Keeper_covered_point.read] can place one in its history. *)
+let prepare_memory_read turn =
+  match turn.admitted with
+  | Writer.Not_recorded -> ()
+  | Writer.Recorded _ ->
+    let { Recorder.base_path; keeper_name; _ } = turn.place in
+    let prepare writers = Librarian_writers.prepare_view writers keeper_name in
+    (try Option.iter prepare (Keeper_memory_writers.find ~base_path) with
+     | Eio.Cancel.Cancelled _ as exn -> raise exn
+     | exn when Keeper_registry_types.is_operator_interrupt exn -> raise exn
+     | exn ->
+       Llm_provider.Reserved_exn.reraise_if_reserved exn;
+       Log.Keeper.warn ~keeper_name "could not prepare the Memory writer for this turn: %s"
+         (Printexc.to_string exn))
+;;
+
 let note_closing_save turn outcome = Atomic.set turn.saves (Closing_save outcome)
 
 (* Only the first save in the middle of a turn changes anything, and none

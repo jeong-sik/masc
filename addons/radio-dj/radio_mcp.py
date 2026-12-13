@@ -26,7 +26,11 @@ def tool_result(result, *, error=False, effect="proven_pre_effect", error_class=
     return reply
 
 
-def response(worker, raw, name, version):
+def frame_bytes(reply):
+    return (encode_output(reply) + "\n").encode("utf-8")
+
+
+def response(worker, raw, name, version, *, call_with_id=None):
     request_id = None
     try:
         request = object_value(decode_json(raw.decode("utf-8")), "request")
@@ -46,7 +50,9 @@ def response(worker, raw, name, version):
             case "tools/list":
                 result = {"tools": worker.tools}
             case "tools/call":
-                result = worker.call(params.get("name"), params.get("arguments", {}))
+                tool, args = params.get("name"), params.get("arguments", {})
+                result = (worker.call(tool, args) if call_with_id is None
+                          else call_with_id(tool, args, request_id))
             case _:
                 return {**envelope, "error": {"code": -32601, "message": "Method not found"}}
         return {**envelope, "result": result}
@@ -93,7 +99,7 @@ async def write_frame(fd, frame, transport):
             pending = pending[count:]
 
 
-async def requests(worker, limit, name, version):
+async def requests(worker, limit, name, version, *, call_with_id=None):
     loop = asyncio.get_running_loop()
     # The host owns tool input admission. The package envelope bounds its replies.
     reader = asyncio.StreamReader(limit=sys.maxsize)
@@ -104,14 +110,14 @@ async def requests(worker, limit, name, version):
         if blocking:
             os.set_blocking(fd, False)
         while line := await reader.readline():
-            reply = response(worker, line, name, version)
+            reply = response(worker, line, name, version, call_with_id=call_with_id)
             if reply is None:
                 continue
-            frame = (encode_output(reply) + "\n").encode("utf-8")
+            frame = frame_bytes(reply)
             if len(frame) > limit:
                 error = {"jsonrpc": "2.0", "id": reply["id"],
                          "error": {"code": -32603, "message": "Radio reply exceeds frame size"}}
-                frame = (encode_output(error) + "\n").encode("utf-8")
+                frame = frame_bytes(error)
                 if len(frame) > limit:
                     raise InvalidInput("Request ID exceeds reply envelope")
             try:

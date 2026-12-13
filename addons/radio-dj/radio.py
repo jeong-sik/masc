@@ -19,6 +19,7 @@ import tomllib
 
 from protocol import InvalidInput, object_value, stable_id
 from audience import Mailbox
+from dialogue import Dialogues, Place
 from inputs import Refusal, fields, text
 from elevenlabs_player import ElevenLabsVoice, SpeechProcess, SynthesisError
 from listener import Listener, Result
@@ -59,6 +60,7 @@ class Speech:
     text: str
     speaker: str | None = None
     mail_seq: int | None = None
+    finishes_mail: bool = False
 
     def cue(self):
         if self.speaker is not None:
@@ -287,6 +289,8 @@ class Receipts:
             raise Refusal("request_conflict", "This request ID already names another panel plan")
 
     def bind_panel_invite(self, request_id, speaker, operation_id):
+        if self.db.execute("SELECT 1 FROM radio_turns WHERE operation_id = ?", (operation_id,)).fetchone():
+            raise Refusal("panel_invite_conflict", "This operation already belongs to a dialogue")
         self.db.execute("INSERT OR IGNORE INTO panel_invites VALUES (?, ?, ?)", (operation_id, request_id, speaker))
         bound = self.db.execute("SELECT request_id, speaker FROM panel_invites WHERE operation_id = ?",
                                (operation_id,)).fetchone()
@@ -325,6 +329,7 @@ class Receipts:
 class Playback:
     request_id: str
     segments: list[Segment]
+    panel_messages: frozenset[tuple[str, str]]
     task: asyncio.Task | None = None
     child: subprocess.Popen | None = None
     control: Control | None = None
@@ -357,6 +362,7 @@ class Radio:
         self.prefetch_speech = prefetch_speech
         self.receipts = receipts
         self.mail = Mailbox(receipts.db, keeper, mail_signal)
+        self.dialogues = Dialogues(receipts.db, keeper)
         self.listener = listener
         self.soloist = soloist
         self.panel = frozenset(panel)
@@ -412,7 +418,49 @@ class Radio:
     def reply(self, args):
         if self.receipts_unavailable:
             raise Refusal("receipt_unavailable", "Recover the playback receipt first")
-        return self.message(self.mail.answer(args, schedule=self.after_song))
+        return self.message(self.mail.answer(args, schedule=self.schedule_answer))
+
+    def dialogue(self, args, ensure_readable):
+        if self.receipts_unavailable:
+            raise Refusal("receipt_unavailable", "Recover the playback receipt first")
+        return self.dialogues.handle(args, self.check_dialogue, ensure_readable)
+
+    def check_dialogue(self, place, speaker, *, inviting, reply_id=None):
+        if inviting and (speaker not in self.panel or speaker == self.mail.keeper):
+            raise Refusal("panel_voice_missing", "Choose another Keeper from radio_panel")
+        if place.message_id is not None:
+            entry = self.mail.find(place.request_id, place.message_id)
+            if entry is None or entry["answer"] is not None:
+                raise Refusal("message_not_pending", "Choose an unanswered question in this episode")
+            self.after_song(place.request_id)
+            if reply_id is not None and (speaker, reply_id) in self.active.panel_messages:
+                raise Refusal("answer_conflict", "This guest message already belongs to the show's panel")
+            return
+        draft = self.receipts.panel_draft(place.request_id)
+        if draft is None or speaker not in draft["plan"]["guests"]:
+            raise Refusal("panel_guest_missing", "Save the episode and its speakers with radio_panel_plan first")
+        if self.status(place.request_id)["phase"] != Phase.PREPARING_PANEL:
+            raise Refusal("panel_not_preparing", "This conversation is already closed")
+        if place.track_index >= len(draft["plan"]["tracks"]):
+            raise InvalidInput("Choose a track_index in the saved plan")
+
+    def exchange(self, place, last_operation_id):
+        rows = self.dialogues.resolve(place, last_operation_id)
+        if not rows:
+            raise Refusal("no_guest_reply", "No guest answered. Use a solo introduction or reply")
+        lines = []
+        for row in rows:
+            lines.extend((Speech(row["question"]), Speech(row["words"], row["speaker"])))
+        return rows, lines
+
+    def schedule_answer(self, request, message_id, last_operation_id):
+        insert = self.after_song(request)
+        lines = []
+        if last_operation_id is not None:
+            rows, lines = self.exchange(Place(request, message_id=message_id), last_operation_id)
+            if any(row["speaker"] not in self.panel for row in rows):
+                raise Refusal("panel_voice_missing", "Restore the saved guest voice")
+        return len(lines) + 1, lambda answer, seq: insert(lines, answer, seq)
 
     def after_song(self, request):
         if self.live(request):
@@ -429,8 +477,10 @@ class Radio:
                            and segments[slot].mail_seq is not None):
                         slot += 1
 
-                    def insert(answer, seq):
-                        segments.insert(slot, Speech(answer, mail_seq=seq))
+                    def insert(lines, answer, seq):
+                        group = [replace(line, mail_seq=seq) for line in lines]
+                        group.append(Speech(answer, mail_seq=seq, finishes_mail=True))
+                        segments[slot:slot] = group
                         if index == song and current["phase"] == Phase.PLAYING:
                             playback.prepare_next(index)
 
@@ -537,16 +587,28 @@ class Radio:
         plan = []
         track_keys = []
         guests = []
-        for entry in entries:
-            fields(entry, ("intro",), ("track_id", "url", "panel"))
+        conversations = set()
+        turns = []
+        for index, entry in enumerate(entries):
+            fields(entry, ("intro",), ("track_id", "url", "panel", "dialogue"))
             source = track_selection(entry)
             intro = text(entry["intro"], "intro")
             panels = guest_announcements(entry["panel"]) if "panel" in entry else []
-            plan.append(([Speech(intro), *panels], source))
+            lines = [Speech(intro), *panels]
             track_key = [intro, source if isinstance(source, str) else {"url": source.url}]
             if panels:
                 track_key.append(entry["panel"])
                 guests.extend(entry["panel"])
+            if "dialogue" in entry:
+                conversation = fields(entry["dialogue"], ("last_operation_id", "host_reply"))
+                response = text(conversation["host_reply"], "host_reply")
+                rows, exchange = self.exchange(Place(request, track_index=index), conversation["last_operation_id"])
+                lines.extend(exchange)
+                lines.append(Speech(response))
+                conversations.add(index)
+                turns.extend(rows)
+                track_key.append({"dialogue": conversation, "turns": rows})
+            plan.append((lines, source))
             track_keys.append(track_key)
         closing = text(args["closing"], "closing") if "closing" in args else None
         closing_panel = guest_announcements(args["closing_panel"]) if "closing_panel" in args else []
@@ -575,26 +637,33 @@ class Radio:
                 return status
         # Prepared panels already account for every guest as present or unavailable.
         # A late draft from an older worker cannot add guests to a sealed solo show.
-        saved_solo = prepared is not None and not guests and not unavailable
+        saved_solo = prepared is not None and not guests and not turns and not unavailable
         draft = None if saved_solo else self.receipts.panel_draft(request)
         if draft is not None and draft["phase"] == Phase.STOPPED:
             return self.status(request)
-        if any(guest["speaker"] not in self.panel for guest in guests):
+        included = {guest["speaker"] for guest in guests} | {turn["speaker"] for turn in turns}
+        if not self.panel.issuperset(included):
             raise Refusal("panel_voice_missing", "Read radio_panel before selecting a guest speaker")
+        panel_messages = frozenset((guest["speaker"], guest["message_id"]) for guest in guests)
         if guests:
             invites = {(invite["speaker"], invite["operation_id"]) for invite in draft["invites"]} if draft else set()
             if any((guest["speaker"], guest["operation_id"]) not in invites for guest in guests):
                 raise Refusal("panel_invite_missing", "Use a recorded panel invite for each guest reply")
+            if len(panel_messages) != len(guests) or any(
+                    (turn["speaker"], turn["reply_id"]) in panel_messages for turn in turns):
+                raise Refusal("answer_conflict", "Use each guest message only once in the show")
         if draft is not None:
             saved = {key: value for key, value in draft["plan"].items() if key != "guests"}
-            show = {"title": title, "tracks": [{key: value for key, value in entry.items() if key != "panel"}
+            show = {"title": title, "tracks": [{key: value for key, value in entry.items()
+                                                if key not in ("panel", "dialogue")}
                                               for entry in entries]}
             if closing is not None:
                 show["closing"] = closing
             if show != saved:
                 raise Refusal("request_conflict", "Use the saved title, tracks, and closing for this panel")
+            if self.dialogues.planned_tracks(request) != conversations:
+                raise Refusal("panel_replies_pending", "Include each conversation at its planned track")
         expected = set(draft["plan"]["guests"]) if draft else set()
-        included = {guest["speaker"] for guest in guests}
         if included & unavailable or included | unavailable != expected:
             raise Refusal("panel_replies_pending", "Include a recorded reply or explicitly mark each unavailable guest")
         if self.active is not None:
@@ -641,7 +710,7 @@ class Radio:
             if program_id != selected:
                 raise Refusal("program_changed",
                               "The catalog changed. Check the new sources and prepare the show with a new request_id")
-        playback = Playback(request, segments)
+        playback = Playback(request, segments, panel_messages)
         if browser_at is not None:
             playback.listener_url = self.open_listener(request, title)
         else:
@@ -749,8 +818,8 @@ class Radio:
             control = playback.control
             stop_signal = child.stop_signal if isinstance(child, SpeechProcess) else signal.SIGKILL
             if exit_code == 0:
-                self.receipts.advance(request, skipped=False,
-                                      mail_seq=segment.mail_seq if isinstance(segment, Speech) else None)
+                mail_seq = segment.mail_seq if isinstance(segment, Speech) and segment.finishes_mail else None
+                self.receipts.advance(request, skipped=False, mail_seq=mail_seq)
             elif exit_code == -stop_signal and control is not None:
                 if control is Control.SKIP:
                     self.receipts.advance(request, skipped=True)

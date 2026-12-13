@@ -260,7 +260,7 @@ def prepare(base_path, catalog, keeper, voice, listener_port=0, apple_music_toke
     manifest = "\n".join("command = " + json.dumps(command, ensure_ascii=False)
                          if line.startswith("command = ") else line for line in manifest.splitlines()) + "\n"
     package_files = ("radio.py", "radio_catalog.py", "radio_mcp.py", "server.py", "listener.py", "media.py", "audience.py", "inputs.py", "mail_signal.py", "patchbay_signal.py",
-                     "playbar.py", "elevenlabs_player.py", "runtime_voice_player.py", "speech_queue.py",
+                     "playbar.py", "dialogue.py", "elevenlabs_player.py", "runtime_voice_player.py", "speech_queue.py",
                      "skills/radio-dj/SKILL.md",
                      "player/index.html", "player/player.js", "player/playbar.js", "player/player.css")
     files = {name: (PACKAGE / name).read_bytes() for name in package_files}

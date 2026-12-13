@@ -38,6 +38,9 @@ class Mailbox:
         db.execute("""CREATE TABLE IF NOT EXISTS listener_signals (
             seq INTEGER PRIMARY KEY, state TEXT NOT NULL, event_id TEXT
         )""")
+        db.execute("""CREATE TABLE IF NOT EXISTS listener_dialogues (
+            seq INTEGER PRIMARY KEY, last_operation_id TEXT UNIQUE NOT NULL
+        )""")
 
     def recover(self):
         if self.signal is not None:
@@ -131,7 +134,7 @@ class Mailbox:
         return {"item": self.describe(item, live=live), "older": older, "newer": newer}
 
     def answer(self, args, *, schedule):
-        fields(args, ("request_id", "message_id", "answer", "delivery"))
+        fields(args, ("request_id", "message_id", "answer", "delivery"), ("last_operation_id",))
         request = text(args["request_id"], "request_id", 128)
         message = text(args["message_id"], "message_id", 128)
         answer = text(args["answer"], "answer", 1500)
@@ -139,23 +142,33 @@ class Mailbox:
             delivery = Delivery(args["delivery"])
         except ValueError:
             raise InvalidInput("Choose screen or on_air") from None
+        operation = None
+        if "last_operation_id" in args:
+            if delivery is not Delivery.ON_AIR:
+                raise InvalidInput("Only on_air replies can include a conversation")
+            operation = text(args["last_operation_id"], "last_operation_id", 128)
         prior = self.find(request, message)
         if prior is None:
             raise Refusal("message_not_found", "Read the original entry with radio_inbox")
         if prior["answer"] is not None:
-            if prior["answer"] != answer or prior["delivery"] != delivery:
+            link = self.db.execute("SELECT last_operation_id FROM listener_dialogues WHERE seq = ?",
+                                   (prior["seq"],)).fetchone()
+            if (prior["answer"] != answer or prior["delivery"] != delivery
+                    or (link[0] if link else None) != operation):
                 raise Refusal("answer_conflict", "This entry already has a different answer")
             return prior
         # Reserve air time and save the response together. The caller runs on
         # the playback loop and publishes the new segment only after commit.
-        insert = schedule(request) if delivery is Delivery.ON_AIR else None
+        count, insert = schedule(request, message, operation) if delivery is Delivery.ON_AIR else (0, None)
         with self.writing():
             self.db.execute("UPDATE listener_mail SET answer = ?, delivery = ? WHERE seq = ?",
                             (answer, delivery, prior["seq"]))
             self.db.execute("DELETE FROM listener_signals WHERE seq = ? AND state = 'pending'", (prior["seq"],))
+            if operation is not None:
+                self.db.execute("INSERT INTO listener_dialogues VALUES (?, ?)", (prior["seq"], operation))
             if insert is not None:
-                self.db.execute("UPDATE shows SET segments_total = segments_total + 1 WHERE request_id = ?",
-                                (request,))
+                self.db.execute("UPDATE shows SET segments_total = segments_total + ? WHERE request_id = ?",
+                                (count, request))
         if insert is not None:
             insert(answer, prior["seq"])
         return self.find(request, message)

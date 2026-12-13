@@ -521,6 +521,8 @@ let save_snapshot path snapshot =
 
 let trace_id meta = Keeper_id.Trace_id.to_string meta.Keeper_meta_contract.runtime.trace_id
 
+module Revision = Keeper_memory_budget_laws.Revision
+
 let update_locked ?clock ~store_error ~keepers_dir ~keeper_id ~on_commit build =
   Fs_compat.mkdir_p keepers_dir;
   let path = path_for_keepers_dir ~keepers_dir ~keeper_id in
@@ -532,12 +534,15 @@ let update_locked ?clock ~store_error ~keepers_dir ~keeper_id ~on_commit build =
         let+ snapshot = Result.map_error store_error (parse path content) in
         Some snapshot
     in
-    let* next, changed, outcome = build previous in
-    if changed then (
+    let* change, outcome = build previous in
+    let prior = match previous with None -> 0 | Some snapshot -> snapshot.revision in
+    match Revision.plan Int.max_int prior change with
+    | Unchanged current -> Ok (current, outcome)
+    | Exhausted -> Error (store_error "source-bound memory revision exhausted")
+    | Save next ->
       let+ snapshot = Result.map_error store_error (save_snapshot path next) in
       on_commit snapshot outcome;
       snapshot, outcome)
-    else Ok (next, outcome))
 ;;
 
 type commit_observer = keepers_dir:string -> keeper_id:string -> unit
@@ -622,9 +627,9 @@ let upsert_file_fact
          "source-bound memory timestamp must be finite and non-negative")
   else
       let propose (location : Keeper_memory_os_render.location) incoming_source (previous : t option) =
-        let previous_facts, previous_invalidations, revision, first_seen =
+        let previous_facts, previous_invalidations, first_seen =
           match previous with
-          | None -> [], [], 1, now
+          | None -> [], [], now
           | Some snapshot ->
             let first_seen =
               List.find_map
@@ -638,7 +643,7 @@ let upsert_file_fact
                 snapshot.facts
               |> Option.value ~default:now
             in
-            snapshot.facts, snapshot.invalidations, snapshot.revision + 1, first_seen
+            snapshot.facts, snapshot.invalidations, first_seen
         in
         let facts =
           previous_facts
@@ -679,13 +684,8 @@ let upsert_file_fact
                  ~reason)
         in
         Ok
-          ( { revision
-            ; updated_at = now
-            ; trace_id = trace_id meta
-            ; facts
-            ; invalidations
-            }
-          , true
+          ( Revision.Replace (fun revision ->
+              { revision; updated_at = now; trace_id = trace_id meta; facts; invalidations })
           , (location, budget_outcome) )
       in
       let store_error detail = Store_write_failed detail in
@@ -765,13 +765,8 @@ let revalidate ?(scope = All_sources) ?clock ~config ~meta ~keepers_dir ~now () 
         (function
         | None ->
           Ok
-            ( { revision = 1
-              ; updated_at = now
-              ; trace_id = trace_id meta
-              ; facts = []
-              ; invalidations = []
-              }
-            , false
+            ( Revision.Preserve
+                { revision = 1; updated_at = now; trace_id = trace_id meta; facts = []; invalidations = [] }
             , ([], []) )
         | Some previous ->
           let step =
@@ -837,7 +832,7 @@ let revalidate ?(scope = All_sources) ?clock ~config ~meta ~keepers_dir ~now () 
           let facts = List.rev step.kept_rev in
           let newly_invalidated = List.rev step.invalidated_rev in
           if newly_invalidated = []
-          then Ok (previous, false, (unverified, []))
+          then Ok (Revision.Preserve previous, (unverified, []))
           else
             let pending = List.map (fun event -> event.invalidation) newly_invalidated in
             let invalidated_paths =
@@ -853,13 +848,13 @@ let revalidate ?(scope = All_sources) ?clock ~config ~meta ~keepers_dir ~now () 
                 previous.invalidations
             in
             Ok
-              ( { revision = previous.revision + 1
-                ; updated_at = now
-                ; trace_id = trace_id meta
-                ; facts
-                ; invalidations = retained_invalidations @ pending
-                }
-              , true
+              ( Revision.Replace (fun revision ->
+                  { revision
+                  ; updated_at = now
+                  ; trace_id = trace_id meta
+                  ; facts
+                  ; invalidations = retained_invalidations @ pending
+                  })
               , (unverified, newly_invalidated) )))
     in
     if snapshot.facts = [] && snapshot.invalidations = []
@@ -907,13 +902,8 @@ let retire_delivered_invalidations ?clock ~keepers_dir ~keeper_id ~delivered () 
           (function
            | None ->
              Ok
-               ( { revision = 1
-                 ; updated_at = 0.0
-                 ; trace_id = ""
-                 ; facts = []
-                 ; invalidations = []
-                 }
-               , false
+               ( Revision.Preserve
+                   { revision = 1; updated_at = 0.0; trace_id = ""; facts = []; invalidations = [] }
                , 0 )
            | Some previous ->
              let remaining_rev, retired_count =
@@ -926,14 +916,11 @@ let retire_delivered_invalidations ?clock ~keepers_dir ~keeper_id ~delivered () 
                  previous.invalidations
              in
              if retired_count = 0
-             then Ok (previous, false, 0)
+             then Ok (Revision.Preserve previous, 0)
              else
                Ok
-                 ( { previous with
-                     revision = previous.revision + 1
-                   ; invalidations = List.rev remaining_rev
-                   }
-                 , true
+                 ( Revision.Replace (fun revision ->
+                     { previous with revision; invalidations = List.rev remaining_rev })
                  , retired_count )))
     in
     retired_count

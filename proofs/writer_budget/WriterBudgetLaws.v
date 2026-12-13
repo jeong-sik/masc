@@ -390,3 +390,103 @@ Theorem replacement_unchanged_path :
   stable Nat.eqb Nat.eqb (8, Some 1) (8, Some 1) = true.
 Proof. split; reflexivity. Qed.
 End Binding.
+
+(** Source snapshots have their own sequence. There is no write on a
+    verification hit or an unmatched retirement. Zero is the predecessor
+    of a new file, never a persisted revision. Only evaluate the builder
+    inside the guarded branch, including after extraction to strict OCaml. *)
+Module Revision.
+Inductive edit (A : Type) :=
+| Preserve (row : A)
+| Replace (make : nat -> A).
+Arguments Preserve {A}.
+Arguments Replace {A}.
+
+Inductive action (A : Type) :=
+| Unchanged (row : A)
+| Save (row : A)
+| Exhausted.
+Arguments Unchanged {A}.
+Arguments Save {A}.
+Arguments Exhausted {A}.
+
+Definition plan {A} (limit prior : nat) (change : edit A) : action A :=
+  match change with
+  | Preserve row => Unchanged row
+  | Replace make =>
+      if prior <? limit then Save (make (S prior)) else Exhausted
+  end.
+
+Theorem unchanged {A} limit prior (row : A) :
+  plan limit prior (Preserve row) = Unchanged row.
+Proof. reflexivity. Qed.
+
+Theorem save_exact {A} limit prior (make : nat -> A) row :
+  plan limit prior (Replace make) = Save row <->
+  S prior <= limit /\ make (S prior) = row.
+Proof.
+  unfold plan. destruct (prior <? limit) eqn:C.
+  - apply Nat.ltb_lt in C. split.
+    + intro E. split; [lia | congruence].
+    + intros [_ E]. now rewrite E.
+  - apply Nat.ltb_ge in C. split; [discriminate|lia].
+Qed.
+
+Theorem last_preserved {A} limit prior (make : nat -> A) :
+  plan limit prior (Replace make) = Exhausted <-> limit <= prior.
+Proof. unfold plan. destruct (prior <? limit) eqn:C.
+  - apply Nat.ltb_lt in C. split; [discriminate|lia].
+  - apply Nat.ltb_ge in C. split; [intro; lia | intro; reflexivity].
+Qed.
+
+Theorem first {A} limit (make : nat -> A) :
+  0 < limit -> plan limit 0 (Replace make) = Save (make 1).
+Proof. intros. apply save_exact. split; [lia|reflexivity]. Qed.
+
+Section Serial.
+Variable limit : nat.
+Inductive trace : nat -> list (action nat) -> nat -> Prop :=
+| Start n : n <= limit -> trace n [] n
+| Keep n events r :
+    trace n events r -> plan limit r (Preserve r) = Unchanged r ->
+    trace n (Unchanged r :: events) r
+| Refuse n events r :
+    trace n events r -> plan limit r (Replace (fun j => j)) = Exhausted ->
+    trace n (Exhausted :: events) r
+| Commit n events r next :
+    trace n events r -> plan limit r (Replace (fun j => j)) = Save next ->
+    trace n (Save next :: events) next.
+
+Fixpoint receipts (events : list (action nat)) :=
+  match events with
+  | [] => []
+  | Save j :: more => j :: receipts more
+  | _ :: more => receipts more
+  end.
+
+Theorem history n events r :
+  trace n events r -> r = n + length (receipts events) /\ r <= limit.
+Proof.
+  intros H. induction H as [n bound|n es r tr ih ok|n es r tr ih stop|n es r j tr ih saved];
+    simpl; try lia.
+  apply save_exact in saved. lia.
+Qed.
+
+Theorem no_wrap n events r :
+  trace n events r -> forall j, In j (receipts events) -> n < j <= r.
+Proof.
+  intros H. induction H as [n bound|n es r tr ih ok|n es r tr ih stop|n es r j tr ih saved];
+    cbn; intros i Hin; try contradiction; try solve [auto].
+  apply save_exact in saved. pose proof (history tr).
+  destruct Hin as [E|Hin]; [lia|specialize (ih _ Hin); lia].
+Qed.
+
+Theorem no_duplicate n events r :
+  trace n events r -> NoDup (receipts events).
+Proof.
+  intros H. induction H as [n bound|n es r tr ih ok|n es r tr ih stop|n es r j tr ih saved];
+    cbn; try assumption; constructor; try assumption.
+  intros Hin. apply save_exact in saved. pose proof (no_wrap tr j Hin). lia.
+Qed.
+End Serial.
+End Revision.

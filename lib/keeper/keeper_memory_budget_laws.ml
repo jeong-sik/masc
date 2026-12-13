@@ -153,3 +153,22 @@ module Binding =
                   | Some _ -> false
                   | None -> true))
  end
+
+module Revision =
+ struct
+  type 'a edit =
+  | Preserve of 'a
+  | Replace of (int -> 'a)
+
+  type 'a action =
+  | Unchanged of 'a
+  | Save of 'a
+  | Exhausted
+
+  (** val plan : int -> int -> 'a1 edit -> 'a1 action **)
+
+  let plan limit prior = function
+  | Preserve row -> Unchanged row
+  | Replace make ->
+    if (<) prior limit then Save (make (Stdlib.Int.succ prior)) else Exhausted
+ end

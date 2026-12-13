@@ -4364,6 +4364,89 @@ let test_source_tool_preserves_cancellation () =
   | Ok None | Error _ -> Alcotest.fail "the source write was not visible"
 ;;
 
+let test_source_recall_preserves_cancellation () =
+  let module Events = Masc.Keeper_memory_commit_notifications in
+  let module Source = Masc.Keeper_memory_source_current in
+  let module Recall = Masc.Keeper_memory_os_recall in
+  with_temp_dir @@ fun base_path ->
+  let config = Masc.Workspace.default_config base_path in
+  let meta = make_meta "source-recall-interruption" in
+  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  let source_path = "report.txt" in
+  let sandbox = Masc.Keeper_sandbox.host_root_abs_of_meta ~config meta in
+  Fs_compat.mkdir_p sandbox;
+  let host_path = Filename.concat sandbox source_path in
+  Fs_compat.save_file host_path "before";
+  (match
+     Source.upsert_file_fact
+       ~ordinary_facts:(ordinary_facts_for ~keeper_id:meta.name)
+       ~config
+       ~meta
+       ~keepers_dir
+       ~now:1700000000.0
+       ~claim:"file was read"
+       ~source_path
+       ()
+   with
+   | Ok _ -> ()
+   | Error failure -> Alcotest.fail (Source.write_error_to_string failure));
+  Fs_compat.save_file host_path "after";
+  let failure = Fun.Finally_raised (Eio.Cancel.Cancelled Exit) in
+  let stop =
+    Events.subscribe (fun event ->
+      if event.store = Source_bound && String.equal event.keeper_id meta.name
+      then raise failure)
+  in
+  Fun.protect ~finally:stop @@ fun () ->
+  Alcotest.check_raises
+    "recall revalidation preserves wrapped cancellation after save"
+    failure
+    (fun () ->
+       ignore
+         (Recall.render_if_enabled_with_delivered
+            ~artifact_reader_available:true
+            ~memory_search_available:false
+            ~config
+            ~meta
+            ~keepers_dir
+            ~keeper_id:meta.name
+            ~now:1700000100.0
+            ()));
+  let delivered =
+    match Source.read_for_keepers_dir ~keepers_dir ~keeper_id:meta.name with
+    | Ok (Some snapshot) ->
+      Alcotest.(check int) "revalidation committed" 2 snapshot.revision;
+      Alcotest.(check int) "one invalidation recorded" 1 (List.length snapshot.invalidations);
+      snapshot.invalidations
+    | Ok None | Error _ -> Alcotest.fail "the revalidated snapshot was not visible"
+  in
+  let stop_second =
+    Events.subscribe (fun event ->
+      if event.store = Source_bound && String.equal event.keeper_id meta.name
+      then raise (Eio.Cancel.Cancelled Not_found))
+  in
+  Fun.protect ~finally:stop_second @@ fun () ->
+  (match
+     Recall.retire_after_turn_settlement
+       ~keepers_dir
+       ~keeper_id:meta.name
+       ~settlement:Recall.Turn_committed
+       ~delivered
+       ()
+   with
+   | Ok _ | Error _ ->
+     Alcotest.fail "turn settlement retirement must not swallow combined cancellation"
+   | exception Eio.Exn.Multiple failures ->
+     Alcotest.(check int) "both cancellations preserved" 2 (List.length failures)
+   | exception exn ->
+     Alcotest.fail ("unexpected exception: " ^ Printexc.to_string exn));
+  match Source.read_for_keepers_dir ~keepers_dir ~keeper_id:meta.name with
+  | Ok (Some snapshot) ->
+    Alcotest.(check int) "retirement committed" 3 snapshot.revision;
+    Alcotest.(check int) "invalidation retired" 0 (List.length snapshot.invalidations)
+  | Ok None | Error _ -> Alcotest.fail "the retired snapshot was not visible"
+;;
+
 let with_molt_observer f =
   let signals = ref [] in
   Render.set_molt_receiver
@@ -4765,7 +4848,8 @@ let () =
     "keeper_memory_write"
     [ ( "commit notification"
       , [ tool_case "source writes and invalidations notify after locks" `Quick test_source_snapshot_commit_notifications
-        ; tool_case "source tool preserves cancellation" `Quick test_source_tool_preserves_cancellation ] )
+        ; tool_case "source tool preserves cancellation" `Quick test_source_tool_preserves_cancellation
+        ; tool_case "source recall preserves cancellation" `Quick test_source_recall_preserves_cancellation ] )
     ; ( "repeat guard answer"
       , [ tool_case
             "a rewrite receipt has the same answer"

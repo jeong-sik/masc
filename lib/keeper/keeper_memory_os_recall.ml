@@ -110,8 +110,9 @@ let retire_pin ~config ~keeper_id observed =
   let retirement = try Result.bind observed (fun observed ->
       Keeper_recall_artifact.retire_current ~config ~keeper_id ~kind:Memory_os observed)
     with
-    | Eio.Cancel.Cancelled _ as error -> raise error
-    | exn -> Error (Printexc.to_string exn) in
+    | exn ->
+      Llm_provider.Reserved_exn.reraise_if_reserved exn;
+      Error (Printexc.to_string exn) in
   match retirement with
   | Ok () -> ()
   | Error detail -> Log.Keeper.warn "memory recall pin retirement failed keeper=%s: %s" keeper_id detail
@@ -290,8 +291,9 @@ let render_with_source_revalidation ~memory_search_available ~artifact_reader_av
         Result.map (fun () -> artifact)
           (Keeper_recall_artifact.retain ~config ~keeper_id ~kind:Memory_os ~now artifact)
       with
-      | Eio.Cancel.Cancelled _ as error -> raise error
-      | exn -> Error (Printexc.to_string exn) in
+      | exn ->
+        Llm_provider.Reserved_exn.reraise_if_reserved exn;
+        Error (Printexc.to_string exn) in
     match publication with
     | Error detail ->
       Log.Keeper.warn "memory recall artifact publication failed keeper=%s: %s" keeper_id detail;
@@ -339,8 +341,8 @@ let render_if_enabled_with_delivered ?(artifact_reader_available = true) ?(memor
            render_with_source_revalidation ~memory_search_available ~artifact_reader_available
              ~config ~meta ~keepers_dir ~keeper_id ~now ~observed
        with
-       | Eio.Cancel.Cancelled _ as error -> raise error
        | exn ->
+         Llm_provider.Reserved_exn.reraise_if_reserved exn;
          Log.Keeper.warn "memory os recall unavailable keeper=%s: %s"
            keeper_id (Printexc.to_string exn);
          record_unavailable Read_error;
@@ -379,6 +381,7 @@ let retire_after_turn_settlement ?clock ~keepers_dir ~keeper_id ~settlement ~del
          ~delivered
          ()
      with
-     | Eio.Cancel.Cancelled _ as error -> raise error
-     | exn -> Error (Printexc.to_string exn))
+     | exn ->
+       Llm_provider.Reserved_exn.reraise_if_reserved exn;
+       Error (Printexc.to_string exn))
 ;;

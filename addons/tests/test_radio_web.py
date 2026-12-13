@@ -1425,7 +1425,7 @@ class MultiChannelWebReceiverTests(unittest.IsolatedAsyncioTestCase):
         # Off-schedule channels must NOT fire idle spots onto an unscheduled hour.
         await self.air.tick(self.now)
         await self.air.tick(self.now + 60)
-        self.assertNotIn("cinema", self.air._spot_tasks)
+        self.assertIsNone(self.air._standby["cinema"].pending)
 
     async def test_commercial_spot_uses_expressive_voice_jingle_and_ducked_bgm(self):
         import math

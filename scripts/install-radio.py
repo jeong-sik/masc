@@ -52,6 +52,7 @@ PACKAGE_FILES = (
     "spot_mix.py",
     "spotify_bridge.py",
     "stage.py",
+    "standby.py",
     "store.py",
     "voice.py",
     "web.py",

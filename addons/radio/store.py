@@ -2154,13 +2154,16 @@ class RadioStore:
                     (attempts, now + backoff, signal_id),
                 )
 
-    def retire_expired_audio(self, max_age_seconds: int = 3600, now: float | None = None) -> int:
+    def retire_expired_audio(self, max_age_seconds: int = 3600, now: float | None = None,
+                             *, protected: set[str] | None = None) -> int:
         ts = time.time() if now is None else now
         active_rows = self.db.execute(
             "SELECT DISTINCT audio_file FROM segments WHERE audio_file IS NOT NULL AND status IN (?, ?)",
             (SegmentStatus.QUEUED.value, SegmentStatus.PLAYING.value),
         ).fetchall()
         active_names = {r["audio_file"] for r in active_rows if r["audio_file"]}
+        if protected:
+            active_names.update(protected)
         removed = 0
         dir_fd = os.open(self.audio_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         try:

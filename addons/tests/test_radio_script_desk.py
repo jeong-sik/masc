@@ -150,6 +150,64 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((late["state"], late["delivery"]["status"]), ("cancelled", "withdrawn"))
         self.assertNotEqual(self.air.scripts._get(spoken["script_id"])["state"], "cancelled")
 
+    async def test_resume_between_file_sweeps_cannot_air_stale_copy_or_call_its_panel(self):
+        self.cfg.write_text(STATION.split("  [[channels.shows]]", 1)[0])
+        self.cfg_live.reload_strict()
+        spoken = await self.draft(track_id=None, text="잠시 쉬고 돌아올게요.")
+        await self.review(EDITOR, **spoken, decision="approve")
+        expired = await self.draft(ask_guest="guest-c", question="오늘의 곡은 어떤가요?")
+        accepted = await self.review(EDITOR, **expired, decision="approve")
+        self.assertEqual(accepted["voice_status"], "queued")
+        await self.call(None, "radio_control", command="pause")
+        self.now += self.store.AUDIO_RETENTION_SECONDS - 10
+        await self.air.tick()
+        self.assertEqual(self.store.get_segment(accepted["voice_segment_id"])["status"], "queued")
+        self.now += 11
+        await self.call(None, "radio_control", command="resume")
+        item = await self.call(None, "radio_scripts", script_id=expired["script_id"])
+        self.assertEqual((item["voice_status"], item["track_status"]), ("cancelled", "cancelled"))
+        self.assertEqual(item["cancellation_reason"], "queue_expired")
+        self.assertEqual(item["delivery"]["status"], "withdrawn")
+        self.assertIsNone(self.store.get_segment(item["voice_segment_id"])["ends_at"])
+        self.assertFalse(self.store.open_panel_asks(channel="main"))
+        self.assertFalse(any(s["kind"] == SignalKind.PANEL_ASK for s in self.store.due_signals(self.now)))
+
+    async def test_stale_live_question_releases_only_its_own_guest_and_track(self):
+        self.cfg.write_text(MULTI_CHANNEL_TOML.split("  [[channels.shows]]", 1)[0])
+        self.cfg_live.reload_strict()
+        await self.call("host-a", "radio_speak", text="다음 코너입니다.", consent=True)
+        question = await self.call("host-a", "radio_speak", **self.speech,
+                                   ask_guest="guest-c", question="연주에서 무엇이 들렸나요?")
+        sid = question["voice_segment"]["id"]
+        tid = question["track_segment"]["id"]
+        ask = question["panel_ask"]["ask_id"]
+        # A pre-upgrade booth may have inserted the song slightly later.
+        self.store.db.execute("UPDATE segments SET created_at=created_at+2 WHERE id=?", (tid,))
+        sent, pending, other = [
+            self.store.enqueue_signal(binding="panel-guest-c", kind=SignalKind.PANEL_ASK,
+                                      payload={"channel": "main", "ask_id": target},
+                                      dedup_key=key, now=self.now)
+            for key, target in (("sent", ask), ("waiting", ask), ("other", "newer"))
+        ]
+        self.store.mark_signal_delivered(sent, "accepted", self.now)
+        await self.call(None, "radio_control", command="pause")
+        self.now += self.store.AUDIO_RETENTION_SECONDS - 10
+        await self.air.tick()
+        self.now += 11
+        # A separate, recent announcement survives the expiry of the question.
+        fresh = self.store.enqueue_segment(kind=SegmentKind.SPOT, channel="main", duration=8, now=self.now)
+        await self.air.tick()
+        self.assertEqual(self.store.get_panel_ask(ask)["state"], "withdrawn")
+        for seg_id in (sid, tid):
+            self.assertEqual(self.store.get_segment(seg_id)["status"], "cancelled")
+            self.assertIsNone(self.store.get_segment(seg_id)["started_at"])
+        self.assertEqual(self.store.get_segment(fresh["id"])["status"], "queued")
+        signals = {r["id"]: (r["receipt_id"], r["terminal_error"])
+                   for r in self.store.db.execute("SELECT * FROM signals")}
+        self.assertEqual(signals[sent], ("accepted", None))
+        self.assertEqual(signals[pending], (None, "panel_withdrawn"))
+        self.assertEqual(signals[other], (None, None))
+
     async def test_withdrawal_can_wake_an_idle_host_in_the_same_minute(self):
         self.cfg.write_text(STATION.replace("[station]", "[station]\nauto_dj_enabled = false", 1))
         await self.air.tick()

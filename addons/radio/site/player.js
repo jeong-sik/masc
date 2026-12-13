@@ -15,6 +15,8 @@
   const listening = window.RadioListening;
   let activeRoute = null;
   let intervalTimer = null;
+  let refreshInterval = null;
+  let pausedInterval = null;
   let directStartup = null;
   let gestureSeq = null;
   const LED_COUNT = 24;
@@ -42,7 +44,7 @@
   let directAudioConnected = false;
   let directAudioPlaying = false;
   let directAudioActive = false;
-  let directAnnounced = false;
+  let directAnnounced = null;
   let seq = 0;
 
   let capabilities = { stage: false, apple_music: false, spotify_soloist: false, local_channel: null };
@@ -394,7 +396,8 @@
     const seg = listening?.slot(lastSyncOnAir);
     if (!tuned || mySeq !== seq || activeKind !== "track" || !seg || seg.id !== activeSegId) return false;
     const drift = (performance.now() - lastSyncAt) / 1000 + lastSyncExtraDrift;
-    if (drift >= seg.remaining || !listening.failed()) return false;
+    const remaining = Number.isFinite(seg.remaining) ? seg.remaining : seg.duration - seg.elapsed;
+    if (drift >= remaining || !listening.failed(remaining - drift)) return false;
     changeAfterFailure(seg, activeFallbackMeta, drift);
     return true;
   }
@@ -490,9 +493,18 @@
     }
   }
 
+  function intervalPosition() {
+    if (!directAnnounced || !directAudioActive) return null;
+    if (directAudioPlaying && Number.isFinite(directAudio.currentTime)) {
+      directAnnounced.at = directAudio.currentTime;
+    }
+    return directAnnounced;
+  }
+
   function stopDirectAudio() {
+    refreshInterval = null;
     directAudioActive = false;
-    directAnnounced = false;
+    directAnnounced = null;
     if (directStartup) window.clearTimeout(directStartup);
     directStartup = null;
     if (intervalTimer) window.clearTimeout(intervalTimer);
@@ -697,6 +709,7 @@
   }
 
   function stopAll(keepBuffer = false) {
+    pausedInterval = null;
     // Stop can be followed by Tune In before the return poll finishes.
     // Keep rejecting the old card until sync receives its replacement.
     retireAudio(keepBuffer);
@@ -1759,7 +1772,8 @@
     voiceClock = hasCtxClock ? { at, wall: performance.now() } : null;
   }
 
-  function playDirectAudio(url, clock, mySeq, hasBackup = false, musicAfter = null) {
+  function playDirectAudio(url, clock, mySeq, route) {
+    const musicAfter = route?.substitute ? route.track.music_after : null;
     const repeat = INTERVAL_PATH_RE.test(url);
     if (!directAudio || (!TRACK_PATH_RE.test(url) && !MEDIA_PATH_RE.test(url) && !repeat)) return;
     stopVoice();
@@ -1771,7 +1785,9 @@
     const ctx = ensureAudioContext();
     applyVolume();
     directAudioActive = true;
-    directAnnounced = repeat && Number.isFinite(musicAfter) && musicAfter > 0;
+    if (repeat && Number.isFinite(musicAfter) && musicAfter > 0) {
+      directAnnounced = { id: activeSegId, channel: activeChannelId, key: activeRoute, at: route.resume || 0 };
+    }
     function clearStartup() {
       if (directStartup) window.clearTimeout(directStartup);
       directStartup = null;
@@ -1783,43 +1799,53 @@
       // Autoplay permission says nothing about the recording. Keep it for the next gesture.
       if (error?.name === "NotAllowedError" || !retryPlayer(mySeq)) requestGesture();
     }
-    if (hasBackup) directStartup = window.setTimeout(failed, PROVIDER_READY_MS);
+    if (route?.hasNext) directStartup = window.setTimeout(failed, PROVIDER_READY_MS);
     directAudio.loop = repeat && !directAnnounced;
     directAudio.src = url;
-    if (repeat && Number.isFinite(clock.end)) {
-      intervalTimer = window.setTimeout(() => {
-        if (!tuned || mySeq !== seq) return;
-        stopDirectAudio();
-        if (onTrackEndedCb) onTrackEndedCb();
-      }, Math.max(0, Math.ceil((clock.end - clock.position()) * 1000)));
+    if (repeat) {
+      // A later poll may shorten or extend the cut while play() is pending.
+      // Keep the same clock for startup, EOF and the final timer.
+      refreshInterval = updated => {
+        clock = updated;
+        if (intervalTimer) window.clearTimeout(intervalTimer);
+        if (!Number.isFinite(clock.end)) return;
+        const timer = window.setTimeout(() => {
+          if (timer !== intervalTimer || !tuned || mySeq !== seq) return;
+          stopDirectAudio();
+          activeDeckKey = null;
+          if (onTrackEndedCb) onTrackEndedCb();
+        }, Math.max(0, Math.ceil((clock.end - clock.position()) * 1000)));
+        intervalTimer = timer;
+      };
+      refreshInterval(clock);
     }
-    let disclosed = false;
     const startPlay = async () => {
       if (directLoadedHandler === startPlay) directLoadedHandler = null;
-      if (mySeq !== seq || !tuned) return;
+      if (mySeq !== seq || !tuned || !directAudioActive) return;
       if (directAudioConnected && ctx && ctx.state !== "running" && typeof ctx.resume === "function") {
         await Promise.race([
           ctx.resume().catch(() => {}),
           new Promise((resolve) => window.setTimeout(resolve, 1200)),
         ]);
-        if (mySeq !== seq || !tuned) return;
+        if (mySeq !== seq || !tuned || !directAudioActive) return;
         if (ctx.state !== "running") requestGesture();
       }
       // An announced interlude belongs to this listener. Always start with
       // the disclosure, even if a failed provider used up part of the song.
       if (directAnnounced) {
-        if (clock.end - clock.position() <= (disclosed ? 0 : musicAfter) || directAudio.duration <= musicAfter) {
+        const start = directAnnounced.at >= directAudio.duration ? musicAfter : directAnnounced.at;
+        if (clock.end - clock.position() <= Math.max(0, musicAfter - start) || directAudio.duration <= musicAfter) {
           failed();
           return;
         }
-        try { directAudio.currentTime = disclosed ? musicAfter : 0; } catch (error) { failed(error); return; }
+        try { directAudio.currentTime = start; } catch (error) { failed(error); return; }
       } else if (!seekLive(directAudio, clock, repeat)) {
         if (clock.position() < clock.end) failed();
         return;
       }
       try {
         await directAudio.play();
-        if (mySeq !== seq || !tuned) return;
+        if (mySeq !== seq || !tuned || !directAudioActive) return;
         clearStartup();
         if (directAudio.paused || directAudio.ended) return;
         // play() may have been held for the entire time the tab was hidden.
@@ -1836,18 +1862,18 @@
         }
         directAudioPlaying = true;
       } catch (error) {
-        failed(error);
+        if (directAudioActive) failed(error);
       }
     };
     directAudio.onended = () => {
-      if (mySeq !== seq || !tuned) return;
+      if (mySeq !== seq || !tuned || !directAudioActive) return;
       directAudioPlaying = false;
       clearStartup();
       // A long slot may need another pass, but the spoken notice belongs
       // only at the start. A truncated file must not trigger a tight loop.
       if (directAnnounced && directAudio.currentTime >= directAudio.duration - 0.1
           && directAudio.duration > musicAfter + 1 && clock.position() < clock.end) {
-        disclosed = true;
+        directAnnounced.at = musicAfter;
         startPlay();
         return;
       }
@@ -2141,10 +2167,10 @@
       if (!spSoloist || (channel && channel !== spSoloist.channel)) return Promise.resolve(false);
       return syncDesktop(spSoloist, true);
     },
-    reselect() {
+    reselect(listener = false) {
       if (!tuned || !listening?.slot(lastSyncOnAir)?.track || activeKind !== "track") return;
       const drift = (performance.now() - lastSyncAt) / 1000 + lastSyncExtraDrift;
-      window.RadioPlayer.sync(lastSyncOnAir, drift);
+      window.RadioPlayer.sync(lastSyncOnAir, drift, { reselect: listener });
     },
     setOnHandoff(fn) {
       onHandoffCb = typeof fn === "function" ? fn : null;
@@ -2212,6 +2238,7 @@
       const missedAudio = voiceClock && audioCtx &&
         (performance.now() - voiceClock.wall) / 1000 - (audioCtx.currentTime - voiceClock.at) > 1;
       if ((voiceSource && (suspended || missedAudio)) || retryDirect || retryProvider) {
+        if (retryDirect) pausedInterval = intervalPosition();
         // The successor may already be buffered. Its channel, ID and live
         // key are rechecked by updateVoiceBuffer on the next poll.
         retireAudio(true);
@@ -2389,9 +2416,11 @@
         seg && (seg.kind === "voice" || seg.kind === "spot") && seg.audio_url
         && (VOICE_PATH_RE.test(seg.audio_url) || MEDIA_PATH_RE.test(seg.audio_url))
       );
+      const position = pausedInterval || intervalPosition();
+      pausedInterval = null;
       const route = listening?.choose(seg, {
-        drift: lastSyncExtraDrift,
-        announced: !force && directAnnounced && directAudioPlaying && seg?.id === activeSegId ? activeRoute : null,
+        drift: lastSyncExtraDrift, reselect: opts?.reselect,
+        announced: position && position.id === seg?.id && position.channel === activeChannelId ? position : null,
         failedFallbackVideos,
         apple: Boolean(capabilities.apple_music && mkInstance?.isAuthorized),
         soloist: canUseDesktop(),
@@ -2550,9 +2579,12 @@
       // MusicKit authorization can finish inside the first play request.
       // The next poll then has a connected route for the song already playing.
       const sameApplePlayer = route?.provider === "apple_music" && route.connected && mkOwner === seq;
-      if (!force && seg.id === activeSegId && stageYtKey === activeStageYtId
+      const continuing = directAnnounced && directAudioPlaying && !directAudio.paused && !directAudio.ended;
+      if ((!force || continuing) && (!directAnnounced || directAnnounced.channel === activeChannelId)
+          && seg.id === activeSegId && stageYtKey === activeStageYtId
           && desiredDeckKey === activeDeckKey && (activeRoute === (route?.key || null) || sameApplePlayer)) {
         activeRoute = route?.key || null;
+        if (fresh && refreshInterval) refreshInterval(playbackClock(seg));
         refreshYouTubeClock(stageYtKey ? stage : seg, restoring);
         return;
       }
@@ -2590,7 +2622,7 @@
         });
       } else if (directUrl) {
         activeSource = route?.substitute ? "station" : tr.source || "local";
-        playDirectAudio(directUrl, clock, mySeq, route?.hasNext, route?.substitute ? tr.music_after : null);
+        playDirectAudio(directUrl, clock, mySeq, route);
       } else if (segHasYouTube) {
         activeSource = "youtube";
         if (route?.fallbackVideo) activeFallbackMeta = { segId: seg.id, videoId: tr.video, appleSong: route.appleSong };

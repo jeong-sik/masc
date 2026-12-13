@@ -215,7 +215,7 @@
     unavailable.clear();
     updateChoice();
     try { window.localStorage.setItem(key, preferred); } catch (_) {}
-    window.RadioPlayer?.reselect?.();
+    window.RadioPlayer?.reselect?.(true);
   }
 
   function candidate(track, primary, ready) {
@@ -272,16 +272,20 @@
       const legacy = !introduced && after === undefined && station.manual_only === undefined;
       const key = legacy ? station.audio_url : station.audio_url + ":" + after;
       const remaining = Number.isFinite(seg.remaining) ? seg.remaining : seg.duration - seg.elapsed;
+      const resume = ready.announced?.key === key ? ready.announced.at : 0;
       const announced = introduced && ready.announced !== undefined && Number.isFinite(station.seconds)
         && Number.isFinite(after) && after > 0 && after < station.seconds
         && typeof station.manual_only === "boolean" && (!station.manual_only || preferred === "station")
-        && (ready.announced === key || remaining - (ready.drift || 0) > after);
+        && remaining - (ready.drift || 0) > Math.max(0, after - resume);
       if (legacy || announced) {
-        fallback.push({ key, provider: "station", track: station, substitute: true });
+        fallback.push({ key, provider: "station", track: station, substitute: true, resume });
       }
     }
-    const ordered = preferred === "station"
-      ? [...favorites, ...fallback, ...pool, ...originals]
+    // An equivalent track can turn up on a later poll. Never interrupt
+    // an approved announcement unless the listener changes player.
+    const keep = fallback[0] && fallback[0].key === ready.announced?.key && !ready.reselect;
+    const ordered = keep ? [...fallback, ...favorites, ...pool, ...originals]
+      : preferred === "station" ? [...favorites, ...fallback, ...pool, ...originals]
       : [...favorites, ...pool, ...fallback, ...originals];
     return ordered.filter(item => !unavailable.has(item.key));
   }
@@ -304,12 +308,17 @@
     }
     const choices = options(seg, ready);
     selected = choices[0] || null;
-    if (selected) selected.hasNext = choices.some(c => c.key !== selected.key);
+    if (selected) {
+      const backups = choices.filter(c => c.key !== selected.key);
+      selected.hasNext = backups.length > 0;
+      selected.required = backups.reduce((seconds, c) =>
+        Math.min(seconds, c.substitute ? Math.max(0, (c.track.music_after || 0) - c.resume) : 0), Infinity);
+    }
     return selected;
   }
 
-  function failed() {
-    if (!selected?.hasNext) return false;
+  function failed(remaining = Infinity) {
+    if (!selected?.hasNext || remaining <= selected.required) return false;
     unavailable.add(selected.key);
     return true;
   }

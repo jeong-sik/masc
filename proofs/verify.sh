@@ -93,6 +93,13 @@ SUITES=(
   "proofs/writer_budget|MascWriterBudget|WriterBudgetLaws.v|keeper_memory_budget_laws|lib/keeper|65"
 )
 
+INVENTORY="$ROOT/proofs/proof_inventory.py"
+if [[ "$BLESS" -eq 1 ]]; then
+  python3 "$INVENTORY" registry --bless "${SUITES[@]}"
+else
+  python3 "$INVENTORY" registry "${SUITES[@]}"
+fi
+
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
@@ -141,7 +148,7 @@ PY
 
   (
     cd "$stage"
-    # 2. Prove main module and verify zero axioms on every listed theorem.
+    # 2. Prove the decision and composition units and check every named proof.
     coqc -Q . "$logical" "$main_v"
     # Cross-suite theorems use the modules just verified, in registry
     # order. Extraction still sees only the standalone decision module.
@@ -156,11 +163,18 @@ PY
       coqc "${load_path[@]}" Composition.v
     fi
     coqc "${load_path[@]}" Assumptions.v > assumptions.txt
+    # Compiler identities distinguish identically named lemmas in different
+    # scopes. Generate checks for every proof outside the curated inventory.
+    local extra total closed_count
+    extra="$(python3 "$INVENTORY" supplement "$logical" "$main_v" "$expected_theorems")"
+    total=$((expected_theorems + extra))
+    if (( extra > 0 )); then
+      coqc "${load_path[@]}" Supplement.v >> assumptions.txt
+    fi
     cat assumptions.txt
-    local closed_count
     closed_count="$(grep -c '^Closed under the global context$' assumptions.txt || true)"
-    if [[ "$closed_count" != "$expected_theorems" ]]; then
-      echo "ERROR: expected ${expected_theorems} 'Closed under the global context' lines, got ${closed_count}" >&2
+    if [[ "$closed_count" != "$total" ]]; then
+      echo "ERROR: expected ${total} 'Closed under the global context' lines, got ${closed_count}" >&2
       exit 1
     fi
     if grep -q '^Axioms:' assumptions.txt; then
@@ -170,6 +184,8 @@ PY
 
     # 3. Extract OCaml code and forbid Obj.magic.
     coqc -Q . "$logical" Extract.v
+    python3 "$INVENTORY" complete "$logical" "$main_v" "$expected_theorems" "$extra"
+    printf '%s\n' "$total" > checked-count
     if grep -n 'Obj\.magic' "${base}.ml" "${base}.mli"; then
       echo "ERROR: Obj.magic found in extracted OCaml for ${base}" >&2
       exit 1
@@ -195,7 +211,9 @@ PY
     fi
   done
 
-  echo "OK: ${proof_dir} (${expected_theorems}/${expected_theorems} theorems closed, 0 Obj.magic, warnings clean, byte-identical)"
+  local verified
+  verified="$(cat "$stage/checked-count")"
+  echo "OK: ${proof_dir} (${verified}/${verified} proofs closed, ${expected_theorems} listed, 0 Obj.magic, warnings clean, byte-identical)"
 }
 
 for spec in "${SUITES[@]}"; do

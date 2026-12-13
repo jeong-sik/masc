@@ -106,10 +106,8 @@ let handle_keeper_tool_approval ~actor state request reqd =
              ]))))
 ;;
 
-type waiting_inventory = ((string * Yojson.Safe.t) list, Yojson.Safe.t list) result
-
 type waiting_inventory_outcome =
-  | Observed of (string list * waiting_inventory, string) result
+  | Observed of (Server_keeper_waiting_inventory.turns_waiting, string) result
   | Failed of exn * Printexc.raw_backtrace
   | Released
 
@@ -129,15 +127,6 @@ let new_waiting_inventory_flight () =
 
 let waiting_inventory_reads = Hashtbl.create 4
 let waiting_inventory_lock = Mutex.create ()
-
-let read_keeper_census_and_waiting config =
-  match Keeper_meta_store.keeper_names_result config with
-  | Error detail -> Error detail
-  | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
-  | exception exn -> Error (Printexc.to_string exn)
-  | Ok keeper_names ->
-    Ok (keeper_names, Server_keeper_waiting_inventory.keeper_turns_json_by_name config)
-;;
 
 (* Share the read before submitting to the executor. A request that arrives
    after the worker starts needs a new observation: a source may already
@@ -193,7 +182,9 @@ let rec read_waiting_inventory ~name (scope : Mcp_server.workspace_scope) =
                true
              | Some (Queued _ | Reading _) | None -> false)
          in
-         if owns_slot then Some (read_keeper_census_and_waiting config) else None)
+         if owns_slot
+         then Some (Server_keeper_waiting_inventory.keeper_turns_json_by_name config)
+         else None)
      with
      | Some snapshot ->
        finish (Observed snapshot);
@@ -227,25 +218,23 @@ let handle_keeper_turns_list state request reqd =
          [ ( "error"
            , `String (Printf.sprintf "keeper name census failed: %s" detail) )
          ])
-  | Ok (keeper_names, waiting_snapshot) ->
-    let keeper_names =
+  | Ok waiting ->
+    let rows, waiting_errors =
+      match waiting with
+      | Waiting_by_name rows -> rows, []
+      | Waiting_unavailable { keeper_names; errors } ->
+        List.map (fun name -> name, `Null) keeper_names, errors
+    in
+    let visible =
       match Server_auth_context.current () with
-      | None -> keeper_names
+      | None -> rows
       | Some { Server_auth_context.caller; state = authz_state } ->
         List.filter
-          (fun keeper ->
+          (fun (keeper, _) ->
             Server_auth_context.can_read_keeper_private ~state:authz_state caller ~keeper)
-          keeper_names
+          rows
     in
-    let waiting_by_name, waiting_errors =
-      match waiting_snapshot with
-      | Error errors -> [], errors
-      | Ok rows -> rows, []
-    in
-    let waiting_json keeper_name =
-      Option.value ~default:`Null (List.assoc_opt keeper_name waiting_by_name)
-    in
-    let row keeper_name =
+    let row (keeper_name, waiting_json) =
       match
         Keeper_owner_registry.get ~base_path:config.base_path ~keeper_name
       with
@@ -256,7 +245,7 @@ let handle_keeper_turns_list state request reqd =
           ; ( "detail"
             , `String (Keeper_owner_registry.lookup_error_to_string error) )
           ; ("turn", `Null)
-          ; ("waiting", waiting_json keeper_name)
+          ; ("waiting", waiting_json)
           ]
       | Ok owner ->
         let turn_json =
@@ -299,14 +288,14 @@ let handle_keeper_turns_list state request reqd =
           [ ("keeper_name", `String keeper_name)
           ; ("chat_control_token", `String (Keeper_owner.chat_control_token owner))
           ; ("turn", turn_json)
-          ; ("waiting", waiting_json keeper_name)
+          ; ("waiting", waiting_json)
           ]
     in
     respond_json_value_with_cors ~status:`OK request reqd
       (`Assoc
          [ ("schema", `String "masc.keeper_turns.v1")
          ; ("observer_instance_id", `String (Server_observer_scope.instance_id scope))
-         ; ("keepers", `List (List.map row (List.sort String.compare keeper_names)))
+         ; ("keepers", `List (List.map row visible))
          ; ("waiting_errors", `List waiting_errors)
          ])
 ;;

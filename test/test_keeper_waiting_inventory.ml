@@ -1415,6 +1415,9 @@ let test_keeper_name_discovery_failure_is_read_error () =
   let keeper_dir = Keeper_types_profile.keeper_dir config in
   rm_rf keeper_dir;
   save_text keeper_dir "not-a-directory";
+  (match Server_keeper_waiting_inventory.keeper_turns_json_by_name config with
+   | Error _ -> ()
+   | Ok _ -> fail "an unreadable keeper census cannot supply turns");
   let json = Server_keeper_waiting_inventory.dashboard_json config in
   check_metric_float "global keeper-name read error metric"
     Otel_metric_store.metric_keeper_waiting_count
@@ -1605,6 +1608,7 @@ let test_health_counts_normal_waiting_without_alarm () =
 
 let test_health_retains_recovery_observation_without_known_totals () =
   with_workspace @@ fun config ->
+  List.iter (ensure_keeper config) [ "zulu"; "alpha" ];
   ignore (create_schedule_exn config ~schedule_id:"health-recovery"
     ~scheduled_by:(automated "unknown-scheduler") : Schedule_domain.schedule_request);
   let primary = Filename.concat (Workspace_utils.masc_dir config) "schedules.json" in
@@ -1620,10 +1624,12 @@ let test_health_retains_recovery_observation_without_known_totals () =
     check bool "no authoritative ledger total" true U.(health |> member "schedule_ledger" |> member "schedule_count" = `Null);
     check (list string) "stable repair reason" [reason] U.(health |> member "status_reasons" |> to_list |> List.map to_string);
     (match Server_keeper_waiting_inventory.keeper_turns_json_by_name config with
-     | Error errors ->
+     | Ok (Waiting_unavailable { keeper_names; errors }) ->
+       check (list string) "keep the ordered census" [ "alpha"; "zulu" ] keeper_names;
        check bool "turns waiting observation names the incomplete primary" true
          (List.exists (fun row -> U.(row |> member "waiting_on" |> to_string) = reason) errors)
-     | Ok _ -> fail "recovery mirror must not become a complete waiting observation");
+     | Ok (Waiting_by_name _) -> fail "recovery mirror cannot establish complete waiting"
+     | Error _ -> fail "the keeper census is readable");
     check bool "health has no private diagnostic" false
       (String_util.contains_substring (Yojson.Safe.to_string health) "sensitive")
   in
@@ -1640,8 +1646,10 @@ let test_health_retains_recovery_observation_without_known_totals () =
   check int "read failure remains separate from work" 1 (json_int_member "read_error_count" health);
   save_text primary original_primary;
   (match Server_keeper_waiting_inventory.keeper_turns_json_by_name config with
-   | Ok _ -> ()
-   | Error _ -> fail "restored primary must clear the incomplete waiting observation")
+   | Ok (Waiting_by_name rows) ->
+     check (list string) "restored waiting uses the same order"
+       [ "alpha"; "zulu" ] (List.map fst rows)
+   | Ok (Waiting_unavailable _) | Error _ -> fail "the restored primary is readable")
 ;;
 
 let test_turns_queue_rows_stay_with_their_keepers () =
@@ -1665,8 +1673,9 @@ let test_turns_queue_rows_stay_with_their_keepers () =
   in
   let read () =
     match Server_keeper_waiting_inventory.keeper_turns_json_by_name config with
-    | Ok rows -> rows
-    | Error _ -> fail "one local queue cannot make the whole inventory unreadable"
+    | Ok (Waiting_by_name rows) -> rows
+    | Ok (Waiting_unavailable _) | Error _ ->
+      fail "one local queue cannot make the whole inventory unreadable"
   in
   save_text wal "truncated";
   let rows = read () in

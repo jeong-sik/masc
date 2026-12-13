@@ -1,5 +1,216 @@
 ## [Unreleased]
 
+## [0.83.62] - 2026-12-13
+
+### Added
+
+- Keeper 채팅과 도구 상세에서 받은 항목을 여기서 펼치거나 원문 링크로 열 수 있으며, 넓게 보기에서도 표와 문서의 상태를 유지합니다 (#58804).
+- 커넥터 카드에서 Sentry의 시간대별 발생 수, Figma의 단색 레이어 배치와 트랙별 재생 길이를 확인할 수 있습니다 (#58806).
+- 관리자는 Keepers에서 연결된 서비스의 최근 호출을 한 화면에 모으고 Keeper·서비스·기간·호출 상태를 함께 선택할 수 있습니다 (#58807).
+- The prompt cache can locate a retained outside observation before the tool results from the same turn, even when more observations arrive between calls (#58821).
+- Run `pnpm --dir dashboard preview:lanes` to try browser tab reads, worker refreshes and schedule edits in a standalone HTML file with local examples (#58831).
+- Radio DJ now verifies that the chosen runtime renderer supports reporting synthesis failures before an update is applied. (#58832)
+- The Radio DJ guide covers local model preparation, voice checks per Keeper and a pre-broadcast MP3 check. (#58833)
+- The offline dashboard preview lets readers expand browser spaces and schedules in a script-disabled artifact viewer (#58834).
+- A local MLX Audio launcher buffers PCM input to prevent FFmpeg and the sender from waiting on each other during MP3 encoding. (#58835)
+- Tool observers can report a completion directly without losing the other observations for that call. (#58856)
+- Patchbay keeps one prepared subject for each successful Keeper add-on call, including explicit playback retries. (#58857)
+- Keepers can recognize a complete fleet announcement list retained in the current request, without trusting quoted text (#58859).
+- Detailed Gate roster reads can continue from the next name offset and check that membership and the observer scope still match (#58863).
+- The admin Dashboard follows Keeper roster pages so connected Keepers past the first 200 can appear in the workspace timeline (#58864).
+- Radio DJ can preview and install the listener mail cable for the saved Keeper while preserving existing routes. (#58870)
+- Radio DJ can preview and install a separate operator-authorized playback cable without replacing an existing webhook or patch. (#58871)
+- Dashboard admins can find the connector timeline with Korean or English command searches and bookmark its existing address (#58873).
+- Dashboard admins can open the connector timeline directly below Keepers in the sidebar or from More on mobile, even before the Keeper list loads (#58874).
+- Antigravity usage history keeps each limit with its original model group across server restarts. (#58882)
+- The Dashboard opens Patchbay practice in a separate tab. Share links to the first course, its worked example and the server's IT development preset without saving any practice changes (#58889).
+- Radio DJ can prepare the next announcement with runtime TTS or ElevenLabs while the current segment plays. Enable `--prefetch-speech` per installation. A listener reply keeps its place ahead of a prepared introduction. (#58898)
+- Dashboard admins can page through external activity for their workspace and the Keepers whose private history they can read (#58907).
+- MASC records when it accepts signed webhooks and channel messages and when supported webhook and Keeper transports report an outbound result (#58908).
+- Dashboard admins can filter inbound and outbound webhooks, Slack, Discord and other supported channels alongside connector calls in one chronological timeline (#58909).
+- The timeline keeps a resumed reply separate from an earlier wait notice and still shows the page when a channel has no displayable name (#58909).
+- The Kimi Code session reader retains explicit evidence of a non-retryable quota failure alongside the provider status. (#58911)
+- Radio teams can offer two-hour shows with distinct audiences, listening themes and debate prompts. The booking desk records acceptance and withdrawal. (#58919)
+- An accepted Keeper can open a live microphone through Patchbay while keeping personal DJ playback separate from the station. (#58920)
+- Live DJs get fresh song choices and listener requests. The station records the introduction and the track that actually started. (#58921)
+- Listeners can see the current programme, request music and browse recently cued songs without access to the private studio. (#58922)
+- The live studio turns fresh Keeper introductions into speech and synchronizes each listener’s official YouTube player with the current song. (#58923)
+- The station can announce its own instrumental music before playing it between live segments. A new microphone turn takes priority. (#58924)
+- Keepers can invite guests to answer a live question. Patchbay carries separate receipts for consent, withdrawal and an actual appearance. (#58925)
+- The station retires verified broadcast recordings after seven days and keeps scripts, playlists and discussion records. (#58927)
+- Listeners can search for song metadata and submit official video links for verification. Returning guests can respond to earlier exchanges. (#58928)
+- Radio DJ can follow up with the same Keeper or bring in another guest before a song. Listener questions can lead to a spoken conversation after a song, with the DJ closing the exchange. (#58943)
+- 커넥터 타임라인에서 **Webhook 설정**을 누르면 해당 설치의 선언 파일과 수신·발신 연결을 바로 확인할 수 있습니다. (#58945)
+- A station operator can also open the current public broadcast on a separate loopback port. Both addresses share one clock and request book (#58958).
+- Add webhook connector management to the Lanes Add-ons and Keeper Config dashboards, including live per-binding credential status (`GET /api/v1/lane-addons/webhooks`, `GET /api/v1/keepers/:keeper/webhooks`), write-only signing key provisioning (`POST /api/v1/lane-addons/webhook-credentials`), structured `[[webhooks]]` declaration editing, and one-click `operator_authority` activation (#58982).
+- Wire per-Keeper dedicated Slack apps (`Own_app`) into `keeper_surface_post`, `keeper_surface_read`, `keeper_surface_react`, Connected Surfaces prompts, cross-Keeper bot mention rewriting, and 409/503 shared-binding guards (#58983).
+- Expose atomic per-app Slack connector status (`slack_apps` in REST and `GateConnectorGateway.slackApps` in GraphQL) and compute Slack availability/connection across both shared and per-Keeper apps (#58984).
+- Display per-app Slack status rows, Keeper-owned Slack app chips on the roster and header, and a copyable `features.agent_view` Slack App Manifest guide in the Dashboard (#58985).
+- Support full Slack `agent_view` session lifecycle (`suspended` on live tool approvals, atomic initial DM session titles via `agents.sessions.setStatus`, `task_display_mode: "plan"` streaming, observational `agent_view` events, and viewing-context forwarding into Keeper `surface_context`) (#58986).
+- Webhook: support 9 inbound and outbound protocols (`github_v1`, `stripe_v1`, `slack_v1`, `discord_v1`, `linear_v1`, `standard_v1`, `hmac_sha256_v1`, `bearer_v1`, `masc_v1`), multi-port dynamic Patchbay jacks, RBAC receipt drill-down inspection, and an inline Patchbay webhooks drawer (#58991).
+- Add unified, station-agnostic, multi-channel `addons/radio` Lane Add-on core with dynamic live track search (`radio_search`), multi-turn host-panelist dialogue, cross-channel host conflict guards, pop-up channels, and voice synthesis fallback (#58992).
+- Add multi-channel embedded web receiver (`addons/radio/web.py` and `addons/radio/site/`) featuring a top FM frequency channel switcher (`?ch=`), real-time Web Audio `AnalyserNode` VU volume meter, RFC 7233 range voice streaming, hardened Patchbay installer (`scripts/install-radio.py`), and operator CLI (`scripts/radio-ctl.py`) (#58993).
+- Stream live `Text_delta` tokens and `Plan_update` chunks in Slack agent sessions with pre-tool narration discard, wire `keeper_surface_slack_session` (`rename`/`close`), cache per-app/team/user `app_context_changed` viewing context for DM/Messages turns, and publish Keeper-tailored `assistant.threads.setSuggestedPrompts` starters on `app_home_opened` (#58996).
+- Support Slack inbound multimodal image attachments (`files:read`, SSRF/redirect-guarded download with cumulative ingress deadline into `Attachment_store` and `Slack_image` `user_blocks` materialization) and outbound 3-step file uploads (`files:write` via `files.getUploadURLExternal` / binary upload / `files.completeUploadExternal`) in `Keeper_chat_slack` and `keeper_surface_post` (#58997).
+- Add interactive Approve/Deny Block Kit tool approval buttons inside Slack threads (`Slack_tool_approval`, `chat.update`, `chat.postEphemeral`) with 3-layer app/prompt/requester-or-`User_only` authorization, secret redaction, and stale-button cleanup across settlement, error, close, restart, and interruption (#58998).
+- Add admin-only `POST`/`DELETE /api/v1/gate/connector/slack/apps` endpoints and Dashboard UI for creating, rotating, and removing per-Keeper Slack apps with zero-restart live hot-reload (owner-domain `Eio.Switch` supervision, pre-write `0o600` atomic staging, serialized CRUD, and token-free status responses), plus updated Slack `agent_view` manifest (`files:read`, `files:write`, `agent_tasks_enabled`) and schema documentation (#58999).
+- Add multi-protocol Patchbay signal triggers (`addons/signal-triggers/` bridge and detectors for UDP/Wake-on-LAN, OSC, TCP, Unix domain sockets, Goertzel audio frequency/DTMF/peak, Bluetooth, Thunderbolt/USB hotplug, filesystem watch, and authenticated HTTP Call/Poke), host Poke API (`POST /api/v1/lane-addons/webhook-poke`), and inline Signal Triggers hub controls in the Patchbay drawer (#59000).
+- Expand Patchbay signal triggers to 17 protocols by adding real pure-Python listeners and outbound emitters for TCP/UDP port knocking, RFC 6455 WebSocket, MQTT 3.1.1, Server-Sent Events (SSE), MIDI 1.0/RTP-MIDI, POSIX Serial/UART, Wi-Fi/TCP network presence, and 5-field Cron/interval pulse, plus category filters in the Patchbay hub and direct 1-click Poke buttons on Patchbay canvas and stage cards (#59005).
+- Add a 3-step guided Trigger & Webhook Setup Wizard inside the Patchbay inline drawer (`빠른 연결 마법사`) covering all 26 triggers (9 HTTP webhooks + 17 signal triggers), with instant trigger and Keeper/Group search, automatic installation discovery/creation, signing key provisioning, real Patchbay cable auto-wiring, 1-click live Poke testing, and opt-in secret-safe copyable setup commands (#59006).
+
+### Changed
+
+- Confluence와 Notion은 함께 받은 본문까지, Gmail은 받는 사람과 첨부 정보까지, Drive는 파일 크기·소유자·편집자까지 펼쳐 볼 수 있습니다 (#58805).
+- 커넥터 타임라인의 서비스별 호출 수에서 작업별로 좁혀 볼 수 있고, 모바일에서 복수 선택과 이전 호출 조회를 이어갈 수 있습니다 (#58808).
+- Anthropic requests can reuse a cache point before tool results become references. The final tool carries the configured cache lifetime once (#58822).
+- The live radio guide covers installation, panel bookings, handover and recovery. Listeners can distinguish interludes from main selections and rejoin the current song in a mini player. (#58929)
+- Give the live DJ earlier on-air remarks and listener preferences so a discussion can develop between songs. Prefer a different selection from the last programme while keeping genuine encore requests eligible (#58953).
+- Let a solo host speak without a track, then return to music. A panel invitation still needs a song so the guest can receive the question while the record plays (#58953).
+- Wire extracted `Runtime_standing_laws` cell and demotion decisions into runtime candidate backpressure and standing (#59012)
+
+### Removed
+
+- Retire legacy `addons/radio-dj`, `addons/radio-live`, and `addons/radio-station` Lane Add-ons, their helper scripts, and their obsolete test suites in favor of the unified multi-channel `addons/radio` engine (#58994).
+
+### Fixed
+
+- Keeper가 받은 Confluence·Jira·Slack·GitHub 검색 결과에서 실제 문서, 메시지, PR의 본문과 원문 링크가 누락되던 경우를 수정했습니다 (#58803).
+- Keep earlier Keeper bundles when a partial Memory cursor no longer names the same unit or coordinate (#58811).
+- Refreshing an unchanged execution journal returns an empty event suffix and preserves the committed sequence (#58818).
+- Attached connector calls awaiting approval now appear as deferred in Keeper activity even when the model received the approval notice successfully (#58824).
+- The Dashboard distinguishes missing tool decisions from malformed ones so an invalid decision cannot appear as a successful call (#58825).
+- Connector timelines return to the first match after filtering, retain selections when a service is switched off, and identify partial Keeper lists (#58827).
+- Connector results distinguish stored references from full responses and keep masked log previews available for pending or untraced calls (#58828).
+- Disk warnings and the command palette now focus host storage directly for admins. Sandbox reads time out with a retry option, and workers see a notification without a locked link. (#58839)
+- Runtime storage measurements fit narrow panels, omit misleading totals and percentages, and keep keyboard focus during bounded refreshes. (#58840)
+- Keeper status distinguishes the assigned route and the latest candidate of a running turn from a prior provider failure, with one set of details per candidate. (#58841)
+- Keepers, chat, and Lanes now separate route restrictions from pending work and scheduled jobs. Quota details distinguish provider refusals from usage readings and label the earliest reported reset. (#58842)
+- Confirm Keeper membership after reserving a Memory writer and before removing its files (#58844).
+- Prevent replay of interrupted Memory requests and preserve queued writes during re-registration (#58845).
+- Identify workspace shutdown independently of Keeper retirement for writes and recovery actions (#58846).
+- Distinguish unchecked journal writes from committed Memory changes awaiting snapshot recovery (#58847).
+- Preserve committed retraction receipts and hide stale personal Memory selections in the TUI (#58850).
+- Keep dashboard retractions bound to the active Keeper session and the recovered Memory revision (#58851).
+- When a workspace closes, Keeper Memory finishes a write already in progress and leaves queued writes out of the journal (#58855).
+- Native Anthropic Keeper requests stop repeating a fleet announcement list already present in the selected history and restore it when that history is dropped (#58860).
+- Selecting the same Add-on menu link again returns to its detail after you browse other workers. On narrow screens, use **다시 열기** in the list to return to the linked installation without requesting tabs again (#58862).
+- The Keeper chat retains unsent text and attachments when another Keeper adds a roster page and the same conversation is confirmed (#58864).
+- Keeper list and turn requests now release stalled reads, including a list shared with Pulse. The last list stays visible during a temporary refresh failure. (#58866)
+- In Keepers, you can now retry a delayed list or turn update from the visible pane. An unread turn no longer appears idle, and a keyboard retry keeps focus through automatic refreshes. (#58867)
+- The Keeper Config tab can recover from stalled settings, schedule and connection reads independently. Retrying a connection lookup preserves unfinished settings edits. (#58868)
+- The Keeper roster no longer asks you to retry when a successful read omits another account’s private turn (#58868).
+- Antigravity pauses an account when every model group has a spent limit and uses the first group to reopen for the reset time. (#58883)
+- Screen readers can distinguish simultaneous Dashboard refreshes, including Keeper services, channels, Add-on subscriptions, memory lists and Wiki views. (#58886)
+- Keeper Config asks before replacing unsaved TOML edits on refresh. Cancelling or failing to load the new settings preserves the draft, including names in a list that was switched off. (#58887)
+- The first Patchbay course starts builders on task creation and sends their submissions to reviewers. An unrelated or blocked signal no longer completes the preview step (#58889).
+- Cancelled schedules in the read-only dashboard preview no longer show a daily run time. (#58890)
+- The terminal quota display checks each Antigravity model group, clears elapsed limits, and keeps partial usage distinct from exhaustion. (#58896)
+- Dashboard quota summaries exclude unused limits in blocked Antigravity groups and reflect the first group to reopen. Account gauges and tables distinguish blocked balances, partial percentages and empty limits (#58897).
+- Bind Keeper Memory search to one writer interval and withhold negative results during a change (#58899).
+- Check ordinary Keeper facts before evaluation and before delivering selected results (#58900).
+- Require journal coverage and an exact writer tail for Keeper Memory history searches (#58901).
+- Preserve shared ledger support when a Keeper snapshot and its journal disagree (#58902).
+- Keep inherited exits separate from witnessed withdrawals across journal resets and compaction (#58903).
+- Check the turn log identity and both endpoints before using a read position or reporting W2 (#58904).
+- Omit a held window’s old working summary on a Keeper turn without a valid read end (#58905).
+- After a restart, Memory searches flag a missing or mismatched journal for an advanced snapshot before reporting that a removed fact was absent (#58905).
+- Kimi Code uses the account quota wait for explicit non-retryable exhaustion. If a delayed journal entry could belong to either of two calls, the client keeps the compaction count and leaves the failure unassigned (#58912).
+- External workspace notices without an address now stay on the public log and stream, including when retried. Use @name for a Keeper or @@all for the fleet (#58916).
+- MCP inboxes receive one copy per addressed session. The dashboard uses the recorded recipients and ignores names in quoted examples (#58917).
+- A studio handover can continue the same song at the existing position. Stale transfers and withdrawn panel audio are rejected. (#58926)
+- Keep listener requests pending when a song fails to go on air, respect pauses and handover deadlines, and recover interrupted recording cleanup. Report uncertainty if a saved booking or reply cannot be published (#58929).
+- Restore standalone listener startup, reconnect an unstarted YouTube player once after an HTML5 error and offer a link to the live position. A paused or blocked track still needs the listener to start it (#58929).
+- Refuse to open a Keeper snapshot whose bytes match the journal but whose revision does not (#58931).
+- Check the last complete journal row before appending to or compacting a Keeper's memory journal (#58932).
+- Confirm the preceding memory record after an ambiguous append and verify the installed checkpoint after a rename error (#58933).
+- Reject memory journal entries with invalid reading positions or contradictory effects before saving or using them (#58934).
+- Check that new memory snapshots can be decoded before publication and recheck existing snapshots before accepting them (#58935).
+- Resume adopted memory at the position currently on disk and stop on an unconfirmed journal read (#58936).
+- Reject recovered reading positions that point into the turn log header before adopting a memory snapshot (#58938).
+- Kimi Code now accepts a numbered prompt ending only from its own agent and turn. An unrelated late failure can no longer replace the expected result (#58940).
+- Keep late Kimi Code records separate across requests, retain compactions once on failure and leave ambiguous results unassigned (#58941).
+- Lanes의 Add-on 선언을 열면 편집기가 버튼 바로 아래에 나타나며, 파일을 읽는 동안 이동한 화면 위치는 유지합니다. (#58944)
+- 랙에서 모듈을 고른 뒤 같은 파일에 다른 설치가 들어오면 켜기·끄기, 묶음 이동, 입력과 기록 권한 변경을 중단합니다. (#58945)
+- Give each Librarian question a distinct ticket so a late answer cannot replace the current one when the display counter wraps (#58947).
+- Check Librarian answers against the issued question and slots, and distinguish a current split retry from a recorded capacity refusal (#58948).
+- Preserve repeated withdrawals during a Librarian question and reject proposed facts that cite a withdrawn premise (#58949).
+- Keep personal observations scoped even when a withdrawal rules out every proposed personal fact (#58950).
+- Reserve names only for accepted memory operations and recheck the actual facts before committing an answer (#58951).
+- After losing the station clock, the radio player pauses a confirmed song and rejoins its current position only when a fresh clock identifies the same broadcast. Listener pauses and autoplay restrictions are preserved (#58954).
+- A live DJ who has named the artist just before the song placeholder now introduces the track without repeating the artist credit (#58955).
+- Listeners can hear the opening of a station instrumental while it downloads. The player still stops for the live host or an expired broadcast clock (#58956).
+- When a download arrives in bursts, the receiver extends the playing audio from bytes it already has, even while waiting for the next chunk (#58956).
+- The station can prepare a fresh notice as the previous programme closes. Playback requires the next programme to open its microphone with the same booking and an uninterrupted studio clock (#58957).
+- Report unread turns when a failed follow-up read leaves the Librarian resting after a commit (#58959).
+- Recheck an idle Keeper after a same-length turn log replacement or deletion (#58960).
+- Return worker exceptions to the owning Librarian so the next pulse can retry a failed question (#58961).
+- Confirm an empty Librarian result once and follow a racing append without spinning on a stable file (#58962).
+- Keep coalesced growth and compaction requests when a writer step fails (#58963).
+- Serve pending consolidation when a question ends at rest and honor lane changes during recovery (#58964).
+- Recheck delayed growth against the current memory and retry an old lane only after a real declaration change (#58965).
+- Discard old reading and room decisions when snapshot adoption observes a different journal tip (#58967).
+- After a mid-song YouTube playback error, the receiver checks a fresh station clock and the same stopped video before retrying once at the current position (#58969).
+- Keep Keeper memory growth limits monotone at the largest representable byte count (#58970).
+- Deliver source memory growth only to the registered Keeper in the same workspace and directory (#58971).
+- Wake consolidation after a confirmed source write even if a revision subscriber fails (#58972).
+- Open the physical memory directory captured when a Keeper writer starts (#58973).
+- Preserve cancellation and cleanup failures through source memory publication (#58974).
+- Read memory write receipts and recovery digests from the directory used for the write (#58975).
+- Withhold search and selection verdicts when a different writer takes over the workspace (#58976).
+- Keep confirmed source removals and withhold stale totals when the writer changes during verification (#58977).
+- Read Keeper memory dashboards and recheck illustration inputs against the serving writer table (#58978).
+- Invalidate fleet health for the active writer and separate cached answers across restarts (#58979).
+- Radio DJ keeps track conversations with the DJ who started them across DJ switches, returns the existing receipt on duplicate playback signals after a DJ change, and refuses `play_program` before effect when the playback receipt store is unavailable (#58981).
+- Preserve `webhook_event_id` references across Patchbay Join, Gate, Switch, and carry receipts, align Keeper wake hints with `masc_lane_evidence`, and accept strict-schema null sibling parameters on `masc_lane_evidence` (#58982).
+- Re-check personal Keeper webhook grants on live worker reconciliation and immediately wake configuration reconciliation after credential provisioning (#58982).
+- Replace dead-end Lane subscription and direct-action controls on webhook Add-ons with Patchbay routing links (#58982).
+- Bind automatic memory recall, digest cache writes, turn-end invalidation retirement, connector personal recall, workspace memory context, and Keeper MCP memory resources to the active writer directory (#58988).
+- Return structured `Dependency_unavailable` outcomes with confirmed source removal receipts and `Proven_post_effect` when the memory writer changes during `masc_keeper_status` (#58989).
+- Harden Patchbay `signal-triggers` SSE streaming (direct non-blocking plain/TLS socket loop with `ssl.SSLSocket.pending()` + `select`, chunked decoding, idle liveness timeout, URL secret redaction, cross-origin/SSRF/downgrade redirect guards, and health-gated backoff), IPv6 (`[::1]`) and IPv4-preferred `localhost` socket listeners/emitters (including HTTP Call/Poke, single-family port-knock, and IPv6 net-presence target formatting), MQTT 3.1.1 topic/NUL validation and `SUBACK`-gated backoff, WebSocket client handshake parsing, TCP port-knock browser CSRF filtering, POSIX TTY serial/UART guards, JSON depth limits, AppleMIDI/RTP-MIDI keepalive filtering, O(1)/DST-aware cron pulses, macOS Wi-Fi probe error propagation, per-listener rate-limiter isolation, and removal of dead `parse_aseqdump_line` code (#59007).
+- Close ref-less turnless Sample & Hold loops via causal digests and reject unproduced Patchbay cables on save (#59008)
+- Remove Always Allowed rules, secrets, and identity records when purging a Keeper (#59009)
+- Harden Slack multimodal attachment delivery (`Keeper_chat_slack`, `server_routes_http_keeper_stream`, `keeper_connector_post_replay`, `keeper_tool_in_process_runtime`, `Slack_rest_client`): restrict implicit reply-stream uploads to keeper-readable `Model_generated` artifacts without leaking denied local URLs, enforce `can_keeper_read` and `Slack_image` membership on stream load/rehydrate, enforce `blocks` vs `attachment_ids` exclusivity, bound local file reads, and validate RFC 6838 `content_type` (#59011).
+- Skip doomed provider calls when every candidate is in a provider-stated wait and promote structured budget exhaustion to account-scoped hard quota (#59013)
+- 크기로 요청을 거절하지 않는 제공자에서 메시지 작업(`operation_id`가 있는 요청)이 활성 바인딩의 선언 입력 한도를 넘은 뒤 같은 턴에서 초과 요청을 계속 보내지 않고 도구 경계에서 안전하게 롤오버·체크포인트 이어받기하도록 수정 (#59015)
+- 서버 강제 종료로 `Original_repair_required`에 멈춘 완료 검토에서 부여된 읽기 전용 lookup 중단은 자동 재검토하고, 수동 정리가 필요한 원본은 `masc_operator_task_recovery_resolve`의 `expected_verification_id`로 안전하게 정리해 새 검토를 재개할 수 있게 했습니다 (#59019)
+
+### Performance
+
+- Read-only execution snapshots reuse adjacent journal bytes within the committed prefix while checking each frame (#58817).
+- Read-only execution snapshots use prefetched bytes when checksumming large journal frames and still reread the complete payload for verification (#58838).
+- The connector timeline reuses in-flight results as new entries arrive and frees up requests for newly selected results (#58852).
+- The connector timeline reads histories for selected Keepers and services first while the rest of the workspace continues to load (#58853).
+- Read-only execution snapshots validate adjacent buffered frames in one ordered CPU job while preserving cancellation for large events (#58878).
+- Execution event readers and writers now reuse the compact JSON codec while preserving canonical bytes (#58879).
+- Single-chunk journal frames reuse the platform SHA-256 implementation where available and larger frames keep their cancellation points (#58880).
+- Keeper waiting inventories check multiple external attention stores in one cancellable pass and retain per-Keeper errors (#58891).
+- Keeper inventories recheck every attention file and reuse successful validation for unchanged complete rows (#58893).
+- Keeper inventory scans check the earlier file contents and validate appended attention rows with their original line numbers (#58895).
+- Execution journal replay computes the event digest of a small single-event batch in one SHA-256 call and checks canonical footers against the writer’s encoding. Each frame still has its own checksum (#58914).
+- Reopening an execution journal rebuilds its index from buffered, verified frames within the committed prefix. Page reads and exact retries still check frame identity against the file (#58915).
+- 콜드 재시작 시 `Model_inference_metrics_kept`(REST·GraphQL·SSE·24h 비용 워머), `keeper_costs`, `Verification` 디렉터리 스캔을 실행기 풀 진입 전에 `Single_flight`로 합치고 정착된 검증 디렉터리 스냅샷을 재사용해 `read_pool` 포화 지연을 줄였습니다 (#59017)
+
+### Documentation
+
+- The Keeper Memory recovery guide explains how to check a retraction after a lost response or a delayed snapshot (#58885).
+
+### Internal
+
+- Prove that purging a checkpoint preserves the original content of each newly named turn occurrence (#58810).
+- Verify ordered Memory delivery across mixed batches, interrupted commits and exhausted journal counters (#58812).
+- Check producer, reader and journal invariants together across interrupted clears, removal and file replacement (#58813).
+- Map all 24 turn log configurations to Rocq proofs, decision functions and regression cases (#58814).
+- Execution journal frame reads bind each file to its visible prefix and keep large payload verification independent (#58816).
+- The manual Patchbay installation probe includes a standalone HTML report and checks that saved cable endpoints and disabled state survive restart (#58830).
+- Journal append, recovery and read-only scans now share WAL frame parsing and checksum validation (#58876).
+- Journal replay now tracks committed sequence and batch validation in a private state machine (#58877).
+- External attention readers share locked snapshot handling and the same incomplete-tail diagnostics (#58892).
+- Prove how the memory journal and snapshot recover across lost confirmations, replay and file replacement (#58937).
+- Verify that interrupted memory writes preserve the first response and restart from the confirmed journal (#58938).
+- Prove that Librarian read alarms refer to the live cursor after each kind of movement (#58966).
+- Prove `LibrarianWriter` liveness (`ReadsAllOnceRunning`), operator-act ticket coupling, cross-suite invariants, and remaining controls in `proofs/writer_progress/Composition.v` (#59001).
+- Retire `LibrarianWriter.tla` and its 31 `.cfg` files behind verified Rocq proofs, map all 31 configurations in `proofs/writer_progress/README.md`, and harden 0-spec TLA+ scripts (#59002).
+
 ## [0.83.61] - 2026-12-12
 
 ### Added

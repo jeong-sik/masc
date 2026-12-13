@@ -477,8 +477,10 @@ export function SlackConnectorSection({
         '/api/v1/gate/connector/slack/enabled',
         { enabled: nextEnabled },
       )
-      if (!mountedRef.current || !isEpochCurrent(startEpoch) || toggleFlightRef.current !== flightId) return
+      if (!isEpochCurrent(startEpoch)) return
+      const active = mountedRef.current && toggleFlightRef.current === flightId
       if (!res.ok) {
+        if (!active) return
         setToggleError(
           nextEnabled
             ? `Slack 켜기 실패: ${res.error.message}`
@@ -487,6 +489,7 @@ export function SlackConnectorSection({
         return
       }
       if (res.value && typeof res.value === 'object' && res.value.ok === false) {
+        if (!active) return
         const detail = typeof res.value.error === 'string' && res.value.error.trim()
           ? res.value.error.trim()
           : '서버가 요청을 완료하지 못했습니다.'
@@ -497,13 +500,15 @@ export function SlackConnectorSection({
         )
         return
       }
+      // A successful toggle may outlive its tab. The parent still owns the shared list.
+      onMutated()
+      if (!active) return
       setConfirmDisableSlack(false)
       setToggleError(null)
       pushShellToast(
         nextEnabled ? 'Slack 커넥터를 켜고 즉시 적용했습니다.' : 'Slack 커넥터를 껐습니다.',
         'success',
       )
-      onMutated()
     } finally {
       if (mountedRef.current && isEpochCurrent(startEpoch) && toggleFlightRef.current === flightId) {
         toggleBusyRef.current = false

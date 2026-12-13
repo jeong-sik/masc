@@ -1136,6 +1136,26 @@ describe('SlackConnectorSection', () => {
     expect(mockPushShellToast).toHaveBeenCalledWith('Slack 커넥터를 껐습니다.', 'success')
   })
 
+  it.each([true, false])('refreshes the panel only for a successful Slack toggle after leaving its tab (ok=%s)', async (ok) => {
+    let finish!: (res: Response) => void
+    globalThis.fetch = vi.fn(() => new Promise<Response>((resolve) => { finish = resolve })) as typeof fetch
+    const onMutated = vi.fn()
+    const base = sampleSlackRow()
+    const row: GateConnectorRow = {
+      ...base, status: 'offline', connected: false, gateway: { ...base.gateway!, enabled: false },
+    }
+    const view = render(html`
+      <${SlackConnectorSection}
+        row=${row} canAdmin=${true} keeperNames=${['alpha']} refreshNonce=${0} onMutated=${onMutated}
+      />
+    `)
+    fireEvent.click(view.getByTestId('slack-enable-btn'))
+    view.unmount()
+    await act(async () => { finish(jsonResponse({ ok, enabled: ok }, 200)) })
+    expect(mockPushShellToast).not.toHaveBeenCalled()
+    expect(onMutated).toHaveBeenCalledTimes(ok ? 1 : 0)
+  })
+
   it('unlocks Slack toggle busy state and drops stale completion on sessionEpoch change', async () => {
     const pending: { resolve?: (res: Response) => void } = {}
     globalThis.fetch = vi.fn(

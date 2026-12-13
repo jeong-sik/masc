@@ -76,8 +76,8 @@ from detectors import (  # noqa: E402
     mqtt_decode_publish,
     mqtt_decode_remaining_length,
     mqtt_encode_publish,
+    mqtt_encode_subscribe,
     mqtt_topic_matches,
-    parse_aseqdump_line,
     parse_call_webhook_payload,
     parse_cron_expression,
     parse_linux_bluetoothctl,
@@ -887,6 +887,17 @@ class SignalTriggersTests(unittest.TestCase):
         self.assertTrue(mqtt_topic_matches("home/+/motion", "home/kitchen/motion"))
         self.assertTrue(mqtt_topic_matches("home/#", "home/a/b/c"))
         self.assertFalse(mqtt_topic_matches("home/+/motion", "home/a/b/motion"))
+        # MQTT 3.1.1 §4.7.2: leading '#' / '+' must not match '$'-prefixed topics.
+        self.assertFalse(mqtt_topic_matches("#", "$SYS/broker/uptime"))
+        self.assertFalse(mqtt_topic_matches("+/broker/uptime", "$SYS/broker/uptime"))
+        self.assertTrue(mqtt_topic_matches("$SYS/#", "$SYS/broker/uptime"))
+        # MQTT 3.1.1 §4.7.3-1: empty or malformed topic filters are rejected.
+        with self.assertRaises(ValueError):
+            mqtt_encode_subscribe(1, [""])
+        with self.assertRaises(ValueError):
+            mqtt_encode_subscribe(1, ["home/#/door"])
+        with self.assertRaises(ValueError):
+            mqtt_encode_subscribe(1, ["home/a+/door"])
 
         pubacks: list[int] = []
         published_to_broker: list[dict] = []
@@ -929,6 +940,8 @@ class SignalTriggersTests(unittest.TestCase):
                         if pkt_type == MQTT_SUBSCRIBE:
                             pid = struct.unpack("!H", body[:2])[0]
                             conn.sendall(bytes([MQTT_SUBACK << 4, 3]) + struct.pack("!H", pid) + b"\x00")
+                            # Unsubscribed topic must be filtered out by run_mqtt_subscriber.
+                            conn.sendall(mqtt_encode_publish("other/secret", b'{"leak":true}', qos=0))
                             conn.sendall(mqtt_encode_publish("home/door/open", b'{"opened":true}', qos=1, packet_id=7))
                         elif pkt_type == MQTT_PUBACK:
                             pubacks.append(struct.unpack("!H", body[:2])[0])
@@ -1057,10 +1070,6 @@ class SignalTriggersTests(unittest.TestCase):
     def test_real_midi_udp_rtp_midi_and_serial_pty(self):
         self.assertEqual(midi_note_name(60), "C4")
         self.assertEqual(midi_note_name(69), "A4")
-        aseq = parse_aseqdump_line(" 20:0   Note on                 0, note 60, velocity 100")
-        self.assertIsNotNone(aseq)
-        self.assertEqual(aseq["note_name"], "C4")
-        self.assertEqual(aseq["channel"], 1)
 
         # RTP-MIDI (RFC 6295): V=2 (0x80), PT=97 (0x61), 10-byte RTP tail, cmd header len=3 (0x03), Note On ch2 note 64 vel 99.
         rtp_pkt = bytes([0x80, 0x61]) + b"\x00" * 10 + bytes([0x03]) + encode_midi_message("note_on", 2, 64, 99)
@@ -1300,6 +1309,265 @@ class SignalTriggersTests(unittest.TestCase):
         finally:
             stop.set()
             t_ws.join(timeout=2)
+
+    def test_sse_idle_stream_and_chunked_disconnect_reconnect(self):
+        # 1. Idle SSE stream stays on one TCP connection past connect_timeout
+        #    without SocketIO timeout poisoning.
+        idle_requests = 0
+
+        class IdleSseHandler(BaseHTTPRequestHandler):
+            def do_GET(self_h):
+                nonlocal idle_requests
+                idle_requests += 1
+                self_h.send_response(200)
+                self_h.send_header("Content-Type", "text/event-stream")
+                self_h.end_headers()
+                self_h.wfile.write(b"id: 1\ndata: first\n\n")
+                self_h.wfile.flush()
+                time.sleep(0.35)
+                try:
+                    self_h.wfile.write(b"id: 2\ndata: second\n\n")
+                    self_h.wfile.flush()
+                except OSError:
+                    pass
+
+            def log_message(self_h, _fmt, *_args):
+                return
+
+        idle_srv = ThreadingHTTPServer(("127.0.0.1", 0), IdleSseHandler)
+        t_idle_srv = threading.Thread(target=idle_srv.serve_forever, daemon=True)
+        t_idle_srv.start()
+        idle_events: list[dict] = []
+        idle_stop = threading.Event()
+
+        def on_idle(ev: dict) -> None:
+            idle_events.append(ev)
+            if len(idle_events) >= 2:
+                idle_stop.set()
+
+        t_idle = threading.Thread(
+            target=run_sse_subscriber,
+            kwargs={
+                "url": f"http://127.0.0.1:{idle_srv.server_address[1]}/idle",
+                "emit": on_idle,
+                "stop": idle_stop,
+                "connect_timeout": 0.15,
+            },
+            daemon=True,
+        )
+        t_idle.start()
+        try:
+            deadline = time.time() + 3.0
+            while len(idle_events) < 2 and time.time() < deadline:
+                time.sleep(0.02)
+            self.assertEqual([e["id"] for e in idle_events[:2]], ["1", "2"])
+            self.assertEqual(idle_requests, 1)
+        finally:
+            idle_stop.set()
+            t_idle.join(timeout=2)
+            idle_srv.shutdown()
+            idle_srv.server_close()
+
+        # 2. Chunked SSE abrupt disconnect raises http.client.IncompleteRead
+        #    and reconnects cleanly with Last-Event-ID.
+        seen_last_ids: list[str | None] = []
+        srv_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        srv_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        srv_sock.bind(("127.0.0.1", 0))
+        srv_sock.listen(4)
+        srv_sock.settimeout(0.25)
+        srv_port = srv_sock.getsockname()[1]
+        chunk_stop = threading.Event()
+
+        def chunked_server() -> None:
+            attempt = 0
+            try:
+                while not chunk_stop.is_set() and attempt < 2:
+                    try:
+                        conn, _ = srv_sock.accept()
+                    except socket.timeout:
+                        continue
+                    attempt += 1
+                    with conn:
+                        req_raw = conn.recv(4096).decode("iso-8859-1", "replace")
+                        last_id: str | None = None
+                        for line in req_raw.split("\r\n"):
+                            if line.lower().startswith("last-event-id:"):
+                                last_id = line.split(":", 1)[1].strip()
+                        seen_last_ids.append(last_id)
+                        headers = (
+                            b"HTTP/1.1 200 OK\r\n"
+                            b"Content-Type: text/event-stream\r\n"
+                            b"Transfer-Encoding: chunked\r\n\r\n"
+                        )
+                        if attempt == 1:
+                            body = b"retry: 200\nid: c1\ndata: before-drop\n\n"
+                            # Send a chunk followed by a truncated chunk header (no 0\r\n\r\n)
+                            # to trigger http.client.IncompleteRead on disconnect.
+                            conn.sendall(
+                                headers
+                                + f"{len(body):x}\r\n".encode("ascii")
+                                + body
+                                + b"\r\n10\r\npartial"
+                            )
+                        else:
+                            body = b"id: c2\ndata: after-reconnect\n\n"
+                            conn.sendall(
+                                headers
+                                + f"{len(body):x}\r\n".encode("ascii")
+                                + body
+                                + b"\r\n0\r\n\r\n"
+                            )
+            finally:
+                srv_sock.close()
+
+        t_csrv = threading.Thread(target=chunked_server, daemon=True)
+        t_csrv.start()
+        chunk_events: list[dict] = []
+        sub_stop = threading.Event()
+
+        def on_chunk(ev: dict) -> None:
+            chunk_events.append(ev)
+            if len(chunk_events) >= 2:
+                sub_stop.set()
+
+        t_csub = threading.Thread(
+            target=run_sse_subscriber,
+            kwargs={
+                "url": f"http://127.0.0.1:{srv_port}/chunked",
+                "emit": on_chunk,
+                "stop": sub_stop,
+            },
+            daemon=True,
+        )
+        t_csub.start()
+        try:
+            deadline = time.time() + 4.0
+            while len(chunk_events) < 2 and time.time() < deadline:
+                time.sleep(0.02)
+            self.assertEqual([e["id"] for e in chunk_events[:2]], ["c1", "c2"])
+            self.assertEqual(seen_last_ids[:2], [None, "c1"])
+        finally:
+            sub_stop.set()
+            chunk_stop.set()
+            t_csub.join(timeout=2)
+            t_csrv.join(timeout=2)
+
+        # 3. Graceful stop while blocked on an idle SSE stream exits cleanly
+        #    without AttributeError or cross-thread resp.close() races.
+        hang_release = threading.Event()
+        hang_connected = threading.Event()
+
+        class HangSseHandler(BaseHTTPRequestHandler):
+            def do_GET(self_h):
+                self_h.send_response(200)
+                self_h.send_header("Content-Type", "text/event-stream")
+                self_h.end_headers()
+                self_h.wfile.write(b": ready\n\n")
+                self_h.wfile.flush()
+                hang_connected.set()
+                hang_release.wait(timeout=3.0)
+
+            def log_message(self_h, _fmt, *_args):
+                return
+
+        hang_srv = ThreadingHTTPServer(("127.0.0.1", 0), HangSseHandler)
+        t_hsrv = threading.Thread(target=hang_srv.serve_forever, daemon=True)
+        t_hsrv.start()
+        hang_stop = threading.Event()
+        uncaught: list[BaseException] = []
+
+        def run_guarded_sse() -> None:
+            try:
+                run_sse_subscriber(
+                    url=f"http://127.0.0.1:{hang_srv.server_address[1]}/hang",
+                    emit=lambda _e: None,
+                    stop=hang_stop,
+                    connect_timeout=0.5,
+                )
+            except BaseException as err:  # noqa: BLE001
+                uncaught.append(err)
+
+        t_hsub = threading.Thread(target=run_guarded_sse, daemon=True)
+        t_hsub.start()
+        try:
+            self.assertTrue(hang_connected.wait(timeout=2.0))
+            time.sleep(0.05)
+            hang_stop.set()
+            t_hsub.join(timeout=2.0)
+            self.assertFalse(t_hsub.is_alive())
+            self.assertEqual(uncaught, [])
+        finally:
+            hang_stop.set()
+            hang_release.set()
+            t_hsub.join(timeout=2)
+            hang_srv.shutdown()
+            hang_srv.server_close()
+
+    def test_ipv6_loopback_listeners_and_emitters(self):
+        if not socket.has_ipv6:
+            self.skipTest("IPv6 not supported in this environment")
+        # Verify ::1 bind capability before running assertions.
+        try:
+            probe = socket.socket(socket.AF_INET6, socket.SOCK_STREAM)
+            try:
+                probe.bind(("::1", 0))
+            finally:
+                probe.close()
+        except OSError:
+            self.skipTest("IPv6 loopback ::1 unavailable")
+
+        # 1. PortKnockListener on ::1 (UDP)
+        knock_events: list[dict] = []
+        stop = threading.Event()
+        knock = PortKnockListener("::1", [0], knock_events.append, protocol="udp")
+        t_k = threading.Thread(target=knock.serve, args=(stop,), daemon=True)
+        t_k.start()
+        try:
+            send_udp(f"[::1]:{knock.bound_ports[0]}", b"knock6")
+            deadline = time.time() + 2.0
+            while not knock_events and time.time() < deadline:
+                time.sleep(0.02)
+            self.assertEqual(len(knock_events), 1)
+            self.assertEqual(knock_events[0]["peer"], "::1")
+        finally:
+            stop.set()
+            t_k.join(timeout=2)
+
+        # 2. WebSocketTriggerListener + send_ws on ::1
+        ws_events: list[dict] = []
+        ws_stop = threading.Event()
+        ws = WebSocketTriggerListener(("::1", 0), ws_events.append, auth_token="v6-tok")
+        t_ws = threading.Thread(target=ws.serve, args=(ws_stop,), daemon=True)
+        t_ws.start()
+        try:
+            send_ws(f"ws://[::1]:{ws.bound_addr[1]}/", b'{"v6":true}', token="v6-tok")
+            deadline = time.time() + 2.0
+            while not ws_events and time.time() < deadline:
+                time.sleep(0.02)
+            self.assertEqual(len(ws_events), 1)
+            self.assertEqual(ws_events[0]["data"]["v6"], True)
+            self.assertTrue(ws_events[0]["peer"].startswith("[::1]:"))
+        finally:
+            ws_stop.set()
+            t_ws.join(timeout=2)
+
+        # 3. MidiUdpTriggerListener + send_midi_udp on ::1
+        midi_events: list[dict] = []
+        midi_stop = threading.Event()
+        midi_l = MidiUdpTriggerListener(("::1", 0), midi_events.append, channel_filter=1)
+        t_m = threading.Thread(target=midi_l.serve, args=(midi_stop,), daemon=True)
+        t_m.start()
+        try:
+            send_midi_udp(f"[::1]:{midi_l.bound_addr[1]}", "note_on", 1, 60, 100)
+            deadline = time.time() + 2.0
+            while not midi_events and time.time() < deadline:
+                time.sleep(0.02)
+            self.assertEqual(len(midi_events), 1)
+            self.assertTrue(midi_events[0]["peer"].startswith("[::1]:"))
+        finally:
+            midi_stop.set()
+            t_m.join(timeout=2)
 
 
 if __name__ == "__main__":

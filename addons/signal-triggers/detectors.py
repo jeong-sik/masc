@@ -891,6 +891,18 @@ def mqtt_encode_connect(
     return bytes([MQTT_CONNECT << 4]) + mqtt_encode_remaining_length(len(body)) + body
 
 
+def _validate_mqtt_topic_filter(topic: str) -> None:
+    """Validate an MQTT 3.1.1 §4.7 topic filter."""
+    if not topic:
+        raise ValueError("MQTT SUBSCRIBE topic filter must not be empty")
+    parts = topic.split("/")
+    for i, part in enumerate(parts):
+        if "#" in part and (part != "#" or i != len(parts) - 1):
+            raise ValueError(f"Invalid MQTT '#' wildcard in topic filter: {topic!r}")
+        if "+" in part and part != "+":
+            raise ValueError(f"Invalid MQTT '+' wildcard in topic filter: {topic!r}")
+
+
 def mqtt_encode_subscribe(packet_id: int, topics: list[str], *, qos: int = 0) -> bytes:
     """Build an MQTT 3.1.1 SUBSCRIBE packet for one or more topic filters."""
     if not topics:
@@ -899,6 +911,7 @@ def mqtt_encode_subscribe(packet_id: int, topics: list[str], *, qos: int = 0) ->
         raise ValueError(f"Unsupported MQTT QoS: {qos}")
     body = bytearray(struct.pack("!H", packet_id & 0xFFFF))
     for topic in topics:
+        _validate_mqtt_topic_filter(topic)
         body.extend(_mqtt_str(topic))
         body.append(qos)
     return bytes([(MQTT_SUBSCRIBE << 4) | 0x02]) + mqtt_encode_remaining_length(len(body)) + bytes(body)
@@ -989,11 +1002,19 @@ def mqtt_topic_matches(pattern: str, topic: str) -> bool:
     """Match an MQTT topic against a subscription filter (`+` single-level, `#` multi-level)."""
     if not pattern or not topic:
         return False
+    # MQTT 3.1.1 §4.7.2: leading '#' or '+' wildcards must never match '$'-prefixed topics.
+    if topic.startswith("$") and (pattern.startswith("#") or pattern.startswith("+")):
+        return False
     p_parts = pattern.split("/")
     t_parts = topic.split("/")
     for i, part in enumerate(p_parts):
+        if "#" in part and (part != "#" or i != len(p_parts) - 1):
+            return False
+        if "+" in part and part != "+":
+            return False
+    for i, part in enumerate(p_parts):
         if part == "#":
-            return i == len(p_parts) - 1
+            return True
         if i >= len(t_parts):
             return False
         if part != "+" and part != t_parts[i]:
@@ -1275,28 +1296,6 @@ def decode_midi_bytes(raw: bytes) -> list[dict[str, Any]]:
     if rtp is not None:
         return rtp
     return _decode_raw_midi_stream(raw, delta_prefixed=False)
-
-
-def parse_aseqdump_line(line: str) -> dict[str, Any] | None:
-    """Parse one ALSA `aseqdump` line into a structured MIDI event dict."""
-    m = re.search(r"Note\s+(on|off)\s+(\d+),\s*note\s+(\d+),\s*velocity\s+(\d+)", line)
-    if m:
-        kind, ch, note, vel = m.group(1), int(m.group(2)) + 1, int(m.group(3)), int(m.group(4))
-        ev_type = "note_off" if (kind == "off" or vel == 0) else "note_on"
-        return {
-            "type": ev_type,
-            "channel": ch,
-            "note": note,
-            "note_name": midi_note_name(note) if 0 <= note <= 127 else str(note),
-            "velocity": vel,
-        }
-    m = re.search(r"Control change\s+(\d+),\s*controller\s+(\d+),\s*value\s+(\d+)", line)
-    if m:
-        return {"type": "control_change", "channel": int(m.group(1)) + 1, "controller": int(m.group(2)), "value": int(m.group(3))}
-    m = re.search(r"Program change\s+(\d+),\s*program\s+(\d+)", line)
-    if m:
-        return {"type": "program_change", "channel": int(m.group(1)) + 1, "program": int(m.group(2))}
-    return None
 
 
 # ── Wi-Fi SSID Parsers (macOS / Linux) ──────────────────────────────────

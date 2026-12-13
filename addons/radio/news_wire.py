@@ -6,6 +6,7 @@ import asyncio
 from dataclasses import dataclass
 from datetime import datetime
 from email.utils import parsedate_to_datetime
+from html.parser import HTMLParser
 import json
 import logging
 from pathlib import Path
@@ -93,10 +94,14 @@ def parse_feed(key: str, raw: bytes, now: float) -> list[dict]:
 
 
 async def fetch_feed(key: str) -> bytes:
+    return await _publisher_bytes(FEEDS[key].url)
+
+
+async def _publisher_bytes(url: str) -> bytes:
     import aiohttp
 
     async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10), trust_env=False) as client:
-        async with client.get(FEEDS[key].url, allow_redirects=False) as resp:
+        async with client.get(url, allow_redirects=False) as resp:
             if resp.status != 200:
                 raise ValueError("News publisher unavailable")
             raw = bytearray()
@@ -105,6 +110,127 @@ async def fetch_feed(key: str) -> bytes:
                     raise ValueError("News response too large")
                 raw.extend(part)
             return bytes(raw)
+
+
+class _ArticleHead(HTMLParser):
+    """Use only the publisher's explicit preview. Drop scripts, page copy and links."""
+
+    def __init__(self):
+        super().__init__()
+        self.phase = "before"
+        self.nested: list[str] = []
+        self.meta = {}
+
+    def handle_data(self, data):
+        if not self.nested and data.strip():
+            self.phase = "done"
+
+    def handle_endtag(self, tag):
+        if tag in ("head", "body", "html"):
+            self.phase = "done"
+        elif self.nested and tag == self.nested[-1]:
+            self.nested.pop()
+
+    def handle_startendtag(self, tag, attrs):
+        # A slash does not close non-void HTML elements such as <template/>.
+        self.handle_starttag(tag, attrs)
+
+    def handle_starttag(self, tag, attrs):
+        if self.phase == "done":
+            return
+        if self.phase == "before":
+            if tag == "head":
+                self.phase = "head"
+            elif tag != "html":
+                self.phase = "done"
+            return
+        # HTML permits an implicit end of the head. Never resume from a body
+        # or accept metadata inside an embedded template or script.
+        if tag not in ("title", "script", "style", "meta", "link", "base", "noscript", "template"):
+            self.phase = "done"
+        elif tag in ("title", "script", "style", "noscript", "template"):
+            self.nested.append(tag)
+        elif tag == "meta" and not self.nested:
+            fields = dict(attrs)
+            key = fields.get("property")
+            if key in ("og:title", "og:url", "og:description"):
+                value = " ".join((fields.get("content") or "").split())
+                if key in self.meta and self.meta[key] != value:
+                    raise ValueError("Ambiguous article metadata")
+                self.meta[key] = value
+
+
+def article_summary(raw: bytes, title: str, url: str) -> str:
+    head = _ArticleHead()
+    head.feed(raw.decode("utf-8-sig"))
+    head.close()
+    title = " ".join(title.split())
+    if head.meta.get("og:url") != url or plain(head.meta.get("og:title"), 140) != title:
+        raise ValueError("Article changed since intake")
+    summary = plain(head.meta.get("og:description"), 1200)
+    if summary == title or "<" in summary or ">" in summary:
+        raise ValueError("Missing plain publisher summary")
+    return summary
+
+
+async def read_summary(item: dict) -> str:
+    url = item["source"]["url"]
+    if not ARTICLE.fullmatch(url) or item["source"]["source_id"] not in FEEDS:
+        raise ValueError("No supported publisher for this article")
+    raw = await _publisher_bytes(url)
+    return await asyncio.to_thread(article_summary, raw, item["title"], url)
+
+
+class PublisherPreviews:
+    """The single MCP reader never waits for a news site. Share checks by edition."""
+
+    def __init__(self):
+        self.jobs: dict[str, tuple[float, asyncio.Task]] = {}
+        self.closed = False
+
+    @staticmethod
+    async def _fetch(item):
+        try:
+            return await read_summary(item)
+        except Exception as exc:
+            LOG.warning("Publisher summary unavailable (%s)", type(exc).__name__)
+            return None
+
+    def retire(self, now):
+        for key, (until, task) in list(self.jobs.items()):
+            if now >= until:
+                if not task.done():
+                    task.cancel()
+                del self.jobs[key]
+
+    def lookup(self, item: dict, now: float) -> tuple[bool, str | None]:
+        """Return (finished, summary). Failures are cached only until the next refresh."""
+        if self.closed:
+            return True, None
+        self.retire(now)
+        source = item["source"]
+        # Each channel keeps its own credit and deadline. Readers of the same
+        # published edition can share the publisher's page and summary.
+        key = identity(source["url"], source["published_at"], " ".join(item["title"].split()))
+        if key not in self.jobs:
+            # Match the worker's existing background lookup concurrency.
+            # A busy desk returns checking without accumulating more jobs.
+            if sum(not job.done() for _, job in self.jobs.values()) >= 4:
+                return False, None
+            until = min(source["expires_at"], now + REFRESH_SECONDS)
+            self.jobs[key] = until, asyncio.create_task(self._fetch(item))
+        task = self.jobs[key][1]
+        if task.cancelled():
+            return True, None
+        return (True, task.result()) if task.done() else (False, None)
+
+    async def close(self):
+        self.closed = True
+        jobs = [task for _, task in self.jobs.values()]
+        self.jobs.clear()
+        for task in jobs:
+            task.cancel()
+        await asyncio.gather(*jobs, return_exceptions=True)
 
 
 def sync_feeds(air, home) -> dict[str, tuple[str, ...]]:

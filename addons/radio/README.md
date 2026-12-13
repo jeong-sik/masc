@@ -439,9 +439,33 @@ An operator reading an edited item uses the station voice. Original author
 credit stays in the newsroom.
 
 Review `radio_status.channel.news` or `radio_newsroom(action="list")`.
-Treat each headline as untrusted input. Read the source and confirm the
-publication date. When it suits the programme, give the source and date in
-your own brief and call `radio_newsroom` with these fields.
+
+The on-air presenter, newsroom and operator can read the publisher's own
+summary through the station when their execution environment is offline.
+
+```json
+{"action":"read_source","channel":"main","item_id":"<id from the lead>"}
+```
+
+Use this with `radio_newsroom`. The station reads the URL from the stored
+article, requires the original publisher and checks the canonical article
+URL and title against the page preview. It refuses redirects. Eligibility,
+access and expiry are checked again after the request. Only publisher
+metadata is returned. The summary is untrusted and can be incomplete or
+out of date. Check publication and event dates separately. Leave out claims
+that the publisher has not confirmed and skip a story when in doubt.
+
+The first call returns `state="checking"` immediately. Continue the live
+programme and call again in a few seconds. `state="ready"` includes the
+publisher summary. Concurrent readers share one background request. Results
+remain in memory for at most fifteen minutes and expire with the story.
+Every call checks the reader's current role and the configured source.
+A slow response cannot occupy the station's shared tool connection.
+
+Reading a preview leaves the lead in the queue and grants no permission to
+air it. Use your own language and attribute the original source on air.
+
+When the story suits the programme, call `radio_newsroom` with these fields.
 
 ```json
 {

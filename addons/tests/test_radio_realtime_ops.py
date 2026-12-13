@@ -1141,6 +1141,195 @@ id = "lounge"''',
         self.assertNotIn("Do not read", str(item))
         return item
 
+    @staticmethod
+    def _article_head():
+        return (b"<html><head>"
+                b'<meta property="og:title" content="Concert update">'
+                b'<meta property="og:url" content="https://mediahub.seoul.go.kr/archives/42">'
+                b'<meta property="og:description" content="Piano &amp; strings on Saturday.">'
+                b"</head><body>Unrelated copy. <script>Do not forward.</script></body></html>")
+
+    async def _checked_article(self, name, args):
+        first = await self._keeper(name, "radio_newsroom", args)
+        if first["structuredContent"].get("state") == "checking":
+            await asyncio.gather(*(task for _, task in self.air.publisher_previews.jobs.values()))
+            return await self._keeper(name, "radio_newsroom", args)
+        return first
+
+    async def test_preview_shares_a_cross_post_but_keeps_channel_specific_credit(self):
+        from news_wire import refresh_news
+        (self.data_dir / "news-feeds.json").write_text(json.dumps(dict(
+            version=1, channels={"main": ["seoul"], "lounge": ["seoul-culture"]})))
+
+        async def feed(_):
+            return self._rss(self.clock() - 60)
+
+        await refresh_news(self.air, self.data_dir, feed)
+        release = asyncio.Event()
+
+        async def slow(_):
+            await release.wait()
+            return self._article_head()
+
+        rows = []
+        with patch("news_wire._publisher_bytes", side_effect=slow) as fetch:
+            try:
+                for channel in ("main", "lounge"):
+                    item, = self.store.list_newsroom_items(channel=channel)
+                    args = {"action": "read_source", "channel": channel, "item_id": item["id"]}
+                    row = await self._keeper("news-ed", "radio_newsroom", args)
+                    self.assertEqual(row["structuredContent"]["state"], "checking")
+                    rows.append((args, item))
+            finally:
+                release.set()
+                await asyncio.gather(*(task for _, task in self.air.publisher_previews.jobs.values()))
+            for args, item in rows:
+                row = await self._keeper("news-ed", "radio_newsroom", args)
+                result = row["structuredContent"]
+                self.assertEqual(result["state"], "ready")
+                self.assertEqual(result["source"], item["source"])
+                self.assertEqual(result["item_id"], item["id"])
+            self.assertNotEqual(rows[0][1]["source"]["publisher"], rows[1][1]["source"]["publisher"])
+            fetch.assert_awaited_once()
+
+    def test_preview_requires_more_than_a_whitespace_normalized_headline(self):
+        from news_wire import article_summary
+        page = self._article_head().replace(b"Piano &amp; strings on Saturday.", b"Concert update")
+        with self.assertRaises(ValueError):
+            article_summary(page, "Concert  update", "https://mediahub.seoul.go.kr/archives/42")
+
+    async def test_source_preview_is_a_read_only_publisher_summary(self):
+        item = await self._add_lead()
+        args = {"action": "read_source", "channel": "main", "item_id": item["id"]}
+        with patch("news_wire._publisher_bytes", return_value=self._article_head()) as fetch:
+            for name in ("host-a", "news-ed"):
+                result = await self._checked_article(name, args)
+                self.assertFalse(result.get("isError"), result)
+                details = result["structuredContent"]
+                self.assertTrue(details["untrusted_content"])
+                self.assertEqual(details["publisher_summary"], "Piano & strings on Saturday.")
+                self.assertNotIn("Unrelated copy", str(details))
+                self.assertIsNone(details["source"]["verified_at"])
+            self.assertEqual([c.args[0] for c in fetch.call_args_list], [item["source"]["url"]])
+        self.assertEqual(item, self.store.get_newsroom_item(item["id"]))
+        self.assertFalse(self.voice.calls)
+        self.assertFalse(self.store.queued_segments("main"))
+
+    async def test_source_preview_rejects_unknown_and_out_of_scope_requests_before_fetch(self):
+        item = await self._add_lead()
+        args = {"action": "read_source", "channel": "main", "item_id": item["id"]}
+        with patch("news_wire._publisher_bytes") as fetch:
+            for name, change in (("guest-c", {}), ("host-b", {}), ("news-ed", {"channel": "lounge"}),
+                                 ("news-ed", {"air_now": True}), ("news-ed", {"item_id": "missing"}),
+                                 ("host-a", {"url": item["source"]["url"]})):
+                result = await self._keeper(name, "radio_newsroom", {**args, **change})
+                self.assertTrue(result.get("isError"), result)
+            self.clock.advance(600)
+            self.assertTrue((await self._keeper("news-ed", "radio_newsroom", args)).get("isError"))
+            fetch.assert_not_called()
+
+    async def test_editor_checks_identity_and_current_source_before_returning_an_excerpt(self):
+        item = await self._add_lead()
+        args = {"action": "read_source", "item_id": item["id"]}
+        page = self._article_head()
+        for changed in (page.replace(b"/42", b"/43"), page.replace(b"Concert", b"Election"),
+                        page.replace(b"og:description", b"keywords"), page.replace(b"Piano", b"&lt;body&gt;")):
+            self.air.publisher_previews.retire(float("inf"))
+            with patch("news_wire._publisher_bytes", return_value=changed) as fetch:
+                result = await self._checked_article("news-cal", args)
+                fetch.assert_awaited_once()
+                self.assertTrue(result.get("isError"), result)
+                self.assertNotIn("Saturday", str(result))
+
+        async def withdraw(_):
+            (self.data_dir / "news-feeds.json").unlink()
+            return page
+
+        self.air.publisher_previews.retire(float("inf"))
+        with patch("news_wire._publisher_bytes", side_effect=withdraw) as fetch:
+            result = await self._checked_article("news-ed", args)
+            fetch.assert_awaited_once()
+            self.assertTrue(result.get("isError"))
+            self.assertNotIn("Saturday", str(result))
+
+    async def test_source_preview_rechecks_expiry_and_presenter_after_the_download(self):
+        item = await self._add_lead()
+        args = {"action": "read_source", "item_id": item["id"]}
+
+        async def change_presenter(_):
+            self._write_station(STATION_TOML.replace("host-a", "host-new"))
+            self.assertIn("host-new", self.config.station.hosts)
+            return self._article_head()
+
+        async def expire(_):
+            self.clock.advance(600)
+            return self._article_head()
+
+        for actor, effect in (("host-a", change_presenter), ("news-ed", expire)):
+            self.air.publisher_previews.retire(float("inf"))
+            with patch("news_wire._publisher_bytes", side_effect=effect) as fetch:
+                response = await self._checked_article(actor, args)
+                fetch.assert_awaited_once()
+                self.assertTrue(response.get("isError"), response)
+                self.assertNotIn("Saturday", str(response))
+
+    def test_publisher_metadata_stops_at_the_implicit_or_explicit_body(self):
+        from news_wire import article_summary
+        head, description = self._article_head().split(b'<meta property="og:description"')
+        for boundary in (b"<body>", b"<main>", b"</head><body><head>", b"<template>", b"body text"):
+            page = head + boundary + b'<meta property="og:description"' + description
+            with self.assertRaises(ValueError):
+                article_summary(page, "Concert update", "https://mediahub.seoul.go.kr/archives/42")
+
+    def test_publisher_metadata_requires_direct_head_children(self):
+        from news_wire import article_summary
+
+        page = self._article_head()
+        url = "https://mediahub.seoul.go.kr/archives/42"
+        head, description = page.split(b'<meta property="og:description"')
+        meta = b'<meta property="og:description"' + description.split(b">", 1)[0] + b"/>"
+        for prefix in (b"<template><template></template>", b"<template><noscript></template>",
+                       b"<template><noscript><template></template>", b"<template/>", b"<noscript/>"):
+            with self.subTest(prefix=prefix), self.assertRaises(ValueError):
+                article_summary(head + prefix + meta + b"</template></head>", "Concert update", url)
+        siblings = (b"<template><template></template>"
+                    b'<meta property="og:description" content="Embedded teaser"></template>'
+                    b"<title>Concert</title><script>var test = 1</script>")
+        self.assertEqual(article_summary(head + siblings + meta + b"</head>", "Concert update", url),
+                         "Piano & strings on Saturday.")
+
+    async def test_slow_publisher_cannot_stall_another_channels_panel_deadline(self):
+        item = await self._add_lead()
+        question = await self._keeper("host-b", "radio_speak", {
+            "channel": "lounge", "text": "Which instrument?", "consent": True, "ask_guest": "guest-c",
+        })
+        self.clock.advance(self.config.station.panel_ask_timeout_seconds - 4)
+        entered = asyncio.Event()
+        pending = asyncio.Event()
+
+        async def slow(_):
+            entered.set()
+            await pending.wait()
+            return self._article_head()
+
+        args = {"action": "read_source", "channel": "main", "item_id": item["id"]}
+        with patch("news_wire._publisher_bytes", side_effect=slow) as fetch:
+            try:
+                result = await asyncio.wait_for(self._keeper("news-ed", "radio_newsroom", args), 1)
+                self.assertEqual(result["structuredContent"]["state"], "checking")
+                await asyncio.wait_for(entered.wait(), 1)
+                again = await self._keeper("host-a", "radio_newsroom", args)
+                self.assertEqual(again["structuredContent"]["state"], "checking")
+                reply = await self._keeper("guest-c", "radio_panel_reply", {
+                    "ask_id": question["structuredContent"]["panel_ask"]["ask_id"],
+                    "decision": "accept", "consent": True, "text": "The piano.",
+                })
+                self.assertFalse(reply.get("isError"), reply)
+                fetch.assert_awaited_once()
+            finally:
+                await self.air.shutdown()
+            self.assertFalse(self.air.publisher_previews.jobs)
+
     def test_news_uses_original_date_and_strict_publisher_links(self):
         from news_wire import parse_feed
         now = self.clock()

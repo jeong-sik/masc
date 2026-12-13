@@ -2,6 +2,7 @@ import { canAccessAdmin, type AuthSession } from '../../core/auth'
 import { recordedToolOutcome, type RecordedToolOutcome } from '../../lib/recorded-tool-outcome'
 import { canAccessKeeperPrivateContent } from './keeper-access'
 import type { IdentityConnection } from './keeper-identity-connections'
+import { callScopes, receiptScopes, type ActivityScope } from './connector-timeline-scope'
 import { connectorTemplate } from './connector-results'
 import { ACTIVITY_DETAIL_LABELS, providerAliases, providers, type Receipt } from './external-activity'
 import type { KeeperRosterItem, KeeperToolCallEntry } from './types'
@@ -36,6 +37,7 @@ export interface TimelineCall {
   readonly outcome: RecordedToolOutcome
   readonly instant: Date | null
   readonly day: string
+  readonly scopes: readonly ActivityScope[]
   readonly search: string
 }
 
@@ -56,6 +58,7 @@ export interface TimelineReceipt {
   readonly outcome: RecordedToolOutcome
   readonly instant: Date
   readonly day: string
+  readonly scopes: readonly ActivityScope[]
   readonly search: string
 }
 
@@ -74,6 +77,7 @@ export function receiptRow(receipt: Receipt): TimelineReceipt {
     service === 'webhook' ? receipt.installation : receipt.tenantId, http === null ? '' : 'HTTP ' + http]
   return {
     id: 'receipt:' + receipt.id, receipt, flow: direction, instant, day: calendarDay(instant),
+    scopes: receiptScopes(receipt),
     connection: { providerId: service, providerLabel }, operation, search: normalize(search.join(' ')),
     outcome: state === 'unconfirmed' ? 'unsettled' : (state === 'not_sent' || state === 'rejected') ? 'failed' : 'succeeded',
   }
@@ -104,12 +108,14 @@ export function connectorCalls(source: TimelineSource, entries: readonly KeeperT
     const instant = entry.ts > 0 && Number.isFinite(time.getTime()) ? time : null
     const outcome = recordedToolOutcome(entry.disposition === undefined
       ? { wire_outcome: entry.wire_outcome } : { disposition: entry.disposition })
+    const scopes = callScopes(connection.providerId, entry)
     rows.push({
       flow: 'tool',
       id: JSON.stringify([source.name, entry.execution_id, entry.tool, entry.ts, index]),
       entry, source, connection, operation, outcome, instant,
       day: instant ? calendarDay(instant) : '',
-      search: normalize([entry.keeper, entry.tool, connection.providerLabel, operation].join(' ')),
+      scopes, search: normalize([entry.keeper, entry.tool, connection.providerLabel, operation,
+        ...scopes.map(s => s.label)].join(' ')),
     })
   })
   return rows
@@ -120,6 +126,8 @@ export interface TimelineFilters {
   readonly keepers?: readonly string[]
   readonly services?: readonly string[]
   readonly query?: string
+  readonly scopes?: readonly string[]
+  readonly hour?: number
   readonly from?: string
   readonly to?: string
   readonly tool?: string
@@ -138,11 +146,15 @@ export function timelineOptions<T extends TimelineRow>(rows: readonly T[], filte
   const keepers = new Set(filters.keepers)
   const services = new Set(filters.services)
   const singleService = services.size === 1 ? filters.services?.[0] : undefined
+  const selectedScopes = new Set(filters.scopes)
   const query = normalize(filters.query ?? '')
   const counts = new Map<string, number>()
   const latest = new Map<string, TimelineRow>()
   const tools = new Map<string, string>()
   const results: T[] = []
+  // The clock is a facet of the current selection. Keep its other hours
+  // visible while narrowing the list, including midnight (0).
+  const hours = Array<number>(24).fill(0)
   const directions: Record<Flow, number> = { in: 0, out: 0, tool: 0 }
   let total = 0
   for (const row of rows) {
@@ -152,11 +164,16 @@ export function timelineOptions<T extends TimelineRow>(rows: readonly T[], filte
     const matchesFlow = !filters.flow || row.flow === filters.flow
     if (singleService === provider && matchesFlow) tools.set(operationId, row.operation)
     if (keepers.size && (keeper === null || !keepers.has(keeper))) continue
+    if (selectedScopes.size && !row.scopes.some(scope => selectedScopes.has(scope.key))) continue
     if (filters.outcome && filters.outcome !== row.outcome) continue
     if (filters.from && row.day < filters.from) continue
     if (filters.to && (!row.day || row.day > filters.to)) continue
     if (query && !row.search.includes(query)) continue
     const matchesService = !services.size || services.has(provider)
+    const hour = row.instant?.getHours()
+    const matchesTool = !filters.tool || filters.tool === operationId
+    if (hour !== undefined && matchesService && matchesFlow && matchesTool) hours[hour] = hours[hour]! + 1
+    if (filters.hour !== undefined && hour !== filters.hour) continue
     if (matchesService) directions[row.flow]++
     if (!matchesFlow) continue
     counts.set(provider, (counts.get(provider) ?? 0) + 1)
@@ -164,7 +181,7 @@ export function timelineOptions<T extends TimelineRow>(rows: readonly T[], filte
     if (!previous || newestFirst(row, previous) < 0) latest.set(provider, row)
     total++
     if (!matchesService) continue
-    if (!filters.tool || filters.tool === operationId) results.push(row)
+    if (matchesTool) results.push(row)
   }
   const names = new Map<string, number>()
   for (const label of tools.values()) names.set(label, (names.get(label) ?? 0) + 1)
@@ -176,5 +193,5 @@ export function timelineOptions<T extends TimelineRow>(rows: readonly T[], filte
   // Place the services behind the most recent activity within thumb reach,
   // regardless of which Keeper's history completed first.
   const recent = new Map([...counts].sort(([a], [b]) => newestFirst(latest.get(a)!, latest.get(b)!)))
-  return { counts: recent, tools, total, results, directions }
+  return { counts: recent, tools, total, results, directions, hours }
 }

@@ -1,0 +1,62 @@
+import { isSecretJsonValue } from '../../components/primitives/structured-payload'
+import { isRecord } from '../../lib/type-guards'
+import type { Receipt } from './external-activity'
+import type { KeeperToolCallEntry } from './types'
+
+export const scopeGroups = {
+  tenant: '워크스페이스 · 서버',
+  project: '프로젝트',
+  installation: 'Webhook 설치',
+  task: 'Task',
+} as const
+
+export interface ActivityScope {
+  readonly group: keyof typeof scopeGroups
+  readonly key: string
+  readonly label: string
+  readonly service?: string
+}
+
+// A human-readable name isn't an identity. In particular T1, T10 and a
+// server on another provider called T1 must stay independent of fuzzy search.
+export function activityScope(group: ActivityScope['group'], label: string, service?: string): ActivityScope {
+  return { group, label, service, key: JSON.stringify([group, service, label]) }
+}
+
+export function receiptScopes(receipt: Receipt): ActivityScope[] {
+  if (receipt.service === 'webhook') return [activityScope('installation', receipt.installation)]
+  return receipt.tenantId ? [activityScope('tenant', receipt.tenantId, receipt.service)] : []
+}
+
+// Project coordinates are structured tool arguments. Never index a query,
+// an arbitrary input/output string, an auth field or a partial log preview.
+function coordinate(raw: unknown): string | null {
+  return typeof raw === 'string' && /^[\p{L}\p{N}_.-]+$/u.test(raw) && raw !== '.' && raw !== '..'
+    && !isSecretJsonValue(raw) ? raw : null
+}
+
+export function callScopes(provider: string, entry: KeeperToolCallEntry): ActivityScope[] {
+  const scopes: ActivityScope[] = []
+  const args = entry.input
+  if (isRecord(args)) {
+    const project = (org: unknown, name: unknown) => {
+      const owner = coordinate(org)
+      const repo = coordinate(name)
+      if (owner && repo) scopes.push(activityScope('project', owner + '/' + repo, provider))
+    }
+    switch (provider) {
+      case 'github': project(args.owner, args.repo); break
+      case 'sentry': project(args.organizationSlug, args.projectSlug); break
+      case 'atlassian': project(args.cloudId, args.projectKey); break
+      case 'slack':
+      case 'discord': {
+        const id = coordinate(provider === 'slack' ? args.team_id : args.guild_id)
+        if (id) scopes.push(activityScope('tenant', id, provider))
+        break
+      }
+    }
+  }
+  const task = coordinate(entry.task_id)
+  if (task) scopes.push(activityScope('task', task))
+  return scopes
+}

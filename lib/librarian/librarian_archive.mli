@@ -63,7 +63,7 @@ type cold_row =
   | Detail of Librarian_memory_change.t
   | Folded of folded
   | Coverage of coverage
-  | Id_counts of Memory_id_clset.t
+  | Id_counts of Memory_id_clset.row
       (** A header or one id's row of the per-id counters compaction keeps;
           the reader joins them. *)
   | Opaque of damage

@@ -116,6 +116,7 @@ type retained =
   { opaque : Opaque_rows.t
   ; conflicts : Change.t list
   ; counts_match : bool
+  ; invalid_metadata : bool
   ; since : int option
   ; detached : bool
   ; live_only : Change.t list
@@ -171,7 +172,7 @@ type cold_row =
   | Detail of Change.t
   | Folded of folded
   | Coverage of coverage
-  | Id_counts of Memory_id_clset.t
+  | Id_counts of Memory_id_clset.row
   | Opaque of damage
   | Invalid
 
@@ -193,18 +194,12 @@ let decode_coverage cut = function
      | _ -> Invalid)
   | _ -> Invalid
 
-let cold_row raw =
-  match Yojson.Safe.from_string raw with
-  | exception Yojson.Json_error _ -> Invalid
+let non_counter = function
   | `List [`String "librarian.coverage.v2"; `Int since; `Int rows; `String digest; base]
     when since >= 0 && rows >= 0 -> decode_coverage (Some { since; witness_count = rows; digest }) base
   | `List (`String "librarian.coverage.v1" :: _) as base -> decode_coverage None base
   | `List (`String "librarian.folded.v1" :: _) as json ->
     (match folded_of_json json with Some f -> Folded f | None -> Invalid)
-  | `List (`String ("librarian.id_counts.v1" | "librarian.id_count.v1") :: _) as json ->
-    (match Memory_id_clset.row_of_json json with
-     | Some (Header counts | Id_row counts) -> Id_counts counts
-     | None -> Invalid)
   | `List [`String "librarian.unreadable.v1"; `String origin; `Int offset;
            `Int after_seq; `String bytes] as marker
     when offset >= 0 && after_seq >= 0 ->
@@ -216,6 +211,21 @@ let cold_row raw =
   | `Assoc fields as json when List.mem_assoc "seq" fields ->
     (match Change.of_json json with Ok c -> Detail c | Error _ -> Invalid)
   | json -> (match left_of_json json with Ok left -> Left left | Error _ -> Invalid)
+
+(* An invalid counter must not become an ordinary opaque row: the
+   surviving rows could then be sealed as a consistent set. *)
+let decode_cold raw =
+  match Yojson.Safe.from_string raw with
+  | exception Yojson.Json_error _ -> Ok Invalid
+  | `List (`String tag :: _) as json
+    when String.starts_with ~prefix:"librarian.id_counts." tag
+         || String.starts_with ~prefix:"librarian.id_count." tag ->
+    (match Memory_id_clset.row_of_json json with
+     | Some counts -> Ok (Id_counts counts)
+     | None -> Error `Malformed_counter)
+  | json -> Ok (non_counter json)
+
+let cold_row raw = Result.value (decode_cold raw) ~default:Invalid
 
 let record_left seen (entry : left) =
   { gone = By_id.add (Types.memory_id entry.fact) (seen.removals, entry) seen.gone
@@ -257,6 +267,11 @@ let count_change counts (c : Change.t) =
    retracted and added again leaves no row and its counts would vanish.
    The per-id counters are carried beside the rows. History folded before
    they existed seeds them from its rows and marks them a lower bound. *)
+let seed_counts rows =
+  Memory_id_clset.seed_from_removals Memory_id_clset.empty
+    (List.map (fun (e : left) -> Types.memory_id e.fact, clset_removal_kind e.removal, e.at) rows)
+;;
+
 let id_counts_through (history : history) old =
   let base =
     match history.id_counts with
@@ -271,9 +286,7 @@ let id_counts_through (history : history) old =
       (match history.folded, history.unsequenced with
        | None, [] -> Memory_id_clset.empty
        | Some (_ : folded), ([] | _ :: _) | None, _ :: _ ->
-         Memory_id_clset.seed_from_removals Memory_id_clset.empty
-           (List.map (fun (e : left) -> Types.memory_id e.fact, clset_removal_kind e.removal, e.at)
-              history.unsequenced))
+         seed_counts history.unsequenced)
   in
   List.fold_left count_change base old
 ;;
@@ -368,7 +381,8 @@ let compact_details (history : history) =
   let damage =
     not (Opaque_rows.is_empty retained.opaque && List.is_empty retained.conflicts)
   in
-  if retained.detached then Error "checkpoint would overwrite a different Memory journal"
+  if retained.invalid_metadata then Error "checkpoint would erase inconsistent Memory counters or coverage"
+  else if retained.detached then Error "checkpoint would overwrite a different Memory journal"
   else if not (Laws.may_fold sequence (frontier history history.folded)
             (frontier history folded) old retained.counts_match damage)
   then Error "checkpoint would hide a gap in Memory history"
@@ -387,10 +401,14 @@ let compact_details (history : history) =
                       retained = { retained with witnessed } }
 ;;
 
-let coverage_of_history (history : history) =
-  let unsequenced_time = List.fold_left (fun range (e : left) ->
+let removal_times rows =
+  List.fold_left (fun range (e : left) ->
       Some (match range with None -> e.at, e.at | Some (lo, hi) -> min lo e.at, max hi e.at))
-      None history.unsequenced in
+      None rows
+;;
+
+let coverage_of_history (history : history) =
+  let unsequenced_time = removal_times history.unsequenced in
   let conflict_seqs = List.fold_left (fun seqs (c : Change.t) -> Seqs.add c.seq seqs)
       Seqs.empty history.retained.conflicts in
   let last_seq = Option.fold ~none:0 ~some:(fun f -> f.through_seq) history.folded in
@@ -498,6 +516,81 @@ let add_change events (c : Change.t) =
     | Some copies -> Some (c :: copies)) events
 ;;
 
+(* Replay only through the counter frontier. Imported removals can
+   predate this file, but the seed never contributes an insertion. *)
+let replay_counts ~fresh ~cut prefix = function
+  | None -> Ok None
+  | Some (counts : Memory_id_clset.t) ->
+    let module C = Memory_id_clset in
+    if counts.through_seq = 0 then
+      (* A legacy seed can already include the final exit of the fold.
+         Union with the live prefix instead of adding that exit twice. *)
+      Ok (Some (C.join counts (List.fold_left count_change C.empty prefix)))
+    else
+      let before, after =
+        List.partition (fun (c : Change.t) -> c.seq <= counts.through_seq) prefix in
+      let replay = List.fold_left count_change C.empty before in
+      let agrees =
+        match Laws.Replay.compare fresh (Option.is_some cut) counts.lower_bound with
+        | Exact -> C.equal counts replay
+        | At_most ->
+          let ceiling = C.mark_lower_bound replay in
+          C.equal (C.join counts ceiling) ceiling
+        | Inserts_only ->
+          By_id.for_all (fun id (c : C.counter) ->
+            c.inserted <= (C.find replay id).inserted) counts.by_id
+      in
+      (* A partial legacy map can omit facts still present in live.
+         Preserve the replayed lower bound before replacing that file. *)
+      if agrees then
+        Ok (Some (List.fold_left count_change (C.join counts replay) after))
+      else Error ()
+;;
+
+(* The old header never bound its rows cryptographically. Reject
+   contradictions that can still be checked against independent evidence.
+   A repeated withdrawal can predate an earlier one on a wall clock. *)
+let exits_match (boundary : folded) counts exits =
+  let in_range at = boundary.min_at <= at && at <= boundary.max_at in
+  let rec check seen = function
+    | [] -> true
+    | (e : left) :: rest ->
+      let id = Types.memory_id e.fact in
+      let c = Memory_id_clset.find counts id in
+      let backed =
+        match clset_removal_kind e.removal with
+        | Other_removal -> c.removed_otherwise > 0
+        | Retraction ->
+          (match c.last_retracted_at with
+           | Some last ->
+             in_range last && (if c.retracted = 1 then Float.equal last e.at
+                               else c.retracted > 1 && last >= e.at)
+           | None -> false)
+      in
+      e.line_at >= 0 && in_range e.at && backed && not (By_id.mem id seen)
+      && check (By_id.add id () seen) rest
+  in
+  check By_id.empty exits
+;;
+
+let checkpoint_joins versions live =
+  (* The archive may already include a later copy of live. Otherwise
+     the replacing checkpoint advances seq but preserves revision. *)
+  match By_seq.max_binding_opt versions, List.rev live with
+  | Some (seq, [last]), (first : Change.t) :: _ ->
+    let previous = first.seq - 1 in
+    let same_revision =
+      match By_seq.find_opt previous versions with
+      | Some [before] -> before.Change.revision = first.revision
+      | Some _ -> false
+      | None -> seq >= first.seq
+    in
+    same_revision
+    && (seq = previous
+        || List.exists (fun (c : Change.t) -> c.seq = seq && Change.same_event c last) live)
+  | Some _, _ | None, _ -> false
+;;
+
 let scan_unlocked path =
   let open Result.Syntax in
   (* A checkpoint publishes the archive first. Capturing live before cold
@@ -534,29 +627,33 @@ let scan_unlocked path =
           count + 1, Generation.next span Damage, None)
   in
   let cold = Log_store.archive_path_of_log_path path in
-  let id_counts = ref None in
-  let footer = ref None in
+  let counters = ref (Some Memory_id_clset.start) in
+  let footer = ref None and repeated_footer = ref false in
   let* old, versions, opaque, complete_end, after_seq, folded =
     Private_jsonl_scan.fold_decoded cold ~rows_per_read:128
-      ~decode:(fun ~at raw -> at, raw, cold_row raw)
+      ~decode:(fun ~at raw -> at, raw, decode_cold raw)
       ~init:([], By_seq.empty, Opaque_rows.empty, 0, 0, None)
       ~f:(fun (old, versions, opaque, _, after_seq, folded) (at, raw, row) ->
         let next = at + String.length raw + 1 in
+        let row = match row with
+          | Error `Malformed_counter -> counters := None; Invalid
+          | Ok value -> value
+        in
         match row with
         | Invalid -> old, versions, remember_raw ~origin:Cold_archive ~at ~after_seq raw opaque, next, after_seq, folded
         | Opaque marker -> old, versions, Opaque_rows.add marker opaque, next, after_seq, folded
         | Detail c -> old, add_change versions c, opaque, next, max after_seq c.seq, folded
         | Left left -> left :: old, versions, opaque, next, after_seq, folded
         | Folded boundary -> old, versions, opaque, next, after_seq, add_folded folded boundary
-        | Id_counts counts ->
-          id_counts := Some (Option.fold ~none:counts ~some:(Memory_id_clset.join counts) !id_counts);
+        | Id_counts row ->
+          counters := Option.map (fun c -> Memory_id_clset.accept c row) !counters;
           old, versions, opaque, next, after_seq, folded
         | Coverage ({ folded_detail; _ } as summary) ->
+          if Option.is_some !footer then repeated_footer := true;
           footer := Some (summary, next);
           let folded = Option.fold ~none:folded ~some:(add_folded folded) folded_detail in
           old, versions, opaque, next, after_seq, folded)
   in
-  let id_counts = !id_counts in
   (* A fragment in the atomically published archive is evidence of damage.
      Keep its exact bytes opaque even when those bytes alone parse as JSON. *)
   let* opaque =
@@ -635,13 +732,23 @@ let scan_unlocked path =
      removal occurrence. Repeated changes to a fact at other times survive. *)
   let known = Hashtbl.create 16 in
   List.iter (fun (c : Change.t) ->
-    List.iter (fun (fact, removal) -> Hashtbl.replace known (Types.memory_id fact, removal, c.at) ())
+    List.iter (fun (fact, removal) -> Hashtbl.replace known (fact, removal, c.at) ())
       c.removed) changes;
   let not_copied (e : left) =
-    not (Hashtbl.mem known (Types.memory_id e.fact, e.removal, e.at))
+    Laws.Replay.keep (Option.is_some folded) (Option.is_some !footer)
+      (Hashtbl.mem known (e.fact, e.removal, e.at))
   in
   let unsequenced = List.rev old |> List.filter not_copied in
+  let id_counts, legacy, invalid_metadata =
+    match !counters with
+    | None -> None, None, true
+    | Some scan ->
+      (match Memory_id_clset.finish scan ~seed:(fun () -> seed_counts unsequenced) with
+       | Ok counts -> counts, Memory_id_clset.legacy_frontier scan, !repeated_footer
+       | Error () -> None, None, true)
+  in
   let exact_prefix =
+    not invalid_metadata &&
     match id_counts with
     | Some counts -> Memory_id_clset.has_exact_coverage counts ~through_seq:(through_seq folded)
     | None -> Option.is_none folded && List.is_empty unsequenced
@@ -662,13 +769,34 @@ let scan_unlocked path =
       Some (first.seq - 1)
     | None, _ -> if !origin_known && exact_prefix then None else Some 0
   in
-  let witnessed, counts_match =
+  let contradictory =
+    match cut, legacy, folded, id_counts, !footer with
+    | None, Some n, Some boundary, Some counts, Some (coverage, _)
+      when !checkpoint_first && n = boundary.through_seq && n > 0 ->
+      coverage.folded_detail <> folded
+      || coverage.unsequenced_time <> removal_times unsequenced
+      || not (exits_match boundary counts unsequenced && checkpoint_joins cold_versions live)
+    | _ -> false
+  in
+  let invalid_metadata = invalid_metadata || contradictory in
+  let witnessed, invalid_metadata =
     match cut with
-    | None -> [], counts_match
+    | None ->
+      (* A completed v1 fold no longer has a live prefix to replay. Its
+         unsealed ID counts remain partial. Carry its explicit exits into
+         the next witness footer without claiming an unbroken history. *)
+      let boundary = through_seq folded in
+      let completed = !checkpoint_first && !origin_known && not !broken_origin in
+      let intact = Option.is_some legacy && not invalid_metadata && counts_match
+        && unreadable = 0
+        && Option.fold ~none:false ~some:(fun (coverage, _) ->
+             Option.is_some folded && coverage.folded_detail = folded) !footer
+        && Laws.covers sequence boundary generation.tip changes in
+      Laws.LegacyFold.exits completed intact legacy boundary unsequenced, invalid_metadata
     | Some { since; witness_count = rows; digest } ->
       let stated = Laws.witnessed false (Some rows) old in
       let valid = List.length stated = rows && String.equal digest (witness_digest since stated) in
-      List.filter not_copied stated, counts_match && valid
+      (if valid then List.filter not_copied stated else []), invalid_metadata || not valid
   in
   (* An undecodable final line invalidates [last] for ledger matching.
      Its presence does not erase the last known sequence of this start. *)
@@ -678,7 +806,8 @@ let scan_unlocked path =
     if generation.first = 0 && generation.tip = 0 then None else Some generation.tip
   in
   let retained =
-    { opaque; conflicts; counts_match; since; witnessed; detached = false
+    { opaque; conflicts; counts_match = counts_match && not invalid_metadata
+    ; invalid_metadata; since; witnessed; detached = false
     ; live_only = []; live_tip; live_unreadable = unreadable }
   in
   let history = { unsequenced; changes; unreadable; live_lines; folded; id_counts; retained } in
@@ -696,16 +825,24 @@ let scan_unlocked path =
      removal, even past the 2,000-row detail limit. Incompatible
      archives remain intact. The live journal still speaks for new
      exits but cannot certify the missing prefix. *)
-  let current, detached =
-    if not !started || !broken_origin then None, !broken_origin
+  let current, detached, witnessed, recovered =
+    if not !started || !broken_origin then None, !broken_origin, witnessed, history.id_counts
     else
       let rows = List.rev live in
       let boundary = through_seq folded in
       let prefix = List.take_while (fun (c : Change.t) -> c.seq <= boundary) rows in
       let implied = (left_of_history { history with unsequenced = []; changes = prefix } ~current:[]).left in
+      (* Recover a missing legacy cut only from a matching replay.
+         Imported withdrawals precede every removal from this file. *)
+      let candidate = Laws.Replay.previous !origin_known old implied in
+      let witnessed = Laws.Recovery.candidate true (Option.is_some cut) boundary witnessed candidate in
       let prior = if Option.is_some since then witnessed else unsequenced in
-      let matched = Laws.covers sequence 0 boundary prefix && prior = implied in
-      let detached = not (copies && matched) in
+      let recovery =
+        if copies && Laws.covers sequence 0 boundary prefix && prior = implied
+        then replay_counts ~fresh:!origin_known ~cut prefix history.id_counts
+        else Error ()
+      in
+      let detached = Result.is_error recovery in
       let inherited =
         if not detached then []
         else
@@ -719,7 +856,8 @@ let scan_unlocked path =
           (left_of_history { history with unsequenced = List.rev old; changes = older }
              ~current:[]).left
       in
-      Some (rows, Opaque_rows.cardinal live_opaque, inherited), detached
+      Some (rows, Opaque_rows.cardinal live_opaque, inherited), detached,
+      (if detached then [] else witnessed), Result.value ~default:history.id_counts recovery
   in
   (* A checkpoint can coexist with a newer archive during the two
      renames. Its future rows and counters must never be attributed to
@@ -730,7 +868,7 @@ let scan_unlocked path =
     | Some (seq, _) -> max folded_end seq
   in
   let counted = Option.fold ~none:0 ~some:(fun (c : Memory_id_clset.t) -> c.through_seq) id_counts in
-  let detached = detached || Laws.Counts.foreign live_tip archived_end folded_end counted in
+  let detached = detached || contradictory || Laws.Counts.foreign live_tip archived_end folded_end counted in
   let live_only, live_unreadable =
     if not detached then [], unreadable
     else
@@ -748,8 +886,18 @@ let scan_unlocked path =
         ([], Opaque_rows.cardinal opaque)
       |> fun (rows, damage) -> List.rev rows, damage
   in
-  let retained = { retained with detached; live_only; live_unreadable } in
-  Ok ({ history with retained }, last, current)
+  let current = Option.map (fun (rows, damage, inherited) ->
+    (* A clean sequence can be used once in each generation. The raw scan
+       retains both versions for recovery. Search counts a conflict only
+       when at least one generation disagrees with itself. [live_only]
+       contains only unambiguous sequences from the active generation. *)
+    let unreadable = List.fold_left (fun n (c : Change.t) ->
+      match By_seq.find_opt c.seq cold_versions, By_seq.find_opt c.seq versions with
+      | Some [_], Some (_ :: _ :: _) -> n - 1
+      | _ -> n) unreadable live_only in
+    rows, damage, { left = inherited; unreadable }) current in
+  let retained = { retained with detached; live_only; live_unreadable; witnessed } in
+  Ok ({ history with retained; id_counts = recovered }, last, current)
 ;;
 
 let history_unlocked path = Result.map (fun (history, _, _) -> history) (scan_unlocked path)
@@ -772,8 +920,8 @@ let read_projection ~ledger path ~current =
                    && Option.is_none history.retained.since && suffix_covered in
   let projection, suffix_covered =
     match ledger, current_rows with
-    | false, Some (_, _, inherited) when history.retained.detached ->
-      { history with unsequenced = inherited; changes = history.retained.live_only }, false
+    | false, Some (_, _, { left; unreadable }) when history.retained.detached ->
+      { history with unsequenced = left; changes = history.retained.live_only; unreadable }, false
     | false, None when history.retained.detached ->
       live_projection history, false
     | true, Some (rows, unreadable, _) ->

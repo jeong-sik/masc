@@ -37,8 +37,12 @@ let equal a b =
 ;;
 
 let find t id = Option.value ~default:zero (By_id.find_opt id t.by_id)
-let causal_length c = c.inserted + c.retracted + c.removed_otherwise
-let present c = Int.equal (causal_length c mod 2) 1
+let causal_length c =
+  let add x y = if y > Int.max_int - x then Int.max_int else x + y in
+  add c.inserted (add c.retracted c.removed_otherwise)
+;;
+
+let present c = (c.inserted lxor c.retracted lxor c.removed_otherwise) land 1 = 1
 
 let max_time a b =
   match a, b with
@@ -61,14 +65,21 @@ let join a b =
   }
 ;;
 
-let update t id f = { t with by_id = By_id.add id (f (find t id)) t.by_id }
+module Counters = Librarian_observation_laws.Counters
+
+let increment t id current value replace =
+  let next, lower_bound = Counters.increment Int.max_int value t.lower_bound in
+  { t with lower_bound; by_id = By_id.add id (replace current next) t.by_id }
+;;
 
 let count_removal ~at t (id, kind) =
-  update t id (fun c ->
-    match kind with
-    | Retraction ->
-      { c with retracted = c.retracted + 1; last_retracted_at = max_time c.last_retracted_at (Some at) }
-    | Other_removal -> { c with removed_otherwise = c.removed_otherwise + 1 })
+  let c = find t id in
+  match kind with
+  | Retraction ->
+    increment t id c c.retracted (fun c retracted ->
+      { c with retracted; last_retracted_at = max_time c.last_retracted_at (Some at) })
+  | Other_removal ->
+    increment t id c c.removed_otherwise (fun c removed_otherwise -> { c with removed_otherwise })
 ;;
 
 module Ids = Set.Make (String)
@@ -76,7 +87,9 @@ module Ids = Set.Make (String)
 let record_commit t ~seq ~at ~added ~removed =
   let t =
     Ids.fold
-      (fun id t -> update t id (fun c -> { c with inserted = c.inserted + 1 }))
+      (fun id t ->
+        let c = find t id in
+        increment t id c c.inserted (fun c inserted -> { c with inserted }))
       (Ids.of_list added)
       t
   in
@@ -92,28 +105,46 @@ let seed_from_removals t removals =
 let header_tag = "librarian.id_counts.v1"
 let row_tag = "librarian.id_count.v1"
 
-let header_json t = `List [ `String header_tag; `Int t.through_seq; `Bool t.lower_bound ]
+let sealed_tag = "librarian.id_counts.v2"
+let legacy_header t = `List [ `String header_tag; `Int t.through_seq; `Bool t.lower_bound ]
 
 let time_json = function
   | Some at -> `Float at
   | None -> `Null
 ;;
 
-let rows_json t =
-  By_id.bindings t.by_id
-  |> List.map (fun (id, c) ->
-    `List
-      [ `String row_tag
-      ; `String id
-      ; `Int c.inserted
-      ; `Int c.retracted
-      ; `Int c.removed_otherwise
-      ; time_json c.last_retracted_at
-      ])
+let row_json id c =
+  `List
+    [ `String row_tag
+    ; `String id
+    ; `Int c.inserted
+    ; `Int c.retracted
+    ; `Int c.removed_otherwise
+    ; time_json c.last_retracted_at
+    ]
+;;
+
+let rows_json t = By_id.bindings t.by_id |> List.map (fun (id, c) -> row_json id c)
+
+(* Hash the canonical map, including the exact frontier and lower-bound
+   bit. The physical count separately catches repeated identical rows. *)
+let digest t =
+  Agent_core_sha256.digesti_string (fun feed ->
+    let add json = feed (Yojson.Safe.to_string json); feed "\n" in
+    add (legacy_header t);
+    By_id.iter (fun id c -> add (row_json id c)) t.by_id)
+  |> Agent_core_sha256.to_hex
+;;
+
+let header_json t =
+  if t.through_seq = 0 && t.lower_bound then legacy_header t
+  else `List [ `String sealed_tag; `Int t.through_seq; `Bool t.lower_bound;
+               `Int (By_id.cardinal t.by_id); `String (digest t) ]
 ;;
 
 type row =
   | Header of t
+  | Checked_header of t * int * string
   | Id_row of t
 
 let time_of_json = function
@@ -124,6 +155,9 @@ let time_of_json = function
 ;;
 
 let row_of_json = function
+  | `List [ `String tag; `Int through_seq; `Bool lower_bound; `Int rows; `String digest ]
+    when String.equal tag sealed_tag && through_seq >= 0 && rows >= 0 ->
+    Some (Checked_header ({ empty with through_seq; lower_bound }, rows, digest))
   | `List [ `String tag; `Int through_seq; `Bool lower_bound ]
     when String.equal tag header_tag && through_seq >= 0 ->
     Some (Header { empty with through_seq; lower_bound })
@@ -146,4 +180,62 @@ let row_of_json = function
                }))
      | None -> None)
   | `List _ | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `Null | `String _ -> None
+;;
+
+type header = No_header | Old_header | Expected of int * string | Repeated
+
+type scan = { counts : t; header : header; rows : int }
+
+let start = { counts = empty; header = No_header; rows = 0 }
+
+let accept scan row =
+  let header counts h =
+    let header = match scan.header with
+      | No_header -> h
+      | Old_header | Expected _ | Repeated -> Repeated
+    in
+    { scan with counts = join scan.counts counts; header }
+  in
+  match row with
+  | Header counts -> header counts Old_header
+  | Checked_header (counts, n, hash) -> header counts (Expected (n, hash))
+  | Id_row counts -> { scan with counts = join scan.counts counts; rows = scan.rows + 1 }
+;;
+
+let legacy_frontier scan =
+  match scan.header with
+  | Old_header when not scan.counts.lower_bound -> Some scan.counts.through_seq
+  | No_header | Old_header | Expected _ | Repeated -> None
+;;
+
+let finish scan ~seed =
+  let module Recovery = Librarian_observation_laws.Recovery in
+  let keys = By_id.cardinal scan.counts.by_id in
+  let possible = By_id.for_all (fun _ c ->
+    Recovery.possible scan.counts.through_seq c.inserted) scan.counts.by_id in
+  let matches_seed () = equal (mark_lower_bound scan.counts) (seed ()) in
+  let stamp : Counters.header =
+    match scan.header with
+    | No_header -> Missing
+    | Old_header -> Legacy
+    | Expected (rows, hash) ->
+      Sealed (rows = scan.rows && String.equal hash (digest scan.counts))
+    | Repeated -> Duplicate
+  in
+  (* No commit could have contributed at frontier zero. Even a
+     completely missing block of rows has to agree with the sidecar. *)
+  let possible =
+    possible &&
+    match scan.header with
+    | No_header -> true
+    | Old_header | Expected _ | Repeated ->
+      scan.counts.through_seq > 0
+      || ((scan.rows = 0 || scan.counts.lower_bound) && matches_seed ())
+  in
+  let witnessed = scan.header = No_header && scan.rows > 0 && matches_seed () in
+  match Recovery.decide scan.rows keys possible stamp witnessed with
+  | Empty -> Ok None
+  | Reconstruct | Partial -> Ok (Some (mark_lower_bound scan.counts))
+  | Use -> Ok (Some scan.counts)
+  | Refuse -> Error ()
 ;;

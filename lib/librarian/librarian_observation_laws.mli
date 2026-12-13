@@ -156,3 +156,52 @@ module Generation :
 
   val contains : span -> int -> bool
  end
+
+module Counters :
+ sig
+  type header =
+  | Missing
+  | Legacy
+  | Sealed of bool
+  | Duplicate
+
+  type decision =
+  | Empty
+  | Use
+  | Partial
+  | Reconstruct
+  | Refuse
+
+  val decide : header -> bool -> bool -> decision
+
+  val increment : int -> int -> bool -> int * bool
+ end
+
+module Recovery :
+ sig
+  val possible : int -> int -> bool
+
+  val decide :
+    int -> int -> bool -> Counters.header -> bool -> Counters.decision
+
+  val candidate : bool -> bool -> int -> 'a1 list -> 'a1 list -> 'a1 list
+ end
+
+module Replay :
+ sig
+  val keep : bool -> bool -> bool -> bool
+
+  val previous : bool -> 'a1 list -> 'a1 list -> 'a1 list
+
+  type test =
+  | Exact
+  | At_most
+  | Inserts_only
+
+  val compare : bool -> bool -> bool -> test
+ end
+
+module LegacyFold :
+ sig
+  val exits : bool -> bool -> int option -> int -> 'a1 list -> 'a1 list
+ end

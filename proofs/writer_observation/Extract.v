@@ -31,4 +31,8 @@ Extraction "librarian_observation_laws.ml"
   Turn.working_state
   standalone
   Counts.foreign Counts.select
-  Generation.next Generation.contains.
+  Generation.next Generation.contains
+  Counters.decide Counters.increment
+  Recovery.possible Recovery.decide Recovery.candidate
+  Replay.keep Replay.previous Replay.compare
+  LegacyFold.exits.

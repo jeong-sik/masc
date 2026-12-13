@@ -499,3 +499,98 @@ module Generation =
   let contains s offset =
     (<=) s.first offset
  end
+
+module Counters =
+ struct
+  type header =
+  | Missing
+  | Legacy
+  | Sealed of bool
+  | Duplicate
+
+  type decision =
+  | Empty
+  | Use
+  | Partial
+  | Reconstruct
+  | Refuse
+
+  (** val decide : header -> bool -> bool -> decision **)
+
+  let decide stamp has_rows matches_seed =
+    match stamp with
+    | Missing ->
+      if has_rows then if matches_seed then Reconstruct else Refuse else Empty
+    | Legacy -> Partial
+    | Sealed matches -> if matches then Use else Refuse
+    | Duplicate -> Refuse
+
+  (** val increment : int -> int -> bool -> int * bool **)
+
+  let increment limit n partial =
+    if (<) n limit then ((Stdlib.Int.succ n), partial) else (limit, true)
+ end
+
+module Recovery =
+ struct
+  (** val possible : int -> int -> bool **)
+
+  let possible through inserted =
+    (<=) inserted through
+
+  (** val decide :
+      int -> int -> bool -> Counters.header -> bool -> Counters.decision **)
+
+  let decide rows keys possible_rows stamp seed =
+    if (&&) ((=) rows keys) possible_rows
+    then Counters.decide stamp ((<) 0 rows) seed
+    else Counters.Refuse
+
+  (** val candidate :
+      bool -> bool -> int -> 'a1 list -> 'a1 list -> 'a1 list **)
+
+  let candidate fresh cut boundary stated removed =
+    if (&&) ((&&) fresh (negb cut)) ((<) 0 boundary) then removed else stated
+ end
+
+module Replay =
+ struct
+  (** val keep : bool -> bool -> bool -> bool **)
+
+  let keep folded published copy =
+    (||) ((||) folded published) (negb copy)
+
+  (** val previous : bool -> 'a1 list -> 'a1 list -> 'a1 list **)
+
+  let previous fresh backwards implied =
+    if fresh
+    then Stdlib.List.rev backwards
+    else witnessed false (Some (Stdlib.List.length implied)) backwards
+
+  type test =
+  | Exact
+  | At_most
+  | Inserts_only
+
+  (** val compare : bool -> bool -> bool -> test **)
+
+  let compare fresh cut lower =
+    if (&&) fresh (negb cut)
+    then if lower then At_most else Exact
+    else Inserts_only
+ end
+
+module LegacyFold =
+ struct
+  (** val exits :
+      bool -> bool -> int option -> int -> 'a1 list -> 'a1 list **)
+
+  let exits completed intact declared boundary rows =
+    match declared with
+    | Some last ->
+      if (&&) ((&&) ((&&) completed intact) ((<) 0 boundary))
+           ((=) last boundary)
+      then rows
+      else []
+    | None -> []
+ end

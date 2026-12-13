@@ -1094,3 +1094,190 @@ Proof.
   - destruct e; cbn in *; [contradiction|apply IH|apply IH].
 Qed.
 End Generation.
+
+(** Rebuilding an old sidecar may start from witnessed removals. Rows
+    without a header never establish a count on their own. *)
+Module Counters.
+Inductive header := Missing | Legacy | Sealed (matches : bool) | Duplicate.
+Inductive decision := Empty | Use | Partial | Reconstruct | Refuse.
+
+Definition decide stamp (has_rows matches_seed : bool) :=
+  match stamp with
+  | Missing =>
+    if has_rows then if matches_seed then Reconstruct else Refuse else Empty
+  | Legacy => Partial
+  | Sealed true => Use
+  | Sealed false | Duplicate => Refuse
+  end.
+
+Theorem verified_only stamp rows seed :
+  decide stamp rows seed = Use <-> stamp = Sealed true.
+Proof.
+  destruct stamp as [| |[|]|], rows, seed; cbn; intuition congruence.
+Qed.
+Theorem orphan_without_seed : decide Missing true false = Refuse.
+Proof. reflexivity. Qed.
+Theorem no_unwitnessed_rebuild stamp rows seed :
+  decide stamp rows seed = Reconstruct <->
+  stamp = Missing /\ rows = true /\ seed = true.
+Proof. destruct stamp as [| |[|]|], rows, seed; cbn; intuition congruence. Qed.
+Theorem broken_header rows seed :
+  decide (Sealed false) rows seed = Refuse /\ decide Duplicate rows seed = Refuse.
+Proof. split; reflexivity. Qed.
+
+(** Increment one field of a monotone counter. A saturated value is a
+    lower bound. Never compute a successor at the representable limit. *)
+Definition increment limit n partial :=
+  if n <? limit then (S n, partial) else (limit, true).
+
+Theorem value limit n partial :
+  fst (increment limit n partial) = Nat.min limit (S n).
+Proof. unfold increment. destruct (n <? limit) eqn:E; cbn;
+  [apply Nat.ltb_lt in E | apply Nat.ltb_ge in E]; lia. Qed.
+Theorem remains_partial limit n : snd (increment limit n true) = true.
+Proof. unfold increment. destruct (n <? limit); reflexivity. Qed.
+Theorem exact_iff limit n partial :
+  snd (increment limit n partial) = false <-> n < limit /\ partial = false.
+Proof.
+  unfold increment. destruct (n <? limit) eqn:E; cbn;
+    [apply Nat.ltb_lt in E | apply Nat.ltb_ge in E]; intuition lia.
+Qed.
+Theorem saturates limit partial : increment limit limit partial = (limit, true).
+Proof. unfold increment. now rewrite Nat.ltb_irrefl. Qed.
+End Counters.
+
+(** Only one row per id can be a snapshot. Even a legacy lower
+    bound cannot count more insertions than the commits it covers.
+    Removal counts may also contain exits inherited at sequence zero. *)
+Module Recovery.
+Definition possible (through inserted : nat) := inserted <=? through.
+
+Definition decide rows keys possible_rows stamp seed :=
+  if (rows =? keys) && possible_rows
+  then Counters.decide stamp (0 <? rows) seed
+  else Counters.Refuse.
+
+Theorem accepted rows keys possible_rows stamp seed :
+  decide rows keys possible_rows stamp seed <> Counters.Refuse ->
+  rows = keys /\ possible_rows = true.
+Proof.
+  unfold decide. destruct (_ && _) eqn:E; [|contradiction].
+  apply andb_true_iff in E. now rewrite Nat.eqb_eq in E.
+Qed.
+
+Theorem headerless rows keys valid seed :
+  0 < rows ->
+  decide rows keys valid Counters.Missing seed = Counters.Reconstruct
+    <-> rows = keys /\ valid = true /\ seed = true.
+Proof.
+  intros H. apply Nat.ltb_lt in H. unfold decide. rewrite H.
+  destruct (rows =? keys) eqn:E; [apply Nat.eqb_eq in E|apply Nat.eqb_neq in E];
+    destruct valid, seed; cbn; intuition congruence.
+Qed.
+
+Theorem inserted_at_most_once through prior (seen : bool) :
+  possible through prior = true ->
+  possible (S through) (if seen then S prior else prior) = true.
+Proof. unfold possible. rewrite !Nat.leb_le. destruct seen; lia. Qed.
+
+(** Only a fresh journal still holding the whole prefix can replay
+    a legacy fold without a witness footer. The caller checks that
+    the candidate is identical to the replay before publication. *)
+Definition candidate {A : Type} (fresh cut : bool) boundary
+  (stated removed : list A) :=
+  if fresh && negb cut && (0 <? boundary) then removed else stated.
+
+Theorem retry {A} boundary (prior removed : list A) :
+  0 < boundary ->
+  candidate true false boundary prior removed = removed /\
+  candidate true true boundary removed prior = removed.
+Proof. intro H. apply Nat.ltb_lt in H. unfold candidate. rewrite H. auto. Qed.
+
+Theorem inherited {A} boundary cut (prior removed : list A) :
+  candidate false cut boundary prior removed = prior /\
+  candidate true cut 0 prior removed = prior.
+Proof. destruct cut; split; reflexivity. Qed.
+End Recovery.
+
+(** An interrupted publication may leave both representations.
+    A fold or a coverage footer separates old withdrawals from details.
+    Only the earlier bare sidecar may duplicate a detailed record. *)
+Module Replay.
+Definition keep (folded published copy : bool) :=
+  folded || published || negb copy.
+
+Theorem discard_only_bare folded published copy :
+  keep folded published copy = false <->
+  folded = false /\ published = false /\ copy = true.
+Proof. destruct folded, published, copy; cbn; intuition congruence. Qed.
+
+(** [backwards] has the same order as the decoder. An imported
+    snapshot may also hold withdrawals from a previous generation. *)
+Definition previous {A} (fresh : bool) (backwards implied : list A) :=
+  if fresh then rev backwards
+  else witnessed false (Some (length implied)) backwards.
+
+Theorem inherited {A} (old live : list A) :
+  previous false (rev (old ++ live)) live = live.
+Proof. apply discard_old_exits. Qed.
+Theorem fresh_all {A} (old live : list A) :
+  previous true (rev old) live = old.
+Proof. cbn. apply rev_involutive. Qed.
+
+Inductive test := Exact | At_most | Inserts_only.
+Definition compare (fresh cut lower : bool) :=
+  if fresh && negb cut then if lower then At_most else Exact
+  else Inserts_only.
+
+Theorem limit_removals fresh cut lower :
+  compare fresh cut lower <> Inserts_only <-> fresh = true /\ cut = false.
+Proof. destruct fresh, cut, lower; cbn; intuition congruence. Qed.
+
+Theorem exact_or_partial lower :
+  compare true false lower = if lower then At_most else Exact.
+Proof. reflexivity. Qed.
+End Replay.
+
+(** A completed v1 checkpoint has already replaced the original
+    journal. Its unsealed counts are still lower bounds. Preserve only
+    the explicit withdrawals backed by an intact, uncut, same-frontier
+    fold. Never promote a seeded import to complete history. *)
+Module LegacyFold.
+Definition exits {A : Type} (completed intact : bool)
+    (declared : option nat) (boundary : nat) (rows : list A) :=
+  match declared with
+  | Some last =>
+    if completed && intact && (0 <? boundary) && (last =? boundary)
+    then rows else []
+  | None => []
+  end.
+
+Theorem retained {A} completed intact declared boundary (rows : list A) :
+  exits completed intact declared boundary rows <> [] ->
+  completed = true /\ intact = true /\ 0 < boundary /\ declared = Some boundary.
+Proof.
+  destruct declared as [n|]; unfold exits; [|contradiction].
+  destruct (_ && _) eqn:E; [|contradiction].
+  rewrite !andb_true_iff, Nat.ltb_lt, Nat.eqb_eq in E.
+  destruct E as [[[C H] B] N]. subst. auto.
+Qed.
+
+Theorem complete_publication {A} n (rows : list A) :
+  0 < n -> exits true true (Some n) n rows = rows.
+Proof.
+  intro H. apply Nat.ltb_lt in H. unfold exits. now rewrite H, Nat.eqb_refl.
+Qed.
+
+Theorem never_inherit {A} completed intact boundary (rows : list A) :
+  exits completed intact None boundary rows = [].
+Proof. reflexivity. Qed.
+
+Theorem republish {A} n (rows : list A) :
+  0 < n ->
+  let kept := exits true true (Some n) n rows in
+  witnessed false (Some (length kept)) (rev rows) = rows.
+Proof.
+  intro H. rewrite complete_publication by exact H.
+  apply (discard_old_exits [] rows).
+Qed.
+End LegacyFold.

@@ -250,10 +250,11 @@ let read ~range ~max_bytes path =
       if observed.in_live && Option.is_none !first_live_seq then first_live_seq := Some seq;
       if observed.in_archive && Option.is_none !first_archive_seq then first_archive_seq := Some seq;
       let c = observed.change in
-      List.iter (fun (fact, removal) -> Hashtbl.replace cold_events (Types.memory_id fact, removal, c.Change.at) ()) c.removed;
+      List.iter (fun (fact, removal) -> Hashtbl.replace cold_events (fact, removal, c.Change.at) ()) c.removed;
       c :: changes, conflicting, new_conflicting) !versions ([], 0, 0) in
   let unsequenced = List.rev !old |> List.filter (fun (e : Archive.left) ->
-    not (Hashtbl.mem cold_events (Types.memory_id e.fact, e.removal, e.at))) in
+    Librarian_observation_laws.Replay.keep (Option.is_some !folded) (Option.is_some !coverage)
+      (Hashtbl.mem cold_events (e.fact, e.removal, e.at))) in
   let cold_limited = is_cut cold.cut in
   let cold_detail_limited, relevant_legacy_cut = match !coverage with
     | Some (footer, c) ->

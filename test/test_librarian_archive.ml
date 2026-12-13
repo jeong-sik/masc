@@ -796,7 +796,260 @@ let test_eio_concurrent_compact_log_and_archive_read () =
       !read_results)
 ;;
 
-let test_witness_after_an_imported_fold () =
+let test_v1_fold ?(frontier = `Current) ?(state = `Interrupted) repeat () =
+  let module Log = Masc.Librarian_log in
+  let module Codec = Masc.Librarian_log_codec in
+  let place = started_place () in
+  Fun.protect ~finally:(fun () ->
+    Fs_compat.remove_tree place.memory_dir; Fs_compat.remove_tree place.turns_dir)
+  @@ fun () ->
+  let live = log_path place in
+  let archive_path = Log_store.archive_path_of_log_path live in
+  let initial = Machine.booted place ~at:100. ~lane:None ~last_ask:0 (Machine.boot place ~at:100.) in
+  let holding = write place initial ~at:101. (remember port) in
+  let withdraw state = write place state ~at:102.
+      (Direct.Retract { id = id_of_claim port; reason = "folded exit" }) in
+  let gone = withdraw holding in
+  if repeat then ignore (withdraw (write place gone ~at:102. (remember port)) : Machine.t);
+  let last = match Log_store.read_tail live with
+    | Ok (Written { last = Committed c; _ }) -> c
+    | _ -> fail "withdrawal was not recorded"
+  in
+  let checkpoint seq = Log.Committed
+    { last with seq; at = 102. +. Float.of_int seq; basis = last.after; effects = Effects.empty;
+      cause = Checkpoint { compacted_lines = 1; archived_entries = 1; formation_segment = None } }
+    |> Codec.to_json |> Yojson.Safe.to_string
+  in
+  let tip = Archive.max_detailed_rows + 2 in
+  Out_channel.with_open_gen [ Open_wronly; Open_append; Open_binary ] 0o600 live (fun oc ->
+    for seq = last.seq + 1 to tip do output_string oc (checkpoint seq ^ "\n") done);
+  let read () = Result.get_ok (Archive.history live) in
+  let publish () =
+    match Archive.write_history ~archive_path (read ()) with
+    | Ok () -> () | Error reason -> fail reason
+  in
+  publish ();
+  let rows = In_channel.with_open_bin archive_path In_channel.input_lines in
+  (match rows with
+   | left :: header :: counter :: details ->
+     (match Yojson.Safe.from_string header with
+      | `List [`String "librarian.id_counts.v2"; `Int 2; `Bool false; `Int 1; _] -> ()
+      | _ -> fail "expected the first two changes to be folded");
+     let legacy row = String.concat "\n"
+         (left :: "[\"librarian.id_counts.v1\",2,false]" :: row :: details) ^ "\n" in
+     let reject inserted retracted =
+       let bad = `List [`String "librarian.id_count.v1"; `String (id_of_claim port);
+         `Int inserted; `Int retracted; `Int 0; `Float 102.] |> Yojson.Safe.to_string |> legacy in
+       Fs_compat.save_file archive_path bad;
+       let h = read () in
+       let c = Masc.Memory_id_clset.find (Archive.memory_id_counts h) (id_of_claim port) in
+       let expected = if repeat then 2 else 1 in
+       check (pair int int) "overstated legacy counts yield to live evidence"
+         (expected, expected) (c.inserted, c.retracted);
+       check bool "a mismatch blocks the live rename" true
+         (Result.is_error (Archive.write_history ~archive_path h));
+       check string "keep conflicting counters" bad (Fs_compat.load_file archive_path)
+     in
+     reject 2 1;
+     reject 1 99;
+     let partial = `List [`String "librarian.id_count.v1"; `String (id_of_claim port);
+         `Int 0; `Int 1; `Int 0; `Float 102.] in
+     Fs_compat.save_file archive_path (legacy (Yojson.Safe.to_string partial));
+     let recovered = Archive.memory_id_counts (read ()) in
+     check int "recover missing inserts while the original is present" (if repeat then 2 else 1)
+       (Masc.Memory_id_clset.find recovered (id_of_claim port)).inserted;
+     check bool "legacy uncertainty survives replay" true recovered.lower_bound;
+     let contents =
+       match frontier with
+       | `Current ->
+         if state = `Imported then
+           String.concat "\n"
+             (left :: "[\"librarian.id_counts.v1\",2,true]" :: counter :: details) ^ "\n"
+         else legacy counter
+       | `Missing -> String.concat "\n" (left :: details) ^ "\n"
+       | `Behind ->
+         let first = `List [`String "librarian.id_count.v1"; `String (id_of_claim port);
+                            `Int 1; `Int 0; `Int 0; `Null] in
+         String.concat "\n" (left :: "[\"librarian.id_counts.v1\",1,false]"
+                              :: Yojson.Safe.to_string first :: details) ^ "\n"
+     in
+     Fs_compat.save_file archive_path contents
+   | _ -> fail "expected an archive");
+  let replace seq = Fs_compat.save_file live (checkpoint seq ^ "\n") in
+  (* The old writer may already have replaced live. No Started or
+     early commits are left to replay on the first upgraded read. *)
+  if state <> `Interrupted then replace (tip + 1);
+  if state = `Completed then (
+    let original = Fs_compat.load_file archive_path in
+    let no_exits label =
+      let data, _ = Result.get_ok (Archive.read_for_ledger live ~current:[]) in
+      check int label 0 (List.length data.left)
+    in
+    replace (tip + 2);
+    no_exits "a missing checkpoint cannot back an exit";
+    replace (tip + 1);
+    let replace_field name value = function
+      | `Assoc fields -> `Assoc ((name, value) :: List.remove_assoc name fields)
+      | _ -> fail "expected an object in the archive"
+    in
+    let tamper label change =
+      let lines = String.split_on_char '\n' original |> List.filter (fun s -> s <> "") in
+      let damaged = List.mapi change lines |> String.concat "\n" |> fun s -> s ^ "\n" in
+      Fs_compat.save_file archive_path damaged;
+      no_exits label;
+      check bool "contradictory backups must not be sealed" true
+        (Result.is_error (Archive.write_history ~archive_path (read ())));
+      check string "keep both sides of the contradiction" damaged (Fs_compat.load_file archive_path)
+    in
+    let edit_exit f i raw =
+      if i <> 0 then raw else Yojson.Safe.from_string raw |> f |> Yojson.Safe.to_string
+    in
+    tamper "another id with the same timestamp" (edit_exit (fun left ->
+      let fact = Yojson.Safe.Util.member "fact" left |> replace_field "claim" (`String owner) in
+      replace_field "fact" fact left));
+    tamper "wrong exit time" (edit_exit (replace_field "at" (`Float 101.5)));
+    tamper "wrong kind of exit" (edit_exit (replace_field "removal"
+      (Codec.removal_to_json (Effects.Dropped { reason = "capacity" }))));
+    tamper "a checkpoint cannot change the revision" (fun i raw ->
+      if i <> List.length rows - 2 then raw
+      else Yojson.Safe.from_string raw |> replace_field "revision" (`Int (last.revision + 1))
+           |> Yojson.Safe.to_string);
+    let footer = List.hd (List.rev rows) in
+    Fs_compat.save_file archive_path (original ^ footer ^ "\n");
+    no_exits "two footers cannot establish coverage";
+    check bool "do not replace contradictory coverage" true
+      (Result.is_error (Archive.write_history ~archive_path (read ())));
+    Fs_compat.save_file archive_path original;
+    (* Publish the next archive before the live rename as a v1 writer
+       would. The same checkpoint occurs on both sides of the join. *)
+    publish ();
+    let prior_format raw =
+      match Yojson.Safe.from_string raw with
+      | `List [`String "librarian.coverage.v2"; _; _; _; base] -> Yojson.Safe.to_string base
+      | `List [`String "librarian.id_counts.v2"; seq; _; _; _] ->
+        Yojson.Safe.to_string (`List [`String "librarian.id_counts.v1"; seq; `Bool false])
+      | _ -> raw
+    in
+    let overlap = In_channel.with_open_bin archive_path In_channel.input_lines
+                  |> List.map prior_format in
+    let save rows = Fs_compat.save_file archive_path (String.concat "\n" rows ^ "\n") in
+    save overlap;
+    check int "a consistent overlapping checkpoint still backs the exit" 1
+      (List.length (fst (Result.get_ok (Archive.read_for_ledger live ~current:[]))).left);
+    save (List.map (fun raw ->
+      let json = Yojson.Safe.from_string raw in
+      match json with
+      | `Assoc fields when List.assoc_opt "seq" fields = Some (`Int tip) ->
+        replace_field "revision" (`Int (last.revision + 1)) json |> Yojson.Safe.to_string
+      | _ -> raw) overlap);
+    no_exits "a matching overlap cannot hide the wrong preceding revision";
+    check bool "preserve a conflicting overlap" true
+      (Result.is_error (Archive.write_history ~archive_path (read ())));
+    Fs_compat.save_file archive_path original);
+  let check_retained () =
+    let history = read () in
+    let counts = Archive.memory_id_counts history in
+    check bool "legacy counters stay partial" true counts.lower_bound;
+    check int "the folded insert can be recovered" (if repeat then 2 else 1)
+      (Masc.Memory_id_clset.find counts (id_of_claim port)).inserted;
+    check int "both sides of the fold count" (if repeat then 2 else 1)
+      (Masc.Memory_id_clset.find counts (id_of_claim port)).retracted;
+    let data, journal = Result.get_ok (Archive.read_for_ledger live ~current:[]) in
+    check bool "the folded suffix is accounted for" true journal.suffix_covered;
+    check bool "the old counters do not imply continuous coverage" false journal.continuous;
+    check (list string) "only a witnessed withdrawal survives"
+      (if state = `Imported then [] else [port])
+      (List.map (fun (row : Archive.left) -> row.fact.claim) data.left)
+  in
+  check_retained ();
+  publish ();
+  check_retained ();
+  publish ();
+  replace (tip + if state <> `Interrupted then 2 else 1);
+  check_retained ();
+  publish ();
+  check_retained ()
+;;
+
+let test_same_time_after_inherited_checkpoint bare () =
+  let module Codec = Masc.Librarian_log_codec in
+  let place = started_place () in
+  Fun.protect ~finally:(fun () ->
+    Fs_compat.remove_tree place.memory_dir; Fs_compat.remove_tree place.turns_dir)
+  @@ fun () ->
+  let live = log_path place in
+  let archive_path = Log_store.archive_path_of_log_path live in
+  let boot at = Machine.booted place ~at ~lane:None ~last_ask:0 (Machine.boot place ~at) in
+  let remove ~at state =
+    let holding = write place state ~at (remember port) in
+    write place holding ~at:201. (Direct.Retract { id = id_of_claim port; reason = "same" })
+  in
+  ignore (remove ~at:200. (boot 100.) : Machine.t);
+  let inherited = List.hd (Result.get_ok (Archive.read live ~current:[])).left in
+  Sys.remove live;
+  let previous = `Assoc [ "fact", Types.fact_to_json inherited.fact
+      ; "removal", Codec.removal_to_json inherited.removal
+      ; "at", `Float inherited.at; "line_at", `Int inherited.line_at ] in
+  Fs_compat.save_file archive_path (Yojson.Safe.to_string previous ^ "\n");
+  let read () = Result.get_ok (Archive.history live) in
+  let checkpoint at =
+    let store = Result.get_ok
+        (Store.boot ~memory_dir:place.memory_dir ~turns_dir:place.turns_dir ~keeper_id ~at) in
+    match Store.compact_log store ~at with
+    | Ok _ -> () | Error _ -> fail "cannot compact inherited exit"
+  in
+  if not bare then checkpoint 203.;
+  ignore (remove ~at:(if bare then 200.5 else 200.) (boot 204.) : Machine.t);
+  let counted () =
+    let counts = Archive.memory_id_counts (read ()) in
+    let module Window = Masc.Librarian_history_window in
+    let window = Result.get_ok
+        (Window.read ~range:(Time (201.,201.)) ~max_bytes:1_000_000 live) in
+    check int "the window keeps the earlier exit" 1 (List.length window.unsequenced);
+    check int "separate withdrawals on both sides of the checkpoint" 2
+      (Masc.Memory_id_clset.find counts (id_of_claim port)).retracted
+  in
+  counted ();
+  checkpoint 205.;
+  counted ()
+;;
+
+let test_search_reports_only_within_generation_conflicts () =
+  let place = started_place () in
+  Fun.protect ~finally:(fun () ->
+    Fs_compat.remove_tree place.memory_dir; Fs_compat.remove_tree place.turns_dir)
+  @@ fun () ->
+  let live = log_path place in
+  let archive_path = Log_store.archive_path_of_log_path live in
+  let read () = Result.get_ok (Archive.history live) in
+  let _ : Machine.t = after_two_removals place in
+  let previous = read () in
+  Result.get_ok (Archive.write_history ~archive_path previous);
+  Sys.remove live;
+  let state = Machine.booted place ~at:210. ~lane:None ~last_ask:0 (Machine.boot place ~at:210.) in
+  let _ : Machine.t = write place state ~at:211.
+      (Direct.Retract { id = id_of_claim new_owner; reason = "after restart" }) in
+  let check_damage expected =
+    let history = read () in
+    let receipt = Masc.Keeper_memory_id_history.of_history ~memory_id:(id_of_claim new_owner) history in
+    let search, journal = Result.get_ok (Archive.read_with_journal live ~current:[]) in
+    check int "receipt sees the current withdrawal" 1 receipt.retracted;
+    check int "physical damage" expected receipt.unreadable;
+    check int "search does not count a reused sequence" expected search.unreadable;
+    check bool "the restart is not a continuous history" false journal.continuous;
+    check bool "preserve earlier exits and the latest withdrawal" true
+      (List.for_all (fun claim ->
+         List.exists (fun (e : Archive.left) -> e.fact.claim = claim) search.left) [port; new_owner]);
+    check bool "preserve both copies for recovery" true
+      (Result.is_error (Archive.write_history ~archive_path history))
+  in
+  check_damage 0;
+  Out_channel.with_open_gen [Open_wronly; Open_append; Open_binary] 0o600 live
+    (fun oc -> output_string oc "damaged\n");
+  check_damage 1
+;;
+
+let test_witness_after_an_imported_fold legacy =
   let module Log = Masc.Librarian_log in
   let module Codec = Masc.Librarian_log_codec in
   let place = started_place () in
@@ -842,6 +1095,15 @@ let test_witness_after_an_imported_fold () =
       (List.map (fun (row : Archive.left) -> row.fact.claim) history.left)
   in
   publish ();
+  if legacy then (
+    let rows = In_channel.with_open_bin archive_path In_channel.input_lines in
+    let downgrade raw = match Yojson.Safe.from_string raw with
+      | `List [`String "librarian.coverage.v2"; _; _; _; base] -> Yojson.Safe.to_string base
+      | `List [`String "librarian.id_counts.v2"; seq; partial; _; _] ->
+        Yojson.Safe.to_string (`List [`String "librarian.id_counts.v1"; seq; partial])
+      | _ -> raw
+    in
+    Fs_compat.save_file archive_path (String.concat "\n" (List.map downgrade rows) ^ "\n"));
   verify "interruption before the live rename";
   publish ();
   let replace seq = Out_channel.with_open_bin live (fun oc -> output oc (baseline seq)) in
@@ -855,7 +1117,11 @@ let test_witness_after_an_imported_fold () =
   | old :: recent :: rest ->
     Out_channel.with_open_bin archive_path (fun oc ->
       output_string oc (String.concat "\n" (recent :: old :: rest) ^ "\n"));
-    check bool "swapping two valid rows cannot change the witness" false (snd (ledger ())).suffix_covered
+    check bool "swapping two valid rows cannot change the witness" false (snd (ledger ())).suffix_covered;
+    check bool "do not return an invalid witness" true ((fst (ledger ())).left = []);
+    let rejected = Result.get_ok (Archive.history live) in
+    check bool "a failed witness check blocks republication" true
+      (Result.is_error (Archive.write_history ~archive_path rejected))
   | _ -> fail "expected both inherited and newer removals"
 ;;
 
@@ -863,8 +1129,26 @@ let () =
   run "librarian_archive"
     [ ( "left"
       , [ test_case "ordered memory changes before and after molt" `Quick test_memory_diff_through_compaction
+        ; test_case "interrupted v1 fold can be retried" `Quick (test_v1_fold false)
+        ; test_case "same timestamp on both sides of a fold" `Quick (test_v1_fold true)
+        ; test_case "upgrade an already completed exact v1 fold" `Quick
+            (test_v1_fold ~state:`Completed false)
+        ; test_case "an imported v1 prefix cannot authorize a withdrawal" `Quick
+            (test_v1_fold ~state:`Imported false)
+        ; test_case "replay beyond a legacy counter" `Quick
+            (test_v1_fold ~frontier:`Behind false)
+        ; test_case "recover missing counters at a folded exit" `Quick
+            (test_v1_fold ~frontier:`Missing false)
+        ; test_case "same time after inherited checkpoint" `Quick
+            (test_same_time_after_inherited_checkpoint false)
+        ; test_case "bare sidecar from a different observation" `Quick
+            (test_same_time_after_inherited_checkpoint true)
+        ; test_case "a restarted journal can reuse a sequence from the archive" `Quick
+            test_search_reports_only_within_generation_conflicts
         ; test_case "inherited and witnessed removal across folded overlap" `Quick
-            test_witness_after_an_imported_fold
+            (fun () -> test_witness_after_an_imported_fold false)
+        ; test_case "interrupted imported legacy fold" `Quick
+            (fun () -> test_witness_after_an_imported_fold true)
         ; test_case "what left and why" `Quick test_what_left_and_why
         ; test_case "a fact added again" `Quick test_a_fact_added_again_is_not_left
         ; test_case "a fact the snapshot holds" `Quick test_a_fact_the_snapshot_holds_is_not_left

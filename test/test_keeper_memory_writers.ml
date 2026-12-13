@@ -451,6 +451,13 @@ let check_pinned_tools ~config ~(meta : Masc.Keeper_meta_contract.keeper_meta) ~
   in
   let result = write [ "content", `String "activity belongs in the first journal" ] in
   check_history (1, 0) result;
+  let search query =
+    Runtime.keeper_memory_search_json ~config ~meta
+      ~ctx_work:(Masc.Keeper_context_runtime.create ~eio:false ~system_prompt:"")
+      ~args:(`Assoc [ "query", `String query ])
+    |> Yojson.Safe.from_string |> member "matches" |> to_list
+  in
+  check int "search reads the writer journal" 1 (List.length (search "first journal"));
   let memory_id = member "memory_id" result |> to_string in
   let args = `Assoc [ "memory_id", `String memory_id; "reason", `String "retired" ] in
   let retracted = Runtime.keeper_memory_retract_with_outcome ~config ~meta ~args in
@@ -459,6 +466,7 @@ let check_pinned_tools ~config ~(meta : Masc.Keeper_meta_contract.keeper_meta) ~
   check int "source follows the same table" 2 (member "revision" source |> to_int);
   let exists keepers_dir = Sys.file_exists (Source.path_for_keepers_dir ~keepers_dir ~keeper_id) in
   check bool "new target untouched" false (exists b);
+  check int "source lookup reads the pinned file" 1 (List.length (search "verified text"));
   let path = Current.path_for_keepers_dir ~keepers_dir:a ~keeper_id in
   let external_bytes = Fs_compat.load_file path ^ " " in
   Fs_compat.save_file path external_bytes;

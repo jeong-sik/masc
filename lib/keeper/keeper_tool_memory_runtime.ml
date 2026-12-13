@@ -713,10 +713,8 @@ let keeper_memory_search_with_outcome
            ]
          "invalid keeper_memory_search source")
   | Some source ->
-    let keepers_dir =
-      Config_dir_resolver.keepers_dir_for_base_path
-        ~base_path:config.Workspace.base_path
-    in
+    let binding = Keeper_memory_writers.binding ~base_path:config.base_path in
+    let keepers_dir = binding.keepers_dir in
     let source_label = memory_search_source_to_string source in
     let durable_answer ?journal read ~fact_jsons ~fact_total ~coverage ~read_errors ~read_error_fields
         ~matched_memory_ids ~retained_artifacts ~observed_search =
@@ -996,6 +994,18 @@ let keeper_memory_search_with_outcome
            (if rejection then "keeper_memory_search refused the page cursor"
             else "keeper_memory_search could not read the durable memory store"))
       |> Keeper_tool_execution.with_retained_artifacts artifacts
+    | Ok { retained_artifacts; _ }
+      when source <> History && not (Keeper_memory_writers.current ~base_path:config.base_path binding) ->
+      record_search_outcome Store_unavailable;
+      (* Revalidation may already have changed the old file. Do not record
+         retrieval or publish either matches or absence for another table. *)
+      Keeper_tool_execution.failure
+        ~class_:Tool_result.Dependency_unavailable
+        ~effect_disposition:Tool_result.Effect_outcome_unknown
+        (error_json
+           ~fields:[ "error_kind", `String "memory_store_changed"; "source", `String source_label ]
+           "The memory store changed during the search. Search the current store again.")
+      |> Keeper_tool_execution.with_retained_artifacts retained_artifacts
     | Ok { output = result; match_count; durable_candidates; read_errors; matched_memory_ids; retained_artifacts
          ; observed_search } ->
     record_search_outcome
@@ -1120,10 +1130,7 @@ let keeper_context_status_json
     | Ok bytes -> bytes
     | Error detail -> failwith ("checkpoint byte count unavailable: " ^ detail)
   in
-  let keepers_dir =
-    Config_dir_resolver.keepers_dir_for_base_path
-      ~base_path:config.Workspace.base_path
-  in
+  let keepers_dir = (Keeper_memory_writers.binding ~base_path:config.base_path).keepers_dir in
   let memory_facts =
     match read_current_facts ~keepers_dir ~keeper_id:meta.name with
     | Ok facts -> facts

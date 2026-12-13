@@ -637,6 +637,18 @@ class ScriptDesk:
         if row["started_at"] is None:
             self._withdraw(row, reason)
 
+    def recover_expired_notices(self, now: float):
+        # Older workers cancelled the audio without withdrawing the queued receipt.
+        with self.store.transaction():
+            rows = self.db.execute(
+                """SELECT s.*, line.started_at FROM radio_scripts s JOIN segments line ON line.id=s.voice_segment_id
+                   WHERE s.state='queued' AND line.status='cancelled'
+                     AND line.started_at IS NULL AND line.created_at < ?""",
+                (self.store.queue_cutoff(now),),
+            ).fetchall()
+            for row in rows:
+                self._cancel_pair(row, "queue_expired", now)
+
     def cancel_unplayed(self, segment_id: str, reason: str, now: float):
         row = self._queued(segment_id)
         if row and row["state"] == State.QUEUED:

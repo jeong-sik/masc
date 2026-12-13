@@ -208,6 +208,76 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(signals[pending], (None, "panel_withdrawn"))
         self.assertEqual(signals[other], (None, None))
 
+    async def test_script_dispatch_racing_the_clock_expires_only_the_unplayed_receipt(self):
+        self.cfg.write_text(STATION.split("  [[channels.shows]]", 1)[0])
+        self.cfg_live.reload_strict()
+        first = await self.draft(track_id=None, text="광고 듣고 돌아올게요.")
+        await self.review(EDITOR, **first, decision="approve")
+        ref = await self.draft()
+        await self.review(EDITOR, **ref, decision="approve")
+        self.now += self.store.AUDIO_RETENTION_SECONDS + 1
+        with patch("worker.deliver", return_value=("receipt", False)) as send:
+            for _ in range(2):
+                await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+        sent = [call.kwargs["script_ref"]["script_id"] for call in send.call_args_list
+                if call.args[5] == SignalKind.SCRIPT_QUEUED]
+        self.assertEqual(sent, [first["script_id"]])
+        item = await self.call(None, "radio_scripts", script_id=ref["script_id"])
+        self.assertEqual(item["delivery"]["status"], "withdrawn")
+
+    async def test_legacy_cancelled_voice_keeps_its_expired_queue_notice_off_the_wire(self):
+        self.cfg.write_text(STATION.split("  [[channels.shows]]", 1)[0])
+        self.cfg_live.reload_strict()
+        first = await self.draft(track_id=None, text="다음 순서를 소개할게요.")
+        await self.review(EDITOR, **first, decision="approve")
+        ref = await self.draft()
+        item = await self.review(EDITOR, **ref, decision="approve")
+        self.store.db.execute("UPDATE segments SET status='cancelled' WHERE status='queued'")
+        self.now += self.store.AUDIO_RETENTION_SECONDS + 1
+        await self.air.shutdown()
+        self.open_worker()
+        self.air.reconcile_on_boot()
+        state = await self.call(None, "radio_scripts", script_id=item["script_id"])
+        self.assertEqual(state["cancellation_reason"], "queue_expired")
+        self.assertEqual(state["delivery"]["status"], "withdrawn")
+
+    async def queued_guest_reply(self):
+        self.cfg.write_text(MULTI_CHANNEL_TOML.split("  [[channels.shows]]", 1)[0])
+        self.cfg_live.reload_strict()
+        self.air.wired_outputs.add("mic-host-a")
+        q = await self.call("host-a", "radio_speak", **self.speech, ask_guest="guest-c")
+        ask_id = q["panel_ask"]["ask_id"]
+        self.now += 8
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment()["kind"], SegmentKind.TRACK)
+        reply = await self.call("guest-c", "radio_panel_reply", ask_id=ask_id, decision="accept",
+                                text="저는 베이스 소리가 좋아요.", consent=True)
+        rid = reply["segment"]["id"]
+        self.assertEqual(self.store.get_segment(rid)["status"], "queued")
+        return rid, ask_id
+
+    async def test_unplayed_panel_reply_expires_even_if_dispatch_runs_before_the_clock(self):
+        rid, ask = await self.queued_guest_reply()
+        self.now += self.store.AUDIO_RETENTION_SECONDS + 1
+        with patch("worker.deliver", return_value=("receipt", False)) as send:
+            await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+        self.assertNotIn(SignalKind.PANEL_REPLY, [c.args[5] for c in send.call_args_list])
+        self.assertEqual(self.store.get_segment(rid)["status"], "cancelled")
+        self.assertEqual(self.store.get_panel_ask(ask)["state"], "answered")
+
+    async def test_legacy_expired_panel_reply_cannot_wake_the_host_after_restart(self):
+        rid, ask = await self.queued_guest_reply()
+        self.now += self.store.AUDIO_RETENTION_SECONDS + 1
+        # An old worker retired the audio but left the outgoing answer queued.
+        self.store.db.execute("UPDATE segments SET status='cancelled' WHERE id=?", (rid,))
+        await self.air.shutdown()
+        self.open_worker()
+        self.air.wired_outputs.add("mic-host-a")
+        with patch("worker.deliver", return_value=("receipt", False)) as send:
+            await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+        self.assertNotIn(SignalKind.PANEL_REPLY, [c.args[5] for c in send.call_args_list])
+        self.assertEqual(self.store.get_panel_ask(ask)["reply_segment_id"], rid)
+
     async def test_withdrawal_can_wake_an_idle_host_in_the_same_minute(self):
         self.cfg.write_text(STATION.replace("[station]", "[station]\nauto_dj_enabled = false", 1))
         await self.air.tick()

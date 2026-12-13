@@ -3159,13 +3159,24 @@ class RadioStore:
             if ask and self.resolve_panel_ask(
                 ask["id"], AskState.WITHDRAWN, decline_reason="queue_expired", now=now,
             ):
-                self.db.execute(
-                    """UPDATE signals SET terminal_error='panel_withdrawn'
-                       WHERE kind=? AND delivered_at IS NULL AND terminal_error IS NULL
-                         AND json_extract(payload_json, '$.ask_id')=?""",
-                    (SignalKind.PANEL_ASK.value, ask["id"]),
-                )
+                self._withdraw_panel_notice(SignalKind.PANEL_ASK, ask["id"])
+            # A guest did accept this turn. Keep their decision and only
+            # retire the pending host notice for the unplayed recording.
+            reply = self.db.execute(
+                "SELECT id FROM panel_asks WHERE reply_segment_id=? AND state=?",
+                (sid, AskState.ANSWERED.value),
+            ).fetchone()
+            if reply:
+                self._withdraw_panel_notice(SignalKind.PANEL_REPLY, reply["id"])
         return ids
+
+    def _withdraw_panel_notice(self, kind: SignalKind, ask_id: str):
+        self.db.execute(
+            """UPDATE signals SET terminal_error='panel_withdrawn'
+               WHERE kind=? AND delivered_at IS NULL AND terminal_error IS NULL
+                 AND json_extract(payload_json, '$.ask_id')=?""",
+            (kind.value, ask_id),
+        )
 
     def retire_expired_audio(self, max_age_seconds: int = AUDIO_RETENTION_SECONDS, now: float | None = None,
                              *, protected: set[str] | None = None, library: set[str] | None = None) -> int:

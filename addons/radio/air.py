@@ -613,6 +613,13 @@ class AirEngine:
                 return False
             if kind == SignalKind.PANEL_ASK:
                 return self.question_live(ask, now) and sig["binding"] == self._panel_binding(ask["guest"])
+            # An older booth may have retired a never-aired reply without
+            # retiring its notice. Keep both declines and actual appearances.
+            if ask["state"] == AskState.ANSWERED and ask["reply_segment_id"]:
+                reply = self.store.get_segment(ask["reply_segment_id"])
+                if (reply and reply["started_at"] is None
+                        and reply["created_at"] < self.store.queue_cutoff(now)):
+                    return False
             return (ask["state"] in (AskState.ANSWERED, AskState.DECLINED)
                     and sig["binding"] == self._host_binding(ask["host"]))
         if kind == SignalKind.LISTENER_REQUEST:
@@ -673,6 +680,8 @@ class AirEngine:
                 self.store.finish_segment(item["id"], SegmentStatus.FAILED, ts)
                 recovered += 1
         recovered += self.store.reconcile_orphaned_playing(ts)
+        self.expire_queue(ts)
+        self.scripts.recover_expired_notices(ts)
         # A restart should cover an already idle scheduled station immediately.
         st = self.config.station
         for ch in st.channels:
@@ -1076,7 +1085,7 @@ class AirEngine:
             self._last_tick_ms = (time.monotonic() - t0) * 1000.0
         await self._apply_local_action(action)
 
-    def _expire_queue(self, now: float):
+    def expire_queue(self, now: float):
         if self.store.has_expired_queue(now):
             with self.store.transaction():
                 for segment_id in self.store.expire_old_queue(now):
@@ -1094,7 +1103,7 @@ class AirEngine:
             self._last_news_check = ts
             self.publisher_previews.retire(ts)
             self.store.retire_news(ts)
-        self._expire_queue(ts)
+        self.expire_queue(ts)
         if ts - self._last_retire >= 300.0:
             self._last_retire = ts
             if self.store.mode() != PlaybackMode.LIVE:
@@ -1449,7 +1458,7 @@ class AirEngine:
                   host: str | None, start: int) -> dict | None:
         with self.store.transaction():
             # A host can reclaim a station break directly between clock ticks.
-            self._expire_queue(now)
+            self.expire_queue(now)
             while (seg := self.store.next_queued(ch.id)) is not None:
                 stale_notice = self._idle_notice(seg) and (
                     (self.stage_active_fn and self.stage_active_fn(ch.id, now))

@@ -2081,12 +2081,16 @@ async def pump_signals_once(
 
     async def _run_one(item: dict) -> None:
         async with sem:
+            # A queue can expire while another delivery holds the semaphore.
+            # Retire stale notices before checking the return route and receipts.
             if air is not None and item["kind"] in (
                 SignalKind.SCRIPT_REVIEW, SignalKind.SCRIPT_CHANGES, SignalKind.SCRIPT_QUEUED,
+                SignalKind.PANEL_ASK, SignalKind.PANEL_REPLY,
             ):
-                # A shift can end while another delivery holds the semaphore.
-                # Reconcile before the final pending check. Keep approval receipts.
-                air.scripts.reconcile(json.loads(item["payload_json"])["channel"], float(clock()))
+                when = float(clock())
+                air.expire_queue(when)
+                if item["kind"] not in (SignalKind.PANEL_ASK, SignalKind.PANEL_REPLY):
+                    air.scripts.reconcile(json.loads(item["payload_json"])["channel"], when)
             if air is not None and item.get("return_binding"):
                 when = float(clock())
                 ready = air.return_ready(item, json.loads(item["payload_json"]), when)

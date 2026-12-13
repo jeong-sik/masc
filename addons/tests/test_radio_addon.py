@@ -1827,11 +1827,93 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
             source.write_bytes(raw)
         manifest = self.data_dir / "station-breaks.json"
         manifest.write_text(json.dumps(dict(version=1, clips=clips)))
-        loaded = load_breaks(self.data_dir, self.store.audio_dir)
-        self.assertEqual(len(loaded.library), 2)
-        source.write_bytes(b"other file")
-        with self.assertRaisesRegex(ValueError, "differs"):
-            load_breaks(self.data_dir, self.store.audio_dir)
+        with patch("station_breaks.probe_audio_duration", return_value=12) as probe:
+            loaded = load_breaks(self.data_dir, self.store.audio_dir)
+            self.assertEqual(len(loaded.library), 2)
+            probe.return_value = 3
+            with self.assertRaisesRegex(ValueError, "duration"):
+                load_breaks(self.data_dir, self.store.audio_dir)
+            probe.return_value = 12
+            for name in loaded.library:
+                (self.store.audio_dir / name).unlink()
+            self.assertTrue(loaded.ready())
+            target = self.store.audio_dir / loaded.music[0].filename
+            target.write_bytes(b"corrupt")
+            self.assertTrue(loaded.ready())
+            self.assertEqual(target.read_bytes(), raw)
+            target.unlink()
+            source.write_bytes(b"other file")
+            self.assertFalse(loaded.ready())
+            with self.assertRaisesRegex(ValueError, "differs"):
+                load_breaks(self.data_dir, self.store.audio_dir)
+
+    async def test_pausing_a_station_intro_does_not_create_an_unheard_playlist_entry(self):
+        self._add_breaks()
+        await self.air.tick(self.now)
+        self.now += 8
+        await self.air.tick(self.now)
+        self.assertEqual(self.air.public_on_air("main")["playing"]["music_after"], 6)
+        self.now += 1
+        await self.air.control(actor=None, command=ControlCommand.PAUSE)
+        self.now += 12
+        for cid in ("main", "cinema"):
+            self.assertFalse(self.store.playlist(cid, now=self.now))
+            self.assertIsNone(self.store.current_segment(cid))
+        await self.air.control(actor=None, command=ControlCommand.RESUME)
+        self.assertEqual(self.store.current_segment("main")["text"], "Station notice begins")
+        self.now += 8
+        await self.air.tick(self.now)
+        self.now += 8
+        await self.air.control(actor=None, command=ControlCommand.PAUSE)
+        song, = self.store.playlist("main", now=self.now)
+        self.assertEqual(song["duration"], 2)
+        self.assertEqual(self.store.previous_show_handover("main", self.now)["last_track"], song["title"])
+
+    async def test_paused_station_still_retires_old_speech_without_playing_or_waking(self):
+        self._add_breaks()
+        await self.air.speak(actor="host-a", text="A closing thought", consent=True)
+        seg = self.store.current_segment("main")
+        path = self.store.audio_dir / seg["audio_file"]
+        os.utime(path, (self.now, self.now))
+        await self.air.control(actor=None, command=ControlCommand.PAUSE)
+        prior = self.store.due_signals(self.now)
+        self.now += 8 * 86400
+        await self.air.tick(self.now)
+        self.assertFalse(path.exists())
+        self.assertFalse(self.store.playing_segments())
+        self.assertEqual(self.store.get_segment(seg["id"])["text"], "A closing thought")
+        self.assertEqual(prior, self.store.due_signals(self.now))
+        self.assertTrue(self.air.breaks.ready())
+
+    async def test_missing_introduction_returns_request_to_host_and_plays_station_notice(self):
+        self._add_breaks()
+        await self.air.tick(self.now)
+        req = self.store.add_listener_request(
+            channel="main", listener_name="L", query_text="Theme", track_id=self.track["id"], now=self.now,
+        )
+        await self.air.speak(actor="host-a", text="Listen for the opening notes", consent=True,
+                             track_id=self.track["id"], request_id=req["id"])
+        intro, song = self.store.queued_segments("main")
+        (self.store.audio_dir / intro["audio_file"]).unlink()
+        self.now += 8
+        await self.air.tick(self.now)
+        self.assertEqual(self.store.get_segment(intro["id"])["status"], "failed")
+        self.assertEqual(self.store.get_segment(song["id"])["status"], "cancelled")
+        self.assertEqual(self.store.count_pending_requests("main"), 1)
+        self.assertEqual(self.store.current_segment("main")["speaker"], "station")
+        self.assertEqual(self.air.active_shift("host-a", self.now)["breaks_delivered"], 0)
+
+    async def test_stage_titles_leave_room_for_audio_and_video_cannot_bypass_introduction(self):
+        self._add_breaks()
+        self.air.stage_active_fn = self.worker.hub.stage.has_audio
+        args = {"channel": "main", "mode": "talk_show", "title": "On the phone"}
+        result = await self._call_keeper("host-a", "radio_cue", args)
+        self.assertFalse(result["isError"], result)
+        await self.air.tick(self.now)
+        self.assertEqual(self.store.current_segment("main")["speaker"], "station")
+        result = await self._call_keeper("host-a", "radio_cue", {**args, "video_url": self.track["id"]})
+        self.assertTrue(result["isError"])
+        self.assertFalse(self.air.stage_active_fn("main", self.now))
 
     async def test_panel_duty_change_closes_question_and_wakes_original_host(self):
         self.now = _kst_ts(16, 0) - 7

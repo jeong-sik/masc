@@ -1546,7 +1546,7 @@
     return { controller, bytes };
   }
 
-  async function playVoice(url, clock, mySeq, isTransition, fromStart = false, prepared = null, buffered = null, panelHandoff = false) {
+  async function playVoice(url, clock, mySeq, isTransition, fromStart = false, prepared = null, buffered = null, panelHandoff = false, containsMusic = false) {
     if (!VOICE_PATH_RE.test(url) && !MEDIA_PATH_RE.test(url)) return;
     stopTrackDecks();
     stopVoice();
@@ -1609,7 +1609,8 @@
     let startOffset = liveOffset;
     let catchupRate = 1.0;
     let catchupSec = 0;
-    const { onset, end: speechEnd, lastSample } = speechBounds(decoded, Boolean(turn));
+    const { onset, end: speechEnd, lastSample } = containsMusic
+      ? { onset: null, end: decoded.duration } : speechBounds(decoded, Boolean(turn));
     // Handover can preserve the tail across music, but the next voice
     // or an idle station replaces this audio immediately.
     const canDeferTrack = lastSyncOnAir?.up_next?.[0]?.kind === "track";
@@ -2476,7 +2477,7 @@
       hadLiveSegment = true;
       if (segHasVoice) {
         activeSource = "voice";
-        playVoice(seg.audio_url, clock, mySeq, isTransition, witnessed, opts?.download, buffered, panelHandoff).catch(() => {
+        playVoice(seg.audio_url, clock, mySeq, isTransition, witnessed, opts?.download, buffered, panelHandoff, seg.music_after != null).catch(() => {
           if (mySeq === seq && !finishHandoff(continuousVoice)) clearOnError();
         });
       } else if (directUrl) {

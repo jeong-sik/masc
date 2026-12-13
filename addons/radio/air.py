@@ -40,6 +40,7 @@ from models import (
     ShiftStatus,
     SignalKind,
     StandbyState,
+    Spot,
     StationConfig,
     TrackSource,
     binding_id,
@@ -55,12 +56,11 @@ from models import (
     token,
 )
 from script_desk import Approval, ScriptDesk
-from audio_files import stat_voice_safe
 from search import YOUTUBE_CACHE_TTL
 from standby import Standby
 from station_breaks import StationBreaks
 from store import RadioStore
-from voice import DialogueChime, SpeechTiming, VoiceSynthesizer
+from voice import DialogueChime, SpeechTiming, VoiceSynthesizer, voice_stamp
 
 LOG = logging.getLogger("radio.air")
 
@@ -288,6 +288,7 @@ class AirEngine:
         # Per-channel runtime clocks & spot guards
         self.breaks: StationBreaks | None = None
         self._spot_streak: dict[str, int] = {}
+        self.breaks_error = False
         self._programme_keys: dict[str, str] = {}
         self._idle_since: dict[str, float] = {}
         self._standby: dict[str, Standby] = {}
@@ -959,6 +960,12 @@ class AirEngine:
             self._retire_fallbacks()
             await self._discard_standby(list(self._standby))
             return ("stop", None)
+        if ts - self._last_retire >= 300.0:
+            self._last_retire = ts
+            if self.store.mode() != PlaybackMode.LIVE:
+                self.store.reconcile_orphaned_playing(ts)
+            protected = {buf.spot.audio_file for buf in self._standby.values() if buf.spot}
+            self.store.retire_expired_audio(now=ts, protected=protected, library=self.breaks.library if self.breaks else None)
         st = self.config.station
         if st != self._roster:
             self._reconcile_roster(st, ts)
@@ -1000,10 +1007,6 @@ class AirEngine:
             if ch_action is not None and (pending_action is None or ch_action[0] == "play"):
                 pending_action = ch_action
         self._retire_fallbacks()
-        if ts - self._last_retire >= 300.0:
-            self._last_retire = ts
-            protected = {buf.spot.audio_file for buf in self._standby.values() if buf.spot}
-            self.store.retire_expired_audio(now=ts, protected=protected, library=self.breaks.library if self.breaks else None)
         return pending_action
 
     def _panel_blocks_programming(self, channel: str) -> bool:
@@ -1138,7 +1141,9 @@ class AirEngine:
         if segment["kind"] == SegmentKind.VOICE and not (segment.get("text") or "").strip():
             return False
         name = segment.get("audio_file")
-        return bool(name and stat_voice_safe(self.store.audio_dir, name) is not None)
+        if name and self.breaks and name in self.breaks.library:
+            return self.breaks.available(name)
+        return bool(name and voice_stamp(self.store.audio_dir, name) is not None)
 
     def current_air(self, ch: ChannelConfig, now: float) -> dict | None:
         if self.store.mode() != PlaybackMode.LIVE:
@@ -1187,6 +1192,10 @@ class AirEngine:
 
     def _voice_ready(self, segment: dict) -> bool:
         return segment["kind"] == SegmentKind.VOICE and self._audio_ready(segment)
+
+    @property
+    def uses_station_breaks(self) -> bool:
+        return self.breaks is not None or self.breaks_error
 
     def next_break(self, ch: ChannelConfig, now: float) -> dict:
         """The next host line belongs to this occurrence and must already be playable.
@@ -1511,7 +1520,7 @@ class AirEngine:
                         self._next_boundary = started["ends_at"]
                     self.notify_change(ch.id, "segment_start")
                     return ("play", started) if ch.id == self.local_channel else local_action
-            if not self.breaks:
+            if not self.uses_station_breaks:
                 return local_action
 
         waiting_for_review = active_host is not None and active_host == reviewing_host
@@ -1582,7 +1591,7 @@ class AirEngine:
                 self.notify_change(ch.id, "segment_start")
                 if ch.id == self.local_channel:
                     local_action = ("play", cur)
-        if not has_queued and not self.breaks:
+        if not has_queued and not self.uses_station_breaks:
             automatic = st.auto_dj_enabled and active_host is not None
             # A finished chime releases the station, but the guest may still
             # answer. Only start a complete song during that handoff.
@@ -2134,7 +2143,7 @@ class AirEngine:
         st = self.config.station
         ch = self._resolve_channel(channel, actor, ts)
         self._check_host_authority(st, ch, actor, ts)
-        if self.breaks is not None and actor is not None:
+        if self.uses_station_breaks and actor is not None:
             raise ValueError("This station requires a live introduction. Use radio_speak with track_id.")
 
         track = self.store.get_track(track_id)
@@ -2860,6 +2869,7 @@ class AirEngine:
                 "remaining": round(remaining, 2),
                 "audio_url": f"/voice/{cur['audio_file']}" if cur.get("audio_file") else None,
                 "track": public_track(cur.get("track")),
+                "music_after": self.store.music_offset(cur) if cur["kind"] == SegmentKind.SPOT else None,
             }
 
         if show is not None:
@@ -2935,7 +2945,9 @@ class AirEngine:
             if mark_effect is not None:
                 mark_effect()
             if command == ControlCommand.PAUSE:
-                self.store.set_mode(PlaybackMode.OFF)
+                self.store.set_mode(PlaybackMode.OFF, now=ts)
+                self._spot_streak.clear()
+                self._clear_channel_wakes(None)
                 for station_ch in st.channels:
                     self._reset_host_wait(station_ch.id)
                     self.store.cancel_open_standby_offers(station_ch.id, reason="paused", now=ts)

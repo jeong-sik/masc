@@ -200,6 +200,10 @@ class StageDirector:
         ).fetchone()
         return self._row_to_cue(row, ts) if row is not None else None
 
+    def has_audio(self, channel_id: str, now: float) -> bool:
+        cue = self.active_cue(channel_id, now=now)
+        return bool(cue and any(cue.get(k) for k in ("audio_asset", "video_url", "apple_music", "spotify_uri")))
+
     def count_active(self, now: float | None = None) -> int:
         ts = float(self.clock()) if now is None else float(now)
         row = self.db.execute(

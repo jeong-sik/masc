@@ -549,8 +549,18 @@ class RadioStore:
         except ValueError:
             return PlaybackMode.LIVE
 
-    def set_mode(self, mode: PlaybackMode):
-        self.set_meta("mode", mode.value)
+    def set_mode(self, mode: PlaybackMode, *, now: float | None = None):
+        with self.transaction():
+            self.set_meta("mode", mode.value)
+            if mode != PlaybackMode.LIVE:
+                # A station break must never resume halfway through an intro or ad.
+                ts = time.time() if now is None else now
+                self.reconcile_orphaned_playing(ts)
+                self.db.execute(
+                    """UPDATE segments SET status=?, ends_at=?
+                       WHERE kind=? AND speaker='station' AND status=?""",
+                    (SegmentStatus.SKIPPED.value, ts, SegmentKind.SPOT.value, SegmentStatus.PLAYING.value),
+                )
 
     # ---- Dynamic Pop-up Channels ----
 
@@ -1208,6 +1218,10 @@ class RadioStore:
             (track_segment_id,),
         ).fetchone()
         return row is not None and (row["status"] != SegmentStatus.FINISHED or row["started_at"] is None)
+
+    def music_offset(self, segment: dict) -> float | None:
+        row = self.db.execute("SELECT music_at FROM interludes WHERE segment_id=?", (segment["id"],)).fetchone()
+        return row["music_at"] - segment["started_at"] if row else None
 
     def record_interlude(self, seg_id: str, music_at: float):
         self.db.execute("INSERT INTO interludes(segment_id, music_at) VALUES (?,?)", (seg_id, music_at))
@@ -2227,14 +2241,8 @@ class RadioStore:
             """,
             (cid, SegmentKind.VOICE.value, SegmentStatus.FINISHED.value, SegmentStatus.PLAYING.value, before_ts),
         ).fetchone()
-        track_row = self.db.execute(
-            """
-            SELECT title, started_at FROM segments
-            WHERE channel = ? AND kind = ? AND status IN (?, ?) AND started_at < ?
-            ORDER BY started_at DESC, status, created_at, id LIMIT 1
-            """,
-            (cid, SegmentKind.TRACK.value, SegmentStatus.FINISHED.value, SegmentStatus.PLAYING.value, before_ts),
-        ).fetchone()
+        songs = self.playlist(cid, limit=1, before=before_ts, now=before_ts)
+        track_row = songs[0] if songs else None
         if voice_row is None and track_row is None:
             return None
         return {

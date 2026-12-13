@@ -13,10 +13,11 @@ import math
 from pathlib import Path
 import re
 import secrets
-import stat
+import shutil
 
 from models import plain, read_private_file, spoken
-from voice import MAX_MP3_BYTES, _atomic_write_mp3
+from spot_mix import probe_audio_duration
+from voice import MAX_MP3_BYTES, _atomic_write_mp3, voice_stamp
 
 
 @dataclass(frozen=True)
@@ -29,8 +30,11 @@ class StationClip:
 
 
 class StationBreaks:
-    def __init__(self, root: Path, clips: list[StationClip]):
+    def __init__(self, root: Path, clips: list[StationClip], *, masters: Path | None = None):
         self.root = root
+        self.masters = masters
+        self.verified = {c.filename: voice_stamp(root, c.filename) for c in clips}
+
         self.short = [c for c in clips if c.music_after is None]
         self.music = [c for c in clips if c.music_after is not None]
         if not self.short or not self.music:
@@ -41,17 +45,32 @@ class StationBreaks:
     def library(self) -> set[str]:
         return {c.filename for c in self.short + self.music}
 
+    def available(self, filename: str) -> bool:
+        if filename not in self.verified:
+            return False
+        stamp = voice_stamp(self.root, filename)
+        if stamp and stamp == self.verified[filename]:
+            return True
+        if self.masters is None:
+            return False
+        digest = filename.removeprefix("station-").removesuffix(".mp3")
+        try:
+            audio = read_private_file(self.masters / f"{digest}.mp3", max_bytes=MAX_MP3_BYTES)
+            if not audio or hashlib.sha256(audio).hexdigest() != digest:
+                return False
+            _atomic_write_mp3(self.root / filename, audio)
+            self.verified[filename] = voice_stamp(self.root, filename)
+            return self.verified[filename] is not None
+        except (OSError, ValueError):
+            return False
+
+    def ready(self) -> bool:
+        return all(any(self.available(c.filename) for c in group) for group in (self.short, self.music))
+
     def select(self, channel: str, *, music: bool, remaining: float | None) -> StationClip | None:
         history = self.recent.setdefault((channel, music), [])
         clips = self.music if music else self.short
-        valid = []
-        for clip in clips:
-            try:
-                info = (self.root / clip.filename).lstat()
-            except OSError:
-                continue
-            if stat.S_ISREG(info.st_mode) and info.st_size:
-                valid.append(clip)
+        valid = [c for c in clips if self.available(c.filename)]
         if remaining is not None:
             # Never announce an original without time to reach its first bar.
             if music:
@@ -101,7 +120,10 @@ def load_breaks(data_dir: Path | None, audio_dir: Path) -> StationBreaks | None:
         if not audio or hashlib.sha256(audio).hexdigest() != digest:
             raise ValueError("Station recording differs from its prepared audio")
         target = audio_dir / clip.filename
-        if not target.exists() or read_private_file(target, max_bytes=MAX_MP3_BYTES) != audio:
+        if voice_stamp(audio_dir, clip.filename) is None or read_private_file(target, max_bytes=MAX_MP3_BYTES) != audio:
             _atomic_write_mp3(target, audio)
+        length = probe_audio_duration(shutil.which("ffmpeg") or "ffmpeg", target)
+        if length is None or abs(duration - length) > 0.05:
+            raise ValueError("Station break duration differs from the audio")
         clips.append(clip)
-    return StationBreaks(audio_dir, clips)
+    return StationBreaks(audio_dir, clips, masters=data_dir / "station-breaks")

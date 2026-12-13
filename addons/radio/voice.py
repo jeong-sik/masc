@@ -31,11 +31,13 @@ import time
 import urllib.error
 import urllib.request
 
+from audio_files import stat_voice_safe as voice_stamp
 from models import identity, read_private_file
 from spot_mix import elevenlabs_spot_profile, infer_spot_kind, mix_spot_sync, normalize_spot_mood, station_chime_expression
 
 LOG = logging.getLogger("radio.voice")
 
+VOICE_FILE_RE = re.compile(r"[A-Za-z0-9_-]{8,80}\.mp3")
 VOICE_ID_RE = re.compile(r"[A-Za-z0-9]{10,48}")
 MAX_MP3_BYTES = 16 * 1024 * 1024
 ELEVENLABS_BASE = "https://api.elevenlabs.io/v1/text-to-speech"

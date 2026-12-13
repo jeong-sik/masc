@@ -820,7 +820,7 @@ class RadioWorker:
                 "script_delivery": st.script_delivery.value,
                 "active_shift": active_shift,
                 "next_break": self.air.next_break(ch, now),
-                "station_breaks_ready": self.air.breaks is not None,
+                "station_breaks_ready": bool(self.air.breaks and self.air.breaks.ready()),
                 "upcoming_shifts": upcoming_shifts,
                 "show": (
                     {
@@ -1748,6 +1748,10 @@ class RadioWorker:
                 now = float(self.air.clock())
                 ch = st.channel(ch_id)
                 self.air._check_host_authority(st, ch, actor, now)
+                if actor and self.air.uses_station_breaks and any(
+                    args.get(field) for field in ("audio_asset", "video_url", "apple_music", "spotify_uri")
+                ):
+                    raise Refusal("introduction_required", "Introduce the track through radio_speak with track_id")
                 cue = self.hub.stage.cue(actor or "operator", args, vault=self.hub.vault, mark_effect=mark_effect)
                 if not cue["duplicate"]:
                     _, slot_start, _ = ch.current_show(now, st.tz())
@@ -2176,13 +2180,14 @@ async def serve(args):
             local_channel=args.local_channel,
             wired_outputs=wired_outputs,
             installation=args.installation,
-            stage_active_fn=lambda cid, now: hub.stage.active_cue(cid, now=now) is not None,
+            stage_active_fn=hub.stage.has_audio,
             search=search,
         )
         air.reconcile_on_boot()
         try:
             air.breaks = await asyncio.to_thread(load_breaks, args.data_dir, store.audio_dir)
         except (OSError, ValueError, KeyError, TypeError) as exc:
+            air.breaks_error = True
             LOG.error("Station breaks unavailable (%s). Continuing live service.", type(exc).__name__)
         worker = RadioWorker(store, config, search, air, hub=hub)
 

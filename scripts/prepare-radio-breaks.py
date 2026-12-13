@@ -62,10 +62,10 @@ async def main():
     voice = VoiceSynthesizer(
         cache, voices_path=root / "voices.json", elevenlabs_key_file=args.elevenlabs_key_file,
         voice_python=args.voice_python, voice_model_dir=args.voice_model_dir,
-        bgm_dirs=(root / "intervals",), ffmpeg=ffmpeg,
+        bgm_dirs=(), ffmpeg=ffmpeg,
     )
     plan = json.loads(read_private_file(args.plan))
-    language = tomllib.loads(read_private_file(root / "station.toml").decode())["station"]["language"]
+    language = tomllib.loads(read_private_file(root / "station.toml").decode()).get("station", {}).get("language", "ko")
     clips = []
     for row in plan:
         title = plain(row["title"], 120)
@@ -92,7 +92,7 @@ async def main():
             raw = original_excerpt(ffmpeg, cache / name, source, seconds)
         else:
             name, _ = await voice.synthesize_spot(
-                "station", notice, key=key, language=language,
+                "station", notice, key="no-bed:" + key, language=language,
                 kind=kind, mood=row.get("mood", "jazz"),
             )
             if not name:

@@ -63,7 +63,7 @@ let addon_output (event : Patchbay_signal.trigger_envelope) =
   | Fusion_finished _ | Schedule_tick _ | Group_all_idle | Patch_stalled _ | Barrier_released _ -> None
 
 let steering_output (receipt : wake_receipt) =
-  if receipt.steer then addon_output receipt.event else None
+  Patchbay_wake_laws.Cue.marked receipt.steer (addon_output receipt.event)
 
 let roots_of_event (event : Patchbay_signal.trigger_envelope) =
   match event.causes with

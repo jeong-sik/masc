@@ -5,4 +5,4 @@
 (test
  (name test_keeper_arrived_stimuli)
  (modules test_keeper_arrived_stimuli)
- (libraries alcotest astring masc masc_test_deps masc.patchbay masc.patchbay_stage))
+ (libraries alcotest astring masc masc_schedule masc_test_deps masc.patchbay masc.patchbay_stage))

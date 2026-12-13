@@ -15,22 +15,23 @@ let inbound_mode_rank = function
   | Coalesce -> 2
 ;;
 
-let steering_receipt (stimulus : Keeper_event_queue.stimulus) =
+let scheduled_cue (stimulus : Keeper_event_queue.stimulus) urgency =
+  let immediate = match urgency with
+    | Keeper_event_queue.Immediate -> true
+    | Normal | Low -> false in
   match Keeper_event_queue.scheduled_wake stimulus with
-  | Some { patchbay = Some receipt; occurrence_id; _ }
-    when String.equal occurrence_id stimulus.post_id ->
-      Option.map (fun output -> output, receipt.event.event_id)
+  | Some ({ patchbay = Some receipt; _ } as wake) ->
+      Patchbay_wake_laws.Cue.notice immediate
+        (fun () -> Keeper_stimulus_wake_policy.exact_occurrence stimulus wake)
         (Patchbay_engine.steering_output receipt)
+      |> Option.map (fun output -> output, receipt.event.event_id)
   | Some _ | None -> None
 ;;
 
-let inbound_mode_of_stimulus (stimulus : Keeper_event_queue.stimulus)
-  : inbound_queue_mode
-  =
-  match Keeper_stimulus_wake_policy.effective_urgency stimulus, stimulus.payload with
-  | ( Keeper_event_queue.Immediate
-    , Keeper_event_queue.Schedule_due _ )
-    when Option.is_some (steering_receipt stimulus) -> Steer
+let mode_of_input urgency (payload : Keeper_event_queue.stimulus_payload) cue =
+  match urgency, payload with
+  | ( ( Keeper_event_queue.Immediate | Normal | Low ), Keeper_event_queue.Schedule_due _ ) ->
+      if Option.is_some cue then Steer else FollowUp
   | ( Keeper_event_queue.Immediate
     , ( Keeper_event_queue.Workspace_message _
       | Keeper_event_queue.Connector_attention _
@@ -47,7 +48,6 @@ let inbound_mode_of_stimulus (stimulus : Keeper_event_queue.stimulus)
       | Keeper_event_queue.Fusion_completed _
       | Keeper_event_queue.Composition_completed _
       | Keeper_event_queue.Owned_job_completed _
-      | Keeper_event_queue.Schedule_due _
       | Keeper_event_queue.Bootstrap ) ) -> FollowUp
   | ( Keeper_event_queue.Immediate
     , ( Keeper_event_queue.Board_routing_pending _
@@ -64,6 +64,11 @@ let inbound_mode_of_stimulus (stimulus : Keeper_event_queue.stimulus)
       | Keeper_event_queue.Completion_authority_rejected _
       | Keeper_event_queue.Task_cancelled _
       | Keeper_event_queue.Task_outcome _ ) ) -> Coalesce
+;;
+
+let inbound_mode_of_stimulus (stimulus : Keeper_event_queue.stimulus) =
+  let urgency = Keeper_stimulus_wake_policy.effective_urgency stimulus in
+  mode_of_input urgency stimulus.payload (scheduled_cue stimulus urgency)
 ;;
 
 type row =
@@ -102,24 +107,9 @@ let receipt_id_of_payload : Keeper_event_queue.stimulus_payload -> string option
   | Keeper_event_queue.Task_outcome _ -> None
 ;;
 
-let cue_for_preview stimulus =
-  match Keeper_stimulus_wake_policy.effective_urgency stimulus with
-  | Immediate -> steering_receipt stimulus
-  | Normal | Low -> None
-;;
-
-let preview_arrival (selection : Keeper_event_queue_state.pending_selection) =
-  (* A scheduler tick can predate this run even when the row reached the
-     queue during it. Only the diagnostic preview uses the observed time.
-     Keep the source, dispatch priority, selection fence and ACK untouched. *)
-  match selection.first_admitted_at with
-  | Some observed when Option.is_some (cue_for_preview selection.source) -> observed
-  | Some _ | None -> selection.source.arrived_at
-;;
-
-let preview (stimulus : Keeper_event_queue.stimulus) =
+let preview (stimulus : Keeper_event_queue.stimulus) cue =
   let line = Keeper_reaction_ledger.stimulus_payload_preview stimulus.payload in
-  match cue_for_preview stimulus with
+  match cue with
   | None -> line
   | Some ((installation, output), event_id) ->
       let evidence = if Patchbay_signal.is_webhook_event_id event_id
@@ -128,14 +118,23 @@ let preview (stimulus : Keeper_event_queue.stimulus) =
         line installation output evidence
 ;;
 
-let row_of_selection (selection : Keeper_event_queue_state.pending_selection) =
-  { arrival = selection.arrival
-  ; urgency = Keeper_stimulus_wake_policy.effective_urgency selection.source
-  ; mode = inbound_mode_of_stimulus selection.source
-  ; arrived_at = preview_arrival selection
-  ; preview = preview selection.source
-  ; receipt_id = receipt_id_of_payload selection.source.payload
-  }
+(* A scheduler tick can predate the run that sees its cue. Only the preview
+   uses the observed arrival. Compute one occurrence decision for visibility,
+   priority and rendering. Never change the source, selection fence or ACK. *)
+let row_after ~run_started_at (selection : Keeper_event_queue_state.pending_selection) =
+  let stimulus = selection.source in
+  let urgency = Keeper_stimulus_wake_policy.effective_urgency stimulus in
+  let cue = scheduled_cue stimulus urgency in
+  let arrived_at = Patchbay_wake_laws.Cue.arrival cue selection.first_admitted_at stimulus.arrived_at in
+  if arrived_at > run_started_at then
+    Some { arrival = selection.arrival
+         ; urgency
+         ; mode = mode_of_input urgency stimulus.payload cue
+         ; arrived_at
+         ; preview = preview stimulus cue
+         ; receipt_id = receipt_id_of_payload stimulus.payload
+         }
+  else None
 ;;
 
 let compare_arrival (left : row) (right : row) =
@@ -159,9 +158,8 @@ let next_round ~run_started_at ~shown selections =
   let unseen =
     selections
     |> List.filter (fun (selection : Keeper_event_queue_state.pending_selection) ->
-      preview_arrival selection > run_started_at
-      && not (List.exists (Int64.equal selection.arrival) shown))
-    |> List.map row_of_selection
+      not (List.exists (Int64.equal selection.arrival) shown))
+    |> List.filter_map (row_after ~run_started_at)
     |> List.sort compare_arrival
   in
   let listed, later = take max_rows_per_round unseen in

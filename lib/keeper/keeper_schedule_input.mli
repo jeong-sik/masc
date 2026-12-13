@@ -1,5 +1,10 @@
 (** The exact durable Keeper queue input for a validated schedule occurrence. *)
 val keeper_name : Schedule_payload_projection.payload_view -> (string, string) result
+val original_receipt :
+  Schedule_domain.schedule_request -> (Patchbay_engine.wake_receipt option, string) result
+(** Recover the system cable's receipt. A steering cue also needs its original
+    one-shot schedule and target. A copied external request has no receipt. *)
+
 val for_routed_occurrence :
   patchbay_route:Patchbay_engine.schedule_wake option ->
   request:Schedule_domain.schedule_request -> occurrence_id:string -> due_at:float -> arrived_at:float ->

@@ -847,11 +847,6 @@ let enqueue_causal_schedule ~base_path ~keeper_name (request : Schedule_domain.s
     | Stimulus_storage_error detail -> Alcotest.fail detail
 
 
-(* Four events reach the Keeper before it turns. None of them makes a turn or
-   a schedule. The one next turn carries all four, in arrival order, and a
-   turn that did its work consumes them as it finishes. The settle runs on the
-   finishing turn's fiber, so it needs no patchbay routing running: this test
-   sets no root switch. *)
 let test_steer_is_a_property_of_the_selected_output () =
   let module Arrived = Masc.Keeper_arrived_stimuli in
   let module Q = Keeper_event_queue in
@@ -873,13 +868,16 @@ let test_steer_is_a_property_of_the_selected_output () =
   Alcotest.(check int) "one durable request per recipient" 2 (List.length requests);
   let find name = List.find (fun request ->
       Schedule_payload_projection.wake_keeper_name request = Some name) requests in
-  let stimulus (request : Schedule_domain.schedule_request) =
+  let intake (request : Schedule_domain.schedule_request) =
     let occurrence_id = Schedule_occurrence_id.make
         ~schedule_id:request.schedule_id ~schedule_instance_id:request.schedule_instance_id
         ~due_at:request.due_at ~payload_digest:(Schedule_domain.payload_digest request.payload)
       |> Schedule_occurrence_id.to_string in
-    let _, row = Masc.Keeper_schedule_input.for_occurrence ~request ~occurrence_id
-        ~due_at:request.due_at ~arrived_at:(t0 +. 0.5) |> Result.get_ok in
+    Masc.Keeper_schedule_input.for_occurrence ~request ~occurrence_id
+      ~due_at:request.due_at ~arrived_at:(t0 +. 0.5)
+  in
+  let stimulus request =
+    let _, row = Result.get_ok (intake request) in
     Q.stimulus_to_yojson row |> Q.stimulus_of_yojson |> Result.get_ok
   in
   let mode row = Arrived.inbound_mode_of_stimulus row |> Arrived.inbound_queue_mode_to_string in
@@ -889,9 +887,35 @@ let test_steer_is_a_property_of_the_selected_output () =
   let normal = stimulus (find "producer") in
   Alcotest.(check string) "immediate priority alone remains a follow-up" "follow_up"
     (mode { normal with urgency = Q.Immediate });
-  Alcotest.(check string) "a copied operator payload has no cable authority" "follow_up"
-    (mode (stimulus { host with source = Operator_request }))
+  let external_copy request =
+    Alcotest.(check string) "a copied external payload has no cable authority" "follow_up"
+      (mode (stimulus request));
+    Alcotest.(check (list string)) "no cable attributed in history" []
+      (Cable_wakes.cable_requester_ids request)
+  in
+  List.iter external_copy
+    [ { host with source = Operator_request }; { host with source = Automated_request };
+      { host with requested_by = { host.requested_by with kind = Human_operator } };
+      { host with requested_by = { host.requested_by with kind = Automated_actor } } ];
+  let conflict label request =
+    Alcotest.(check bool) label true (Result.is_error (intake request));
+    Alcotest.(check (list string)) "history refuses the same conflicting receipt" []
+      (Cable_wakes.cable_requester_ids request)
+  in
+  Alcotest.(check (list string)) "the original cable is attributed" [host.requested_by.id]
+    (Cable_wakes.cable_requester_ids host);
+  conflict "a different cable" { host with requested_by = (find "producer").requested_by };
+  conflict "the same requester under a different schedule"
+    { host with schedule_id = (find "producer").schedule_id };
+  conflict "a delayed cue inside the same due second" { host with due_at = host.due_at +. 0.125 };
+  conflict "a recurring request cannot replay one cue"
+    { host with recurrence = Interval {interval_sec = 60} }
 
+(* Four events reach the Keeper before it turns. None of them makes a turn or
+   a schedule. The one next turn carries all four, in arrival order, and a
+   turn that did its work consumes them as it finishes. The settle runs on the
+   finishing turn's fiber, so it needs no patchbay routing running: this test
+   sets no root switch. *)
 let test_carry_receipts_ride_one_turn () =
   with_workspace @@ fun ~base_path:_ ~config_root ~config ->
   write_carry_patch ~config_root ~name:"carry" [ task_carry_cable ];

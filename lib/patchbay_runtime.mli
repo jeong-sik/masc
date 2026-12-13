@@ -41,6 +41,12 @@ val wake_requester_id : patch_id:string -> cable_id:string -> string
     Each (patch, cable) pair has its own id, so a reader finds a cable's wakes
     by comparing this id, never by taking a requester id apart. *)
 
+val matches_wake_schedule :
+  keeper_name:string -> schedule_id:string -> due_at:float ->
+  Patchbay_engine.wake_receipt -> bool
+(** Match the same Keeper, primary cable, event and due second used by the
+    producer's stable schedule ID. *)
+
 val boot_nonce : string
 (** 16-character lowercase hex nonce sampled once at process boot ([RFC §7.6]). *)
 

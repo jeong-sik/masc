@@ -45,3 +45,8 @@ val urgency_of_stimulus_wake_policy :
 val effective_urgency : Keeper_event_queue.stimulus -> Keeper_event_queue.urgency
 (** Verdicts carry the authority that owns their wake timing. Other inputs
     retain the timing their producer recorded. The queued row stays intact. *)
+
+val exact_occurrence :
+  Keeper_event_queue.stimulus -> Keeper_event_queue.scheduled_wake -> bool
+(** Both stored IDs must match the instance, schedule, deadline and payload
+    digest used by the schedule runner. *)

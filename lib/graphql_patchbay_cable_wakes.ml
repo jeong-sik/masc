@@ -29,11 +29,11 @@ let requester_id (cable : Patchbay_engine.cable_ref) =
 let cable_requester_ids (request : Schedule_domain.schedule_request) =
   match request.source, request.requested_by.kind with
   | Schedule_domain.System_request, System ->
-      (match Schedule_payload_projection.patchbay_wake_receipt request with
+      (match Keeper_schedule_input.original_receipt request with
        | Ok None -> [request.requested_by.id]
-       | Ok (Some receipt) when String.equal request.requested_by.id (requester_id receipt.primary) ->
+       | Ok (Some receipt) ->
            List.map requester_id (receipt.primary :: receipt.also_via)
-       | Ok (Some _) | Error _ -> [])
+       | Error _ -> [])
   | (Operator_request | Automated_request), _
   | System_request, (Human_operator | Automated_actor) -> []
 

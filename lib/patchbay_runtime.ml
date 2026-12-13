@@ -793,6 +793,11 @@ let schedule_id_for_wake ~keeper_name ~patch_id ~cable_id ~event_id ~due_at =
   in
   "patchbay-wake-" ^ String.sub hex 0 24
 
+let matches_wake_schedule ~keeper_name ~schedule_id ~due_at (receipt : Patchbay_engine.wake_receipt) =
+  let expected = schedule_id_for_wake ~keeper_name ~patch_id:receipt.primary.ref_patch_id
+      ~cable_id:receipt.primary.ref_cable_id ~event_id:receipt.event.event_id ~due_at in
+  String.equal expected schedule_id
+
 (* A patch id is a slug and holds no ['/'], so the first ['/'] after the
    prefix ends it and two (patch, cable) pairs never share an id. *)
 let wake_requester_id ~patch_id ~cable_id =
@@ -1249,9 +1254,7 @@ let selected_fusion_schedule ~keeper_name (selection : Keeper_event_queue_state.
   match Keeper_event_queue.scheduled_wake selection.source with
   | Some {patchbay=Some receipt; occurrence_id; schedule_id; due_at; _}
     when String.equal occurrence_id selection.source.post_id && Patchbay_keeper_fusion_result.has_result receipt.event ->
-      let expected = schedule_id_for_wake ~keeper_name ~patch_id:receipt.primary.ref_patch_id
-          ~cable_id:receipt.primary.ref_cable_id ~event_id:receipt.event.event_id ~due_at in
-      if String.equal expected schedule_id then
+      if matches_wake_schedule ~keeper_name ~schedule_id ~due_at receipt then
         Some (receipt, Patchbay_keeper_fusion_result.selected_schedule receipt ~schedule_id) else None
   | Some _ | None -> None
 

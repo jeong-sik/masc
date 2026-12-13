@@ -11,7 +11,8 @@
 (** Inbound queue handling mode for a stimulus arriving while a turn runs.
     - [Steer]: an urgent human, connector, interrupt or explicitly routed add-on
       signal shown at the next tool boundary, ahead of non-steering rows.
-      Schedule priority alone does not confer steering authority.
+      A scheduled cue requires a committed output and both IDs of the exact
+      occurrence. Schedule priority alone does not confer steering authority.
     - [FollowUp]: own-async completion or due work queued to run immediately
       after the active turn finishes.
     - [Coalesce]: ambient/low-urgency stimulus batched into the next staggered

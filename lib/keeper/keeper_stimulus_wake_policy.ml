@@ -136,3 +136,11 @@ let effective_urgency (stimulus : Keeper_event_queue.stimulus) =
   | Delegate_completed _ | Composition_completed _ | Owned_job_completed _ ->
     stimulus.urgency
 ;;
+
+let exact_occurrence (stimulus : Keeper_event_queue.stimulus)
+    (wake : Keeper_event_queue.scheduled_wake) =
+  Patchbay_wake_laws.Cue.current String.equal stimulus.post_id wake.occurrence_id
+       (Schedule_occurrence_id.make ~schedule_id:wake.schedule_id
+          ~schedule_instance_id:wake.schedule_instance_id ~due_at:wake.due_at
+          ~payload_digest:wake.payload_digest |> Schedule_occurrence_id.to_string)
+;;

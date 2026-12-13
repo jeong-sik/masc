@@ -80,6 +80,27 @@ original source, reports the held routing input and continues with independent
 work. Dependent Task and turn inputs retain their ordering constraints.
 
 Steering adds immediate queue priority and a cue on the system-issued receipt.
+[Schedule intake](../../lib/keeper/keeper_schedule_input.ml) and
+[cable history](../../lib/graphql_patchbay_cable_wakes.ml) use the same
+receipt check. A system request by a system actor must name the primary
+cable. A cue must belong to the one-shot schedule for that Keeper, cable,
+event and due second. The exact request and due times must also match.
+A conflicting system receipt is rejected. External requests receive no cable
+attribution. A system request without a receipt can still be found by its
+legacy requester ID in cable history.
+
+[Queue selection](../../lib/keeper/keeper_arrived_stimuli.ml) verifies both
+the post ID and the occurrence ID against the runner's computation over the
+schedule instance, schedule ID, deadline and payload digest. A missing ID,
+a stale digest, a missing cue marker or a lower priority leaves the scheduled
+work as a follow-up. The running turn uses one decision for priority, the
+preview text and whether it can use the observed admission time. This does
+not change the queue row or its acknowledgement. The identity comparison
+assumes that the queue preserved the admitted receipt and payload digest.
+It cannot authenticate a rewritten queue or reconstruct the original payload.
+[Queue cases](../../test/test_keeper_arrived_stimuli.ml) and
+[runtime cases](../../test/test_patchbay_runtime.ml) exercise those adapters.
+
 An active Keeper sees which add-on and output need attention at the next tool
 boundary that can carry a result. For official clients this requires a
 MASC dynamic tool with room to append the cue. Native client tools and
@@ -181,6 +202,10 @@ extraction, and byte parity with the committed `lib/patchbay_stage` files.
 | `turn_bearing_carry_never_coalesces_or_announces` | Turn-bearing carry never coalesces or announces and ignores `pending`. |
 | `turnless_never_coalesces_and_reads_only_the_hold` | A turnless target never coalesces; `wake` and `pending` do not change its decision. |
 | `hold_update_of_laws`, `pending_after_laws`, `progress_of_skips_only_same_content` | What the caller writes back after a decision, and that only content equal to the last digest is not progress. |
+| `Cue.visible_origin` | Given the same receipt and marker across handoff and intake, a visible cue requires an immediate direct steering offer, attributed system request and current occurrence. |
+| `Cue.attached_iff`, `Cue.foreign_detached`, `Cue.system_conflict` | Receipt attachment, external copies and conflicting system requests are distinguished. |
+| `Cue.current_iff`, `Cue.notice_iff`, `Cue.arrival_changed` | A cue needs both IDs, priority, a marker and a committed output. Only a cue with a recorded observation can change the preview time. |
+| `Issuance.original_iff`, `Issuance.steering_handoff` | The one-shot request preserves the exact immediate deadline even inside a single due second. |
 | `Occurrence.window_iff`, `Occurrence.selected_in_window` | A scheduled offer cannot precede its plan when the clock's equality implies ordering. |
 | `Delivery.plan_replays`, `Delivery.stable_tick` | Valid plans replay to the planned offer. Tick changes cannot affect other modes. |
 | `Delivery.bound_iff`, `Delivery.steer_bound` | A cue needs a matching named output and direct recipient under exact endpoint comparisons. |

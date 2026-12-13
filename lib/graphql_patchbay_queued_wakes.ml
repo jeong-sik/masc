@@ -55,14 +55,6 @@ let arrivals_by_instance (queue : Keeper_event_queue.t) =
     Instance_map.empty
     (Keeper_event_queue.to_list queue)
 
-let exact_occurrence (stimulus : Keeper_event_queue.stimulus)
-    (wake : Keeper_event_queue.scheduled_wake) =
-  String.equal stimulus.post_id wake.occurrence_id
-  && String.equal wake.occurrence_id
-       (Schedule_occurrence_id.make ~schedule_id:wake.schedule_id
-          ~schedule_instance_id:wake.schedule_instance_id ~due_at:wake.due_at
-          ~payload_digest:wake.payload_digest |> Schedule_occurrence_id.to_string)
-
 let queued_at_for (source : Graphql_patchbay_cable_wakes.contribution) arrivals =
   List.fold_left
     (fun earliest ((stimulus : Keeper_event_queue.stimulus),
@@ -71,7 +63,7 @@ let queued_at_for (source : Graphql_patchbay_cable_wakes.contribution) arrivals 
         match source with
         | System_wake -> true
         | Scheduled_occurrences { ids; _ } ->
-            List.mem wake.occurrence_id ids && exact_occurrence stimulus wake
+            List.mem wake.occurrence_id ids && Keeper_stimulus_wake_policy.exact_occurrence stimulus wake
       in
       if matches then
         Some (Float.min stimulus.arrived_at (Option.value earliest ~default:stimulus.arrived_at))
@@ -126,7 +118,7 @@ let add_unsettled_arrivals (occurrence_id, event) arrivals by_cable =
       match wake.patchbay with
       | Some receipt when receipt.event = event
           && String.equal wake.occurrence_id occurrence_id
-          && exact_occurrence stimulus wake ->
+          && Keeper_stimulus_wake_policy.exact_occurrence stimulus wake ->
           List.fold_left (fun times (ref_ : Patchbay_engine.cable_ref) ->
             let id = Patchbay_runtime.wake_requester_id
                 ~patch_id:ref_.ref_patch_id ~cable_id:ref_.ref_cable_id in

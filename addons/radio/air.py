@@ -1820,6 +1820,21 @@ class AirEngine:
             now=ts,
         )
 
+    def public_channel_schedule(self, ch: ChannelConfig, now: float | None = None) -> list[dict]:
+        """Single SSOT public schedule projection reflecting active/committed shift overrides."""
+        ts = float(self.clock()) if now is None else now
+        st = self.config.station
+        tz = st.tz()
+        shifts = self.store.list_shifts(
+            channel=ch.id, since=ts - 86400.0, until=ts + 172800.0, limit=48,
+        )
+        shift_hosts = {
+            int(s["slot_start"]): s["host"]
+            for s in shifts
+            if s["status"] in (ShiftStatus.COMMITTED.value, ShiftStatus.ON_AIR.value)
+        }
+        return ch.day_schedule(ts, tz, st.credits, for_keeper=False, shift_hosts=shift_hosts)
+
     def public_on_air(self, channel_id: str, now: float | None = None) -> dict:
         ts = float(self.clock()) if now is None else now
         st = self.config.station
@@ -1847,12 +1862,15 @@ class AirEngine:
             ends = float(cur["ends_at"] or (started + float(cur["duration"])))
             elapsed = max(0.0, ts - started)
             remaining = max(0.0, ends - ts)
+            seg_role = self.store.segment_role(cur["id"])
             playing = {
                 "id": cur["id"],
                 "channel": ch.id,
                 "kind": cur["kind"],
                 "speaker": cur["speaker_name"] or st.participant_credit(cur["speaker"]),
                 "is_panel": bool(cur["is_panel"]),
+                "is_standby": seg_role == "standby",
+                "is_newsroom": seg_role == "newsroom",
                 "title": cur["title"],
                 "text": cur["text"],
                 "started_at": started,

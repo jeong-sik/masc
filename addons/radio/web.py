@@ -675,7 +675,7 @@ def build_app(
             },
             "selected_channel": selected.id,
             "channels": channels_out,
-            "schedule": selected.day_schedule(now, tz, st.credits, for_keeper=False),
+            "schedule": air.public_channel_schedule(selected, now),
         })
 
     async def handle_on_air(request: web.Request) -> web.Response:
@@ -712,7 +712,7 @@ def build_app(
             "schedule_mode": ch.schedule_mode(),
             "on_schedule": on_schedule,
             "timezone": st.timezone,
-            "schedule": ch.day_schedule(now, tz, st.credits, for_keeper=False),
+            "schedule": air.public_channel_schedule(ch, now),
         })
 
     async def handle_health(request: web.Request) -> web.Response:

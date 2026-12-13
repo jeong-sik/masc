@@ -41,6 +41,19 @@
   let sseReconnectDelay = 1500;
   let sseRefreshTimer = null;
 
+  function syncSseUi(mode) {
+    const pill = $("sse-pill");
+    const label = $("sse-state");
+    if (!pill || !label) return;
+    pill.hidden = false;
+    pill.classList.toggle("is-connected", mode === "connected");
+    pill.classList.toggle("is-polling", mode === "polling");
+    pill.classList.toggle("is-reconnecting", mode === "reconnecting");
+    label.textContent = mode === "connected"
+      ? "LIVE PUSH"
+      : (mode === "reconnecting" ? "RECONNECT" : "POLLING");
+  }
+
   function closeEvents() {
     sseOpen = false;
     sseChannel = null;
@@ -68,7 +81,10 @@
   }
 
   function connectEvents() {
-    if (typeof window.EventSource !== "function") return;
+    if (typeof window.EventSource !== "function") {
+      syncSseUi("polling");
+      return;
+    }
     const chKey = activeChannel || "";
     if (sseSource && sseChannel === chKey && sseSource.readyState !== 2) return;
     closeEvents();
@@ -82,15 +98,18 @@
         if (mySeq !== channelSeq || sseSource !== es) return;
         sseOpen = true;
         sseReconnectDelay = 1500;
+        syncSseUi("connected");
       });
       es.addEventListener("open", () => {
         if (mySeq !== channelSeq || sseSource !== es) return;
         sseOpen = true;
         sseReconnectDelay = 1500;
+        syncSseUi("connected");
       });
       es.addEventListener("error", () => {
         if (sseSource !== es) return;
         sseOpen = false;
+        syncSseUi("reconnecting");
         if (es.readyState === 2) {
           closeEvents();
           const delay = sseReconnectDelay;
@@ -309,7 +328,7 @@
     const box = $("shows");
     if (!box) return;
     const key = JSON.stringify([scheduleMode || "", (schedule || []).map((s) => [
-      s.start, s.end, s.start_hour, s.end_hour, s.title, s.credit, s.concept, s.topic, s.sound, s.panelist_credits,
+      s.start, s.end, s.start_hour, s.end_hour, s.title, s.credit, s.concept, s.topic, s.sound, s.panelist_credits, s.is_current,
     ])]);
     if (key === lastShowsKey) return;
     lastShowsKey = key;
@@ -325,13 +344,36 @@
     }
     for (const s of schedule) {
       const det = document.createElement("details");
+      if (s.is_current) {
+        det.className = "is-current";
+        det.open = true;
+      }
       const sum = document.createElement("summary");
       const hh = `${String(s.start_hour).padStart(2, "0")}:00-${String(s.end_hour).padStart(2, "0")}:00`;
       const panels = Array.isArray(s.panelist_credits) && s.panelist_credits.length
         ? ` · Panel: ${s.panelist_credits.join(", ")}`
         : "";
-      sum.textContent = `${hh}  ${s.title}` + (s.credit ? ` · ${s.credit}` : "") + panels;
+      if (s.is_current) {
+        const nowTag = document.createElement("span");
+        nowTag.className = "show-now-tag";
+        nowTag.textContent = "NOW";
+        sum.appendChild(nowTag);
+      }
+      const sumText = document.createElement("span");
+      sumText.textContent = `${hh}  ${s.title}` + (s.credit ? ` · ${s.credit}` : "") + panels;
+      sum.appendChild(sumText);
       det.appendChild(sum);
+      if (Array.isArray(s.panelist_credits) && s.panelist_credits.length) {
+        const pWrap = document.createElement("div");
+        pWrap.className = "show-panels";
+        for (const pName of s.panelist_credits) {
+          const chip = document.createElement("span");
+          chip.className = "panel-chip";
+          chip.textContent = pName;
+          pWrap.appendChild(chip);
+        }
+        det.appendChild(pWrap);
+      }
       if (s.concept || s.topic || s.sound) {
         const desc = document.createElement("p");
         desc.className = "show-desc";
@@ -649,6 +691,10 @@
 
     const extLink = $("ext-link");
     const npText = $("np-text");
+    const npKindEl = $("np-kind");
+    if (npKindEl && npKindEl.classList) {
+      npKindEl.classList.remove("is-panel", "is-standby", "is-newsroom");
+    }
     if (data.state === "live" && data.playing) {
       const seg = data.playing;
       const srcLabelMap = {
@@ -659,12 +705,20 @@
         local: "MUSIC · LOCAL",
         vault: "MUSIC · VAULT",
       };
+      const voiceLabel = seg.is_standby
+        ? "STANDBY RELIEF"
+        : (seg.is_newsroom ? "NEWSROOM" : (seg.is_panel ? "PANEL" : "HOST"));
       const kindMap = {
-        voice: seg.is_panel ? "PANEL" : "HOST",
+        voice: voiceLabel,
         track: (seg.track && srcLabelMap[seg.track.source]) || "MUSIC",
-        spot: "SPOT",
+        spot: seg.is_newsroom ? "NEWSROOM SPOT" : "SPOT",
       };
-      $("np-kind").textContent = kindMap[seg.kind] || "LIVE";
+      npKindEl.textContent = kindMap[seg.kind] || "LIVE";
+      if (npKindEl && npKindEl.classList) {
+        npKindEl.classList.toggle("is-panel", Boolean(seg.is_panel));
+        npKindEl.classList.toggle("is-standby", Boolean(seg.is_standby));
+        npKindEl.classList.toggle("is-newsroom", Boolean(seg.is_newsroom));
+      }
       $("np-speaker").textContent = seg.speaker || "";
       $("np-title").textContent = seg.title || (seg.track ? `${seg.track.artist} - ${seg.track.title}` : "On Air");
 

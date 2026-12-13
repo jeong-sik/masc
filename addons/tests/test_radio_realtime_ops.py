@@ -531,6 +531,10 @@ class RadioRealtimeOpsTests(unittest.IsolatedAsyncioTestCase):
         # Primary host-a still owns the 2-hour shift!
         eff_host, _, _, _ = self.air.effective_host(self.config.station.channel("main"), self.clock(), self.config.station.tz())
         self.assertEqual(eff_host, "host-a")
+        # SSOT role projection: public_on_air marks standby relief cleanly via is_standby=True
+        on_air = self.air.public_on_air("main")
+        self.assertTrue(on_air["playing"]["is_standby"])
+        self.assertFalse(on_air["playing"]["is_newsroom"])
 
     async def test_primary_host_return_cancels_open_standby_offer(self):
         await self.air.tick()
@@ -686,6 +690,9 @@ class RadioRealtimeOpsTests(unittest.IsolatedAsyncioTestCase):
         cur_after = self.store.current_segment("main")
         self.assertIsNotNone(cur_after)
         self.assertEqual(cur_after["id"], seg_aired["id"])
+        on_air_news = self.air.public_on_air("main")
+        self.assertTrue(on_air_news["playing"]["is_newsroom"])
+        self.assertFalse(on_air_news["playing"]["is_standby"])
 
         # P1-2 regression: re-airing an already-aired item must be refused (CAS guard)
         dup_air = await self._keeper("news-ed", "radio_newsroom", {
@@ -845,9 +852,21 @@ class RadioRealtimeHttpTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(data["schedule_mode"], "scheduled")
         self.assertTrue(data["on_schedule"])
         self.assertEqual(data["schedule"][0]["panelist_credits"], ["Panel Charlie", "Panel Delta"])
+        self.assertTrue(data["schedule"][0]["is_current"])
         # Internal handles must NOT leak into public schedule
         self.assertNotIn("host", data["schedule"][0])
         self.assertNotIn("panelists", data["schedule"][0])
+
+        # SSOT: booked shift override reflects identically in both /station and /channels/{id}/schedule
+        _, slot_s, slot_e = self.config.station.channel("main").current_show(self.clock(), self.config.station.tz())
+        self.store.upsert_shift(
+            channel="main", slot_start=slot_s, slot_end=slot_e,
+            show_title="Evening Talk", host="relief-e", now=self.clock(),
+        )
+        r_sched = await self.client.get("/channels/main/schedule", headers=hdrs)
+        r_stat = await self.client.get("/station?ch=main", headers=hdrs)
+        self.assertEqual((await r_sched.json())["schedule"][0]["credit"], "Relief Echo")
+        self.assertEqual((await r_stat.json())["schedule"][0]["credit"], "Relief Echo")
 
         r400 = await self.client.get("/channels/nonexistent/schedule", headers=hdrs)
         self.assertEqual(r400.status, 400)
@@ -925,7 +944,7 @@ async function run() {
   };
   [
     "channels", "shows", "playlist", "more", "progress-fill", "time-elapsed", "time-total",
-    "live-pill", "live-state", "channel-freq", "show-title", "show-meta",
+    "live-pill", "live-state", "sse-pill", "sse-state", "channel-freq", "show-title", "show-meta",
     "rc-enjoy", "rc-music", "rc-talk", "ext-link", "np-text", "np-kind", "np-speaker", "np-title",
     "up-next-wrap", "up-next", "station-name", "station-motto", "tune", "hear", "volume", "volume-pct",
     "mute", "req-query", "req-track-id", "req-video", "discover-results", "request-form",
@@ -979,7 +998,7 @@ async function run() {
             channels: [{ id: "main", name: "Main FM", frequency: "FM 91.9", state: "live", schedule_mode: "scheduled" }],
             schedule: [{
               start: 100, end: 200, start_hour: 18, end_hour: 20, title: "Evening Talk",
-              credit: "Host Alpha", panelist_credits: ["Panel Charlie", "Panel Delta"],
+              credit: "Host Alpha", panelist_credits: ["Panel Charlie", "Panel Delta"], is_current: true,
             }],
           }),
         });
@@ -994,7 +1013,7 @@ async function run() {
           json: async () => ({
             channel: { id: "main", name: "Main FM", frequency: "FM 91.9", schedule_mode: "scheduled", on_schedule: true },
             state: "live", show: { title: "Evening Talk", start: 100 },
-            playing: { id: "s" + onAirCalls, kind: "voice", title: "Break " + onAirCalls, duration: 10, elapsed: 1 },
+            playing: { id: "s" + onAirCalls, kind: "voice", is_standby: onAirCalls > 1, title: "Break " + onAirCalls, duration: 10, elapsed: 1 },
             up_next: [], reactions: {},
           }),
         });
@@ -1008,6 +1027,9 @@ async function run() {
 
   assert.strictEqual(openedSources.length, 1, "EventSource must connect once");
   assert.strictEqual(openedSources[0].url, "/events?ch=main");
+  openedSources[0].emit("hello", {});
+  assert.strictEqual(els.get("sse-state").textContent, "LIVE PUSH");
+  assert.strictEqual(els.get("sse-pill").hidden, false);
 
   // P1-5 regression: reaction SSE updates DOM directly without calling /on-air
   const beforeReact = onAirCalls;
@@ -1018,23 +1040,29 @@ async function run() {
   assert.strictEqual(onAirCalls, beforeReact, "reaction SSE must NOT trigger /on-air storm");
   assert.strictEqual(els.get("rc-enjoy").textContent, "7");
 
-  // P1-5 regression: burst of 3 cue events coalesces into 1 /on-air refresh
+  // P1-5 regression: burst of 3 cue events coalesces into 1 /on-air refresh and shows STANDBY RELIEF badge
   const before = onAirCalls;
   openedSources[0].emit("cue", { data: JSON.stringify({ channel: "main", category: "playback", reason: "speak" }) });
   openedSources[0].emit("cue", { data: JSON.stringify({ channel: "main", category: "playback", reason: "speak" }) });
   openedSources[0].emit("cue", { data: JSON.stringify({ channel: "main", category: "playback", reason: "speak" }) });
   await new Promise((r) => setTimeout(r, 220));
   assert.strictEqual(onAirCalls, before + 1, "burst SSE cue events must coalesce into one /on-air refresh");
+  assert.strictEqual(els.get("np-kind").textContent, "STANDBY RELIEF");
 
   // P2-2 regression: terminal CLOSED (readyState=2) error must schedule reconnect
   openedSources[0].readyState = 2;
   openedSources[0].emit("error", {});
   assert.strictEqual(openedSources[0].closed, true);
+  assert.strictEqual(els.get("sse-state").textContent, "RECONNECT");
 
-  // Schedule summary renders public panelist credits
+  // Schedule summary highlights current slot + NOW tag + public panelist chips
   const showsBox = els.get("shows");
-  const summaryText = showsBox.children[0].children[0].textContent;
-  assert.ok(summaryText.includes("Panel: Panel Charlie, Panel Delta"), "schedule must render panelist_credits");
+  const firstDetails = showsBox.children[0];
+  assert.strictEqual(firstDetails.className, "is-current");
+  assert.strictEqual(firstDetails.open, true);
+  const sumChildren = firstDetails.children[0].children;
+  assert.strictEqual(sumChildren[0].textContent, "NOW");
+  assert.ok(sumChildren[1].textContent.includes("Panel: Panel Charlie, Panel Delta"), "schedule must render panelist_credits");
 }
 
 run().then(() => console.log("SSE_APP_JS_OK")).catch((e) => { console.error(e); process.exit(1); });

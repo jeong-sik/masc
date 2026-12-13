@@ -567,7 +567,15 @@ class ChannelConfig:
             return show.host
         return self.default_host
 
-    def day_schedule(self, now: float, tz: ZoneInfo, credits: dict[str, str], *, for_keeper: bool = False) -> list[dict]:
+    def day_schedule(
+        self,
+        now: float,
+        tz: ZoneInfo,
+        credits: dict[str, str],
+        *,
+        for_keeper: bool = False,
+        shift_hosts: dict[int, str] | None = None,
+    ) -> list[dict]:
         if not self.shows:
             return []
         local = datetime.fromtimestamp(now, tz)
@@ -580,9 +588,14 @@ class ChannelConfig:
                 s_dt = day_start + timedelta(days=1, hours=show.start_hour)
                 e_dt = day_start + timedelta(days=1, hours=show.end_hour)
             st_ts, en_ts = int(s_dt.timestamp()), int(e_dt.timestamp())
-            rows.append(
-                show.to_keeper(st_ts, en_ts, credits) if for_keeper else show.to_public(st_ts, en_ts, credits)
-            )
+            row = show.to_keeper(st_ts, en_ts, credits) if for_keeper else show.to_public(st_ts, en_ts, credits)
+            if shift_hosts and st_ts in shift_hosts:
+                override_host = shift_hosts[st_ts]
+                row["credit"] = credits.get(override_host, override_host)
+                if for_keeper:
+                    row["host"] = override_host
+            row["is_current"] = bool(st_ts <= now < en_ts)
+            rows.append(row)
         rows.sort(key=lambda r: r["start"])
         return rows
 
@@ -767,6 +780,11 @@ class StationConfig:
 
     def is_participant(self, actor: str | None) -> bool:
         return self.is_host(actor) or self.is_panelist(actor) or actor in self.standby_hosts or actor in self.newsroom
+
+    @staticmethod
+    def parse_show_slots(shows_raw, default_host: str | None = None) -> tuple[ShowSlot, ...]:
+        """Single SSOT parser/validator for show slots in station.toml and runtime channel_slots."""
+        return StationConfig._parse_shows(shows_raw, default_host)
 
     @staticmethod
     def _parse_shows(shows_raw, default_host: str | None) -> tuple[ShowSlot, ...]:

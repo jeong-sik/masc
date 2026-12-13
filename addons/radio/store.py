@@ -40,6 +40,7 @@ from models import (
     ShiftStatus,
     SignalKind,
     StandbyState,
+    StationConfig,
     TrackSource,
     apple_song_id,
     directory,
@@ -221,6 +222,7 @@ CREATE TABLE IF NOT EXISTS standby_offers (
 );
 CREATE INDEX IF NOT EXISTS idx_standby_channel_state ON standby_offers(channel, state, created_at);
 CREATE INDEX IF NOT EXISTS idx_standby_relief ON standby_offers(relief_host, state, expires_at);
+CREATE INDEX IF NOT EXISTS idx_standby_seg ON standby_offers(accepted_segment_id);
 
 CREATE TABLE IF NOT EXISTS newsroom_items (
     id TEXT PRIMARY KEY,
@@ -238,6 +240,7 @@ CREATE TABLE IF NOT EXISTS newsroom_items (
     updated_at REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_newsroom_ch_status ON newsroom_items(channel, status, priority DESC, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_newsroom_seg ON newsroom_items(aired_segment_id);
 
 CREATE TABLE IF NOT EXISTS signals (
     id TEXT PRIMARY KEY,
@@ -528,47 +531,10 @@ class RadioStore:
     def replace_channel_slots(self, channel_id: str, slots: list[dict], now: float | None = None) -> list[dict]:
         cid = slug(channel_id, "channel")
         ts = time.time() if now is None else now
-        occupied: set[int] = set()
-        seen_indices: set[int] = set()
-        normalized: list[dict] = []
-        for idx, raw in enumerate(slots):
-            sh = raw["start_hour"]
-            eh = raw["end_hour"]
-            if type(sh) is not int or type(eh) is not int or not (0 <= sh < eh <= 24):
-                raise ValueError(f"Slot {idx}: start_hour and end_hour must satisfy 0 <= start_hour < end_hour <= 24")
-            span = set(range(sh, eh))
-            if occupied & span:
-                raise ValueError(f"Slot {idx}: overlapping hours inside channel '{cid}'")
-            occupied |= span
-            slot_index = raw.get("index", idx)
-            if type(slot_index) is not int or not (0 <= slot_index <= 999):
-                raise ValueError(f"Slot {idx}: invalid slot index")
-            if slot_index in seen_indices:
-                raise ValueError(f"Slot {idx}: duplicate slot index {slot_index} inside channel '{cid}'")
-            seen_indices.add(slot_index)
-            clean_title = plain(raw["title"], 120)
-            clean_host = handle(raw["host"]) if raw.get("host") else None
-            clean_credit = plain(raw["credit"], 40) if raw.get("credit") else None
-            clean_concept = plain(raw["concept"], 160) if raw.get("concept") else ""
-            clean_topic = plain(raw["topic"], 240) if raw.get("topic") else ""
-            clean_sound = plain(raw["sound"], 120) if raw.get("sound") else ""
-            clean_panels = [handle(p) for p in raw.get("panelists", [])]
-            normalized.append({
-                "index": slot_index,
-                "start_hour": sh,
-                "end_hour": eh,
-                "title": clean_title,
-                "host": clean_host,
-                "credit": clean_credit,
-                "concept": clean_concept,
-                "topic": clean_topic,
-                "sound": clean_sound,
-                "panelists": clean_panels,
-            })
-        normalized.sort(key=lambda s: s["start_hour"])
+        parsed = StationConfig.parse_show_slots(slots, default_host=None)
         with self.transaction():
             self.db.execute("DELETE FROM channel_slots WHERE channel_id = ?", (cid,))
-            for s in normalized:
+            for s in parsed:
                 self.db.execute(
                     """
                     INSERT INTO channel_slots(
@@ -577,8 +543,8 @@ class RadioStore:
                     ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
-                        cid, s["index"], s["start_hour"], s["end_hour"], s["title"], s["host"], s["credit"],
-                        s["concept"], s["topic"], s["sound"], json.dumps(s["panelists"], ensure_ascii=False), ts,
+                        cid, s.index, s.start_hour, s.end_hour, s.title, s.host, s.credit,
+                        s.concept, s.topic, s.sound, json.dumps(list(s.panelists), ensure_ascii=False), ts,
                     ),
                 )
         return self.list_channel_slots(cid).get(cid, [])
@@ -2043,6 +2009,22 @@ class RadioStore:
                 (NewsroomStatus.PENDING.value,),
             ).fetchone()
         return int(row["c"]) if row else 0
+
+    def segment_role(self, segment_id: str) -> str | None:
+        """Authoritative SSOT role lookup for a segment from standby_offers and newsroom_items."""
+        if not isinstance(segment_id, str) or not segment_id:
+            return None
+        if self.db.execute(
+            "SELECT 1 FROM standby_offers WHERE accepted_segment_id = ? LIMIT 1",
+            (segment_id,),
+        ).fetchone() is not None:
+            return "standby"
+        if self.db.execute(
+            "SELECT 1 FROM newsroom_items WHERE aired_segment_id = ? LIMIT 1",
+            (segment_id,),
+        ).fetchone() is not None:
+            return "newsroom"
+        return None
 
     # ---- Patchbay Signal Outbox ----
 

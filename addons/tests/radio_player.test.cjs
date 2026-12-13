@@ -43,7 +43,7 @@ function receiver(overrides = {}, options = {}) {
   const elements = {
     "vu-meter": { getContext: () => led, width: 240, height: 20 },
     "vu-db": {}, "vu-mode": {},
-    "direct-audio": audio, "vault-video": video, "embed-stage": embed,
+    hear: mount(), "direct-audio": audio, "vault-video": video, "embed-stage": embed,
     "spotify-sync-btn": mount(), "spotify-stage": mount(), "spotify-player": mount(), "yt-player": mount(),
   };
   const decodes = [];
@@ -114,6 +114,104 @@ test("a visual-only stage retires a pending voice decode but keeps the video", a
   assert.deepEqual(starts, []);
   assert.deepEqual(video.plays, [5]);
   assert.equal(video.muted, false);
+});
+
+test("restoring sound retries only the blocked stage video at the current live position", async () => {
+  for (const action of ["mute", "volume", "hear"]) {
+    const { radio, video, elements, advance } = receiver();
+    const state = { state: "live", playing: null, stage: stage(5) };
+    video.paused = true;
+    video.play = async () => { throw Object.assign(new Error(), { name: "NotAllowedError" }); };
+    radio.sync(state);
+    await flush();
+    assert.equal(elements.hear.hidden, false);
+    if (action === "mute") radio.toggleMute();
+    if (action === "volume") radio.setVolume(0);
+    advance(3);
+    radio.sync(state, 3);
+    assert.equal(elements.hear.hidden, action !== "hear");
+    video.play = media().play;
+    if (action === "mute") radio.toggleMute();
+    if (action === "volume") radio.setVolume(55);
+    if (action === "hear") radio.unmuteNow();
+    await flush();
+    radio.sync(state, 3);
+    assert.deepEqual(video.plays, [8]);
+    assert.equal(elements.hear.hidden, true);
+    radio.stop();
+  }
+});
+
+test("a late stage pause can request Hear and retry once at the current live time", async () => {
+  for (const [action, event] of [["hear", "paused"], ["mute", "ended"], ["volume", "paused"]]) {
+    const { radio, video, elements, advance } = receiver();
+    const at = elapsed => ({ state: "live", playing: null, stage: stage(elapsed) });
+    video.readyState = 4;
+    radio.sync(at(3));
+    await flush();
+    if (action === "mute") radio.toggleMute();
+    if (action === "volume") radio.setVolume(0);
+    radio.onVisible();
+    // The tab can suspend the video after visibilitychange, before /on-air.
+    video[event] = true;
+    video.play = async () => { throw new Error("blocked"); };
+    radio.sync(at(28));
+    await flush();
+    assert.equal(elements.hear.hidden, action !== "hear", action);
+    advance(3);
+    video[event] = false;
+    video.play = media().play;
+    if (action === "hear") radio.unmuteNow();
+    if (action === "mute") radio.toggleMute();
+    if (action === "volume") radio.setVolume(55);
+    await flush();
+    radio.sync(at(31));
+    assert.deepEqual(video.plays, [3, 31], action);
+    assert.equal(elements.hear.hidden, true);
+    radio.stop();
+  }
+});
+
+test("a late rejection from an earlier load of the same video cannot request a tap", async () => {
+  const { radio, video, elements } = receiver();
+  const state = { state: "live", playing: null, stage: stage(5) };
+  let reject;
+  video.play = () => new Promise((_, fail) => { reject = fail; });
+  radio.sync(state);
+  video.play = media().play;
+  radio.sync(state, 2, { force: true });
+  reject(new Error("interrupted"));
+  await flush();
+  assert.equal(elements.hear.hidden, true);
+  radio.toggleMute();
+  radio.toggleMute();
+  assert.deepEqual(video.plays, [7]);
+  radio.stop();
+});
+
+test("a blocked video yields to speech and its prompt follows the current stage", async () => {
+  const { radio, video, elements, decodes, starts } = receiver();
+  const cue = { state: "live", playing: null, stage: stage(5) };
+  video.play = async () => { throw new Error("blocked"); };
+  radio.sync(cue);
+  await flush();
+  assert.equal(elements.hear.hidden, false);
+  radio.sync({ ...cue, playing: voice(16, 0) });
+  await flush();
+  decodes.shift()(speech(16));
+  await flush();
+  assert.equal(elements.hear.hidden, true);
+  video.play = media().play;
+  radio.toggleMute();
+  radio.toggleMute();
+  assert.deepEqual(video.plays, []);
+  assert.equal(starts.length, 1);
+  radio.sync(cue, 16);
+  assert.equal(elements.hear.hidden, false);
+  radio.sync({ ...cue, stage: { ...stage(1), id: "replacement" } });
+  assert.equal(elements.hear.hidden, true);
+  assert.deepEqual(video.plays, [1]);
+  radio.stop();
 });
 
 test("the last fraction of a local track and stage video never replays the beginning", () => {
@@ -2889,6 +2987,139 @@ test("a blocked YouTube embed changes the route once and later events cannot res
   radio.stop();
 });
 
+function timedReceiver(options = {}) {
+  const timers = new Map();
+  return {
+    ...receiver({
+      ...options,
+      setTimeout(fn, ms) { timers.set(fn, ms); return fn; },
+      clearTimeout(fn) { timers.delete(fn); },
+    }),
+    timers,
+    fire(ms) {
+      const timer = [...timers.keys()].find(fn => timers.get(fn) === ms);
+      assert.ok(timer, "expected timer at " + ms);
+      timers.delete(timer);
+      timer();
+    },
+  };
+}
+
+test("muted and zero-volume media errors still select a working rendition at live time", async () => {
+  for (const fault of ["local", "vault", "startup", "seek"]) {
+    const { radio, audio, elements, advance, fire } = timedReceiver();
+    if (fault === "vault") radio.setVolume(0);
+    else radio.toggleMute();
+    if (fault === "startup") audio.readyState = 0;
+    if (fault === "seek") audio.duration = 1;
+    const url = fault === "vault" ? "/media/" + "a".repeat(64) : "/track/local:sample01";
+    const state = withOriginal(track("first", { audio_url: url }));
+    radio.sync(state);
+    await flush();
+    if (fault === "startup") {
+      advance(8);
+      audio.readyState = 1;
+      fire(8000);
+    } else if (fault !== "seek") audio.onerror();
+    await flush();
+    assert.equal(audio.src, original.audio_url);
+    assert.equal(audio.plays.at(-1), fault === "startup" ? 10 : fault === "seek" ? 0 : 2);
+    assert.equal(elements.hear.hidden, true);
+    const plays = audio.plays.length;
+    radio.setVolume(50);
+    radio.sync(state);
+    assert.equal(audio.plays.length, plays);
+    radio.stop();
+  }
+});
+
+test("autoplay permission preserves the station route until the listener retries", async () => {
+  for (const preference of ["auto", "station"]) {
+    const { radio, audio, elements, embed, advance, timers, listening } = timedReceiver();
+    listening.select(preference);
+    const state = withOriginal(apple("111"));
+    audio.play = async () => { throw Object.assign(new Error(), { name: "NotAllowedError" }); };
+    radio.sync(state);
+    await flush();
+    assert.equal(elements.hear.hidden, false);
+    assert.equal([...timers.values()].includes(8000), false);
+    assert.equal(embed.children.length, 0);
+    advance(9);
+    radio.sync(state, 9);
+    audio.play = media().play;
+    radio.unmuteNow();
+    await flush();
+    assert.equal(audio.src, original.audio_url);
+    assert.deepEqual(audio.plays, [11]);
+    assert.equal(elements.hear.hidden, true);
+    radio.stop();
+  }
+});
+
+test("silent autoplay rejection waits for the volume gesture without abandoning the slot", async () => {
+  const { radio, audio, elements, advance } = timedReceiver();
+  radio.setVolume(0);
+  const state = withOriginal(apple("111"));
+  audio.play = async () => { throw Object.assign(new Error(), { name: "NotAllowedError" }); };
+  radio.sync(state);
+  await flush();
+  assert.equal(elements.hear.hidden, true);
+  advance(4);
+  audio.play = media().play;
+  radio.setVolume(70);
+  await flush();
+  assert.deepEqual(audio.plays, [6]);
+  assert.equal(audio.src, original.audio_url);
+  radio.stop();
+});
+
+test("silent YouTube errors fall through once while muted autoplay signals do not reject the song", async () => {
+  for (const fault of ["init", "error", "blocked", "no-backup"]) {
+    const handlers = [];
+    const loads = [];
+    const { radio, audio, elements, fire } = timedReceiver({
+      location: { origin: "http://localhost" },
+      YT: { PlayerState: { PLAYING: 1 }, Player: class {
+        constructor(el, options) { handlers.push(options.events); }
+        loadVideoById(song) { loads.push(song.startSeconds); }
+        stopVideo() {}
+        destroy() {}
+      } },
+    });
+    if (fault === "init") radio.toggleMute();
+    else radio.setVolume(0);
+    const song = track("first", { video: "a".repeat(11) });
+    const state = fault === "no-backup" ? song : withOriginal(song);
+    radio.sync(state);
+    await flush();
+    const events = handlers[0];
+    if (fault !== "init" && fault !== "no-backup") { events.onReady(); await flush(); }
+    if (fault === "blocked") {
+      events.onAutoplayBlocked();
+      fire(1800);
+      assert.equal(elements.hear.hidden, true);
+      assert.deepEqual(audio.plays, []);
+      radio.setVolume(60);
+      await flush();
+      assert.deepEqual(audio.plays, []);
+      assert.deepEqual(loads, [2, 2]);
+    } else {
+      events.onError();
+      await flush();
+      radio.sync(state, 3);
+      await flush();
+      assert.equal(handlers.length, 1);
+      if (fault === "no-backup") {
+        radio.setVolume(60);
+        await flush();
+        assert.equal(handlers.length, 2);
+      } else assert.deepEqual(audio.plays, [2]);
+    }
+    assert.equal(elements.hear.hidden, true);
+    radio.stop();
+  }
+});
+
 test("unavailable browser storage and invalid interval URLs never block the original embed", () => {
   const { radio, listening, embed, audio } = receiver({
     localStorage: { getItem() { throw Error("private"); }, setItem() { throw Error("private"); } },
@@ -3056,5 +3287,109 @@ test("the restored tune button keeps the guide language", () => {
   events.pagehide({ persisted: true });
   events.pageshow({ persisted: true });
   assert.equal(tune.textContent, listening.tuneLabel(true));
+  radio.stop();
+});
+
+function listenerPanel() {
+  function element() {
+    return {
+      hidden: false, children: [], dataset: {}, attrs: {}, listeners: {},
+      set textContent(value) { this.text = value; this.children.length = 0; },
+      get textContent() { return this.text; },
+      getAttribute(key) { return this.attrs[key]; },
+      setAttribute(key, value) { this.attrs[key] = value; },
+      addEventListener(key, fn) { this.listeners[key] = fn; },
+      appendChild(child) { this.children.push(child); },
+      click() { this.listeners.click(); }, focus() {},
+    };
+  }
+  const el = Object.fromEntries([
+    "tune", "listen-controls", "listen-help", "listen-guide", "listen-steps", "read-guide", "player-caption",
+    "player-current", "preferred-player", "player-panel", "player-hint", "player-options", "mute", "volume",
+  ].map(id => [id, element()]));
+  el["direct-audio"] = media();
+  el["listen-help"].setAttribute("aria-controls", "listen-guide");
+  el["preferred-player"].setAttribute("aria-controls", "player-panel");
+  el["listen-guide"].hidden = el["player-panel"].hidden = true;
+  const voices = [{lang: "en-US", localService: true}, {lang: "ko-KR", localService: false}];
+  const spoken = [], events = {};
+  const { radio, listening: panel } = receiver({
+    navigator: { language: "en-US" },
+    document: { getElementById: id => el[id], createElement: element },
+    SpeechSynthesisUtterance: class { constructor(text) { this.text = text; } },
+    speechSynthesis: {
+      getVoices: () => voices, speak(line) { spoken.push(line); },
+      cancel() { spoken.push("stop"); }, addEventListener(key, fn) { events[key] = fn; },
+    },
+    addEventListener(key, fn) { events[key] = fn; },
+  });
+  radio.toggleTune(); // Start on a receiver that has never tuned to a segment.
+  const begin = () => {
+    panel.closePanel();
+    radio.toggleTune();
+    radio.sync(withOriginal(apple("222")));
+  };
+  el.tune.addEventListener("click", begin);
+  panel.bindControls(begin);
+  return { panel, radio, el, voices, spoken, events };
+}
+
+test("picking a player starts on the selection gesture and an open guide leaves playback alone", () => {
+  const { el, panel, radio, spoken } = listenerPanel();
+  el["preferred-player"].click();
+  const initial = el["player-hint"].textContent;
+  panel.configure("ko-KR");
+  assert.notEqual(el["player-hint"].textContent, initial);
+  assert.equal(radio.isTuned(), false);
+  const station = el["player-options"].children.find(b => b.dataset.player === "station");
+  station.click();
+  assert.equal(radio.isTuned(), true);
+  assert.equal(el["player-panel"].hidden, true);
+  assert.equal(station.getAttribute("aria-pressed"), "true");
+  assert.equal(el["direct-audio"].src, original.audio_url);
+  el["listen-help"].click();
+  assert.equal(el["read-guide"].hidden, true);
+  el["preferred-player"].click();
+  station.click();
+  assert.equal(radio.isTuned(), true);
+  assert.equal(el["direct-audio"].plays.length, 1);
+  assert.deepEqual(spoken, []);
+  radio.stop();
+});
+
+test("the guide uses the station's local voice, honors volume and yields to tuning", () => {
+  const { el, panel, radio, voices, events, spoken } = listenerPanel();
+  el["listen-help"].click();
+  const read = el["read-guide"];
+  assert.equal(read.hidden, true, "the initial browser locale is provisional");
+  panel.configure(undefined);
+  assert.equal(read.hidden, true);
+  panel.configure("ko");
+  assert.equal(read.hidden, true, "neither English nor a remote voice should read Korean");
+  voices.push({ lang: "ko_KR", localService: true });
+  events.voiceschanged();
+  assert.equal(read.hidden, false);
+  assert.deepEqual(spoken, []);
+  read.click();
+  const first = spoken[0];
+  assert.equal(first.voice, voices.at(-1));
+  assert.equal(first.text, el["listen-steps"].children[0].textContent);
+  radio.setVolume(42);
+  el.volume.listeners.input();
+  assert.equal(spoken.length, 1);
+  first.onend();
+  assert.equal(spoken[1].volume, 0.42);
+  radio.setVolume(0);
+  el.volume.listeners.input();
+  assert.equal(spoken.at(-1), "stop");
+  radio.setVolume(85);
+  el.volume.listeners.input();
+  read.click();
+  spoken[1].onend();
+  assert.equal(spoken.length, 4, "a late completion cannot advance a new guide");
+  el.tune.click();
+  assert.equal(spoken.at(-1), "stop");
+  assert.equal(radio.isTuned(), true);
+  assert.equal(el["listen-guide"].hidden, true);
   radio.stop();
 });

@@ -1,5 +1,7 @@
 # Radio Lane Add-on
 
+[한국어 설명서 · 방송 듣기와 원고 검수](README.ko.md)
+
 A single, station-agnostic, multi-channel live multimedia broadcast station for MASC.
 
 MASC ships the transmission engine and Patchbay preset—never a specific station. Station identity,
@@ -178,11 +180,17 @@ Create an owner-only directory (`chmod 700 /path/to/radio-data`) containing:
 
 ### Listen without opening a provider for each song
 
-Choose **Tune In** once. Automatic mode follows speech and tracks on that
-channel. The player remembers a preferred provider in this browser, including
+Tap **Tune In** once to follow speech and tracks on the current channel.
+To start with a preferred source, tap **Player**, then choose a player.
+**How to listen** opens a short guide. Before tuning in, use **Read aloud**
+when an appropriate local voice is available and the receiver is audible.
+Tuning in stops the guide.
+
+The player remembers a preferred provider in this browser, including
 **Station audio**. A change applies at the current position and leaves speech
 alone. With browser storage disabled the setting lasts for the page visit.
-A browser can still require an initial interaction or unmute.
+If **Unmute Audio** appears below the listening controls, tap it to retry
+playback.
 
 The web receiver uses the scheduled recording when it can start it, then
 other station-declared sources for that same recording. Add a group to
@@ -194,15 +202,16 @@ IDs from `radio_search` for the **same master and running time**.
 tracks = ["apple:123456789", "ABCDEFGHIJK"]
 ```
 
-Local and vault IDs are also supported. For a local ID add
+Local and vault IDs are also supported. For a local file, point `--music-dir`
+at the approved directory when installing the worker. For each local ID add
 `[recordings.local_sha256]` immediately below that group, with each quoted
 local ID as a key and the SHA-256 of the audio file as its value. This binds
 the approval to its contents even when a new file replaces the same path.
 The receiver skips catalog alternatives whose duration in whole seconds
 differs from the slot's original duration. A standalone provider stage cue
 uses the same selection until a segment takes precedence.
-The active slot opens only its own alternatives. A similar title alone never grants access to local files. The
-operator is responsible for approving any audio they serve. The station
+The active slot opens only its own alternatives. A similar title alone never
+grants access to local files. The operator approves the audio they serve. The station
 does not download or proxy subscription streams.
 
 When no connected player or equivalent source is available, Automatic can
@@ -318,6 +327,18 @@ receipt proves publication on disk. Check the active worker and the live
 queue separately before sending a new segment. To roll back, revert the
 change on main and publish the reviewed revision through the same path.
 
+Check the running module
+under **Lanes → Add-ons → 모듈** (Modules). Verify the active worker matches the
+requested revision with the same workspace and port used at install time.
+
+```bash
+python3 scripts/radio-ctl.py --base-path /path/to/masc-workspace --masc-port 8935 status
+```
+
+With the ports above, open `http://127.0.0.1:19425/station` on the host to
+check the station name. Both ports listen on loopback. Route the public
+origin through a proxy to port 19424, preserving its public Host header.
+
 ### Short exchanges between hosts and guests
 
 To give panel conversations a dedicated voice provider, add one
@@ -415,9 +436,10 @@ authorize a review. No editor name or group membership belongs in station data.
 1. Wire `addon:<installation>/<installation>.out.script_review` to your
    editorial input. A direct Keeper inbox, a group's `dispatch_one` input,
    or a pipeline preserving the original webhook reference can supply the
-   receiving Keeper. Preset 11 illustrates a group. Assign someone other
-   than the author. If multiple recipients act, the first committed decision
-   closes that revision.
+   receiving Keeper. Preset 11 starts disabled. Assign an independent editor
+   to its review group, apply the preset, then enable the patch and save it
+   again. If multiple recipients act, the first committed decision closes
+   that revision.
 2. Connect each `script-<author>` return output to its writer. The installer
    creates those cables and the panel invitation outputs. Use the output
    names printed at install time for handles that require encoding.

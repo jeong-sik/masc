@@ -438,29 +438,81 @@ body {
   justify-content: space-between;
 }
 
-.player-choice {
+.listen-controls {
+  margin-top: 14px;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+.listen-bar,
+#player-options {
   display: flex;
-  align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
-  font-size: 0.8rem;
-  color: var(--muted);
 }
 
-.player-choice select {
-  max-width: 100%;
-  color: var(--text);
-  background: var(--panel-alt);
-  font: inherit;
-  font-weight: 600;
-  padding: 8px 6px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  cursor: pointer;
+.listen-controls button {
+  min-height: 44px;
+  padding-inline: 11px;
 }
 
-.player-choice select:focus-visible {
+.listen-controls button:focus-visible {
   outline: 2px solid var(--accent);
-  outline-offset: 3px;
+  outline-offset: 2px;
+}
+
+#preferred-player::after {
+  content: "";
+  display: inline-block;
+  margin: 0 0 3px 7px;
+  width: 5px;
+  height: 5px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+
+#preferred-player[aria-expanded="true"]::after {
+  transform: rotate(225deg);
+  margin-bottom: 0;
+}
+
+#player-caption { color: var(--muted); }
+#listen-help { margin-left: auto; }
+#hear { margin-top: 8px; }
+.listen-controls [aria-expanded="true"],
+.listen-controls [aria-pressed="true"] {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.listen-panel {
+  padding: 12px;
+  margin-top: 8px;
+  background: #13161c;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  font-size: 0.9rem;
+  line-height: 1.6;
+}
+
+#listen-steps { padding-left: 1.25em; margin: 0; }
+#listen-steps li + li { margin-top: 6px; }
+#listen-steps li::marker { color: var(--accent); }
+#read-guide { margin-bottom: 10px; }
+#player-hint { margin: 0 0 10px; }
+#player-options button { flex: 1 1 125px; }
+
+@media (max-width: 480px) {
+  .listen-bar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) auto;
+    gap: 5px;
+  }
+  .listen-bar button { padding-inline: 6px; font-size: 0.82rem; }
+  #player-caption { display: block; font-size: 0.72rem; }
+  #player-options button { flex-basis: 44%; }
+  #player-current { overflow-wrap: anywhere; }
 }
 
 .listening-status {
@@ -469,6 +521,8 @@ body {
   line-height: 1.5;
   margin: 10px 0 0;
 }
+
+.console-controls:not(:has(> :not([hidden]))) { display: none; }
 
 .console-controls {
   display: flex;

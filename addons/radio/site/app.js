@@ -270,6 +270,7 @@
 
   function switchChannel(chId) {
     if (chId === activeChannel) return;
+    window.RadioListening?.closePanel();
     channelSeq += 1;
     onAirSeq += 1;
     stationSeq += 1;
@@ -1127,8 +1128,9 @@
   });
 
   // Tune In / Stop toggle with live drift compensation
-  $("tune").addEventListener("click", () => {
+  function toggleListening() {
     if (!window.RadioPlayer) return;
+    window.RadioListening?.closePanel();
     const isNowTuned = window.RadioPlayer.toggleTune();
     const btn = $("tune");
     btn.textContent = window.RadioListening?.tuneLabel(isNowTuned) || (isNowTuned ? "Stop" : "Tune In");
@@ -1148,7 +1150,8 @@
     if (isNowTuned && drift > 2.5) refreshOnAir();
     // Stopping discards any delayed handoff and restores the scheduled title.
     if (!isNowTuned || data !== lastOnAir) renderOnAir(data, false, drift);
-  });
+  }
+  $("tune").addEventListener("click", toggleListening);
 
   $("hear").addEventListener("click", () => {
     if (!window.RadioPlayer) return;
@@ -1168,6 +1171,8 @@
     if (!window.RadioPlayer) return;
     syncMuteUi(window.RadioPlayer.toggleMute());
   });
+
+  window.RadioListening?.bindControls(toggleListening);
 
   // Reactions
   document.querySelectorAll("[data-react]").forEach((btn) => {

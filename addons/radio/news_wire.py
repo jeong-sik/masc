@@ -6,6 +6,7 @@ import asyncio
 from dataclasses import dataclass
 from datetime import datetime
 from email.utils import parsedate_to_datetime
+from html.parser import HTMLParser
 import json
 import logging
 from pathlib import Path
@@ -93,10 +94,14 @@ def parse_feed(key: str, raw: bytes, now: float) -> list[dict]:
 
 
 async def fetch_feed(key: str) -> bytes:
+    return await _publisher_bytes(FEEDS[key].url)
+
+
+async def _publisher_bytes(url: str) -> bytes:
     import aiohttp
 
     async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10), trust_env=False) as client:
-        async with client.get(FEEDS[key].url, allow_redirects=False) as resp:
+        async with client.get(url, allow_redirects=False) as resp:
             if resp.status != 200:
                 raise ValueError("News publisher unavailable")
             raw = bytearray()
@@ -105,6 +110,51 @@ async def fetch_feed(key: str) -> bytes:
                     raise ValueError("News response too large")
                 raw.extend(part)
             return bytes(raw)
+
+
+class _ArticleHead(HTMLParser):
+    """Use only the publisher's explicit preview. Drop scripts, page copy and links."""
+
+    def __init__(self):
+        super().__init__()
+        self.head = False
+        self.meta = {}
+
+    def handle_endtag(self, tag):
+        if tag == "head":
+            self.head = False
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "head":
+            self.head = True
+        elif self.head and tag == "meta":
+            fields = dict(attrs)
+            key = fields.get("property")
+            if key in ("og:title", "og:url", "og:description"):
+                value = " ".join((fields.get("content") or "").split())
+                if key in self.meta and self.meta[key] != value:
+                    raise ValueError("Ambiguous article metadata")
+                self.meta[key] = value
+
+
+def article_summary(raw: bytes, title: str, url: str) -> str:
+    head = _ArticleHead()
+    head.feed(raw.decode("utf-8-sig"))
+    head.close()
+    if (head.meta.get("og:url") != url or plain(head.meta.get("og:title"), 140) != " ".join(title.split())):
+        raise ValueError("Article changed since intake")
+    summary = plain(head.meta.get("og:description"), 1200)
+    if summary == title or "<" in summary or ">" in summary:
+        raise ValueError("Missing plain publisher summary")
+    return summary
+
+
+async def read_summary(item: dict) -> str:
+    url = item["source"]["url"]
+    if not ARTICLE.fullmatch(url) or item["source"]["source_id"] not in FEEDS:
+        raise ValueError("No supported publisher for this article")
+    raw = await _publisher_bytes(url)
+    return await asyncio.to_thread(article_summary, raw, item["title"], url)
 
 
 def sync_feeds(air, home) -> dict[str, tuple[str, ...]]:

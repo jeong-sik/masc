@@ -309,7 +309,8 @@ type insert_decision =
 | 그룹 inbox | 아무도 비어 있지 않으면 쌓는다. 먼저 비는 사람이 자기가 받을 수 있는 가장 오래된 항목을 가져간다 | 누가 먼저 비느냐에 달렸다 | 경합 |
 | `in.route_owner` | 과제 소유자. 적격 구성원이 아니면 `dispatch_one` 으로 간다 | 같다 | §5.2 |
 | `in.broadcast`, `in.quorum:<k>` | 모든 적격 구성원. `quorum` 은 비어 있는 사람부터 커서로 돌려 k 명 | 같다 | §5.2 |
-| `wake = "now"` | 대상 Keeper 큐에 넣고 바로 깨운다 | 같다 | §7 |
+| `wake = "steer"` | 애드온의 지정 출력을 연결한 Keeper에 즉시 예약한다. 진행 중인 턴에는 다음 도구 경계에서 알림을 보낼 수 있다 | 예약은 같다 | §7 |
+| `wake = "now"` | 대상 Keeper를 즉시 깨우도록 예약한다 | 같다 | §7 |
 | `wake = "at_tick"` | 대상 Keeper 큐에 넣고 그 Keeper 의 다음 틱 경계에 깨운다. 틱 길이는 `heartbeat.turn_tick_sec` 다. `off` 면 바로 깨운다 | 같다 | §7 |
 | `wake = "carry"` | 대상 Keeper 큐에 넣고 깨우지 않는다. 큐를 읽는 다음 턴이 읽는다 | 같다 | §7 |
 

@@ -1,5 +1,6 @@
 
 type wake_mode =
+| Wake_steer
 | Wake_now
 | Wake_at_tick
 | Wake_carry
@@ -7,7 +8,7 @@ type wake_mode =
 (** val all_wake_modes : wake_mode list **)
 
 let all_wake_modes =
-  Wake_now :: (Wake_at_tick :: (Wake_carry :: []))
+  Wake_steer :: (Wake_now :: (Wake_at_tick :: (Wake_carry :: [])))
 
 type target_kind =
 | Turn_bearing
@@ -74,6 +75,14 @@ let decide w t pending h =
   match t with
   | Turn_bearing ->
     (match w with
+     | Wake_steer ->
+       if pending
+       then Coalesce
+       else (match h with
+             | No_hold -> Deliver
+             | Held_same announced ->
+               if announced then Block_quiet else Block_announce
+             | Held_other -> Deliver)
      | Wake_now ->
        if pending
        then Coalesce
@@ -119,6 +128,7 @@ let pending_after w t d pending =
     (match t with
      | Turn_bearing ->
        (match w with
+        | Wake_steer -> true
         | Wake_now -> true
         | Wake_at_tick -> true
         | Wake_carry -> pending)

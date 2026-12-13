@@ -2,11 +2,11 @@
     ([docs/rfc/RFC-a-patch-cable-connects-named-jacks-across-modules.md] §6.2,
     [docs/rfc/RFC-patchbay-stages-first-class-modules-across-bays.md] §7.14).
 
-    Scope of extracted OCaml code ([lib/patchbay/patchbay_wake_laws.{ml,mli}]):
-    - [wake_mode] (3), [target_kind] (2), [hold] (4 values), [decision] (4),
+    Scope of extracted OCaml code ([lib/patchbay_stage/patchbay_wake_laws.{ml,mli}]):
+    - [wake_mode] (4), [target_kind] (2), [hold] (4 values), [decision] (4),
       [hold_update] (3), [content_seen] (3), [progress_step] (2), and their
       canonical finite enumerations.
-    - [decide]: the total 3 x 2 x 2 x 4 = 48-cell decision table, with no
+    - [decide]: the total 4 x 2 x 2 x 4 = 64-cell decision table, with no
       catch-all over a constructor.
     - [hold_update_of], [pending_after], and [progress_of]: transition and
       content-comparison functions for the abstract model below. Extraction
@@ -54,12 +54,13 @@ Import ListNotations.
 
 (** The cable's [wake] attribute. Only turn-bearing targets read it. *)
 Inductive wake_mode : Set :=
+| Wake_steer
 | Wake_now
 | Wake_at_tick
 | Wake_carry.
 
 Definition all_wake_modes : list wake_mode :=
-  [ Wake_now; Wake_at_tick; Wake_carry ].
+  [ Wake_steer; Wake_now; Wake_at_tick; Wake_carry ].
 
 (** [Turn_bearing]: [Mod_keeper] and [Mod_group]. [Turnless]: [Mod_addon] and
     [Mod_fusion]. *)
@@ -133,7 +134,7 @@ Definition all_progress_steps : list progress_step :=
     [-w +4+32+69 -w +33+37 -warn-error +a] policy, and a new constructor makes
     the table incomplete instead of silently joining an existing row.
 
-    - Turn-bearing target, [Wake_now] or [Wake_at_tick]: [pending] is read
+    - Turn-bearing target, [Wake_steer], [Wake_now] or [Wake_at_tick]: [pending] is read
       first. A wake that has not started its turn will read the current state
       when it runs, so another arrival is not a stall.
     - Turn-bearing target, [Wake_carry]: carry does not wake, so it never
@@ -144,7 +145,7 @@ Definition decide (w : wake_mode) (t : target_kind) (pending : bool) (h : hold)
   match t with
   | Turn_bearing =>
     match w with
-    | Wake_now =>
+    | Wake_steer | Wake_now =>
       if pending then Coalesce
       else
         match h with
@@ -184,7 +185,7 @@ Definition hold_update_of (d : decision) : hold_update :=
   end.
 
 (** [pending] after the decision. Only a delivered wake of a turn-bearing
-    target with [Wake_now] or [Wake_at_tick] sets it. Nothing here clears it:
+    target with [Wake_steer], [Wake_now] or [Wake_at_tick] sets it. Nothing here clears it:
     the caller clears it when that wake starts a turn. *)
 Definition pending_after (w : wake_mode) (t : target_kind) (d : decision)
     (pending : bool) : bool :=
@@ -193,7 +194,7 @@ Definition pending_after (w : wake_mode) (t : target_kind) (d : decision)
     match t with
     | Turn_bearing =>
       match w with
-      | Wake_now => true
+      | Wake_steer | Wake_now => true
       | Wake_at_tick => true
       | Wake_carry => pending
       end
@@ -258,7 +259,7 @@ Qed.
 Theorem decide_coalesce_iff :
   forall w t p h,
     decide w t p h = Coalesce <->
-    t = Turn_bearing /\ (w = Wake_now \/ w = Wake_at_tick) /\ p = true.
+    t = Turn_bearing /\ (w = Wake_steer \/ w = Wake_now \/ w = Wake_at_tick) /\ p = true.
 Proof.
   intros w t p h.
   destruct w, t, p, h as [ | [ | ] | ]; simpl; intuition congruence.
@@ -268,7 +269,7 @@ Theorem decide_block_announce_iff :
   forall w t p h,
     decide w t p h = Block_announce <->
     h = Held_same false /\
-    (t = Turnless \/ ((w = Wake_now \/ w = Wake_at_tick) /\ p = false)).
+    (t = Turnless \/ ((w = Wake_steer \/ w = Wake_now \/ w = Wake_at_tick) /\ p = false)).
 Proof.
   intros w t p h.
   destruct w, t, p, h as [ | [ | ] | ]; simpl; intuition congruence.
@@ -319,11 +320,11 @@ Proof.
 Qed.
 
 (** [pending] is set only by a delivered wake of a turn-bearing target with
-    [Wake_now] or [Wake_at_tick], and [pending_after] never clears it. *)
+    [Wake_steer], [Wake_now] or [Wake_at_tick], and [pending_after] never clears it. *)
 Theorem pending_after_laws :
   forall w t d p,
     pending_after w t d p = true <->
-    (d = Deliver /\ t = Turn_bearing /\ (w = Wake_now \/ w = Wake_at_tick)) \/
+    (d = Deliver /\ t = Turn_bearing /\ (w = Wake_steer \/ w = Wake_now \/ w = Wake_at_tick)) \/
     p = true.
 Proof.
   intros w t d p.
@@ -637,7 +638,7 @@ Qed.
 
 (** Delivery stores the value and clears the mark; only [Block_announce] sets
     the mark and only [Deliver] clears it; only a delivered wake of a
-    turn-bearing [now]/[at_tick] cable sets [pending], an arrival never clears
+    turn-bearing [steer]/[now]/[at_tick] cable sets [pending], an arrival never clears
     it, and a turn start clears only [pending]. *)
 Theorem step_state_laws :
   forall w t s v,
@@ -653,7 +654,7 @@ Theorem step_state_laws :
     (pending (arrive_state w t s v) = true ->
        pending s = true \/
        (arrive_decision w t s v = Deliver /\ t = Turn_bearing /\
-        (w = Wake_now \/ w = Wake_at_tick))) /\
+        (w = Wake_steer \/ w = Wake_now \/ w = Wake_at_tick))) /\
     (pending s = true -> pending (arrive_state w t s v) = true) /\
     stored (turn_started_state s) = stored s /\
     announced (turn_started_state s) = announced s /\
@@ -859,7 +860,7 @@ Theorem pending_iff_unstarted_delivered_wake :
      exists pre1 u pre2,
        pre = pre1 ++ Arrive u :: pre2 /\
        arrive_decision w t (final_state w t s0 pre1) u = Deliver /\
-       t = Turn_bearing /\ (w = Wake_now \/ w = Wake_at_tick) /\
+       t = Turn_bearing /\ (w = Wake_steer \/ w = Wake_now \/ w = Wake_at_tick) /\
        ~ In Turn_started pre2).
 Proof.
   intros w t s0 pre Hp0; split.
@@ -885,7 +886,7 @@ Proof.
     rewrite final_state_app; cbn [final_state fst step].
     apply pending_kept_without_turn_start; [ | exact Hnin ].
     rewrite pending_arrive_state, Hd; subst t.
-    destruct Hw as [Hw | Hw]; subst w; reflexivity.
+    destruct Hw as [Hw | [Hw | Hw]]; subst w; reflexivity.
 Qed.
 
 (** Before any coalesced arrival there is a delivered wake with no turn start
@@ -1080,4 +1081,23 @@ Proof.
     apply (empty_loop_announces_stall_at_most_once w t s k).
     intros u Hu; apply arrive_in_rounds in Hu.
     exact (repeat_spec (S (S N)) k u Hu).
+Qed.
+
+(** A steering cue never changes a Sample & Hold decision. The original
+    mode remains observable for subsequent selection and delivery. *)
+Theorem steer_step t s e :
+  step Wake_steer t s e = step Wake_now t s e.
+Proof.
+  destruct e; reflexivity.
+Qed.
+
+Theorem steer_trace t s es :
+  run_decisions Wake_steer t s es = run_decisions Wake_now t s es /\
+  final_state Wake_steer t s es = final_state Wake_now t s es.
+Proof.
+  revert s. induction es as [|e rest IH]; intro s; [split; reflexivity|].
+  destruct e as [v |]; cbn [run_decisions final_state fst step].
+  - destruct (IH (arrive_state Wake_steer t s v)) as [D F].
+    rewrite D, F. split; reflexivity.
+  - apply IH.
 Qed.

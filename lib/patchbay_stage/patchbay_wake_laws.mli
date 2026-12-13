@@ -1,5 +1,6 @@
 
 type wake_mode =
+| Wake_steer
 | Wake_now
 | Wake_at_tick
 | Wake_carry

@@ -155,7 +155,7 @@ val requires_operator_authority_in_port : in_port -> bool
 val required_refs_of_in_port : in_port -> ref_requirement
 
 (** When the receiving Keeper is woken for a cable delivery. *)
-type wake_mode =
+type wake_mode = Patchbay_wake_laws.wake_mode =
   | Wake_steer
   | Wake_now
   | Wake_at_tick

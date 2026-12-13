@@ -550,6 +550,54 @@ let arguments_fit_previews arguments message_index blocks =
   loop 0 false blocks
 ;;
 
+(* In the canonical envelope a plain ToolResult changes just one JSON
+   string. Even without inspecting escapes the old body costs its length
+   plus two quotes. When blocks are present they hide that string, so keep
+   the normal wire comparison, even for [Some []]. *)
+let plain_result_shrinks ~(message : Agent_core.Types.message) ~body
+    (candidate : Agent_core.Types.content_block) =
+  match candidate with
+  | ToolResult { content; content_blocks = None; json; _ } ->
+    (* With several blocks, keep the individual check if a JSON field
+       could fail. Deferring it could report a later block's error first.
+       With one block the final measurement validates that same envelope. *)
+    let can_defer =
+      match message.content with
+      | [ _ ] -> true
+      | [] | _ :: _ :: _ -> Option.is_none json && message.metadata = []
+    in
+    can_defer && Llm_provider.Compact_json.byte_length (`String content) < String.length body + 2
+  | ToolResult { content_blocks = Some _; _ }
+  | ToolUse _ | Text _ | Thinking _ | ReasoningDetails _ | RedactedThinking _
+  | ToolReference _ | Image _ | Document _ | Audio _ -> false
+;;
+
+let smaller_wire_size lane ~message ~wire_bytes ~before ~body candidate =
+  match lane with
+  | Official_start when plain_result_shrinks ~message ~body candidate ->
+    Some (lazy (wire_bytes candidate))
+  | Official_start | Provider _ ->
+    let before = Lazy.force before in
+    let after = wire_bytes candidate in
+    if shrinks_on_the_wire ~before ~after then Some (Lazy.from_val after) else None
+;;
+
+let shorter_message lane ~measure ~staged message candidate =
+  let result_only entry =
+    match entry.kind with
+    | Result_body | Result_text_block _ -> true
+    | Call_arguments -> false
+  in
+  match lane with
+  | Official_start when List.for_all result_only staged ->
+    (* Every staged result shortened the same encoding. Its blocks compose
+       additively. Still measure the retained message for validation and the
+       capacity cut. Arguments, if any, must win as a group. *)
+    ignore (measure candidate : int);
+    true
+  | Official_start | Provider _ -> measure candidate < measure message
+;;
+
 let plan_with lane ?(completed_arguments = Occurrences.empty) ?(min_result_bytes = 0)
     ~measure_message_bytes ~sent_from ~demote_before messages =
   let measure_wire_bytes =
@@ -632,11 +680,11 @@ let plan_with lane ?(completed_arguments = Occurrences.empty) ?(min_result_bytes
                              (match kind with
                               | Call_arguments -> candidate, wire, (kind, body, token) :: planned
                               | Result_body | Result_text_block _ ->
-                                let before = Lazy.force wire in
-                                let after = wire_bytes candidate in
-                                if shrinks_on_the_wire ~before ~after
-                                then candidate, Lazy.from_val after, (kind, body, token) :: planned
-                                else unchanged))
+                                match
+                                  smaller_wire_size lane ~message ~wire_bytes ~before:wire ~body candidate
+                                with
+                                | None -> unchanged
+                                | Some after -> candidate, after, (kind, body, token) :: planned))
                         (block, lazy (wire_bytes block), [])
                         payloads
                     in
@@ -659,11 +707,7 @@ let plan_with lane ?(completed_arguments = Occurrences.empty) ?(min_result_bytes
              then message
              else (
                let candidate = { message with content } in
-               (* Compare whole messages, not bodies: the encoder frames a tool
-                  result differently per provider style, and an escaped marker
-                  can exceed a short body. A candidate that does not shrink
-                  this message is discarded. *)
-               if measure_message_bytes candidate < measure_message_bytes message
+               if shorter_message lane ~measure:measure_message_bytes ~staged:!staged message candidate
                then (
                  changed := true;
                  pending := List.rev_append !staged !pending;

@@ -125,11 +125,83 @@ let test_provider_uses_its_own_measure () =
   check int "provider can use a shorter encoding" 1 (List.length plan.pending)
 ;;
 
+let result ?json ?content_blocks content =
+  T.ToolResult
+    { tool_use_id = "item-0"; content; outcome = T.Tool_succeeded; json; content_blocks }
+;;
+
+let test_result_sizes () =
+  let large = String.make 8192 'x' in
+  let escaped = String.make 240 '"' in
+  let text = [ T.Text large; T.Text "small"; T.Text (String.make 4096 '\n') ] in
+  List.iter
+    (fun block -> ignore (equivalent [ message T.Tool [ block ] ] : Plan.plan_result))
+    [ result large
+    ; result escaped
+    ; result "small"
+    ; result ~content_blocks:[] large
+    ; result ~content_blocks:text large
+    ; result ~content_blocks:[ T.Text "small" ] large
+    ; result ~json:(`Assoc [ "structured", `String large ]) large
+    ];
+  let hidden = equivalent [ message T.Tool [ result ~content_blocks:[] large ] ] in
+  check int "blocks hide the body even when empty" 0 (List.length hidden.pending);
+  let escaped_only = equivalent [ message T.Tool [ result (String.make 256 '\n') ] ] in
+  check int "escaping can make a short raw body worth replacing" 1 (List.length escaped_only.pending);
+  let multiple = message T.Tool [ result large; result "small"; result (String.make 9000 '"') ] in
+  let plan = equivalent ~min_result_bytes:2048 [ multiple ] in
+  check int "two visible bodies" 2 (List.length plan.pending);
+  check int "not aged" 0 (List.length (equivalent ~demote_before:0 [ multiple ]).pending);
+  let seed = cycle [ `String "small" ] in
+  match seed with
+  | call :: rest ->
+    let mixed = { call with content = call.content @ [ result large ] } in
+    let plan = equivalent ~completed_arguments:(bind seed) (mixed :: rest) in
+    check int "result savings carry a small call" 2 (List.length plan.pending)
+  | [] -> fail "expected a call"
+;;
+
+let test_invalid_result () =
+  let block = result ~json:(`Float infinity) (String.make 8192 'x') in
+  let messages = [ message T.Tool [ block ] ] in
+  match
+    Plan.plan_official_start ~min_result_bytes:2048 ~measure_message_bytes ~demote_before:1 messages
+  with
+  | exception Yojson.Json_error _ -> ()
+  | _ -> fail "an unencodable structured result must still be rejected"
+;;
+
+let test_bad_result_order () =
+  let first = result ~json:(`Float infinity) (String.make 8192 'x') in
+  let second = result ~json:(`Float nan) "short" in
+  let messages = [ message T.Tool [ first; second ] ] in
+  let error f =
+    match f () with
+    | exception Yojson.Json_error detail -> detail
+    | _ -> fail "invalid structured result reached the request"
+  in
+  let expected =
+    error (fun () ->
+      Plan.plan ~measure_message_bytes ~measure_wire_bytes:(fun m -> Some (measure_message_bytes m))
+        ~sent_from:0 ~demote_before:1 messages)
+  in
+  let actual =
+    error (fun () ->
+      Plan.plan_official_start ~min_result_bytes:0 ~measure_message_bytes ~demote_before:1 messages)
+  in
+  check string "first malformed field" expected actual
+;;
+
 let () =
   run "Official start demotion"
     [ ( "arguments"
       , [ test_case "measure the group together" `Quick test_arguments
         ; test_case "kept inputs still validate the envelope" `Quick test_nonfinite_metadata
         ; test_case "provider measures are independent" `Quick test_provider_uses_its_own_measure
+        ] )
+    ; ( "results"
+      , [ test_case "plain, hidden, split and mixed results" `Quick test_result_sizes
+        ; test_case "validation order" `Quick test_bad_result_order
+        ; test_case "validate structured results" `Quick test_invalid_result
         ] ) ]
 ;;

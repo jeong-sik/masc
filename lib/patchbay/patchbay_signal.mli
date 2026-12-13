@@ -217,6 +217,11 @@ val heard_at :
 
 val filter_matches_envelope : cable_filter -> trigger_envelope -> bool
 
+val payload_ref_digest : Patchbay_first_class.payload_ref -> string
+(** Deterministic, length-prefixed digest segment for a single payload
+    reference (collision-free across [':'], ['@'], and ['|']), shared by
+    {!envelope_revision_digest} and causal root matching. *)
+
 val envelope_revision_digest : trigger_envelope -> string
 (** Deterministic, length-prefixed digest representing the committed revisions
     referenced by an envelope (collision-free across [':'], ['@'], and ['|']),

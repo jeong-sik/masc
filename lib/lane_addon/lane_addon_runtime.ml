@@ -3761,6 +3761,8 @@ let configuration_json m ~access =
           | Lane_addon_sources.Operator_configuration -> d.binding
           | Lane_addon_sources.Keeper _ | Lane_addon_sources.Unauthenticated ->
               declaration_binding_projection d.binding in
+        let webhook_outputs = Lane_webhook_config.inbound_output_ids d.webhooks in
+        let webhook_actions = Lane_webhook_config.outbound_action_ids d.webhooks in
         `Assoc (["id", `String d.id; "source_path", `String d.source_path; "enabled", `Bool d.enabled;
           "title", `String d.package.title; "run_id", `String d.run_id;
           "source_revision", `String d.source_revision;
@@ -3771,6 +3773,8 @@ let configuration_json m ~access =
           "visibility", visibility;
           "binding", binding;
           "application", Lane_addon_application.to_json application]
+          @ (if webhook_outputs = [] then [] else ["webhook_outputs", `List (List.map (fun s -> `String s) webhook_outputs)])
+          @ (if webhook_actions = [] then [] else ["webhook_actions", `List (List.map (fun s -> `String s) webhook_actions)])
           @ (match d.package.ui_category with None -> []
              | Some category -> ["ui_category", Lane_addon_category.to_json category])) in
       (* Unreadable retained records are read at this call, not at the last
@@ -6458,23 +6462,29 @@ let reconcile_configuration ~config ~directory = Eio_context.run_on_owner_domain
            | [e] ->
                let owner = {id=d.id; source_path=d.source_path; revision=d.revision} in
                (* A worker keeps running only with the
-                  read authority this pass gives the declaration. A worker
-                  started with another one restarts with this one. What only
-                  the operator's line allows was checked at the top of this
-                  pass, and the same revision runs the same package. *)
-               (match e.configuration with
-                | Some applied when applied.revision = d.revision && e.running && not e.stopping
-                    && same_access e.source_access authority.reads_as
-                    && List.equal String.equal e.webhook_outputs (Lane_webhook_config.inbound_output_ids d.webhooks)
-                    && List.equal String.equal e.webhook_actions (Lane_webhook_config.outbound_action_ids d.webhooks) ->
-                    (* The count is outside the revision: the next pass of this
-                       worker reads it. *)
-                    e.max_exact_in_flight <- d.max_exact_in_flight;
-                    if applied.source_path <> d.source_path then (
-                      e.configuration <- Some owner;
-                      match persist m e with Ok () -> ()
-                      | Error message -> add_issue ~id:d.id d.source_path message)
-                | Some _ | None -> retire sw e)
+                  read authority and personal webhook grants this pass gives
+                  the declaration. A worker started with another one restarts
+                  with this one. What only the operator's line allows was
+                  checked at the top of this pass, and the same revision runs
+                  the same package. *)
+               (match Lane_webhook_grant.authorize_declaration ~base_path:config.Workspace.base_path d with
+                | Error message ->
+                    add_issue ~id:d.id d.source_path message;
+                    retire sw e
+                | Ok () ->
+                    (match e.configuration with
+                     | Some applied when applied.revision = d.revision && e.running && not e.stopping
+                         && same_access e.source_access authority.reads_as
+                         && List.equal String.equal e.webhook_outputs (Lane_webhook_config.inbound_output_ids d.webhooks)
+                         && List.equal String.equal e.webhook_actions (Lane_webhook_config.outbound_action_ids d.webhooks) ->
+                         (* The count is outside the revision: the next pass of this
+                            worker reads it. *)
+                         e.max_exact_in_flight <- d.max_exact_in_flight;
+                         if applied.source_path <> d.source_path then (
+                           e.configuration <- Some owner;
+                           match persist m e with Ok () -> ()
+                           | Error message -> add_issue ~id:d.id d.source_path message)
+                     | Some _ | None -> retire sw e))
            | [] ->
                let pending = List.filter (fun (owner, fields) -> owner.id = d.id && not (record_is_detached fields)) histories in
                if pending <> [] then List.iter (retire_past sw) pending
@@ -6606,6 +6616,13 @@ let start_configuration_service ~config ~sw ~clock =
       stop (); Hashtbl.remove configuration_services key;
       m.configuration_nudge <- (fun () -> ()));
     Pulse.run ~sw pulse)
+
+let nudge_configuration ~config =
+  if Eio_guard.is_ready () then
+    Eio_context.run_on_owner_domain (fun () ->
+      match Hashtbl.find_opt managers (store_directory config) with
+      | Some m -> m.configuration_nudge ()
+      | None -> ())
 
 (* The binary that
    wrote a native cleanup descriptor settles it, so the next server finds a

@@ -147,6 +147,8 @@ let apply_change contents { table; key; value; _ } =
       Toml_line_editor.edit_table_scalar contents ~path:table ~key ~value:(Some text)
     | Toml_line_editor.String_list values ->
       Toml_line_editor.edit_table_multiline_array contents ~path:table ~key ~values
+    | Toml_line_editor.Inline_table _ ->
+      Toml_line_editor.edit_table_value contents ~path:table ~key ~value:(Some value)
   in
   match edited with
   | Ok edited -> edited
@@ -222,6 +224,41 @@ let read_back doc ({ value; _ } as change) =
          | L.Toml_offset_datetime _ | L.Toml_local_datetime _ | L.Toml_local_date _
          | L.Toml_local_time _ )
      | None -> false)
+  | Toml_line_editor.Inline_table pairs ->
+    let module L = Keeper_toml_loader in
+    let prefix = dotted ^ "." in
+    let held_under_prefix =
+      List.filter (fun (k, _) -> String.starts_with ~prefix k) doc
+    in
+    if Option.is_some (List.assoc_opt dotted doc)
+    then false
+    else (
+      match pairs with
+      | [] -> false
+      | _ :: _ ->
+        let expected =
+          pairs
+          |> List.map (fun (k, v) -> prefix ^ Toml_line_editor.render_key k, v)
+          |> List.sort (fun (a, _) (b, _) -> String.compare a b)
+        in
+        let decoded =
+          List.filter_map
+            (fun (k, v) ->
+              match v with
+              | L.Toml_string s -> Some (k, s)
+              | L.Toml_int _ | L.Toml_float _ | L.Toml_bool _
+              | L.Toml_string_array _ | L.Toml_array _ | L.Toml_table _
+              | L.Toml_inline_table _ | L.Toml_table_array _
+              | L.Toml_offset_datetime _ | L.Toml_local_datetime _
+              | L.Toml_local_date _ | L.Toml_local_time _ -> None)
+            held_under_prefix
+          |> List.sort (fun (a, _) (b, _) -> String.compare a b)
+        in
+        List.length decoded = List.length held_under_prefix
+        && List.equal
+             (fun (k1, v1) (k2, v2) -> String.equal k1 k2 && String.equal v1 v2)
+             decoded
+             expected)
 ;;
 
 (* The edited text has to read back as the requested settings before it is

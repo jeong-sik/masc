@@ -424,12 +424,45 @@ export type InputChange =
   | { readonly kind: 'replace_record'; readonly sourceId: string; readonly record: RecordSpec; readonly shown: string }
   | { readonly kind: 'remove_record'; readonly sourceId: string; readonly shown: string }
 
+/** Mirrors `Lane_webhook_config.protocol`. */
+export type WebhookProtocol = 'masc_v1' | 'standard_v1'
+
+/** Mirrors `Lane_webhook_config.identity`. */
+export type WebhookIdentity =
+  | { readonly kind: 'installation' }
+  | { readonly kind: 'keeper'; readonly keeper: string }
+
+/** Editable `[[webhooks]]` connection fields matching `Lane_webhook_config.parse`. */
+export type WebhookSpec =
+  | {
+      readonly direction: 'inbound'
+      readonly outputId: string
+      readonly identity: WebhookIdentity
+      readonly protocol: WebhookProtocol
+      readonly secretName: string
+      readonly timestampToleranceSeconds?: number
+    }
+  | {
+      readonly direction: 'outbound'
+      readonly actionId: string
+      readonly destination: string
+      readonly identity: WebhookIdentity
+      readonly protocol: WebhookProtocol
+      readonly secretName: string
+    }
+
+export type WebhookChange =
+  | { readonly kind: 'add_webhook'; readonly webhookId: string; readonly webhook: WebhookSpec }
+  | { readonly kind: 'replace_webhook'; readonly webhookId: string; readonly webhook: WebhookSpec }
+  | { readonly kind: 'remove_webhook'; readonly webhookId: string }
+
 /** Root-table key edits handled by `Lane_addon_binding_edit` without requiring `[binding]` array forms. */
 export type RootFieldChange =
   | { readonly kind: 'set_enabled'; readonly enabled: boolean }
   | { readonly kind: 'set_run_id'; readonly runId: string }
+  | { readonly kind: 'set_operator_authority'; readonly operatorAuthority: boolean }
 
-export type DeclarationEditChange = InputChange | RootFieldChange
+export type DeclarationEditChange = InputChange | WebhookChange | RootFieldChange
 
 export const isRecordChange = (change: InputChange): boolean =>
   change.kind === 'add_record' || change.kind === 'replace_record' || change.kind === 'remove_record'
@@ -484,12 +517,48 @@ function sourceFields(spec: SourceSpec): Record<string, string | number> {
   }
 }
 
+/** Wire fields of a `[[webhooks]]` entry, as `Lane_webhook_config` and `Lane_addon_binding_edit` read them. */
+function webhookFields(spec: WebhookSpec): Record<string, unknown> {
+  const identity = spec.identity.kind === 'installation'
+    ? { kind: 'installation' }
+    : { kind: 'keeper', keeper: spec.identity.keeper }
+  if (spec.direction === 'inbound') {
+    return {
+      identity,
+      direction: 'inbound',
+      output_id: spec.outputId,
+      protocol: spec.protocol,
+      secret_name: spec.secretName,
+      ...(spec.protocol === 'standard_v1' && spec.timestampToleranceSeconds !== undefined
+        ? { timestamp_tolerance_seconds: spec.timestampToleranceSeconds }
+        : {}),
+    }
+  }
+  return {
+    identity,
+    direction: 'outbound',
+    action_id: spec.actionId,
+    destination: spec.destination,
+    protocol: spec.protocol,
+    secret_name: spec.secretName,
+  }
+}
+
 export function changeBody(change: DeclarationEditChange): Record<string, unknown> {
   if (change.kind === 'set_enabled') {
     return { kind: 'set_enabled', enabled: change.enabled }
   }
   if (change.kind === 'set_run_id') {
     return { kind: 'set_run_id', run_id: change.runId }
+  }
+  if (change.kind === 'set_operator_authority') {
+    return { kind: 'set_operator_authority', operator_authority: change.operatorAuthority }
+  }
+  if (change.kind === 'remove_webhook') {
+    return { kind: 'remove_webhook', webhook_id: change.webhookId }
+  }
+  if (change.kind === 'add_webhook' || change.kind === 'replace_webhook') {
+    return { kind: change.kind, webhook_id: change.webhookId, fields: webhookFields(change.webhook) }
   }
   if (change.kind === 'remove_source' || change.kind === 'remove_record') {
     return { kind: change.kind, source_id: change.sourceId }

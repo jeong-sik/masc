@@ -24,7 +24,6 @@ import {
   enabledToGoBy,
   type DeclarationDocument,
   type DeclarationReceipt,
-  type WebhookPort,
 } from './addon-declaration'
 import {
   fileEntryOf,
@@ -34,10 +33,13 @@ import {
   isRecordChange,
   recordRowsOf,
   requestEditedText,
+  type DeclarationEditChange,
   type InputCandidate,
   type InputChange,
 } from './addon-inputs'
 import { AddonInputsSection, AddonRecordsSection } from './addon-inputs-section'
+import { fetchLaneAddonWebhooks, type WebhookDeclarationInventory } from './addon-webhooks'
+import { AddonWebhooksPanel } from './addon-webhooks-panel'
 import type { RackVisibility, RunMove } from './addon-rack'
 
 const DECLARATION_PATH = '/api/v1/lane-addons/declaration'
@@ -73,6 +75,8 @@ export interface AddonDeclarationCardProps {
   readonly sourcePath: string
   /** The selected module can lose its path to another installation before a read. */
   readonly installationId?: string
+  /** True when the selected installation runs the carried `webhook` package. */
+  readonly isWebhookPackage?: boolean
   readonly settingsLink?: boolean
   /** The declaration's `enabled` as the server last applied it. A saved file is applied on the server's next pass. */
   readonly enabled: boolean
@@ -101,24 +105,6 @@ function savedText(receipt: DeclarationReceipt): string {
     ? '파일이 이미 같은 내용이에요.'
     : '저장했어요. 서버가 설정을 다시 읽으면 반영돼요.'
   return receipt.unconfirmed === null ? written : `${written} 디스크에 남았는지는 확인하지 못했어요: ${receipt.unconfirmed}`
-}
-
-function SavedWebhooks({ fileName, ports }: { fileName: string; ports: readonly WebhookPort[] }) {
-  const incoming = ports.filter((hook) => hook.direction === 'inbound').length
-  return html`
-    <div className="rack-webhooks">
-      <div><bdi className="mono">${fileName}</bdi> 기준 · 수신 ${incoming} · 발신 ${ports.length - incoming}</div>
-      <ul aria-label="저장된 Webhook 연결">
-        ${ports.map(({ id, direction, port }) => html`
-          <li key=${id}>
-            <span>${direction === 'inbound' ? '수신' : '발신'}</span>
-            <bdi className="mono">${id}</bdi>
-            <span>${direction === 'inbound' ? '출력' : '동작'} <bdi className="mono">${port}</bdi></span>
-          </li>
-        `)}
-      </ul>
-    </div>
-  `
 }
 
 export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
@@ -155,6 +141,11 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
   }, [open])
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<Notice | null>(null)
+  const [webhookInventory, setWebhookInventory] = useState<WebhookDeclarationInventory | null>(null)
+  const [webhookInventoryState, setWebhookInventoryState] = useState<'idle' | 'loading' | 'ready' | 'legacy' | 'error'>('idle')
+  const [webhookInventoryComplete, setWebhookInventoryComplete] = useState(true)
+  const [webhookInventoryError, setWebhookInventoryError] = useState<string | null>(null)
+  const [webhookReloadSeq, setWebhookReloadSeq] = useState(0)
   const enabledNow = enabledToGoBy(seen === null ? null : seen.document, props.listedRevision, props.enabled)
   // The file says one thing and the server still runs by another.
   const awaitsServer = enabledNow !== props.enabled
@@ -380,21 +371,115 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
   const rows = Math.min(MAX_ROWS, Math.max(MIN_ROWS, draft.split('\n').length + 1))
   const ports = (open ? read : seen?.document)?.webhookPorts
   const hasWebhooks = ports != null && ports.length > 0
-  const heading = hasWebhooks ? 'Webhook 설정' : '선언 파일'
+  const showWebhooks = hasWebhooks || props.isWebhookPackage === true
+  const heading = showWebhooks ? 'Webhook 설정' : '선언 파일'
+  const seenRevision = seen?.document.sourceRevision ?? null
+  const effectiveInstallationId = props.installationId ?? seen?.document.installationId ?? null
+
+  useEffect(() => {
+    if (!showWebhooks || effectiveInstallationId === null) {
+      setWebhookInventory(null)
+      setWebhookInventoryComplete(true)
+      setWebhookInventoryState('idle')
+      setWebhookInventoryError(null)
+      return undefined
+    }
+    const ctrl = new AbortController()
+    const startEpoch = currentSessionEpoch()
+    setWebhookInventoryState((cur) => cur === 'ready' ? 'ready' : 'loading')
+    void fetchLaneAddonWebhooks(effectiveInstallationId, ctrl.signal).then((res) => {
+      if (ctrl.signal.aborted || !isEpochCurrent(startEpoch)) return
+      if (res.ok) {
+        setWebhookInventoryComplete(res.value.complete)
+        const matched = res.value.declarations.find((d) => d.installationId === effectiveInstallationId) ?? null
+        setWebhookInventory(matched)
+        if (matched === null) {
+          setWebhookInventoryState('error')
+          setWebhookInventoryError(
+            res.value.complete
+              ? `선언 "${effectiveInstallationId}" 의 Webhook 상태를 서버 목록에서 찾지 못했습니다.`
+              : `일부 Add-on 선언 파일을 읽지 못해 "${effectiveInstallationId}" 의 Webhook 상태를 확인할 수 없습니다.`,
+          )
+          return
+        }
+        setWebhookInventoryState('ready')
+        setWebhookInventoryError(null)
+        return
+      }
+      if (res.error.kind === 'aborted' || res.error.kind === 'epoch_stale') return
+      setWebhookInventory(null)
+      setWebhookInventoryComplete(true)
+      if (res.error.status === 404) {
+        setWebhookInventoryState('legacy')
+        setWebhookInventoryError(null)
+      } else {
+        setWebhookInventoryState('error')
+        setWebhookInventoryError(res.error.message)
+      }
+    })
+    return () => { ctrl.abort() }
+  }, [showWebhooks, effectiveInstallationId, seenRevision, props.lateSaves, webhookReloadSeq])
+
+  const editDeclarationStructured = async (
+    change: DeclarationEditChange,
+    expectedSourceRevision: string | null = null,
+  ): Promise<boolean> => {
+    let saved = false
+    await during(async () => {
+      const document = await fetchDocument('edit')
+      if (document === null) return
+      follow(document)
+      if (
+        (change.kind === 'replace_webhook' || change.kind === 'remove_webhook')
+        && expectedSourceRevision !== null
+        && document.sourceRevision !== expectedSourceRevision
+      ) {
+        setWebhookReloadSeq((n) => n + 1)
+        setNotice({
+          tone: 'err',
+          text: `파일이 그사이 바뀌어서 Webhook ${change.webhookId} 를 고치지 않았어요. 바뀐 내용을 확인하고 다시 눌러 주세요.`,
+        })
+        return
+      }
+      const edited = await requestEditedText(document.sourceText, change)
+      if (!edited.ok) {
+        if (edited.error.stale) return
+        if (edited.error.uneditableForm) {
+          show(document)
+          setNotice({ tone: 'err', text: `이 선언은 여기서 대신 고치지 못해요(${edited.error.message}). 아래 TOML에서 직접 고쳐 주세요.` })
+          return
+        }
+        setNotice({ tone: 'err', text: `선언을 고치지 못했어요: ${edited.error.message}` })
+        return
+      }
+      saved = await save(document, edited.value, ' 파일이 그사이 바뀌어서 저장하지 않았어요.')
+      if (!saved) {
+        const now = await fetchDocument('refresh')
+        if (now !== null) follow(now)
+      }
+    })
+    return saved
+  }
+
+  const hideBindingSources = (webhookInventory?.forbidsBindingSources === true || props.isWebhookPackage === true)
+    && inputRows !== null && inputRows.ok && inputRows.value.length === 0
+  const hideBindingRecords = (webhookInventory?.forbidsBindingRecords === true || props.isWebhookPackage === true)
+    && recordRows !== null && recordRows.ok && recordRows.value.length === 0
+
   return html`
     <section ref=${card} className="wka-card rack-declaration" aria-label=${heading} data-testid="addon-declaration">
       <div className="wka-h" style=${{ flexWrap: 'wrap' }}>
-        <h3>${hasWebhooks && html`<${Webhook} size=${16} aria-hidden="true" />`}${heading}</h3>
+        <h3>${showWebhooks && html`<${Webhook} size=${16} aria-hidden="true" />`}${heading}</h3>
         <div style=${{ display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-1)' }}>
           <button type="button" className="btn-ghost" data-testid="addon-declaration-power" disabled=${busy || dirty}
             title=${dirty ? '고친 글을 먼저 저장하거나 닫아 주세요.' : undefined}
             onClick=${() => void switchPower()}>${enabledNow ? '끄기' : '켜기'}</button>
-          <button type="button" className=${hasWebhooks && !open ? 'btn-primary' : 'btn-ghost'} aria-disabled=${busy} aria-expanded=${open}
+          <button type="button" className=${showWebhooks && !open ? 'btn-primary' : 'btn-ghost'} aria-disabled=${busy} aria-expanded=${open}
             aria-controls=${open ? editorId : undefined} onClick=${(e: SyntheticEvent<HTMLButtonElement>) => {
               if (busy) return
               if (open) { setOpen(false); setNotice(null) }
               else void openEditor(e.currentTarget)
-            }}>${hasWebhooks ? 'TOML ' : ''}${open ? '닫기' : '열기'}</button>
+            }}>${showWebhooks ? 'TOML ' : ''}${open ? '닫기' : '열기'}</button>
         </div>
       </div>
       ${notice !== null && html`
@@ -405,7 +490,22 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
           파일은 ${enabledNow ? '켜짐' : '꺼짐'}이고, 서버는 아직 ${props.enabled ? '켜짐' : '꺼짐'}으로 알고 있어요. 서버가 설정을 다시 읽으면 바뀌어요.
         </div>
       `}
-      ${!open && seen && hasWebhooks && html`<${SavedWebhooks} fileName=${seen.document.fileName} ports=${ports} />`}
+      ${!open && seen && showWebhooks && html`
+        <${AddonWebhooksPanel}
+          fileName=${seen.document.fileName}
+          installationId=${effectiveInstallationId}
+          runId=${runNow}
+          ports=${ports ?? null}
+          inventory=${webhookInventory}
+          inventoryState=${webhookInventoryState}
+          inventoryComplete=${webhookInventoryComplete}
+          inventoryError=${webhookInventoryError}
+          lockedReason=${inputsLocked}
+          onEditDeclaration=${editDeclarationStructured}
+          onRefreshInventory=${() => setWebhookReloadSeq((n) => n + 1)}
+          onCredentialProvisioned=${() => props.onSaved(!drawn.current)}
+        />
+      `}
       ${open && read !== null && html`
         <textarea id=${editorId} className="rack-declaration-text mono" aria-label="선언 TOML" spellCheck=${false} rows=${rows} readOnly=${busy}
           value=${draft} onInput=${(event: SyntheticEvent) => setDraft((event.currentTarget as HTMLTextAreaElement).value)}></textarea>
@@ -452,10 +552,10 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
           `}
         </ul>
       `}
-      ${seen !== null && html`
-        <${AddonInputsSection} rows=${inputRows} candidates=${inputCandidates} visibility=${props.inputs.visibility ?? null} locked=${inputsLocked} onChange=${changeInput} />
-      `}
-      ${recordRows !== null && html`
+      ${seen !== null && (hideBindingSources
+        ? html`<div className="rack-webhook-route-hint" data-testid="addon-binding-sources-forbidden">이 패키지는 <span className="mono">binding.sources</span> / <span className="mono">binding.records</span> 입력을 사용하지 않고 호스트 Webhook 연결과 Patchbay 케이블로 동작합니다.</div>`
+        : html`<${AddonInputsSection} rows=${inputRows} candidates=${inputCandidates} visibility=${props.inputs.visibility ?? null} locked=${inputsLocked} onChange=${changeInput} />`)}
+      ${recordRows !== null && !hideBindingRecords && html`
         <${AddonRecordsSection} rows=${recordRows} locked=${inputsLocked} onChange=${changeInput} />
       `}
     </section>

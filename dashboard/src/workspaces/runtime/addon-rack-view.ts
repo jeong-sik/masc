@@ -564,28 +564,39 @@ export function AddonModuleFacts({ module, rack, subscriptions, subscriptionEdit
           <dd>${incoming.length === 0 ? '없음' : incoming.map((cable) => html`<div key=${`${cable.kind}:${cable.sourceId}`}>${incomingLine(cable)}</div>`)}</dd>
           <dt>출력</dt>
           <dd>
-            ${wiring.outputs.length === 0 ? '없음' : wiring.outputs.map((output) => html`
-              <div key=${output}>
-                <span className="mono">${output}</span>${readers(output).length > 0 && ` → ${readers(output).join(', ')}`}
-                ${subscribers.filter((link) => link.subscription.outputId === output).map((link) => html`
-                  <div key=${link.subscription.keeperName} className="rack-subscriber"
-                    data-subscriber=${link.subscription.keeperName}
-                    data-subscription=${subscriptionState(link)}
-                    data-subscription-wake=${link.subscription.wake ? 'true' : 'false'}>
-                    Keeper <span className="mono">${link.subscription.keeperName}</span> 구독 · ${link.subscription.wake ? '깨우기 켜짐' : '참조만'} · ${readingText(link)}
-                    ${subscriptionEditing !== null && html`<${WakeToggleButton} subscription=${link.subscription} editing=${subscriptionEditing} />`}
-                    ${subscriptionEditing !== null && html`<${UnsubscribeButton} subscription=${link.subscription} editing=${subscriptionEditing} />`}
-                  </div>
-                `)}
-                ${subscribable !== null && html`
-                  <${SubscribeForm} output=${output} busy=${subscribable.editing.busy}
-                    knownKeepers=${subscribedKeepers(subscriptions ?? [])}
-                    onSubscribe=${(keeperName: string, wake: boolean) => subscribable.editing.subscribe({
-                      keeperName, runId: subscribable.runId, installationId: subscribable.installationId, outputId: output, wake,
-                    })} />
-                `}
-              </div>
-            `)}
+            ${wiring.outputs.length === 0 ? '없음' : wiring.outputs.map((output) => {
+              const isWebhookOutput = module.webhookOutputs.includes(output) || (module.isWebhookPackage && output === 'received')
+              return html`
+                <div key=${output}>
+                  <span className="mono">${output}</span>${readers(output).length > 0 && ` → ${readers(output).join(', ')}`}
+                  ${subscribers.filter((link) => link.subscription.outputId === output).map((link) => html`
+                    <div key=${link.subscription.keeperName} className="rack-subscriber"
+                      data-subscriber=${link.subscription.keeperName}
+                      data-subscription=${subscriptionState(link)}
+                      data-subscription-wake=${link.subscription.wake ? 'true' : 'false'}>
+                      Keeper <span className="mono">${link.subscription.keeperName}</span> 구독 · ${link.subscription.wake ? '깨우기 켜짐' : '참조만'} · ${readingText(link)}
+                      ${isWebhookOutput && html` · <span className="rack-reason">Webhook 출력은 Lane 구독으로 전달되지 않음 (Patchbay 케이블 사용)</span>`}
+                      ${subscriptionEditing !== null && !isWebhookOutput && html`<${WakeToggleButton} subscription=${link.subscription} editing=${subscriptionEditing} />`}
+                      ${subscriptionEditing !== null && html`<${UnsubscribeButton} subscription=${link.subscription} editing=${subscriptionEditing} />`}
+                    </div>
+                  `)}
+                  ${isWebhookOutput
+                    ? html`
+                        <div className="rack-webhook-route-hint" data-testid="addon-webhook-output-hint">
+                          Webhook 수신 출력은 Lane 구독이 아니라 <strong>Patchbay 케이블</strong>로 Keeper에 전달됩니다.
+                          <a href="#/lanes?view=patchbay">Patchbay에서 연결하기</a>
+                        </div>
+                      `
+                    : subscribable !== null && html`
+                        <${SubscribeForm} output=${output} busy=${subscribable.editing.busy}
+                          knownKeepers=${subscribedKeepers(subscriptions ?? [])}
+                          onSubscribe=${(keeperName: string, wake: boolean) => subscribable.editing.subscribe({
+                            keeperName, runId: subscribable.runId, installationId: subscribable.installationId, outputId: output, wake,
+                          })} />
+                      `}
+                </div>
+              `
+            })}
           </dd>
           ${(strays.length > 0 || subscribers.some((link) => !hasOutput(link))) && wiring !== null && html`
             <dt>끊긴 구독</dt>

@@ -467,7 +467,7 @@ let live t ~sw =
       in
       settle next reply answer
     | Resume reply ->
-      let next, answer = Machine.resume t.place ~boot state ~at:(t.now ()) in
+      let next, answer = Machine.resume ~declared:t.declared t.place ~boot state ~at:(t.now ()) in
       Atomic.set t.held (Held next);
       follow ~before:state ~after:next;
       Eio.Promise.resolve reply answer;

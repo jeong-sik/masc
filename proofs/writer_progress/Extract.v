@@ -19,4 +19,5 @@ Extraction "librarian_progress_laws.ml"
   Pulse.changed
   Completion.resolve
   Advance.confirm Advance.take
-  Molt.bottom Molt.vacant Molt.join Molt.offer Molt.recover.
+  Molt.bottom Molt.vacant Molt.join Molt.offer Molt.recover
+  Schedule.schedule.

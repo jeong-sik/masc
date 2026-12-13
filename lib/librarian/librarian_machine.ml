@@ -260,25 +260,18 @@ let growth_molt_trigger ~keeper_id ~before_facts ~after_facts =
    The writer's coalescing mailbox merges with the same join. *)
 let latch_pending_molt = Pending_molt_lattice.latch
 
-let pending_molt_still_needed place store = function
-  | Librarian_lifecycle.Memory_growth_molt_requested { threshold_bytes; _ } ->
-    (match
-       Keeper_memory_source_current.read_budget_lines
-         ~keepers_dir:place.memory_dir
-         ~keeper_id:place.keeper_id
-     with
-     | Error _ ->
-       (* Never drop a latched molt if the source-bound store is momentarily
-          unreadable. *)
-       true
-     | Ok source_lines ->
-       let current_bytes =
-         Keeper_memory_os_render.facts_payload_bytes
-           ~ordinary_facts:(Store.memory store).facts
-           ~source_lines
-       in
-       current_bytes > threshold_bytes)
-  | Librarian_lifecycle.Compaction_epoch_advanced _ -> true
+let growth_still_needed place store ({ threshold_bytes; _ } : Pending_molt_lattice.growth) =
+  match
+    Keeper_memory_source_current.read_budget_lines
+      ~keepers_dir:place.memory_dir ~keeper_id:place.keeper_id
+  with
+  | Error _ -> true (* Temporary source unavailability cannot discharge work. *)
+  | Ok source_lines ->
+    let current_bytes =
+      Keeper_memory_os_render.facts_payload_bytes
+        ~ordinary_facts:(Store.memory store).facts ~source_lines
+    in
+    current_bytes > threshold_bytes
 ;;
 
 (* §9.2 "the next ask". Sample the file version before reading the turn log: read after,
@@ -347,39 +340,40 @@ let ask_room t ~at store ~(declared : declared) ~trace =
    the bottom's verdict. If a chunked per-category molt pass is in progress,
    drain its remaining non-empty categories first; otherwise dispatch any
    latched structural molt request before resuming normal turn reading. *)
-let next_ask_after_chunks ~after_empty place t ~at store =
-  (* A structural reason is always still needed; only a held growth request
-     can lapse, when Memory shrank below its threshold. Dropping it keeps any
-     structural reason held with it. *)
-  let held =
-    match t.pending_molt.growth with
-    | Some { current_bytes; threshold_bytes }
-      when not
-             (pending_molt_still_needed
-                place
-                store
-                (Librarian_lifecycle.Memory_growth_molt_requested
-                   { current_bytes; threshold_bytes })) ->
-      Pending_molt_lattice.without_growth t.pending_molt
-    | Some _ | None -> t.pending_molt
+let schedule place t ~at store ~fallback =
+  let after_chunks t =
+    match
+      Pending_molt_lattice.schedule ~needed:(growth_still_needed place store) t.lane t.pending_molt
+    with
+    | Launch (declared, trigger) -> start_molt t ~at store ~declared trigger
+    | Hold pending_molt -> fallback { t with pending_molt }
   in
-  match Pending_molt_lattice.primary held, t.lane with
-  | Some trigger, Some declared -> start_molt t ~at store ~declared trigger
-  | (Some _ | None), None | None, Some _ ->
-    ask ?after_empty place { t with pending_molt = held } ~at store
-      ~asked:(Read_range (Librarian_width.next t.narrowing))
-;;
-
-let next_ask ?after_empty place t ~at store =
   match t.pending_molt_categories, t.lane with
   | Some (molt_trigger, cats), Some declared ->
     (match Advance.take (category_has_facts store) cats with
      | Some (category, rest) ->
        start_chunked_room t ~at store ~declared ~molt_trigger ~trace:"chunked-room" ~category ~rest
-     | None ->
-       next_ask_after_chunks ~after_empty place { t with pending_molt_categories = None } ~at store)
-  | (Some _ | None), None | None, Some _ ->
-    next_ask_after_chunks ~after_empty place t ~at store
+     | None -> after_chunks { t with pending_molt_categories = None })
+  | (Some _ | None), None | None, Some _ -> after_chunks t
+;;
+
+let next_ask ?after_empty place t ~at store =
+  schedule place t ~at store ~fallback:(fun held ->
+    ask ?after_empty place held ~at store ~asked:(Read_range (Librarian_width.next held.narrowing)))
+;;
+
+(* A pending structural request that arrived during the read has the
+   same right to run as one arriving just after the reader parked.
+   Lapsed growth alone must leave the writer parked. *)
+let after_reply place ~at t =
+  match t.state with
+  | Idle { store; seen_turns = _ } | Resting store | Refused_at_bottom store ->
+    (* A cut can remove the head between an input refusal and the
+       immediate probe for that item alone, leaving an idle reader. *)
+    if Option.is_none t.lane || Pending_molt_lattice.is_bottom t.pending_molt
+    then t
+    else schedule place t ~at store ~fallback:Fun.id
+  | Asking _ | Stopped _ -> t
 ;;
 
 let stopped_with_pending ~lane ~last_ask ~pending_molt stop =
@@ -1081,7 +1075,7 @@ let table place t ~at event =
   (* Asking, Ask_ended of the current ask: its result is committed or ends
      the ask. *)
   | Asking { store; asking }, Ask_ended { ask; result } ->
-    ended place t ~at store asking ask result
+    ended place t ~at store asking ask result |> after_reply place ~at
   (* Asking, Ask_ended of another ticket; Idle, Resting, Refused_at_bottom,
      Stopped, Ask_ended: a late answer. *)
   | (Idle _ | Resting _ | Refused_at_bottom _ | Stopped _), Ask_ended { ask = (_ : Ticket.t); result }
@@ -1247,16 +1241,12 @@ type act_answer =
   | Done
   | Not_done of act_refusal
 
-let resume place ~boot t ~at =
+let resume ?declared place ~boot t ~at =
   match t.state with
   | Stopped (_ : Store.stop) ->
-    booted_with_pending
-      place
-      ~at
-      ~lane:t.lane
-      ~last_ask:t.last_ask
-      ~pending_molt:t.pending_molt
-      (boot ()),
+    let opened = boot () in
+    let lane = match declared with Some read -> read () | None -> t.lane in
+    booted_with_pending place ~at ~lane ~last_ask:t.last_ask ~pending_molt:t.pending_molt opened,
     Done
   | Resting store | Refused_at_bottom store ->
     next_ask place { t with bottom = Librarian_bottom.empty } ~at store, Done

@@ -2654,6 +2654,61 @@ let test_skip_line_passes_no_other_line () =
   check string "a stopped store" "the store is stopped: store unwritable" (act_text answer)
 ;;
 
+let test_compaction_when_an_alone_read_loses_its_head () =
+  let place = started_place () in
+  let header = length place in
+  close_turn place ~from:0 ~until:64;
+  let first = booted ~lane:(declared [ fast ]) place ~at:100.0 in
+  let offered = question place first in
+  let pending = Machine.decide place first ~at:201.0 (compaction_molt 7) in
+  Unix.truncate (turns_path place) header;
+  let next =
+    Machine.decide place pending ~at:202.0
+      (ended pending 1 (No_answer { question = offered; slots = sized Input_too_large }))
+  in
+  match next.state with
+  | Asking { asking =
+      { ask; asked = Room { molt_trigger = Some (Compaction_epoch_advanced { epoch_id = 7 }); _ }; _ }
+      ; _ } ->
+    let idle = Machine.decide place next ~at:203.0 (room_ended ask (Room_failed Raised)) in
+    check string "read queue drained" "idle, holding: " (state_text idle);
+    check bool "no pending work" true (Masc.Pending_molt_lattice.is_bottom idle.pending_molt)
+  | _ -> fail "an idle transition after the cut stranded a pending epoch"
+;;
+
+let test_compaction_during_a_parked_read () =
+  let run why result =
+    let place, first = asking_place () in
+    let pending = Machine.decide place first ~at:201.0 (compaction_molt 5) in
+    let pending = Machine.decide place pending ~at:202.0 (compaction_molt 7) in
+    let molting =
+      Machine.decide place pending ~at:203.0 (ended pending 1 (result (question place pending)))
+    in
+    let ticket =
+      match molting.state with
+      | Asking { asking =
+          { ask
+          ; asked = Room { molt_trigger = Some (Compaction_epoch_advanced { epoch_id = 7 })
+                         ; category_filter = None; _ }
+          ; _ }; _ } -> ask
+      | _ -> failf "%s left a requested compaction stranded: %s" why (state_text molting)
+    in
+    check bool "the issued question owns all held reasons" true
+      (Masc.Pending_molt_lattice.is_bottom molting.pending_molt);
+    let reading =
+      Machine.decide place molting ~at:204.0 (room_ended ticket (Room_failed Raised))
+    in
+    check string "the outstanding head gets one new read" "the item with Memory" (asked_of reading);
+    let parked =
+      Machine.decide place reading ~at:205.0 (ended reading 3 (result (question place reading)))
+    in
+    check string "no second consolidation without another request" "no ask out" (asked_of parked)
+  in
+  run "all slots sized" (fun question -> No_answer { question; slots = sized Output_over_reserve });
+  run "busy" (fun question -> No_answer { question; slots = [ fast, Silent Busy ] });
+  run "failed" (fun _ -> Ask_failed Raised)
+;;
+
 let test_fits_none_triggers_per_category_chunked_molt () =
   let place = started_place () in
   let v = booted place ~lane:(declared [ fast ]) ~at:100.0 in
@@ -2881,7 +2936,9 @@ let () =
   run "librarian_machine"
     [ "boot", [ test_case "opens or stops, and asks" `Quick test_boot ]
     ; ( "chunked molt"
-      , [ test_case "Fits_none falls back to per-category chunked molt without looping" `Quick
+      , [ test_case "compaction after a cut" `Quick test_compaction_when_an_alone_read_loses_its_head
+        ; test_case "compaction during a parked read" `Quick test_compaction_during_a_parked_read
+        ; test_case "Fits_none falls back to per-category chunked molt without looping" `Quick
             test_fits_none_triggers_per_category_chunked_molt
         ; test_case "per-keeper secret redaction under config/keepers & pending_molt_categories reset" `Quick
             test_per_keeper_secret_redaction_and_pending_molt_categories_reset

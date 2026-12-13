@@ -69,3 +69,15 @@ Print Assumptions Molt.wake_exact.
 Print Assumptions Molt.coalesces.
 Print Assumptions Molt.exchange_race.
 Print Assumptions Molt.failed_clock.
+Print Assumptions Schedule.no_lane.
+Print Assumptions Schedule.epoch_survives.
+Print Assumptions Schedule.compaction_first.
+Print Assumptions Schedule.only_growth.
+Print Assumptions Schedule.no_work.
+Print Assumptions Schedule.one_launch.
+Print Assumptions Schedule.epoch_after_exception.
+Print Assumptions Schedule.epoch_not_stranded.
+Print Assumptions Schedule.never_dispatch_disabled.
+Print Assumptions Schedule.issued_on_current.
+Print Assumptions Schedule.no_lapsed_growth.
+Print Assumptions Schedule.failed_hint_stale.

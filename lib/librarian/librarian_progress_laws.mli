@@ -139,3 +139,21 @@ module Molt :
 
   val offer : held -> held -> held * bool
  end
+
+module Schedule :
+ sig
+  type reason =
+  | Epoch of int
+  | Growth_request of Molt.measurement
+
+  type 'lane plan =
+  | Hold of Molt.held
+  | Launch of 'lane * reason
+
+  val primary : Molt.held -> reason option
+
+  val trim : (Molt.measurement -> bool) -> Molt.held -> Molt.held
+
+  val schedule :
+    (Molt.measurement -> bool) -> 'a1 option -> Molt.held -> 'a1 plan
+ end

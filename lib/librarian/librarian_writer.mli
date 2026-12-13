@@ -61,8 +61,8 @@ type status =
     - [registered] says whether the Keeper is in the Keeper registry: a
       {!retire} that finds it there is dropped.
     - [declared] is the declaration of now. The writer boots with none and
-      reads this as its first event, and again for every
-      {!declaration_changed}.
+      reads this as its first event, again for every
+      {!declaration_changed} and after each boot during {!resume}.
     - [ask] asks one question ({!Librarian_ask.run}) about the Keeper's
       stores [stores]. It and [ask_room] run in a fiber under the writer's
       switch. The writer also turns an ordinary exception escaping

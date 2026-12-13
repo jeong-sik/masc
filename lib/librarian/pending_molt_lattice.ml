@@ -52,10 +52,24 @@ let triggers t =
   compaction @ growth
 ;;
 
-let primary t =
-  match triggers t with
-  | [] -> None
-  | first :: (_ : Librarian_lifecycle.molt_trigger list) -> Some first
+module Schedule = Librarian_progress_laws.Schedule
+
+let trigger : Schedule.reason -> Librarian_lifecycle.molt_trigger = function
+  | Epoch epoch_id -> Compaction_epoch_advanced { epoch_id }
+  | Growth_request { current_bytes; threshold_bytes } ->
+    Memory_growth_molt_requested { current_bytes; threshold_bytes }
+;;
+
+let primary t = Option.map trigger (Schedule.primary t)
+
+type 'lane plan =
+  | Hold of t
+  | Launch of 'lane * Librarian_lifecycle.molt_trigger
+
+let schedule ~needed lane held =
+  match Schedule.schedule needed lane held with
+  | Hold pending -> Hold pending
+  | Launch (declared, reason) -> Launch (declared, trigger reason)
 ;;
 
 let without_growth t = { t with growth = None }

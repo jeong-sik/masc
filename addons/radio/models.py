@@ -573,13 +573,11 @@ class ChannelConfig:
         st_ts, en_ts = _day_window(now, tz, hour, hour + 1)
         return None, st_ts, en_ts
 
-    def next_show(self, now: float, tz: ZoneInfo, credits: dict[str, str]) -> dict | None:
-        if not self.shows:
+    def next_show(self, now: float, tz: ZoneInfo, credits: dict[str, str], *, for_keeper: bool = False) -> dict | None:
+        if not self.enabled:
             return None
-        for row in self.day_schedule(now, tz, credits, for_keeper=False):
-            if row["start"] > now:
-                return row
-        return None
+        rows = self.day_schedule(now, tz, credits, for_keeper=for_keeper, future_only=True)
+        return rows[0] if rows else None
 
     def active_host(self, now: float, tz: ZoneInfo) -> str | None:
         if not self.enabled:
@@ -597,6 +595,7 @@ class ChannelConfig:
         *,
         for_keeper: bool = False,
         shift_hosts: dict[int, str] | None = None,
+        future_only: bool = False,
     ) -> list[dict]:
         if not self.shows:
             return []
@@ -604,12 +603,16 @@ class ChannelConfig:
         day_start = local.replace(hour=0, minute=0, second=0, microsecond=0)
         rows = []
         for show in self.shows:
-            s_dt = day_start + timedelta(hours=show.start_hour)
-            e_dt = day_start + timedelta(hours=show.end_hour)
-            if e_dt.timestamp() <= now:
-                s_dt = day_start + timedelta(days=1, hours=show.start_hour)
-                e_dt = day_start + timedelta(days=1, hours=show.end_hour)
-            st_ts, en_ts = int(s_dt.timestamp()), int(e_dt.timestamp())
+            if show.end_hour <= show.start_hour:
+                raise ValueError("Invalid programme hours")
+            # Walk local dates. A spring clock change can erase an entire slot.
+            day = day_start
+            while True:
+                st_ts = int((day + timedelta(hours=show.start_hour)).timestamp())
+                en_ts = int((day + timedelta(hours=show.end_hour)).timestamp())
+                if st_ts < en_ts and (st_ts if future_only else en_ts) > now:
+                    break
+                day += timedelta(days=1)
             row = show.to_keeper(st_ts, en_ts, credits) if for_keeper else show.to_public(st_ts, en_ts, credits)
             if shift_hosts and st_ts in shift_hosts and shift_hosts[st_ts] != show.host:
                 override_host = shift_hosts[st_ts]

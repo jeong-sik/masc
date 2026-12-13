@@ -530,6 +530,124 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
     async def _call_op(self, tool: str, arguments: dict) -> dict:
         return await self.worker.call("lane_operator", {"tool": tool, "arguments": arguments})
 
+    async def test_status_previews_the_next_occurrence_without_booking_it(self):
+        self.now = _kst_ts(15, 59)
+        self.cfg_path.write_text(MULTI_CHANNEL_TOML.replace(
+            'hosts = ["host-a", "host-b"]', 'newsroom = ["editor"]\nhosts = ["host-a", "host-b"]'
+        ).replace('concept = "Film scores"', 'concept = "Film scores"\ntopic = "Music and memory"'))
+        self.config.reload_strict()
+
+        async def preview():
+            call = await self._call_keeper("editor", "radio_status", {"channel": "cinema"})
+            return call["structuredContent"]["channel"]["next_show"]
+
+        upcoming = await preview()
+        self.assertEqual(upcoming["start"], _kst_ts(16, 0))
+        self.assertEqual(upcoming["end"], _kst_ts(18, 0))
+        self.assertEqual((upcoming["title"], upcoming["topic"]), ("Afternoon Cinema", "Music and memory"))
+        self.assertEqual(upcoming["panelists"], ["guest-c"])
+        self.assertEqual(upcoming["host"], "host-b")
+        self.assertIsNone(upcoming["shift_id"])
+        self.assertIsNone(self.store.get_shift("cinema", _kst_ts(16, 0)))
+        self.now = _kst_ts(16, 0)
+        tomorrow = await preview()
+        self.assertEqual(tomorrow["start"], _kst_ts(16, 0) + 86400)
+        self.assertFalse(tomorrow["is_current"])
+        self.now = _kst_ts(23, 59)
+        self.assertEqual(await preview(), tomorrow)
+
+    async def test_status_distinguishes_an_invitation_from_a_confirmed_next_host(self):
+        self._add_substitute()
+        self.now = _kst_ts(14)
+
+        async def preview():
+            result = await self._call_op("radio_status", {"channel": "cinema"})
+            return result["structuredContent"]["result"]["channel"]["next_show"]
+
+        slot = dict(action="book", channel="cinema", date="2026-06-15", slot_index=0, host="guest-c")
+        invitation = await self._call_keeper("host-a", "radio_shifts", slot)
+        shift_id = invitation["structuredContent"]["shift"]["id"]
+        pending = await preview()
+        self.assertEqual((pending["shift_id"], pending["invited_host"]), (shift_id, "guest-c"))
+        self.assertEqual((pending["host"], pending["credit"]), ("host-b", "Host Beta"))
+        await self._call_keeper("guest-c", "radio_shifts", {"action": "accept", "shift_id": shift_id})
+        covered = await preview()
+        self.assertEqual((covered["host"], covered["credit"]), ("guest-c", "Guest Charlie"))
+        self.assertIsNone(covered["invited_host"])
+        self.assertEqual(covered["scheduled_host"], "host-b")
+        self.assertEqual(covered["booking_status"], "committed")
+        self.assertEqual((covered["panelists"], covered["panelist_credits"]), ([], []))
+        self.now = _kst_ts(16, 0)
+        live = (await self._call_op("radio_status", {"channel": "cinema"}))["structuredContent"]["result"]
+        self.assertEqual(live["channel"]["available_panelists"], [])
+
+    async def test_preview_follows_the_next_programme_during_music_and_rechecks_releases(self):
+        self.cfg_path.write_text(MULTI_CHANNEL_TOML.replace(
+            "  end_hour = 24", "  end_hour = 8"
+        ).replace('[[channels]]\nid = "cinema"', """
+  [[channels.shows]]
+  start_hour = 8
+  end_hour = 10
+  title = "Commute"
+  topic = "Whose street?"
+  host = "host-a"
+
+[[channels]]
+id = "cinema" """))
+        self.config.reload_strict()
+        self.now = _kst_ts(7, 55)
+        playing = self._station_track("On the way")
+        async def read():
+            reply = await self._call_keeper("host-a", "radio_status", {"channel": "main"})
+            return reply["structuredContent"]["channel"]
+
+        channel = await read()
+        self.assertEqual(channel["show"]["title"], "All-Day Main")
+        self.assertEqual(channel["next_show"]["title"], "Commute")
+        self.assertEqual(channel["next_show"]["topic"], "Whose street?")
+        self.assertEqual(channel["next_show"]["start"], _kst_ts(8, 0))
+        item = await self._call_op("radio_shifts", {
+            "action": "book", "channel": "main", "slot_index": 1, "host": "host-a",
+        })
+        shift = item["structuredContent"]["result"]["shift"]
+        await self._call_op("radio_shifts", {"action": "release", "shift_id": shift["id"]})
+        changed = await read()
+        self.assertIsNone(changed["next_show"]["host"])
+        self.assertIsNone(changed["next_show"]["credit"])
+        self.assertEqual(changed["next_show"]["booking_status"], "released")
+        self.assertEqual(self.store.current_segment("main")["id"], playing["id"])
+
+    async def test_next_panel_is_available_when_the_show_starts(self):
+        self._add_substitute()
+        self.now = _kst_ts(14)
+        self.cfg_path.write_text(self.cfg_path.read_text().replace(
+            'panelists = ["guest-c"]', 'panelists = ["guest-c", "host-a"]'
+        ))
+        self.config.reload_strict()
+        async def panel():
+            result = await self._call_keeper("host-b", "radio_status", {"channel": "cinema"})
+            return result["structuredContent"]["channel"]["next_show"]["panelists"]
+
+        self.assertEqual(await panel(), ["guest-c"])
+        await self._call_op("radio_shifts", {
+            "action": "book", "channel": "main", "host": "guest-c", "slot_index": 0,
+        })
+        self.assertEqual(await panel(), ["host-a"])
+
+    async def test_next_show_skips_an_hour_lost_to_daylight_saving(self):
+        self.cfg_path.write_text(MULTI_CHANNEL_TOML.replace("Asia/Seoul", "America/New_York")
+                                 .replace("start_hour = 16", "start_hour = 2")
+                                 .replace("end_hour = 18", "end_hour = 3"))
+        self.config.reload_strict()
+        tz = self.config.station.tz()
+        for day, hour in [(7, 2), (7, 21), (8, 1)]:
+            self.now = datetime(2026, 3, day, hour, 59, tzinfo=tz).timestamp()
+            result = await self._call_keeper("host-b", "radio_status", {"channel": "cinema"})
+            show = result["structuredContent"]["channel"]["next_show"]
+            self.assertEqual(show["start"], datetime(2026, 3, 9, 2, tzinfo=tz).timestamp())
+            self.assertEqual(show["end"], datetime(2026, 3, 9, 3, tzinfo=tz).timestamp())
+            self.assertEqual(show["host"], "host-b")
+
     async def test_status_can_inspect_later_queue_entries_without_writing(self):
         # Stale items still participate in the revision, not in visible offsets.
         for i in range(101):

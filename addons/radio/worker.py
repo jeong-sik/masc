@@ -131,7 +131,7 @@ TOOL_SPECS = {
         closed(SCRIPT_REF, ("script_id", "revision")),
     ),
     "radio_status": (
-        "Read live on-air state across channels, active show/host, available panelists, "
+        "Read live on-air state across channels, active show/host, next_show and its booking, available panelists, "
         "next_break script readiness and other_work_until, "
         "active stage cue, recent segments, open panel asks, panel_recap with the latest aired "
         "exchange, reactions, and pending request counts.",
@@ -748,6 +748,24 @@ class RadioWorker:
                 "next_break": self.air.next_break(st.channel(my_shift["channel"]), now),
                 "duty_rule": "Write and queue the next live line first. Check next_break before other work.",
             }
+        next_show = None if self.config.last_error else ch.next_show(now, tz, st.credits, for_keeper=True)
+        if next_show:
+            scheduled = ch.active_host(next_show["start"], tz)
+            host, booking, _, _ = self.air.effective_host(ch, next_show["start"], tz)
+            if host is None or host != next_show["host"]:
+                next_show.update(host=host, credit=st.participant_credit(host) if host else None)
+            guests = st.active_panelists(
+                ch.id, next_show["start"], exclude=host, busy=self.air.busy_hosts(st, next_show["start"], ch.id),
+            )
+            next_show.update(
+                panelists=[p["handle"] for p in guests],
+                panelist_credits=[p["credit"] for p in guests],
+                scheduled_host=scheduled,
+                shift_id=booking["id"] if booking else None,
+                booking_status=booking["status"] if booking else None,
+                invited_host=booking["host"] if booking and booking["status"] == ShiftStatus.INVITED else None,
+            )
+
         upcoming_shifts = [
             row for row in self.store.list_shifts(channel=ch.id, since=now, limit=100)
             if row["status"] in (ShiftStatus.INVITED, ShiftStatus.COMMITTED, ShiftStatus.ON_AIR)
@@ -779,6 +797,8 @@ class RadioWorker:
         ][:8]
 
         extra_busy = self.air.busy_hosts(st, now, ch.id)
+        if active_host:
+            extra_busy.add(active_host)
         avail_panelists = st.active_panelists(ch.id, now, exclude=actor, busy=extra_busy)
         open_asks = [a for a in self.store.open_panel_asks(channel=ch.id, limit=20, cutoff_ts=now - st.panel_ask_timeout_seconds)
                      if self.air.question_live(a, now)]
@@ -845,6 +865,7 @@ class RadioWorker:
                 "station_breaks_ready": calendar["ready"],
                 "station_calendar": calendar,
                 "upcoming_shifts": upcoming_shifts,
+                "next_show": next_show,
                 "show": (
                     {
                         **show.to_keeper(slot_start, slot_end, st.credits),

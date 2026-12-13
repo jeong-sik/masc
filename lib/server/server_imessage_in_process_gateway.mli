@@ -69,6 +69,7 @@ val start :
 
 val set_enabled :
   ?commit_order:Runtime.config_commit_order ->
+  ?base_path:string ->
   enabled:bool ->
   unit ->
   (unit, string) result
@@ -76,14 +77,18 @@ val set_enabled :
     restarting the server. Runs on the owner domain and serializes concurrent
     lifecycle transitions. When [commit_order] is supplied, any call older than
     an already-applied [runtime.toml] commit is treated as superseded and
-    returns [Ok ()]. *)
+    returns [Ok ()]. On hot-enable, re-validates and installs [[imessage]]
+    settings from [runtime.toml] (via [base_path] or the active host state)
+    fail-closed before transitioning to [Enabled]. *)
 
 val reload_config :
   ?commit_order:Runtime.config_commit_order ->
+  ?base_path:string ->
   ?runtime_config:Env_config_imessage.runtime_config ->
   unit ->
   (unit, string) result
 (** Live hot-reload after [[imessage]] settings are saved to [runtime.toml]:
-    installs [runtime_config] when supplied (fenced by [commit_order]), stops
-    any running poll fiber, and restarts the supervised poll fiber when
-    iMessage is enabled and readable. *)
+    installs [runtime_config] when supplied (fenced by [commit_order]),
+    recovers from [Invalid_configuration] when committed [runtime.toml] is now
+    valid, stops any running poll fiber, and restarts the supervised poll fiber
+    when iMessage is enabled and readable. *)

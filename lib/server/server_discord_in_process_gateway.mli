@@ -52,6 +52,18 @@ val resolved_trigger_policy :
     {!default_trigger_policy}. There is no env plane — which inbound messages
     start a turn is written in the config file. *)
 
+val apply_trigger_policy :
+  ?commit_order:Runtime.config_commit_order ->
+  ?clear_override_for_base_path:string ->
+  ?actor:string ->
+  Discord_gateway_client.trigger_policy ->
+  unit
+(** Apply a new configured [discord.trigger_policy] under the shared
+    cross-context policy lock and commit-order fence, optionally clearing any
+    live runtime override for [clear_override_for_base_path]. Older
+    [commit_order] calls are ignored so concurrent hot-enables or out-of-order
+    [config/patch] syncs never roll back newer edits. *)
+
 val request_directory_refresh :
   sw:Eio.Switch.t ->
   clock:float Eio.Time.clock_ty Eio.Resource.t ->

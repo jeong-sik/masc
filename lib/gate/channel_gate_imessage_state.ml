@@ -208,14 +208,20 @@ let imessage_config_json () =
        | Some _ | None -> 2.0)
     | None -> 2.0
   in
+  let self_chat_guid_opt = Env_config_imessage.self_chat_guid_opt () in
+  let masked_self_chat_guid =
+    match self_chat_guid_opt with
+    | Some guid -> Imessage_chat_db.redact_chat_guid guid
+    | None -> ""
+  in
   `Assoc
     [ ( "reply_mode"
       , `String (Option.value ~default:"" (Env_config_imessage.reply_mode_opt ())) )
     ; "poll_interval_sec", `Float poll_interval_sec
     ; ( "chat_db_path"
       , `String (Option.value ~default:"" (Env_config_imessage.chat_db_path_opt ())) )
-    ; ( "self_chat_guid"
-      , `String (Option.value ~default:"" (Env_config_imessage.self_chat_guid_opt ())) )
+    ; "self_chat_guid", `String masked_self_chat_guid
+    ; "self_chat_guid_configured", `Bool (Option.is_some self_chat_guid_opt)
     ; ( "cursor_path"
       , `String (Option.value ~default:"" (Env_config_imessage.cursor_path_opt ())) )
     ]

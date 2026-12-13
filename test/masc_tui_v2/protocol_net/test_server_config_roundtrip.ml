@@ -706,6 +706,8 @@ let test_connector_runtime_schema_validation_and_hot_sync () =
            [ Wc.Set_int { table = "slack"; key = "poll_interval_sec"; value = 30 } ];
          assert_patch_rejected "invalid imessage.reply_mode" "imessage.reply_mode"
            [ Wc.Set_scalar { table = "imessage"; key = "reply_mode"; value = "wrong" } ];
+         assert_patch_rejected "control-char imessage.reply_mode" "imessage.reply_mode"
+           [ Wc.Set_scalar { table = "imessage"; key = "reply_mode"; value = "\n" } ];
          assert_patch_rejected "out-of-range imessage.poll_interval_sec" "imessage.poll_interval_sec"
            [ Wc.Set_float { table = "imessage"; key = "poll_interval_sec"; value = 0.1 } ];
          let disable_req : Wc.patch_request =
@@ -802,7 +804,64 @@ let test_connector_runtime_schema_validation_and_hot_sync () =
          Alcotest.(check bool) "live Env_config_telegram flipped back to Enabled" true
            (Env_config_telegram.connector_state () = Env_config_telegram.Enabled);
          Alcotest.(check bool) "live Env_config_imessage flipped back to Enabled" true
-           (Env_config_imessage.connector_state () = Env_config_imessage.Enabled)))
+           (Env_config_imessage.connector_state () = Env_config_imessage.Enabled);
+         (* GET /api/v1/config/schema masks self_chat_guid and surfaces active MASC_IMESSAGE_* env provenance. *)
+         let raw_guid = "iMessage;-;+821099998888" in
+         let prev_guid = Sys.getenv_opt "MASC_IMESSAGE_SELF_CHAT_GUID" in
+         let prev_cursor = Sys.getenv_opt "MASC_IMESSAGE_CURSOR_PATH" in
+         let restore_env name = function
+           | Some v -> Unix.putenv name v
+           | None -> Unix.putenv name ""
+         in
+         Fun.protect
+           ~finally:(fun () ->
+             restore_env "MASC_IMESSAGE_SELF_CHAT_GUID" prev_guid;
+             restore_env "MASC_IMESSAGE_CURSOR_PATH" prev_cursor)
+           (fun () ->
+             Unix.putenv "MASC_IMESSAGE_SELF_CHAT_GUID" raw_guid;
+             Unix.putenv "MASC_IMESSAGE_CURSOR_PATH" "/tmp/env-cursor.json";
+             let env_schema_json =
+               Candle_cfg_api.config_schema_json ~config ~target:Wc.Target_runtime ()
+               |> ok_or_fail "GET /api/v1/config/schema (with MASC_IMESSAGE_* env)"
+             in
+             let env_schema_str = Yojson.Safe.to_string env_schema_json in
+             Alcotest.(check bool) "config/schema never leaks raw MASC_IMESSAGE_SELF_CHAT_GUID"
+               false (contains_substr ~needle:raw_guid env_schema_str);
+             Alcotest.(check bool) "config/schema surfaces MASC_IMESSAGE_CURSOR_PATH env override"
+               true (contains_substr ~needle:"/tmp/env-cursor.json" env_schema_str));
+         (* iMessage Invalid_configuration fail-closed hot-enable & valid reload recovery. *)
+         let base_path = config.Workspace.base_path in
+         let runtime_path =
+           Config_dir_resolver.runtime_toml_path_for_base_path ~base_path
+         in
+         write_file_raw runtime_path
+           "[imessage]\nenabled = true\nreply_mode = \"source-chat\"\npoll_interval_sec = 999.0\n";
+         Env_config_imessage.configure_connector
+           (Env_config_imessage.Invalid_configuration "boot invalid poll_interval_sec");
+         Env_config_imessage.configure_runtime_config Env_config_imessage.empty_runtime_config;
+         (match Server_imessage_in_process_gateway.set_enabled ~base_path ~enabled:true () with
+          | Ok () -> Alcotest.fail "expected set_enabled ~enabled:true to fail closed on invalid [imessage]"
+          | Error _ -> ());
+         Alcotest.(check bool) "failed hot-enable keeps iMessage Invalid_configuration" false
+           (Env_config_imessage.is_enabled ());
+         write_file_raw runtime_path
+           "[imessage]\nenabled = true\nreply_mode = \"source-chat\"\npoll_interval_sec = 2.5\n";
+         (match
+            Server_imessage_in_process_gateway.reload_config ~base_path
+              ~runtime_config:
+                { Env_config_imessage.empty_runtime_config with
+                  reply_mode = Some "source-chat"
+                ; poll_interval_sec = Some "2.5"
+                }
+              ()
+          with
+          | Ok () -> ()
+          | Error detail ->
+            Alcotest.fail ("expected reload_config to recover from Invalid_configuration: " ^ detail));
+         Alcotest.(check bool) "reload_config recovers iMessage to Enabled" true
+           (Env_config_imessage.connector_state () = Env_config_imessage.Enabled);
+         Alcotest.(check (option string)) "reload_config preserves source-chat reply_mode"
+           (Some "source-chat") (Env_config_imessage.reply_mode_opt ())))
 ;;
 
 let () =

@@ -1811,15 +1811,18 @@ let parse_imessage_config_json json =
            | "reply_mode" ->
              (match value with
               | `String raw ->
-                let trimmed = String.trim raw in
-                if String.equal trimmed "" then
-                  parse (("reply_mode", None) :: acc) rest
+                if contains_control_chars raw then
+                  Error "reply_mode must not contain control characters"
                 else
-                  (match Channel_gate_imessage_state.parse_reply_mode trimmed with
-                   | Ok mode ->
-                     let canonical = Channel_gate_imessage_state.reply_mode_to_string mode in
-                     parse (("reply_mode", Some (Toml_line_editor.String canonical)) :: acc) rest
-                   | Error detail -> Error detail)
+                  let trimmed = String.trim raw in
+                  if String.equal trimmed "" then
+                    parse (("reply_mode", None) :: acc) rest
+                  else
+                    (match Channel_gate_imessage_state.parse_reply_mode trimmed with
+                     | Ok mode ->
+                       let canonical = Channel_gate_imessage_state.reply_mode_to_string mode in
+                       parse (("reply_mode", Some (Toml_line_editor.String canonical)) :: acc) rest
+                     | Error detail -> Error detail)
               | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _ ->
                 Error "reply_mode must be a string")
            | "poll_interval_sec" ->
@@ -1953,7 +1956,7 @@ let handle_gate_connector_imessage_config state request reqd =
              | Ok (commit_order, runtime_config) ->
                (match
                   Server_imessage_in_process_gateway.reload_config
-                    ~commit_order ~runtime_config ()
+                    ~commit_order ~base_path ~runtime_config ()
                 with
                 | Ok () ->
                   ( `OK
@@ -2089,12 +2092,14 @@ let add_routes ~sw ~clock router =
   |> Server_route.post (Server_route.Permission Masc_domain.CanAdmin)
        "/api/v1/gate/connector/imessage/enabled"
        (fun state request reqd ->
+          let base_path = (Mcp_server.workspace_config state).Workspace.base_path in
           handle_gate_connector_enabled
             ~label:"iMessage"
             ~namespace:Runtime_toml_namespace.Imessage
             ~with_lock:with_imessage_config_crud_lock
             ~set_enabled:(fun ~commit_order ~enabled () ->
-              Server_imessage_in_process_gateway.set_enabled ~commit_order ~enabled ())
+              Server_imessage_in_process_gateway.set_enabled
+                ~commit_order ~base_path ~enabled ())
             state request reqd
         )
 

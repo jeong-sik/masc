@@ -68,6 +68,38 @@ let load_trigger_policy_from_toml ~path = Policy_load.load_from_toml ~path
    this key. A missing file, a missing key and a blank value all mean unset. *)
 let resolved_trigger_policy () = Policy_load.resolve ()
 
+let resolved_trigger_policy_for_base_path ~base_path =
+  let path = Config_dir_resolver.runtime_toml_path_for_base_path ~base_path in
+  match load_trigger_policy_from_toml ~path with
+  | Error _ as error -> error
+  | Ok (Trigger_policy_loaded policy) -> Ok policy
+  | Ok (Runtime_toml_missing | Trigger_policy_missing) -> Ok default_trigger_policy
+;;
+
+let trigger_policy_sync_mu = Cross_context_mutex.create ()
+let last_discord_policy_commit_order : Runtime.config_commit_order option ref = ref None
+let last_discord_override_clear_order : Runtime.config_commit_order option ref = ref None
+
+let apply_trigger_policy ?commit_order ?clear_override_for_base_path ?actor policy =
+  Cross_context_mutex.with_lock trigger_policy_sync_mu (fun () ->
+    let apply_in_order latest apply =
+      match commit_order, !latest with
+      | Some order, Some prev when Runtime.compare_config_commit_order order prev < 0 -> ()
+      | _ ->
+        Option.iter (fun order -> latest := Some order) commit_order;
+        apply ()
+    in
+    apply_in_order last_discord_policy_commit_order (fun () ->
+      Connector_trigger_params.set_discord_configured policy);
+    (* A later enable reads the committed default but never clears an
+       override. A pending explicit policy edit must still do that once. *)
+    Option.iter
+      (fun base_path ->
+         apply_in_order last_discord_override_clear_order (fun () ->
+           Runtime_params.clear ~base_path ?actor Connector_trigger_params.discord))
+      clear_override_for_base_path)
+;;
+
 (* What the gateway judges by right now: the operator's override when the
    params surface holds one, otherwise what runtime.toml said at boot. Read
    per step by the client, so a change lands on the next message. *)
@@ -1603,8 +1635,9 @@ let start_supervised_gateway (host : host_runtime) ~token =
   end
 ;;
 
-let start_for_host_if_enabled (host : host_runtime) =
-  match resolved_trigger_policy () with
+let start_for_host_if_enabled ?commit_order (host : host_runtime) =
+  let base_path = (Mcp_server.workspace_config host.state).Workspace.base_path in
+  match resolved_trigger_policy_for_base_path ~base_path with
   | Error error ->
     let detail = trigger_policy_load_error_to_string error in
     State.record_startup_error detail;
@@ -1613,7 +1646,7 @@ let start_for_host_if_enabled (host : host_runtime) =
       detail;
     Error detail
   | Ok configured ->
-    Connector_trigger_params.set_discord_configured configured;
+    apply_trigger_policy ?commit_order configured;
     State.clear_startup_error ();
     match Env_config_discord.connector_state () with
     | Env_config_discord.Invalid_configuration detail ->
@@ -1667,13 +1700,14 @@ let set_enabled ?commit_order ~enabled () =
               if already_running then (
                 State.clear_startup_error ();
                 Ok ())
-              else start_for_host_if_enabled host
+              else start_for_host_if_enabled ?commit_order host
             in
             Gate_connector_announce.changed ~connector_id:State.connector_id;
             res
         end else begin
           Env_config_discord.configure_connector Env_config_discord.Disabled;
           stop_controller ();
+          State.clear_identity ();
           State.clear_startup_error ();
           Gate_connector_announce.changed ~connector_id:State.connector_id;
           Ok ()

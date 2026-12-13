@@ -473,35 +473,77 @@ let check_commit_order_superseded cell commit_order =
   superseded
 ;;
 
-let set_enabled ?commit_order ~enabled () =
+let effective_base_path ~base_path ~host_opt =
+  match base_path with
+  | Some _ as bp -> bp
+  | None ->
+    Option.map
+      (fun (host : host_runtime) ->
+         (Mcp_server.workspace_config host.state).Workspace.base_path)
+      host_opt
+;;
+
+let reload_disk_imessage_config ~base_path =
+  let path = Config_dir_resolver.runtime_toml_path_for_base_path ~base_path in
+  Server_connector_credentials.load_imessage_config ~path
+;;
+
+let set_enabled ?commit_order ?base_path ~enabled () =
   Eio_context.run_on_owner_domain (fun () ->
     with_lifecycle_lock (fun () ->
       if check_commit_order_superseded last_enabled_commit_order commit_order then Ok ()
       else if enabled then begin
-        Env_config_imessage.configure_connector Env_config_imessage.Enabled;
         let host_opt =
           Stdlib.Mutex.protect controller_mu (fun () -> !host_runtime_ref)
         in
-        match host_opt with
-        | None ->
-          State.clear_startup_error ();
+        let validated =
+          match effective_base_path ~base_path ~host_opt with
+          | None -> Ok ()
+          | Some bp ->
+            (match reload_disk_imessage_config ~base_path:bp with
+             | Ok (_disk_state, runtime_cfg) ->
+               Env_config_imessage.configure_runtime_config runtime_cfg;
+               Ok ()
+             | Error err ->
+               let detail =
+                 Server_connector_credentials.connector_config_error_to_string err
+               in
+               Env_config_imessage.configure_connector
+                 (Env_config_imessage.Invalid_configuration detail);
+               stop_controller ();
+               State.record_startup_error detail;
+               State.record_not_started ();
+               Log.Server.error
+                 "imessage: hot-enable refused due to invalid [imessage] config (%s)"
+                 detail;
+               Error detail)
+        in
+        match validated with
+        | Error detail ->
           Gate_connector_announce.changed ~connector_id:State.connector_id;
-          Ok ()
-        | Some host when Option.is_some (Eio.Switch.get_error host.sw) ->
-          Gate_connector_announce.changed ~connector_id:State.connector_id;
-          Error "iMessage gateway host switch is shutting down"
-        | Some host ->
-          let already_running =
-            Stdlib.Mutex.protect controller_mu (fun () -> Option.is_some !active_controller)
-          in
-          let res =
-            if already_running then (
-              State.clear_startup_error ();
-              Ok ())
-            else start_for_host_if_enabled host
-          in
-          Gate_connector_announce.changed ~connector_id:State.connector_id;
-          res
+          Error detail
+        | Ok () ->
+          Env_config_imessage.configure_connector Env_config_imessage.Enabled;
+          (match host_opt with
+           | None ->
+             State.clear_startup_error ();
+             Gate_connector_announce.changed ~connector_id:State.connector_id;
+             Ok ()
+           | Some host when Option.is_some (Eio.Switch.get_error host.sw) ->
+             Gate_connector_announce.changed ~connector_id:State.connector_id;
+             Error "iMessage gateway host switch is shutting down"
+           | Some host ->
+             let already_running =
+               Stdlib.Mutex.protect controller_mu (fun () -> Option.is_some !active_controller)
+             in
+             let res =
+               if already_running then (
+                 State.clear_startup_error ();
+                 Ok ())
+               else start_for_host_if_enabled host
+             in
+             Gate_connector_announce.changed ~connector_id:State.connector_id;
+             res)
       end else begin
         Env_config_imessage.configure_connector Env_config_imessage.Disabled;
         stop_controller ();
@@ -512,24 +554,53 @@ let set_enabled ?commit_order ~enabled () =
       end))
 ;;
 
-let reload_config ?commit_order ?runtime_config () =
+let reload_config ?commit_order ?base_path ?runtime_config () =
   Eio_context.run_on_owner_domain (fun () ->
     with_lifecycle_lock (fun () ->
       if check_commit_order_superseded last_config_commit_order commit_order then Ok ()
       else begin
+        let host_opt =
+          Stdlib.Mutex.protect controller_mu (fun () -> !host_runtime_ref)
+        in
         Option.iter Env_config_imessage.configure_runtime_config runtime_config;
         stop_controller ();
         State.record_not_started ();
+        (* When recovering from Invalid_configuration (e.g. an invalid
+           [imessage] setting fixed via imessage/config or config/patch),
+           re-read committed runtime.toml so valid configs transition out of
+           Invalid_configuration according to [imessage].enabled. *)
+        (match Env_config_imessage.connector_state () with
+         | Env_config_imessage.Invalid_configuration _ ->
+           (match effective_base_path ~base_path ~host_opt with
+            | Some bp ->
+              (match reload_disk_imessage_config ~base_path:bp with
+               | Ok (disk_state, disk_cfg) ->
+                 Env_config_imessage.configure_runtime_config
+                   (Option.value ~default:disk_cfg runtime_config);
+                 Env_config_imessage.configure_connector disk_state;
+                 State.clear_startup_error ()
+               | Error err ->
+                 let detail =
+                   Server_connector_credentials.connector_config_error_to_string err
+                 in
+                 Env_config_imessage.configure_connector
+                   (Env_config_imessage.Invalid_configuration detail);
+                 State.record_startup_error detail)
+            | None -> ())
+         | Env_config_imessage.Enabled | Env_config_imessage.Disabled -> ());
         match Env_config_imessage.connector_state () with
-        | Env_config_imessage.Disabled | Env_config_imessage.Invalid_configuration _ ->
+        | Env_config_imessage.Disabled ->
+          State.clear_startup_error ();
           Gate_connector_announce.changed ~connector_id:State.connector_id;
           Ok ()
+        | Env_config_imessage.Invalid_configuration detail ->
+          State.record_startup_error detail;
+          Gate_connector_announce.changed ~connector_id:State.connector_id;
+          Error detail
         | Env_config_imessage.Enabled ->
-          let host_opt =
-            Stdlib.Mutex.protect controller_mu (fun () -> !host_runtime_ref)
-          in
           match host_opt with
           | None ->
+            State.clear_startup_error ();
             Gate_connector_announce.changed ~connector_id:State.connector_id;
             Ok ()
           | Some host when Option.is_some (Eio.Switch.get_error host.sw) ->

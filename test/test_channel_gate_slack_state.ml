@@ -662,7 +662,31 @@ let test_connector_credentials_store_0600_redaction_and_precedence () =
        in
        check bool "parse_imessage_runtime_config rejects newline in chat_db_path" true
          (Result.is_error
-            (Server_connector_credentials.parse_imessage_runtime_config bad_imessage_toml)))
+            (Server_connector_credentials.parse_imessage_runtime_config bad_imessage_toml));
+       (* iMessage connector_json masks self_chat_guid PII and exposes self_chat_guid_configured. *)
+       let prev_im_cfg = Env_config_imessage.runtime_config () in
+       let raw_guid = "iMessage;-;+821077776666" in
+       Fun.protect
+         ~finally:(fun () -> Env_config_imessage.configure_runtime_config prev_im_cfg)
+         (fun () ->
+            Env_config_imessage.configure_runtime_config
+              { Env_config_imessage.empty_runtime_config with
+                self_chat_guid = Some raw_guid
+              };
+            let json_str =
+              Yojson.Safe.to_string (Channel_gate_imessage_state.connector_json ())
+            in
+            let contains_substr ~needle s =
+              let n = String.length needle and h = String.length s in
+              let rec at i =
+                i + n <= h && (String.equal (String.sub s i n) needle || at (i + 1))
+              in
+              n = 0 || at 0
+            in
+            check bool "imessage connector_json masks raw self_chat_guid" false
+              (contains_substr ~needle:"+821077776666" json_str);
+            check bool "imessage connector_json sets self_chat_guid_configured=true" true
+              (contains_substr ~needle:"\"self_chat_guid_configured\":true" json_str)))
 ;;
 
 let () =

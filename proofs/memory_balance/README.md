@@ -157,3 +157,21 @@ compares the exact stored bytes through their SHA-256 digest and
 projects effects onto ordinary facts. It assumes the journal owner
 writes truthful effects and the digest identifies the bytes. Reading
 the two files is not an atomic operation.
+
+`Stock.update` checks the ordinary IDs in each journal entry. It
+removes only held IDs, requires all reobserved IDs to be present
+among the survivors and adds only absent IDs. `update_iff` relates
+these three checks to the bounded count transition. With the usual
+cardinality laws for insertion and removal, `inventory_count` proves
+that each accepted step preserves agreement with the set size.
+`quantity_inverse` relates the reverse calculation to the forward
+transition. The OCaml adapter supplies `Set.Make(String)`.
+
+The newest rewritten snapshot records differences in payload. A
+reobservation can place one ID in both change lists. The adapter
+reverses the snapshot change and the journal movement separately
+and compares the resulting sets. Skips and checkpoints make no
+rewrite. The reader keeps only ordinary IDs and coordinates from
+earlier rows. It retains the full tail for possible replay. An
+unsupported reverse step cuts the earlier series. The balance
+after that step can still be known from a newer image.

@@ -637,3 +637,162 @@ Theorem forged_output_mutant :
   confirm 2 1 delta None = None /\ confirm 2 1 delta (Some 1) = None.
 Proof. repeat split; reflexivity. Qed.
 End Pending.
+
+Module Stock.
+Section Inventory.
+Context {K S : Type}.
+
+(** One journal entry after the ordinary projection. Touches must
+    survive the removal phase and precede the additions. *)
+Record movement := {
+  at_revision : nat;
+  dated : bool;
+  losses : list K;
+  touches : list K;
+  gains : list K
+}.
+
+Definition counts m :=
+  {|revision := at_revision m; placed := dated m;
+    added := length (gains m); removed := length (losses m)|}.
+
+Definition reverse m :=
+  {|at_revision := at_revision m; dated := dated m;
+    losses := gains m; touches := touches m; gains := losses m|}.
+
+Theorem involution m : reverse (reverse m) = m.
+Proof. now destruct m. Qed.
+
+Theorem quantity_inverse cap m before after :
+  Projection.after_count cap after (counts (reverse m)) = Some before <->
+  transition cap before (counts m) after.
+Proof. change (before_count cap after (counts m) = Some before <-> transition cap before (counts m) after). apply before_iff. Qed.
+
+Variable has : K -> S -> bool.
+Variables erase put : K -> S -> S.
+
+Fixpoint edit (guard : K -> S -> bool) (op : K -> S -> S) (s : S) keys :=
+  match keys with
+  | [] => Some s
+  | k :: tail => if guard k s then edit guard op (op k s) tail else None
+  end.
+
+Inductive steps (guard : K -> S -> bool) (op : K -> S -> S) : S -> list K -> S -> Prop :=
+| Done : forall s, steps guard op s [] s
+| Accepted : forall k ks s t,
+    guard k s = true -> steps guard op (op k s) ks t ->
+    steps guard op s (k :: ks) t.
+
+Theorem edit_iff guard op s keys t :
+  edit guard op s keys = Some t <-> steps guard op s keys t.
+Proof.
+  revert s. induction keys as [|k ks IH]; intro s; cbn [edit].
+  - split; intro E; inversion E; subst; constructor.
+  - split.
+    + destruct (guard k s) eqn:G; [|discriminate]. rewrite IH.
+      intro E. now constructor.
+    + intro E. inversion E; subst.
+      match goal with G : guard _ _ = true |- _ => rewrite G, IH; assumption end.
+Qed.
+
+Definition absent k s := negb (has k s).
+
+Definition update cap (stock : S * nat) m :=
+  let '(s,n) := stock in
+  match Projection.after_count cap n (counts m) with
+  | None => None
+  | Some next =>
+    match edit has erase s (losses m) with
+    | None => None
+    | Some kept =>
+      if forallb (fun k => has k kept) (touches m) then
+        match edit absent put kept (gains m) with
+        | Some t => Some (t, next)
+        | None => None
+        end
+      else None
+    end
+  end.
+
+Theorem update_iff cap s n m t total :
+  update cap (s,n) m = Some (t,total) <->
+  transition cap n (counts m) total /\
+  exists kept, steps has erase s (losses m) kept /\
+    (forall k, In k (touches m) -> has k kept = true) /\
+    steps absent put kept (gains m) t.
+Proof.
+  unfold update. rewrite <- Projection.after_iff. split.
+  - destruct (Projection.after_count _ _ _) as [next|] eqn:N; [|discriminate].
+    destruct (edit has erase _ _) as [kept|] eqn:E; [|discriminate].
+    destruct (forallb _ _) eqn:T; [|discriminate].
+    destruct (edit absent put _ _) as [final|] eqn:P; [|discriminate].
+    intro A; inversion A; subst. apply edit_iff in E, P. rewrite forallb_forall in T.
+    split; [reflexivity|]. exists kept. auto.
+  - intros [N [kept [E [T P]]]].
+    rewrite <- edit_iff in E, P.
+    assert (A : forallb (fun k => has k kept) (touches m) = true)
+      by (apply forallb_forall; assumption).
+    now rewrite N, E, A, P.
+Qed.
+
+Theorem touch_held cap s n m t total k :
+  update cap (s,n) m = Some (t,total) ->
+  In k (touches m) ->
+  exists kept, edit has erase s (losses m) = Some kept /\ has k kept = true.
+Proof. rewrite update_iff. intros [_ [kept [E [T _]]]] I.
+  exists kept. rewrite edit_iff. auto.
+Qed.
+
+Theorem keyed_total cap s n m t total :
+  update cap (s,n) m = Some (t,total) ->
+  n + length (gains m) = total + length (losses m) /\ total <= cap.
+Proof. rewrite update_iff. unfold transition. cbn. lia. Qed.
+
+(** These are the cardinality laws of the finite set operations used
+    by the adapter. The running count avoids a full scan per row. *)
+Variable size : S -> nat.
+Hypothesis removes : forall k s, has k s = true -> size s = 1 + size (erase k s).
+Hypothesis inserts : forall k s, has k s = false -> size (put k s) = 1 + size s.
+
+Theorem withdrawn s keys t :
+  steps has erase s keys t -> size s = length keys + size t.
+Proof.
+  intro E. induction E; [reflexivity|]. rewrite (removes _ _ H), IHE. reflexivity.
+Qed.
+
+Theorem credited s keys t :
+  steps absent put s keys t -> size t = length keys + size s.
+Proof.
+  intro E. induction E; [reflexivity|].
+  unfold absent in H. apply negb_true_iff in H.
+  rewrite IHE, (inserts _ _ H). cbn. lia.
+Qed.
+
+Theorem inventory_count cap s m t total :
+  update cap (s,size s) m = Some (t,total) -> size t = total.
+Proof.
+  rewrite update_iff. intros [N [kept [E [_ P]]]].
+  apply withdrawn in E. apply credited in P. unfold transition in N. cbn in N. lia.
+Qed.
+
+Theorem unknown_withdrawal cap s n m k rest :
+  losses m = k :: rest -> has k s = false -> update cap (s,n) m = None.
+Proof.
+  intros E A. unfold update. rewrite E. cbn [edit]. rewrite A.
+  now destruct (Projection.after_count _ _ _).
+Qed.
+
+Theorem reject_repeat s k ks (idempotent : has k (put k s) = true) :
+  edit absent put s (k :: k :: ks) = None.
+Proof. cbn [edit]. unfold absent. rewrite idempotent. now destruct (has k s). Qed.
+End Inventory.
+
+(** Removing a different key can agree on every number, including the
+    final count, and still be impossible in this inventory. *)
+Theorem count_only_mutant :
+  let m := {|at_revision := 3; dated := true; losses := [true];
+             touches := []; gains := []|} in
+  Projection.after_count 1 1 (counts m) = Some 0 /\
+  update Bool.eqb (fun _ s => s) (fun k _ => k) 1 (false,1) m = None.
+Proof. split; reflexivity. Qed.
+End Stock.

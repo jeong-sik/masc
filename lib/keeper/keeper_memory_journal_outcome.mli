@@ -44,7 +44,8 @@ val read : keepers_dir:string -> keeper_id:string -> t
 
     Only the newest segment linked by sequence, revision and snapshot
     digests can contribute. Adoption and compaction start a new segment.
-    A point with no justified count is omitted. A count of zero means
+    No earlier balance is inferred across a contradictory addition,
+    removal or reobservation of an ordinary fact. Zero means
     the Keeper held no ordinary facts. Read errors, skipped rows and the
     last dated success are independent of the available counts. *)
 

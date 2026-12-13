@@ -114,3 +114,33 @@ module Pending :
  sig
   val confirm : int -> int -> change -> int option -> int option
  end
+
+module Stock :
+ sig
+  type 'k movement = { at_revision : int; dated : bool; losses : 'k list;
+                       touches : 'k list; gains : 'k list }
+
+  val at_revision : 'a1 movement -> int
+
+  val dated : 'a1 movement -> bool
+
+  val losses : 'a1 movement -> 'a1 list
+
+  val touches : 'a1 movement -> 'a1 list
+
+  val gains : 'a1 movement -> 'a1 list
+
+  val counts : 'a1 movement -> change
+
+  val reverse : 'a1 movement -> 'a1 movement
+
+  val edit :
+    ('a1 -> 'a2 -> bool) -> ('a1 -> 'a2 -> 'a2) -> 'a2 -> 'a1 list -> 'a2
+    option
+
+  val absent : ('a1 -> 'a2 -> bool) -> 'a1 -> 'a2 -> bool
+
+  val update :
+    ('a1 -> 'a2 -> bool) -> ('a1 -> 'a2 -> 'a2) -> ('a1 -> 'a2 -> 'a2) -> int
+    -> ('a2 * int) -> 'a1 movement -> ('a2 * int) option
+ end

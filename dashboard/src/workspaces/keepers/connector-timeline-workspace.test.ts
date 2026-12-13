@@ -162,6 +162,38 @@ describe('Keeper workspace connector timeline', () => {
     expect(calls).toEqual(before)
   })
 
+  it('keeps matching Keeper tools available when a device also matches the query', async () => {
+    const catalog = vi.fn((_url: URL) => Response.json({
+      providers: [
+        { provider: 'googledocs', provider_label: 'Google Docs', attached: false },
+        { provider: 'shortcut', provider_label: 'Shortcut', attached: false },
+      ],
+    }))
+    network({ catalog })
+    resetRouterForTests('/keepers?view=connectors&setup=add')
+    const view = render(html`<${route} />`)
+    const search = await view.findByRole('searchbox', { name: '연결 검색' }, { timeout: 5000 })
+    fireEvent.change(search, { target: { value: 'doc' } })
+    // Docker and Thunderbolt Dock are device examples. Docs is a Keeper tool.
+    const dialog = view.getByRole('dialog')
+    expect(dialog.querySelector('a[href*="choice=sig-process_watch"]')).not.toBeNull()
+    expect(catalog).not.toHaveBeenCalled()
+    fireEvent.change(view.getByRole('combobox', { name: '외부 도구를 사용할 Keeper' }), { target: { value: 'studio' } })
+    const target = '#/keepers/studio/config?section=oauth&provider=googledocs'
+    expect((await view.findByRole('link', { name: 'Google Docs 설정' })).getAttribute('href')).toBe(target)
+    fireEvent.change(search, { target: { value: 'Shortcut' } })
+    expect(view.getByRole('link', { name: 'Shortcut 설정' }).getAttribute('href'))
+      .toBe('#/keepers/studio/config?section=oauth&provider=shortcut')
+    for (const term of ['docs', 'doc']) {
+      fireEvent.change(search, { target: { value: term } })
+      expect(view.getByRole('link', { name: 'Google Docs 설정' }).getAttribute('href')).toBe(target)
+    }
+    expect(catalog.mock.calls.map(([url]) => url.searchParams.get('keeper'))).toEqual(['studio'])
+    fireEvent.click(view.getByRole('button', { name: '기기·시스템' }))
+    expect(view.queryByRole('link', { name: 'Google Docs 설정' })).toBeNull()
+    expect(dialog.querySelector('a[href*="choice=sig-process_watch"]')).not.toBeNull()
+  })
+
   it('looks up first connections only for the selected Keeper and retires results on switch', async () => {
     vi.mocked(readKeeperIdentityConnections).mockReturnValue(observedValue({ byKeeper: new Map() }))
     const catalog = vi.fn((url: URL) => Response.json({ providers: url.searchParams.get('keeper') === 'art'

@@ -422,6 +422,10 @@ let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
      instead of the test's own result. *)
   Masc_test_deps.with_process_env Env_config_core.base_path_env_key (Some base_path)
   @@ fun () ->
+  Masc_test_deps.with_process_env "MASC_SLACK_BINDING_STORE_PATH" None
+  @@ fun () ->
+  Masc_test_deps.with_process_env "MASC_SLACK_BINDING_AUDIT_PATH" None
+  @@ fun () ->
   Eio_main.run @@ fun env ->
   Fun.protect
     ~finally:(fun () ->
@@ -608,6 +612,12 @@ let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
        check bool "MIDI voice message fails before any effect" true
          (failed_before_effect midi_voice_result);
        Channel_gate_slack_state.record_workspace_id "T-SLACK-99";
+       (match
+          Channel_gate_slack_state.bind ~channel_id:"C-SLACK-1"
+            ~keeper_name:meta.name ~actor_name:"test"
+        with
+        | Ok (_ : Yojson.Safe.t) -> ()
+        | Error detail -> fail detail);
        let slack_cont =
          Keeper_continuation_channel.slack
            ~team_id:(Some "T-SLACK-77")
@@ -1349,6 +1359,182 @@ let test_slack_reaction_reaches_bound_channels_and_the_turns_dm () =
          (Masc.Keeper_tool_in_process_runtime.replay_connector_reaction_with_outcome ~config ~meta
             ~continuation_channel:dm_turn approved))
 
+(* An Own_app Keeper can queue a post to any valid Slack channel id while its
+   app is open, but Replay_slack_post must re-validate the target against the
+   Keeper's current Slack route after approval: if the Keeper switches to
+   Shared_rows (own app removed/stopped) before replay, an unbound channel must
+   fail closed as Proven_pre_effect without invoking Slack HTTP or falling back
+   to SLACK_BOT_TOKEN. *)
+let test_slack_post_replay_revalidates_route_after_approval () =
+  let base_path = Filename.temp_dir "surface-post-slack-replay-" "" in
+  Masc_test_deps.with_process_env Env_config_core.base_path_env_key (Some base_path)
+  @@ fun () ->
+  Masc_test_deps.with_process_env "MASC_SLACK_BINDING_STORE_PATH" None
+  @@ fun () ->
+  Masc_test_deps.with_process_env "MASC_SLACK_BINDING_AUDIT_PATH" None
+  @@ fun () ->
+  Masc_test_deps.with_process_env "SLACK_BOT_TOKEN" (Some "shared-test")
+  @@ fun () ->
+  Eio_main.run @@ fun env ->
+  Masc.Keeper_approval_queue.For_testing.reset_runtime_state ();
+  Fun.protect
+    ~finally:(fun () ->
+      Slack_apps.set_keeper_apps ~folder_problems:[] [];
+      Slack_apps.set_connection
+        (Slack_app.Keeper_app { keeper_name = "alice" })
+        Slack_gateway_state.Disconnected;
+      Masc.Keeper_approval_queue.For_testing.reset_runtime_state ();
+      Fs_compat.remove_tree base_path)
+    (fun () ->
+       if not (Fs_compat.has_fs ()) then Fs_compat.set_fs (Eio.Stdenv.fs env);
+       let config = Masc.Workspace.default_config base_path in
+       ignore (Masc.Workspace.init config ~agent_name:(Some "slack-replay-test"));
+       let meta =
+         match Masc_test_deps.meta_of_json_fixture (`Assoc [ "name", `String "alice" ]) with
+         | Ok meta -> meta
+         | Error detail -> fail detail
+       in
+       (match Masc.Keeper_meta_store.replace_snapshot config meta with
+        | Ok () -> ()
+        | Error detail -> fail detail);
+       (match Masc.Keeper_approval_queue.install_persistence ~base_path with
+        | Ok (_ : Masc.Keeper_approval_queue_result.install_report) -> ()
+        | Error error ->
+          fail (Masc.Keeper_approval_queue_result.install_error_to_string error));
+       (match Masc.Keeper_gate_mode.set config ~actor:"operator" Masc.Keeper_gate_mode.Manual with
+        | Ok (_ : Masc.Keeper_gate_mode.change) -> ()
+        | Error detail -> fail detail);
+       (* Start with alice on an open Own_app so queuing an arbitrary channel id passes. *)
+       Slack_apps.set_keeper_apps ~folder_problems:[]
+         [ "alice", Slack_apps.Starting { bot_token = "own-alice" } ];
+       let bot : Slack_app.bot_identity =
+         { bot_user_id = "UOWNBOT1"; team_id = "T123"; bot_app_id = "AOWNAPP1" }
+       in
+       (match
+          Slack_apps.claim_keeper_hello ~keeper_name:"alice" ~bot
+            ~app_id:(Some bot.bot_app_id)
+        with
+        | Ok () -> ()
+        | Error _ -> fail "claim_keeper_hello for alice failed");
+       let queued_result =
+         Masc.Keeper_tool_in_process_runtime.handle_surface_post_with_outcome
+           ~config
+           ~meta
+           ~args:
+             (`Assoc
+                [ "surface", `String "slack"
+                ; "channel_id", `String "COTHER99"
+                ; "content", `String "hello from own app"
+                ])
+           ()
+       in
+       (match queued_result.disposition with
+        | Tool_result.Deferred () -> ()
+        | Tool_result.Completed () | Tool_result.Failed _ ->
+          failf "Own_app post did not wait at the gate: %s" queued_result.raw_output);
+       let replay =
+         match
+           Masc.Keeper_approval_queue.list_pending_dashboard_json_for_workspace
+             ~base_path:config.base_path
+         with
+         | Error error ->
+           fail (Masc.Keeper_approval_queue_result.storage_error_to_string error)
+         | Ok [ entry ] ->
+           (match
+              Masc.Keeper_tool_in_process_runtime.connector_post_replay_of_gate_input
+                (Yojson.Safe.Util.member "input" entry)
+            with
+            | Ok replay -> replay
+            | Error detail -> fail detail)
+         | Ok entries ->
+           failf "expected exactly 1 queued entry, got %d" (List.length entries)
+       in
+       (* Operator approves; switch gate to Always_allow to exercise replay execution. *)
+       (match Masc.Keeper_gate_mode.set config ~actor:"operator" Masc.Keeper_gate_mode.Always_allow with
+        | Ok (_ : Masc.Keeper_gate_mode.change) -> ()
+        | Error detail -> fail detail);
+       (* While alice's Own_app is still open, replay to COTHER99 is allowed. *)
+       let sent_while_own_app = ref false in
+       let own_app_result =
+         Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
+           ~config
+           ~meta
+           ~slack_send:
+             (fun ~thread_ts:_ ~channel ~content:_ ~blocks:_ ~mention_user_ids:_ ->
+               check string "Own_app replay targets COTHER99" "COTHER99" channel;
+               sent_while_own_app := true;
+               Ok ())
+           replay
+       in
+       check bool "Own_app replay completed" true
+         (own_app_result.disposition = Tool_result.Completed ());
+       check bool "Own_app replay invoked sender" true !sent_while_own_app;
+       (* Before replay, alice loses her Own_app (switched to Shared_rows with
+          only CBOUND1 bound). Replaying COTHER99 must fail closed before any
+          Slack HTTP call and never fall back to SLACK_BOT_TOKEN. *)
+       Slack_apps.set_keeper_apps ~folder_problems:[] [];
+       (match
+          Channel_gate_slack_state.bind ~channel_id:"CBOUND1"
+            ~keeper_name:"alice" ~actor_name:"test"
+        with
+        | Ok (_ : Yojson.Safe.t) -> ()
+        | Error detail -> fail detail);
+       let refused_pre_effect label ~reason (result : Masc.Keeper_tool_execution.t) =
+         (match result.disposition, result.failure_effect_disposition with
+          | Tool_result.Failed _, Tool_result.Proven_pre_effect -> ()
+          | (Tool_result.Completed () | Tool_result.Deferred () | Tool_result.Failed _), _ ->
+            failf "%s: not refused before effect: %s" label result.raw_output);
+         check bool (label ^ ": explains refusal") true
+           (Astring.String.is_infix ~affix:reason result.raw_output)
+       in
+       let sent_after_switch = ref false in
+       let switched_sender_result =
+         Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
+           ~config
+           ~meta
+           ~slack_send:
+             (fun ~thread_ts:_ ~channel:_ ~content:_ ~blocks:_ ~mention_user_ids:_ ->
+               sent_after_switch := true;
+               Ok ())
+           replay
+       in
+       check bool "switched Shared_rows replay does not send" false !sent_after_switch;
+       refused_pre_effect
+         "Own_app -> Shared_rows replay to unbound COTHER99 (with sender)"
+         ~reason:"is not bound to this keeper"
+         switched_sender_result;
+       (* Production path (no ~slack_send override, SLACK_BOT_TOKEN set) also
+          refuses before touching Slack HTTP. *)
+       let switched_prod_result =
+         Masc.Keeper_tool_in_process_runtime.replay_connector_post_with_outcome
+           ~config
+           ~meta
+           replay
+       in
+       refused_pre_effect
+         "Own_app -> Shared_rows replay to unbound COTHER99 (production path)"
+         ~reason:"is not bound to this keeper"
+         switched_prod_result;
+       (* Unreachable Own_app (Verifying) also fails closed before any send. *)
+       Slack_apps.set_keeper_apps ~folder_problems:[]
+         [ "alice", Slack_apps.Starting { bot_token = "own-alice" } ];
+       let sent_while_verifying = ref false in
+       let verifying_result =
+         Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
+           ~config
+           ~meta
+           ~slack_send:
+             (fun ~thread_ts:_ ~channel:_ ~content:_ ~blocks:_ ~mention_user_ids:_ ->
+               sent_while_verifying := true;
+               Ok ())
+           replay
+       in
+       check bool "Verifying Own_app replay does not send" false !sent_while_verifying;
+       refused_pre_effect
+         "Unreachable Own_app (Verifying) replay"
+         ~reason:"not verified yet"
+         verifying_result)
+
 let test_discord_files_args_decode () =
   let id c = "att_" ^ String.make 64 c in
   let decode ?(surface = "discord") fields = SP.discord_files_of_args ~surface (`Assoc fields) in
@@ -1885,5 +2071,7 @@ let () =
             test_assistant_message_persists_with_typed_surface;
           test_case "replay preserves Discord/Slack surface and conversation metadata" `Quick
             test_replay_connector_post_preserves_discord_and_slack_coordinates;
+          test_case "Slack post replay revalidates route after approval" `Quick
+            test_slack_post_replay_revalidates_route_after_approval;
         ] );
     ]

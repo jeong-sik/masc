@@ -138,6 +138,14 @@ val await_delivery_token :
     discovery. The current binding must still name this Keeper. Interactive
     calls keep using the nonblocking {!bot_token_for}. *)
 
+val route_token :
+  keeper_name:string ->
+  (Slack_app.keeper_route * string, Slack_app.token_error) result
+(** Atomic single-snapshot read of the Keeper's current route and the bot
+    token belonging to that route. Callers that validate a destination against
+    {!Channel_gate_slack_state.of_keeper} use this so token selection cannot
+    silently cross between {!Slack_app.Own_app} and {!Slack_app.Shared_rows}. *)
+
 val keeper_app_problems : unit -> string list
 (** The folder problems, then one line per Keeper app file that did not
     start or whose app closed, by Keeper name (RFC

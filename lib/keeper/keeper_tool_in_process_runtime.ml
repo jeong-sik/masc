@@ -1846,63 +1846,130 @@ let replay_connector_post_with_senders
       ~call_summary:(connector_post_call_summary replay)
     @@ fun () ->
     let observe = post Slack in
-    let send_result =
-      match slack_send with
-      | Some send -> Ok (send ~thread_ts ~channel:channel_id ~content ~blocks ~mention_user_ids)
-      | None ->
-        Result.map
-          (fun token ->
-             Keeper_chat_slack.send_message_with_blocks
-               ?thread_ts
-               ~token
-               ~channel:channel_id
-               ~content
-               ~blocks
-               ~mention_user_ids
-               ())
-          (Slack_apps.bot_token_for ~keeper_name:meta.name)
+    (* Re-validate the Slack route and channel after approval: a Keeper whose
+       route switched (e.g. Own_app -> Shared_rows) or whose channel/DM row
+       was unbound while approval waited must not post to an unauthorized
+       channel, and the token selected must belong to the validated route. *)
+    let read_direct_messages =
+      Keeper_surface_post.slack_direct_messages_turn continuation_channel
     in
-    (match send_result with
-     | Error token_error ->
+    (match
+       Channel_gate_slack_state.of_keeper ~read_direct_messages
+         ~keeper_name:meta.name ()
+     with
+     | Error detail ->
        observe Not_sent;
        Keeper_tool_execution.failure
          ~class_:Tool_result.Runtime_failure
          ~effect_disposition:Tool_result.Proven_pre_effect
-         (Keeper_surface_post.error_json (Slack_app.token_error_to_string token_error))
-     | Ok (Error send_error) ->
-       observe (match Keeper_chat_slack.effect_disposition send_error with
-         | Tool_result.Proven_pre_effect -> Not_sent
-         | Proven_post_effect | Effect_outcome_unknown -> Unconfirmed);
-       fail
-         Keeper_surface_post.slack_label
-         ~effect_disposition:(Keeper_chat_slack.effect_disposition send_error)
-         (Format.asprintf "%a" Keeper_chat_slack.pp_error send_error)
-     | Ok (Ok ()) ->
-       observe Confirmed;
-       let surface, conversation_id =
-         slack_post_chat_route
-           ~base_dir:config.Workspace.base_path
-           ~keeper_name:meta.name
-           ?continuation_channel
-           ~channel_id
-           ~thread_ts
-           ()
+         (Keeper_surface_post.error_json
+            (Channel_gate_binding_store.binding_store_error_to_string detail))
+     | Ok slack_reach ->
+       let validated_route =
+         match slack_reach with
+         | Channel_gate_slack_state.Unreachable reason ->
+           Error (Slack_app.unreachable_to_string reason)
+         | Channel_gate_slack_state.Through_own_app _ ->
+           Result.map
+             (fun (_ : Keeper_surface_post.post_target) -> Slack_app.Own_app)
+             (Keeper_surface_post.resolve_target
+                ~surface:Keeper_surface_post.slack_label
+                ~channel_id:(Some channel_id)
+                ?continuation_channel
+                ?requested_thread_ts:thread_ts
+                ~slack_reach
+                ())
+         | Channel_gate_slack_state.Through_rows _ ->
+           Result.map
+             (fun (_ : Keeper_surface_post.post_target) -> Slack_app.Shared_rows)
+             (Keeper_surface_post.resolve_target
+                ~surface:Keeper_surface_post.slack_label
+                ~channel_id:(Some channel_id)
+                ?continuation_channel
+                ?requested_thread_ts:thread_ts
+                ~slack_reach
+                ())
        in
-       (match
-          Keeper_chat_store.append_assistant_message_result
-            ~base_dir:config.Workspace.base_path
-            ~keeper_name:meta.name
-            ~content
-            ~surface
-            ?conversation_id
-            ?turn_ref
-            ()
-        with
-        | Error detail ->
-          fail_after_effect
-            Keeper_surface_post.slack_label
-            ("message sent, but local chat persistence failed: " ^ detail)
-        | Ok () -> succeed Keeper_surface_post.slack_label ()))
+       (match validated_route with
+        | Error message ->
+          observe Not_sent;
+          Keeper_tool_execution.failure
+            ~class_:Tool_result.Workflow_rejection
+            ~effect_disposition:Tool_result.Proven_pre_effect
+            (Keeper_surface_post.error_json message)
+        | Ok expected_route ->
+          let route_matches expected actual =
+            match expected, actual with
+            | Slack_app.Own_app, Slack_app.Own_app
+            | Slack_app.Shared_rows, Slack_app.Shared_rows -> true
+            | Slack_app.Own_app, Slack_app.Shared_rows
+            | Slack_app.Shared_rows, Slack_app.Own_app -> false
+          in
+          let send_result =
+            match slack_send with
+            | Some send ->
+              Ok (send ~thread_ts ~channel:channel_id ~content ~blocks ~mention_user_ids)
+            | None ->
+              (match Slack_apps.route_token ~keeper_name:meta.name with
+               | Error token_error ->
+                 Error (Slack_app.token_error_to_string token_error)
+               | Ok (actual_route, token) ->
+                 if route_matches expected_route actual_route then
+                   Ok
+                     (Keeper_chat_slack.send_message_with_blocks
+                        ?thread_ts
+                        ~token
+                        ~channel:channel_id
+                        ~content
+                        ~blocks
+                        ~mention_user_ids
+                        ())
+                 else
+                   Error
+                     "Slack route changed between target validation and token \
+                      selection; refusing to send with a mismatched bot token")
+          in
+          (match send_result with
+           | Error detail ->
+             observe Not_sent;
+             Keeper_tool_execution.failure
+               ~class_:Tool_result.Runtime_failure
+               ~effect_disposition:Tool_result.Proven_pre_effect
+               (Keeper_surface_post.error_json detail)
+           | Ok (Error send_error) ->
+             observe (match Keeper_chat_slack.effect_disposition send_error with
+               | Tool_result.Proven_pre_effect -> Not_sent
+               | Proven_post_effect | Effect_outcome_unknown -> Unconfirmed);
+             fail
+               Keeper_surface_post.slack_label
+               ~effect_disposition:(Keeper_chat_slack.effect_disposition send_error)
+               (Format.asprintf "%a" Keeper_chat_slack.pp_error send_error)
+           | Ok (Ok ()) ->
+             observe Confirmed;
+             let surface, conversation_id =
+               slack_post_chat_route
+                 ~base_dir:config.Workspace.base_path
+                 ~keeper_name:meta.name
+                 ?continuation_channel
+                 ~channel_id
+                 ~thread_ts
+                 ()
+             in
+             (match
+                Keeper_chat_store.append_assistant_message_result
+                  ~base_dir:config.Workspace.base_path
+                  ~keeper_name:meta.name
+                  ~content
+                  ~surface
+                  ?conversation_id
+                  ?turn_ref
+                  ()
+              with
+              | Error detail ->
+                fail_after_effect
+                  Keeper_surface_post.slack_label
+                  ("message sent, but local chat persistence failed: " ^ detail)
+              | Ok () -> succeed Keeper_surface_post.slack_label ()))))
 ;;
 
 let replay_connector_post_with_outcome

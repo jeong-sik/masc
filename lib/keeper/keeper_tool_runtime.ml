@@ -306,12 +306,11 @@ let handle_in_process ctx descriptor args =
          ())
   | Tool_context_status ->
     Some
-      (Keeper_tool_execution.success
-         (Keeper_tool_in_process_runtime.handle_context_status
-            ~config:ctx.config
-            ~meta:ctx.meta
-            ~ctx_work:ctx.ctx_work
-            ~args))
+      (Keeper_tool_in_process_runtime.handle_context_status_with_outcome
+         ~config:ctx.config
+         ~meta:ctx.meta
+         ~ctx_work:ctx.ctx_work
+         ~args)
   | Tool_peer_artifact ->
     Some (Keeper_peer_artifact.handle ~config:ctx.config ~meta:ctx.meta
       ~turn_sandbox_factory:ctx.turn_sandbox_factory ~args

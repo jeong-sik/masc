@@ -70,13 +70,25 @@ val keeper_memory_search_with_outcome
     [turn_ref] names the Keeper turn that searched, for the decision log;
     a call outside a Keeper turn leaves it out. *)
 
+val keeper_context_status_with_outcome
+  :  config:Workspace.config
+  -> meta:Keeper_meta_contract.keeper_meta
+  -> ctx_work:Keeper_types.working_context
+  -> Keeper_tool_execution.t
+(** Read durable checkpoint size, ordinary and source-bound memory counts
+    (revalidating source bindings), and sandbox status. If the writer table
+    or directory changes before the status answer can be issued, returns a
+    structured [Dependency_unavailable] failure with [error_kind =
+    "memory_store_changed"], preserving committed revalidation removal
+    receipts, retained artifacts, and [Proven_post_effect] when removals
+    committed ([Effect_outcome_unknown] otherwise). *)
+
 val keeper_context_status_json
   :  config:Workspace.config
   -> meta:Keeper_meta_contract.keeper_meta
   -> ctx_work:Keeper_types.working_context
   -> string
-(** Raises [Failure "memory_store_changed"] if the final status check sees
-    a different writer table or directory. *)
+(** Raw JSON output projection of {!keeper_context_status_with_outcome}. *)
 
 (** Explicit memory write surface.
 

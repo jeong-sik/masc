@@ -91,7 +91,8 @@
   let ytLoadKey = null;
   let ytPlaying = false;
   let ytVideoId = null;
-  let ytJoinClock = null;
+  let ytClock = null;
+  let ytJoining = false;
   let ytLastSeek = null;
   let ytBlockTimer = null;
   let ytRetrySegId = null;
@@ -512,7 +513,8 @@
   }
 
   function stopYouTube() {
-    ytJoinClock = null;
+    ytClock = null;
+    ytJoining = false;
     ytLastSeek = null;
     ytVideoId = null;
     ytLoadKey = null;
@@ -766,24 +768,26 @@
   }
 
   function refreshYouTubeClock(source, restoring) {
-    if (activeSource !== "youtube" || (!ytJoinClock && !restoring)) return;
-    const clock = playbackClock(source);
-    if (ytJoinClock) ytJoinClock = clock;
-    if (restoring) catchUpYouTube(clock);
+    if (activeSource !== "youtube") return;
+    ytClock = playbackClock(source);
+    if (restoring) {
+      ytJoining = true;
+      catchUpYouTube();
+    }
   }
 
-  // PLAYING can arrive much later than loadVideoById, even just before
-  // visibilitychange. Join once at startup and on a fresh return snapshot.
-  // Normal polls and manual seeks leave the listener's player alone.
-  function catchUpYouTube(clock) {
-    if (!clock || !ytPlaying || !ytPlayer || ytLoadSeq !== seq || activeSource !== "youtube") return;
-    ytJoinClock = null;
-    const at = clock.position();
-    if (at >= clock.end) {
+  // Every PLAYING, including the end of a buffered seek, must still have
+  // airtime. Only startup and a fresh return may move the listener.
+  function catchUpYouTube() {
+    if (!ytClock || !ytPlaying || !ytPlayer || ytLoadSeq !== seq || activeSource !== "youtube") return;
+    const at = ytClock.position();
+    if (at >= ytClock.end) {
       retireAudio(awaitingHandoff(lastSyncOnAir, true));
       onTrackEndedCb?.();
       return;
     }
+    if (!ytJoining) return;
+    ytJoining = false;
     if (awaitingFirstSnapshot || document.visibilityState === "hidden") return;
     try {
       const position = ytPlayer.getCurrentTime?.();
@@ -792,9 +796,10 @@
       // issued by PLAYING. Use the same one-second tolerance as the deck.
       const now = performance.now();
       if (ytLastSeek && Math.abs(ytLastSeek.at - at) <= 1 && now - ytLastSeek.when <= 1000) return;
-      ytLastSeek = { at, when: now };
+      ytLastSeek = { at, when: now, pending: true };
       ytPlayer.seekTo(at, true);
     } catch (_) {
+      ytLastSeek = null;
       ytPlaying = false;
       requestGesture();
     }
@@ -822,9 +827,18 @@
     }
   }
 
-  function youtubeBlocked(mySeq) {
+  function watchYouTubeStart(mySeq, buffering = false) {
+    if (ytBlockTimer) window.clearTimeout(ytBlockTimer);
+    ytBlockTimer = window.setTimeout(() => {
+      ytBlockTimer = null;
+      youtubeBlocked(mySeq, buffering);
+    }, 1800);
+  }
+
+  function youtubeBlocked(mySeq, buffering = false) {
     if (mySeq !== seq || !tuned || activeSource !== "youtube" || ytPlaying) return;
-    if (outputSilent() || !retryPlayer(mySeq)) requestGesture();
+    // A rebuffer is not evidence that the original recording failed.
+    if (buffering || outputSilent() || !retryPlayer(mySeq)) requestGesture();
   }
 
   function ensureYouTubePlayer() {
@@ -897,18 +911,27 @@
               return;
             }
             ytPlaying = isPlaying;
-            if (ytPlaying) {
-              if (ytBlockTimer) {
-                window.clearTimeout(ytBlockTimer);
-                ytBlockTimer = null;
+            if (ytLastSeek) {
+              if (ev.data === YT.PlayerState.BUFFERING) {
+                // Some players acknowledge a seek before buffering it.
+                if (performance.now() - ytLastSeek.when <= 1000) ytLastSeek.pending = true;
+                if (!ytBlockTimer) watchYouTubeStart(ytLoadSeq, true);
+                return;
               }
+              ytLastSeek.pending = false;
+            }
+            if ((ytPlaying || ytLastSeek) && ytBlockTimer) {
+              window.clearTimeout(ytBlockTimer);
+              ytBlockTimer = null;
+            }
+            if (ytPlaying) {
               gestureSeq = null;
               if (p.isMuted && p.isMuted() && !outputSilent() && hearBtn) {
                 hearBtn.hidden = false;
               } else if (hearBtn) {
                 hearBtn.hidden = true;
               }
-              catchUpYouTube(ytJoinClock);
+              catchUpYouTube();
               if (p === ytPlayer && ytLoadSeq === seq) listening?.render(listening.slot(lastSyncOnAir));
             } else if (ev.data === YT.PlayerState.ENDED && tuned && activeSource === "youtube") {
               if (typeof onTrackEndedCb === "function") {
@@ -1452,7 +1475,7 @@
     // The selected URI, ownership of a desktop sync and confirmed playback
     // are different states. Leave an unobservable manual iframe alone.
     if (activeSource === "spotify") return Boolean(spotifyRequest || spSoloist) && !spPlaying && !spSoloist?.pending;
-    if (activeSource === "youtube") return !ytPlaying;
+    if (activeSource === "youtube") return !ytPlaying && (!ytLastSeek?.pending || gestureSeq === seq);
     if (activeSource === "apple_music") {
       return Boolean(mkInitPromise) || (mkOwner !== null && (!mkPlaying || mkInstance?.isPlaying === false));
     }
@@ -1833,13 +1856,14 @@
       resetYouTubeMount(old);
     }
     ytPlaying = false;
-    ytJoinClock = clock;
+    ytClock = clock;
+    ytJoining = true;
     ytLastSeek = null;
     listening?.render(listening.slot(lastSyncOnAir));
     const p = await ensureYouTubePlayer();
-    if (mySeq !== seq || !tuned || activeSource !== "youtube" || !ytJoinClock) return;
-    const offset = ytJoinClock.position();
-    if (offset >= ytJoinClock.end) {
+    if (mySeq !== seq || !tuned || activeSource !== "youtube" || !ytClock) return;
+    const offset = ytClock.position();
+    if (offset >= ytClock.end) {
       retireAudio(awaitingHandoff(lastSyncOnAir, true));
       return;
     }
@@ -1856,8 +1880,7 @@
     if (typeof p.playVideo === "function") {
       try { p.playVideo(); } catch (_) {}
     }
-    if (ytBlockTimer) window.clearTimeout(ytBlockTimer);
-    ytBlockTimer = window.setTimeout(() => youtubeBlocked(mySeq), 1800);
+    watchYouTubeStart(mySeq);
   }
 
   function playVaultVideo(stageId, url, clock, muteForSegmentAudio, keepTrackEmbed, force) {

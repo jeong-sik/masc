@@ -679,13 +679,13 @@ speech commands such as `say` can still produce WAV.
 
 The bridge can try another endpoint after rejecting a clip. If an invalid
 response is the final failure, `masc voice-render` writes `invalid_audio`
-to the requested status descriptor. Radio DJ records `runtime_tts_invalid_audio`.
-The dashboard speech path tracks a diagnostic for each failed attempt.
+to the requested status descriptor. The dashboard speech path tracks a
+diagnostic for each failed attempt.
 
 Check the provider's logs for its explanation of an HTTP rejection. The bridge
 reports the status code and keeps the provider response body out of diagnostics.
-[Radio DJ recovery](../addons/radio-dj/README.md#방송이-중단됐을-때) describes how to
-find the relevant show and track.
+For multi-channel radio broadcast voice synthesis, see the
+[Radio Lane Add-on](../addons/radio/README.md).
 
 ### There is no retry count
 

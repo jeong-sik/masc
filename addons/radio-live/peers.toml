@@ -1,3 +1,0 @@
-# No automatic panel invitations. Supply a reviewed peer list with --peers.
-outlet = "public internet"
-[peers]

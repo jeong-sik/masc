@@ -280,6 +280,18 @@ the current host, have playable audio and fit before handover.
 a live panel question, the start of the next item or a shift change can end
 that window sooner. Return to the live clock after every wake.
 
+During the final four minutes, a presenter who has spoken on air can
+leave an approved station break running through the cut. The station holds
+idle reminders and standby invitations during this coverage. If a listener
+request or a panel call needs attention, the normal obligations still apply.
+An uncovered show may request relief up to the programme boundary. Offers
+expire at that boundary even if the normal reply window is longer.
+
+After an upgrade the station honours delivery receipts for the same shift.
+A queued question from a previous version waits for its actual start, and
+a stopped question releases the guest. Retry attempts keep the original
+webhook ID and payload format.
+
 For a station with its own continuity library, prepare a private JSON array.
 Each item needs a title and the actual spoken notice. Put the disclosure at
 the beginning of each ad. An original requires an approved master named

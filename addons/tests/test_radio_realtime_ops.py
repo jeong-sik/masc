@@ -887,10 +887,12 @@ id = "lounge"''',
             binding="panel-guest-c", kind=SignalKind.PANEL_ASK, now=self.clock(),
             dedup_key="previous-worker", payload={"channel": "main", "ask_id": ask_id},
         )
-        self.assertEqual(queued_asks(), {legacy, other})
+        self.assertTrue(self.store.signal_pending(legacy))
+        self.assertEqual(queued_asks(), {other})
         self.clock.advance(1)
         stopped = await self._keeper("host-a", "radio_control", {"channel": "main", "command": "stop"})
         self.assertFalse(stopped.get("isError"), stopped)
+        self.assertFalse(self.store.signal_pending(legacy))
         self.assertEqual(queued_asks(), {other})
         self.assertEqual(self.store.get_panel_ask(ask_id)["state"], AskState.WITHDRAWN)
         self.clock.advance(93)
@@ -1437,6 +1439,98 @@ id = "lounge"''',
             self.clock.advance(901)
             await refresh_calendar(self.air)
             self.assertFalse(await self._pump_news())
+
+    async def test_inherited_panel_signal_keeps_its_receipt_until_the_question_plays(self):
+        await self.air.play_track(actor="host-a", channel="main", track_id=self.track["id"])
+        asked = await self._keeper("host-a", "radio_speak", {
+            "channel": "main", "text": "Now for a question.", "consent": True,
+            "ask_guest": "guest-c", "question": "Which instrument was that?",
+        })
+        self.assertFalse(asked.get("isError"), asked)
+        ask_id = asked["structuredContent"]["panel_ask"]["ask_id"]
+        original = self.store.enqueue_signal(
+            binding="panel-guest-c", kind=SignalKind.PANEL_ASK,
+            payload={"channel": "main", "host": "host-a", "guest": "guest-c", "ask_id": ask_id},
+            dedup_key=f"ask:{ask_id}", now=self.clock(),
+        )
+        with patch("worker.deliver", return_value=("webhook:ack", False)) as send:
+            await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+            self.assertTrue(self.store.signal_pending(original))
+            self.clock.advance(self.track["seconds"])
+            await self.air.tick()
+            await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+            self.assertEqual([c.args[4] for c in send.call_args_list if c.args[5] == SignalKind.PANEL_ASK], [original])
+            self.assertFalse(self.store.signal_pending(original))
+
+    async def test_old_signed_body_and_shift_receipts_survive_the_upgrade(self):
+        from models import identity, ShiftStatus
+        channel = self.config.station.channel("main")
+        _, start, end = channel.current_show(self.clock(), self.config.station.tz())
+        row = self.store.upsert_shift(channel="main", slot_start=start, slot_end=end,
+                                      show_title=channel.shows[0].title, host="host-a",
+                                      status=ShiftStatus.ON_AIR, now=self.clock())
+        legacy = identity("radio-shift-v1", "main", start)
+        self.store.db.execute("UPDATE shifts SET id=? WHERE id=?", (legacy, row["id"]))
+        issued = self.store.enqueue_signal(
+            binding="mic-host-a", kind=SignalKind.SHIFT_START,
+            payload={"channel": "main", "host": "host-a", "slot_start": start, "slot_end": end},
+            dedup_key=f"shift-start:main:{start}:host-a", now=self.clock(),
+        )
+        self.store.fail_signal(issued, self.clock())
+        self.clock.advance(3)
+        # Upgrading the kind-only producer with one receipt still in flight.
+        self.store.db.execute("ALTER TABLE segments DROP COLUMN programme_key")
+        upgraded = RadioStore(self.state_dir)
+        try:
+            air = AirEngine(upgraded, self.config, self.voice, local_playback=self.local, clock=self.clock)
+            await air.tick()
+            with patch("worker.deliver", return_value=("webhook:ack", False)) as send:
+                await pump_signals_once(upgraded, self.root, 8935, "radio", air=air)
+            starts = [c for c in send.call_args_list
+                      if c.args[3] == "mic-host-a" and c.args[5] == SignalKind.SHIFT_START]
+            self.assertEqual([c.args[4] for c in starts], [issued])
+            self.assertIsNone(starts[0].kwargs.get("context"))
+            self.assertEqual(upgraded.db.execute(
+                "SELECT COUNT(*) FROM signals WHERE binding='mic-host-a' AND kind=?",
+                (SignalKind.SHIFT_START,),
+            ).fetchone()[0], 1)
+            self.assertNotEqual(air._shift_cue("start", row), f"shift-start:main:{start}:host-a")
+        finally:
+            upgraded.close()
+
+    async def test_announced_handover_after_final_voice_does_not_call_a_standby(self):
+        self._write_station(STATION_TOML.replace('id = "lounge"', 'id = "lounge"\nenabled = false'))
+        self.clock.now = datetime(2026, 12, 13, 19, 57, 8, tzinfo=self.config.station.tz()).timestamp()
+        self._editor_reel()
+        spoken = await self._keeper("host-a", "radio_speak", {
+            "channel": "main", "text": "Thank you. The next show starts at eight.", "consent": True,
+        })
+        self.assertFalse(spoken.get("isError"), spoken)
+        self.assertEqual(self.store.current_segment("main")["speaker"], "host-a")
+        self.clock.advance(8)
+        for _ in range(15):
+            await self.air.tick()
+            self.assertEqual(self.store.current_segment("main")["speaker"], "station")
+            self.assertFalse(self.store.open_standby_offers(channel="main"))
+            self.clock.advance(10)
+        self.assertFalse([row for row in self.store.due_signals(self.clock(), limit=50)
+                          if row["kind"] in (SignalKind.BREAK_DUE, SignalKind.STANDBY_OFFER)])
+        current, _, start, _ = self.air.effective_host(self.config.station.channel("main"),
+                                                       self.clock(), self.config.station.tz())
+        self.assertEqual(current, "host-a")
+        self.assertEqual(self.store.get_shift("main", start)["missed_breaks"], 0)
+
+    async def test_uncovered_handover_still_invites_relief_only_until_the_cut(self):
+        self._write_station(STATION_TOML.replace('id = "lounge"', 'id = "lounge"\nenabled = false'))
+        self.clock.now = datetime(2026, 12, 13, 19, 57, 31, tzinfo=self.config.station.tz()).timestamp()
+        self._editor_reel()
+        await self.air.tick()
+        self.clock.advance(90)
+        await self.air.tick()
+        offer, = self.store.open_standby_offers(channel="main")
+        end = datetime(2026, 12, 13, 20, tzinfo=self.config.station.tz()).timestamp()
+        self.assertEqual(offer["expires_at"], end)
+        self.assertFalse(self.air.standby_current(offer, end))
 
     async def test_editor_calendar_uses_local_air_hours_and_announced_music(self):
         from editorial import refresh_calendar

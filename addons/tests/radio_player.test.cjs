@@ -43,7 +43,7 @@ function receiver(overrides = {}, options = {}) {
   const elements = {
     "vu-meter": { getContext: () => led, width: 240, height: 20 },
     "vu-db": {}, "vu-mode": {},
-    "direct-audio": audio, "vault-video": video, "embed-stage": embed,
+    hear: mount(), "direct-audio": audio, "vault-video": video, "embed-stage": embed,
     "spotify-sync-btn": mount(), "spotify-stage": mount(), "spotify-player": mount(), "yt-player": mount(),
   };
   const decodes = [];
@@ -2887,6 +2887,139 @@ test("a blocked YouTube embed changes the route once and later events cannot res
   assert.deepEqual(audio.plays, [2]);
   assert.equal(audio.src, original.audio_url);
   radio.stop();
+});
+
+function timedReceiver(options = {}) {
+  const timers = new Map();
+  return {
+    ...receiver({
+      ...options,
+      setTimeout(fn, ms) { timers.set(fn, ms); return fn; },
+      clearTimeout(fn) { timers.delete(fn); },
+    }),
+    timers,
+    fire(ms) {
+      const timer = [...timers.keys()].find(fn => timers.get(fn) === ms);
+      assert.ok(timer, "expected timer at " + ms);
+      timers.delete(timer);
+      timer();
+    },
+  };
+}
+
+test("muted and zero-volume media errors still select a working rendition at live time", async () => {
+  for (const fault of ["local", "vault", "startup", "seek"]) {
+    const { radio, audio, elements, advance, fire } = timedReceiver();
+    if (fault === "vault") radio.setVolume(0);
+    else radio.toggleMute();
+    if (fault === "startup") audio.readyState = 0;
+    if (fault === "seek") audio.duration = 1;
+    const url = fault === "vault" ? "/media/" + "a".repeat(64) : "/track/local:sample01";
+    const state = withOriginal(track("first", { audio_url: url }));
+    radio.sync(state);
+    await flush();
+    if (fault === "startup") {
+      advance(8);
+      audio.readyState = 1;
+      fire(8000);
+    } else if (fault !== "seek") audio.onerror();
+    await flush();
+    assert.equal(audio.src, original.audio_url);
+    assert.equal(audio.plays.at(-1), fault === "startup" ? 10 : fault === "seek" ? 0 : 2);
+    assert.equal(elements.hear.hidden, true);
+    const plays = audio.plays.length;
+    radio.setVolume(50);
+    radio.sync(state);
+    assert.equal(audio.plays.length, plays);
+    radio.stop();
+  }
+});
+
+test("autoplay permission preserves the station route until the listener retries", async () => {
+  for (const preference of ["auto", "station"]) {
+    const { radio, audio, elements, embed, advance, timers, listening } = timedReceiver();
+    listening.select(preference);
+    const state = withOriginal(apple("111"));
+    audio.play = async () => { throw Object.assign(new Error(), { name: "NotAllowedError" }); };
+    radio.sync(state);
+    await flush();
+    assert.equal(elements.hear.hidden, false);
+    assert.equal([...timers.values()].includes(8000), false);
+    assert.equal(embed.children.length, 0);
+    advance(9);
+    radio.sync(state, 9);
+    audio.play = media().play;
+    radio.unmuteNow();
+    await flush();
+    assert.equal(audio.src, original.audio_url);
+    assert.deepEqual(audio.plays, [11]);
+    assert.equal(elements.hear.hidden, true);
+    radio.stop();
+  }
+});
+
+test("silent autoplay rejection waits for the volume gesture without abandoning the slot", async () => {
+  const { radio, audio, elements, advance } = timedReceiver();
+  radio.setVolume(0);
+  const state = withOriginal(apple("111"));
+  audio.play = async () => { throw Object.assign(new Error(), { name: "NotAllowedError" }); };
+  radio.sync(state);
+  await flush();
+  assert.equal(elements.hear.hidden, true);
+  advance(4);
+  audio.play = media().play;
+  radio.setVolume(70);
+  await flush();
+  assert.deepEqual(audio.plays, [6]);
+  assert.equal(audio.src, original.audio_url);
+  radio.stop();
+});
+
+test("silent YouTube errors fall through once while muted autoplay signals do not reject the song", async () => {
+  for (const fault of ["init", "error", "blocked", "no-backup"]) {
+    const handlers = [];
+    const loads = [];
+    const { radio, audio, elements, fire } = timedReceiver({
+      location: { origin: "http://localhost" },
+      YT: { PlayerState: { PLAYING: 1 }, Player: class {
+        constructor(el, options) { handlers.push(options.events); }
+        loadVideoById(song) { loads.push(song.startSeconds); }
+        stopVideo() {}
+        destroy() {}
+      } },
+    });
+    if (fault === "init") radio.toggleMute();
+    else radio.setVolume(0);
+    const song = track("first", { video: "a".repeat(11) });
+    const state = fault === "no-backup" ? song : withOriginal(song);
+    radio.sync(state);
+    await flush();
+    const events = handlers[0];
+    if (fault !== "init" && fault !== "no-backup") { events.onReady(); await flush(); }
+    if (fault === "blocked") {
+      events.onAutoplayBlocked();
+      fire(1800);
+      assert.equal(elements.hear.hidden, true);
+      assert.deepEqual(audio.plays, []);
+      radio.setVolume(60);
+      await flush();
+      assert.deepEqual(audio.plays, []);
+      assert.deepEqual(loads, [2, 2]);
+    } else {
+      events.onError();
+      await flush();
+      radio.sync(state, 3);
+      await flush();
+      assert.equal(handlers.length, 1);
+      if (fault === "no-backup") {
+        radio.setVolume(60);
+        await flush();
+        assert.equal(handlers.length, 2);
+      } else assert.deepEqual(audio.plays, [2]);
+    }
+    assert.equal(elements.hear.hidden, true);
+    radio.stop();
+  }
 });
 
 test("unavailable browser storage and invalid interval URLs never block the original embed", () => {

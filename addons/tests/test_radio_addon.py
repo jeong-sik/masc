@@ -661,6 +661,28 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
         for segment_id in wanted:
             self.assertEqual((await self.finish_current())["id"], segment_id)
 
+    async def test_upgrade_does_not_move_old_replies_across_another_introduction(self):
+        first = await self.ask_before_music()
+        self.now += 1
+        second = await self.ask_before_music()
+        self.now += 1
+        old_reply = await self.answer_panel(first)
+        current_reply = await self.answer_panel(second)
+        # The old player ran the first song despite having its reply.
+        first_seg = self.store.current_segment("main")
+        self.store.finish_segment(first_seg["id"])
+        song = self.store.start_segment(first["track_segment"]["id"], first_seg["ends_at"])
+        self.store.finish_segment(song["id"])
+        current = self.store.start_segment(second["voice_segment"]["id"], song["ends_at"])
+        reopened = RadioStore(self.root / "state")
+        try:
+            wanted = [current_reply["id"], second["track_segment"]["id"], old_reply["id"]]
+            self.assertEqual([s["id"] for s in reopened.queued_segments("main")], wanted)
+            reopened.reconcile_orphaned_playing(current["ends_at"])
+            self.assertEqual([s["id"] for s in reopened.queued_segments("main")], wanted)
+        finally:
+            reopened.close()
+
     async def test_music_does_not_wait_for_a_late_guest_or_stop_for_them(self):
         turn = await self.ask_before_music()
         playing = await self.finish_current()

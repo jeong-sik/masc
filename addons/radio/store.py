@@ -156,6 +156,7 @@ CREATE INDEX IF NOT EXISTS idx_segments_recent_status
     ON segments(channel, COALESCE(started_at, created_at) DESC, status);
 CREATE INDEX IF NOT EXISTS idx_segments_airtime ON segments(channel, kind, started_at DESC)
     WHERE started_at IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_segments_started ON segments(channel, started_at) WHERE started_at IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_segments_thread ON segments(thread_id, created_at);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_segments_one_playing ON segments(channel) WHERE status = 'playing';
 
@@ -942,19 +943,24 @@ class RadioStore:
         # question's place, before the song. A later reply keeps its own
         # place, so it cannot split another DJ's introduction and track.
         # Use the exact ask, since a thread can have several pending turns.
+        # After an upgrade an older player may already have moved past it.
         rows = self.db.execute(
             """
             SELECT s.* FROM segments s
             LEFT JOIN panel_asks a ON s.is_panel = 1 AND a.reply_segment_id = s.id
                 AND a.channel = s.channel AND a.state = ?
             LEFT JOIN segments q ON q.id = a.ask_segment_id AND q.channel = s.channel
-                AND q.status IN (?, ?, ?) AND (q.ends_at IS NULL OR s.created_at <= q.ends_at)
+                AND (q.status IN (?, ?) OR (q.status = ? AND q.id = (
+                    SELECT id FROM segments WHERE channel = ? AND started_at IS NOT NULL
+                    ORDER BY started_at DESC, rowid DESC LIMIT 1
+                )))
+                AND (q.ends_at IS NULL OR s.created_at <= q.ends_at)
             WHERE s.channel = ? AND s.status = ?
             ORDER BY COALESCE(q.created_at, s.created_at), COALESCE(q.id, s.id), q.id IS NOT NULL
             LIMIT ? OFFSET ?
             """,
             (AskState.ANSWERED.value, SegmentStatus.QUEUED.value, SegmentStatus.PLAYING.value,
-             SegmentStatus.FINISHED.value, cid, SegmentStatus.QUEUED.value, max(1, min(int(limit), 100)), offset),
+             SegmentStatus.FINISHED.value, cid, cid, SegmentStatus.QUEUED.value, max(1, min(int(limit), 100)), offset),
         ).fetchall()
         return [self._row_to_segment(r) for r in rows]
 

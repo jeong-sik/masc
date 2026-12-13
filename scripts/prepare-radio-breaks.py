@@ -17,6 +17,7 @@ import tomllib
 
 HERE = Path(__file__).resolve().parents[1] / "addons" / "radio"
 sys.path.insert(0, str(HERE))
+from listening import master_path
 from models import directory, plain, read_private_file, spoken
 from spot_mix import probe_audio_duration
 from station_breaks import Rotation
@@ -61,6 +62,18 @@ def announced_master(ffmpeg, intro, source):
             "-id3v2_version", "0", "-write_xing", "0", str(output),
         ], check=True, timeout=45)
         return output.read_bytes()
+
+
+def stage_master(path, data):
+    """Install new bytes once. A re-render must leave active streams intact."""
+    with tempfile.NamedTemporaryFile(dir=path.parent) as tmp:
+        tmp.write(data)
+        tmp.flush()
+        try:
+            os.link(tmp.name, path)
+        except FileExistsError:
+            if read_private_file(path, secret=True, max_bytes=MAX_MP3_BYTES) != data:
+                raise ValueError("Stored listener recording differs from its digest")
 
 
 def publish_json(path, value):
@@ -109,6 +122,7 @@ async def main():
     listener = args.stage_listener_music
     if listener:
         dest = directory(root / "intervals")
+        directory(dest / "announced")
     for row, policy in zip(plan, policies):
         if listener and policy.kind != "original":
             continue
@@ -144,8 +158,11 @@ async def main():
         if not raw or len(raw) > MAX_MP3_BYTES:
             raise ValueError("Station break is not a playable size")
         sha = hashlib.sha256(raw).hexdigest()
-        target = dest / (sha + ".mp3")
-        _atomic_write_mp3(target, raw)
+        target = master_path(dest, sha, bool(listener))
+        if listener:
+            stage_master(target, raw)
+        else:
+            _atomic_write_mp3(target, raw)
         length = duration(ffmpeg, target)
         if offset is not None and length < offset + seconds - 0.2:
             raise ValueError("Original excerpt ended early")

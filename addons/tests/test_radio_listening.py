@@ -17,7 +17,7 @@ from test_radio_addon import FakeVoice, MULTI_CHANNEL_TOML, _kst_ts
 from air import AirEngine
 from hub import BroadcastHub
 from models import LiveConfig, PlaybackMode, SegmentKind, SegmentStatus, StationConfig, TrackSource, identity
-from listening import MusicSlot, station_interval
+from listening import MusicSlot, master_path, station_interval
 from search import TrackSearcher
 from store import RadioStore
 
@@ -75,18 +75,28 @@ class RecordingTests(unittest.TestCase):
                                                "--stage-listener-music", mode]):
                     asyncio.run(builder.main())
             candidate = folder / "catalog.next.json"
+            stamped = None
             for mode in ("manual", "automatic"):
                 stage(mode)
                 record, = json.loads(candidate.read_bytes())
                 self.assertEqual((record["key"], record["months"], record["channels"]), (digest, [12], ["main"]))
                 self.assertIs(record["manual_only"], mode == "manual")
-                audio = (folder / (record["digest"] + ".mp3")).read_bytes()
+                path = master_path(folder, record["digest"], True)
+                self.assertEqual(list(folder.glob("*.mp3")), [master])
+                self.assertIsNone(builder.VoiceSynthesizer(cache, bgm_dirs=[path.parent])._pick_bgm("jazz"))
+                if stamped:
+                    self.assertEqual((path.stat().st_ino, path.stat().st_ctime_ns), stamped)
+                stamped = (path.stat().st_ino, path.stat().st_ctime_ns)
+                audio = path.read_bytes()
                 self.assertEqual(record["digest"], hashlib.sha256(audio).hexdigest())
                 self.assertAlmostEqual(record["music_after"], 1, delta=0.15)
                 self.assertAlmostEqual(record["seconds"], 6, delta=0.2)
                 self.assertEqual(record["seconds"], len(audio) / 16_000)
                 self.assertEqual(candidate.stat().st_mode & 0o777, 0o600)
             saved = candidate.read_bytes()
+            path.write_bytes(b"corrupt")
+            with self.assertRaisesRegex(ValueError, "differs from its digest"):
+                stage("manual")
             with self.assertRaisesRegex(ValueError, "station-owned"):
                 stage("manual", station_owned=1)
             master.write_bytes(b"changed")
@@ -146,6 +156,8 @@ class ListeningTests(unittest.IsolatedAsyncioTestCase):
         self.master = self.folder / (self.digest + ".mp3")
         self.master.write_bytes(self.body)
         self.master.chmod(0o600)
+        self.introduced = master_path(self.folder, self.digest, True)
+        self.introduced.parent.mkdir(mode=0o700)
         self.catalog = self.folder / "catalog.json"
         self.catalog.write_text(json.dumps([{
             "key": "original", "title": "첫눈", "genre": "jazz", "digest": self.digest, "seconds": 20.0}]))
@@ -197,6 +209,8 @@ class ListeningTests(unittest.IsolatedAsyncioTestCase):
         row.update(music_after=5.5, manual_only=True, months=[6], channels=["main"],
                    starts_at="2026-06-15T15:05:00+09:00", ends_at="2026-06-15T15:08:10+09:00")
         self.catalog.write_text(json.dumps([row]))
+        self.assertNotIn("announced_interval", await self.on_air())
+        self.master.rename(self.introduced)
         current = await self.on_air()
         self.assertNotIn("station_music", current)  # Old clients cannot honour manual selection.
         announced = current["announced_interval"]
@@ -219,7 +233,8 @@ class ListeningTests(unittest.IsolatedAsyncioTestCase):
         row, = json.loads(self.catalog.read_text())
         row.update(music_after=5, months=[6], manual_only=False)
         alternate = {**row, "title": "여름", "digest": hashlib.sha256(b"1" * len(self.body)).hexdigest()}
-        target = self.folder / (alternate["digest"] + ".mp3")
+        self.master.rename(self.introduced)
+        target = master_path(self.folder, alternate["digest"], True)
         target.write_bytes(b"1" * len(self.body))
         target.chmod(0o600)
         def draw(entries):
@@ -233,6 +248,7 @@ class ListeningTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_manual_music_still_needs_the_entire_standalone_stage_window(self):
         row, = json.loads(self.catalog.read_text())
+        self.master.rename(self.introduced)
         row.update(music_after=3, manual_only=True, months=[6], ends_at="2026-06-15T15:06:30+09:00")
         self.catalog.write_text(json.dumps([row]))
         self.hub.stage.cue("host-a", {"channel": "main", "mode": "audio", "title": "무대",

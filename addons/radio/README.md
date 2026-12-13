@@ -254,7 +254,10 @@ python3 scripts/prepare-radio-breaks.py --data-dir "$RADIO_HOME" \
   --stage-listener-music manual
 ```
 
-The command writes introduced MP3s and `intervals/catalog.next.json`.
+The command stores the introduced MP3s by digest under
+`intervals/announced/` without extensions. They stay out of background music
+and local song scans. Repeating the same render preserves active streams.
+The approval candidate is `intervals/catalog.next.json`.
 It leaves both live catalogs in place. Listen to the candidate and check the
 dates, channels and rights before atomically replacing `intervals/catalog.json`.
 Keep the source masters for future changes. Restage and review this catalog

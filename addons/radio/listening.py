@@ -29,14 +29,21 @@ def _stamp(stream) -> tuple:
     return info.st_size, info.st_dev, info.st_ino, info.st_ctime_ns, info.st_mtime_ns
 
 
+def master_path(folder: Path, digest: str, announced: bool) -> Path:
+    # Content-addressed listener assets must stay out of the station's
+    # background-music pool and recursive local song scans.
+    name = token(digest)
+    return folder / "announced" / name if announced else folder / (name + ".mp3")
+
+
 @contextmanager
-def _master(folder: Path, digest: str):
-    parent = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+def _master(path: Path):
+    parent = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         info = os.fstat(parent)
         if info.st_uid != os.geteuid() or info.st_mode & 0o077:
             raise ValueError("Expected an owner-only interval directory")
-        fd = os.open(token(digest) + ".mp3", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+        fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
     finally:
         os.close(parent)
     with os.fdopen(fd, "rb") as stream:
@@ -44,8 +51,8 @@ def _master(folder: Path, digest: str):
 
 
 @lru_cache(maxsize=128)
-def _verified(folder: Path, digest: str, stamp: tuple) -> bool:
-    with _master(folder, digest) as stream:
+def _verified(path: Path, digest: str, stamp: tuple) -> bool:
+    with _master(path) as stream:
         return (_stamp(stream) == stamp and hashlib.file_digest(stream, "sha256").hexdigest() == digest
                 and _stamp(stream) == stamp)
 
@@ -82,7 +89,7 @@ class Interval:
 
     def read_slice(self, start: int, end: int) -> bytes | None:
         try:
-            with _master(self.folder, self.digest) as stream:
+            with _master(master_path(self.folder, self.digest, self.music_after is not None)) as stream:
                 if _stamp(stream) != self.stamp:
                     return None
                 stream.seek(start)
@@ -142,11 +149,12 @@ def station_interval(data_dir: Path | None, slot: MusicSlot) -> Interval | None:
     first = int(identity("radio-interval", slot.id), 16) % len(eligible)
     for digest, title, seconds, after, manual in eligible[first:] + eligible[:first]:
         try:
-            with _master(folder, digest) as stream:
+            path = master_path(folder, digest, after is not None)
+            with _master(path) as stream:
                 stamp = _stamp(stream)
             if not math.isclose(stamp[0] / _BYTES_PER_SECOND, seconds, abs_tol=1 / _BYTES_PER_SECOND):
                 continue
-            if _verified(folder, digest, stamp):
+            if _verified(path, digest, stamp):
                 return Interval(folder, digest, title, stamp, hashlib.sha256(catalog).digest(), after, manual)
         except (ValueError, OSError):
             continue

@@ -686,8 +686,30 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
               </section>
             `)}
             <svg className="pb-stage-wires" width=${geometry.width} height=${geometry.height} data-testid="pb-stage-wires">
+              <defs>
+                <marker id="pb-stage-arrow-default" viewBox="0 0 10 10" refX="7.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+                  <path className="pb-stage-arrow pb-stage-arrow--default" d="M 1 1.5 L 8.5 5 L 1 8.5 L 3 5 Z" />
+                </marker>
+                <marker id="pb-stage-arrow-addon" viewBox="0 0 10 10" refX="7.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+                  <path className="pb-stage-arrow pb-stage-arrow--addon" d="M 1 1.5 L 8.5 5 L 1 8.5 L 3 5 Z" />
+                </marker>
+                <marker id="pb-stage-arrow-feedback" viewBox="0 0 10 10" refX="7.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+                  <path className="pb-stage-arrow pb-stage-arrow--feedback" d="M 1 1.5 L 8.5 5 L 1 8.5 L 3 5 Z" />
+                </marker>
+                <marker id="pb-stage-arrow-selected" viewBox="0 0 10 10" refX="7.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                  <path className="pb-stage-arrow pb-stage-arrow--selected" d="M 1 1.5 L 8.5 5 L 1 8.5 L 3 5 Z" />
+                </marker>
+              </defs>
               ${wires.map(({ wire, d }) => {
                 const selected = props.selectedCableId === wire.cableId
+                const isAddonWire = wire.fromJack.startsWith('addon:') || wire.toJack.startsWith('addon:')
+                const tone = selected
+                  ? 'selected'
+                  : wire.geometry === 'FEEDBACK'
+                    ? 'feedback'
+                    : isAddonWire
+                      ? 'addon'
+                      : 'default'
                 const label = `${shortJackLabel(wire.fromJack, props.groupNameById, utilById)} → ${shortJackLabel(wire.toJack, props.groupNameById, utilById)}`
                 return html`
                   <g
@@ -695,6 +717,7 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
                     className="pb-stage-wire"
                     data-testid=${`pb-stage-wire-${wire.cableId}`}
                     data-geometry=${wire.geometry}
+                    data-tone=${tone}
                     data-selected=${selected ? 'true' : 'false'}
                     role="button"
                     tabIndex=${0}
@@ -709,7 +732,10 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
                   >
                     <title>${label}</title>
                     <path className="pb-stage-wire-hit" d=${d} />
-                    <path className="pb-stage-wire-line" d=${d} />
+                    <path className="pb-stage-wire-shadow" d=${d} />
+                    <path className="pb-stage-wire-glow" d=${d} />
+                    <path className="pb-stage-wire-line" d=${d} markerEnd=${`url(#pb-stage-arrow-${tone})`} />
+                    <path className="pb-stage-wire-sheen" d=${d} />
                   </g>
                 `
               })}

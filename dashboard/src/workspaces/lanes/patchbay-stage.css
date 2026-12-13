@@ -161,12 +161,30 @@
 }
 
 .pb-stage-wire {
+  --stage-wire-color: var(--pb-blue);
   cursor: pointer;
   outline: none;
 }
 
+.pb-stage-wire[data-tone="addon"] {
+  --stage-wire-color: var(--pb-green);
+}
+
+.pb-stage-wire[data-geometry="FEEDBACK"],
+.pb-stage-wire[data-tone="feedback"] {
+  --stage-wire-color: var(--pb-ochre);
+}
+
+.pb-stage-wire[data-selected="true"],
+.pb-stage-wire:hover {
+  --stage-wire-color: var(--pb-orange);
+}
+
 .pb-stage-wire-hit,
-.pb-stage-wire-line {
+.pb-stage-wire-shadow,
+.pb-stage-wire-glow,
+.pb-stage-wire-line,
+.pb-stage-wire-sheen {
   fill: none;
   stroke-linecap: round;
   stroke-linejoin: round;
@@ -174,33 +192,73 @@
 
 .pb-stage-wire-hit {
   stroke: transparent;
-  stroke-width: 14px;
+  stroke-width: 16px;
   pointer-events: stroke;
 }
 
+.pb-stage-wire-shadow {
+  stroke: var(--pb-shadow-cord);
+  stroke-width: 5.5px;
+  transform: translateY(1.5px);
+  opacity: 0.72;
+  pointer-events: none;
+}
+
+.pb-stage-wire-glow {
+  stroke: var(--stage-wire-color);
+  stroke-width: 8.5px;
+  opacity: 0.2;
+  pointer-events: none;
+  transition: opacity 150ms ease, stroke-width 150ms ease, stroke 150ms ease;
+}
+
 .pb-stage-wire-line {
-  stroke: var(--pb-ink-soft);
-  stroke-width: 2px;
+  stroke: var(--stage-wire-color);
+  stroke-width: 2.75px;
+  pointer-events: none;
+  transition: stroke-width 140ms ease, stroke 140ms ease;
+}
+
+.pb-stage-wire-sheen {
+  stroke: #ffffff;
+  stroke-width: 0.9px;
+  opacity: 0.28;
   pointer-events: none;
 }
 
 .pb-stage-wire[data-geometry="INTRA_BAY"] .pb-stage-wire-line {
-  stroke: var(--pb-blue);
+  stroke: var(--stage-wire-color);
 }
 
 .pb-stage-wire[data-geometry="FEEDBACK"] .pb-stage-wire-line {
-  stroke: var(--pb-ochre);
-  stroke-dasharray: 6 4;
+  stroke: var(--stage-wire-color);
+  stroke-dasharray: 7 4;
 }
 
+.pb-stage-wire[data-geometry="FEEDBACK"] .pb-stage-wire-sheen {
+  stroke-dasharray: 7 4;
+  opacity: 0.2;
+}
+
+.pb-stage-wire:hover .pb-stage-wire-glow,
+.pb-stage-wire[data-selected="true"] .pb-stage-wire-glow {
+  stroke-width: 11px;
+  opacity: 0.34;
+}
+
+.pb-stage-wire:hover .pb-stage-wire-line,
 .pb-stage-wire[data-selected="true"] .pb-stage-wire-line {
-  stroke: var(--pb-orange);
-  stroke-width: 3px;
+  stroke-width: 3.4px;
 }
 
 .pb-stage-wire:focus-visible .pb-stage-wire-line {
   stroke-width: 4px;
 }
+
+.pb-stage-arrow--default { fill: var(--pb-blue); }
+.pb-stage-arrow--addon { fill: var(--pb-green); }
+.pb-stage-arrow--feedback { fill: var(--pb-ochre); }
+.pb-stage-arrow--selected { fill: var(--pb-orange); }
 
 /* A cable drawn from one card to another, and the questions a drop raises. */
 /* The row keeps the height of its buttons when it has none, so that a card

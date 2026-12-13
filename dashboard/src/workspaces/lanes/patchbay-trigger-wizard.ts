@@ -4,7 +4,7 @@
  * Designed so a real human can go from 0 to a live, keyed, auto-wired Patchbay
  * trigger in 3 steps without hand-editing TOML, bouncing across tabs, or
  * manually dragging cables:
- *   1. Pick any of the 26 real triggers (9 HTTP Webhook protocols + 17 Signal
+ *   1. Pick any of the 31 real triggers (9 HTTP Webhook protocols + 22 Signal
  *      Triggers) with instant search and category filters.
  *   2. Pick a target Keeper/Group (or "wire later") + 1 minimal input + auto key.
  *   3. One click atomically creates/updates the declaration with the binding,
@@ -311,6 +311,8 @@ const POPULAR_SIGNALS = new Set<SignalTriggerKind>([
   'cron_pulse',
   'bluetooth',
   'fs_watch',
+  'git_watch',
+  'stdin_pipe',
 ])
 
 const SIGNAL_SETUP_STEPS: Readonly<Record<SignalTriggerKind, readonly string[]>> = {
@@ -381,6 +383,26 @@ const SIGNAL_SETUP_STEPS: Readonly<Record<SignalTriggerKind, readonly string[]>>
   cron_pulse: [
     '아래 브리지 명령을 실행하면 지정한 크론 스케줄 또는 초 간격마다 규칙적으로 신호를 보냅니다.',
     '정기 브리핑·주기 점검 Keeper를 손쉽게 자동 기상시킬 수 있습니다.',
+  ],
+  git_watch: [
+    '아래 명령을 프로젝트 폴더에서 실행하면 새 커밋·브랜치 전환·태그 생성을 2초 간격으로 감지합니다.',
+    '외부 GitHub 웹훅이나 터널 없이도 로컬 작업을 즉시 Keeper에게 알릴 수 있습니다.',
+  ],
+  stdin_pipe: [
+    '아래 명령처럼 `tail -f` 나 서버 실행 출력을 파이프(`|`)로 연결하세요.',
+    '지정한 정규식 패턴(예: `ERROR|FATAL`)이 로그에 찍히는 즉시 Keeper가 깨어나 대응합니다.',
+  ],
+  http_poll: [
+    '감시할 웹·API·RSS URL을 지정하고 아래 명령을 실행하면 상태 코드(다운/복구)와 본문 SHA-256 변화를 추적합니다.',
+    '사이트 장애나 피드 업데이트가 발생하자마자 Patchbay 잭이 울립니다.',
+  ],
+  process_watch: [
+    '감시할 프로세스 이름(예: `dune`, `pytest`, `docker`, `ffmpeg`)을 넣고 아래 명령을 실행하세요.',
+    '긴 빌드나 인코딩이 끝나는 순간(`all_exited: true`) Keeper가 자동으로 다음 단계를 이어받습니다.',
+  ],
+  power_battery: [
+    '아래 명령을 실행하면 macOS `pmset` / Linux `power_supply`로 전원 연결·해제와 저전력 임계치를 감시합니다.',
+    '충전기 연결·해제나 배터리 저전력 시점에 자동으로 알림·백업 Keeper를 깨울 수 있습니다.',
   ],
 }
 
@@ -1391,6 +1413,64 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
     return WIZARD_TRIGGER_CHOICES.filter((c) => c.category === cat).length
   }
 
+  const renderWizardWireStage = (params: {
+    readonly dir: 'inbound' | 'outbound'
+    readonly leftTitle: string
+    readonly leftSub: string
+    readonly rightTitle: string
+    readonly rightSub: string
+    readonly fromJack: string
+    readonly toJack: string
+    readonly patchLabel: string | null
+    readonly pulsing?: boolean
+    readonly testId?: string
+  }) => {
+    const wireColor = params.dir === 'outbound' ? 'var(--pb-orange)' : 'var(--pb-green)'
+    const curveD = 'M 8 18 C 54 18, 66 18, 132 18'
+    return html`
+      <div
+        className="pb-wiz-route-preview"
+        data-direction=${params.dir}
+        data-testid=${params.testId}
+      >
+        <div className="pb-wiz-wire-stage">
+          <div className="pb-wiz-wire-node">
+            <strong>${params.leftTitle}</strong>
+            <code className="mono">${params.leftSub}</code>
+          </div>
+          <svg
+            className="pb-wiz-wire-svg"
+            viewBox="0 0 140 36"
+            aria-hidden="true"
+            data-pulsing=${params.pulsing ? 'true' : 'false'}
+            style=${{ ['--wiz-wire-color' as string]: wireColor }}
+          >
+            <path className="pb-wiz-wire-shadow" d=${curveD} />
+            <path className="pb-wiz-wire-glow" d=${curveD} />
+            <path className="pb-wiz-wire-core" d=${curveD} />
+            <path className="pb-wiz-wire-sheen" d=${curveD} />
+            <path className="pb-wiz-wire-flow" d=${curveD} pathLength="100" />
+            <circle className="pb-wiz-wire-plug-ring" cx="8" cy="18" r="5.5" />
+            <circle className="pb-wiz-wire-plug" cx="8" cy="18" r="3.2" />
+            <circle className="pb-wiz-wire-plug-ring" cx="132" cy="18" r="5.5" />
+            <circle className="pb-wiz-wire-plug" cx="132" cy="18" r="3.2" />
+            <polygon className="pb-wiz-wire-chevron" points="65,13 77,18 65,23 68,18" />
+          </svg>
+          <div className="pb-wiz-wire-node">
+            <strong>${params.rightTitle}</strong>
+            <code className="mono">${params.rightSub}</code>
+          </div>
+        </div>
+        <div className="pb-wiz-wire-meta mono">
+          <span>${params.fromJack}</span>
+          <strong>→</strong>
+          <span>${params.toJack}</span>
+          ${params.patchLabel !== null && html`<small>(패치: ${params.patchLabel})</small>`}
+        </div>
+      </div>
+    `
+  }
+
   const renderStepper = () => html`
     <ol className="pb-wiz-steps" aria-label="빠른 연결 단계">
       <li data-state=${step === 1 ? 'current' : 'done'} aria-current=${step === 1 ? 'step' : undefined}>
@@ -1742,14 +1822,28 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
             </div>
           `}
 
-          ${plannedJacks !== null && html`
-            <div className="pb-wiz-route-preview mono" data-testid="pb-wiz-route-preview">
-              <span>${plannedJacks.fromJack}</span>
-              <strong>→</strong>
-              <span>${plannedJacks.toJack}</span>
-              ${activePatchName !== null && html`<small>(패치: ${activePatchName})</small>`}
-            </div>
-          `}
+          ${plannedJacks !== null && (() => {
+            const targetTitle = target.kind === 'keeper'
+              ? `Keeper @${target.name}`
+              : target.kind === 'group'
+                ? `그룹 · ${target.name || target.id}`
+                : ''
+            const triggerTitle = selectedChoice.shortLabel
+            const portVal = portName.trim() || selectedChoice.defaultPort
+            return renderWizardWireStage({
+              dir: direction,
+              leftTitle: direction === 'inbound' ? triggerTitle : targetTitle,
+              leftSub: direction === 'inbound' ? `out.${portVal}` : `out.${outboundEvent}`,
+              rightTitle: direction === 'inbound' ? targetTitle : triggerTitle,
+              rightSub: direction === 'inbound'
+                ? (target.kind === 'keeper' ? 'in.inbox' : `in.${groupInPort}`)
+                : `in.act:${portVal}`,
+              fromJack: plannedJacks.fromJack,
+              toJack: plannedJacks.toJack,
+              patchLabel: activePatchName,
+              testId: 'pb-wiz-route-preview',
+            })
+          })()}
         </div>
 
         ${selectedChoice.source === 'signal' && selectedChoice.argLabel && html`
@@ -2068,6 +2162,20 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
       <div className="pb-wiz-status-banner" data-tone=${wireSummary.tone} role="status" data-testid="pb-wiz-wire-status">
         <span>${wireSummary.text}</span>
       </div>
+
+      ${(completion.wireOutcome.state === 'saved'
+        || completion.wireOutcome.state === 'already_wired'
+        || completion.wireOutcome.state === 'draft_added') && renderWizardWireStage({
+        dir: completion.direction,
+        leftTitle: completion.direction === 'inbound' ? completion.choice.shortLabel : completion.wireOutcome.fromJack.split('.out.')[0]!,
+        leftSub: completion.direction === 'inbound' ? `out.${completion.port}` : completion.wireOutcome.fromJack.split('.out.')[1] ?? 'out',
+        rightTitle: completion.direction === 'inbound' ? completion.wireOutcome.toJack.split('.in.')[0]! : completion.choice.shortLabel,
+        rightSub: completion.direction === 'inbound' ? `in.${completion.wireOutcome.toJack.split('.in.')[1] ?? 'inbox'}` : `in.act:${completion.port}`,
+        fromJack: completion.wireOutcome.fromJack,
+        toJack: completion.wireOutcome.toJack,
+        patchLabel: completion.wireOutcome.patchName,
+        pulsing: pokeBusy || pokeReceipt !== null,
+      })}
 
       ${pokeReceipt !== null && html`
         <div className="pb-wiz-status-banner" data-tone="ok" role="status" data-testid="pb-wiz-poke-receipt">

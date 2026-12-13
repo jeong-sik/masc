@@ -9,6 +9,7 @@ import { rackOf } from './addon-rack'
 import { AddonModuleFacts } from './addon-rack-view'
 import {
   buildSignalBridgeCommand,
+  buildSignalHubBundleCommand,
   buildWebhookCurlExample,
   decodeKeeperWebhooksPayload,
   decodePokeReceipt,
@@ -843,16 +844,41 @@ describe('AddonWebhooksPanel and KeeperWebhooksCard UI flows', () => {
     expect(isDynamicWebhookPackage('signal-triggers')).toBe(true)
     expect(isDynamicWebhookPackage('radio-dj')).toBe(false)
 
-    expect(SIGNAL_TRIGGER_CATEGORIES).toHaveLength(5)
-    expect(SIGNAL_TRIGGER_TRANSPORTS).toHaveLength(17)
+    expect(SIGNAL_TRIGGER_CATEGORIES).toHaveLength(6)
+    expect(SIGNAL_TRIGGER_TRANSPORTS).toHaveLength(22)
     expect(signalTransportLabelForPort('port_knock')).toBe('포트노크')
     expect(signalTransportLabelForPort('midi')).toBe('MIDI')
+    expect(signalTransportLabelForPort('git_watch')).toBe('Git 감시')
+    expect(signalTransportLabelForPort('stdin_pipe')).toBe('로그/파이프')
     expect(signalTransportLabelForPort('unknown_port')).toBeNull()
     for (const tr of SIGNAL_TRIGGER_TRANSPORTS) {
       const cmd = buildSignalBridgeCommand(tr.id, 'http://127.0.0.1:8935/api/v1/lane-webhooks/s/b', 'github_v1', tr.defaultArgValue)
       expect(cmd).toContain('--protocol github_v1')
-      expect(cmd).toContain('addons/signal-triggers/bridge.py')
+      expect(cmd).toMatch(/addons\/signal-triggers\/(bridge|hub)\.py/)
     }
+    expect(buildSignalBridgeCommand('git_watch', 'http://127.0.0.1:8935/api/v1/lane-webhooks/s/g', 'masc_v1', '.')).toContain("--git-watch='.'")
+    expect(buildSignalBridgeCommand('stdin_pipe', 'http://127.0.0.1:8935/api/v1/lane-webhooks/s/s', 'masc_v1', 'ERROR|FATAL')).toContain("--stdin-pattern='ERROR|FATAL'")
+    expect(buildSignalBridgeCommand('stdin_pipe', 'http://127.0.0.1:8935/api/v1/lane-webhooks/s/s', 'masc_v1', '-ERROR')).toContain("--stdin-pattern='-ERROR'")
+    expect(buildSignalBridgeCommand('http_poll', 'http://127.0.0.1:8935/api/v1/lane-webhooks/s/h', 'masc_v1', 'https://example.com/health')).toContain("--http-poll='https://example.com/health'")
+    expect(buildSignalBridgeCommand('process_watch', 'http://127.0.0.1:8935/api/v1/lane-webhooks/s/p', 'masc_v1', 'dune')).toContain("--process-watch='dune'")
+    expect(buildSignalBridgeCommand('power_battery', 'http://127.0.0.1:8935/api/v1/lane-webhooks/s/b', 'masc_v1', '15')).toContain('--power-watch --battery-below 15')
+
+    // Multi-route hub bundle excludes stdin_pipe, quotes env values, sanitizes & deduplicates route IDs, and keeps JSON secret-free.
+    const bundle = buildSignalHubBundleCommand([
+      { id: 'git-watch', kind: 'git_watch', endpointUrl: 'http://127.0.0.1:8935/api/v1/lane-webhooks/s/git-watch', protocol: 'masc_v1', arg: '.' },
+      { id: 'git watch!', kind: 'http_poll', endpointUrl: 'http://127.0.0.1:8935/api/v1/lane-webhooks/s/http-poll', protocol: 'masc_v1', arg: 'https://status.example.com/health' },
+      { id: 'ws-in', kind: 'websocket', endpointUrl: 'http://127.0.0.1:8935/api/v1/lane-webhooks/s/ws-in', protocol: 'masc_v1', arg: '127.0.0.1:9103' },
+      { id: 'stdin-pipe', kind: 'stdin_pipe', endpointUrl: 'http://127.0.0.1:8935/api/v1/lane-webhooks/s/stdin-pipe', protocol: 'masc_v1', arg: 'ERROR' },
+    ])
+    expect(bundle).toContain("MASC_SECRET_GIT_WATCH='<git-watch-저장한-키>'")
+    expect(bundle).toContain("MASC_SECRET_GIT_WATCH_2='<git-watch-2-저장한-키>'")
+    expect(bundle).toContain('"id": "git-watch-2"')
+    expect(bundle).toContain("MASC_TOKEN_WS_IN='<ws-in-로컬-토큰>'")
+    expect(bundle).toContain('python3 addons/signal-triggers/hub.py --config -')
+    expect(bundle).toContain('"secret_env": "MASC_SECRET_GIT_WATCH"')
+    expect(bundle).toContain('"inbound_token_env": "MASC_TOKEN_WS_IN"')
+    expect(bundle).toContain('stdin_pipe 는 파이프 입력 전용')
+    expect(bundle).not.toContain('"kind": "stdin_pipe"')
     expect(buildSignalBridgeCommand('port_knock', 'http://127.0.0.1:8935/api/v1/lane-webhooks/s/b', 'masc_v1', '127.0.0.1:7001,7002')).toContain("--port-knock '127.0.0.1:7001,7002'")
     expect(buildSignalBridgeCommand('port_knock', 'http://127.0.0.1:8935/api/v1/lane-webhooks/s/b', 'masc_v1', '-e/bin/sh:7001')).toContain("nc -z -- '127.0.0.1' 7001")
     expect(buildSignalBridgeCommand('port_knock', 'http://127.0.0.1:8935/api/v1/lane-webhooks/s/b', 'masc_v1', '[::1]:7001')).toContain("nc -z -- '::1' 7001")

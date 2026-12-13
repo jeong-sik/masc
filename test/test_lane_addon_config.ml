@@ -1706,11 +1706,13 @@ let shipped_signal_triggers_package_and_catalog () = with_directory (fun root pa
   check bool "signal-triggers is dynamic port package" true
     (Lane_webhook_config.is_dynamic_port_package declaration.package.id);
   check (option string) "signal-triggers send action" (Some "send") declaration.package.action_tool;
-  check (list string) "signal-triggers declares all 17 transport outputs"
+  check (list string) "signal-triggers declares all 22 transport outputs"
     [
       "audio_freq"; "bluetooth"; "call_poke"; "cron_pulse"; "fs_watch";
-      "midi"; "mqtt"; "net_presence"; "osc"; "port_knock"; "serial_uart";
-      "sse"; "tcp"; "thunderbolt_usb"; "udp"; "unix"; "websocket";
+      "git_watch"; "http_poll"; "midi"; "mqtt"; "net_presence"; "osc";
+      "port_knock"; "power_battery"; "process_watch"; "serial_uart";
+      "sse"; "stdin_pipe"; "tcp"; "thunderbolt_usb"; "udp"; "unix";
+      "websocket";
     ]
     (List.map fst declaration.package.outputs |> List.sort String.compare);
   let folder = Filename.concat packages "signal-triggers-0.1.0" in Unix.mkdir folder 0o700;

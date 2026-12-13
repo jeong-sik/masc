@@ -14,6 +14,7 @@ import type { PatchbaySnapshot } from './patchbay-model'
 import type { PatchbayTransport } from './patchbay-relay'
 import { shippedPresetTemplates } from './patchbay-server-presets.test-fixture'
 import { PatchbayRack } from './patchbay-rack'
+import { traceCablePulseMulti, traceSignalFlowMulti } from './patchbay-signal-flow'
 import { PatchbayWebhooksDrawer } from './patchbay-webhooks-drawer'
 import {
   filterWizardTriggers,
@@ -1233,6 +1234,7 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     })
     expect(view.queryByTestId('pb-stage-webhook-manage-webhook')).toBeNull()
     expect(view.queryByTestId('pb-stage-poke-webhook-gh-pr')).toBeNull()
+    expect(view.queryByTestId('pb-stage-trigger-wizard')).toBeNull()
 
     // Now render writable admin, open the drawer, then flip canWrite -> false and confirm forced close.
     view.rerender(html`
@@ -1262,6 +1264,7 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     expect(view.queryByTestId('pb-webhooks-btn')).toBeNull()
     expect(view.queryByTestId('pb-stage-webhook-manage-webhook')).toBeNull()
     expect(view.queryByTestId('pb-stage-poke-webhook-gh-pr')).toBeNull()
+    expect(view.queryByTestId('pb-stage-trigger-wizard')).toBeNull()
     expect(fetchSpy).not.toHaveBeenCalled()
   })
 
@@ -2380,6 +2383,183 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     } finally {
       if (original) Object.defineProperty(navigator, 'clipboard', original)
       else Reflect.deleteProperty(navigator, 'clipboard')
+    }
+  })
+
+  it('traces multi-origin and multi-cable signal waves for direct + wildcard addon jacks', () => {
+    const cables = [
+      {
+        id: 'c-port',
+        fromJack: 'addon:ops/signal-hub.out.udp',
+        toJack: 'keeper:maker.in.inbox',
+        wake: 'NOW' as const,
+        whenFilter: '',
+        excludeActor: false,
+        gate: null,
+        lastDigest: null,
+        lastFiredAt: null,
+      },
+      {
+        id: 'c-all',
+        fromJack: 'addon:ops/signal-hub.out.all',
+        toJack: 'keeper:reviewer.in.inbox',
+        wake: 'NOW' as const,
+        whenFilter: '',
+        excludeActor: false,
+        gate: null,
+        lastDigest: null,
+        lastFiredAt: null,
+      },
+    ]
+    const wave = traceSignalFlowMulti(
+      ['addon:ops/signal-hub.out.udp', 'addon:ops/signal-hub.out.all'],
+      cables,
+      [],
+      { waveId: 3 },
+    )
+    expect(wave.hops.map((h) => h.cableId).sort()).toEqual(['c-all', 'c-port'])
+    expect(wave.reachedModules).toContain('keeper:maker')
+    expect(wave.reachedModules).toContain('keeper:reviewer')
+
+    const multi = traceCablePulseMulti(['c-port', 'c-all'], cables, [], { waveId: 4 })
+    expect(multi.hops.map((h) => h.cableId).sort()).toEqual(['c-all', 'c-port'])
+    expect(traceCablePulseMulti([], cables, []).hops).toEqual([])
+  })
+
+  it('pulses wired cables in Stage view on live Poke and auto-pulses when server lastFiredAt advances', async () => {
+    let lastFiredAt: number | null = 1_760_000_100
+    const makeLiveSnapshot = (): PatchbaySnapshot => ({
+      ...snapshotWithWebhook,
+      patches: [{
+        ...snapshotWithWebhook.patches[0]!,
+        cables: [{
+          id: 'c-wh-1',
+          fromJack: 'addon:ops/webhook.out.github_event',
+          toJack: 'keeper:maker.in.inbox',
+          wake: 'NOW',
+          whenFilter: '',
+          excludeActor: false,
+          gate: null,
+          lastDigest: null,
+          lastFiredAt,
+        }],
+        layout: {
+          bays: [
+            {
+              index: 0,
+              bayId: 'bay-0',
+              title: '1단',
+              pinned: false,
+              modules: [{ address: 'addon:ops/webhook', kind: 'ADDON', slotIndex: 0 }],
+            },
+            {
+              index: 1,
+              bayId: 'bay-1',
+              title: '2단',
+              pinned: false,
+              modules: [{ address: 'keeper:maker', kind: 'KEEPER', slotIndex: 0 }],
+            },
+          ],
+          cables: [{ cableId: 'c-wh-1', geometry: 'FORWARD', fromBay: 0, fromSlot: 0, toBay: 1, toSlot: 0 }],
+        },
+      }],
+    })
+
+    const transport: PatchbayTransport = {
+      ...makeStubTransport(),
+      loadSnapshot: vi.fn(async () => ok(makeLiveSnapshot())),
+    }
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url === '/api/v1/lane-addons/webhook-poke' && init?.method === 'POST') {
+        return jsonResponse({ event_id: 'evt-stage-poke', delivery_id: 'del-stage-poke', state: 'retained' }, 202)
+      }
+      return jsonResponse({}, 404)
+    }) as typeof fetch
+
+    const rectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const jack = this.dataset.pbStageJack ?? this.dataset.pbJack
+      if (jack === 'addon:ops/webhook.out.github_event') return new DOMRect(120, 80, 10, 10)
+      if (jack === 'keeper:maker.in.inbox') return new DOMRect(360, 80, 10, 10)
+      if (this.dataset.pbStageCard === 'addon:ops/webhook') return new DOMRect(20, 40, 110, 80)
+      if (this.dataset.pbStageCard === 'keeper:maker') return new DOMRect(350, 40, 110, 80)
+      return new DOMRect(0, 0, 800, 400)
+    })
+
+    try {
+      const view = render(html`
+        <${PatchbayRack}
+          isAdmin=${true}
+          canWrite=${true}
+          transport=${transport}
+          initialSnapshot=${makeLiveSnapshot()}
+          initialWebhookDeclarations=${[multiPortWebhookDecl]}
+          refreshToken=${1}
+        />
+      `)
+
+      // Switch to Stage view (`신호 단`). Initial load must NOT invent a false pulse.
+      const stageBtn = Array.from(view.container.querySelectorAll('button')).find(
+        (btn) => btn.textContent?.trim() === '신호 단',
+      )
+      expect(stageBtn).toBeDefined()
+      await act(async () => {
+        fireEvent.click(stageBtn!)
+      })
+      await vi.waitFor(() => expect(view.getByTestId('pb-stage-wire-c-wh-1')).not.toBeNull())
+      expect(view.getByTestId('pb-stage-wire-c-wh-1').getAttribute('data-pulsing')).toBe('false')
+      expect(view.getByTestId('pb-stage-trigger-wizard')).not.toBeNull()
+
+      // Clicking 1-click Poke on the Stage webhook card fires a live pulse along the Stage wire
+      // and lights up the target Keeper card.
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+      try {
+        await act(async () => {
+          fireEvent.click(view.getByTestId('pb-stage-poke-webhook-gh-pr'))
+          await Promise.resolve()
+          await Promise.resolve()
+        })
+        expect(view.getByTestId('pb-stage-wire-c-wh-1').getAttribute('data-pulsing')).toBe('true')
+        expect(view.getByTestId('pb-stage-pulse-c-wh-1')).not.toBeNull()
+        expect(view.getByTestId('pb-stage-card-keeper:maker').getAttribute('data-pulsed')).toBe('true')
+
+        // Advance past the wave timeout & 2s dedup window, then advance `lastFiredAt` on server refresh ->
+        // real external traffic auto-pulses the Stage wire cleanly.
+        await act(async () => {
+          vi.advanceTimersByTime(3000)
+        })
+        expect(view.getByTestId('pb-stage-wire-c-wh-1').getAttribute('data-pulsing')).toBe('false')
+
+        lastFiredAt = 1_760_000_250
+        view.rerender(html`
+          <${PatchbayRack}
+            isAdmin=${true}
+            canWrite=${true}
+            transport=${transport}
+            initialSnapshot=${makeLiveSnapshot()}
+            initialWebhookDeclarations=${[multiPortWebhookDecl]}
+            refreshToken=${2}
+          />
+        `)
+        await act(async () => {
+          vi.advanceTimersByTime(50)
+          await Promise.resolve()
+          await Promise.resolve()
+        })
+        expect(view.getByTestId('pb-stage-wire-c-wh-1').getAttribute('data-pulsing')).toBe('true')
+        expect(view.getByTestId('pb-stage-card-keeper:maker').getAttribute('data-pulsed')).toBe('true')
+      } finally {
+        vi.useRealTimers()
+      }
+
+      // Clicking Stage toolbar "+ 트리거 마법사" opens the Wizard drawer directly.
+      await act(async () => {
+        fireEvent.click(view.getByTestId('pb-stage-trigger-wizard'))
+      })
+      expect(view.getByTestId('patchbay-webhooks-drawer')).not.toBeNull()
+    } finally {
+      rectSpy.mockRestore()
     }
   })
 })

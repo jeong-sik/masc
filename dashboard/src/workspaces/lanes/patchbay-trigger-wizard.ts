@@ -496,6 +496,7 @@ export interface PatchbayTriggerWizardProps {
   readonly onRefreshAll: () => void
   readonly onWireCable?: (fromJack: string, toJack: string) => Promise<WizardWireOutcome>
   readonly onSignalConfigured?: (installation: string, binding: string, port: string, value: string) => void
+  readonly onPokeSucceeded?: (patchbayJack: string, allJack: string | null) => void
   readonly onOpenAdvancedTab?: (tab: 'webhooks' | 'signals' | 'logs') => void
 }
 
@@ -640,6 +641,8 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
   onSelectInstallationRef.current = props.onSelectInstallation
   const onRefreshAllRef = useRef(props.onRefreshAll)
   onRefreshAllRef.current = props.onRefreshAll
+  const onPokeSucceededRef = useRef(props.onPokeSucceeded)
+  onPokeSucceededRef.current = props.onPokeSucceeded
 
   const dynamicDecls = useMemo(() => {
     const rank = (d: WebhookDeclarationInventory) =>
@@ -1389,6 +1392,10 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
       }
       setPokeReceipt(res.value)
       pushShellToast(`⚡ ${completion.bindingId} 테스트 신호를 Patchbay로 보냈습니다!`, 'success')
+      onPokeSucceededRef.current?.(
+        completion.patchbayJack,
+        `addon:${completion.runId}/${completion.installationId}.out.all`,
+      )
       onRefreshAllRef.current()
     } finally {
       if (pokeGenRef.current === gen) {

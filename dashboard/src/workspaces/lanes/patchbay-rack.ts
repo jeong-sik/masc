@@ -215,7 +215,9 @@ import {
 } from './patchbay-rack-status'
 import {
   traceCablePulse,
+  traceCablePulseMulti,
   traceSignalFlow,
+  traceSignalFlowMulti,
   type SignalWave,
 } from './patchbay-signal-flow'
 import type { SeatedKeeper, StageRoster } from './patchbay-stage-keepers'
@@ -939,6 +941,13 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const [canvasPokeBusyKey, setCanvasPokeBusyKey] = useState<string | null>(null)
   const canvasPokeGenRef = useRef(0)
   const canvasPokeInFlightRef = useRef(false)
+  const pulseLiveJacksRef = useRef<((jacks: readonly string[]) => void) | null>(null)
+  const recentPulsedCableAtRef = useRef<Map<string, number>>(new Map())
+  const firedBaselineRef = useRef<{
+    readonly patchId: string
+    readonly epoch: number
+    readonly map: Map<string, number | null>
+  } | null>(null)
 
   const epoch = sessionEpoch.value
   const lastSessionEpochRef = useRef(epoch)
@@ -950,6 +959,8 @@ export function PatchbayRack(input: PatchbayRackProps) {
       webhookAbortRef.current?.abort()
       canvasPokeGenRef.current += 1
       canvasPokeInFlightRef.current = false
+      recentPulsedCableAtRef.current.clear()
+      firedBaselineRef.current = null
       setCanvasPokeBusyKey(null)
       setWebhookDrawerOpen(false)
       if (props.initialWebhookDeclarations === undefined) setWebhookDecls([])
@@ -1342,6 +1353,10 @@ export function PatchbayRack(input: PatchbayRackProps) {
         return
       }
       pushShellToast(`⚡ ${decl.installationId}/${binding.id} (out.${binding.port}) 신호 전송됨 · ${res.value.eventId}`, 'success')
+      pulseLiveJacksRef.current?.([
+        binding.patchbayJack,
+        `addon:${decl.runId}/${decl.installationId}.out.all`,
+      ])
       rereads.restart(0)
     } finally {
       if (canvasPokeGenRef.current === gen) {
@@ -1995,12 +2010,84 @@ export function PatchbayRack(input: PatchbayRackProps) {
   }, [cables, groupNameById, utilById])
 
   const triggerWave = useCallback((wave: SignalWave) => {
+    const nowMs = Date.now()
+    const recent = recentPulsedCableAtRef.current
+    for (const [id, ts] of recent) {
+      if (nowMs - ts > 5000) recent.delete(id)
+    }
+    for (const hop of wave.hops) {
+      recent.set(hop.cableId, nowMs)
+    }
     setActiveWave(wave)
     if (waveTimerRef.current !== null) clearTimeout(waveTimerRef.current)
     waveTimerRef.current = setTimeout(() => {
       if (mountedRef.current) setActiveWave(null)
     }, wave.totalDurationMs + 200)
   }, [])
+
+  const pulseFromLiveJacks = useCallback((jacks: readonly string[]) => {
+    if (practice !== null || activePresetId !== null || activeWalkthroughId !== null) return
+    const wave = traceSignalFlowMulti(jacks, goalScope.visibleCables, utilities, {
+      waveId: ++waveSeqRef.current,
+      gateContext,
+    })
+    if (wave.hops.length > 0) triggerWave(wave)
+  }, [practice, activePresetId, activeWalkthroughId, goalScope.visibleCables, utilities, gateContext, triggerWave])
+  pulseLiveJacksRef.current = pulseFromLiveJacks
+
+  // Automatically pulse cables whenever live server traffic advances `lastFiredAt`
+  // on the open saved patch (seeded silently on mount/switch so opening a patch never
+  // invents pulses, and deduplicated against a manual Poke wave within the last 2s).
+  useEffect(() => {
+    const curEpoch = currentSessionEpoch()
+    if (
+      practice !== null
+      || activePresetId !== null
+      || activeWalkthroughId !== null
+      || draft === null
+      || snapshot === null
+    ) {
+      firedBaselineRef.current = null
+      return
+    }
+    const serverPatch = snapshot.patches.find((p) => p.id === draft.id)
+    if (serverPatch === undefined) {
+      firedBaselineRef.current = null
+      return
+    }
+    const nextMap = new Map<string, number | null>()
+    for (const cable of serverPatch.cables) {
+      nextMap.set(cable.id, cable.lastFiredAt ?? null)
+    }
+    const prev = firedBaselineRef.current
+    if (prev === null || prev.patchId !== serverPatch.id || prev.epoch !== curEpoch) {
+      firedBaselineRef.current = { patchId: serverPatch.id, epoch: curEpoch, map: nextMap }
+      return
+    }
+    const visibleIds = new Set(goalScope.visibleCables.map((c) => c.id))
+    const nowMs = Date.now()
+    const newlyFired: string[] = []
+    for (const cable of serverPatch.cables) {
+      const firedAt = cable.lastFiredAt ?? null
+      if (firedAt === null || !visibleIds.has(cable.id)) continue
+      if (!prev.map.has(cable.id)) continue
+      const oldTs = prev.map.get(cable.id) ?? null
+      if (oldTs === null || firedAt > oldTs) {
+        const lastManualMs = recentPulsedCableAtRef.current.get(cable.id) ?? 0
+        if (nowMs - lastManualMs >= 2000) {
+          newlyFired.push(cable.id)
+        }
+      }
+    }
+    firedBaselineRef.current = { patchId: serverPatch.id, epoch: curEpoch, map: nextMap }
+    if (newlyFired.length > 0) {
+      const wave = traceCablePulseMulti(newlyFired, goalScope.visibleCables, utilities, {
+        waveId: ++waveSeqRef.current,
+        gateContext,
+      })
+      if (wave.hops.length > 0) triggerWave(wave)
+    }
+  }, [snapshot, draft?.id, epoch, practice, activePresetId, activeWalkthroughId, goalScope.visibleCables, utilities, gateContext, triggerWave])
 
   // A preview counts only when the wave actually traversed a lesson cable. The flash
   // on connecting a new cable is separate and never completes the preview step.
@@ -6180,6 +6267,8 @@ export function PatchbayRack(input: PatchbayRackProps) {
           activePatchName=${activePreset === null && !inWalkthrough && draft !== null ? (draft.name || draft.id) : null}
           onSelectInstallation=${(id: string) => setWebhookDrawerTarget(id)}
           onWireCable=${handleWizardWireCable}
+          onPokeSucceeded=${(patchbayJack: string, allJack: string | null) =>
+            pulseLiveJacksRef.current?.(allJack !== null ? [patchbayJack, allJack] : [patchbayJack])}
           onClose=${() => setWebhookDrawerOpen(false)}
           onRefreshAll=${() => {
             void refreshWebhookInventory()
@@ -6522,6 +6611,13 @@ export function PatchbayRack(input: PatchbayRackProps) {
           viewDraft=${transport.viewDraft}
           groupNameById=${groupNameById}
           selectedCableId=${selectedCableId}
+          hoveredCableId=${hoveredCableId}
+          onHoverCable=${setHoveredCableId}
+          activeWave=${activeWave}
+          cableFlowStates=${cableStates}
+          onOpenTriggerWizard=${canMutateWebhooks
+            ? () => openWebhookDrawer(webhookDrawerTarget ?? undefined, 'wizard')
+            : undefined}
           dock=${transport.dock}
           dockTargets=${transport.dockTargets}
           roster=${stageRoster}

@@ -7,10 +7,11 @@
  * from the answer, so this file holds no copy of the layout rules.
  */
 
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
-import { Webhook, Zap } from 'lucide-react'
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { Sparkles, Webhook, Zap } from 'lucide-react'
 import { html } from '../../lib/html'
-import { shortJackLabel, shortPortLabel, type PatchbayPatch } from './patchbay-model'
+import { shortJackLabel, shortPortLabel, type CableFlowState, type PatchbayPatch } from './patchbay-model'
+import type { SignalHop, SignalWave } from './patchbay-signal-flow'
 import {
   isDynamicWebhookPackage,
   protocolShortLabel,
@@ -61,7 +62,15 @@ export interface PatchbayStageViewProps {
   readonly viewDraft: PatchbayTransport['viewDraft']
   readonly groupNameById: ReadonlyMap<string, string>
   readonly selectedCableId: string | null
+  readonly hoveredCableId?: string | null
   readonly onSelectCable: (cableId: string) => void
+  readonly onHoverCable?: (cableId: string | null) => void
+  /** Active signal propagation wave (from live Poke, real traffic, or pulse preview). */
+  readonly activeWave?: SignalWave | null
+  /** Computed per-cable flow state map so live wires carry flowing light comets. */
+  readonly cableFlowStates?: ReadonlyMap<string, CableFlowState>
+  /** Open the 3-step Trigger & Webhook Setup Wizard directly from the Stage toolbar. */
+  readonly onOpenTriggerWizard?: () => void
   /** What the server is asked about a drop on the stages. With either absent,
    *  the stages show the patch and take nothing. */
   readonly dock?: PatchbayTransport['dock']
@@ -119,8 +128,22 @@ const TEMPLATE_LABEL: Readonly<Record<DockTemplate, string>> = {
 }
 
 export function PatchbayStageView(props: PatchbayStageViewProps) {
+  const svgPrefix = useId().replace(/[^a-zA-Z0-9_-]/g, '')
   const reading = useStageReading(props.patch, props.edited, props.viewDraft)
   const [content, setContent] = useState<HTMLDivElement | null>(null)
+  const hopByCable = useMemo(() => {
+    const map = new Map<string, SignalHop>()
+    if (props.activeWave !== null && props.activeWave !== undefined) {
+      for (const hop of props.activeWave.hops) {
+        if (!map.has(hop.cableId)) map.set(hop.cableId, hop)
+      }
+    }
+    return map
+  }, [props.activeWave])
+  const reachedModules = useMemo(
+    () => new Set<string>(props.activeWave?.reachedModules ?? []),
+    [props.activeWave],
+  )
 
   const drawn = reading.kind === 'drawn' ? reading : null
   const built = useMemo(
@@ -364,6 +387,7 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
         data-held=${carriedFrom ? 'true' : 'false'}
         data-takes=${dropsHere ? 'true' : takes === null ? undefined : takes.takes ? 'true' : 'false'}
         data-arrived=${arrived === card.address ? 'true' : 'false'}
+        data-pulsed=${reachedModules.has(card.address) ? 'true' : 'false'}
         aria-label=${`${displayKind} ${name.title}`}
       >
         ${card.inSockets.length > 0 && html`
@@ -572,7 +596,19 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
       floorY: geometry.floorY,
       lane,
     })
-    return [{ wire, d }]
+    return [{ wire, d, from, to }]
+  })
+
+  const hasWireFocus = props.selectedCableId !== null || (props.hoveredCableId ?? null) !== null
+  const orderedWires = [...wires].sort((a, b) => {
+    const score = (entry: typeof a) => {
+      const isSelected = props.selectedCableId === entry.wire.cableId
+      const isHovered = props.hoveredCableId === entry.wire.cableId
+      const isPulsing = hopByCable.has(entry.wire.cableId)
+      const isLive = props.cableFlowStates?.get(entry.wire.cableId) === 'live'
+      return (isSelected ? 8 : 0) + (isHovered ? 6 : 0) + (isPulsing ? 4 : 0) + (isLive ? 2 : 0)
+    }
+    return score(a) - score(b)
   })
 
   return html`
@@ -595,18 +631,33 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
       ${docking.notice !== null && html`
         <p className="pb-stage-note" role="alert" data-testid="pb-stage-drop-notice">${docking.notice}</p>
       `}
-      ${canConnect && held === null && asked === null && html`
+      ${(canConnect || props.onOpenTriggerWizard !== undefined) && held === null && asked === null && html`
         <div className="pb-stage-tools">
-          <button
-            type="button"
-            className="pb-btn pb-btn--sm"
-            data-testid="pb-stage-add"
-            aria-expanded=${drawerOpen}
-            onClick=${() => setDrawerOpen((open) => !open)}
-          >
-            + 모듈 꽂기
-          </button>
-          ${drawerOpen && html`
+          ${canConnect && html`
+            <button
+              type="button"
+              className="pb-btn pb-btn--sm"
+              data-testid="pb-stage-add"
+              aria-expanded=${drawerOpen}
+              onClick=${() => setDrawerOpen((open) => !open)}
+            >
+              + 모듈 꽂기
+            </button>
+          `}
+          ${props.onOpenTriggerWizard !== undefined && html`
+            <button
+              type="button"
+              className="pb-btn pb-btn--sm pb-btn--primary"
+              data-testid="pb-stage-trigger-wizard"
+              onClick=${() => {
+                setDrawerOpen(false)
+                props.onOpenTriggerWizard?.()
+              }}
+            >
+              <${Sparkles} size=${13} aria-hidden="true" /> + 트리거 마법사
+            </button>
+          `}
+          ${canConnect && drawerOpen && html`
             <div className="pb-stage-drawer" data-testid="pb-stage-templates" role="group" aria-label="꽂을 모듈 고르기">
               ${MODULE_TEMPLATES.filter((entry) => entry.template !== 'FUSION' || props.fusionAvailable).map((entry) => html`
                 <button
@@ -687,29 +738,36 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
             `)}
             <svg className="pb-stage-wires" width=${geometry.width} height=${geometry.height} data-testid="pb-stage-wires">
               <defs>
-                <marker id="pb-stage-arrow-default" viewBox="0 0 10 10" refX="7.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+                <marker id=${`${svgPrefix}-arrow-default`} viewBox="0 0 10 10" refX="7.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
                   <path className="pb-stage-arrow pb-stage-arrow--default" d="M 1 1.5 L 8.5 5 L 1 8.5 L 3 5 Z" />
                 </marker>
-                <marker id="pb-stage-arrow-addon" viewBox="0 0 10 10" refX="7.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+                <marker id=${`${svgPrefix}-arrow-addon`} viewBox="0 0 10 10" refX="7.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
                   <path className="pb-stage-arrow pb-stage-arrow--addon" d="M 1 1.5 L 8.5 5 L 1 8.5 L 3 5 Z" />
                 </marker>
-                <marker id="pb-stage-arrow-feedback" viewBox="0 0 10 10" refX="7.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+                <marker id=${`${svgPrefix}-arrow-feedback`} viewBox="0 0 10 10" refX="7.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
                   <path className="pb-stage-arrow pb-stage-arrow--feedback" d="M 1 1.5 L 8.5 5 L 1 8.5 L 3 5 Z" />
                 </marker>
-                <marker id="pb-stage-arrow-selected" viewBox="0 0 10 10" refX="7.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <marker id=${`${svgPrefix}-arrow-selected`} viewBox="0 0 10 10" refX="7.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
                   <path className="pb-stage-arrow pb-stage-arrow--selected" d="M 1 1.5 L 8.5 5 L 1 8.5 L 3 5 Z" />
                 </marker>
               </defs>
-              ${wires.map(({ wire, d }) => {
+              ${orderedWires.map(({ wire, d, from, to }) => {
                 const selected = props.selectedCableId === wire.cableId
+                const hovered = props.hoveredCableId === wire.cableId
+                const hop = hopByCable.get(wire.cableId) ?? null
+                const isPulsing = hop !== null
+                const flowState = props.cableFlowStates?.get(wire.cableId) ?? 'standby'
+                const isLive = flowState === 'live'
+                const dimmed = hasWireFocus && !selected && !hovered && !isPulsing
                 const isAddonWire = wire.fromJack.startsWith('addon:') || wire.toJack.startsWith('addon:')
-                const tone = selected
+                const tone = selected || hovered
                   ? 'selected'
                   : wire.geometry === 'FEEDBACK'
                     ? 'feedback'
                     : isAddonWire
                       ? 'addon'
                       : 'default'
+                const pathId = `${svgPrefix}-path-${wire.cableId.replace(/[^a-zA-Z0-9_-]/g, '_')}`
                 const label = `${shortJackLabel(wire.fromJack, props.groupNameById, utilById)} → ${shortJackLabel(wire.toJack, props.groupNameById, utilById)}`
                 return html`
                   <g
@@ -718,11 +776,17 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
                     data-testid=${`pb-stage-wire-${wire.cableId}`}
                     data-geometry=${wire.geometry}
                     data-tone=${tone}
+                    data-flow-state=${flowState}
                     data-selected=${selected ? 'true' : 'false'}
+                    data-hovered=${hovered ? 'true' : 'false'}
+                    data-pulsing=${isPulsing ? 'true' : 'false'}
+                    data-dimmed=${dimmed ? 'true' : 'false'}
                     role="button"
                     tabIndex=${0}
                     aria-pressed=${selected}
                     aria-label=${`연결 ${label}`}
+                    onMouseEnter=${() => props.onHoverCable?.(wire.cableId)}
+                    onMouseLeave=${() => props.onHoverCable?.(null)}
                     onClick=${() => props.onSelectCable(wire.cableId)}
                     onKeyDown=${(e: ReactKeyboardEvent<SVGGElement>) => {
                       if (e.key !== 'Enter' && e.key !== ' ') return
@@ -734,8 +798,53 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
                     <path className="pb-stage-wire-hit" d=${d} />
                     <path className="pb-stage-wire-shadow" d=${d} />
                     <path className="pb-stage-wire-glow" d=${d} />
-                    <path className="pb-stage-wire-line" d=${d} markerEnd=${`url(#pb-stage-arrow-${tone})`} />
+                    <path id=${pathId} className="pb-stage-wire-line" d=${d} markerEnd=${`url(#${svgPrefix}-arrow-${tone})`} />
                     <path className="pb-stage-wire-sheen" d=${d} />
+                    ${(isLive || isPulsing) && html`
+                      <path
+                        className=${`pb-stage-wire-flow ${isPulsing ? 'pb-stage-wire-flow--pulsing' : ''}`}
+                        d=${d}
+                        pathLength="100"
+                      />
+                    `}
+                    ${isLive && !isPulsing && html`
+                      <g className="pb-stage-bead-group">
+                        <g>
+                          <rect className="pb-comet-tail" x="-11" y="-1.8" width="11" height="3.6" rx="1.8" />
+                          <circle className="pb-bead-halo" cx="0" cy="0" r="5.2" />
+                          <circle className="pb-bead pb-bead--idle" cx="0" cy="0" r="2.5" />
+                          <animateMotion dur="2.1s" begin="-0.35s" repeatCount="indefinite" rotate="auto">
+                            <mpath href=${`#${pathId}`} />
+                          </animateMotion>
+                        </g>
+                      </g>
+                    `}
+                    ${isPulsing && hop !== null && props.activeWave !== null && props.activeWave !== undefined && html`
+                      <g
+                        key=${`stage-wave-${props.activeWave.waveId}-${wire.cableId}`}
+                        className="pb-stage-pulse-packet"
+                        data-testid=${`pb-stage-pulse-${wire.cableId}`}
+                      >
+                        <g>
+                          <rect className="pb-comet-tail pb-comet-tail--pulse" x="-16" y="-2.4" width="16" height="4.8" rx="2.4" />
+                          <circle className="pb-bead-halo pb-bead-halo--pulse" cx="0" cy="0" r="8.5" />
+                          <circle className="pb-bead pb-bead--pulse" cx="0" cy="0" r="3.4" />
+                          <animateMotion
+                            dur="0.68s"
+                            begin=${`${hop.delayMs}ms`}
+                            repeatCount="2"
+                            fill="freeze"
+                            rotate="auto"
+                          >
+                            <mpath href=${`#${pathId}`} />
+                          </animateMotion>
+                        </g>
+                      </g>
+                    `}
+                    <circle className="pb-stage-plug-ring" cx=${from.x} cy=${from.y} r="5.2" />
+                    <circle className="pb-stage-plug-dot" cx=${from.x} cy=${from.y} r="3" />
+                    <circle className="pb-stage-plug-ring" cx=${to.x} cy=${to.y} r="5.2" />
+                    <circle className="pb-stage-plug-dot" cx=${to.x} cy=${to.y} r="3" />
                   </g>
                 `
               })}

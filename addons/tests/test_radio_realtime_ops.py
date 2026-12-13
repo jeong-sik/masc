@@ -45,7 +45,7 @@ from models import (
 )
 from search import TrackSearcher
 from store import RadioStore
-from worker import RadioWorker, pump_signals_once
+from worker import SIGNAL_POLL_SECONDS, RadioWorker, pump_signals_once, signal_loop
 
 try:
     from aiohttp.test_utils import TestClient, TestServer
@@ -210,6 +210,72 @@ class RadioRealtimeOpsTests(unittest.IsolatedAsyncioTestCase):
 
     async def _operator(self, tool: str, arguments: dict) -> dict:
         return await self.worker.call("lane_operator", {"tool": tool, "arguments": arguments})
+
+    async def test_first_minute_after_opening_does_not_inherit_overnight_silence(self):
+        self.clock.now = datetime(2026, 12, 13, 17, 57, tzinfo=ZoneInfo("Asia/Seoul")).timestamp()
+        await self.air.tick()
+        self.clock.advance(180)
+        await self.air.tick()
+        self.assertFalse(self.store.open_standby_offers(channel="main"))
+        self.assertEqual(self.air.realtime_status()["channels"]["main"]["idle_seconds"], 0)
+        self.clock.advance(90)
+        await self.air.tick()
+        self.assertTrue(self.store.open_standby_offers(channel="main"))
+
+    async def test_panel_timeout_gives_the_presenter_the_full_relief_window(self):
+        asked = await self._keeper("host-a", "radio_speak", {
+            "channel": "main", "text": "Your thoughts?", "consent": True,
+            "ask_guest": "guest-c", "question": "What stood out?",
+        })
+        self.assertFalse(asked.get("isError"), asked)
+        self.clock.advance(10)
+        await self.air.tick()
+        self.clock.advance(111)
+        await self.air.tick()
+        self.assertEqual(self.store.count_open_panel_asks("main"), 0)
+        self.assertFalse(self.store.open_standby_offers(channel="main"))
+        self.assertEqual(self.air.realtime_status()["channels"]["main"]["idle_seconds"], 0)
+        self.clock.advance(90)
+        await self.air.tick()
+        self.assertTrue(self.store.open_standby_offers(channel="main"))
+
+    async def test_slot_change_restarts_idle_timing_even_for_the_same_host(self):
+        self._write_station(STATION_TOML.replace('end_hour = 20', 'end_hour = 19', 1).replace(
+            '[[channels]]\nid = "lounge"', '''[[channels.shows]]
+index = 1
+start_hour = 19
+end_hour = 20
+title = "Second hour"
+host = "host-a"
+
+[[channels]]
+id = "lounge"''',
+        ))
+        self.config.reload_strict()
+        self.clock.now = datetime(2026, 12, 13, 18, 58, tzinfo=ZoneInfo("Asia/Seoul")).timestamp()
+        await self.air.tick()
+        self.clock.advance(120)
+        await self.air.tick()
+        self.assertEqual(self.air.realtime_status()["channels"]["main"]["idle_seconds"], 0)
+        self.assertFalse(self.store.open_standby_offers(channel="main"))
+
+    async def test_stage_cue_closes_standby_before_reply_and_starts_fresh_after_airtime(self):
+        await self.air.tick()
+        self.clock.advance(95)
+        await self.air.tick()
+        offer = self.store.open_standby_offers(channel="main")[0]
+        cue = await self._keeper("host-a", "radio_cue", {
+            "channel": "main", "mode": "talk_show", "title": "At the festival", "duration": 110,
+        })
+        self.assertFalse(cue.get("isError"), cue)
+        self.assertEqual(self.store.get_standby_offer(offer["id"])["state"], StandbyState.CANCELLED)
+        self.clock.advance(100)
+        await self.air.tick()
+        self.assertFalse(self.store.open_standby_offers(channel="main"))
+        self.clock.advance(11)
+        await self.air.tick()
+        self.assertEqual(self.air.realtime_status()["channels"]["main"]["idle_seconds"], 0)
+        self.assertFalse(self.store.open_standby_offers(channel="main"))
 
     async def test_adaptive_lookahead_and_mid_window_reminder(self):
         # Play a 260s track on main
@@ -385,11 +451,12 @@ class RadioRealtimeOpsTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertGreaterEqual(len(d_inbox["questions"][0]["thread_history"]), 3)
 
-    async def test_callout_superseded_by_host_break_and_excludes_booked_shift_hosts(self):
+    async def test_callout_excludes_booked_shift_hosts(self):
         # Book guest-d onto lounge for the current 18-20 slot (via operator) -> guest-d is busy hosting lounge!
         op_book = await self._operator("radio_shifts", {
             "action": "book", "channel": "lounge", "host": "guest-d", "slot_index": 0,
         })
+        self.assertEqual(op_book["structuredContent"]["status"], "failed_before_effect")
         # guest-d is not in hosts -> book host-b's slot only if host; add guest-d as host on station.toml to test shift exclusion
         self._write_station(STATION_TOML.replace('hosts = ["host-a", "host-b"]', 'hosts = ["host-a", "host-b", "guest-d"]'))
         self.config.reload_strict()
@@ -755,6 +822,88 @@ class RadioRealtimeOpsTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(host_a_ids, [s2, s1])
         self.assertIn(("panel-guest-c", s3), delivered_order)
 
+    async def test_panel_upgrade_preserves_open_ask_and_callout_across_reopen(self):
+        folder = self.root / "legacy"
+        old = RadioStore(folder)
+        try:
+            old.db.execute("ALTER TABLE panel_asks DROP COLUMN callout_guest")
+            ask = old.create_panel_ask(host="host-a", guest="guest-c", prompt="오늘의 곡은?", now=self.clock())
+        finally:
+            old.close()
+        upgraded = RadioStore(folder)
+        try:
+            self.assertIsNone(upgraded.latest_panel_callout("main"))
+            self.assertTrue(upgraded.resolve_panel_ask(ask["id"], AskState.ANSWERED,
+                                                      callout_guest="guest-d", now=self.clock()))
+        finally:
+            upgraded.close()
+        reopened = RadioStore(folder)
+        self.addCleanup(reopened.close)
+        self.assertEqual(reopened.latest_panel_callout("main")["callout_guest"], "guest-d")
+
+    async def test_host_break_supersedes_panel_callout_without_another_invitation(self):
+        invite = await self._keeper("host-a", "radio_speak", {
+            "channel": "main", "text": "오늘의 곡은요?", "consent": True, "ask_guest": "guest-c",
+        })
+        reply = await self._keeper("guest-c", "radio_panel_reply", {
+            "ask_id": invite["structuredContent"]["panel_ask"]["ask_id"], "decision": "accept",
+            "consent": True, "text": "델타 씨 의견도 궁금합니다.", "callout_guest": "guest-d",
+        })
+        self.assertFalse(reply.get("isError"))
+        self.assertIsNotNone(self.store.latest_panel_callout("main"))
+        self.clock.advance(1)
+        resumed = await self._keeper("host-a", "radio_speak", {
+            "channel": "main", "text": "이제 다음 소식입니다.", "consent": True,
+        })
+        self.assertFalse(resumed.get("isError"))
+        self.assertIsNone(self.store.latest_panel_callout("main"))
+
+    async def test_missing_schedule_fields_fail_before_effect(self):
+        slot = {"start_hour": 18, "end_hour": 20, "title": "Evening Talk"}
+        for key in slot:
+            with self.subTest(key=key):
+                response = await self._operator("radio_configure", {
+                    "action": "set_schedule", "channel_id": "main",
+                    "slots": [{k: v for k, v in slot.items() if k != key}],
+                })
+                self.assertEqual(response["structuredContent"]["status"], "failed_before_effect")
+                self.assertNotIn("main", self.store.list_channel_slots())
+
+    async def test_signal_loop_waits_before_retrying_unrecorded_delivery(self):
+        for outcome in ("sent", "rejected", "error"):
+            with self.subTest(outcome=outcome):
+                self.store.enqueue_signal(binding="mic-host-a", kind=SignalKind.BREAK_DUE,
+                                          payload={}, dedup_key=outcome, now=1)
+                attempts = []
+                retried = asyncio.Event()
+                method = "mark_signal_delivered" if outcome == "sent" else "fail_signal"
+                record = getattr(self.store, method)
+
+                async def deliver(*args):
+                    attempts.append(asyncio.get_running_loop().time())
+                    if len(attempts) > 1:
+                        retried.set()
+                        return "ok", False
+                    if outcome == "error":
+                        raise OSError("mock delivery failure")
+                    return ("ok", False) if outcome == "sent" else (None, True)
+
+                def fail_once(*args, **kwargs):
+                    if len(attempts) == 1:
+                        raise sqlite3.OperationalError("mock write failure")
+                    return record(*args, **kwargs)
+
+                with patch("worker.deliver", deliver), patch.object(self.store, method, fail_once):
+                    task = asyncio.create_task(signal_loop(self.store, self.root, 8935, "radio"))
+                    try:
+                        await asyncio.wait_for(retried.wait(), timeout=2.0)
+                    finally:
+                        task.cancel()
+                        with self.assertRaises(asyncio.CancelledError):
+                            await task
+                self.assertGreaterEqual(attempts[1] - attempts[0], SIGNAL_POLL_SECONDS * 0.95)
+                self.assertEqual(self.store.pending_signals_count(), 0)
+
     async def test_installer_wires_newsroom_desk_and_standby_outputs(self):
         ws = self.root / "ws"
         (ws / ".masc").mkdir(parents=True, mode=0o700)
@@ -918,6 +1067,44 @@ class RadioRealtimeHttpTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(q5)
         self.assertEqual(err5, "global_cap")
         hub_sse.close_all()
+
+    async def test_show_credit_survives_scheduled_host_shift_materialization(self):
+        path = self.data_dir / "station.toml"
+        path.write_text(STATION_TOML.replace('title = "Evening Talk"', 'title = "Evening Talk"\ncredit = "Evening DJ"'))
+        self.config.reload_strict()
+        await self.air.tick()
+        headers = {"Host": "127.0.0.1"}
+        for url in ("/station?ch=main", "/channels/main/schedule"):
+            res = await self.client.get(url, headers=headers)
+            self.assertEqual((await res.json())["schedule"][0]["credit"], "Evening DJ")
+
+    async def test_head_events_does_not_open_a_subscription(self):
+        headers = {"Host": "127.0.0.1"}
+        res = await self.client.head("/events?ch=main", headers=headers)
+        self.assertEqual(res.status, 405)
+        self.assertEqual(await res.read(), b"")
+        health = await self.client.get("/health", headers=headers)
+        self.assertEqual((await health.json())["sse_subscribers"], 0)
+
+    async def test_sse_closes_when_channel_disabled_or_station_shuts_down(self):
+        headers = {"Host": "127.0.0.1"}
+        async with self.client.get("/events?ch=main", headers=headers) as resp:
+            await asyncio.wait_for(resp.content.readuntil(b"\n\n"), timeout=2)
+            self.assertEqual(await asyncio.wait_for(resp.content.readuntil(b"\n\n"), timeout=2), b": keepalive\n\n")
+            path = self.data_dir / "station.toml"
+            path.write_text(STATION_TOML.replace('id = "main"', 'id = "main"\nenabled = false'))
+            self.config.reload_strict()
+            self.air.notify_change(None, "channel_config", category="config")
+            tail = await asyncio.wait_for(resp.content.read(), timeout=2)
+            self.assertIn(b'"reason":"channel_disabled"', tail)
+            self.assertTrue(resp.content.at_eof())
+        health = await self.client.get("/health", headers=headers)
+        self.assertEqual((await health.json())["sse_subscribers"], 0)
+        async with self.client.get("/events?ch=lounge", headers=headers) as resp:
+            await asyncio.wait_for(resp.content.readuntil(b"\n\n"), timeout=2)
+            await self.app.shutdown()
+            await asyncio.wait_for(resp.content.read(), timeout=2)
+            self.assertTrue(resp.content.at_eof())
 
     async def test_app_js_eventsource_instant_push_and_channel_switch(self):
         node = shutil.which("node")

@@ -386,5 +386,8 @@
   }
 
   configure(window.navigator?.language || document.documentElement?.lang, false);
-  window.RadioListening = { slot, choose, failed, reset, render, configure, select, tuneLabel, bindControls, closePanel };
+  window.RadioListening = {
+    slot, choose, failed, reset, render, configure, select, tuneLabel, bindControls, closePanel,
+    get exhausted() { return !selected && unavailable.size > 0; },
+  };
 })();

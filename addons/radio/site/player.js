@@ -708,6 +708,13 @@
     if (hearBtn) hearBtn.hidden = true;
   }
 
+  function retireExpiredTrack(onAir) {
+    // A user gesture can wake the tab before the interval's timer fires.
+    const pendingCut = intervalTimer !== null;
+    retireAudio(awaitingHandoff(onAir, true));
+    if (pendingCut) onTrackEndedCb?.();
+  }
+
   function stopAll(keepBuffer = false) {
     pausedInterval = null;
     // Stop can be followed by Tune In before the return poll finishes.
@@ -1811,8 +1818,13 @@
       }
       onTrackEndedCb?.();
     }
+    function missedNotice() {
+      // A gesture cannot make the notice fit. Try another source or refresh
+      // the schedule so an extension can start this recording anew.
+      if (!retryPlayer(mySeq)) finishInterval();
+    }
     function failed(error) {
-      if (mySeq !== seq || !tuned) return;
+      if (mySeq !== seq || !tuned || !directAudioActive) return;
       if (repeat && clock.position() >= clock.end) return finishInterval();
       clearStartup();
       directAudioPlaying = false;
@@ -1828,6 +1840,7 @@
       refreshInterval = updated => {
         clock = updated;
         if (intervalTimer) window.clearTimeout(intervalTimer);
+        intervalTimer = null;
         if (!Number.isFinite(clock.end)) return;
         const timer = window.setTimeout(() => {
           if (timer === intervalTimer) finishInterval();
@@ -1852,10 +1865,8 @@
       // the disclosure, even if a failed provider used up part of the song.
       if (directAnnounced) {
         const start = directAnnounced.at >= directAudio.duration ? musicAfter : directAnnounced.at;
-        if (clock.end - clock.position() <= Math.max(0, musicAfter - start) || directAudio.duration <= musicAfter) {
-          failed();
-          return;
-        }
+        if (clock.end - clock.position() <= Math.max(0, musicAfter - start)) return missedNotice();
+        if (directAudio.duration <= musicAfter) return failed();
         try { directAudio.currentTime = start; } catch (error) { failed(error); return; }
       } else if (!seekLive(directAudio, clock, repeat)) {
         if (clock.position() < clock.end) failed();
@@ -1870,11 +1881,7 @@
         if (directAudio.paused || directAudio.ended) return;
         // play() may have been held for the entire time the tab was hidden.
         if (directAnnounced) {
-          if (remaining <= Math.max(0, musicAfter - directAudio.currentTime)) {
-            stopDirectAudio();
-            failed();
-            return;
-          }
+          if (remaining <= Math.max(0, musicAfter - directAudio.currentTime)) return missedNotice();
         } else if (!catchUpMedia(directAudio, clock, repeat)) {
           stopDirectAudio();
           return;
@@ -2321,7 +2328,7 @@
         const drift = ((performance.now() - lastSyncAt) / 1000) + lastSyncExtraDrift;
         const clock = playbackClock(lastSyncOnAir.playing || lastSyncOnAir.stage);
         if (clock.position() >= clock.end) {
-          retireAudio(awaitingHandoff(lastSyncOnAir, true));
+          retireExpiredTrack(lastSyncOnAir);
           return;
         }
         if (activeStageVideo && vaultVideo && vaultVideo.paused) {
@@ -2446,7 +2453,9 @@
         apple: Boolean(capabilities.apple_music && mkInstance?.isAuthorized),
         soloist: canUseDesktop(),
       });
-      const tr = seg && seg.kind === "track" ? route?.track || seg.track : null;
+      // Keep legacy tracks without a selector match, but never revive an
+      // already failed original just because its substitute no longer fits.
+      const tr = seg?.kind === "track" && !listening?.exhausted ? route?.track || seg.track : null;
       listening?.render(seg);
       const segHasYouTube = Boolean(tr && tr.video && VIDEO_RE.test(tr.video));
       const fallbackYt = route ? null : fallbackVideo(tr);
@@ -2582,7 +2591,7 @@
           && (voiceSource || continuousVoice || completedVoiceSeq === seq)) return;
       if (expiredTrack(seg, lastSyncExtraDrift)) {
         // A forced resync may use a stale response while the next poll is pending.
-        retireAudio(awaitingHandoff(onAir, true));
+        retireExpiredTrack(onAir);
         return;
       }
 

@@ -3529,6 +3529,60 @@ test("the scheduled cut retires an early EOF or a blocked station player exactly
   }
 });
 
+test("a delayed notice waits for a longer cut without replaying a failed original", async t => {
+  for (const wait of ["metadata", "play"]) {
+    const { radio, audio, advance, timers, elements } = timedReceiver();
+    t.after(() => radio.stop());
+    const track = { audio_url: "/track/local:" + "b".repeat(64) };
+    radio.sync(announcedSong(11, { track }));
+    await flush();
+    let release;
+    if (wait === "metadata") audio.readyState = 0;
+    else audio.play = () => new Promise(resolve => { release = resolve; });
+    audio.onerror();
+    await flush();
+    assert.equal(audio.src, original.audio_url);
+    advance(6);
+    audio.readyState = 4;
+    if (release) release();
+    else audio.loadedmetadata();
+    await flush();
+    audio.play = media().play;
+    assert.equal(elements.hear.hidden, true, wait);
+    radio.sync(announcedSong(5, { track }));
+    await flush();
+    assert.deepEqual(audio.plays, [109], wait);
+    radio.sync(announcedSong(20, { track, elapsed: 115, duration: 135 }));
+    await flush();
+    assert.deepEqual(audio.plays, [109, 0], wait);
+    assert.ok([...timers.values()].includes(20000), wait);
+  }
+});
+
+test("a legacy SoundCloud URL still plays when the selector has no matching provider", async t => {
+  const { radio, embed } = receiver();
+  t.after(() => radio.stop());
+  radio.sync(track("url-only", { url: "https://soundcloud.com/artist/song" }));
+  await flush();
+  assert.match(embed.children[0].src, /soundcloud/);
+});
+
+test("resuming a blocked station player after the cut refreshes the timeline once", async t => {
+  const { radio, audio, advance, timers } = timedReceiver();
+  t.after(() => radio.stop());
+  let ended = 0;
+  radio.setOnTrackEnded(() => { ended++; });
+  audio.play = () => Promise.reject({ name: "NotAllowedError" });
+  radio.sync(announcedSong(10));
+  await flush();
+  const old = [...timers].find(([, ms]) => ms === 10000)[0];
+  advance(11);
+  radio.unmuteNow();
+  await flush();
+  old();
+  assert.equal(ended, 1);
+});
+
 test("one failed rendition falls through to station music without retrying every poll", () => {
   const { audio, radio, advance } = receiver();
   const state = withOriginal(apple("111"));

@@ -689,12 +689,14 @@ class RadioWorker:
         calendar = self.air.breaks.status(ch.id, now, tz) if self.air.breaks else {
             "ready": False, "update_error": self.air.breaks_error,
         }
-        if actor is None or st.is_newsroom(actor):
+        if not self.config.last_error and (actor is None or st.is_newsroom(actor)):
             preview = self.air.calendar_preview
             if preview and preview.current(self.air, st, now) and ch.id in preview.channels:
                 calendar["checked_at"] = preview.checked_at
-                calendar["months"] = preview.channels[ch.id]["months"]
-                calendar["edition"] = preview.channels[ch.id]["edition"]
+                calendar["months"] = [
+                    {**row, "edition": preview.month_edition(ch.id, row["month"])}
+                    for row in preview.channels[ch.id]["months"]
+                ]
             calendar["editor"] = st.calendar_editor
             calendar["editor_wired"] = bool(desk_binding(self.air, st.calendar_editor))
         remaining_track = None
@@ -1232,16 +1234,16 @@ class RadioWorker:
                 or channel not in preview.channels):
             raise Refusal("calendar_unavailable", "No current schedule forecast. Check radio_status later.")
         report = preview.channels[channel]
-        if offset or "edition" in args:
-            if args.get("edition") != report["edition"]:
-                raise Refusal("calendar_changed", "Read the current edition and restart from the first page.")
         if month not in report["materials"]:
             raise Refusal("invalid_month", "Choose a month listed by station_calendar.months.")
+        edition = preview.month_edition(channel, month)
+        if (offset or "edition" in args) and args.get("edition") != edition:
+            raise Refusal("calendar_changed", "Read the current month edition and restart from the first page.")
         rows = report["materials"][month]
         page = rows[offset:offset + limit]
         after = offset + len(page)
         return {
-            "channel": channel, "month": month, "edition": report["edition"],
+            "channel": channel, "month": month, "edition": edition,
             "checked_at": preview.checked_at, "timezone": st.tz().key,
             "items": page, "total": len(rows), "next_offset": after if after < len(rows) else None,
         }

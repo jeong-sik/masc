@@ -150,7 +150,7 @@ Read `radio_status` for the signalled channel. Only handle your assigned desk.
 - For `calendar_review`, compare inventory and new material across the three
   months in `channel.station_calendar.months`. Read each month with
   `radio_newsroom(action="calendar", channel=..., month="YYYY-MM", edition=...)`.
-  Use the edition from `channel.station_calendar`. Follow `next_offset` as
+  Use the edition in that month’s row. Follow `next_offset` as
   `offset` until null. Restart on an edition change. Check notices, expiring
   windows and the earliest gap. Flag a null `first_playable_on` because no
   scheduled programme can fit the recording that month. Prepare a dated

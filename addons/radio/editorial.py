@@ -111,8 +111,12 @@ class Preview:
     channels: dict
 
     def current(self, air, st, now):
-        return (self.reel is air.breaks and self.error == air.breaks_error and self.revision == st.revision
-                and self.day == datetime.fromtimestamp(now, st.tz()).date())
+        return (not air.config.last_error and self.reel is air.breaks and self.error == air.breaks_error
+                and self.revision == st.revision and self.day == datetime.fromtimestamp(now, st.tz()).date())
+
+    def month_edition(self, channel: str, month: str) -> str:
+        # A desk alert covers three months. A page belongs to exactly one.
+        return identity(self.channels[channel]["edition"], month)
 
 
 def _build(st, now, reel, error):
@@ -176,7 +180,7 @@ def brief(air, channel, member, reason, edition, now, *, items=None):
 
 async def refresh_calendar(air):
     st = air.config.station
-    if not air.uses_station_breaks:
+    if air.config.last_error or not air.uses_station_breaks:
         air.calendar_preview = None
         return
     now = float(air.clock())
@@ -197,6 +201,10 @@ async def refresh_calendar(air):
 def awaiting_refresh(air, binding, payload, now):
     """Retain a durable alert across startup until its desk has a fresh view."""
     st = air.config.station
+    # Continue the programme on the previous schedule, but hold editorial
+    # deliveries until the current roster can be read again.
+    if air.config.last_error:
+        return True
     channel = payload.get("channel")
     if not any(c.id == channel and c.enabled for c in st.channels):
         return False
@@ -214,6 +222,8 @@ def awaiting_refresh(air, binding, payload, now):
 
 
 def editorial_current(air, st, ch, binding, payload, now):
+    if air.config.last_error:
+        return False
     reason = payload.get("reason")
     editor = st.calendar_editor if reason == "calendar_review" else st.news_editor
     if not editor or editor != payload.get("recipient") or binding != desk_binding(air, editor):

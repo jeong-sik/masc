@@ -414,8 +414,10 @@ from the current report. The newsroom and operator can read this view.
 
 Pass these arguments to `radio_newsroom`. When `next_offset` is present and
 non-null, send it as `offset` with the same channel, month and returned
-`edition`. On `calendar_changed`, start again with the new edition from
-`radio_status`. A calendar refresh runs off the broadcast clock. If the
+`edition`. On `calendar_changed`, read `radio_status` again and use the edition
+in the matching `station_calendar.months` row. A broken roster update
+holds private calendar reads and desk alerts until the roster is valid.
+A calendar refresh runs off the broadcast clock. If the
 forecast is unavailable after a change, check again once the desk has a
 current report.
 

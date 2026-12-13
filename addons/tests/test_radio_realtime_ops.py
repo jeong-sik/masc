@@ -2221,6 +2221,37 @@ id = "lounge"''',
         self.assertEqual(await publish(ad), ["desk-news-cal"])
         self.assertFalse(self.voice.calls)
 
+    async def test_invalid_desk_reload_withholds_existing_and_replaced_material_until_repaired(self):
+        from dataclasses import replace
+        from editorial import refresh_calendar
+        from station_breaks import StationBreaks
+        self._assign_editors()
+        self._editor_reel()
+        await refresh_calendar(self.air)
+        args = {"action": "calendar", "channel": "main", "month": "2026-12"}
+        self.assertFalse((await self._keeper("news-cal", "radio_newsroom", args))["isError"])
+        bad = (self.data_dir / "station.toml").read_text().replace(
+            'newsroom = ["news-cal", "news-ed"]', 'newsroom = ["news-ed"]',
+        )
+        self._write_station(bad)
+        self.assertTrue((await self._keeper("news-cal", "radio_newsroom", args))["isError"])
+        self.assertTrue(self.config.last_error)
+        self.assertFalse(await self._pump_news())
+        clips = [replace(c, notice="Pending approval") for c in self.air.breaks.by_filename.values()]
+        self.air.breaks = StationBreaks(self.store.audio_dir, clips)
+        await refresh_calendar(self.air)
+        self.clock.advance(20)
+        self.assertFalse(await self._pump_news())
+        self.assertTrue((await self._keeper("news-cal", "radio_newsroom", args))["isError"])
+        self._write_station(bad.replace('calendar_editor = "news-cal"', 'calendar_editor = "news-ed"'))
+        await refresh_calendar(self.air)
+        self.clock.advance(20)
+        self.assertEqual(await self._pump_news(), ["desk-news-ed"])
+        self.assertEqual(await self._pump_news(), ["desk-news-ed"])
+        self.assertFalse(await self._pump_news())
+        self.assertTrue((await self._keeper("news-cal", "radio_newsroom", args))["isError"])
+        self.assertFalse((await self._keeper("news-ed", "radio_newsroom", args))["isError"])
+
     async def test_calendar_details_are_private_paged_by_edition_and_expire_on_change(self):
         from dataclasses import replace
         from editorial import refresh_calendar
@@ -2241,7 +2272,9 @@ id = "lounge"''',
         self.assertTrue((await read(offset=2))["isError"])
         self.assertTrue((await read(air_now=True))["isError"])
         first = (await read())["structuredContent"]
-        self.assertEqual(first["edition"], calendar["edition"])
+        self.assertTrue((await read(month="2026-12", offset=first["next_offset"],
+                                    edition=first["edition"]))["isError"])
+        self.assertEqual(first["edition"], calendar["months"][1]["edition"])
         self.assertEqual(first["next_offset"], 2)
         next_page = {**args, "offset": first["next_offset"], "edition": first["edition"]}
         other = await self._operator("radio_newsroom", next_page)

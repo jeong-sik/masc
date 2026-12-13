@@ -38,7 +38,7 @@ let with_temp_db f =
    matching the macOS Ventura/Sonoma/Sequoia/Tahoe wire layout. *)
 let encode_typedstream_length ?(force_u32 = false) len =
   if (not force_u32) && len < 0x80 then String.make 1 (Char.chr len)
-  else if (not force_u32) && len <= 0xffff then
+  else if (not force_u32) && len <= 0x7fff then
     let b = Bytes.create 3 in
     Bytes.set b 0 '\x81';
     Bytes.set b 1 (Char.chr (len land 0xff));
@@ -271,7 +271,27 @@ let test_attributed_body_decoder () =
     (Db.extract_attributed_body_text
        "\x04\x0bstreamtyped\x00NSString\x01\x94\x84\x01+\x81\x10");
   check (option string) "invalid UTF-8 rejected" None
-    (Db.extract_attributed_body_text (encode_attributed_body "\xff\xfe\xfd"))
+    (Db.extract_attributed_body_text (encode_attributed_body "\xff\xfe\xfd"));
+  List.iter
+    (fun len ->
+       let text = String.make len 'x' in
+       check bool "preserves the body across compact length boundaries" true
+         (Db.extract_attributed_body_text (encode_attributed_body text) = Some text))
+    [ 127; 128; 32767; 32768 ];
+  let with_key = encode_attributed_body ~trailing_attr_key:"__kIMMessagePartAttributeName" in
+  let damaged offset byte =
+    let body = Bytes.of_string (with_key "hi") in
+    let stop = Bytes.index body '\x86' in
+    Bytes.set body (stop - offset) byte;
+    Bytes.to_string body
+  in
+  List.iter
+    (fun (label, body) -> check (option string) label None (Db.extract_attributed_body_text body))
+    [ "invalid UTF-8 before an attribute", with_key "\xff\xfe"
+    ; "missing terminator before an attribute", damaged 0 '\000'
+    ; "unknown length tag before an attribute", damaged 3 '\x83'
+    ; "missing prefix before an attribute", damaged 4 '\000'
+    ]
 ;;
 
 let test_poll_selects_only_inbound_imessages () =
@@ -343,6 +363,49 @@ let test_poll_scans_past_over_100_attachment_only_rows () =
     (match rows with
      | [ row ] -> check string "decoded text after gap" "after 105 photos" row.text
      | _ -> fail "expected one row after photo gap")
+;;
+
+let test_poll_cursor_preserves_retry_and_skips_the_completed_tail () =
+  with_temp_db @@ fun path ->
+  create_fixture path;
+  let db = Sqlite3.db_open path in
+  let add rowid text =
+    insert_attributed_row db ~rowid ~blob:(encode_attributed_body text)
+      ~date:1_000_000_000L ~chat_id:1 ~handle_id:1 ()
+  in
+  add 14 "first";
+  add 15 "retry";
+  for id = 16 to 220 do add id "\xef\xbf\xbc" done;
+  if not (Sqlite3.db_close db) then fail "fixture db did not close";
+  let read after_rowid =
+    match Db.read_new_batch ~db_path:path ~after_rowid with
+    | Ok batch -> batch
+    | Error e -> fail (Db.error_to_string e)
+  in
+  let writes = ref [] in
+  let persist id = writes := id :: !writes; Ok () in
+  let process cursor handle persist =
+    Db.process_batch ~cursor ~handle ~persist (read cursor)
+  in
+  let handle (row : Db.inbound_row) =
+    if row.rowid = 15 then Error "later" else Ok ()
+  in
+  let result = pair int (option string) in
+  check result "retry blocks the scan position" (14, Some "later") (process 12 handle persist);
+  check (list int) "only committed the first row" [ 14 ] !writes;
+  let retry (row : Db.inbound_row) =
+    check int "the second row is redelivered" 15 row.rowid;
+    Ok ()
+  in
+  check result "failed persistence leaves the row owed" (14, Some "cursor write failed: disk")
+    (process 14 retry (fun _ -> Error "disk"));
+  check result "success commits the row then its skipped suffix" (114, None)
+    (process 14 retry persist);
+  check result "an attachment-only scan advances once" (220, None)
+    (process 114 (fun _ -> fail "unexpected delivery") persist);
+  check result "an idle poll leaves the cursor alone" (220, None)
+    (process 220 (fun _ -> fail "unexpected delivery") persist);
+  check (list int) "successful writes in scan order" [ 14; 15; 114; 220 ] (List.rev !writes)
 ;;
 
 let test_self_chat_resolution () =
@@ -595,6 +658,8 @@ let () =
             test_cursor_excludes_what_was_delivered
         ; test_case "poll scans past over 100 attachment-only rows" `Quick
             test_poll_scans_past_over_100_attachment_only_rows
+        ; test_case "poll commits a skipped tail only after delivery" `Quick
+            test_poll_cursor_preserves_retry_and_skips_the_completed_tail
         ; test_case "self-chat resolution" `Quick test_self_chat_resolution
         ] )
     ; ( "applescript"

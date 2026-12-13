@@ -57,6 +57,26 @@ val check_access : db_path:string -> (unit, error) result
     connection. Separated so [status_json] can report the Full Disk Access
     verdict on every call without running a query. *)
 
+type poll_batch = private
+  { rows : inbound_row list
+  ; scanned_through : int
+      (** Last examined row, including skipped bodies. Only safe to commit
+          once every preceding row in [rows] reached a terminal outcome. *)
+  }
+
+val read_new_batch : db_path:string -> after_rowid:int -> (poll_batch, error) result
+(** The rows from [read_new] and the end of the scan, even for an empty page. *)
+
+val process_batch :
+  cursor:int ->
+  handle:(inbound_row -> (unit, string) result) ->
+  persist:(int -> (unit, string) result) ->
+  poll_batch ->
+  int * string option
+(** Advance the saved cursor in message order. Stop at the first failed
+    delivery or write and return the last saved position with its reason.
+    Only a completed batch can advance past its skipped suffix. *)
+
 val read_new : db_path:string -> after_rowid:int -> (inbound_row list, error) result
 (** Inbound messages with [ROWID > after_rowid], oldest first, at most 100 per
     batch. Reads [message.text] or decodes [message.attributedBody] when [text]

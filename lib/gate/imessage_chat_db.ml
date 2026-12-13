@@ -100,8 +100,8 @@ let normalize_message_text raw =
 
 (* NeXT/Apple typedstream compact integer length following [0x84 0x01 0x2b]:
    - 0x00..0x7f : 1-byte unsigned length
-   - 0x81       : 2-byte little-endian unsigned length (128..65535)
-   - 0x82       : 4-byte little-endian signed positive length *)
+   - 0x81       : 2-byte little-endian length (normally 128..32767)
+   - 0x82       : 4-byte little-endian positive length (normally 32768+) *)
 let decode_typedstream_length blob pos =
   let total = String.length blob in
   if pos >= total then None
@@ -137,26 +137,23 @@ let extract_attributed_body_text blob =
     | None -> None
     | Some ns_pos ->
       let prefix_len = String.length nsstring_value_prefix in
-      let rec scan_prefix from =
-        match find_sub ~haystack:blob ~needle:nsstring_value_prefix ~from with
-        | None -> None
-        | Some prefix_pos ->
-          let len_pos = prefix_pos + prefix_len in
-          (match decode_typedstream_length blob len_pos with
+      let from = ns_pos + String.length nsstring_marker in
+      (* Only the first NSString can supply the body. Later strings may be
+         dictionary keys, even when the primary frame is malformed. *)
+      (match find_sub ~haystack:blob ~needle:nsstring_value_prefix ~from with
+       | None -> None
+       | Some prefix_pos ->
+         if Option.exists (fun pos -> pos < prefix_pos)
+              (String.index_from_opt blob from typedstream_end)
+         then None
+         else
+           match decode_typedstream_length blob (prefix_pos + prefix_len) with
            | Some (payload_len, payload_start)
              when payload_len >= 0
                   && payload_len <= total - payload_start - 1
                   && Char.equal blob.[payload_start + payload_len] typedstream_end ->
-             let raw = String.sub blob payload_start payload_len in
-             (* Once the primary NSString payload is validly framed UTF-8, do
-                not keep scanning on empty/U+FFFC-only bodies: later NSString
-                frames in the same archive hold NSDictionary attribute keys
-                such as "__kIMMessagePartAttributeName". *)
-             if String.is_valid_utf_8 raw then normalize_message_text raw
-             else scan_prefix (prefix_pos + 1)
-           | Some _ | None -> scan_prefix (prefix_pos + 1))
-      in
-      scan_prefix (ns_pos + String.length nsstring_marker)
+             normalize_message_text (String.sub blob payload_start payload_len)
+           | Some _ | None -> None)
 ;;
 
 let poll_batch_limit = 100
@@ -189,7 +186,7 @@ WHERE m.ROWID > ?
   )
   AND m.service = 'iMessage'
 ORDER BY m.ROWID ASC
-LIMIT 100
+LIMIT ?
 |sql}
 ;;
 
@@ -381,28 +378,56 @@ let read_batch db ~after_rowid =
     in
     if not (Sqlite3.Rc.is_success rc) then
       Error (Query_failed ("bind cursor: " ^ Sqlite3.Rc.to_string rc))
-    else fold_rows stmt ~decode:decode_raw_row)
+    else
+      let limit = Sqlite3.bind stmt 2 (Sqlite3.Data.INT (Int64.of_int poll_batch_limit)) in
+      if not (Sqlite3.Rc.is_success limit) then
+        Error (Query_failed ("bind limit: " ^ Sqlite3.Rc.to_string limit))
+      else fold_rows stmt ~decode:decode_raw_row)
 ;;
 
-let read_new ~db_path ~after_rowid =
+type poll_batch =
+  { rows : inbound_row list
+  ; scanned_through : int
+  }
+
+let read_new_batch ~db_path ~after_rowid =
   with_db ~db_path (fun db ->
     let rec scan cur =
       match read_batch db ~after_rowid:cur with
       | Error _ as err -> err
       | Ok raw_rows ->
-        let decoded = List.filter_map inbound_row_of_raw raw_rows in
-        (match decoded with
-         | _ :: _ -> Ok decoded
-         | [] ->
-           if List.length raw_rows < poll_batch_limit then Ok []
-           else
-             let max_rowid =
-               List.fold_left (fun acc (r : raw_row) -> max acc r.raw_rowid) cur
-                 raw_rows
-             in
-             if max_rowid > cur then scan max_rowid else Ok [])
+        let rows = List.filter_map inbound_row_of_raw raw_rows in
+        let scanned_through =
+          List.fold_left (fun acc r -> max acc r.raw_rowid) cur raw_rows
+        in
+        if List.is_empty rows && List.length raw_rows = poll_batch_limit && scanned_through > cur
+        then scan scanned_through
+        else Ok { rows; scanned_through }
     in
     scan after_rowid)
+;;
+
+let read_new ~db_path ~after_rowid =
+  Result.map (fun batch -> batch.rows) (read_new_batch ~db_path ~after_rowid)
+;;
+
+(* A trailing run of skipped bodies can advance the cursor only after all
+   earlier messages have been handled and their positions persisted. *)
+let process_batch ~cursor ~handle ~persist (batch : poll_batch) =
+  let rec loop cursor = function
+    | [] ->
+      if batch.scanned_through > cursor then advance cursor batch.scanned_through []
+      else cursor, None
+    | (row : inbound_row) :: rest ->
+      (match handle row with
+       | Error reason -> cursor, Some reason
+       | Ok () -> advance cursor row.rowid rest)
+  and advance cursor next rest =
+    match persist next with
+    | Error detail -> cursor, Some ("cursor write failed: " ^ detail)
+    | Ok () -> loop next rest
+  in
+  loop cursor batch.rows
 ;;
 
 let resolve_self_chat_guid ~db_path =

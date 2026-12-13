@@ -239,6 +239,14 @@ checks ([pr-type-check.yml](../../.github/workflows/pr-type-check.yml)).
 (`check:unreached`), and runs the tests that import a changed `dashboard/` file;
 it is not required.
 
+If a variant changes a modeled decision, locate its [Rocq suite](../../proofs/suites.tsv)
+and trace its extracted module into the product. Check any updated constructors,
+theorems and OCaml matches together. The optional [Rocq workflow](../../.github/workflows/rocq-proofs.yml)
+runs on changes to proofs, extractions, verifier tests or the workflow. A change
+to a caller alone may leave those inputs unchanged. Test the actual caller too.
+Use the [report guide](ROCQ-VERIFICATION.md) to distinguish the verified inputs
+from the reviewed PR head and the deployed program.
+
 [pr-check.yml](../../.github/workflows/pr-check.yml) provides explicit source,
 configuration and credential checks.
 An optional exact-source native TUI dispatch also has a `workspace-files`

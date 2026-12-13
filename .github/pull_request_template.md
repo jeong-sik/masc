@@ -53,10 +53,10 @@ stages: []
 ## Variant addition checklist
 
 <!-- Complete this section if you added, removed, or renamed any OCaml variant,
-     TypeScript union member, TLA+ domain literal, or JSON schema enum value.
+     TypeScript union member, Rocq constructor, or JSON schema enum value.
      Leave unchecked boxes with a brief justification comment if not applicable. -->
 
 - [ ] **OCaml** — variant added/removed in `.ml`/`.mli` and exhaustive `match` updated (no silent `_` wildcard without justification comment)
 - [ ] **TypeScript** — corresponding union type in `dashboard/src/types/core.ts` updated (e.g. `TrustDisposition`, `StopCauseSource`, etc.)
-- [ ] **TLA+ spec** — matching domain literal or `DOMAIN` set in the relevant `.tla` file updated
+- [ ] **Rocq** — reviewed the corresponding suite in `proofs/suites.tsv`, its extracted `*_laws` files and the product calls. Record the verification result or explain why the variant is outside a modeled decision.
 - [ ] **Event / JSON schema** — event type string, JSON schema enum, or `canonical_keeper_toml_key_names` updated if applicable

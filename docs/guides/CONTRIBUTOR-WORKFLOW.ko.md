@@ -212,6 +212,13 @@ diff와 증거가 준비되면 ready for review로 바꿉니다. PR을 열거나
 대시보드 type-check, 미도달 모듈 검사(`check:unreached`), 바뀐 `dashboard/` 파일을 가져다 쓰는
 vitest(`vitest related`)를 돌립니다. 이 작업은 필수 검사가 아닙니다.
 
+상태나 사건의 종류가 바뀌면 [Rocq 목록](../../proofs/suites.tsv)에서 관련 결정을 찾고
+추출한 모듈이 제품에서 어디에 쓰이는지 확인하세요. 바뀐 생성자와 정리, OCaml의 분기
+처리를 함께 검토합니다. 증명, 추출 파일, 검증기 시험이나 워크플로가 바뀌면 선택 검사인
+[Rocq 워크플로](../../.github/workflows/rocq-proofs.yml)가 실행됩니다. 호출부만 바뀌면
+검증 입력은 그대로일 수 있으므로 실제 호출부도 시험하세요. [결과 확인 안내](ROCQ-VERIFICATION.md)에
+따라 검증한 입력과 리뷰한 PR 커밋, 배포한 프로그램을 구분해 기록합니다.
+
 [pr-check.yml](../../.github/workflows/pr-check.yml)은 소스·설정 문법과 credential 검사를
 명시적 요청으로 실행합니다. 선택한 정확한 소스의 native TUI 검사에는 같은 소스의
 서버·TUI와 파일 읽기 검사를 함께 만드는 `workspace-files` 시나리오도 있습니다.

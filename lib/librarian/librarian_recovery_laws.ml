@@ -268,3 +268,41 @@ module Opening =
           | None -> Rejected)
     else Mismatch
  end
+
+module Sampling =
+ struct
+  type leaf =
+  | Gone
+  | Appeared
+  | Obstructed
+
+  type ('a, 'e) observation =
+  | Found of 'a
+  | Empty
+  | Changed
+  | Fault of 'e
+
+  (** val miss : leaf -> bool -> 'a2 -> ('a1, 'a2) observation **)
+
+  let miss entry reachable reason =
+    match entry with
+    | Gone -> if reachable then Empty else Fault reason
+    | Appeared -> Changed
+    | Obstructed -> Fault reason
+
+  (** val poll :
+      (int -> ('a1, 'a2) observation) -> int -> ('a1, 'a2) observation **)
+
+  let poll take =
+    let rec poll0 fuel =
+      match take fuel with
+      | Found bytes -> Found bytes
+      | Empty -> Empty
+      | Changed ->
+        ((fun z s n -> if n = 0 then z () else s (n - 1))
+           (fun _ -> Changed)
+           (fun remaining -> poll0 remaining)
+           fuel)
+      | Fault reason -> Fault reason
+    in poll0
+ end

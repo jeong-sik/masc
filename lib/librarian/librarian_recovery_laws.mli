@@ -132,3 +132,21 @@ module Opening :
     ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 -> (unit -> 'a2 option) -> 'a2
     inspection
  end
+
+module Sampling :
+ sig
+  type leaf =
+  | Gone
+  | Appeared
+  | Obstructed
+
+  type ('a, 'e) observation =
+  | Found of 'a
+  | Empty
+  | Changed
+  | Fault of 'e
+
+  val miss : leaf -> bool -> 'a2 -> ('a1, 'a2) observation
+
+  val poll : (int -> ('a1, 'a2) observation) -> int -> ('a1, 'a2) observation
+ end

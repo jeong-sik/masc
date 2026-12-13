@@ -1397,7 +1397,7 @@ async def air_loop(air: AirEngine):
             raise
         except Exception as exc:
             LOG.warning("Air tick error (%s): %s", type(exc).__name__, exc)
-        await asyncio.sleep(0.5)
+        await asyncio.sleep(0.2)
 
 
 async def signal_loop(store: RadioStore, workspace: Path | None, port: int | None, installation: str):
@@ -1454,6 +1454,10 @@ async def serve(args):
         if args.music_dir:
             await search.scan_local_music_async()
 
+        bgm_dirs = tuple(
+            d for d in (((args.data_dir / "intervals") if args.data_dir else None), args.music_dir)
+            if d is not None
+        )
         voice = VoiceSynthesizer(
             store.audio_dir,
             voices_path=config.voices_path,
@@ -1464,6 +1468,7 @@ async def serve(args):
             runtime_tts=args.runtime_tts,
             base_path=args.base_path,
             masc_port=args.masc_port,
+            bgm_dirs=bgm_dirs,
         )
         allowed_roots = tuple(r for r in (args.music_dir, args.media_dir) if r is not None)
         hub = BroadcastHub(

@@ -561,7 +561,8 @@ class AirEngine:
                         coalesce_key=f"idle:{ch.id}:{active_host}",
                         now=now,
                     )
-            if not has_open_panel and now - idle_start >= st.idle_spot_delay_seconds:
+            on_schedule = (not ch.shows) or (ch.current_show(now, tz)[0] is not None)
+            if on_schedule and not has_open_panel and now - idle_start >= st.idle_spot_delay_seconds:
                 streak = self._spot_streak.get(ch.id, 0)
                 spots_ready = (
                     bool(self.config.spots)
@@ -660,9 +661,19 @@ class AirEngine:
             choices = [s for s in spots if s.id not in recent[-window:]] or spots
             spot = secrets.choice(choices)
             st = self.config.station
-            audio_file, dur = await self.voice.synthesize(
-                "station", spot.words, key=f"spot:{spot.id}", language=st.language
-            )
+            if callable(getattr(type(self.voice), "synthesize_spot", None)):
+                audio_file, dur = await self.voice.synthesize_spot(
+                    spot.voice,
+                    spot.words,
+                    key=f"spot:{spot.id}",
+                    language=st.language,
+                    kind=spot.kind,
+                    mood=spot.mood,
+                )
+            else:
+                audio_file, dur = await self.voice.synthesize(
+                    "station", spot.words, key=f"spot:{spot.id}", language=st.language
+                )
             if audio_file is None:
                 self._spot_backoff_until[channel_id] = time.time() + 60.0
                 return
@@ -1222,11 +1233,15 @@ class AirEngine:
         cur = self.store.current_segment(ch.id)
         queued = self.store.queued_segments(ch.id, limit=5)
 
+        has_schedule = bool(ch.shows)
+        on_schedule = (show is not None) if has_schedule else True
+        next_show = None if show is not None else ch.next_show(ts, tz, st.credits)
+
         if mode != PlaybackMode.LIVE or not ch.enabled:
             state = "off"
             playing = None
         elif cur is None:
-            state = "waiting"
+            state = "off_schedule" if (has_schedule and not on_schedule) else "waiting"
             playing = None
         else:
             state = "live"
@@ -1251,6 +1266,24 @@ class AirEngine:
                 "track": public_track(cur.get("track")),
             }
 
+        if show is not None:
+            show_payload = {
+                **show.to_public(slot_start, slot_end, st.credits),
+                **(
+                    {"credit": st.participant_credit(eff_host)}
+                    if eff_host != show.host else {}
+                ),
+            }
+        elif has_schedule:
+            show_payload = None
+        elif eff_host or ch.default_host:
+            show_payload = {
+                "start": slot_start, "end": slot_end, "title": ch.name,
+                "credit": st.participant_credit(eff_host or ch.active_host(ts, tz)),
+            }
+        else:
+            show_payload = None
+
         return {
             "channel": {
                 "id": ch.id,
@@ -1259,23 +1292,14 @@ class AirEngine:
                 "description": ch.description,
                 "enabled": ch.enabled,
                 "dynamic": ch.dynamic,
+                "schedule_mode": ch.schedule_mode(),
+                "on_schedule": on_schedule,
             },
             "state": state,
             "mode": mode.value,
             "now": ts,
-            "show": (
-                {
-                    **show.to_public(slot_start, slot_end, st.credits),
-                    **(
-                        {"credit": st.participant_credit(eff_host)}
-                        if eff_host != show.host else {}
-                    ),
-                }
-                if show else {
-                    "start": slot_start, "end": slot_end, "title": ch.name,
-                    "credit": st.participant_credit(eff_host),
-                }
-            ),
+            "show": show_payload,
+            "next_show": next_show,
             "playing": playing,
             "up_next": [
                 {

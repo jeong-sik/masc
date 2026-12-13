@@ -20,6 +20,8 @@
   let activeSegId = null;
   let activeKind = null;
   let activeSource = null;
+  let hadLiveSegment = false;
+  let onTrackEndedCb = null;
   let activeStageVideoId = null;
   let activeStageYtId = null;
   let vaultVideoMuteOverride = false;
@@ -100,6 +102,24 @@
     if (s.startsWith("spotify:track:")) {
       const id = s.slice("spotify:track:".length);
       return SPOTIFY_ID_RE.test(id) ? id : null;
+    }
+    return null;
+  }
+
+  function detectSpeechOnset(decoded) {
+    if (!decoded || typeof decoded.getChannelData !== "function"
+        || !Number.isFinite(decoded.sampleRate) || decoded.sampleRate <= 0) {
+      return null;
+    }
+    const samples = decoded.getChannelData(0);
+    if (!samples || !samples.length) return null;
+    const sr = decoded.sampleRate;
+    const limit = Math.min(samples.length, Math.floor(sr * 4.5));
+    const step = Math.max(1, Math.floor(sr * 0.005));
+    for (let i = 0; i < limit; i += step) {
+      if (Math.abs(samples[i]) >= 0.008) {
+        return Math.max(0, (i / sr) - 0.08);
+      }
     }
     return null;
   }
@@ -266,6 +286,7 @@
     activeSegId = null;
     activeKind = null;
     activeSource = null;
+    hadLiveSegment = false;
     activeStageYtId = null;
     lastSyncOnAir = null;
     ytRetrySegId = null;
@@ -403,6 +424,10 @@
                 hearBtn.hidden = false;
               } else if (hearBtn) {
                 hearBtn.hidden = true;
+              }
+            } else if (ev.data === YT.PlayerState.ENDED && tuned && activeSource === "youtube") {
+              if (typeof onTrackEndedCb === "function") {
+                try { onTrackEndedCb(); } catch (_) {}
               }
             }
           },
@@ -804,7 +829,7 @@
     }
   }
 
-  async function playVoice(url, offsetSec, mySeq) {
+  async function playVoice(url, offsetSec, mySeq, isTransition) {
     if (!VOICE_PATH_RE.test(url) && !MEDIA_PATH_RE.test(url)) return;
     stopTrackDecks();
     stopVoice();
@@ -834,13 +859,6 @@
     const decoded = await decodeAudioCompat(ctx, buf);
     if (mySeq !== seq || !tuned) return;
 
-    if (ctx.state !== "running" && typeof ctx.resume === "function") {
-      await Promise.race([
-        ctx.resume().catch(() => {}),
-        new Promise((resolve) => window.setTimeout(resolve, 1200)),
-      ]);
-    }
-    if (mySeq !== seq || !tuned) return;
     if (ctx.state !== "running") {
       if (hearBtn) hearBtn.hidden = false;
       if (mySeq === seq) {
@@ -848,22 +866,56 @@
         activeKind = null;
         activeSource = null;
       }
+      if (typeof ctx.resume === "function") {
+        ctx.resume().then(() => {
+          if (mySeq === seq && tuned && ctx.state === "running" && lastSyncOnAir && lastSyncOnAir.state === "live") {
+            if (hearBtn) hearBtn.hidden = true;
+            const drift = ((performance.now() - lastSyncAt) / 1000) + lastSyncExtraDrift;
+            window.RadioPlayer.sync(lastSyncOnAir, drift, { force: true });
+          }
+        }, () => {});
+      }
       return;
     }
 
     const fetchDrift = (performance.now() - t0) / 1000;
-    const startOffset = Math.max(0, (offsetSec || 0) + fetchDrift);
+    const liveOffset = Math.max(0, (offsetSec || 0) + fetchDrift);
+    let startOffset = liveOffset;
+    let catchupRate = 1.0;
+    let catchupSec = 0;
+    const onset = detectSpeechOnset(decoded);
+    const maxCatchup = isTransition ? 4.0 : 2.5;
+    if (onset !== null && liveOffset > onset && (liveOffset - onset) <= maxCatchup) {
+      const lag = liveOffset - onset;
+      const remainingDur = Math.max(0, decoded.duration - onset);
+      if (remainingDur > lag + 1.0) {
+        startOffset = onset;
+        const span = Math.max(4, remainingDur - 0.8);
+        catchupRate = 1 + Math.min(0.06, Math.max(0.03, lag / (span * 0.75)));
+        catchupSec = lag / (catchupRate - 1);
+      }
+    }
     if (startOffset >= decoded.duration - 0.1) {
       return;
     }
     const src = ctx.createBufferSource();
     src.buffer = decoded;
+    const at = Number.isFinite(ctx.currentTime) ? ctx.currentTime : 0;
+    if (catchupRate > 1.0 && src.playbackRate && typeof src.playbackRate.setValueAtTime === "function") {
+      src.playbackRate.setValueAtTime(catchupRate, at);
+      src.playbackRate.setValueAtTime(1.0, at + catchupSec);
+    }
     src.connect(gainNode);
     src.onended = () => {
-      if (voiceSource === src) voiceSource = null;
+      if (voiceSource === src) {
+        voiceSource = null;
+        if (tuned && mySeq === seq && typeof onTrackEndedCb === "function") {
+          try { onTrackEndedCb(); } catch (_) {}
+        }
+      }
     };
     voiceSource = src;
-    src.start(0, startOffset);
+    src.start(at, startOffset);
   }
 
   function playDirectAudio(url, offsetSec, mySeq) {
@@ -907,6 +959,9 @@
     };
     directAudio.onended = () => {
       directAudioPlaying = false;
+      if (tuned && mySeq === seq && typeof onTrackEndedCb === "function") {
+        try { onTrackEndedCb(); } catch (_) {}
+      }
     };
     directAudio.onerror = () => {
       directAudioPlaying = false;
@@ -1098,6 +1153,9 @@
     isTuned() {
       return tuned;
     },
+    setOnTrackEnded(fn) {
+      onTrackEndedCb = typeof fn === "function" ? fn : null;
+    },
     setCapabilities(caps) {
       if (caps && typeof caps === "object") {
         capabilities = {
@@ -1271,7 +1329,9 @@
           activeKind = "stage_audio";
           activeSource = "vault";
           startMeterLoop();
-          playVoice(stageAudioUrl, (Number(stage.elapsed) || 0) + lastSyncExtraDrift, mySeq).catch(() => {
+          const isTransition = hadLiveSegment;
+          hadLiveSegment = true;
+          playVoice(stageAudioUrl, (Number(stage.elapsed) || 0) + lastSyncExtraDrift, mySeq, isTransition).catch(() => {
             if (mySeq === seq) {
               activeSegId = null;
               activeKind = null;
@@ -1346,9 +1406,11 @@
         }
       };
 
+      const isTransition = hadLiveSegment;
+      hadLiveSegment = true;
       if (segHasVoice) {
         activeSource = "voice";
-        playVoice(seg.audio_url, offset, mySeq).catch(clearOnError);
+        playVoice(seg.audio_url, offset, mySeq, isTransition).catch(clearOnError);
       } else if (directUrl) {
         activeSource = tr.source || "local";
         playDirectAudio(directUrl, offset, mySeq);

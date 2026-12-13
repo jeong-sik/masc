@@ -653,6 +653,367 @@ runAppTest().then(() => console.log("APP_JS_OK")).catch((e) => { console.error(e
         )
         self.assertIn("APP_JS_OK", proc2.stdout)
 
+    def test_voice_onset_catchup_track_ended_and_off_schedule_ui(self):
+        node = shutil.which("node")
+        if node is None:
+            self.skipTest("node is not installed")
+
+        player_harness = r"""
+const fs = require("fs");
+const vm = require("vm");
+const assert = require("assert");
+
+async function run() {
+  const els = new Map();
+  const makeEl = (id, hidden = false) => {
+    const el = {
+      id,
+      hidden,
+      textContent: "",
+      width: 240,
+      height: 20,
+      children: [],
+      classList: { toggle() {}, remove() {}, add() {} },
+      getContext: () => ({ clearRect() {}, fillRect() {}, fillStyle: "" }),
+      appendChild(c) { this.children.push(c); els.set(c.id, c); return c; },
+    };
+    els.set(id, el);
+    return el;
+  };
+  ["vu-meter", "vu-mode", "vu-db", "yt-stage", "yt-player", "tune"].forEach((id) => makeEl(id, false));
+  makeEl("hear", true);
+
+  // Build synthetic PCM buffer: 1.0s silence followed by speech at 1.0s..16.0s (sampleRate 1000Hz)
+  const sr = 1000;
+  const pcm = new Float32Array(16 * sr);
+  for (let i = sr; i < pcm.length; i += 1) pcm[i] = 0.2;
+  const fakeDecoded = {
+    duration: 16.0,
+    sampleRate: sr,
+    getChannelData: () => pcm,
+  };
+
+  let audioState = "suspended";
+  let resolveResume = null;
+  let resumeCalls = 0;
+  const started = [];
+  const ytInstances = [];
+
+  class FakeAudioContext {
+    get state() { return audioState; }
+    get currentTime() { return 10.0; }
+    createGain() { return { gain: { value: 1, setValueAtTime() {} }, connect() {} }; }
+    createAnalyser() { return { fftSize: 256, smoothingTimeConstant: 0.65, connect() {}, getByteTimeDomainData() {} }; }
+    createBufferSource() {
+      const rateEvents = [];
+      const src = {
+        buffer: null,
+        playbackRate: { setValueAtTime(val, t) { rateEvents.push({ val, t }); } },
+        onended: null,
+        connect() {},
+        start(when, offset) { started.push({ when, offset, rateEvents, src }); },
+        stop() {},
+        disconnect() {},
+      };
+      return src;
+    }
+    decodeAudioData(buf, ok) { ok(fakeDecoded); }
+    resume() {
+      resumeCalls += 1;
+      return new Promise((resolve) => {
+        if (audioState === "running") { resolve(); return; }
+        resolveResume = () => { audioState = "running"; resolve(); };
+      });
+    }
+  }
+
+  class FakeYTPlayer {
+    constructor(target, opts) {
+      this.opts = opts;
+      ytInstances.push(this);
+    }
+    loadVideoById(arg) { this.lastLoad = arg; }
+    setVolume() {}
+    mute() {}
+    unMute() {}
+    isMuted() { return false; }
+    playVideo() {}
+    stopVideo() {}
+    destroy() {}
+  }
+
+  const ctx = {
+    window: null,
+    document: {
+      getElementById: (id) => els.get(id) || null,
+      createElement: (tag) => ({ id: "", tagName: tag, src: "", async: false }),
+      head: { appendChild() {} },
+    },
+    performance: { now: () => 1000 },
+    AbortController,
+    Uint8Array,
+    Float32Array,
+    Math,
+    Number,
+    Promise,
+    Error,
+    fetch: async () => ({ ok: true, status: 200, arrayBuffer: async () => new ArrayBuffer(16) }),
+    AudioContext: FakeAudioContext,
+    YT: { Player: FakeYTPlayer, PlayerState: { PLAYING: 1, ENDED: 0 } },
+    setTimeout: () => 1,
+    clearTimeout: () => {},
+    requestAnimationFrame: () => 0,
+    addEventListener() {},
+    location: { origin: "https://radio.example.org" },
+  };
+  ctx.window = ctx;
+  vm.runInNewContext(fs.readFileSync(process.argv[1], "utf8"), ctx);
+
+  const P = ctx.window.RadioPlayer;
+  let endedCount = 0;
+  P.setOnTrackEnded(() => { endedCount += 1; });
+  P.toggleTune();
+
+  // 1) Suspended AudioContext: #hear starts hidden=true, must unhide immediately without hanging,
+  //    then auto-resync + play when resume() resolves on its own.
+  P.sync({
+    state: "live",
+    playing: { id: "seg-v0", kind: "voice", elapsed: 0.4, audio_url: "/voice/voice_resume01.mp3" },
+  }, 0);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.strictEqual(started.length, 0);
+  assert.strictEqual(els.get("hear").hidden, false, "#hear must unhide when suspended");
+  resolveResume();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.strictEqual(started.length, 1, "auto-resync must play voice once AudioContext resumes");
+  assert.strictEqual(els.get("hear").hidden, true, "#hear must hide again on auto-resume");
+
+  // 2) YouTube track -> ENDED fires onTrackEndedCb
+  P.sync({
+    state: "live",
+    playing: { id: "seg-t1", kind: "track", elapsed: 195, track: { video: "dQw4w9WgXcQ" } },
+  }, 0);
+  await new Promise((r) => setTimeout(r, 10));
+  ytInstances[0].opts.events.onReady();
+  await new Promise((r) => setTimeout(r, 10));
+  ytInstances[0].opts.events.onStateChange({ data: 0 });
+  assert.strictEqual(endedCount, 1, "YT.PlayerState.ENDED must invoke onTrackEndedCb");
+
+  // 3) Song -> voice ment arriving 2.6s past start (1.68s past 0.92s onset):
+  //    must start at speech onset (0.92s) with gentle catch-up rate (1.03x-1.06x) -> 1.0x!
+  P.sync({
+    state: "live",
+    playing: { id: "seg-v2", kind: "voice", elapsed: 2.6, audio_url: "/voice/voice_onset002.mp3" },
+  }, 0);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.strictEqual(started.length, 2);
+  const s2 = started[1];
+  assert.ok(s2.offset >= 0.90 && s2.offset <= 0.95, `expected onset ~0.92s, got ${s2.offset}`);
+  assert.strictEqual(s2.when, 10.0);
+  assert.strictEqual(s2.rateEvents.length, 2);
+  assert.ok(s2.rateEvents[0].val >= 1.03 && s2.rateEvents[0].val <= 1.06);
+  assert.strictEqual(s2.rateEvents[1].val, 1.0);
+  assert.ok(s2.rateEvents[1].t > 10.0);
+
+  // Natural end of voice clip also triggers onTrackEndedCb
+  s2.src.onended();
+  assert.strictEqual(endedCount, 2, "natural voice end must invoke onTrackEndedCb");
+
+  // 4) Mid-ment late join (elapsed 7.5s, > 4s past onset) must NOT rewind to onset
+  P.sync({
+    state: "live",
+    playing: { id: "seg-v3", kind: "voice", elapsed: 7.5, audio_url: "/voice/voice_late0003.mp3" },
+  }, 0);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.strictEqual(started.length, 3);
+  assert.ok(started[2].offset >= 7.45, `late join must stay near 7.5s, got ${started[2].offset}`);
+  assert.strictEqual(started[2].rateEvents.length, 0);
+}
+
+run().then(() => console.log("ONSET_PLAYER_OK")).catch((e) => { console.error(e); process.exit(1); });
+"""
+        proc_p = subprocess.run(
+            [node, "-e", player_harness, str(RADIO_DIR / "site" / "player.js")],
+            check=True, capture_output=True, text=True, timeout=15,
+        )
+        self.assertIn("ONSET_PLAYER_OK", proc_p.stdout)
+
+        app_harness = r"""
+const fs = require("fs");
+const vm = require("vm");
+const assert = require("assert");
+
+async function run() {
+  const els = new Map();
+  const makeEl = (id) => {
+    const classes = new Set();
+    const el = {
+      id,
+      hidden: false,
+      disabled: false,
+      value: "",
+      textContent: "",
+      className: "",
+      href: "",
+      dataset: {},
+      style: {},
+      children: [],
+      classList: {
+        toggle(c, on) { if (on) classes.add(c); else classes.delete(c); },
+        remove(...cs) { cs.forEach((c) => classes.delete(c)); },
+        add(...cs) { cs.forEach((c) => classes.add(c)); },
+        contains(c) { return classes.has(c); },
+      },
+      setAttribute() {},
+      getAttribute() { return null; },
+      appendChild(c) { this.children.push(c); return c; },
+      addEventListener() {},
+    };
+    els.set(id, el);
+    return el;
+  };
+  [
+    "channels", "shows", "schedule-heading", "playlist", "more", "progress-fill", "time-elapsed", "time-total",
+    "live-pill", "live-state", "channel-freq", "show-title", "show-meta",
+    "rc-enjoy", "rc-music", "rc-talk", "ext-link", "np-text", "np-kind", "np-speaker", "np-title",
+    "up-next-wrap", "up-next", "station-name", "station-motto", "tune", "hear", "volume", "volume-pct",
+    "mute", "req-query", "req-track-id", "req-video", "discover-results", "request-form",
+    "request-submit", "req-feedback", "req-listener", "req-note",
+  ].forEach(makeEl);
+
+  const scheduledTimeouts = [];
+  let onTrackEnded = null;
+  let onAirCalls = 0;
+
+  const onAirResponses = [
+    // Poll 1: off-schedule channel
+    {
+      channel: { id: "cinema", name: "Cinema", frequency: "FM 98.5", schedule_mode: "scheduled", on_schedule: false },
+      state: "off_schedule",
+      show: null,
+      next_show: { start_hour: 16, end_hour: 18, title: "Cinema Scores" },
+      playing: null,
+      up_next: [],
+      reactions: {},
+    },
+    // Poll 2: live track nearing end (remaining 1.2s) -> tight handoverTimer at 1380ms
+    {
+      channel: { id: "main", name: "Main", frequency: "FM 91.9", schedule_mode: "scheduled", on_schedule: true },
+      state: "live",
+      show: { title: "Evening", start: 100, start_hour: 18, end_hour: 20 },
+      playing: { id: "seg-t1", kind: "track", title: "Song", duration: 180, elapsed: 178.8, remaining: 1.2 },
+      up_next: [{ id: "seg-v1", kind: "voice", speaker: "DJ", title: "DJ", duration: 12 }],
+      reactions: {},
+    },
+    // Poll 3: remaining 0.0 (awaiting server tick) -> tight 220ms retry timer
+    {
+      channel: { id: "main", name: "Main", frequency: "FM 91.9", schedule_mode: "scheduled", on_schedule: true },
+      state: "live",
+      show: { title: "Evening", start: 100, start_hour: 18, end_hour: 20 },
+      playing: { id: "seg-t1", kind: "track", title: "Song", duration: 180, elapsed: 180.0, remaining: 0.0 },
+      up_next: [{ id: "seg-v1", kind: "voice", speaker: "DJ", title: "DJ", duration: 12 }],
+      reactions: {},
+    },
+  ];
+
+  const ctx = {
+    window: null,
+    document: {
+      title: "",
+      getElementById: (id) => els.get(id) || makeEl(id),
+      querySelectorAll: () => [],
+      createElement: () => makeEl("_dyn_" + Math.random()),
+    },
+    location: { search: "?ch=cinema", href: "http://127.0.0.1:19425/?ch=cinema" },
+    history: { replaceState() {} },
+    URL,
+    URLSearchParams,
+    AbortController,
+    Date,
+    Math,
+    Number,
+    String,
+    Array,
+    Set,
+    JSON,
+    Promise,
+    Error,
+    encodeURIComponent,
+    setTimeout: (fn, ms) => { scheduledTimeouts.push({ fn, ms }); return scheduledTimeouts.length; },
+    clearTimeout: () => {},
+    setInterval: () => 1,
+    RadioPlayer: {
+      setOnTrackEnded: (fn) => { onTrackEnded = fn; },
+      sync: () => {},
+      stop: () => {},
+    },
+    fetch: (path) => {
+      if (path.startsWith("/station")) {
+        return Promise.resolve({
+          ok: true, status: 200,
+          json: async () => ({
+            station: { name: "Radio 24", motto: "" },
+            selected_channel: "cinema",
+            channels: [{
+              id: "cinema", name: "Cinema", frequency: "FM 98.5",
+              schedule_mode: "scheduled", on_schedule: false, state: "off_schedule",
+              show_title: null, show_hours: null,
+              next_show: { start_hour: 16, end_hour: 18, title: "Cinema Scores" },
+            }],
+            schedule: [{ start: 1, end: 2, start_hour: 16, end_hour: 18, title: "Cinema Scores", credit: "Sangsu" }],
+          }),
+        });
+      }
+      if (path.startsWith("/playlist")) {
+        return Promise.resolve({ ok: true, status: 200, json: async () => ({ items: [], next_before: null }) });
+      }
+      if (path.startsWith("/on-air")) {
+        const body = onAirResponses[Math.min(onAirCalls, onAirResponses.length - 1)];
+        onAirCalls += 1;
+        return Promise.resolve({ ok: true, status: 200, json: async () => body });
+      }
+      return Promise.resolve({ ok: true, status: 200, json: async () => ({}) });
+    },
+  };
+  ctx.window = ctx;
+  vm.runInNewContext(fs.readFileSync(process.argv[1], "utf8"), ctx);
+  await new Promise((r) => setTimeout(r, 20));
+
+  // Verify off_schedule UI rendering
+  assert.strictEqual(els.get("live-state").textContent, "OFF SCHEDULE");
+  assert.ok(els.get("live-pill").classList.contains("is-off-schedule"));
+  assert.strictEqual(els.get("schedule-heading").textContent, "Schedule · Cinema");
+  assert.ok(els.get("show-meta").textContent.includes("16:00-18:00"));
+  assert.ok(els.get("np-title").textContent.includes("Cinema Scores"));
+  const chBtn = els.get("channels").children[0];
+  assert.ok(chBtn.className.includes("is-off-schedule"));
+  assert.strictEqual(chBtn.children[3].textContent, "OFF HRS");
+  assert.ok(chBtn.children[2].children[1].textContent.includes("Next 16:00-18:00"));
+
+  // Trigger onTrackEnded -> fetches Poll 2 (remaining=1.2s) -> schedules handoverTimer at 1380ms
+  assert.strictEqual(typeof onTrackEnded, "function");
+  onTrackEnded();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.strictEqual(onAirCalls, 2);
+  const t1 = scheduledTimeouts[scheduledTimeouts.length - 1];
+  assert.strictEqual(t1.ms, 1380, `expected 1380ms handoverTimer, got ${t1.ms}`);
+
+  // Fire handoverTimer -> fetches Poll 3 (remaining=0.0s) -> schedules 220ms retry timer
+  t1.fn();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.strictEqual(onAirCalls, 3);
+  const t2 = scheduledTimeouts[scheduledTimeouts.length - 1];
+  assert.strictEqual(t2.ms, 220, `expected 220ms zero-remaining retry, got ${t2.ms}`);
+}
+
+run().then(() => console.log("OFF_SCHEDULE_APP_OK")).catch((e) => { console.error(e); process.exit(1); });
+"""
+        proc_a = subprocess.run(
+            [node, "-e", app_harness, str(RADIO_DIR / "site" / "app.js")],
+            check=True, capture_output=True, text=True, timeout=15,
+        )
+        self.assertIn("OFF_SCHEDULE_APP_OK", proc_a.stdout)
+
 
 @unittest.skipIf(TestClient is None, "aiohttp is not installed")
 class MultiChannelWebReceiverTests(unittest.IsolatedAsyncioTestCase):
@@ -913,6 +1274,141 @@ class MultiChannelWebReceiverTests(unittest.IsolatedAsyncioTestCase):
             rd = await self.client.get("/discover?q=")
             disc_statuses.append(rd.status)
         self.assertIn(429, disc_statuses)
+
+    async def test_off_schedule_channel_does_not_fabricate_active_show(self):
+        # Move clock to 19:00 KST (outside cinema's 16:00-18:00 schedule, inside main's 00:00-24:00).
+        self.now = datetime(2026, 12, 13, 19, 0, tzinfo=ZoneInfo("Asia/Seoul")).timestamp()
+
+        st_resp = await self.client.get("/station?ch=cinema")
+        self.assertEqual(st_resp.status, 200)
+        st_data = await st_resp.json()
+        by_id = {c["id"]: c for c in st_data["channels"]}
+        self.assertEqual(by_id["main"]["schedule_mode"], "scheduled")
+        self.assertTrue(by_id["main"]["on_schedule"])
+        self.assertEqual(by_id["main"]["show_title"], "Main All Day")
+        self.assertEqual(by_id["main"]["show_hours"], "00:00-24:00")
+        self.assertEqual(by_id["cinema"]["schedule_mode"], "scheduled")
+        self.assertFalse(by_id["cinema"]["on_schedule"])
+        self.assertEqual(by_id["cinema"]["state"], "off_schedule")
+        self.assertIsNone(by_id["cinema"]["show_title"])
+        self.assertIsNone(by_id["cinema"]["show_hours"])
+        self.assertIsNotNone(by_id["cinema"]["next_show"])
+        self.assertEqual(by_id["cinema"]["next_show"]["title"], "Cinema Scores")
+
+        on_resp = await self.client.get("/on-air?ch=cinema")
+        self.assertEqual(on_resp.status, 200)
+        on_data = await on_resp.json()
+        self.assertEqual(on_data["state"], "off_schedule")
+        self.assertIsNone(on_data["show"])
+        self.assertEqual(on_data["next_show"]["title"], "Cinema Scores")
+        self.assertFalse(on_data["channel"]["on_schedule"])
+
+        # Off-schedule channels must NOT fire idle spots onto an unscheduled hour.
+        await self.air.tick(self.now)
+        await self.air.tick(self.now + 60)
+        self.assertNotIn("cinema", self.air._spot_tasks)
+
+    async def test_commercial_spot_uses_expressive_voice_jingle_and_ducked_bgm(self):
+        import math
+        import struct
+        import urllib.request
+        from unittest.mock import patch
+        import wave
+        from models import load_spots
+        from voice import VoiceSynthesizer
+
+        spots_file = self.data_dir / "spots.json"
+        spots_file.write_text(json.dumps([
+            {
+                "id": "ad-midnight-mandu",
+                "title": "새벽 만두집 김서린창가",
+                "words": "야근 끝나고 막차 놓치셨다고요?! 배고픈 밤엔 만두가 먼저죠!",
+                "kind": "ad",
+                "mood": "funk",
+                "voice": "sangsu",
+            },
+            {
+                "id": "promo-cinema",
+                "title": "영화음악 예고",
+                "words": "오후 네 시에 만나요!",
+            },
+        ], ensure_ascii=False), encoding="utf-8")
+        os.chmod(spots_file, 0o600)
+        loaded = load_spots(spots_file)
+        self.assertEqual(len(loaded), 2)
+        self.assertEqual((loaded[0].kind, loaded[0].mood, loaded[0].voice), ("ad", "funk", "sangsu"))
+        self.assertEqual((loaded[1].kind, loaded[1].mood, loaded[1].voice), ("promo", "jazz", "station"))
+
+        ffmpeg = shutil.which("ffmpeg")
+        if not ffmpeg:
+            self.skipTest("ffmpeg is not installed")
+
+        # Prepare private voices.json + key file + synthetic BGM file in bgm_dir
+        voices_file = self.data_dir / "voices.json"
+        voices_file.write_text(json.dumps({
+            "station": "StationVoice12345",
+            "cm": "CmVoice9999999999",
+            "sangsu": "SangsuVoice777777",
+        }), encoding="utf-8")
+        os.chmod(voices_file, 0o600)
+        key_file = self.data_dir / "el.key"
+        key_file.write_text("test-secret-key", encoding="utf-8")
+        os.chmod(key_file, 0o600)
+
+        bgm_dir = self.root / "bgm"
+        bgm_dir.mkdir(mode=0o700)
+        wav_path = self.root / "sample.wav"
+        n = 24000 * 2
+        frames = b"".join(struct.pack("<h", int(10000 * math.sin(2 * math.pi * 330 * i / 24000))) for i in range(n))
+        with wave.open(str(wav_path), "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(24000)
+            wf.writeframes(frames)
+        sample_mp3_path = bgm_dir / "groove.mp3"
+        subprocess.run(
+            [ffmpeg, "-y", "-v", "error", "-i", str(wav_path), "-c:a", "libmp3lame", "-b:a", "128k", str(sample_mp3_path)],
+            check=True,
+        )
+        fake_tts_mp3 = sample_mp3_path.read_bytes()
+
+        captured_reqs = []
+
+        class FakeResp:
+            status = 200
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def read(self, n=-1): return fake_tts_mp3
+
+        def fake_urlopen(req, timeout=25.0):
+            captured_reqs.append((req.full_url, json.loads(req.data.decode("utf-8"))))
+            return FakeResp()
+
+        synth = VoiceSynthesizer(
+            self.store.audio_dir,
+            voices_path=voices_file,
+            elevenlabs_key_file=key_file,
+            ffmpeg=ffmpeg,
+            bgm_dirs=(bgm_dir,),
+        )
+        with patch.object(urllib.request, "urlopen", side_effect=fake_urlopen):
+            fname, dur = await synth.synthesize_spot(
+                "sangsu",
+                loaded[0].words,
+                key=f"spot:{loaded[0].id}",
+                language="ko",
+                kind=loaded[0].kind,
+                mood=loaded[0].mood,
+            )
+        self.assertIsNotNone(fname)
+        self.assertGreater(dur, 3.0)
+        self.assertTrue((self.store.audio_dir / fname).is_file())
+        self.assertEqual(len(captured_reqs), 1)
+        req_url, req_body = captured_reqs[0]
+        self.assertIn("SangsuVoice777777", req_url)
+        self.assertEqual(req_body["model_id"], "eleven_multilingual_v2")
+        self.assertLessEqual(req_body["voice_settings"]["stability"], 0.25)
+        self.assertGreaterEqual(req_body["voice_settings"]["style"], 0.85)
 
 
 if __name__ == "__main__":

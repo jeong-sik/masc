@@ -35,6 +35,37 @@ type directory = {
   updated_at : string option;
 }
 
+type slack_app_status_kind =
+  | Slack_app_shared
+  | Slack_app_keeper
+
+type slack_app_phase =
+  | Slack_app_not_configured
+  | Slack_app_verifying
+  | Slack_app_open
+  | Slack_app_closed
+  | Slack_app_rows_remain
+  | Slack_app_refused
+
+type slack_app_row = {
+  app_kind : slack_app_status_kind;
+  keeper_name : string option;
+  phase : slack_app_phase;
+  connected : bool;
+  gateway_state : gateway_state;
+  bot_user_id : string option;
+  workspace_id : string option;
+  error : string option;
+  remaining_channels : string list;
+  remaining_direct_messages : string list;
+}
+
+type slack_apps_status = {
+  apps : slack_app_row list;
+  stray_files : string list;
+  folder_error : string option;
+}
+
 type gateway = {
   state : gateway_state;
   bot_token_present : bool;
@@ -42,6 +73,7 @@ type gateway = {
   trigger_policy : string;
   last_ready_at : string option;
   directory : directory option;
+  slack_apps : slack_apps_status option;
 }
 
 type target_kind =
@@ -238,6 +270,45 @@ let directory_fields (directory : directory) =
   ; "directory_updated_at", `String (Option.value ~default:"" directory.updated_at)
   ]
 
+let slack_app_kind_label = function
+  | Slack_app_shared -> "shared"
+  | Slack_app_keeper -> "keeper"
+
+let slack_app_phase_label = function
+  | Slack_app_not_configured -> "not_configured"
+  | Slack_app_verifying -> "verifying"
+  | Slack_app_open -> "open"
+  | Slack_app_closed -> "closed"
+  | Slack_app_rows_remain -> "rows_remain"
+  | Slack_app_refused -> "refused"
+
+let opt_string_json = function
+  | None -> `Null
+  | Some value -> `String value
+
+let slack_app_row_json (row : slack_app_row) =
+  `Assoc
+    [ "kind", `String (slack_app_kind_label row.app_kind)
+    ; "keeper_name", opt_string_json row.keeper_name
+    ; "phase", `String (slack_app_phase_label row.phase)
+    ; "connected", `Bool row.connected
+    ; "gateway_state", `String (gateway_state_label row.gateway_state)
+    ; "bot_user_id", opt_string_json row.bot_user_id
+    ; "workspace_id", opt_string_json row.workspace_id
+    ; "error", opt_string_json row.error
+    ; "remaining_channels", strings row.remaining_channels
+    ; "remaining_direct_messages", strings row.remaining_direct_messages
+    ]
+
+let slack_apps_fields (status : slack_apps_status) =
+  [ ( "slack_apps"
+    , `Assoc
+        [ "apps", `List (List.map slack_app_row_json status.apps)
+        ; "stray_files", strings status.stray_files
+        ; "folder_error", opt_string_json status.folder_error
+        ] )
+  ]
+
 let gateway_fields (gateway : gateway) =
   [ "gateway_state", `String (gateway_state_label gateway.state)
   ; "bot_token_present", `Bool gateway.bot_token_present
@@ -251,6 +322,9 @@ let gateway_fields (gateway : gateway) =
   @ (match gateway.directory with
      | None -> []
      | Some directory -> directory_fields directory)
+  @ (match gateway.slack_apps with
+     | None -> []
+     | Some slack_apps -> slack_apps_fields slack_apps)
 
 (* The status projection is flat: a client reads [target_kind] and
    [target_id] without opening the file's nested [target]. [trigger] is [null]

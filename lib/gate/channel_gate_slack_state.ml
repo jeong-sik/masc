@@ -163,6 +163,7 @@ type status = {
   gateway_state : Slack_gateway_state.connection_state;
   trigger_policy : Slack_gateway_state.trigger_policy;
   available : bool;
+  connected : bool;
   error : string;
   binding_store_path : string;
   audit_path : string;
@@ -175,17 +176,132 @@ type status = {
   app_token_present : bool;
   updated_at : string;
   last_ready : ready_info option;
+  slack_apps : Channel_gate_connector.slack_apps_status;
 }
 
+let shared_app_row ~app ~shared_opened ~bot_present ~credential_error
+    ~startup_error : Channel_gate_connector.slack_app_row =
+  let connected = gateway_connected app.Slack_apps.connection in
+  let phase, error =
+    match startup_error with
+    | Some message -> Channel_gate_connector.Slack_app_closed, Some message
+    | None -> (
+      match credential_error with
+      | Some (Connector_unavailable _ as err) ->
+        Channel_gate_connector.Slack_app_not_configured,
+        Some (credential_error_message err)
+      | Some (Missing_app_token as err) when not bot_present ->
+        Channel_gate_connector.Slack_app_not_configured,
+        Some (credential_error_message err)
+      | Some ((Missing_app_token | Missing_bot_token) as err) ->
+        Channel_gate_connector.Slack_app_refused,
+        Some (credential_error_message err)
+      | None -> (
+        match app.Slack_apps.connection with
+        | Slack_gateway_state.Failed reason ->
+          Channel_gate_connector.Slack_app_closed,
+          Some (Slack_app.close_reason_to_string reason)
+        | Slack_gateway_state.Connected ->
+          Channel_gate_connector.Slack_app_open, None
+        | Slack_gateway_state.Awaiting_hello
+        | Slack_gateway_state.Reconnect_pending _ when shared_opened ->
+          Channel_gate_connector.Slack_app_open, None
+        | Slack_gateway_state.Disconnected
+        | Slack_gateway_state.Awaiting_hello ->
+          Channel_gate_connector.Slack_app_verifying, None
+        | Slack_gateway_state.Reconnect_pending { reason; _ } ->
+          Channel_gate_connector.Slack_app_verifying, Some reason))
+  in
+  { Channel_gate_connector.app_kind = Channel_gate_connector.Slack_app_shared
+  ; keeper_name = None
+  ; phase
+  ; connected
+  ; gateway_state = gateway_state_of app.Slack_apps.connection
+  ; bot_user_id =
+      Option.map
+        (fun (ready : ready_info) -> ready.Channel_gate_connector.ready_bot_user_id)
+        app.Slack_apps.ready
+  ; workspace_id = app.Slack_apps.workspace_id
+  ; error
+  ; remaining_channels = []
+  ; remaining_direct_messages = []
+  }
+
+let keeper_app_row (k : Slack_apps.keeper_app_snapshot) :
+    Channel_gate_connector.slack_app_row =
+  match k.entry with
+  | Slack_app.Started Slack_app.Verifying ->
+    { Channel_gate_connector.app_kind = Channel_gate_connector.Slack_app_keeper
+    ; keeper_name = Some k.keeper_name
+    ; phase = Channel_gate_connector.Slack_app_verifying
+    ; connected = false
+    ; gateway_state = gateway_state_of k.gateway_state
+    ; bot_user_id = None
+    ; workspace_id = k.workspace_id
+    ; error = None
+    ; remaining_channels = []
+    ; remaining_direct_messages = []
+    }
+  | Slack_app.Started (Slack_app.Open { bot; connected }) ->
+    { Channel_gate_connector.app_kind = Channel_gate_connector.Slack_app_keeper
+    ; keeper_name = Some k.keeper_name
+    ; phase = Channel_gate_connector.Slack_app_open
+    ; connected
+    ; gateway_state = gateway_state_of k.gateway_state
+    ; bot_user_id = Some bot.Slack_app.bot_user_id
+    ; workspace_id = Some bot.Slack_app.team_id
+    ; error = None
+    ; remaining_channels = []
+    ; remaining_direct_messages = []
+    }
+  | Slack_app.Started (Slack_app.Closed reason) ->
+    { Channel_gate_connector.app_kind = Channel_gate_connector.Slack_app_keeper
+    ; keeper_name = Some k.keeper_name
+    ; phase = Channel_gate_connector.Slack_app_closed
+    ; connected = false
+    ; gateway_state = Channel_gate_connector.Gateway_failed
+    ; bot_user_id = None
+    ; workspace_id = k.workspace_id
+    ; error = Some (Slack_app.close_reason_to_string reason)
+    ; remaining_channels = []
+    ; remaining_direct_messages = []
+    }
+  | Slack_app.Not_started
+      (Slack_app.Rows_remain { channels; direct_messages } as reason) ->
+    { Channel_gate_connector.app_kind = Channel_gate_connector.Slack_app_keeper
+    ; keeper_name = Some k.keeper_name
+    ; phase = Channel_gate_connector.Slack_app_rows_remain
+    ; connected = false
+    ; gateway_state = Channel_gate_connector.Gateway_disconnected
+    ; bot_user_id = None
+    ; workspace_id = None
+    ; error = Some (Slack_app.not_started_to_string reason)
+    ; remaining_channels = channels
+    ; remaining_direct_messages = direct_messages
+    }
+  | Slack_app.Not_started (Slack_app.Refused _ as reason) ->
+    { Channel_gate_connector.app_kind = Channel_gate_connector.Slack_app_keeper
+    ; keeper_name = Some k.keeper_name
+    ; phase = Channel_gate_connector.Slack_app_refused
+    ; connected = false
+    ; gateway_state = Channel_gate_connector.Gateway_disconnected
+    ; bot_user_id = None
+    ; workspace_id = None
+    ; error = Some (Slack_app.not_started_to_string reason)
+    ; remaining_channels = []
+    ; remaining_direct_messages = []
+    }
+
 let read_status ~audit_limit =
-  (* One entry read, so the connection, startup error, bot and workspace
-     come from the same moment. *)
-  let app = shared () in
+  (* One atomic snapshot of the app table, so the shared app and every
+     Keeper app come from the same moment (RFC a-keeper-has-its-own-slack-app
+     §3.9). *)
+  let apps_snap = Slack_apps.snapshot () in
+  let app = apps_snap.shared in
   let gateway_state = app.connection in
   let startup_error = app.startup_error in
   let bot_present = Option.is_some (bot_token_opt ()) in
   let app_present = Option.is_some (app_token_opt ()) in
-  (* Socket Mode needs the app token; without it the gateway never starts. *)
   let startup_ok = Option.is_none startup_error in
   let binding_read =
     read_bindings_result () |> Result.map_error Store.binding_store_error_to_string
@@ -216,17 +332,58 @@ let read_status ~audit_limit =
   let credential_error =
     credential_error_of_presence ~app_present ~bot_present
   in
+  let has_open_keeper_app =
+    List.exists
+      (fun (k : Slack_apps.keeper_app_snapshot) ->
+         match k.entry with
+         | Slack_app.Started (Slack_app.Open _) -> true
+         | Slack_app.Started (Slack_app.Verifying | Slack_app.Closed _)
+         | Slack_app.Not_started _ ->
+           false)
+      apps_snap.keepers
+  in
+  let has_connected_keeper_app =
+    List.exists
+      (fun (k : Slack_apps.keeper_app_snapshot) ->
+         match k.entry with
+         | Slack_app.Started (Slack_app.Open { connected = true; _ }) -> true
+         | Slack_app.Started
+             (Slack_app.Open { connected = false; _ } | Slack_app.Verifying | Slack_app.Closed _)
+         | Slack_app.Not_started _ ->
+           false)
+      apps_snap.keepers
+  in
+  let connector_enabled = Option.is_none (Env_config_slack.unavailable_reason ()) in
+  let shared_ready = app_present && bot_present && binding_store_read_ok in
   let available =
-    app_present && bot_present && startup_ok && binding_store_read_ok
+    connector_enabled && startup_ok && (shared_ready || has_open_keeper_app)
+  in
+  let connected = gateway_connected gateway_state || has_connected_keeper_app in
+  let slack_apps : Channel_gate_connector.slack_apps_status =
+    { apps =
+        shared_app_row ~app ~shared_opened:apps_snap.shared_opened ~bot_present
+          ~credential_error ~startup_error
+        :: List.map keeper_app_row apps_snap.keepers
+    ; stray_files = apps_snap.stray_files
+    ; folder_error = apps_snap.folder_unread
+    }
   in
   (* NDT-OK: status_json is a dashboard observation boundary; this timestamp
      reports gateway freshness and is not used for control flow. *)
   let updated_at = Gate_time_util.iso8601_of_unix (Unix.gettimeofday ()) in
   (* A recorded startup error is why the shared gateway is not running; the
      rest of the shared app's reasons are downstream of it, so it stands
-     alone for that app. Otherwise report every independent reason at once
-     rather than letting one mask the others. Each Keeper app's own problem
-     follows, since no shared-app reason explains it. *)
+     alone for that app. When Keeper apps are open and the shared app has
+     neither token configured, the shared app's unset-token notice stays on
+     the shared app row rather than marking a Keeper-apps-only server broken
+     (RFC a-keeper-has-its-own-slack-app §3.9). *)
+  let shared_credential_reason =
+    match credential_error with
+    | Some Missing_app_token when has_open_keeper_app && not bot_present -> None
+    | Some ((Connector_unavailable _ | Missing_app_token | Missing_bot_token) as err) ->
+      Some (credential_error_message err)
+    | None -> None
+  in
   let shared_reasons =
     match startup_error with
     | Some message -> [ message ]
@@ -237,16 +394,17 @@ let read_status ~audit_limit =
          | Failed reason -> Some (Slack_app.close_reason_to_string reason)
          | Disconnected | Awaiting_hello | Connected | Reconnect_pending _ ->
            None)
-      ; Option.map credential_error_message credential_error
+      ; shared_credential_reason
       ]
       |> List.filter_map Fun.id
   in
-  let error = String.concat "; " (shared_reasons @ Slack_apps.keeper_app_problems ()) in
+  let error = String.concat "; " (shared_reasons @ apps_snap.problems) in
   let recent_audit = read_recent_audit ~limit:audit_limit in
   {
     gateway_state;
     trigger_policy = Runtime_params.get Connector_trigger_params.slack;
     available;
+    connected;
     error;
     binding_store_path = binding_store_path ();
     audit_path = binding_audit_path ();
@@ -258,11 +416,12 @@ let read_status ~audit_limit =
     app_token_present = app_present;
     updated_at;
     last_ready = app.ready;
+    slack_apps;
   }
 
 let snapshot_of_status (status : status) : Channel_gate_connector.snapshot =
   { available = status.available
-  ; connected = gateway_connected status.gateway_state
+  ; connected = status.connected
   ; stale = false
   ; error = status.error
   ; binding_read = status.binding_read
@@ -284,6 +443,7 @@ let snapshot_of_status (status : status) : Channel_gate_connector.snapshot =
               (fun (ready : ready_info) -> ready.ready_at)
               status.last_ready
         ; directory = None
+        ; slack_apps = Some status.slack_apps
         }
   ; details =
       [ "capabilities", Channel_gate_connector_capability.all_json
@@ -456,7 +616,8 @@ let of_keeper ?(read_direct_messages = true) ~keeper_name () =
         dm_result)
 
 let connected () =
-  (* The in-process gateway is the only Slack transport; its run
-     loop publishes the typed connection state. Same definition [status_json]
-     reports — see [gateway_connected]. *)
-  gateway_connected (shared ()).connection
+  (* Connector-wide transport liveness: true when the shared app or any open
+     Keeper app is connected. Same definition [status_json] reports (RFC
+     a-keeper-has-its-own-slack-app §3.9). Per-Keeper prompt liveness uses
+     {!Slack_apps.connected_for_keeper} instead. *)
+  gateway_connected (shared ()).connection || Slack_apps.any_keeper_app_connected ()

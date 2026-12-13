@@ -123,6 +123,33 @@ val connected_for_keeper : keeper_name:string -> bool
     own app when {!Slack_app.Own_app} (only once [Open]), else the shared
     app's socket (RFC a-keeper-has-its-own-slack-app §3.6). *)
 
+(** One Keeper's own Slack app as read from {!snapshot} without tokens. *)
+type keeper_app_snapshot = {
+  keeper_name : string;
+  entry : Slack_app.keeper_app_entry;
+  gateway_state : Slack_gateway_state.connection_state;
+  workspace_id : string option;
+}
+
+(** One atomic observation of the shared Slack app, every Keeper app file,
+    and any folder problems (RFC a-keeper-has-its-own-slack-app §3.9). *)
+type apps_snapshot = {
+  shared : entry;
+  shared_opened : bool;
+  keepers : keeper_app_snapshot list;  (** Sorted by [keeper_name]. *)
+  stray_files : string list;  (** Sorted. *)
+  folder_unread : string option;
+  problems : string list;
+      (** Operator-facing Keeper app and folder problem strings captured from
+          the same table snapshot as [keepers] and [stray_files]. *)
+}
+
+val snapshot : unit -> apps_snapshot
+(** Never exposes [app_token] or [bot_token]. *)
+
+val any_keeper_app_connected : unit -> bool
+(** Whether at least one [Open] Keeper app currently has a connected socket. *)
+
 val bot_token_for : keeper_name:string -> (string, Slack_app.token_error) result
 (** The bot token a Keeper writes with (RFC a-keeper-has-its-own-slack-app
     §3.8): its own app's once [hello] opened it, the shared [SLACK_BOT_TOKEN]

@@ -7752,9 +7752,146 @@ let gate_connector_directory_typ =
           ~resolve:(fun _ (d : Channel_gate_connector.directory) -> d.errors)
       ]
 
+type gate_connector_slack_app_kind =
+  | Gsak_shared
+  | Gsak_keeper
+[@@deriving enumerate]
+
+let gate_connector_slack_app_kind_of :
+    Channel_gate_connector.slack_app_status_kind -> gate_connector_slack_app_kind = function
+  | Slack_app_shared -> Gsak_shared
+  | Slack_app_keeper -> Gsak_keeper
+
+let gate_connector_slack_app_kind_name = function
+  | Gsak_shared -> "SHARED"
+  | Gsak_keeper -> "KEEPER"
+
+let gate_connector_slack_app_kind_typ =
+  Schema.enum "GateConnectorSlackAppKind"
+    ~values:
+      (List.map
+         (fun v ->
+           Schema.enum_value (gate_connector_slack_app_kind_name v) ~value:v)
+         all_of_gate_connector_slack_app_kind)
+
+type gate_connector_slack_app_phase =
+  | Gsap_not_configured
+  | Gsap_verifying
+  | Gsap_open
+  | Gsap_closed
+  | Gsap_rows_remain
+  | Gsap_refused
+[@@deriving enumerate]
+
+let gate_connector_slack_app_phase_of :
+    Channel_gate_connector.slack_app_phase -> gate_connector_slack_app_phase = function
+  | Slack_app_not_configured -> Gsap_not_configured
+  | Slack_app_verifying -> Gsap_verifying
+  | Slack_app_open -> Gsap_open
+  | Slack_app_closed -> Gsap_closed
+  | Slack_app_rows_remain -> Gsap_rows_remain
+  | Slack_app_refused -> Gsap_refused
+
+let gate_connector_slack_app_phase_name = function
+  | Gsap_not_configured -> "NOT_CONFIGURED"
+  | Gsap_verifying -> "VERIFYING"
+  | Gsap_open -> "OPEN"
+  | Gsap_closed -> "CLOSED"
+  | Gsap_rows_remain -> "ROWS_REMAIN"
+  | Gsap_refused -> "REFUSED"
+
+let gate_connector_slack_app_phase_typ =
+  Schema.enum "GateConnectorSlackAppPhase"
+    ~values:
+      (List.map
+         (fun v ->
+           Schema.enum_value (gate_connector_slack_app_phase_name v) ~value:v)
+         all_of_gate_connector_slack_app_phase)
+
+let gate_connector_slack_app_typ =
+  Schema.obj "GateConnectorSlackApp"
+    ~fields:
+      [ Schema.field "kind"
+          ~typ:(Schema.non_null gate_connector_slack_app_kind_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (row : Channel_gate_connector.slack_app_row) ->
+            gate_connector_slack_app_kind_of row.app_kind)
+      ; Schema.field "keeperName"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (row : Channel_gate_connector.slack_app_row) ->
+            row.keeper_name)
+      ; Schema.field "phase"
+          ~typ:(Schema.non_null gate_connector_slack_app_phase_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (row : Channel_gate_connector.slack_app_row) ->
+            gate_connector_slack_app_phase_of row.phase)
+      ; Schema.field "connected"
+          ~typ:(Schema.non_null Schema.bool)
+          ~args:Arg.[]
+          ~resolve:(fun _ (row : Channel_gate_connector.slack_app_row) ->
+            row.connected)
+      ; Schema.field "gatewayState"
+          ~typ:(Schema.non_null gate_connector_gateway_state_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (row : Channel_gate_connector.slack_app_row) ->
+            gate_connector_gateway_state_of row.gateway_state)
+      ; Schema.field "botUserId"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (row : Channel_gate_connector.slack_app_row) ->
+            Option.bind row.bot_user_id non_blank)
+      ; Schema.field "workspaceId"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (row : Channel_gate_connector.slack_app_row) ->
+            Option.bind row.workspace_id non_blank)
+      ; Schema.field "error"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (row : Channel_gate_connector.slack_app_row) ->
+            Option.bind row.error non_blank)
+      ; Schema.field "remainingChannels"
+          ~typ:
+            (Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (row : Channel_gate_connector.slack_app_row) ->
+            row.remaining_channels)
+      ; Schema.field "remainingDirectMessages"
+          ~typ:
+            (Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (row : Channel_gate_connector.slack_app_row) ->
+            row.remaining_direct_messages)
+      ]
+
+let gate_connector_slack_apps_typ =
+  Schema.obj "GateConnectorSlackApps"
+    ~fields:
+      [ Schema.field "apps"
+          ~typ:
+            (Schema.non_null
+               (Schema.list (Schema.non_null gate_connector_slack_app_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : Channel_gate_connector.slack_apps_status) ->
+            s.apps)
+      ; Schema.field "strayFiles"
+          ~typ:
+            (Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : Channel_gate_connector.slack_apps_status) ->
+            s.stray_files)
+      ; Schema.field "folderError"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : Channel_gate_connector.slack_apps_status) ->
+            Option.bind s.folder_error non_blank)
+      ]
+
 (* [appTokenPresent] answers only for a connector that has an app token.
    [lastReadyAt] is null until the transport has been ready once.
-   [directory] answers only for a connector that lists its servers. *)
+   [directory] answers only for a connector that lists its servers.
+   [slackApps] answers only for Slack's per-app status table. *)
 let gate_connector_gateway_typ =
   Schema.obj "GateConnectorGateway"
     ~fields:
@@ -7787,6 +7924,10 @@ let gate_connector_gateway_typ =
           ~typ:gate_connector_directory_typ
           ~args:Arg.[]
           ~resolve:(fun _ (g : Channel_gate_connector.gateway) -> g.directory)
+      ; Schema.field "slackApps"
+          ~typ:gate_connector_slack_apps_typ
+          ~args:Arg.[]
+          ~resolve:(fun _ (g : Channel_gate_connector.gateway) -> g.slack_apps)
       ]
 
 (* [trigger] is null when the row inherits the connector's trigger policy. *)

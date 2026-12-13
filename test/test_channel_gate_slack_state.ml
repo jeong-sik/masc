@@ -211,6 +211,115 @@ let test_of_keeper_reach_tracks_own_app_lifecycle () =
           | Ok (State.Through_rows { channels = []; direct_messages = []; app_not_started = Some _ }) -> ()
           | _ -> fail "expected luna to be Through_rows with app_not_started")))
 
+let test_keeper_app_only_server_is_available_and_lists_app_rows () =
+  without_env "SLACK_APP_TOKEN" (fun () ->
+    without_env "SLACK_BOT_TOKEN" (fun () ->
+      with_temp_base (fun () ->
+        State.clear_startup_error ();
+        Slack_apps.set_keeper_apps
+          ~folder_problems:[ Slack_apps.Stray_file "ghost.toml" ]
+          [ "sol", Slack_apps.Starting { bot_token = "xoxb-sol" }
+          ; ( "luna"
+            , Slack_apps.Not_starting
+                (Slack_app.Rows_remain
+                   { channels = [ "C123" ]; direct_messages = [ "T123" ] }) )
+          ];
+        Fun.protect
+          ~finally:(fun () ->
+            State.clear_startup_error ();
+            Slack_apps.set_keeper_apps ~folder_problems:[] [])
+          (fun () ->
+             let bot : Slack_app.bot_identity =
+               { bot_user_id = "USOL"; team_id = "TSOL"; bot_app_id = "ASOL" }
+             in
+             (match Slack_apps.claim_keeper_hello ~keeper_name:"sol" ~bot ~app_id:(Some "ASOL") with
+              | Ok () -> ()
+              | Error _ -> fail "expected hello claim to open sol");
+             Slack_apps.set_connection (Slack_app.Keeper_app { keeper_name = "sol" })
+               Slack_gateway_state.Connected;
+             let status = State.status_json () in
+             check bool "available with open Keeper app and no shared tokens" true
+               (bool_field status "available");
+             check bool "connected mirrors connected Keeper app" true
+               (bool_field status "connected");
+             check bool "State.connected agrees with status_json" true
+               (State.connected ());
+             check string "status is connected" "connected"
+               (string_field status "status");
+             let slack_apps = status |> U.member "slack_apps" in
+             let apps = slack_apps |> U.member "apps" |> U.to_list in
+             check int "shared + 2 keeper app rows" 3 (List.length apps);
+             let shared_row = List.nth apps 0 in
+             check string "shared kind" "shared"
+               (shared_row |> U.member "kind" |> U.to_string);
+             check string "shared phase" "not_configured"
+               (shared_row |> U.member "phase" |> U.to_string);
+             let luna_row = List.nth apps 1 in
+             check string "luna phase" "rows_remain"
+               (luna_row |> U.member "phase" |> U.to_string);
+             check (list string) "luna remaining channels" [ "C123" ]
+               (luna_row |> U.member "remaining_channels" |> U.to_list |> List.map U.to_string);
+             check (list string) "luna remaining DMs" [ "T123" ]
+               (luna_row |> U.member "remaining_direct_messages" |> U.to_list |> List.map U.to_string);
+             let sol_row = List.nth apps 2 in
+             check string "sol phase" "open"
+               (sol_row |> U.member "phase" |> U.to_string);
+             check bool "sol connected" true
+               (sol_row |> U.member "connected" |> U.to_bool);
+             check string "sol bot_user_id" "USOL"
+               (sol_row |> U.member "bot_user_id" |> U.to_string);
+             check string "sol workspace_id" "TSOL"
+               (sol_row |> U.member "workspace_id" |> U.to_string);
+             check (list string) "stray_files listed" [ "ghost.toml" ]
+               (slack_apps |> U.member "stray_files" |> U.to_list |> List.map U.to_string)))))
+
+let test_shared_app_phase_tracks_hello_and_closed_keeper_state () =
+  with_env "SLACK_APP_TOKEN" "xapp-test" (fun () ->
+    with_env "SLACK_BOT_TOKEN" "xoxb-test" (fun () ->
+      with_temp_base (fun () ->
+        Slack_apps.begin_keeper_app_load ();
+        Slack_apps.set_connection Slack_app.Shared
+          (Slack_gateway_state.Reconnect_pending
+             { attempt = 1; next_retry_at = 0.0; reason = "invalid_auth" });
+        Slack_apps.set_keeper_apps ~folder_problems:[]
+          [ "sol", Slack_apps.Starting { bot_token = "xoxb-sol" } ];
+        Fun.protect
+          ~finally:(fun () ->
+            Slack_apps.begin_keeper_app_load ();
+            Slack_apps.set_connection Slack_app.Shared Slack_gateway_state.Disconnected;
+            Slack_apps.set_keeper_apps ~folder_problems:[] [])
+          (fun () ->
+             let before = State.status_json () in
+             let shared_before =
+               before |> U.member "slack_apps" |> U.member "apps" |> U.to_list |> List.hd
+             in
+             check string "shared verifying before first hello" "verifying"
+               (shared_before |> U.member "phase" |> U.to_string);
+             check (option string) "shared reconnect reason surfaced before hello"
+               (Some "invalid_auth")
+               (shared_before |> U.member "error" |> U.to_string_option);
+             let bot : Slack_app.bot_identity =
+               { bot_user_id = "USOL"; team_id = "TSOL"; bot_app_id = "ASHARED" }
+             in
+             (match Slack_apps.claim_keeper_hello ~keeper_name:"sol" ~bot ~app_id:(Some "ASHARED") with
+              | Ok () -> ()
+              | Error _ -> fail "expected hello claim to open sol before shared hello");
+             Slack_apps.set_connection (Slack_app.Keeper_app { keeper_name = "sol" })
+               Slack_gateway_state.Connected;
+             Slack_apps.claim_shared_hello ~app_id:(Some "ASHARED");
+             let after = State.status_json () in
+             let apps_after = after |> U.member "slack_apps" |> U.member "apps" |> U.to_list in
+             let shared_after = List.nth apps_after 0 in
+             let sol_after = List.nth apps_after 1 in
+             check string "shared stays open across reconnect after hello" "open"
+               (shared_after |> U.member "phase" |> U.to_string);
+             check (option string) "shared error cleared once open" None
+               (shared_after |> U.member "error" |> U.to_string_option);
+             check string "colliding keeper closed" "closed"
+               (sol_after |> U.member "phase" |> U.to_string);
+             check string "closed keeper gateway_state is failed" "failed"
+               (sol_after |> U.member "gateway_state" |> U.to_string)))))
+
 let () =
   run "channel_gate_slack_state"
     [ ( "availability"
@@ -235,6 +344,10 @@ let () =
     ; ( "reach"
       , [ test_case "of_keeper tracks own app lifecycle and not-started reason" `Quick
             test_of_keeper_reach_tracks_own_app_lifecycle
+        ; test_case "keeper-app-only server is available and reports per-app rows" `Quick
+            test_keeper_app_only_server_is_available_and_lists_app_rows
+        ; test_case "shared app phase tracks hello and closed keeper gateway state" `Quick
+            test_shared_app_phase_tracks_hello_and_closed_keeper_state
         ] )
     ]
 ;;

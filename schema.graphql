@@ -311,6 +311,7 @@ type GateConnectorGateway {
   triggerPolicy: String!
   lastReadyAt: String
   directory: GateConnectorDirectory
+  slackApps: GateConnectorSlackApps
 }
 
 enum GateConnectorGatewayState {
@@ -339,6 +340,39 @@ type GateConnectorNames {
   total: Int!
   hasMore: Boolean!
   mappings: [GateConnectorNameMapping!]!
+}
+
+type GateConnectorSlackApp {
+  kind: GateConnectorSlackAppKind!
+  keeperName: String
+  phase: GateConnectorSlackAppPhase!
+  connected: Boolean!
+  gatewayState: GateConnectorGatewayState!
+  botUserId: String
+  workspaceId: String
+  error: String
+  remainingChannels: [String!]!
+  remainingDirectMessages: [String!]!
+}
+
+enum GateConnectorSlackAppKind {
+  SHARED
+  KEEPER
+}
+
+enum GateConnectorSlackAppPhase {
+  NOT_CONFIGURED
+  VERIFYING
+  OPEN
+  CLOSED
+  ROWS_REMAIN
+  REFUSED
+}
+
+type GateConnectorSlackApps {
+  apps: [GateConnectorSlackApp!]!
+  strayFiles: [String!]!
+  folderError: String
 }
 
 type GateConnectorStance {

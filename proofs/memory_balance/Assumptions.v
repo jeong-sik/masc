@@ -33,3 +33,23 @@ Print Assumptions World.hidden_neutral.
 Print Assumptions World.changed_visibility.
 Print Assumptions World.missing_version.
 Print Assumptions World.unknown_denied.
+Print Assumptions Hour.next_iff.
+Print Assumptions Hour.follows_iff.
+Print Assumptions Hour.extend_iff.
+Print Assumptions Hour.genesis_iff.
+Print Assumptions Hour.no_bridge.
+Print Assumptions Hour.snapshot_iff.
+Print Assumptions Hour.apply_iff.
+Print Assumptions Hour.zero_iff.
+Print Assumptions Hour.inspect_iff.
+Print Assumptions Hour.earlier_conflict.
+Print Assumptions Hour.gap_mutant.
+From MascMemoryBalance Require Composition.
+Print Assumptions Composition.anchored_iff.
+Print Assumptions Composition.append_iff.
+Print Assumptions Composition.bad_base.
+Print Assumptions Composition.revision_only_mutant.
+Print Assumptions Projection.after_iff.
+Print Assumptions Projection.inverse.
+Print Assumptions Projection.successor_iff.
+Print Assumptions Projection.invalid_withdrawal.

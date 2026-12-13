@@ -1,4 +1,12 @@
 
+(** val negb : bool -> bool **)
+
+let negb = function
+| true -> false
+| false -> true
+
+
+
 module Nat =
  struct
  end
@@ -191,4 +199,115 @@ module World =
        | Active -> None
        | Retired -> None)
     | Unresolved -> None
+ end
+
+module Hour =
+ struct
+  (** val next : int -> int -> bool **)
+
+  let next previous observed =
+    (fun z s n -> if n = 0 then z () else s (n - 1))
+      (fun _ -> false)
+      (fun p -> (=) previous p)
+      observed
+
+  type edge = { serial : int; version : int; base_matches : bool;
+                unchanged : bool }
+
+  (** val serial : edge -> int **)
+
+  let serial e =
+    e.serial
+
+  (** val version : edge -> int **)
+
+  let version e =
+    e.version
+
+  (** val base_matches : edge -> bool **)
+
+  let base_matches e =
+    e.base_matches
+
+  (** val unchanged : edge -> bool **)
+
+  let unchanged e =
+    e.unchanged
+
+  (** val follows : int -> int -> edge -> bool **)
+
+  let follows seq rev e =
+    (&&) ((&&) ((&&) (next seq e.serial) (negb ((=) rev 0))) e.base_matches)
+      (if e.unchanged then (=) rev e.version else next rev e.version)
+
+  type attachment =
+  | Extend
+  | Genesis
+  | Cut
+
+  (** val attach : (int * int) option -> bool -> edge -> attachment **)
+
+  let attach prior reset e =
+    if reset
+    then Cut
+    else (match prior with
+          | Some p -> let (s, r) = p in if follows s r e then Extend else Cut
+          | None ->
+            if (&&)
+                 ((&&) ((=) e.serial (Stdlib.Int.succ 0))
+                   ((=) e.version (Stdlib.Int.succ 0))) (negb e.unchanged)
+            then Genesis
+            else Cut)
+
+  type observation =
+  | Exact
+  | Preceding
+  | Different of int
+  | Missing
+  | Invalid
+
+  type plan =
+  | Snapshot
+  | Apply_tail
+  | Inspect_successor
+  | From_zero
+  | Uncertain
+
+  (** val choose : bool -> int -> observation -> plan **)
+
+  let choose empty_opening named = function
+  | Exact -> Snapshot
+  | Preceding -> Apply_tail
+  | Different seen ->
+    if (<=) named seen
+    then if empty_opening
+         then From_zero
+         else if next named seen then Inspect_successor else Uncertain
+    else Uncertain
+  | Missing -> if empty_opening then From_zero else Uncertain
+  | Invalid -> Uncertain
+ end
+
+module Projection =
+ struct
+  (** val after_count : int -> int -> change -> int option **)
+
+  let after_count cap before row =
+    before_count cap before { revision = row.revision; placed = row.placed;
+      added = row.removed; removed = row.added }
+
+  (** val successor :
+      (int * int) -> Hour.observation -> bool -> Hour.edge -> bool **)
+
+  let successor prior file reset e =
+    match file with
+    | Hour.Exact ->
+      (match Hour.attach (Some prior) reset e with
+       | Hour.Extend -> true
+       | Hour.Genesis -> false
+       | Hour.Cut -> false)
+    | Hour.Preceding -> false
+    | Hour.Different _ -> false
+    | Hour.Missing -> false
+    | Hour.Invalid -> false
  end

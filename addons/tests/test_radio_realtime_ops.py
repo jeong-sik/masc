@@ -1389,6 +1389,55 @@ id = "lounge"''',
             end=datetime(2027, 1, 1, 3, tzinfo=tz).timestamp())
         self.air.breaks = StationBreaks(self.store.audio_dir, clips)
 
+    def test_continuous_month_end_uses_actual_full_play_window(self):
+        from dataclasses import replace
+        from editorial import _preview
+        from station_breaks import Rotation, StationBreaks
+        self._assign_editors()
+        self._editor_reel()
+        st = self.config.station
+        tz = st.tz()
+        boundary = datetime(2027, 1, 1, tzinfo=tz).timestamp()
+        today = datetime(2026, 12, 31).date()
+        continuous = replace(st.channel("main"), shows=())
+        clips = list(self.air.breaks.by_filename.values())
+        original = next(c for c in clips if c.rotation.kind == "original")
+        index = clips.index(original)
+        clips[index] = replace(
+            original, rotation=Rotation("original", months=(12, 1), start=boundary - 5, end=boundary + 5))
+        self.air.breaks = StationBreaks(self.store.audio_dir, clips)
+        self.air._spot_streak[continuous.id] = 1
+        segment = self.air._start_station_break(continuous, st, boundary - 5, "continuous", boundary)
+        self.assertEqual(segment["audio_file"], original.filename)
+        self.assertEqual(segment["ends_at"], boundary + 5)
+        dec, jan, _ = _preview(continuous, tz, today, clips, self.air.breaks.library)
+        self.assertEqual(dec["inventory"].get("original", 0), 1)
+        self.assertNotIn("original", dec["first_day_without_material"])
+        self.assertNotIn("original", jan["inventory"])
+        self.assertEqual(jan["first_day_without_material"]["original"], "2027-01-01")
+
+        # A scheduled programme cut and a month restriction still apply.
+        last = replace(st.channel("main").shows[0], start_hour=23, end_hour=24)
+        scheduled = replace(continuous, shows=(last,))
+        dec = _preview(scheduled, tz, today, clips, self.air.breaks.library)[0]
+        self.assertNotIn("original", dec["inventory"])
+        clips[index] = replace(clips[index], rotation=replace(clips[index].rotation, months=(12,)))
+        dec = _preview(continuous, tz, today, clips, self.air.breaks.library)[0]
+        self.assertNotIn("original", dec["inventory"])
+
+    async def test_calendar_notifies_recovery_after_a_delivered_outage(self):
+        from editorial import refresh_calendar
+        self._assign_editors()
+        self._editor_reel()
+        for outage in (False, True, False):
+            self.air.breaks_error = self.air.breaks.suspended = outage
+            await refresh_calendar(self.air)
+            for _ in self.config.station.channels:
+                self.assertEqual(await self._pump_news(), ["desk-news-cal"])
+            self.clock.advance(901)
+            await refresh_calendar(self.air)
+            self.assertFalse(await self._pump_news())
+
     async def test_editor_calendar_uses_local_air_hours_and_announced_music(self):
         from editorial import refresh_calendar
         self._assign_editors()

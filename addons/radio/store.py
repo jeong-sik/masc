@@ -2908,6 +2908,15 @@ class RadioStore:
 
     # ---- Patchbay Signal Outbox ----
 
+    def last_calendar_delivery(self, binding: str, channel: str) -> tuple[str, str] | None:
+        row = self.db.execute(
+            """SELECT id, json_extract(payload_json, '$.edition') FROM signals
+                WHERE coalesce_key=? AND binding=? AND delivered_at IS NOT NULL
+                ORDER BY delivered_at DESC, rowid DESC LIMIT 1""",
+            (f"calendar_review:{channel}", binding),
+        ).fetchone()
+        return (row[0], row[1]) if row else None
+
     def enqueue_signal(
         self,
         *,

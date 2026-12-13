@@ -12,20 +12,22 @@ from models import PlaybackMode, SignalKind, identity
 from voice import voice_stamp
 
 
-def _first_slot(clip, channel, begin, end, tz):
+def _first_slot(clip, channel, begin, end, tz, *, continuous):
     """Could one full play fit this programme, before other live obligations?"""
     rule = clip.rotation
     at = max(begin, rule.start) if rule.start is not None else begin
-    if at + clip.duration > end:
+    if at >= end:
         return False
     if rule.minute is not None and rule.due_at(at, tz) is None:
         local = datetime.fromtimestamp(at, tz)
         # Move forward to the next due minute. Never backdate into a campaign.
         minutes = (rule.minute - local.minute) % 60 or 60
         at = math.floor(at) - local.second + minutes * 60
-        if at + clip.duration > end or rule.due_at(at, tz) is None:
+        if at >= end or rule.due_at(at, tz) is None:
             return False
-    return rule.eligible(channel, at, tz, clip.duration)
+    # A continuous channel can finish a play past midnight on the next day.
+    # Rotation.eligible still checks the full duration against campaign dates and months.
+    return (continuous or at + clip.duration <= end) and rule.eligible(channel, at, tz, clip.duration)
 
 
 def _month(day, delta):
@@ -51,7 +53,7 @@ def _preview(ch, tz, today, library, available):
                      for a, b in periods]
             kinds = set()
             for clip in candidates:
-                if any(_first_slot(clip, ch.id, a, b, tz) for a, b in slots):
+                if any(_first_slot(clip, ch.id, a, b, tz, continuous=not ch.shows) for a, b in slots):
                     used[clip.filename] = clip.rotation.kind
                     kinds.add(clip.rotation.kind)
             if day >= today:
@@ -118,12 +120,22 @@ def brief(air, channel, member, reason, edition, now, *, items=None):
     binding = desk_binding(air, member)
     if not binding or air.store.mode() != PlaybackMode.LIVE:
         return
+    dedup_key = f"{reason}:{channel}:{edition}"
+    if reason == "calendar_review":
+        previous = air.store.last_calendar_delivery(binding, channel)
+        if previous:
+            # Each delivered change begins a new comparison, including recovery
+            # to earlier stock. Daily checks keep the same comparison.
+            signal_id, last_edition = previous
+            if edition == last_edition:
+                return
+            dedup_key = f"{dedup_key}:{signal_id}"
     air.store.enqueue_signal(
         binding=binding, kind=SignalKind.NEWSROOM_BRIEF,
         payload={"source": "editorial", "channel": channel, "recipient": member,
                  "reason": reason, "edition": edition, "items": items,
                  "tools": ["radio_status", "radio_newsroom"]},
-        dedup_key=f"{reason}:{channel}:{edition}",
+        dedup_key=dedup_key,
         coalesce_key=None if items else f"{reason}:{channel}",
         restore_superseded=True,
         now=now,

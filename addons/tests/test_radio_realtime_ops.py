@@ -1910,6 +1910,63 @@ id = "lounge"''',
         self.assertFalse(await self._pump_news())
         self.assertFalse(self.voice.calls)
 
+    async def test_same_overnight_deficit_is_a_single_desk_alert(self):
+        from editorial import refresh_calendar
+        self._assign_editors()
+        self._editor_reel()
+        normal = (self.data_dir / "station.toml").read_text()
+        hours = """start_hour = 0
+end_hour = 1
+title = "Midnight"
+host = "host-a"
+
+[[channels.shows]]
+index = 1
+start_hour = 23
+end_hour = 24"""
+        self._write_station(normal.replace("start_hour = 18\nend_hour = 20", hours, 1))
+        await refresh_calendar(self.air)
+        self.assertEqual(await self._pump_news(), ["desk-news-cal"])
+        self.assertEqual(await self._pump_news(), ["desk-news-cal"])
+        for _ in range(2):
+            hit, = self.air.calendar_preview.channels["main"]["months"][0]["timed_shortages"]
+            self.assertNotEqual(hit["first_slot"][:10], hit["last_slot"][:10])
+            self.clock.advance(86400)
+            await refresh_calendar(self.air)
+            self.assertFalse(await self._pump_news())
+
+    async def test_off_air_forecast_counts_a_verified_restorable_master_without_writing(self):
+        from dataclasses import replace
+        from hashlib import sha256
+        from editorial import _build
+        from station_breaks import StationBreaks
+
+        self._editor_reel()
+        clips = list(self.air.breaks.by_filename.values())
+        ad = next(c for c in clips if c.rotation.kind == "ad")
+        master = b"ID3" + b"verified" * 90
+        digest = sha256(master).hexdigest()
+        filename = f"station-{digest}.mp3"
+        clips.append(replace(ad, filename=filename))
+        original = self.data_dir / f"{digest}.mp3"
+        original.write_bytes(master)
+        cache = self.store.audio_dir / filename
+        cache.write_bytes(master)
+        reel = StationBreaks(self.store.audio_dir, clips, masters=self.data_dir)
+        cache.unlink()
+
+        def forecast():
+            return _build(self.config.station, self.clock(), reel, False).channels["main"]["months"][0]
+
+        self.assertFalse(forecast()["timed_shortages"])
+        self.assertFalse(cache.exists())
+        original.write_bytes(b"bad original")
+        self.assertEqual(forecast()["timed_shortages"][0]["missing"], 1)
+        self.assertFalse(cache.exists())
+        original.write_bytes(master)
+        self.assertTrue(reel.available(filename))
+        self.assertEqual(cache.read_bytes(), master)
+
     async def test_inherited_panel_signal_keeps_its_receipt_until_the_question_plays(self):
         await self.air.play_track(actor="host-a", channel="main", track_id=self.track["id"])
         asked = await self._keeper("host-a", "radio_speak", {

@@ -17,13 +17,9 @@ import re
 import secrets
 import shutil
 
-from models import plain, read_private_file, slug, spoken
+from models import TIMED_WINDOW_SECONDS, plain, read_private_file, slug, spoken
 from spot_mix import probe_audio_duration
 from voice import MAX_MP3_BYTES, _atomic_write_mp3, voice_stamp
-
-
-TIMED_WINDOW_SECONDS = 8 * 60
-TIMED_REST_SECONDS = 4 * 3600
 
 
 def _instant(value: str) -> float:
@@ -150,19 +146,33 @@ class StationBreaks:
     def library(self) -> set[str]:
         return {c.filename for c in self.short + self.music}
 
-    def available(self, filename: str) -> bool:
-        if filename not in self.verified:
-            return False
+    def _local_copy(self, filename: str) -> bool:
         stamp = voice_stamp(self.root, filename)
-        if stamp and stamp == self.verified[filename]:
-            return True
+        return bool(stamp and stamp == self.verified.get(filename))
+
+    def _master(self, filename: str) -> bytes | None:
         if self.masters is None:
-            return False
+            return None
         digest = filename.removeprefix("station-").removesuffix(".mp3")
         try:
             audio = read_private_file(self.masters / f"{digest}.mp3", max_bytes=MAX_MP3_BYTES)
-            if not audio or hashlib.sha256(audio).hexdigest() != digest:
-                return False
+            return audio if audio and hashlib.sha256(audio).hexdigest() == digest else None
+        except (OSError, ValueError):
+            return None
+
+    def can_supply(self, filename: str) -> bool:
+        """The off-air forecast can check recoverability but cannot write the playback cache."""
+        return filename in self.verified and (self._local_copy(filename) or self._master(filename) is not None)
+
+    def available(self, filename: str) -> bool:
+        if filename not in self.verified:
+            return False
+        if self._local_copy(filename):
+            return True
+        audio = self._master(filename)
+        if audio is None:
+            return False
+        try:
             _atomic_write_mp3(self.root / filename, audio)
             self.verified[filename] = voice_stamp(self.root, filename)
             return self.verified[filename] is not None

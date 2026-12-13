@@ -29,6 +29,7 @@ from media_vault import MediaVault
 from editorial import Preview, editorial_current
 from models import (
     AIR_TICK_SECONDS,
+    TIMED_REST_SECONDS,
     AskState,
     ChannelConfig,
     ControlCommand,
@@ -62,7 +63,7 @@ from models import (
 from script_desk import Approval, ScriptDesk
 from search import YOUTUBE_CACHE_TTL
 from standby import Standby
-from station_breaks import TIMED_REST_SECONDS, StationBreaks
+from station_breaks import StationBreaks
 from news_wire import PublisherPreviews
 from store import RadioStore
 from voice import DialogueChime, SpeechTiming, VoiceSynthesizer, voice_stamp

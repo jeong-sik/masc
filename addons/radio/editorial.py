@@ -8,9 +8,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 import math
 
-from models import PlaybackMode, SignalKind, identity, programme_window
-from station_breaks import TIMED_REST_SECONDS, TIMED_WINDOW_SECONDS
-from voice import voice_stamp
+from models import TIMED_REST_SECONDS, TIMED_WINDOW_SECONDS, PlaybackMode, SignalKind, identity, programme_window
 
 
 def _first_slot(clip, channel, begin, end, tz, *, continuous):
@@ -185,7 +183,9 @@ def _shortage_key(hit, today):
     # An unresolved shortage on the same local schedule should not page
     # the desk again as the first affected day rolls over.
     def when(label):
-        return "today" + label[10:] if label[:10] == today.isoformat() else label
+        if hit["first_slot"][:10] == today.isoformat():
+            return ((date.fromisoformat(label[:10]) - today).days, label[11:])
+        return label
 
     return (hit["minute"], hit["kinds"], hit["slots"], hit["recordings"],
             when(hit["first_slot"]), when(hit["last_slot"]))
@@ -196,7 +196,7 @@ def _build(st, now, reel, error):
     day = datetime.fromtimestamp(now, tz).date()
     clips = tuple(reel.by_filename.values()) if reel else ()
     available = {c.filename for c in clips if (not error or c.rotation.evergreen_notice)
-                 and (stamp := voice_stamp(reel.root, c.filename)) and stamp == reel.verified[c.filename]}
+                 and reel.can_supply(c.filename)}
     channels = {}
     for ch in st.channels:
         if not ch.enabled or not (ch.shows or ch.default_host):

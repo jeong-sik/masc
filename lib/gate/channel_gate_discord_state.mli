@@ -190,6 +190,11 @@ val clear_startup_error : unit -> unit
 (** Record/clear a fail-closed gateway bootstrap error, so an invalid
     configuration does not present as an ordinary disconnected connector. *)
 
+val clear_identity : unit -> unit
+(** Clear the cached bot identity, guild list, and directory observation when
+    bot credentials are rotated or removed so stale metadata from a previous
+    bot never persists in {!status_json}. *)
+
 val record_directory_refresh_started : unit -> unit
 
 val record_directory_refresh_finished :

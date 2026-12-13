@@ -3003,7 +3003,14 @@ let validate_connector_runtime_ops ~ops toml =
     then Ok ()
     else (
       match Field_resolution.resolve_string toml [ table; key ] with
-      | Field_resolution.Missing | Field_resolution.Present _ -> Ok ()
+      | Field_resolution.Missing -> Ok ()
+      | Field_resolution.Present raw ->
+        if
+          String.exists
+            (fun c -> Char.equal c '\n' || Char.equal c '\r' || Char.equal c '\000')
+            raw
+        then Error (Printf.sprintf "%s.%s must not contain control characters" table key)
+        else Ok ()
       | Field_resolution.Type_mismatch { expected; message; _ } ->
         Error (Printf.sprintf "%s.%s expected %s: %s" table key expected message))
   in

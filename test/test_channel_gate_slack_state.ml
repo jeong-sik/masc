@@ -530,6 +530,7 @@ let test_connector_credentials_store_0600_redaction_and_precedence () =
       Env_config_imessage.configure_connector prev_imessage_state;
       Env_config_imessage.configure_runtime_config prev_imessage_cfg;
       Slack_apps.set_keeper_apps ~folder_problems:[] [];
+      Slack_apps.reset_shared_app ();
       rm_rf base_path)
     (fun () ->
        Env_config_slack.configure_connector Env_config_slack.Enabled;
@@ -636,7 +637,29 @@ let test_connector_credentials_store_0600_redaction_and_precedence () =
        check (result bool string) "telegram delete removes file" (Ok true)
          (Server_connector_credentials.delete_telegram_bot_token ~base_path);
        check (result bool string) "slack shared delete removes file" (Ok true)
-         (Server_connector_credentials.delete_slack_shared_tokens ~base_path))
+         (Server_connector_credentials.delete_slack_shared_tokens ~base_path);
+       (* Resetting shared Slack app clears stale ready/workspace/app_id/shared_opened. *)
+       Slack_apps.set_ready Slack_app.Shared
+         { Channel_gate_connector.ready_bot_user_id = "U_OLD_SHARED"
+         ; ready_at = "2026-01-01T00:00:00Z"
+         };
+       Slack_apps.set_workspace_id Slack_app.Shared (Some "T_OLD_SHARED");
+       Slack_apps.claim_shared_hello ~app_id:(Some "A_OLD_SHARED");
+       Slack_apps.reset_shared_app ();
+       let snap = Slack_apps.snapshot () in
+       check bool "reset_shared_app clears shared_opened" false snap.shared_opened;
+       check bool "reset_shared_app clears shared ready" true (Option.is_none snap.shared.ready);
+       check (option string) "reset_shared_app clears workspace_id" None snap.shared.workspace_id;
+       check bool "reset_shared_app clears bot_of_another_app for retired shared bot" false
+         (Slack_apps.bot_of_another_app (Slack_app.Keeper_app { keeper_name = "sol" })
+            ~user_id:"U_OLD_SHARED");
+       (* iMessage runtime.toml parser rejects control chars consistently with HTTP route. *)
+       let bad_imessage_toml =
+         Otoml.Parser.from_string "[imessage]\nchat_db_path = \"/tmp/bad\\npath\"\n"
+       in
+       check bool "parse_imessage_runtime_config rejects newline in chat_db_path" true
+         (Result.is_error
+            (Server_connector_credentials.parse_imessage_runtime_config bad_imessage_toml)))
 ;;
 
 let () =

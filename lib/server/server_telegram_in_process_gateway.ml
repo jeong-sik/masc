@@ -349,23 +349,27 @@ let reload_credentials () =
         Gate_connector_announce.changed ~connector_id:State.connector_id;
         Ok ()
       | Env_config_telegram.Enabled ->
-        let host_opt =
-          Stdlib.Mutex.protect controller_mu (fun () -> !host_runtime_ref)
-        in
-        match host_opt with
-        | None ->
-          (match Env_config_telegram.bot_token_opt () with
-           | None -> State.record_not_configured ()
-           | Some _ -> State.record_starting ());
-          Gate_connector_announce.changed ~connector_id:State.connector_id;
-          Ok ()
-        | Some host when Option.is_some (Eio.Switch.get_error host.sw) ->
-          Gate_connector_announce.changed ~connector_id:State.connector_id;
-          Error "Telegram gateway host switch is shutting down"
-        | Some host ->
-          let res = start_for_host_if_enabled host in
-          Gate_connector_announce.changed ~connector_id:State.connector_id;
-          res))
+        (match Env_config_telegram.bot_token_opt () with
+         | None ->
+           State.record_not_configured ();
+           Gate_connector_announce.changed ~connector_id:State.connector_id;
+           Ok ()
+         | Some _ ->
+           let host_opt =
+             Stdlib.Mutex.protect controller_mu (fun () -> !host_runtime_ref)
+           in
+           match host_opt with
+           | None ->
+             State.record_starting ();
+             Gate_connector_announce.changed ~connector_id:State.connector_id;
+             Ok ()
+           | Some host when Option.is_some (Eio.Switch.get_error host.sw) ->
+             Gate_connector_announce.changed ~connector_id:State.connector_id;
+             Error "Telegram gateway host switch is shutting down"
+           | Some host ->
+             let res = start_for_host_if_enabled host in
+             Gate_connector_announce.changed ~connector_id:State.connector_id;
+             res)))
 
 let start ~sw ~env ~state =
   with_lifecycle_lock (fun () ->

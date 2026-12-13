@@ -38,6 +38,14 @@ val set_workspace_id : Slack_app.t -> string option -> unit
 val set_startup_error : Slack_app.t -> string option -> unit
 (** Announces when the value differs from the stored one. *)
 
+val reset_shared_app : unit -> unit
+(** Atomically clear the shared app's live socket observation ([connection],
+    [ready], [workspace_id]), [shared_app_id], and [shared_opened] while
+    preserving any recorded [startup_error] and all dedicated Keeper apps,
+    then announce ({!Gate_connector_announce.changed}). Called when shared
+    credentials are rotated/deleted or the Slack connector is disabled so
+    stale bot/app identity never blocks a Keeper app or lingers in status. *)
+
 (** {1 A Keeper's own app} (RFC a-keeper-has-its-own-slack-app §3.1–§3.3) *)
 
 val apps_dir : base_path:string -> string

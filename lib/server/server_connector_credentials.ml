@@ -320,12 +320,19 @@ let load_telegram_enabled ~path =
     Ok (if enabled then Env_config_telegram.Enabled else Env_config_telegram.Disabled)
 ;;
 
+let contains_control_chars s =
+  String.exists (fun c -> Char.equal c '\n' || Char.equal c '\r' || Char.equal c '\000') s
+;;
+
 let resolve_optional_trimmed_string toml ~table ~field =
   match Field_resolution.resolve_string toml [ table; field ] with
   | Field_resolution.Missing -> Ok None
   | Field_resolution.Present raw ->
-    let trimmed = String.trim raw in
-    if String.equal trimmed "" then Ok None else Ok (Some trimmed)
+    if contains_control_chars raw
+    then Error (Printf.sprintf "%s.%s must not contain control characters" table field)
+    else (
+      let trimmed = String.trim raw in
+      if String.equal trimmed "" then Ok None else Ok (Some trimmed))
   | Field_resolution.Type_mismatch _ ->
     Error (Printf.sprintf "%s.%s must be a string" table field)
 ;;

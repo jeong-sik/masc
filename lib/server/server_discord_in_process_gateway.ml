@@ -1685,25 +1685,25 @@ let reload_credentials () =
   Eio_context.run_on_owner_domain (fun () ->
     with_lifecycle_lock (fun () ->
       stop_controller ();
+      State.clear_identity ();
       match Env_config_discord.connector_state () with
       | Env_config_discord.Disabled | Env_config_discord.Invalid_configuration _ ->
-        Gate_connector_announce.changed ~connector_id:State.connector_id;
         Ok ()
       | Env_config_discord.Enabled ->
-        let host_opt =
-          Stdlib.Mutex.protect controller_mu (fun () -> !host_runtime_ref)
-        in
-        match host_opt with
-        | None ->
-          Gate_connector_announce.changed ~connector_id:State.connector_id;
-          Ok ()
-        | Some host when Option.is_some (Eio.Switch.get_error host.sw) ->
-          Gate_connector_announce.changed ~connector_id:State.connector_id;
-          Error "Discord gateway host switch is shutting down"
-        | Some host ->
-          let res = start_for_host_if_enabled host in
-          Gate_connector_announce.changed ~connector_id:State.connector_id;
-          res))
+        (match bot_token_opt () with
+         | None -> Ok ()
+         | Some _ ->
+           let host_opt =
+             Stdlib.Mutex.protect controller_mu (fun () -> !host_runtime_ref)
+           in
+           match host_opt with
+           | None -> Ok ()
+           | Some host when Option.is_some (Eio.Switch.get_error host.sw) ->
+             Error "Discord gateway host switch is shutting down"
+           | Some host ->
+             let res = start_for_host_if_enabled host in
+             Gate_connector_announce.changed ~connector_id:State.connector_id;
+             res)))
 ;;
 
 let start ~sw ~env ~clock ~state =

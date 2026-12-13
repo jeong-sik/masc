@@ -26,7 +26,9 @@ let resolved_poll_interval_sec () =
          (Printf.sprintf
             "MASC_IMESSAGE_POLL_INTERVAL_SEC is not a number: %S" raw)
      | Some seconds
-       when seconds < min_poll_interval_sec || seconds > max_poll_interval_sec ->
+       when (not (Float.is_finite seconds))
+            || seconds < min_poll_interval_sec
+            || seconds > max_poll_interval_sec ->
        Error
          (Printf.sprintf
             "MASC_IMESSAGE_POLL_INTERVAL_SEC must be between %g and %g seconds, \
@@ -244,7 +246,8 @@ let lifecycle_mu = Eio.Mutex.create ()
 let host_runtime_ref : host_runtime option ref = ref None
 let active_controller : fiber_controller option ref = ref None
 let next_controller_gen = Atomic.make 0
-let last_commit_order : Runtime.config_commit_order option ref = ref None
+let last_enabled_commit_order : Runtime.config_commit_order option ref = ref None
+let last_config_commit_order : Runtime.config_commit_order option ref = ref None
 
 let with_lifecycle_lock f =
   if Eio_guard.is_eio_fiber () then Eio.Mutex.use_ro lifecycle_mu f else f ()
@@ -457,15 +460,15 @@ let start_for_host_if_enabled (host : host_runtime) =
              Ok ())))
 ;;
 
-let check_commit_order_superseded commit_order =
+let check_commit_order_superseded cell commit_order =
   let superseded =
-    match commit_order, !last_commit_order with
+    match commit_order, !cell with
     | Some order, Some prev -> Runtime.compare_config_commit_order order prev < 0
     | Some _, None | None, (Some _ | None) -> false
   in
   if not superseded then
     (match commit_order with
-     | Some order -> last_commit_order := Some order
+     | Some order -> cell := Some order
      | None -> ());
   superseded
 ;;
@@ -473,7 +476,7 @@ let check_commit_order_superseded commit_order =
 let set_enabled ?commit_order ~enabled () =
   Eio_context.run_on_owner_domain (fun () ->
     with_lifecycle_lock (fun () ->
-      if check_commit_order_superseded commit_order then Ok ()
+      if check_commit_order_superseded last_enabled_commit_order commit_order then Ok ()
       else if enabled then begin
         Env_config_imessage.configure_connector Env_config_imessage.Enabled;
         let host_opt =
@@ -512,7 +515,7 @@ let set_enabled ?commit_order ~enabled () =
 let reload_config ?commit_order ?runtime_config () =
   Eio_context.run_on_owner_domain (fun () ->
     with_lifecycle_lock (fun () ->
-      if check_commit_order_superseded commit_order then Ok ()
+      if check_commit_order_superseded last_config_commit_order commit_order then Ok ()
       else begin
         Option.iter Env_config_imessage.configure_runtime_config runtime_config;
         stop_controller ();

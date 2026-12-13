@@ -132,6 +132,20 @@ let begin_keeper_app_load () =
        }) : table);
   announce ()
 
+let reset_shared_app () =
+  ignore
+    (update (fun current ->
+       let shared = entry_in current.apps Slack_app.Shared in
+       let next_shared = { not_started with startup_error = shared.startup_error } in
+       let apps =
+         match next_shared.startup_error with
+         | None -> App_map.remove Slack_app.Shared current.apps
+         | Some _ -> App_map.add Slack_app.Shared next_shared current.apps
+       in
+       { current with apps; shared_app_id = None; shared_opened = false })
+     : table);
+  announce ()
+
 let slot_of_start = function
   | Not_starting reason -> Without_app reason
   | Starting { bot_token } -> With_app { state = Slack_app.Verifying; bot_token }

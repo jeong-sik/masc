@@ -220,17 +220,26 @@ type directory_observation = {
   updated_at : string option;
 }
 
+let empty_directory_observation : directory_observation =
+  { phase = Channel_gate_connector.Directory_not_started
+  ; server_count = 0
+  ; channel_count = 0
+  ; person_count = 0
+  ; authentication_failed = []
+  ; permission_denied = []
+  ; errors = []
+  ; updated_at = None
+  }
+
 let directory_observation : directory_observation Atomic.t =
-  Atomic.make
-    { phase = Channel_gate_connector.Directory_not_started
-    ; server_count = 0
-    ; channel_count = 0
-    ; person_count = 0
-    ; authentication_failed = []
-    ; permission_denied = []
-    ; errors = []
-    ; updated_at = None
-    }
+  Atomic.make empty_directory_observation
+
+let clear_identity () =
+  Atomic.set last_ready None;
+  Atomic.set last_bot_user_name None;
+  Atomic.set current_guild_ids_ref [];
+  Atomic.set directory_observation empty_directory_observation;
+  Gate_connector_announce.changed ~connector_id
 
 (* A Keeper's channels tab draws the directory phase, its counts and its
    errors, so each refresh announces when it starts and when it ends. *)
@@ -360,7 +369,7 @@ let read_status ~audit_limit =
     guild_count = List.length (current_guild_ids ());
   }
 
-let status_connected status = gateway_connected status.gateway_state
+let status_connected status = status.enabled && gateway_connected status.gateway_state
 
 let last_ready_at status =
   (* The READY timestamp survives reconnect_pending/resuming dips, so
@@ -593,7 +602,8 @@ let bound_targets_result ~keeper_name =
   bound_targets ~keeper_name
   |> Result.map_error (fun error -> Binding_store_read_failed error)
 
-let connected () = gateway_connected (Discord_gateway_client.connection_state ())
+let connected () =
+  Env_config_discord.is_enabled () && gateway_connected (Discord_gateway_client.connection_state ())
 
 type posted_chunk =
   { message_id : string

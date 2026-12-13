@@ -15,8 +15,15 @@ OCaml via `ExtrOcamlBasic`.
   produce identical extraction bytes:
   1. Zero `Admitted`, `admit`, `Axiom`, `Parameter`, or `Conjecture` tokens in
      proof sources (outside comments).
-  2. Every theorem listed in `Assumptions.v` reports
-     `Closed under the global context`.
+  2. The compiler index identifies every named proof in the decision
+     module and its optional `Composition.v`. The verifier checks the
+     explicit `Assumptions.v` list, then generates a separate file of
+     fully qualified queries for all declarations indexed as `prf`. Only
+     this generated file supplies the closure verdict. Its compiled names
+     must equal the entire set and each proof must report
+     `Closed under the global context`. Missing
+     suites, unregistered proof sources or extraction files, duplicate
+     queries, and references outside the suite fail verification.
   3. Zero occurrences of `Obj.magic` in extracted `.ml` / `.mli`.
   4. Extracted `.mli` and `.ml` compile cleanly under MASC's root `dune`
      warning flags (`-w +4+32+69 -w +33+37 -warn-error +a`).
@@ -24,7 +31,12 @@ OCaml via `ExtrOcamlBasic`.
 
 ## Suites
 
-| Suite | Proof source | Committed extraction | Wired consumer | Theorems |
+The last column counts the explicit checks in `Assumptions.v`. Each verification
+also reports the full count, including helper lemmas discovered by the compiler.
+The scope is named proof declarations. OCaml callers and operating system behavior
+require separate evidence.
+
+| Suite | Proof source | Committed extraction | Wired consumer | Listed checks |
 | --- | --- | --- | --- | --- |
 | `goal_phase` | `proofs/goal_phase/GoalPhaseLaws.v` | `lib/goal/goal_phase_laws.{ml,mli}` | `lib/goal/goal_phase.ml` | 12 |
 | `sandbox_profile` | `proofs/sandbox_profile/SandboxProfileLaws.v` | `lib/keeper_types_profile_sandbox/keeper_sandbox_profile_laws.{ml,mli}` | `lib/keeper_types_profile_sandbox/keeper_types_profile_sandbox.ml` | 19 |

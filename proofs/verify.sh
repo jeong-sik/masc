@@ -93,6 +93,13 @@ SUITES=(
   "proofs/writer_budget|MascWriterBudget|WriterBudgetLaws.v|keeper_memory_budget_laws|lib/keeper|65"
 )
 
+INVENTORY="$ROOT/proofs/proof_inventory.py"
+if [[ "$BLESS" -eq 1 ]]; then
+  python3 "$INVENTORY" registry --bless "${SUITES[@]}"
+else
+  python3 "$INVENTORY" registry "${SUITES[@]}"
+fi
+
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
@@ -106,42 +113,14 @@ verify_suite() {
 
   echo "=== Verifying ${proof_dir} (${logical}) ==="
 
-  # 1. Forbid Admitted, admit, or Axiom in proof sources (stripping (* ... *) comments).
-  python3 - "$ROOT/$proof_dir" <<'PY'
-import pathlib, re, sys
-root = pathlib.Path(sys.argv[1])
-def strip_comments(s: str) -> str:
-    out, depth, i, n = [], 0, 0, len(s)
-    while i < n:
-        if i + 1 < n and s[i] == '(' and s[i+1] == '*':
-            depth += 1
-            i += 2
-        elif depth > 0 and i + 1 < n and s[i] == '*' and s[i+1] == ')':
-            depth -= 1
-            i += 2
-        elif depth == 0:
-            out.append(s[i])
-            i += 1
-        else:
-            i += 1
-    return ''.join(out)
-
-for vfile in sorted(root.glob("*.v")):
-    code = strip_comments(vfile.read_text(encoding="utf-8"))
-    for tok in (r"\bAdmitted\b", r"\badmit\b", r"\bAxiom\b", r"\bAxioms\b", r"\bParameter\b", r"\bParameters\b", r"\bConjecture\b"):
-        m = re.search(tok, code)
-        if m:
-            print(f"ERROR: forbidden token {m.group(0)!r} found in {vfile}", file=sys.stderr)
-            sys.exit(1)
-PY
-
+  # The registry preflight also checks every proof source for assumptions.
   local stage="$WORK/$base"
   mkdir -p "$stage"
   cp "$ROOT/$proof_dir"/*.v "$stage/"
 
   (
     cd "$stage"
-    # 2. Prove main module and verify zero axioms on every listed theorem.
+    # 2. Prove the decision and composition units and check every named proof.
     coqc -Q . "$logical" "$main_v"
     # Cross-suite theorems use the modules just verified, in registry
     # order. Extraction still sees only the standalone decision module.
@@ -155,12 +134,16 @@ PY
       done
       coqc "${load_path[@]}" Composition.v
     fi
-    coqc "${load_path[@]}" Assumptions.v > assumptions.txt
+    coqc "${load_path[@]}" Assumptions.v > listed.txt
+    # The hand-written list remains an inventory. Only the complete set
+    # of canonical compiler names contributes to the closure verdict.
+    local total closed_count
+    total="$(python3 "$INVENTORY" generate "$logical" "$main_v" "$expected_theorems")"
+    coqc "${load_path[@]}" AllAssumptions.v > assumptions.txt
     cat assumptions.txt
-    local closed_count
     closed_count="$(grep -c '^Closed under the global context$' assumptions.txt || true)"
-    if [[ "$closed_count" != "$expected_theorems" ]]; then
-      echo "ERROR: expected ${expected_theorems} 'Closed under the global context' lines, got ${closed_count}" >&2
+    if [[ "$closed_count" != "$total" ]]; then
+      echo "ERROR: expected ${total} 'Closed under the global context' lines, got ${closed_count}" >&2
       exit 1
     fi
     if grep -q '^Axioms:' assumptions.txt; then
@@ -170,6 +153,8 @@ PY
 
     # 3. Extract OCaml code and forbid Obj.magic.
     coqc -Q . "$logical" Extract.v
+    python3 "$INVENTORY" complete "$logical" "$main_v" "$total"
+    printf '%s\n' "$total" > checked-count
     if grep -n 'Obj\.magic' "${base}.ml" "${base}.mli"; then
       echo "ERROR: Obj.magic found in extracted OCaml for ${base}" >&2
       exit 1
@@ -195,7 +180,9 @@ PY
     fi
   done
 
-  echo "OK: ${proof_dir} (${expected_theorems}/${expected_theorems} theorems closed, 0 Obj.magic, warnings clean, byte-identical)"
+  local verified
+  verified="$(cat "$stage/checked-count")"
+  echo "OK: ${proof_dir} (${verified}/${verified} proofs closed, ${expected_theorems} listed, 0 Obj.magic, warnings clean, byte-identical)"
 }
 
 for spec in "${SUITES[@]}"; do

@@ -133,6 +133,7 @@ is_tracked() {
 # Use a temp dir for grouping by directory.
 WORKDIR="$(mktemp -d)"
 trap 'rm -rf "$WORKDIR"' EXIT
+: > "$WORKDIR/dirs.list"
 
 TOTAL=0
 TOTAL_MANUAL=0
@@ -242,34 +243,38 @@ Source of truth: \`specs/\`. Run \`scripts/gen-tla-index.sh > specs/INDEX.md\` t
 
 EOF
 
-# Iterate directories in stable order.
-sort -u "$WORKDIR/dirs.list" | while IFS= read -r dir; do
-  group_key="$(group_key_for "$dir")"
-  rows_file="$WORKDIR/$group_key.rows"
-  [[ -f "$rows_file" ]] || continue
-  spec_count="$(wc -l <"$rows_file" | tr -d ' ')"
+if [[ "$TOTAL" -eq 0 ]]; then
+  printf '_No tracked TLA+ specs remain under `specs/`._\n\n'
+else
+  # Iterate directories in stable order.
+  sort -u "$WORKDIR/dirs.list" | while IFS= read -r dir; do
+    group_key="$(group_key_for "$dir")"
+    rows_file="$WORKDIR/$group_key.rows"
+    [[ -f "$rows_file" ]] || continue
+    spec_count="$(wc -l <"$rows_file" | tr -d ' ')"
 
-  printf '### %s (%s specs)\n\n' "$dir" "$spec_count"
-  printf '| File | Module | Kind | cfg | buggy | Invariants / Properties | Source Hash |\n'
-  printf '|------|--------|------|-----|-------|-------------------------|---------------|\n'
+    printf '### %s (%s specs)\n\n' "$dir" "$spec_count"
+    printf '| File | Module | Kind | cfg | buggy | Invariants / Properties | Source Hash |\n'
+    printf '|------|--------|------|-----|-------|-------------------------|---------------|\n'
 
-  sort "$rows_file" | while IFS=$'\t' read -r file module kind cfg_count buggy_count inv_summary modified; do
-    printf '| %s | %s | %s | %s | %s | %s | %s |\n' \
-      "$(md_escape "$file")" \
-      "$(md_escape "$module")" \
-      "$(md_escape "$kind")" \
-      "$cfg_count" \
-      "$buggy_count" \
-      "$(md_escape "$inv_summary")" \
-      "$modified"
+    sort "$rows_file" | while IFS=$'\t' read -r file module kind cfg_count buggy_count inv_summary modified; do
+      printf '| %s | %s | %s | %s | %s | %s | %s |\n' \
+        "$(md_escape "$file")" \
+        "$(md_escape "$module")" \
+        "$(md_escape "$kind")" \
+        "$cfg_count" \
+        "$buggy_count" \
+        "$(md_escape "$inv_summary")" \
+        "$modified"
+    done
+    printf '\n'
   done
-  printf '\n'
-done
+fi
 
 cat <<'EOF'
 ## Notes
 
-- Bug-model pattern: each spec under `specs/bug-models/` and clean/buggy pairs under `specs/task-lifecycle/` follow the convention from `software-development.md` (TLA+ Bug Model — clean must pass, buggy must violate the same invariant).
-- TLC entry point: `scripts/tla-check.sh`.
-- Discrepancy log: external strategy notes claimed "19 specs"; the real tree currently holds the count above. Re-run this script to update after spec additions.
+- Bug-model pattern: tracked TLA+ specs under `specs/` follow clean/buggy pairing conventions (clean must pass, buggy must violate the named invariant/property). Retired models now live as verified Rocq suites under `proofs/` (see `proofs/README.md`).
+- TLC entry point: `scripts/tla-check.sh` (exits cleanly without downloading TLC when no runnable `.tla`/`.cfg` pairs exist).
+- Re-run `scripts/gen-tla-index.sh > specs/INDEX.md` to refresh after spec additions or retirements.
 EOF

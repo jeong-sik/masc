@@ -5,7 +5,7 @@ Edit the generator, not this file. Re-run: scripts/gen-tla-index.sh > specs/INDE
 
 # TLA+ Spec Index
 
-Generated: 2026-12-12T14:28:51Z (HEAD: c5cf6b2ca33)
+Generated: 2026-12-13T06:16:15Z (HEAD: 7104a158b9c)
 
 Source of truth: `specs/`. Run `scripts/gen-tla-index.sh > specs/INDEX.md` to refresh.
 
@@ -13,25 +13,21 @@ Source of truth: `specs/`. Run `scripts/gen-tla-index.sh > specs/INDEX.md` to re
 
 | Metric | Value |
 |--------|-------|
-| Total .tla files | 1 |
-| Manual specs | 1 |
+| Total .tla files | 0 |
+| Manual specs | 0 |
 | TTrace (auto-generated) | 0 |
-| Directories | 1 |
-| Total .cfg files | 31 |
-| Buggy .cfg (bug-model pair) | 24 |
+| Directories | 0 |
+| Total .cfg files | 0 |
+| Buggy .cfg (bug-model pair) | 0 |
 
 `kind` column: **manual** = hand-authored spec; **ttrace** = TLC counterexample export (`*TTrace*` or trace marker in header). `cfg`/`buggy` columns count companion `.cfg` files. `invariants/properties` lists names per cfg label (`clean=...`, `buggy=...`). `source hash` is the tracked `.tla` blob fingerprint.
 
 ## Specs by Directory
 
-### specs/bug-models (1 specs)
-
-| File | Module | Kind | cfg | buggy | Invariants / Properties | Source Hash |
-|------|--------|------|-----|-------|-------------------------|---------------|
-| LibrarianWriter.tla | LibrarianWriter | manual | 31 | 24 | clean={inv:TypeOK, inv:Chain, inv:SnapshotLag, inv:NoUndoRetract, inv:AnswerAtMostOnce, inv:AnswerOnlyWhenCurrent, inv:PositionMoves, inv:PositionHasLine, inv:PassedAccounted, inv:NoSilentPark, inv:AskingHasAnAsk, inv:OnlyAskingHasAnAsk, inv:AdoptOnlyAfterLostLog, inv:RoomOnlyAfterAlone, inv:KeeperNeverWaits, inv:SkipsOnlyItemless, inv:NothingOnlyWhenNothingUnread, inv:NoAskLoop, inv:OneLiveWriter, inv:RegisteredWriteReachesAWriter, inv:RefusedRetiredOnlyAfterUnregister, inv:UnregisteredNotRead, inv:BootingReadFlagged, inv:UnmarkedReadIsChecked, inv:E3OnHeadLine} adopt-at-end-buggy={inv:PassedAccounted} apply-stale-answer-buggy={inv:AnswerOnlyWhenCurrent} asks={inv:TypeOK, inv:Chain, inv:SnapshotLag, inv:NoUndoRetract, inv:AnswerAtMostOnce, inv:AnswerOnlyWhenCurrent, inv:PositionMoves, inv:PositionHasLine, inv:PassedAccounted, inv:NoSilentPark, inv:AskingHasAnAsk, inv:OnlyAskingHasAnAsk, inv:AdoptOnlyAfterLostLog, inv:RoomOnlyAfterAlone, inv:KeeperNeverWaits, inv:SkipsOnlyItemless, inv:NothingOnlyWhenNothingUnread, inv:NoAskLoop, inv:OneLiveWriter, inv:RegisteredWriteReachesAWriter, inv:RefusedRetiredOnlyAfterUnregister, inv:UnregisteredNotRead, inv:BootingReadFlagged, inv:UnmarkedReadIsChecked, inv:E3OnHeadLine, inv:E4OnHeadLine, inv:E4OnlyOnBytesHeldNow, inv:E4OffWhileAskingAlone} boot={inv:TypeOK, inv:Chain, inv:SnapshotLag, inv:NoUndoRetract, inv:AnswerAtMostOnce, inv:AnswerOnlyWhenCurrent, inv:PositionMoves, inv:PositionHasLine, inv:PassedAccounted, inv:NoSilentPark, inv:AskingHasAnAsk, inv:OnlyAskingHasAnAsk, inv:AdoptOnlyAfterLostLog, inv:RoomOnlyAfterAlone, inv:KeeperNeverWaits, inv:SkipsOnlyItemless, inv:NothingOnlyWhenNothingUnread, inv:NoAskLoop, inv:OneLiveWriter, inv:RegisteredWriteReachesAWriter, inv:RefusedRetiredOnlyAfterUnregister, inv:UnregisteredNotRead, inv:BootingReadFlagged, inv:UnmarkedReadIsChecked, inv:E3OnHeadLine} declaration={inv:TypeOK, inv:Chain, inv:SnapshotLag, inv:NoUndoRetract, inv:AnswerAtMostOnce, inv:AnswerOnlyWhenCurrent, inv:PositionMoves, inv:PositionHasLine, inv:PassedAccounted, inv:NoSilentPark, inv:AskingHasAnAsk, inv:OnlyAskingHasAnAsk, inv:AdoptOnlyAfterLostLog, inv:RoomOnlyAfterAlone, inv:KeeperNeverWaits, inv:SkipsOnlyItemless, inv:NothingOnlyWhenNothingUnread, inv:NoAskLoop, inv:OneLiveWriter, inv:RegisteredWriteReachesAWriter, inv:RefusedRetiredOnlyAfterUnregister, inv:UnregisteredNotRead, inv:BootingReadFlagged, inv:UnmarkedReadIsChecked, inv:E3OnHeadLine, inv:E4OnHeadLine, inv:E4OnlyOnBytesHeldNow, inv:E4OffWhileAskingAlone, inv:E5OnlyOnBytesHeldNow, inv:ForeignLaneOncePerChange, inv:NoRestOnForeignLane} e4-reads-any-one-item-end-buggy={inv:E4OffWhileAskingAlone} e4-reads-no-lane-buggy={inv:E4OnlyOnBytesHeldNow} e4-reads-the-end-of-a-skipped-item-buggy={inv:E4OnHeadLine} ensure-ignores-registry-buggy={inv:UnregisteredNotRead} ensure-in-two-steps-buggy={inv:OneLiveWriter} launcher-makes-writer-buggy={inv:RegisteredWriteReachesAWriter} position-first-buggy={inv:PositionHasLine} read-unmarked-without-writer-buggy={inv:TypeOK, inv:Chain, inv:SnapshotLag, inv:NoUndoRetract, inv:AnswerAtMostOnce, inv:AnswerOnlyWhenCurrent, inv:PositionMoves, inv:PositionHasLine, inv:PassedAccounted, inv:NoSilentPark, inv:AskingHasAnAsk, inv:OnlyAskingHasAnAsk, inv:AdoptOnlyAfterLostLog, inv:RoomOnlyAfterAlone, inv:KeeperNeverWaits, inv:SkipsOnlyItemless, inv:NothingOnlyWhenNothingUnread, inv:NoAskLoop, inv:OneLiveWriter, inv:RegisteredWriteReachesAWriter, inv:RefusedRetiredOnlyAfterUnregister, inv:UnregisteredNotRead, inv:BootingReadFlagged, inv:UnmarkedReadIsChecked, inv:E3OnHeadLine} refused-act-cancels-buggy={inv:AskingHasAnAsk} restart-reachable-buggy={inv:NeverRestartLine} restart={inv:TypeOK, inv:Chain, inv:SnapshotLag, inv:NoUndoRetract, inv:AnswerAtMostOnce, inv:AnswerOnlyWhenCurrent, inv:PositionMoves, inv:PositionHasLine, inv:PassedAccounted, inv:NoSilentPark, inv:AskingHasAnAsk, inv:OnlyAskingHasAnAsk, inv:AdoptOnlyAfterLostLog, inv:RoomOnlyAfterAlone, inv:KeeperNeverWaits, inv:SkipsOnlyItemless, inv:NothingOnlyWhenNothingUnread, inv:NoAskLoop, inv:OneLiveWriter, inv:RegisteredWriteReachesAWriter, inv:RefusedRetiredOnlyAfterUnregister, inv:UnregisteredNotRead, inv:BootingReadFlagged, inv:UnmarkedReadIsChecked, inv:E3OnHeadLine} retire-ignores-registry-buggy={inv:TypeOK, inv:Chain, inv:SnapshotLag, inv:NoUndoRetract, inv:AnswerAtMostOnce, inv:AnswerOnlyWhenCurrent, inv:PositionMoves, inv:PositionHasLine, inv:PassedAccounted, inv:NoSilentPark, inv:AskingHasAnAsk, inv:OnlyAskingHasAnAsk, inv:AdoptOnlyAfterLostLog, inv:RoomOnlyAfterAlone, inv:KeeperNeverWaits, inv:SkipsOnlyItemless, inv:NothingOnlyWhenNothingUnread, inv:NoAskLoop, inv:OneLiveWriter, inv:RegisteredWriteReachesAWriter, inv:RefusedRetiredOnlyAfterUnregister, inv:UnregisteredNotRead, inv:BootingReadFlagged, inv:UnmarkedReadIsChecked, inv:E3OnHeadLine} retire-waits-for-boot-reachable-buggy={inv:NeverRetireWaitsForBoot} second-reading-after-adopt-reachable-buggy={inv:NeverSecondReadingAfterAdopt} skip-keeps-ask-buggy={inv:PositionMoves} skip-keeps-last-buggy={inv:E3OnHeadLine} split-by-turn-lines-buggy={inv:PassedAccounted} turn-while-booting-reachable-buggy={inv:NeverTurnWhileBooting} turnlog={inv:TypeOK, inv:Chain, inv:SnapshotLag, inv:NoUndoRetract, inv:AnswerAtMostOnce, inv:AnswerOnlyWhenCurrent, inv:PositionMoves, inv:PositionHasLine, inv:PassedAccounted, inv:NoSilentPark, inv:AskingHasAnAsk, inv:OnlyAskingHasAnAsk, inv:AdoptOnlyAfterLostLog, inv:RoomOnlyAfterAlone, inv:KeeperNeverWaits, inv:SkipsOnlyItemless, inv:NothingOnlyWhenNothingUnread, inv:NoAskLoop, inv:OneLiveWriter, inv:RegisteredWriteReachesAWriter, inv:RefusedRetiredOnlyAfterUnregister, inv:UnregisteredNotRead, inv:BootingReadFlagged, inv:UnmarkedReadIsChecked, inv:E3OnHeadLine} undo-a-retract-buggy={inv:NoUndoRetract} write-by-a-new-writer-reachable-buggy={inv:NeverWriteByANewWriter} write-waited-for-boot-reachable-buggy={inv:NeverQueuedWriteCommitted} | ada550e0ee78 |
+_No tracked TLA+ specs remain under `specs/`._
 
 ## Notes
 
-- Bug-model pattern: each spec under `specs/bug-models/` and clean/buggy pairs under `specs/task-lifecycle/` follow the convention from `software-development.md` (TLA+ Bug Model — clean must pass, buggy must violate the same invariant).
-- TLC entry point: `scripts/tla-check.sh`.
-- Discrepancy log: external strategy notes claimed "19 specs"; the real tree currently holds the count above. Re-run this script to update after spec additions.
+- Bug-model pattern: tracked TLA+ specs under `specs/` follow clean/buggy pairing conventions (clean must pass, buggy must violate the named invariant/property). Retired models now live as verified Rocq suites under `proofs/` (see `proofs/README.md`).
+- TLC entry point: `scripts/tla-check.sh` (exits cleanly without downloading TLC when no runnable `.tla`/`.cfg` pairs exist).
+- Re-run `scripts/gen-tla-index.sh > specs/INDEX.md` to refresh after spec additions or retirements.

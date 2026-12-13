@@ -18,8 +18,10 @@
     skip, or [Refused_at_bottom]. An item read alone is followed by the
     question that makes room.
 
-    {b The model.} [specs/bug-models/LibrarianWriter.tla] (§21) has the same
-    transitions. Its names are these:
+    {b The proofs.} [proofs/writer_progress/README.md] (RFC §21.3) maps the
+    retired [LibrarianWriter] model's 31 configurations to the verified Rocq
+    suites and [proofs/writer_progress/Composition.v]. The historical model
+    names are these:
 
     {v
     model                             here

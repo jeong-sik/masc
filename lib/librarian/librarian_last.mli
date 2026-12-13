@@ -3,7 +3,10 @@
     boot starts with none, and the alarms that read it stay off until the
     next ask ends (§12.2).
 
-    [specs/bug-models/LibrarianWriter.tla] names these [m.last], [m.lastOne],
+    The retired [LibrarianWriter] model (now proved in
+    [proofs/writer_progress/WriterProgressLaws.v] and
+    [proofs/writer_progress/Composition.v]; see
+    [proofs/writer_progress/README.md]) named these [m.last], [m.lastOne],
     [m.lastSil], [m.lastBasis], [m.lastLane] ({!read}), [m.room],
     [m.roomMem], [m.roomLane] ({!room}) and [m.alone]. *)
 

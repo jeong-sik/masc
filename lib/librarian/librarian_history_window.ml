@@ -361,7 +361,7 @@ let read_with_formation ~current ~range ~max_bytes path =
        || history.unsequenced_count <> 0 || not (List.exists first history.changes)
     then None
     else
-      let validated = Librarian_history_effects.project ~current !live in
+      let validated = Option.bind current (fun current -> Librarian_history_effects.project ~current !live) in
       Option.map (fun rows -> { rows; starts_empty = !starts_empty }) (Option.bind validated suffix)
   in
   Ok (history, formation)

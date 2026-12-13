@@ -1771,7 +1771,7 @@ let test_first_projection_row () =
   let capture first =
     let content = String.concat "\n" [encoded (Committed first); encoded (Committed r2); ""] in
     write_file (log_path place) content;
-    match Masc.Librarian_formation_archive.capture ~current:(Store.memory two).facts
+    match Masc.Librarian_formation_archive.capture ~current:(Store.memory two)
             ~log_path:(log_path place) ~expected_rows_end:(String.length content)
             ~expected_tail:(Log.Committed r2) with
     | Ok receipt -> Option.is_some receipt
@@ -1806,6 +1806,77 @@ let test_support_evidence forged () =
   check bool "only validated support is retained" (not forged)
     (Option.is_some (Masc.Librarian_formation_archive.previous_segment (Store.tail compacted)));
   check_total "archived support witness" expected (read range)
+;;
+
+let test_inventory_before_adoption variant () =
+  with_balance_store @@ fun place read ->
+  let p = Types.memory_id_of_claim port and d = Types.memory_id_of_claim "routing" in
+  let add claim premise =
+    let basis = Types.Derived [{rule_id = "original"; premise_ids = [premise]}] in
+    Direct.Remember {claim; category = Lesson; basis}
+  in
+  let base, _ = Result.get_ok (Store.compact_log (booted place) ~at:200.5) in
+  let one, first = committed base ~at:201. (remember port) in
+  let head = file_bytes (log_path place) in
+  let two, again = committed one ~at:202. (remember port) in
+  let modified = match variant with
+    | `Duplicate | `Observation ->
+      let row = if variant = `Duplicate then {again with effects = first.effects} else again in
+      head ^ encoded (Committed row) ^ "\n"
+    | `Real | `Omission | `Basis ->
+      let three, _ = committed two ~at:203. (add "routing" p) in
+      let four, _ = committed three ~at:204. (add "dependent" d) in
+      let before = file_bytes (log_path place) in
+      let _, gone = committed four ~at:205. (Direct.Retract {id = p; reason = "gone"}) in
+      let alter ((f : Types.fact), r) =
+        if variant = `Omission && f.claim = "dependent" then None
+        else if variant = `Basis && Types.memory_id f = d then
+          let absent = Types.memory_id_of_claim "never recorded" in
+          let basis = Types.Derived [{rule_id = "original"; premise_ids = [p]};
+                                     {rule_id = "invented"; premise_ids = [absent]}] in
+          Some ({f with basis}, Effects.Support_lost {missing = List.sort String.compare [p; absent]})
+        else Some (f, r)
+      in
+      let removed = List.filter_map alter gone.effects.removed in
+      before ^ encoded (Committed {gone with effects = {gone.effects with removed}}) ^ "\n"
+  in
+  let changes = file_bytes (log_path place) in
+  let external_image = { (Envelope.empty ~at:206. ~turn_log) with revision = 7 } in
+  write_file (snapshot_path place) (Snapshot_codec.snapshot_bytes external_image);
+  let adopted = Result.get_ok (adopt ~at:207. place (digest_of_file (snapshot_path place))) in
+  let _, entry = committed adopted ~at:208. (remember owner) in
+  let suffix from bytes =
+    String.sub bytes (String.length from) (String.length bytes - String.length from) in
+  let resume = suffix changes (file_bytes (log_path place)) in
+  let range = revisions entry.revision entry.revision in
+  write_file (log_path place) (modified ^ resume);
+  let consistent = variant = `Real || variant = `Observation in
+  let expected = if consistent then Some 1 else None in
+  check_total "prior edits must be possible in sequence" expected (read range);
+  let compacted, _ = Result.get_ok (Store.compact_log (booted place) ~at:209.) in
+  check bool "only a consistent inventory is published" consistent
+    (Option.is_some (Masc.Librarian_formation_archive.previous_segment (Store.tail compacted)));
+  check_total "the checkpoint keeps the same evidence" expected (read range)
+;;
+
+let test_exact_pre_touch () =
+  with_balance_store @@ fun place read ->
+  let path = log_path place in
+  let base, _ = Result.get_ok (Store.compact_log (booted place) ~at:200.5) in
+  let prefix = file_bytes path in
+  let one, first = committed base ~at:201. (remember port) in
+  let _, again = committed one ~at:202. (remember port) in
+  let range = revisions first.revision again.revision in
+  check_total "matching prior fact" (Some 1) (read range);
+  let fact = List.hd first.effects.added in
+  let added = [{fact with last_seen = 201.25}] in
+  let wrong = {first with effects = {first.effects with added}} in
+  write_file path (prefix ^ encoded (Committed wrong) ^ "\n" ^ encoded (Committed again) ^ "\n");
+  check_total "exact fact before reobservation" None (read range);
+  let checkpoint, _ = Result.get_ok (Store.compact_log (booted place) ~at:203.) in
+  check bool "preserve the contradiction" true
+    (Option.is_none (Masc.Librarian_formation_archive.previous_segment (Store.tail checkpoint)));
+  check_total "withhold the count after compaction" None (read range)
 ;;
 
 let test_imported_support variant () =
@@ -2302,6 +2373,12 @@ let () =
         ; test_case "support evidence survives compaction" `Quick (test_support_evidence false)
         ; test_case "a false missing premise cannot be archived" `Quick (test_support_evidence true)
         ; test_case "support loss before a new inventory" `Quick test_post_adoption_window
+        ; test_case "latest image witnesses the old fact" `Quick test_exact_pre_touch
+        ; test_case "ordinary edits before adoption" `Quick (test_inventory_before_adoption `Real)
+        ; test_case "ordinary reobservation before adoption" `Quick (test_inventory_before_adoption `Observation)
+        ; test_case "duplicate gains before adoption" `Quick (test_inventory_before_adoption `Duplicate)
+        ; test_case "missing transitive withdrawal" `Quick (test_inventory_before_adoption `Omission)
+        ; test_case "changed derivation on withdrawal" `Quick (test_inventory_before_adoption `Basis)
         ; test_case "grounded pre-adoption cycles" `Quick (test_imported_support `Real)
         ; test_case "explicitly withdrawn derivative" `Quick (test_imported_support `Derived)
         ; test_case "later gain cannot ground a prior loss" `Quick (test_imported_support `Late)

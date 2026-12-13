@@ -1,4 +1,12 @@
 
+(** val negb : bool -> bool **)
+
+let negb = function
+| true -> false
+| false -> true
+
+
+
 (** val enabled :
     ('a1 -> 'a2 -> bool) -> ('a1 -> 'a1 list list) -> 'a2 -> 'a1 -> bool **)
 
@@ -102,4 +110,64 @@ module Opening =
   let candidate add erase fallback rows =
     (fun f keys seed -> Stdlib.List.fold_left f seed keys) (undo add erase)
       rows fallback
+ end
+
+module Frontier =
+ struct
+  (** val external_root : ('a1 -> bool) -> ('a1 -> bool) -> 'a1 -> bool **)
+
+  let external_root held recheck key =
+    (&&) (held key) (negb (recheck key))
+ end
+
+module Seen =
+ struct
+  type 't limit =
+  | Exact of 't
+  | At_most of 't
+
+  (** val accepts :
+      ('a1 -> 'a1 -> bool) -> 'a1 limit option -> 'a1 -> bool **)
+
+  let accepts le bound value =
+    match bound with
+    | Some y ->
+      (match y with
+       | Exact k -> (&&) (le value k) (le k value)
+       | At_most k -> le value k)
+    | None -> false
+
+  (** val touch : ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 -> 'a1 **)
+
+  let touch le previous stamp =
+    if le previous stamp then stamp else previous
+
+  (** val rewind :
+      ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 limit -> 'a1 limit option **)
+
+  let rewind le stamp = function
+  | Exact last ->
+    if le stamp last
+    then Some (if le last stamp then At_most last else Exact last)
+    else None
+  | At_most last -> if le stamp last then Some (At_most last) else None
+ end
+
+module Witness =
+ struct
+  (** val prior : 'a1 -> 'a1 option -> 'a1 **)
+
+  let prior latest = function
+  | Some value -> value
+  | None -> latest
+
+  (** val restore :
+      ('a1 -> 'a1 -> bool) -> ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 -> 'a1
+      option -> 'a1 Seen.limit option **)
+
+  let restore le same stamp latest recorded =
+    let earlier = prior latest recorded in
+    if same (Seen.touch le earlier stamp) latest
+    then Some (Seen.Exact earlier)
+    else None
  end

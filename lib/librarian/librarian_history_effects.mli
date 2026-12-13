@@ -2,21 +2,21 @@
 type t
 
 val inspect : Librarian_log.commit -> t
-(** Check the direct command and its recorded effects before projection.
-    Store only the ordinary premise IDs needed to prove loss of support. *)
+(** Check the direct command and its recorded effects before projection. *)
 
-val valid : t -> before:Set_util.StringSet.t -> after:Set_util.StringSet.t -> bool
-(** Each withdrawn derivation must follow from earlier stock outside
-    the withdrawn derivations, including any explicitly retracted one.
-    Support loss additionally requires no surviving alternative.
-    The missing IDs must be exactly the ones absent from the new stock. *)
+val movement : t -> string Memory_balance_laws.Stock.movement
+
+val advance : Librarian_history_inventory.t -> t -> Librarian_history_inventory.t option
+val undo : ?image:Keeper_memory_os_current_types.t -> Librarian_history_inventory.t -> t -> Librarian_history_inventory.t option
+(** Keep the immutable fact fields consistent across touches and check
+    every affected derivation, including retained dependents. *)
 
 type entry
 
 val entry : Librarian_log.line -> entry
 
 val project
-  :  current:Keeper_memory_os_types.fact list
+  :  current:Keeper_memory_os_current_types.t
   -> entry list
   -> Librarian_formation_row.t list option
 (** Validate live entries, newest first, before returning ordinary rows

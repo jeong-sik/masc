@@ -26,3 +26,17 @@ Print Assumptions Opening.determined.
 Print Assumptions Opening.unrestricted.
 Print Assumptions Opening.greatest.
 Print Assumptions Opening.added_later.
+Print Assumptions Frontier.untouched.
+Print Assumptions Frontier.external_iff.
+Print Assumptions Frontier.extend.
+Print Assumptions Frontier.rechecked.
+Print Assumptions Frontier.all_held.
+Print Assumptions Seen.rewind_exact.
+Print Assumptions Seen.rewind_bound.
+Print Assumptions Seen.rewind_iff.
+Print Assumptions Seen.earlier_than_touch.
+Print Assumptions Witness.exact_iff.
+Print Assumptions Witness.unchanged.
+Print Assumptions Witness.retained_payload.
+Print Assumptions Witness.consistent.
+Print Assumptions Witness.same_time.

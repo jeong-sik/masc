@@ -6,7 +6,7 @@ val directory_suffix : string
 val directory_for_keepers_dir : keepers_dir:string -> keeper_id:string -> string
 
 val capture
-  :  current:Keeper_memory_os_types.fact list
+  :  current:Keeper_memory_os_current_types.t
   -> log_path:string
   -> expected_rows_end:int
   -> expected_tail:Librarian_log.line

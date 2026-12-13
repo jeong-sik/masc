@@ -72,6 +72,69 @@ val parse_post_response :
 (** Classifies a [chat.postMessage] response. Non-2xx HTTP status is
     [Http_status]; 2xx Slack [ok=false] is [Slack_api]. *)
 
+val edit_message :
+  ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  ?timeout_sec:float ->
+  token:string ->
+  channel_id:string ->
+  ts:string ->
+  text:string ->
+  ?blocks:Yojson.Safe.t list ->
+  unit ->
+  (unit, error) result
+(** [chat.update] replacing an existing Slack message's fallback [text] and
+    optional Block Kit [blocks] (pass [~blocks:[]] to clear blocks or
+    [~blocks:settled_blocks] to replace interactive buttons). *)
+
+val build_edit_message_request :
+  token:string ->
+  channel_id:string ->
+  ts:string ->
+  text:string ->
+  ?blocks:Yojson.Safe.t list ->
+  unit ->
+  string * (string * string) list * string
+(** Pure request builder for [chat.update], exposed for unit tests. *)
+
+val parse_edit_message_response :
+  status:int ->
+  body:string ->
+  (unit, error) result
+(** Classifies a [chat.update] response. Non-2xx HTTP status is [Http_status];
+    2xx Slack [ok=false] is [Slack_api]. *)
+
+val post_ephemeral :
+  ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  ?timeout_sec:float ->
+  token:string ->
+  channel_id:string ->
+  user_id:string ->
+  text:string ->
+  ?thread_ts:string ->
+  unit ->
+  (unit, error) result
+(** [chat.postEphemeral] sending a message visible only to [user_id] inside
+    [channel_id] (and optionally [thread_ts]). Used for clear per-user feedback
+    on unauthorized or already-settled interactive actions without modifying
+    shared room messages. *)
+
+val build_post_ephemeral_request :
+  token:string ->
+  channel_id:string ->
+  user_id:string ->
+  text:string ->
+  ?thread_ts:string ->
+  unit ->
+  string * (string * string) list * string
+(** Pure request builder for [chat.postEphemeral], exposed for unit tests. *)
+
+val parse_post_ephemeral_response :
+  status:int ->
+  body:string ->
+  (unit, error) result
+(** Classifies a [chat.postEphemeral] response. Non-2xx HTTP status is
+    [Http_status]; 2xx Slack [ok=false] is [Slack_api]. *)
+
 (** Bot identity resolved from [auth.test]. *)
 type auth_test_ok = {
   user_id : string;       (** The bot's own Slack user id ([U...]). *)

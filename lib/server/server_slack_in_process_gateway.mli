@@ -93,6 +93,23 @@ module For_testing : sig
        url:string ->
        max_bytes:int ->
        (Slack_rest_client.downloaded_file, Slack_rest_client.error) result) ->
+    ?approval_registry:Keeper_tool_approval_registry.t ->
+    ?approval_late_store:Keeper_late_approval.t ->
+    ?approval_trigger_policy:Slack_gateway_state.trigger_policy ->
+    ?approval_operator_keeper_authorized:bool ->
+    ?edit_message:
+      (channel_id:string ->
+       ts:string ->
+       text:string ->
+       blocks:Yojson.Safe.t list ->
+       (unit, string) result) ->
+    ?post_ephemeral:
+      (channel_id:string ->
+       user_id:string ->
+       ?thread_ts:string ->
+       text:string ->
+       unit ->
+       (unit, string) result) ->
     Connector_ingress_lane.t ->
     dispatch_for_delivery:
       (Gate_keeper_backend.connector_delivery -> Channel_gate.dispatch_fn) ->

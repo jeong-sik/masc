@@ -3366,6 +3366,19 @@ let operation_executor ~state ~clock : Keeper_owner.operation_executor =
                       ~external_message_id:operation_payload.source.external_message_id
                       ~prompt:payload.message
                   in
+                  let interactive_tool_approval =
+                    (match Runtime_params.get Connector_trigger_params.slack with
+                     | Slack_gateway_state.User_only op
+                       when not (String.equal (String.trim op) "") -> true
+                     | Slack_gateway_state.User_only _
+                     | Slack_gateway_state.Mention_only
+                     | Slack_gateway_state.Mention_or_thread
+                     | Slack_gateway_state.All -> false)
+                    && Keeper_access.check_in_process
+                         ~caller:Keeper_access.Operator_keeper_turn
+                         ~scope:Keeper_access_scope.Private_mutate
+                         ~keeper:keeper_name
+                  in
                   fork_adapter (fun () ->
                     Keeper_chat_slack.adapter_loop
                       ~on_visible_reply:(observe_reply Slack)
@@ -3377,6 +3390,7 @@ let operation_executor ~state ~clock : Keeper_owner.operation_executor =
                         (Keeper_chat_slack.stream_recipient ~direct_messages_team_id
                            ~team_id ~user_id)
                       ?initial_session_title
+                      ~interactive_tool_approval
                       ~keeper_name
                       ~events
                       ~base_path

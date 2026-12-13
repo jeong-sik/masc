@@ -102,6 +102,7 @@ val adapter_loop :
   ?thread_ts:string ->
   ?recipient:Slack_chat_stream.recipient ->
   ?initial_session_title:string ->
+  ?interactive_tool_approval:bool ->
   keeper_name:string ->
   events:Keeper_chat_events.t ->
   ?base_path:string ->
@@ -132,6 +133,19 @@ val adapter_loop :
     The answer carries feedback buttons under it ({!Slack_feedback}) naming
     [keeper_name] and the turn Reply_details names. A status, a notice or a
     turn without an answer carries none.
+
+    When a mid-turn [Tool_approval_requested] arrives, the adapter moves the
+    session to [suspended]. Only when [interactive_tool_approval = true] (which
+    requires an Operator Keeper and an explicitly configured [User_only] Slack
+    operator) does it post an interactive Block Kit Approve/Deny prompt
+    ({!Slack_tool_approval}) in the thread; otherwise clickable buttons are
+    suppressed and approval falls back to the Dashboard or TUI. When
+    [Tool_approval_settled] arrives — or when the run ends, errors, restarts,
+    closes, or is interrupted — the adapter removes buttons via [chat.update]
+    unless the Slack gateway already claimed the single settlement update, and
+    resumes [processing] once all waits settle. On [Timed_out], prompt
+    coordinates are retained for {!Keeper_late_approval.ttl_sec} so a racing
+    late click can still be verified and remembered once.
 
     Rich events ([Link_block], [Image_block], [Audio_block]) are rendered as
     Slack Block Kit sections under the answer. They go out on their own when
@@ -249,6 +263,11 @@ module For_testing : sig
     ?stream_transport:stream_transport ->
     send_plain:(content:string -> (unit, error) result) ->
     send_blocks:(content:string -> blocks:Yojson.Safe.t list -> (unit, error) result) ->
+    ?post_approval:
+      (content:string -> blocks:Yojson.Safe.t list -> (string, error) result) ->
+    ?update_approval:
+      (ts:string -> content:string -> blocks:Yojson.Safe.t list -> (unit, error) result) ->
+    ?approval_channel_id:string ->
     ?set_activity_status:(status:session_status -> (unit, error) result) ->
     ?session_closed:(unit -> bool) ->
     ?now:(unit -> float) ->

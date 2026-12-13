@@ -175,6 +175,7 @@ type status = {
   bot_token_present : bool;
   app_token_present : bool;
   enabled : bool;
+  credential_source : Env_config_slack.credential_source;
   updated_at : string;
   last_ready : ready_info option;
   slack_apps : Channel_gate_connector.slack_apps_status;
@@ -434,6 +435,7 @@ let read_status ~audit_limit =
     bot_token_present = bot_present;
     app_token_present = app_present;
     enabled = connector_enabled;
+    credential_source = Env_config_slack.shared_credential_source ();
     updated_at;
     last_ready = app.ready;
     slack_apps;
@@ -469,6 +471,9 @@ let snapshot_of_status (status : status) : Channel_gate_connector.snapshot =
   ; details =
       [ "capabilities", Channel_gate_connector_capability.all_json
       ; "status_source", `String "in_process_gateway"
+      ; ( "credential_source"
+        , `String
+            (Env_config_slack.credential_source_to_string status.credential_source) )
       ; "bot_user_id", `String (match status.last_ready with Some r -> r.ready_bot_user_id | None -> "")
         (* The workspace a direct-messages row would name, so a bind form can
            offer it; [null] until [auth.test] or an event has named one. *)

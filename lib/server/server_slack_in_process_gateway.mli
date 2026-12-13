@@ -237,6 +237,12 @@ val reconcile_rows_remain_keeper_apps : state:Mcp_server.server_state -> unit
     the saved [.toml] file via {!reload_keeper_app} as soon as a declared
     Keeper has zero remaining shared rows. Other refusals are left alone. *)
 
+val reload_shared_credentials : unit -> (unit, string) result
+(** Live hot-reload for the server-wide shared Slack app credentials: stops any
+    running shared gateway controller, resets shared connection/workspace state,
+    and restarts ONLY the supervised shared gateway when the Slack connector is
+    enabled and a shared app token is configured. Running dedicated Keeper apps
+    are never disturbed. *)
 val set_enabled :
   ?commit_order:Runtime.config_commit_order ->
   enabled:bool ->

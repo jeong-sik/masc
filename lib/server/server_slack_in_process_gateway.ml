@@ -2458,6 +2458,36 @@ let reconcile_rows_remain_keeper_apps ~state =
   Eio_context.run_on_owner_domain_joined (fun () ->
     with_lifecycle_lock (fun () -> reconcile_rows_remain_keeper_apps_locked ~state))
 
+let reload_shared_credentials () =
+  Eio_context.run_on_owner_domain (fun () ->
+    with_lifecycle_lock (fun () ->
+      stop_shared_controller ();
+      Slack_apps.set_connection Slack_app.Shared Gw.Disconnected;
+      State.clear_workspace_id ();
+      match Env_config_slack.connector_state () with
+      | Env_config_slack.Disabled | Env_config_slack.Invalid_configuration _ ->
+        Gate_connector_announce.changed ~connector_id:Gate_connector_announce.slack;
+        Ok ()
+      | Env_config_slack.Enabled ->
+        let current = Stdlib.Mutex.protect controller_mu (fun () -> !supervisor_state) in
+        (match current with
+         | Running sup when Option.is_none (Eio.Switch.get_error sup.sw) ->
+           (match Env_config_slack.app_token_opt () with
+            | Some app_token ->
+              start_supervised_shared_gateway sup ~app_token
+            | None ->
+              Log.Server.info
+                "shared Slack app credentials cleared; shared Slack gateway stopped");
+           Gate_connector_announce.changed ~connector_id:Gate_connector_announce.slack;
+           Ok ()
+         | Never_started ->
+           Gate_connector_announce.changed ~connector_id:Gate_connector_announce.slack;
+           Ok ()
+         | Running _ | Stopped ->
+           Gate_connector_announce.changed ~connector_id:Gate_connector_announce.slack;
+           Error
+             "Slack gateway supervisor is unavailable; shared credentials were saved \
+              but the shared socket could not be started")))
 (* RFC a-keeper-has-its-own-slack-app §3.1, §3.7: what each app file becomes,
    once per start. Each app that does not start says why in the log and in
    the connector's error ({!Slack_apps.keeper_app_problems}). *)

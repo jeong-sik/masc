@@ -32,6 +32,8 @@ type t =
   | Tui  (** picks the TUI keeps *)
   | Slack  (** the Slack connector *)
   | Discord  (** the Discord connector *)
+  | Telegram  (** the Telegram connector *)
+  | Imessage  (** the iMessage connector *)
   | Repositories  (** the pull-request reader *)
   | Browser  (** the browser lane *)
   | Machines  (** activity of the workspace MSX and DOS machines *)

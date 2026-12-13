@@ -1276,7 +1276,12 @@ let classify_runtime_key_reload_scope ?known_provider_ids (full_key : string) : 
       | _ ->
         (match segs with
          | [ "slack"; ("enabled" | "trigger_policy") ] -> true
-         | [ "discord"; "trigger_policy" ] -> true
+         | [ "discord"; ("enabled" | "trigger_policy") ] -> true
+         | [ "telegram"; "enabled" ] -> true
+         | [ "imessage"
+           ; ( "enabled" | "reply_mode" | "poll_interval_sec"
+             | "chat_db_path" | "self_chat_guid" | "cursor_path" )
+           ] -> true
          | _ -> is_known_provider_binding)
     in
     if is_hot_reload_section
@@ -1347,6 +1352,14 @@ let human_leaf_label_en ~table ~key : string =
   | _, ("max-retries" | "max_retries") -> "Max Retries"
   | "slack", "enabled" -> "Slack Enabled"
   | "slack", "poll_interval_sec" -> "Poll Interval (s)"
+  | "discord", "enabled" -> "Discord Enabled"
+  | "telegram", "enabled" -> "Telegram Enabled"
+  | "imessage", "enabled" -> "iMessage Enabled"
+  | "imessage", "reply_mode" -> "Reply Mode"
+  | "imessage", "poll_interval_sec" -> "Poll Interval (s)"
+  | "imessage", "chat_db_path" -> "Chat DB Path"
+  | "imessage", "self_chat_guid" -> "Self-Chat GUID"
+  | "imessage", "cursor_path" -> "Cursor Path"
   | _, "enabled" -> "Enabled"
   | _, ("api-name" | "api_name" | "model") -> "API Model ID"
   | _, ("max-context" | "max_context" | "context-window" | "context_window") ->
@@ -1470,6 +1483,8 @@ let classify_entity_metadata ~known_provider_ids ~provider_display_names ~table 
     | "voice" :: _ -> "voice", "Voice TTS/STT", None
     | "slack" :: _ -> "slack", "Slack", None
     | "discord" :: _ -> "discord", "Discord", None
+    | "telegram" :: _ -> "telegram", "Telegram", None
+    | "imessage" :: _ -> "imessage", "iMessage", None
     | "browser" :: _ -> "browser", "Browser", None
     | "candle" :: _ -> "candle", "Candle Economy", None
     | "typesafeai" :: _ -> "typesafeai", "TypeSafeAI", None
@@ -1686,12 +1701,86 @@ let runtime_schema_json ~now ~base_path =
     push_explicit_runtime_field
       ~cat:Cat_economy_connectors
       ~table:"discord"
+      ~key:"enabled"
+      ~kind:Config_field_kind.Boolean
+      ~default_json:(`Bool true)
+      ~reload:Hot_reload
+      ~description:
+        "Enable or disable the Discord connector. Applies immediately without restarting the server.";
+    push_explicit_runtime_field
+      ~cat:Cat_economy_connectors
+      ~table:"discord"
       ~key:"trigger_policy"
       ~kind:Config_field_kind.Line
       ~default_json:(`String "mention_or_thread")
       ~reload:Hot_reload
       ~description:
         "When Discord bot replies: mention_or_thread, mention_only, all, or user_only:<USER_ID>.";
+    push_explicit_runtime_field
+      ~cat:Cat_economy_connectors
+      ~table:"telegram"
+      ~key:"enabled"
+      ~kind:Config_field_kind.Boolean
+      ~default_json:(`Bool true)
+      ~reload:Hot_reload
+      ~description:
+        "Enable or disable the Telegram connector. Applies immediately without restarting the server.";
+    push_explicit_runtime_field
+      ~cat:Cat_economy_connectors
+      ~table:"imessage"
+      ~key:"enabled"
+      ~kind:Config_field_kind.Boolean
+      ~default_json:(`Bool true)
+      ~reload:Hot_reload
+      ~description:
+        "Enable or disable the iMessage connector. Applies immediately without restarting the server.";
+    push_explicit_runtime_field
+      ~cat:Cat_economy_connectors
+      ~table:"imessage"
+      ~key:"reply_mode"
+      ~kind:Config_field_kind.Line
+      ~default_json:(`String "")
+      ~reload:Hot_reload
+      ~description:
+        "iMessage reply routing mode: self-chat (default when blank) or source-chat.";
+    push_explicit_runtime_field
+      ~cat:Cat_economy_connectors
+      ~table:"imessage"
+      ~key:"poll_interval_sec"
+      ~kind:
+        (Config_field_kind.Float
+           { min_inclusive = Some 0.5; min_exclusive = None; max_inclusive = Some 300.0 })
+      ~default_json:(`Float 2.0)
+      ~reload:Hot_reload
+      ~description:
+        "iMessage chat.db poll interval in seconds (0.5 to 300.0, default 2.0).";
+    push_explicit_runtime_field
+      ~cat:Cat_economy_connectors
+      ~table:"imessage"
+      ~key:"chat_db_path"
+      ~kind:Config_field_kind.Line
+      ~default_json:(`String "")
+      ~reload:Hot_reload
+      ~description:
+        "Optional override path to Messages.app chat.db (blank uses $HOME/Library/Messages/chat.db).";
+    push_explicit_runtime_field
+      ~cat:Cat_economy_connectors
+      ~table:"imessage"
+      ~key:"self_chat_guid"
+      ~kind:Config_field_kind.Line
+      ~default_json:(`String "")
+      ~reload:Hot_reload
+      ~description:
+        "Optional explicit note-to-self chat GUID for self-chat mode (blank auto-resolves from chat.db).";
+    push_explicit_runtime_field
+      ~cat:Cat_economy_connectors
+      ~table:"imessage"
+      ~key:"cursor_path"
+      ~kind:Config_field_kind.Line
+      ~default_json:(`String "")
+      ~reload:Hot_reload
+      ~description:
+        "Optional override path for the durable iMessage ROWID cursor JSON file.";
     (* 2. Project every Keeper_runtime_setting_registry row exhaustively across categories *)
     List.iter
       (fun (row : Registry.setting) ->
@@ -1783,7 +1872,15 @@ let runtime_schema_json ~now ~base_path =
     Hashtbl.replace known_keys "slack.trigger_policy" ();
     Hashtbl.replace known_keys "slack.poll_enabled" ();
     Hashtbl.replace known_keys "slack.poll_interval_sec" ();
+    Hashtbl.replace known_keys "discord.enabled" ();
     Hashtbl.replace known_keys "discord.trigger_policy" ();
+    Hashtbl.replace known_keys "telegram.enabled" ();
+    Hashtbl.replace known_keys "imessage.enabled" ();
+    Hashtbl.replace known_keys "imessage.reply_mode" ();
+    Hashtbl.replace known_keys "imessage.poll_interval_sec" ();
+    Hashtbl.replace known_keys "imessage.chat_db_path" ();
+    Hashtbl.replace known_keys "imessage.self_chat_guid" ();
+    Hashtbl.replace known_keys "imessage.cursor_path" ();
     List.iter
       (fun row ->
          Option.iter (fun k -> Hashtbl.replace known_keys k ()) (Registry.toml_key_opt row))
@@ -1808,6 +1905,8 @@ let runtime_schema_json ~now ~base_path =
              else if String.starts_with ~prefix:"voice" full_key
                      || String.starts_with ~prefix:"slack." full_key
                      || String.starts_with ~prefix:"discord." full_key
+                     || String.starts_with ~prefix:"telegram." full_key
+                     || String.starts_with ~prefix:"imessage." full_key
                      || String.starts_with ~prefix:"browser." full_key
              then Cat_economy_connectors
              else if String.starts_with ~prefix:"memory" full_key
@@ -2888,15 +2987,30 @@ let validate_connector_runtime_ops ~ops toml =
   let open Result.Syntax in
   let slack_table = Runtime_toml_namespace.(key Slack) in
   let discord_table = Runtime_toml_namespace.(key Discord) in
-  let* () =
-    if not (ops_touch_runtime_key ~ops [ "slack"; "enabled" ])
+  let telegram_table = Runtime_toml_namespace.(key Telegram) in
+  let imessage_table = Runtime_toml_namespace.(key Imessage) in
+  let validate_bool_key ~table ~key =
+    if not (ops_touch_runtime_key ~ops [ table; key ])
     then Ok ()
     else (
-      match Field_resolution.resolve_bool toml [ slack_table; "enabled" ] with
+      match Field_resolution.resolve_bool toml [ table; key ] with
       | Field_resolution.Missing | Field_resolution.Present _ -> Ok ()
       | Field_resolution.Type_mismatch { expected; message; _ } ->
-        Error (Printf.sprintf "slack.enabled expected %s: %s" expected message))
+        Error (Printf.sprintf "%s.%s expected %s: %s" table key expected message))
   in
+  let validate_string_key ~table ~key =
+    if not (ops_touch_runtime_key ~ops [ table; key ])
+    then Ok ()
+    else (
+      match Field_resolution.resolve_string toml [ table; key ] with
+      | Field_resolution.Missing | Field_resolution.Present _ -> Ok ()
+      | Field_resolution.Type_mismatch { expected; message; _ } ->
+        Error (Printf.sprintf "%s.%s expected %s: %s" table key expected message))
+  in
+  let* () = validate_bool_key ~table:slack_table ~key:"enabled" in
+  let* () = validate_bool_key ~table:discord_table ~key:"enabled" in
+  let* () = validate_bool_key ~table:telegram_table ~key:"enabled" in
+  let* () = validate_bool_key ~table:imessage_table ~key:"enabled" in
   let* () =
     if not (ops_touch_runtime_key ~ops [ "slack"; "trigger_policy" ])
     then Ok ()
@@ -2931,28 +3045,73 @@ let validate_connector_runtime_ops ~ops toml =
           | Ok _ -> Ok ()
           | Error detail -> Error ("invalid discord.trigger_policy: " ^ detail)))
   in
+  let* () = validate_bool_key ~table:slack_table ~key:"poll_enabled" in
   let* () =
-    if not (ops_touch_runtime_key ~ops [ "slack"; "poll_enabled" ])
+    if not (ops_touch_runtime_key ~ops [ "slack"; "poll_interval_sec" ])
     then Ok ()
     else (
-      match Field_resolution.resolve_bool toml [ slack_table; "poll_enabled" ] with
-      | Field_resolution.Missing | Field_resolution.Present _ -> Ok ()
+      match Field_resolution.resolve_int toml [ slack_table; "poll_interval_sec" ] with
+      | Field_resolution.Missing -> Ok ()
       | Field_resolution.Type_mismatch { expected; message; _ } ->
-        Error (Printf.sprintf "slack.poll_enabled expected %s: %s" expected message))
+        Error (Printf.sprintf "slack.poll_interval_sec expected %s: %s" expected message)
+      | Field_resolution.Present n when n >= 60 -> Ok ()
+      | Field_resolution.Present n ->
+        Error
+          (Printf.sprintf
+             "invalid slack.poll_interval_sec: must be an int >= 60 seconds, got %d"
+             n))
   in
-  if not (ops_touch_runtime_key ~ops [ "slack"; "poll_interval_sec" ])
-  then Ok ()
-  else (
-    match Field_resolution.resolve_int toml [ slack_table; "poll_interval_sec" ] with
-    | Field_resolution.Missing -> Ok ()
-    | Field_resolution.Type_mismatch { expected; message; _ } ->
-      Error (Printf.sprintf "slack.poll_interval_sec expected %s: %s" expected message)
-    | Field_resolution.Present n when n >= 60 -> Ok ()
-    | Field_resolution.Present n ->
-      Error
-        (Printf.sprintf
-           "invalid slack.poll_interval_sec: must be an int >= 60 seconds, got %d"
-           n))
+  let* () =
+    if not (ops_touch_runtime_key ~ops [ "imessage"; "reply_mode" ])
+    then Ok ()
+    else (
+      match Field_resolution.resolve_string toml [ imessage_table; "reply_mode" ] with
+      | Field_resolution.Missing -> Ok ()
+      | Field_resolution.Type_mismatch { expected; message; _ } ->
+        Error (Printf.sprintf "imessage.reply_mode expected %s: %s" expected message)
+      | Field_resolution.Present raw ->
+        let trimmed = String.trim raw in
+        if String.equal trimmed ""
+        then Ok ()
+        else (
+          match Channel_gate_imessage_state.parse_reply_mode trimmed with
+          | Ok _ -> Ok ()
+          | Error detail -> Error ("invalid imessage.reply_mode: " ^ detail)))
+  in
+  let* () =
+    if not (ops_touch_runtime_key ~ops [ "imessage"; "poll_interval_sec" ])
+    then Ok ()
+    else (
+      match Otoml.find_opt toml Fun.id [ imessage_table; "poll_interval_sec" ] with
+      | None -> Ok ()
+      | Some (Otoml.TomlFloat seconds) when Float.is_finite seconds ->
+        if seconds >= 0.5 && seconds <= 300.0
+        then Ok ()
+        else
+          Error
+            (Printf.sprintf
+               "invalid imessage.poll_interval_sec: must be between 0.5 and 300 seconds, got %g"
+               seconds)
+      | Some (Otoml.TomlInteger n) ->
+        let seconds = float_of_int n in
+        if seconds >= 0.5 && seconds <= 300.0
+        then Ok ()
+        else
+          Error
+            (Printf.sprintf
+               "invalid imessage.poll_interval_sec: must be between 0.5 and 300 seconds, got %g"
+               seconds)
+      | Some
+          ( Otoml.TomlFloat _ | Otoml.TomlString _ | Otoml.TomlBoolean _
+          | Otoml.TomlOffsetDateTime _ | Otoml.TomlLocalDateTime _
+          | Otoml.TomlLocalDate _ | Otoml.TomlLocalTime _
+          | Otoml.TomlArray _ | Otoml.TomlTableArray _
+          | Otoml.TomlTable _ | Otoml.TomlInlineTable _ ) ->
+        Error "imessage.poll_interval_sec expected finite number")
+  in
+  let* () = validate_string_key ~table:imessage_table ~key:"chat_db_path" in
+  let* () = validate_string_key ~table:imessage_table ~key:"self_chat_guid" in
+  validate_string_key ~table:imessage_table ~key:"cursor_path"
 ;;
 
 let connector_policy_sync_mu = Eio.Mutex.create ()
@@ -2965,8 +3124,26 @@ let with_connector_policy_sync_lock f =
 let sync_runtime_connector_hot_reload ~base_path ~actor ~ops ~commit_order committed_text =
   let touched_slack_enabled = ops_touch_runtime_key ~ops [ "slack"; "enabled" ] in
   let touched_slack_policy = ops_touch_runtime_key ~ops [ "slack"; "trigger_policy" ] in
+  let touched_discord_enabled = ops_touch_runtime_key ~ops [ "discord"; "enabled" ] in
   let touched_discord_policy = ops_touch_runtime_key ~ops [ "discord"; "trigger_policy" ] in
-  if not (touched_slack_enabled || touched_slack_policy || touched_discord_policy)
+  let touched_telegram_enabled = ops_touch_runtime_key ~ops [ "telegram"; "enabled" ] in
+  let touched_imessage_enabled = ops_touch_runtime_key ~ops [ "imessage"; "enabled" ] in
+  let touched_imessage_config =
+    ops_touch_runtime_key ~ops [ "imessage"; "reply_mode" ]
+    || ops_touch_runtime_key ~ops [ "imessage"; "poll_interval_sec" ]
+    || ops_touch_runtime_key ~ops [ "imessage"; "chat_db_path" ]
+    || ops_touch_runtime_key ~ops [ "imessage"; "self_chat_guid" ]
+    || ops_touch_runtime_key ~ops [ "imessage"; "cursor_path" ]
+  in
+  if
+    not
+      (touched_slack_enabled
+       || touched_slack_policy
+       || touched_discord_enabled
+       || touched_discord_policy
+       || touched_telegram_enabled
+       || touched_imessage_enabled
+       || touched_imessage_config)
   then Ok ()
   else (
     match Otoml.Parser.from_string_result committed_text with
@@ -2979,6 +3156,14 @@ let sync_runtime_connector_hot_reload ~base_path ~actor ~ops ~commit_order commi
       in
       let slack_table = Runtime_toml_namespace.(key Slack) in
       let discord_table = Runtime_toml_namespace.(key Discord) in
+      let telegram_table = Runtime_toml_namespace.(key Telegram) in
+      let imessage_table = Runtime_toml_namespace.(key Imessage) in
+      let resolve_enabled table =
+        match Field_resolution.resolve_bool toml [ table; "enabled" ] with
+        | Field_resolution.Present false -> false
+        | Field_resolution.Present true | Field_resolution.Missing -> true
+        | Field_resolution.Type_mismatch _ -> false
+      in
       if touched_slack_policy
       then (
         let policy =
@@ -3030,16 +3215,64 @@ let sync_runtime_connector_hot_reload ~base_path ~actor ~ops ~commit_order commi
                  Connector_trigger_params.set_discord_configured parsed;
                  Runtime_params.clear ~base_path ~actor Connector_trigger_params.discord)))
           policy);
+      let errors = ref [] in
+      let record = function
+        | Ok () -> ()
+        | Error detail -> errors := detail :: !errors
+      in
       if touched_slack_enabled
+      then
+        record
+          (Server_slack_in_process_gateway.set_enabled
+             ~commit_order ~enabled:(resolve_enabled slack_table) ());
+      if touched_discord_enabled
+      then
+        record
+          (Server_discord_in_process_gateway.set_enabled
+             ~commit_order ~enabled:(resolve_enabled discord_table) ());
+      if touched_telegram_enabled
+      then
+        record
+          (Server_telegram_in_process_gateway.set_enabled
+             ~commit_order ~enabled:(resolve_enabled telegram_table) ());
+      if touched_imessage_enabled || touched_imessage_config
       then (
-        let enabled =
-          match Field_resolution.resolve_bool toml [ slack_table; "enabled" ] with
-          | Field_resolution.Present false -> false
-          | Field_resolution.Present true | Field_resolution.Missing -> true
-          | Field_resolution.Type_mismatch _ -> false
+        let imessage_cfg_res =
+          if touched_imessage_config
+          then Server_connector_credentials.parse_imessage_runtime_config toml
+          else Ok (Env_config_imessage.runtime_config ())
         in
-        Server_slack_in_process_gateway.set_enabled ~commit_order ~enabled ())
-      else Ok ())
+        match imessage_cfg_res with
+        | Error detail -> record (Error detail)
+        | Ok runtime_config ->
+          if touched_imessage_enabled
+          then (
+            let enabled = resolve_enabled imessage_table in
+            if enabled
+            then (
+              if touched_imessage_config
+              then
+                record
+                  (Server_imessage_in_process_gateway.reload_config
+                     ~commit_order ~runtime_config ());
+              record
+                (Server_imessage_in_process_gateway.set_enabled ~commit_order ~enabled:true ()))
+            else (
+              record
+                (Server_imessage_in_process_gateway.set_enabled ~commit_order ~enabled:false ());
+              if touched_imessage_config
+              then
+                record
+                  (Server_imessage_in_process_gateway.reload_config
+                     ~commit_order ~runtime_config ())))
+          else if touched_imessage_config
+          then
+            record
+              (Server_imessage_in_process_gateway.reload_config
+                 ~commit_order ~runtime_config ()));
+      match List.rev !errors with
+      | [] -> Ok ()
+      | errs -> Error (String.concat "; " errs))
 ;;
 
 let validate_patched_toml ~target ~expected_keeper_name ~after_text ~target_path

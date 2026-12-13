@@ -28,16 +28,22 @@ let publish next =
   if not (same_drawn_state previous next) then Gate_connector_announce.changed ~connector_id
 
 let record_not_configured () = publish Not_configured
+let record_starting () = publish Starting
 let record_error detail = publish (Degraded detail)
 let record_poll_ok ~bot_user_id ~next_offset = publish (Polling {bot_user_id;next_offset})
-let connected () = match Atomic.get state with Polling _ -> true | Not_configured | Starting | Degraded _ -> false
+let connected () =
+  Env_config_telegram.is_enabled ()
+  && match Atomic.get state with Polling _ -> true | Not_configured | Starting | Degraded _ -> false
 let snapshot ?(audit_limit = 10) () : Channel_gate_connector.snapshot =
   let binding_read =
     Store.read_bindings_result store
     |> Result.map_error Store.binding_store_error_to_string
   in
+  let enabled = Env_config_telegram.is_enabled () in
+  let unavailable_reason = Env_config_telegram.unavailable_reason () in
+  let credential_source = Env_config_telegram.credential_source () in
   let configured = Option.is_some (Env_config_telegram.bot_token_opt ()) in
-  let available = configured && Result.is_ok binding_read in
+  let available = enabled && configured && Result.is_ok binding_read in
   let current = Atomic.get state in
   let connected =
     match current with
@@ -45,12 +51,24 @@ let snapshot ?(audit_limit = 10) () : Channel_gate_connector.snapshot =
     | Not_configured | Starting | Degraded _ -> false
   in
   let poll_error =
-    match current with
-    | Degraded detail -> detail
-    | Not_configured -> "TELEGRAM_BOT_TOKEN is not configured"
-    | Starting | Polling _ -> ""
+    match unavailable_reason with
+    | Some reason -> reason
+    | None ->
+      (match current with
+       | Degraded detail -> detail
+       | Not_configured -> "TELEGRAM_BOT_TOKEN is not configured"
+       | Starting | Polling _ -> "")
   in
-  let error = match binding_read with Ok _ -> poll_error | Error error -> error in
+  let binding_error =
+    match binding_read with Ok _ -> None | Error error -> Some error
+  in
+  let error =
+    [ (if String.equal poll_error "" then None else Some poll_error)
+    ; binding_error
+    ]
+    |> List.filter_map Fun.id
+    |> String.concat "; "
+  in
   (* bot_user_id goes out as a string, as every connector sends it: the
      dashboard and TUI read one string field for all connectors. *)
   let bot_user_id, next_offset =
@@ -75,6 +93,10 @@ let snapshot ?(audit_limit = 10) () : Channel_gate_connector.snapshot =
   ; details =
       [ "capabilities", Channel_gate_connector_capability.all_json
       ; "status_source", `String "in_process_gateway"
+      ; "enabled", `Bool enabled
+      ; "bot_token_present", `Bool configured
+      ; ( "credential_source"
+        , `String (Env_config_telegram.credential_source_to_string credential_source) )
       ; "bot_user_id", bot_user_id
       ; "next_offset", next_offset
       ]

@@ -1,36 +1,114 @@
-(** Env_config_imessage — iMessage connector env accessors.
+(** Env_config_imessage — iMessage connector config and env accessors.
 
-    Centralizes the iMessage env reads at the config boundary so neither the
-    connector state module nor the in-process gateway holds a direct
-    [Sys.getenv_opt] call. *)
+    Centralizes the iMessage runtime.toml overrides and env reads at the config
+    boundary so neither the connector state module nor the in-process gateway
+    holds a direct [Sys.getenv_opt] call. *)
 
-(* All five keep the [MASC_IMESSAGE_] namespace. iMessage has no credential —
-   it is authorized by macOS grants on the process, not by a token — so the
-   unprefixed spelling that Slack and Discord use for their SDK-conventional
-   token names has nothing to name here. Everything below is MASC policy.
+(* All five env vars keep the [MASC_IMESSAGE_] namespace. iMessage has no
+   credential — it is authorized by macOS grants on the process, not by a token
+   — so everything below is MASC policy. Live [runtime.toml] [[imessage]] values
+   are stored in [runtime_config_ref] and take precedence over env defaults so
+   dashboard edits hot-reload without restarting the server. *)
 
-   The variable names live in [Env_setting.String_opt_knob], which is also what
-   [Env_config_snapshot] reports, so the operator surface cannot fall behind
-   the reader. *)
+type connector_state =
+  | Enabled
+  | Disabled
+  | Invalid_configuration of string
+
+type runtime_config = {
+  reply_mode : string option;
+  poll_interval_sec : string option;
+  chat_db_path : string option;
+  self_chat_guid : string option;
+  cursor_path : string option;
+}
+
+let empty_runtime_config =
+  { reply_mode = None
+  ; poll_interval_sec = None
+  ; chat_db_path = None
+  ; self_chat_guid = None
+  ; cursor_path = None
+  }
+;;
+
+let state = Atomic.make Enabled
+let runtime_config_ref : runtime_config Atomic.t = Atomic.make empty_runtime_config
+
+let connector_state () = Atomic.get state
+
+let is_enabled () =
+  match connector_state () with
+  | Enabled -> true
+  | Disabled | Invalid_configuration _ -> false
+;;
+
+let configure_connector value = Atomic.set state value
+
+let unavailable_reason () =
+  match connector_state () with
+  | Enabled -> None
+  | Disabled -> Some "iMessage connector disabled by [imessage] enabled=false"
+  | Invalid_configuration detail -> Some detail
+;;
+
+let configure_runtime_config (cfg : runtime_config) =
+  Atomic.set
+    runtime_config_ref
+    { reply_mode = Env_config_core.trim_opt cfg.reply_mode
+    ; poll_interval_sec = Env_config_core.trim_opt cfg.poll_interval_sec
+    ; chat_db_path = Env_config_core.trim_opt cfg.chat_db_path
+    ; self_chat_guid = Env_config_core.trim_opt cfg.self_chat_guid
+    ; cursor_path = Env_config_core.trim_opt cfg.cursor_path
+    }
+;;
+
+let runtime_config () = Atomic.get runtime_config_ref
+
+let resolve_opt ~override (knob : Env_setting.String_opt_knob.t) =
+  match override with
+  | Some _ as value -> value
+  | None ->
+    (match Env_setting.String_opt_knob.get knob with
+     | Some _ as env_value -> env_value
+     | None ->
+       Config_boot_overrides.get_opt (Env_setting.String_opt_knob.env_name knob)
+       |> Env_config_core.trim_opt)
+;;
+
 (* Apple's fixed location, relative to the account's home. *)
 let chat_db_relative_path = "Library/Messages/chat.db"
 
+let chat_db_path_opt () =
+  let cfg = Atomic.get runtime_config_ref in
+  resolve_opt ~override:cfg.chat_db_path Env_setting.String_opt_knob.Imessage_chat_db_path
+;;
+
 let chat_db_path () =
-  match Env_setting.String_opt_knob.get Imessage_chat_db_path with
+  match chat_db_path_opt () with
   | Some path -> path
   | None ->
     let home = Option.value (Sys.getenv_opt "HOME") ~default:"" in
     Filename.concat home chat_db_relative_path
 ;;
 
-let reply_mode_opt () = Env_setting.String_opt_knob.get Imessage_reply_mode
+let reply_mode_opt () =
+  let cfg = Atomic.get runtime_config_ref in
+  resolve_opt ~override:cfg.reply_mode Env_setting.String_opt_knob.Imessage_reply_mode
+;;
 
 let self_chat_guid_opt () =
-  Env_setting.String_opt_knob.get Imessage_self_chat_guid
+  let cfg = Atomic.get runtime_config_ref in
+  resolve_opt ~override:cfg.self_chat_guid Env_setting.String_opt_knob.Imessage_self_chat_guid
 ;;
 
 let poll_interval_sec_opt () =
-  Env_setting.String_opt_knob.get Imessage_poll_interval_sec
+  let cfg = Atomic.get runtime_config_ref in
+  resolve_opt ~override:cfg.poll_interval_sec
+    Env_setting.String_opt_knob.Imessage_poll_interval_sec
 ;;
 
-let cursor_path_opt () = Env_setting.String_opt_knob.get Imessage_cursor_path
+let cursor_path_opt () =
+  let cfg = Atomic.get runtime_config_ref in
+  resolve_opt ~override:cfg.cursor_path Env_setting.String_opt_knob.Imessage_cursor_path
+;;

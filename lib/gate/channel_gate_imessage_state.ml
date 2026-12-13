@@ -125,6 +125,10 @@ let record_poll_error message =
   publish poll_state_ref ~equal:equal_poll_state (Degraded message)
 ;;
 
+let record_not_started () =
+  publish poll_state_ref ~equal:equal_poll_state Not_started
+;;
+
 let record_self_chat_guid guid =
   publish self_chat_guid_ref ~equal:String.equal (String.trim guid)
 ;;
@@ -179,6 +183,7 @@ let reply_target_error ~self_chat_guid reply_mode =
    the record shows. *)
 type status =
   { available : bool
+  ; enabled : bool
   ; error : string
   ; poll_state : poll_state
   ; reply_mode : reply_mode
@@ -193,7 +198,32 @@ type status =
   ; updated_at : string
   }
 
+let imessage_config_json () =
+  let poll_interval_sec =
+    match Env_config_imessage.poll_interval_sec_opt () with
+    | Some raw ->
+      (match float_of_string_opt (String.trim raw) with
+       | Some seconds when Float.is_finite seconds && seconds >= 0.5 && seconds <= 300.0 ->
+         seconds
+       | Some _ | None -> 2.0)
+    | None -> 2.0
+  in
+  `Assoc
+    [ ( "reply_mode"
+      , `String (Option.value ~default:"" (Env_config_imessage.reply_mode_opt ())) )
+    ; "poll_interval_sec", `Float poll_interval_sec
+    ; ( "chat_db_path"
+      , `String (Option.value ~default:"" (Env_config_imessage.chat_db_path_opt ())) )
+    ; ( "self_chat_guid"
+      , `String (Option.value ~default:"" (Env_config_imessage.self_chat_guid_opt ())) )
+    ; ( "cursor_path"
+      , `String (Option.value ~default:"" (Env_config_imessage.cursor_path_opt ())) )
+    ]
+;;
+
 let read_status ~audit_limit =
+  let enabled = Env_config_imessage.is_enabled () in
+  let unavailable_reason = Env_config_imessage.unavailable_reason () in
   let startup_error = Atomic.get startup_error in
   let startup_ok = Option.is_none startup_error in
   let poll_state = Atomic.get poll_state_ref in
@@ -215,7 +245,7 @@ let read_status ~audit_limit =
   let chat_db_error = chat_db_error () in
   let reply_target_error = reply_target_error ~self_chat_guid reply_mode in
   let available =
-    startup_ok && binding_store_read_ok
+    enabled && startup_ok && binding_store_read_ok
     && String.equal chat_db_error ""
     && String.equal reply_mode_error ""
     && String.equal reply_target_error ""
@@ -230,18 +260,25 @@ let read_status ~audit_limit =
     match startup_error with
     | Some message -> message
     | None ->
-      [ binding_error
-      ; (if String.equal chat_db_error "" then None else Some chat_db_error)
-      ; (if String.equal reply_mode_error "" then None else Some reply_mode_error)
-      ; (if String.equal reply_target_error "" then None
-         else Some reply_target_error)
-      ; (let poll_error = poll_state_error poll_state in
-         if String.equal poll_error "" then None else Some poll_error)
-      ]
-      |> List.filter_map Fun.id
-      |> String.concat "; "
+      (match unavailable_reason with
+       | Some reason ->
+         [ binding_error; Some reason ]
+         |> List.filter_map Fun.id
+         |> String.concat "; "
+       | None ->
+         [ binding_error
+         ; (if String.equal chat_db_error "" then None else Some chat_db_error)
+         ; (if String.equal reply_mode_error "" then None else Some reply_mode_error)
+         ; (if String.equal reply_target_error "" then None
+            else Some reply_target_error)
+         ; (let poll_error = poll_state_error poll_state in
+            if String.equal poll_error "" then None else Some poll_error)
+         ]
+         |> List.filter_map Fun.id
+         |> String.concat "; ")
   in
   { available
+  ; enabled
   ; error
   ; poll_state
   ; reply_mode
@@ -259,7 +296,7 @@ let read_status ~audit_limit =
 
 let snapshot_of_status (status : status) : Channel_gate_connector.snapshot =
   { available = status.available
-  ; connected = poll_state_connected status.poll_state
+  ; connected = status.enabled && poll_state_connected status.poll_state
   ; stale = false
   ; error = status.error
   ; binding_read = status.binding_read
@@ -272,12 +309,14 @@ let snapshot_of_status (status : status) : Channel_gate_connector.snapshot =
   ; details =
       [ "capabilities", Channel_gate_connector_capability.all_json
       ; "status_source", `String "in_process_gateway"
+      ; "enabled", `Bool status.enabled
       ; "poll_state", `String (poll_state_to_string status.poll_state)
       ; "reply_mode", `String (reply_mode_to_string status.reply_mode)
       ; "self_chat_guid", `String (Imessage_chat_db.redact_chat_guid status.self_chat_guid)
       ; "cursor_rowid", `Int status.cursor_rowid
       ; "chat_db_path", `String status.chat_db_path
       ; "chat_db_readable", `Bool status.chat_db_readable
+      ; "imessage_config", imessage_config_json ()
       ]
   ; descriptor_details = []
   }
@@ -343,27 +382,31 @@ let bound_channels ~keeper_name =
   Store.bound_channels_result binding_store ~keeper_name
 ;;
 
-let connected () = poll_state_connected (Atomic.get poll_state_ref)
+let connected () =
+  Env_config_imessage.is_enabled () && poll_state_connected (Atomic.get poll_state_ref)
 
 (* ---- Outbound ---- *)
 
 let reply_target ~chat_guid =
-  match configured_reply_mode () with
-  | Error message -> Error message
-  | Ok Source_chat ->
-    (match chat_guid with
-     | Some guid when not (String.equal (String.trim guid) "") -> Ok (String.trim guid)
-     | Some _ | None ->
-       Error
-         "source-chat reply mode, but the message carried no Messages.app chat \
-          handle to reply to")
-  | Ok Self_chat ->
-    let guid = Atomic.get self_chat_guid_ref in
-    if String.equal guid "" then
-      Error
-        "self-chat reply mode, but no note-to-self conversation is resolved: \
-         start one in Messages.app, or set MASC_IMESSAGE_SELF_CHAT_GUID"
-    else Ok guid
+  match Env_config_imessage.unavailable_reason () with
+  | Some reason -> Error reason
+  | None ->
+    (match configured_reply_mode () with
+     | Error message -> Error message
+     | Ok Source_chat ->
+       (match chat_guid with
+        | Some guid when not (String.equal (String.trim guid) "") -> Ok (String.trim guid)
+        | Some _ | None ->
+          Error
+            "source-chat reply mode, but the message carried no Messages.app chat \
+             handle to reply to")
+     | Ok Self_chat ->
+       let guid = Atomic.get self_chat_guid_ref in
+       if String.equal guid "" then
+         Error
+           "self-chat reply mode, but no note-to-self conversation is resolved: \
+            start one in Messages.app, or set MASC_IMESSAGE_SELF_CHAT_GUID"
+       else Ok guid)
 ;;
 
 let send_message ?timeout_sec ~chat_guid ~content () =

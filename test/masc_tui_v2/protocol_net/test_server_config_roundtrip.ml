@@ -520,9 +520,18 @@ tcp_listen_backlog = 321
 ;;
 
 let test_connector_runtime_schema_validation_and_hot_sync () =
-  let previous_connector = Env_config_slack.connector_state () in
+  let previous_slack = Env_config_slack.connector_state () in
+  let previous_discord = Env_config_discord.connector_state () in
+  let previous_telegram = Env_config_telegram.connector_state () in
+  let previous_imessage = Env_config_imessage.connector_state () in
+  let previous_imessage_cfg = Env_config_imessage.runtime_config () in
   Fun.protect
-    ~finally:(fun () -> Env_config_slack.configure_connector previous_connector)
+    ~finally:(fun () ->
+      Env_config_slack.configure_connector previous_slack;
+      Env_config_discord.configure_connector previous_discord;
+      Env_config_telegram.configure_connector previous_telegram;
+      Env_config_imessage.configure_connector previous_imessage;
+      Env_config_imessage.configure_runtime_config previous_imessage_cfg)
     (fun () ->
        with_temp_workspace (fun config ->
          let base_path = config.Workspace.base_path in
@@ -590,19 +599,53 @@ let test_connector_runtime_schema_validation_and_hot_sync () =
          Alcotest.(check bool) "slack.poll_interval_sec default 900 & restart_required" true
            (slack_poll_interval.value = Wc.Val_int 900
             && slack_poll_interval.reload_scope = Wc.Restart_required);
+         let discord_enabled = find_field "discord.enabled" in
+         Alcotest.(check bool) "discord.enabled default & hot_reload" true
+           (discord_enabled.value = Wc.Val_bool true
+            && discord_enabled.reload_scope = Wc.Hot_reload);
          let discord_policy = find_field "discord.trigger_policy" in
          Alcotest.(check bool) "discord.trigger_policy default & hot_reload" true
            (discord_policy.value = Wc.Val_string "mention_or_thread"
             && discord_policy.reload_scope = Wc.Hot_reload);
-         Alcotest.(check bool) "classify slack.enabled Hot_reload" true
-           (Candle_cfg_api.classify_runtime_key_reload_scope "slack.enabled"
-            = Candle_cfg_api.Hot_reload);
-         Alcotest.(check bool) "classify slack.trigger_policy Hot_reload" true
-           (Candle_cfg_api.classify_runtime_key_reload_scope "slack.trigger_policy"
-            = Candle_cfg_api.Hot_reload);
-         Alcotest.(check bool) "classify discord.trigger_policy Hot_reload" true
-           (Candle_cfg_api.classify_runtime_key_reload_scope "discord.trigger_policy"
-            = Candle_cfg_api.Hot_reload);
+         let telegram_enabled = find_field "telegram.enabled" in
+         Alcotest.(check bool) "telegram.enabled default & hot_reload" true
+           (telegram_enabled.value = Wc.Val_bool true
+            && telegram_enabled.reload_scope = Wc.Hot_reload);
+         let imessage_enabled = find_field "imessage.enabled" in
+         Alcotest.(check bool) "imessage.enabled default & hot_reload" true
+           (imessage_enabled.value = Wc.Val_bool true
+            && imessage_enabled.reload_scope = Wc.Hot_reload);
+         let imessage_reply_mode = find_field "imessage.reply_mode" in
+         Alcotest.(check bool) "imessage.reply_mode default & hot_reload" true
+           (imessage_reply_mode.value = Wc.Val_string ""
+            && imessage_reply_mode.reload_scope = Wc.Hot_reload);
+         let imessage_poll = find_field "imessage.poll_interval_sec" in
+         Alcotest.(check bool) "imessage.poll_interval_sec default 2.0 & hot_reload" true
+           (imessage_poll.value = Wc.Val_float 2.0
+            && imessage_poll.reload_scope = Wc.Hot_reload);
+         List.iter
+           (fun key ->
+              let f = find_field key in
+              Alcotest.(check bool) (key ^ " default & hot_reload") true
+                (f.value = Wc.Val_string "" && f.reload_scope = Wc.Hot_reload))
+           [ "imessage.chat_db_path"; "imessage.self_chat_guid"; "imessage.cursor_path" ];
+         List.iter
+           (fun key ->
+              Alcotest.(check bool) ("classify " ^ key ^ " Hot_reload") true
+                (Candle_cfg_api.classify_runtime_key_reload_scope key
+                 = Candle_cfg_api.Hot_reload))
+           [ "slack.enabled"
+           ; "slack.trigger_policy"
+           ; "discord.enabled"
+           ; "discord.trigger_policy"
+           ; "telegram.enabled"
+           ; "imessage.enabled"
+           ; "imessage.reply_mode"
+           ; "imessage.poll_interval_sec"
+           ; "imessage.chat_db_path"
+           ; "imessage.self_chat_guid"
+           ; "imessage.cursor_path"
+           ];
          Alcotest.(check bool) "classify slack.poll_enabled Restart_required" true
            (Candle_cfg_api.classify_runtime_key_reload_scope "slack.poll_enabled"
             = Candle_cfg_api.Restart_required);
@@ -653,14 +696,31 @@ let test_connector_runtime_schema_validation_and_hot_sync () =
            [ Wc.Set_scalar { table = "discord"; key = "trigger_policy"; value = "bogus" } ];
          assert_patch_rejected "wrong type slack.enabled" "slack.enabled"
            [ Wc.Set_scalar { table = "slack"; key = "enabled"; value = "yes" } ];
+         assert_patch_rejected "wrong type discord.enabled" "discord.enabled"
+           [ Wc.Set_scalar { table = "discord"; key = "enabled"; value = "yes" } ];
+         assert_patch_rejected "wrong type telegram.enabled" "telegram.enabled"
+           [ Wc.Set_scalar { table = "telegram"; key = "enabled"; value = "yes" } ];
+         assert_patch_rejected "wrong type imessage.enabled" "imessage.enabled"
+           [ Wc.Set_scalar { table = "imessage"; key = "enabled"; value = "yes" } ];
          assert_patch_rejected "too-small slack.poll_interval_sec" "slack.poll_interval_sec"
            [ Wc.Set_int { table = "slack"; key = "poll_interval_sec"; value = 30 } ];
+         assert_patch_rejected "invalid imessage.reply_mode" "imessage.reply_mode"
+           [ Wc.Set_scalar { table = "imessage"; key = "reply_mode"; value = "wrong" } ];
+         assert_patch_rejected "out-of-range imessage.poll_interval_sec" "imessage.poll_interval_sec"
+           [ Wc.Set_float { table = "imessage"; key = "poll_interval_sec"; value = 0.1 } ];
          let disable_req : Wc.patch_request =
            { target = Wc.Target_runtime
            ; keeper_name = None
            ; dry_run = false
            ; expected_sha256 = Some decoded.file_sha256
-           ; ops = [ Wc.Set_bool { table = "slack"; key = "enabled"; value = false } ]
+           ; ops =
+               [ Wc.Set_bool { table = "slack"; key = "enabled"; value = false }
+               ; Wc.Set_bool { table = "discord"; key = "enabled"; value = false }
+               ; Wc.Set_bool { table = "telegram"; key = "enabled"; value = false }
+               ; Wc.Set_bool { table = "imessage"; key = "enabled"; value = false }
+               ; Wc.Set_scalar { table = "imessage"; key = "reply_mode"; value = "source-chat" }
+               ; Wc.Set_float { table = "imessage"; key = "poll_interval_sec"; value = 4.5 }
+               ]
            }
          in
          let disable_res =
@@ -668,18 +728,28 @@ let test_connector_runtime_schema_validation_and_hot_sync () =
              ~config ~actor:"tui-test" ~caller:None
              ~body_str:(Yojson.Safe.to_string (Wc.encode_patch_request disable_req))
              ()
-           |> ok_or_fail "POST /api/v1/config/patch (slack.enabled=false)"
+           |> ok_or_fail "POST /api/v1/config/patch (all connectors disabled + imessage config)"
          in
          let next_sha =
            match Wc.decode_patch_response disable_res with
            | Ok pr ->
-             Alcotest.(check bool) "slack.enabled patch reload_scope is Hot_reload" true
+             Alcotest.(check bool) "connector patch reload_scope is Hot_reload" true
                (pr.reload_scope = Wc.Hot_reload);
              pr.new_sha256
            | Error msg -> Alcotest.fail ("decode_patch_response failed: " ^ msg)
          in
          Alcotest.(check bool) "live Env_config_slack flipped to Disabled" true
            (Env_config_slack.connector_state () = Env_config_slack.Disabled);
+         Alcotest.(check bool) "live Env_config_discord flipped to Disabled" true
+           (Env_config_discord.connector_state () = Env_config_discord.Disabled);
+         Alcotest.(check bool) "live Env_config_telegram flipped to Disabled" true
+           (Env_config_telegram.connector_state () = Env_config_telegram.Disabled);
+         Alcotest.(check bool) "live Env_config_imessage flipped to Disabled" true
+           (Env_config_imessage.connector_state () = Env_config_imessage.Disabled);
+         Alcotest.(check (option string)) "live Env_config_imessage reply_mode synced"
+           (Some "source-chat") (Env_config_imessage.reply_mode_opt ());
+         Alcotest.(check (option string)) "live Env_config_imessage poll_interval_sec synced"
+           (Some "4.5") (Env_config_imessage.poll_interval_sec_opt ());
          let noncanonical_req : Wc.patch_request =
            { target = Wc.Target_runtime
            ; keeper_name = None
@@ -710,7 +780,12 @@ let test_connector_runtime_schema_validation_and_hot_sync () =
            ; keeper_name = None
            ; dry_run = false
            ; expected_sha256 = Some next_sha
-           ; ops = [ Wc.Set_bool { table = "slack"; key = "enabled"; value = true } ]
+           ; ops =
+               [ Wc.Set_bool { table = "slack"; key = "enabled"; value = true }
+               ; Wc.Set_bool { table = "discord"; key = "enabled"; value = true }
+               ; Wc.Set_bool { table = "telegram"; key = "enabled"; value = true }
+               ; Wc.Set_bool { table = "imessage"; key = "enabled"; value = true }
+               ]
            }
          in
          ignore
@@ -718,10 +793,16 @@ let test_connector_runtime_schema_validation_and_hot_sync () =
               ~config ~actor:"tui-test" ~caller:None
               ~body_str:(Yojson.Safe.to_string (Wc.encode_patch_request enable_req))
               ()
-            |> ok_or_fail "POST /api/v1/config/patch (slack.enabled=true)"
+            |> ok_or_fail "POST /api/v1/config/patch (all connectors re-enabled)"
              : Yojson.Safe.t);
          Alcotest.(check bool) "live Env_config_slack flipped back to Enabled" true
-           (Env_config_slack.connector_state () = Env_config_slack.Enabled)))
+           (Env_config_slack.connector_state () = Env_config_slack.Enabled);
+         Alcotest.(check bool) "live Env_config_discord flipped back to Enabled" true
+           (Env_config_discord.connector_state () = Env_config_discord.Enabled);
+         Alcotest.(check bool) "live Env_config_telegram flipped back to Enabled" true
+           (Env_config_telegram.connector_state () = Env_config_telegram.Enabled);
+         Alcotest.(check bool) "live Env_config_imessage flipped back to Enabled" true
+           (Env_config_imessage.connector_state () = Env_config_imessage.Enabled)))
 ;;
 
 let () =

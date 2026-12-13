@@ -178,6 +178,15 @@ type ready_info = Channel_gate_connector.ready_info
 let last_ready : ready_info option Atomic.t = Atomic.make None
 let last_bot_user_name : string option Atomic.t = Atomic.make None
 let current_guild_ids_ref : string list Atomic.t = Atomic.make []
+let startup_error_ref : string option Atomic.t = Atomic.make None
+
+let publish_startup_error next =
+  let previous = Atomic.exchange startup_error_ref next in
+  if not (Option.equal String.equal previous next) then
+    Gate_connector_announce.changed ~connector_id
+
+let record_startup_error message = publish_startup_error (Some message)
+let clear_startup_error () = publish_startup_error None
 
 let record_ready ~bot_user_id ~bot_user_name ~guild_ids =
   Atomic.set last_ready
@@ -260,6 +269,8 @@ type status = {
   available : bool;
   error : string;
   token_present : bool;
+  enabled : bool;
+  credential_source : Env_config_discord.credential_source;
   gateway_state : Discord_gateway_state.connection_state;
   binding_store_path : string;
   audit_path : string;
@@ -288,6 +299,11 @@ let read_status ~audit_limit =
   in
   let recent_audit = read_recent_audit ~limit:audit_limit in
   let gateway_state = Discord_gateway_client.connection_state () in
+  let startup_error = Atomic.get startup_error_ref in
+  let startup_ok = Option.is_none startup_error in
+  let enabled = Env_config_discord.is_enabled () in
+  let unavailable_reason = Env_config_discord.unavailable_reason () in
+  let credential_source = Env_config_discord.credential_source () in
   let token_present = Option.is_some (bot_token_opt ()) in
   let transport_available =
     match gateway_state with
@@ -295,33 +311,41 @@ let read_status ~audit_limit =
     | Awaiting_hello | Identifying | Resuming | Connected _
     | Reconnect_pending _ | Failed _ -> true
   in
-  let available = transport_available && Result.is_ok binding_read in
+  let available = enabled && startup_ok && transport_available && Result.is_ok binding_read in
   (* NDT-OK: status_json is a dashboard observation boundary; this timestamp
      only reports gateway freshness and is not used for control flow. *)
   let updated_at = Gate_time_util.iso8601_of_unix (Unix.gettimeofday ()) in
   let gateway_error =
-    match gateway_state with
-    | Disconnected ->
-      if token_present then "" else "DISCORD_BOT_TOKEN is unset or empty"
-    | Failed msg -> msg
-    | Awaiting_hello | Identifying | Resuming | Connected _
-    | Reconnect_pending _ -> ""
+    match unavailable_reason with
+    | Some reason -> reason
+    | None ->
+      (match gateway_state with
+       | Disconnected ->
+         if token_present then "" else "DISCORD_BOT_TOKEN is unset or empty"
+       | Failed msg -> msg
+       | Awaiting_hello | Identifying | Resuming | Connected _
+       | Reconnect_pending _ -> "")
   in
   let registry_error =
     Option.map Guild_registry.error_to_string (Guild_registry.fault guild_registry)
   in
   let error =
-    [ (if String.equal gateway_error "" then None else Some gateway_error)
-    ; binding_error
-    ; registry_error
-    ]
-    |> List.filter_map Fun.id
-    |> String.concat "; "
+    match startup_error with
+    | Some message -> message
+    | None ->
+      [ (if String.equal gateway_error "" then None else Some gateway_error)
+      ; binding_error
+      ; registry_error
+      ]
+      |> List.filter_map Fun.id
+      |> String.concat "; "
   in
   {
     available;
     error;
     token_present;
+    enabled;
+    credential_source;
     gateway_state;
     binding_store_path;
     audit_path;
@@ -398,7 +422,7 @@ let snapshot_of_status (status : status) : Channel_gate_connector.snapshot =
         { state = gateway_state_of status.gateway_state
         ; bot_token_present = status.token_present
         ; app_token_present = None
-        ; enabled = None
+        ; enabled = Some status.enabled
         ; trigger_policy =
             Discord_gateway_state.trigger_policy_to_string status.trigger_policy
         ; last_ready_at = last_ready_at status
@@ -419,6 +443,9 @@ let snapshot_of_status (status : status) : Channel_gate_connector.snapshot =
         }
   ; details =
       [ "status_source", `String "in_process_gateway"
+      ; ( "credential_source"
+        , `String
+            (Env_config_discord.credential_source_to_string status.credential_source) )
       ; "bot_user_id", `String (bot_user_id status)
       ; "gate_base_url", `String "in-process"
       ; "gate_healthy", gate_healthy_json status

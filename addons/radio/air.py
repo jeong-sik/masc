@@ -1,0 +1,986 @@
+"""Multi-channel broadcast clock, panel dialogue orchestrator, and local playback engine.
+
+Each enabled channel runs its own independent air timeline, queue, pre-break
+wake clock, idle spot fallback, and panel threads. Local Mac audio output (when
+enabled) monitors one selected channel (`local_channel`) without interfering
+with concurrent web streams.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import threading
+import time
+
+from models import (
+    AskState,
+    ChannelConfig,
+    ControlCommand,
+    LiveConfig,
+    PlaybackMode,
+    ReplyDecision,
+    RequestStatus,
+    SegmentKind,
+    SegmentStatus,
+    SignalKind,
+    StationConfig,
+    TrackSource,
+    binding_id,
+    handle,
+    identity,
+    keeper_segment,
+    keeper_track,
+    plain,
+    public_track,
+    speech_label,
+    spoken,
+    token,
+)
+from store import RadioStore
+from voice import VoiceSynthesizer
+
+LOG = logging.getLogger("radio.air")
+
+
+def _safe_unlink(path: Path):
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+class LocalPlayback:
+    """Optional synchronized local speaker output (macOS `afplay`) for one monitored channel."""
+
+    def __init__(self, *, enabled: bool = False, music_dir: Path | None = None):
+        self.enabled = enabled
+        self.music_dir = music_dir.resolve() if music_dir and music_dir.exists() else None
+        self.afplay = shutil.which("afplay", path=os.defpath)
+        self._lock = threading.Lock()
+        self._proc: subprocess.Popen | None = None
+        self._playing_channel: str | None = None
+
+    @property
+    def playing_channel(self) -> str | None:
+        with self._lock:
+            return self._playing_channel
+
+    def _stop_locked(self):
+        proc = self._proc
+        self._proc = None
+        self._playing_channel = None
+        if proc is None:
+            return
+        if proc.poll() is None:
+            try:
+                proc.terminate()
+                proc.wait(timeout=3.0)
+            except subprocess.TimeoutExpired:
+                try:
+                    proc.kill()
+                    proc.wait(timeout=2.0)
+                except (OSError, subprocess.SubprocessError):
+                    pass
+            except OSError:
+                pass
+
+    def _stop_sync(self):
+        with self._lock:
+            self._stop_locked()
+
+    async def stop_async(self):
+        if not self.enabled and self._proc is None and self._playing_channel is None:
+            return
+        await asyncio.to_thread(self._stop_sync)
+
+    def _start_file_sync(self, target: Path, allowed_root: Path, channel: str | None = None):
+        with self._lock:
+            self._stop_locked()
+            if not self.enabled or not self.afplay:
+                return
+            try:
+                resolved = target.resolve(strict=True)
+                root = allowed_root.resolve(strict=True)
+                if not resolved.is_file() or not resolved.is_relative_to(root):
+                    LOG.warning("Refusing to play audio outside allowed root: %s", target.name)
+                    return
+                path_str = str(resolved)
+                if not path_str.startswith("/"):
+                    return
+                self._proc = subprocess.Popen(
+                    [self.afplay, path_str],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+                self._playing_channel = channel
+            except OSError as exc:
+                LOG.warning("Local audio playback failed: %s", exc)
+                self._proc = None
+                self._playing_channel = None
+
+    async def play_segment_async(self, seg: dict, audio_dir: Path):
+        if not self.enabled:
+            return
+        ch_id = seg.get("channel")
+        if seg.get("audio_file"):
+            await asyncio.to_thread(self._start_file_sync, audio_dir / seg["audio_file"], audio_dir, ch_id)
+            return
+        tr = seg.get("track")
+        if tr and tr.get("source") == TrackSource.LOCAL and tr.get("local_path") and self.music_dir:
+            await asyncio.to_thread(self._start_file_sync, Path(tr["local_path"]), self.music_dir, ch_id)
+            return
+        await self.stop_async()
+
+
+class AirEngine:
+    def __init__(
+        self,
+        store: RadioStore,
+        config: LiveConfig,
+        voice: VoiceSynthesizer,
+        *,
+        local_playback: LocalPlayback | None = None,
+        local_channel: str | None = None,
+        wired_outputs: set[str] | None = None,
+        clock=None,
+    ):
+        self.store = store
+        self.config = config
+        self.voice = voice
+        self.local = local_playback or LocalPlayback(enabled=False)
+        self._local_channel_override = local_channel
+        self.wired_outputs: set[str] = set(wired_outputs or set())
+        self.clock = clock or time.time
+        self._tick_lock = asyncio.Lock()
+
+        # Per-channel runtime clocks & spot guards
+        self._idle_since: dict[str, float] = {}
+        self._spot_streak: dict[str, int] = {}
+        self._recent_spots: dict[str, list[str]] = {}
+        self._spot_tasks: dict[str, asyncio.Task] = {}
+        self._spot_backoff_until: dict[str, float] = {}
+        self._last_break_key: dict[str, str] = {}
+        self._last_idle_key: dict[str, str] = {}
+        self._last_retire: float = 0.0
+
+    @property
+    def local_channel(self) -> str:
+        st = self.config.station
+        if self._local_channel_override:
+            return self._local_channel_override
+        for ch in st.channels:
+            if ch.enabled:
+                return ch.id
+        return st.channels[0].id if st.channels else "main"
+
+    def _host_binding(self, host: str) -> str:
+        specific = binding_id("mic", host)
+        if not self.wired_outputs or specific in self.wired_outputs:
+            return specific
+        return "cue"
+
+    def _panel_binding(self, guest: str) -> str:
+        specific = binding_id("panel", guest)
+        if not self.wired_outputs or specific in self.wired_outputs:
+            return specific
+        return "cue"
+
+    def _requests_binding(self, host: str | None) -> str:
+        if not self.wired_outputs or "requests" in self.wired_outputs:
+            return "requests"
+        if host:
+            return self._host_binding(host)
+        return "cue"
+
+    def reconcile_on_boot(self, now: float | None = None) -> int:
+        ts = float(self.clock()) if now is None else now
+        return self.store.reconcile_orphaned_playing(ts)
+
+    async def shutdown(self):
+        tasks = [t for t in self._spot_tasks.values() if not t.done()]
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+        self._spot_tasks.clear()
+        await self.local.stop_async()
+
+    def _resolve_channel(self, channel_id: str | None, actor: str | None, now: float) -> ChannelConfig:
+        st = self.config.station
+        if channel_id is not None:
+            return st.channel(channel_id)
+        return st.default_channel_for(actor, now)
+
+    def _check_host_authority(self, st: StationConfig, ch: ChannelConfig, actor: str | None, now: float):
+        if actor is None:
+            return
+        if not st.is_host(actor):
+            raise ValueError(f"'{actor}' is not configured as a broadcast host")
+        if not ch.enabled:
+            raise ValueError(f"Channel '{ch.id}' is currently disabled")
+        active_host = ch.active_host(now, st.tz())
+        if active_host is not None and active_host != actor and not st.allow_open_hosting:
+            raise ValueError(
+                f"Channel '{ch.id}' is currently hosted by '{active_host}', not '{actor}'"
+            )
+
+    async def tick(self, now: float | None = None):
+        async with self._tick_lock:
+            await self._tick_locked(now)
+
+    async def _tick_locked(self, now: float | None = None):
+        ts = float(self.clock()) if now is None else now
+        if self.store.mode() != PlaybackMode.LIVE:
+            await self.local.stop_async()
+            return
+        st = self.config.station
+        enabled_ids = {c.id for c in st.channels if c.enabled}
+        # Close out any lingering PLAYING rows for channels disabled or removed via hot-reload
+        for lingering in self.store.playing_segments():
+            if lingering["channel"] not in enabled_ids:
+                self.store.finish_segment(lingering["id"], SegmentStatus.SKIPPED, ts)
+                if lingering["channel"] == self.local.playing_channel:
+                    await self.local.stop_async()
+        if self.local.playing_channel is not None and self.local.playing_channel not in enabled_ids:
+            await self.local.stop_async()
+        for ch in st.channels:
+            if not ch.enabled:
+                continue
+            await self._tick_channel(ch, st, ts)
+        if ts - self._last_retire >= 300.0:
+            self._last_retire = ts
+            self.store.retire_expired_audio(now=ts)
+
+    async def _tick_channel(self, ch: ChannelConfig, st: StationConfig, now: float):
+        cur = self.store.current_segment(ch.id)
+        if cur is not None and cur["ends_at"] is not None and now >= cur["ends_at"]:
+            self.store.finish_segment(cur["id"], SegmentStatus.FINISHED, now)
+            if ch.id == self.local.playing_channel:
+                await self.local.stop_async()
+            cur = None
+
+        if cur is None and self.store.mode() == PlaybackMode.LIVE:
+            nxt = self.store.next_queued(ch.id)
+            if nxt is not None:
+                started = self.store.start_segment(nxt["id"], now)
+                if started is not None:
+                    self._idle_since.pop(ch.id, None)
+                    self._last_idle_key.pop(ch.id, None)
+                    if started["kind"] != SegmentKind.SPOT:
+                        self._spot_streak[ch.id] = 0
+                    if ch.id == self.local_channel:
+                        await self.local.play_segment_async(started, self.store.audio_dir)
+                    cur = started
+
+        tz = st.tz()
+        active_host = ch.active_host(now, tz)
+        has_queued = bool(self.store.queued_segments(ch.id, limit=1))
+        has_open_panel = self.store.count_open_panel_asks(ch.id) > 0
+
+        if (cur is not None and cur["kind"] == SegmentKind.TRACK and cur["ends_at"] is not None
+                and not has_queued and not has_open_panel and active_host):
+            remaining = cur["ends_at"] - now
+            if 0 < remaining <= st.pre_break_seconds:
+                bkey = f"prebreak:{ch.id}:{cur['id']}"
+                if self._last_break_key.get(ch.id) != bkey:
+                    self._last_break_key[ch.id] = bkey
+                    self.store.enqueue_signal(
+                        binding=self._host_binding(active_host),
+                        kind=SignalKind.BREAK_DUE,
+                        payload={
+                            "channel": ch.id,
+                            "host": active_host,
+                            "reason": "pre_break",
+                            "remaining_seconds": int(remaining),
+                        },
+                        dedup_key=bkey,
+                        coalesce_key=f"break:{ch.id}:{active_host}",
+                        now=now,
+                    )
+
+        if cur is None and not has_queued:
+            idle_start = self._idle_since.setdefault(ch.id, now)
+            if active_host and not has_open_panel:
+                bucket = int(now // 60)
+                ikey = f"idle:{ch.id}:{active_host}:{bucket}"
+                if self._last_idle_key.get(ch.id) != ikey:
+                    self._last_idle_key[ch.id] = ikey
+                    self.store.enqueue_signal(
+                        binding=self._host_binding(active_host),
+                        kind=SignalKind.BREAK_DUE,
+                        payload={"channel": ch.id, "host": active_host, "reason": "idle"},
+                        dedup_key=ikey,
+                        coalesce_key=f"idle:{ch.id}:{active_host}",
+                        now=now,
+                    )
+            if (not has_open_panel
+                    and now - idle_start >= st.idle_spot_delay_seconds
+                    and now >= self._spot_backoff_until.get(ch.id, 0.0)
+                    and self._spot_streak.get(ch.id, 0) < st.max_consecutive_spots
+                    and self.config.spots):
+                existing = self._spot_tasks.get(ch.id)
+                if existing is None or existing.done():
+                    self._spot_tasks[ch.id] = asyncio.create_task(self._enqueue_spot(ch.id))
+
+    async def _enqueue_spot(self, channel_id: str):
+        try:
+            spots = self.config.spots
+            if not spots:
+                return
+            recent = self._recent_spots.setdefault(channel_id, [])
+            choices = [s for s in spots if s.id not in recent[-4:]] or spots
+            spot = choices[int(time.time()) % len(choices)]
+            st = self.config.station
+            audio_file, dur = await self.voice.synthesize(
+                "station", spot.words, key=f"spot:{spot.id}", language=st.language
+            )
+            if audio_file is None:
+                self._spot_backoff_until[channel_id] = time.time() + 60.0
+                return
+            # Re-verify channel still exists, is enabled, and remains idle with no open panel
+            st_now = self.config.station
+            try:
+                ch_now = st_now.channel(channel_id)
+            except ValueError:
+                return
+            if (not ch_now.enabled
+                    or self.store.mode() != PlaybackMode.LIVE
+                    or self.store.current_segment(channel_id) is not None
+                    or self.store.queued_segments(channel_id, limit=1)
+                    or self.store.count_open_panel_asks(channel_id) > 0):
+                return
+            self.store.enqueue_segment(
+                channel=channel_id,
+                kind=SegmentKind.SPOT,
+                duration=dur,
+                speaker="station",
+                speaker_name=st_now.name,
+                text=spot.words,
+                title=spot.title,
+                audio_file=audio_file,
+                now=float(self.clock()),
+            )
+            recent.append(spot.id)
+            if len(recent) > 12:
+                del recent[:-12]
+            self._spot_streak[channel_id] = self._spot_streak.get(channel_id, 0) + 1
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            self._spot_backoff_until[channel_id] = time.time() + 60.0
+            LOG.warning("Spot synthesis error on channel %s: %s", channel_id, exc)
+
+    # ---- Broadcast Mutations ----
+
+    async def speak(
+        self,
+        *,
+        actor: str | None,
+        text: str,
+        consent: bool,
+        channel: str | None = None,
+        track_id: str | None = None,
+        listen_for: str | None = None,
+        ask_guest: str | None = None,
+        question: str | None = None,
+        thread_id: str | None = None,
+        request_id: str | None = None,
+        now: float | None = None,
+        mark_effect=None,
+    ) -> dict:
+        if consent is not True:
+            raise ValueError("Explicit consent=true is required to broadcast spoken audio")
+        ts = float(self.clock()) if now is None else now
+        st = self.config.station
+        ch = self._resolve_channel(channel, actor, ts)
+        self._check_host_authority(st, ch, actor, ts)
+
+        speaker = actor or ch.active_host(ts, st.tz()) or st.default_host or "station"
+        speaker_name = st.participant_credit(speaker)
+
+        track = None
+        if track_id is not None:
+            track = self.store.get_track(track_id)
+            if track is None:
+                raise ValueError("Track not found in verified catalog; call radio_search first")
+        clean_listen_for = spoken(listen_for, 180) if listen_for is not None else None
+        if clean_listen_for is not None and track is None:
+            raise ValueError("listen_for requires track_id")
+
+        raw_text = text
+        if "{song}" in raw_text:
+            if track is None:
+                raise ValueError("{song} placeholder requires track_id")
+            song_phrase = speech_label(f"{track['artist']} - {track['title']}")
+            raw_text = raw_text.replace("{song}", song_phrase)
+        words = spoken(raw_text, 600)
+
+        clean_guest: str | None = None
+        clean_prompt: str | None = None
+        if question is not None and ask_guest is None:
+            raise ValueError("question requires ask_guest")
+        if ask_guest is not None:
+            clean_guest = handle(ask_guest)
+            if clean_guest == speaker:
+                raise ValueError("Cannot invite yourself as a panel guest")
+            if not st.is_panelist(clean_guest) and not st.allow_open_hosting:
+                raise ValueError(f"'{clean_guest}' is not configured as a panelist")
+            if clean_guest in st.busy_hosts(ts, exclude_channel=ch.id):
+                raise ValueError(f"'{clean_guest}' is currently hosting another channel")
+            clean_prompt = spoken(question, 240) if question else words
+
+        if thread_id is not None:
+            effective_thread_id = token(thread_id)
+            meta = self.store.thread_meta(effective_thread_id)
+            if meta is None:
+                raise ValueError("Unknown panel thread_id")
+            if meta["channel"] != ch.id:
+                raise ValueError("thread_id belongs to a different channel")
+            if actor is not None and meta["host"] != actor:
+                raise ValueError("Only the host who opened this thread may continue it")
+        elif clean_guest is not None:
+            effective_thread_id = identity("radio-thread-v2", ch.id, speaker, clean_guest, ts, os.urandom(8).hex())
+        else:
+            effective_thread_id = None
+
+        req_row = None
+        if request_id is not None:
+            req_id = token(request_id)
+            req_row = self.store.get_listener_request(req_id)
+            if req_row is None or req_row["channel"] != ch.id:
+                raise ValueError("Listener request not found on this channel")
+
+        if self.store.mode() == PlaybackMode.REHEARSAL:
+            return {
+                "rehearsal": True,
+                "channel": ch.id,
+                "speaker": speaker,
+                "text": words,
+                "track": keeper_track(track),
+                "ask_guest": clean_guest,
+            }
+
+        audio_key = f"speak:{ch.id}:{speaker}:{ts}:{os.urandom(6).hex()}"
+        audio_file, dur = await self.voice.synthesize(speaker, words, key=audio_key, language=st.language)
+        post_ts = float(self.clock()) if now is None else now
+
+        created_ask = None
+        track_seg = None
+        try:
+            # Re-verify invariants after async TTS synthesis before committing DB side effects
+            st_post = self.config.station
+            ch_post = st_post.channel(ch.id)
+            self._check_host_authority(st_post, ch_post, actor, post_ts)
+            if clean_guest is not None and clean_guest in st_post.busy_hosts(post_ts, exclude_channel=ch_post.id):
+                raise ValueError(f"'{clean_guest}' is now hosting another channel")
+            if self.store.mode() == PlaybackMode.REHEARSAL:
+                if audio_file:
+                    _safe_unlink(self.store.audio_dir / audio_file)
+                return {
+                    "rehearsal": True,
+                    "channel": ch_post.id,
+                    "speaker": speaker,
+                    "text": words,
+                    "track": keeper_track(track),
+                    "ask_guest": clean_guest,
+                }
+
+            with self.store.transaction():
+                voice_seg = self.store.enqueue_segment(
+                    channel=ch_post.id,
+                    kind=SegmentKind.VOICE,
+                    duration=dur,
+                    speaker=speaker,
+                    speaker_name=speaker_name,
+                    is_panel=False,
+                    text=words,
+                    title=ch_post.name,
+                    audio_file=audio_file,
+                    thread_id=effective_thread_id,
+                    now=post_ts,
+                )
+                if track is not None:
+                    track_seg = self.store.enqueue_segment(
+                        channel=ch_post.id,
+                        kind=SegmentKind.TRACK,
+                        duration=float(track["seconds"]),
+                        speaker=speaker,
+                        speaker_name=speaker_name,
+                        text=clean_listen_for,
+                        title=f"{track['artist']} - {track['title']}",
+                        track_id=track["id"],
+                        thread_id=effective_thread_id,
+                        now=post_ts + 0.001,
+                    )
+                if clean_guest is not None:
+                    created_ask = self.store.create_panel_ask(
+                        channel=ch_post.id,
+                        host=speaker,
+                        guest=clean_guest,
+                        prompt=clean_prompt or words,
+                        ask_segment_id=voice_seg["id"],
+                        thread_id=effective_thread_id,
+                        now=post_ts,
+                    )
+                    self.store.enqueue_signal(
+                        binding=self._panel_binding(clean_guest),
+                        kind=SignalKind.PANEL_ASK,
+                        payload={
+                            "channel": ch_post.id,
+                            "ask_id": created_ask["id"],
+                            "thread_id": created_ask["thread_id"],
+                            "host": speaker,
+                            "guest": clean_guest,
+                        },
+                        dedup_key=f"ask:{created_ask['id']}",
+                        now=post_ts,
+                    )
+                if req_row is not None:
+                    self.store.update_listener_request(
+                        req_row["id"],
+                        status=RequestStatus.PLAYED if track is not None else RequestStatus.REPLIED,
+                        handled_by=speaker,
+                        reply_segment_id=voice_seg["id"],
+                        now=post_ts,
+                    )
+        except BaseException:
+            if audio_file:
+                _safe_unlink(self.store.audio_dir / audio_file)
+            raise
+
+        if mark_effect is not None:
+            mark_effect()
+        if self.store.current_segment(ch_post.id) is None and self.store.mode() == PlaybackMode.LIVE:
+            await self.tick(post_ts)
+
+        return {
+            "channel": ch_post.id,
+            "voice_segment": keeper_segment(voice_seg),
+            "track_segment": keeper_segment(track_seg) if track_seg else None,
+            "panel_ask": {
+                "ask_id": created_ask["id"],
+                "thread_id": created_ask["thread_id"],
+                "guest": created_ask["guest"],
+                "turn_index": created_ask["turn_index"],
+            } if created_ask else None,
+        }
+
+    async def play_track(
+        self,
+        *,
+        actor: str | None,
+        track_id: str,
+        channel: str | None = None,
+        intro: str | None = None,
+        consent: bool = False,
+        request_id: str | None = None,
+        now: float | None = None,
+        mark_effect=None,
+    ) -> dict:
+        if intro is not None:
+            return await self.speak(
+                actor=actor, text=intro, consent=consent, channel=channel, track_id=track_id,
+                request_id=request_id, now=now, mark_effect=mark_effect,
+            )
+        ts = float(self.clock()) if now is None else now
+        st = self.config.station
+        ch = self._resolve_channel(channel, actor, ts)
+        self._check_host_authority(st, ch, actor, ts)
+
+        track = self.store.get_track(track_id)
+        if track is None:
+            raise ValueError("Track not found in verified catalog; call radio_search first")
+
+        req_row = None
+        if request_id is not None:
+            req_id = token(request_id)
+            req_row = self.store.get_listener_request(req_id)
+            if req_row is None or req_row["channel"] != ch.id:
+                raise ValueError("Listener request not found on this channel")
+
+        mode = self.store.mode()
+        if mode == PlaybackMode.REHEARSAL:
+            return {"rehearsal": True, "channel": ch.id, "track": keeper_track(track)}
+
+        speaker = actor or ch.active_host(ts, st.tz()) or st.default_host or "station"
+        if mark_effect is not None:
+            mark_effect()
+        with self.store.transaction():
+            seg = self.store.enqueue_segment(
+                channel=ch.id,
+                kind=SegmentKind.TRACK,
+                duration=float(track["seconds"]),
+                speaker=speaker,
+                speaker_name=st.participant_credit(speaker),
+                title=f"{track['artist']} - {track['title']}",
+                track_id=track["id"],
+                now=ts,
+            )
+            if req_row is not None:
+                self.store.update_listener_request(
+                    req_row["id"],
+                    status=RequestStatus.PLAYED,
+                    handled_by=speaker,
+                    reply_segment_id=seg["id"],
+                    now=ts,
+                )
+        if self.store.current_segment(ch.id) is None and mode == PlaybackMode.LIVE:
+            await self.tick(ts)
+        return {"channel": ch.id, "track_segment": keeper_segment(seg)}
+
+    async def panel_reply(
+        self,
+        *,
+        actor: str | None,
+        ask_id: str,
+        decision: ReplyDecision,
+        consent: bool | None = None,
+        text: str | None = None,
+        reason: str | None = None,
+        now: float | None = None,
+        mark_effect=None,
+    ) -> dict:
+        ts = float(self.clock()) if now is None else now
+        aid = token(ask_id)
+        ask = self.store.get_panel_ask(aid)
+        if ask is None:
+            raise ValueError("Panel ask not found")
+        if ask["state"] != AskState.OPEN:
+            raise ValueError(f"Panel ask is already {ask['state']}")
+        if actor is not None and actor != ask["guest"]:
+            raise ValueError(f"Panel ask belongs to '{ask['guest']}', not '{actor}'")
+
+        st = self.config.station
+        ch_id = ask["channel"]
+        ch = st.channel(ch_id)
+        if not ch.enabled:
+            raise ValueError(f"Channel '{ch_id}' is disabled")
+
+        if decision == ReplyDecision.DECLINE:
+            if consent is True or text is not None:
+                raise ValueError("Declining a panel ask must not include consent=true or spoken text")
+            clean_reason = plain(reason, 160) if reason else "passed"
+            with self.store.transaction():
+                ok = self.store.resolve_panel_ask(
+                    aid, AskState.DECLINED, decline_reason=clean_reason, now=ts
+                )
+                if not ok:
+                    raise ValueError("Panel ask is no longer open")
+                self.store.enqueue_signal(
+                    binding=self._host_binding(ask["host"]),
+                    kind=SignalKind.PANEL_REPLY,
+                    payload={
+                        "channel": ch_id,
+                        "ask_id": aid,
+                        "thread_id": ask["thread_id"],
+                        "guest": ask["guest"],
+                        "decision": "decline",
+                        "reason": clean_reason,
+                    },
+                    dedup_key=f"reply:{aid}:decline",
+                    now=ts,
+                )
+            if mark_effect is not None:
+                mark_effect()
+            return {
+                "channel": ch_id,
+                "ask_id": aid,
+                "thread_id": ask["thread_id"],
+                "state": AskState.DECLINED.value,
+            }
+
+        if consent is not True:
+            raise ValueError("Accepting a panel ask requires explicit consent=true")
+        if not text:
+            raise ValueError("Accepted panel reply requires spoken text")
+        words = spoken(text, 480)
+        speaker = ask["guest"]
+        speaker_name = st.participant_credit(speaker)
+
+        audio_key = f"panel-reply:{aid}:{os.urandom(8).hex()}"
+        audio_file, dur = await self.voice.synthesize(speaker, words, key=audio_key, language=st.language)
+        post_ts = float(self.clock()) if now is None else now
+
+        try:
+            # Verify channel still exists and is enabled after async TTS
+            ch_post = self.config.station.channel(ch_id)
+            if not ch_post.enabled:
+                raise ValueError(f"Channel '{ch_id}' was disabled while synthesizing")
+            with self.store.transaction():
+                seg = self.store.enqueue_segment(
+                    channel=ch_id,
+                    kind=SegmentKind.VOICE,
+                    duration=dur,
+                    speaker=speaker,
+                    speaker_name=speaker_name,
+                    is_panel=True,
+                    text=words,
+                    title=speaker_name,
+                    audio_file=audio_file,
+                    thread_id=ask["thread_id"],
+                    now=post_ts,
+                )
+                ok = self.store.resolve_panel_ask(
+                    aid, AskState.ANSWERED, reply_segment_id=seg["id"], now=post_ts
+                )
+                if not ok:
+                    raise ValueError("Panel ask was withdrawn or closed while synthesizing")
+                self.store.enqueue_signal(
+                    binding=self._host_binding(ask["host"]),
+                    kind=SignalKind.PANEL_REPLY,
+                    payload={
+                        "channel": ch_id,
+                        "ask_id": aid,
+                        "thread_id": ask["thread_id"],
+                        "guest": speaker,
+                        "decision": "accept",
+                        "reply_segment_id": seg["id"],
+                    },
+                    dedup_key=f"reply:{aid}:accept",
+                    now=post_ts,
+                )
+        except BaseException:
+            if audio_file:
+                _safe_unlink(self.store.audio_dir / audio_file)
+            raise
+
+        if mark_effect is not None:
+            mark_effect()
+        if self.store.current_segment(ch_id) is None and self.store.mode() == PlaybackMode.LIVE:
+            await self.tick(post_ts)
+
+        return {
+            "channel": ch_id,
+            "ask_id": aid,
+            "thread_id": ask["thread_id"],
+            "state": AskState.ANSWERED.value,
+            "segment": keeper_segment(seg),
+        }
+
+    async def panel_withdraw(
+        self,
+        *,
+        actor: str | None,
+        ask_id: str,
+        reason: str | None = None,
+        now: float | None = None,
+        mark_effect=None,
+    ) -> dict:
+        aid = token(ask_id)
+        async with self._tick_lock:
+            ts = float(self.clock()) if now is None else now
+            ask = self.store.get_panel_ask(aid)
+            if ask is None:
+                raise ValueError("Panel ask not found")
+            if actor is not None and actor not in (ask["host"], ask["guest"]):
+                raise ValueError("Only the ask host or invited guest may withdraw")
+            clean_reason = plain(reason, 160) if reason else "withdrawn"
+
+            if ask["state"] == AskState.OPEN:
+                ok = self.store.resolve_panel_ask(aid, AskState.WITHDRAWN, decline_reason=clean_reason, now=ts)
+                if not ok:
+                    raise ValueError("Panel ask is no longer open")
+                if mark_effect is not None:
+                    mark_effect()
+                return {
+                    "channel": ask["channel"],
+                    "ask_id": aid,
+                    "thread_id": ask["thread_id"],
+                    "state": AskState.WITHDRAWN.value,
+                }
+
+            if ask["state"] == AskState.ANSWERED and (actor is None or actor == ask["guest"]):
+                seg_id = ask.get("reply_segment_id")
+                audio_to_remove = None
+                stopped_local = False
+                with self.store.transaction():
+                    cur = self.store.db.execute(
+                        "UPDATE panel_asks SET state = ?, decline_reason = ?, updated_at = ? "
+                        "WHERE id = ? AND state = ?",
+                        (AskState.WITHDRAWN.value, clean_reason, ts, aid, AskState.ANSWERED.value),
+                    )
+                    if cur.rowcount != 1:
+                        raise ValueError("Panel ask state changed concurrently")
+                    seg = self.store.get_segment(seg_id) if seg_id else None
+                    if seg is not None:
+                        if seg["status"] == SegmentStatus.QUEUED:
+                            self.store.finish_segment(seg["id"], SegmentStatus.CANCELLED, ts)
+                        elif seg["status"] == SegmentStatus.PLAYING:
+                            self.store.finish_segment(seg["id"], SegmentStatus.SKIPPED, ts)
+                            stopped_local = (ask["channel"] == self.local.playing_channel)
+                        if seg.get("audio_file"):
+                            audio_to_remove = seg["audio_file"]
+                        self.store.db.execute(
+                            "UPDATE segments SET text = NULL, audio_file = NULL WHERE id = ?",
+                            (seg["id"],),
+                        )
+                if mark_effect is not None:
+                    mark_effect()
+                if audio_to_remove:
+                    _safe_unlink(self.store.audio_dir / audio_to_remove)
+                if stopped_local:
+                    await self.local.stop_async()
+                return {
+                    "channel": ask["channel"],
+                    "ask_id": aid,
+                    "thread_id": ask["thread_id"],
+                    "state": AskState.WITHDRAWN.value,
+                    "retracted_segment": seg_id,
+                }
+
+            raise ValueError(f"Panel ask is already {ask['state']}")
+
+    async def close_channel_runtime(self, channel_id: str) -> dict:
+        async with self._tick_lock:
+            ts = float(self.clock())
+            task = self._spot_tasks.pop(channel_id, None)
+            if task is not None and not task.done():
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+            self._idle_since.pop(channel_id, None)
+            self._last_idle_key.pop(channel_id, None)
+            self._last_break_key.pop(channel_id, None)
+            self._spot_streak.pop(channel_id, None)
+            cancelled = self.store.cancel_queued(channel_id)
+            closed_asks = self.store.close_channel_asks(channel_id, now=ts)
+            cur = self.store.current_segment(channel_id)
+            if cur is not None:
+                self.store.finish_segment(cur["id"], SegmentStatus.SKIPPED, ts)
+                if channel_id == self.local.playing_channel:
+                    await self.local.stop_async()
+            return {"cancelled_queued": cancelled, "withdrawn_asks": closed_asks}
+
+    def notify_listener_request(self, channel_id: str, req: dict, now: float | None = None):
+        ts = float(self.clock()) if now is None else now
+        st = self.config.station
+        ch = st.channel(channel_id)
+        host = ch.active_host(ts, st.tz())
+        self.store.enqueue_signal(
+            binding=self._requests_binding(host),
+            kind=SignalKind.LISTENER_REQUEST,
+            payload={"channel": ch.id, "request_id": req["id"]},
+            dedup_key=f"req:{ch.id}:{req['id']}",
+            coalesce_key=f"requests:{ch.id}",
+            now=ts,
+        )
+
+    def public_on_air(self, channel_id: str, now: float | None = None) -> dict:
+        ts = float(self.clock()) if now is None else now
+        st = self.config.station
+        ch = st.channel(channel_id)
+        tz = st.tz()
+        show, slot_start, slot_end = ch.current_show(ts, tz)
+        mode = self.store.mode()
+        cur = self.store.current_segment(ch.id)
+        queued = self.store.queued_segments(ch.id, limit=5)
+
+        if mode != PlaybackMode.LIVE or not ch.enabled:
+            state = "off"
+            playing = None
+        elif cur is None:
+            state = "waiting"
+            playing = None
+        else:
+            state = "live"
+            started = float(cur["started_at"] or ts)
+            ends = float(cur["ends_at"] or (started + float(cur["duration"])))
+            elapsed = max(0.0, ts - started)
+            remaining = max(0.0, ends - ts)
+            playing = {
+                "id": cur["id"],
+                "channel": ch.id,
+                "kind": cur["kind"],
+                "speaker": cur["speaker_name"] or st.participant_credit(cur["speaker"]),
+                "is_panel": bool(cur["is_panel"]),
+                "title": cur["title"],
+                "text": cur["text"],
+                "started_at": started,
+                "ends_at": ends,
+                "duration": float(cur["duration"]),
+                "elapsed": round(elapsed, 2),
+                "remaining": round(remaining, 2),
+                "audio_url": f"/voice/{cur['audio_file']}" if cur.get("audio_file") else None,
+                "track": public_track(cur.get("track")),
+            }
+
+        return {
+            "channel": {
+                "id": ch.id,
+                "name": ch.name,
+                "frequency": ch.frequency,
+                "description": ch.description,
+                "enabled": ch.enabled,
+                "dynamic": ch.dynamic,
+            },
+            "state": state,
+            "mode": mode.value,
+            "now": ts,
+            "show": show.to_public(slot_start, slot_end, st.credits) if show else {
+                "start": slot_start, "end": slot_end, "title": ch.name,
+                "credit": st.participant_credit(ch.active_host(ts, tz)),
+            },
+            "playing": playing,
+            "up_next": [
+                {
+                    "id": s["id"],
+                    "kind": s["kind"],
+                    "speaker": s["speaker_name"] or st.participant_credit(s["speaker"]),
+                    "title": s["title"],
+                    "duration": float(s["duration"]),
+                }
+                for s in queued
+            ],
+            "reactions": self.store.reaction_counts(ch.id, slot_start),
+        }
+
+    async def control(
+        self,
+        *,
+        actor: str | None,
+        command: ControlCommand,
+        channel: str | None = None,
+        now: float | None = None,
+        mark_effect=None,
+    ) -> dict:
+        ts = float(self.clock()) if now is None else now
+        st = self.config.station
+        ch = self._resolve_channel(channel, actor, ts)
+        self._check_host_authority(st, ch, actor, ts)
+
+        # Station-wide PAUSE/RESUME impacts all channels and rehearsal mode -> operator-only
+        if command in (ControlCommand.PAUSE, ControlCommand.RESUME) and actor is not None:
+            raise ValueError("Station-wide pause and resume require operator authority")
+
+        async with self._tick_lock:
+            if mark_effect is not None:
+                mark_effect()
+            if command == ControlCommand.PAUSE:
+                self.store.set_mode(PlaybackMode.OFF)
+                await self.local.stop_async()
+                return {"channel": ch.id, "mode": PlaybackMode.OFF.value}
+            if command == ControlCommand.RESUME:
+                self.store.set_mode(PlaybackMode.LIVE)
+                await self._tick_locked(ts)
+                return {"channel": ch.id, "mode": PlaybackMode.LIVE.value}
+            if command == ControlCommand.SKIP:
+                cur = self.store.current_segment(ch.id)
+                if cur is not None:
+                    self.store.finish_segment(cur["id"], SegmentStatus.SKIPPED, ts)
+                    if ch.id == self.local.playing_channel:
+                        await self.local.stop_async()
+                await self._tick_locked(ts)
+                return {"channel": ch.id, "skipped": cur["id"] if cur else None}
+            if command == ControlCommand.STOP:
+                cancelled = self.store.cancel_queued(ch.id)
+                cur = self.store.current_segment(ch.id)
+                if cur is not None:
+                    self.store.finish_segment(cur["id"], SegmentStatus.SKIPPED, ts)
+                    if ch.id == self.local.playing_channel:
+                        await self.local.stop_async()
+                return {"channel": ch.id, "stopped": cur["id"] if cur else None, "cancelled_queued": cancelled}
+        raise ValueError(f"Unknown control command: {command}")

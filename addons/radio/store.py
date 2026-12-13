@@ -1,0 +1,1142 @@
+"""SQLite state store for the unified multi-channel Radio Lane Add-on.
+
+Shared station-wide state:
+- `tracks`: verified catalog across YouTube, local files, and Spotify
+- `dynamic_channels`: operator pop-up channels layered over `station.toml`
+- `meta`: station playback mode and runtime preferences
+
+Per-channel state (keyed by `channel`):
+- `segments`: broadcast timeline (voice, track, spot) with at most one PLAYING per channel
+- `panel_asks`: structured multi-turn Host <-> Panelist turns
+- `listener_requests`: listener song requests & messages
+- `reactions`: listener mood counters per channel & show slot
+
+Patchbay outbox:
+- `signals`: prioritized, coalesced webhook deliveries with terminal-failure handling
+"""
+
+from __future__ import annotations
+
+from contextlib import contextmanager
+import json
+import logging
+import os
+from pathlib import Path
+import sqlite3
+import stat
+import time
+
+from models import (
+    AskState,
+    PlaybackMode,
+    ReactionKind,
+    RequestStatus,
+    SegmentKind,
+    SegmentStatus,
+    SignalKind,
+    TrackSource,
+    directory,
+    handle,
+    https_url,
+    identity,
+    normalize_text,
+    plain,
+    read_private_file,
+    slug,
+    spotify_track_uri,
+    token,
+    video_id,
+)
+
+LOG = logging.getLogger("radio.store")
+
+MAX_SEED_BYTES = 4 * 1024 * 1024
+MAX_SIGNAL_ATTEMPTS = 20
+DEFAULT_MAX_PENDING_REQUESTS = 200
+
+SCHEMA = """
+PRAGMA journal_mode = WAL;
+PRAGMA synchronous = NORMAL;
+PRAGMA foreign_keys = ON;
+PRAGMA busy_timeout = 5000;
+
+CREATE TABLE IF NOT EXISTS meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS dynamic_channels (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    frequency TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    host TEXT,
+    title TEXT NOT NULL DEFAULT '',
+    start_hour INTEGER NOT NULL DEFAULT 0,
+    end_hour INTEGER NOT NULL DEFAULT 24,
+    concept TEXT NOT NULL DEFAULT '',
+    topic TEXT NOT NULL DEFAULT '',
+    sound TEXT NOT NULL DEFAULT '',
+    panelists_json TEXT NOT NULL DEFAULT '[]',
+    enabled INTEGER NOT NULL DEFAULT 1,
+    updated_at REAL NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS tracks (
+    id TEXT PRIMARY KEY,
+    source TEXT NOT NULL,
+    artist TEXT NOT NULL,
+    title TEXT NOT NULL,
+    seconds INTEGER NOT NULL,
+    channel TEXT NOT NULL DEFAULT '',
+    url TEXT NOT NULL DEFAULT '',
+    local_path TEXT,
+    tags_json TEXT NOT NULL DEFAULT '[]',
+    added_by TEXT,
+    added_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_tracks_source ON tracks(source);
+
+CREATE TABLE IF NOT EXISTS segments (
+    id TEXT PRIMARY KEY,
+    channel TEXT NOT NULL DEFAULT 'main',
+    kind TEXT NOT NULL,
+    status TEXT NOT NULL,
+    speaker TEXT,
+    speaker_name TEXT,
+    is_panel INTEGER NOT NULL DEFAULT 0,
+    text TEXT,
+    title TEXT,
+    audio_file TEXT,
+    track_id TEXT REFERENCES tracks(id) ON DELETE SET NULL,
+    thread_id TEXT,
+    duration REAL NOT NULL,
+    created_at REAL NOT NULL,
+    started_at REAL,
+    ends_at REAL
+);
+CREATE INDEX IF NOT EXISTS idx_segments_channel_status ON segments(channel, status, created_at, id);
+CREATE INDEX IF NOT EXISTS idx_segments_channel_track ON segments(channel, track_id, started_at);
+CREATE INDEX IF NOT EXISTS idx_segments_thread ON segments(thread_id, created_at);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_segments_one_playing ON segments(channel) WHERE status = 'playing';
+
+CREATE TABLE IF NOT EXISTS panel_asks (
+    id TEXT PRIMARY KEY,
+    channel TEXT NOT NULL DEFAULT 'main',
+    thread_id TEXT NOT NULL,
+    host TEXT NOT NULL,
+    guest TEXT NOT NULL,
+    prompt TEXT NOT NULL,
+    turn_index INTEGER NOT NULL DEFAULT 1,
+    ask_segment_id TEXT REFERENCES segments(id) ON DELETE SET NULL,
+    reply_segment_id TEXT REFERENCES segments(id) ON DELETE SET NULL,
+    state TEXT NOT NULL DEFAULT 'open',
+    decline_reason TEXT,
+    created_at REAL NOT NULL,
+    updated_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_asks_channel_guest ON panel_asks(channel, guest, state, created_at);
+CREATE INDEX IF NOT EXISTS idx_asks_host ON panel_asks(host, state, created_at);
+CREATE INDEX IF NOT EXISTS idx_asks_thread ON panel_asks(thread_id, turn_index);
+
+CREATE TABLE IF NOT EXISTS listener_requests (
+    id TEXT PRIMARY KEY,
+    channel TEXT NOT NULL DEFAULT 'main',
+    listener_name TEXT NOT NULL,
+    query_text TEXT NOT NULL,
+    note TEXT NOT NULL DEFAULT '',
+    track_id TEXT REFERENCES tracks(id) ON DELETE SET NULL,
+    status TEXT NOT NULL DEFAULT 'pending',
+    handled_by TEXT,
+    reply_segment_id TEXT REFERENCES segments(id) ON DELETE SET NULL,
+    created_at REAL NOT NULL,
+    updated_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_req_channel_status ON listener_requests(channel, status, created_at);
+
+CREATE TABLE IF NOT EXISTS reactions (
+    channel TEXT NOT NULL DEFAULT 'main',
+    slot_start INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    count INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (channel, slot_start, kind)
+);
+
+CREATE TABLE IF NOT EXISTS signals (
+    id TEXT PRIMARY KEY,
+    binding TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    priority INTEGER NOT NULL DEFAULT 1,
+    coalesce_key TEXT,
+    payload_json TEXT NOT NULL,
+    created_at REAL NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    next_attempt_at REAL NOT NULL,
+    delivered_at REAL,
+    receipt_id TEXT,
+    terminal_error TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_signals_due ON signals(delivered_at, terminal_error, next_attempt_at, priority);
+CREATE INDEX IF NOT EXISTS idx_signals_coalesce ON signals(coalesce_key, delivered_at, terminal_error);
+"""
+
+
+def _signal_priority(kind: SignalKind | str) -> int:
+    k = str(kind)
+    if k in (SignalKind.PANEL_ASK, SignalKind.PANEL_REPLY):
+        return 10
+    if k == SignalKind.LISTENER_REQUEST:
+        return 5
+    return 1
+
+
+class RadioStore:
+    def __init__(self, state_dir: Path):
+        self.state_dir = directory(state_dir)
+        self.audio_dir = directory(self.state_dir / "audio")
+        self.db_path = self.state_dir / "radio.sqlite3"
+        self._tx_depth = 0
+        self.db = sqlite3.connect(str(self.db_path), timeout=10.0, isolation_level=None)
+        self.db.row_factory = sqlite3.Row
+        try:
+            os.chmod(self.db_path, 0o600)
+        except OSError:
+            pass
+        self.db.executescript(SCHEMA)
+        with self.transaction():
+            self.db.execute(
+                "INSERT OR IGNORE INTO meta(key, value) VALUES('mode', ?)",
+                (PlaybackMode.LIVE.value,),
+            )
+
+    def close(self):
+        self.db.close()
+
+    @contextmanager
+    def transaction(self):
+        """Explicit atomic transaction supporting safe nesting via SAVEPOINT."""
+        if self._tx_depth == 0:
+            self.db.execute("BEGIN IMMEDIATE")
+            self._tx_depth = 1
+            try:
+                yield
+            except BaseException:
+                self._tx_depth = 0
+                if self.db.in_transaction:
+                    self.db.execute("ROLLBACK")
+                raise
+            else:
+                self._tx_depth = 0
+                if self.db.in_transaction:
+                    try:
+                        self.db.execute("COMMIT")
+                    except BaseException:
+                        if self.db.in_transaction:
+                            try:
+                                self.db.execute("ROLLBACK")
+                            except sqlite3.Error:
+                                pass
+                        raise
+        else:
+            sp = f"sp_{self._tx_depth}"
+            self.db.execute(f"SAVEPOINT {sp}")
+            self._tx_depth += 1
+            try:
+                yield
+            except BaseException:
+                self._tx_depth -= 1
+                if self.db.in_transaction:
+                    self.db.execute(f"ROLLBACK TO SAVEPOINT {sp}")
+                    self.db.execute(f"RELEASE SAVEPOINT {sp}")
+                raise
+            else:
+                self._tx_depth -= 1
+                if self.db.in_transaction:
+                    self.db.execute(f"RELEASE SAVEPOINT {sp}")
+
+    # ---- Meta / Mode ----
+
+    def get_meta(self, key: str, default: str | None = None) -> str | None:
+        row = self.db.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+        return row["value"] if row else default
+
+    def set_meta(self, key: str, value: str):
+        with self.transaction():
+            self.db.execute(
+                "INSERT INTO meta(key, value) VALUES(?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (key, value),
+            )
+
+    def mode(self) -> PlaybackMode:
+        raw = self.get_meta("mode", PlaybackMode.LIVE.value)
+        try:
+            return PlaybackMode(raw)
+        except ValueError:
+            return PlaybackMode.LIVE
+
+    def set_mode(self, mode: PlaybackMode):
+        self.set_meta("mode", mode.value)
+
+    # ---- Dynamic Pop-up Channels ----
+
+    def list_dynamic_channels(self) -> list[dict]:
+        rows = self.db.execute(
+            "SELECT * FROM dynamic_channels ORDER BY updated_at ASC, id ASC"
+        ).fetchall()
+        out = []
+        for row in rows:
+            item = dict(row)
+            item["enabled"] = bool(item["enabled"])
+            try:
+                item["panelists"] = json.loads(item.pop("panelists_json") or "[]")
+            except json.JSONDecodeError:
+                item["panelists"] = []
+            out.append(item)
+        return out
+
+    def upsert_dynamic_channel(
+        self,
+        *,
+        channel_id: str,
+        name: str,
+        frequency: str = "",
+        description: str = "",
+        host: str | None = None,
+        title: str = "",
+        start_hour: int = 0,
+        end_hour: int = 24,
+        concept: str = "",
+        topic: str = "",
+        sound: str = "",
+        panelists: list[str] | None = None,
+        enabled: bool = True,
+        now: float | None = None,
+    ) -> dict:
+        cid = slug(channel_id, "channel")
+        clean_name = plain(name, 80)
+        clean_freq = plain(frequency, 24) if frequency else cid.upper()
+        clean_desc = plain(description, 180) if description else ""
+        clean_host = handle(host) if host else None
+        clean_title = plain(title, 120) if title else ""
+        if type(start_hour) is not int or type(end_hour) is not int or not (0 <= start_hour < end_hour <= 24):
+            raise ValueError("start_hour and end_hour must satisfy 0 <= start_hour < end_hour <= 24")
+        clean_concept = plain(concept, 160) if concept else ""
+        clean_topic = plain(topic, 240) if topic else ""
+        clean_sound = plain(sound, 120) if sound else ""
+        clean_panels = [handle(p) for p in (panelists or [])]
+        ts = time.time() if now is None else now
+        with self.transaction():
+            self.db.execute(
+                """
+                INSERT INTO dynamic_channels(
+                    id, name, frequency, description, host, title, start_hour, end_hour,
+                    concept, topic, sound, panelists_json, enabled, updated_at
+                ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    name = excluded.name,
+                    frequency = excluded.frequency,
+                    description = excluded.description,
+                    host = excluded.host,
+                    title = excluded.title,
+                    start_hour = excluded.start_hour,
+                    end_hour = excluded.end_hour,
+                    concept = excluded.concept,
+                    topic = excluded.topic,
+                    sound = excluded.sound,
+                    panelists_json = excluded.panelists_json,
+                    enabled = excluded.enabled,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    cid, clean_name, clean_freq, clean_desc, clean_host, clean_title,
+                    start_hour, end_hour, clean_concept, clean_topic, clean_sound,
+                    json.dumps(clean_panels, ensure_ascii=False), 1 if enabled else 0, ts,
+                ),
+            )
+        return {
+            "id": cid, "name": clean_name, "frequency": clean_freq, "description": clean_desc,
+            "host": clean_host, "title": clean_title, "start_hour": start_hour, "end_hour": end_hour,
+            "concept": clean_concept, "topic": clean_topic, "sound": clean_sound,
+            "panelists": clean_panels, "enabled": enabled, "updated_at": ts,
+        }
+
+    def delete_dynamic_channel(self, channel_id: str) -> bool:
+        cid = slug(channel_id, "channel")
+        with self.transaction():
+            cur = self.db.execute("DELETE FROM dynamic_channels WHERE id = ?", (cid,))
+            return cur.rowcount == 1
+
+    # ---- Tracks (Shared Verified Catalog) ----
+
+    def _row_to_track(self, row: sqlite3.Row | None) -> dict | None:
+        if row is None:
+            return None
+        d = dict(row)
+        try:
+            d["tags"] = json.loads(d.pop("tags_json") or "[]")
+        except json.JSONDecodeError:
+            d["tags"] = []
+        d["video"] = d["id"] if d["source"] == TrackSource.YOUTUBE else None
+        return d
+
+    def upsert_track(
+        self,
+        *,
+        track_id: str,
+        source: TrackSource,
+        artist: str,
+        title: str,
+        seconds: int,
+        channel: str = "",
+        url: str = "",
+        local_path: str | None = None,
+        tags: list[str] | None = None,
+        added_by: str | None = None,
+        now: float | None = None,
+    ) -> dict:
+        if not isinstance(source, TrackSource):
+            source = TrackSource(source)
+        if source == TrackSource.YOUTUBE:
+            vid = video_id(track_id)
+            if not vid:
+                raise ValueError("YouTube track requires a valid 11-character video ID")
+            clean_id = vid
+            clean_url = https_url(url) if url else f"https://www.youtube.com/watch?v={vid}"
+            clean_local = None
+        elif source == TrackSource.SPOTIFY:
+            uri = spotify_track_uri(track_id)
+            if not uri:
+                raise ValueError("Spotify track requires a valid spotify:track URI")
+            clean_id = uri
+            clean_url = https_url(url) if url else f"https://open.spotify.com/track/{uri.split(':')[-1]}"
+            clean_local = None
+        else:
+            if not isinstance(track_id, str) or not track_id.startswith("local:") or not local_path or "\x00" in local_path:
+                raise ValueError("Local track requires a local: ID and valid path")
+            token(track_id.split(":", 1)[1])
+            clean_id = track_id
+            clean_url = ""
+            clean_local = local_path
+
+        clean_artist = plain(artist, 120)
+        clean_title = plain(title, 180)
+        if type(seconds) is not int or not (1 <= seconds <= 14400):
+            raise ValueError("Track duration must be between 1 and 14400 seconds")
+        clean_channel = plain(channel, 120) if channel else ""
+        clean_tags = [plain(t, 40) for t in (tags or []) if isinstance(t, str) and t.strip()][:16]
+        clean_added_by = handle(added_by) if added_by else None
+        ts = time.time() if now is None else now
+
+        with self.transaction():
+            self.db.execute(
+                """
+                INSERT INTO tracks(
+                    id, source, artist, title, seconds, channel, url,
+                    local_path, tags_json, added_by, added_at
+                ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    artist = excluded.artist,
+                    title = excluded.title,
+                    seconds = CASE WHEN excluded.seconds > 0 THEN excluded.seconds ELSE tracks.seconds END,
+                    channel = CASE WHEN excluded.channel != '' THEN excluded.channel ELSE tracks.channel END,
+                    url = CASE WHEN excluded.url != '' THEN excluded.url ELSE tracks.url END,
+                    local_path = COALESCE(excluded.local_path, tracks.local_path),
+                    tags_json = CASE WHEN excluded.tags_json != '[]' THEN excluded.tags_json ELSE tracks.tags_json END
+                """,
+                (
+                    clean_id, source.value, clean_artist, clean_title, seconds,
+                    clean_channel, clean_url, clean_local,
+                    json.dumps(clean_tags, ensure_ascii=False), clean_added_by, ts,
+                ),
+            )
+        return self.get_track(clean_id)
+
+    def get_track(self, track_id: str) -> dict | None:
+        if not isinstance(track_id, str):
+            return None
+        row = self.db.execute("SELECT * FROM tracks WHERE id = ?", (track_id,)).fetchone()
+        return self._row_to_track(row)
+
+    def list_tracks(self, *, query: str = "", source: str | None = None, limit: int = 40) -> list[dict]:
+        lim = max(1, min(int(limit), 200))
+        needle = normalize_text(query)
+        if not needle:
+            if source:
+                rows = self.db.execute(
+                    "SELECT * FROM tracks WHERE source = ? ORDER BY added_at DESC LIMIT ?",
+                    (source, lim),
+                ).fetchall()
+            else:
+                rows = self.db.execute(
+                    "SELECT * FROM tracks ORDER BY added_at DESC LIMIT ?",
+                    (lim,),
+                ).fetchall()
+            return [self._row_to_track(r) for r in rows]
+
+        # When searching by query, scan full catalog so older seeded/local tracks stay searchable
+        if source:
+            rows = self.db.execute(
+                "SELECT * FROM tracks WHERE source = ? ORDER BY added_at DESC",
+                (source,),
+            ).fetchall()
+        else:
+            rows = self.db.execute(
+                "SELECT * FROM tracks ORDER BY added_at DESC",
+            ).fetchall()
+        tracks = [self._row_to_track(r) for r in rows]
+        raw_tokens = [normalize_text(tok) for tok in query.split() if normalize_text(tok)]
+        fillers = {
+            "the", "and", "for", "with", "from", "of", "in", "on", "to", "at", "by",
+            "ost", "mv", "official", "audio", "video", "lyrics", "live", "version",
+        }
+        tokens = [
+            tok for tok in raw_tokens
+            if tok not in fillers and (len(tok) >= 2 or not tok.isascii())
+        ] or raw_tokens
+        min_hits = max(1, (len(tokens) + 1) // 2)
+        scored: list[tuple[int, dict]] = []
+        for tr in tracks:
+            raw_hay = f"{tr['artist']} {tr['title']} {tr['channel']} {' '.join(tr['tags'])}"
+            hay = normalize_text(raw_hay)
+            hay_words = {normalize_text(w) for w in raw_hay.split() if normalize_text(w)}
+            if needle in hay:
+                scored.append((100, tr))
+            elif tokens and all(
+                (tok in hay_words) if (tok.isascii() and len(tok) <= 3) else (tok in hay)
+                for tok in tokens
+            ):
+                scored.append((80, tr))
+            elif tokens:
+                hits = sum(
+                    1 for tok in tokens
+                    if ((tok in hay_words) if (tok.isascii() and len(tok) <= 3) else (tok in hay))
+                )
+                if hits >= min_hits:
+                    scored.append((hits * 20, tr))
+        scored.sort(key=lambda pair: (-pair[0], -pair[1]["added_at"]))
+        return [tr for _, tr in scored[:lim]]
+
+    def count_tracks(self) -> int:
+        row = self.db.execute("SELECT COUNT(*) AS c FROM tracks").fetchone()
+        return int(row["c"]) if row else 0
+
+    def seed_library_bytes(self, raw_bytes: bytes) -> int:
+        raw = json.loads(raw_bytes)
+        if not isinstance(raw, list):
+            return 0
+        imported = 0
+        with self.transaction():
+            for entry in raw:
+                if not isinstance(entry, dict):
+                    continue
+                vid = entry.get("video") or entry.get("id")
+                artist = entry.get("artist")
+                title = entry.get("title")
+                seconds = entry.get("seconds")
+                if not (isinstance(vid, str) and isinstance(artist, str) and isinstance(title, str) and type(seconds) is int):
+                    continue
+                try:
+                    self.upsert_track(
+                        track_id=vid,
+                        source=TrackSource.YOUTUBE,
+                        artist=artist,
+                        title=title,
+                        seconds=seconds,
+                        channel=entry.get("channel") or "",
+                        url=entry.get("url") or "",
+                        tags=entry.get("tags") if isinstance(entry.get("tags"), list) else [],
+                        added_by="seed",
+                    )
+                    imported += 1
+                except ValueError as exc:
+                    LOG.debug("Skipping invalid seed track %r: %s", vid, exc)
+        return imported
+
+    def seed_library(self, path: Path) -> int:
+        """Import a seed library.json without following symlinks."""
+        if not path.exists():
+            return 0
+        return self.seed_library_bytes(read_private_file(path, max_bytes=MAX_SEED_BYTES, secret=False))
+
+    # ---- Segments (Per-Channel Timeline) ----
+
+    def _row_to_segment(self, row: sqlite3.Row | None) -> dict | None:
+        if row is None:
+            return None
+        seg = dict(row)
+        seg["is_panel"] = bool(seg["is_panel"])
+        if seg.get("track_id"):
+            seg["track"] = self.get_track(seg["track_id"])
+        else:
+            seg["track"] = None
+        return seg
+
+    def enqueue_segment(
+        self,
+        *,
+        channel: str = "main",
+        kind: SegmentKind,
+        duration: float,
+        speaker: str | None = None,
+        speaker_name: str | None = None,
+        is_panel: bool = False,
+        text: str | None = None,
+        title: str | None = None,
+        audio_file: str | None = None,
+        track_id: str | None = None,
+        thread_id: str | None = None,
+        seg_id: str | None = None,
+        now: float | None = None,
+    ) -> dict:
+        cid = slug(channel, "channel")
+        ts = time.time() if now is None else now
+        sid = seg_id or identity("radio-seg-v2", cid, kind.value, speaker, track_id, text, ts, os.urandom(8).hex())
+        with self.transaction():
+            self.db.execute(
+                """
+                INSERT INTO segments(
+                    id, channel, kind, status, speaker, speaker_name, is_panel,
+                    text, title, audio_file, track_id, thread_id, duration, created_at
+                ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    sid, cid, kind.value, SegmentStatus.QUEUED.value, speaker, speaker_name,
+                    1 if is_panel else 0, text, title, audio_file, track_id,
+                    thread_id, max(1.0, float(duration)), ts,
+                ),
+            )
+        return self.get_segment(sid)
+
+    def get_segment(self, seg_id: str) -> dict | None:
+        row = self.db.execute("SELECT * FROM segments WHERE id = ?", (seg_id,)).fetchone()
+        return self._row_to_segment(row)
+
+    def current_segment(self, channel: str = "main") -> dict | None:
+        cid = slug(channel, "channel")
+        row = self.db.execute(
+            "SELECT * FROM segments WHERE channel = ? AND status = ? ORDER BY started_at DESC LIMIT 1",
+            (cid, SegmentStatus.PLAYING.value),
+        ).fetchone()
+        return self._row_to_segment(row)
+
+    def playing_segments(self) -> list[dict]:
+        rows = self.db.execute(
+            "SELECT * FROM segments WHERE status = ? ORDER BY started_at DESC",
+            (SegmentStatus.PLAYING.value,),
+        ).fetchall()
+        return [self._row_to_segment(r) for r in rows]
+
+    def queued_segments(self, channel: str = "main", limit: int = 20) -> list[dict]:
+        cid = slug(channel, "channel")
+        rows = self.db.execute(
+            "SELECT * FROM segments WHERE channel = ? AND status = ? ORDER BY created_at ASC, id ASC LIMIT ?",
+            (cid, SegmentStatus.QUEUED.value, max(1, min(int(limit), 100))),
+        ).fetchall()
+        return [self._row_to_segment(r) for r in rows]
+
+    def next_queued(self, channel: str = "main") -> dict | None:
+        cid = slug(channel, "channel")
+        row = self.db.execute(
+            "SELECT * FROM segments WHERE channel = ? AND status = ? ORDER BY created_at ASC, id ASC LIMIT 1",
+            (cid, SegmentStatus.QUEUED.value),
+        ).fetchone()
+        return self._row_to_segment(row)
+
+    def start_segment(self, seg_id: str, now: float) -> dict | None:
+        with self.transaction():
+            row = self.db.execute(
+                "SELECT duration, status FROM segments WHERE id = ?", (seg_id,)
+            ).fetchone()
+            if row is None or row["status"] != SegmentStatus.QUEUED.value:
+                return None
+            ends_at = now + max(1.0, float(row["duration"]))
+            try:
+                cur = self.db.execute(
+                    "UPDATE segments SET status = ?, started_at = ?, ends_at = ? "
+                    "WHERE id = ? AND status = ?",
+                    (SegmentStatus.PLAYING.value, now, ends_at, seg_id, SegmentStatus.QUEUED.value),
+                )
+            except sqlite3.IntegrityError:
+                return None
+            if cur.rowcount != 1:
+                return None
+        return self.get_segment(seg_id)
+
+    def finish_segment(self, seg_id: str, status: SegmentStatus = SegmentStatus.FINISHED, now: float | None = None):
+        ts = time.time() if now is None else now
+        with self.transaction():
+            if status in (SegmentStatus.SKIPPED, SegmentStatus.CANCELLED, SegmentStatus.FAILED):
+                self.db.execute(
+                    "UPDATE segments SET status = ?, ends_at = ? WHERE id = ?",
+                    (status.value, ts, seg_id),
+                )
+            else:
+                self.db.execute(
+                    "UPDATE segments SET status = ?, ends_at = COALESCE(ends_at, ?) WHERE id = ?",
+                    (status.value, ts, seg_id),
+                )
+
+    def reconcile_orphaned_playing(self, now: float) -> int:
+        """Close out expired or corrupt PLAYING segments left behind by a previous crash."""
+        with self.transaction():
+            cur1 = self.db.execute(
+                "UPDATE segments SET status = ? WHERE status = ? AND ends_at IS NOT NULL AND ends_at <= ?",
+                (SegmentStatus.FINISHED.value, SegmentStatus.PLAYING.value, now),
+            )
+            cur2 = self.db.execute(
+                "UPDATE segments SET status = ?, ends_at = ? WHERE status = ? AND ends_at IS NULL",
+                (SegmentStatus.FAILED.value, now, SegmentStatus.PLAYING.value),
+            )
+            return cur1.rowcount + cur2.rowcount
+
+    def cancel_queued(self, channel: str | None = None) -> int:
+        with self.transaction():
+            if channel is not None:
+                cid = slug(channel, "channel")
+                cur = self.db.execute(
+                    "UPDATE segments SET status = ? WHERE channel = ? AND status = ?",
+                    (SegmentStatus.CANCELLED.value, cid, SegmentStatus.QUEUED.value),
+                )
+            else:
+                cur = self.db.execute(
+                    "UPDATE segments SET status = ? WHERE status = ?",
+                    (SegmentStatus.CANCELLED.value, SegmentStatus.QUEUED.value),
+                )
+            return cur.rowcount
+
+    def playlist(self, channel: str = "main", *, limit: int = 40, before: float | None = None) -> list[dict]:
+        cid = slug(channel, "channel")
+        lim = max(1, min(int(limit), 100))
+        if before is not None:
+            rows = self.db.execute(
+                """
+                SELECT * FROM segments
+                WHERE channel = ? AND kind = ? AND started_at IS NOT NULL AND started_at < ?
+                ORDER BY started_at DESC LIMIT ?
+                """,
+                (cid, SegmentKind.TRACK.value, before, lim),
+            ).fetchall()
+        else:
+            rows = self.db.execute(
+                """
+                SELECT * FROM segments
+                WHERE channel = ? AND kind = ? AND started_at IS NOT NULL
+                ORDER BY started_at DESC LIMIT ?
+                """,
+                (cid, SegmentKind.TRACK.value, lim),
+            ).fetchall()
+        return [self._row_to_segment(r) for r in rows]
+
+    def recent_segments(self, channel: str = "main", limit: int = 10) -> list[dict]:
+        cid = slug(channel, "channel")
+        rows = self.db.execute(
+            """
+            SELECT * FROM segments
+            WHERE channel = ? AND status IN (?, ?, ?)
+            ORDER BY COALESCE(started_at, created_at) DESC LIMIT ?
+            """,
+            (
+                cid,
+                SegmentStatus.PLAYING.value,
+                SegmentStatus.FINISHED.value,
+                SegmentStatus.SKIPPED.value,
+                max(1, min(int(limit), 50)),
+            ),
+        ).fetchall()
+        return [self._row_to_segment(r) for r in rows]
+
+    def recently_played_track_ids(self, channel: str = "main", *, hours: float = 12.0, now: float | None = None) -> set[str]:
+        cid = slug(channel, "channel")
+        cutoff = (time.time() if now is None else now) - hours * 3600.0
+        rows = self.db.execute(
+            """
+            SELECT DISTINCT track_id FROM segments
+            WHERE channel = ? AND kind = ? AND track_id IS NOT NULL
+              AND (status IN (?, ?) OR (started_at IS NOT NULL AND started_at >= ?))
+            """,
+            (cid, SegmentKind.TRACK.value, SegmentStatus.QUEUED.value, SegmentStatus.PLAYING.value, cutoff),
+        ).fetchall()
+        return {r["track_id"] for r in rows if r["track_id"]}
+
+    def count_segments(self, status: SegmentStatus, channel: str | None = None) -> int:
+        if channel is not None:
+            cid = slug(channel, "channel")
+            row = self.db.execute(
+                "SELECT COUNT(*) AS c FROM segments WHERE channel = ? AND status = ?",
+                (cid, status.value),
+            ).fetchone()
+        else:
+            row = self.db.execute(
+                "SELECT COUNT(*) AS c FROM segments WHERE status = ?",
+                (status.value,),
+            ).fetchone()
+        return int(row["c"]) if row else 0
+
+    def active_channels_count(self) -> int:
+        row = self.db.execute(
+            "SELECT COUNT(DISTINCT channel) AS c FROM segments WHERE status = ?",
+            (SegmentStatus.PLAYING.value,),
+        ).fetchone()
+        return int(row["c"]) if row else 0
+
+    # ---- Panel Dialogue Turns ----
+
+    def create_panel_ask(
+        self,
+        *,
+        channel: str = "main",
+        host: str,
+        guest: str,
+        prompt: str,
+        ask_segment_id: str | None = None,
+        thread_id: str | None = None,
+        now: float | None = None,
+    ) -> dict:
+        cid = slug(channel, "channel")
+        ts = time.time() if now is None else now
+        tid = thread_id or identity("radio-thread-v2", cid, host, guest, ts, os.urandom(8).hex())
+        with self.transaction():
+            row = self.db.execute(
+                "SELECT COALESCE(MAX(turn_index), 0) AS m FROM panel_asks WHERE thread_id = ?",
+                (tid,),
+            ).fetchone()
+            turn_index = int(row["m"]) + 1 if row else 1
+            ask_id = identity("radio-ask-v2", tid, turn_index, host, guest, ts, os.urandom(8).hex())
+            self.db.execute(
+                """
+                INSERT INTO panel_asks(
+                    id, channel, thread_id, host, guest, prompt, turn_index,
+                    ask_segment_id, state, created_at, updated_at
+                ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    ask_id, cid, tid, host, guest, prompt, turn_index,
+                    ask_segment_id, AskState.OPEN.value, ts, ts,
+                ),
+            )
+        return self.get_panel_ask(ask_id)
+
+    def get_panel_ask(self, ask_id: str) -> dict | None:
+        row = self.db.execute("SELECT * FROM panel_asks WHERE id = ?", (ask_id,)).fetchone()
+        return dict(row) if row else None
+
+    def open_panel_asks(
+        self,
+        *,
+        channel: str | None = None,
+        guest: str | None = None,
+        host: str | None = None,
+        limit: int = 50,
+    ) -> list[dict]:
+        clauses = ["state = ?"]
+        params: list = [AskState.OPEN.value]
+        if channel is not None:
+            clauses.append("channel = ?")
+            params.append(slug(channel, "channel"))
+        if guest is not None:
+            clauses.append("guest = ?")
+            params.append(guest)
+        if host is not None:
+            clauses.append("host = ?")
+            params.append(host)
+        params.append(max(1, min(int(limit), 100)))
+        rows = self.db.execute(
+            f"SELECT * FROM panel_asks WHERE {' AND '.join(clauses)} ORDER BY created_at ASC LIMIT ?",
+            params,
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def count_open_panel_asks(self, channel: str | None = None) -> int:
+        if channel is not None:
+            cid = slug(channel, "channel")
+            row = self.db.execute(
+                "SELECT COUNT(*) AS c FROM panel_asks WHERE channel = ? AND state = ?",
+                (cid, AskState.OPEN.value),
+            ).fetchone()
+        else:
+            row = self.db.execute(
+                "SELECT COUNT(*) AS c FROM panel_asks WHERE state = ?",
+                (AskState.OPEN.value,),
+            ).fetchone()
+        return int(row["c"]) if row else 0
+
+    def resolve_panel_ask(
+        self,
+        ask_id: str,
+        state: AskState,
+        *,
+        reply_segment_id: str | None = None,
+        decline_reason: str | None = None,
+        now: float | None = None,
+    ) -> bool:
+        """Atomically transition an OPEN panel ask to a terminal state. Returns True iff updated."""
+        ts = time.time() if now is None else now
+        with self.transaction():
+            cur = self.db.execute(
+                """
+                UPDATE panel_asks
+                SET state = ?, reply_segment_id = COALESCE(?, reply_segment_id),
+                    decline_reason = COALESCE(?, decline_reason), updated_at = ?
+                WHERE id = ? AND state = ?
+                """,
+                (state.value, reply_segment_id, decline_reason, ts, ask_id, AskState.OPEN.value),
+            )
+            return cur.rowcount == 1
+
+    def close_channel_asks(self, channel_id: str, *, reason: str = "channel_closed", now: float | None = None) -> int:
+        cid = slug(channel_id, "channel")
+        ts = time.time() if now is None else now
+        with self.transaction():
+            cur = self.db.execute(
+                "UPDATE panel_asks SET state = ?, decline_reason = ?, updated_at = ? "
+                "WHERE channel = ? AND state = ?",
+                (AskState.WITHDRAWN.value, reason, ts, cid, AskState.OPEN.value),
+            )
+            return cur.rowcount
+
+    def thread_meta(self, thread_id: str) -> dict | None:
+        row = self.db.execute(
+            "SELECT channel, host, guest FROM panel_asks WHERE thread_id = ? ORDER BY turn_index ASC LIMIT 1",
+            (thread_id,),
+        ).fetchone()
+        return dict(row) if row else None
+
+    def thread_history(self, thread_id: str, limit: int = 12) -> list[dict]:
+        rows = self.db.execute(
+            """
+            SELECT * FROM segments WHERE thread_id = ?
+            ORDER BY created_at DESC LIMIT ?
+            """,
+            (thread_id, max(1, min(int(limit), 30))),
+        ).fetchall()
+        return [self._row_to_segment(r) for r in reversed(rows)]
+
+    # ---- Listener Requests & Reactions ----
+
+    def count_pending_requests(self, channel: str | None = None) -> int:
+        if channel is not None:
+            cid = slug(channel, "channel")
+            row = self.db.execute(
+                "SELECT COUNT(*) AS c FROM listener_requests WHERE channel = ? AND status = ?",
+                (cid, RequestStatus.PENDING.value),
+            ).fetchone()
+        else:
+            row = self.db.execute(
+                "SELECT COUNT(*) AS c FROM listener_requests WHERE status = ?",
+                (RequestStatus.PENDING.value,),
+            ).fetchone()
+        return int(row["c"]) if row else 0
+
+    def add_listener_request(
+        self,
+        *,
+        channel: str = "main",
+        listener_name: str,
+        query_text: str,
+        note: str = "",
+        track_id: str | None = None,
+        max_pending: int = DEFAULT_MAX_PENDING_REQUESTS,
+        now: float | None = None,
+    ) -> dict:
+        cid = slug(channel, "channel")
+        ts = time.time() if now is None else now
+        req_id = identity("radio-req-v2", cid, listener_name, query_text, ts, os.urandom(8).hex())
+        with self.transaction():
+            pending = self.db.execute(
+                "SELECT COUNT(*) AS c FROM listener_requests WHERE channel = ? AND status = ?",
+                (cid, RequestStatus.PENDING.value),
+            ).fetchone()["c"]
+            if pending >= max_pending:
+                raise ValueError("Listener request queue is full for this channel")
+            self.db.execute(
+                """
+                INSERT INTO listener_requests(
+                    id, channel, listener_name, query_text, note, track_id,
+                    status, created_at, updated_at
+                ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (req_id, cid, listener_name, query_text, note, track_id, RequestStatus.PENDING.value, ts, ts),
+            )
+        return self.get_listener_request(req_id)
+
+    def get_listener_request(self, req_id: str) -> dict | None:
+        row = self.db.execute("SELECT * FROM listener_requests WHERE id = ?", (req_id,)).fetchone()
+        if row is None:
+            return None
+        d = dict(row)
+        d["track"] = self.get_track(d["track_id"]) if d.get("track_id") else None
+        return d
+
+    def list_listener_requests(
+        self,
+        *,
+        channel: str | None = None,
+        status: RequestStatus | None = None,
+        limit: int = 40,
+    ) -> list[dict]:
+        clauses: list[str] = []
+        params: list = []
+        if channel is not None:
+            clauses.append("channel = ?")
+            params.append(slug(channel, "channel"))
+        if status is not None:
+            clauses.append("status = ?")
+            params.append(status.value)
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        params.append(max(1, min(int(limit), 100)))
+        rows = self.db.execute(
+            f"SELECT * FROM listener_requests {where} ORDER BY created_at ASC LIMIT ?",
+            params,
+        ).fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            d["track"] = self.get_track(d["track_id"]) if d.get("track_id") else None
+            out.append(d)
+        return out
+
+    def update_listener_request(
+        self,
+        req_id: str,
+        *,
+        status: RequestStatus,
+        handled_by: str | None = None,
+        reply_segment_id: str | None = None,
+        now: float | None = None,
+    ) -> bool:
+        ts = time.time() if now is None else now
+        with self.transaction():
+            cur = self.db.execute(
+                """
+                UPDATE listener_requests
+                SET status = ?, handled_by = COALESCE(?, handled_by),
+                    reply_segment_id = COALESCE(?, reply_segment_id), updated_at = ?
+                WHERE id = ?
+                """,
+                (status.value, handled_by, reply_segment_id, ts, req_id),
+            )
+            return cur.rowcount == 1
+
+    def add_reaction(self, channel: str, slot_start: int, kind: ReactionKind) -> dict[str, int]:
+        cid = slug(channel, "channel")
+        with self.transaction():
+            self.db.execute(
+                """
+                INSERT INTO reactions(channel, slot_start, kind, count) VALUES(?, ?, ?, 1)
+                ON CONFLICT(channel, slot_start, kind) DO UPDATE SET count = count + 1
+                """,
+                (cid, int(slot_start), kind.value),
+            )
+        return self.reaction_counts(cid, slot_start)
+
+    def reaction_counts(self, channel: str, slot_start: int) -> dict[str, int]:
+        cid = slug(channel, "channel")
+        counts = {k.value: 0 for k in ReactionKind}
+        rows = self.db.execute(
+            "SELECT kind, count FROM reactions WHERE channel = ? AND slot_start = ?",
+            (cid, int(slot_start)),
+        ).fetchall()
+        for row in rows:
+            if row["kind"] in counts:
+                counts[row["kind"]] = int(row["count"])
+        return counts
+
+    # ---- Patchbay Signal Outbox ----
+
+    def enqueue_signal(
+        self,
+        *,
+        binding: str,
+        kind: SignalKind,
+        payload: dict,
+        dedup_key: str,
+        coalesce_key: str | None = None,
+        now: float | None = None,
+    ) -> str:
+        ts = time.time() if now is None else now
+        sig_id = identity("radio-sig-v2", binding, kind.value, dedup_key)
+        prio = _signal_priority(kind)
+        with self.transaction():
+            if coalesce_key:
+                self.db.execute(
+                    """
+                    UPDATE signals SET delivered_at = ?, receipt_id = 'superseded'
+                    WHERE coalesce_key = ? AND delivered_at IS NULL AND terminal_error IS NULL AND id != ?
+                    """,
+                    (ts, coalesce_key, sig_id),
+                )
+            self.db.execute(
+                """
+                INSERT OR IGNORE INTO signals(
+                    id, binding, kind, priority, coalesce_key, payload_json,
+                    created_at, attempts, next_attempt_at
+                ) VALUES(?, ?, ?, ?, ?, ?, ?, 0, ?)
+                """,
+                (sig_id, binding, kind.value, prio, coalesce_key, json.dumps(payload, ensure_ascii=False), ts, ts),
+            )
+        return sig_id
+
+    def due_signals(self, now: float, limit: int = 20) -> list[dict]:
+        rows = self.db.execute(
+            """
+            SELECT * FROM signals
+            WHERE delivered_at IS NULL AND terminal_error IS NULL AND next_attempt_at <= ?
+            ORDER BY priority DESC, created_at ASC LIMIT ?
+            """,
+            (now, max(1, min(int(limit), 50))),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def mark_signal_delivered(self, signal_id: str, receipt_id: str, now: float):
+        with self.transaction():
+            self.db.execute(
+                "UPDATE signals SET delivered_at = ?, receipt_id = ? WHERE id = ?",
+                (now, receipt_id, signal_id),
+            )
+
+    def fail_signal(self, signal_id: str, now: float, *, terminal: str | None = None):
+        with self.transaction():
+            row = self.db.execute("SELECT attempts FROM signals WHERE id = ?", (signal_id,)).fetchone()
+            attempts = (int(row["attempts"]) if row else 0) + 1
+            if terminal is not None:
+                self.db.execute(
+                    "UPDATE signals SET attempts = ?, terminal_error = ? WHERE id = ?",
+                    (attempts, terminal[:120], signal_id),
+                )
+            elif attempts >= MAX_SIGNAL_ATTEMPTS:
+                self.db.execute(
+                    "UPDATE signals SET attempts = ?, terminal_error = 'max_attempts' WHERE id = ?",
+                    (attempts, signal_id),
+                )
+            else:
+                backoff = min(300.0, float(2 ** min(attempts, 8)))
+                self.db.execute(
+                    "UPDATE signals SET attempts = ?, next_attempt_at = ? WHERE id = ?",
+                    (attempts, now + backoff, signal_id),
+                )
+
+    def retire_expired_audio(self, max_age_seconds: int = 3600, now: float | None = None) -> int:
+        ts = time.time() if now is None else now
+        active_rows = self.db.execute(
+            "SELECT DISTINCT audio_file FROM segments WHERE audio_file IS NOT NULL AND status IN (?, ?)",
+            (SegmentStatus.QUEUED.value, SegmentStatus.PLAYING.value),
+        ).fetchall()
+        active_names = {r["audio_file"] for r in active_rows if r["audio_file"]}
+        removed = 0
+        dir_fd = os.open(self.audio_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            for entry in os.scandir(dir_fd):
+                name = entry.name
+                if not name.endswith(".mp3") or name in active_names:
+                    continue
+                try:
+                    info = os.lstat(name, dir_fd=dir_fd)
+                    if stat.S_ISREG(info.st_mode) and ts - info.st_mtime > max_age_seconds:
+                        os.unlink(name, dir_fd=dir_fd)
+                        removed += 1
+                except OSError:
+                    pass
+        finally:
+            os.close(dir_fd)
+        return removed

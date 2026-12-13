@@ -192,12 +192,27 @@ describe('Keeper workspace connector timeline', () => {
     expect(settings.getAllByRole('group', { name: 'Google Drive' })).toHaveLength(1)
   })
 
+  it('closes a linked add dialog without clearing the underlying service or reopening on refresh', async () => {
+    network()
+    const path = '/keepers?view=connectors&service=github&keeper=studio'
+    resetRouterForTests(path + '&setup=add')
+    const view = render(html`<${route} />`)
+    const search = await view.findByRole('searchbox', { name: '연결 검색' }, { timeout: 5000 })
+    fireEvent.keyDown(search, { key: 'Escape' })
+    expect(view.queryByRole('dialog')).toBeNull()
+    expect(currentRoute.peek().query).toEqual({ view: 'connectors', service: 'github', keeper: 'studio' })
+    expect(window.location.hash).toBe('#' + path)
+    await view.findByText('#1 · studio revision')
+    expect(view.queryByText('#1 · art revision')).toBeNull()
+  })
+
   it('keeps the timeline readable without offering setup in a shared read-only session', async () => {
     authSession.value = makeSignedInSession({ role: 'admin', contentAccess: 'shared_read_only' })
     network({ activity: () => activityPage([hook]) })
-    resetRouterForTests('/keepers?view=connectors')
+    resetRouterForTests('/keepers?view=connectors&setup=add')
     const view = render(html`<${route} />`)
     await view.findByText('HTTP 202')
+    expect(view.queryByRole('dialog')).toBeNull()
     expect(view.queryByRole('button', { name: '연결 추가' })).toBeNull()
   })
 

@@ -203,6 +203,10 @@ export function connectorTimelinePath(target?: ConnectorTimelineTarget): string 
   return `${ROUTE.keepers}?${params}`
 }
 
+export function connectorSetupPath(target?: ConnectorTimelineTarget): string {
+  return `${connectorTimelinePath(target)}&setup=add`
+}
+
 export function connectorTimelineTarget(query: Readonly<Record<string, string>>): ConnectorTimelineTarget | undefined {
   if (query.installation) return { kind: 'webhook', installation: query.installation, binding: query.binding }
   if (query.patch) return { kind: 'patch', id: query.patch }

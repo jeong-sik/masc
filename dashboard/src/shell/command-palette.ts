@@ -6,7 +6,7 @@
  */
 
 import { html } from '../lib/html'
-import { HOST_STORAGE_PATH, patchbayPath, patchbayTriggersPath, ROUTE } from '../routes/paths'
+import { connectorSetupPath, connectorTimelineTarget, HOST_STORAGE_PATH, patchbayPath, patchbayTriggersPath, ROUTE } from '../routes/paths'
 import { SETTINGS_CATEGORY_COPY, resolveCopy, type SettingsCategoryKey } from '../lib/copy'
 import { isDismissEscape, isImeComposing, isUnmodifiedKeyDown } from '../lib/keyboard'
 import {
@@ -39,6 +39,8 @@ import {
   KEEPER_TIMELINE,
   ROUTE_MANIFEST,
   WORKSPACE_NAV_BY_ID,
+  currentRoute,
+  isKeeperTimeline,
   isRouteLockedForSession,
   navigate,
 } from '../routes/router'
@@ -142,10 +144,26 @@ export function buildPaletteCommands(session: AuthSession, mobile = false): read
     run: () => navigate(KEEPER_TIMELINE.path),
   })
   cmds.push({
+    id: 'route:connector-setup',
+    label: '연결 추가',
+    category: WORKSPACE_NAV_BY_ID.keepers.label,
+    keywords: ['add connection', 'connector', '커넥터', '서비스', '연결 추가', '메신저', '외부 도구', 'Webhook', '기기'],
+    group: 'Route',
+    destination: connectorSetupPath(),
+    locked: !canManageWorkspaceContent(session),
+    run: () => {
+      const route = currentRoute.peek()
+      if (isKeeperTimeline(route)) {
+        return navigate(connectorSetupPath(connectorTimelineTarget(route.query)), { replace: true })
+      }
+      return navigate(connectorSetupPath())
+    },
+  })
+  cmds.push({
     id: 'route:patchbay-trigger-setup',
     label: 'Webhook·기기 연결',
     category: 'Lanes',
-    keywords: ['webhook', 'trigger', 'signal', '연결 추가', '웹훅', '트리거', '신호', '기기', '패치베이'],
+    keywords: ['webhook', 'trigger', 'signal', '웹훅', '트리거', '신호', '기기', '패치베이'],
     group: 'Route',
     destination: patchbayTriggersPath(),
     locked: !canManageWorkspaceContent(session),

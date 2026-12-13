@@ -85,6 +85,10 @@ participating Keepers through Patchbay cables.
   the guest declines or withdraws.
   The [radio skill](skills/radio/SKILL.md) describes how the guest and desk
   check a source, challenge an angle and review the live exchange.
+  A scheduled programme uses its own panel list, even when empty. A continuous
+  channel uses the station panel. With open hosting disabled, naming someone
+  directly follows the same roster as the displayed candidates. The station
+  checks it again during a return call, after synthesis and before playout.
   New standby offers skip guests with an open question on any enabled
   channel, including questions still queued behind music. The reply window
   starts when the question starts playing. Once the deadline passes,
@@ -286,6 +290,10 @@ idle reminders and standby invitations during this coverage. If a listener
 request or a panel call needs attention, the normal obligations still apply.
 An uncovered show may request relief up to the programme boundary. Offers
 expire at that boundary even if the normal reply window is longer.
+An accepted one-song cover reserves the relief presenter for that channel
+while their introduction or paired song is queued or playing. Other channels
+rotate to the next candidate. The cover ends with the last item or a change
+of programme. A confirmed full shift still takes priority.
 
 After an upgrade the station honours delivery receipts for the same shift.
 A queued question from a previous version waits for its actual start, and

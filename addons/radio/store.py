@@ -2595,6 +2595,22 @@ class RadioStore:
             )
             return cur.rowcount
 
+    def active_relief_elsewhere(self, channel: str, now: float) -> list[dict]:
+        """Read only queued or still audible relief, including a song after its intro."""
+        rows = self.db.execute(
+            """SELECT s.channel, s.speaker, s.programme_key FROM segments s
+               WHERE (s.status='queued' OR s.status='playing') AND s.channel <> ?
+                 AND (s.status='queued' OR s.ends_at > ?)
+                 AND EXISTS (
+                     SELECT 1 FROM standby_offers o
+                     WHERE o.accepted_segment_id = COALESCE(
+                         (SELECT intro_segment_id FROM track_intros WHERE track_segment_id=s.id), s.id)
+                       AND o.state='accepted' AND o.channel=s.channel AND o.relief_host=s.speaker
+                 )""",
+            (channel, float(now)),
+        )
+        return [dict(row) for row in rows]
+
     def open_standby_relief_hosts(self, now: float | None = None) -> set[str]:
         if now is not None:
             rows = self.db.execute(

@@ -512,9 +512,8 @@ class AirEngine:
             if kind == SignalKind.PANEL_ASK:
                 guest = ask["guest"]
                 if (ask["state"] != AskState.OPEN or payload.get("guest") != guest
-                        or (not st.allow_open_hosting and not st.is_panelist(guest))
-                        or any(c.id != ch.id and c.enabled and self.effective_host(c, now, tz)[0] == guest
-                               for c in st.channels)):
+                        or not st.panel_allowed(ch, now, guest)
+                        or guest in self.busy_hosts(st, now, ch.id)):
                     return False
                 source = self.store.get_segment(ask["ask_segment_id"])
                 if not source or source["speaker"] != host or source["channel"] != ch.id:
@@ -912,10 +911,23 @@ class AirEngine:
 
     def busy_hosts(self, st: StationConfig, now: float, channel: str) -> set[str]:
         tz = st.tz()
-        return {
+        busy = {
             host for ch in st.channels if ch.enabled and ch.id != channel
             if (host := self.effective_host(ch, now, tz)[0]) is not None
         }
+        # Check the actual occurrence before the other channel's next tick.
+        # An accepted full shift takes precedence over an earlier one-song cover.
+        covers = self.store.active_relief_elsewhere(channel, now)
+        if covers:
+            owner = self.effective_host(st.channel(channel), now, tz)[0]
+            enabled = {c.id: c for c in st.channels if c.enabled}
+            for cover in covers:
+                other = enabled.get(cover["channel"])
+                speaker = cover["speaker"]
+                if (other and speaker != owner and speaker not in busy and st.is_standby_host(speaker)
+                        and cover["programme_key"] and cover["programme_key"] == self._programme_key(other, now)):
+                    busy.add(speaker)
+        return busy
 
     def _covered_handover(self, ch, row, current, now):
         """A host who has spoken in the closing window can leave the remaining cut to the station."""
@@ -996,7 +1008,7 @@ class AirEngine:
         origin = self.store.get_segment(ask["ask_segment_id"]) if ask.get("ask_segment_id") else None
         if ask["state"] == AskState.OPEN:
             # A recorded decision belongs to its presenter even after the guest leaves.
-            if not st.allow_open_hosting and not st.is_panelist(ask["guest"]):
+            if not st.panel_allowed(ch, now, ask["guest"]):
                 raise ValueError("The guest is no longer on the panel roster")
             if ask["guest"] in self.busy_hosts(st, now, ch.id):
                 raise ValueError("The guest is now hosting another channel")
@@ -1181,12 +1193,12 @@ class AirEngine:
             return True
         st = self.config.station
         if seg["is_panel"]:
-            return ((st.allow_open_hosting or st.is_panelist(seg["speaker"]))
+            return (st.panel_allowed(ch, now, seg["speaker"])
                     and seg["speaker"] not in self.busy_hosts(st, now, ch.id))
         if seg["thread_id"] and seg["status"] == SegmentStatus.QUEUED:
             ask = self.store.question_for_segment(seg["id"])
             if ask and (ask["state"] not in (AskState.OPEN, AskState.ANSWERED)
-                        or (not st.allow_open_hosting and not st.is_panelist(ask["guest"]))
+                        or not st.panel_allowed(ch, now, ask["guest"])
                         or ask["guest"] in self.busy_hosts(st, now, ch.id)):
                 return False
         return True
@@ -2067,8 +2079,8 @@ class AirEngine:
             clean_guest = handle(ask_guest)
             if clean_guest == speaker:
                 raise ValueError("Cannot invite yourself as a panel guest")
-            if not st.is_panelist(clean_guest) and not st.allow_open_hosting:
-                raise ValueError(f"'{clean_guest}' is not configured as a panelist")
+            if not st.panel_allowed(ch, ts, clean_guest):
+                raise ValueError(f"'{clean_guest}' is not configured as a panelist for this programme")
             if clean_guest in self.busy_hosts(st, ts, ch.id):
                 raise ValueError(f"'{clean_guest}' is currently hosting another channel")
             clean_prompt = spoken(question, 240) if question else words
@@ -2148,7 +2160,7 @@ class AirEngine:
                 raise ValueError("Programme changed during speech synthesis")
             if thread_id is not None and not self.thread_current(effective_thread_id, ch_post, post_ts):
                 raise ValueError("Panel exchange changed during speech synthesis")
-            if clean_guest and not st_post.allow_open_hosting and not st_post.is_panelist(clean_guest):
+            if clean_guest and not st_post.panel_allowed(ch_post, post_ts, clean_guest):
                 raise ValueError("The guest is no longer on the panel roster")
             if clean_guest is not None and clean_guest in self.busy_hosts(st_post, post_ts, ch_post.id):
                 raise ValueError(f"'{clean_guest}' is now hosting another channel")

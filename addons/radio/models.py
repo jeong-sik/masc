@@ -740,6 +740,16 @@ class StationConfig:
                 busy.add(h)
         return busy
 
+    def panel_roster(self, ch: ChannelConfig, now: float) -> tuple[str, ...]:
+        """An empty show roster is intentional. Only a continuous channel uses the global panel."""
+        show, _, _ = ch.current_show(now, self.tz())
+        if not ch.enabled or (ch.shows and not show):
+            return ()
+        return show.panelists if show else self.panelists
+
+    def panel_allowed(self, ch: ChannelConfig, now: float, guest: str) -> bool:
+        return self.allow_open_hosting or guest in self.panel_roster(ch, now)
+
     def active_panelists(
         self,
         channel_id: str,
@@ -750,14 +760,7 @@ class StationConfig:
         extra_busy: set[str] | None = None,
     ) -> list[dict]:
         ch = self.channel(channel_id)
-        tz = self.tz()
-        show, _, _ = ch.current_show(now, tz)
-        if show and show.panelists:
-            names = list(show.panelists)
-        elif show is not None and not show.panelists:
-            names = []
-        else:
-            names = list(self.panelists)
+        names = self.panel_roster(ch, now)
         # Never pull a Keeper who is actively hosting another channel at this hour
         busy_elsewhere = self.busy_hosts(now, exclude_channel=ch.id) | set(extra_busy or set()) if busy is None else busy
         result = []

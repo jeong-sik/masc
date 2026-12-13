@@ -930,6 +930,139 @@ id = "lounge"''',
         self.assertEqual(self.store.open_standby_offers(channel="main")[0]["relief_host"], "guest-c")
         self.assertEqual(self.store.count_open_panel_asks("lounge"), 0)
 
+    async def _accept_main_relief(self):
+        offer, = self.store.open_standby_offers(channel="main")
+        reply = await self._keeper("relief-e", "radio_standby_reply", {
+            "offer_id": offer["id"], "decision": "accept", "consent": True,
+            "text": "잠깐 인사드려요. {song} 같이 들어요.", "track_id": self.track["id"],
+        })
+        self.assertFalse(reply.get("isError"), reply)
+        return reply["structuredContent"]
+
+    async def test_accepted_relief_stays_busy_through_intro_and_track(self):
+        await self.air.tick()
+        self.clock.advance(95)
+        await self.air.tick()
+        reply = await self._accept_main_relief()
+        first, = self.store.open_standby_offers(channel="lounge")
+        await self._keeper("guest-c", "radio_standby_reply", {"offer_id": first["id"], "decision": "decline"})
+        self.clock.advance(2)
+        await self.air.tick()
+        second, = self.store.open_standby_offers(channel="lounge")
+        self.assertEqual(second["relief_host"], "guest-d")
+        self.assertEqual(self.store.current_segment("main")["id"], reply["voice_segment"]["id"])
+        self.clock.advance(6)
+        await self.air.tick()
+        song = self.store.current_segment("main")
+        self.assertEqual(song["id"], reply["track_segment"]["id"])
+        self.clock.advance(120)
+        await self.air.tick()
+        self.assertEqual(self.air.standby_offers(self.clock(), channel="lounge"), [])
+        self.clock.now = song["ends_at"]
+        self.assertNotIn("relief-e", self.air.busy_hosts(self.config.station, self.clock(), "lounge"))
+        await self.air.tick()
+        released, = self.store.open_standby_offers(channel="lounge")
+        self.assertEqual(released["relief_host"], "relief-e")
+
+    async def test_stale_relief_offer_rechecked_after_synthesis_and_before_delivery(self):
+        await self.air.tick()
+        self.clock.advance(95)
+        await self.air.tick()
+        ch = self.config.station.channel("lounge")
+        first, = self.store.open_standby_offers(channel=ch.id)
+        self.store.cancel_open_standby_offers(ch.id, now=self.clock())
+        # Replay an invitation issued on an older station while its reply is being rendered.
+        old = self.store.create_standby_offer(
+            channel=ch.id, slot_start=first["slot_start"], primary_host="host-b", relief_host="relief-e",
+            programme_key=first["programme_key"], expires_at=first["expires_at"], now=self.clock(),
+        )
+        synth = self.voice.synthesize
+
+        async def accept_elsewhere(speaker, words, **kwargs):
+            if "lounge" in words:
+                await self._accept_main_relief()
+            return await synth(speaker, words, **kwargs)
+
+        args = {"offer_id": old["id"], "decision": "accept", "consent": True, "text": "Hello lounge"}
+        with patch.object(self.voice, "synthesize", side_effect=accept_elsewhere):
+            refused = await self._keeper("relief-e", "radio_standby_reply", args)
+        self.assertTrue(refused.get("isError"), refused)
+        self.assertEqual(len(self.voice.calls), 2)
+        self.assertFalse(self.air.standby_current(old, self.clock()))
+        self.assertEqual(self.air.standby_offers(self.clock(), relief_host="relief-e"), [])
+        again = await self._keeper("relief-e", "radio_standby_reply", args)
+        self.assertTrue(again.get("isError"), again)
+        self.assertEqual(len(self.voice.calls), 2)
+        self.assertIsNone(self.store.current_segment(ch.id))
+        self.assertEqual(len(list(self.store.audio_dir.glob("*.mp3"))), 1)
+
+    async def test_accepted_relief_ignores_replaced_show_before_other_channel_ticks(self):
+        await self.air.tick()
+        self.clock.advance(95)
+        await self.air.tick()
+        await self._accept_main_relief()
+        self.assertIn("relief-e", self.air.busy_hosts(self.config.station, self.clock(), "lounge"))
+        self._write_station(STATION_TOML.replace("Evening Talk", "Another Show"))
+        self.assertNotIn("relief-e", self.air.busy_hosts(self.config.station, self.clock(), "lounge"))
+
+    async def test_direct_guest_must_be_on_this_shows_panel(self):
+        args = {"channel": "lounge", "ask_guest": "guest-d", "text": "What did you hear?", "consent": True}
+        for roster in ('["guest-c"]', '[]'):
+            self._write_station(STATION_TOML.replace('panelists = ["guest-c"]', 'panelists = ' + roster))
+            refused = await self._keeper("host-b", "radio_speak", args)
+            self.assertTrue(refused.get("isError"), refused)
+        self.assertFalse(self.voice.calls)
+        self._write_station(STATION_TOML.replace('panelists = ["guest-c"]', 'panelists = ["guest-d"]'))
+        ok = await self._keeper("host-b", "radio_speak", args)
+        self.assertFalse(ok.get("isError"), ok)
+
+    async def test_panel_roster_changes_during_host_synthesis_and_after_guest_consent(self):
+        original = self.voice.synthesize
+        no_panel = STATION_TOML.replace('panelists = ["guest-c"]', 'panelists = []')
+
+        async def remove_guest(*args, **kwargs):
+            self._write_station(no_panel)
+            return await original(*args, **kwargs)
+
+        invite = {"channel": "lounge", "ask_guest": "guest-c", "text": "What happened?", "consent": True}
+        with patch.object(self.voice, "synthesize", side_effect=remove_guest):
+            refused = await self._keeper("host-b", "radio_speak", invite)
+        self.assertTrue(refused.get("isError"), refused)
+        self.assertFalse(self.store.open_panel_asks(channel="lounge"))
+        self._write_station(STATION_TOML)
+        await self._keeper("host-b", "radio_speak", invite)
+        ask, = self.store.open_panel_asks(channel="lounge")
+        reply = await self._keeper("guest-c", "radio_panel_reply", {
+            "ask_id": ask["id"], "decision": "accept", "consent": True, "text": "Here's my take.",
+        })
+        self.assertFalse(reply.get("isError"), reply)
+        line, = self.store.queued_segments("lounge")
+        self._write_station(no_panel)
+        self.clock.advance(8)
+        await self.air.tick()
+        self.assertEqual(self.store.get_segment(line["id"])["status"], SegmentStatus.CANCELLED)
+        self.assertEqual(self.store.get_panel_ask(ask["id"])["state"], AskState.ANSWERED)
+
+    async def test_removed_show_guest_cannot_receive_or_answer_a_stale_page(self):
+        self._arm_returns()
+        await self.air.tick()
+        await self._keeper("host-b", "radio_speak", {
+            "channel": "lounge", "ask_guest": "guest-c", "text": "Tell us about it", "consent": True,
+        })
+        ask, = self.store.open_panel_asks(channel="lounge")
+        sig = next(s for s in self.store.due_signals(self.clock()) if s["kind"] == SignalKind.PANEL_ASK)
+        payload = json.loads(sig["payload_json"])
+        self.assertTrue(self.air.return_ready(sig, payload, self.clock()))
+        self._write_station(STATION_TOML.replace('panelists = ["guest-c"]', 'panelists = []'))
+        self.assertFalse(self.air.return_ready(sig, payload, self.clock()))
+        self.assertFalse(self.air.question_live(ask, self.clock()))
+        refused = await self._keeper("guest-c", "radio_panel_reply", {
+            "ask_id": ask["id"], "decision": "accept", "text": "I can hear it", "consent": True,
+        })
+        self.assertTrue(refused.get("isError"), refused)
+        await self.air.tick()
+        self.assertEqual(self.store.count_open_panel_asks("lounge"), 0)
+
     async def test_standby_one_song_relief_failover_consent_and_rotation(self):
         # Main channel goes idle -> advance past standby_failover_seconds (90s)
         await self.air.tick()
@@ -2363,10 +2496,12 @@ id = "lounge"''',
         self.assertFalse(response.get("isError"), response)
         pair = self.store.queued_segments("main")
         self.assertEqual([self.store.segment_role(s["id"]) for s in pair], ["standby", "standby"])
+        self.assertIn("relief-e", self.air.busy_hosts(self.config.station, self.clock(), "lounge"))
         _, start, end = self.config.station.channel("lounge").current_show(self.clock(), self.config.station.tz())
         self.store.upsert_shift(channel="lounge", slot_start=start, slot_end=end, show_title="Lounge Hour",
                                 host="relief-e", now=self.clock())
         self.assertFalse(self.air.queued_air(self.config.station.channel("main"), self.clock(), limit=2))
+        self.assertNotIn("relief-e", self.air.busy_hosts(self.config.station, self.clock(), "lounge"))
         self.clock.advance(song["ends_at"] - self.clock())
         await self.air.tick()
         for item in pair:

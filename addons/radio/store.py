@@ -944,6 +944,8 @@ class RadioStore:
         # place, so it cannot split another DJ's introduction and track.
         # Use the exact ask, since a thread can have several pending turns.
         # After an upgrade an older player may already have moved past it.
+        # Only insertion order distinguishes consecutive admissions with
+        # identical timestamps. The question is always inserted before its reply.
         rows = self.db.execute(
             """
             SELECT s.* FROM segments s
@@ -956,7 +958,7 @@ class RadioStore:
                 )))
                 AND (q.ends_at IS NULL OR s.created_at <= q.ends_at)
             WHERE s.channel = ? AND s.status = ?
-            ORDER BY COALESCE(q.created_at, s.created_at), COALESCE(q.id, s.id), q.id IS NOT NULL
+            ORDER BY COALESCE(q.rowid, s.rowid), s.rowid
             LIMIT ? OFFSET ?
             """,
             (AskState.ANSWERED.value, SegmentStatus.QUEUED.value, SegmentStatus.PLAYING.value,

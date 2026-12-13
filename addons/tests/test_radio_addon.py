@@ -641,7 +641,8 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
         await self.air.play_track(actor="host-a", channel="main", track_id=self.track["id"])
         self.now += 1.0
         first = await self.ask_before_music()
-        self.now += 1.0
+        # Consecutive calls may share one clock reading. Preserve the admission
+        # order of whole question/song pairs even when the second guest answers first.
         second = await self.ask_before_music(thread_id=first["panel_ask"]["thread_id"])
         other = await self.ask_before_music(channel="cinema")
         self.now += 1.0

@@ -4440,6 +4440,60 @@ let test_source_snapshot_commit_notifications () =
     Alcotest.(check int) "unsubscribe detaches source listener" 4 (List.length !observed))
 ;;
 
+let test_source_tool_persistence_evidence () =
+  let module Source = Masc.Keeper_memory_source_current in
+  with_temp_dir @@ fun base_path ->
+  let config = Masc.Workspace.default_config base_path in
+  let meta = make_meta "source-effect" in
+  let keeper_id = meta.name in
+  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  let source_path = "input.txt" in
+  let path = Source.path_for_keepers_dir ~keepers_dir ~keeper_id in
+  let sandbox = Masc.Keeper_sandbox.host_root_abs_of_meta ~config meta in
+  Fs_compat.mkdir_p sandbox;
+  Fs_compat.mkdir_p keepers_dir;
+  Fs_compat.save_file (Filename.concat sandbox source_path) "bytes";
+  let attempt expected =
+    let args = make_source_args ~title:"Observation" ~content:"read the file" ~source_path in
+    let result = Runtime.keeper_memory_write_with_outcome ~config ~meta ~args in
+    let json = Yojson.Safe.from_string result.raw_output in
+    Alcotest.(check bool) "failed" true (json_field "ok" json = `Bool false);
+    Alcotest.(check string) "wire error kind" "persistence_failed" (string_field "error_kind" json);
+    Alcotest.(check bool) "execution effect" true (result.failure_effect_disposition = expected);
+    Alcotest.(check string) "wire effect"
+      (Tool_result.failure_effect_disposition_to_string expected) (string_field "effect_disposition" json);
+    json
+  in
+  let lock = File_lock_eio.lock_file_path path in
+  Unix.mkdir lock 0o700;
+  ignore (attempt Tool_result.Proven_pre_effect);
+  Alcotest.(check bool) "no file after lock refusal" false (Sys.file_exists path);
+  Unix.rmdir lock;
+  let refused =
+    Source.upsert_file_fact_with_outcome
+      ~ordinary_facts:(fun ~keepers_dir:_ -> Unix.mkdir path 0o700; Ok [])
+      ~config ~meta ~keepers_dir ~now:1. ~claim:"replace a directory" ~source_path ()
+  in
+  (match refused with
+   | Error (Store_write_failed _, Pre) -> ()
+   | _ -> Alcotest.fail "failed rename did not resolve to pre-effect");
+  Unix.rmdir path;
+  let stop = Source.install_commit_observer (fun ~keepers_dir:_ ~keeper_id:_ -> raise Exit) in
+  let json = Fun.protect ~finally:stop (fun () -> attempt Tool_result.Proven_post_effect) in
+  Alcotest.(check int) "confirmed revision" 1 (Yojson.Safe.Util.to_int (json_field "revision" json));
+  (match Source.read_for_keepers_dir ~keepers_dir ~keeper_id with
+   | Ok (Some row) ->
+     Alcotest.(check int) "actual installed revision" 1 row.revision;
+     Fs_compat.save_file path (Yojson.Safe.to_string (Source.to_json { row with revision = Int.max_int }))
+   | Ok None | Error _ -> Alcotest.fail "missing write after observer failure");
+  let before = Fs_compat.load_file path in
+  ignore (attempt Tool_result.Proven_pre_effect);
+  Alcotest.(check string) "exhaustion cannot change the file" before (Fs_compat.load_file path);
+  let evidence = Runtime.memory_write_error_effect_disposition (Source_persistence_failed Unknown) in
+  Alcotest.(check bool) "an unconfirmed replacement stays unknown" true
+    (evidence = Tool_result.Effect_outcome_unknown)
+;;
+
 let test_source_tool_preserves_cancellation () =
   let module Events = Masc.Keeper_memory_commit_notifications in
   with_temp_dir @@ fun base_path ->
@@ -4955,6 +5009,7 @@ let () =
     [ ( "commit notification"
       , [ tool_case "source writes and invalidations notify after locks" `Quick test_source_snapshot_commit_notifications
         ; tool_case "source revision at capacity" `Quick test_source_revision_boundary
+        ; tool_case "source persistence effect by phase" `Quick test_source_tool_persistence_evidence
         ; tool_case "source tool preserves cancellation" `Quick test_source_tool_preserves_cancellation
         ; tool_case "source recall preserves cancellation" `Quick test_source_recall_preserves_cancellation ] )
     ; ( "repeat guard answer"

@@ -107,3 +107,28 @@ module Crossing :
   val confirm :
     int -> int -> int -> (unit -> (int * 'a1) option) -> 'a1 option
  end
+
+module Replacement :
+ sig
+  type stage =
+  | Preparing
+  | Replacing
+  | Refused
+  | Installed of int
+
+  type observation =
+  | Enter
+  | Before_rename
+  | Renamed of int
+
+  val step : stage -> observation -> stage
+
+  type evidence =
+  | Pre
+  | Unknown
+  | Post of int
+
+  val classify : stage -> evidence
+
+  val publication : stage -> int Publication.boundary
+ end

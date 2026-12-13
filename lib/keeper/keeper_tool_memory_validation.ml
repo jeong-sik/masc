@@ -73,7 +73,8 @@ type memory_write_error_kind =
   | Supersedes_not_current
   | Supersedes_premise_of_successor
   | Memory_unwritable of memory_unwritable
-  | Persistence_failed of fact_store
+  | Ordinary_persistence_failed
+  | Source_persistence_failed of Keeper_memory_budget_laws.Replacement.evidence
   | Commit_receipt_inconsistent
   | No_memory_write_error
 
@@ -98,7 +99,8 @@ let memory_write_error_kind_to_string = function
   | Supersedes_not_current -> "supersedes_not_current"
   | Supersedes_premise_of_successor -> "supersedes_premise_of_successor"
   | Memory_unwritable _ -> "memory_unwritable"
-  | Persistence_failed (Ordinary_current | Source_bound_current) -> "persistence_failed"
+  | Ordinary_persistence_failed
+  | Source_persistence_failed _ -> "persistence_failed"
   | Commit_receipt_inconsistent -> "commit_receipt_inconsistent"
   | No_memory_write_error -> ""
 ;;
@@ -186,7 +188,8 @@ let class_of_memory_write_error_kind = function
   | Source_read_failed
       ( Keeper_memory_source_current.Source_io_failed _
       | Keeper_memory_source_current.Source_endpoint_unanswered _ )
-  | Persistence_failed (Ordinary_current | Source_bound_current) ->
+  | Ordinary_persistence_failed
+  | Source_persistence_failed _ ->
     Tool_result.Dependency_unavailable
   | Memory_unwritable unwritable -> class_of_memory_unwritable unwritable
   (* The store committed and then did not show what it committed: a
@@ -232,12 +235,17 @@ let memory_write_failure_effect = function
     ( Tool_result.Proven_post_effect
     , "A new snapshot revision was committed, but this claim is not in it. Search \
        memory for the claim before writing it again." )
-  | Persistence_failed Ordinary_current ->
+  | Ordinary_persistence_failed ->
     ( Tool_result.Effect_outcome_unknown
     , "The claim may or may not have been committed. Search memory for it before \
        writing it again: the same title and content make the same fact, but each \
        write commits another revision." )
-  | Persistence_failed Source_bound_current ->
+  | Source_persistence_failed Pre ->
+    Tool_result.Proven_pre_effect, "The source claim was not committed."
+  | Source_persistence_failed (Post _) ->
+    ( Tool_result.Proven_post_effect
+    , "The source claim was published. Check the current revision before writing again." )
+  | Source_persistence_failed Unknown ->
     ( Tool_result.Effect_outcome_unknown
     , "The claim may or may not have been committed. Search memory for it before \
        writing it again: a write for the same source_path replaces that path's \
@@ -374,7 +382,8 @@ let memory_write_rejection_fields error_kind =
   | Board_ref_with_derivation_unsupported
   | Board_ref_with_source_path_unsupported
   | Memory_unwritable _
-  | Persistence_failed (Ordinary_current | Source_bound_current)
+  | Ordinary_persistence_failed
+  | Source_persistence_failed _
   | Commit_receipt_inconsistent
   | No_memory_write_error -> []
 ;;

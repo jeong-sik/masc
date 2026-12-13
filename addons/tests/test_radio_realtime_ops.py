@@ -680,6 +680,16 @@ id = "lounge"''',
         st_after = (await self._keeper("host-a", "radio_status", {"channel": "main"}))["structuredContent"]
         self.assertIsNone(st_after["channel"]["pending_panel_callout"])
 
+        # A question becomes visible to the invited guest at its actual start.
+        self.assertFalse((await self._keeper("guest-d", "radio_inbox", {}))["structuredContent"]["questions"])
+        target = follow["structuredContent"]["voice_segment"]["id"]
+        for _ in range(3):
+            playing = self.store.current_segment("main")
+            if playing["id"] == target:
+                break
+            self.clock.advance(playing["ends_at"] - self.clock())
+            await self.air.tick()
+        self.assertEqual(self.store.current_segment("main")["id"], target)
         # guest-d sees all 3 participants in thread_participants & full thread history
         d_inbox = (await self._keeper("guest-d", "radio_inbox", {}))["structuredContent"]
         self.assertEqual(len(d_inbox["questions"]), 1)

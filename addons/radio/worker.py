@@ -2039,6 +2039,11 @@ async def deliver_signal(air: AirEngine, workspace: Path, port: int, installatio
         return await _deliver_one_signal(store, workspace, port, installation, sig)
     if not store.signal_pending(sig["id"]):
         return
+    if store.mode() != PlaybackMode.LIVE and sig["kind"] in (
+        SignalKind.BREAK_DUE, SignalKind.SHIFT_START, SignalKind.SHIFT_CLOSING, SignalKind.PANEL_ASK,
+        SignalKind.PANEL_REPLY, SignalKind.LISTENER_REQUEST,
+    ):
+        return
     now = float(air.clock())
     payload = json.loads(sig["payload_json"])
     if not air.signal_current(sig, payload, now):

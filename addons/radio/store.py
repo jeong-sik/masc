@@ -186,6 +186,7 @@ CREATE TABLE IF NOT EXISTS panel_asks (
     created_at REAL NOT NULL,
     updated_at REAL NOT NULL
 );
+CREATE INDEX IF NOT EXISTS idx_asks_segment ON panel_asks(ask_segment_id);
 CREATE INDEX IF NOT EXISTS idx_asks_channel_guest ON panel_asks(channel, guest, state, created_at);
 CREATE INDEX IF NOT EXISTS idx_asks_host ON panel_asks(host, state, created_at);
 CREATE INDEX IF NOT EXISTS idx_asks_thread ON panel_asks(thread_id, turn_index);
@@ -1365,6 +1366,10 @@ class RadioStore:
                 ),
             )
         return self.get_panel_ask(ask_id)
+
+    def question_for_segment(self, segment_id: str) -> dict | None:
+        row = self.db.execute("SELECT * FROM panel_asks WHERE ask_segment_id=?", (segment_id,)).fetchone()
+        return dict(row) if row else None
 
     def get_panel_ask(self, ask_id: str) -> dict | None:
         row = self.db.execute("SELECT * FROM panel_asks WHERE id = ?", (ask_id,)).fetchone()

@@ -1572,6 +1572,69 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
                 context={"channel":"cinema", "slot_start":42, "slot_end":99, "reason":"prepare_script",
                          "previous_show_handover":{"text":"private"}, "host":"host-b", "note":"private"})
 
+    async def test_a_continuous_show_has_no_synthetic_handover_or_duplicate_music_cue(self):
+        self.now = _kst_ts(14, 59) + 55
+        self.cfg_path.write_text(MULTI_CHANNEL_TOML.split("  [[channels.shows]]", 1)[0])
+        self.config.reload_strict()
+        await self.air.play_track(actor="host-a", track_id=self.track["id"])
+        self.now += 6
+        await self.air.tick(self.now)
+        signals = self.store.due_signals(self.now)
+        self.assertFalse(any(s["kind"] in (SignalKind.SHIFT_START, SignalKind.SHIFT_CLOSING) for s in signals))
+        self.assertEqual(len([s for s in signals if s["kind"] == SignalKind.BREAK_DUE]), 1)
+
+    async def test_question_deadline_and_guest_wake_start_at_airtime(self):
+        await self.air.play_track(actor="host-a", track_id=self.track["id"])
+        queued = await self.air.speak(actor="host-a", text="What did you hear?", consent=True, ask_guest="guest-c")
+        aid = queued["panel_ask"]["ask_id"]
+        self.now += 170
+        await self.air.tick(self.now)
+        self.assertEqual(self.store.get_panel_ask(aid)["state"], "open")
+        self.assertTrue(self.air.next_break(self.config.station.channel("main"), self.now)["other_work_allowed"])
+        self.assertFalse((await self._call_keeper("guest-c", "radio_inbox", {}))["structuredContent"]["questions"])
+        self.assertFalse(any(s["kind"] == SignalKind.PANEL_ASK for s in self.store.due_signals(self.now)))
+        self.now += 15
+        await self.air.tick(self.now)
+        asks = [s for s in self.store.due_signals(self.now) if s["kind"] == SignalKind.PANEL_ASK]
+        self.assertEqual(len(asks), 1)
+        self.assertEqual(asks[0]["created_at"], self.now)
+        ask = self.store.get_panel_ask(aid)
+        self.assertTrue(self.air.question_live(ask, self.now + self.config.station.panel_ask_timeout_seconds - 1))
+        self.assertFalse(self.air.question_live(ask, self.now + self.config.station.panel_ask_timeout_seconds))
+
+    async def test_removed_panelist_loses_the_unanswered_invitation_even_before_tick(self):
+        self._add_substitute()
+        line = await self.air.speak(actor="host-a", text="A question", consent=True, ask_guest="guest-c")
+        sig, = [s for s in self.store.due_signals(self.now) if s["kind"] == SignalKind.PANEL_ASK]
+        self.cfg_path.write_text(self.cfg_path.read_text().replace(
+            'panelists = ["host-b", "guest-c"]', 'panelists = ["host-b"]',
+        ).replace('panelists = ["guest-c"]', 'panelists = []'))
+        self.config.reload_strict()
+        self.assertFalse(self.air.signal_current(sig, json.loads(sig["payload_json"]), self.now))
+        answer = await self._call_keeper("guest-c", "radio_panel_reply", {
+            "ask_id": line["panel_ask"]["ask_id"], "decision": "accept", "text": "Revoked", "consent": True,
+        })
+        self.assertTrue(answer["isError"])
+        self.assertEqual(len(self.voice.calls), 1)
+
+    async def test_pause_and_request_coalescing_do_not_drop_an_earlier_unanswered_song(self):
+        import worker
+        await self.air.tick(self.now)
+        for name in ("A", "B"):
+            request = self.store.add_listener_request(channel="main", listener_name=name, query_text=name)
+            self.air.notify_listener_request("main", request, self.now)
+        self.store.update_listener_request(request["id"], status=RequestStatus.DISMISSED)
+        sig, = [s for s in self.store.due_signals(self.now) if s["kind"] == SignalKind.LISTENER_REQUEST]
+        self.store.set_mode(PlaybackMode.OFF)
+        with patch("worker.deliver", return_value=("webhook:example", False)) as delivery:
+            await worker.deliver_signal(self.air, self.root, 8080, "radio", sig)
+            delivery.assert_not_awaited()
+            self.assertTrue(self.store.signal_pending(sig["id"]))
+            self.store.set_mode(PlaybackMode.LIVE)
+            await worker.deliver_signal(self.air, self.root, 8080, "radio", sig)
+            delivery.assert_awaited_once()
+            self.assertFalse(self.store.signal_pending(sig["id"]))
+
     async def test_panel_duty_change_closes_question_and_wakes_original_host(self):
         self.now = _kst_ts(16, 0) - 7
         original = await self._call_keeper("host-a", "radio_speak", {

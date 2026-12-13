@@ -534,9 +534,12 @@ class AirEngine:
         ch = next((c for c in st.channels if c.id == payload.get("channel") and c.enabled), None)
         if ch is None:
             return False
+        if not ch.shows and kind in (SignalKind.SHIFT_START, SignalKind.SHIFT_CLOSING):
+            return False
         if kind == SignalKind.SHIFT_INVITE:
             row = self.store.get_shift_by_id(payload["shift_id"])
-            if not row or row["status"] != ShiftStatus.INVITED or row["slot_start"] <= now:
+            if (not row or row["status"] != ShiftStatus.INVITED or row["slot_start"] <= now
+                    or not st.is_host(row["host"]) or sig["binding"] != self._host_binding(row["host"])):
                 return False
             return self.effective_host(ch, row["slot_start"], st.tz())[1] == row
         host, row, start, end = self.effective_host(ch, now, st.tz())
@@ -549,14 +552,14 @@ class AirEngine:
             except ValueError:
                 return False
             if kind == SignalKind.PANEL_ASK:
-                return (ask["state"] == AskState.OPEN and sig["binding"] == self._panel_binding(ask["guest"])
-                        and ask["created_at"] + st.panel_ask_timeout_seconds > now)
+                return self.question_live(ask, now) and sig["binding"] == self._panel_binding(ask["guest"])
             return (ask["state"] in (AskState.ANSWERED, AskState.DECLINED)
                     and sig["binding"] == self._host_binding(ask["host"]))
         if kind == SignalKind.LISTENER_REQUEST:
-            req = self.store.get_listener_request(payload["request_id"])
-            return bool(req and req["status"] == "pending" and req["channel"] == ch.id
-                        and self._requests_binding(host) == sig["binding"])
+            # Requests coalesce per channel. A newer request may have been
+            # dismissed while an older request still needs the presenter.
+            return (self.store.count_pending_requests(ch.id) > 0
+                    and self._requests_binding(host) == sig["binding"])
         if (not host or not row or sig["binding"] != self._host_binding(host)
                 or host != payload.get("host") or sig["created_at"] < start
                 or payload.get("slot_start", start) != start or payload.get("slot_end", end) != end
@@ -871,11 +874,27 @@ class AirEngine:
                 f"Channel '{ch.id}' is currently hosted by '{active_host}', not '{actor}'"
             )
 
+    def question_live(self, ask: dict, now: float) -> bool:
+        st = self.config.station
+        if self.store.mode() != PlaybackMode.LIVE or ask["state"] != AskState.OPEN:
+            return False
+        try:
+            ch = st.channel(ask["channel"])
+            self._check_guest_duty(st, ch, ask, now)
+        except ValueError:
+            return False
+        source = self.store.get_segment(ask["ask_segment_id"]) if ask.get("ask_segment_id") else None
+        return ch.enabled and (not source or source["started_at"] is not None)
+
     def _check_guest_duty(self, st: StationConfig, ch: ChannelConfig, ask: dict, now: float):
         host, _, start, _ = self.effective_host(ch, now, st.tz())
         if not st.allow_open_hosting and not st.is_panelist(ask["guest"]):
             raise ValueError("The guest is no longer on the panel roster")
         origin = self.store.get_segment(ask["ask_segment_id"]) if ask.get("ask_segment_id") else None
+        if ask["state"] == AskState.OPEN:
+            started = origin["started_at"] if origin else ask["created_at"]
+            if started is not None and started + st.panel_ask_timeout_seconds <= now:
+                raise ValueError("The panel reply deadline has passed")
         if ((ch.shows and ask["created_at"] < start) or (host and host != ask["host"])
                 or (ch.shows and not host)
                 or (origin and (origin["status"] in (SegmentStatus.CANCELLED, SegmentStatus.FAILED,
@@ -884,21 +903,6 @@ class AirEngine:
             raise ValueError("The inviting host's programme has ended")
         if ask["guest"] in self.busy_hosts(st, now, ch.id):
             raise ValueError("The guest is now hosting another channel")
-
-    def question_live(self, ask: dict, now: float) -> bool:
-        st = self.config.station
-        if ask["state"] != AskState.OPEN:
-            return False
-        origin = self.store.get_segment(ask["ask_segment_id"]) if ask.get("ask_segment_id") else None
-        started = origin["started_at"] if origin else ask["created_at"]
-        if started is not None and started + st.panel_ask_timeout_seconds <= now:
-            return False
-        try:
-            ch = st.channel(ask["channel"])
-            self._check_guest_duty(st, ch, ask, now)
-        except ValueError:
-            return False
-        return ch.enabled
 
     async def tick(self, now: float | None = None):
         t0 = time.monotonic()
@@ -1047,6 +1051,12 @@ class AirEngine:
         if seg["is_panel"]:
             return ((st.allow_open_hosting or st.is_panelist(seg["speaker"]))
                     and seg["speaker"] not in self.busy_hosts(st, now, ch.id))
+        if seg["thread_id"] and seg["status"] == SegmentStatus.QUEUED:
+            ask = self.store.question_for_segment(seg["id"])
+            if ask and (ask["state"] not in (AskState.OPEN, AskState.ANSWERED)
+                        or (not st.allow_open_hosting and not st.is_panelist(ask["guest"]))
+                        or ask["guest"] in self.busy_hosts(st, now, ch.id)):
+                return False
         return True
 
     def _idle_notice(self, seg: dict) -> bool:
@@ -1147,7 +1157,7 @@ class AirEngine:
         until = None
         if not active:
             state = "off_duty"
-        elif self.store.count_open_panel_asks(ch.id):
+        elif any(self.question_live(ask, now) for ask in self.store.open_panel_asks(channel=ch.id)):
             state = "awaiting_panel"
         elif self.store.count_pending_requests(ch.id):
             state = "listener_request"
@@ -1191,6 +1201,20 @@ class AirEngine:
                 if (started and host and started["speaker"] == host and not started["is_panel"]
                         and started["kind"] == SegmentKind.VOICE and started.get("audio_file")):
                     self.store.record_shift_break(ch.id, start, now)
+                if started and started["thread_id"] and not started["is_panel"]:
+                    ask = self.store.question_for_segment(started["id"])
+                    if ask and self.question_live(ask, now):
+                        self.store.enqueue_signal(
+                            binding=self._panel_binding(ask["guest"]),
+                            kind=SignalKind.PANEL_ASK,
+                            payload={
+                                "channel": ch.id, "ask_id": ask["id"], "thread_id": ask["thread_id"],
+                                "host": ask["host"], "guest": ask["guest"],
+                                "tools": ["radio_inbox", "radio_panel_reply"],
+                                "action_hint": "Read radio_inbox and use radio_panel_reply with this ask_id.",
+                            },
+                            dedup_key=f"ask:{ask['id']}", now=now,
+                        )
                 return started
         return None
 
@@ -1268,7 +1292,7 @@ class AirEngine:
                 if ch.id == self.local_channel:
                     local_action = ("play", cur)
 
-        if active_host and shift_row:
+        if active_host and shift_row and ch.shows:
             # Wake the committed DJ once when their 2-hour shift begins (with previous show baton handover)
             skey = f"shift-start:{shift_row['id']}"
             if self._last_shift_start_key.get(ch.id) != skey:
@@ -1328,6 +1352,11 @@ class AirEngine:
             source = self.store.get_segment(ask["ask_segment_id"])
             return source is not None and self._belongs_to_programme(source, ch, key, now)
 
+
+        expired_asks = self.store.expire_stale_panel_asks(
+            ch.id, now - st.panel_ask_timeout_seconds, now=now,
+        )
+        expired_asks = [ask for ask in expired_asks if belongs_to_presenter(ask)]
         withdrawn = []
         for ask in self.store.open_panel_asks(channel=ch.id, limit=100):
             try:
@@ -1338,10 +1367,6 @@ class AirEngine:
                 ):
                     if belongs_to_presenter(ask):
                         withdrawn.append(ask)
-        expired_asks = self.store.expire_stale_panel_asks(
-            ch.id, now - st.panel_ask_timeout_seconds, now=now,
-        )
-        expired_asks = [ask for ask in expired_asks if belongs_to_presenter(ask)]
         self.store.expire_stale_standby_offers(ch.id, now)
         slot_state = (active_host, slot_start)
         prev_slot_state = self._active_slot_state.get(ch.id)
@@ -1441,7 +1466,7 @@ class AirEngine:
                 # Start writing while the song plays. The existing pre-break
                 # boundary is a single reminder only when the script is still missing.
                 reason = "pre_break" if remaining <= lead else "prepare_script"
-                bkey = f"{reason}:{ch.id}:{shift_row['id']}:{cur['id']}"
+                bkey = f"{reason}:{ch.id}:{key}:{cur['id']}"
                 if self._last_break_key.get(ch.id) != bkey:
                     self._last_break_key[ch.id] = bkey
                     self._pre_break_sent[ch.id] = (cur["id"], now)
@@ -1848,6 +1873,8 @@ class AirEngine:
             self._check_host_authority(st_post, ch_post, actor, post_ts)
             if self._programme_key(ch_post, post_ts) != issued:
                 raise ValueError("Programme changed during speech synthesis")
+            if clean_guest and not st_post.allow_open_hosting and not st_post.is_panelist(clean_guest):
+                raise ValueError("The guest is no longer on the panel roster")
             if clean_guest is not None and clean_guest in self.busy_hosts(st_post, post_ts, ch_post.id):
                 raise ValueError(f"'{clean_guest}' is now hosting another channel")
             if self.store.mode() == PlaybackMode.REHEARSAL:
@@ -1976,24 +2003,6 @@ class AirEngine:
                 prompt=clean_prompt or words,
                 ask_segment_id=voice_seg["id"],
                 thread_id=effective_thread_id,
-                now=post_ts,
-            )
-            self.store.enqueue_signal(
-                binding=self._panel_binding(clean_guest),
-                kind=SignalKind.PANEL_ASK,
-                payload={
-                    "channel": channel,
-                    "ask_id": created_ask["id"],
-                    "thread_id": created_ask["thread_id"],
-                    "host": speaker,
-                    "guest": clean_guest,
-                    "tools": ["radio_inbox", "radio_panel_reply"],
-                    "action_hint": (
-                        "Call radio_inbox({}) then radio_panel_reply(ask_id=..., decision='accept', "
-                        "consent=true, text=...) — do NOT use legacy keeper_peer_* tools."
-                    ),
-                },
-                dedup_key=f"ask:{created_ask['id']}",
                 now=post_ts,
             )
         return created_ask

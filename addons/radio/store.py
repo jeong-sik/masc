@@ -3127,20 +3127,56 @@ class RadioStore:
 
     AUDIO_RETENTION_SECONDS = 7 * 24 * 3600
 
+    @classmethod
+    def queue_cutoff(cls, now: float) -> float:
+        return now - cls.AUDIO_RETENTION_SECONDS
+
+    def has_expired_queue(self, now: float) -> bool:
+        # The partial index on active segments keeps this read off the archive.
+        return self.db.execute(
+            "SELECT 1 FROM segments WHERE status='queued' AND created_at < ? LIMIT 1",
+            (self.queue_cutoff(now),),
+        ).fetchone() is not None
+
     def expire_old_queue(self, now: float) -> list[str]:
-        # The caller retires the receipts of abandoned, unplayed introductions
-        # in the same transaction, even on a paused continuous channel.
-        cutoff = now - self.AUDIO_RETENTION_SECONDS
-        stale = self.db.execute(
-            "SELECT id FROM segments WHERE status=? AND created_at < ?",
-            (SegmentStatus.QUEUED.value, cutoff),
+        # Called inside the same transaction as cancellation of script receipts.
+        # Include a song attached to an expired introduction from an older booth.
+        expired = self.db.execute(
+            """SELECT s.id FROM segments s
+               LEFT JOIN track_intros t ON t.track_segment_id=s.id
+               LEFT JOIN segments i ON i.id=t.intro_segment_id AND i.status='queued'
+               WHERE s.status='queued' AND (s.created_at < ?1 OR i.created_at < ?1)""",
+            (self.queue_cutoff(now),),
         ).fetchall()
-        if stale:
-            self.db.execute(
-                "UPDATE segments SET status=? WHERE status=? AND created_at < ?",
-                (SegmentStatus.CANCELLED.value, SegmentStatus.QUEUED.value, cutoff),
-            )
-        return [row["id"] for row in stale]
+        ids = [row["id"] for row in expired]
+        # No ends_at for unplayed audio. Cancelling it must not restart retention.
+        self.db.executemany(
+            "UPDATE segments SET status='cancelled' WHERE id=? AND status='queued'",
+            ((sid,) for sid in ids),
+        )
+        for sid in ids:
+            ask = self.question_for_segment(sid)
+            if ask and self.resolve_panel_ask(
+                ask["id"], AskState.WITHDRAWN, decline_reason="queue_expired", now=now,
+            ):
+                self._withdraw_panel_notice(SignalKind.PANEL_ASK, ask["id"])
+            # A guest did accept this turn. Keep their decision and only
+            # retire the pending host notice for the unplayed recording.
+            reply = self.db.execute(
+                "SELECT id FROM panel_asks WHERE reply_segment_id=? AND state=?",
+                (sid, AskState.ANSWERED.value),
+            ).fetchone()
+            if reply:
+                self._withdraw_panel_notice(SignalKind.PANEL_REPLY, reply["id"])
+        return ids
+
+    def _withdraw_panel_notice(self, kind: SignalKind, ask_id: str):
+        self.db.execute(
+            """UPDATE signals SET terminal_error='panel_withdrawn'
+               WHERE kind=? AND delivered_at IS NULL AND terminal_error IS NULL
+                 AND json_extract(payload_json, '$.ask_id')=?""",
+            (kind.value, ask_id),
+        )
 
     def retire_expired_audio(self, max_age_seconds: int = AUDIO_RETENTION_SECONDS, now: float | None = None,
                              *, protected: set[str] | None = None, library: set[str] | None = None) -> int:

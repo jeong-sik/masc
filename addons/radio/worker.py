@@ -1944,8 +1944,10 @@ SIGNAL_POLL_SECONDS = 0.15
 
 async def _deliver_one_signal(
     store: RadioStore, workspace: Path, port: int, installation: str, sig: dict,
-    *, context: dict | None = None, clock=time.time,
+    *, context: dict | None = None, clock=None,
 ) -> None:
+    if clock is None:
+        clock = time.time
     # An earlier delivery may have yielded to a cancellation or a revision.
     if not store.signal_pending(sig["id"]):
         return

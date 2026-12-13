@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_radio_addon import FakeVoice, MULTI_CHANNEL_TOML, _kst_ts
 from test_radio_web import _load_script
 from air import AirEngine
-from models import (AskState, LiveConfig, NewsroomKind, NewsroomStatus,
+from models import (AskState, ControlCommand, LiveConfig, NewsroomKind, NewsroomStatus, ReplyDecision,
                     SegmentKind, SegmentStatus, ShiftStatus, programme_identity)
 from search import TrackSearcher
 from store import RadioStore
@@ -316,6 +316,110 @@ class ShiftLogTests(unittest.IsolatedAsyncioTestCase):
         report = await self.report()
         self.assertEqual([x["outcome"] for x in report["exchanges"]], ["answered"])
         self.assertEqual(report["tracks_with_intro"], 0)
+
+    async def test_reopened_hour_does_not_include_the_displaced_conversation(self):
+        def on_air(at):
+            row = self.store.upsert_shift(
+                channel="cinema", slot_start=self.start, slot_end=self.end, show_title="On duty",
+                host="host-b", status=ShiftStatus.ON_AIR, now=self.start + at,
+            )
+            self.store.record_shift_programme(row["id"], self.key, self.start + at)
+            return row
+
+        old = on_air(0)
+        self.question(10, state=AskState.ANSWERED, answer=18)
+        intro = self.piece(31)
+        self.store.transition_shift(old["id"], ShiftStatus.SUPERSEDED, now=self.start + 40)
+        self.shift = on_air(80)
+        track = self.piece(80, kind=SegmentKind.TRACK)
+        self.store.attach_intro(track, intro)
+        current = self.question(90, state=AskState.ANSWERED, answer=98)
+        self.store.transition_shift(self.shift["id"], ShiftStatus.COMPLETED, now=self.end)
+
+        report = await self.report()
+        self.assertEqual([r["ask_id"] for r in report["exchanges"]], [current])
+        self.assertEqual(report["presenter_starts"], {"host-b": 1})
+        self.assertEqual((report["questions_started"], report["answers_started"]), (1, 1))
+        self.assertEqual((report["tracks_started"], report["tracks_with_intro"]), (1, 0))
+        self.assertEqual(report["clock"]["starts"], 3)
+        self.assertEqual(report["clock"]["unlogged_seconds"], self.end - self.start - 15)
+
+    def continuous_channel(self, *, enabled):
+        station = MULTI_CHANNEL_TOML.split("[[channels.shows]]", 1)[0]
+        self.air.config.station_path.write_text(station + f"enabled = {str(enabled).lower()}\n")
+        self.air.config.reload_strict()
+
+    async def test_channel_closes_on_the_hour_before_the_new_shift_is_observed(self):
+        self.continuous_channel(enabled=True)
+        self.now = self.start - 17
+        question = await self.air.speak(actor="host-a", channel="main", text="Previous question",
+                                        ask_guest="guest-c", consent=True)
+        self.now += 1
+        await self.air.panel_reply(actor="guest-c", ask_id=question["panel_ask"]["ask_id"],
+                                   decision=ReplyDecision.DECLINE)
+        await self.air.shutdown()
+        self.now = self.start
+        self.continuous_channel(enabled=False)
+        # A restarted clock has to find the old on-air channel in the ledger.
+        clock = AirEngine(self.store, self.air.config, FakeVoice(self.store.audio_dir), clock=lambda: self.now)
+        self.addAsyncCleanup(clock.shutdown)
+        await clock.tick()
+        self.continuous_channel(enabled=True)
+        self.now += 5
+        await clock.speak(actor="host-a", channel="main", text="New hour", consent=True)
+        self.now += 3600
+        await clock.tick()
+        self.shift = self.store.get_shift("main", self.start)
+        result = await self.report(actor=None)
+        self.assertEqual(result["presenter_starts"], {"host-a": 1})
+        self.assertEqual(result["exchanges"], [])
+
+    async def test_close_and_reopen_at_the_same_timestamp_keeps_the_new_start(self):
+        self.continuous_channel(enabled=True)
+        self.now = self.start + 3
+        await self.air.speak(actor="host-a", channel="main", text="Old question",
+                             ask_guest="guest-c", consent=True)
+        await self.air.control(actor="host-a", channel="main", command=ControlCommand.SKIP)
+        self.continuous_channel(enabled=False)
+        await self.air.tick()
+        self.continuous_channel(enabled=True)
+        await self.air.speak(actor="host-a", channel="main", text="New programme", consent=True)
+        self.now += 3600
+        await self.air.tick()
+        self.shift = self.store.get_shift("main", self.start)
+        result = await self.report(actor=None)
+        self.assertEqual(result["presenter_starts"], {"host-a": 1})
+        self.assertEqual(result["exchanges"], [])
+
+    async def test_reaccepting_a_released_assignment_keeps_only_the_resumed_airtime(self):
+        sid = self.shift["id"]
+        self.store.transition_shift(sid, ShiftStatus.ON_AIR, now=self.start)
+        self.store.record_shift_programme(sid, self.key, self.start)
+        self.question(5, state=AskState.DECLINED)
+        self.store.transition_shift(sid, ShiftStatus.RELEASED, now=self.start + 20)
+        self.store.transition_shift(sid, ShiftStatus.ON_AIR, now=self.start + 30)
+        self.piece(35)
+        self.store.transition_shift(sid, ShiftStatus.COMPLETED, now=self.end)
+        report = await self.report()
+        self.assertEqual(report["presenter_starts"], {"host-b": 1})
+        self.assertEqual(report["exchanges"], [])
+
+    async def test_only_an_observed_interruption_ends_a_continuous_programme(self):
+        old = self.store.upsert_shift(
+            channel="cinema", slot_start=self.start - 3600, slot_end=self.start, show_title="On duty",
+            host="host-b", status=ShiftStatus.ON_AIR, now=self.start - 100,
+        )
+        self.store.record_shift_programme(old["id"], self.key, self.start - 100)
+        self.question(-90, state=AskState.DECLINED)
+        invite = self.store.upsert_shift(
+            channel="cinema", slot_start=self.end, slot_end=self.end + 3600, show_title="Later",
+            host="guest-c", status=ShiftStatus.INVITED, now=self.start - 80,
+        )
+        self.store.transition_shift(invite["id"], ShiftStatus.SUPERSEDED, now=self.start - 70)
+        self.piece(2)
+        self.assertEqual(len((await self.report())["exchanges"]), 1)
+        self.store.transition_shift(old["id"], ShiftStatus.SUPERSEDED, now=self.start - 60)
+        self.assertEqual((await self.report())["exchanges"], [])
 
     async def test_a_silent_intervening_host_is_preserved_when_the_hour_is_reassigned(self):
         owner = self.key

@@ -6,16 +6,37 @@ from collections import Counter, defaultdict
 from models import AskState, SegmentKind, SegmentStatus, programme_identity
 
 
-def _last_other_start(db, channel, start, key):
-    """A recurring continuous presenter may be back after a different show."""
+def _last_other_start(db, channel, start, end, key):
+    """Exclude starts from another programme or before an observed interruption."""
+    # A channel can reopen with the same key, even within one clock hour.
+    # Its displaced assignment moves to shift_history on replacement. Only
+    # an assignment actually observed on air can break a continuous show.
     other = db.execute(
-        """SELECT MAX(at) FROM (
+        """WITH stopped AS (
+               SELECT id, updated_at FROM shifts
+                WHERE channel=:channel AND status IN ('superseded', 'released')
+               UNION ALL
+               SELECT id, updated_at FROM shift_history
+                WHERE channel=:channel AND status IN ('superseded', 'released')
+           ), interruptions AS (
+               SELECT MAX(updated_at) AS at FROM stopped s
+                WHERE updated_at<:end
+                  AND EXISTS (SELECT 1 FROM shift_airtime a
+                               WHERE a.shift_id=s.id AND a.observed_at<=s.updated_at)
+               UNION ALL
+               SELECT MAX(closed_at) FROM channel_closures
+                WHERE channel=:channel AND closed_at<:end
+           )
+           SELECT MAX(at) FROM (
                SELECT MAX(started_at) AS at FROM segments WHERE channel=:channel
                  AND started_at<:start AND programme_key IS NOT :key
                UNION ALL
                SELECT MAX(observed_at) FROM shift_airtime WHERE channel=:channel
                  AND observed_at<:start AND programme_key<>:key
-           )""", {"channel": channel, "start": start, "key": key},
+               UNION ALL
+               SELECT MAX(started_at) FROM segments
+                WHERE channel=:channel AND started_at < (SELECT MAX(at) FROM interruptions)
+           )""", {"channel": channel, "start": start, "key": key, "end": end},
     ).fetchone()[0]
     return other if other is not None else float("-inf")
 
@@ -44,6 +65,8 @@ def _events(db, channel, start, end, key, after):
                AND intro.programme_key=:key AND intro.started_at>:after
                AND intro.started_at < intro.ends_at AND intro.ends_at <= s.started_at
          WHERE s.channel=:channel AND s.programme_key=:key AND s.started_at < :end AND s.started_at>:after
+           AND NOT EXISTS (SELECT 1 FROM channel_closures c WHERE c.channel=s.channel
+                            AND c.closed_at=s.started_at AND c.segment_id=s.id)
            AND s.started_at >= COALESCE((
                SELECT MAX(started_at) FROM segments
                 WHERE channel=:channel AND started_at < :start
@@ -150,7 +173,7 @@ def report(store, shift, *, offset, limit):
 
     # Earlier shifts and later segments both matter. A second presenter may
     # take the booth and leave within the same hour, replacing its shift row.
-    after = _last_other_start(store.db, channel, start, key)
+    after = _last_other_start(store.db, channel, start, end, key)
     switches = [r[0] for r in store.db.execute(
         """SELECT started_at FROM segments WHERE channel=:channel AND started_at>=:start AND started_at<:end
              AND programme_key IS NOT :key

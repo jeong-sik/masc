@@ -444,6 +444,9 @@ and old continuous schedules can have incomplete coverage.
   An expiry or decline can also carry a question into the next hour. When
   only the presenter returns in that hour, `decision_from_earlier_slot` is true.
   Count the recovery once, at the first matching presenter line.
+  When an on-air assignment ends because the channel closes or the host
+  releases it, reopening the same programme starts a separate record.
+  An unused invitation or a normal hourly rollover preserves continuity.
   Keep production notes separate from the on-air exchange. Reports use durable station
   records and require no audio copies.
 

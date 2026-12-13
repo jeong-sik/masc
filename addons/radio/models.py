@@ -589,7 +589,7 @@ class ChannelConfig:
                 e_dt = day_start + timedelta(days=1, hours=show.end_hour)
             st_ts, en_ts = int(s_dt.timestamp()), int(e_dt.timestamp())
             row = show.to_keeper(st_ts, en_ts, credits) if for_keeper else show.to_public(st_ts, en_ts, credits)
-            if shift_hosts and st_ts in shift_hosts:
+            if shift_hosts and st_ts in shift_hosts and shift_hosts[st_ts] != show.host:
                 override_host = shift_hosts[st_ts]
                 row["credit"] = credits.get(override_host, override_host)
                 if for_keeper:
@@ -801,6 +801,9 @@ class StationConfig:
             if not isinstance(entry, dict):
                 raise ValueError("Each show entry must be a table")
             _strict_keys(entry, allowed_show_keys, f"shows[{idx}]")
+            for key in ("start_hour", "end_hour", "title"):
+                if key not in entry:
+                    raise ValueError(f"Show {idx}: missing {key}")
             sh = _strict_int(entry["start_hour"], "start_hour", minimum=0, maximum=23)
             eh = _strict_int(entry["end_hour"], "end_hour", minimum=1, maximum=24)
             if sh >= eh:

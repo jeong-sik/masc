@@ -772,17 +772,26 @@ def build_app(
                 stream_resp.write(f"event: hello\ndata: {hello}\n\n".encode("utf-8")),
                 timeout=MEDIA_WRITE_TIMEOUT,
             )
+            check_at = time.monotonic() + sse_keepalive_seconds
             while True:
                 try:
                     ev = await asyncio.wait_for(q.get(), timeout=sse_keepalive_seconds)
                 except TimeoutError:
-                    await asyncio.wait_for(stream_resp.write(b": keepalive\n\n"), timeout=MEDIA_WRITE_TIMEOUT)
-                    continue
+                    ev = {}
                 if ev is None:
                     stream_resp.force_close()
                     break
-                frame = f"event: cue\ndata: {json.dumps(ev, separators=(',', ':'))}\n\n".encode("utf-8")
+                closing = False
+                if not ev or ev.get("category") == "config" or time.monotonic() >= check_at:
+                    check_at = time.monotonic() + sse_keepalive_seconds
+                    closing = not any(ch.enabled and ch.id == cid for ch in config.station.channels)
+                    if closing:
+                        ev = {"channel": cid, "category": "config", "reason": "channel_disabled"}
+                frame = (f"event: cue\ndata: {json.dumps(ev, separators=(',', ':'))}\n\n".encode("utf-8")
+                         if ev else b": keepalive\n\n")
                 await asyncio.wait_for(stream_resp.write(frame), timeout=MEDIA_WRITE_TIMEOUT)
+                if closing:
+                    break
         except (TimeoutError, ConnectionError, OSError):
             stream_resp.force_close()
             if request.transport is not None:
@@ -1445,7 +1454,7 @@ def build_app(
     app.router.add_get("/on-air", handle_on_air)
     app.router.add_get("/stage", handle_stage)
     app.router.add_get("/health", handle_health)
-    app.router.add_get("/events", handle_events)
+    app.router.add_get("/events", handle_events, allow_head=False)
     app.router.add_get("/playlist", handle_playlist)
     app.router.add_get("/scripts", handle_scripts)
     app.router.add_get("/songs", handle_songs)

@@ -313,6 +313,20 @@ class AirEngine:
         for key in [k for k in self._pending_wake_at if k[0] == channel_id]:
             self._pending_wake_at.pop(key, None)
 
+    def _reset_host_wait(self, channel_id: str) -> None:
+        """Forget deadlines and reminders from the previous turn at the microphone."""
+        self._idle_since.pop(channel_id, None)
+        self._last_idle_key.pop(channel_id, None)
+        self._last_break_key.pop(channel_id, None)
+        self._pre_break_sent.pop(channel_id, None)
+        self._reminder_sent_key.pop(channel_id, None)
+        self._host_silent_since.pop(channel_id, None)
+        self._clear_channel_wakes(channel_id)
+
+    def stage_started(self, channel_id: str, now: float) -> None:
+        self._reset_host_wait(channel_id)
+        self.store.cancel_open_standby_offers(channel_id, reason="stage_active", now=now)
+
     def record_host_response(
         self,
         channel_id: str,
@@ -508,6 +522,10 @@ class AirEngine:
         st = self.config.station
         enabled_ids = {c.id for c in st.channels if c.enabled}
         pending_action: tuple[str, dict | None] | None = None
+        for retired in self._active_slot_state.keys() - enabled_ids:
+            self._reset_host_wait(retired)
+            self._spot_streak.pop(retired, None)
+            self._active_slot_state.pop(retired)
         # Sweep expired standby offers across ALL channels (including disabled/removed ones)
         self.store.expire_all_stale_standby_offers(ts)
         # Cancel lingering open standby offers / panel asks on disabled or removed channels
@@ -528,7 +546,8 @@ class AirEngine:
                 self._clear_channel_wakes(ch.id)
                 continue
             ch_action = await self._tick_channel(ch, st, ts)
-            if ch_action is not None:
+            # Retiring the old channel must not override a new local start.
+            if ch_action is not None and (pending_action is None or ch_action[0] == "play"):
                 pending_action = ch_action
         if ts - self._last_retire >= 300.0:
             self._last_retire = ts
@@ -644,13 +663,17 @@ class AirEngine:
         prev_slot_state = self._active_slot_state.get(ch.id)
         if prev_slot_state is not None and prev_slot_state != slot_state:
             self.store.cancel_open_standby_offers(ch.id, reason="slot_changed", now=now)
-            self._host_silent_since.pop(ch.id, None)
-            self._clear_channel_wakes(ch.id)
+            self._reset_host_wait(ch.id)
+            self._spot_streak.pop(ch.id, None)
         self._active_slot_state[ch.id] = slot_state
-        silent_rec = self._host_silent_since.get(ch.id)
-        if silent_rec is not None and (silent_rec[0] != active_host or silent_rec[1] != slot_start):
-            self._host_silent_since.pop(ch.id, None)
+        on_schedule = not ch.shows or show is not None
+        if not on_schedule:
+            self._reset_host_wait(ch.id)
+            return local_action
         if expired_asks and active_host:
+            self._reset_host_wait(ch.id)
+            self._host_silent_since[ch.id] = (active_host, slot_start, now)
+            self._pending_wake_at[(ch.id, active_host)] = (slot_start, now)
             last_exp = expired_asks[-1]
             self.store.enqueue_signal(
                 binding=self._host_binding(active_host),
@@ -674,13 +697,22 @@ class AirEngine:
                 now=now,
             )
 
+        if self.stage_active_fn is not None and self.stage_active_fn(ch.id, now):
+            # Also cover cues restored from the station database after restart.
+            self._reset_host_wait(ch.id)
+            if self.store.open_standby_offers(channel=ch.id, limit=1):
+                self.store.cancel_open_standby_offers(ch.id, reason="stage_active", now=now)
+            return local_action
+        # Report the timeout above, but don't count another guest's turn as host silence.
+        if self.store.count_open_panel_asks(ch.id):
+            self._reset_host_wait(ch.id)
+            return local_action
+
         has_queued = bool(self.store.queued_segments(ch.id, limit=1))
-        has_open_panel = self.store.count_open_panel_asks(ch.id) > 0
         lead = self.adaptive_pre_break_seconds(active_host, st)
-        on_schedule = (not ch.shows) or (show is not None)
 
         if (cur is not None and cur["kind"] == SegmentKind.TRACK and cur["ends_at"] is not None
-                and not has_queued and not has_open_panel and active_host):
+                and not has_queued and not expired_asks and active_host):
             remaining = cur["ends_at"] - now
             if 0 < remaining <= lead:
                 bkey = f"prebreak:{ch.id}:{cur['id']}"
@@ -732,11 +764,8 @@ class AirEngine:
                         )
 
         if cur is None and not has_queued:
-            if self.stage_active_fn is not None and self.stage_active_fn(ch.id, now):
-                self._idle_since.pop(ch.id, None)
-                return local_action
             idle_start = self._idle_since.setdefault(ch.id, now)
-            if active_host and not has_open_panel:
+            if active_host and not expired_asks:
                 bucket = int(now // 60)
                 ikey = f"idle:{ch.id}:{active_host}:{bucket}"
                 if self._last_idle_key.get(ch.id) != ikey:
@@ -760,7 +789,7 @@ class AirEngine:
                         coalesce_key=f"idle:{ch.id}:{active_host}",
                         now=now,
                     )
-            if on_schedule and not has_open_panel and now - idle_start >= st.idle_spot_delay_seconds:
+            if now - idle_start >= st.idle_spot_delay_seconds:
                 streak = self._spot_streak.get(ch.id, 0)
                 spots_ready = (
                     bool(self.config.spots)
@@ -791,30 +820,20 @@ class AirEngine:
                         self._spot_tasks[ch.id] = asyncio.create_task(self._enqueue_spot(ch.id))
 
         # Standby 1-song relief failover when primary host stays silent past standby_failover_seconds
-        if (on_schedule and active_host and not has_queued and not has_open_panel
-                and st.standby_failover_seconds > 0):
-            silent_info = self._host_silent_since.get(ch.id)
-            idle_at = self._idle_since.get(ch.id)
-            silent_elapsed = (now - silent_info[2]) if silent_info is not None else 0.0
-            dead_air_due = (
-                (cur is None or cur["kind"] == SegmentKind.SPOT)
-                and (
-                    (silent_info is not None and silent_elapsed >= st.standby_failover_seconds)
-                    or (cur is None and idle_at is not None and (now - idle_at) >= st.standby_failover_seconds)
-                )
-            )
+        silent_info = self._host_silent_since.get(ch.id)
+        if (active_host and not has_queued and st.standby_failover_seconds > 0
+                and silent_info is not None and silent_info[:2] == slot_state
+                and now - silent_info[2] >= st.standby_failover_seconds):
+            dead_air_due = cur is None or cur["kind"] == SegmentKind.SPOT
             auto_dj_due = (
                 cur is not None
                 and cur["kind"] == SegmentKind.TRACK
                 and cur["id"] in self._auto_dj_segment_ids
                 and cur["ends_at"] is not None
                 and 0 < (cur["ends_at"] - now) <= lead
-                and silent_info is not None
-                and silent_elapsed >= st.standby_failover_seconds
             )
             if (dead_air_due or auto_dj_due) and not self.store.open_standby_offers(channel=ch.id, active_at=now, limit=1):
-                since_ts = silent_info[2] if silent_info is not None else (idle_at or now)
-                cooldown_since = max(since_ts, now - 600.0)
+                cooldown_since = max(silent_info[2], now - 600.0)
                 excluded = (
                     {active_host}
                     | self.store.active_shift_hosts(now, exclude_channel=ch.id)
@@ -1523,14 +1542,8 @@ class AirEngine:
             if task is not None and not task.done():
                 task.cancel()
                 await asyncio.gather(task, return_exceptions=True)
-            self._idle_since.pop(channel_id, None)
-            self._last_idle_key.pop(channel_id, None)
-            self._last_break_key.pop(channel_id, None)
-            self._pre_break_sent.pop(channel_id, None)
-            self._reminder_sent_key.pop(channel_id, None)
-            self._host_silent_since.pop(channel_id, None)
+            self._reset_host_wait(channel_id)
             self._active_slot_state.pop(channel_id, None)
-            self._clear_channel_wakes(channel_id)
             self._spot_streak.pop(channel_id, None)
             cancelled = self.store.cancel_queued(channel_id)
             closed_asks = self.store.close_channel_asks(channel_id, now=ts)
@@ -1955,7 +1968,9 @@ class AirEngine:
                 mark_effect()
             if command == ControlCommand.PAUSE:
                 self.store.set_mode(PlaybackMode.OFF)
-                self._clear_channel_wakes(None)
+                for station_ch in st.channels:
+                    self._reset_host_wait(station_ch.id)
+                    self.store.cancel_open_standby_offers(station_ch.id, reason="paused", now=ts)
                 local_action = ("stop", None)
                 result = {"channel": ch.id, "mode": PlaybackMode.OFF.value}
             elif command == ControlCommand.RESUME:
@@ -1974,7 +1989,8 @@ class AirEngine:
                 result = {"channel": ch.id, "skipped": cur["id"] if cur else None}
             elif command == ControlCommand.STOP:
                 cancelled = self.store.cancel_queued(ch.id)
-                self._clear_channel_wakes(ch.id)
+                self._reset_host_wait(ch.id)
+                self.store.cancel_open_standby_offers(ch.id, reason="stopped", now=ts)
                 cur = self.store.current_segment(ch.id)
                 if cur is not None:
                     self.store.finish_segment(cur["id"], SegmentStatus.SKIPPED, ts)

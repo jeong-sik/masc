@@ -296,6 +296,9 @@ class RadioStore:
             pass
         self.db.executescript(SCHEMA)
         with self.transaction():
+            columns = {row["name"] for row in self.db.execute("PRAGMA table_info(panel_asks)")}
+            if "callout_guest" not in columns:
+                self.db.execute("ALTER TABLE panel_asks ADD COLUMN callout_guest TEXT")
             self.db.execute(
                 "INSERT OR IGNORE INTO meta(key, value) VALUES('mode', ?)",
                 (PlaybackMode.LIVE.value,),

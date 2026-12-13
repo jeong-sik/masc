@@ -1554,8 +1554,13 @@ class RadioWorker:
             case "radio_cue":
                 ch_id = slug(require_str(args["channel"], "channel", max_len=64), "channel")
                 now = float(self.air.clock())
-                self.air._check_host_authority(st, st.channel(ch_id), actor, now)
+                ch = st.channel(ch_id)
+                self.air._check_host_authority(st, ch, actor, now)
                 cue = self.hub.stage.cue(actor or "operator", args, vault=self.hub.vault, mark_effect=mark_effect)
+                if not cue["duplicate"]:
+                    _, slot_start, _ = ch.current_show(now, st.tz())
+                    self.air.record_host_response(ch_id, actor, now, slot_start=slot_start)
+                    self.air.stage_started(ch_id, now)
                 self.air.notify_change(ch_id, "stage_cue")
                 return {"cue": cue}
 
@@ -1754,21 +1759,15 @@ async def _deliver_one_signal(
         raise
     except Exception as exc:
         LOG.warning("Patchbay signal %s delivery error (%s)", sig["id"][:12], type(exc).__name__)
-        try:
-            store.fail_signal(sig["id"], time.time())
-        except Exception as db_exc:
-            LOG.warning("Patchbay signal %s fail_signal DB error (%s)", sig["id"][:12], type(db_exc).__name__)
+        store.fail_signal(sig["id"], time.time())
         return
 
-    try:
-        if receipt:
-            store.mark_signal_delivered(sig["id"], receipt, time.time())
-        elif terminal:
-            store.fail_signal(sig["id"], time.time(), terminal="rejected_or_unconfigured")
-        else:
-            store.fail_signal(sig["id"], time.time())
-    except Exception as db_exc:
-        LOG.warning("Patchbay signal %s state update error (%s)", sig["id"][:12], type(db_exc).__name__)
+    if receipt:
+        store.mark_signal_delivered(sig["id"], receipt, time.time())
+    elif terminal:
+        store.fail_signal(sig["id"], time.time(), terminal="rejected_or_unconfigured")
+    else:
+        store.fail_signal(sig["id"], time.time())
 
 
 async def pump_signals_once(
@@ -1801,7 +1800,11 @@ async def pump_signals_once(
         async with sem:
             await _deliver_one_signal(store, workspace, port, installation, item)
 
-    await asyncio.gather(*(_run_one(item) for item in first_per_binding.values()), return_exceptions=True)
+    results = await asyncio.gather(*(_run_one(item) for item in first_per_binding.values()), return_exceptions=True)
+    # Finish the other bindings before retrying a wave whose state was not recorded.
+    for result in results:
+        if isinstance(result, BaseException):
+            raise result
     return len(first_per_binding)
 
 
@@ -1821,6 +1824,8 @@ async def signal_loop(store: RadioStore, workspace: Path | None, port: int | Non
                 raise
             except Exception as exc:
                 LOG.warning("Patchbay signal loop error (%s)", type(exc).__name__)
+                await asyncio.sleep(SIGNAL_POLL_SECONDS)
+                continue
             try:
                 await asyncio.wait_for(wake_event.wait(), timeout=SIGNAL_POLL_SECONDS)
             except TimeoutError:

@@ -287,6 +287,8 @@ let test_the_search_rows () =
   let left = read place ~current:(memory state) in
   (match left.absorbed with
    | [ absorbed ] ->
+     let old = Left.absorbed_to_json { absorbed with left = { absorbed.left with at = 1e18 } } in
+     check bool "old absorption date unavailable" true (member "absorbed_at" old = `Null);
      let row = Left.absorbed_to_json absorbed in
      check string "store" "absorbed_memory" (Yojson.Safe.Util.to_string (member "store" row));
      check string "how" "superseded" (Yojson.Safe.Util.to_string (member "how" row));
@@ -299,6 +301,8 @@ let test_the_search_rows () =
    | _ -> fail "expected one absorbed fact");
   match left.dropped with
   | [ retracted; lost ] ->
+    let old = Left.dropped_to_json { retracted with left = { retracted.left with at = 1e18 } } in
+    check bool "old removal date unavailable" true (member "removed_at" old = `Null);
     let retracted = Left.dropped_to_json retracted in
     check string "store" "dropped_memory" (Yojson.Safe.Util.to_string (member "store" retracted));
     check bool "not current" false (Yojson.Safe.Util.to_bool (member "current" retracted));

@@ -55,7 +55,8 @@
       something the Keeper saw. Thinking is left out. A request failure
       shows only that it is there: it is the server's result, not speech.
 
-    Times are ISO 8601 UTC to the second.
+    Times are ISO 8601 UTC to the second. A historical observation or
+    unit outside the RFC 3339 range has a null time.
 
     {b The id.} [front] is half the SHA-256 of the question side (prompt,
     the answer schema of the question's kind, output reserve, thinking) and

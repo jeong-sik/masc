@@ -2499,6 +2499,65 @@ let test_short_acronym_search_does_not_select_word_interiors () =
     ["current"; "history"; "all"]
 ;;
 
+let test_legacy_memory_time () =
+  with_temp_dir @@ fun base_path ->
+  let module Types = Masc.Keeper_memory_os_types in
+  let module Version = Masc.Keeper_memory_os_fact_version in
+  let config = Masc.Workspace.default_config base_path in
+  let meta = make_meta "legacy-clock" in
+  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  let held = { (fact "amber deployment") with first_seen = 1e18; last_seen = 2e18 } in
+  replace_current_facts ~keepers_dir ~keeper_id:meta.name [ held ];
+  let before = Current.path_for_keepers_dir ~keepers_dir ~keeper_id:meta.name |> Fs_compat.load_file in
+  let search =
+    Runtime.keeper_memory_search_json ~config ~meta ~ctx_work:(empty_ctx ())
+      ~args:(`Assoc ["query", `String "amber"; "source", `String "current"])
+    |> Yojson.Safe.from_string
+  in
+  let matched = json_field "matches" search |> Yojson.Safe.Util.to_list |> List.hd in
+  let version fact = Option.get (Runtime.ordinary_fact_version fact) in
+  Alcotest.(check string) "claim available" held.claim (string_field "text" matched);
+  Alcotest.(check string) "same id" (Types.memory_id held) (string_field "memory_id" matched);
+  Alcotest.(check string) "same version" (version held) (string_field "fact_version" matched);
+  let selection = Types.fact_to_tool_json held in
+  List.iter (fun name ->
+    Alcotest.(check bool) "search preserves unavailable date" true (json_field name matched = `Null);
+    Alcotest.(check bool) "selection agrees" true (json_field name selection = `Null))
+    ["first_seen"; "last_seen"];
+  let later = { held with last_seen = Float.succ held.last_seen } in
+  Alcotest.(check bool) "versions retain numeric time even for two absent displays" false
+    (String.equal (version held) (version later));
+  let module Render = Masc.Keeper_memory_os_render in
+  let line = Render.render_fact held in
+  Alcotest.(check int) "budget includes the actual historical row" (String.length line)
+    (Render.facts_payload_bytes ~ordinary_facts:[held] ~source_lines:[]);
+  Alcotest.(check string) "observation did not repair persisted times" before
+    (Current.path_for_keepers_dir ~keepers_dir ~keeper_id:meta.name |> Fs_compat.load_file);
+  (* Some old gmtime implementations can print a five-digit year.
+     Keep previously issued versions without exposing that invalid date. *)
+  let compatible first_seen last_seen =
+    let fact = { held with first_seen; last_seen } in
+    let fields = Version.fields ~claim:fact.claim ~category:(Types.category_to_string fact.category)
+        ~basis:fact.basis ~first_seen ~memory_id:(Types.memory_id fact)
+        ~origin:fact.origin.kind ~last_seen in
+    let prior =
+      List.map (function
+        | ("first_seen" as key), _ -> key, `String (Masc_domain.iso8601_of_unix_seconds first_seen)
+        | ("last_seen" as key), _ -> key, `String (Masc_domain.iso8601_of_unix_seconds last_seen)
+        | pair -> pair) fields
+    in
+    Alcotest.(check string) "old identity still resolves"
+      (Version.of_fields ~first_seen ~last_seen prior) (version fact);
+    fields
+  in
+  let past = compatible (-0.5) 100.875 in
+  Alcotest.(check bool) "valid displayed seconds unchanged" true
+    (List.assoc "first_seen" past = `String (Masc_domain.iso8601_of_unix_seconds (-0.5)));
+  let extended = compatible 201.5 253402300800. in
+  Alcotest.(check bool) "no unsupported year in a UTC field" true
+    (List.assoc "last_seen" extended = `Null)
+;;
+
 let test_search_keeps_exact_matches_in_store_order () =
   with_temp_dir
   @@ fun base_path ->
@@ -5175,6 +5234,7 @@ let () =
         ; tool_case "one unavailable left rank keeps all partial" `Quick test_only_dropped_ranking_failure_keeps_all_partial
         ; tool_case "short acronym search keeps Korean suffixes and excludes word interiors" `Quick
             test_short_acronym_search_does_not_select_word_interiors
+        ; tool_case "search preserves old timestamps and identity" `Quick test_legacy_memory_time
         ; tool_case
             "search keeps exact matches in store order"
             `Quick

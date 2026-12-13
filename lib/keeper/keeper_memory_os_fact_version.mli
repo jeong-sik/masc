@@ -13,7 +13,9 @@ val fields
   -> (string * Yojson.Safe.t) list
 
 val of_fields : first_seen:float -> last_seen:float -> (string * Yojson.Safe.t) list -> string
-(** Includes the exact stored times in addition to the display projection. *)
+(** Includes the exact stored times in addition to the display projection.
+    An old extended year, if printable, is retained only in the version
+    preimage so previously recorded references still resolve. *)
 
 val of_fact : Keeper_memory_os_types.fact -> string option
 (** [None] denotes a fact outside ordinary Memory. *)

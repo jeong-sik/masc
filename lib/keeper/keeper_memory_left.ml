@@ -127,7 +127,7 @@ let fact_fields (left : Librarian_archive.left) =
 ;;
 
 let left_at (left : Librarian_archive.left) =
-  `String (Masc_domain.iso8601_of_unix_seconds left.at)
+  Keeper_memory_time.json left.at
 ;;
 
 let absorbed_to_json ({ left; how; into; into_current } : absorbed) =

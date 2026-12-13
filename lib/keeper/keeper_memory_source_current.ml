@@ -135,20 +135,14 @@ let valid_source_path value =
 
 let valid_sha256 value = Option.is_some (Keeper_memory_file.digest_of_wire value)
 
-let finite_nonnegative value = Float.is_finite value && value >= 0.0
-
-(* Rendered lines, tool receipts, and TUI invalidation timestamps all format
-   UTC dates. A finite Unix timestamp can still overflow gmtime. *)
-let valid_timestamp value =
-  finite_nonnegative value && Result.is_ok (Time_codec.rfc3339_of_unix_checked value)
-;;
+let valid_timestamp = Keeper_memory_time.valid
 
 let sha256 content = Keeper_memory_file.(digest_to_wire (digest content))
 
 let render_fact ?(verified = true) fact =
   Printf.sprintf
     "- [category=fact recorded=%s source=file:%S source_sha256=%s%s] %s"
-    (Masc_domain.iso8601_of_unix_seconds fact.first_seen)
+    (Keeper_memory_time.label fact.first_seen)
     fact.source.path
     fact.source.sha256
     (if verified then "" else " unverified=source_unreadable_this_turn")

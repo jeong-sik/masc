@@ -97,7 +97,7 @@ let succeeded = "succeeded"
 let failed = "failed"
 let tagged kind fields = `Assoc ((f_kind, `String kind) :: fields)
 let text_or_null value = Option.fold ~none:`Null ~some:(fun text -> `String text) value
-let time seconds = `String (Masc_domain.iso8601_of_unix_seconds seconds)
+let time = Keeper_memory_time.json
 let memory_name index = "m" ^ Int.to_string (index + 1)
 let unit_name index = "u" ^ Int.to_string (index + 1)
 

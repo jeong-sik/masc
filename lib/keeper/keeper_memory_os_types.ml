@@ -843,10 +843,7 @@ let fact_json ~timestamp_to_json (f : fact) =
 
 let fact_to_json = fact_json ~timestamp_to_json:(fun seconds -> `Float seconds)
 
-let fact_to_tool_json =
-  fact_json ~timestamp_to_json:(fun seconds ->
-    `String (Masc_domain.iso8601_of_unix_seconds seconds))
-;;
+let fact_to_tool_json = fact_json ~timestamp_to_json:Keeper_memory_time.json
 
 (* Strict decoder for the closed canonical fact shape. *)
 let current_fact fields =

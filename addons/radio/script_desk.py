@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
 import json
@@ -430,10 +431,13 @@ class ScriptDesk:
         request = self.store.get_listener_request(request_id)
         return bool(request and request["status"] == RequestStatus.PENDING)
 
-    def start_next(self, channel: str, now: float) -> dict | None:
+    def start_next(self, channel: str, now: float, *, can_start: Callable[[dict], bool]) -> dict | None:
         """Recheck persisted introductions at the actual handoff, also after a restart."""
         with self.store.transaction():
             while (seg := self.store.next_queued(channel)) is not None:
+                if not can_start(seg):
+                    self.store.finish_segment(seg["id"], SegmentStatus.CANCELLED, now)
+                    continue
                 row = self.db.execute(
                     """SELECT s.*, v.copy_json FROM radio_scripts s JOIN radio_script_versions v USING(script_id,revision)
                        WHERE s.voice_segment_id=? OR s.track_segment_id=?""", (seg["id"], seg["id"]),

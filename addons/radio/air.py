@@ -811,26 +811,25 @@ class AirEngine:
         show, slot_start, slot_end = ch.current_show(now, tz)
         stage_active = self.stage_active_fn is not None and self.stage_active_fn(ch.id, now)
         if cur is None and self.store.mode() == PlaybackMode.LIVE:
-            nxt = self.store.next_queued(ch.id)
-            # A live cue or a slot boundary can supersede an idle notice
-            # between admission and playout. Keep presenter cues in order.
-            idle_notice = False
-            while (nxt and nxt["kind"] == SegmentKind.SPOT and nxt["speaker"] == "station"
-                   and self.store.segment_role(nxt["id"]) != "newsroom"):
-                fits = not ch.shows or (
-                    show is not None and slot_start <= nxt["created_at"] and now + nxt["duration"] <= slot_end
-                )
-                if not stage_active and fits:
-                    idle_notice = True
-                    break
-                self.store.finish_segment(nxt["id"], SegmentStatus.CANCELLED, now)
-                nxt = self.store.next_queued(ch.id)
-            if nxt is not None:
-                started = self.scripts.start_next(ch.id, now)
+            if self.store.next_queued(ch.id) is not None:
+                def idle_notice(seg: dict) -> bool:
+                    return (seg["kind"] == SegmentKind.SPOT and seg["speaker"] == "station"
+                            and self.store.segment_role(seg["id"]) != "newsroom")
+
+                def can_start(seg: dict) -> bool:
+                    # Script review may retire an entire pair before picking the next cue.
+                    if not idle_notice(seg):
+                        return True
+                    fits = not ch.shows or (
+                        show is not None and slot_start <= seg["created_at"] and now + seg["duration"] <= slot_end
+                    )
+                    return not stage_active and fits
+
+                started = self.scripts.start_next(ch.id, now, can_start=can_start)
                 if started is not None:
                     self._idle_since.pop(ch.id, None)
                     self._last_idle_key.pop(ch.id, None)
-                    buffer.on_start(started, idle_notice=idle_notice)
+                    buffer.on_start(started, idle_notice=idle_notice(started))
                     self.notify_change(ch.id, "segment_start")
                     if ch.id == self.local_channel:
                         local_action = ("play", started)

@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_radio_addon import FakeVoice, MULTI_CHANNEL_TOML, _kst_ts
 from test_radio_web import _load_script
 from air import AirEngine
-from models import LiveConfig, PlaybackMode, RequestStatus, SignalKind, TrackSource
+from models import LiveConfig, PlaybackMode, RequestStatus, SegmentKind, SignalKind, TrackSource
 from patchbay_signal import event_id
 from search import TrackSearcher
 from store import RadioStore
@@ -289,6 +289,25 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         await self.air.tick()
         self.assertEqual(self.store.get_segment(approved["voice_segment_id"])["status"], "finished")
         self.assertEqual(self.store.get_segment(approved["track_segment_id"])["status"], "cancelled")
+
+    async def test_changed_recording_cannot_bypass_the_live_stage_notice_check(self):
+        ref = await self.draft()
+        approved = await self.review(EDITOR, **ref, decision="approve")
+        # A persisted queue can still contain a station notice after the pair.
+        filename, duration = await self.voice.synthesize("station", "Stay tuned.")
+        notice = self.store.enqueue_segment(
+            channel="main", kind=SegmentKind.SPOT, speaker="station", title="Notice",
+            text="Stay tuned.", duration=duration, audio_file=filename, now=self.now,
+        )
+        self.store.upsert_track(track_id=self.track["id"], source=TrackSource.YOUTUBE,
+                                artist="바뀜", title="다른 곡", seconds=181)
+        self.air.stage_active_fn = lambda channel, now: channel == "main"
+        self.now = self.store.current_segment()["ends_at"]
+        await self.air.tick()
+        self.assertEqual(self.store.get_segment(approved["track_segment_id"])["status"], "cancelled")
+        self.assertEqual(self.store.get_segment(notice["id"])["status"], "cancelled")
+        self.assertIsNone(self.store.get_segment(notice["id"])["started_at"])
+        self.assertIsNone(self.store.current_segment())
 
     async def test_rehearsal_during_synthesis_does_not_acknowledge_approval(self):
         ref = await self.draft()

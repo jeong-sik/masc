@@ -40,7 +40,7 @@ type fake = {
   principals : Lane_addon_call_context.principal list ref;
   export_arguments : Yojson.Safe.t list ref;
   controller : string option ref;
-  admissions : Machine_controller_contract.admission option list ref;
+  admissions : Lane_addon_call_context.admission option list ref;
   call_hold : unit Eio.Promise.t option ref;
   start_gate : unit Eio.Promise.t * unit Eio.Promise.u;
   teardown_gate : unit Eio.Promise.t * unit Eio.Promise.u;
@@ -2479,9 +2479,10 @@ let test_machine_export_host_admission () = with_fixture (fun env _sw config dir
       (Result.is_ok (call ~principal "masc_dos_step" (`Assoc [])));
     check bool "host supplies verified departure of missing credential" true
       (match !(state.admissions) with
-       | [Some {Machine_controller_contract.observed_holder=Some "revoked-player";
-                release=Some No_credential; handoff_target=None}] -> true
-       | _ -> false);
+       | [Some (Lane_addon_call_context.Controller {observed_holder=Some "revoked-player";
+                release=Some No_credential; handoff_target=None})] -> true
+       | [Some (Lane_addon_call_context.Controller _ | Webhook_recipient _)]
+       | [None] | [] | _ :: _ :: _ -> false);
     detach config id; await_phase clock config id "detached"))
 
 let test_machine_notices_keep_effect_order () =

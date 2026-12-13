@@ -1,6 +1,20 @@
 type principal = Keeper of string | Authenticated_agent of string | Host_actor of string | Operator | Anonymous
+type admission =
+  | Controller of Machine_controller_contract.admission
+  | Webhook_recipient of string
+
 type t = { tool : string; arguments : Yojson.Safe.t; principal : principal;
-  controller : Machine_controller_contract.admission option }
+  controller : Machine_controller_contract.admission option;
+  webhook_event_id : string option }
+let webhook_input_schema = function
+  | `Assoc fields ->
+      let marker = "x-io.github.jeong-sik/masc.webhook-recipient" in
+      (match List.filter (fun (key, _) -> String.equal key marker) fields with
+       | [] -> Ok None
+       | [_, `Bool true] -> Ok (Some (`Assoc (List.remove_assoc marker fields)))
+       | _ :: _ -> Error "invalid or duplicate webhook recipient marker")
+  | _ -> Ok None
+
 let tool_name = "lane_call"
 let principal_to_json = function
   | Keeper name -> `Assoc ["kind", `String "keeper"; "name", `String name]
@@ -8,10 +22,15 @@ let principal_to_json = function
   | Host_actor name -> `Assoc ["kind", `String "host_actor"; "name", `String name]
   | Operator -> `Assoc ["kind", `String "operator"]
   | Anonymous -> `Assoc ["kind", `String "anonymous"]
-let to_json_with_controller ~controller ~tool ~arguments ~principal =
+let to_json_with_admission ~admission ~tool ~arguments ~principal =
+  let private_fields = match admission with
+    | None -> []
+    | Some (Controller value) -> ["controller", Machine_controller_contract.admission_to_json value]
+    | Some (Webhook_recipient event_id) -> ["webhook_event_id", `String event_id] in
   `Assoc (["tool", `String tool; "arguments", arguments; "caller", principal_to_json principal]
-    @ (match controller with None -> [] | Some admission ->
-      ["controller", Machine_controller_contract.admission_to_json admission]))
+    @ private_fields)
+let to_json_with_controller ~controller =
+  to_json_with_admission ~admission:(Option.map (fun c -> Controller c) controller)
 let to_json = to_json_with_controller ~controller:None
 let object_fields expected = function
   | `Assoc fields when List.sort String.compare (List.map fst fields)
@@ -20,7 +39,7 @@ let object_fields expected = function
 open Result.Syntax
 let of_json json =
   let expected = ["tool";"arguments";"caller"] @ (match json with
-    | `Assoc fields -> List.filter (fun key -> List.mem_assoc key fields) ["controller"]
+    | `Assoc fields -> List.filter (fun key -> List.mem_assoc key fields) ["controller"; "webhook_event_id"]
     | _ -> []) in
   let* fields = object_fields expected json in
   let* controller = match List.assoc_opt "controller" fields with
@@ -42,7 +61,15 @@ let of_json json =
         | `String "agent", `String name when name <> "" && String.equal name (String.trim name) -> Ok (Authenticated_agent name)
         | `String "host_actor", `String name when name <> "" && String.equal name (String.trim name) -> Ok (Host_actor name)
         | _ -> Error "invalid Lane call principal" in
-  Ok {tool;arguments;principal;controller}
+  let* webhook_event_id = match List.assoc_opt "webhook_event_id" fields with
+    | None -> Ok None
+    | Some (`String id) when id <> "" && Option.is_none controller ->
+        (match principal with
+         | Keeper _ -> Ok (Some id)
+         | Authenticated_agent _ | Host_actor _ | Operator | Anonymous ->
+             Error "a webhook delivery requires a Keeper")
+    | Some _ -> Error "invalid webhook delivery admission" in
+  Ok {tool;arguments;principal;controller;webhook_event_id}
 
 let input_schema = `Assoc [
   "type", `String "object"; "additionalProperties", `Bool false;
@@ -51,6 +78,7 @@ let input_schema = `Assoc [
     "tool", `Assoc ["type", `String "string"];
     "arguments", `Assoc ["type", `String "object"];
     "caller", `Assoc ["type", `String "object"];
+    "webhook_event_id", `Assoc ["type", `String "string"];
     "controller", Machine_controller_contract.admission_schema]]
 
 let actor_label = function
@@ -126,5 +154,5 @@ type mediation =
   release_controller:(holder:string -> reason:Machine_controller_contract.holder_departure ->
     (Mcp_protocol.Mcp_types.tool_result, invocation_error) result) ->
   snapshot:(unit -> (string option, string) result) ->
-  invoke:(Machine_controller_contract.admission option -> (Mcp_protocol.Mcp_types.tool_result, invocation_error) result) ->
+  invoke:(admission option -> (Mcp_protocol.Mcp_types.tool_result, invocation_error) result) ->
   (Mcp_protocol.Mcp_types.tool_result, invocation_error) result

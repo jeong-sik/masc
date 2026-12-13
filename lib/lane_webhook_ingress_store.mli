@@ -38,6 +38,13 @@ val grant_keeper : config:Workspace.config -> keeper:string -> expected_principa
     recorded in the routing decision. Other source kinds have no webhook grant. *)
 val authorized_body : config:Workspace.config -> operator:bool -> can_read_keeper:(string -> bool) ->
   event_id:string -> ((row * string) option,string) result
+val recipient_admission :
+  config:Workspace.config -> principal:Lane_addon_call_context.principal ->
+  input_schema:Yojson.Safe.t -> arguments:Yojson.Safe.t ->
+  (Lane_addon_call_context.admission option, Lane_addon_call_context.host_refusal) result
+(** Only an opted-in export with a supplied event ID requests a check.
+    Validate the concrete Keeper recipient of the retained installation
+    event using its current principal. Never send signed bytes to a worker. *)
 val evidence_json : decode:decode_payload -> row -> string -> (Yojson.Safe.t,string) result
 val owned_body : config:Workspace.config -> access:Lane_addon_sources.access -> event_id:string ->
   ((row * string) option,string) result

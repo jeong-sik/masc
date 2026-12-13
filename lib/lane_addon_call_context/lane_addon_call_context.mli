@@ -5,9 +5,21 @@ type principal = Keeper of string | Authenticated_agent of string | Host_actor o
 (** [Host_actor] is identity admitted by a host HTTP authorization boundary,
     including explicitly allowed token-less local attribution. It conveys no
     Keeper-private installation access. *)
+type admission =
+  | Controller of Machine_controller_contract.admission
+  | Webhook_recipient of string
+
 type t = private { tool : string; arguments : Yojson.Safe.t; principal : principal;
-  controller : Machine_controller_contract.admission option }
+  controller : Machine_controller_contract.admission option;
+  webhook_event_id : string option }
+val webhook_input_schema : Yojson.Safe.t -> (Yojson.Safe.t option, string) result
+(** [Some schema] is the input contract without the single root recipient
+    marker. An absent marker gives [None]. Malformed markers are refused. *)
 val tool_name : string
+val to_json_with_admission : admission:admission option ->
+  tool:string -> arguments:Yojson.Safe.t -> principal:principal -> Yojson.Safe.t
+(** [Webhook_recipient event_id] is the host's attestation of delivery to this
+    Keeper. A tool argument with the same spelling has no such authority. *)
 val to_json_with_controller : controller:Machine_controller_contract.admission option ->
   tool:string -> arguments:Yojson.Safe.t -> principal:principal -> Yojson.Safe.t
 val to_json : tool:string -> arguments:Yojson.Safe.t -> principal:principal -> Yojson.Safe.t
@@ -64,5 +76,5 @@ type mediation =
   release_controller:(holder:string -> reason:Machine_controller_contract.holder_departure ->
     (Mcp_protocol.Mcp_types.tool_result, invocation_error) result) ->
   snapshot:(unit -> (string option, string) result) ->
-  invoke:(Machine_controller_contract.admission option -> (Mcp_protocol.Mcp_types.tool_result, invocation_error) result) ->
+  invoke:(admission option -> (Mcp_protocol.Mcp_types.tool_result, invocation_error) result) ->
   (Mcp_protocol.Mcp_types.tool_result, invocation_error) result

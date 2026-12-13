@@ -2,6 +2,7 @@
 
 import json
 import re
+import unicodedata
 
 from exchange import current_call, packet, publish, publishing_committed_change, response_path, token
 from radio_plan import canonical, exact, plain
@@ -64,8 +65,16 @@ def presentation(call, value):
     if value["kind"] != PLAY:
         return value["story"], None
     song = next(row for row in call["context"]["songs"] if row["id"] == value["track"])
-    label = f'{song["artist"]}의 {song["title"]}'
-    line = value["story"].replace("{song}", label) + " " + value["listen_for"]
+    credit = f'{song["artist"]}의'
+    before, _, after = value["story"].partition("{song}")
+    # A DJ may already have said “Bon Iver의 {song}”. Complete only
+    # the placeholder, leaving the submitted story and later mentions intact.
+    prior, found, tail = before.rstrip().rpartition(credit)
+    credited = found and not tail and (
+        not prior or prior[-1].isspace() or unicodedata.category(prior[-1]) in ("Ps", "Pi")
+        or prior[-1] in ('"', "'") and not prior[-2:-1].isalnum())
+    label = " " + song["title"] if credited else f'{credit} {song["title"]}'
+    line = before + label + after + " " + value["listen_for"]
     return spoken(line, 370 + 175 + len(label)), song
 
 

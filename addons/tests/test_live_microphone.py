@@ -285,6 +285,38 @@ class LiveTests(unittest.TestCase):
         self.assertFalse(response_path(self.folder, key).exists())
         self.assertFalse(self.invoke(ACTOR, "desk")["structuredContent"]["bookings"])
 
+    def test_song_credits_complete_the_djs_words_without_repeating_the_artist(self):
+        for artist in ("Bon Iver", "브로콜리너마저", "Kassia", "A.B"):
+            with self.subTest(artist=artist):
+                self.request["context"]["songs"][0]["artist"] = artist
+                line = f"피아노로 시작하는 곡입니다. {artist}의  {{song}} 함께 들어요."
+                form = dict(self.story, story=line)
+                words, song = as_heard(self.request, form)
+                self.assertEqual(words, f"피아노로 시작하는 곡입니다. {artist}의 엔딩 함께 들어요. "
+                                        + form["listen_for"])
+                self.assertEqual(song["artist"], artist)
+                self.assertEqual(form["story"], line)
+
+    def test_quoted_and_parenthesized_song_credits_are_still_one_credit(self):
+        for opening, closing in (("“", "”"), ("(", ")"), ("「", "」"), ("'", "'"), ('"', '"')):
+            with self.subTest(opener=opening):
+                text = f"말씀드린 {opening}봄의 {{song}}{closing} 함께 들어보세요."
+                words, _ = as_heard(self.request, dict(self.story, story=text))
+                self.assertEqual(words, text.replace("{song}", "엔딩") + " " + self.story["listen_for"])
+
+    def test_an_apostrophe_in_another_artist_name_is_not_an_opening_quote(self):
+        self.request["context"]["songs"][0]["artist"] = "Angelo"
+        line = "먼저 D'Angelo의 {song} 해석과 비교해 볼까요?"
+        words, _ = as_heard(self.request, dict(self.story, story=line))
+        self.assertEqual(words, line.replace("{song}", "Angelo의 엔딩") + " " + self.story["listen_for"])
+
+    def test_only_an_adjacent_full_artist_credit_changes_the_placeholder(self):
+        for before in ("새봄의 ", "봄의 목소리가 좋죠. ", "봄과 ", ""):
+            with self.subTest(before=before):
+                line = before + "{song} 첫 소절을 함께 들어볼까요?"
+                words, _ = as_heard(self.request, dict(self.story, story=line))
+                self.assertEqual(words, line.replace("{song}", "봄의 엔딩") + " " + self.story["listen_for"])
+
     def test_validate_spoken_words_after_song_substitution(self):
         self.open()
         story = dict(self.story, story="가" * 360 + " {song}", listen_for="나" * 175)

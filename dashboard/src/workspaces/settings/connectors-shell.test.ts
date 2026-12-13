@@ -181,9 +181,10 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
       path: ROUTE.settingsConnectors,
       workspace: 'settings',
       subroute: 'connectors',
-      query: { section: 'connectors', connector: 'slack' },
+      query: { connector: 'slack' },
       access: 'member',
     })
+    expect(resolveRoute('#/settings?section=connectors&connector=slack').query).not.toHaveProperty('section')
     expect(resolveRoute('/settings').access).toBe('admin')
     expect(resolveRoute('/settings/storage').access).toBe('admin')
 
@@ -619,14 +620,18 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     })
   })
 
-  it('re-fetches useConnectorNameDirectory automatically when refreshNonce or directoryRevision advances', async () => {
+  it('re-fetches useConnectorNameDirectory automatically while preserving existing mappings during loading and transient errors', async () => {
     authSession.value = makeSignedInSession({ role: 'worker' })
     let callCount = 0
+    let resolveThird!: (res: Response) => void
 
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = new URL(String(input), 'http://localhost')
       if (url.pathname === '/api/v1/gate/connector/names') {
         callCount += 1
+        if (callCount === 3) {
+          return new Promise<Response>((resolve) => { resolveThird = resolve })
+        }
         return jsonResponse({
           connector_id: 'discord',
           kind: 'channel',
@@ -635,7 +640,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
           has_more: false,
           mappings: callCount === 1
             ? []
-            : [{ id: '1001', name: callCount === 2 ? 'dev-masc' : 'ops-alerts' }],
+            : [{ id: '1001', name: 'dev-masc' }],
         })
       }
       return jsonResponse({}, 404)
@@ -643,7 +648,10 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
 
     function Harness({ nonce, rev }: { readonly nonce: number; readonly rev: string }) {
       const dir = useConnectorNameDirectory('discord', 'channel', true, nonce, rev)
-      return html`<span data-testid="dir-list">${dir.mappings.map((m) => m.name).join(',')}</span>`
+      return html`
+        <span data-testid="dir-status">${dir.status}</span>
+        <span data-testid="dir-list">${dir.mappings.map((m) => m.name).join(',')}</span>
+      `
     }
 
     const view = render(html`<${Harness} nonce=${0} rev="not_started:0" />`)
@@ -654,9 +662,90 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     view.rerender(html`<${Harness} nonce=${0} rev="complete:2" />`)
     await waitFor(() => expect(view.getByTestId('dir-list').textContent).toBe('dev-masc'))
 
-    // Manual refresh bumps refreshNonce -> automatic re-fetch
+    // Background refresh keeps existing mappings visible while loading AND if the request fails.
     view.rerender(html`<${Harness} nonce=${1} rev="complete:2" />`)
-    await waitFor(() => expect(view.getByTestId('dir-list').textContent).toBe('ops-alerts'))
+    await waitFor(() => expect(callCount).toBe(3))
+    expect(view.getByTestId('dir-status').textContent).toBe('loading')
+    expect(view.getByTestId('dir-list').textContent).toBe('dev-masc')
+
+    await act(async () => {
+      resolveThird(jsonResponse({ error: 'transient gateway error' }, 503))
+    })
+    await waitFor(() => expect(view.getByTestId('dir-status').textContent).toBe('error'))
+    expect(view.getByTestId('dir-list').textContent).toBe('dev-masc')
+  })
+
+  it('renders accurate tile summaries for Slack Connected_unavailable, Telegram disconnected, and iMessage unreadable/stale/disconnected', async () => {
+    authSession.value = makeSignedInSession({ role: 'worker' })
+    resetRouterForTests('/settings/connectors')
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url === '/api/v1/gate/connectors') {
+        return jsonResponse({
+          connectors: [
+            {
+              connector_id: 'slack',
+              display_name: 'Slack',
+              channel: 'slack',
+              status: 'offline',
+              connected: true,
+              error: '',
+              binding_store_read_ok: true,
+              configured_bindings: [],
+              gateway_state: 'connected',
+              bot_token_present: true,
+              app_token_present: true,
+              trigger_policy: 'mention_or_thread',
+              last_ready_at: '',
+            },
+            {
+              connector_id: 'telegram',
+              display_name: 'Telegram',
+              channel: 'telegram',
+              status: 'disconnected',
+              connected: false,
+              error: '',
+              binding_store_read_ok: true,
+              configured_bindings: [],
+            },
+            {
+              connector_id: 'imessage',
+              display_name: 'iMessage',
+              channel: 'imessage',
+              status: 'stale',
+              connected: true,
+              error: '',
+              binding_store_read_ok: true,
+              configured_bindings: [],
+            },
+          ],
+        })
+      }
+      if (url.startsWith('/api/v1/gate/connector/status')) {
+        return jsonResponse({ channel: 'slack', recent_audit: [] })
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+
+    const view = render(
+      html`<${SettingsWorkspace} subroute="connectors" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+    )
+
+    await waitFor(() => {
+      expect(view.getByTestId('connector-detail-slack')).toBeTruthy()
+    })
+    const tablist = within(view.getByRole('tablist', { name: '메신저 선택' }))
+    const slackTab = tablist.getByRole('tab', { name: /Slack/ })
+    const telegramTab = tablist.getByRole('tab', { name: /Telegram/ })
+    const imessageTab = tablist.getByRole('tab', { name: /iMessage/ })
+
+    expect(slackTab.querySelector('.conn-dot.warn')).not.toBeNull()
+    expect(slackTab.textContent).toContain('연결 확인 필요')
+    expect(telegramTab.querySelector('.conn-dot.warn')).not.toBeNull()
+    expect(telegramTab.textContent).toContain('끊김')
+    expect(imessageTab.querySelector('.conn-dot.warn')).not.toBeNull()
+    expect(imessageTab.textContent).toContain('응답 지연')
   })
 
   it('keys SimpleConnectorSection across switches, flags Connected_unavailable tiles as warn, and invalidates resourceCache on mutation', async () => {

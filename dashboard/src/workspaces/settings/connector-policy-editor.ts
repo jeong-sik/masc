@@ -130,13 +130,15 @@ export function ConnectorPolicyEditor({
   activeConnectorRef.current = connector
   const savingRef = useRef(false)
   const saveSeqRef = useRef(0)
+  // Tracks whether the admin has made an unsubmitted edit since the last server sync/save.
+  // Kept independent of render-time `isDirty` so incoming SSE updates to `currentPolicy`
+  // can synchronize a clean editor instead of flipping `isDirty` before the effect runs.
+  const hasLocalEditRef = useRef(false)
 
   const formattedDraft = formatTriggerPolicy(mode, userId)
   const isDirty = formattedDraft === null
     ? true
     : !knownCurrent || formattedDraft !== trimmedCurrent
-  const isDirtyRef = useRef(isDirty)
-  isDirtyRef.current = isDirty
 
   const lastSyncedRef = useRef<{
     readonly connector: 'slack' | 'discord'
@@ -164,6 +166,7 @@ export function ConnectorPolicyEditor({
     if (epochChanged || connectorChanged || lostAdmin) {
       saveSeqRef.current += 1
       savingRef.current = false
+      hasLocalEditRef.current = false
       const next = parseTriggerPolicy(currentPolicy)
       setMode(next.mode)
       setUserId(next.userId)
@@ -172,8 +175,8 @@ export function ConnectorPolicyEditor({
       return
     }
 
-    // Preserve unsaved admin edits if a background SSE update arrives for the same connector.
-    if (policyChanged && !isDirtyRef.current) {
+    // Sync clean editors to background SSE updates while preserving unsaved local admin edits.
+    if (policyChanged && !hasLocalEditRef.current) {
       const next = parseTriggerPolicy(currentPolicy)
       setMode(next.mode)
       setUserId(next.userId)
@@ -199,17 +202,19 @@ export function ConnectorPolicyEditor({
     setError(null)
     try {
       await setRuntimeParam(`${startConnector}.trigger_policy`, wireValue)
+      if (!isEpochCurrent(startEpoch)) return
+      // Notify parent to invalidate shared caches / reload even if the user switched connectors
+      // or closed the panel while the save was in flight.
+      onSaved()
       if (
         !mountedRef.current
-        || !isEpochCurrent(startEpoch)
         || activeConnectorRef.current !== startConnector
         || saveSeqRef.current !== reqSeq
       ) {
         return
       }
-      isDirtyRef.current = false
+      hasLocalEditRef.current = false
       pushShellToast(`${copy.displayName} 응답 설정을 저장하고 즉시 적용했습니다.`, 'success')
-      onSaved()
     } catch (cause) {
       if (
         !mountedRef.current
@@ -263,6 +268,9 @@ export function ConnectorPolicyEditor({
                 disabled=${!canAdmin || saving}
                 data-testid=${`policy-radio-${opt.mode}`}
                 onChange=${() => {
+                  const nextFormatted = formatTriggerPolicy(opt.mode, userId)
+                  hasLocalEditRef.current =
+                    nextFormatted === null || !knownCurrent || nextFormatted !== trimmedCurrent
                   setMode(opt.mode)
                   setError(null)
                 }}
@@ -286,7 +294,11 @@ export function ConnectorPolicyEditor({
                 value=${userId}
                 disabled=${!canAdmin || saving}
                 onChange=${(ev: SyntheticEvent) => {
-                  setUserId((ev.currentTarget as HTMLInputElement).value)
+                  const nextUserId = (ev.currentTarget as HTMLInputElement).value
+                  const nextFormatted = formatTriggerPolicy(mode, nextUserId)
+                  hasLocalEditRef.current =
+                    nextFormatted === null || !knownCurrent || nextFormatted !== trimmedCurrent
+                  setUserId(nextUserId)
                   setError(null)
                 }}
               />

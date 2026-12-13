@@ -85,18 +85,31 @@ function summarizeConnectorTile(
   if (row.connector_id === 'slack') {
     const keeperApps = row.gateway?.slackApps?.apps.filter((app) => app.kind === 'keeper') ?? []
     const connectedKeeperApps = keeperApps.filter((app) => app.phase === 'open' && app.connected)
+    const bindingsUnreadable =
+      row.bindings.kind === 'unreadable' || row.directMessages?.rows.kind === 'unreadable'
     const channelCount = row.bindings.kind === 'read' ? row.bindings.rows.length : 0
     const dmCount = row.directMessages?.rows.kind === 'read' ? row.directMessages.rows.rows.length : 0
     const sharedCount = channelCount + dmCount
-    const isConnected = row.connected || connectedKeeperApps.length > 0
+    const sharedHealthy = row.status === 'connected' && !bindingsUnreadable
+    const isConnected = sharedHealthy || connectedKeeperApps.length > 0
     const hasWarn = !isConnected
       && (keeperApps.length > 0
+        || row.connected
+        || bindingsUnreadable
+        || row.status === 'stale'
+        || row.status === 'disconnected'
         || Boolean(row.gateway?.bot_token_present)
         || Boolean(row.error.trim()))
     const tone: ConnectorDotTone = isConnected ? 'ok' : hasWarn ? 'warn' : 'idle'
 
     let meta: string
-    if (keeperApps.length > 0 && sharedCount > 0) {
+    if (!isConnected && bindingsUnreadable) {
+      meta = '연결 목록 확인 필요'
+    } else if (!isConnected && row.status === 'stale') {
+      meta = '응답 지연'
+    } else if (!isConnected && row.connected) {
+      meta = '연결 확인 필요'
+    } else if (keeperApps.length > 0 && sharedCount > 0) {
       meta = `전용 봇 ${keeperApps.length} · 공용 연결 ${sharedCount}`
     } else if (keeperApps.length > 0) {
       meta = `전용 봇 ${keeperApps.length}개`
@@ -164,26 +177,39 @@ function summarizeConnectorTile(
         : '연결됨 · 대화방 없음'
       : row.status === 'stale'
         ? '응답 지연'
-        : hasOperationalError || row.connected
-          ? '확인 필요'
-          : '봇 토큰 미설정'
+        : row.status === 'disconnected'
+          ? '끊김'
+          : row.connected
+            ? '응답 불가 · 확인 필요'
+            : hasOperationalError
+              ? '확인 필요'
+              : '봇 토큰 미설정'
     return { id, displayName, tone, meta, row }
   }
 
   if (row.connector_id === 'imessage') {
     const bindCount = row.bindings.kind === 'read' ? row.bindings.rows.length : 0
     const healthyConnected = row.status === 'connected'
-    const hasWarn = !healthyConnected && (row.connected || row.error.trim() !== '' || !row.binding_store_read_ok)
+    const hasWarn = !healthyConnected
+      && (row.connected
+        || row.status === 'stale'
+        || row.status === 'disconnected'
+        || row.error.trim() !== ''
+        || !row.binding_store_read_ok)
     const tone: ConnectorDotTone = healthyConnected ? 'ok' : hasWarn ? 'warn' : 'idle'
     const meta = healthyConnected
       ? bindCount > 0
         ? `연결됨 · 대화방 ${bindCount}개`
         : '연결됨'
-      : row.connected
-        ? '응답 불가 · 확인 필요'
-        : row.error.trim() !== ''
-          ? '권한·설정 확인 필요'
-          : 'macOS 전용 · 꺼짐'
+      : row.status === 'stale'
+        ? '응답 지연'
+        : row.status === 'disconnected'
+          ? '끊김'
+          : row.connected
+            ? '응답 불가 · 확인 필요'
+            : !row.binding_store_read_ok || row.error.trim() !== ''
+              ? '권한·설정 확인 필요'
+              : 'macOS 전용 · 꺼짐'
     return { id, displayName, tone, meta, row }
   }
 

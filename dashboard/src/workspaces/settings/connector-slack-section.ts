@@ -131,8 +131,17 @@ function slackConnectionSummary(
   keeperApps: readonly SlackAppRow[],
 ): { readonly label: string; readonly tone: PillTone } {
   const connectedDedicated = keeperApps.some((app) => app.phase === 'open' && app.connected)
-  if (connectedDedicated || row.connected || row.gateway?.gateway_state === 'connected') {
+  const bindingsUnreadable =
+    row.bindings.kind === 'unreadable' || row.directMessages?.rows.kind === 'unreadable'
+  const sharedHealthy = row.status === 'connected' && !bindingsUnreadable
+  if (connectedDedicated || sharedHealthy) {
     return { label: '연결됨', tone: 'ok' }
+  }
+  if (row.status === 'stale') {
+    return { label: '응답 지연', tone: 'warn' }
+  }
+  if (row.connected || row.gateway?.gateway_state === 'connected' || bindingsUnreadable) {
+    return { label: '확인 필요', tone: 'warn' }
   }
   const sharedConfigured = Boolean(
     row.gateway && (row.gateway.bot_token_present || row.gateway.app_token_present),
@@ -291,6 +300,7 @@ export function SlackConnectorSection({
   const epoch = sessionEpoch.value
   const mountedRef = useRef(true)
   const inFlightRef = useRef(false)
+  const mutationSeqRef = useRef(0)
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const lastEpochRef = useRef(epoch)
   const lastPreselectedRef = useRef(normalizedPreselected)
@@ -300,6 +310,8 @@ export function SlackConnectorSection({
     mountedRef.current = true
     return () => {
       mountedRef.current = false
+      mutationSeqRef.current += 1
+      inFlightRef.current = false
       if (copyTimerRef.current !== null) {
         clearTimeout(copyTimerRef.current)
         copyTimerRef.current = null
@@ -324,6 +336,7 @@ export function SlackConnectorSection({
     setAppToken('')
     setBotToken('')
     setUnbindShared(true)
+    mutationSeqRef.current += 1
     inFlightRef.current = false
     setAppSubmitting(false)
     setConfirmDeleteKeeper(null)
@@ -454,6 +467,7 @@ export function SlackConnectorSection({
     }
 
     const startEpoch = currentSessionEpoch()
+    const reqSeq = ++mutationSeqRef.current
     inFlightRef.current = true
     setAppSubmitting(true)
     setAppFeedback(null)
@@ -470,7 +484,7 @@ export function SlackConnectorSection({
       )
       if (!isEpochCurrent(startEpoch)) return
       if (res.ok) onMutated()
-      if (!mountedRef.current) return
+      if (!mountedRef.current || mutationSeqRef.current !== reqSeq) return
       if (!res.ok) {
         setAppFeedback({ kind: 'err', text: `전용 봇 적용 실패: ${res.error.message}` })
         return
@@ -483,7 +497,7 @@ export function SlackConnectorSection({
       })
       pushShellToast(`${targetKeeper} 전용 Slack 봇을 등록하고 바로 연결했습니다.`, 'success')
     } finally {
-      if (mountedRef.current && isEpochCurrent(startEpoch)) {
+      if (mountedRef.current && isEpochCurrent(startEpoch) && mutationSeqRef.current === reqSeq) {
         inFlightRef.current = false
         setAppSubmitting(false)
       }
@@ -493,6 +507,7 @@ export function SlackConnectorSection({
   const handleAppDelete = async (targetKeeper: string) => {
     if (!canAdmin || appBusy || inFlightRef.current) return
     const startEpoch = currentSessionEpoch()
+    const reqSeq = ++mutationSeqRef.current
     inFlightRef.current = true
     setDeletingKeeper(targetKeeper)
     setAppFeedback(null)
@@ -504,7 +519,7 @@ export function SlackConnectorSection({
       )
       if (!isEpochCurrent(startEpoch)) return
       if (res.ok) onMutated()
-      if (!mountedRef.current) return
+      if (!mountedRef.current || mutationSeqRef.current !== reqSeq) return
       setConfirmDeleteKeeper(null)
       if (!res.ok) {
         setAppFeedback({ kind: 'err', text: `전용 봇 제거 실패: ${res.error.message}` })
@@ -516,7 +531,7 @@ export function SlackConnectorSection({
       })
       pushShellToast(`${targetKeeper} 전용 Slack 봇을 제거했습니다.`, 'success')
     } finally {
-      if (mountedRef.current && isEpochCurrent(startEpoch)) {
+      if (mountedRef.current && isEpochCurrent(startEpoch) && mutationSeqRef.current === reqSeq) {
         inFlightRef.current = false
         setDeletingKeeper(null)
       }
@@ -551,6 +566,7 @@ export function SlackConnectorSection({
     }
 
     const startEpoch = currentSessionEpoch()
+    const reqSeq = ++mutationSeqRef.current
     inFlightRef.current = true
     setResolvingOverlapKeeper(targetKeeper)
     setConfirmDeleteKeeper(null)
@@ -564,21 +580,32 @@ export function SlackConnectorSection({
           '/api/v1/gate/connector/unbind?name=slack',
           item.body,
         )
-        if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
+        if (!isEpochCurrent(startEpoch)) return
         if (!res.ok) {
           if (res.error.status === 404) {
             alreadyGoneCount += 1
+            if (!mountedRef.current || mutationSeqRef.current !== reqSeq) {
+              if (unboundCount > 0) onMutated()
+              return
+            }
             continue
           }
+          if (unboundCount > 0) onMutated()
+          if (!mountedRef.current || mutationSeqRef.current !== reqSeq) return
           setAppFeedback({
             kind: 'err',
             text: `${targetKeeper}의 공용 연결(${item.label}) 해제 실패: ${res.error.message}`,
           })
-          if (unboundCount > 0) onMutated()
           return
         }
         unboundCount += 1
+        if (!mountedRef.current || mutationSeqRef.current !== reqSeq) {
+          onMutated()
+          return
+        }
       }
+      onMutated()
+      if (!mountedRef.current || mutationSeqRef.current !== reqSeq) return
       selectAppKeeperTarget(targetKeeper, false)
       setUnbindShared(true)
       const summary = unboundCount > 0
@@ -590,9 +617,8 @@ export function SlackConnectorSection({
       })
       pushShellToast(summary, 'success')
       appFormRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' })
-      onMutated()
     } finally {
-      if (mountedRef.current && isEpochCurrent(startEpoch)) {
+      if (mountedRef.current && isEpochCurrent(startEpoch) && mutationSeqRef.current === reqSeq) {
         inFlightRef.current = false
         setResolvingOverlapKeeper(null)
       }
@@ -630,6 +656,7 @@ export function SlackConnectorSection({
     })
 
     const startEpoch = currentSessionEpoch()
+    const reqSeq = ++mutationSeqRef.current
     inFlightRef.current = true
     setBindSubmitting(true)
     setSharedFeedback(null)
@@ -637,7 +664,7 @@ export function SlackConnectorSection({
       const res = await apiMutate<unknown>('POST', '/api/v1/gate/connector/bind?name=slack', body)
       if (!isEpochCurrent(startEpoch)) return
       if (res.ok) onMutated()
-      if (!mountedRef.current) return
+      if (!mountedRef.current || mutationSeqRef.current !== reqSeq) return
       if (!res.ok) {
         setSharedFeedback({ kind: 'err', text: `공용 연결 추가 실패: ${res.error.message}` })
         return
@@ -653,7 +680,7 @@ export function SlackConnectorSection({
       setSharedFeedback({ kind: 'ok', text: `${targetDisplay} → ${trimmedKeeper} 연결을 추가했습니다.` })
       pushShellToast(`Slack 공용 연결(${targetDisplay} → ${trimmedKeeper})을 추가했습니다.`, 'success')
     } finally {
-      if (mountedRef.current && isEpochCurrent(startEpoch)) {
+      if (mountedRef.current && isEpochCurrent(startEpoch) && mutationSeqRef.current === reqSeq) {
         inFlightRef.current = false
         setBindSubmitting(false)
       }
@@ -667,6 +694,7 @@ export function SlackConnectorSection({
   ) => {
     if (!canAdmin || sharedBusy || inFlightRef.current) return
     const startEpoch = currentSessionEpoch()
+    const reqSeq = ++mutationSeqRef.current
     inFlightRef.current = true
     setUnbindingKey(rowKey)
     setSharedFeedback(null)
@@ -678,7 +706,7 @@ export function SlackConnectorSection({
       )
       if (!isEpochCurrent(startEpoch)) return
       if (res.ok) onMutated()
-      if (!mountedRef.current) return
+      if (!mountedRef.current || mutationSeqRef.current !== reqSeq) return
       if (!res.ok) {
         setSharedFeedback({ kind: 'err', text: `공용 연결 해제 실패: ${res.error.message}` })
         return
@@ -686,7 +714,7 @@ export function SlackConnectorSection({
       setSharedFeedback({ kind: 'ok', text: `${label} 연결을 해제했습니다.` })
       pushShellToast(`Slack ${label} 연결을 해제했습니다.`, 'success')
     } finally {
-      if (mountedRef.current && isEpochCurrent(startEpoch)) {
+      if (mountedRef.current && isEpochCurrent(startEpoch) && mutationSeqRef.current === reqSeq) {
         inFlightRef.current = false
         setUnbindingKey(null)
       }

@@ -882,6 +882,66 @@ describe('SimpleConnectorSection', () => {
     expect((view.getByTestId('simple-bind-submit') as HTMLButtonElement).disabled).toBe(true)
   })
 
+  it('blocks same-tick double submit and guards A->B->A stale settlement on SimpleConnectorSection', async () => {
+    let resolveFirst!: (res: Response) => void
+    const calls: string[] = []
+    globalThis.fetch = vi.fn((input: RequestInfo | URL) => {
+      calls.push(String(input))
+      if (calls.length === 1) {
+        return new Promise<Response>((resolve) => { resolveFirst = resolve })
+      }
+      return Promise.resolve(jsonResponse({ ok: true }))
+    }) as typeof fetch
+
+    const onMutated = vi.fn()
+    const view = render(
+      html`
+        <${SimpleConnectorSection}
+          row=${sampleTelegramRow({ status: 'connected', connected: true, error: '' })}
+          canAdmin=${true}
+          keeperNames=${['sangsu']}
+          preselectedKeeper="sangsu"
+          refreshNonce=${0}
+          onMutated=${onMutated}
+        />
+      `,
+    )
+
+    fireEvent.change(view.getByTestId('simple-channel-id-input'), { target: { value: '-100111' } })
+    const form = view.getByTestId('simple-bind-form')
+    fireEvent.submit(form)
+    fireEvent.submit(form)
+    expect(calls).toHaveLength(1)
+
+    // Switch Telegram -> iMessage -> Telegram before Request #1 resolves, type new draft.
+    view.rerender(
+      html`
+        <${SimpleConnectorSection}
+          row=${sampleIMessageRow()}
+          canAdmin=${true}
+          keeperNames=${['sangsu']}
+          refreshNonce=${0}
+          onMutated=${onMutated}
+        />
+      `,
+    )
+    view.rerender(
+      html`
+        <${SimpleConnectorSection}
+          row=${sampleTelegramRow({ status: 'connected', connected: true, error: '' })}
+          canAdmin=${true}
+          keeperNames=${['sangsu']}
+          refreshNonce=${0}
+          onMutated=${onMutated}
+        />
+      `,
+    )
+    fireEvent.change(view.getByTestId('simple-channel-id-input'), { target: { value: '-100222' } })
+    await act(async () => { resolveFirst(jsonResponse({ ok: true })) })
+    expect(onMutated).toHaveBeenCalledTimes(1)
+    expect((view.getByTestId('simple-channel-id-input') as HTMLInputElement).value).toBe('-100222')
+  })
+
   it('surfaces server errors honestly on bind failure without calling onMutated', async () => {
     globalThis.fetch = vi.fn(async () =>
       jsonResponse({ ok: false, error: 'channel already bound to another keeper' }, 409),

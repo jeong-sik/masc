@@ -334,41 +334,20 @@ describe('ConnectorPolicyEditor', () => {
     expect(onSaved).not.toHaveBeenCalled()
   })
 
-  it('preserves unsaved dirty edits when background SSE updates currentPolicy and drops stale save on connector switch', async () => {
+  it('syncs clean editor to background SSE updates, preserves dirty drafts, and invalidates via onSaved on connector switch', async () => {
+    const onSaved = vi.fn()
     const view = render(
       html`
         <${ConnectorPolicyEditor}
           connector="slack"
           currentPolicy="mention_or_thread"
           canAdmin=${true}
-          onSaved=${vi.fn()}
+          onSaved=${onSaved}
         />
       `,
     )
 
-    // Admin selects 'all' (unsaved dirty draft)
-    fireEvent.click(view.getByTestId('policy-radio-all'))
-    expect((view.getByTestId('policy-radio-all') as HTMLInputElement).checked).toBe(true)
-
-    // Background SSE updates currentPolicy -> dirty draft must NOT be clobbered
-    view.rerender(
-      html`
-        <${ConnectorPolicyEditor}
-          connector="slack"
-          currentPolicy="mention_only"
-          canAdmin=${true}
-          onSaved=${vi.fn()}
-        />
-      `,
-    )
-    expect((view.getByTestId('policy-radio-all') as HTMLInputElement).checked).toBe(true)
-
-    // Switching connector resets draft cleanly and drops any in-flight save completion
-    let resolveSave: (() => void) | undefined
-    mockSetRuntimeParam.mockImplementationOnce(
-      () => new Promise<void>((resolve) => { resolveSave = resolve }),
-    )
-    const onSaved = vi.fn()
+    // Clean editor MUST synchronize to incoming background SSE policy updates immediately.
     view.rerender(
       html`
         <${ConnectorPolicyEditor}
@@ -378,6 +357,30 @@ describe('ConnectorPolicyEditor', () => {
           onSaved=${onSaved}
         />
       `,
+    )
+    expect((view.getByTestId('policy-radio-mention_only') as HTMLInputElement).checked).toBe(true)
+    expect((view.getByTestId('connector-policy-save-btn') as HTMLButtonElement).disabled).toBe(true)
+
+    // Admin selects 'all' (unsaved dirty draft) -> background SSE must NOT clobber local edit.
+    fireEvent.click(view.getByTestId('policy-radio-all'))
+    expect((view.getByTestId('policy-radio-all') as HTMLInputElement).checked).toBe(true)
+    view.rerender(
+      html`
+        <${ConnectorPolicyEditor}
+          connector="slack"
+          currentPolicy="mention_or_thread"
+          canAdmin=${true}
+          onSaved=${onSaved}
+        />
+      `,
+    )
+    expect((view.getByTestId('policy-radio-all') as HTMLInputElement).checked).toBe(true)
+
+    // Switching connector mid-save notifies parent via onSaved (to invalidate caches) while
+    // dropping the stale toast and resetting the new connector's draft cleanly.
+    let resolveSave: (() => void) | undefined
+    mockSetRuntimeParam.mockImplementationOnce(
+      () => new Promise<void>((resolve) => { resolveSave = resolve }),
     )
     fireEvent.click(view.getByTestId('connector-policy-save-btn'))
     await waitFor(() => expect(mockSetRuntimeParam).toHaveBeenCalledTimes(1))
@@ -392,9 +395,11 @@ describe('ConnectorPolicyEditor', () => {
         />
       `,
     )
+    mockPushShellToast.mockClear()
     resolveSave?.()
     await Promise.resolve()
-    expect(onSaved).not.toHaveBeenCalled()
+    expect(onSaved).toHaveBeenCalledTimes(1)
+    expect(mockPushShellToast).not.toHaveBeenCalled()
     expect((view.getByTestId('policy-radio-mention_or_thread') as HTMLInputElement).checked).toBe(true)
   })
 })
@@ -670,6 +675,61 @@ describe('SlackConnectorSection', () => {
     const auditRow = view.getByTestId('slack-audit-row')
     expect(auditRow.textContent).toContain('luna')
     expect(auditRow.textContent).not.toContain('이전: luna')
+  })
+
+  it('flags Slack Connected_unavailable as warn and invalidates cache when unmounted during overlap resolution', async () => {
+    const unavailableRow = sampleSlackRow({
+      status: 'offline',
+      connected: true,
+      binding_store_read_ok: false,
+      bindings: { kind: 'unreadable', error: 'store locked' },
+      gateway: {
+        gateway_state: 'connected',
+        bot_token_present: true,
+        app_token_present: true,
+        trigger_policy: 'mention_or_thread',
+        last_ready_at: '2026-12-13T10:00:00Z',
+        directory: null,
+        slackApps: null,
+      },
+    })
+    const statusView = render(
+      html`
+        <${SlackConnectorSection}
+          row=${unavailableRow}
+          canAdmin=${true}
+          keeperNames=${['luna']}
+          refreshNonce=${0}
+          onMutated=${vi.fn()}
+        />
+      `,
+    )
+    expect(statusView.getByTestId('slack-status-pill').textContent?.trim()).toBe('확인 필요')
+    expect(statusView.getByTestId('slack-status-pill').getAttribute('data-tone')).toBe('warn')
+    statusView.unmount()
+
+    let resolveFirst!: (res: Response) => void
+    globalThis.fetch = vi.fn(
+      () => new Promise<Response>((resolve) => { resolveFirst = resolve }),
+    ) as typeof fetch
+    const onMutated = vi.fn()
+    const view = render(
+      html`
+        <${SlackConnectorSection}
+          row=${sampleSlackRow()}
+          canAdmin=${true}
+          keeperNames=${['luna']}
+          refreshNonce=${0}
+          onMutated=${onMutated}
+        />
+      `,
+    )
+    fireEvent.click(view.getByTestId('slack-app-resolve-overlap-btn'))
+    view.unmount()
+    await act(async () => {
+      resolveFirst(jsonResponse({ ok: true }, 200))
+    })
+    expect(onMutated).toHaveBeenCalledTimes(1)
   })
 
   it('binds/unbinds shared channels & DMs with directory name lookup and displays audit history', async () => {

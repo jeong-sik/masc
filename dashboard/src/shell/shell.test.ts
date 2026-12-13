@@ -194,7 +194,15 @@ describe('Proposal A+ Shell components', () => {
     const activeSettings = container.querySelector('[data-nav-id="settings"]')
     expect(activeSettings?.classList.contains('is-active')).toBe(true)
     expect(activeSettings?.hasAttribute('data-rbac-locked')).toBe(false)
+
+    // Non-member player on /settings/connectors must RETAIN data-rbac-locked="true".
+    const prevSession = authSession.value
     await act(async () => {
+      authSession.value = makeSignedInSession({ role: 'player', authMethods: AUTH_METHODS })
+    })
+    expect(container.querySelector('[data-nav-id="settings"]')?.getAttribute('data-rbac-locked')).toBe('true')
+    await act(async () => {
+      authSession.value = prevSession
       navigate('/lanes')
     })
     expect(container.querySelector('[data-nav-id="settings"]')?.getAttribute('data-rbac-locked')).toBe('true')

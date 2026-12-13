@@ -599,6 +599,10 @@ authorize a review. No editor name or group membership belongs in station data.
    `radio_newsroom` submit and resolve actions accept the same setting
    with `air_now=true` and `consent=true`. A scripted item becomes aired when
    playout starts. Its original author and speaker cannot review their own item.
+   For a wire story, the speaker checks the source and submits original copy
+   with `verified_source=true`. A review applies to that headline, URL and
+   publication time. If the edition changes, recheck it before resubmitting.
+   A bulletin that cannot finish before expiry or handover stays off air.
    To make review the station default set
    `script_delivery = "scripted"` under `[station]` in `station.toml`.
    Without that setting the default is `ad_lib`. Live improvisation

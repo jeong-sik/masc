@@ -2817,7 +2817,7 @@ class AirEngine:
             if delivery is None:
                 delivery = st.script_delivery if actor else Delivery.AD_LIB
             if delivery == Delivery.SCRIPTED:
-                draft = self.scripts.submit_newsroom(actor, src, words, ts)
+                draft = self.scripts.submit_newsroom(actor, src, words, ts, verified_source=verified_source)
                 if mark_effect:
                     mark_effect()
                 return draft
@@ -2916,7 +2916,7 @@ class AirEngine:
             await self._play_takeover(takeover)
         if self.store.current_segment(ch.id) is None and self.store.mode() == PlaybackMode.LIVE:
             await self.tick(post_ts)
-        return {"item": self.store.get_newsroom_item(updated["id"]),
+        return {"item": self.store.get_newsroom_item(updated["id"]) if updated else None,
                 "segment": keeper_segment(self.store.get_segment(seg["id"]))}
 
     def notify_listener_request(self, channel_id: str, req: dict, now: float | None = None):

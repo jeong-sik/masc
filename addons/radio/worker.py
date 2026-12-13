@@ -1330,8 +1330,6 @@ class RadioWorker:
                 require_enum(args.get("status"), "status", {"approved", "dismissed"})
             )
             with self.store.transaction():
-                if new_status == NewsroomStatus.AIRED:
-                    self.air.scripts.check_newsroom_available(item_id)
                 updated = self.store.update_newsroom_item(
                     item_id, status=new_status, handled_by=actor or "operator", now=now,
                 )

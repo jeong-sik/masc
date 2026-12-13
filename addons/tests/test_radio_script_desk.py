@@ -277,10 +277,12 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         self.now += 6
         await self.air.tick()
         self.assertEqual(self.store.get_listener_request(rid)["status"], "played")
-        self.now += 190
-        await self.air.tick()
+        # Queue the next introduction before the station covers the boundary.
         ref = await self.draft()
         approved = await self.review(EDITOR, **ref, decision="approve")
+        self.now += 190
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment()["id"], approved["voice_segment_id"])
         self.store.upsert_track(track_id=self.track["id"], source=TrackSource.YOUTUBE,
                                 artist="바뀜", title="다른 곡", seconds=181)
         self.now += 6
@@ -549,7 +551,8 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
             "--base-path", str(ws), "--masc-port", "8935", "--data-dir", str(self.root),
             "--review-to", "group:evening-desk.in.dispatch_one",
         ])
-        res = installer.install_radio(args)
+        with patch.object(installer, "_release_source", return_value="test-main"):
+            res = installer.install_radio(args)
         installed = Path(res["manifest_path"])
         self.assertTrue((installed.parent / "script_desk.py").is_file())
         manifest = tomllib.loads(installed.read_text())
@@ -563,7 +566,8 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         patch_path = Path(res["patch_path"])
         rewired = patch_path.read_text().replace("group:evening-desk.in.dispatch_one", "keeper:another.in.inbox")
         patch_path.write_text(rewired, encoding="utf-8")
-        again = installer.install_radio(args)
+        with patch.object(installer, "_release_source", return_value="test-main"):
+            again = installer.install_radio(args)
         self.assertTrue(again["patch_preserved"])
         self.assertEqual(patch_path.read_text(), rewired)
         self.assertEqual(again["digest"], res["digest"])

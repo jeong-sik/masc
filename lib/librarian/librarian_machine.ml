@@ -116,7 +116,14 @@ let base_path_of_masc_subdir dir =
 ;;
 
 let secret_redaction_of_place (place : place) =
-  match base_path_of_masc_subdir place.memory_dir with
+  (* The workspace owns the Keeper even if its configured memory directory
+     resolves outside the workspace. The turn log lives under its runtime root. *)
+  let workspace =
+    match base_path_of_masc_subdir place.turns_dir with
+    | Some _ as found -> found
+    | None -> base_path_of_masc_subdir place.memory_dir
+  in
+  match workspace with
   | Some base_path ->
     Keeper_secret_redaction.snapshot ~base_path ~keeper_name:place.keeper_id
   | None -> Keeper_secret_redaction.empty

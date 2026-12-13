@@ -2953,10 +2953,9 @@ let test_fits_none_triggers_per_category_chunked_molt () =
   | _ -> failf "expected Idle after draining all chunked molt categories, got %s" (state_text done_state)
 ;;
 
-let test_per_keeper_secret_redaction_and_pending_molt_categories_reset () =
-  (* 1. Opaque per-keeper secret under <base>/.masc/ssh/redaction/<keeper>.token
-        is redacted when place.memory_dir is production <base>/.masc/config/keepers! *)
+let check_redaction ~external_config =
   let base_path = Filename.temp_dir "lib-machine-sec-" "" in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) @@ fun () ->
   let keepers_dir =
     Filename.concat
       (Filename.concat (Common.masc_dir_from_base_path ~base_path) "config")
@@ -2974,8 +2973,13 @@ let test_per_keeper_secret_redaction_and_pending_molt_categories_reset () =
        opaque_secret
      : (unit, string) result);
   let place : Machine.place =
-    { memory_dir = keepers_dir; turns_dir = keepers_dir; keeper_id }
+    { memory_dir = (if external_config then Filename.concat base_path "external-config" else keepers_dir)
+    ; turns_dir = Filename.concat (Common.masc_dir_from_base_path ~base_path) "turns"
+    ; keeper_id
+    }
   in
+  Fs_compat.mkdir_p place.memory_dir;
+  Fs_compat.mkdir_p place.turns_dir;
   let (_ : int) =
     append place ~at_end:0 (Turn_log.Log_started { id = turn_log; at = 50.0; mark = mark 0 })
   in
@@ -3022,9 +3026,15 @@ let test_per_keeper_secret_redaction_and_pending_molt_categories_reset () =
      check bool "[REDACTED] marker present in Promote_to_world claim" true
        (String_util.contains_substring promo.claim "[REDACTED]")
    | Some (_, promos) -> failf "expected 1 promotion, got %d" (List.length promos)
-   | None -> fail "expected committed promotion with redacted opaque secret");
+   | None -> fail "expected committed promotion with redacted opaque secret")
+;;
 
-  (* 2. Stale pending_molt_categories is cleared by start_molt, Stopped, and adopt *)
+let test_redaction () =
+  check_redaction ~external_config:false;
+  check_redaction ~external_config:true
+;;
+
+let test_pending_molt_categories_reset () =
   let p2 = started_place () in
   let v2 = booted p2 ~lane:(declared [ fast ]) ~at:100.0 in
   let add_f v ~at ~category claim =
@@ -3112,8 +3122,8 @@ let () =
         ; test_case "compaction during a parked read" `Quick test_compaction_during_a_parked_read
         ; test_case "Fits_none falls back to per-category chunked molt without looping" `Quick
             test_fits_none_triggers_per_category_chunked_molt
-        ; test_case "per-keeper secret redaction under config/keepers & pending_molt_categories reset" `Quick
-            test_per_keeper_secret_redaction_and_pending_molt_categories_reset
+        ; test_case "workspace redaction with local and external config" `Quick test_redaction
+        ; test_case "pending categories reset" `Quick test_pending_molt_categories_reset
         ] )
     ; ( "table"
       , [ test_case "the first item precedes a fault across scan windows" `Quick

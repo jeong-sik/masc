@@ -1384,7 +1384,7 @@ let keeper_memory_write_with_outcome
        (match
           Keeper_memory_source_current.upsert_file_fact
             ?expected_sha256
-            ~ordinary_facts:(fun () ->
+            ~ordinary_facts:(fun ~keepers_dir ->
               match
                 Keeper_memory_os_current.read_for_keepers_dir
                   ~keepers_dir

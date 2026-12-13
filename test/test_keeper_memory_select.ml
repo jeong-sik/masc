@@ -329,7 +329,7 @@ let test_writer_only_verified_file ~broken () =
   Fs_compat.mkdir_p root;
   Fs_compat.save_file_atomic_strict (Filename.concat root "approval.txt") "source bytes" |> require;
   (match Source.upsert_file_fact
-     ~ordinary_facts:(fun () -> Ok (snapshot ~keepers_dir ~keeper_id).facts)
+     ~ordinary_facts:(fun ~keepers_dir -> Ok (snapshot ~keepers_dir ~keeper_id).facts)
      ~config ~meta ~keepers_dir ~now:(Time_compat.now ()) ~claim:"Verified file claim"
      ~source_path:"approval.txt" () with
    | Ok _ -> ()
@@ -402,7 +402,7 @@ let test_source_freshness mode () =
   Fs_compat.save_file_atomic_strict host_path "original source bytes" |> require;
   let write claim =
     match Source.upsert_file_fact
-      ~ordinary_facts:(fun () -> Ok (snapshot ~keepers_dir ~keeper_id).facts)
+      ~ordinary_facts:(fun ~keepers_dir -> Ok (snapshot ~keepers_dir ~keeper_id).facts)
       ~config ~meta ~keepers_dir ~now:(Time_compat.now ()) ~claim ~source_path:"approval.txt" () with
     | Ok _ -> Ok ()
     | Error failure -> Error (Source.write_error_to_string failure) in
@@ -443,7 +443,7 @@ let test_source_read_failure () =
   let host_path=Filename.concat root "unreadable.txt" in
   Fs_compat.save_file_atomic_strict host_path "private fixture bytes" |> require;
   (match Source.upsert_file_fact
-    ~ordinary_facts:(fun () -> Ok (snapshot ~keepers_dir ~keeper_id).facts)
+    ~ordinary_facts:(fun ~keepers_dir -> Ok (snapshot ~keepers_dir ~keeper_id).facts)
     ~config ~meta ~keepers_dir ~now:(Time_compat.now ()) ~claim:"UNVERIFIABLE_SOURCE_CLAIM"
     ~source_path:"unreadable.txt" () with
    | Ok _ -> () | Error failure -> fail (Source.write_error_to_string failure));

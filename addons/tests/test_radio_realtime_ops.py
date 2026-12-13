@@ -575,6 +575,39 @@ id = "lounge"''',
         status = await self._keeper("host-a", "radio_status", {"channel": "main"})
         self.assertIsNone(status["structuredContent"]["channel"]["pending_panel_callout"])
 
+    def _issue_question(self, thread=None):
+        question = self.store.enqueue_segment(
+            kind=SegmentKind.VOICE, speaker="host-a", duration=1, now=self.clock())
+        return self.store.create_panel_ask(
+            host="host-a", guest="guest-c", prompt="Your take?", thread_id=thread,
+            ask_segment_id=question["id"], now=self.clock())
+
+    def _answer_with_callout(self, ask):
+        reply = self.store.enqueue_segment(
+            kind=SegmentKind.VOICE, speaker="guest-c", is_panel=True, duration=1, now=self.clock())
+        self.assertTrue(self.store.resolve_panel_ask(
+            ask["id"], AskState.ANSWERED, reply_segment_id=reply["id"],
+            callout_guest="guest-d", now=self.clock()))
+
+    def test_tied_callouts_use_the_latest_reply_across_threads(self):
+        first = self._issue_question()
+        self._answer_with_callout(first)
+        self._answer_with_callout(self._issue_question(first["thread_id"]))
+        latest = self._issue_question()
+        self._answer_with_callout(latest)
+        callout = self.store.latest_panel_callout("main")
+        self.assertIsNotNone(callout)
+        self.assertEqual(callout["ask_id"], latest["id"])
+
+    def test_out_of_order_answers_cannot_revive_an_earlier_turn_in_one_thread(self):
+        first = self._issue_question()
+        latest = self._issue_question(first["thread_id"])
+        self._answer_with_callout(latest)
+        self._answer_with_callout(first)
+        callout = self.store.latest_panel_callout("main")
+        self.assertIsNotNone(callout)
+        self.assertEqual(callout["ask_id"], latest["id"])
+
     async def test_callout_excludes_booked_shift_hosts(self):
         # Book guest-d onto lounge for the current 18-20 slot (via operator) -> guest-d is busy hosting lounge!
         op_book = await self._operator("radio_shifts", {

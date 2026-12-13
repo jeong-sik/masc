@@ -1366,7 +1366,13 @@ class RadioStore:
                    (SELECT rowid FROM segments WHERE id = panel_asks.reply_segment_id) AS reply_order
             FROM panel_asks
             WHERE {' AND '.join(clauses)}
-            ORDER BY updated_at DESC, turn_index DESC LIMIT 1
+              AND NOT EXISTS (
+                  SELECT 1 FROM panel_asks newer
+                  WHERE newer.thread_id = panel_asks.thread_id
+                    AND newer.channel = panel_asks.channel
+                    AND newer.turn_index > panel_asks.turn_index
+              )
+            ORDER BY updated_at DESC, reply_order DESC, turn_index DESC LIMIT 1
             """,
             params,
         ).fetchone()
@@ -1376,11 +1382,10 @@ class RadioStore:
         later_ask = self.db.execute(
             """
             SELECT 1 FROM panel_asks
-            WHERE channel = ? AND id != ?
-              AND ((thread_id = ? AND turn_index > ?) OR created_at > ?)
+            WHERE channel = ? AND id != ? AND created_at > ?
             LIMIT 1
             """,
-            (cid, row["id"], row["thread_id"], int(row["turn_index"]), float(row["updated_at"])),
+            (cid, row["id"], float(row["updated_at"])),
         ).fetchone()
         if later_ask is not None:
             return None

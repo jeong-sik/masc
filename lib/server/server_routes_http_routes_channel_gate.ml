@@ -1050,7 +1050,9 @@ let handle_bind_for_connector ~sw ~clock state request reqd ~connector_name
                              keeper_name) )
                     | Slack_apps.Route Slack_app.Shared_rows ->
                       (match bind_with_connector connector bind_request ~actor_name with
-                       | Ok payload -> (`OK, payload)
+                       | Ok _payload ->
+                         Server_slack_in_process_gateway.reconcile_rows_remain_keeper_apps ~state;
+                         (`OK, Channel_gate_slack_state.status_json ())
                        | Error err -> (`Internal_server_error, Channel_gate.error_json err)))
                 in
                 respond_json_value_with_cors ~status request reqd response_json)

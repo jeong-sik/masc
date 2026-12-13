@@ -1566,6 +1566,25 @@ id = "lounge"''',
         self.assertEqual(await self._pump_news(), ["desk-news-ed"])
         self.assertFalse(await self._pump_news())
 
+    async def test_news_editor_reassigned_after_an_off_air_revocation(self):
+        from news_wire import refresh_news
+        self._assign_editors()
+        self.clock.now = datetime(2026, 12, 13, 19, 59, 59, tzinfo=self.config.station.tz()).timestamp()
+        await self._add_lead(23 * 3600)
+
+        async def empty(_):
+            return b"<rss><channel/></rss>"
+
+        self.clock.advance(1)
+        self._write_station(STATION_TOML)
+        await refresh_news(self.air, self.data_dir, empty)
+        self.assertNotIn("desk-news-ed", await self._pump_news())
+        self._assign_editors()
+        self.clock.advance(22 * 3600)
+        await refresh_news(self.air, self.data_dir, empty)
+        self.assertIn("desk-news-ed", await self._pump_news())
+        self.assertNotIn("desk-news-ed", await self._pump_news())
+
     async def test_restart_holds_outage_until_the_first_fresh_check(self):
         from news_wire import refresh_news, sync_feeds
         self._assign_editors()

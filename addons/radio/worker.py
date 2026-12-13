@@ -2092,6 +2092,13 @@ async def deliver_signal(air: AirEngine, workspace: Path, port: int, installatio
                 notify_desk(air, payload["channel"], sig["id"], now, payload.get("items"))
             return
         with store.transaction():
+            if (editorial and payload.get("reason") == "news_review"
+                    and store.edition_pending(payload["channel"], payload.get("items"), now)):
+                # If a desk was revoked between shows, do not carry an unread
+                # assignment into the next shift as though it had been delivered.
+                key = f"news_desk:{payload['channel']}"
+                if store.get_meta(key) == sig["binding"]:
+                    store.set_meta(key, "")
             if sig["kind"] == SignalKind.STANDBY_OFFER:
                 store.resolve_standby_offer(payload["offer_id"], StandbyState.CANCELLED,
                                             decline_reason="assignment_changed", now=now)

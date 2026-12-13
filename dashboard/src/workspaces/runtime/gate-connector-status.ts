@@ -110,17 +110,25 @@ type CopyState = 'idle' | 'copied' | 'failed'
 function SlackAppsList({ slackApps }: { readonly slackApps: SlackAppsStatus }) {
   const [copyState, setCopyState] = useState<CopyState>('idle')
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const mountedRef = useRef(true)
   useEffect(() => {
+    mountedRef.current = true
     return () => {
-      if (timerRef.current !== null) clearTimeout(timerRef.current)
+      mountedRef.current = false
+      if (timerRef.current !== null) {
+        clearTimeout(timerRef.current)
+        timerRef.current = null
+      }
     }
   }, [])
   const copyManifest = () => {
     void copyToClipboard(SLACK_AGENT_MANIFEST_JSON).then((ok) => {
+      if (!mountedRef.current) return
       if (timerRef.current !== null) clearTimeout(timerRef.current)
       setCopyState(ok ? 'copied' : 'failed')
       timerRef.current = setTimeout(() => {
         timerRef.current = null
+        if (!mountedRef.current) return
         setCopyState('idle')
       }, 1800)
     })

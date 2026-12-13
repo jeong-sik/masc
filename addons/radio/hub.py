@@ -55,7 +55,7 @@ class BroadcastHub:
             allowed_roots=allowed_roots,
             clock=clock,
         )
-        self.stage = StageDirector(self.db, clock=clock)
+        self.stage = StageDirector(self.db, clock=clock, lookup_file_meta=self.vault.lookup_file_meta)
         self.human = HumanBridge(self.db, clock=clock)
         self.external = ExternalIntake(self.db, clock=clock)
         self._closed = False

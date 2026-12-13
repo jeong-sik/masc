@@ -1180,7 +1180,7 @@ def build_app(
                 raise ValueError("Invalid before timestamp")
             if not math.isfinite(before):
                 raise ValueError("before timestamp must be finite")
-        rows = store.playlist(cid, limit=limit, before=before)
+        rows = store.playlist(cid, limit=limit, before=before, now=float(air.clock()))
         items = []
         for seg in rows:
             tr = public_track(seg.get("track"))
@@ -1190,6 +1190,7 @@ def build_app(
                 "title": seg["title"],
                 "speaker": seg["speaker_name"],
                 "listen_for": seg["text"],
+                "station_original": seg["music_at"] is not None,
                 "started_at": seg["started_at"],
                 "duration": seg["duration"],
                 "track": tr,

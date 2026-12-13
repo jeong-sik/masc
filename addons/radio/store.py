@@ -175,6 +175,12 @@ CREATE TABLE IF NOT EXISTS track_intros (
     intro_segment_id TEXT NOT NULL REFERENCES segments(id)
 );
 
+CREATE TABLE IF NOT EXISTS interludes (
+    segment_id TEXT PRIMARY KEY REFERENCES segments(id),
+    music_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_interlude_airtime ON interludes(music_at DESC, segment_id);
+
 CREATE TABLE IF NOT EXISTS panel_asks (
     id TEXT PRIMARY KEY,
     channel TEXT NOT NULL DEFAULT 'main',
@@ -533,6 +539,15 @@ class RadioStore:
                 (key, value),
             )
 
+    def station_reel_required(self) -> bool:
+        if self.get_meta("station_reel_required") == "yes":
+            return True
+        # Upgrade a station with playout history predating the durable flag.
+        return bool(self.db.execute(
+            "SELECT 1 FROM segments WHERE speaker='station' AND kind='spot' "
+            "AND audio_file GLOB 'station-*.mp3' AND started_at IS NOT NULL LIMIT 1",
+        ).fetchone())
+
     def stopped_at(self, channel: str) -> float | None:
         value = self.get_meta(f"stopped_at:{channel}")
         return None if value is None else float(value)
@@ -544,8 +559,19 @@ class RadioStore:
         except ValueError:
             return PlaybackMode.LIVE
 
-    def set_mode(self, mode: PlaybackMode):
-        self.set_meta("mode", mode.value)
+    def set_mode(self, mode: PlaybackMode, *, now: float | None = None):
+        with self.transaction():
+            self.set_meta("mode", mode.value)
+            if mode != PlaybackMode.LIVE:
+                # A presenter introduction, guest reply or ad cannot resume halfway through.
+                ts = time.time() if now is None else now
+                self.reconcile_orphaned_playing(ts)
+                self.db.execute(
+                    """UPDATE segments SET status=?, ends_at=?
+                       WHERE kind IN (?, ?) AND status=?""",
+                    (SegmentStatus.SKIPPED.value, ts, SegmentKind.SPOT.value, SegmentKind.VOICE.value,
+                     SegmentStatus.PLAYING.value),
+                )
 
     # ---- Dynamic Pop-up Channels ----
 
@@ -1204,29 +1230,48 @@ class RadioStore:
         ).fetchone()
         return row is not None and (row["status"] != SegmentStatus.FINISHED or row["started_at"] is None)
 
-    def playlist(self, channel: str = "main", *, limit: int = 40, before: float | None = None) -> list[dict]:
+    def music_offset(self, segment: dict) -> float | None:
+        row = self.db.execute("SELECT music_at FROM interludes WHERE segment_id=?", (segment["id"],)).fetchone()
+        return row["music_at"] - segment["started_at"] if row else None
+
+    def record_interlude(self, seg_id: str, music_at: float):
+        self.db.execute("INSERT INTO interludes(segment_id, music_at) VALUES (?,?)", (seg_id, music_at))
+
+    def playlist(self, channel: str = "main", *, limit: int = 40, before: float | None = None,
+                 now: float | None = None) -> list[dict]:
         cid = slug(channel, "channel")
         lim = max(1, min(int(limit), 100))
-        # Keep the previous channel/track index order when airtimes tie.
-        if before is not None:
-            rows = self.db.execute(
-                """
-                SELECT * FROM segments
-                WHERE channel = ? AND kind = ? AND started_at IS NOT NULL AND started_at < ?
-                ORDER BY started_at DESC, track_id, rowid LIMIT ?
-                """,
-                (cid, SegmentKind.TRACK.value, before, lim),
-            ).fetchall()
-        else:
-            rows = self.db.execute(
-                """
-                SELECT * FROM segments
-                WHERE channel = ? AND kind = ? AND started_at IS NOT NULL
-                ORDER BY started_at DESC, track_id, rowid LIMIT ?
-                """,
-                (cid, SegmentKind.TRACK.value, lim),
-            ).fetchall()
-        return [self._row_to_segment(r) for r in rows]
+        ts = time.time() if now is None else now
+        # Bound both indexed streams before combining them. Programme history
+        # can outlive the audio by years and is read on every host handoff.
+        rows = self.db.execute(
+            """
+            WITH tracks AS (
+                SELECT *, NULL AS music_at, started_at AS song_start, rowid AS insertion
+                FROM segments WHERE channel = ?1 AND kind = ?2 AND started_at < ?3
+                ORDER BY started_at DESC, track_id, rowid LIMIT ?4
+            ), originals AS (
+                SELECT s.*, i.music_at, i.music_at AS song_start, s.rowid AS insertion
+                FROM interludes AS i CROSS JOIN segments AS s ON s.id = i.segment_id
+                WHERE i.music_at <= ?5 AND i.music_at < ?3 AND i.music_at < s.ends_at
+                  AND s.channel = ?1 AND s.started_at IS NOT NULL
+                ORDER BY i.music_at DESC, s.track_id, s.rowid LIMIT ?4
+            )
+            SELECT * FROM tracks UNION ALL SELECT * FROM originals
+            ORDER BY song_start DESC, track_id, insertion LIMIT ?4
+            """,
+            (cid, SegmentKind.TRACK.value, before if before is not None else float("inf"), lim, ts),
+        ).fetchall()
+        songs = []
+        for row in rows:
+            item = self._row_to_segment(row)
+            for field in ("song_start", "insertion"):
+                item.pop(field)
+            if row["music_at"] is not None:
+                item["started_at"] = row["music_at"]
+                item["duration"] = row["ends_at"] - row["music_at"]
+            songs.append(item)
+        return songs
 
     def script_history(
         self,
@@ -2218,11 +2263,24 @@ class RadioStore:
             """,
             (cid, SegmentKind.VOICE.value, SegmentStatus.FINISHED.value, SegmentStatus.PLAYING.value, before_ts),
         ).fetchone()
+        # A station excerpt counts once the music actually started. For
+        # simultaneous starts keep the historical handover order, which
+        # differs from the playlist's insertion order.
         track_row = self.db.execute(
             """
-            SELECT title, started_at FROM segments
-            WHERE channel = ? AND kind = ? AND status IN (?, ?) AND started_at < ?
-            ORDER BY started_at DESC, status, created_at, id LIMIT 1
+            WITH tracks AS (
+                SELECT title, started_at AS aired, status, created_at, id FROM segments
+                WHERE channel = ?1 AND kind = ?2 AND status IN (?3, ?4) AND started_at < ?5
+                ORDER BY started_at DESC, status, created_at, id LIMIT 1
+            ), originals AS (
+                SELECT s.title, i.music_at AS aired, s.status, s.created_at, s.id
+                FROM interludes AS i CROSS JOIN segments AS s ON s.id=i.segment_id
+                WHERE s.channel=?1 AND i.music_at < ?5
+                  AND s.started_at IS NOT NULL AND i.music_at < s.ends_at
+                ORDER BY i.music_at DESC, s.status, s.created_at, s.id LIMIT 1
+            )
+            SELECT * FROM tracks UNION ALL SELECT * FROM originals
+            ORDER BY aired DESC, status, created_at, id LIMIT 1
             """,
             (cid, SegmentKind.TRACK.value, SegmentStatus.FINISHED.value, SegmentStatus.PLAYING.value, before_ts),
         ).fetchone()
@@ -2682,16 +2740,24 @@ class RadioStore:
                     (attempts, now + backoff, signal_id),
                 )
 
-    def retire_expired_audio(self, max_age_seconds: int = 3600, now: float | None = None,
-                             *, protected: set[str] | None = None) -> int:
+    AUDIO_RETENTION_SECONDS = 7 * 24 * 3600
+
+    def expire_old_queue(self, now: float):
+        # Continuous channels have no schedule transition to invalidate an abandoned queue.
+        self.db.execute(
+            """UPDATE segments SET status=? WHERE status=? AND created_at < ?""",
+            (SegmentStatus.CANCELLED.value, SegmentStatus.QUEUED.value, now - self.AUDIO_RETENTION_SECONDS),
+        )
+
+    def retire_expired_audio(self, max_age_seconds: int = AUDIO_RETENTION_SECONDS, now: float | None = None,
+                             *, protected: set[str] | None = None, library: set[str] | None = None) -> int:
         ts = time.time() if now is None else now
         active_rows = self.db.execute(
-            """SELECT audio_file FROM segments WHERE audio_file IS NOT NULL
-               AND (status = 'queued' OR status = 'playing')"""
-        )
-        active_names = {r["audio_file"] for r in active_rows if r["audio_file"]}
-        if protected:
-            active_names.update(protected)
+            """SELECT DISTINCT audio_file FROM segments WHERE audio_file IS NOT NULL
+                 AND (status IN (?, ?) OR COALESCE(ends_at, started_at, created_at) >= ?)""",
+            (SegmentStatus.QUEUED.value, SegmentStatus.PLAYING.value, ts - max_age_seconds),
+        ).fetchall()
+        active_names = {r["audio_file"] for r in active_rows if r["audio_file"]} | (library or set()) | (protected or set())
         removed = 0
         dir_fd = os.open(self.audio_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         try:

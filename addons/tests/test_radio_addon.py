@@ -42,6 +42,7 @@ from models import (
 import radio_mcp
 from search import TrackSearcher
 from stdio_fixture import run_stdio
+from station_breaks import StationBreaks, StationClip, load_breaks
 from store import RadioStore
 from voice import DialogueChime, SpeechTiming, VoiceSynthesizer
 from worker import OPERATOR_ONLY_TOOLS, READ_TOOLS, RadioWorker
@@ -419,7 +420,12 @@ class StoreAndVoiceSecurityTests(unittest.TestCase):
                 self.assertFalse(stale_mp3.exists())
                 store.finish_segment(playing["id"], now=10005.0)
                 store.cancel_queued("main")
-                self.assertEqual(store.retire_expired_audio(max_age_seconds=3600, now=10010.0), 2)
+                # Broadcast time protects even an older source file for the retention window.
+                self.assertEqual(store.retire_expired_audio(max_age_seconds=3600, now=10010.0), 1)
+                self.assertTrue(playing_mp3.exists())
+                self.assertFalse(active_mp3.exists())
+                self.assertEqual(store.retire_expired_audio(max_age_seconds=3600, now=13606.0), 1)
+                self.assertFalse(playing_mp3.exists())
             finally:
                 store.close()
 
@@ -1737,6 +1743,376 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
             delivery.assert_awaited_once()
             self.assertFalse(self.store.signal_pending(sig["id"]))
 
+    def _add_breaks(self):
+        clips = [
+            StationClip("Station notice", "Station notice begins", "station-notice.mp3", 8, None),
+            StationClip("Our instrumental", "Station original begins", "station-original.mp3", 37, 6),
+        ]
+        for clip in clips:
+            (self.store.audio_dir / clip.filename).write_bytes(b"ID3EXAMPLE")
+        self.air.breaks = StationBreaks(self.store.audio_dir, clips)
+
+    async def test_station_notice_and_announced_original_cover_even_an_unassigned_show(self):
+        self._add_breaks()
+        await self.air.tick(self.now)
+        booked = self.air.active_shift("host-b", self.now)
+        await self._call_op("radio_shifts", {"action": "release", "shift_id": booked["id"]})
+        await self.air.tick(self.now)
+        for _ in range(2):
+            short = self.store.current_segment("cinema")
+            self.assertEqual(short["text"], "Station notice begins")
+            self.now = short["ends_at"]
+            await self.air.tick(self.now)
+            fill = self.store.current_segment("cinema")
+            self.assertEqual(fill["started_at"], self.now)
+            self.assertEqual(fill["speaker"], "station")
+            self.assertEqual(fill["text"], "Station original begins")
+            before = self.store.playlist("cinema", now=self.now + 5)
+            played = self.store.playlist("cinema", now=self.now + 6)
+            self.assertEqual(len(played), len(before) + 1)
+            self.assertEqual(played[0]["started_at"], self.now + 6)
+            self.assertEqual(played[0]["duration"], 31)
+            self.now = fill["ends_at"]
+            await self.air.tick(self.now)
+        self.assertIsNone(self.air.active_shift("host-b", self.now))
+        self.assertEqual(self.store.get_shift_by_id(booked["id"])["breaks_delivered"], 0)
+        self.assertFalse(self.voice.calls)
+
+    async def test_ready_host_takes_the_next_break_and_the_other_channel_keeps_playing(self):
+        self._add_breaks()
+        await self.air.tick(self.now)
+        first = self.store.current_segment("main")
+        self.assertEqual(first["kind"], "spot")
+        with self.assertRaisesRegex(ValueError, "introduction"):
+            await self.air.play_track(actor="host-a", track_id=self.track["id"])
+        await self.air.speak(actor="host-a", text="Back at the microphone", consent=True,
+                             track_id=self.track["id"])
+        self.now = first["ends_at"]
+        await self.air.tick(self.now)
+        self.assertEqual(self.store.current_segment("main")["speaker"], "host-a")
+        self.assertEqual(self.store.current_segment("cinema")["text"], "Station original begins")
+        self.assertEqual(self.air.active_shift("host-a", self.now)["breaks_delivered"], 1)
+        self.assertEqual(self.air.active_shift("host-b", self.now)["breaks_delivered"], 0)
+        self.now = _kst_ts(18, 0)
+        await self.air.tick(self.now)
+        self.assertIsNone(self.store.current_segment("cinema"))
+
+    async def test_library_and_recently_aired_cache_survive_seven_day_retirement(self):
+        self._add_breaks()
+        for name in ("old.mp3", "reused.mp3", "station-original.mp3"):
+            file = self.store.audio_dir / name
+            file.write_bytes(b"ID3EXAMPLE")
+            os.utime(file, (1, 1))
+        for name, age in (("old.mp3", 8), ("reused.mp3", 6)):
+            at = self.now - age * 86400
+            row = self.store.enqueue_segment(
+                channel="main", kind=SegmentKind.VOICE, speaker="host-a", duration=10,
+                text="Archive words", audio_file=name, now=at,
+            )
+            self.store.start_segment(row["id"], at)
+            self.store.finish_segment(row["id"], now=at + 10)
+        removed = self.store.retire_expired_audio(now=self.now, library=self.air.breaks.library)
+        self.assertEqual(removed, 1)
+        self.assertFalse((self.store.audio_dir / "old.mp3").exists())
+        self.assertTrue((self.store.audio_dir / "reused.mp3").exists())
+        self.assertTrue((self.store.audio_dir / "station-original.mp3").exists())
+        self.assertEqual(len([r for r in self.store.recent_segments() if r["text"] == "Archive words"]), 2)
+
+    async def test_breaks_require_the_declared_master_and_station_notice(self):
+        import hashlib
+        clips = []
+        folder = self.data_dir / "station-breaks"
+        folder.mkdir(mode=0o700)
+        for title, offset in (("First", None), ("Second", 5)):
+            raw = b"ID3" + title.encode()
+            digest = hashlib.sha256(raw).hexdigest()
+            clips.append(dict(sha256=digest, title=title, notice="Station announcement",
+                              seconds=12, music_after=offset))
+            source = folder / (digest + ".mp3")
+            source.write_bytes(raw)
+        manifest = self.data_dir / "station-breaks.json"
+        manifest.write_text(json.dumps(dict(version=1, clips=clips)))
+        with patch("station_breaks.probe_audio_duration", return_value=12) as probe:
+            loaded = load_breaks(self.data_dir, self.store.audio_dir)
+            self.assertEqual(len(loaded.library), 2)
+            probe.return_value = 3
+            with self.assertRaisesRegex(ValueError, "duration"):
+                load_breaks(self.data_dir, self.store.audio_dir)
+            probe.return_value = 12
+            for name in loaded.library:
+                (self.store.audio_dir / name).unlink()
+            self.assertTrue(loaded.ready())
+            target = self.store.audio_dir / loaded.music[0].filename
+            target.write_bytes(b"corrupt")
+            self.assertTrue(loaded.ready())
+            self.assertEqual(target.read_bytes(), raw)
+            target.unlink()
+            source.write_bytes(b"other file")
+            self.assertFalse(loaded.ready())
+            with self.assertRaisesRegex(ValueError, "differs"):
+                load_breaks(self.data_dir, self.store.audio_dir)
+
+    async def test_clock_waits_only_until_the_first_channel_needs_a_cut(self):
+        from worker import air_loop
+        await self.air.speak(actor="host-a", text="First", consent=True)
+        self.now += 5.95
+        await self.air.speak(actor="host-b", text="Second", consent=True)
+        await self.air.speak(actor="host-a", text="Follow up", consent=True)
+        waits = []
+
+        async def advance(delay):
+            if waits:
+                raise asyncio.CancelledError()
+            waits.append(delay)
+            self.now += delay
+
+        with patch("worker.asyncio.sleep", side_effect=advance):
+            with self.assertRaises(asyncio.CancelledError):
+                await air_loop(self.air)
+        self.assertAlmostEqual(waits[0], .05, places=5)
+        self.assertEqual(self.store.current_segment("main")["text"], "Follow up")
+        self.assertEqual(self.store.current_segment("cinema")["text"], "Second")
+
+    async def test_pausing_a_station_intro_does_not_create_an_unheard_playlist_entry(self):
+        self._add_breaks()
+        await self.air.tick(self.now)
+        self.now += 8
+        await self.air.tick(self.now)
+        self.assertEqual(self.air.public_on_air("main")["playing"]["music_after"], 6)
+        self.now += 1
+        await self.air.control(actor=None, command=ControlCommand.PAUSE)
+        self.now += 12
+        for cid in ("main", "cinema"):
+            self.assertFalse(self.store.playlist(cid, now=self.now))
+            self.assertIsNone(self.store.current_segment(cid))
+        await self.air.control(actor=None, command=ControlCommand.RESUME)
+        self.assertEqual(self.store.current_segment("main")["text"], "Station notice begins")
+        self.now += 8
+        await self.air.tick(self.now)
+        self.now += 8
+        await self.air.control(actor=None, command=ControlCommand.PAUSE)
+        song, = self.store.playlist("main", now=self.now)
+        self.assertEqual(song["duration"], 2)
+        self.assertEqual(self.store.previous_show_handover("main", self.now)["last_track"], song["title"])
+
+    async def test_paused_intro_cannot_authorize_song_and_old_continuous_queue_retires(self):
+        self.cfg_path.write_text(MULTI_CHANNEL_TOML.split("  [[channels.shows]]", 1)[0])
+        self.config.reload_strict()
+        await self.air.speak(actor="host-a", text="Listen to this", track_id=self.track["id"], consent=True)
+        self.now += 0.1
+        await self.air.control(actor=None, command=ControlCommand.PAUSE)
+        self.now += 8
+        await self.air.control(actor=None, command=ControlCommand.RESUME)
+        self.assertFalse(self.store.playlist("main", now=self.now))
+        await self.air.play_track(actor="host-a", track_id=self.track["id"])
+        await self.air.speak(actor="host-a", text="A line for tonight only", consent=True)
+        seg, = self.store.queued_segments()
+        path = self.store.audio_dir / seg["audio_file"]
+        os.utime(path, (self.now, self.now))
+        await self.air.control(actor=None, command=ControlCommand.PAUSE)
+        self.now += 8 * 86400
+        await self.air.tick(self.now)
+        self.assertFalse(path.exists())
+        self.assertFalse(self.store.queued_segments())
+        await self.air.control(actor=None, command=ControlCommand.RESUME)
+        self.assertEqual(self.store.get_segment(seg["id"])["status"], "cancelled")
+
+    async def test_paused_station_still_retires_old_speech_without_playing_or_waking(self):
+        self._add_breaks()
+        await self.air.speak(actor="host-a", text="A closing thought", consent=True)
+        seg = self.store.current_segment("main")
+        path = self.store.audio_dir / seg["audio_file"]
+        os.utime(path, (self.now, self.now))
+        await self.air.control(actor=None, command=ControlCommand.PAUSE)
+        prior = self.store.due_signals(self.now)
+        self.now += 8 * 86400
+        await self.air.tick(self.now)
+        self.assertFalse(path.exists())
+        self.assertFalse(self.store.playing_segments())
+        self.assertEqual(self.store.get_segment(seg["id"])["text"], "A closing thought")
+        self.assertEqual(prior, self.store.due_signals(self.now))
+        self.assertTrue(self.air.breaks.ready())
+
+    async def test_missing_introduction_returns_request_to_host_and_plays_station_notice(self):
+        self._add_breaks()
+        await self.air.tick(self.now)
+        req = self.store.add_listener_request(
+            channel="main", listener_name="L", query_text="Theme", track_id=self.track["id"], now=self.now,
+        )
+        await self.air.speak(actor="host-a", text="Listen for the opening notes", consent=True,
+                             track_id=self.track["id"], request_id=req["id"])
+        intro, song = self.store.queued_segments("main")
+        (self.store.audio_dir / intro["audio_file"]).unlink()
+        self.now += 8
+        await self.air.tick(self.now)
+        self.assertEqual(self.store.get_segment(intro["id"])["status"], "failed")
+        self.assertEqual(self.store.get_segment(song["id"])["status"], "cancelled")
+        self.assertEqual(self.store.count_pending_requests("main"), 1)
+        self.assertEqual(self.store.current_segment("main")["speaker"], "station")
+        self.assertEqual(self.air.active_shift("host-a", self.now)["breaks_delivered"], 0)
+
+    async def test_voice_stamp_detects_in_place_size_change_with_same_mtime(self):
+        import hashlib
+        from voice import voice_stamp
+
+        folder = self.data_dir / "station-breaks"
+        folder.mkdir(mode=0o700)
+        raw_short = b"ID3-SHORT-NOTICE"
+        raw_music = b"ID3-MUSIC-ORIGINAL-PAYLOAD"
+        clips = []
+        for title, offset, raw in (("Short", None, raw_short), ("Music", 5, raw_music)):
+            digest = hashlib.sha256(raw).hexdigest()
+            clips.append(dict(sha256=digest, title=title, notice="Station announcement",
+                              seconds=12, music_after=offset))
+            (folder / (digest + ".mp3")).write_bytes(raw)
+        (self.data_dir / "station-breaks.json").write_text(json.dumps(dict(version=1, clips=clips)))
+        with patch("station_breaks.probe_audio_duration", return_value=12):
+            loaded = load_breaks(self.data_dir, self.store.audio_dir)
+        target = self.store.audio_dir / loaded.music[0].filename
+        before_stat = os.lstat(target)
+        before_stamp = voice_stamp(self.store.audio_dir, target.name)
+        self.assertEqual(before_stamp[-1], before_stat.st_size)
+        # In-place truncation preserving st_ino and restoring exact coarse mtime_ns.
+        with open(target, "wb") as handle:
+            handle.write(b"ID3X")
+        os.utime(target, ns=(before_stat.st_atime_ns, before_stat.st_mtime_ns))
+        after_stamp = voice_stamp(self.store.audio_dir, target.name)
+        self.assertNotEqual(before_stamp, after_stamp)
+        self.assertTrue(loaded.available(target.name))
+        self.assertEqual(target.read_bytes(), raw_music)
+
+    async def test_reboot_without_the_reel_keeps_station_policy_and_can_identify_itself(self):
+        self._add_breaks()
+        await self.air.tick(self.now)
+        for _ in range(2):
+            playing = self.store.current_segment("main")
+            self.assertEqual(playing["kind"], "spot")
+            self.now = playing["ends_at"]
+            if not self.store.music_offset(playing):
+                await self.air.tick(self.now)
+        await self.air.shutdown()
+        self.air = AirEngine(self.store, self.config, self.voice, clock=lambda: self.now)
+        self.air.reconcile_on_boot()
+        self.assertTrue(self.air.uses_station_breaks)
+        await self.air.tick(self.now)
+        self.assertIsNone(self.store.current_segment("main"))
+        self.now += self.config.station.idle_spot_delay_seconds
+        await self.air.tick(self.now)
+        await self.air._standby["main"].pending
+        await self.air.tick(self.now)
+        item = self.store.current_segment("main")
+        self.assertEqual(item["kind"], "spot")
+        self.assertEqual(item["text"], self.config.station.name)
+
+    async def test_station_breaks_fallback_respects_delay_panel_cooldown_and_clock(self):
+        self._add_substitute()
+        self.air.breaks = None
+        self.air.breaks_error = True
+        st = self.air.config.station
+        # Initial idle tick before idle_spot_delay_seconds must not spawn station-id.
+        await self.air.tick(self.now)
+        await asyncio.sleep(0)
+        self.assertIsNone(self.store.current_segment("main"))
+        self.assertIsNone(self.air._standby["main"].pending)
+
+        # Even past idle_spot_delay_seconds, an open panel ask blocks fallback station-id.
+        self.now += st.idle_spot_delay_seconds + 5
+        ask = self.store.create_panel_ask(
+            channel="main",
+            host="host-a",
+            guest="guest-c",
+            prompt="Ready?",
+            now=self.now,
+        )
+        await self.air.tick(self.now)
+        await asyncio.sleep(0)
+        self.assertIsNone(self.store.current_segment("main"))
+        self.assertIsNone(self.air._standby["main"].pending)
+
+        # A panel's turn is not idle time. Wait for the new delay after it closes.
+        self.store.resolve_panel_ask(ask["id"], AskState.DECLINED, now=self.now)
+        await self.air.tick(self.now)
+        self.assertIsNone(self.air._standby["main"].pending)
+        self.now += st.idle_spot_delay_seconds
+        await self.air.tick(self.now)
+        task = self.air._standby["main"].pending
+        self.assertIsNotNone(task)
+        await task
+        await self.air.tick(self.now)
+        cur = self.store.current_segment("main")
+        self.assertIsNotNone(cur)
+        self.assertEqual(cur["kind"], "spot")
+        self.assertEqual(cur["text"], st.name)
+        self.assertEqual(cur["started_at"], self.now)
+        self.now = cur["ends_at"] + 0.5
+        await self.air.tick(self.now)
+        self.now = cur["ends_at"] + 59
+        await self.air.tick(self.now)
+        self.assertIsNone(self.air._standby["main"].pending)
+        self.assertIsNone(self.store.current_segment("main"))
+
+    async def test_station_break_leaves_vault_video_audible_but_can_back_a_still_image(self):
+        self._add_breaks()
+        hub = self.worker.hub
+        self.air.stage_active_fn = hub.stage.has_audio
+
+        def show(kind, mime, extension):
+            asset, filename, size = hub.vault._store_bytes(kind.encode(), extension)
+            hub.vault._record(
+                asset_id=asset, kind=kind, origin="fixture", title=kind, artist=None,
+                channel_id="main", creator="operator", mime=mime, filename=filename,
+                external_ref=None, size=size, duration=None, prompt=None, tags=[],
+            )
+            hub.stage.cue("operator", {
+                "channel": "main", "mode": "video" if kind == "video" else "image_audio",
+                "title": kind, "visual_asset": asset,
+            }, vault=hub.vault)
+
+        show("video", "video/mp4", ".mp4")
+        await self.air.tick(self.now)
+        self.assertIsNone(self.store.current_segment("main"))
+        self.now += 1
+        show("image", "image/png", ".png")
+        await self.air.tick(self.now)
+        self.assertEqual(self.store.current_segment("main")["speaker"], "station")
+
+    async def test_station_video_needs_an_introduction_but_the_cover_image_can_stay(self):
+        self._add_breaks()
+        hub = self.worker.hub
+        def add_asset(kind, mime, extension):
+            asset, filename, size = hub.vault._store_bytes(kind.encode(), extension)
+            hub.vault._record(
+                asset_id=asset, kind=kind, origin="fixture", title=kind, artist=None,
+                channel_id="main", creator="operator", mime=mime, filename=filename,
+                external_ref=None, size=size, duration=None, prompt=None, tags=[],
+            )
+            return asset
+
+        image = add_asset("image", "image/png", ".png")
+        video = add_asset("video", "video/mp4", ".mp4")
+        args = {"channel": "main", "mode": "image_audio", "title": "Cover", "visual_asset": image}
+        cover = await self._call_keeper("host-a", "radio_cue", args)
+        self.assertFalse(cover["isError"], cover)
+        for mode in ("video", "image_audio"):
+            result = await self._call_keeper("host-a", "radio_cue", {**args, "mode": mode, "visual_asset": video})
+            self.assertTrue(result["isError"], result)
+            self.assertIn("introduction_required", str(result))
+            self.assertEqual(hub.stage.active_cue("main", self.now)["visual_asset"], image)
+
+    async def test_stage_titles_leave_room_for_audio_and_video_cannot_bypass_introduction(self):
+        self._add_breaks()
+        self.air.stage_active_fn = self.worker.hub.stage.has_audio
+        args = {"channel": "main", "mode": "talk_show", "title": "On the phone"}
+        result = await self._call_keeper("host-a", "radio_cue", args)
+        self.assertFalse(result["isError"], result)
+        await self.air.tick(self.now)
+        self.assertEqual(self.store.current_segment("main")["speaker"], "station")
+        result = await self._call_keeper("host-a", "radio_cue", {**args, "video_url": self.track["id"]})
+        self.assertTrue(result["isError"])
+        self.assertFalse(self.air.stage_active_fn("main", self.now))
+        self.worker.hub.stage.cue("operator", {**args, "video_url": self.track["id"], "show_video": False})
+        self.assertFalse(self.air.stage_active_fn("main", self.now))
+
     async def test_panel_duty_change_closes_question_and_wakes_original_host(self):
         self.now = _kst_ts(16, 0) - 7
         original = await self._call_keeper("host-a", "radio_speak", {
@@ -2837,6 +3213,32 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(fake_proc2.terminated)
         self.assertIsNone(local.playing_channel)
         self.assertEqual(self.store.playing_segments(), [])
+
+    async def test_expiring_old_local_channel_does_not_stop_the_new_channel(self):
+        # While main is disabled, cinema is the first local channel. It ends
+        # on the same tick that the re-enabled main starts its first item.
+        self.cfg_path.write_text(MULTI_CHANNEL_TOML.replace(
+            'name = "Channel One"', 'name = "Channel One"\nenabled = false',
+        ))
+        self.config.reload_strict()
+        local = LocalPlayback(enabled=True)
+        self.air.local = local
+        files = []
+        with patch.object(local, "_start_file_sync", side_effect=lambda _, p, root: files.append(p.name)):
+            await self.air.speak(actor="host-b", text="Closing this block", consent=True)
+            self.assertEqual(local.playing_channel, "cinema")
+            ending = self.store.current_segment("cinema")
+            self.cfg_path.write_text(MULTI_CHANNEL_TOML)
+            self.config.reload_strict()
+            self.now = ending["ends_at"]
+            await self.air.speak(actor="host-a", text="Resuming main", consent=True)
+            first = self.store.current_segment("main")
+            self.assertIsNotNone(first)
+            if coverage := self.store.current_segment("cinema"):
+                self.assertEqual(coverage["speaker"], "station")
+                self.assertNotEqual(coverage["id"], ending["id"])
+            self.assertEqual(local.playing_channel, "main")
+            self.assertEqual(files, [ending["audio_file"], first["audio_file"]])
 
     async def test_cas_rejection_reports_proven_pre_effect_and_patchbay_retry_policy(self):
         import patchbay_signal

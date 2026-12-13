@@ -71,6 +71,7 @@ from script_desk import Verdict
 from search import TrackSearcher, _probe_duration_sync
 from spotify_bridge import Soloist, SpotifySync
 from stage import CUE_MODES
+from station_breaks import load_breaks
 from store import LIVE_ONLY_SIGNALS, MAX_SEED_BYTES, RadioStore
 from voice import DialogueChime, DialogueModel, VoiceSynthesizer
 
@@ -819,6 +820,7 @@ class RadioWorker:
                 "script_delivery": st.script_delivery.value,
                 "active_shift": active_shift,
                 "next_break": self.air.next_break(ch, now),
+                "station_breaks_ready": bool(self.air.breaks and self.air.breaks.ready()),
                 "upcoming_shifts": upcoming_shifts,
                 "show": (
                     {
@@ -1746,6 +1748,11 @@ class RadioWorker:
                 now = float(self.air.clock())
                 ch = st.channel(ch_id)
                 self.air._check_host_authority(st, ch, actor, now)
+                if actor and self.air.uses_station_breaks and (
+                    any(args.get(field) for field in ("audio_asset", "video_url", "apple_music", "spotify_uri"))
+                    or self.hub.stage.visual_has_audio(args.get("visual_asset"))
+                ):
+                    raise Refusal("introduction_required", "Introduce the track through radio_speak with track_id")
                 cue = self.hub.stage.cue(actor or "operator", args, vault=self.hub.vault, mark_effect=mark_effect)
                 if not cue["duplicate"]:
                     _, slot_start, _ = ch.current_show(now, st.tz())
@@ -1929,13 +1936,16 @@ class RadioWorker:
 
 async def air_loop(air: AirEngine):
     while True:
+        delay = AIR_TICK_SECONDS
         try:
             await air.tick()
+            # A polling interval must not become silence after every song.
+            delay = air.next_tick_delay(delay)
         except asyncio.CancelledError:
             raise
         except Exception as exc:
             LOG.warning("Air tick error (%s): %s", type(exc).__name__, exc)
-        await asyncio.sleep(air.next_tick_delay(AIR_TICK_SECONDS))
+        await asyncio.sleep(delay)
 
 
 SIGNAL_BATCH_CONCURRENCY = 8
@@ -2174,10 +2184,19 @@ async def serve(args):
             local_channel=args.local_channel,
             wired_outputs=wired_outputs,
             installation=args.installation,
-            stage_active_fn=lambda cid, now: hub.stage.active_cue(cid, now=now) is not None,
+            stage_active_fn=hub.stage.has_audio,
             search=search,
         )
         air.reconcile_on_boot()
+        try:
+            air.breaks = await asyncio.to_thread(load_breaks, args.data_dir, store.audio_dir)
+            if air.breaks is not None:
+                store.set_meta("station_reel_required", "yes")
+                air.breaks_error = False
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            store.set_meta("station_reel_required", "yes")
+            air.breaks_error = True
+            LOG.error("Station breaks unavailable (%s). Continuing live service.", type(exc).__name__)
         worker = RadioWorker(store, config, search, air, hub=hub)
 
         loop = asyncio.get_running_loop()

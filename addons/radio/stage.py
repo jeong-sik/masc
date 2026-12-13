@@ -48,10 +48,11 @@ def init_stage_schema(db: sqlite3.Connection) -> None:
 class StageDirector:
     """Manages active visual/video/chyron/hybrid stage cues per broadcast channel."""
 
-    def __init__(self, db: sqlite3.Connection, *, clock=time.time):
+    def __init__(self, db: sqlite3.Connection, *, clock=time.time, lookup_file_meta=None):
         self.db = db
         init_stage_schema(self.db)
         self.clock = clock
+        self._lookup_file_meta = lookup_file_meta
 
     def _row_to_cue(self, row: sqlite3.Row, now: float | None = None) -> dict:
         out = {
@@ -199,6 +200,23 @@ class StageDirector:
             (channel_id, ts, ts),
         ).fetchone()
         return self._row_to_cue(row, ts) if row is not None else None
+
+    def has_audio(self, channel_id: str, now: float) -> bool:
+        cue = self.active_cue(channel_id, now=now)
+        if not cue:
+            return False
+        if (cue["audio_asset"] or cue["apple_music"] or cue["spotify_uri"]
+                or (cue["video_url"] and cue["show_video"])):
+            return True
+        # The player uses a standalone vault video's own sound until a
+        # competing segment is selected. A still image can sit over a break.
+        return self.visual_has_audio(cue["visual_asset"])
+
+    def visual_has_audio(self, asset_id: str | None) -> bool:
+        if not asset_id or self._lookup_file_meta is None:
+            return False
+        meta = self._lookup_file_meta(asset_id)
+        return meta is not None and meta[1].startswith("video/")
 
     def count_active(self, now: float | None = None) -> int:
         ts = float(self.clock()) if now is None else float(now)

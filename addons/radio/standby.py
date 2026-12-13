@@ -59,7 +59,10 @@ class Standby:
         self.recent_spots: list[str] = []
         self.spot_streak = 0
         for previous in store.recent_segments(channel, limit=20):
-            if previous["kind"] != SegmentKind.SPOT:
+            # Curated announcements and introduced station songs are their
+            # own rotation. They do not consume the emergency ID allowance.
+            if (previous["kind"] != SegmentKind.SPOT
+                    or (previous.get("audio_file") or "").startswith("station-")):
                 break
             self.spot_streak += 1
         self.at_boundary = False
@@ -206,10 +209,10 @@ class Standby:
 
     def prepare(
         self, current: dict | None, st: StationConfig, now: float, *,
-        automatic: bool, remaining: float | None,
+        automatic: bool, remaining: float | None, station_id_only: bool = False,
     ):
         """Render off air. A prepared item never occupies a DJ's queue slot."""
-        spots = tuple(self.config.spots)
+        spots = ((Spot("station-id", st.name, st.name),) if station_id_only else tuple(self.config.spots))
         if self.pending and self.pending.done():
             done, self.pending = self.pending, None
             if not done.cancelled() and not done.cancelling():
@@ -229,9 +232,21 @@ class Standby:
             choices = [s for s in spots if s.id not in self.recent_spots] or spots
             self.pending = asyncio.create_task(self._render(secrets.choice(choices), st.language))
 
+    def station_id(
+        self, st: StationConfig, now: float, *, until: float | None, programme_key: str,
+        panel_blocks: Callable[[str], bool],
+    ) -> dict | None:
+        """A missing reel never authorizes an old commercial or an unannounced song."""
+        self.prepare(None, st, now, automatic=False, remaining=None, station_id_only=True)
+        started = self.take(st, now, automatic=False, until=until, programme_key=programme_key,
+                            panel_blocks=panel_blocks, remaining=None)
+        if started:
+            self._retry_at = started["ends_at"] + 60.0
+        return started
+
     def take(
         self, st: StationConfig, now: float, *, automatic: bool, until: float | None,
-        panel_blocks: Callable[[str], bool], remaining: float | None,
+        panel_blocks: Callable[[str], bool], remaining: float | None, programme_key: str | None = None,
     ) -> dict | None:
         """Publish only after the host queue, panel and stage have had priority."""
         spot = self.spot if self.spot_streak < st.max_consecutive_spots else None
@@ -254,6 +269,7 @@ class Standby:
                     return None
                 seg = self.store.enqueue_segment(
                     channel=self.channel, kind=SegmentKind.TRACK, duration=duration, speaker="station",
+                    programme_key=programme_key,
                     speaker_name=f"{st.name} Auto-DJ", title=f"{track['artist']} - {track['title']}",
                     track_id=track["id"], now=now,
                 )
@@ -261,6 +277,7 @@ class Standby:
                 assert spot is not None
                 seg = self.store.enqueue_segment(
                     channel=self.channel, kind=SegmentKind.SPOT, duration=spot.duration, speaker="station",
+                    programme_key=programme_key,
                     speaker_name=st.name, text=spot.spot.words, title=spot.spot.title,
                     audio_file=spot.audio_file, seg_id=spot.segment_id, now=now,
                 )

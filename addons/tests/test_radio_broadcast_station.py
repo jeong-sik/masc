@@ -3142,6 +3142,7 @@ const assert = require("assert");
 const vm = require("vm");
 let started = 0;
 let resumeCalls = 0;
+const offsets = [], rates = [];
 const elements = {
   "vu-meter": { getContext: () => ({ clearRect() {}, fillRect() {}, fillStyle: "" }), width: 100, height: 12 },
   "hear": { hidden: true },
@@ -3167,11 +3168,12 @@ const sandbox = {
       });
       this.createGain = () => ({ gain: { value: 1, setValueAtTime() {} }, connect() {} });
       this.createAnalyser = () => ({ fftSize: 256, smoothingTimeConstant: 0.65, connect() {}, getByteTimeDomainData() {} });
-      this.decodeAudioData = (_buf, ok) => ok({ duration: 20 });
+      this.decodeAudioData = (_buf, ok) => ok({ duration: 20, sampleRate: 100, getChannelData: () => [1] });
       this.createBufferSource = () => ({
         buffer: null,
         connect() {},
-        start() { started += 1; },
+        start(_when, offset) { started += 1; offsets.push(offset); },
+        playbackRate: { setValueAtTime: (rate) => rates.push(rate) },
         stop() {},
         disconnect() {},
       });
@@ -3193,6 +3195,14 @@ vm.runInNewContext(PLAYER_JS, sandbox);
   await new Promise((r) => setTimeout(r, 60));
   assert.ok(resumeCalls >= 1, "expected AudioContext.resume() to be called");
   assert.strictEqual(started, 1, "expected playVoice to await async resume and start voiceSource!");
+  rates.length = 0;
+  P.sync({
+    state: "live", channel: { id: "main" },
+    playing: { id: "station-music", kind: "spot", elapsed: 2.6, music_after: 2, audio_url: "/voice/station-original.mp3" },
+  });
+  await new Promise((r) => setTimeout(r, 40));
+  assert.strictEqual(offsets[1], 2.6);
+  assert.strictEqual(rates.length, 0);
   assert.strictEqual(elements["hear"].hidden, true);
 })().catch((err) => { console.error(err); process.exit(1); });
 """

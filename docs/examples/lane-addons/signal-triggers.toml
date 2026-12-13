@@ -61,5 +61,37 @@ identity = { kind = "installation" }
 output_id = "call_poke"
 secret_name = "poke_key"
 
+[[webhooks]]
+id = "port-knock"
+direction = "inbound"
+protocol = "masc_v1"
+identity = { kind = "installation" }
+output_id = "port_knock"
+secret_name = "knock_key"
+
+[[webhooks]]
+id = "ws-in"
+direction = "inbound"
+protocol = "masc_v1"
+identity = { kind = "installation" }
+output_id = "websocket"
+secret_name = "ws_key"
+
+[[webhooks]]
+id = "mqtt-in"
+direction = "inbound"
+protocol = "masc_v1"
+identity = { kind = "installation" }
+output_id = "mqtt"
+secret_name = "mqtt_key"
+
+[[webhooks]]
+id = "midi-in"
+direction = "inbound"
+protocol = "masc_v1"
+identity = { kind = "installation" }
+output_id = "midi"
+secret_name = "midi_key"
+
 [binding]
 sources = []

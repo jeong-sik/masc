@@ -368,16 +368,40 @@ export type SignalTriggerKind =
   | 'osc'
   | 'tcp'
   | 'unix'
+  | 'port_knock'
+  | 'websocket'
+  | 'mqtt'
+  | 'sse'
   | 'audio_freq'
+  | 'midi'
   | 'bluetooth'
   | 'thunderbolt_usb'
+  | 'serial_uart'
   | 'fs_watch'
+  | 'net_presence'
   | 'call_poke'
+  | 'cron_pulse'
+
+export type SignalTriggerCategory =
+  | '소켓/네트워크'
+  | '실시간 스트림/IoT'
+  | '오디오/MIDI'
+  | '하드웨어/OS'
+  | '호출/타이머'
+
+export const SIGNAL_TRIGGER_CATEGORIES: readonly SignalTriggerCategory[] = [
+  '소켓/네트워크',
+  '실시간 스트림/IoT',
+  '오디오/MIDI',
+  '하드웨어/OS',
+  '호출/타이머',
+]
 
 export interface SignalTriggerTransportInfo {
   readonly id: SignalTriggerKind
   readonly label: string
-  readonly category: '소켓' | '주파수/오디오' | '하드웨어/OS' | '호출/수동'
+  readonly shortLabel: string
+  readonly category: SignalTriggerCategory
   readonly defaultBindingId: string
   readonly defaultPort: string
   readonly summary: string
@@ -390,7 +414,8 @@ export const SIGNAL_TRIGGER_TRANSPORTS: readonly SignalTriggerTransportInfo[] = 
   {
     id: 'udp',
     label: 'UDP / Wake-on-LAN',
-    category: '소켓',
+    shortLabel: 'UDP/WoL',
+    category: '소켓/네트워크',
     defaultBindingId: 'udp-in',
     defaultPort: 'udp',
     summary: 'UDP 데이터그램·JSON·텍스트·Wake-on-LAN 매직 패킷을 수신해 Patchbay를 즉시 깨웁니다.',
@@ -399,20 +424,22 @@ export const SIGNAL_TRIGGER_TRANSPORTS: readonly SignalTriggerTransportInfo[] = 
     defaultArgValue: '127.0.0.1:9100',
   },
   {
-    id: 'osc',
-    label: 'OSC (Open Sound Control)',
-    category: '주파수/오디오',
-    defaultBindingId: 'osc-in',
-    defaultPort: 'osc',
-    summary: 'OSC 1.0 바이너리 패킷(/address + args)을 파싱해 신스·DAW·터치 컨트롤러로 깨웁니다.',
-    examples: ['TouchOSC', 'Max/MSP', 'Ableton', 'SuperCollider', 'MIDI-OSC'],
-    defaultArgLabel: 'OSC 바인드 주소 (HOST:PORT)',
-    defaultArgValue: '127.0.0.1:9000',
+    id: 'port_knock',
+    label: '포트 노킹 · 소켓 시도',
+    shortLabel: '포트노크',
+    category: '소켓/네트워크',
+    defaultBindingId: 'port-knock',
+    defaultPort: 'port_knock',
+    summary: '단일 포트 TCP/UDP 연결 시도(빈 SYN/nc -z) 또는 비밀 포트 시퀀스 노킹으로 Patchbay를 깨웁니다.',
+    examples: ['소켓 연결 시도', '포트 노킹', 'nc -z', '방화벽 시그널'],
+    defaultArgLabel: 'HOST:PORT1[,PORT2,PORT3]',
+    defaultArgValue: '127.0.0.1:7001,7002,7003',
   },
   {
     id: 'tcp',
     label: 'TCP Raw 소켓',
-    category: '소켓',
+    shortLabel: 'TCP',
+    category: '소켓/네트워크',
     defaultBindingId: 'tcp-in',
     defaultPort: 'tcp',
     summary: '줄바꿈 구분 JSON·텍스트 TCP 연결 시도를 즉시 Patchbay 이벤트로 전달합니다.',
@@ -423,28 +450,103 @@ export const SIGNAL_TRIGGER_TRANSPORTS: readonly SignalTriggerTransportInfo[] = 
   {
     id: 'unix',
     label: 'Unix 도메인 소켓',
-    category: '소켓',
+    shortLabel: 'Unix',
+    category: '소켓/네트워크',
     defaultBindingId: 'unix-in',
     defaultPort: 'unix',
     summary: '소유자 전용(0600) AF_UNIX 로컬 소켓으로 스크립트·git hook·Hammerspoon이 즉시 깨웁니다.',
-    examples: ['AF_UNIX', 'socat', 'git hook', 'Hammerspoon', 'cron'],
+    examples: ['AF_UNIX', 'socat', 'git hook', 'Hammerspoon'],
     defaultArgLabel: '소켓 파일 경로 (소유자 전용 폴더 권장)',
     defaultArgValue: './.masc/signal-trigger.sock',
   },
   {
+    id: 'net_presence',
+    label: 'Wi-Fi SSID · 호스트 프레즌스',
+    shortLabel: 'Wi-Fi/Net',
+    category: '소켓/네트워크',
+    defaultBindingId: 'net-presence',
+    defaultPort: 'net_presence',
+    summary: 'Wi-Fi SSID 변경(출근/귀가) 또는 LAN 호스트/NAS의 온라인·오프라인 전환을 감지해 깨웁니다.',
+    examples: ['Wi-Fi 전환', 'NAS 온라인', '서버 다운 감지', '호스트 핑'],
+    defaultArgLabel: '감시 대상 (wifi 또는 HOST:PORT)',
+    defaultArgValue: 'wifi',
+  },
+  {
+    id: 'websocket',
+    label: 'WebSocket (RFC 6455)',
+    shortLabel: 'WebSocket',
+    category: '실시간 스트림/IoT',
+    defaultBindingId: 'ws-in',
+    defaultPort: 'websocket',
+    summary: '순수 RFC 6455 WebSocket 서버로 OBS·Home Assistant·로컬 앱·CLI 클라이언트의 실시간 프레임을 수신합니다.',
+    examples: ['ws:// / wss://', 'OBS', 'Home Assistant', '로컬 앱/CLI'],
+    defaultArgLabel: 'WebSocket 바인드 주소 (HOST:PORT)',
+    defaultArgValue: '127.0.0.1:9103',
+  },
+  {
+    id: 'mqtt',
+    label: 'MQTT 3.1.1 IoT 브로커',
+    shortLabel: 'MQTT',
+    category: '실시간 스트림/IoT',
+    defaultBindingId: 'mqtt-in',
+    defaultPort: 'mqtt',
+    summary: 'Mosquitto·Home Assistant·Zigbee2MQTT·ESP32 브로커 토픽(+/# 와일드카드)을 구독해 깨웁니다.',
+    examples: ['Mosquitto', 'Zigbee2MQTT', 'ESP32/Tasmota', '스마트홈 센서'],
+    defaultArgLabel: '브로커와 토픽 (HOST:PORT TOPIC)',
+    defaultArgValue: '127.0.0.1:1883 home/#',
+  },
+  {
+    id: 'sse',
+    label: 'SSE 이벤트 스트림 구독',
+    shortLabel: 'SSE',
+    category: '실시간 스트림/IoT',
+    defaultBindingId: 'sse-in',
+    defaultPort: 'sse',
+    summary: 'HTTP text/event-stream(SSE)을 자동 재연결로 구독해 실시간 스트림 이벤트를 Patchbay로 전달합니다.',
+    examples: ['EventSource', 'n8n 스트림', 'CI 릴레이', '실시간 알림'],
+    defaultArgLabel: 'SSE 스트림 URL',
+    defaultArgValue: 'http://127.0.0.1:8080/events',
+  },
+  {
     id: 'audio_freq',
     label: '오디오 주파수(Hz) · DTMF',
-    category: '주파수/오디오',
+    shortLabel: '주파수 Hz',
+    category: '오디오/MIDI',
     defaultBindingId: 'audio-freq',
     defaultPort: 'audio_freq',
-    summary: 'Goertzel DFT로 특정 주파수(Hz)·DTMF 키패드 톤·소리 피크를 실시간 감지해 깨웁니다.',
-    examples: ['440Hz / 1000Hz / 18.5kHz', 'DTMF 0-9*#', '박수/피크 감지'],
+    summary: 'Goertzel DFT로 특정 주파수(Hz)·초음파(18.5kHz)·DTMF 키패드 톤·박수/피크를 감지해 깨웁니다.',
+    examples: ['440Hz / 1000Hz / 18.5kHz', 'DTMF 0-9*#', '박수/피크(-20dB)'],
     defaultArgLabel: '감지 주파수 (Hz, dtmf, 또는 -20dB)',
     defaultArgValue: '1000',
   },
   {
+    id: 'osc',
+    label: 'OSC (Open Sound Control)',
+    shortLabel: 'OSC',
+    category: '오디오/MIDI',
+    defaultBindingId: 'osc-in',
+    defaultPort: 'osc',
+    summary: 'OSC 1.0 바이너리 패킷(/address + args)을 파싱해 신스·DAW·터치 컨트롤러로 깨웁니다.',
+    examples: ['TouchOSC', 'Max/MSP', 'Ableton', 'SuperCollider'],
+    defaultArgLabel: 'OSC 바인드 주소 (HOST:PORT)',
+    defaultArgValue: '127.0.0.1:9000',
+  },
+  {
+    id: 'midi',
+    label: 'MIDI 건반 · 패드 · RTP-MIDI',
+    shortLabel: 'MIDI',
+    category: '오디오/MIDI',
+    defaultBindingId: 'midi-in',
+    defaultPort: 'midi',
+    summary: 'MIDI 1.0(Note On/Off·CC·Program Change) 및 Apple Network RTP-MIDI 신호로 Keeper를 깨웁니다.',
+    examples: ['MIDI 패드', '건반 C4', 'CC 노브', 'Apple RTP-MIDI'],
+    defaultArgLabel: 'MIDI UDP 바인드 주소 (HOST:PORT)',
+    defaultArgValue: '127.0.0.1:5004',
+  },
+  {
     id: 'bluetooth',
     label: '블루투스 기기 감지',
+    shortLabel: 'Bluetooth',
     category: '하드웨어/OS',
     defaultBindingId: 'bluetooth-in',
     defaultPort: 'bluetooth',
@@ -456,6 +558,7 @@ export const SIGNAL_TRIGGER_TRANSPORTS: readonly SignalTriggerTransportInfo[] = 
   {
     id: 'thunderbolt_usb',
     label: '선더볼트 · USB 핫플러그',
+    shortLabel: 'TB/USB',
     category: '하드웨어/OS',
     defaultBindingId: 'thunderbolt-usb',
     defaultPort: 'thunderbolt_usb',
@@ -465,12 +568,25 @@ export const SIGNAL_TRIGGER_TRANSPORTS: readonly SignalTriggerTransportInfo[] = 
     defaultArgValue: '',
   },
   {
+    id: 'serial_uart',
+    label: '시리얼 · UART · Arduino',
+    shortLabel: 'Serial/UART',
+    category: '하드웨어/OS',
+    defaultBindingId: 'serial-in',
+    defaultPort: 'serial_uart',
+    summary: 'POSIX termios 직렬 포트로 Arduino·ESP32·NFC/바코드 스캐너·물리 버튼 신호를 직접 읽습니다.',
+    examples: ['Arduino/ESP32', 'USB 시리얼', 'NFC 리더', '물리 스위치'],
+    defaultArgLabel: '디바이스 경로[@보레이트]',
+    defaultArgValue: '/dev/cu.usbmodem1101@115200',
+  },
+  {
     id: 'fs_watch',
     label: '파일시스템 변경 감시',
+    shortLabel: '파일 감시',
     category: '하드웨어/OS',
     defaultBindingId: 'fs-watch',
     defaultPort: 'fs_watch',
-    summary: '지정한 폴더의 파일 생성·수정·삭제를 감지해 즉시 Patchbay 잭을 울립니다.',
+    summary: '지정한 폴더의 파일 생성·수정·삭제를 심볼릭 링크 탈출 차단과 함께 감지해 잭을 울립니다.',
     examples: ['다운로드 폴더', '드롭존', '로그/아티팩트 생성'],
     defaultArgLabel: '감시 폴더 경로',
     defaultArgValue: './inbox',
@@ -478,7 +594,8 @@ export const SIGNAL_TRIGGER_TRANSPORTS: readonly SignalTriggerTransportInfo[] = 
   {
     id: 'call_poke',
     label: 'Call · Twilio · 즉시 찌르기',
-    category: '호출/수동',
+    shortLabel: 'Call/Poke',
+    category: '호출/타이머',
     defaultBindingId: 'call-poke',
     defaultPort: 'call_poke',
     summary: 'Twilio 전화/SMS·Apple 단축어·로컬 HTTP 호출 또는 Patchbay 1클릭 찌르기로 바로 깨웁니다.',
@@ -486,7 +603,27 @@ export const SIGNAL_TRIGGER_TRANSPORTS: readonly SignalTriggerTransportInfo[] = 
     defaultArgLabel: '로컬 HTTP 리슨 주소',
     defaultArgValue: '127.0.0.1:9102',
   },
+  {
+    id: 'cron_pulse',
+    label: '크론 · 주기 펄스 · 리듬',
+    shortLabel: 'Cron/Pulse',
+    category: '호출/타이머',
+    defaultBindingId: 'cron-pulse',
+    defaultPort: 'cron_pulse',
+    summary: '5필드 크론 표현식(*/5 * * * *) 또는 고정 초 간격 펄스로 Patchbay 리듬을 규칙적으로 깨웁니다.',
+    examples: ['*/5 * * * *', '0 9 * * 1-5', '30초 하트비트', '정기 점검'],
+    defaultArgLabel: '5필드 크론 또는 간격(초)',
+    defaultArgValue: '*/5 * * * *',
+  },
 ]
+
+const SIGNAL_TRANSPORT_BY_PORT: ReadonlyMap<string, SignalTriggerTransportInfo> = new Map(
+  SIGNAL_TRIGGER_TRANSPORTS.map((tr) => [tr.defaultPort, tr]),
+)
+
+export function signalTransportLabelForPort(port: string): string | null {
+  return SIGNAL_TRANSPORT_BY_PORT.get(port)?.shortLabel ?? null
+}
 
 function sanitizeShellArg(value: string): string {
   return value.replace(/[\x00-\x1f\x7f]/g, '').trim()
@@ -510,6 +647,21 @@ export function buildSignalBridgeCommand(
       const target = shellQuote(val || '127.0.0.1:9100')
       return `${base}\n  --udp-listen ${target}\n# 테스트: python3 addons/signal-triggers/bridge.py --send-udp ${target} --data '{"hello":"udp"}'`
     }
+    case 'port_knock': {
+      const spec = val || '127.0.0.1:7001,7002,7003'
+      const colonIdx = spec.lastIndexOf(':')
+      const rawHost = colonIdx > 0 ? spec.slice(0, colonIdx).trim() : '127.0.0.1'
+      const unbracketed = rawHost.startsWith('[') && rawHost.endsWith(']') ? rawHost.slice(1, -1) : rawHost
+      const safeHost = unbracketed !== '' && !unbracketed.startsWith('-') ? unbracketed : '127.0.0.1'
+      const ports = (colonIdx > 0 ? spec.slice(colonIdx + 1) : '7001,7002,7003')
+        .split(',')
+        .map((p) => p.trim())
+        .filter((p) => /^\d+$/.test(p))
+      const knockCmd = (ports.length > 0 ? ports : ['7001', '7002', '7003'])
+        .map((p) => `nc -z -- ${shellQuote(safeHost)} ${p}`)
+        .join(' && ')
+      return `${base}\n  --port-knock ${shellQuote(spec)}\n# 테스트: ${knockCmd}`
+    }
     case 'osc': {
       const target = shellQuote(val || '127.0.0.1:9000')
       return `${base}\n  --osc-listen ${target} --osc-prefix '/masc/'\n# 테스트: python3 addons/signal-triggers/bridge.py --send-osc ${target} /masc/wake 440 0.9 go`
@@ -522,6 +674,21 @@ export function buildSignalBridgeCommand(
       const sock = shellQuote(val || './.masc/signal-trigger.sock')
       return `${base}\n  --unix-socket ${sock}\n# 테스트: python3 addons/signal-triggers/bridge.py --send-unix ${sock} --data '{"hello":"unix"}'`
     }
+    case 'websocket': {
+      const listen = val || '127.0.0.1:9103'
+      return `MASC_SIGNAL_HTTP_TOKEN='<WS-토큰>' ${base}\n  --ws-listen ${shellQuote(listen)}\n# 테스트: MASC_SIGNAL_HTTP_TOKEN='<WS-토큰>' python3 addons/signal-triggers/bridge.py --send-ws ${shellQuote(`ws://${listen}`)} --data '{"hello":"ws"}'`
+    }
+    case 'mqtt': {
+      const parts = (val || '127.0.0.1:1883 home/#').split(/\s+/).filter(Boolean)
+      const broker = parts[0] || '127.0.0.1:1883'
+      const topic = parts[1] || 'home/#'
+      const sampleTopic = topic.replace(/#$/, 'test').replace(/\+/g, 'room1')
+      return `${base}\n  --mqtt-broker ${shellQuote(broker)} --mqtt-topic ${shellQuote(topic)}\n# 테스트: python3 addons/signal-triggers/bridge.py --send-mqtt ${shellQuote(broker)} ${shellQuote(sampleTopic)} --data '{"motion":true}'`
+    }
+    case 'sse': {
+      const sseUrl = val || 'http://127.0.0.1:8080/events'
+      return `${base}\n  --sse-url ${shellQuote(sseUrl)}`
+    }
     case 'audio_freq': {
       if (val.toLowerCase() === 'dtmf') return `${base}\n  --audio-dtmf`
       const peakMatch = /^(-\d+(?:\.\d+)?)\s*(?:db)?$/i.exec(val)
@@ -529,6 +696,10 @@ export function buildSignalBridgeCommand(
       const hz = /^\d+(?:\.\d+)?$/.test(val) ? val : '1000'
       const rateFlag = Number(hz) >= 7500 ? ' --sample-rate 48000' : ''
       return `${base}\n  --audio-freq ${hz}${rateFlag}`
+    }
+    case 'midi': {
+      const target = shellQuote(val || '127.0.0.1:5004')
+      return `${base}\n  --midi-udp ${target}\n# 테스트: python3 addons/signal-triggers/bridge.py --send-midi ${target} note_on 1 60 127`
     }
     case 'bluetooth':
       return val !== ''
@@ -538,11 +709,38 @@ export function buildSignalBridgeCommand(
       return val !== ''
         ? `${base}\n  --thunderbolt-usb --usb-filter ${shellQuote(val)}`
         : `${base}\n  --thunderbolt-usb`
+    case 'serial_uart': {
+      const atIdx = val.lastIndexOf('@')
+      const dev = (atIdx > 0 ? val.slice(0, atIdx) : val) || '/dev/cu.usbmodem1101'
+      const baudRaw = atIdx > 0 ? val.slice(atIdx + 1) : '115200'
+      const baud = /^\d+$/.test(baudRaw) ? baudRaw : '115200'
+      return `${base}\n  --serial-device ${shellQuote(dev)} --serial-baud ${baud}`
+    }
     case 'fs_watch':
       return `${base}\n  --fs-watch ${shellQuote(val || './inbox')}`
+    case 'net_presence': {
+      if (val === '' || val.toLowerCase() === 'wifi') {
+        return `${base}\n  --wifi-watch`
+      }
+      if (val.includes(':')) {
+        return `${base}\n  --net-watch ${shellQuote(val)} --wifi-watch`
+      }
+      return `${base}\n  --wifi-watch`
+    }
     case 'call_poke': {
       const listen = val || '127.0.0.1:9102'
       return `MASC_SIGNAL_HTTP_TOKEN='<호출-토큰>' ${base}\n  --http-call-listen ${shellQuote(listen)}\n# 테스트: curl -X POST -H 'Authorization: Bearer <호출-토큰>' ${shellQuote(`http://${listen}/call`)} -d 'CallSid=CA01&CallStatus=ringing'`
+    }
+    case 'cron_pulse': {
+      const tokens = val.split(/\s+/).filter(Boolean)
+      if (tokens.length === 5) {
+        return `${base}\n  --cron ${shellQuote(tokens.join(' '))}`
+      }
+      const intervalNum = Number(val)
+      if (/^\d+(?:\.\d+)?$/.test(val) && Number.isFinite(intervalNum) && intervalNum >= 1) {
+        return `${base}\n  --interval-sec ${val}`
+      }
+      return `${base}\n  --cron '*/5 * * * *'`
     }
   }
 }

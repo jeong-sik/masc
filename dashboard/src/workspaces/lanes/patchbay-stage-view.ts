@@ -8,12 +8,13 @@
  */
 
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
-import { Webhook } from 'lucide-react'
+import { Webhook, Zap } from 'lucide-react'
 import { html } from '../../lib/html'
 import { shortJackLabel, shortPortLabel, type PatchbayPatch } from './patchbay-model'
 import {
   isDynamicWebhookPackage,
   protocolShortLabel,
+  type WebhookBindingInventory,
   type WebhookDeclarationInventory,
 } from '../runtime/addon-webhooks'
 import type { DockAnswer, DockTemplate } from './patchbay-dock'
@@ -82,6 +83,10 @@ export interface PatchbayStageViewProps {
   readonly webhookByAddress?: ReadonlyMap<string, WebhookDeclarationInventory>
   /** Open the inline Patchbay Webhook drawer focused on an installation. */
   readonly onOpenWebhookDrawer?: (installationId: string) => void
+  /** Directly poke a ready inbound Webhook/Signal binding from a stage card. */
+  readonly onPokeWebhook?: (decl: WebhookDeclarationInventory, binding: WebhookBindingInventory) => void | Promise<void>
+  /** Active `installationId:bindingId` currently being poked from the canvas. */
+  readonly pokingWebhookKey?: string | null
 }
 
 /** The modules a reader can put on the rack, in the order the drawer lists
@@ -418,10 +423,10 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
           <${StageCardMembers} roster=${roster} group=${group} title=${name.title} />
         `}
         ${roster !== undefined && openHere !== null && html`<${StageCardKeeper} roster=${roster} open=${openHere} />`}
-        ${canConnect && asked === null && html`
+        ${asked === null && (canConnect || (held === null && isWebhookCard && webhookDecl !== null && (props.onOpenWebhookDrawer !== undefined || props.onPokeWebhook !== undefined))) && html`
           <div className="pb-stage-card-actions">
             ${held === null && html`
-              ${card.kind !== 'BOARD' && html`
+              ${canConnect && card.kind !== 'BOARD' && html`
                 <button
                   type="button"
                   className="pb-stage-link"
@@ -433,17 +438,19 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
                   잇기
                 </button>
               `}
-              <button
-                type="button"
-                className="pb-stage-link"
-                data-testid=${`pb-stage-move-${card.address}`}
-                title="이 카드를 다른 단으로 옮깁니다. 누른 채 끌어다 놓아도 됩니다"
-                onPointerDown=${press({ kind: 'module', address: card.address })}
-                onClick=${() => pickUp({ kind: 'module', address: card.address })}
-              >
-                옮기기
-              </button>
-                ${reseating.available && others.length > 0 && html`
+              ${canConnect && html`
+                <button
+                  type="button"
+                  className="pb-stage-link"
+                  data-testid=${`pb-stage-move-${card.address}`}
+                  title="이 카드를 다른 단으로 옮깁니다. 누른 채 끌어다 놓아도 됩니다"
+                  onPointerDown=${press({ kind: 'module', address: card.address })}
+                  onClick=${() => pickUp({ kind: 'module', address: card.address })}
+                >
+                  옮기기
+                </button>
+              `}
+              ${canConnect && reseating.available && others.length > 0 && html`
                 <button
                   type="button"
                   className="pb-stage-link"
@@ -469,11 +476,31 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
                   Webhook 설정
                 </button>
               `}
+              ${isWebhookCard && webhookDecl !== null && props.onPokeWebhook !== undefined && webhookDecl.enabled && webhookDecl.operatorAuthority && webhookDecl.bindings
+                .filter((b) => b.direction === 'inbound' && b.credentialStatus === 'ready' && b.canProvision)
+                .slice(0, 2)
+                .map((readyBinding, _idx, arr) => {
+                  const pokeKey = `${webhookDecl.installationId}:${readyBinding.id}`
+                  const isPoking = props.pokingWebhookKey === pokeKey
+                  return html`
+                    <button
+                      key=${readyBinding.id}
+                      type="button"
+                      className="pb-stage-link"
+                      data-testid=${`pb-stage-poke-${webhookDecl.installationId}-${readyBinding.id}`}
+                      disabled=${props.pokingWebhookKey !== null && props.pokingWebhookKey !== undefined}
+                      title=${`${readyBinding.id} (out.${readyBinding.port}) 즉시 신호 전송`}
+                      onClick=${() => void props.onPokeWebhook?.(webhookDecl, readyBinding)}
+                    >
+                      <${Zap} size=${11} aria-hidden="true" /> ${isPoking ? '전송 중…' : arr.length === 1 ? '지금 찌르기' : `${readyBinding.id} 찌르기`}
+                    </button>
+                  `
+                })}
             `}
-            ${held !== null && held.checks === null && carriedFrom && html`
+            ${canConnect && held !== null && held.checks === null && carriedFrom && html`
               <span className="pb-stage-held-note">놓을 수 있는 자리를 읽는 중…</span>
             `}
-            ${held !== null && takes !== null && html`
+            ${canConnect && held !== null && takes !== null && html`
               <button
                 type="button"
                 className="pb-stage-link"

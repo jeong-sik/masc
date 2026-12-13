@@ -3,6 +3,7 @@ OSC, Wake-on-LAN, TCP, Unix Domain Socket, Goertzel audio Hz/DTMF/peak,
 Bluetooth, Thunderbolt/USB, filesystem watcher, and HTTP Call/Poke listeners."""
 from __future__ import annotations
 
+from datetime import datetime
 import errno
 import hashlib
 import hmac
@@ -33,31 +34,60 @@ from bridge import (  # noqa: E402
     HttpCallPokeListener,
     INBOUND_BRIDGE_PROTOCOLS,
     MascWebhookSender,
+    MidiUdpTriggerListener,
+    PortKnockListener,
     TcpTriggerListener,
     TokenBucketRateLimiter,
     UdpTriggerListener,
     UnixSocketTriggerListener,
+    WebSocketTriggerListener,
     _parse_host_port,
     run_audio_frequency_watcher,
+    run_cron_pulse_watcher,
     run_device_watcher,
+    run_mqtt_subscriber,
+    run_net_presence_watcher,
+    run_serial_uart_watcher,
+    run_sse_subscriber,
+    send_midi_udp,
+    send_mqtt,
     send_tcp,
     send_udp,
     send_unix,
+    send_ws,
 )
 from detectors import (  # noqa: E402
     GoertzelFrequencyDetector,
+    MQTT_CONNECT,
+    MQTT_CONNACK,
+    MQTT_PUBLISH,
+    MQTT_PUBACK,
+    MQTT_SUBSCRIBE,
+    MQTT_SUBACK,
     build_wol_magic_packet,
+    decode_midi_bytes,
     decode_osc_packet,
     detect_wol_magic_packet,
     diff_device_sets,
     diff_fs_snapshots,
+    encode_midi_message,
     encode_osc_packet,
+    midi_note_name,
+    mqtt_decode_publish,
+    mqtt_decode_remaining_length,
+    mqtt_encode_publish,
+    mqtt_topic_matches,
+    parse_aseqdump_line,
     parse_call_webhook_payload,
+    parse_cron_expression,
     parse_linux_bluetoothctl,
     parse_linux_lsusb,
+    parse_linux_wifi_ssid,
     parse_macos_bluetooth_json,
     parse_macos_thunderbolt_usb_json,
+    parse_macos_wifi_ssid,
     scan_directory_snapshot,
+    ws_encode_frame,
     synthesize_dtmf_pcm16,
     synthesize_pcm16_sine,
 )
@@ -750,6 +780,526 @@ class SignalTriggersTests(unittest.TestCase):
             ("connected", "usb-b"),
             ("disconnected", "usb-a"),
         ])
+
+    def test_real_port_knock_sequence_and_single_port_tcp_udp(self):
+        # Non-loopback refused without allow_remote_bind.
+        with self.assertRaises(ValueError):
+            PortKnockListener("0.0.0.0", [0], lambda _p: None)
+
+        secret = "test-knock-secret"
+        ingress = _MockMascIngress(secret)
+        sender = MascWebhookSender(url=ingress.url, secret=secret, protocol="masc_v1")
+        stop = threading.Event()
+        knock = PortKnockListener("127.0.0.1", [0, 0, 0], lambda p: sender.emit(p), protocol="tcp", window_sec=5.0)
+        p1, p2, p3 = knock.bound_ports
+        t_knock = threading.Thread(target=knock.serve, args=(stop,), daemon=True)
+        t_knock.start()
+        try:
+            # Wrong sequence does not fire.
+            for port in (p2, p1, p3):
+                with socket.create_connection(("127.0.0.1", port), timeout=2.0):
+                    pass
+            time.sleep(0.15)
+            self.assertEqual(len(ingress.received), 0)
+
+            # Exact sequence p1 -> p2 -> p3 with zero bytes sent triggers immediately.
+            for port in (p1, p2, p3):
+                with socket.create_connection(("127.0.0.1", port), timeout=2.0):
+                    pass
+            self.assertTrue(ingress.event.wait(timeout=3.0))
+            payload = ingress.received[0]["payload"]
+            self.assertEqual(payload["trigger_kind"], "port_knock")
+            self.assertEqual(payload["protocol"], "tcp")
+            self.assertEqual(payload["sequence"], [p1, p2, p3])
+        finally:
+            stop.set()
+            t_knock.join(timeout=2)
+            ingress.close()
+
+        # Single-port UDP knock fires on first probe.
+        udp_events: list[dict] = []
+        stop2 = threading.Event()
+        udp_knock = PortKnockListener("127.0.0.1", [0], udp_events.append, protocol="udp")
+        t_uk = threading.Thread(target=udp_knock.serve, args=(stop2,), daemon=True)
+        t_uk.start()
+        try:
+            send_udp(f"127.0.0.1:{udp_knock.bound_ports[0]}", b"knock")
+            deadline = time.time() + 2.0
+            while not udp_events and time.time() < deadline:
+                time.sleep(0.02)
+            self.assertEqual(len(udp_events), 1)
+            self.assertEqual(udp_events[0]["protocol"], "udp")
+        finally:
+            stop2.set()
+            t_uk.join(timeout=2)
+
+    def test_real_websocket_rfc6455_server_client_and_security(self):
+        with self.assertRaises(ValueError):
+            WebSocketTriggerListener(("127.0.0.1", 0), lambda _p: None)
+
+        secret = "test-ws-secret"
+        ingress = _MockMascIngress(secret)
+        sender = MascWebhookSender(url=ingress.url, secret=secret, protocol="masc_v1")
+        stop = threading.Event()
+        ws = WebSocketTriggerListener(("127.0.0.1", 0), lambda p: sender.emit(p), auth_token="ws-tok-123")
+        t_ws = threading.Thread(target=ws.serve, args=(stop,), daemon=True)
+        t_ws.start()
+        host, port = ws.bound_addr
+        try:
+            # 1. Cross-origin handshake rejected with 403.
+            with socket.create_connection((host, port), timeout=2.0) as s:
+                s.sendall(
+                    b"GET / HTTP/1.1\r\nHost: localhost\r\nOrigin: https://evil.example\r\n"
+                    b"Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+                    b"Authorization: Bearer ws-tok-123\r\n\r\n"
+                )
+                self.assertIn("403", s.recv(256).decode("ascii", "replace"))
+
+            # 2. Missing token rejected with 401.
+            with self.assertRaises(RuntimeError):
+                send_ws(f"ws://{host}:{port}/", b'{"denied":true}')
+
+            # 3. Valid RFC 6455 client handshake + masked JSON frame forwarded signed to MASC.
+            send_ws(f"ws://{host}:{port}/", b'{"wake":"websocket","scene":"live"}', token="ws-tok-123")
+            self.assertTrue(ingress.event.wait(timeout=3.0))
+            payload = ingress.received[0]["payload"]
+            self.assertEqual(payload["trigger_kind"], "websocket")
+            self.assertEqual(payload["format"], "json")
+            self.assertEqual(payload["data"]["scene"], "live")
+
+            # 4. Unmasked client frame rejected (never emitted).
+            before_count = len(ingress.received)
+            with socket.create_connection((host, port), timeout=2.0) as s:
+                s.sendall(
+                    b"GET / HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                    b"Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nAuthorization: Bearer ws-tok-123\r\n\r\n"
+                )
+                self.assertIn("101", s.recv(512).decode("ascii", "replace"))
+                s.sendall(ws_encode_frame(b'{"unmasked":true}', mask=False))
+                time.sleep(0.15)
+            self.assertEqual(len(ingress.received), before_count)
+        finally:
+            stop.set()
+            t_ws.join(timeout=2)
+            ingress.close()
+
+    def test_real_mqtt_311_subscriber_and_one_shot_publisher(self):
+        self.assertTrue(mqtt_topic_matches("home/+/motion", "home/kitchen/motion"))
+        self.assertTrue(mqtt_topic_matches("home/#", "home/a/b/c"))
+        self.assertFalse(mqtt_topic_matches("home/+/motion", "home/a/b/motion"))
+
+        pubacks: list[int] = []
+        published_to_broker: list[dict] = []
+        broker_stop = threading.Event()
+        broker_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        broker_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        broker_sock.bind(("127.0.0.1", 0))
+        broker_sock.listen(8)
+        broker_sock.settimeout(0.25)
+        broker_port = broker_sock.getsockname()[1]
+
+        def read_pkt(conn: socket.socket) -> tuple[int, int, bytes]:
+            first = conn.recv(1)
+            if not first:
+                raise EOFError
+            pkt_type = first[0] >> 4
+            flags = first[0] & 0x0F
+            def read_exact(n: int) -> bytes:
+                out = bytearray()
+                while len(out) < n:
+                    ch = conn.recv(n - len(out))
+                    if not ch:
+                        raise EOFError
+                    out.extend(ch)
+                return bytes(out)
+            rem = mqtt_decode_remaining_length(read_exact)
+            body = read_exact(rem) if rem > 0 else b""
+            return pkt_type, flags, body
+
+        def handle_broker_client(conn: socket.socket) -> None:
+            with conn:
+                conn.settimeout(3.0)
+                try:
+                    pkt_type, _, _ = read_pkt(conn)
+                    if pkt_type != MQTT_CONNECT:
+                        return
+                    conn.sendall(bytes([MQTT_CONNACK << 4, 2, 0, 0]))
+                    while not broker_stop.is_set():
+                        pkt_type, flags, body = read_pkt(conn)
+                        if pkt_type == MQTT_SUBSCRIBE:
+                            pid = struct.unpack("!H", body[:2])[0]
+                            conn.sendall(bytes([MQTT_SUBACK << 4, 3]) + struct.pack("!H", pid) + b"\x00")
+                            conn.sendall(mqtt_encode_publish("home/door/open", b'{"opened":true}', qos=1, packet_id=7))
+                        elif pkt_type == MQTT_PUBACK:
+                            pubacks.append(struct.unpack("!H", body[:2])[0])
+                        elif pkt_type == MQTT_PUBLISH:
+                            published_to_broker.append(mqtt_decode_publish(flags, body))
+                        else:
+                            break
+                except (EOFError, OSError):
+                    return
+
+        def run_broker() -> None:
+            try:
+                while not broker_stop.is_set():
+                    try:
+                        conn, _ = broker_sock.accept()
+                    except socket.timeout:
+                        continue
+                    threading.Thread(target=handle_broker_client, args=(conn,), daemon=True).start()
+            finally:
+                broker_sock.close()
+
+        t_broker = threading.Thread(target=run_broker, daemon=True)
+        t_broker.start()
+
+        secret = "test-mqtt-secret"
+        ingress = _MockMascIngress(secret)
+        sender = MascWebhookSender(url=ingress.url, secret=secret, protocol="masc_v1")
+        sub_stop = threading.Event()
+        t_sub = threading.Thread(
+            target=run_mqtt_subscriber,
+            kwargs={
+                "broker": f"127.0.0.1:{broker_port}",
+                "topics": ["home/#"],
+                "emit": lambda p: sender.emit(p),
+                "stop": sub_stop,
+            },
+            daemon=True,
+        )
+        t_sub.start()
+        try:
+            self.assertTrue(ingress.event.wait(timeout=3.0))
+            payload = ingress.received[0]["payload"]
+            self.assertEqual(payload["trigger_kind"], "mqtt")
+            self.assertEqual(payload["topic"], "home/door/open")
+            self.assertEqual(payload["data"]["opened"], True)
+            deadline = time.time() + 2.0
+            while 7 not in pubacks and time.time() < deadline:
+                time.sleep(0.02)
+            self.assertIn(7, pubacks)
+
+            send_mqtt(f"127.0.0.1:{broker_port}", "masc/cmd", b'{"led":1}')
+            deadline = time.time() + 2.0
+            while not published_to_broker and time.time() < deadline:
+                time.sleep(0.02)
+            self.assertEqual(published_to_broker[0]["topic"], "masc/cmd")
+            self.assertEqual(published_to_broker[0]["data"]["led"], 1)
+        finally:
+            sub_stop.set()
+            broker_stop.set()
+            t_sub.join(timeout=2)
+            t_broker.join(timeout=2)
+            ingress.close()
+
+    def test_real_sse_stream_subscriber(self):
+        with self.assertRaises(ValueError):
+            run_sse_subscriber(url="file:///etc/passwd", emit=lambda _p: None, stop=threading.Event())
+
+        class SseHandler(BaseHTTPRequestHandler):
+            def do_GET(self_h):
+                if self_h.headers.get("Authorization") != "Bearer sse-tok":
+                    self_h.send_response(401)
+                    self_h.end_headers()
+                    return
+                stream = (
+                    b": keepalive comment\n"
+                    b"event: noise\ndata: ignored\n\n"
+                    b"id: 42\nevent: deploy\ndata: {\"env\":\"prod\",\"ok\":true}\n\n"
+                )
+                self_h.send_response(200)
+                self_h.send_header("Content-Type", "text/event-stream")
+                self_h.send_header("Content-Length", str(len(stream)))
+                self_h.end_headers()
+                self_h.wfile.write(stream)
+
+            def log_message(self_h, _fmt, *_args):
+                return
+
+        sse_srv = ThreadingHTTPServer(("127.0.0.1", 0), SseHandler)
+        t_srv = threading.Thread(target=sse_srv.serve_forever, daemon=True)
+        t_srv.start()
+
+        secret = "test-sse-secret"
+        ingress = _MockMascIngress(secret)
+        sender = MascWebhookSender(url=ingress.url, secret=secret, protocol="masc_v1")
+        stop = threading.Event()
+        def on_sse(payload: dict) -> None:
+            sender.emit(payload)
+            stop.set()
+
+        t_sse = threading.Thread(
+            target=run_sse_subscriber,
+            kwargs={
+                "url": f"http://127.0.0.1:{sse_srv.server_address[1]}/events",
+                "emit": on_sse,
+                "stop": stop,
+                "event_filter": "deploy",
+                "auth_token": "sse-tok",
+            },
+            daemon=True,
+        )
+        t_sse.start()
+        try:
+            self.assertTrue(ingress.event.wait(timeout=3.0))
+            payload = ingress.received[0]["payload"]
+            self.assertEqual(payload["trigger_kind"], "sse")
+            self.assertEqual(payload["event"], "deploy")
+            self.assertEqual(payload["id"], "42")
+            self.assertEqual(payload["data"]["env"], "prod")
+        finally:
+            stop.set()
+            t_sse.join(timeout=2)
+            sse_srv.shutdown()
+            sse_srv.server_close()
+            ingress.close()
+
+    def test_real_midi_udp_rtp_midi_and_serial_pty(self):
+        self.assertEqual(midi_note_name(60), "C4")
+        self.assertEqual(midi_note_name(69), "A4")
+        aseq = parse_aseqdump_line(" 20:0   Note on                 0, note 60, velocity 100")
+        self.assertIsNotNone(aseq)
+        self.assertEqual(aseq["note_name"], "C4")
+        self.assertEqual(aseq["channel"], 1)
+
+        # RTP-MIDI (RFC 6295): V=2 (0x80), PT=97 (0x61), 10-byte RTP tail, cmd header len=3 (0x03), Note On ch2 note 64 vel 99.
+        rtp_pkt = bytes([0x80, 0x61]) + b"\x00" * 10 + bytes([0x03]) + encode_midi_message("note_on", 2, 64, 99)
+        rtp_msgs = decode_midi_bytes(rtp_pkt)
+        self.assertEqual(len(rtp_msgs), 1)
+        self.assertEqual(rtp_msgs[0]["note_name"], "E4")
+        self.assertEqual(rtp_msgs[0]["channel"], 2)
+
+        # Real UDP MIDI listener + one-shot emitter.
+        midi_events: list[dict] = []
+        stop = threading.Event()
+        midi_l = MidiUdpTriggerListener(("127.0.0.1", 0), midi_events.append, channel_filter=1)
+        t_m = threading.Thread(target=midi_l.serve, args=(stop,), daemon=True)
+        t_m.start()
+        try:
+            send_midi_udp(f"127.0.0.1:{midi_l.bound_addr[1]}", "note_on", 2, 60, 127)  # filtered out
+            send_midi_udp(f"127.0.0.1:{midi_l.bound_addr[1]}", "note_on", 1, 60, 127)  # matches ch 1
+            deadline = time.time() + 2.0
+            while not midi_events and time.time() < deadline:
+                time.sleep(0.02)
+            self.assertEqual(len(midi_events), 1)
+            self.assertEqual(midi_events[0]["messages"][0]["note_name"], "C4")
+        finally:
+            stop.set()
+            t_m.join(timeout=2)
+
+        # Real POSIX PTY serial/UART test (zero pyserial needed).
+        master_fd, slave_fd = os.openpty()
+        serial_events: list[dict] = []
+        ser_stop = threading.Event()
+        t_ser = threading.Thread(
+            target=run_serial_uart_watcher,
+            kwargs={
+                "device": "/dev/pty-test",
+                "emit": serial_events.append,
+                "stop": ser_stop,
+                "baudrate": 115200,
+                "fd": slave_fd,
+                "configure_termios": False,
+            },
+            daemon=True,
+        )
+        t_ser.start()
+        try:
+            os.write(master_fd, b'{"sensor":"nfc","uid":"04A1B2"}\n')
+            deadline = time.time() + 2.0
+            while not serial_events and time.time() < deadline:
+                time.sleep(0.02)
+            self.assertEqual(len(serial_events), 1)
+            self.assertEqual(serial_events[0]["trigger_kind"], "serial_uart")
+            self.assertEqual(serial_events[0]["data"]["uid"], "04A1B2")
+        finally:
+            ser_stop.set()
+            t_ser.join(timeout=2)
+            os.close(master_fd)
+            os.close(slave_fd)
+
+    def test_net_presence_wifi_and_cron_pulse(self):
+        self.assertEqual(parse_macos_wifi_ssid("Current Wi-Fi Network: Office-5G\n"), "Office-5G")
+        self.assertIsNone(parse_macos_wifi_ssid("You are not associated with an AirPort network.\n"))
+        self.assertEqual(parse_linux_wifi_ssid("no:Cafe\nyes:Home-Fiber\n"), "Home-Fiber")
+
+        # Wi-Fi SSID transition + TCP host reachability transition (no startup flood).
+        ssids = iter(["Home", "Office", "Office"])
+        ups = iter([True, False, True])
+        net_events: list[dict] = []
+        net_stop = threading.Event()
+
+        def probe_wifi() -> str | None:
+            try:
+                return next(ssids)
+            except StopIteration:
+                net_stop.set()
+                return "Office"
+
+        def probe_tcp(_target: tuple[str, int]) -> bool:
+            try:
+                return next(ups)
+            except StopIteration:
+                net_stop.set()
+                return True
+
+        run_net_presence_watcher(
+            emit=net_events.append,
+            stop=net_stop,
+            tcp_target=("127.0.0.1", 9999),
+            watch_wifi=True,
+            poll_interval=0.01,
+            wifi_probe=probe_wifi,
+            tcp_probe=probe_tcp,
+        )
+        kinds = [e["event"] for e in net_events]
+        self.assertIn("ssid_changed", kinds)
+        self.assertIn("offline", kinds)
+        self.assertIn("online", kinds)
+
+        # 5-field cron expression matching (incl. step, Sunday=7, and range step).
+        sched = parse_cron_expression("5/15 9 * * 1-5")
+        self.assertTrue(sched.matches(datetime(2026, 12, 14, 9, 5)))   # Mon 09:05
+        self.assertTrue(sched.matches(datetime(2026, 12, 14, 9, 20)))  # Mon 09:20
+        self.assertFalse(sched.matches(datetime(2026, 12, 13, 9, 5)))  # Sun 09:05
+        sun_sched = parse_cron_expression("0 10 * * 7")
+        self.assertTrue(sun_sched.matches(datetime(2026, 12, 13, 10, 0)))  # Sunday
+        with self.assertRaises(ValueError):
+            parse_cron_expression("99 * * * *")
+
+        # Cron + interval pulse watcher emits both cleanly.
+        pulse_events: list[dict] = []
+        p_stop = threading.Event()
+        def on_pulse(ev: dict) -> None:
+            pulse_events.append(ev)
+            if len(pulse_events) >= 2:
+                p_stop.set()
+
+        run_cron_pulse_watcher(
+            emit=on_pulse,
+            stop=p_stop,
+            cron_schedule=parse_cron_expression("* * * * *"),
+            interval_sec=0.05,
+            now_fn=lambda: datetime(2026, 12, 14, 9, 0),
+        )
+        modes = {e["mode"] for e in pulse_events}
+        self.assertEqual(modes, {"cron", "interval"})
+
+    def test_phase4_security_and_protocol_edge_cases(self):
+        from detectors import PortKnockTracker, SseEventParser, mqtt_encode_connect, ws_accept_key
+
+        # P0-1: --serial-device refuses regular files (prevents local file exfiltration).
+        with tempfile.TemporaryDirectory() as tmp:
+            secret_file = Path(tmp) / "secret.txt"
+            secret_file.write_text("do-not-read\n", encoding="utf-8")
+            with self.assertRaises(PermissionError):
+                run_serial_uart_watcher(
+                    device=str(secret_file),
+                    emit=lambda _p: None,
+                    stop=threading.Event(),
+                    configure_termios=False,
+                )
+
+        # P0-3 & P1-1: SSE parser rejects CRLF/non-ASCII Last-Event-ID and Unicode superscript retry.
+        sse_p = SseEventParser()
+        sse_p.feed_line("id: bad\rX-Evil: 1")
+        self.assertIsNone(sse_p.last_event_id)
+        sse_p.feed_line("id: 한글-1")
+        self.assertIsNone(sse_p.last_event_id)
+        sse_p.feed_line("retry: ²")
+        self.assertIsNone(sse_p.retry_ms)
+        sse_p.feed_line("id: ok-123")
+        self.assertEqual(sse_p.last_event_id, "ok-123")
+        sse_p.feed_line("data: part1")
+        sse_p.mark_oversized()
+        self.assertIsNone(sse_p.feed_line(""))
+
+        # P1-2 & P1-3: WebSocket key validation & send_ws CRLF rejection.
+        with self.assertRaises(ValueError):
+            ws_accept_key("not-16-bytes")
+        with self.assertRaises(ValueError):
+            send_ws("ws://127.0.0.1:9103/", b"hi", token="abc\r\nX-Injected: 1")
+
+        # P1-5: Duplicate-port knock [7001, 7001, 7002] matches on 7001,7001,7001,7002; NaN rejected.
+        with self.assertRaises(ValueError):
+            PortKnockTracker([7001, 7002], window_sec=float("nan"))
+        tracker = PortKnockTracker([7001, 7001, 7002], window_sec=10.0)
+        self.assertFalse(tracker.record_knock("127.0.0.1", 7001, 1.0))
+        self.assertFalse(tracker.record_knock("127.0.0.1", 7001, 2.0))
+        self.assertFalse(tracker.record_knock("127.0.0.1", 7001, 3.0))
+        self.assertTrue(tracker.record_knock("127.0.0.1", 7002, 4.0))
+
+        # P1-6: MQTT 3.1.1 rejects password without username.
+        with self.assertRaises(ValueError):
+            mqtt_encode_connect("cid", username=None, password="pw")
+
+        # P1-8 & P2-3: NaN interval rejected; */1 day-of-month stays wildcard for Monday-only cron.
+        with self.assertRaises(ValueError):
+            run_cron_pulse_watcher(emit=lambda _p: None, stop=threading.Event(), interval_sec=float("nan"))
+        mon_only = parse_cron_expression("0 9 */1 * 1")
+        self.assertTrue(mon_only.matches(datetime(2026, 12, 14, 9, 0)))   # Monday
+        self.assertFalse(mon_only.matches(datetime(2026, 12, 15, 9, 0)))  # Tuesday
+
+        # P1-9 & Round-2 P0: Raw 15-byte MIDI 1.0 starting with Note On note 97 (0x61) is NOT misclassified
+        # as RTP-MIDI, and truncated MIDI bytes never infinite-loop.
+        raw_midi_97 = encode_midi_message("note_on", 1, 97, 100) * 5
+        decoded_97 = decode_midi_bytes(raw_midi_97)
+        self.assertEqual(len(decoded_97), 5)
+        self.assertEqual(decoded_97[0]["note"], 97)
+        self.assertEqual(decode_midi_bytes(b"\x90\x3c"), [])
+        resynced = decode_midi_bytes(b"\x90\x3c\x80\x3c\x00")
+        self.assertEqual(len(resynced), 1)
+        self.assertEqual(resynced[0]["type"], "note_off")
+        self.assertEqual(resynced[0]["note"], 60)
+
+        # P1-7: Linux Wi-Fi SSID with colon preserved; macOS <redacted> filtered.
+        self.assertEqual(parse_linux_wifi_ssid("Cafe:Guest\n"), "Cafe:Guest")
+        self.assertEqual(parse_linux_wifi_ssid("yes:Cafe\\:Guest\n", nmcli=True), "Cafe:Guest")
+        self.assertIsNone(parse_macos_wifi_ssid("Current Wi-Fi Network: <redacted>\n"))
+
+        # P0-2 & P1-2: WebSocket fragmented frame reassembly & duplicate Sec-Fetch-Site rejection.
+        ws_events: list[dict] = []
+        stop = threading.Event()
+        ws = WebSocketTriggerListener(("127.0.0.1", 0), ws_events.append, auth_token="frag-tok")
+        t_ws = threading.Thread(target=ws.serve, args=(stop,), daemon=True)
+        t_ws.start()
+        host, port = ws.bound_addr
+        try:
+            # Duplicate Sec-Fetch-Site smuggling rejected with 403.
+            with socket.create_connection((host, port), timeout=2.0) as s:
+                s.sendall(
+                    b"GET / HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                    b"Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+                    b"Sec-Fetch-Site: cross-site\r\nSec-Fetch-Site: same-origin\r\n"
+                    b"Authorization: Bearer frag-tok\r\n\r\n"
+                )
+                self.assertIn("403", s.recv(256).decode("ascii", "replace"))
+
+            # Fragmented TEXT frame (FIN=0, TEXT) + continuation (FIN=1, CONT) reassembled cleanly.
+            with socket.create_connection((host, port), timeout=2.0) as s:
+                s.sendall(
+                    b"GET / HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                    b"Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+                    b"Authorization: Bearer frag-tok\r\n\r\n"
+                )
+                self.assertIn("101", s.recv(512).decode("ascii", "replace"))
+                # Frame 1: FIN=0, opcode=TEXT, masked
+                f1 = bytearray(ws_encode_frame(b'{"frag":', opcode=0x1, mask=True))
+                f1[0] &= 0x7F  # clear FIN
+                # Frame 2: FIN=1, opcode=CONT (0x0), masked
+                f2 = ws_encode_frame(b'"reassembled"}', opcode=0x0, mask=True)
+                s.sendall(bytes(f1))
+                time.sleep(0.05)
+                s.sendall(f2)
+                s.sendall(ws_encode_frame(b"", opcode=0x8, mask=True))
+            deadline = time.time() + 2.0
+            while not ws_events and time.time() < deadline:
+                time.sleep(0.02)
+            self.assertEqual(len(ws_events), 1)
+            self.assertEqual(ws_events[0]["data"]["frag"], "reassembled")
+        finally:
+            stop.set()
+            t_ws.join(timeout=2)
 
 
 if __name__ == "__main__":

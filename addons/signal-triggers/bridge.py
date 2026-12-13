@@ -12,44 +12,82 @@ from __future__ import annotations
 
 import argparse
 import base64
+from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import hashlib
 import hmac
 import ipaddress
 import json
+import math
 import os
 from pathlib import Path
 import platform
+import selectors
 import shutil
 import signal
 import socket
+import ssl
 import stat
+import struct
 import subprocess
 import sys
+try:
+    import termios
+except ImportError:  # pragma: no cover - non-POSIX
+    termios = None  # type: ignore[assignment]
 import threading
 import time
 from typing import Any, Callable
 from urllib.parse import urlsplit
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from detectors import (  # noqa: E402
+    CronSchedule,
     GoertzelFrequencyDetector,
+    MQTT_CONNACK,
+    MQTT_PINGRESP,
+    MQTT_PUBLISH,
+    MQTT_SUBACK,
+    PortKnockTracker,
+    SseEventParser,
+    WS_OP_BINARY,
+    WS_OP_CLOSE,
+    WS_OP_CONT,
+    WS_OP_PING,
+    WS_OP_PONG,
+    WS_OP_TEXT,
     build_wol_magic_packet,
+    decode_midi_bytes,
     decode_osc_packet,
     decode_udp_payload,
     diff_device_sets,
     diff_fs_snapshots,
+    encode_midi_message,
     encode_osc_packet,
+    mqtt_decode_publish,
+    mqtt_decode_remaining_length,
+    mqtt_encode_connect,
+    mqtt_encode_disconnect,
+    mqtt_encode_pingreq,
+    mqtt_encode_puback,
+    mqtt_encode_publish,
+    mqtt_encode_subscribe,
     parse_call_webhook_payload,
+    parse_cron_expression,
     parse_linux_bluetoothctl,
     parse_linux_lsusb,
+    parse_linux_wifi_ssid,
     parse_macos_bluetooth_json,
     parse_macos_thunderbolt_usb_json,
+    parse_macos_wifi_ssid,
     scan_directory_snapshot,
     strict_json_loads,
     validate_fs_glob_pattern,
+    ws_accept_key,
+    ws_decode_frame,
+    ws_encode_frame,
 )
 
 _UMASK_LOCK = threading.Lock()
@@ -1042,6 +1080,976 @@ def run_audio_frequency_watcher(
                     pass
 
 
+# ── Extended Protocol Listeners (Port Knock, WS, MQTT, SSE, MIDI, UART, Net, Cron) ──
+
+
+def _recv_exact(sock: socket.socket, n: int, *, deadline: float | None = None) -> bytes:
+    buf = bytearray()
+    while len(buf) < n:
+        if deadline is not None:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise socket.timeout("Timed out reading exact bytes")
+            sock.settimeout(remaining)
+        chunk = sock.recv(n - len(buf))
+        if not chunk:
+            raise EOFError("Connection closed prematurely")
+        buf.extend(chunk)
+    return bytes(buf)
+
+
+def _reject_header_crlf(value: str, label: str) -> str:
+    if "\r" in value or "\n" in value or "\x00" in value:
+        raise ValueError(f"{label} must not contain CR, LF, or NUL bytes")
+    return value
+
+
+class _SafeSseRedirectHandler(HTTPRedirectHandler):
+    """Allow only http/https redirects and strip Authorization on cross-origin redirects."""
+
+    def redirect_request(self, req: Request, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> Request | None:
+        parsed_new = urlsplit(newurl)
+        if parsed_new.scheme not in ("http", "https") or not parsed_new.netloc:
+            raise ValueError(f"Refusing SSE redirect to unsupported URL scheme: {newurl!r}")
+        new_req = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new_req is None:
+            return None
+        parsed_old = urlsplit(req.full_url)
+        if (parsed_old.scheme, parsed_old.netloc) != (parsed_new.scheme, parsed_new.netloc):
+            new_req.remove_header("Authorization")
+        return new_req
+
+
+class PortKnockListener:
+    """Real TCP or UDP socket-attempt / multi-port knock sequence listener."""
+
+    def __init__(
+        self,
+        host: str,
+        ports: list[int],
+        emit: EmitFn,
+        *,
+        protocol: str = "tcp",
+        window_sec: float = 10.0,
+        allow_remote_bind: bool = False,
+        rate_limiter: TokenBucketRateLimiter | None = None,
+    ) -> None:
+        _validate_bind_host(host, allow_remote_bind=allow_remote_bind)
+        proto = protocol.strip().lower()
+        if proto not in ("tcp", "udp"):
+            raise ValueError(f"Port knock protocol must be 'tcp' or 'udp', got {protocol!r}")
+        if not (1 <= len(ports) <= 16):
+            raise ValueError("Port knock requires 1 to 16 ports")
+        if not math.isfinite(window_sec) or window_sec <= 0:
+            raise ValueError("window_sec must be a positive finite number")
+        for req_port in ports:
+            if not (0 <= int(req_port) <= 65535):
+                raise ValueError(f"Port out of range (0-65535): {req_port}")
+        self.protocol = proto
+        self.emit = emit
+        self._rate_limiter = rate_limiter if rate_limiter is not None else TokenBucketRateLimiter()
+        self._sockets: dict[socket.socket, int] = {}
+        bound_sequence: list[int] = []
+        opened_by_req: dict[int, socket.socket] = {}
+        try:
+            for req_port in ports:
+                req_int = int(req_port)
+                if req_int != 0 and req_int in opened_by_req:
+                    bound_sequence.append(self._sockets[opened_by_req[req_int]])
+                    continue
+                sock_type = socket.SOCK_STREAM if proto == "tcp" else socket.SOCK_DGRAM
+                s = socket.socket(socket.AF_INET, sock_type)
+                try:
+                    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                    s.bind((host, req_int))
+                    if proto == "tcp":
+                        s.listen(16)
+                    s.setblocking(False)
+                    actual_port = int(s.getsockname()[1])
+                except Exception:
+                    s.close()
+                    raise
+                self._sockets[s] = actual_port
+                if req_int != 0:
+                    opened_by_req[req_int] = s
+                bound_sequence.append(actual_port)
+            self.bound_ports: tuple[int, ...] = tuple(bound_sequence)
+            self._tracker = PortKnockTracker(self.bound_ports, window_sec=window_sec)
+        except Exception:
+            self.close()
+            raise
+
+    def close(self) -> None:
+        for s in list(self._sockets):
+            try:
+                s.close()
+            except OSError:
+                pass
+        self._sockets.clear()
+
+    def serve(self, stop: threading.Event) -> None:
+        sel = selectors.DefaultSelector()
+        try:
+            for s, port in self._sockets.items():
+                sel.register(s, selectors.EVENT_READ, data=port)
+            while not stop.is_set() and self._sockets:
+                try:
+                    ready = sel.select(timeout=0.25)
+                except (OSError, ValueError):
+                    break
+                now = time.monotonic()
+                for key, _mask in ready:
+                    s = key.fileobj
+                    assert isinstance(s, socket.socket)
+                    port = int(key.data)
+                    peer_ip: str | None = None
+                    if self.protocol == "tcp":
+                        try:
+                            conn, peer = s.accept()
+                        except OSError:
+                            continue
+                        try:
+                            peer_ip = str(peer[0])
+                        finally:
+                            conn.close()
+                    else:
+                        try:
+                            _data, peer = s.recvfrom(1024)
+                            peer_ip = str(peer[0])
+                        except OSError:
+                            continue
+                    if peer_ip is not None and self._tracker.record_knock(peer_ip, port, now):
+                        if self._rate_limiter.allow():
+                            self.emit({
+                                "trigger_kind": "port_knock",
+                                "protocol": self.protocol,
+                                "peer": peer_ip,
+                                "sequence": list(self.bound_ports),
+                                "observed_at": time.time(),
+                            })
+        finally:
+            sel.close()
+            self.close()
+
+
+class WebSocketTriggerListener:
+    """Real pure-Python RFC 6455 WebSocket server forwarding text/binary frames to MASC."""
+
+    def __init__(
+        self,
+        bind_addr: tuple[str, int],
+        emit: EmitFn,
+        *,
+        auth_token: str | None = None,
+        allow_unauthenticated_local: bool = False,
+        allow_remote_bind: bool = False,
+        max_payload: int = 65536,
+        max_clients: int = 32,
+        max_frames_per_connection: int = 256,
+        idle_timeout_sec: float = 60.0,
+        rate_limiter: TokenBucketRateLimiter | None = None,
+    ) -> None:
+        _validate_bind_host(bind_addr[0], allow_remote_bind=allow_remote_bind)
+        cleaned_token = auth_token.strip() if auth_token is not None else ""
+        if not cleaned_token:
+            if not allow_unauthenticated_local:
+                raise ValueError(
+                    "WebSocketTriggerListener requires auth_token unless "
+                    "allow_unauthenticated_local=True on a loopback address"
+                )
+            if not _is_loopback_host(bind_addr[0]):
+                raise ValueError(
+                    "allow_unauthenticated_local=True is only permitted on loopback addresses"
+                )
+            expected_bytes: bytes | None = None
+        else:
+            expected_bytes = cleaned_token.encode("utf-8")
+        self.emit = emit
+        self._expected_token = expected_bytes
+        self.max_payload = max_payload
+        self.max_frames = max_frames_per_connection
+        self.idle_timeout_sec = idle_timeout_sec
+        self._client_slots = threading.BoundedSemaphore(max_clients)
+        self._rate_limiter = rate_limiter if rate_limiter is not None else TokenBucketRateLimiter()
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            self.sock.bind(bind_addr)
+            self.sock.listen(16)
+            self.sock.settimeout(0.25)
+            self.bound_addr: tuple[str, int] = self.sock.getsockname()
+        except Exception:
+            self.sock.close()
+            raise
+
+    def close(self) -> None:
+        try:
+            self.sock.close()
+        except OSError:
+            pass
+
+    def _is_authorized(self, headers: dict[str, list[str]]) -> bool:
+        if self._expected_token is None:
+            return True
+        auth_vals = headers.get("authorization", [])
+        sig_vals = headers.get("x-signal-token", [])
+        if len(auth_vals) > 1 or len(sig_vals) > 1:
+            return False
+        candidates: list[str] = []
+        if auth_vals:
+            parts = auth_vals[0].strip().split(None, 1)
+            if len(parts) != 2 or parts[0].lower() != "bearer" or not parts[1]:
+                return False
+            candidates.append(parts[1])
+        if sig_vals:
+            if not sig_vals[0]:
+                return False
+            candidates.append(sig_vals[0])
+        if not candidates:
+            return False
+        return all(hmac.compare_digest(c.encode("utf-8"), self._expected_token) for c in candidates)
+
+    def _handle_client(self, conn: socket.socket, peer_label: str, stop: threading.Event) -> None:
+        try:
+            with conn:
+                handshake_deadline = time.monotonic() + 5.0
+                req_buf = bytearray()
+                while b"\r\n\r\n" not in req_buf:
+                    remaining = handshake_deadline - time.monotonic()
+                    if remaining <= 0:
+                        return
+                    conn.settimeout(min(0.5, remaining))
+                    try:
+                        chunk = conn.recv(4096)
+                    except socket.timeout:
+                        if stop.is_set():
+                            return
+                        continue
+                    if not chunk:
+                        return
+                    req_buf.extend(chunk)
+                    if len(req_buf) > 8192 and b"\r\n\r\n" not in req_buf[:8192]:
+                        conn.sendall(b"HTTP/1.1 431 Request Header Fields Too Large\r\nConnection: close\r\n\r\n")
+                        return
+                head_end = req_buf.index(b"\r\n\r\n")
+                if head_end > 8192:
+                    conn.sendall(b"HTTP/1.1 431 Request Header Fields Too Large\r\nConnection: close\r\n\r\n")
+                    return
+                head_text = bytes(req_buf[:head_end]).decode("iso-8859-1", "replace")
+                leftover = bytearray(req_buf[head_end + 4:])
+                lines = head_text.split("\r\n")
+                if not lines or not lines[0].startswith("GET "):
+                    conn.sendall(b"HTTP/1.1 405 Method Not Allowed\r\nConnection: close\r\n\r\n")
+                    return
+                headers: dict[str, list[str]] = {}
+                for line in lines[1:]:
+                    if ":" in line:
+                        k, v = line.split(":", 1)
+                        headers.setdefault(k.strip().lower(), []).append(v.strip())
+                if "origin" in headers:
+                    conn.sendall(b"HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n")
+                    return
+                sec_fetch_vals = [v.lower() for v in headers.get("sec-fetch-site", [])]
+                if any(v == "cross-site" for v in sec_fetch_vals):
+                    conn.sendall(b"HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n")
+                    return
+                if not self._is_authorized(headers):
+                    conn.sendall(
+                        b"HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Bearer\r\nConnection: close\r\n\r\n"
+                    )
+                    return
+                upgrade_vals = headers.get("upgrade", [])
+                conn_tokens = {
+                    tok.strip().lower()
+                    for hdr in headers.get("connection", [])
+                    for tok in hdr.split(",")
+                    if tok.strip()
+                }
+                ver_vals = headers.get("sec-websocket-version", [])
+                key_vals = headers.get("sec-websocket-key", [])
+                if (
+                    len(upgrade_vals) != 1
+                    or upgrade_vals[0].lower() != "websocket"
+                    or "upgrade" not in conn_tokens
+                    or ver_vals != ["13"]
+                    or len(key_vals) != 1
+                ):
+                    conn.sendall(b"HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n")
+                    return
+                try:
+                    accept = ws_accept_key(key_vals[0])
+                except ValueError:
+                    conn.sendall(b"HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n")
+                    return
+                handshake = (
+                    "HTTP/1.1 101 Switching Protocols\r\n"
+                    "Upgrade: websocket\r\n"
+                    "Connection: Upgrade\r\n"
+                    f"Sec-WebSocket-Accept: {accept}\r\n\r\n"
+                ).encode("ascii")
+                conn.sendall(handshake)
+
+                def read_exact_with_deadline(n: int, frame_deadline: float) -> bytes:
+                    while len(leftover) < n:
+                        rem = frame_deadline - time.monotonic()
+                        if rem <= 0 or stop.is_set():
+                            raise socket.timeout("Frame read deadline exceeded")
+                        conn.settimeout(min(0.5, rem))
+                        try:
+                            more = conn.recv(max(4096, n - len(leftover)))
+                        except socket.timeout:
+                            continue
+                        if not more:
+                            raise EOFError("WebSocket peer disconnected")
+                        leftover.extend(more)
+                    out = bytes(leftover[:n])
+                    del leftover[:n]
+                    return out
+
+                frames_handled = 0
+                last_activity = time.monotonic()
+                frag_opcode: int | None = None
+                frag_buf = bytearray()
+                while not stop.is_set() and frames_handled < self.max_frames:
+                    # Wait cleanly for at least 1 byte before entering frame decoding so
+                    # idle timeouts never tear a frame header mid-stream.
+                    while not leftover:
+                        if stop.is_set() or (time.monotonic() - last_activity) >= self.idle_timeout_sec:
+                            return
+                        conn.settimeout(0.5)
+                        try:
+                            more = conn.recv(4096)
+                        except socket.timeout:
+                            continue
+                        except OSError:
+                            return
+                        if not more:
+                            return
+                        leftover.extend(more)
+
+                    frame_deadline = time.monotonic() + 5.0
+                    try:
+                        fin, opcode, payload = ws_decode_frame(
+                            lambda n, dl=frame_deadline: read_exact_with_deadline(n, dl),
+                            require_masked=True,
+                            max_payload=self.max_payload,
+                        )
+                    except (EOFError, OSError, ValueError, socket.timeout):
+                        break
+                    last_activity = time.monotonic()
+                    frames_handled += 1
+                    if opcode == WS_OP_CLOSE:
+                        try:
+                            conn.sendall(ws_encode_frame(b"", opcode=WS_OP_CLOSE, mask=False))
+                        except OSError:
+                            pass
+                        break
+                    if opcode == WS_OP_PING:
+                        if not self._rate_limiter.allow():
+                            break
+                        try:
+                            conn.sendall(ws_encode_frame(payload[:125], opcode=WS_OP_PONG, mask=False))
+                        except OSError:
+                            break
+                        continue
+                    if opcode == WS_OP_PONG:
+                        if not self._rate_limiter.allow():
+                            break
+                        continue
+
+                    if opcode in (WS_OP_TEXT, WS_OP_BINARY):
+                        if frag_opcode is not None:
+                            break  # RFC 6455 §5.4: interleaved data frame during fragmentation
+                        if not fin:
+                            frag_opcode = opcode
+                            frag_buf = bytearray(payload)
+                            continue
+                        msg_opcode = opcode
+                        msg_payload = payload
+                    elif opcode == WS_OP_CONT:
+                        if frag_opcode is None:
+                            break  # Unexpected continuation frame
+                        if len(frag_buf) + len(payload) > self.max_payload:
+                            break
+                        frag_buf.extend(payload)
+                        if not fin:
+                            continue
+                        msg_opcode = frag_opcode
+                        msg_payload = bytes(frag_buf)
+                        frag_opcode = None
+                        frag_buf.clear()
+                    else:
+                        break
+
+                    if not self._rate_limiter.allow():
+                        continue
+                    if msg_opcode == WS_OP_TEXT:
+                        text = msg_payload.decode("utf-8", "replace").strip()
+                        try:
+                            body: dict[str, Any] = {"format": "json", "data": strict_json_loads(text)}
+                        except (json.JSONDecodeError, ValueError):
+                            body = {"format": "text", "text": text}
+                    else:
+                        body = {"format": "binary", "hex": msg_payload.hex(), "bytes": len(msg_payload)}
+                    self.emit({
+                        "trigger_kind": "websocket",
+                        "peer": peer_label,
+                        **body,
+                        "observed_at": time.time(),
+                    })
+        except (OSError, ValueError):
+            pass
+        finally:
+            self._client_slots.release()
+
+    def serve(self, stop: threading.Event) -> None:
+        try:
+            while not stop.is_set():
+                try:
+                    conn, peer = self.sock.accept()
+                except socket.timeout:
+                    continue
+                except OSError:
+                    break
+                if not self._client_slots.acquire(blocking=False):
+                    conn.close()
+                    continue
+                try:
+                    threading.Thread(
+                        target=self._handle_client,
+                        args=(conn, f"{peer[0]}:{peer[1]}", stop),
+                        daemon=True,
+                    ).start()
+                except Exception:  # noqa: BLE001
+                    self._client_slots.release()
+                    conn.close()
+        finally:
+            self.close()
+
+
+def run_mqtt_subscriber(
+    *,
+    broker: str,
+    topics: list[str],
+    emit: EmitFn,
+    stop: threading.Event,
+    username: str | None = None,
+    password: str | None = None,
+    tls: bool = False,
+    keepalive: int = 30,
+    rate_limiter: TokenBucketRateLimiter | None = None,
+) -> None:
+    """Real pure-Python MQTT 3.1.1 subscriber forwarding PUBLISH messages to MASC."""
+    host, port = _parse_host_port(broker)
+    if password is not None and username is None:
+        raise ValueError("MQTT password requires username (MQTT 3.1.1 §3.1.2.9)")
+    if not topics:
+        raise ValueError("MQTT subscriber requires at least one topic")
+    limiter = rate_limiter if rate_limiter is not None else TokenBucketRateLimiter()
+    backoff = 1.0
+    last_err_log = 0.0
+    while not stop.is_set():
+        raw_sock: socket.socket | None = None
+        sock: socket.socket | None = None
+        try:
+            raw_sock = socket.create_connection((host, port), timeout=5.0)
+            if tls:
+                ctx = ssl.create_default_context()
+                sock = ctx.wrap_socket(raw_sock, server_hostname=host)
+            else:
+                sock = raw_sock
+            conn_deadline = time.monotonic() + 5.0
+            client_id = f"masc-sig-{uuid.uuid4().hex[:10]}"
+            sock.settimeout(5.0)
+            sock.sendall(mqtt_encode_connect(client_id, keepalive=keepalive, username=username, password=password))
+            hdr = _recv_exact(sock, 2, deadline=conn_deadline)
+            if (hdr[0] >> 4) != MQTT_CONNACK or hdr[1] != 2:
+                raise RuntimeError("Invalid MQTT CONNACK header")
+            connack = _recv_exact(sock, 2, deadline=conn_deadline)
+            if connack[1] != 0:
+                raise RuntimeError(f"MQTT broker refused connection (code={connack[1]})")
+            sock.sendall(mqtt_encode_subscribe(1, topics, qos=0))
+            sock.settimeout(0.5)
+            last_ping = time.monotonic()
+            awaiting_pingresp_since: float | None = None
+            backoff = 1.0
+            while not stop.is_set():
+                now = time.monotonic()
+                if awaiting_pingresp_since is not None and (now - awaiting_pingresp_since) >= max(5.0, float(keepalive)):
+                    raise RuntimeError("MQTT keepalive PINGRESP timed out")
+                if awaiting_pingresp_since is None and (now - last_ping) >= max(5.0, keepalive * 0.6):
+                    sock.sendall(mqtt_encode_pingreq())
+                    last_ping = now
+                    awaiting_pingresp_since = now
+                try:
+                    first = sock.recv(1)
+                except socket.timeout:
+                    continue
+                if not first:
+                    break
+                pkt_type = first[0] >> 4
+                flags = first[0] & 0x0F
+                pkt_deadline = time.monotonic() + 5.0
+                rem_len = mqtt_decode_remaining_length(lambda n, dl=pkt_deadline: _recv_exact(sock, n, deadline=dl))
+                body = _recv_exact(sock, rem_len, deadline=pkt_deadline) if rem_len > 0 else b""
+                sock.settimeout(0.5)
+                if pkt_type == MQTT_PUBLISH:
+                    decoded = mqtt_decode_publish(flags, body)
+                    if decoded.get("qos") == 1 and "packet_id" in decoded:
+                        sock.sendall(mqtt_encode_puback(int(decoded["packet_id"])))
+                    if limiter.allow():
+                        emit({
+                            "trigger_kind": "mqtt",
+                            "broker": broker,
+                            **decoded,
+                            "observed_at": time.time(),
+                        })
+                elif pkt_type == MQTT_SUBACK:
+                    if len(body) < 3 or any(rc == 0x80 for rc in body[2:]):
+                        raise RuntimeError("MQTT broker rejected topic subscription (SUBACK 0x80)")
+                elif pkt_type == MQTT_PINGRESP:
+                    awaiting_pingresp_since = None
+            try:
+                sock.sendall(mqtt_encode_disconnect())
+            except OSError:
+                pass
+        except (OSError, EOFError, ValueError, RuntimeError) as err:
+            now = time.monotonic()
+            if (now - last_err_log) >= 5.0:
+                sys.stderr.write(f"[signal-triggers] MQTT reconnect ({broker}): {err}\n")
+                sys.stderr.flush()
+                last_err_log = now
+        finally:
+            if sock is not None:
+                try:
+                    sock.close()
+                except OSError:
+                    pass
+            elif raw_sock is not None:
+                try:
+                    raw_sock.close()
+                except OSError:
+                    pass
+        if not stop.is_set():
+            stop.wait(backoff)
+            backoff = min(15.0, backoff * 2.0)
+
+
+def run_sse_subscriber(
+    *,
+    url: str,
+    emit: EmitFn,
+    stop: threading.Event,
+    event_filter: str | None = None,
+    auth_token: str | None = None,
+    rate_limiter: TokenBucketRateLimiter | None = None,
+) -> None:
+    """Real Server-Sent Events (`text/event-stream`) subscriber with reconnect backoff."""
+    parsed = urlsplit(url)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise ValueError(f"SSE URL must use http:// or https://, got {url!r}")
+    if auth_token is not None:
+        _reject_header_crlf(auth_token, "SSE auth_token")
+    opener = build_opener(_SafeSseRedirectHandler())
+    limiter = rate_limiter if rate_limiter is not None else TokenBucketRateLimiter()
+    parser = SseEventParser()
+    backoff = 1.0
+    max_sse_line = 262144
+    while not stop.is_set():
+        parser.reset_event()
+        headers: dict[str, str] = {
+            "Accept": "text/event-stream",
+            "Cache-Control": "no-cache",
+        }
+        if auth_token:
+            headers["Authorization"] = f"Bearer {auth_token}"
+        if parser.last_event_id:
+            headers["Last-Event-ID"] = parser.last_event_id
+        req = Request(url, headers=headers, method="GET")
+        try:
+            with opener.open(req, timeout=5.0) as resp:
+                backoff = 1.0
+                skipping_long_line = False
+                while not stop.is_set():
+                    try:
+                        raw_line = resp.readline(max_sse_line + 1)
+                    except socket.timeout:
+                        continue
+                    if not raw_line:
+                        break
+                    if skipping_long_line:
+                        if raw_line.endswith(b"\n"):
+                            skipping_long_line = False
+                        continue
+                    if len(raw_line) > max_sse_line or (len(raw_line) == max_sse_line and not raw_line.endswith(b"\n")):
+                        parser.mark_oversized()
+                        if not raw_line.endswith(b"\n"):
+                            skipping_long_line = True
+                        continue
+                    ev = parser.feed_line(raw_line.decode("utf-8", "replace"))
+                    if ev is None:
+                        continue
+                    if event_filter and ev.get("event") != event_filter:
+                        continue
+                    if limiter.allow():
+                        emit({
+                            "trigger_kind": "sse",
+                            "url": url,
+                            **ev,
+                            "observed_at": time.time(),
+                        })
+        except (OSError, ValueError):
+            pass
+        if not stop.is_set():
+            wait_sec = (parser.retry_ms / 1000.0) if parser.retry_ms is not None else backoff
+            stop.wait(max(0.2, min(15.0, wait_sec)))
+            backoff = min(15.0, backoff * 2.0)
+
+
+class MidiUdpTriggerListener:
+    """Real UDP raw MIDI 1.0 & RTP-MIDI (Apple Network MIDI) listener."""
+
+    def __init__(
+        self,
+        bind_addr: tuple[str, int],
+        emit: EmitFn,
+        *,
+        channel_filter: int | None = None,
+        note_filter: int | None = None,
+        allow_remote_bind: bool = False,
+        rate_limiter: TokenBucketRateLimiter | None = None,
+    ) -> None:
+        _validate_bind_host(bind_addr[0], allow_remote_bind=allow_remote_bind)
+        if channel_filter is not None and not (1 <= channel_filter <= 16):
+            raise ValueError(f"MIDI channel_filter must be 1..16, got {channel_filter}")
+        if note_filter is not None and not (0 <= note_filter <= 127):
+            raise ValueError(f"MIDI note_filter must be 0..127, got {note_filter}")
+        self.emit = emit
+        self.channel_filter = channel_filter
+        self.note_filter = note_filter
+        self._rate_limiter = rate_limiter if rate_limiter is not None else TokenBucketRateLimiter()
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            self.sock.bind(bind_addr)
+            self.sock.settimeout(0.25)
+            self.bound_addr: tuple[str, int] = self.sock.getsockname()
+        except Exception:
+            self.sock.close()
+            raise
+
+    def close(self) -> None:
+        try:
+            self.sock.close()
+        except OSError:
+            pass
+
+    def serve(self, stop: threading.Event) -> None:
+        try:
+            while not stop.is_set():
+                try:
+                    data, peer = self.sock.recvfrom(4096)
+                except socket.timeout:
+                    continue
+                except OSError:
+                    break
+                messages = decode_midi_bytes(data)
+                if self.channel_filter is not None:
+                    messages = [m for m in messages if m.get("channel") == self.channel_filter]
+                if self.note_filter is not None:
+                    messages = [m for m in messages if m.get("note") == self.note_filter]
+                if not messages:
+                    continue
+                if not self._rate_limiter.allow():
+                    continue
+                self.emit({
+                    "trigger_kind": "midi",
+                    "peer": f"{peer[0]}:{peer[1]}",
+                    "messages": messages,
+                    "observed_at": time.time(),
+                })
+        finally:
+            self.close()
+
+
+def _configure_serial_termios(fd: int, baudrate: int) -> None:
+    if termios is None or not os.isatty(fd):
+        return
+    baud_const = getattr(termios, f"B{baudrate}", None)
+    if baud_const is None:
+        raise ValueError(f"Unsupported serial baudrate: {baudrate}")
+    attrs = termios.tcgetattr(fd)
+    attrs[0] = 0  # iflag: raw input
+    attrs[1] = 0  # oflag: raw output
+    attrs[2] = (attrs[2] & ~(termios.CSIZE | termios.PARENB | termios.CSTOPB)) | termios.CS8 | termios.CREAD | termios.CLOCAL
+    attrs[3] = 0  # lflag: non-canonical, no echo
+    attrs[4] = baud_const  # ispeed
+    attrs[5] = baud_const  # ospeed
+    termios.tcsetattr(fd, termios.TCSANOW, attrs)
+
+
+def run_serial_uart_watcher(
+    *,
+    device: str,
+    emit: EmitFn,
+    stop: threading.Event,
+    baudrate: int = 115200,
+    max_line_bytes: int = 65536,
+    fd: int | None = None,
+    configure_termios: bool = True,
+    rate_limiter: TokenBucketRateLimiter | None = None,
+) -> None:
+    """Read newline-delimited JSON/text frames from a POSIX serial/UART character device."""
+    if max_line_bytes <= 0:
+        raise ValueError(f"max_line_bytes must be positive, got {max_line_bytes}")
+    limiter = rate_limiter if rate_limiter is not None else TokenBucketRateLimiter()
+    owned_fd = fd is None
+    active_fd = os.open(device, os.O_RDONLY | os.O_NOCTTY | os.O_NONBLOCK) if fd is None else fd
+    sel: selectors.BaseSelector | None = None
+    try:
+        st = os.fstat(active_fd)
+        if not stat.S_ISCHR(st.st_mode):
+            raise PermissionError(f"Refusing to open non-character-device serial path: {device}")
+        if configure_termios:
+            _configure_serial_termios(active_fd, baudrate)
+        sel = selectors.DefaultSelector()
+        sel.register(active_fd, selectors.EVENT_READ)
+        buf = bytearray()
+        oversized = False
+        while not stop.is_set():
+            try:
+                ready = sel.select(timeout=0.25)
+            except (OSError, ValueError):
+                break
+            if not ready:
+                continue
+            try:
+                chunk = os.read(active_fd, 4096)
+            except BlockingIOError:
+                continue
+            except OSError:
+                break
+            if not chunk:
+                break
+            buf.extend(chunk)
+            while b"\n" in buf:
+                nl = buf.index(b"\n")
+                raw_line = bytes(buf[:nl])
+                del buf[: nl + 1]
+                if oversized or len(raw_line) > max_line_bytes:
+                    oversized = False
+                    continue
+                text = raw_line.decode("utf-8", "replace").strip()
+                if not text or not limiter.allow():
+                    continue
+                try:
+                    payload: dict[str, Any] = {"format": "json", "data": strict_json_loads(text)}
+                except (json.JSONDecodeError, ValueError):
+                    payload = {"format": "text", "text": text}
+                emit({
+                    "trigger_kind": "serial_uart",
+                    "device": device,
+                    "baudrate": baudrate,
+                    **payload,
+                    "observed_at": time.time(),
+                })
+            if len(buf) > max_line_bytes:
+                buf.clear()
+                oversized = True
+    finally:
+        if sel is not None:
+            sel.close()
+        if owned_fd:
+            try:
+                os.close(active_fd)
+            except OSError:
+                pass
+
+
+def _detect_macos_wifi_interface() -> str:
+    try:
+        out = subprocess.check_output(
+            ["networksetup", "-listallhardwareports"],
+            stderr=subprocess.DEVNULL,
+            timeout=5,
+        ).decode("utf-8", "replace")
+        lines = out.splitlines()
+        for idx, line in enumerate(lines):
+            if "Wi-Fi" in line or "AirPort" in line:
+                for sub in lines[idx + 1:idx + 4]:
+                    if sub.strip().startswith("Device:"):
+                        dev = sub.split(":", 1)[1].strip()
+                        if dev:
+                            return dev
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return "en0"
+
+
+def _probe_wifi_ssid() -> str | None:
+    if platform.system() == "Darwin":
+        iface = _detect_macos_wifi_interface()
+        res = subprocess.run(
+            ["networksetup", "-getairportnetwork", iface],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=5,
+            check=False,
+        )
+        out = res.stdout.decode("utf-8", "replace")
+        if "You are not associated" in out:
+            return None
+        ssid = parse_macos_wifi_ssid(out)
+        if ssid is not None:
+            return ssid
+        res2 = subprocess.run(
+            ["ipconfig", "getsummary", iface],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=5,
+            check=False,
+        )
+        if res2.returncode != 0:
+            return None
+        return parse_macos_wifi_ssid(res2.stdout.decode("utf-8", "replace"))
+    if shutil.which("iwgetid"):
+        res = subprocess.run(
+            ["iwgetid", "-r"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=5,
+            check=False,
+        )
+        out = res.stdout.decode("utf-8", "replace").strip()
+        return out or None
+    env = {**os.environ, "LC_ALL": "C"}
+    res = subprocess.run(
+        ["nmcli", "-t", "-f", "active,ssid", "dev", "wifi"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        timeout=5,
+        env=env,
+        check=False,
+    )
+    if res.returncode != 0:
+        raise OSError("nmcli wifi probe failed")
+    return parse_linux_wifi_ssid(res.stdout.decode("utf-8", "replace"), nmcli=True)
+
+
+def _probe_tcp_reachable(target: tuple[str, int], timeout: float = 2.0) -> bool:
+    try:
+        with socket.create_connection(target, timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def run_net_presence_watcher(
+    *,
+    emit: EmitFn,
+    stop: threading.Event,
+    tcp_target: tuple[str, int] | None = None,
+    watch_wifi: bool = False,
+    poll_interval: float = 5.0,
+    wifi_probe: Callable[[], str | None] = _probe_wifi_ssid,
+    tcp_probe: Callable[[tuple[str, int]], bool] = _probe_tcp_reachable,
+) -> None:
+    """Watch LAN host TCP reachability and/or Wi-Fi SSID transitions."""
+    if not math.isfinite(poll_interval) or poll_interval <= 0:
+        raise ValueError(f"poll_interval must be a positive finite number, got {poll_interval}")
+    prev_up: bool | None = tcp_probe(tcp_target) if tcp_target is not None else None
+    prev_ssid: str | None = None
+    ssid_initialized = False
+    if watch_wifi:
+        try:
+            prev_ssid = wifi_probe()
+            ssid_initialized = True
+        except (OSError, subprocess.SubprocessError, ValueError):
+            ssid_initialized = False
+    while not stop.wait(poll_interval):
+        if tcp_target is not None:
+            now_up = tcp_probe(tcp_target)
+            if prev_up is not None and now_up != prev_up:
+                emit({
+                    "trigger_kind": "net_presence",
+                    "event": "online" if now_up else "offline",
+                    "target": f"{tcp_target[0]}:{tcp_target[1]}",
+                    "observed_at": time.time(),
+                })
+            prev_up = now_up
+        if watch_wifi:
+            try:
+                cur_ssid = wifi_probe()
+            except (OSError, subprocess.SubprocessError, ValueError):
+                continue
+            if not ssid_initialized:
+                prev_ssid = cur_ssid
+                ssid_initialized = True
+                continue
+            if cur_ssid != prev_ssid:
+                emit({
+                    "trigger_kind": "net_presence",
+                    "event": "ssid_changed",
+                    "previous_ssid": prev_ssid,
+                    "ssid": cur_ssid,
+                    "observed_at": time.time(),
+                })
+                prev_ssid = cur_ssid
+
+
+def run_cron_pulse_watcher(
+    *,
+    emit: EmitFn,
+    stop: threading.Event,
+    cron_schedule: CronSchedule | None = None,
+    interval_sec: float | None = None,
+    now_fn: Callable[[], datetime] = lambda: datetime.now().astimezone(),
+) -> None:
+    """Emit periodic Patchbay ticks on a 5-field cron schedule and/or fixed interval."""
+    if cron_schedule is None and interval_sec is None:
+        raise ValueError("Provide cron_schedule or interval_sec")
+    if interval_sec is not None and (not math.isfinite(interval_sec) or interval_sec <= 0):
+        raise ValueError(f"interval_sec must be a positive finite number, got {interval_sec}")
+    tick = 0
+    last_cron_key: tuple[int, int, int, int, int] | None = None
+    next_interval = (time.monotonic() + interval_sec) if interval_sec is not None else None
+    while not stop.is_set():
+        now_mono = time.monotonic()
+        if next_interval is not None and now_mono >= next_interval:
+            tick += 1
+            emit({
+                "trigger_kind": "cron_pulse",
+                "mode": "interval",
+                "interval_sec": interval_sec,
+                "tick": tick,
+                "observed_at": time.time(),
+            })
+            assert interval_sec is not None
+            # Advance on fixed cadence without accumulating wait jitter.
+            next_interval += interval_sec
+            now_after = time.monotonic()
+            while next_interval <= now_after:
+                next_interval += interval_sec
+        if cron_schedule is not None:
+            dt = now_fn()
+            minute_key = (dt.year, dt.month, dt.day, dt.hour, dt.minute)
+            if minute_key != last_cron_key and cron_schedule.matches(dt):
+                last_cron_key = minute_key
+                tick += 1
+                emit({
+                    "trigger_kind": "cron_pulse",
+                    "mode": "cron",
+                    "expression": cron_schedule.expression,
+                    "tick": tick,
+                    "observed_at": time.time(),
+                })
+        if next_interval is not None:
+            wait_step = max(0.01, min(0.25, next_interval - time.monotonic()))
+        else:
+            wait_step = 0.25
+        stop.wait(wait_step)
+
+
 # ── Outbound One-Shot Emitters ──────────────────────────────────────────
 
 
@@ -1061,8 +2069,106 @@ def send_tcp(target: str, data: bytes) -> None:
 
 def send_unix(socket_path: str, data: bytes) -> None:
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+        s.settimeout(5.0)
         s.connect(socket_path)
         s.sendall(data if data.endswith(b"\n") else data + b"\n")
+
+
+def send_ws(url: str, data: bytes, *, token: str | None = None) -> None:
+    """One-shot pure-Python RFC 6455 WebSocket client frame sender (`ws://` / `wss://`)."""
+    parsed = urlsplit(url)
+    if parsed.scheme not in ("ws", "wss") or not parsed.hostname:
+        raise ValueError(f"WebSocket URL must use ws:// or wss://, got {url!r}")
+    hostname = _reject_header_crlf(parsed.hostname, "WebSocket hostname")
+    port = parsed.port or (443 if parsed.scheme == "wss" else 80)
+    path = _reject_header_crlf(parsed.path or "/", "WebSocket path")
+    if parsed.query:
+        path = f"{path}?{_reject_header_crlf(parsed.query, 'WebSocket query')}"
+    if token is not None:
+        _reject_header_crlf(token, "WebSocket token")
+    ws_key = base64.b64encode(os.urandom(16)).decode("ascii")
+    expected_accept = ws_accept_key(ws_key)
+    raw = socket.create_connection((hostname, port), timeout=5.0)
+    sock: socket.socket = raw
+    try:
+        if parsed.scheme == "wss":
+            sock = ssl.create_default_context().wrap_socket(raw, server_hostname=hostname)
+        sock.settimeout(5.0)
+        formatted_host = f"[{hostname}]" if ":" in hostname else hostname
+        host_hdr = f"{formatted_host}:{port}"
+        req_lines = [
+            f"GET {path} HTTP/1.1",
+            f"Host: {host_hdr}",
+            "Upgrade: websocket",
+            "Connection: Upgrade",
+            f"Sec-WebSocket-Key: {ws_key}",
+            "Sec-WebSocket-Version: 13",
+        ]
+        if token:
+            req_lines.append(f"Authorization: Bearer {token}")
+        sock.sendall(("\r\n".join(req_lines) + "\r\n\r\n").encode("ascii"))
+        resp = bytearray()
+        while b"\r\n\r\n" not in resp:
+            if len(resp) >= 8192:
+                raise RuntimeError("WebSocket handshake response too large")
+            chunk = sock.recv(4096)
+            if not chunk:
+                raise EOFError("WebSocket server closed before handshake")
+            resp.extend(chunk)
+        head = bytes(resp[:resp.index(b"\r\n\r\n")]).decode("iso-8859-1", "replace")
+        lines = head.split("\r\n")
+        status_parts = lines[0].split(" ", 2) if lines else []
+        if len(status_parts) < 2 or status_parts[0] != "HTTP/1.1" or status_parts[1] != "101":
+            raise RuntimeError(f"WebSocket upgrade rejected: {lines[0] if lines else 'empty'}")
+        resp_headers = {
+            k.strip().lower(): v.strip()
+            for line in lines[1:]
+            if ":" in line
+            for k, v in [line.split(":", 1)]
+        }
+        conn_tokens = {t.strip().lower() for t in resp_headers.get("connection", "").split(",") if t.strip()}
+        if resp_headers.get("upgrade", "").lower() != "websocket" or "upgrade" not in conn_tokens:
+            raise RuntimeError("WebSocket server response missing Upgrade/Connection headers")
+        if resp_headers.get("sec-websocket-accept") != expected_accept:
+            raise RuntimeError("WebSocket Sec-WebSocket-Accept mismatch")
+        sock.sendall(ws_encode_frame(data, opcode=WS_OP_TEXT, mask=True))
+        sock.sendall(ws_encode_frame(b"", opcode=WS_OP_CLOSE, mask=True))
+    finally:
+        sock.close()
+
+
+def send_mqtt(
+    target: str,
+    topic: str,
+    data: bytes,
+    *,
+    username: str | None = None,
+    password: str | None = None,
+    tls: bool = False,
+) -> None:
+    """One-shot pure-Python MQTT 3.1.1 publisher (`CONNECT` -> `PUBLISH` -> `DISCONNECT`)."""
+    host, port = _parse_host_port(target)
+    raw = socket.create_connection((host, port), timeout=5.0)
+    sock: socket.socket = raw
+    try:
+        if tls:
+            sock = ssl.create_default_context().wrap_socket(raw, server_hostname=host)
+        sock.settimeout(5.0)
+        sock.sendall(mqtt_encode_connect(f"masc-pub-{uuid.uuid4().hex[:8]}", username=username, password=password))
+        hdr = _recv_exact(sock, 2)
+        if (hdr[0] >> 4) != MQTT_CONNACK or hdr[1] != 2:
+            raise RuntimeError("Invalid MQTT CONNACK")
+        ack = _recv_exact(sock, 2)
+        if ack[1] != 0:
+            raise RuntimeError(f"MQTT CONNACK rejected (code={ack[1]})")
+        sock.sendall(mqtt_encode_publish(topic, data, qos=0))
+        sock.sendall(mqtt_encode_disconnect())
+    finally:
+        sock.close()
+
+
+def send_midi_udp(target: str, kind: str, channel: int, data1: int, data2: int = 0) -> None:
+    send_udp(target, encode_midi_message(kind, channel, data1, data2))
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1094,7 +2200,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--allow-remote-bind",
         action="store_true",
-        help="Allow UDP/OSC/TCP/HTTP listeners to bind non-loopback addresses (e.g. 0.0.0.0)",
+        help="Allow UDP/OSC/TCP/HTTP/Port-Knock/WebSocket/MIDI listeners to bind non-loopback addresses (e.g. 0.0.0.0)",
     )
     parser.add_argument("--audio-freq", type=float, help="Target audio frequency in Hz (e.g. 1000)")
     parser.add_argument("--audio-dtmf", action="store_true", help="Enable DTMF dual-tone keypad decoder")
@@ -1107,6 +2213,27 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--usb-filter", help="Optional Thunderbolt/USB device filter")
     parser.add_argument("--fs-watch", help="Watch directory for file create/modify/delete events")
     parser.add_argument("--fs-glob", default="*", help="Glob pattern for --fs-watch (default: *)")
+    parser.add_argument("--port-knock", help="TCP/UDP port-knock sequence: HOST:PORT1,PORT2,... (e.g. 127.0.0.1:7001,7002,7003)")
+    parser.add_argument("--port-knock-proto", default="tcp", choices=["tcp", "udp"], help="Protocol for --port-knock (default: tcp)")
+    parser.add_argument("--port-knock-window", type=float, default=10.0, help="Seconds allowed to complete multi-port knock")
+    parser.add_argument("--ws-listen", help="RFC 6455 WebSocket server bind HOST:PORT (uses --http-call-token / MASC_SIGNAL_HTTP_TOKEN)")
+    parser.add_argument("--mqtt-broker", help="MQTT 3.1.1 broker HOST:PORT (e.g. 127.0.0.1:1883)")
+    parser.add_argument("--mqtt-topic", action="append", default=[], help="MQTT topic filter to subscribe (repeatable, default: #)")
+    parser.add_argument("--mqtt-user", default=os.environ.get("MASC_MQTT_USER"), help="Optional MQTT username")
+    parser.add_argument("--mqtt-password", default=os.environ.get("MASC_MQTT_PASSWORD"), help="Optional MQTT password")
+    parser.add_argument("--mqtt-tls", action="store_true", help="Connect to MQTT broker over TLS")
+    parser.add_argument("--sse-url", help="Server-Sent Events stream URL (http:// or https://)")
+    parser.add_argument("--sse-event", help="Optional SSE event name filter")
+    parser.add_argument("--sse-token", default=os.environ.get("MASC_SIGNAL_SSE_TOKEN", ""), help="Optional Bearer token for --sse-url")
+    parser.add_argument("--midi-udp", help="UDP raw/RTP-MIDI bind HOST:PORT (e.g. 127.0.0.1:5004)")
+    parser.add_argument("--midi-channel", type=int, help="Optional MIDI channel filter (1-16)")
+    parser.add_argument("--midi-note", type=int, help="Optional MIDI note filter (0-127)")
+    parser.add_argument("--serial-device", help="Serial/UART device path (e.g. /dev/cu.usbmodem1101)")
+    parser.add_argument("--serial-baud", type=int, default=115200, help="Serial baudrate (default: 115200)")
+    parser.add_argument("--net-watch", help="Watch TCP host reachability transitions (HOST:PORT)")
+    parser.add_argument("--wifi-watch", action="store_true", help="Watch local Wi-Fi SSID changes")
+    parser.add_argument("--cron", help="5-field cron schedule (e.g. '*/5 * * * *')")
+    parser.add_argument("--interval-sec", type=float, help="Fixed interval pulse in seconds (e.g. 30)")
     parser.add_argument("--test-poke", action="store_true", help="Send one signed test trigger immediately and exit")
 
     parser.add_argument("--send-udp", help="One-shot send UDP payload to HOST:PORT")
@@ -1114,6 +2241,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--send-tcp", help="One-shot send TCP line to HOST:PORT")
     parser.add_argument("--send-unix", help="One-shot send Unix socket line to PATH")
     parser.add_argument("--send-wol", nargs=2, metavar=("BROADCAST_HOST:PORT", "MAC"), help="Send Wake-on-LAN magic packet")
+    parser.add_argument("--send-ws", help="One-shot send RFC 6455 WebSocket text frame to ws:// or wss:// URL")
+    parser.add_argument("--send-mqtt", nargs=2, metavar=("BROKER_HOST:PORT", "TOPIC"), help="One-shot MQTT 3.1.1 publish")
+    parser.add_argument("--send-midi", nargs="+", metavar="ARG", help="One-shot MIDI UDP: HOST:PORT kind channel data1 [data2]")
     parser.add_argument("--data", default='{"trigger":"manual"}', help="Payload string for one-shot --send-*")
 
     args = parser.parse_args(argv)
@@ -1146,11 +2276,101 @@ def main(argv: list[str] | None = None) -> int:
     if args.send_wol:
         send_udp(args.send_wol[0], build_wol_magic_packet(args.send_wol[1]), broadcast=True)
         return 0
+    def _load_http_token() -> str | None:
+        if args.http_call_token_file:
+            tok = Path(args.http_call_token_file).read_text(encoding="utf-8").strip()
+            if not tok:
+                parser.error("--http-call-token-file is empty")
+            return tok
+        cleaned = (args.http_call_token or "").strip()
+        return cleaned or None
+
+    if args.send_ws:
+        send_ws(args.send_ws, args.data.encode("utf-8"), token=_load_http_token())
+        return 0
+    if args.send_mqtt:
+        send_mqtt(
+            args.send_mqtt[0],
+            args.send_mqtt[1],
+            args.data.encode("utf-8"),
+            username=args.mqtt_user,
+            password=args.mqtt_password,
+            tls=args.mqtt_tls,
+        )
+        return 0
+    if args.send_midi:
+        if len(args.send_midi) not in (4, 5):
+            parser.error("--send-midi requires HOST:PORT kind channel data1 [data2]")
+        m_target, m_kind, m_ch_s, m_d1_s = args.send_midi[:4]
+        try:
+            m_ch = int(m_ch_s)
+            m_d1 = int(m_d1_s)
+            m_d2 = int(args.send_midi[4]) if len(args.send_midi) == 5 else 0
+        except ValueError as err:
+            parser.error(f"--send-midi channel/data values must be integers: {err}")
+        send_midi_udp(m_target, m_kind, m_ch, m_d1, m_d2)
+        return 0
 
     if not args.url or not args.secret:
         parser.error("Inbound trigger listeners require --url and --secret (or MASC_WEBHOOK_SECRET)")
 
     sender = MascWebhookSender(url=args.url, secret=args.secret, protocol=args.protocol)
+
+    # Pre-validate all CLI arguments BEFORE binding any sockets or spawning any threads.
+    http_ws_token: str | None = None
+    if args.http_call_listen or args.ws_listen:
+        http_ws_token = _load_http_token()
+        if not http_ws_token and not args.allow_unauthenticated_local_http:
+            parser.error(
+                "--http-call-listen / --ws-listen require --http-call-token, --http-call-token-file, "
+                "MASC_SIGNAL_HTTP_TOKEN, or explicit --allow-unauthenticated-local-http on loopback"
+            )
+    if args.fs_watch:
+        validate_fs_glob_pattern(args.fs_glob)
+    knock_bind_host: str | None = None
+    knock_ports: list[int] = []
+    if args.port_knock:
+        host_part, sep, ports_part = args.port_knock.rpartition(":")
+        if not sep or not ports_part:
+            parser.error("--port-knock expects HOST:PORT1[,PORT2,...]")
+        knock_bind_host = host_part.strip() or "127.0.0.1"
+        if knock_bind_host.startswith("[") and knock_bind_host.endswith("]"):
+            knock_bind_host = knock_bind_host[1:-1]
+        try:
+            knock_ports = [int(p.strip()) for p in ports_part.split(",") if p.strip()]
+        except ValueError as err:
+            parser.error(f"Invalid --port-knock port list: {err}")
+        if not math.isfinite(args.port_knock_window) or args.port_knock_window <= 0:
+            parser.error("--port-knock-window must be a positive finite number")
+    if args.mqtt_broker:
+        _parse_host_port(args.mqtt_broker)
+        if args.mqtt_password is not None and args.mqtt_user is None:
+            parser.error("--mqtt-password requires --mqtt-user (MQTT 3.1.1 §3.1.2.9)")
+    if args.sse_url:
+        parsed_sse = urlsplit(args.sse_url)
+        if parsed_sse.scheme not in ("http", "https") or not parsed_sse.netloc:
+            parser.error(f"--sse-url must use http:// or https://, got {args.sse_url!r}")
+        if args.sse_token:
+            _reject_header_crlf(args.sse_token, "--sse-token")
+    if args.serial_device:
+        if termios is not None and getattr(termios, f"B{args.serial_baud}", None) is None:
+            parser.error(f"Unsupported --serial-baud: {args.serial_baud}")
+        try:
+            st = os.stat(args.serial_device)
+        except OSError as err:
+            parser.error(f"Cannot access --serial-device {args.serial_device!r}: {err}")
+        if not stat.S_ISCHR(st.st_mode):
+            parser.error(f"--serial-device must be a character device, got {args.serial_device!r}")
+    net_target_addr = _parse_host_port(args.net_watch) if args.net_watch else None
+    cron_sched: CronSchedule | None = None
+    if args.cron:
+        try:
+            cron_sched = parse_cron_expression(args.cron)
+        except ValueError as err:
+            parser.error(f"Invalid --cron expression: {err}")
+    if args.interval_sec is not None:
+        if not math.isfinite(args.interval_sec) or args.interval_sec < 1.0:
+            parser.error("--interval-sec must be a finite number >= 1.0")
 
     def emit_checked(payload: dict[str, Any]) -> None:
         status, reply = sender.emit(payload)
@@ -1173,6 +2393,7 @@ def main(argv: list[str] | None = None) -> int:
 
     stop = threading.Event()
     threads: list[threading.Thread] = []
+    closers: list[Callable[[], None]] = []
 
     def spawn(name: str, target: Callable[[], None]) -> None:
         t = threading.Thread(target=target, name=name, daemon=True)
@@ -1188,6 +2409,7 @@ def main(argv: list[str] | None = None) -> int:
                 allow_remote_bind=args.allow_remote_bind,
                 rate_limiter=shared_rate_limiter,
             )
+            closers.append(listener.sock.close)
             sys.stderr.write(f"[signal-triggers] UDP listening on {listener.bound_addr}\n")
             spawn("udp", lambda l=listener: l.serve(stop))
         if args.osc_listen:
@@ -1199,6 +2421,7 @@ def main(argv: list[str] | None = None) -> int:
                 allow_remote_bind=args.allow_remote_bind,
                 rate_limiter=shared_rate_limiter,
             )
+            closers.append(osc.sock.close)
             sys.stderr.write(f"[signal-triggers] OSC listening on {osc.bound_addr}\n")
             spawn("osc", lambda o=osc: o.serve(stop))
         if args.tcp_listen:
@@ -1208,6 +2431,7 @@ def main(argv: list[str] | None = None) -> int:
                 allow_remote_bind=args.allow_remote_bind,
                 rate_limiter=shared_rate_limiter,
             )
+            closers.append(tcp.sock.close)
             sys.stderr.write(f"[signal-triggers] TCP listening on {tcp.bound_addr}\n")
             spawn("tcp", lambda c=tcp: c.serve(stop))
         if args.unix_socket:
@@ -1216,29 +2440,19 @@ def main(argv: list[str] | None = None) -> int:
                 emit,
                 rate_limiter=shared_rate_limiter,
             )
+            closers.append(unix_l.close)
             sys.stderr.write(f"[signal-triggers] Unix socket listening on {unix_l.socket_path}\n")
             spawn("unix", lambda u=unix_l: u.serve(stop))
         if args.http_call_listen:
-            http_token: str | None = None
-            if args.http_call_token_file:
-                http_token = Path(args.http_call_token_file).read_text(encoding="utf-8").strip()
-                if not http_token:
-                    parser.error("--http-call-token-file is empty")
-            elif args.http_call_token:
-                http_token = args.http_call_token
-            if not http_token and not args.allow_unauthenticated_local_http:
-                parser.error(
-                    "--http-call-listen requires --http-call-token, --http-call-token-file, "
-                    "MASC_SIGNAL_HTTP_TOKEN, or explicit --allow-unauthenticated-local-http on loopback"
-                )
             call_l = HttpCallPokeListener(
                 _parse_host_port(args.http_call_listen, allow_remote=args.allow_remote_bind),
                 emit_checked,
-                auth_token=http_token or None,
+                auth_token=http_ws_token,
                 allow_unauthenticated_local=args.allow_unauthenticated_local_http,
                 allow_remote_bind=args.allow_remote_bind,
                 rate_limiter=shared_rate_limiter,
             )
+            closers.append(call_l.server.server_close)
             sys.stderr.write(f"[signal-triggers] HTTP Call/Poke listening on {call_l.bound_addr}\n")
             spawn("http-call", lambda h=call_l: h.serve(stop))
         if args.audio_freq is not None or args.audio_dtmf or args.audio_peak_db is not None:
@@ -1262,18 +2476,112 @@ def main(argv: list[str] | None = None) -> int:
             spawn("thunderbolt_usb", lambda: run_device_watcher(
                 kind="thunderbolt_usb", probe=_probe_thunderbolt_usb, emit=emit, stop=stop, name_filter=args.usb_filter))
         if args.fs_watch:
-            validate_fs_glob_pattern(args.fs_glob)
             sys.stderr.write(f"[signal-triggers] Filesystem watcher active on {args.fs_watch}\n")
             spawn("fs_watch", lambda: run_fs_watcher(
                 directory=Path(args.fs_watch), glob_pattern=args.fs_glob, emit=emit, stop=stop))
-    except Exception:
+        if args.port_knock and knock_bind_host is not None:
+            knock_l = PortKnockListener(
+                knock_bind_host,
+                knock_ports,
+                emit,
+                protocol=args.port_knock_proto,
+                window_sec=args.port_knock_window,
+                allow_remote_bind=args.allow_remote_bind,
+                rate_limiter=shared_rate_limiter,
+            )
+            closers.append(knock_l.close)
+            sys.stderr.write(f"[signal-triggers] Port knock ({args.port_knock_proto}) listening on {knock_bind_host}:{knock_l.bound_ports}\n")
+            spawn("port-knock", lambda k=knock_l: k.serve(stop))
+        if args.ws_listen:
+            ws_l = WebSocketTriggerListener(
+                _parse_host_port(args.ws_listen, allow_remote=args.allow_remote_bind),
+                emit,
+                auth_token=http_ws_token,
+                allow_unauthenticated_local=args.allow_unauthenticated_local_http,
+                allow_remote_bind=args.allow_remote_bind,
+                rate_limiter=shared_rate_limiter,
+            )
+            closers.append(ws_l.close)
+            sys.stderr.write(f"[signal-triggers] WebSocket listening on {ws_l.bound_addr}\n")
+            spawn("websocket", lambda w=ws_l: w.serve(stop))
+        if args.mqtt_broker:
+            topics = args.mqtt_topic or ["#"]
+            sys.stderr.write(f"[signal-triggers] MQTT subscribing to {args.mqtt_broker} topics={topics}\n")
+            spawn("mqtt", lambda t=topics: run_mqtt_subscriber(
+                broker=args.mqtt_broker,
+                topics=t,
+                emit=emit,
+                stop=stop,
+                username=args.mqtt_user,
+                password=args.mqtt_password,
+                tls=args.mqtt_tls,
+                rate_limiter=shared_rate_limiter,
+            ))
+        if args.sse_url:
+            sys.stderr.write(f"[signal-triggers] SSE subscribing to {args.sse_url}\n")
+            spawn("sse", lambda: run_sse_subscriber(
+                url=args.sse_url,
+                emit=emit,
+                stop=stop,
+                event_filter=args.sse_event,
+                auth_token=args.sse_token or None,
+                rate_limiter=shared_rate_limiter,
+            ))
+        if args.midi_udp:
+            midi_l = MidiUdpTriggerListener(
+                _parse_host_port(args.midi_udp, allow_remote=args.allow_remote_bind),
+                emit,
+                channel_filter=args.midi_channel,
+                note_filter=args.midi_note,
+                allow_remote_bind=args.allow_remote_bind,
+                rate_limiter=shared_rate_limiter,
+            )
+            closers.append(midi_l.close)
+            sys.stderr.write(f"[signal-triggers] MIDI UDP listening on {midi_l.bound_addr}\n")
+            spawn("midi", lambda m=midi_l: m.serve(stop))
+        if args.serial_device:
+            sys.stderr.write(f"[signal-triggers] Serial UART watching {args.serial_device} @ {args.serial_baud}\n")
+            spawn("serial", lambda: run_serial_uart_watcher(
+                device=args.serial_device,
+                emit=emit,
+                stop=stop,
+                baudrate=args.serial_baud,
+                rate_limiter=shared_rate_limiter,
+            ))
+        if args.net_watch or args.wifi_watch:
+            sys.stderr.write(f"[signal-triggers] Network presence watcher active (tcp={net_target_addr}, wifi={args.wifi_watch})\n")
+            spawn("net-presence", lambda ta=net_target_addr: run_net_presence_watcher(
+                emit=emit,
+                stop=stop,
+                tcp_target=ta,
+                watch_wifi=args.wifi_watch,
+            ))
+        if cron_sched is not None or args.interval_sec is not None:
+            sys.stderr.write(f"[signal-triggers] Cron/pulse watcher active (cron={args.cron}, interval={args.interval_sec})\n")
+            spawn("cron-pulse", lambda sc=cron_sched: run_cron_pulse_watcher(
+                emit=emit,
+                stop=stop,
+                cron_schedule=sc,
+                interval_sec=args.interval_sec,
+            ))
+    except BaseException:
         stop.set()
         for t in threads:
             t.join(timeout=2.0)
+        for closer in closers:
+            try:
+                closer()
+            except OSError:
+                pass
         raise
 
     if not threads:
-        parser.error("Enable at least one trigger listener (--udp-listen, --osc-listen, --tcp-listen, --unix-socket, --audio-freq, --bluetooth, --thunderbolt-usb, --fs-watch, --http-call-listen)")
+        parser.error(
+            "Enable at least one trigger listener (--udp-listen, --osc-listen, --tcp-listen, "
+            "--unix-socket, --audio-freq, --bluetooth, --thunderbolt-usb, --fs-watch, "
+            "--http-call-listen, --port-knock, --ws-listen, --mqtt-broker, --sse-url, "
+            "--midi-udp, --serial-device, --net-watch, --wifi-watch, --cron, --interval-sec)"
+        )
 
     def handle_sig(_signum: int, _frame: Any) -> None:
         stop.set()

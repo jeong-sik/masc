@@ -667,13 +667,14 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
                   >
                     <div className="rack-wh-key-head">
                       <strong>⚡ ${binding.id} 즉시 찌르기 (out.${binding.port})</strong>
-                      <span className="rack-wh-key-note">호스트가 서명 영수증을 기록하고 연결된 Patchbay 케이블·Keeper를 즉시 깨웁니다.</span>
+                      <span className="rack-wh-key-note">호스트가 서명 영수증을 기록하고 연결된 Patchbay 케이블·Keeper를 즉시 깨웁니다. 입력을 비워 두면 기본 <code className="mono">call_poke</code> 페이로드로 전송합니다.</span>
                     </div>
                     <div className="rack-wh-key-row">
                       <input
                         type="text"
                         className="mono"
                         aria-label=${`${binding.id} 찌르기 JSON 페이로드`}
+                        placeholder="비워 두면 기본 call_poke 페이로드 전송"
                         value=${pokePayloadText}
                         disabled=${pokeBusy}
                         onInput=${(event: SyntheticEvent) => {

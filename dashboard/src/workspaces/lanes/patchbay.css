@@ -2961,8 +2961,17 @@
   color: var(--fg-2);
   font-size: var(--fs-11);
 }
-.pb-wh-card-btn {
+.pb-wh-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1);
   margin-top: var(--sp-2);
+}
+.pb-wh-card-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
   padding: var(--sp-1) var(--sp-2);
   border-radius: var(--radius-sm);
   border: 1px solid color-mix(in srgb, var(--pb-blue) 40%, var(--line-2));
@@ -2973,8 +2982,20 @@
   cursor: pointer;
   align-self: flex-start;
 }
-.pb-wh-card-btn:hover {
+.pb-wh-card-btn:hover:not(:disabled) {
   background: color-mix(in srgb, var(--pb-blue) 16%, var(--bg-1));
+}
+.pb-wh-card-btn--poke {
+  border-color: color-mix(in srgb, var(--ok-fg) 45%, var(--line-2));
+  background: color-mix(in srgb, var(--ok-fg) 10%, var(--bg-1));
+  color: var(--ok-fg);
+}
+.pb-wh-card-btn--poke:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ok-fg) 18%, var(--bg-1));
+}
+.pb-wh-card-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 .pb-webhooks-btn {
   display: inline-flex;
@@ -3152,6 +3173,18 @@
   display: flex;
   flex-wrap: wrap;
   gap: var(--sp-1);
+}
+.pb-sig-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1);
+}
+.pb-sig-filter-count {
+  margin-left: auto;
+  font-size: var(--fs-11);
+  color: var(--fg-3);
+  font-variant-numeric: tabular-nums;
 }
 .pb-sig-grid {
   display: grid;

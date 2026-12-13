@@ -18,11 +18,13 @@ import { ShellIcon } from '../../shell/icons'
 import { markViewSynced } from '../../core/observer'
 import { currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import { html } from '../../lib/html'
-import { Webhook } from 'lucide-react'
+import { Webhook, Zap } from 'lucide-react'
 import {
   fetchLaneAddonWebhooks,
   isDynamicWebhookPackage,
+  pokeInboundWebhook,
   protocolShortLabel,
+  signalTransportLabelForPort,
   type WebhookBindingInventory,
   type WebhookDeclarationInventory,
 } from '../runtime/addon-webhooks'
@@ -905,9 +907,16 @@ export function PatchbayRack(input: PatchbayRackProps) {
     setWebhookError(res.error.message)
   }, [props.isAdmin, practice])
 
+  const [canvasPokeBusyKey, setCanvasPokeBusyKey] = useState<string | null>(null)
+  const canvasPokeGenRef = useRef(0)
+  const canvasPokeInFlightRef = useRef(false)
+
   useEffect(() => {
     if (!props.isAdmin || practice !== null) {
       webhookAbortRef.current?.abort()
+      canvasPokeGenRef.current += 1
+      canvasPokeInFlightRef.current = false
+      setCanvasPokeBusyKey(null)
       setWebhookDrawerOpen(false)
       if (props.initialWebhookDeclarations === undefined) setWebhookDecls([])
       return undefined
@@ -1036,6 +1045,8 @@ export function PatchbayRack(input: PatchbayRackProps) {
     mountedRef.current = true
     return () => {
       mountedRef.current = false
+      canvasPokeGenRef.current += 1
+      canvasPokeInFlightRef.current = false
       if (waveTimerRef.current !== null) clearTimeout(waveTimerRef.current)
     }
   }, [])
@@ -1219,6 +1230,40 @@ export function PatchbayRack(input: PatchbayRackProps) {
     setLoading(true)
     rereads.restart(0)
   }, [props.refreshToken, transport, rereads])
+
+  const handleCanvasPoke = useCallback(async (
+    decl: WebhookDeclarationInventory,
+    binding: WebhookBindingInventory,
+  ) => {
+    if (!props.isAdmin || practice !== null || !decl.enabled || !decl.operatorAuthority) return
+    if (binding.direction !== 'inbound' || binding.credentialStatus !== 'ready' || !binding.canProvision) return
+    if (canvasPokeInFlightRef.current) return
+    canvasPokeInFlightRef.current = true
+    const pokeKey = `${decl.installationId}:${binding.id}`
+    const startEpoch = currentSessionEpoch()
+    const gen = ++canvasPokeGenRef.current
+    setCanvasPokeBusyKey(pokeKey)
+    try {
+      const res = await pokeInboundWebhook({
+        installationId: decl.installationId,
+        bindingId: binding.id,
+        payload: { trigger_kind: binding.port, source: 'patchbay_canvas' },
+      })
+      if (!mountedRef.current || canvasPokeGenRef.current !== gen || !isEpochCurrent(startEpoch)) return
+      if (!res.ok) {
+        if (res.error.kind === 'aborted' || res.error.kind === 'epoch_stale') return
+        pushShellToast(`찌르기 실패 (${binding.id}): ${res.error.message}`, 'error')
+        return
+      }
+      pushShellToast(`⚡ ${decl.installationId}/${binding.id} (out.${binding.port}) 신호 전송됨 · ${res.value.eventId}`, 'success')
+      rereads.restart(0)
+    } finally {
+      if (canvasPokeGenRef.current === gen) {
+        canvasPokeInFlightRef.current = false
+        if (mountedRef.current) setCanvasPokeBusyKey(null)
+      }
+    }
+  }, [props.isAdmin, practice, rereads])
 
   useEffect(() => {
     // A preset preview or a walkthrough shows a sandbox. The patch it set aside stays the one kept.
@@ -3617,8 +3662,9 @@ export function PatchbayRack(input: PatchbayRackProps) {
     const allOut: BayPort[] = allOutNames.map((port) => {
       const jack = `${key}.out.${port}`
       const bound = inboundByPort.get(port)
+      const signalLabel = signalTransportLabelForPort(port)
       const label = bound !== undefined
-        ? `수신: ${port} · ${protocolShortLabel(bound.protocol)}`
+        ? `수신: ${port} · ${signalLabel ?? protocolShortLabel(bound.protocol)}`
         : shortPortLabel(port)
       return {
         jack,
@@ -3691,17 +3737,43 @@ export function PatchbayRack(input: PatchbayRackProps) {
             `)}
           </div>
           ${props.isAdmin && practice === null && html`
-            <button
-              type="button"
-              className="pb-wh-card-btn"
-              data-testid=${`pb-webhook-manage-${addon.installationId}`}
-              onClick=${(e: ReactMouseEvent<HTMLButtonElement>) => {
-                e.stopPropagation()
-                openWebhookDrawer(addon.installationId)
-              }}
-            >
-              Webhook 관리
-            </button>
+            <div className="pb-wh-card-actions">
+              <button
+                type="button"
+                className="pb-wh-card-btn"
+                data-testid=${`pb-webhook-manage-${addon.installationId}`}
+                onClick=${(e: ReactMouseEvent<HTMLButtonElement>) => {
+                  e.stopPropagation()
+                  openWebhookDrawer(addon.installationId)
+                }}
+              >
+                Webhook 관리
+              </button>
+              ${webhookDecl.enabled && webhookDecl.operatorAuthority && webhookDecl.bindings
+                .filter((b) => b.direction === 'inbound' && b.credentialStatus === 'ready' && b.canProvision)
+                .slice(0, 2)
+                .map((readyBinding, _idx, arr) => {
+                  const pokeKey = `${webhookDecl.installationId}:${readyBinding.id}`
+                  const isPoking = canvasPokeBusyKey === pokeKey
+                  return html`
+                    <button
+                      key=${readyBinding.id}
+                      type="button"
+                      className="pb-wh-card-btn pb-wh-card-btn--poke"
+                      data-testid=${`pb-canvas-poke-${webhookDecl.installationId}-${readyBinding.id}`}
+                      disabled=${canvasPokeBusyKey !== null}
+                      title=${`${readyBinding.id} (out.${readyBinding.port}) 즉시 신호 전송`}
+                      onClick=${(e: ReactMouseEvent<HTMLButtonElement>) => {
+                        e.stopPropagation()
+                        void handleCanvasPoke(webhookDecl, readyBinding)
+                      }}
+                    >
+                      <${Zap} size=${11} aria-hidden="true" />
+                      ${isPoking ? '전송 중...' : arr.length === 1 ? '지금 찌르기' : `${readyBinding.id} 찌르기`}
+                    </button>
+                  `
+                })}
+            </div>
           `}
         `}
         ${inputActions.length > 0 && !props.isAdmin && html`
@@ -6142,6 +6214,8 @@ export function PatchbayRack(input: PatchbayRackProps) {
           seatOccupants=${seatOccupants}
           webhookByAddress=${webhookDeclByKey}
           onOpenWebhookDrawer=${props.isAdmin && practice === null ? openWebhookDrawer : undefined}
+          onPokeWebhook=${props.isAdmin && practice === null ? handleCanvasPoke : undefined}
+          pokingWebhookKey=${canvasPokeBusyKey}
           connectBlockedReason=${editBlockedReason
             ?? (activePreset !== null
               ? '프리셋 미리보기에서는 선반에서 이어요.'

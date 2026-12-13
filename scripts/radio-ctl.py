@@ -192,7 +192,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     sub.add_parser("status", help="Show station, channels, tracks, and revision")
-    sub.add_parser("reload", help="Reload station.toml, spots.json, and seed library")
+    sub.add_parser("reload", help="Reload station.toml, spots.json, spotify.toml, and seed library")
 
     open_ch = sub.add_parser("open-channel", help="Open or update a dynamic pop-up channel")
     open_ch.add_argument("--channel-id", required=True)

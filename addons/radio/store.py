@@ -1194,6 +1194,12 @@ class RadioStore:
         row = self.db.execute("SELECT * FROM panel_asks WHERE id = ?", (ask_id,)).fetchone()
         return dict(row) if row else None
 
+    def pending_reply_for(self, channel: str, question_id: str, host: str) -> bool:
+        return self.db.execute(
+            "SELECT 1 FROM panel_asks WHERE channel = ? AND ask_segment_id = ? AND host = ? AND state = ? LIMIT 1",
+            (channel, question_id, host, AskState.OPEN.value),
+        ).fetchone() is not None
+
     def open_panel_asks(
         self,
         *,

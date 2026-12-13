@@ -54,7 +54,7 @@ from models import (
 from search import YOUTUBE_CACHE_TTL
 from standby import Standby
 from store import RadioStore
-from voice import SpeechTiming, VoiceSynthesizer
+from voice import DialogueChime, SpeechTiming, VoiceSynthesizer
 
 LOG = logging.getLogger("radio.air")
 
@@ -243,6 +243,7 @@ class AirEngine:
         voice: VoiceSynthesizer,
         *,
         dialogue_voice: VoiceSynthesizer | None = None,
+        dialogue_chime: DialogueChime | None = None,
         local_playback: LocalPlayback | None = None,
         local_channel: str | None = None,
         wired_outputs: set[str] | None = None,
@@ -256,6 +257,7 @@ class AirEngine:
         self.voice = voice
         self.search = search
         self.dialogue_voice = dialogue_voice
+        self.dialogue_chime = dialogue_chime
         self.local = local_playback or LocalPlayback(enabled=False)
         self._local_channel_override = local_channel
         self.wired_outputs: set[str] = set(wired_outputs or set())
@@ -663,11 +665,48 @@ class AirEngine:
             self.store.retire_expired_audio(now=ts, protected=protected)
         return pending_action
 
+    def _start_reply_chime(
+        self, ch: ChannelConfig, st: StationConfig, ended: dict, host: str,
+        slot_start: int, slot_end: int, now: float,
+    ) -> dict | None:
+        cue = self.dialogue_chime
+        if (cue is None or ended["kind"] != SegmentKind.VOICE or ended["is_panel"]
+                or not ended["thread_id"] or ended["speaker"] != host
+                or ended["started_at"] is None
+                or (ch.shows and (ended["started_at"] < slot_start or now + cue.duration > slot_end))):
+            return None
+        # Only the actual question ending in this tick can trigger the ID.
+        # A waiting invitation in another turn cannot extend it or repeat it.
+        if not self.store.pending_reply_for(ch.id, ended["id"], host):
+            return None
+        try:
+            path = cue.publish(self.store.audio_dir, ended["id"])
+        except OSError as exc:
+            LOG.warning("Skipping unavailable dialogue chime (%s)", type(exc).__name__)
+            return None
+        try:
+            with self.store.transaction():
+                segment = self.store.enqueue_segment(
+                    channel=ch.id, kind=SegmentKind.SPOT, speaker="station", speaker_name=st.name,
+                    title=st.name, audio_file=path.name, duration=cue.duration, now=now,
+                )
+                started = self.store.start_segment(segment["id"], now)
+                if started is None:
+                    self.store.finish_segment(segment["id"], SegmentStatus.CANCELLED, now)
+        except BaseException:
+            _safe_unlink(path)
+            raise
+        if started is None:
+            _safe_unlink(path)
+        return started
+
     async def _tick_channel(self, ch: ChannelConfig, st: StationConfig, now: float) -> tuple[str, dict | None] | None:
         local_action: tuple[str, dict | None] | None = None
         buffer = self._buffer(ch.id)
+        ended = None
         cur = self.store.current_segment(ch.id)
         if cur is not None and cur["ends_at"] is not None and now >= cur["ends_at"]:
+            ended = cur
             self.store.finish_segment(cur["id"], SegmentStatus.FINISHED, now)
             self._pre_break_sent.pop(ch.id, None)
             self.notify_change(ch.id, "segment_end")
@@ -827,14 +866,20 @@ class AirEngine:
             buffer.clear()
             buffer.at_boundary = True
             return local_action
+        has_queued = bool(upcoming_rows)
+        has_open_panel = self.store.count_open_panel_asks(ch.id) > 0
         # Report the timeout above, but don't count another guest's turn as host silence.
-        if self.store.count_open_panel_asks(ch.id):
+        if has_open_panel:
             self._reset_host_wait(ch.id)
             buffer.clear()
             buffer.at_boundary = True
+            if cur is None and not has_queued and ended and active_host and self.dialogue_chime:
+                started = self._start_reply_chime(ch, st, ended, active_host, slot_start, slot_end, now)
+                if started is not None:
+                    self.notify_change(ch.id, "segment_start")
+                    return ("play", started) if ch.id == self.local_channel else local_action
             return local_action
 
-        has_queued = bool(upcoming_rows)
         lead = self.adaptive_pre_break_seconds(active_host, st)
 
         if (cur is not None and cur["kind"] == SegmentKind.TRACK and cur["ends_at"] is not None
@@ -1399,6 +1444,11 @@ class AirEngine:
                 question["status"] == SegmentStatus.QUEUED
                 or (question["status"] == SegmentStatus.PLAYING and (question["ends_at"] or 0) > ts)
             )
+            if question and not adjacent and self.dialogue_chime:
+                playing = self.store.current_segment(ch_id)
+                adjacent = bool(playing and playing["kind"] == SegmentKind.SPOT
+                                and playing["audio_file"] == self.dialogue_chime.filename(question["id"])
+                                and (playing["ends_at"] or 0) > ts)
             audio_file, dur = await self.dialogue_voice.synthesize(
                 speaker, words, key=audio_key, language=st.language,
                 timing=SpeechTiming.REPLY if adjacent else SpeechTiming.NORMAL,

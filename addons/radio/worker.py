@@ -67,7 +67,7 @@ from search import TrackSearcher, _probe_duration_sync
 from spotify_bridge import Soloist, SpotifySync
 from stage import CUE_MODES
 from store import MAX_SEED_BYTES, RadioStore
-from voice import DialogueModel, VoiceSynthesizer
+from voice import DialogueChime, DialogueModel, VoiceSynthesizer
 
 LOG = logging.getLogger("radio.worker")
 
@@ -1932,6 +1932,9 @@ async def serve(args):
         dialogue_voice = (
             VoiceSynthesizer(**voice_options, dialogue_model=dialogue_model) if dialogue_model else None
         )
+        dialogue_chime = None
+        if getattr(args, "dialogue_chime", False):
+            dialogue_chime = await asyncio.to_thread(DialogueChime.prepare, voice.ffmpeg)
         allowed_roots = tuple(r for r in (args.music_dir, args.media_dir) if r is not None)
         hub = BroadcastHub(
             args.state_dir,
@@ -1958,6 +1961,7 @@ async def serve(args):
             config,
             voice,
             dialogue_voice=dialogue_voice,
+            dialogue_chime=dialogue_chime,
             local_playback=local,
             vault=hub.vault,
             local_channel=args.local_channel,
@@ -2039,6 +2043,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--mode", choices=("live", "rehearsal", "off"), default=None)
     parser.add_argument("--ffmpeg", type=str)
     parser.add_argument("--elevenlabs-key-file", type=Path)
+    parser.add_argument("--dialogue-chime", action="store_true",
+                        help="Play one brief station ID after a question when a guest is still preparing a reply")
     parser.add_argument("--dialogue-model", choices=list(DialogueModel),
                         help="Use workspace TTS or a dedicated ElevenLabs model for panel conversations")
     parser.add_argument("--runtime-tts", action="store_true", help="Enable MASC runtime TTS fallback (masc voice-render)")

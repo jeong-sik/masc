@@ -238,6 +238,20 @@ lead and the reply keeps its full tail. Later replies, closing lines
 and ordinary song introductions get the normal padding. The provider's
 own pauses, playout clock and network also affect the audible gap.
 
+For a station that plays general notices during empty slots, add
+`--dialogue-chime` to the installer or worker to give a late guest one
+short handoff. When the host finishes asking a question and there is no
+queued item, active stage cue or programme change, the station can play
+its three-note ID once for about three seconds. A reply that arrives
+during the ID goes through the usual queue at its end. If the guest is
+still unavailable, normal station programming resumes. A ready answer
+or a cued track always goes first.
+
+The chime is off by default and independent of the voice model. FFmpeg
+renders it once on worker startup. There are no additional API calls.
+If rendering or publishing fails, the normal queue and invitation stay
+in effect. Omitting the flag on reinstall disables the chime.
+
 Inspect the shipped Patchbay preset template (`11 · 방송국 운영`) with this command.
 
 ```bash

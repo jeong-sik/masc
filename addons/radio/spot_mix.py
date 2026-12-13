@@ -123,6 +123,18 @@ def _chime_note(t0: float, freq: float, amp: float = 0.22, decay: float = 7.0) -
     )
 
 
+def station_chime_expression(*, stretch: float = 1.0) -> str:
+    """Three station ID notes (G4, B4, D5) with a shared time scale."""
+    return "+".join(
+        _chime_note(start * stretch, hz, level, decay / stretch)
+        for start, hz, level, decay in (
+            (0.18, 392.00, 0.18, 7.0),
+            (0.36, 493.88, 0.19, 6.5),
+            (0.54, 587.33, 0.22, 4.5),
+        )
+    )
+
+
 def _jingle_expression(kind: str, mood: str, outro_t: float) -> str:
     if kind == "ad" and mood in WARM_MOODS:
         # Warm cinema/cafe jazz maj9 intro chime + smooth 2-note outro button
@@ -157,12 +169,7 @@ def _jingle_expression(kind: str, mood: str, outro_t: float) -> str:
             _chime_note(outro_t + 0.16, 587.33, 0.22, 4.5),
         ]
     else:
-        # Classic 3-note FM station ID chime (G4-B4-D5)
-        notes = [
-            _chime_note(0.18, 392.00, 0.18, 7.0),
-            _chime_note(0.36, 493.88, 0.19, 6.5),
-            _chime_note(0.54, 587.33, 0.22, 4.5),
-        ]
+        return station_chime_expression()
     return "+".join(notes)
 
 

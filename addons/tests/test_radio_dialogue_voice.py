@@ -6,6 +6,8 @@ import http.client
 import io
 import json
 from pathlib import Path
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -44,6 +46,28 @@ def dialogue_socket(connect, frames):
         aiohttp.WSMessage(aiohttp.WSMsgType.TEXT, json.dumps(frame), "") for frame in frames
     ]
     return ws
+
+
+class StationChimeTests(unittest.TestCase):
+    def test_no_encoder_keeps_the_regular_path(self):
+        with patch("voice.subprocess.run") as encode:
+            self.assertIsNone(voice.DialogueChime.prepare(None))
+            encode.assert_not_called()
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "FFmpeg unavailable")
+    def test_station_id_decodes_at_the_scheduled_duration(self):
+        ffmpeg = shutil.which("ffmpeg")
+        cue = voice.DialogueChime.prepare(ffmpeg)
+        self.assertIsNotNone(cue)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = cue.publish(Path(tmp), "question-1")
+            self.assertEqual(path.stat().st_mode & 0o077, 0)
+            pcm = subprocess.check_output([
+                ffmpeg, "-nostdin", "-v", "error", "-xerror", "-i", str(path),
+                "-ac", "1", "-ar", "44100", "-f", "s16le", "pipe:1",
+            ], timeout=5)
+            self.assertTrue(any(pcm))
+            self.assertAlmostEqual(len(pcm) / (2 * 44100), cue.duration)
 
 
 class RuntimeWithoutFFmpegTests(unittest.IsolatedAsyncioTestCase):

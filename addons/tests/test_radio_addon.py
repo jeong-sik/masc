@@ -42,7 +42,7 @@ import radio_mcp
 from search import TrackSearcher
 from stdio_fixture import run_stdio
 from store import RadioStore
-from voice import SpeechTiming, VoiceSynthesizer
+from voice import DialogueChime, SpeechTiming, VoiceSynthesizer
 from worker import OPERATOR_ONLY_TOOLS, READ_TOOLS, RadioWorker
 
 
@@ -626,6 +626,7 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
         return self.store.current_segment(channel)
 
     async def test_ready_panel_reply_plays_immediately_after_its_question(self):
+        self.air.dialogue_chime = DialogueChime(b"test", 3.0)
         turn = await self.ask_before_music()
         self.now += 2.0
         reply = await self.answer_panel(turn)
@@ -812,6 +813,7 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
             reopened.close()
 
     async def test_music_does_not_wait_for_a_late_guest_or_stop_for_them(self):
+        self.air.dialogue_chime = DialogueChime(b"test", 3.0)
         turn = await self.ask_before_music()
         playing = await self.finish_current()
         self.assertEqual(playing["id"], turn["track_segment"]["id"])
@@ -819,6 +821,57 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
         reply = await self.answer_panel(turn)
         self.assertEqual(self.store.current_segment("main")["id"], playing["id"])
         self.assertEqual((await self.finish_current())["id"], reply["id"])
+
+    async def ask_without_track(self):
+        return await self.air.speak(actor="host-a", channel="main", text="What happened there?",
+                                    ask_guest="guest-c", consent=True)
+
+    async def test_one_station_id_bridges_a_reply_ready_during_the_chime(self):
+        self.air.dialogue_voice = FakeVoice(self.store.audio_dir)
+        self.air.dialogue_chime = DialogueChime(b"station-id", 3.0)
+        turn = await self.ask_without_track()
+        cue = await self.finish_current()
+        self.assertEqual(cue["kind"], SegmentKind.SPOT)
+        self.assertEqual(cue["speaker"], "station")
+        self.assertEqual((self.store.audio_dir / cue["audio_file"]).read_bytes(), b"station-id")
+        self.assertEqual(self.store.count_open_panel_asks(), 1)
+        self.now += 2.47
+        answer = await self.answer_panel(turn)
+        self.assertEqual(self.air.dialogue_voice.timings[-1], SpeechTiming.REPLY)
+        self.assertEqual(self.store.current_segment("main")["id"], cue["id"])
+        self.assertEqual((await self.finish_current())["id"], answer["id"])
+        self.assertIsNone(await self.finish_current())
+
+    async def test_chime_does_not_loop_or_cover_unrelated_speech(self):
+        self.air.dialogue_chime = DialogueChime(b"station-id", 3.0)
+        await self.ask_without_track()
+        self.assertEqual((await self.finish_current())["kind"], SegmentKind.SPOT)
+        self.assertIsNone(await self.finish_current())
+        await self.air.speak(actor="host-a", channel="main", text="Another thought.", consent=True)
+        self.assertIsNone(await self.finish_current())
+        self.assertEqual(self.store.count_open_panel_asks(), 1)
+
+    async def test_no_chime_for_declined_stage_or_off_air_turns(self):
+        self.air.dialogue_chime = DialogueChime(b"station-id", 3.0)
+        turn = await self.ask_without_track()
+        await self.air.panel_reply(actor="guest-c", decision=ReplyDecision.DECLINE,
+                                   ask_id=turn["panel_ask"]["ask_id"])
+        self.assertIsNone(await self.finish_current())
+        await self.ask_without_track()
+        self.air.stage_active_fn = lambda channel, now: channel == "main"
+        self.assertIsNone(await self.finish_current())
+        self.air.stage_active_fn = None
+        self.now = _kst_ts(23, 59) + 52
+        await self.ask_without_track()
+        self.assertIsNone(await self.finish_current())
+
+    async def test_chime_write_failure_preserves_invitation_and_reply(self):
+        self.air.dialogue_chime = DialogueChime(b"station-id", 3.0)
+        turn = await self.ask_without_track()
+        with patch.object(DialogueChime, "publish", side_effect=OSError("offline")):
+            self.assertIsNone(await self.finish_current())
+        answer = await self.answer_panel(turn)
+        self.assertEqual(self.store.current_segment("main")["id"], answer["id"])
 
     async def test_late_reply_cannot_jump_into_an_unrelated_track_introduction(self):
         turn = await self.ask_before_music()

@@ -1505,6 +1505,86 @@ id = "lounge"''',
         self.assertFalse(await self._pump_news())
         self.assertFalse(self.voice.calls)
 
+    async def test_earlier_first_shortage_renews_the_calendar_brief(self):
+        from dataclasses import replace
+        from editorial import refresh_calendar
+        from station_breaks import StationBreaks
+        self._assign_editors()
+        self._editor_reel()
+        await refresh_calendar(self.air)
+        await self._pump_news()
+        await self._pump_news()
+        clips = list(self.air.breaks.by_filename.values())
+        ad = next(c for c in clips if c.rotation.kind == "ad")
+        clips[clips.index(ad)] = replace(ad, rotation=replace(ad.rotation, end=ad.rotation.end - 10 * 86400))
+        self.air.breaks = StationBreaks(self.store.audio_dir, clips)
+        await refresh_calendar(self.air)
+        self.assertEqual(self.store.pending_signals_count(), 1)
+        self.assertEqual(await self._pump_news(), ["desk-news-cal"])
+        self.clock.advance(86400)
+        await refresh_calendar(self.air)
+        self.assertFalse(self.store.pending_signals_count())
+
+    async def test_unread_calendar_survives_assignment_round_trip(self):
+        from editorial import refresh_calendar
+        self._assign_editors()
+        self._editor_reel()
+        await refresh_calendar(self.air)
+        original = {r["id"] for r in self.store.due_signals(self.clock())}
+        for name in ["news-ed", "news-cal"]:
+            self._assign_editors(calendar=name)
+            await refresh_calendar(self.air)
+        self.assertEqual({r["id"] for r in self.store.due_signals(self.clock())}, original)
+        self.assertEqual(await self._pump_news(), ["desk-news-cal"])
+        self.assertEqual(await self._pump_news(), ["desk-news-cal"])
+        self.assertFalse(self.store.pending_signals_count())
+
+    async def test_news_editor_returns_to_all_pending_leads_even_after_preview_expires(self):
+        from news_wire import refresh_news, FEEDS
+        self._assign_editors()
+        (self.data_dir / "news-feeds.json").write_text(json.dumps(dict(
+            version=1, channels={"main": ["seoul", "seoul-culture"]})))
+        async def no_items(_):
+            return b"<rss><channel/></rss>"
+
+        await refresh_news(self.air, self.data_dir, no_items)
+        self._write_station(STATION_TOML)
+
+        async def additions(key):
+            if key == "seoul-culture":
+                return self._rss(self.clock() - FEEDS[key].lifetime + 60, identifier=500)
+            items = [self._rss(self.clock() - FEEDS[key].lifetime + i, identifier=i)
+                     for i in (5, 6, 7)]
+            return b"".join(items).replace(b"</channel></rss><rss><channel>", b"")
+
+        await refresh_news(self.air, self.data_dir, additions)
+        self.assertEqual(await self._pump_news(), ["mic-host-a"])
+        self._assign_editors()
+        await refresh_news(self.air, self.data_dir, no_items)
+        self.clock.advance(10)
+        self.assertEqual(len(self.store.unreported_leads("main", self.clock())), 1)
+        self.assertEqual(await self._pump_news(), ["desk-news-ed"])
+        self.assertFalse(await self._pump_news())
+
+    async def test_restart_holds_outage_until_the_first_fresh_check(self):
+        from news_wire import refresh_news, sync_feeds
+        self._assign_editors()
+        (self.data_dir / "news-feeds.json").write_text(json.dumps(dict(version=1, channels={"main": ["seoul"]})))
+
+        async def offline(_):
+            raise OSError("publisher unavailable")
+
+        await refresh_news(self.air, self.data_dir, offline)
+        self.air = AirEngine(self.store, self.config, self.voice, local_playback=self.local,
+                             wired_outputs=self.air.wired_outputs, clock=self.clock)
+        sync_feeds(self.air, self.data_dir)
+        self.assertFalse(await self._pump_news())
+        self.assertEqual(self.store.pending_signals_count(), 1)
+        await refresh_news(self.air, self.data_dir, offline)
+        self.clock.advance(16)
+        self.assertEqual(await self._pump_news(), ["desk-news-ed"])
+        self.assertFalse(self.store.pending_signals_count())
+
     async def test_pause_preserves_pending_wire_and_resume_delivers_once(self):
         await self._add_lead()
         self.store.set_mode(PlaybackMode.OFF)

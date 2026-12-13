@@ -13,7 +13,7 @@ import re
 from xml.etree import ElementTree
 
 from editorial import brief, desk_binding
-from models import PlaybackMode, SignalKind, plain, read_private_file, slug
+from models import PlaybackMode, SignalKind, identity, plain, read_private_file, slug
 
 
 LOG = logging.getLogger("radio.news")
@@ -187,19 +187,16 @@ async def refresh_news(air, home, fetch=fetch_feed):
             # Existing Patchbay mic cable. No separate periodic Keeper wake.
             if new_ids:
                 notify_desk(air, ch.id, new_ids[0], now, new_ids)
-            if binding := desk_binding(air, st.news_editor):
-                # Publication order and intake order can differ across feeds.
-                # Atomically page the new ids, or catch up a newly assigned desk.
-                key = f"news_desk:{ch.id}"
-                assigned = air.store.get_meta(key) == binding
-                items = new_ids
-                if not assigned:
-                    items = list(dict.fromkeys(new_ids + [
-                        lead["id"] for lead in air.store.unreported_leads(ch.id, now)
-                    ]))
-                    air.store.set_meta(key, binding)
+            # Represent a handoff through an unassigned period, too.
+            desk_key = f"news_desk:{ch.id}"
+            binding = desk_binding(air, st.news_editor) or ""
+            changed = air.store.get_meta(desk_key, "") != binding
+            if changed:
+                air.store.set_meta(desk_key, binding)
+            if binding:
+                items = air.store.pending_lead_ids(ch.id, now) if changed else sorted(new_ids)
                 if items:
-                    brief(air, ch.id, st.news_editor, "news_review", items[0], now, items=items)
+                    brief(air, ch.id, st.news_editor, "news_review", identity(items), now, items=items)
                 if any(source not in by_source for source in keys):
                     day = datetime.fromtimestamp(now, st.tz()).date().isoformat()
                     brief(air, ch.id, st.news_editor, "news_unavailable", day, now)

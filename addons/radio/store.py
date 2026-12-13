@@ -2674,6 +2674,14 @@ class RadioStore:
         ).fetchall()
         return [dict(r, untrusted_content=True) for r in rows]
 
+    def pending_lead_ids(self, channel: str, now: float) -> list[str]:
+        """Assignment handoff covers the entire queue, independent of the status page limit."""
+        return [row[0] for row in self.db.execute(
+            """SELECT n.id FROM newsroom_items n JOIN news_sources s ON n.id=s.item_id
+                WHERE n.channel=? AND n.status IN ('pending','approved')
+                  AND s.published_at<=? AND ?<s.expires_at ORDER BY n.id""", (channel, now, now),
+        )]
+
     def edition_pending(self, channel: str, items: list[str] | None, now: float) -> bool:
         if items is None:
             # Earlier alerts are channel-wide.
@@ -2908,6 +2916,7 @@ class RadioStore:
         payload: dict,
         dedup_key: str,
         coalesce_key: str | None = None,
+        restore_superseded: bool = False,
         now: float | None = None,
     ) -> str:
         ts = time.time() if now is None else now
@@ -2915,7 +2924,11 @@ class RadioStore:
         prio = _signal_priority(kind)
         inserted = False
         with self.transaction():
-            if self.db.execute("SELECT 1 FROM signals WHERE id = ?", (sig_id,)).fetchone() is not None:
+            existing = self.db.execute(
+                "SELECT delivered_at, terminal_error FROM signals WHERE id = ?", (sig_id,)
+            ).fetchone()
+            if existing and not (restore_superseded and existing["delivered_at"] is None
+                                 and existing["terminal_error"] == "superseded"):
                 return sig_id
             if coalesce_key:
                 self.db.execute(
@@ -2927,10 +2940,12 @@ class RadioStore:
                 )
             cur = self.db.execute(
                 """
-                INSERT OR IGNORE INTO signals(
+                INSERT INTO signals(
                     id, binding, kind, priority, coalesce_key, payload_json,
                     created_at, attempts, next_attempt_at
                 ) VALUES(?, ?, ?, ?, ?, ?, ?, 0, ?)
+                ON CONFLICT(id) DO UPDATE SET terminal_error=NULL, next_attempt_at=excluded.next_attempt_at
+                WHERE delivered_at IS NULL AND terminal_error='superseded'
                 """,
                 (sig_id, binding, kind.value, prio, coalesce_key, json.dumps(payload, ensure_ascii=False), ts, ts),
             )

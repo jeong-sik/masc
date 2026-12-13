@@ -96,8 +96,12 @@ def _build(st, now, reel, error):
         months = _preview(ch, tz, day, clips, available)
         # An ongoing gap stays one alert as today advances. Counts are a stock
         # forecast. Panel calls, song pairs and cooldowns still own the air clock.
-        edition = identity(error, [(m["month"], m["inventory"], m["new"],
-                                    sorted(m["first_day_without_material"])) for m in months])
+        edition = identity(error, [
+            (m["month"], m["inventory"], m["new"],
+             {kind: ("ongoing" if first == day.isoformat() else first)
+              for kind, first in m["first_day_without_material"].items()})
+            for m in months
+        ])
         channels[ch.id] = {"months": months, "edition": edition}
     return Preview(day, st.revision, reel, error, now, channels)
 
@@ -121,6 +125,7 @@ def brief(air, channel, member, reason, edition, now, *, items=None):
                  "tools": ["radio_status", "radio_newsroom"]},
         dedup_key=f"{reason}:{channel}:{edition}",
         coalesce_key=None if items else f"{reason}:{channel}",
+        restore_superseded=True,
         now=now,
     )
 
@@ -143,6 +148,25 @@ async def refresh_calendar(air):
         brief(air, channel, st.calendar_editor, "calendar_review", report["edition"], now)
     air.calendar_preview = preview
     air.calendar_mode = air.store.mode()
+
+
+def awaiting_refresh(air, binding, payload, now):
+    """Retain a durable alert across startup until its desk has a fresh view."""
+    st = air.config.station
+    channel = payload.get("channel")
+    if not any(c.id == channel and c.enabled for c in st.channels):
+        return False
+    if payload.get("reason") == "calendar_review":
+        return (binding == desk_binding(air, st.calendar_editor) and air.uses_station_breaks
+                and not (air.calendar_preview and air.calendar_preview.current(air, st, now)))
+    if binding != desk_binding(air, st.news_editor):
+        return False
+    if payload.get("reason") == "news_review":
+        return air.news_config_error and air.store.edition_pending(channel, payload.get("items"), now)
+    return (payload.get("reason") == "news_unavailable"
+            and datetime.fromtimestamp(now, st.tz()).date().isoformat() == payload.get("edition")
+            and (air.news_config_error or
+                 (channel in (air.news_feeds or {}) and channel not in air.news_updates)))
 
 
 def editorial_current(air, st, ch, binding, payload, now):

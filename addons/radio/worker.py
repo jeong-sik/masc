@@ -29,7 +29,7 @@ if not (HERE / "protocol.py").is_file():
     sys.path.append(str(HERE.parent))
 
 from air import AirEngine, LocalPlayback
-from editorial import desk_binding, refresh_calendar
+from editorial import awaiting_refresh, desk_binding, refresh_calendar
 from external_intake import AgentAuthenticator, INTAKE_KINDS, INTAKE_STATUSES, RESOLVE_STATUSES
 from hub import BroadcastHub
 from human_bridge import DECISIONS, REQUEST_KINDS, STATUSES as HUMAN_STATUSES
@@ -2077,10 +2077,7 @@ async def deliver_signal(air: AirEngine, workspace: Path, port: int, installatio
     payload = json.loads(sig["payload_json"])
     wire = sig["kind"] == SignalKind.NEWSROOM_BRIEF and payload.get("source") == "wire"
     editorial = sig["kind"] == SignalKind.NEWSROOM_BRIEF and payload.get("source") == "editorial"
-    calendar = editorial and payload.get("reason") == "calendar_review"
-    if (((wire or (editorial and not calendar)) and air.news_config_error)
-            or (calendar and air.uses_station_breaks
-                and not (air.calendar_preview and air.calendar_preview.current(air, air.config.station, now)))):
+    if (wire and air.news_config_error) or (editorial and awaiting_refresh(air, sig["binding"], payload, now)):
         store.defer_signal(sig["id"], now + 15)
         return
     if not air.signal_current(sig, payload, now):

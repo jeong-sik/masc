@@ -270,7 +270,7 @@ let check_worker_read load verify =
     let session_id = "session" in
     let checkpoint = make_checkpoint ~session_id ~turn_count:1 ~marker:several_reads_marker in
     save_plain ~session_dir checkpoint;
-    let path, _ = bundle_path session_dir in
+    let path, bundle = bundle_path session_dir in
     let bytes = read_file path in
     let forget () =
       Store.forget_turn_proofs ~session_root:(Filename.dirname session_dir) ~keeper_name:worker_keeper
@@ -287,9 +287,14 @@ let check_worker_read load verify =
           | Ok result -> verify checkpoint result
         in
         check_read ();
-        write_file path "truncated";
+        let corrupted = "truncated" in
+        write_file path corrupted;
         (match read () with
-         | Error (Store.Objects_invalid _) -> ()
+         | Error (Store.Objects_invalid
+                    (Agent_core.Checkpoint_objects.Object_digest_mismatch { expected; actual })) ->
+           check bool "refuses the named bundle" true (expected = bundle);
+           check bool "reports the digest it read" true
+             (actual = Agent_core.Checkpoint_objects.digest_of_bytes corrupted)
          | Error e -> fail (Store.checkpoint_load_error_to_string e)
          | Ok _ -> fail "the worker accepted a corrupted bundle");
         write_file path bytes;
@@ -303,6 +308,17 @@ let test_worker_tail () =
       check bool "restores the whole turn" true (tail.checkpoint.messages = expected.messages);
       check bool "proof covers the tail" true
         (Agent_core.Checkpoint_objects.covers tail.proof tail.checkpoint))
+
+let check_worker_checkpoint (expected : Agent_core.Checkpoint.t) (actual : Agent_core.Checkpoint.t) =
+  check string "session" expected.session_id actual.session_id;
+  check bool "restores all messages" true (actual.messages = expected.messages)
+
+let test_worker_for_save () =
+  check_worker_read
+    (Store.load_agent_core_for_save ~keeper_name:worker_keeper)
+    check_worker_checkpoint
+
+let test_worker_read_only () = check_worker_read Store.load_agent_core check_worker_checkpoint
 
 let test_observation_reads_and_revalidates_without_retaining_the_checkpoint () = with_session (fun session_dir ->
   save_plain ~session_dir (make_checkpoint ~session_id:"session" ~turn_count:1 ~marker:several_reads_marker);
@@ -553,7 +569,10 @@ let () =
             test_a_truncated_canonical_is_a_parse_error
         ] )
     ; ( "pool worker"
-      , [ test_case "tail and proof recover after bundle repair" `Quick test_worker_tail ] )
+      , [ test_case "tail and proof recover after bundle repair" `Quick test_worker_tail
+        ; test_case "full read for save rejects corrupt bundles" `Quick test_worker_for_save
+        ; test_case "read only rejects corrupt bundles" `Quick test_worker_read_only
+        ] )
     ; ( "summary key"
       , [ test_case "a linked canonical is not answered from its target" `Quick
             test_a_linked_canonical_is_not_answered_from_its_target

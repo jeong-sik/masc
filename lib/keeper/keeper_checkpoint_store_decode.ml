@@ -25,16 +25,6 @@ let offload_checkpoint_save_cpu (f : unit -> 'a) : 'a =
 let head_of_bytes_off_scheduler (content : string) =
   offload_checkpoint_cpu (fun () -> Objects.head_of_string content)
 
-(* The objects a head names are read and decoded in the same pool job as the
-   head, with the proof of that head for the turn's next save. *)
-let decode_head_proven_off_scheduler ~session_dir (content : string) =
-  offload_checkpoint_cpu (fun () ->
-    match Objects.head_of_string content with
-    | Error _ as error -> error
-    | Ok head ->
-      Objects.load_proven ~read_object:(Keeper_checkpoint_object_store.read ~session_dir) head
-      |> Result.map (fun (checkpoint, proof) -> head, checkpoint, proof))
-
 (* On a pool worker, keep the sequence of blocking object reads on one
    system thread. The store still opens and validates each file. Stop at
    object boundaries once the worker observes cancellation. Outside a
@@ -59,6 +49,13 @@ let decode_with_objects ~session_dir content decode =
       else decode ~read_object head)
 ;;
 
+(* The objects a head names are read and decoded in the same pool job as the
+   head, with the proof of that head for the turn's next save. *)
+let decode_head_proven_off_scheduler ~session_dir (content : string) =
+  decode_with_objects ~session_dir content (fun ~read_object head ->
+    Objects.load_proven ~read_object head
+    |> Result.map (fun (checkpoint, proof) -> head, checkpoint, proof))
+
 (* A tail of the head from the latest closed-turn boundary at or before
    [from], with the proof of that head for the tail ({!Objects.load_tail}). *)
 let decode_head_tail_off_scheduler ~session_dir ~from (content : string) =
@@ -67,12 +64,9 @@ let decode_head_tail_off_scheduler ~session_dir ~from (content : string) =
     |> Result.map (fun (checkpoint, proof) -> head, checkpoint, proof))
 
 let decode_head_read_only_off_scheduler ~session_dir (content : string) =
-  offload_checkpoint_cpu (fun () ->
-    match Objects.head_of_string content with
-    | Error _ as error -> error
-    | Ok head ->
-      Objects.load_read_only ~read_object:(Keeper_checkpoint_object_store.read ~session_dir) head
-      |> Result.map (fun checkpoint -> head, checkpoint))
+  decode_with_objects ~session_dir content (fun ~read_object head ->
+    Objects.load_read_only ~read_object head
+    |> Result.map (fun checkpoint -> head, checkpoint))
 
 type checkpoint_read_failure =
   | Os_error of Unix.error

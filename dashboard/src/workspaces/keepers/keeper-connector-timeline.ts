@@ -159,6 +159,7 @@ function ConnectedTimeline(props: ConnectedProps) {
     void loadKeeperIdentityConnections('manual')
   }
   const adding = currentRoute.value.query.setup === 'add'
+  const [coverageOpen, setCoverageOpen] = useState(false)
   const actions = html`
     ${canManageWorkspaceContent(authSession.value) && html`
       <button type="button" className="ct-add" aria-label="연결 추가" aria-haspopup="dialog"
@@ -181,14 +182,19 @@ function ConnectedTimeline(props: ConnectedProps) {
       <button type="button" onClick=${props.retryRoster}>목록 다시 확인</button>
     </span>`}
     ${props.sourceNotice}
-    ${sources.length > 0 && html`
-      <span role="status">도구 이력 ${all.filter(p => !p.failed).length}/${sources.length}명 ${busy ? '조회 중' : '조회'}</span>
-      <span>Keeper당 최근 ${read.limit}건 기준</span>
-    `}
-    ${receipts.length > 0 && html`<span>수발신 ${receipts.length.toLocaleString()}건</span>`}
+    ${(sources.length > 0 || receipts.length > 0 || (patchRead.kind === 'ready' && patchRead.value.rows.length > 0))
+      && html`<button className="ct-coverage-toggle" type="button" aria-expanded=${coverageOpen}
+        onClick=${() => setCoverageOpen(!coverageOpen)}>조회 범위 ${coverageOpen ? '접기' : '보기'}</button>`}
+    <span className="ct-coverage" data-visible=${coverageOpen || busy}>
+      ${sources.length > 0 && html`
+        <span role="status">도구 이력 ${all.filter(p => !p.failed).length}/${sources.length}명 ${busy ? '조회 중' : '조회'}</span>
+        <span>Keeper당 최근 ${read.limit}건 기준</span>
+      `}
+      ${receipts.length > 0 && html`<span>수발신 ${receipts.length.toLocaleString()}건</span>`}
+      ${patchRead.kind === 'ready' && patchRead.value.rows.length > 0 && html`
+        <span>패치 · 케이블별 마지막 신호와 전달 대기</span>`}
+    </span>
     ${patchRead.kind === 'loading' && html`<span role="status">패치 조회 중…</span>`}
-    ${patchRead.kind === 'ready' && patchRead.value.rows.length > 0 && html`
-      <span>패치 · 케이블별 마지막 신호와 전달 대기</span>`}
     ${patchIssue && html`<span role="alert" className="ct-partial">${patchIssue}
       <button type="button" onClick=${patches.refresh}>패치 다시 읽기</button>
     </span>`}

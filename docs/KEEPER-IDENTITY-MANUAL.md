@@ -203,6 +203,8 @@ or some rows were unreadable. The timeline then covers the returned Keepers.
   deployment or test.
 - Search Keeper, service or operation names. **대화 열기** opens that Keeper's
   chat. **필터 초기화** clears the search and filter selections.
+- On narrow screens, open **필터** beside the search box to select dates and
+  operations. **조회 범위 보기** shows how much history is loaded.
 - This browser remembers filters, order, layout and Webhook visibility by
   workspace and account. It excludes search text and result bodies. Relative
   periods such as **최근 7일** are recalculated on the next visit. A link opens a

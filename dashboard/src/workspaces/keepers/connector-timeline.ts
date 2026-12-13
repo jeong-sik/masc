@@ -215,6 +215,9 @@ function TimelineView({ target, sources, rows, renderResult, notice, busy, incom
   const bar = useRef<HTMLDivElement>(null)
   const returnTo = useRef<HTMLButtonElement | null>(null)
   const panelId = useId()
+  const rail = useRef<HTMLElement>(null)
+  const optionsId = useId()
+  const [moreFilters, setMoreFilters] = useState(false)
   const next = useRef<HTMLButtonElement>(null)
   const close = () => { setPanel(null); setNeedle('') }
   const start = useRef<HTMLDivElement>(null)
@@ -330,6 +333,17 @@ function TimelineView({ target, sources, rows, renderResult, notice, busy, incom
     return index
   }, [rows, entry])
   const { results, counts, tools, total, directions, hours } = useMemo(() => timelineOptions(rows, later), [rows, later])
+  // Reveal a restored service horizontally without moving the page or focus.
+  useLayoutEffect(() => {
+    const nav = rail.current
+    if (!nav || nav.scrollWidth <= nav.clientWidth || (filters.services?.length ?? 0) > 1) return
+    const current = nav.querySelector('button[aria-pressed="true"]')
+    if (!current) return
+    const bounds = nav.getBoundingClientRect()
+    const button = current.getBoundingClientRect()
+    if (button.left < bounds.left) nav.scrollLeft += button.left - bounds.left
+    else if (button.right > bounds.right) nav.scrollLeft += button.right - bounds.right
+  }, [filters.services, counts])
   const shown = useMemo(() => results.slice(0, limit), [results, limit])
   const lastChoice = useRef<{ later: TimelineFilters; compact: boolean; openTools: ReadonlySet<string> } | null>(null)
   useEffect(() => {
@@ -438,24 +452,30 @@ function TimelineView({ target, sources, rows, renderResult, notice, busy, incom
             <input type="search" aria-label="Keeper, 서비스, 작업 검색" placeholder="서비스, 채널, 프로젝트, 작업 검색"
               value=${filters.query ?? ''} onChange=${(e: ChangeEvent<HTMLInputElement>) => patch({ query: input(e) })} />
           </label>
-          ${picker('keepers', 'Keeper', filters.keepers?.length ?? 0, Users)}
-          ${picker('services', '서비스', filters.services?.length ?? 0, ListFilter)}
-          ${picker('scopes', '범위', filters.scopes?.length ?? 0, Layers3)}
-          ${picker('date', '기간', Number(hasDates) + Number(hasHour), Clock3)}
-          <select aria-label="활동 상태" value=${filters.outcome ?? ''} onChange=${(e: ChangeEvent<HTMLSelectElement>) =>
-            patch({ outcome: (input(e) || undefined) as TimelineOutcome | undefined })}>
-            <option value="">모든 상태</option>
-            ${Object.entries(outcomes).map(([id, name]) => html`<option key=${id} value=${id}>${name}</option>`)}
-          </select>
-          ${(tools.size > 1 || filters.tool) && html`
-            <select aria-label="작업" value=${filters.tool ?? ''} onChange=${(e: ChangeEvent<HTMLSelectElement>) =>
-              patch({ tool: input(e) || undefined })}>
-              <option value="">모든 작업</option>
-              ${Array.from(tools, ([id, name]) => html`<option key=${id} value=${id} title=${id}>${name}</option>`)}
-            </select>`}
-          <button type="button" className="ct-sort" onClick=${() => patch({ oldest: !filters.oldest })}>
-            <${ArrowDownWideNarrow} size=${16} aria-hidden="true" /> ${filters.oldest ? '오래된 순' : '최신순'}
+          <button className="ct-more-filters" type="button" aria-controls=${optionsId}
+            aria-expanded=${moreFilters} aria-label="필터" onClick=${() => { close(); setMoreFilters(!moreFilters) }}>
+            <${ListFilter} size=${14} aria-hidden="true" />필터<${ChevronDown} size=${14} aria-hidden="true" />
           </button>
+          <div id=${optionsId} className="ct-advanced" data-open=${moreFilters}>
+            ${picker('keepers', 'Keeper', filters.keepers?.length ?? 0, Users)}
+            ${picker('services', '서비스', filters.services?.length ?? 0, ListFilter)}
+            ${picker('scopes', '범위', filters.scopes?.length ?? 0, Layers3)}
+            ${picker('date', '기간', Number(hasDates) + Number(hasHour), Clock3)}
+            <select aria-label="활동 상태" value=${filters.outcome ?? ''} onChange=${(e: ChangeEvent<HTMLSelectElement>) =>
+              patch({ outcome: (input(e) || undefined) as TimelineOutcome | undefined })}>
+              <option value="">모든 상태</option>
+              ${Object.entries(outcomes).map(([id, name]) => html`<option key=${id} value=${id}>${name}</option>`)}
+            </select>
+            ${(tools.size > 1 || filters.tool) && html`
+              <select aria-label="작업" value=${filters.tool ?? ''} onChange=${(e: ChangeEvent<HTMLSelectElement>) =>
+                patch({ tool: input(e) || undefined })}>
+                <option value="">모든 작업</option>
+                ${Array.from(tools, ([id, name]) => html`<option key=${id} value=${id} title=${id}>${name}</option>`)}
+              </select>`}
+            <button type="button" className="ct-sort" onClick=${() => patch({ oldest: !filters.oldest })}>
+              <${ArrowDownWideNarrow} size=${16} aria-hidden="true" /> ${filters.oldest ? '오래된 순' : '최신순'}
+            </button>
+          </div>
         </div>
         ${panel && html`<div className="ct-panel" id=${panelId}>
           <div className="ct-panel-head">
@@ -515,7 +535,7 @@ function TimelineView({ target, sources, rows, renderResult, notice, busy, incom
         `}
       </div>
       ${counts.size > 1 && html`
-        <nav className="ct-services" aria-label="서비스별 활동">
+        <nav className="ct-services" ref=${rail} aria-label="서비스별 활동">
           <button type="button" aria-pressed=${!filters.services?.length} onClick=${() => patch({ services: [] })}>
             모든 서비스 <small>${total.toLocaleString()}</small>
           </button>

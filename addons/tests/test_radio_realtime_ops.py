@@ -1964,6 +1964,49 @@ id = "lounge"''',
         self.assertEqual(current, "host-a")
         self.assertEqual(self.store.get_shift("main", start)["missed_breaks"], 0)
 
+    async def _final_song_crossing_handover(self, seconds):
+        self._write_station(STATION_TOML.replace('id = "lounge"', 'id = "lounge"\nenabled = false'))
+        self.clock.now = datetime(2026, 12, 13, 19, 55, 43, tzinfo=self.config.station.tz()).timestamp()
+        self._editor_reel()
+        track = self.store.upsert_track(track_id="FmRadioXyZ0", source=TrackSource.YOUTUBE,
+                                        artist="Final", title="A slow goodbye", seconds=197, channel="main")
+        name, _ = await self.voice.synthesize("host-a", "Goodbye", key="final")
+        with patch.object(self.voice, "synthesize", return_value=(name, seconds)):
+            spoken = await self._keeper("host-a", "radio_speak", {
+                "channel": "main", "text": "마지막 곡은 {song}입니다. 여덟 시에 뵙겠습니다.",
+                "track_id": track["id"], "consent": True,
+            })
+        self.assertFalse(spoken.get("isError"), spoken)
+        line = self.store.current_segment("main")
+        self.assertEqual(line["speaker"], "host-a")
+        self.clock.advance(seconds)
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment("main")["track_id"], track["id"])
+        self.clock.advance(77)
+        await self.air.tick()  # A pre-break call is now 120 seconds from the cut.
+        self.clock.advance(120)
+        await self.air.tick()
+        ch = self.config.station.channel("main")
+        _, row, _, _ = self.air.effective_host(ch, self.clock(), self.config.station.tz())
+        self.assertEqual(row["last_checkin_at"], line["started_at"])
+        self.assertEqual(self.store.current_segment("main")["speaker"], "station")
+        return row
+
+    async def test_final_voice_crossing_into_handover_covers_the_song_tail(self):
+        row = await self._final_song_crossing_handover(24.57)
+        self.assertEqual(row["missed_breaks"], 0)
+        self.assertFalse(self.store.open_standby_offers(channel="main"))
+        self.assertFalse([s for s in self.store.due_signals(self.clock(), limit=50)
+                          if s["kind"] in (SignalKind.BREAK_DUE, SignalKind.STANDBY_OFFER)
+                          and json.loads(s["payload_json"]).get("reason") in ("idle", "station_fill")])
+
+    async def test_song_alone_in_the_closing_window_does_not_cover_the_host(self):
+        # The last sample lands exactly at 19:56. Only the music overlaps.
+        row = await self._final_song_crossing_handover(17.0)
+        ch = self.config.station.channel("main")
+        self.assertFalse(self.air._covered_handover(ch, row, self.store.current_segment("main"), self.clock()))
+        self.assertTrue(self.store.open_standby_offers(channel="main"))
+
     async def test_submission_checkin_from_an_older_worker_does_not_hide_absence(self):
         self._write_station(STATION_TOML.replace('id = "lounge"', 'id = "lounge"\nenabled = false'))
         self.clock.now = datetime(2026, 12, 13, 19, 56, 10, tzinfo=self.config.station.tz()).timestamp()

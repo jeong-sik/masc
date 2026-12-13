@@ -2298,13 +2298,14 @@ class RadioStore:
                 (now, ShiftStatus.COMMITTED.value, ShiftStatus.ON_AIR.value, now, cid, int(slot_start)),
             )
 
-    def finished_host_line(self, shift: dict, programme_key: str | None) -> bool:
-        # Older check-ins include script submissions and track selections.
-        # Require the actual finished host line from this occurrence.
+    def finished_host_line(self, shift: dict, programme_key: str | None, *, since: float, now: float) -> bool:
+        # The check-in records the first sample. A line that runs into the
+        # closing window counts, but a song or an old submission does not.
         return self.db.execute(
             """SELECT 1 FROM segments s
                 WHERE s.channel=? AND s.speaker=? AND s.programme_key=?
                   AND s.started_at=? AND s.started_at>=? AND s.status='finished'
+                  AND s.ends_at>s.started_at AND s.ends_at>? AND s.ends_at<=?
                   AND s.kind='voice' AND s.is_panel=0 AND NULLIF(s.audio_file,'') IS NOT NULL
                   AND NOT EXISTS (SELECT 1 FROM panel_asks a WHERE a.ask_segment_id=s.id)
                   AND (NOT EXISTS (SELECT 1 FROM newsroom_items n WHERE n.aired_segment_id=s.id)
@@ -2312,7 +2313,7 @@ class RadioStore:
                                   WHERE r.segment_id=s.id AND r.shift_id=?))
                 LIMIT 1""",
             (shift["channel"], shift["host"], programme_key, shift["last_checkin_at"],
-             shift["created_at"], shift["id"]),
+             max(shift["created_at"], shift["slot_start"]), since, now, shift["id"]),
         ).fetchone() is not None
 
     def record_shift_miss(self, channel: str, slot_start: int, now: float) -> None:

@@ -2792,8 +2792,8 @@ async function main() {
     ["https://soundcloud.com/user/track-name", ""],
     ["Cat Artist - Cat Song", "local:abc123"],
     ["It Artist - It Song", ""],
-    ["It Artist - Live cut", ""],
-    ["You Artist - You Song", ""],
+    ["It Artist - Live cut", "", "https://music.apple.com/us/song/123456789"],
+    ["You Artist - You Song", "", "abcdefghijk"],
   ];
   for (let i = 0; i < expected.length; i++) {
     input(i ? "밤" : "https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT");
@@ -2814,10 +2814,22 @@ async function main() {
     await new Promise(r => setImmediate(r));
     lookup = saved;
     await submit();
-    assert.strictEqual(submitted[i].query, i === 5 ? "https://music.apple.com/us/song/123456789" : expected[i][0]);
+    assert.strictEqual(submitted[i].query, expected[i][2] || expected[i][0]);
     assert.strictEqual(submitted[i].track_id || "", expected[i][1]);
     assert.strictEqual(submitted[i].video || "", i === 6 ? "abcdefghijk" : "");
   }
+  // Enter on the name should move to the song without submitting the form.
+  let moved = 0;
+  reqQuery.focus = () => { moved++; };
+  const nameKey = els.get("req-listener").listeners.keydown[0];
+  let prevented = 0;
+  const key = { key: "Enter", preventDefault() { prevented++; } };
+  nameKey({...key, isComposing: true});
+  nameKey({...key, keyCode: 229});
+  nameKey(key);
+  assert.strictEqual(moved, 1);
+  assert.strictEqual(prevented, 1);
+  assert.strictEqual(submitted.length, expected.length);
   // A late lookup, detached button or composed keystroke cannot restore a stale choice.
   input("밤");
   await scheduledDiscover();

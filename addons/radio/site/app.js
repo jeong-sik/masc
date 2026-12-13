@@ -1278,11 +1278,14 @@
     const apple = item.provider === "itunes" && /^[1-9][0-9]{0,19}$/.test(item.apple_song);
     requestQuery.value = direct || label;
     $("req-track-id").value = catalog ? item.id : "";
-    $("req-video").value = item.video && VIDEO_RE.test(item.video) ? item.video : "";
-    selection = {
-      label, value: requestQuery.value.trim(),
-      query: apple ? `https://music.apple.com/us/song/${item.apple_song}` : requestQuery.value,
-    };
+    const video = typeof item.video === "string" && VIDEO_RE.test(item.video) ? item.video : "";
+    $("req-video").value = video;
+    // Keep the title on screen. The DJ can look up a video ID directly,
+    // whereas a title with an ID in parentheses becomes a free-text search.
+    let query = requestQuery.value;
+    if (apple) query = `https://music.apple.com/us/song/${item.apple_song}`;
+    if (item.provider === "youtube" && video) query = video;
+    selection = { label, value: requestQuery.value.trim(), query };
     searchStatus();
   }
 
@@ -1346,6 +1349,11 @@
   }
 
   configureRequests();
+  $("req-listener").addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+    event.preventDefault();
+    if (!event.repeat) requestQuery.focus();
+  });
   requestQuery.addEventListener("compositionstart", () => {
     composing = true;
     closeSearch();

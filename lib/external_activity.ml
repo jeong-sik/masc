@@ -287,10 +287,19 @@ let row_json scopes st =
       "receipt_id", optional_string 9; "detail", optional_string 10;
       "tenant_id", optional_string 11])
 
-let cursor db scopes = function
+type webhook_visibility = All | Problems | Hidden
+
+(* Both the anchor and each authorized window use the same fixed predicate. *)
+let webhook_clause = function
+  | All -> ""
+  | Problems -> " AND (service <> 'webhook' OR state NOT IN ('received','confirmed'))"
+  | Hidden -> " AND service <> 'webhook'"
+
+let cursor ~webhooks db scopes = function
   | None -> Ok ("", [])
   | Some id ->
-      statement db ~operation:"resolve cursor" "SELECT scope,at FROM activity WHERE id=?" (fun st ->
+      let sql = "SELECT scope,at FROM activity WHERE id=?" ^ webhook_clause webhooks in
+      statement db ~operation:"resolve cursor" sql (fun st ->
         let* () = bind db st [text id] in
         match Sql.step st with
         | Failed rc -> Error (Sql.failure ~error:storage_failure db ~operation:"cursor" rc)
@@ -334,10 +343,10 @@ let details ~schema db scopes page =
                 else Error (Sql.failure ~error:storage_failure db ~operation rc) in
       read [] page)
 
-let window ~schema db scopes before =
-  let* more, cursor_params = cursor db scopes before in
+let window ~schema ~webhooks db scopes before =
+  let* more, cursor_params = cursor ~webhooks db scopes before in
   let query = "SELECT id,at FROM activity \
-    WHERE scope=?" ^ more ^ " ORDER BY at DESC,id DESC LIMIT ?" in
+    WHERE scope=?" ^ webhook_clause webhooks ^ more ^ " ORDER BY at DESC,id DESC LIMIT ?" in
   let operation = "page" in
   statement db ~operation query (fun st ->
     let limit = page_size + 1 in
@@ -365,7 +374,10 @@ let window ~schema db scopes before =
     let+ entries = details ~schema db scopes page in
     response entries next)
 
-let page ~base_path ~readers ~before =
+let page_with_visibility ~webhooks ~base_path ~readers ~before =
+  let readers = match webhooks with
+    | All | Problems -> readers
+    | Hidden -> List.filter (function Installation -> false | Keeper _ -> true) readers in
   let scopes = List.fold_left (fun m owner -> Scopes.add (scope owner) owner m) Scopes.empty readers in
   let empty = match before with None -> Ok (response [] None) | Some _ -> Error Invalid_cursor in
   if Scopes.is_empty scopes then empty
@@ -375,12 +387,14 @@ let page ~base_path ~readers ~before =
       let read_result =
         let* version = Sql.scalar ~error:storage_failure ~on_cleanup:cleanup db "PRAGMA user_version" in
         match Sqlite3.Data.to_int64 version with
-        | Some 2L -> window ~schema:V2 db scopes before
-        | Some 1L -> window ~schema:V1 db scopes before
+        | Some 2L -> window ~webhooks ~schema:V2 db scopes before
+        | Some 1L -> window ~webhooks ~schema:V1 db scopes before
         | Some 0L ->
             let* exists = table_exists db in
-            if not exists then empty else window ~schema:V0 db scopes before
+            if not exists then empty else window ~webhooks ~schema:V0 db scopes before
         | Some _ | None -> Error Unavailable
       in
       let* () = exec db ~operation:"end page" "COMMIT" in
       read_result)
+
+let page = page_with_visibility ~webhooks:All

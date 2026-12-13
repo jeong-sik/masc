@@ -1263,7 +1263,7 @@ let test_earlier_task_outbox_hash () =
 let run_task_child operation base_path =
   let exe = Unix.realpath Sys.executable_name in
   let pid = Unix.create_process exe [|exe;operation;base_path|] Unix.stdin Unix.stdout Unix.stderr in
-  match snd (Unix.waitpid [] pid) with
+  match snd (Masc_test_deps.waitpid_nointr pid) with
   | Unix.WEXITED 0 -> ()
   | Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ -> fail ("fixture process failed at " ^ operation)
 
@@ -1276,7 +1276,7 @@ let with_audit_child args f =
   let send = Unix.out_channel_of_descr send and receive = Unix.in_channel_of_descr receive in
   let reaped = ref false in
   let wait () =
-    let _, status = Unix.waitpid [] pid in
+    let _, status = Masc_test_deps.waitpid_nointr pid in
     reaped := true;
     match status with Unix.WEXITED 0 -> ()
     | Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ -> fail "audit fixture child failed" in
@@ -1284,7 +1284,7 @@ let with_audit_child args f =
     close_out_noerr send; close_in_noerr receive;
     if not !reaped then begin
       (try Unix.kill pid Sys.sigkill with Unix.Unix_error (Unix.ESRCH,_,_) -> ());
-      ignore (Unix.waitpid [] pid)
+      ignore (Masc_test_deps.waitpid_nointr pid)
     end) (fun () -> f ~send ~receive ~wait)
 
 let descriptor_still_names fd (original:Unix.stats) =

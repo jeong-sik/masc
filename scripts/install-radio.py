@@ -110,13 +110,37 @@ def _validate_regular_no_symlink(
 ) -> Path:
     if path.is_symlink():
         raise ValueError(f"{label} must not be a symlink")
-    info = path.lstat()
-    if not stat.S_ISREG(info.st_mode):
-        raise ValueError(f"{label} must be a regular file")
+    if executable:
+        try:
+            dir_fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        except OSError as exc:
+            raise ValueError(f"{label} parent directory is invalid") from exc
+        try:
+            pinfo = os.fstat(dir_fd)
+            if not stat.S_ISDIR(pinfo.st_mode) or pinfo.st_uid != os.geteuid() or (pinfo.st_mode & 0o022):
+                raise ValueError(f"{label} parent directory must be owner-controlled")
+            fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dir_fd)
+        except ValueError:
+            raise
+        except OSError as exc:
+            raise ValueError(f"{label} must be a regular non-symlink file") from exc
+        finally:
+            os.close(dir_fd)
+        try:
+            info = os.fstat(fd)
+        finally:
+            os.close(fd)
+        if (not stat.S_ISREG(info.st_mode)
+                or info.st_uid != os.geteuid()
+                or (info.st_mode & 0o022)
+                or not os.access(path, os.X_OK)):
+            raise ValueError(f"{label} must be an owner-controlled executable regular file")
+    else:
+        info = path.lstat()
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError(f"{label} must be a regular file")
     if secret:
         read_private_file(path, max_bytes=max_bytes, secret=True)
-    if executable and not os.access(path, os.X_OK):
-        raise ValueError(f"{label} must be executable")
     return path.resolve(strict=True)
 
 

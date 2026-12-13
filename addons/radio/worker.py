@@ -184,7 +184,7 @@ TOOL_SPECS = {
             "subtitle": {**STR, "maxLength": 160},
             "channel": STR,
             "mood": {**STR, "maxLength": 24},
-            "duration": {"type": "number", "minimum": 2, "maximum": 300},
+            "duration": {"type": "number", "minimum": 2, "maximum": 60},
             "source_image": {**STR, "maxLength": 64},
             "source_audio": {**STR, "maxLength": 64},
             "tags": {"type": "array", "items": {**STR, "maxLength": 32}, "maxItems": 12},
@@ -207,7 +207,15 @@ TOOL_SPECS = {
             "show_video": BOOL,
             "interrupt": BOOL,
             "script": {**STR, "maxLength": 4000},
-            "speakers": {"type": "array", "maxItems": 8},
+            "speakers": {
+                "type": "array",
+                "items": closed({
+                    "name": {**STR, "maxLength": 64},
+                    "role": {**STR, "maxLength": 40},
+                    "speaking": BOOL,
+                }, ("name",)),
+                "maxItems": 8,
+            },
             "chyron": closed({
                 "headline": {**STR, "maxLength": 200},
                 "ticker": {**STR, "maxLength": 200},
@@ -368,13 +376,16 @@ class RadioWorker:
         return fallback
 
     def _participant_binding(self, participant: str) -> str:
-        mic = self.air._host_binding(participant)
-        if mic != "cue":
-            return mic
-        panel = self.air._panel_binding(participant)
-        if panel != "cue":
-            return panel
-        return "cue"
+        hosts, panelists = self.config.station.all_participants()
+        if participant in hosts:
+            mic = self.air._host_binding(participant)
+            if mic != "cue":
+                return mic
+        if participant in panelists:
+            panel = self.air._panel_binding(participant)
+            if panel != "cue":
+                return panel
+        return self._binding_if_wired("human_requests")
 
     def snapshot(self, args: dict) -> dict:
         fields(args, INPUT_SCHEMA["required"])
@@ -795,8 +806,12 @@ class RadioWorker:
                     aid = require_str(args.get("asset_id"), "asset_id", max_len=64)
                     return {"asset": self.hub.vault.require(aid)}
                 reg_args = {k: v for k, v in args.items() if k != "action"}
+                now = float(self.air.clock())
                 if "channel" in reg_args:
-                    st.channel(slug(require_str(reg_args["channel"], "channel", max_len=64), "channel"))
+                    ch_obj = st.channel(slug(require_str(reg_args["channel"], "channel", max_len=64), "channel"))
+                    self.air._check_host_authority(st, ch_obj, actor, now)
+                elif actor is not None and not st.is_host(actor):
+                    raise Refusal("unauthorized_host", f"'{actor}' is not configured as a broadcast host")
                 asset = await self.hub.vault.register_existing_async(
                     actor or "operator", reg_args, allow_any_path=(actor is None), mark_effect=mark_effect,
                 )
@@ -804,10 +819,13 @@ class RadioWorker:
 
             case "radio_generate":
                 gen_args = dict(args)
+                now = float(self.air.clock())
                 if "channel" in gen_args:
-                    st.channel(slug(require_str(gen_args["channel"], "channel", max_len=64), "channel"))
+                    ch_obj = st.channel(slug(require_str(gen_args["channel"], "channel", max_len=64), "channel"))
                 else:
-                    gen_args["channel"] = st.default_channel_for(actor, float(self.air.clock())).id
+                    ch_obj = st.default_channel_for(actor, now)
+                    gen_args["channel"] = ch_obj.id
+                self.air._check_host_authority(st, ch_obj, actor, now)
                 asset = await self.hub.vault.generate_async(actor or "operator", gen_args, mark_effect=mark_effect)
                 return {"asset": asset}
 
@@ -825,7 +843,7 @@ class RadioWorker:
                 else:
                     ask_args["channel"] = st.default_channel_for(actor, float(self.air.clock())).id
                 ticket_res = self.hub.human.ask(actor or "operator", ask_args, mark_effect=mark_effect)
-                if not ticket_res.get("duplicate"):
+                if ticket_res.get("status") == "pending":
                     self.store.enqueue_signal(
                         binding=self._binding_if_wired("human_requests"),
                         kind=SignalKind.HUMAN_REQUEST,
@@ -845,13 +863,21 @@ class RadioWorker:
                 status = require_enum(args["status"], "status", set(HUMAN_STATUSES)) if "status" in args else None
                 ch_id = slug(require_str(args["channel"], "channel", max_len=64), "channel") if "channel" in args else None
                 keeper = handle(require_str(args["keeper"], "keeper", max_len=63)) if "keeper" in args else None
+                if actor is not None:
+                    if keeper is not None and keeper != actor:
+                        raise Refusal(
+                            "unauthorized_scope",
+                            "Keepers may only read their own human request tickets",
+                        )
+                    keeper = actor
                 lim = require_int(args.get("limit", 30), "limit", minimum=1, maximum=100)
                 items = self.hub.human.list_requests(status=status, channel=ch_id, keeper=keeper, limit=lim)
-                return {"count": len(items), "requests": items, "summary": self.hub.human.summary()}
+                summary = self.hub.human.summary(keeper=actor) if actor is not None else self.hub.human.summary()
+                return {"count": len(items), "requests": items, "summary": summary}
 
             case "radio_human_reply":
                 replied = self.hub.human.reply(args, vault=self.hub.vault, mark_effect=mark_effect)
-                if not replied.get("duplicate"):
+                if replied.get("reply") is not None:
                     target_binding = (
                         self._participant_binding(replied["keeper"])
                         if replied["keeper"] != "operator"
@@ -906,7 +932,7 @@ class RadioWorker:
                 else:
                     sub_args["channel"] = st.default_channel_for(actor, float(self.air.clock())).id
                 submitted = self.hub.external.submit(sub_args, vault=self.hub.vault, mark_effect=mark_effect)
-                if not submitted.get("duplicate"):
+                if submitted.get("status") == "pending":
                     self.store.enqueue_signal(
                         binding=self._binding_if_wired("external_requests", "requests"),
                         kind=SignalKind.EXTERNAL_AGENT_REQUEST,

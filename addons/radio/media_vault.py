@@ -21,6 +21,7 @@ import sqlite3
 import stat
 import subprocess
 import tempfile
+import threading
 import time
 
 from inputs import Refusal, fields, require_str
@@ -31,6 +32,10 @@ ORIGINS = ("existing", "generated")
 MAX_LOCAL_BYTES = 128 * 1024 * 1024  # 128 MiB ceiling per verified station asset
 CHUNK_BYTES = 256 * 1024
 VERIFIED_CACHE_MAX = 256
+MAX_AUDIO_GEN_SECONDS = 60.0
+MAX_VIDEO_GEN_SECONDS = 30.0
+GEN_SUBPROCESS_TIMEOUT = 25
+GEN_SEMAPHORE_WAIT_SECONDS = 5.0
 XML_CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
 MIME_BY_EXT = {
     ".png": ("image", "image/png"),
@@ -154,7 +159,8 @@ class MediaVault:
         self.allowed_roots = tuple(Path(r).resolve() for r in allowed_roots if r is not None and Path(r).exists())
         self.clock = clock
         self._gen_sem = asyncio.Semaphore(2)
-        self._verified_cache: OrderedDict[str, tuple[int, int, int]] = OrderedDict()
+        self._cache_lock = threading.Lock()
+        self._verified_cache: OrderedDict[str, tuple[int, int, int, int]] = OrderedDict()
 
     def _row_to_asset(self, row: sqlite3.Row) -> dict:
         data = {
@@ -192,6 +198,7 @@ class MediaVault:
                 info = dest.lstat()
                 if (stat.S_ISREG(info.st_mode)
                         and info.st_uid == os.geteuid()
+                        and info.st_nlink == 1
                         and not (info.st_mode & 0o077)
                         and info.st_size == len(raw)
                         and hashlib.sha256(dest.read_bytes()).hexdigest() == digest):
@@ -230,7 +237,9 @@ class MediaVault:
                      title=excluded.title,
                      artist=COALESCE(excluded.artist, media_assets.artist),
                      channel_id=COALESCE(excluded.channel_id, media_assets.channel_id),
-                     tags=excluded.tags""",
+                     creator=CASE WHEN excluded.creator='operator' THEN 'operator' ELSE media_assets.creator END,
+                     tags=excluded.tags
+                   WHERE media_assets.creator != 'operator' OR excluded.creator = 'operator'""",
                 (asset_id, kind, origin, title, artist, channel_id, creator, mime,
                  filename, external_ref, size, duration, prompt, json.dumps(tags, ensure_ascii=False), now),
             )
@@ -383,15 +392,14 @@ class MediaVault:
         }
 
     def _run_external_gen(self, binary: Path, payload: dict, expected_exts: tuple[str, ...]) -> tuple[bytes, str]:
-        if binary.is_symlink() or not binary.is_file() or not os.access(binary, os.X_OK):
-            raise Refusal("generator_invalid", "Configured media generator must be an executable regular file")
+        self._validate_generator_bin(binary)
         with tempfile.TemporaryDirectory(dir=self.root, prefix=".gen-") as tmp:
             out_dir = Path(tmp)
             try:
                 proc = subprocess.run(
                     [str(binary), "--output-dir", str(out_dir)],
                     input=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120, check=False,
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=GEN_SUBPROCESS_TIMEOUT, check=False,
                 )
             except (OSError, subprocess.SubprocessError) as exc:
                 raise Refusal("generator_failed", "Configured media generator failed to run") from exc
@@ -447,16 +455,16 @@ class MediaVault:
                 self._validate_generator_bin(self.image_gen)
         elif kind == "audio":
             dur = dur if dur is not None else 12.0
-            if not 2.0 <= dur <= 300.0:
-                raise Refusal("invalid_input", "Generated audio duration must be between 2 and 300 seconds")
+            if not 2.0 <= dur <= MAX_AUDIO_GEN_SECONDS:
+                raise Refusal("invalid_input", f"Generated audio duration must be between 2 and {int(MAX_AUDIO_GEN_SECONDS)} seconds")
             if self.music_gen is not None:
                 self._validate_generator_bin(self.music_gen)
             elif not self.ffmpeg:
                 raise Refusal("ffmpeg_unavailable", "FFmpeg is required for built-in audio generation")
         elif kind == "video":
             dur = dur if dur is not None else 6.0
-            if not 2.0 <= dur <= 180.0:
-                raise Refusal("invalid_input", "Generated video duration must be between 2 and 180 seconds")
+            if not 2.0 <= dur <= MAX_VIDEO_GEN_SECONDS:
+                raise Refusal("invalid_input", f"Generated video duration must be between 2 and {int(MAX_VIDEO_GEN_SECONDS)} seconds")
             if self.video_gen is not None:
                 self._validate_generator_bin(self.video_gen)
             elif not self.ffmpeg:
@@ -489,8 +497,38 @@ class MediaVault:
         }
 
     def _validate_generator_bin(self, binary: Path) -> None:
-        if binary.is_symlink() or not binary.is_file() or not os.access(binary, os.X_OK):
-            raise Refusal("generator_invalid", "Configured media generator must be an executable regular file")
+        if binary.is_symlink():
+            raise Refusal("generator_invalid", "Configured media generator must not be a symlink")
+        try:
+            dir_fd = os.open(binary.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        except OSError as exc:
+            raise Refusal("generator_invalid", "Configured media generator parent directory is invalid") from exc
+        try:
+            pinfo = os.fstat(dir_fd)
+            if not stat.S_ISDIR(pinfo.st_mode) or pinfo.st_uid != os.geteuid() or (pinfo.st_mode & 0o022):
+                raise Refusal(
+                    "generator_invalid",
+                    "Configured media generator parent directory must be owner-controlled",
+                )
+            fd = os.open(binary.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dir_fd)
+        except Refusal:
+            raise
+        except OSError as exc:
+            raise Refusal("generator_invalid", "Configured media generator must be an executable regular file") from exc
+        finally:
+            os.close(dir_fd)
+        try:
+            info = os.fstat(fd)
+        finally:
+            os.close(fd)
+        if (not stat.S_ISREG(info.st_mode)
+                or info.st_uid != os.geteuid()
+                or (info.st_mode & 0o022)
+                or not os.access(binary, os.X_OK)):
+            raise Refusal(
+                "generator_invalid",
+                "Configured media generator must be an owner-controlled executable regular file",
+            )
 
     def _synthesize_and_store_sync(self, plan: dict) -> tuple[str, str, int, str]:
         kind = plan["kind"]
@@ -535,7 +573,7 @@ class MediaVault:
                         "-write_xing", "0", str(out),
                     ]
                     try:
-                        proc = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=60, check=False)
+                        proc = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=GEN_SUBPROCESS_TIMEOUT, check=False)
                     except (OSError, subprocess.SubprocessError) as exc:
                         raise Refusal("audio_generation_failed", "Failed to render station audio") from exc
                     if proc.returncode != 0 or not out.is_file():
@@ -575,7 +613,7 @@ class MediaVault:
                         str(out),
                     ]
                     try:
-                        proc = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=90, check=False)
+                        proc = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=GEN_SUBPROCESS_TIMEOUT, check=False)
                     except (OSError, subprocess.SubprocessError) as exc:
                         raise Refusal("video_generation_failed", "Failed to render station video") from exc
                     if proc.returncode != 0 or not out.is_file():
@@ -603,10 +641,16 @@ class MediaVault:
     async def generate_async(self, actor: str, args: dict, *, mark_effect=None) -> dict:
         """Async wrapper running FFmpeg/external generator subprocesses off the event loop."""
         plan = self._prepare_generate(args)
-        async with self._gen_sem:
+        try:
+            await asyncio.wait_for(self._gen_sem.acquire(), timeout=GEN_SEMAPHORE_WAIT_SECONDS)
+        except TimeoutError as exc:
+            raise Refusal("generator_busy", "Media generator is busy; try again shortly") from exc
+        try:
             if mark_effect is not None:
                 mark_effect()
             asset_id, filename, size, mime = await asyncio.to_thread(self._synthesize_and_store_sync, plan)
+        finally:
+            self._gen_sem.release()
         default_tags = (
             ["generated", plan["mood"]] if plan["kind"] == "image"
             else ["generated", "music" if plan["kind"] == "audio" else "video", plan["mood"]]
@@ -627,19 +671,20 @@ class MediaVault:
         return self._row_to_asset(row)
 
     def file_path(self, asset_id: str) -> Path | None:
-        if not isinstance(asset_id, str) or not HEX64_RE.fullmatch(asset_id):
+        meta = self.lookup_file_meta(asset_id)
+        if meta is None:
             return None
-        row = self.db.execute("SELECT filename, bytes FROM media_assets WHERE asset_id=?", (asset_id,)).fetchone()
-        if row is None or not row["filename"]:
+        filename, _mime, expected_bytes = meta
+        opened = self._open_vault_fd(filename, expected_bytes)
+        if opened is None:
+            with self._cache_lock:
+                self._verified_cache.pop(asset_id, None)
             return None
-        path = self.root / row["filename"]
-        try:
-            info = path.lstat()
-        except OSError:
-            return None
-        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_size != row["bytes"]:
-            return None
-        return path
+        fd, stamp = opened
+        with os.fdopen(fd, "rb") as stream:
+            if not self._verify_stream_and_cache(stream, stamp, expected_bytes, asset_id):
+                return None
+        return self.root / filename
 
     def lookup_file_meta(self, asset_id: str) -> tuple[str, str, int] | None:
         if not isinstance(asset_id, str) or not HEX64_RE.fullmatch(asset_id):
@@ -649,7 +694,7 @@ class MediaVault:
             return None
         return str(row["filename"]), str(row["mime"]), int(row["bytes"])
 
-    def _open_vault_fd(self, filename: str, expected_bytes: int) -> tuple[int, tuple[int, int, int]] | None:
+    def _open_vault_fd(self, filename: str, expected_bytes: int) -> tuple[int, tuple[int, int, int, int]] | None:
         try:
             dir_fd = os.open(self.root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         except OSError:
@@ -669,10 +714,45 @@ class MediaVault:
                     or info.st_size != expected_bytes):
                 os.close(fd)
                 return None
-            return fd, (info.st_ino, info.st_mtime_ns, info.st_size)
+            return fd, (info.st_ino, info.st_mtime_ns, info.st_ctime_ns, info.st_size)
         except OSError:
             os.close(fd)
             return None
+
+    def _verify_stream_and_cache(
+        self,
+        stream,
+        stamp: tuple[int, int, int, int],
+        expected_bytes: int,
+        expected_hash: str,
+    ) -> bool:
+        with self._cache_lock:
+            cached = self._verified_cache.get(expected_hash)
+            if cached == stamp:
+                self._verified_cache.move_to_end(expected_hash)
+                return True
+        h = hashlib.sha256()
+        total = 0
+        while True:
+            chunk = stream.read(CHUNK_BYTES)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > expected_bytes:
+                with self._cache_lock:
+                    self._verified_cache.pop(expected_hash, None)
+                return False
+            h.update(chunk)
+        if total != expected_bytes or h.hexdigest() != expected_hash:
+            with self._cache_lock:
+                self._verified_cache.pop(expected_hash, None)
+            return False
+        with self._cache_lock:
+            self._verified_cache[expected_hash] = stamp
+            self._verified_cache.move_to_end(expected_hash)
+            while len(self._verified_cache) > VERIFIED_CACHE_MAX:
+                self._verified_cache.popitem(last=False)
+        return True
 
     def verify_and_read_slice(
         self,
@@ -682,35 +762,16 @@ class MediaVault:
         start: int,
         end: int,
     ) -> bytes | None:
-        """Stream-verify SHA-256 (cached by ino+mtime+size) and return only bytes [start..end]."""
+        """Stream-verify SHA-256 (thread-safe cache by ino+mtime+ctime+size) and return only bytes [start..end]."""
         opened = self._open_vault_fd(filename, expected_bytes)
         if opened is None:
-            self._verified_cache.pop(expected_hash, None)
+            with self._cache_lock:
+                self._verified_cache.pop(expected_hash, None)
             return None
         fd, stamp = opened
         with os.fdopen(fd, "rb") as stream:
-            cached = self._verified_cache.get(expected_hash)
-            if cached != stamp:
-                h = hashlib.sha256()
-                total = 0
-                while True:
-                    chunk = stream.read(CHUNK_BYTES)
-                    if not chunk:
-                        break
-                    total += len(chunk)
-                    if total > expected_bytes:
-                        self._verified_cache.pop(expected_hash, None)
-                        return None
-                    h.update(chunk)
-                if total != expected_bytes or h.hexdigest() != expected_hash:
-                    self._verified_cache.pop(expected_hash, None)
-                    return None
-                self._verified_cache[expected_hash] = stamp
-                self._verified_cache.move_to_end(expected_hash)
-                while len(self._verified_cache) > VERIFIED_CACHE_MAX:
-                    self._verified_cache.popitem(last=False)
-            else:
-                self._verified_cache.move_to_end(expected_hash)
+            if not self._verify_stream_and_cache(stream, stamp, expected_bytes, expected_hash):
+                return None
             length = max(0, end - start + 1)
             stream.seek(start)
             return stream.read(length)

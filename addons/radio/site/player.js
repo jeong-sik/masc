@@ -414,10 +414,10 @@
     }, 1800);
   }
 
-  function playVaultVideo(stageId, url, offsetSec, muteForSegmentAudio, keepYouTube) {
+  function playVaultVideo(stageId, url, offsetSec, muteForSegmentAudio, keepYouTube, force) {
     if (!vaultVideo || !MEDIA_PATH_RE.test(url)) return;
     vaultVideoMuteOverride = Boolean(muteForSegmentAudio);
-    if (activeStageVideoId === stageId) {
+    if (!force && activeStageVideoId === stageId) {
       try {
         vaultVideo.volume = volume;
         vaultVideo.muted = muted || vaultVideoMuteOverride;
@@ -627,21 +627,30 @@
       const seg = onAir.playing || null;
       const stage = onAir.stage || null;
       const force = Boolean(opts && opts.force);
-      const segHasAudio = Boolean(
-        seg && (
-          ((seg.kind === "voice" || seg.kind === "spot") && seg.audio_url)
-          || (seg.kind === "track" && seg.track && seg.track.video)
-        )
+      const segHasVoice = Boolean(
+        seg && (seg.kind === "voice" || seg.kind === "spot") && seg.audio_url
+        && (VOICE_PATH_RE.test(seg.audio_url) || MEDIA_PATH_RE.test(seg.audio_url))
       );
-      const segHasYouTube = Boolean(seg && seg.kind === "track" && seg.track && seg.track.video);
+      const segHasYouTube = Boolean(
+        seg && seg.kind === "track" && seg.track && seg.track.video && VIDEO_RE.test(seg.track.video)
+      );
+      const segHasAudio = segHasVoice || segHasYouTube;
+      const stageHasAudio = Boolean(!seg && stage && stage.audio_url && MEDIA_PATH_RE.test(stage.audio_url));
+      const stageHasYouTube = Boolean(
+        !segHasAudio && !stageHasAudio
+        && stage && stage.show_video && stage.video && VIDEO_RE.test(stage.video)
+      );
+      const muteVaultForExternalAudio = segHasAudio || stageHasAudio || stageHasYouTube;
+      const keepYouTube = segHasYouTube || stageHasYouTube;
 
       if (stage && stage.visual_kind === "video" && stage.visual_url) {
         playVaultVideo(
           stage.id,
           stage.visual_url,
           (Number(stage.elapsed) || 0) + lastSyncExtraDrift,
-          segHasAudio,
-          segHasYouTube,
+          muteVaultForExternalAudio,
+          keepYouTube,
+          force,
         );
       } else {
         stopVaultVideo();
@@ -708,9 +717,9 @@
         }
       };
 
-      if ((seg.kind === "voice" || seg.kind === "spot") && seg.audio_url) {
+      if (segHasVoice) {
         playVoice(seg.audio_url, offset, mySeq).catch(clearOnError);
-      } else if (seg.kind === "track" && seg.track && seg.track.video) {
+      } else if (segHasYouTube) {
         playYouTube(seg.track.video, offset, mySeq).catch(clearOnError);
       } else if (stageYtKey && stage && stage.video) {
         activeKind = "track";

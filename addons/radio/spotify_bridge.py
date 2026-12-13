@@ -63,14 +63,15 @@ class SpotifySync:
     def __init__(self, soloist: Soloist):
         self.soloist = soloist
         self._lock = threading.Lock()
-        self._current_key: str | None = None
+        self._current_key: tuple[str, str] | None = None
 
-    def sync(self, key: str, uri: str) -> dict:
+    def sync(self, key: str, uri: str, *, force: bool = False) -> dict:
+        pair = (key, uri)
         with self._lock:
-            if self._current_key == key:
+            if not force and self._current_key == pair:
                 return {"synced": True, "uri": uri, "unchanged": True}
             result = self.soloist.run("play", uri)
-            self._current_key = key
+            self._current_key = pair
             return {"synced": True, "uri": uri, "result": result}
 
     def stop(self) -> dict:

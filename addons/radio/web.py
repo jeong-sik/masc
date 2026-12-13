@@ -50,6 +50,8 @@ VOICE_FILE_RE = re.compile(r"[A-Za-z0-9_-]{8,80}\.mp3")
 RANGE_RE = re.compile(r"bytes=(\d{0,18})-(\d{0,18})")
 JWT_RE = re.compile(r"[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}")
 MAX_VOICE_BYTES = 16 * 1024 * 1024
+MEDIA_CHUNK_BYTES = 256 * 1024
+MEDIA_WRITE_TIMEOUT = 15.0
 MAX_JSON_BODY = 4096
 MAX_AGENT_BODY = 8192
 VOICE_CACHE_MAX = 16
@@ -238,7 +240,8 @@ def build_app(
     spotify: SpotifySync | None = None,
 ) -> web.Application:
     origin_norm = _normalize_origin(allowed_origin)
-    effective_csp = CSP_WITH_APPLE if apple_token_file is not None else CSP
+    apple_ready_at_boot = apple_token_file is not None and _read_apple_token_safe(apple_token_file) is not None
+    effective_csp = CSP_WITH_APPLE if apple_ready_at_boot else CSP
     spotify_active = bool(local_only and spotify is not None)
     parsed_allowed = urlsplit(origin_norm)
     allowed_hosts: set[str] = set()
@@ -256,6 +259,7 @@ def build_app(
     react_limiter = RateLimiter(limit=30, window_seconds=60.0)
     discover_limiter = RateLimiter(limit=20, window_seconds=60.0)
     agent_ip_limiter = RateLimiter(limit=60, window_seconds=60.0)
+    apple_token_limiter = RateLimiter(limit=30, window_seconds=60.0)
     discover_sem = asyncio.Semaphore(2)
     media_sem = asyncio.Semaphore(4)
     voice_cache: OrderedDict[str, tuple[tuple[int, int], bytes]] = OrderedDict()
@@ -439,6 +443,10 @@ def build_app(
                 "playing_kind": cur["kind"] if (is_live and cur) else (stage["mode"] if stage else None),
                 "playing_title": cur["title"] if (is_live and cur) else (stage["title"] if stage else None),
             })
+        apple_ready = (
+            apple_token_file is not None
+            and await asyncio.to_thread(_read_apple_token_safe, apple_token_file) is not None
+        )
         return web.json_response({
             "station": {
                 "name": st.name,
@@ -449,7 +457,7 @@ def build_app(
             },
             "capabilities": {
                 "stage": hub is not None,
-                "apple_music": apple_token_file is not None,
+                "apple_music": apple_ready,
                 "spotify_soloist": spotify_active,
             },
             "selected_channel": selected.id,
@@ -505,60 +513,72 @@ def build_app(
                 resp.headers.update(extra_headers)
                 return resp
             start, end = parsed
-            async with media_sem:
-                chunk = await asyncio.to_thread(
-                    hub.vault.verify_and_read_slice, filename, total, asset_id, start, end
-                )
-            if chunk is None:
-                raise web.HTTPNotFound()
-            resp = web.Response(status=206, body=chunk, content_type=content_type)
-            resp.headers["Content-Range"] = f"bytes {start}-{end}/{total}"
-            resp.headers.update(extra_headers)
-            return resp
+            status = 206
+            extra_headers["Content-Range"] = f"bytes {start}-{end}/{total}"
+        else:
+            start, end = 0, total - 1
+            status = 200
 
-        # For full responses, stream in bounded chunks so large MP4s never allocate 128 MiB in RAM
-        chunk_size = 256 * 1024
-        if total <= chunk_size:
+        span = end - start + 1
+        chunk_size = MEDIA_CHUNK_BYTES
+        if span <= chunk_size:
             async with media_sem:
                 body = await asyncio.to_thread(
-                    hub.vault.verify_and_read_slice, filename, total, asset_id, 0, total - 1
+                    hub.vault.verify_and_read_slice, filename, total, asset_id, start, end
                 )
-            if body is None:
+            if body is None or len(body) != span:
                 raise web.HTTPNotFound()
-            resp = web.Response(status=200, body=body, content_type=content_type)
+            resp = web.Response(status=status, body=body, content_type=content_type)
             resp.headers.update(extra_headers)
             return resp
 
+        # Stream BOTH 200 and large 206 Range responses in bounded chunks without holding
+        # media_sem across network writes so slow clients never starve disk reads or RAM.
+        first_end = min(end, start + chunk_size - 1)
+        expected_first = first_end - start + 1
         async with media_sem:
             first = await asyncio.to_thread(
-                hub.vault.verify_and_read_slice, filename, total, asset_id, 0, min(total, chunk_size) - 1
+                hub.vault.verify_and_read_slice, filename, total, asset_id, start, first_end
             )
-            if first is None:
-                raise web.HTTPNotFound()
-            stream_resp = web.StreamResponse(status=200, headers={
-                "Content-Type": content_type,
-                "Content-Length": str(total),
-                **extra_headers,
-            })
-            _apply_security_headers(stream_resp, csp=effective_csp)
-            await stream_resp.prepare(request)
-            await stream_resp.write(first)
-            pos = len(first)
-            while pos < total:
-                end_pos = min(total - 1, pos + chunk_size - 1)
-                part = await asyncio.to_thread(
-                    hub.vault.verify_and_read_slice, filename, total, asset_id, pos, end_pos
-                )
-                if not part:
-                    break
-                await stream_resp.write(part)
+        if first is None or len(first) != expected_first:
+            raise web.HTTPNotFound()
+
+        stream_resp = web.StreamResponse(status=status, headers={
+            "Content-Type": content_type,
+            "Content-Length": str(span),
+            **extra_headers,
+        })
+        _apply_security_headers(stream_resp, csp=effective_csp)
+        try:
+            await asyncio.wait_for(stream_resp.prepare(request), timeout=MEDIA_WRITE_TIMEOUT)
+            await asyncio.wait_for(stream_resp.write(first), timeout=MEDIA_WRITE_TIMEOUT)
+            pos = start + len(first)
+            while pos <= end:
+                chunk_end = min(end, pos + chunk_size - 1)
+                expected_len = chunk_end - pos + 1
+                async with media_sem:
+                    part = await asyncio.to_thread(
+                        hub.vault.verify_and_read_slice, filename, total, asset_id, pos, chunk_end
+                    )
+                if part is None or len(part) != expected_len:
+                    stream_resp.force_close()
+                    if request.transport is not None:
+                        request.transport.close()
+                    return stream_resp
+                await asyncio.wait_for(stream_resp.write(part), timeout=MEDIA_WRITE_TIMEOUT)
                 pos += len(part)
-            await stream_resp.write_eof()
-            return stream_resp
+            await asyncio.wait_for(stream_resp.write_eof(), timeout=MEDIA_WRITE_TIMEOUT)
+        except (TimeoutError, ConnectionError):
+            stream_resp.force_close()
+            if request.transport is not None:
+                request.transport.close()
+        return stream_resp
 
     async def handle_apple_token(request: web.Request) -> web.Response:
         if apple_token_file is None or store.mode() != PlaybackMode.LIVE:
             raise web.HTTPNotFound()
+        if not apple_token_limiter.allow(client_ip(request)):
+            return web.json_response({"error": "rate_limited"}, status=429)
         tok = await asyncio.to_thread(_read_apple_token_safe, apple_token_file)
         if tok is None:
             raise web.HTTPNotFound()
@@ -573,6 +593,9 @@ def build_app(
         body = await read_json_body(request)
         raw_uri = body.get("uri")
         sync_key = body.get("key")
+        raw_force = body.get("force", False)
+        if not isinstance(raw_force, bool):
+            raise ValueError("force must be a boolean")
         if sync_key is not None and (not isinstance(sync_key, str) or not sync_key.strip() or len(sync_key) > 128):
             raise ValueError("key must be a non-empty string up to 128 chars")
         if raw_uri is None:
@@ -590,7 +613,10 @@ def build_app(
         uri = spotify_track_uri(raw_uri) if isinstance(raw_uri, str) else None
         if not uri:
             raise ValueError("No active or valid Spotify track URI")
-        result = await asyncio.to_thread(spotify.sync, sync_key or uri, uri)
+        if raw_force:
+            result = await asyncio.to_thread(spotify.sync, sync_key or uri, uri, force=True)
+        else:
+            result = await asyncio.to_thread(spotify.sync, sync_key or uri, uri)
         return web.json_response(result)
 
     async def handle_spotify_stop(request: web.Request) -> web.Response:
@@ -635,6 +661,11 @@ def build_app(
             return web.json_response({"error": "Invalid JSON body"}, status=400)
         if not isinstance(body, dict):
             return web.json_response({"error": "Expected JSON object"}, status=400)
+        if "asset_id" in body:
+            return web.json_response(
+                {"error": "invalid_input", "message": "asset_id is restricted to operator submissions"},
+                status=400,
+            )
         ch_raw = body.get("channel")
         if ch_raw is not None and not isinstance(ch_raw, str):
             return web.json_response({"error": "channel must be a string"}, status=400)
@@ -646,7 +677,7 @@ def build_app(
             "channel": cid,
         }
         try:
-            submitted = hub.external.submit(payload, allowed_scopes=client["scopes"], vault=hub.vault)
+            submitted = hub.external.submit(payload, allowed_scopes=client["scopes"])
         except Refusal as exc:
             if exc.code == "scope_forbidden":
                 status = 403
@@ -655,7 +686,7 @@ def build_app(
             else:
                 status = 400
             return web.json_response({"error": exc.code, "message": str(exc)[:200]}, status=status)
-        if not submitted.get("duplicate"):
+        if submitted.get("status") == "pending":
             binding = (
                 "external_requests"
                 if (not air.wired_outputs or "external_requests" in air.wired_outputs)

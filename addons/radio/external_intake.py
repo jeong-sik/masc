@@ -16,6 +16,7 @@ import os
 from pathlib import Path
 import re
 import sqlite3
+import stat
 import threading
 import time
 import unicodedata
@@ -38,7 +39,7 @@ HEX64_RE = re.compile(r"[0-9a-f]{64}")
 CLIENT_ID_RE = re.compile(r"[a-zA-Z0-9._:-]{1,64}")
 MAX_SKEW_SECONDS = 300
 MAX_CLIENTS_BYTES = 256 * 1024
-MAX_REPLAY_CACHE = 4096
+MAX_CLIENT_REPLAY_CACHE = 2048
 MAX_PENDING_EXTERNAL = 200
 
 
@@ -149,8 +150,8 @@ class AgentAuthenticator:
         self.clock = clock
         self._lock = threading.Lock()
         self._hits: dict[str, deque[float]] = {}
-        self._seen_sigs: OrderedDict[tuple[str, int, str], float] = OrderedDict()
-        self._cache_stamp: tuple[int, int, int] | None = None
+        self._seen_sigs: dict[str, OrderedDict[tuple[int, str], float]] = {}
+        self._cache_stamp: tuple[int, ...] | None = None
         self._cache_clients: dict[str, dict] = {}
 
     def _get_clients(self) -> dict[str, dict]:
@@ -158,11 +159,26 @@ class AgentAuthenticator:
             return {}
         try:
             st = self.clients_file.lstat()
-            stamp = (st.st_ino, st.st_mtime_ns, st.st_size)
+            pst = self.clients_file.parent.lstat()
         except OSError:
             self._cache_stamp = None
             self._cache_clients = {}
             return {}
+        if (not stat.S_ISREG(st.st_mode)
+                or st.st_uid != os.geteuid()
+                or st.st_nlink != 1
+                or (st.st_mode & 0o077)
+                or not stat.S_ISDIR(pst.st_mode)
+                or pst.st_uid != os.geteuid()
+                or (pst.st_mode & 0o022)):
+            self._cache_stamp = None
+            self._cache_clients = {}
+            return {}
+        stamp = (
+            st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size,
+            st.st_mode, st.st_uid, st.st_nlink,
+            pst.st_ino, pst.st_mode, pst.st_uid,
+        )
         if stamp == self._cache_stamp:
             return self._cache_clients
         loaded = load_agent_clients(self.clients_file)
@@ -210,32 +226,42 @@ class AgentAuthenticator:
             if not hmac.compare_digest(sig_hex, mac):
                 raise PermissionError("unauthorized")
 
-            # Prune expired replay cache entries and reject replays on mutating requests
-            cutoff_replay = now - (2 * MAX_SKEW_SECONDS)
-            while self._seen_sigs:
-                oldest_key, oldest_ts = next(iter(self._seen_sigs.items()))
-                if oldest_ts <= cutoff_replay:
-                    self._seen_sigs.popitem(last=False)
-                else:
-                    break
-            if prevent_replay:
-                rkey = (cid, ts, sig_hex)
-                if rkey in self._seen_sigs:
-                    raise PermissionError("replay_detected")
-                self._seen_sigs[rkey] = now
-                while len(self._seen_sigs) > MAX_REPLAY_CACHE:
-                    self._seen_sigs.popitem(last=False)
-
-            # Prune revoked/stale buckets to keep memory bounded
+            # Prune revoked/stale client buckets to keep memory bounded
             for existing_id in list(self._hits):
                 if existing_id not in clients:
                     self._hits.pop(existing_id, None)
+            for existing_id in list(self._seen_sigs):
+                if existing_id not in clients:
+                    self._seen_sigs.pop(existing_id, None)
+
+            # Prune expired replay cache entries for this client and detect replays
+            # BEFORE checking RPM, while inserting into replay cache ONLY AFTER RPM passes
+            # so 429 rate-limited requests do not poison future retries and cross-client traffic
+            # cannot evict another client's in-window signatures.
+            cutoff_replay = now - (2 * MAX_SKEW_SECONDS)
+            client_seen = self._seen_sigs.setdefault(cid, OrderedDict())
+            while client_seen:
+                oldest_key, oldest_ts = next(iter(client_seen.items()))
+                if oldest_ts <= cutoff_replay:
+                    client_seen.popitem(last=False)
+                else:
+                    break
+            rkey = (ts, sig_hex)
+            if prevent_replay and rkey in client_seen:
+                raise PermissionError("replay_detected")
+
             window = self._hits.setdefault(cid, deque())
             while window and window[0] <= now - 60.0:
                 window.popleft()
             if len(window) >= client["rpm"]:
                 raise OverflowError("rate_limited")
             window.append(now)
+
+            if prevent_replay:
+                client_seen[rkey] = now
+                max_cap = max(MAX_CLIENT_REPLAY_CACHE, client["rpm"] * ((2 * MAX_SKEW_SECONDS) // 60 + 2))
+                while len(client_seen) > max_cap:
+                    client_seen.popitem(last=False)
             return client
 
 

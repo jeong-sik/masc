@@ -20,6 +20,7 @@ from models import identity, slug
 REQUEST_KINDS = ("approval", "asset", "editorial", "question", "escalation")
 DECISIONS = ("approve", "reject", "answer")
 STATUSES = ("pending", "answered", "expired", "withdrawn")
+MAX_PENDING_HUMAN = 200
 
 
 def init_human_schema(db: sqlite3.Connection) -> None:
@@ -135,6 +136,12 @@ class HumanBridge:
                 existing = self.db.execute("SELECT * FROM human_requests WHERE ticket=?", (ticket,)).fetchone()
                 if existing is not None:
                     return {**self._row(existing), "duplicate": True}
+            pending_count = self.db.execute(
+                "SELECT count(*) FROM human_requests WHERE status='pending' AND expires_at>?",
+                (now,),
+            ).fetchone()[0]
+            if pending_count >= MAX_PENDING_HUMAN:
+                raise Refusal("queue_full", "Human operator request queue is full")
             if mark_effect is not None:
                 mark_effect()
             self.db.execute(
@@ -243,9 +250,24 @@ class HumanBridge:
         ).fetchall()
         return [self._row(r, now=now) for r in rows]
 
-    def summary(self) -> dict:
+    def summary(self, *, keeper: str | None = None) -> dict:
         """Strictly read-only summary; evaluates expiration dynamically without SQLite writes."""
         now = float(self.clock())
+        if keeper is not None:
+            k = require_str(keeper, "keeper", max_len=64).strip()
+            pending = self.db.execute(
+                "SELECT count(*) FROM human_requests WHERE keeper=? AND status='pending' AND expires_at>?",
+                (k, now),
+            ).fetchone()[0]
+            answered = self.db.execute(
+                "SELECT count(*) FROM human_requests WHERE keeper=? AND status='answered'",
+                (k,),
+            ).fetchone()[0]
+            blocking = self.db.execute(
+                "SELECT count(*) FROM human_requests WHERE keeper=? AND status='pending' AND expires_at>? AND blocking=1",
+                (k, now),
+            ).fetchone()[0]
+            return {"pending": pending, "blocking": blocking, "answered": answered}
         pending = self.db.execute(
             "SELECT count(*) FROM human_requests WHERE status='pending' AND expires_at>?", (now,)
         ).fetchone()[0]

@@ -347,17 +347,19 @@ class AirEngine:
             if audio_file is None:
                 self._spot_backoff_until[channel_id] = time.time() + 60.0
                 return
-            # Re-verify channel still exists, is enabled, and remains idle with no open panel
+            # Re-verify channel still exists, is enabled, and remains idle with no open panel or live stage cue
             st_now = self.config.station
             try:
                 ch_now = st_now.channel(channel_id)
             except ValueError:
                 return
+            now_ts = float(self.clock())
             if (not ch_now.enabled
                     or self.store.mode() != PlaybackMode.LIVE
                     or self.store.current_segment(channel_id) is not None
                     or self.store.queued_segments(channel_id, limit=1)
-                    or self.store.count_open_panel_asks(channel_id) > 0):
+                    or self.store.count_open_panel_asks(channel_id) > 0
+                    or (self.stage_active_fn is not None and self.stage_active_fn(channel_id, now_ts))):
                 return
             self.store.enqueue_segment(
                 channel=channel_id,
@@ -368,7 +370,7 @@ class AirEngine:
                 text=spot.words,
                 title=spot.title,
                 audio_file=audio_file,
-                now=float(self.clock()),
+                now=now_ts,
             )
             recent.append(spot.id)
             if len(recent) > 12:

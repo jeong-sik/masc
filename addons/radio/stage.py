@@ -140,14 +140,12 @@ class StageDirector:
             if isinstance(sp, str):
                 speakers.append({"name": require_str(sp, "speaker", max_len=64), "role": "guest", "speaking": False})
             elif isinstance(sp, dict):
-                fields(sp, ("name",), ("role", "speaking", "avatar_asset"))
+                fields(sp, ("name",), ("role", "speaking"))
                 entry = {
                     "name": require_str(sp["name"], "speaker.name", max_len=64),
                     "role": require_str(sp.get("role", "guest"), "speaker.role", max_len=40),
                     "speaking": require_bool(sp.get("speaking", False), "speaker.speaking"),
                 }
-                if sp.get("avatar_asset"):
-                    entry["avatar_asset"] = require_str(sp["avatar_asset"], "avatar_asset", max_len=64)
                 speakers.append(entry)
             else:
                 raise Refusal("invalid_input", "Each speaker must be a string or object")
@@ -197,7 +195,7 @@ class StageDirector:
         row = self.db.execute(
             """SELECT * FROM stage_cues
                WHERE channel_id=? AND started<=? AND until>?
-               ORDER BY started DESC, created_at DESC LIMIT 1""",
+               ORDER BY started DESC, created_at DESC, rowid DESC LIMIT 1""",
             (channel_id, ts, ts),
         ).fetchone()
         return self._row_to_cue(row, ts) if row is not None else None
@@ -215,13 +213,18 @@ class StageDirector:
             return set()
         ts = float(self.clock()) if now is None else float(now)
         rows = self.db.execute(
-            "SELECT channel_id, audio_asset, visual_asset FROM stage_cues WHERE started<=? AND until>?",
+            """SELECT channel_id, audio_asset, visual_asset FROM stage_cues
+               WHERE started<=? AND until>?
+               ORDER BY started DESC, created_at DESC, rowid DESC""",
             (ts, ts),
         ).fetchall()
+        seen_channels: set[str] = set()
         out: set[str] = set()
         for r in rows:
-            if r["channel_id"] not in enabled_channels:
+            cid = r["channel_id"]
+            if cid not in enabled_channels or cid in seen_channels:
                 continue
+            seen_channels.add(cid)
             if r["audio_asset"]:
                 out.add(str(r["audio_asset"]))
             if r["visual_asset"]:

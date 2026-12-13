@@ -1080,6 +1080,8 @@ class RadioStore:
         sig_id = identity("radio-sig-v2", binding, kind.value, dedup_key)
         prio = _signal_priority(kind)
         with self.transaction():
+            if self.db.execute("SELECT 1 FROM signals WHERE id = ?", (sig_id,)).fetchone() is not None:
+                return sig_id
             if coalesce_key:
                 self.db.execute(
                     """

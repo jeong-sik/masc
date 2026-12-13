@@ -93,7 +93,7 @@
     if (typeof urlStr !== "string") return "Open link";
     try {
       const host = new URL(urlStr).hostname.toLowerCase();
-      if (host.includes("youtube.com") || host === "youtu.be") return "Open on YouTube";
+      if (host === "youtube.com" || host.endsWith(".youtube.com") || host === "youtu.be") return "Open on YouTube";
       if (host === "music.apple.com") return "Open in Apple Music";
       if (host === "open.spotify.com") return "Open in Spotify";
     } catch (_) {}
@@ -247,16 +247,28 @@
   }
 
   function updateProgress() {
-    if (!lastOnAir || lastOnAir.state !== "live" || !lastOnAir.playing) {
+    if (!lastOnAir || lastOnAir.state !== "live" || (!lastOnAir.playing && !lastOnAir.stage)) {
       $("progress-fill").style.width = "0%";
       $("time-elapsed").textContent = "0:00";
       $("time-total").textContent = "0:00";
       return;
     }
-    const seg = lastOnAir.playing;
-    const dur = Math.max(1, Number(seg.duration) || 1);
     const drift = (Date.now() - lastOnAirReceivedAt) / 1000;
-    const elapsed = Math.min(dur, Math.max(0, (Number(seg.elapsed) || 0) + drift));
+    let dur;
+    let baseElapsed;
+    if (lastOnAir.playing) {
+      const seg = lastOnAir.playing;
+      dur = Math.max(1, Number(seg.duration) || 1);
+      baseElapsed = Number(seg.elapsed) || 0;
+    } else {
+      const stage = lastOnAir.stage;
+      const span = (typeof stage.until === "number" && typeof stage.started === "number")
+        ? (stage.until - stage.started)
+        : ((Number(stage.elapsed) || 0) + (Number(stage.remaining) || 0));
+      dur = Math.max(1, Number(span) || 1);
+      baseElapsed = Number(stage.elapsed) || 0;
+    }
+    const elapsed = Math.min(dur, Math.max(0, baseElapsed + drift));
     $("progress-fill").style.width = `${Math.min(100, (elapsed / dur) * 100).toFixed(1)}%`;
     $("time-elapsed").textContent = formatTime(elapsed);
     $("time-total").textContent = formatTime(dur);
@@ -398,6 +410,7 @@
           delete extLink.dataset.video;
           extLink.hidden = false;
         } else {
+          delete extLink.dataset.video;
           extLink.hidden = true;
         }
       }
@@ -428,6 +441,7 @@
         delete extLink.dataset.video;
         extLink.hidden = false;
       } else {
+        delete extLink.dataset.video;
         extLink.hidden = true;
       }
     } else {
@@ -437,6 +451,7 @@
         ? "Broadcast paused"
         : "Waiting for host or next track";
       npText.hidden = true;
+      delete extLink.dataset.video;
       extLink.hidden = true;
     }
 
@@ -578,10 +593,13 @@
   // Live YouTube t= offset computed at click time
   $("ext-link").addEventListener("click", (ev) => {
     const vid = ev.currentTarget.dataset.video;
-    if (vid && VIDEO_RE.test(vid) && lastOnAir && lastOnAir.playing) {
-      const drift = (Date.now() - lastOnAirReceivedAt) / 1000;
-      const t = Math.max(0, Math.floor((lastOnAir.playing.elapsed || 0) + drift));
-      ev.currentTarget.href = `https://www.youtube.com/watch?v=${vid}&t=${t}s`;
+    if (vid && VIDEO_RE.test(vid) && lastOnAir && lastOnAir.state === "live") {
+      const source = lastOnAir.playing || lastOnAir.stage;
+      if (source) {
+        const drift = (Date.now() - lastOnAirReceivedAt) / 1000;
+        const t = Math.max(0, Math.floor((Number(source.elapsed) || 0) + drift));
+        ev.currentTarget.href = `https://www.youtube.com/watch?v=${vid}&t=${t}s`;
+      }
     }
   });
 
@@ -732,7 +750,7 @@
           method: "POST",
           headers: { "Content-Type": "application/json" },
           credentials: "same-origin",
-          body: JSON.stringify({ channel: activeChannel || undefined }),
+          body: JSON.stringify({ channel: activeChannel || undefined, force: true }),
         });
       } catch (_) {}
     });

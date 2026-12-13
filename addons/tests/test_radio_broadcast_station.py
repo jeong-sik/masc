@@ -26,8 +26,10 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import tomllib
 import unittest
+from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
 TESTS_DIR = Path(__file__).resolve().parent
@@ -41,19 +43,22 @@ for p in (TESTS_DIR, ADDONS_DIR, RADIO_DIR):
 from air import AirEngine, LocalPlayback
 from external_intake import AgentAuthenticator
 from hub import BroadcastHub
-from models import LiveConfig, PlaybackMode, SignalKind, TrackSource, apple_song_id
+import human_bridge
+from models import LiveConfig, PlaybackMode, SignalKind, Spot, TrackSource, apple_song_id
 from search import TrackSearcher
 from spotify_bridge import Soloist, SpotifySync
 from store import RadioStore
 from voice import VoiceSynthesizer
-from worker import RadioWorker
+from worker import TOOL_SPECS, RadioWorker
 
 try:
+    from aiohttp import ClientPayloadError
     from aiohttp.test_utils import TestClient, TestServer
     import web as radio_web
 except ModuleNotFoundError as exc:
     if exc.name != "aiohttp":
         raise
+    ClientPayloadError = None
     TestClient = None
     TestServer = None
     radio_web = None
@@ -160,9 +165,9 @@ class FakeSpotify(SpotifySync):
         self.synced: list[tuple[str, str]] = []
         self.stopped = 0
 
-    def sync(self, key: str, uri: str) -> dict:
+    def sync(self, key: str, uri: str, *, force: bool = False) -> dict:
         self.synced.append((key, uri))
-        return {"synced": True, "uri": uri, "key": key}
+        return {"synced": True, "uri": uri, "key": key, "force": force}
 
     def stop(self) -> dict:
         self.stopped += 1
@@ -332,11 +337,12 @@ class BroadcastStationCoreTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn(b"&lt;script&gt;", svg_bytes)
         self.assertNotIn(b"<script>", svg_bytes)
 
-        # 7. Tampering vault file on disk fails SHA-256 read_verified
+        # 7. Tampering vault file on disk fails SHA-256 read_verified AND file_path
         tamper_path = self.hub.vault.file_path(svg_asset["asset_id"])
         assert tamper_path is not None
         tamper_path.write_bytes(svg_bytes[:-1] + b"X")
         self.assertIsNone(self.hub.vault.read_verified(svg_asset["asset_id"]))
+        self.assertIsNone(self.hub.vault.file_path(svg_asset["asset_id"]))
 
         # 8. Built-in FFmpeg audio & video generation when ffmpeg is present
         if shutil.which("ffmpeg"):
@@ -786,6 +792,698 @@ class BroadcastStationCoreTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(ns_cue_default.show_video)
         self.assertIsNone(ns_cue_default.interrupt)
 
+    async def test_panelist_human_reply_with_empty_wired_outputs(self):
+        """CR P2: installed/empty wired_outputs must route panelist HUMAN_REPLY to panel-<guest>, not mic-<guest>."""
+        air_unwired = AirEngine(
+            self.store,
+            self.config,
+            self.voice,
+            local_playback=LocalPlayback(enabled=False),
+            wired_outputs=set(),
+            clock=lambda: self.now,
+        )
+        worker_unwired = RadioWorker(self.store, self.config, self.search, air_unwired, hub=self.hub)
+
+        # Panelist-only guest-c -> panel-guest-c
+        p_ask = await worker_unwired.call("lane_call", {
+            "tool": "radio_ask_human",
+            "arguments": {"kind": "question", "title": "Guest Q", "prompt": "Clearance?"},
+            "caller": {"kind": "keeper", "name": "guest-c"},
+        })
+        self.assertFalse(p_ask.get("isError"))
+        p_ticket = p_ask["structuredContent"]["ticket"]
+        p_rep = await worker_unwired.call("lane_operator", {
+            "tool": "radio_human_reply",
+            "arguments": {"ticket": p_ticket, "decision": "answer", "message": "Approved"},
+        })
+        self.assertEqual(p_rep["structuredContent"]["status"], "confirmed")
+        sigs = self.store.due_signals(self.now + 5)
+        reply_sigs = [s for s in sigs if s["kind"] == SignalKind.HUMAN_REPLY.value]
+        self.assertTrue(any(s["binding"] == "panel-guest-c" for s in reply_sigs))
+        self.assertFalse(any(s["binding"] == "mic-guest-c" for s in reply_sigs))
+
+        # Host (and dual host/panelist) still route to mic-<host>
+        self.assertEqual(worker_unwired._participant_binding("host-a"), "mic-host-a")
+        self.assertEqual(worker_unwired._participant_binding("host-b"), "mic-host-b")
+        self.assertEqual(worker_unwired._participant_binding("unknown-guest"), "human_requests")
+
+        # When panelist binding is missing from non-empty wired_outputs, fall back to human_requests (or cue)
+        air_partial = AirEngine(
+            self.store,
+            self.config,
+            self.voice,
+            wired_outputs={"cue", "human_requests", "mic-host-a"},
+            clock=lambda: self.now,
+        )
+        worker_partial = RadioWorker(self.store, self.config, self.search, air_partial, hub=self.hub)
+        self.assertEqual(worker_partial._participant_binding("guest-c"), "human_requests")
+
+    async def test_authorization_scoping_operator_asset_protection_and_gen_bounds(self):
+        # 1. Panelist-only guest cannot register media or generate assets
+        allowed_img = self.media_dir / "panel_try.png"
+        allowed_img.write_bytes(TINY_PNG)
+        os.chmod(allowed_img, 0o600)
+
+        denied_reg = await self._keeper("guest-c", "radio_media", {
+            "action": "register", "title": "Guest Upload", "file_path": str(allowed_img),
+        })
+        self.assertTrue(denied_reg.get("isError"))
+        self.assertEqual(denied_reg["structuredContent"]["code"], "unauthorized_host")
+        self.assertEqual(denied_reg["_meta"]["io.github.jeong-sik/masc.lane.failure"]["effect"], "proven_pre_effect")
+
+        denied_gen = await self._keeper("guest-c", "radio_generate", {
+            "kind": "image", "title": "Guest Card", "prompt": "Should fail",
+        })
+        self.assertTrue(denied_gen.get("isError"))
+        self.assertEqual(denied_gen["_meta"]["io.github.jeong-sik/masc.lane.failure"]["effect"], "proven_pre_effect")
+
+        # 2. Operator-registered asset metadata cannot be overwritten by a Keeper re-registering same bytes
+        op_res = await self._operator("radio_media", {
+            "action": "register",
+            "title": "Official Station Seal",
+            "artist": "Station Ops",
+            "file_path": str(allowed_img),
+            "tags": ["official"],
+        })
+        self.assertEqual(op_res["structuredContent"]["status"], "confirmed")
+        aid = op_res["structuredContent"]["result"]["asset"]["asset_id"]
+
+        host_res = await self._keeper("host-a", "radio_media", {
+            "action": "register",
+            "title": "Hijacked Title",
+            "artist": "host-a",
+            "file_path": str(allowed_img),
+            "tags": ["hijack"],
+        })
+        self.assertFalse(host_res.get("isError"))
+        self.assertEqual(host_res["structuredContent"]["asset"]["title"], "Official Station Seal")
+        self.assertEqual(host_res["structuredContent"]["asset"]["creator"], "operator")
+        self.assertEqual(host_res["structuredContent"]["asset"]["tags"], ["official"])
+
+        # Operator CAN still update its own asset metadata
+        op_upd = await self._operator("radio_media", {
+            "action": "register",
+            "title": "Official Station Seal v2",
+            "file_path": str(allowed_img),
+            "tags": ["official", "v2"],
+        })
+        self.assertEqual(op_upd["structuredContent"]["result"]["asset"]["title"], "Official Station Seal v2")
+        self.assertEqual(self.hub.vault.require(aid)["title"], "Official Station Seal v2")
+
+        # 3. radio_human_requests is scoped per-Keeper (panelist cannot see host's private replies)
+        h_ask = await self._keeper("host-a", "radio_ask_human", {
+            "kind": "editorial", "title": "Private Host Q", "prompt": "Secret schedule?",
+        })
+        h_ticket = h_ask["structuredContent"]["ticket"]
+        await self._operator("radio_human_reply", {
+            "ticket": h_ticket, "decision": "answer", "message": "Top secret host reply",
+        })
+        g_ask = await self._keeper("guest-c", "radio_ask_human", {
+            "kind": "question", "title": "Guest Own Q", "prompt": "My mic level?",
+        })
+        g_ticket = g_ask["structuredContent"]["ticket"]
+
+        g_list = await self._keeper("guest-c", "radio_human_requests", {})
+        self.assertFalse(g_list.get("isError"))
+        g_tickets = [r["ticket"] for r in g_list["structuredContent"]["requests"]]
+        self.assertEqual(g_tickets, [g_ticket])
+        self.assertEqual(g_list["structuredContent"]["summary"]["answered"], 0)
+
+        g_snoop = await self._keeper("guest-c", "radio_human_requests", {"keeper": "host-a"})
+        self.assertTrue(g_snoop.get("isError"))
+        self.assertEqual(g_snoop["structuredContent"]["code"], "unauthorized_scope")
+        self.assertEqual(g_snoop["_meta"]["io.github.jeong-sik/masc.lane.failure"]["effect"], "proven_pre_effect")
+
+        # Operator sees all tickets across Keepers
+        op_list = await self._operator("radio_human_requests", {})
+        op_tickets = {r["ticket"] for r in op_list["structuredContent"]["result"]["requests"]}
+        self.assertTrue({h_ticket, g_ticket}.issubset(op_tickets))
+
+        # 4. Bounded synchronous generation durations rejected pre-effect
+        too_long_aud = await self._keeper("host-a", "radio_generate", {
+            "kind": "audio", "title": "Too Long", "prompt": "pad", "duration": 61,
+        })
+        self.assertTrue(too_long_aud.get("isError"))
+        self.assertEqual(too_long_aud["_meta"]["io.github.jeong-sik/masc.lane.failure"]["effect"], "proven_pre_effect")
+
+        too_long_vid = await self._keeper("host-a", "radio_generate", {
+            "kind": "video", "title": "Too Long Vid", "prompt": "clip", "duration": 31,
+        })
+        self.assertTrue(too_long_vid.get("isError"))
+        self.assertEqual(too_long_vid["_meta"]["io.github.jeong-sik/masc.lane.failure"]["effect"], "proven_pre_effect")
+
+    def test_tool_specs_schemas_strictly_valid_for_lane_addon_action(self):
+        """Every TOOL_SPECS schema must match lane_addon_action.ml schema_node (all arrays require items, no oneOf/anyOf)."""
+        allowed_keys = {
+            "type", "properties", "required", "additionalProperties", "items",
+            "enum", "const", "description", "title", "minimum", "maximum",
+            "exclusiveMinimum", "exclusiveMaximum", "minLength", "maxLength",
+            "minItems", "maxItems",
+        }
+
+        def check_node(node: dict, path: str):
+            self.assertIsInstance(node, dict, path)
+            unknown = set(node) - allowed_keys
+            self.assertEqual(unknown, set(), f"Unsupported schema keys at {path}: {unknown}")
+            kind = node.get("type")
+            self.assertIn(kind, {"object", "array", "string", "integer", "number", "boolean"}, path)
+            if kind == "object":
+                self.assertIn("properties", node, path)
+                self.assertIs(node.get("additionalProperties"), False, path)
+                props = node["properties"]
+                req = node.get("required", [])
+                self.assertEqual(len(req), len(set(req)), path)
+                for r in req:
+                    self.assertIn(r, props, f"{path}.required[{r}]")
+                for k, v in props.items():
+                    check_node(v, f"{path}.{k}")
+            elif kind == "array":
+                self.assertIn("items", node, f"Array schema missing 'items' at {path}")
+                check_node(node["items"], f"{path}[]")
+
+        for tool_name, (_desc, schema) in TOOL_SPECS.items():
+            check_node(schema, tool_name)
+
+    async def test_vault_thread_safety_generator_perms_stage_spot_human_cap_spotify_and_retry_signals(self):
+        # 1. MediaVault thread-safe _verified_cache + file_path hardlink/mode check
+        assets = [
+            self.hub.vault.generate("host-a", {
+                "kind": "image", "title": f"Card {i}", "prompt": f"Prompt {i}", "channel": "main",
+            })
+            for i in range(4)
+        ]
+        # Pre-resolve SQLite metadata on the owning thread (mirroring web.py handle_media)
+        metas = []
+        for a in assets:
+            meta = self.hub.vault.lookup_file_meta(a["asset_id"])
+            assert meta is not None
+            metas.append((a["asset_id"], meta[0], meta[2]))
+        errors: list[Exception] = []
+
+        def reader_worker(idx: int):
+            try:
+                for step in range(25):
+                    aid, fn, sz = metas[(idx + step) % len(metas)]
+                    data = self.hub.vault.verify_and_read_slice(fn, sz, aid, 0, min(63, sz - 1))
+                    assert data is not None and len(data) == min(64, sz)
+            except Exception as exc:
+                errors.append(exc)
+
+        threads = [threading.Thread(target=reader_worker, args=(i,)) for i in range(6)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=10)
+        self.assertEqual(errors, [])
+
+        # Hardlinking a vault file or loosening mode fails file_path()
+        p0 = self.hub.vault.file_path(assets[0]["asset_id"])
+        assert p0 is not None
+        hardlink = self.root / "hl.svg"
+        os.link(p0, hardlink)
+        try:
+            self.assertIsNone(self.hub.vault.file_path(assets[0]["asset_id"]))
+        finally:
+            hardlink.unlink(missing_ok=True)
+        self.assertIsNotNone(self.hub.vault.file_path(assets[0]["asset_id"]))
+
+        # 2. Generator hook rejects group/world-writable binary AND parent dir (both vault & install-radio.py)
+        installer = _load_script("install-radio.py")
+        hook_dir = self.root / "hooks"
+        hook_dir.mkdir(mode=0o700)
+        hook_bin = hook_dir / "gen.py"
+        hook_bin.write_text("#!/usr/bin/env python3\n", encoding="utf-8")
+        os.chmod(hook_bin, 0o775)
+        self.hub.vault.image_gen = hook_bin
+        bad_bin = await self._keeper("host-a", "radio_generate", {
+            "kind": "image", "title": "Bad Perms", "prompt": "x",
+        })
+        self.assertTrue(bad_bin.get("isError"))
+        self.assertEqual(bad_bin["structuredContent"]["code"], "generator_invalid")
+        with self.assertRaises(ValueError):
+            installer._validate_regular_no_symlink(hook_bin, "image-gen", executable=True)
+
+        os.chmod(hook_bin, 0o700)
+        os.chmod(hook_dir, 0o775)
+        try:
+            bad_dir = await self._keeper("host-a", "radio_generate", {
+                "kind": "image", "title": "Bad Dir", "prompt": "x",
+            })
+            self.assertTrue(bad_dir.get("isError"))
+            self.assertEqual(bad_dir["structuredContent"]["code"], "generator_invalid")
+            with self.assertRaises(ValueError):
+                installer._validate_regular_no_symlink(hook_bin, "image-gen", executable=True)
+        finally:
+            os.chmod(hook_dir, 0o700)
+            self.hub.vault.image_gen = None
+
+        # 3. StageDirector: avatar_asset dropped, deterministic rowid tie-break, active_asset_ids scoped to winner
+        bad_avatar = await self._keeper("host-a", "radio_cue", {
+            "channel": "main",
+            "mode": "talk_show",
+            "title": "Avatar Rejected",
+            "speakers": [{"name": "DJ Alpha", "avatar_asset": assets[0]["asset_id"]}],
+        })
+        self.assertTrue(bad_avatar.get("isError"))
+
+        c_first = self.hub.stage.cue("host-a", {
+            "channel": "main", "mode": "image_audio", "title": "First",
+            "visual_asset": assets[0]["asset_id"], "duration": 300,
+        }, vault=self.hub.vault)
+        c_second = self.hub.stage.cue("host-a", {
+            "channel": "main", "mode": "image_audio", "title": "Second",
+            "visual_asset": assets[1]["asset_id"], "duration": 300, "interrupt": False,
+        }, vault=self.hub.vault)
+        self.assertEqual(self.hub.stage.active_cue("main", now=self.now)["id"], c_second["id"])
+        active_ids = self.hub.stage.active_asset_ids({"main"}, now=self.now)
+        self.assertEqual(active_ids, {assets[1]["asset_id"]})
+        self.assertNotIn(assets[0]["asset_id"], active_ids)
+        self.assertNotEqual(c_first["id"], c_second["id"])
+
+        # 4. AirEngine._enqueue_spot aborts if stage cue becomes active during async TTS synthesis
+        stage_live = False
+
+        class SlowSpotVoice(FakeVoice):
+            async def synthesize(self, speaker: str, words: str, *, key: str = "", language: str = "ko"):
+                nonlocal stage_live
+                stage_live = True
+                return await super().synthesize(speaker, words, key=key, language=language)
+
+        air_spot = AirEngine(
+            self.store,
+            self.config,
+            SlowSpotVoice(self.store.audio_dir),
+            stage_active_fn=lambda cid, now: stage_live and cid == "main",
+            clock=lambda: self.now,
+        )
+        self.config._spots = (Spot(id="s1", title="Station ID", words="Welcome to FM"),)
+        await air_spot._enqueue_spot("main")
+        self.assertEqual(self.store.queued_segments("main"), [])
+
+        # 5. HumanBridge MAX_PENDING_HUMAN cap refuses new tickets pre-effect while duplicates still succeed
+        with patch.object(human_bridge, "MAX_PENDING_HUMAN", 2):
+            self.hub.db.execute("DELETE FROM human_requests")
+            self.hub.db.commit()
+            r1 = await self._keeper("host-a", "radio_ask_human", {
+                "kind": "question", "title": "Q1", "prompt": "One", "request_id": "cap-1",
+            })
+            r2 = await self._keeper("host-a", "radio_ask_human", {
+                "kind": "question", "title": "Q2", "prompt": "Two", "request_id": "cap-2",
+            })
+            self.assertFalse(r1.get("isError"))
+            self.assertFalse(r2.get("isError"))
+            r3 = await self._keeper("host-a", "radio_ask_human", {
+                "kind": "question", "title": "Q3", "prompt": "Three", "request_id": "cap-3",
+            })
+            self.assertTrue(r3.get("isError"))
+            self.assertEqual(r3["structuredContent"]["code"], "queue_full")
+            self.assertEqual(r3["_meta"]["io.github.jeong-sik/masc.lane.failure"]["effect"], "proven_pre_effect")
+            # Duplicate retry still succeeds and re-enqueues missing signal cleanly!
+            self.store.db.execute("DELETE FROM signals")
+            self.store.db.commit()
+            r1_dup = await self._keeper("host-a", "radio_ask_human", {
+                "kind": "question", "title": "Q1", "prompt": "One", "request_id": "cap-1",
+            })
+            self.assertTrue(r1_dup["structuredContent"]["duplicate"])
+            sigs_after = self.store.due_signals(self.now + 1)
+            self.assertTrue(any(s["kind"] == SignalKind.HUMAN_REQUEST.value for s in sigs_after))
+
+        # 6. Duplicate retry on radio_human_reply & radio_agent_submit re-enqueues missing signal
+        t1 = r1["structuredContent"]["ticket"]
+        await self._operator("radio_human_reply", {"ticket": t1, "decision": "answer", "message": "ok"})
+        self.store.db.execute("DELETE FROM signals")
+        self.store.db.commit()
+        rep_dup = await self._operator("radio_human_reply", {"ticket": t1, "decision": "answer", "message": "ok"})
+        self.assertTrue(rep_dup["structuredContent"]["result"]["duplicate"])
+        self.assertTrue(any(s["kind"] == SignalKind.HUMAN_REPLY.value for s in self.store.due_signals(self.now + 2)))
+
+        sub1 = await self._operator("radio_agent_submit", {
+            "agent_id": "retry-bot", "kind": "topic_pitch", "title": "Pitch 1", "message": "Msg 1", "request_id": "r-1",
+        })
+        sub2 = await self._operator("radio_agent_submit", {
+            "agent_id": "retry-bot", "kind": "topic_pitch", "title": "Pitch 2", "message": "Msg 2", "request_id": "r-2",
+        })
+        self.assertEqual(sub1["structuredContent"]["status"], "confirmed")
+        self.assertEqual(sub2["structuredContent"]["status"], "confirmed")
+        # Retrying older sub1 must NOT supersede newer pending sub2 signal on same coalesce_key!
+        sub1_dup = await self._operator("radio_agent_submit", {
+            "agent_id": "retry-bot", "kind": "topic_pitch", "title": "Pitch 1", "message": "Msg 1", "request_id": "r-1",
+        })
+        self.assertTrue(sub1_dup["structuredContent"]["result"]["duplicate"])
+        due_ext = [s for s in self.store.due_signals(self.now + 3) if s["kind"] == SignalKind.EXTERNAL_AGENT_REQUEST.value]
+        self.assertTrue(any(json.loads(s["payload_json"])["ticket"] == sub2["structuredContent"]["result"]["ticket"] for s in due_ext))
+
+        # 7. SpotifySync compares (key, uri) and supports force=True
+        solo_dir = self.root / "solo-sync"
+        solo_dir.mkdir(mode=0o700)
+        (solo_dir / "bin").mkdir(mode=0o700)
+        cli = solo_dir / "bin" / "soloist"
+        cli.write_text("#!/usr/bin/env python3\nimport json, sys\nprint(json.dumps({'args': sys.argv[1:]}))\n", encoding="utf-8")
+        os.chmod(cli, 0o700)
+        sync = SpotifySync(Soloist(solo_dir))
+        u1 = "spotify:track:4cOdK2wGLETKBW3PvgPWqT"
+        u2 = "spotify:track:7GhIk7Il098yCjg4BQjzvb"
+        res_a = sync.sync("k1", u1)
+        self.assertFalse(res_a.get("unchanged"))
+        res_same = sync.sync("k1", u1)
+        self.assertTrue(res_same.get("unchanged"))
+        res_force = sync.sync("k1", u1, force=True)
+        self.assertFalse(res_force.get("unchanged"))
+        res_new_uri = sync.sync("k1", u2)
+        self.assertFalse(res_new_uri.get("unchanged"))
+        self.assertEqual(res_new_uri["uri"], u2)
+
+    def test_agent_authenticator_cache_stamp_invalidation_and_replay_isolation(self):
+        secret_a = "aa" * 32
+        secret_b = "bb" * 32
+        cfile = self.data_dir / "auth-clients.json"
+        cfile.write_text(json.dumps({
+            "client-a": {"name": "A", "secret": secret_a, "scopes": ["song_request"], "rpm": 1},
+            "client-b": {"name": "B", "secret": secret_b, "scopes": ["song_request"], "rpm": 50},
+        }), encoding="utf-8")
+        os.chmod(cfile, 0o600)
+        auth = AgentAuthenticator(cfile, clock=lambda: self.now)
+
+        body = b'{"kind":"song_request"}'
+        ts = int(self.now)
+        # First valid request succeeds
+        h1 = _sign_agent("client-a", secret_a, ts, body)
+        self.assertEqual(auth.verify(h1, body, prevent_replay=True)["id"], "client-a")
+
+        # Second fresh request hits RPM (429) WITHOUT poisoning replay cache
+        h2 = _sign_agent("client-a", secret_a, ts + 1, body)
+        with self.assertRaises(OverflowError):
+            auth.verify(h2, body, prevent_replay=True)
+
+        # Noisy client-b traffic cannot evict client-a's replay entry
+        for i in range(10):
+            hb = _sign_agent("client-b", secret_b, ts + i, body)
+            auth.verify(hb, body, prevent_replay=True)
+        with self.assertRaisesRegex(PermissionError, "replay_detected"):
+            auth.verify(h1, body, prevent_replay=True)
+
+        # Advance clock past 60s RPM window (still inside 300s skew): h2 MUST now succeed (not poisoned!)
+        self.now += 65.0
+        self.assertEqual(auth.verify(h2, body, prevent_replay=True)["id"], "client-a")
+
+        # Loosening permissions (chmod 644) immediately fails closed despite unchanged ino/mtime/size!
+        os.chmod(cfile, 0o644)
+        with self.assertRaisesRegex(PermissionError, "external_agents_disabled"):
+            auth.verify(_sign_agent("client-b", secret_b, int(self.now), body), body, prevent_replay=True)
+        os.chmod(cfile, 0o600)
+
+        # Hardlinking clients_file (st_nlink == 2) immediately fails closed!
+        hl = self.data_dir / "auth-clients-hl.json"
+        os.link(cfile, hl)
+        try:
+            with self.assertRaisesRegex(PermissionError, "external_agents_disabled"):
+                auth.verify(_sign_agent("client-b", secret_b, int(self.now) + 1, body), body, prevent_replay=True)
+        finally:
+            hl.unlink(missing_ok=True)
+
+    def test_js_player_vault_video_audio_overlap_and_app_stage_progress_regressions(self):
+        """CR P2: verify vault <video> mute/keepYouTube on !seg and non-YT track + stage.video, force resync, and app.js fixes."""
+        node = shutil.which("node")
+        if node is None:
+            self.skipTest("node not installed")
+
+        player_harness = r"""
+const fs = require("fs");
+const vm = require("vm");
+const assert = require("assert");
+
+async function main() {
+  const els = new Map();
+  let videoPlayCalls = 0;
+  let ytStopCalls = 0;
+  let ytLoads = [];
+  let voiceStarts = 0;
+
+  const makeEl = (id) => {
+    const el = {
+      id,
+      hidden: true,
+      textContent: "",
+      width: 240,
+      height: 20,
+      children: [],
+      classList: { toggle() {}, remove() {}, add() {} },
+      getContext: () => ({ clearRect() {}, fillRect() {}, fillStyle: "" }),
+      appendChild(c) { this.children.push(c); els.set(c.id, c); return c; },
+    };
+    els.set(id, el);
+    return el;
+  };
+  ["vu-meter", "vu-mode", "vu-db", "yt-stage", "yt-player", "hear", "tune"].forEach(makeEl);
+
+  const vaultVideo = {
+    id: "vault-video",
+    hidden: true,
+    src: "",
+    volume: 1,
+    muted: false,
+    paused: false,
+    readyState: 1,
+    duration: 60,
+    currentTime: 0,
+    pause() { this.paused = true; },
+    load() {},
+    removeAttribute(k) { if (k === "src") this.src = ""; },
+    addEventListener() {},
+    removeEventListener() {},
+    play() { this.paused = false; videoPlayCalls += 1; return Promise.resolve(); },
+  };
+  els.set("vault-video", vaultVideo);
+
+  class FakeAudioContext {
+    get state() { return "running"; }
+    get currentTime() { return 0; }
+    createGain() { return { gain: { value: 1, setValueAtTime() {} }, connect() {} }; }
+    createAnalyser() { return { fftSize: 256, smoothingTimeConstant: 0.65, connect() {}, getByteTimeDomainData() {} }; }
+    createBufferSource() {
+      return { buffer: null, connect() {}, start() { voiceStarts += 1; }, stop() {}, disconnect() {} };
+    }
+    decodeAudioData(_buf, ok) { ok({ duration: 30 }); }
+    resume() { return Promise.resolve(); }
+  }
+
+  class FakeYTPlayer {
+    constructor(_target, opts) {
+      this.opts = opts;
+      setTimeout(() => opts.events.onReady(), 0);
+    }
+    loadVideoById(arg) { ytLoads.push(arg); }
+    setVolume() {}
+    mute() {}
+    unMute() {}
+    isMuted() { return false; }
+    playVideo() {}
+    stopVideo() { ytStopCalls += 1; }
+    destroy() {}
+  }
+
+  const ctx = {
+    window: null,
+    document: {
+      getElementById: (id) => els.get(id) || null,
+      createElement: (tag) => ({ id: "", tagName: tag, src: "", async: false }),
+      head: { appendChild() {} },
+    },
+    performance: { now: () => 1000 },
+    AbortController, Uint8Array, Math, Number, Boolean, Promise, Error,
+    fetch: async () => ({ ok: true, status: 200, arrayBuffer: async () => new ArrayBuffer(16) }),
+    AudioContext: FakeAudioContext,
+    YT: { Player: FakeYTPlayer, PlayerState: { PLAYING: 1, ENDED: 0 } },
+    setTimeout, clearTimeout,
+    requestAnimationFrame: () => 0,
+    addEventListener() {},
+    location: { origin: "https://radio.example.org" },
+  };
+  ctx.window = ctx;
+  vm.runInNewContext(fs.readFileSync(process.argv[1], "utf8"), ctx);
+
+  const P = ctx.window.RadioPlayer;
+  P.toggleTune();
+  const vUrl = "/media/" + "a".repeat(64);
+  const aUrl = "/media/" + "b".repeat(64);
+
+  // Case 1: Standalone stage cue (!seg) with vault <video> + stage.audio_url -> MUST mute vault <video>
+  P.sync({
+    state: "live",
+    playing: null,
+    stage: { id: "st-1", visual_kind: "video", visual_url: vUrl, audio_url: aUrl, elapsed: 2 },
+  }, 0);
+  await new Promise((r) => setTimeout(r, 25));
+  assert.strictEqual(vaultVideo.muted, true, "vault video must be muted when standalone stage plays stage.audio_url");
+  assert.strictEqual(voiceStarts, 1, "stage.audio_url must play");
+
+  // Case 2: Standalone stage cue (!seg) with vault <video> + stage.show_video + stage.video -> MUST mute vault <video> and keep YouTube
+  const stopsBeforeCase2 = ytStopCalls;
+  P.sync({
+    state: "live",
+    playing: null,
+    stage: { id: "st-2", visual_kind: "video", visual_url: vUrl, show_video: true, video: "dQw4w9WgXcQ", elapsed: 5 },
+  }, 0);
+  await new Promise((r) => setTimeout(r, 25));
+  assert.strictEqual(vaultVideo.muted, true, "vault video must be muted when standalone stage plays YouTube");
+  assert.strictEqual(ytStopCalls, stopsBeforeCase2, "playVaultVideo must keepYouTube when stage plays YouTube");
+  assert.strictEqual(ytLoads.length, 1);
+  assert.strictEqual(ytLoads[0].videoId, "dQw4w9WgXcQ");
+
+  // Case 3: Non-YouTube track (Apple Music) + vault <video> + stage.show_video + stage.video -> MUST mute vault <video> and keep YouTube
+  const stopsBeforeCase3 = ytStopCalls;
+  P.sync({
+    state: "live",
+    playing: { id: "seg-am-1", kind: "track", elapsed: 3, track: { source: "apple_music", apple_song: "1440857781" } },
+    stage: { id: "st-3", visual_kind: "video", visual_url: vUrl, show_video: true, video: "9bZkp7q19f0", elapsed: 4 },
+  }, 0);
+  await new Promise((r) => setTimeout(r, 25));
+  assert.strictEqual(vaultVideo.muted, true, "vault video must be muted on non-YT track + stage.video");
+  assert.strictEqual(ytStopCalls, stopsBeforeCase3, "keepYouTube must hold for non-YT track + stage.video");
+  assert.strictEqual(ytLoads[ytLoads.length - 1].videoId, "9bZkp7q19f0");
+
+  // Case 4: Standalone vault <video> alone -> MUST remain unmuted
+  P.sync({
+    state: "live",
+    playing: null,
+    stage: { id: "st-4", visual_kind: "video", visual_url: vUrl, elapsed: 1 },
+  }, 0);
+  assert.strictEqual(vaultVideo.muted, false, "standalone vault video without competing audio must stay unmuted");
+
+  // Case 5: opts.force=true resyncs vault video instead of short-circuiting on activeStageVideoId
+  const playsBeforeForce = videoPlayCalls;
+  P.sync({
+    state: "live",
+    playing: null,
+    stage: { id: "st-4", visual_kind: "video", visual_url: vUrl, elapsed: 12 },
+  }, 0, { force: true });
+  assert.strictEqual(videoPlayCalls, playsBeforeForce + 1, "force:true must resync vault video");
+  assert.strictEqual(vaultVideo.currentTime, 12, "force:true must seek vault video to new elapsed offset");
+}
+
+main().then(() => console.log("VAULT_OVERLAP_OK")).catch((e) => { console.error(e); process.exit(1); });
+"""
+        proc = subprocess.run(
+            [node, "-e", player_harness, str(RADIO_DIR / "site" / "player.js")],
+            check=True, capture_output=True, text=True, timeout=15,
+        )
+        self.assertIn("VAULT_OVERLAP_OK", proc.stdout)
+
+        app_harness = r"""
+const fs = require("fs");
+const vm = require("vm");
+const assert = require("assert");
+
+async function main() {
+  const els = new Map();
+  const makeEl = (id) => {
+    const listeners = {};
+    const el = {
+      id, hidden: false, disabled: false, value: "", textContent: "", href: "",
+      dataset: {}, style: {}, listeners,
+      classList: { toggle() {}, remove() {}, add() {} },
+      setAttribute() {}, getAttribute() { return null; }, appendChild() {},
+      addEventListener(ev, fn) { (listeners[ev] = listeners[ev] || []).push(fn); },
+    };
+    els.set(id, el);
+    return el;
+  };
+  [
+    "channels", "shows", "playlist", "more", "progress-fill", "time-elapsed", "time-total",
+    "live-pill", "live-state", "channel-freq", "show-title", "show-meta",
+    "rc-enjoy", "rc-music", "rc-talk", "ext-link", "np-text", "np-kind", "np-speaker", "np-title",
+    "up-next-wrap", "up-next", "station-name", "station-motto", "tune", "hear", "volume", "volume-pct",
+    "mute", "req-query", "req-track-id", "req-video", "discover-results", "request-form",
+    "request-submit", "req-feedback", "req-listener", "req-note",
+  ].forEach(makeEl);
+
+  let onAirInterval = null;
+  let pollN = 0;
+  const payloads = [
+    // Poll 1: spoofed host "evil-youtube.com" must NOT be labeled "Open on YouTube"
+    {
+      channel: { id: "main", name: "Main", frequency: "FM 91.9" },
+      state: "live",
+      show: { title: "Show", start: 100 },
+      playing: { id: "s1", kind: "track", title: "T", duration: 60, elapsed: 10, track: { url: "https://evil-youtube.com/watch?v=x" } },
+      up_next: [], reactions: {},
+    },
+    // Poll 2: legitimate subdomain "music.youtube.com" -> "Open on YouTube"
+    {
+      channel: { id: "main", name: "Main", frequency: "FM 91.9" },
+      state: "live",
+      show: { title: "Show", start: 100 },
+      playing: { id: "s2", kind: "track", title: "T2", duration: 60, elapsed: 10, track: { url: "https://music.youtube.com/watch?v=x" } },
+      up_next: [], reactions: {},
+    },
+    // Poll 3: standalone live stage with YouTube video -> updateProgress & ext-link click use stage elapsed!
+    {
+      channel: { id: "main", name: "Main", frequency: "FM 91.9" },
+      state: "live",
+      show: { title: "Show", start: 100 },
+      playing: null,
+      stage: { id: "st-1", mode: "video", title: "Stage YT", video: "dQw4w9WgXcQ", started: 1000, until: 1120, elapsed: 30, remaining: 90 },
+      up_next: [], reactions: {},
+    },
+  ];
+
+  const ctx = {
+    window: null,
+    document: {
+      title: "",
+      getElementById: (id) => els.get(id) || makeEl(id),
+      querySelectorAll: () => [],
+      createElement: () => makeEl("_dyn_" + Math.random()),
+    },
+    location: { search: "", href: "http://127.0.0.1:19425/" },
+    history: { replaceState() {} },
+    URL, URLSearchParams, AbortController, Date, Math, Number, String, Array, Set, JSON, Promise, Error,
+    encodeURIComponent, setTimeout, clearTimeout,
+    setInterval: (fn, ms) => { if (ms === 3000) onAirInterval = fn; return 1; },
+    RadioPlayer: { sync() {}, stop() {} },
+    fetch: (path) => {
+      if (path.startsWith("/station")) {
+        return Promise.resolve({ ok: true, status: 200, json: async () => ({ station: { name: "Test FM", motto: "" }, selected_channel: "main", channels: [], schedule: [] }) });
+      }
+      if (path.startsWith("/playlist")) {
+        return Promise.resolve({ ok: true, status: 200, json: async () => ({ items: [], next_before: null }) });
+      }
+      if (path.startsWith("/on-air")) {
+        const p = payloads[Math.min(pollN, payloads.length - 1)];
+        pollN += 1;
+        return Promise.resolve({ ok: true, status: 200, json: async () => p });
+      }
+      return Promise.resolve({ ok: true, status: 200, json: async () => ({}) });
+    },
+  };
+  ctx.window = ctx;
+  vm.runInNewContext(fs.readFileSync(process.argv[1], "utf8"), ctx);
+  await new Promise((r) => setTimeout(r, 25));
+
+  assert.strictEqual(els.get("ext-link").textContent, "Open link", "evil-youtube.com must not match YouTube label");
+
+  await onAirInterval();
+  assert.strictEqual(els.get("ext-link").textContent, "Open on YouTube", "music.youtube.com must match YouTube label");
+
+  await onAirInterval();
+  assert.strictEqual(els.get("time-total").textContent, "2:00", "standalone stage progress total must be 2:00");
+  assert.strictEqual(els.get("time-elapsed").textContent, "0:30", "standalone stage progress elapsed must be 0:30");
+  const extLink = els.get("ext-link");
+  assert.strictEqual(extLink.dataset.video, "dQw4w9WgXcQ");
+  for (const fn of extLink.listeners.click || []) {
+    fn({ currentTarget: extLink });
+  }
+  assert.ok(extLink.href.includes("&t=30s"), `expected &t=30s in ${extLink.href}`);
+}
+
+main().then(() => console.log("APP_STAGE_OK")).catch((e) => { console.error(e); process.exit(1); });
+"""
+        proc2 = subprocess.run(
+            [node, "-e", app_harness, str(RADIO_DIR / "site" / "app.js")],
+            check=True, capture_output=True, text=True, timeout=15,
+        )
+        self.assertIn("APP_STAGE_OK", proc2.stdout)
+
 
 @unittest.skipIf(TestClient is None, "aiohttp not installed")
 class BroadcastStationHttpTests(unittest.IsolatedAsyncioTestCase):
@@ -1068,6 +1766,105 @@ class BroadcastStationHttpTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(r_self.status, 200)
         self.assertEqual((await r_self.json())["ticket"], ticket)
+
+        # 8. Public HTTP /agent/request rejects asset_id (no SHA-256 vault existence oracle)
+        raw_asset = json.dumps({
+            "kind": "song_request",
+            "title": "Probe Vault",
+            "message": "Trying asset_id",
+            "asset_id": "a" * 64,
+        }).encode("utf-8")
+        r_asset = await self.pub_client.post(
+            "/agent/request",
+            headers={**host_hdr, **_sign_agent("agent-a", self.secret_a, ts2 + 1, raw_asset)},
+            data=raw_asset,
+        )
+        self.assertEqual(r_asset.status, 400)
+
+    async def test_media_chunked_range_streaming_truncation_abort_and_apple_token_hardening(self):
+        hdrs = {"Host": "radio.example.org"}
+        # 1. Large (> 256 KiB) asset streams BOTH 200 and 206 Range: bytes=0- in bounded <= 256 KiB slices
+        big_bytes = TINY_PNG + (b"\x00" * (600 * 1024))
+        big_file = self.root / "big.png"
+        big_file.write_bytes(big_bytes)
+        os.chmod(big_file, 0o600)
+        big_asset = self.hub.vault.register_existing("operator", {
+            "title": "Big Frame", "file_path": str(big_file), "channel": "main",
+        }, allow_any_path=True)
+        aid = big_asset["asset_id"]
+        self.hub.stage.cue("host-a", {
+            "channel": "main", "mode": "image_audio", "title": "Big Cue",
+            "visual_asset": aid, "duration": 120,
+        }, vault=self.hub.vault)
+
+        seen_spans: list[int] = []
+        orig_slice = self.hub.vault.verify_and_read_slice
+
+        def spy_slice(filename, expected_bytes, expected_hash, start, end):
+            seen_spans.append(end - start + 1)
+            return orig_slice(filename, expected_bytes, expected_hash, start, end)
+
+        with patch.object(self.hub.vault, "verify_and_read_slice", side_effect=spy_slice):
+            r_rng = await self.pub_client.get(f"/media/{aid}", headers={**hdrs, "Range": "bytes=0-"})
+            self.assertEqual(r_rng.status, 206)
+            self.assertEqual(r_rng.headers.get("Content-Range"), f"bytes 0-{len(big_bytes) - 1}/{len(big_bytes)}")
+            body_rng = await r_rng.read()
+            self.assertEqual(body_rng, big_bytes)
+        self.assertGreaterEqual(len(seen_spans), 3)
+        self.assertTrue(all(s <= radio_web.MEDIA_CHUNK_BYTES for s in seen_spans))
+
+        # 2. Mid-stream verification failure aborts transport instead of sending clean truncated EOF
+        call_n = 0
+
+        def fail_second_chunk(filename, expected_bytes, expected_hash, start, end):
+            nonlocal call_n
+            call_n += 1
+            if call_n == 2:
+                return None
+            return orig_slice(filename, expected_bytes, expected_hash, start, end)
+
+        with patch.object(self.hub.vault, "verify_and_read_slice", side_effect=fail_second_chunk):
+            r_trunc = await self.pub_client.get(f"/media/{aid}", headers=hdrs)
+            with self.assertRaises(ClientPayloadError):
+                await r_trunc.read()
+
+        # 3. Invalid/loose apple_token_file at boot suppresses CSP_WITH_APPLE AND capabilities.apple_music
+        bad_jwt = self.data_dir / "bad-apple.jwt"
+        bad_jwt.write_text("not-a-jwt", encoding="utf-8")
+        os.chmod(bad_jwt, 0o600)
+        bad_app = radio_web.build_app(
+            self.store, self.config, self.search, self.air,
+            allowed_origin=self.public_origin,
+            local_only=False,
+            hub=self.hub,
+            apple_token_file=bad_jwt,
+        )
+        bad_client = TestClient(TestServer(bad_app))
+        await bad_client.start_server()
+        try:
+            r_st = await bad_client.get("/station", headers=hdrs)
+            self.assertNotIn("js-cdn.music.apple.com", r_st.headers.get("Content-Security-Policy", ""))
+            self.assertFalse((await r_st.json())["capabilities"]["apple_music"])
+            self.assertEqual((await bad_client.get("/apple-token", headers=hdrs)).status, 404)
+        finally:
+            await bad_client.close()
+
+        # 4. Runtime permission loosening flips /station capabilities.apple_music to False
+        os.chmod(self.apple_jwt_file, 0o644)
+        try:
+            st_loose = await (await self.pub_client.get("/station", headers=hdrs)).json()
+            self.assertFalse(st_loose["capabilities"]["apple_music"])
+        finally:
+            os.chmod(self.apple_jwt_file, 0o600)
+
+        # 5. /apple-token enforces per-IP rate limiting (429 after 30 reqs/min)
+        got_429 = False
+        for _ in range(35):
+            r_t = await self.pub_client.get("/apple-token", headers=hdrs)
+            if r_t.status == 429:
+                got_429 = True
+                break
+        self.assertTrue(got_429, "/apple-token must enforce rate limiting")
 
 
 if __name__ == "__main__":

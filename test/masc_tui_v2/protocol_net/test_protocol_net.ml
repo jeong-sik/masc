@@ -6974,12 +6974,17 @@ let test_wave3_live_wire_codecs () =
       (Wire_work.decode_verification_specs
          (parse_json {|{ "data": { "verificationSpecs": { "generatedAt": "2026-11-23T08:00:00Z", "specsDir": "specs", "entries": [{ "name": "KeeperFSM.tla", "path": "specs/KeeperFSM.tla", "category": "keeper", "hasCleanCfg": true, "hasBuggyCfg": false, "mtime": "2026-11-23T07:00:00Z" }] } } }|}))
   in
-  Alcotest.(check int) "1 TLA spec" 1 (List.length vspecs.entries);
+  let external_entries =
+    match vspecs.external_specs, vspecs.rocq with
+    | External_specs { entries; _ }, None -> entries
+    | _ -> Alcotest.fail "legacy spec response must preserve external entries"
+  in
+  Alcotest.(check int) "1 TLA spec" 1 (List.length external_entries);
   Alcotest.(check (list (pair bool bool))) "TLA spec cfg coverage"
     [ (true, false) ]
     (List.map
        (fun (e : Wire_work.tla_spec_entry) -> (e.has_clean_cfg, e.has_buggy_cfg))
-       vspecs.entries);
+       external_entries);
   let vtlc =
     expect_ok "decode_verification_tlc_results"
       (Wire_work.decode_verification_tlc_results

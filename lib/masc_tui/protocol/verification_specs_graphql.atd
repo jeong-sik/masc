@@ -57,6 +57,17 @@ type verification_specs_snapshot = {
   ?rocq : rocq_snapshot option;
 }
 
+(* Decode a complete Rocq observation even if an external entry could
+   not be decoded. Both fields are mandatory on this recovery path. *)
+type rocq_observation = {
+  generated_at <json name="generatedAt"> : string;
+  rocq : rocq_snapshot;
+}
+
+type rocq_observation_root = {
+  verification_specs <json name="verificationSpecs"> : rocq_observation;
+}
+
 type query_root = {
   verification_specs <json name="verificationSpecs"> : verification_specs_snapshot;
 }

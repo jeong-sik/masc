@@ -7135,7 +7135,8 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
     }
   in
   let sample : Wire_work.verification_specs =
-    { updated_at = "2026-12-01T10:00:00Z"; entries = []; specs_dir = None;
+    { updated_at = "2026-12-01T10:00:00Z";
+      external_specs = External_specs { entries = []; specs_dir = None };
       rocq = Some (Wire_work.Rocq.Unavailable NO_REGISTRY) } in
   let m_vdive = { m_vdive with work =
       Work_store.apply_verification_specs ~observed_at:t0 sample m_vdive.work } in
@@ -7174,7 +7175,8 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
     (first < second && second < third);
   let module R = Wire_work.Rocq in
   let suite : R.suite =
-    { name = "demo"; namespace = "Demo"; proof = "Demo.v"; extraction = "demo_laws"; listed = 1 }
+    Rocq_registry.of_fields ~name:"demo" ~namespace:"Demo" ~proof:"proofs/demo/Demo.v"
+      ~extraction:"lib/demo/demo_laws" ~listed:1 |> Result.get_ok
   in
   let old = { sample with rocq = Some (R.Verified {
       verified_at = sample.updated_at; coqc = "Coq"; ocaml = "5.3";

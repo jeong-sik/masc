@@ -8,6 +8,20 @@ type suite = private
   ; listed : int
   }
 
+val of_fields :
+  name:string -> namespace:string -> proof:string -> extraction:string ->
+  listed:int -> (suite, unit) result
+(** Apply the same rules to GraphQL rows as to TSV. The proof directory
+    must name this suite and both paths must be canonical. *)
+
+val unique : suite list -> bool
+(** Suite names, namespaces and extraction basenames must be distinct. *)
+
+val descriptor : suite -> string Verification_report_laws.descriptor
+val count_limit : int
+val valid_closed : suite -> int -> bool
+(** Check the closure count against the suite and the GraphQL integer bound. *)
+
 val decode : string -> (suite list, unit) result
 (** Reject duplicate directories, namespaces or extraction modules and
     records that do not have six tab-separated fields. *)

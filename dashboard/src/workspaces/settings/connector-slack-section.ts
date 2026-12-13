@@ -133,6 +133,15 @@ export function isSlackDisabled(row: GateConnectorRow): boolean {
   return row.status === 'offline' && row.error.includes(SLACK_DISABLED_LEGACY_ERROR)
 }
 
+function isPartialEnvSharedToken(row: GateConnectorRow): boolean {
+  if (row.credential_source !== 'env' || isSlackDisabled(row) || row.gateway === null) {
+    return false
+  }
+  const hasApp = Boolean(row.gateway.app_token_present)
+  const hasBot = Boolean(row.gateway.bot_token_present)
+  return hasApp !== hasBot
+}
+
 function slackSharedCredentialBadgeOf(row: GateConnectorRow): {
   readonly label: string
   readonly tone: PillTone
@@ -141,7 +150,9 @@ function slackSharedCredentialBadgeOf(row: GateConnectorRow): {
     case 'file':
       return { label: '공용 토큰 설정됨 (파일)', tone: 'ok' }
     case 'env':
-      return { label: '공용 토큰 설정됨 (환경변수)', tone: 'info' }
+      return isPartialEnvSharedToken(row)
+        ? { label: '공용 토큰 일부 설정됨 (환경변수)', tone: 'warn' }
+        : { label: '공용 토큰 설정됨 (환경변수)', tone: 'info' }
     case 'none':
       return { label: '공용 토큰 미설정', tone: 'warn' }
     case undefined: {
@@ -155,7 +166,8 @@ function slackSharedCredentialBadgeOf(row: GateConnectorRow): {
 }
 
 function isSharedTokenConfigured(row: GateConnectorRow): boolean {
-  if (row.credential_source === 'file' || row.credential_source === 'env') return true
+  if (row.credential_source === 'file') return true
+  if (row.credential_source === 'env') return !isPartialEnvSharedToken(row)
   if (row.credential_source === 'none') return false
   return Boolean(row.gateway?.app_token_present && row.gateway?.bot_token_present)
 }
@@ -875,11 +887,11 @@ export function SlackConnectorSection({
     if (!canAdmin || sharedCredBusyRef.current) return
     const trimmedApp = sharedAppToken.trim()
     const trimmedBot = sharedBotToken.trim()
-    if (!trimmedApp.startsWith('xapp-') || hasWhitespace(trimmedApp)) {
+    if (!trimmedApp.startsWith('xapp-') || trimmedApp.length <= 'xapp-'.length || hasWhitespace(trimmedApp)) {
       setSharedCredFeedback({ kind: 'err', text: '앱 연결 토큰은 공백 없이 xapp- 로 시작해야 합니다.' })
       return
     }
-    if (!trimmedBot.startsWith('xoxb-') || hasWhitespace(trimmedBot)) {
+    if (!trimmedBot.startsWith('xoxb-') || trimmedBot.length <= 'xoxb-'.length || hasWhitespace(trimmedBot)) {
       setSharedCredFeedback({ kind: 'err', text: '봇 토큰은 공백 없이 xoxb- 로 시작해야 합니다.' })
       return
     }
@@ -973,7 +985,9 @@ export function SlackConnectorSection({
   if (row.credential_source === 'file') {
     sharedSourceDesc = '서버 전용 보호 파일(0600)에 저장된 공용 토큰을 사용 중입니다.'
   } else if (row.credential_source === 'env') {
-    sharedSourceDesc = '환경변수 공용 토큰을 사용 중입니다. 새 토큰을 등록하면 보호 파일(0600)이 우선 적용됩니다.'
+    sharedSourceDesc = isPartialEnvSharedToken(row)
+      ? '환경변수에 xapp- 또는 xoxb- 중 하나만 설정되어 있습니다. 두 토큰을 모두 등록하면 보호 파일(0600)이 우선 적용됩니다.'
+      : '환경변수 공용 토큰을 사용 중입니다. 새 토큰을 등록하면 보호 파일(0600)이 우선 적용됩니다.'
   } else if (sharedTokenConfigured) {
     sharedSourceDesc = '설정된 공용 Slack 봇 토큰을 사용 중입니다.'
   }

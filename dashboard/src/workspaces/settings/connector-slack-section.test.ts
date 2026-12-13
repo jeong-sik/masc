@@ -1433,7 +1433,30 @@ describe('SlackConnectorSection', () => {
     expect(conflictErr.textContent).toContain('token collides with dedicated keeper app')
     expect(onMutated).toHaveBeenCalledTimes(2)
 
-    // Env-backed hides delete button; non-admin sees provenance pill only
+    // Env-backed hides delete button; partial env surfaces warn pill and keeps form expanded
+    const partialEnvBase = sampleSlackRow({ credential_source: 'env' })
+    view.rerender(
+      html`
+        <${SlackConnectorSection}
+          row=${{
+            ...partialEnvBase,
+            gateway: { ...partialEnvBase.gateway!, app_token_present: false, bot_token_present: true },
+          }}
+          canAdmin=${true}
+          keeperNames=${['alpha']}
+          refreshNonce=${0}
+          onMutated=${onMutated}
+        />
+      `,
+    )
+    expect(view.getByTestId('slack-shared-credential-pill').textContent?.trim()).toBe(
+      '공용 토큰 일부 설정됨 (환경변수)',
+    )
+    expect(view.getByTestId('slack-shared-credential-pill').getAttribute('data-tone')).toBe('warn')
+    expect(view.getByTestId('slack-shared-cred-form')).toBeTruthy()
+    expect(view.queryByTestId('slack-shared-cred-delete-btn')).toBeNull()
+
+    // Full env-backed hides delete button; non-admin sees provenance pill only
     view.rerender(
       html`
         <${SlackConnectorSection}

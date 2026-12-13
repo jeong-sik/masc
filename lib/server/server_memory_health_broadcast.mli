@@ -3,13 +3,14 @@
     A write to a file the row reads arrives through
     {!Keeper_memory_health_input} or {!Keeper_memory_commit_notifications},
     named by its keepers directory. When the directory is this workspace's
-    config or runtime keepers directory, the Keeper's cached row
+    active memory or runtime keepers directory, the Keeper's cached row
     ({!Server_dashboard_http_keeper_memory_health.invalidate_after_write}) and
     then the workspace's cached fleet answer
     ({!Server_dashboard_http_keeper_memory_health.fleet_cache_key}) are emptied
     first, and then {!Workspace_dataset_event.Memory_health} is announced for
-    the Keeper. A write under any other directory announces nothing: no reader
-    of this workspace shows it.
+    the Keeper. A write to the original config directory continues to
+    invalidate the workspace inventory even when the fleet is served from
+    a different memory directory.
 
     Writers only empty caches and enqueue typed notices. A switch-owned
     worker coalesces repeated notices and performs SSE fanout, which may
@@ -19,8 +20,9 @@
 val install :
   sw:Eio.Switch.t -> mono_clock:_ Eio.Time.Mono.t ->
   config:Workspace.config -> unit
-(** Subscribe for [config]'s workspace until [sw] is released. The two
-    directories are resolved through symlinks once, here. One that does not
+(** Subscribe for [config]'s workspace until [sw] is released. The fallback
+    config and runtime roots are resolved through symlinks once, here.
+    An installed table supplies its own memory directory on each notice. One that does not
     exist yet is named under its deepest existing ancestor, resolved, which is
     where its first write puts it. A directory that cannot be resolved for any
     other reason raises. *)

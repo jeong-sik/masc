@@ -4,6 +4,7 @@ module Registry = Runtime_exact_output_registry
 type workspace_entry =
   { memory_dir : string
   ; writers : Librarian_writers.t
+  ; instance : string
   }
 
 let tables : workspace_entry By_workspace.t Atomic.t = Atomic.make By_workspace.empty
@@ -29,6 +30,7 @@ let rec canonicalize_path path =
 type binding =
   { keepers_dir : string
   ; table : Librarian_writers.t option
+  ; instance_id : string option
   }
 
 let lookup key =
@@ -38,12 +40,27 @@ let lookup key =
 
 module Binding = Keeper_memory_budget_laws.Binding
 
+let pair keepers_dir owner =
+  { keepers_dir
+  ; table = Option.map (fun entry -> entry.writers) owner
+  ; instance_id = Option.map (fun entry -> entry.instance) owner
+  }
+;;
+
 let binding ~base_path =
-  let keepers_dir, table =
-    Binding.pick (lookup (workspace_key ~base_path)) (fun () ->
+  let entry = By_workspace.find_opt (workspace_key ~base_path) (Atomic.get tables) in
+  let keepers_dir, owner =
+    Binding.pick (Option.map (fun row -> row.memory_dir, row) entry) (fun () ->
       canonicalize_path (Config_dir_resolver.keepers_dir_for_base_path ~base_path))
   in
-  { keepers_dir; table }
+  pair keepers_dir owner
+;;
+
+let watch_installed ~base_path =
+  let key = workspace_key ~base_path in
+  fun () ->
+    Option.map (fun entry -> pair entry.memory_dir (Some entry))
+      (By_workspace.find_opt key (Atomic.get tables))
 ;;
 
 let current ~base_path held =
@@ -107,8 +124,9 @@ let start ~sw ~ask ~ask_room ~start_turn_log ~(config : Workspace.config) =
     (Some
        (fun ~keeper_id promotions ->
           World_memory.promote_from_librarian ~base_path ~keeper_id promotions));
+  let instance = Random_id.uuid_v7 () in
   Stdlib.Mutex.protect lifecycle_mutex (fun () ->
-    update (By_workspace.add key { memory_dir; writers = table });
+    update (By_workspace.add key { memory_dir; writers = table; instance });
     Keeper_compaction.set_on_epoch_committed
       (Some
          (fun ~keepers_dir ~keeper_id (anchor : Keeper_compaction.compaction_anchor) ->

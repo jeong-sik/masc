@@ -39,6 +39,7 @@ val find : base_path:string -> Librarian_writers.t option
 type binding = private
   { keepers_dir : string
   ; table : Librarian_writers.t option
+  ; instance_id : string option  (** Distinguish cached reports across starts at the same path. *)
   }
 
 val binding : base_path:string -> binding
@@ -46,6 +47,11 @@ val binding : base_path:string -> binding
     these for the whole operation, including any derived receipt.
     [None] leaves standalone reads and source writes at the configured
     directory. It cannot grant an ordinary write. *)
+
+val watch_installed : base_path:string -> unit -> binding option
+(** Prepare a lookup at subscription time. The thunk takes one registry
+    sample without resolving paths or touching the filesystem, even when
+    there is no installed table. *)
 
 val current : base_path:string -> binding -> bool
 (** Sample both parts again after a potentially suspending read. This

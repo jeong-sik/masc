@@ -37,15 +37,16 @@ let install ~sw ~mono_clock ~(config : Workspace.config) =
   (* The row goes first: the fleet answer is computed from the rows, and a
      writer may run on another domain than the publisher, so a reader the
      announcement wakes must already find both empty. *)
+  let invalidate =
+    Server_dashboard_http_keeper_memory_health.watch_fleet
+      ~base_path ~config_keepers_dir ~runtime_keepers_dir
+  in
   let written ~keepers_dir ~keeper_id =
-    if String.equal keepers_dir config_keepers_dir
-       || String.equal keepers_dir runtime_keepers_dir
-    then (
-      Server_dashboard_http_keeper_memory_health.invalidate_after_write ~keepers_dir ~keeper_id;
-      Dashboard_cache.invalidate
-        (Server_dashboard_http_keeper_memory_health.fleet_cache_key ~base_path);
-      world_changed ();
-      enqueue (Workspace_dataset_event.Memory_health { keeper = keeper_id }))
+    let feeds_fleet = invalidate ~keepers_dir ~keeper_id in
+    (* The workspace inventory also follows configuration and removals
+       at the original root while a different memory table is active. *)
+    if feeds_fleet || String.equal keepers_dir config_keepers_dir then world_changed ();
+    if feeds_fleet then enqueue (Workspace_dataset_event.Memory_health { keeper = keeper_id })
   in
   let unsubscribe_inputs =
     Keeper_memory_health_input.subscribe

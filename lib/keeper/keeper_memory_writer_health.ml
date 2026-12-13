@@ -488,7 +488,7 @@ let held_by_keeper ~config writers =
 (* The rows of the table sorted by Keeper name, each with its level, its
    JSON and its typed row, or [None] when this process runs no table. *)
 let read_rows ~config =
-  let { Keeper_memory_writers.keepers_dir; table } =
+  let { Keeper_memory_writers.keepers_dir; table; _ } =
     Keeper_memory_writers.binding ~base_path:config.Workspace.base_path
   in
   Option.map
@@ -542,7 +542,7 @@ let section ~visible ~config =
       }
 ;;
 
-let keeper_rows_for_binding ~config { Keeper_memory_writers.keepers_dir; table } =
+let keeper_rows_for_binding ~config { Keeper_memory_writers.keepers_dir; table; _ } =
   match table with
   | None -> fun (_ : string) -> `Assoc [ "kind", `String "none_in_process" ]
   | Some writers ->

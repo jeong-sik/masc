@@ -1147,6 +1147,9 @@ let test_adopt_after_an_unreadable_tail () =
   check bool "the adopted generation has no verified prefix" true (receipt owner).lower_bound;
   check bool "keep the damaged prefix for recovery" true (history.unreadable > 0);
   check int "reused numbering is not damage" 1 (receipt owner).unreadable;
+  let left, journal = Result.get_ok (Masc.Librarian_archive.read_with_journal (log_path place) ~current:[]) in
+  check int "historical search reports the same damage" (receipt owner).unreadable left.unreadable;
+  check bool "search does not certify the lost prefix" false journal.continuous;
   let no_turn_log = started_place () in
   let (_ : Store.t) = booted no_turn_log in
   append_raw (log_path no_turn_log) "not json\n";

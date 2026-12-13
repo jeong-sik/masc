@@ -97,6 +97,22 @@ let test_bad_unselected_row () =
     | Ok _ -> fail "capture failed to validate a broken row")
 ;;
 
+let test_projection_failure_location () =
+  let overflow =
+    {|{"id":"b","role":"assistant","ts":2.0,"content":"next","source":1e999}|}
+  in
+  List.iter
+    (fun line ->
+       with_transcript (first ^ "\n\n" ^ line ^ "\n") (fun ~base_dir ~path ->
+         let keep _ = true in
+         match Store.load_captured_result ~select:keep ~base_dir ~keeper_name with
+         | Error { location; cause = Store.Invalid_row_contract _ } ->
+           check string "projection failure names its physical row" (path ^ ":3") location
+         | Error error -> fail (Store.strict_decode_error_to_string error)
+         | Ok _ -> fail "capture accepted a row it could not project"))
+    [ "\012" ^ second ^ "\012"; overflow ]
+;;
+
 let test_restored_projection () =
   let restore raw projected =
     Store.captured_row_of_json
@@ -132,6 +148,7 @@ let () =
         ; test_case "an invalid slice is local to its physical row" `Quick test_invalid_slice
         ; test_case "selected rows retain exact source bytes" `Quick test_filtered_capture
         ; test_case "capture validates before selection" `Quick test_bad_unselected_row
+        ; test_case "projection errors retain the physical line" `Quick test_projection_failure_location
         ; test_case "restoration checks identity and unique fields" `Quick test_restored_projection
         ] ) ]
 ;;

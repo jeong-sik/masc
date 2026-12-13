@@ -381,7 +381,14 @@ let parse_transcript_captures_result ~select ~path ~redaction rows =
     else if not (select message) then Ok acc
     else (
       let raw_line = String.sub rows start (stop - start) in
-      let projected_line = projected_row_line raw_line message in
+      let open Result.Syntax in
+      let* projected_line =
+        (* Re-reading the untrimmed source or encoding a preserved field
+           can fail even after the typed message decoded successfully. *)
+        try Ok (projected_row_line raw_line message) with
+        | Yojson.Json_error _ ->
+          Error (Invalid_row_contract "captured chat row cannot be projected as JSON")
+      in
       let row = { raw_line; projected_line; captured_message = message } in
       match captured_row_of_json (captured_row_to_json row) with
       | Ok restored when restored.captured_message = message -> Ok (row :: acc)

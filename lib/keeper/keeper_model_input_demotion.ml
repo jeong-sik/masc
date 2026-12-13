@@ -523,8 +523,40 @@ let shrinks_on_the_wire ~before ~after =
   | Some (_ : int), None | None, (Some _ | None) -> false
 ;;
 
-let plan ?(completed_arguments = Occurrences.empty) ?(min_result_bytes = 0)
-    ~measure_message_bytes ~measure_wire_bytes ~sent_from ~demote_before messages =
+type lane =
+  | Provider of (Agent_core.Types.message -> int option)
+  | Official_start
+
+(* The official context encodes an input as the JSON stored by the binding.
+   A valid UTF-8 input up to [preview_max] keeps its byte length when the
+   preview sanitizes control characters. Quoting that preview alone costs
+   more than the raw input. Skip a message only if the argument group cannot
+   shrink and no result can contribute savings to the same message. *)
+let arguments_fit_previews arguments message_index blocks =
+  let rec loop index found = function
+    | [] -> found
+    | Agent_core.Types.ToolResult _ :: _ -> false
+    | (ToolUse _ as block) :: rest ->
+      (match Occurrences.find_opt (message_index, index) arguments with
+       | Some (original, bytes) when original == block ->
+         String.length bytes <= Tool_blob_store.preview_max
+         && String.is_valid_utf_8 bytes
+         && loop (index + 1) true rest
+       | Some _ | None -> loop (index + 1) found rest)
+    | (Text _ | Thinking _ | ReasoningDetails _ | RedactedThinking _
+      | ToolReference _ | Image _ | Document _ | Audio _) :: rest ->
+      loop (index + 1) found rest
+  in
+  loop 0 false blocks
+;;
+
+let plan_with lane ?(completed_arguments = Occurrences.empty) ?(min_result_bytes = 0)
+    ~measure_message_bytes ~sent_from ~demote_before messages =
+  let measure_wire_bytes =
+    match lane with
+    | Provider measure -> measure
+    | Official_start -> fun message -> Some (measure_message_bytes message)
+  in
   let labelled, _atom_count = Runtime_model_input_tail_window.annotate messages in
   if demote_before <= sent_from && Occurrences.is_empty completed_arguments
   then { messages; pending = [] }
@@ -541,8 +573,17 @@ let plan ?(completed_arguments = Occurrences.empty) ?(min_result_bytes = 0)
                index < sent_from, sent_from <= index && index < demote_before
            in
            if unsent || (not aged && Occurrences.is_empty completed_arguments) then message
-           else
-           (
+           else if
+             match lane with
+             | Provider _ -> false
+             | Official_start ->
+               arguments_fit_previews completed_arguments message_index message.content
+           then (
+             (* Measure the retained input once. This still validates unrelated
+                JSON fields and warms the capacity cut's measurement cache. *)
+             ignore (measure_message_bytes message : int);
+             message)
+           else (
              (* Per-message staging: the candidate and the entries it would add
                 are decided together, so a candidate that is rejected leaves no
                 pending entry behind. *)
@@ -633,6 +674,18 @@ let plan ?(completed_arguments = Occurrences.empty) ?(min_result_bytes = 0)
     if !changed
     then { messages = rewritten; pending = List.rev !pending }
     else { messages; pending = [] })
+;;
+
+let plan ?completed_arguments ?min_result_bytes ~measure_message_bytes ~measure_wire_bytes
+    ~sent_from ~demote_before messages =
+  plan_with (Provider measure_wire_bytes) ?completed_arguments ?min_result_bytes
+    ~measure_message_bytes ~sent_from ~demote_before messages
+;;
+
+let plan_official_start ?completed_arguments ~min_result_bytes ~measure_message_bytes
+    ~demote_before messages =
+  plan_with Official_start ?completed_arguments ~min_result_bytes
+    ~measure_message_bytes ~sent_from:0 ~demote_before messages
 ;;
 
 (* Positions keep memo lookup independent of body size and of how often a

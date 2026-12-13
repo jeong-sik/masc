@@ -209,6 +209,19 @@ val plan
     comparison and two-phase materialization apply. Omitting the frozen set
     preserves all arguments. *)
 
+val plan_official_start
+  :  ?completed_arguments:completed_arguments
+  -> min_result_bytes:int
+  -> measure_message_bytes:(Agent_core.Types.message -> int)
+  -> demote_before:int
+  -> Agent_core.Types.message list
+  -> plan_result
+(** {!plan} before an official client's capacity cut. Use the memoized
+    [Keeper_official_client_context_codec.encoded_length Canonical_source]
+    for [measure_message_bytes]. Only this encoding lets the planner rule
+    out groups of arguments fully covered by their reference previews.
+    Other encoders must use {!plan}. *)
+
 type materialize_outcome =
   { messages : Agent_core.Types.message list
   ; reverted : int

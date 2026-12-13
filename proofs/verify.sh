@@ -83,18 +83,21 @@ else
 fi
 
 REPORT="$ROOT/proofs/verification_report.py"
-if [[ "$JSON" == 1 && -z "${MASC_ROCQ_SNAPSHOT_SHA256:-}" ]]; then
+if [[ "$JSON" == 1 ]]; then
   # Run the complete verifier from the same snapshot as the proof inputs.
   # A concurrent edit to this script must not affect a later shell read.
   exec python3 -B "$REPORT" run "${SUITES[@]}"
 fi
 
-WORK="$(mktemp -d)"
-trap 'rm -rf "$WORK"' EXIT
-
-if [[ "$JSON" == 1 ]]; then
-  exec 3>&1 1>&2
-  python3 -B "$REPORT" check "$ROOT" "$MASC_ROCQ_SNAPSHOT_SHA256" "${SUITES[@]}"
+if [[ $# == 0 && "$ROOT" == "${MASC_ROCQ_CAPTURE_ROOT:-}" ]]; then
+  # The parent owns this private copy, reads the staged artifacts and
+  # removes the entire copy after reporting. No report comes from stdout.
+  WORK="$ROOT/.rocq-stage"
+  mkdir "$WORK"
+  exec 1>&2
+else
+  WORK="$(mktemp -d)"
+  trap 'rm -rf "$WORK"' EXIT
 fi
 
 coqc --version > "$WORK/coqc.version"
@@ -183,7 +186,3 @@ verify_suite() {
 for spec in "${SUITES[@]}"; do
   verify_suite "$spec"
 done
-
-if [[ "$JSON" == 1 ]]; then
-  python3 -B "$REPORT" report "$WORK" "$MASC_ROCQ_SNAPSHOT_SHA256" "${SUITES[@]}" >&3
-fi

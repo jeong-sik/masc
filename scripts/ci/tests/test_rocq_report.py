@@ -137,7 +137,8 @@ class VerificationReportTest(unittest.TestCase):
             self.assertEqual(result.stdout, b"")
 
     def test_an_old_verifier_cannot_emit_an_empty_or_unrelated_receipt(self):
-        for script in ("exit 0", "echo ok", "echo '{}'"):
+        for script in ("exit 0", "echo ok", "echo '{}'",
+                       """echo '{"schema":"masc.rocq.verification.v1","suites":[null]}'"""):
             (self.root / "proofs/verify.sh").write_text(script + "\n")
             with self.assertRaises(ValueError):
                 reports.run(self.root, self.suites)
@@ -160,19 +161,31 @@ class VerificationReportTest(unittest.TestCase):
         (directory / "Extract.v").write_text(
             "From Coq Require Import ExtrOcamlBasic.\nFrom Sample Require Import Sample.\n"
             'Extraction "sample_laws.ml" accept.\n')
-        def verify(*args):
+
+        def verify(*args, success=True):
             result = subprocess.run(
                 ["bash", self.root / "proofs/verify.sh", *args],
                 env=dict(os.environ, MASC_ROCQ_DIRECT="1", SOURCE="/unexpected"),
                 capture_output=True, text=True,
             )
-            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.returncode == 0, success, result.stderr)
             return result.stdout
+
         verify("--bless")
         self.assertIn("OK: proofs/sample", verify())
         receipt = json.loads(verify("--json"))
         self.assertEqual(receipt["inputs_sha256"], reports.fingerprint(self.root, self.suites))
         self.assertEqual(receipt["suites"][0]["closed"], 2)
+        target = self.root / "lib/demo/sample_laws.ml"
+        good = target.read_bytes()
+        target.write_bytes(good + b"x")
+        verify(success=False)
+        self.assertEqual(verify("--json", success=False), "")
+        verify("--bless")
+        self.assertEqual(target.read_bytes(), good)
+        (directory / "Sample.v").write_text("Theorem impossible : False. Proof. reflexivity. Qed.\n")
+        verify("--bless", success=False)
+        self.assertEqual(target.read_bytes(), good)
 
     def test_cannot_publish_while_overwriting_extractions(self):
         result = subprocess.run(

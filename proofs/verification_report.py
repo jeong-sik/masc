@@ -94,50 +94,37 @@ def report(source, work, suites, original, *, coqc, ocaml, now):
 
 def version(path, *command):
     initial = path.read_text()
-    if initial != subprocess.check_output(command, text=True):
+    if not initial.strip() or initial != subprocess.check_output(command, text=True):
         raise ValueError(f"tool version changed during verification: {command[0]}")
     return initial.splitlines()[0]
 
 
 def run(root, suites):
     with TemporaryDirectory() as tmp:
-        source = Path(tmp) / "source"
+        source = Path(tmp).resolve() / "source"
         original = fingerprint(root, suites, source)
         check(source, suites, original)
         child = subprocess.run(
-            ["bash", source / "proofs/verify.sh", "--json"],
-            env=dict(os.environ, MASC_ROCQ_SNAPSHOT_SHA256=original),
+            ["bash", source / "proofs/verify.sh"],
+            env=dict(os.environ, MASC_ROCQ_DIRECT="1", MASC_ROCQ_CAPTURE_ROOT=str(source)),
             stdout=subprocess.PIPE, check=True,
         )
-        # A different revision of the verifier may have been copied
-        # during a checkout. Require exactly one matching receipt.
-        result = json.loads(child.stdout)
-        if (not isinstance(result, dict)
-                or result.get("schema") != "masc.rocq.verification.v1"
-                or result.get("inputs_sha256") != original
-                or len(result.get("suites", [])) != len(suites)):
-            raise ValueError("expected a verification receipt for this snapshot")
-        check(source, suites, original)
-        return result
+        # Use the original verifier to read the actual proof artifacts.
+        # An old script copied during a checkout cannot publish its own verdict.
+        work = source / ".rocq-stage"
+        if child.stdout or not work.is_dir():
+            raise ValueError("expected staged proof artifacts")
+        coqc = version(work / "coqc.version", "coqc", "--version")
+        ocaml = version(work / "ocaml.version", "ocamlopt", "-version")
+        return report(source, work, suites, original, coqc=coqc, ocaml=ocaml, now=int(time.time()))
 
 
 def main():
     root = Path(__file__).resolve().parents[1]
-    operation, *arguments = sys.argv[1:]
-    if operation == "run":
-        print(json.dumps(run(root, arguments), separators=(",", ":")))
-        return
-    directory, *args = arguments
-    work = Path(directory)
-    if operation == "check":
-        check(work, args[1:], args[0])
-    elif operation == "report":
-        coqc = version(work / "coqc.version", "coqc", "--version")
-        ocaml = version(work / "ocaml.version", "ocamlopt", "-version")
-        print(json.dumps(report(root, work, args[1:], args[0], coqc=coqc,
-                                ocaml=ocaml, now=int(time.time())), separators=(",", ":")))
-    else:
-        sys.exit("verification_report: expected run, check or report")
+    operation, *suites = sys.argv[1:]
+    if operation != "run":
+        sys.exit("verification_report: expected run")
+    print(json.dumps(run(root, suites), separators=(",", ":")))
 
 
 if __name__ == "__main__":

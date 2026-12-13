@@ -179,6 +179,7 @@ CREATE TABLE IF NOT EXISTS interludes (
     segment_id TEXT PRIMARY KEY REFERENCES segments(id),
     music_at REAL NOT NULL
 );
+CREATE INDEX IF NOT EXISTS idx_interlude_airtime ON interludes(music_at DESC, segment_id);
 
 CREATE TABLE IF NOT EXISTS panel_asks (
     id TEXT PRIMARY KEY,
@@ -1232,20 +1233,31 @@ class RadioStore:
         cid = slug(channel, "channel")
         lim = max(1, min(int(limit), 100))
         ts = time.time() if now is None else now
+        # Bound both indexed streams before combining them. Programme history
+        # can outlive the audio by years and is read on every host handoff.
         rows = self.db.execute(
             """
-            SELECT s.*, i.music_at, COALESCE(i.music_at, s.started_at) AS song_start
-              FROM segments s LEFT JOIN interludes i ON i.segment_id=s.id
-             WHERE s.channel=? AND s.started_at IS NOT NULL
-               AND (s.kind=? OR (i.music_at <= ? AND i.music_at < s.ends_at))
-               AND (? IS NULL OR COALESCE(i.music_at, s.started_at) < ?)
-             ORDER BY song_start DESC, s.track_id, s.rowid LIMIT ?
+            WITH tracks AS (
+                SELECT *, NULL AS music_at, started_at AS song_start, rowid AS insertion
+                FROM segments WHERE channel = ?1 AND kind = ?2 AND started_at < ?3
+                ORDER BY started_at DESC, track_id, rowid LIMIT ?4
+            ), originals AS (
+                SELECT s.*, i.music_at, i.music_at AS song_start, s.rowid AS insertion
+                FROM interludes AS i CROSS JOIN segments AS s ON s.id = i.segment_id
+                WHERE i.music_at <= ?5 AND i.music_at < ?3 AND i.music_at < s.ends_at
+                  AND s.channel = ?1 AND s.started_at IS NOT NULL
+                ORDER BY i.music_at DESC, s.track_id, s.rowid LIMIT ?4
+            )
+            SELECT * FROM tracks UNION ALL SELECT * FROM originals
+            ORDER BY song_start DESC, track_id, insertion LIMIT ?4
             """,
-            (cid, SegmentKind.TRACK.value, ts, before, before, lim),
+            (cid, SegmentKind.TRACK.value, before if before is not None else float("inf"), lim, ts),
         ).fetchall()
         songs = []
         for row in rows:
             item = self._row_to_segment(row)
+            for field in ("music_at", "song_start", "insertion"):
+                item.pop(field)
             if row["music_at"] is not None:
                 item["started_at"] = row["music_at"]
                 item["duration"] = row["ends_at"] - row["music_at"]
@@ -2242,8 +2254,27 @@ class RadioStore:
             """,
             (cid, SegmentKind.VOICE.value, SegmentStatus.FINISHED.value, SegmentStatus.PLAYING.value, before_ts),
         ).fetchone()
-        songs = self.playlist(cid, limit=1, before=before_ts, now=before_ts)
-        track_row = songs[0] if songs else None
+        # A handover uses the last completed or still playing song. For
+        # simultaneous starts keep the historical handover order, which
+        # differs from the playlist's insertion order.
+        track_row = self.db.execute(
+            """
+            WITH tracks AS (
+                SELECT title, started_at AS aired, status, created_at, id FROM segments
+                WHERE channel = ?1 AND kind = ?2 AND status IN (?3, ?4) AND started_at < ?5
+                ORDER BY started_at DESC, status, created_at, id LIMIT 1
+            ), originals AS (
+                SELECT s.title, i.music_at AS aired, s.status, s.created_at, s.id
+                FROM interludes AS i CROSS JOIN segments AS s ON s.id=i.segment_id
+                WHERE s.channel=?1 AND s.status IN (?3, ?4) AND i.music_at < ?5
+                  AND s.started_at IS NOT NULL AND i.music_at < s.ends_at
+                ORDER BY i.music_at DESC, s.status, s.created_at, s.id LIMIT 1
+            )
+            SELECT * FROM tracks UNION ALL SELECT * FROM originals
+            ORDER BY aired DESC, status, created_at, id LIMIT 1
+            """,
+            (cid, SegmentKind.TRACK.value, SegmentStatus.FINISHED.value, SegmentStatus.PLAYING.value, before_ts),
+        ).fetchone()
         if voice_row is None and track_row is None:
             return None
         return {

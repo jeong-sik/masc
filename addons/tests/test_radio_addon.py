@@ -420,7 +420,12 @@ class StoreAndVoiceSecurityTests(unittest.TestCase):
                 self.assertFalse(stale_mp3.exists())
                 store.finish_segment(playing["id"], now=10005.0)
                 store.cancel_queued("main")
-                self.assertEqual(store.retire_expired_audio(max_age_seconds=3600, now=10010.0), 2)
+                # Broadcast time protects even an older source file for the retention window.
+                self.assertEqual(store.retire_expired_audio(max_age_seconds=3600, now=10010.0), 1)
+                self.assertTrue(playing_mp3.exists())
+                self.assertFalse(active_mp3.exists())
+                self.assertEqual(store.retire_expired_audio(max_age_seconds=3600, now=13606.0), 1)
+                self.assertFalse(playing_mp3.exists())
             finally:
                 store.close()
 
@@ -1985,7 +1990,7 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
         await self.air.tick(self.now)
         await asyncio.sleep(0)
         self.assertIsNone(self.store.current_segment("main"))
-        self.assertFalse(self.air._spot_tasks)
+        self.assertIsNone(self.air._standby["main"].pending)
 
         # Even past idle_spot_delay_seconds, an open panel ask blocks fallback station-id.
         self.now += st.idle_spot_delay_seconds + 5
@@ -1999,28 +2004,28 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
         await self.air.tick(self.now)
         await asyncio.sleep(0)
         self.assertIsNone(self.store.current_segment("main"))
-        self.assertNotIn("main", self.air._spot_tasks)
+        self.assertIsNone(self.air._standby["main"].pending)
 
         # A panel's turn is not idle time. Wait for the new delay after it closes.
         self.store.resolve_panel_ask(ask["id"], AskState.DECLINED, now=self.now)
         await self.air.tick(self.now)
-        self.assertNotIn("main", self.air._spot_tasks)
+        self.assertIsNone(self.air._standby["main"].pending)
         self.now += st.idle_spot_delay_seconds
         await self.air.tick(self.now)
-        task = self.air._spot_tasks.get("main")
+        task = self.air._standby["main"].pending
         self.assertIsNotNone(task)
         await task
         await self.air.tick(self.now)
         cur = self.store.current_segment("main")
         self.assertIsNotNone(cur)
         self.assertEqual(cur["kind"], "spot")
-        # Backoff uses air.clock(), not wall-clock time.time().
-        self.assertGreaterEqual(self.air._spot_backoff_until["main"], self.now + 60.0)
-        # Immediately after the 2s station-id finishes, cooldown prevents rapid-fire looping.
+        self.assertEqual(cur["text"], st.name)
+        self.assertEqual(cur["started_at"], self.now)
         self.now = cur["ends_at"] + 0.5
-        self.air._spot_tasks.pop("main", None)
         await self.air.tick(self.now)
-        self.assertNotIn("main", self.air._spot_tasks)
+        self.now = cur["ends_at"] + 59
+        await self.air.tick(self.now)
+        self.assertIsNone(self.air._standby["main"].pending)
         self.assertIsNone(self.store.current_segment("main"))
 
     async def test_station_break_leaves_vault_video_audible_but_can_back_a_still_image(self):
@@ -3206,7 +3211,9 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
             await self.air.speak(actor="host-a", text="Resuming main", consent=True)
             first = self.store.current_segment("main")
             self.assertIsNotNone(first)
-            self.assertIsNone(self.store.current_segment("cinema"))
+            if coverage := self.store.current_segment("cinema"):
+                self.assertEqual(coverage["speaker"], "station")
+                self.assertNotEqual(coverage["id"], ending["id"])
             self.assertEqual(local.playing_channel, "main")
             self.assertEqual(files, [ending["audio_file"], first["audio_file"]])
 

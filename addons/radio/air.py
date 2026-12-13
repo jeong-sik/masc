@@ -40,7 +40,6 @@ from models import (
     ShiftStatus,
     SignalKind,
     StandbyState,
-    Spot,
     StationConfig,
     TrackSource,
     binding_id,
@@ -1330,7 +1329,7 @@ class AirEngine:
 
         key = self._programme_key(ch, now)
         if key != self._programme_keys.get(ch.id) or key is None:
-            for state in (self._idle_since, self._last_idle_key, self._last_break_key):
+            for state in (self._idle_since, self._last_idle_key, self._last_break_key, self._spot_streak):
                 state.pop(ch.id, None)
             self._programme_keys.pop(ch.id, None)
             if key is not None:
@@ -1585,9 +1584,17 @@ class AirEngine:
         stopped = self.store.stopped_at(ch.id) if cur is None else None
         stop_grace = stopped is not None and now < stopped + st.idle_spot_delay_seconds
         started_fill = False
-        if self.breaks and not has_queued and cur is None and not stop_grace:
+        if self.uses_station_breaks and not has_queued and cur is None and not stop_grace:
             cur = self._start_station_break(ch, st, now, key, slot_end)
             if cur:
+                buffer.clear()
+            elif not has_open_panel:
+                idle_start = self._idle_since.setdefault(ch.id, now)
+                if now - idle_start >= st.idle_spot_delay_seconds:
+                    cur = buffer.station_id(st, now, until=slot_end if ch.shows else None,
+                                            programme_key=key, panel_blocks=self._panel_blocks_programming)
+            if cur:
+                self._idle_since.pop(ch.id, None)
                 started_fill = True
                 self.notify_change(ch.id, "segment_start")
                 if ch.id == self.local_channel:
@@ -1608,7 +1615,7 @@ class AirEngine:
                 if fill_due:
                     cur = buffer.take(
                         st, now, automatic=automatic, until=slot_end if ch.shows else None,
-                        panel_blocks=self._panel_blocks_programming, remaining=remaining,
+                        panel_blocks=self._panel_blocks_programming, remaining=remaining, programme_key=key,
                     )
                     if cur:
                         started_fill = True

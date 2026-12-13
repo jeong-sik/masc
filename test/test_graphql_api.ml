@@ -161,7 +161,6 @@ let test_rocq_projection () =
   Unix.mkdir root 0o700;
   let fixture_path = Filename.concat root in
   with_env "MASC_LAUNCH_SOURCE_ROOT" root @@ fun () ->
-  with_env "MASC_ROCQ_REPORT" (fixture_path "result.json") @@ fun () ->
   let open Yojson.Safe.Util in
   let loads = ref 0 in
   Graphql_api.For_testing.with_memo_load_observer
@@ -193,7 +192,9 @@ let test_rocq_projection () =
     (pending |> member "status" |> to_string);
   Alcotest.(check bool) "no closed proof claim" true
     (pending |> member "suites" |> index 0 |> member "closed" = `Null);
-  Fs_compat.save_file (fixture_path "result.json") "{}";
+  Unix.mkdir (fixture_path "artifacts") 0o700;
+  Unix.mkdir (fixture_path "artifacts/rocq") 0o700;
+  Fs_compat.save_file (fixture_path "artifacts/rocq/verified.json") "{}";
   let stale = read () in
   Alcotest.(check string) "invalid result" "STALE" (stale |> member "status" |> to_string);
   Alcotest.(check string) "typed reason" "INVALID_REPORT" (stale |> member "problem" |> to_string);

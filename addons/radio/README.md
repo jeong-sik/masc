@@ -36,6 +36,11 @@ participating Keepers through Patchbay cables.
   - **Local Audio (`--music-dir`)**: Streamed to web listeners via active-playing RFC 7233 range-capable `GET /track/{track_id}` routed through the Web Audio live VU meter, plus local `afplay` on host speakers.
   - **Generated / Uploaded Vault Audio (`vault:<sha256>`)**: Auto-generated FFmpeg/external music and registered vault audio are mirrored into the track catalog, playable via `radio_play` / `radio_speak`, streamed via `GET /media/{asset_id}`, and metered on the live VU display.
   Calling `radio_search(query=..., source="all")` interleaves live results round-robin across available sources while keeping queues, requests, reactions, and `recently_played` deduplication per-channel.
+  For an artist and full title, mixed searches surface matching station audio
+  and artist Topic uploads before other services within each recent-play group.
+  These are suggestions. Confirm the uploader and version before selection.
+  Explicit provider searches, track IDs, requests and scheduled recordings
+  keep their selected source.
   After **Tune In**, the receiver waits for the selected Spotify or SoundCloud
   player to become ready, then seeks to the current broadcast position. MusicKit
   reuses a listener's existing grant when the station has configured Apple Music.

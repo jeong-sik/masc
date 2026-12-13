@@ -818,7 +818,9 @@ class TrackSearcher:
         seen_ids: set[str] = set()
         src_filter = None if source in ("all", "catalog") else source
         unplayed_by_src: dict[str, int] = {}
-        for tr in self.store.list_tracks(query=q, source=src_filter, limit=min(lim * 2, 40)):
+        # Keep a small mixed-source candidate pool even when the host asks for a single suggestion.
+        catalog_limit = 40 if source == "all" else min(lim * 2, 40)
+        for tr in self.store.list_tracks(query=q, source=src_filter, limit=catalog_limit):
             if tr["id"] not in seen_ids:
                 seen_ids.add(tr["id"])
                 results.append(dict(tr))
@@ -907,11 +909,25 @@ class TrackSearcher:
         if source == "all":
             preferred_order = ("spotify", "apple_music", "youtube", "soundcloud", "vault", "local")
 
+            def _suggestion_rank(item: dict) -> int:
+                # Rank suggestions before selection. Matching labels never authorize a playout swap.
+                artist = item["artist"]
+                if not norm_q or norm_q != normalize_text(f"{artist} {item['title']}"):
+                    return 3
+                if item["source"] in (TrackSource.LOCAL, TrackSource.VAULT):
+                    return 0
+                if item["source"] == TrackSource.YOUTUBE and (
+                    (item.get("channel") or "").casefold() == f"{artist} - Topic".casefold()
+                ):
+                    return 1
+                return 2
+
             def _interleave(items: list[dict]) -> list[dict]:
                 buckets: dict[str, list[dict]] = {}
-                for it in items:
+                for it in sorted(items, key=_suggestion_rank):
                     buckets.setdefault(it["source"], []).append(it)
                 keys = [k for k in preferred_order if k in buckets] + [k for k in buckets if k not in preferred_order]
+                keys.sort(key=lambda key: _suggestion_rank(buckets[key][0]))
                 merged: list[dict] = []
                 if not keys:
                     return merged

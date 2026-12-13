@@ -714,6 +714,30 @@ class BroadcastStationCoreTests(unittest.IsolatedAsyncioTestCase):
         raw_status = self.hub.db.execute("SELECT status FROM human_requests WHERE ticket=?", (exp_ticket,)).fetchone()[0]
         self.assertEqual(raw_status, "pending")
 
+    async def test_mixed_search_surfaces_the_requested_version_before_asking_for_player_access(self):
+        offline = TrackSearcher(self.store, allow_youtube=False, allow_live_network=False)
+        query = "North Quartet - Last Train"
+
+        def register(source, track_id, *, title="Last Train", channel=""):
+            return self.store.upsert_track(
+                track_id=track_id, source=source, artist="North Quartet", title=title,
+                seconds=184, channel=channel,
+            )["id"]
+
+        topic = register(TrackSource.YOUTUBE, "ytRecord001", channel="North Quartet - Topic")
+        spotify = register(TrackSource.SPOTIFY, "spotify:track:" + "A" * 22)
+        apple = register(TrackSource.APPLE_MUSIC, "apple:123456789")
+        register(TrackSource.YOUTUBE, "ytTribut001", channel="Tribute - Topic")
+        register(TrackSource.VAULT, "vault:" + "e" * 64, title="Last Train (Live)")
+        self.assertEqual((await offline.search(query, limit=1))[0]["id"], topic)
+        direct = register(TrackSource.VAULT, "vault:" + "d" * 64)
+        hits = await offline.search(query, limit=4)
+        self.assertEqual([h["id"] for h in hits], [direct, topic, spotify, apple])
+        self.assertEqual((await offline.search(query, source="spotify", limit=1))[0]["id"], spotify)
+        self.assertEqual((await offline.search(apple))[0]["id"], apple)
+        with patch.object(self.store, "recently_played_track_ids", return_value={direct, topic}):
+            self.assertEqual((await offline.search(query, limit=1))[0]["id"], spotify)
+
     async def test_multi_source_live_search_interleaving_vault_tracks_and_host_spotify_sync(self):
         # 1. SoundCloud canonical URL validation rejects reserved/malformed URLs
         self.assertEqual(

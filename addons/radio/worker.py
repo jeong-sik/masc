@@ -99,7 +99,8 @@ TOOL_SPECS = {
     "radio_search": (
         "Search and verify playable tracks in real time across Spotify, Apple Music, YouTube, "
         "SoundCloud, local music files, vault-generated audio, and the shared station catalog. "
-        "Verified tracks are added to the shared catalog and can be mixed freely on air.",
+        "Search by artist and full title to surface direct station audio and matching Topic uploads. "
+        "Check the recording, version and provider before selecting. A catalog match does not guarantee autoplay.",
         closed({
             "query": {**STR, "maxLength": 1024},
             "queue_revision": QUEUE_REVISION,

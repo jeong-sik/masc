@@ -920,6 +920,31 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.store.current_segment("cinema"))
         self.assertEqual(self.store.get_segment(queued["id"])["status"], SegmentStatus.CANCELLED)
 
+    async def test_auto_dj_after_chime_only_uses_the_time_left_in_the_show(self):
+        self.install_notice()
+        self.air.dialogue_chime = DialogueChime(b"station-id", 3.0)
+        self.now = _kst_ts(17, 59) + 36
+        await self.air.speak(actor="host-b", channel="cinema", text="Your take?",
+                             ask_guest="guest-c", consent=True)
+        await self.finish_current("cinema")
+        await self.finish_current("cinema")
+        self.now += self.config.station.idle_spot_delay_seconds
+        render = await self.voice.synthesize("station", "Stay tuned.")
+        with patch.object(self.voice, "synthesize_spot", return_value=render):
+            await self.air.tick()
+            await asyncio.gather(*self.air._spot_tasks.values())
+        self.assertIsNone(self.store.next_queued("cinema"))
+        self.now += 0.5
+        await self.air.tick()
+        self.assertIsNone(self.store.current_segment("cinema"))
+        short = self.store.upsert_track(track_id="abcdefghijk", source=TrackSource.YOUTUBE,
+                                         artist="Test", title="Outro", seconds=4, added_by="host-b")
+        self.now += 0.5
+        await self.air.tick()
+        playing = self.store.current_segment("cinema")
+        self.assertEqual(playing["track_id"], short["id"])
+        self.assertEqual(playing["ends_at"], _kst_ts(18, 0))
+
     async def test_continuous_channel_keeps_a_notice_rendered_across_the_hour(self):
         self.install_notice()
         self.cfg_path.write_text(MULTI_CHANNEL_TOML.split("[[channels.shows]]", 1)[0])

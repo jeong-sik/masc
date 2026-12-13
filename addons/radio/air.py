@@ -960,7 +960,11 @@ class AirEngine:
         started_fill = False
         if not has_queued:
             automatic = st.auto_dj_enabled and active_host is not None
-            buffer.prepare(cur, st, now, automatic=automatic)
+            # A finished chime releases the station, but the guest may still
+            # answer. Only start a complete song during that handoff.
+            remaining = (slot_end - now if ch.shows and self.dialogue_chime
+                         and self.store.count_open_panel_asks(ch.id) else None)
+            buffer.prepare(cur, st, now, automatic=automatic, remaining=remaining)
             if cur is None:
                 # Only this presenter's wait contributes to missed breaks.
                 # A prior STOP controls playout independently across handoffs.
@@ -970,7 +974,7 @@ class AirEngine:
                 if fill_due:
                     cur = buffer.take(
                         st, now, automatic=automatic, until=slot_end if ch.shows else None,
-                        panel_blocks=self._panel_blocks_programming,
+                        panel_blocks=self._panel_blocks_programming, remaining=remaining,
                     )
                     if cur:
                         started_fill = True
@@ -980,7 +984,7 @@ class AirEngine:
                             if cur.get("track"):
                                 self._schedule_fallback_bg(ch.id, cur["track"])
                         self.notify_change(ch.id, "segment_start")
-                        buffer.prepare(cur, st, now, automatic=automatic)
+                        buffer.prepare(cur, st, now, automatic=automatic, remaining=remaining)
                         if ch.id == self.local_channel:
                             local_action = ("play", cur)
 

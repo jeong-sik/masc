@@ -130,7 +130,7 @@ class Standby:
                 continue
         return None
 
-    def _plan_track(self, current: dict | None, now: float):
+    def _plan_track(self, current: dict | None, now: float, remaining: float | None):
         if self.track_task and self.track_task.done():
             task, self.track_task = self.track_task, None
             if not task.cancelled() and not task.cancelling():
@@ -148,6 +148,8 @@ class Standby:
         self.track = self.alternate = None
         files = []
         for track in self._candidates(current.get("track_id") if current else None):
+            if remaining is not None and max(1.0, track["seconds"]) > remaining:
+                continue
             if track["source"] in (TrackSource.LOCAL, TrackSource.VAULT):
                 files.append(track)
             else:
@@ -158,11 +160,12 @@ class Standby:
         elif not self.alternate:
             self._track_retry_at = now + 1.0
 
-    def _ready_track(self) -> dict | None:
+    def _ready_track(self, remaining: float | None) -> dict | None:
         for planned in (self.track, self.alternate):
             if planned:
                 current = self.store.get_track(planned["id"])
                 if (current and current["source"] == planned["source"] and current["seconds"] > 0
+                        and (remaining is None or max(1.0, current["seconds"]) <= remaining)
                         and current.get("local_path") == planned.get("local_path") and self._file_ready(current)):
                     return current
         if self.track or self.alternate:
@@ -181,7 +184,10 @@ class Standby:
             LOG.warning("Station audio unavailable on %s (%s)", self.channel, type(exc).__name__)
         return None
 
-    def prepare(self, current: dict | None, st: StationConfig, now: float, *, automatic: bool):
+    def prepare(
+        self, current: dict | None, st: StationConfig, now: float, *,
+        automatic: bool, remaining: float | None,
+    ):
         """Render off air. A prepared item never occupies a DJ's queue slot."""
         spots = tuple(self.config.spots)
         if self.pending and self.pending.done():
@@ -195,7 +201,7 @@ class Standby:
                       or not stat_voice_safe(self.store.audio_dir, ready.audio_file)):
             self.spot = None
         if automatic:
-            self._plan_track(current, now)
+            self._plan_track(current, now, remaining)
         elif self._planned_for or self.track_task or self.alternate or self.track:
             self._reset_track()
         if (spots and self.spot is None and self.pending is None
@@ -205,7 +211,7 @@ class Standby:
 
     def take(
         self, st: StationConfig, now: float, *, automatic: bool, until: float | None,
-        panel_blocks: Callable[[str], bool],
+        panel_blocks: Callable[[str], bool], remaining: float | None,
     ) -> dict | None:
         """Publish only after the host queue, panel and stage have had priority."""
         spot = self.spot if self.spot_streak < st.max_consecutive_spots else None
@@ -213,7 +219,7 @@ class Standby:
             spot = None
         track = None
         if automatic and (not spot or self.spot_streak):
-            track = self._ready_track()
+            track = self._ready_track(remaining)
         if not spot and not track:
             return None
         with self.store.transaction():

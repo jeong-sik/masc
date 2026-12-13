@@ -809,6 +809,27 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.finish_current())["id"], reply["id"])
         self.assertEqual((await self.finish_current())["id"], turn["track_segment"]["id"])
 
+    async def test_standby_keeps_a_guest_reserved_from_queue_until_the_broadcast_reply_deadline(self):
+        await self.air.play_track(actor="host-a", channel="main", track_id=self.track["id"])
+        turn = await self.ask_before_music()
+        timeout = self.config.station.panel_ask_timeout_seconds
+        guest = turn["panel_ask"]["guest"]
+
+        def reserved():
+            return self.store.open_panel_guests({"main"}, self.now - timeout)
+
+        self.now += timeout + 1
+        await self.air.tick()
+        self.assertIn(guest, reserved())
+        question = await self.finish_current()
+        self.assertEqual(question["id"], turn["voice_segment"]["id"])
+        self.now = question["started_at"] + timeout - 1
+        self.assertIn(guest, reserved())
+        self.now += 1
+        self.assertNotIn(guest, reserved())
+        await self.air.tick()
+        self.assertEqual(self.store.get_panel_ask(turn["panel_ask"]["ask_id"])["state"], AskState.EXPIRED)
+
     async def test_expiry_of_started_cancelled_and_legacy_questions(self):
         def ask(segment=None):
             return self.store.create_panel_ask(
@@ -1270,14 +1291,19 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
         asked = await self.air.speak(
             actor="host-a", channel="main", text="어떤 소리죠?", consent=True, ask_guest="guest-c",
         )
+        aid = asked["panel_ask"]["ask_id"]
         with patch.object(self.voice, "synthesize", return_value=(None, 6.0)):
-            await self.air.panel_reply(
-                actor="guest-c", ask_id=asked["panel_ask"]["ask_id"],
-                decision=ReplyDecision.ACCEPT, consent=True, text="빗소리요.",
-            )
-            await self.air.speak(
-                actor="host-b", channel="cinema", text="두 번째 질문", consent=True, ask_guest="guest-c",
-            )
+            with self.assertRaises(ValueError):
+                await self.air.panel_reply(
+                    actor="guest-c", ask_id=aid,
+                    decision=ReplyDecision.ACCEPT, consent=True, text="빗소리요.",
+                )
+            with self.assertRaises(ValueError):
+                await self.air.speak(
+                    actor="host-b", channel="cinema", text="두 번째 질문", consent=True, ask_guest="guest-c",
+                )
+        self.assertEqual(self.store.get_panel_ask(aid)["state"], AskState.OPEN)
+        self.assertEqual(self.store.count_open_panel_asks("cinema"), 0)
         self.now += 7
         await self.air.tick()
         recap = self.store.panel_recap("main", self.now - 30, self.now + 30)

@@ -1256,10 +1256,15 @@ class RadioStore:
         return [dict(r) for r in rows]
 
     def open_panel_guests(self, enabled_channels: set[str], cutoff_ts: float) -> set[str]:
-        """A later channel in this tick may still have rows waiting for its timeout notification."""
+        """Mirror expire_stale_panel_asks even if another channel has not ticked yet."""
         rows = self.db.execute(
-            "SELECT channel, guest FROM panel_asks WHERE state = ? AND created_at > ?",
-            (AskState.OPEN.value, cutoff_ts),
+            """
+            SELECT a.channel, a.guest
+            FROM panel_asks AS a
+            LEFT JOIN segments AS s ON s.id = a.ask_segment_id AND s.channel = a.channel
+            WHERE a.state = ? AND (s.status = ? OR COALESCE(s.started_at, a.created_at) > ?)
+            """,
+            (AskState.OPEN.value, SegmentStatus.QUEUED.value, cutoff_ts),
         )
         return {row["guest"] for row in rows if row["channel"] in enabled_channels}
 

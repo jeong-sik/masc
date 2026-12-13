@@ -65,8 +65,8 @@ participating Keepers through Patchbay cables.
   standby tools check the selection again after speech synthesis. If the
   preceding track or queue has changed, refresh the channel before rewriting.
   Catalog refreshes keep the existing entry while it is queued or playing on
-  any channel. Queue pages and playout use insertion order so a second
-  selection cannot split an introduction from its recording. Use the opaque
+  any channel. Queue pages and playout keep each introduction with its
+  recording, including a timely panel reply as described below. Use the opaque
   queue revision only to detect changes between reads. When the
   artist, title, or duration changes, the station drops the previous fallback
   video and ignores late lookups for that earlier version.
@@ -84,7 +84,8 @@ participating Keepers through Patchbay cables.
   The [radio skill](skills/radio/SKILL.md) describes how the guest and desk
   check a source, challenge an angle and review the live exchange.
   New standby offers skip guests with an open question on any enabled
-  channel until they respond or their reply window closes. Stopping a channel
+  channel, including questions still queued behind music. The reply window
+  starts when the question starts playing. Stopping a channel
   withdraws its open questions along with the cancelled queue, so a late
   answer cannot go on air by itself.
   `radio_status.channel.panel_recap` is null until the first question starts

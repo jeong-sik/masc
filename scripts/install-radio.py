@@ -56,6 +56,7 @@ PACKAGE_FILES = (
     "standby.py",
     "store.py",
     "voice.py",
+    "voice_buffer.py",
     "web.py",
     "worker.py",
     "skills/radio/SKILL.md",

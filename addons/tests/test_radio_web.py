@@ -33,6 +33,7 @@ from models import LiveConfig, PlaybackMode, SegmentKind, TrackSource
 from search import TrackSearcher
 from store import RadioStore
 from voice import VoiceSynthesizer
+import voice_buffer
 
 try:
     from aiohttp.test_utils import TestClient, TestServer, unused_port
@@ -937,7 +938,7 @@ const fs = require("fs");
 const vm = require("vm");
 const assert = require("assert");
 
-async function run() {
+async function run(tuned) {
   const els = new Map();
   const makeEl = (id) => {
     const classes = new Set();
@@ -1015,7 +1016,7 @@ async function run() {
       channel: { id: "main", name: "Main", frequency: "FM 91.9", schedule_mode: "scheduled", on_schedule: true },
       state: "waiting",
       playing: null,
-      up_next: [{ id: "seg-v1", kind: "voice", speaker: "DJ", title: "DJ", duration: 2 }],
+      up_next: tuned ? [{ id: "seg-v1", kind: "voice", speaker: "DJ", title: "DJ", duration: 2 }] : [],
       reactions: {},
     },
   ];
@@ -1048,7 +1049,7 @@ async function run() {
     setInterval: () => 1,
     RadioPlayer: {
       setOnTrackEnded: (fn) => { onTrackEnded = fn; },
-      isTuned: () => true,
+      isTuned: () => tuned,
       sync: () => {},
       stop: () => {},
     },
@@ -1120,10 +1121,14 @@ async function run() {
   t3.fn();
   await new Promise((r) => setTimeout(r, 20));
   assert.strictEqual(onAirCalls, 5);
-  assert.ok(scheduledTimeouts.slice(priorTimers + 1).every(t => t.ms >= 1000), "no tight retry loop during idle");
+  if (tuned) {
+    assert.ok(scheduledTimeouts.slice(priorTimers + 1).every(t => t.ms >= 1000), "no tight retry loop during idle");
+  } else {
+    assert.strictEqual(scheduledTimeouts.length, priorTimers + 1, "an idle untuned channel only retries once");
+  }
 }
 
-run().then(() => console.log("OFF_SCHEDULE_APP_OK")).catch((e) => { console.error(e); process.exit(1); });
+run(true).then(() => run(false)).then(() => console.log("OFF_SCHEDULE_APP_OK")).catch((e) => { console.error(e); process.exit(1); });
 """
         proc_a = subprocess.run(
             [node, "-e", app_harness, str(RADIO_DIR / "site" / "app.js")],
@@ -1183,6 +1188,135 @@ class MultiChannelWebReceiverTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(resp.headers.get("X-Frame-Options"), "DENY")
         self.assertEqual(resp.headers.get("Referrer-Policy"), "strict-origin-when-cross-origin")
         self.assertIn("default-src 'self'", resp.headers.get("Content-Security-Policy", ""))
+
+    async def _voice_behind_music(self):
+        self.store.enqueue_segment(channel="main", kind=SegmentKind.TRACK, duration=60,
+                                   track_id=self.track["id"], now=self.now)
+        await self.air.tick()
+        name, duration = await self.voice.synthesize("host-a", "Unreleased speech")
+        segment = self.store.enqueue_segment(channel="main", kind=SegmentKind.VOICE, duration=duration,
+                                             text="Unreleased speech", audio_file=name, now=self.now)
+        return name, segment["id"]
+
+    @unittest.skipUnless(voice_buffer.AESGCM, "cryptography is optional")
+    async def test_receiver_can_only_open_buffered_speech_once_active(self):
+        name, segment = await self._voice_behind_music()
+        self.assertTrue((await (await self.client.get("/station")).json())["capabilities"]["voice_buffer"])
+        url = f"/voice-buffer/{segment}?ch=main"
+        self.assertEqual((await self.client.get(url)).status, 404)
+        self.now += 50
+        before = await (await self.client.get("/on-air?ch=main")).json()
+        self.assertEqual(before["next_voice_id"], segment)
+        self.assertNotIn("Unreleased speech", json.dumps(before))
+        self.assertNotIn("buffer_key", json.dumps(before))
+        self.assertNotIn(name, json.dumps(before))
+        self.assertEqual((await self.client.get(f"/voice/{name}")).status, 404)
+        self.assertEqual((await self.client.get(f"/voice-buffer/{segment}?ch=cinema")).status, 404)
+        response = await self.client.get(url)
+        self.assertEqual(response.status, 200)
+        self.assertEqual(response.headers["Cache-Control"], "no-store")
+        wire = await response.read()
+        original = (self.store.audio_dir / name).read_bytes()
+        self.assertNotIn(original, wire)
+        self.assertEqual(wire, await (await self.client.get(url)).read())
+        self.assertNotIn("buffer_key", await (await self.client.get("/on-air?ch=main")).text())
+        self.now += 10
+        await self.air.tick()
+        playing = (await (await self.client.get("/on-air?ch=main")).json())["playing"]
+        self.assertEqual(playing["id"], segment)
+        self.assertEqual((await self.client.get(url)).status, 404)
+        clear = voice_buffer.AESGCM(bytes.fromhex(playing["buffer_key"])).decrypt(
+            wire[:12], wire[12:], f"main/{segment}".encode(),
+        )
+        self.assertEqual(clear, original)
+        self.assertEqual(await (await self.client.get(playing["audio_url"])).read(), original)
+        self.store.set_mode(PlaybackMode.OFF)
+        self.assertNotIn("buffer_key", await (await self.client.get("/on-air?ch=main")).text())
+
+    @unittest.skipUnless(voice_buffer.AESGCM, "cryptography is optional")
+    async def test_expired_or_future_playing_row_cannot_release_voice_or_buffer_key(self):
+        name, segment = await self._voice_behind_music()
+        self.now += 50
+        self.assertEqual((await self.client.get(f"/voice-buffer/{segment}?ch=main")).status, 200)
+        self.now += 10
+        await self.air.tick()
+        current = self.store.current_segment("main")
+        url = f"/voice/{name}"
+        self.assertEqual((await self.client.get(url)).status, 200)
+        for self.now in (current["ends_at"], current["started_at"] - 0.1):
+            self.assertEqual(self.store.current_segment("main")["id"], segment)
+            self.assertEqual((await self.client.get(url, headers={"Range": "bytes=0-3"})).status, 404)
+            self.assertIsNone((await (await self.client.get("/on-air?ch=main")).json())["playing"])
+            station = await (await self.client.get("/station?ch=main")).json()
+            self.assertNotEqual(station["channels"][0]["state"], "live")
+        self.now = current["started_at"]
+        read = radio_web._read_voice_safe
+
+        def across_boundary(*args, **kwargs):
+            result = read(*args, **kwargs)
+            self.now = current["ends_at"]
+            return result
+
+        with patch.object(radio_web, "_read_voice_safe", side_effect=across_boundary):
+            self.assertEqual((await self.client.get(url)).status, 404)
+
+    @unittest.skipUnless(voice_buffer.AESGCM, "cryptography is optional")
+    async def test_cancelled_voice_or_changed_file_never_releases_its_key(self):
+        name, old = await self._voice_behind_music()
+        self.now += 50
+        url = f"/voice-buffer/{old}?ch=main"
+        self.assertEqual((await self.client.get(url)).status, 200)
+        self.store.cancel_queued("main")
+        self.assertEqual((await self.client.get(url)).status, 404)
+        new = self.store.enqueue_segment(channel="main", kind=SegmentKind.VOICE, duration=8, audio_file=name,
+                                         now=self.now)["id"]
+        replacement = await self.client.get(f"/voice-buffer/{new}?ch=main")
+        self.assertEqual(replacement.status, 200)
+        (self.store.audio_dir / name).write_bytes(b"ID3-file-updated")
+        self.now += 10
+        await self.air.tick()
+        status = await (await self.client.get("/on-air?ch=main")).json()
+        self.assertEqual(status["playing"]["id"], new)
+        self.assertNotIn("buffer_key", status["playing"])
+        self.assertEqual(await (await self.client.get(status["playing"]["audio_url"])).read(), b"ID3-file-updated")
+
+    @unittest.skipUnless(voice_buffer.AESGCM, "cryptography is optional")
+    async def test_station_preparation_can_be_buffered_but_never_overrides_a_late_dj(self):
+        self.store.enqueue_segment(channel="main", kind=SegmentKind.TRACK, duration=10,
+                                   track_id=self.track["id"], now=self.now)
+        (self.data_dir / "spots.json").write_text(json.dumps([
+            {"id": "station-id", "title": "Station ID", "words": "Station audio"},
+        ]))
+        (self.data_dir / "spots.json").chmod(0o600)
+        await self.air.tick()
+        await self.air._standby["main"].pending
+        await self.air.tick()
+        status = await (await self.client.get("/on-air?ch=main")).json()
+        self.assertEqual(status["up_next"], [])
+        url = f"/voice-buffer/{status['next_voice_id']}?ch=main"
+        self.assertEqual((await self.client.get(url)).status, 200)
+        name, duration = await self.voice.synthesize("host-a", "Live change")
+        queued = self.store.enqueue_segment(channel="main", kind=SegmentKind.VOICE, duration=duration,
+                                             text="Live change", audio_file=name, now=self.now)
+        self.assertEqual((await self.client.get(url)).status, 404)
+        self.now += 10
+        await self.air.tick()
+        playing = (await (await self.client.get("/on-air?ch=main")).json())["playing"]
+        self.assertEqual(playing["id"], queued["id"])
+        self.assertNotIn("buffer_key", playing)
+
+    async def test_optional_crypto_absence_preserves_active_only_voice(self):
+        with patch.object(voice_buffer, "AESGCM", None):
+            self.assertFalse((await (await self.client.get("/station")).json())["capabilities"]["voice_buffer"])
+            name, segment = await self._voice_behind_music()
+            self.now += 50
+            before = await (await self.client.get("/on-air?ch=main")).json()
+            self.assertNotIn("next_voice_id", before)
+            self.assertEqual((await self.client.get(f"/voice-buffer/{segment}?ch=main")).status, 404)
+            self.assertEqual((await self.client.get(f"/voice/{name}")).status, 404)
+            self.now += 10
+            await self.air.tick()
+            self.assertEqual((await self.client.get(f"/voice/{name}")).status, 200)
 
     async def test_multichannel_station_on_air_and_voice_range(self):
         # Broadcast simultaneously on main and cinema

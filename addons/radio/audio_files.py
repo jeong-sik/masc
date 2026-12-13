@@ -22,7 +22,14 @@ LOCAL_TRACK_MIME = {
 }
 
 
-def stat_voice_safe(audio_dir: Path, name: str) -> tuple[int, int] | None:
+AudioStamp = tuple[int, int, int, int]
+
+
+def _stamp(info: os.stat_result) -> AudioStamp:
+    return info.st_ino, info.st_mtime_ns, info.st_ctime_ns, info.st_size
+
+
+def stat_voice_safe(audio_dir: Path, name: str) -> AudioStamp | None:
     if not VOICE_FILE_RE.fullmatch(name):
         return None
     try:
@@ -40,10 +47,12 @@ def stat_voice_safe(audio_dir: Path, name: str) -> tuple[int, int] | None:
             or info.st_nlink != 1
             or not (0 < info.st_size <= MAX_VOICE_BYTES)):
         return None
-    return (info.st_ino, info.st_mtime_ns)
+    return _stamp(info)
 
 
-def read_voice_safe(audio_dir: Path, name: str) -> tuple[tuple[int, int], bytes] | None:
+def read_voice_safe(
+    audio_dir: Path, name: str, *, max_bytes: int = MAX_VOICE_BYTES,
+) -> tuple[AudioStamp, bytes] | None:
     if not VOICE_FILE_RE.fullmatch(name):
         return None
     try:
@@ -61,12 +70,12 @@ def read_voice_safe(audio_dir: Path, name: str) -> tuple[tuple[int, int], bytes]
         if (not stat.S_ISREG(info.st_mode)
                 or info.st_uid != os.geteuid()
                 or info.st_nlink != 1
-                or not (0 < info.st_size <= MAX_VOICE_BYTES)):
+                or not (0 < info.st_size <= max_bytes)):
             return None
-        data = stream.read(MAX_VOICE_BYTES + 1)
-    if len(data) > MAX_VOICE_BYTES:
+        data = stream.read(max_bytes + 1)
+    if len(data) != info.st_size or len(data) > max_bytes:
         return None
-    return (info.st_ino, info.st_mtime_ns), data
+    return _stamp(info), data
 
 
 def read_local_track_slice_safe(

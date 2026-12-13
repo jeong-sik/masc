@@ -172,4 +172,18 @@ describe('Recorded MCP tool results', () => {
     expect(connectorResult('unregistered_getJiraIssue', JSON.stringify(valid))).toBeNull()
     expect(lookup({ ...valid, content: [{ ...photo, mimeType: 'image/svg+xml' }] })?.supplementalImages).toBeUndefined()
   })
+
+  it('retains pagination on a wrapped Atlassian search with an empty page', () => {
+    const search = (structuredContent: unknown) =>
+      connectorResult('atlassian_searchJiraIssuesUsingJql', JSON.stringify({
+        resultType: 'complete', content: [], structuredContent,
+      }))
+    expect(search({ data: { issues: [] }, nextPageToken: 'next' })).toMatchObject({
+      kind: 'list', items: [], page: { more: true },
+    })
+    expect(search({ data: { issues: [] }, isLast: false })).toMatchObject({
+      kind: 'list', items: [], page: { more: true },
+    })
+    expect(search({ data: { issues: [], isLast: true }, isLast: false })).not.toHaveProperty('page')
+  })
 })

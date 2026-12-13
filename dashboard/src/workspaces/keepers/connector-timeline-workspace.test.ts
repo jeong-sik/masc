@@ -806,6 +806,40 @@ describe('Keeper workspace connector timeline', () => {
     } finally { vi.useRealTimers() }
   })
 
+  it('retires only detached project scopes on disk even without a service picker selection', async () => {
+    const key = timelinePreferenceKey(authSession.value)!
+    const project = activityScope('project', 'acme/web', 'github').key
+    const keep = [activityScope('tenant', 'T1', 'slack').key, webhookScope('github', 'deploy').key]
+    window.localStorage.setItem(key, JSON.stringify({
+      compact: false, webhooks: 'all', filters: { scopes: [project, ...keep] },
+    }))
+    network({ activity: () => activityPage([{ ...incoming, tenant_id: 'T1' }]) })
+    connectStudio(true)
+    resetRouterForTests('/keepers?view=connectors')
+    const view = render(html`<${route} />`)
+    await view.findByText('#product-reviews')
+    expect(JSON.parse(window.localStorage.getItem(key)!).filters.scopes).toEqual([project, ...keep])
+    connectStudio(false)
+    view.rerender(html`<${route} />`)
+    await waitFor(() => expect(JSON.parse(window.localStorage.getItem(key)!).filters.scopes).toEqual(keep))
+    view.unmount()
+    const again = render(html`<${route} />`)
+    await again.findByText('#product-reviews')
+    expect(again.queryByRole('button', { name: /프로젝트 · 목록 밖/ })).toBeNull()
+  })
+
+  it('does not suggest receipt paging for an Atlassian site scope', async () => {
+    const key = timelinePreferenceKey(authSession.value)!
+    window.localStorage.setItem(key, JSON.stringify({
+      compact: false, webhooks: 'all', filters: { scopes: [activityScope('tenant', 'studio', 'atlassian').key] },
+    }))
+    network({ roster: [{ name: 'unattached', ownership: operator }], activity: () => activityPage([incoming], incoming.id) })
+    resetRouterForTests('/keepers?view=connectors')
+    const view = render(html`<${route} />`)
+    await view.findByText('수발신 1건')
+    expect(view.container.querySelector('.ct-empty')?.textContent).not.toContain('이전 수발신')
+  })
+
   it('does not restore an already retired tool-only filter on return from a link', async () => {
     network({ activity: () => activityPage([hook]) })
     connectStudio(true)

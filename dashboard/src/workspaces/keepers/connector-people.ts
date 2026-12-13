@@ -55,7 +55,7 @@ function PortraitImage({ src, children }: { readonly src: string; readonly child
   const [failed, setFailed] = useState(false)
   return failed ? children : html`
     <img className="cr-avatar" alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer"
-      crossOrigin="anonymous" src=${src} onError=${() => setFailed(true)} />`
+      src=${src} onError=${() => setFailed(true)} />`
 }
 
 // Embedded raster bytes are already local. Remote photos require a choice.
@@ -102,7 +102,7 @@ function FilePreview({ file }: { readonly file: ConnectorFile }) {
       <button className="cr-thumb" type="button" aria-label=${file.name + (large ? ' 작게 보기' : ' 크게 보기')}
         aria-expanded=${large} onClick=${() => setLarge(!large)}>
         <img src=${src} alt=${file.name} decoding="async" loading="lazy" referrerPolicy="no-referrer"
-          crossOrigin="anonymous" onError=${() => { setFailed(true); setLarge(false) }} />
+          onError=${() => { setFailed(true); setLarge(false) }} />
       </button>` : html`
       <button className="cr-reveal" type="button" title=${new URL(src).hostname + '에서 불러오기'}
         aria-label=${file.name + ' 이미지 불러오기'} onClick=${() => setRequested(true)}>

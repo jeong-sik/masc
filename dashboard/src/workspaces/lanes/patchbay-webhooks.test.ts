@@ -2071,6 +2071,21 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     }])
   })
 
+  it.each(['wh-github', 'sig-git_watch'])('waits for a named module missing from a cached inventory (%s)', choice => {
+    const wizard = (loading: boolean) => html`
+      <${PatchbayTriggerWizard} declarations=${loading ? [tenantA] : [tenantA, tenantB]} loading=${loading}
+        initialChoiceId=${choice} preferredInstallationId="tenant-b" keepers=${['maker']} groups=${[]}
+        onSelectInstallation=${vi.fn()} onRefreshAll=${vi.fn()} />
+    `
+    const view = render(wizard(true))
+    const module = () => (view.getByRole('combobox', { name: '저장할 모듈' }) as HTMLSelectElement).value
+    expect(module()).toBe('tenant-b')
+    expect((view.getByTestId('pb-wiz-submit') as HTMLButtonElement).disabled).toBe(true)
+    view.rerender(wizard(false))
+    expect(module()).toBe('tenant-b')
+    expect(view.getByTestId('pb-wiz-route-preview').textContent).toContain('addon:ops/tenant-b.out.')
+  })
+
   it('resolves the named installation after picking a Keeper target while the inventory loads', () => {
     const view = render(namedGithubWizard())
     fireEvent.click(view.getByTestId('pb-wiz-target-keeper-reviewer'))

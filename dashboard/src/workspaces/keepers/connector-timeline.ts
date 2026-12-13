@@ -14,7 +14,7 @@ import {
   fetchWebhookReceipt, providers,
   type WebhookReceiptEvidence, type WebhookVisibility,
 } from './external-activity'
-import { recentRange, rememberedGroup, type TimelinePreferences } from './connector-timeline-preferences'
+import { recentRange, rememberedScope, type TimelinePreferences } from './connector-timeline-preferences'
 import { receiptStatus, rowKeeper, timelineOptions, type TimelineOutcome, type TimelineCall, type TimelineRow, type TimelineFilters, type TimelineSource } from './connector-timeline-model'
 import { activityScope, scopeGroups, webhookScope, type ActivityScope } from './connector-timeline-scope'
 import { displayZone, HourPicker, HourSummary, hourLabel, scopeIcons, scopeIndex, scopeName, ScopePicker } from './connector-timeline-facets'
@@ -319,11 +319,17 @@ function TimelineView({ target, sources, rows, renderResult, notice, busy, incom
     previousSources.current = sources
     const keepers = filters.keepers?.filter(name => name === linkedKeeper.current
       || keeperNames.includes(name) || !previous.some(s => s.name === name))
-    const selected = filters.services?.filter(id => id === linkedService.current || services.has(id)
-      || !previous.some(s => s.connections.some(c => c.providerId === id)))
+    const retained = (id: string) => id === linkedService.current || services.has(id)
+      || !previous.some(s => s.connections.some(c => c.providerId === id))
+    const selected = filters.services?.filter(retained)
+    const retainedScopes = filters.scopes?.filter(key => {
+      const service = rememberedScope(key)?.service
+      // A receipt for a detached channel may still be on a later page.
+      return !service || Object.hasOwn(providers, service) || retained(service)
+    })
     const lostService = selected?.length !== filters.services?.length
-    if (lostService || keepers?.length !== filters.keepers?.length) {
-      const updated = { ...filters, keepers, services: selected, tool: lostService ? undefined : filters.tool }
+    if (lostService || keepers?.length !== filters.keepers?.length || retainedScopes?.length !== filters.scopes?.length) {
+      const updated = { ...filters, keepers, services: selected, scopes: retainedScopes, tool: lostService ? undefined : filters.tool }
       setFilters(updated)
       // Do not resurrect a confirmed detach on the next visit or link exit.
       if (!target) preferences?.update({ filters: updated })
@@ -406,16 +412,17 @@ function TimelineView({ target, sources, rows, renderResult, notice, busy, incom
   const hasHour = filters.hour !== undefined
   const pickedScopes = (filters.scopes ?? []).map((key, index) => {
     const scope = scopes.get(key)?.scope
-    const group = scope?.group ?? rememberedGroup(key)
+    const { group, service } = scope ?? rememberedScope(key) ?? {}
+    const channel = group === 'tenant' && (service === 'slack' || service === 'discord')
     const label = scope ? scopeName(scope, services) : `${group ? scopeGroups[group] : '범위'} · 목록 밖 ${index + 1}`
-    return { key, label, group, webhook: group === 'installation' || group === 'binding' }
+    return { key, label, channel, webhook: group === 'installation' || group === 'binding' }
   })
   const canMatchReceipts = filters.flow !== 'tool' && filters.flow !== 'patch'
     && (!filters.tool || filters.tool.startsWith('receipt:'))
     && (!filters.outcome || ['succeeded', 'failed', 'unsettled'].includes(filters.outcome))
   const canPageReceipts = moreReceipts && canMatchReceipts
     && (!filters.services?.length || filters.services.some(id => Object.hasOwn(providers, id)))
-    && (!pickedScopes.length || pickedScopes.some(s => s.group === 'tenant' || s.webhook))
+    && (!pickedScopes.length || pickedScopes.some(s => s.channel || s.webhook))
   const onlyWebhooks = canMatchReceipts && !directWebhook
     && (!filters.tool || filters.tool.startsWith('receipt:webhook_'))
     && (!filters.services?.length || filters.services.includes('webhook'))

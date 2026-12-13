@@ -1402,8 +1402,9 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
   const handleChooseTrigger = (choice: WizardTriggerChoice) => {
     if (submitInFlightRef.current || busyStage !== null) return
     const requestedId = props.preferredInstallationId || null
-    // After a save the previous inventory can still show the device port as free.
-    const pending = props.loading && (declarations.length === 0 || (choice.source === 'signal' && !requestedId))
+    // A cached inventory can omit a newly requested module or show its device port as free.
+    const pending = props.loading && (declarations.length === 0 || choice.source === 'signal'
+      || (requestedId !== null && !dynamicDecls.some(d => d.installationId === requestedId)))
     const suggested = pending ? undefined : suggestedInstallation(dynamicDecls, choice, requestedId)
     const installId = suggested?.installationId ?? CREATE_NEW_INSTALLATION
     setSelectedChoice(choice)

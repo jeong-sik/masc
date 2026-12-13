@@ -226,7 +226,11 @@ function jiraLink(row: Row, key: string, args: Row | null): string | null {
   const site = atlassianSiteOrigin(args)
   const web = atlassianLink(row.webUrl)
   const url = atlassianLink(row.url)
-  const self = atlassianLink(row.self)
+  // A 3LO self URL identifies the issue through the gateway. Only the
+  // recorded site supplies a browser origin, and the issue ID must still agree.
+  const gateway = site && serviceLink(row.self, 'api.atlassian.com')
+  const issuePath = gateway && new URL(gateway).pathname.match(/^\/ex\/jira\/[^/]+(\/rest\/api\/[^/]+\/issue\/[^/]+)\/?$/)?.[1]
+  const self = atlassianLink(row.self) ?? (site && issuePath ? site + issuePath : null)
   const root = web ?? url ?? self ?? site
   if (!root || (!web && !url && !self && (row.webUrl || row.self || row.url))) return null
   const origin = new URL(root).origin

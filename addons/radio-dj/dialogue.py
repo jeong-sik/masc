@@ -177,6 +177,14 @@ class Dialogues:
             raise Refusal("panel_replies_pending", "Wait for the guest to reply before sending this conversation")
         return [dict(row) for row in rows if not row["unavailable"]]
 
+    def require_track_host(self, request):
+        # Drafts belong to the installation. A DJ cannot replace a conversation
+        # just because its turns are private to the previous host.
+        if self.db.execute("""SELECT 1 FROM radio_turns
+                              WHERE request_id = ? AND track_index IS NOT NULL AND keeper <> ? LIMIT 1""",
+                           (request, self.keeper)).fetchone():
+            raise Refusal("dialogue_changed", "Resume with the original DJ or use a new request_id")
+
     def planned_tracks(self, request):
         return {row[0] for row in self.db.execute("""
             SELECT DISTINCT track_index FROM radio_turns

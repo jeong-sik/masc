@@ -441,6 +441,8 @@ class Radio:
             raise Refusal("panel_guest_missing", "Save the episode and its speakers with radio_panel_plan first")
         if self.status(place.request_id)["phase"] != Phase.PREPARING_PANEL:
             raise Refusal("panel_not_preparing", "This conversation is already closed")
+        if inviting:
+            self.dialogues.require_track_host(place.request_id)
         if place.track_index >= len(draft["plan"]["tracks"]):
             raise InvalidInput("Choose a track_index in the saved plan")
 
@@ -553,6 +555,7 @@ class Radio:
                     raise Refusal("panel_guest_missing", "Prepare this guest in the panel plan first")
                 if self.status(request_id)["phase"] != Phase.PREPARING_PANEL:
                     raise Refusal("panel_not_preparing", "The panel plan has already settled")
+                self.dialogues.require_track_host(request_id)
                 self.receipts.bind_panel_invite(request_id, speaker, operation)
             draft = self.receipts.panel_draft(request_id)
         else:
@@ -563,11 +566,20 @@ class Radio:
         return {**draft, "phase": self.status(draft["request_id"])["phase"]}
 
     def play_program(self, program_id):
+        if self.receipts_unavailable:
+            raise Refusal("receipt_unavailable", "The playback receipt must be recovered before starting again")
         program = self.receipts.program(program_id=program_id)
         if program is None:
             raise Refusal("program_not_found", "The Patchbay signal must name an exact prepared program")
         if program["cancelled"]:
             raise Refusal("program_cancelled", "The prepared program was stopped")
+        # A duplicate delivery only needs the receipt. Rebuilding the dialogue
+        # would require the original DJ even when the program has already run.
+        previous = self.receipts.get(program["request_id"])
+        if previous is not None:
+            if previous["plan_digest"] != program["plan_digest"]:
+                raise Refusal("request_conflict", "The saved show differs from the prepared program")
+            return self.status(program["request_id"])
         return self.start(json.loads(program["arguments"]), program_id=program_id)
 
     def start(self, args, *, prepare=False, program_id=None):
@@ -661,6 +673,8 @@ class Radio:
                 show["closing"] = closing
             if show != saved:
                 raise Refusal("request_conflict", "Use the saved title, tracks, and closing for this panel")
+            if prepared is None:
+                self.dialogues.require_track_host(request)
             if self.dialogues.planned_tracks(request) != conversations:
                 raise Refusal("panel_replies_pending", "Include each conversation at its planned track")
         expected = set(draft["plan"]["guests"]) if draft else set()

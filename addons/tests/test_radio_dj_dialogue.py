@@ -1,16 +1,18 @@
 """Exercise staged and listener-driven conversations through the Radio DJ worker."""
 
+from contextlib import closing
 import json
+import sqlite3
 import sys
 
 if __package__:
-    from .test_radio_dj import MAC_PLAYER_WRAPPER, RadioWorkerCase
+    from .test_radio_dj import KEEPER, MAC_PLAYER_WRAPPER, RadioWorkerCase
 else:
-    from test_radio_dj import MAC_PLAYER_WRAPPER, RadioWorkerCase
+    from test_radio_dj import KEEPER, MAC_PLAYER_WRAPPER, RadioWorkerCase
 
 
 class RadioDialogueTest(RadioWorkerCase):
-    def studio(self, *, patchbay=False, critic=True):
+    def studio(self, *, patchbay=False, critic=True, keeper=KEEPER):
         self.close()
         key = self.root / "test-key"
         key.write_text("fixture")
@@ -19,7 +21,7 @@ class RadioDialogueTest(RadioWorkerCase):
         panel.write_text('[voices]\npianist="keys-voice"\n' + ('critic="critic-voice"\n' if critic else ''))
         options = ("--elevenlabs-key-file", str(key), "--elevenlabs-voice-id", "host",
                    "--panel-voices", str(panel))
-        self.launch(options + (("--patchbay",) if patchbay else ()))
+        self.launch(options + (("--patchbay",) if patchbay else ()), keeper=keeper)
 
     def draft(self, request="show"):
         plan = self.plan(request, with_closing=False)
@@ -114,6 +116,79 @@ class RadioDialogueTest(RadioWorkerCase):
         self.wait_for(lambda s: s["phase"] == "completed")
         self.assertNotIn("begin And you?", self.events())
         self.assertIn("begin Thanks.", self.events())
+
+    def test_new_dj_cannot_drop_a_saved_reply_when_preparing_the_show(self):
+        self.studio(patchbay=True)
+        plan = self.draft()
+        self.call("radio_dialogue", self.ask("first", "critic", "What?"))
+        saved = self.call("radio_dialogue", self.reply("first", "Bass."))
+        self.studio(patchbay=True, keeper="other")
+        self.assertEqual(self.call("radio_dialogue", {"operation_id": "first"}, keeper="other"),
+                         {"state": "not_found"})
+        omitted = {**plan, "unavailable_guests": ["critic", "pianist"]}
+        self.call("radio_start", omitted, keeper="other", error="dialogue_changed")
+        self.operator("radio_start", omitted, failure="dialogue_changed")
+        self.assertEqual(self.events(), [])
+        self.studio(patchbay=True)
+        self.assertEqual(self.call("radio_dialogue", {"operation_id": "first"}), saved)
+        plan["tracks"][0]["dialogue"] = {"last_operation_id": "first", "host_reply": "Thanks."}
+        plan["unavailable_guests"] = ["pianist"]
+        prepared = self.call("radio_start", plan)
+        self.patchbay_act(prepared["program_id"])
+        self.wait_for(lambda s: s["phase"] == "completed")
+        self.assertEqual(self.events().count("begin critic-voice: Bass."), 1)
+
+    def test_completed_dialogue_returns_its_receipt_after_a_dj_change(self):
+        self.studio(patchbay=True)
+        plan = self.draft()
+        self.call("radio_dialogue", self.ask("first", "critic", "What?"))
+        self.call("radio_dialogue", self.reply("first", "Bass."))
+        plan["tracks"][0]["dialogue"] = {"last_operation_id": "first", "host_reply": "Thanks."}
+        plan["unavailable_guests"] = ["pianist"]
+        program = self.call("radio_start", plan)["program_id"]
+        self.studio(patchbay=True, keeper="other")
+        refused = self.patchbay_act(program)
+        self.assertEqual((refused["status"], refused["result"]["code"]),
+                         ("failed_before_effect", "dialogue_changed"))
+        self.assertFalse(self.events())
+        self.studio(patchbay=True)
+        self.patchbay_act(program, attempt="original")
+        self.wait_for(lambda s: s["phase"] == "completed")
+        events = self.events()
+        self.studio(patchbay=True, keeper="other")
+        retry = self.patchbay_act(program, attempt="retry")
+        self.assertEqual(retry["status"], "confirmed")
+        self.assertEqual(retry["result"]["phase"], "completed")
+        self.assertEqual(self.events(), events)
+
+    def test_new_dj_cannot_replace_a_pending_dialogue_but_can_use_an_untouched_draft(self):
+        self.studio(patchbay=True)
+        self.draft()
+        untouched = self.draft("untouched")
+        self.call("radio_dialogue", self.ask("first", "critic", "What?"))
+        self.studio(patchbay=True, keeper="other")
+        self.call("radio_dialogue", self.ask("replace", "critic", "Why?"), keeper="other",
+                  error="dialogue_changed")
+        self.call("radio_panel_plan", {"request_id": "show", "invite": {
+            "speaker": "critic", "operation_id": "other-comment"}}, keeper="other", error="dialogue_changed")
+        untouched["unavailable_guests"] = ["critic", "pianist"]
+        self.assertEqual(self.call("radio_start", untouched, keeper="other")["phase"], "prepared")
+        self.studio(patchbay=True)
+        self.assertEqual(self.call("radio_dialogue", self.reply("first", "Bass."))["state"], "answered")
+        self.assertEqual(self.call("radio_panel_plan", {"request_id": "show"})["invites"], [])
+
+    def test_play_program_refuses_before_effect_when_receipts_unavailable(self):
+        self.studio(patchbay=True)
+        plan = self.draft()
+        plan["unavailable_guests"] = ["critic", "pianist"]
+        program = self.call("radio_start", plan)["program_id"]
+        with closing(sqlite3.connect(self.root / "radio.sqlite3")) as db:
+            db.execute("ALTER TABLE shows RENAME TO inaccessible")
+        self.call("radio_status", error="receipt_unavailable")
+        refused = self.patchbay_act(program)
+        self.assertEqual((refused["status"], refused["result"]["code"]),
+                         ("failed_before_effect", "receipt_unavailable"))
+        self.assertFalse(self.events())
 
     def test_saved_turns_and_receipts_outlive_voice_changes(self):
         self.studio(patchbay=True)

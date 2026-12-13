@@ -541,23 +541,39 @@ let read_source ~config ~meta ~source_path =
          (Printf.sprintf "operation=%s: %s" operation (Unix.error_message error)))
 ;;
 
-let save_snapshot path snapshot =
+module Replacement = Keeper_memory_budget_laws.Replacement
+
+let save_snapshot ~stage ~on_commit path snapshot =
   let content = Yojson.Safe.pretty_to_string (to_json snapshot) ^ "\n" in
-  match Fs_compat.save_file_atomic path content with
-  | Ok () -> Ok snapshot
-  | Error message ->
+  let record event = stage := Replacement.step !stage event in
+  let installed () =
+    record (Renamed snapshot.revision);
+    match Replacement.publication !stage with
+    | Saved revision -> on_commit revision
+    | Not_written | Dispatched -> assert false
+  in
+  record Enter;
+  match Fs_compat.save_file_atomic_staged path content with
+  | Ok () ->
+    installed ();
+    Ok snapshot
+  | Error failure ->
+    (match failure.stage with
+     | Before_rename -> record Before_rename
+     | After_rename -> installed ());
+    if Llm_provider.Reserved_exn.contains_reserved failure.exception_ then
+      Printexc.raise_with_backtrace failure.exception_ failure.backtrace;
     Error
       (Printf.sprintf
          "source-bound memory atomic write failed path=%s: %s"
-         path
-         message)
+         path (Fs_compat.atomic_replace_failure_to_string failure))
 ;;
 
 let trace_id meta = Keeper_id.Trace_id.to_string meta.Keeper_meta_contract.runtime.trace_id
 
 module Revision = Keeper_memory_budget_laws.Revision
 
-let update_locked ~store_error ~keepers_dir ~keeper_id ~on_commit build =
+let update_locked ?(stage = ref Replacement.Preparing) ~store_error ~keepers_dir ~keeper_id ~on_commit build =
   let path = path_for_keepers_dir ~keepers_dir ~keeper_id in
   let* previous =
     Result.map_error store_error (read_for_keepers_dir ~keepers_dir ~keeper_id)
@@ -568,8 +584,10 @@ let update_locked ~store_error ~keepers_dir ~keeper_id ~on_commit build =
   | Unchanged current -> Ok (current, outcome)
   | Exhausted -> Error (store_error "source-bound memory revision exhausted")
   | Save next ->
-    let+ snapshot = Result.map_error store_error (save_snapshot path next) in
-    on_commit snapshot outcome;
+    let+ snapshot =
+      save_snapshot ~stage ~on_commit:(fun revision -> on_commit revision outcome) path next
+      |> Result.map_error store_error
+    in
     snapshot, outcome
 ;;
 
@@ -629,10 +647,10 @@ let with_commit_notification
     in
     with_cleanup (fun () -> Option.iter notify receipt) attempt
   in
-  (* Only the successful save under the source lock marks the receipt.
+  (* Only a confirmed rename under the source lock marks the receipt.
      The observer can reenter this store after the mark is taken. *)
-  let on_commit (snapshot : t) outcome =
-    committed := Publication.Saved (snapshot.revision, outcome)
+  let on_commit revision outcome =
+    committed := Publication.Saved (revision, outcome)
   in
   let entered = ref false in
   let acquire () =
@@ -651,7 +669,7 @@ let with_commit_notification
     Error (lock_error "source memory lock acquisition timed out")
 ;;
 
-let upsert_file_fact
+let upsert_file_fact_recording stage
       ?clock
       ?expected_sha256
       ~ordinary_facts
@@ -782,8 +800,31 @@ let upsert_file_fact
            let location : Keeper_memory_os_render.location =
              { base_path = config.Workspace.base_path; keepers_dir }
            in
-           update_locked ~store_error ~keepers_dir ~keeper_id ~on_commit (build location))
+           update_locked ~stage ~store_error ~keepers_dir ~keeper_id ~on_commit (build location))
       |> Result.map fst
+;;
+
+let upsert_file_fact
+      ?clock ?expected_sha256 ~ordinary_facts ~config ~meta ~keepers_dir ~now ~claim ~source_path ()
+  =
+  upsert_file_fact_recording (ref Replacement.Preparing)
+    ?clock ?expected_sha256 ~ordinary_facts ~config ~meta ~keepers_dir ~now ~claim ~source_path ()
+;;
+
+let upsert_file_fact_with_outcome
+      ?clock ?expected_sha256 ~ordinary_facts ~config ~meta ~keepers_dir ~now ~claim ~source_path ()
+  =
+  let stage = ref Replacement.Preparing in
+  let failed reason = Error (reason, Replacement.classify !stage) in
+  match
+    upsert_file_fact_recording stage
+      ?clock ?expected_sha256 ~ordinary_facts ~config ~meta ~keepers_dir ~now ~claim ~source_path ()
+  with
+  | Ok _ as saved -> saved
+  | Error reason -> failed reason
+  | exception exn ->
+    Llm_provider.Reserved_exn.reraise_if_reserved exn;
+    failed (Store_write_failed (Printexc.to_string exn))
 ;;
 
 (* Whether a revalidation pass still asks its sources. The first read the

@@ -216,9 +216,11 @@ type memory_write_error_kind = Keeper_tool_memory_validation.memory_write_error_
           fact [supersedes] removes. *)
   | Memory_unwritable of memory_unwritable
       (** Memory took no write, for a reason that is not in the arguments. *)
-  | Persistence_failed of fact_store
-      (** The store did not answer; which store decides what a repeat write
-          does. *)
+  | Ordinary_persistence_failed
+      (** The ordinary store did not confirm the outcome of this write. *)
+  | Source_persistence_failed of Keeper_memory_budget_laws.Replacement.evidence
+      (** The replacement stage distinguishes refusal, an uncertain save and
+          a confirmed rename. The last carries the published revision. *)
   | Commit_receipt_inconsistent
   | No_memory_write_error
 

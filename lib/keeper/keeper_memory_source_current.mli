@@ -189,6 +189,23 @@ val upsert_file_fact :
   -> unit
   -> (t, write_error) result
 
+(** Tool boundary for {!upsert_file_fact}. A failed attempt includes the
+    evidence for this replacement, even when cleanup or a listener raised.
+    A visible revision proves publication but does not guarantee durability.
+    Reserved exceptions propagate with their original backtrace. *)
+val upsert_file_fact_with_outcome :
+  ?clock:float Eio.Time.clock_ty Eio.Resource.t
+  -> ?expected_sha256:Keeper_memory_file.digest
+  -> ordinary_facts:(keepers_dir:string -> (Keeper_memory_os_types.fact list, string) result)
+  -> config:Workspace.config
+  -> meta:Keeper_meta_contract.keeper_meta
+  -> keepers_dir:string
+  -> now:float
+  -> claim:string
+  -> source_path:string
+  -> unit
+  -> (t, write_error * Keeper_memory_budget_laws.Replacement.evidence) result
+
 (** Re-read current sources in [scope] (default [All_sources]) under the same sandbox resolver used by the
     write path. Unchanged facts remain current. A source that answered as
     changed, missing or unusable is atomically removed and replaced by a

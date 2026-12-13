@@ -1454,7 +1454,7 @@ let keeper_memory_write_with_outcome
     (match source, basis, supersedes with
      | Some { path = source_path; expected_sha256 }, _, _ ->
        (match
-          Keeper_memory_source_current.upsert_file_fact
+          Keeper_memory_source_current.upsert_file_fact_with_outcome
             ?expected_sha256
             ~ordinary_facts:(fun ~keepers_dir ->
               match
@@ -1511,30 +1511,27 @@ let keeper_memory_write_with_outcome
                ~ok:false
                ~error_kind:Commit_receipt_inconsistent
                [ "revision", `Int snapshot.revision; Write_receipt_key.detail, `String detail ])
-        | Error (Keeper_memory_source_current.Source_read_failed failure) ->
+        | Error (Keeper_memory_source_current.Source_read_failed failure, _) ->
           respond
             ~ok:false
             ~error_kind:(Source_read_failed failure)
             [ Write_receipt_key.detail
             , `String (Keeper_memory_source_current.source_read_failure_to_string failure)
             ]
-        | Error Keeper_memory_source_current.Source_changed_since_read ->
+        | Error (Keeper_memory_source_current.Source_changed_since_read, _) ->
           respond ~ok:false ~error_kind:Source_changed_since_read
             [ Write_receipt_key.source_path, `String source_path ]
-        | Error (Keeper_memory_source_current.Store_write_failed detail) ->
+        | Error (Keeper_memory_source_current.Store_write_failed detail, evidence) ->
           Log.Keeper.warn
             "explicit source-bound memory write failed keeper=%s: %s"
             meta.name
             detail;
-          respond ~ok:false ~error_kind:(Persistence_failed Source_bound_current) [ Write_receipt_key.detail, `String detail ]
-        | exception exn ->
-          Llm_provider.Reserved_exn.reraise_if_reserved exn;
-          let detail = Printexc.to_string exn in
-          Log.Keeper.warn
-            "explicit source-bound memory write failed keeper=%s: %s"
-            meta.name
-            detail;
-          respond ~ok:false ~error_kind:(Persistence_failed Source_bound_current) [ Write_receipt_key.detail, `String detail ])
+          let revision = match evidence with
+            | Pre | Unknown -> []
+            | Post revision -> [ "revision", `Int revision ]
+          in
+          respond ~ok:false ~error_kind:(Source_persistence_failed evidence)
+            ((Write_receipt_key.detail, `String detail) :: revision))
      | None, _, _ ->
        let memory_id = Keeper_memory_os_types.memory_id_of_claim body in
        let category = Keeper_memory_os_types.Fact in
@@ -1677,7 +1674,7 @@ let keeper_memory_write_with_outcome
             detail;
           respond
             ~ok:false
-            ~error_kind:(Persistence_failed Ordinary_current)
+            ~error_kind:Ordinary_persistence_failed
             [ Write_receipt_key.detail, `String detail ]))
 ;;
 

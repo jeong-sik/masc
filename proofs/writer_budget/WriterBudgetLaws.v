@@ -700,3 +700,55 @@ Proof.
 Qed.
 End TwoStores.
 End Crossing.
+
+(** Publication evidence belongs to one replacement. An unclassified
+    exception after entry is uncertain. A staged refusal resolves it, and
+    once rename is known no subsequent failure may undo its evidence. *)
+Module Replacement.
+Inductive stage := Preparing | Replacing | Refused | Installed (revision : nat).
+Inductive observation := Enter | Before_rename | Renamed (revision : nat).
+Definition step s event :=
+  match s, event with
+  | Preparing, Enter => Replacing
+  | Replacing, Before_rename => Refused
+  | Replacing, Renamed n => Installed n
+  | _, _ => s
+  end.
+
+Inductive evidence := Pre | Unknown | Post (revision : nat).
+Definition classify s :=
+  match s with
+  | Preparing | Refused => Pre
+  | Replacing => Unknown
+  | Installed n => Post n
+  end.
+
+Definition run := fold_left step.
+Theorem no_attempt : classify (run [] Preparing) = Pre.
+Proof. reflexivity. Qed.
+Theorem uncertain_only_before_result s :
+  classify s = Unknown <-> s = Replacing.
+Proof. destruct s; cbn; intuition congruence. Qed.
+Theorem refused_forever rest :
+  classify (run (Enter :: Before_rename :: rest) Preparing) = Pre.
+Proof. induction rest as [|x rest IH]; [reflexivity|exact IH]. Qed.
+Theorem installed_forever n rest :
+  classify (run (Enter :: Renamed n :: rest) Preparing) = Post n.
+Proof. induction rest as [|x rest IH]; [reflexivity|exact IH]. Qed.
+Theorem only_rename s event n :
+  classify (step s event) = Post n <->
+  s = Installed n \/ (s = Replacing /\ event = Renamed n).
+Proof. destruct s, event; cbn; intuition congruence. Qed.
+
+Definition publication s :=
+  match classify s with
+  | Post n => Publication.Saved n
+  | Pre | Unknown => Publication.Not_written
+  end.
+Theorem exactly_confirmed s n :
+  snd (Publication.publish (publication s)) = Some n <-> classify s = Post n.
+Proof. destruct s; cbn; intuition congruence. Qed.
+Theorem no_redelivery s :
+  snd (Publication.publish (fst (Publication.publish (publication s)))) = None.
+Proof. apply Publication.at_most_once. Qed.
+End Replacement.

@@ -65,3 +65,10 @@ Print Assumptions Crossing.never_on_shrink.
 Print Assumptions Crossing.read_failure.
 Print Assumptions Crossing.last_visible_pair.
 Print Assumptions Crossing.missed_without_revisit.
+Print Assumptions Replacement.no_attempt.
+Print Assumptions Replacement.uncertain_only_before_result.
+Print Assumptions Replacement.refused_forever.
+Print Assumptions Replacement.installed_forever.
+Print Assumptions Replacement.only_rename.
+Print Assumptions Replacement.exactly_confirmed.
+Print Assumptions Replacement.no_redelivery.

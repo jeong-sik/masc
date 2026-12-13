@@ -224,3 +224,55 @@ module Crossing =
           | None -> None)
     else None
  end
+
+module Replacement =
+ struct
+  type stage =
+  | Preparing
+  | Replacing
+  | Refused
+  | Installed of int
+
+  type observation =
+  | Enter
+  | Before_rename
+  | Renamed of int
+
+  (** val step : stage -> observation -> stage **)
+
+  let step s event =
+    match s with
+    | Preparing ->
+      (match event with
+       | Enter -> Replacing
+       | Before_rename -> s
+       | Renamed _ -> s)
+    | Replacing ->
+      (match event with
+       | Enter -> s
+       | Before_rename -> Refused
+       | Renamed n -> Installed n)
+    | Refused -> s
+    | Installed _ -> s
+
+  type evidence =
+  | Pre
+  | Unknown
+  | Post of int
+
+  (** val classify : stage -> evidence **)
+
+  let classify = function
+  | Preparing -> Pre
+  | Replacing -> Unknown
+  | Refused -> Pre
+  | Installed n -> Post n
+
+  (** val publication : stage -> int Publication.boundary **)
+
+  let publication s =
+    match classify s with
+    | Pre -> Publication.Not_written
+    | Unknown -> Publication.Not_written
+    | Post n -> Publication.Saved n
+ end

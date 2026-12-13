@@ -75,7 +75,8 @@ type memory_write_error_kind =
   | Supersedes_not_current
   | Supersedes_premise_of_successor
   | Memory_unwritable of memory_unwritable
-  | Persistence_failed of fact_store
+  | Ordinary_persistence_failed
+  | Source_persistence_failed of Keeper_memory_budget_laws.Replacement.evidence
   | Commit_receipt_inconsistent
   | No_memory_write_error
 

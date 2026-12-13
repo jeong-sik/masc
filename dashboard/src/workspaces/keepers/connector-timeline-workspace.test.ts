@@ -342,6 +342,63 @@ describe('Keeper workspace connector timeline', () => {
     expect(activity).toHaveBeenCalledTimes(1)
   })
 
+  it.each(['patch', undefined])('can remove just the Keeper restriction from a saved patch view (%s)', async flow => {
+    const key = timelinePreferenceKey(authSession.value)!
+    const scopes = [activityScope('patch', 'audio').key]
+    window.localStorage.setItem(key, JSON.stringify({
+      compact: false, webhooks: 'all', filters: { keepers: ['studio', 'art'], flow, scopes },
+    }))
+    const patchbay = vi.fn(() => Response.json({ data: { patchbay: {
+      state: { __typename: 'PatchbayStateLoaded' }, refusedPatches: [], pendingDeliveries: [],
+      patches: ['audio', 'site'].map(id => ({
+        id, name: id, cables: [{ id: 'send', lastFiredAt: 375,
+          fromJack: 'domain:tasks.out.task_done', toJack: 'keeper:studio.in.inbox' }],
+      })),
+    } } }))
+    network({ patchbay })
+    resetRouterForTests('/keepers?view=connectors')
+    const view = render(html`<${route} />`)
+    const clear = () => view.queryByRole('button', { name: 'Keeper 필터 해제' })
+    await waitFor(() => expect(clear()).not.toBeNull())
+    expect(view.queryByRole('article')).toBeNull()
+    const search = view.getByRole('searchbox', { name: /Keeper, 서비스/ })
+    fireEvent.change(search, { target: { value: 'site' } })
+    await waitFor(() => expect(clear()).toBeNull())
+    fireEvent.change(search, { target: { value: 'audio' } })
+    fireEvent.click(await view.findByRole('button', { name: 'Keeper 필터 해제' }))
+    await view.findByRole('link', { name: 'audio 패치 열기' })
+    expect(view.getAllByRole('article')).toHaveLength(1)
+    const saved = JSON.parse(window.localStorage.getItem(key)!).filters
+    expect(saved.keepers).toEqual([])
+    expect(saved.scopes).toEqual(scopes)
+    expect(saved.flow).toBe(flow)
+    expect(patchbay).toHaveBeenCalledTimes(1)
+  })
+
+  it('reveals hidden patches on a Keeper link without returning to or replacing the saved view', async () => {
+    const key = timelinePreferenceKey(authSession.value)!
+    const saved = { compact: false, webhooks: 'all', filters: { services: ['slack'], flow: 'in' } }
+    window.localStorage.setItem(key, JSON.stringify(saved))
+    network({
+      roster: [{ name: 'unattached', ownership: operator }],
+      activity: () => activityPage([incoming]),
+      patchbay: () => Response.json({ data: { patchbay: {
+        state: { __typename: 'PatchbayStateLoaded' }, refusedPatches: [], pendingDeliveries: [],
+        patches: [{ id: 'audio', name: '방송', cables: [{ id: 'send', lastFiredAt: 375,
+          fromJack: 'domain:tasks.out.task_done', toJack: 'keeper:studio.in.inbox' }] }],
+      } } }),
+    })
+    resetRouterForTests(connectorTimelinePath({ kind: 'tools', keeper: 'studio' }))
+    const view = render(html`<${route} />`)
+    fireEvent.click(await view.findByRole('button', { name: '전체 활동' }))
+    fireEvent.click(await view.findByRole('button', { name: 'Keeper 필터 해제' }))
+    await view.findByRole('link', { name: 'audio 패치 열기' })
+    expect(JSON.parse(window.localStorage.getItem(key)!)).toEqual(saved)
+    fireEvent.click(view.getByRole('button', { name: '내 보기로' }))
+    await view.findByText('#product-reviews')
+    expect(view.queryByRole('link', { name: 'audio 패치 열기' })).toBeNull()
+  })
+
   it('interleaves the latest signal per patch and the original pending route without reusing local cable IDs', async () => {
     const cable = (lastFiredAt: number | null, toJack: string) => ({
       id: 'send', lastFiredAt, fromJack: 'domain:tasks.out.task_done', toJack,

@@ -241,16 +241,17 @@ function TimelineView({ target, sources, rows, renderResult, notice, busy, incom
     if (pane) pane.scrollTop = 0
     else if (node && node.getBoundingClientRect().top < 0) node.scrollIntoView?.({ block: 'start' })
   }, [filters, panel, preferences?.view.webhooks])
-  const patch = (values: TimelineFilters) => {
+  const patch = (values: TimelineFilters, { stayOnLink = false } = {}) => {
     const updated = {
       ...filters,
       ...(values.services || 'flow' in values ? { tool: undefined } : {}),
       ...('from' in values || 'to' in values ? { recentDays: undefined } : {}),
       ...values,
     }
-    // Clearing the last temporary condition returns to the saved view.
+    // Removing the last chip returns to the saved view. Revealing hidden
+    // patches must stay on the link even if the Keeper was its only filter.
     // Only the explicit reset button clears the saved filters.
-    if (target && onResetTarget && !hasFilters(updated)) {
+    if (target && !stayOnLink && onResetTarget && !hasFilters(updated)) {
       onResetTarget()
       return
     }
@@ -346,7 +347,7 @@ function TimelineView({ target, sources, rows, renderResult, notice, busy, incom
     if (entry.scope && !index.has(entry.scope.key)) index.set(entry.scope.key, { scope: entry.scope, count: 0 })
     return index
   }, [rows, entry])
-  const { results, counts, tools, total, directions, hours } = useMemo(() => timelineOptions(rows, later), [rows, later])
+  const { results, counts, tools, total, directions, hours, hiddenPatches } = useMemo(() => timelineOptions(rows, later), [rows, later])
   // Reveal a restored service horizontally without moving the page or focus.
   useLayoutEffect(() => {
     const nav = rail.current
@@ -597,6 +598,9 @@ function TimelineView({ target, sources, rows, renderResult, notice, busy, incom
           ${webhookConflict ? html`
             ${webhookConflict}
             <button type="button" className="ct-next" onClick=${() => showWebhooks('all')}>Webhook 모두로 변경</button>`
+            : hiddenPatches > 0 && later === filters ? html`
+              패치 활동은 Keeper별로 나뉘지 않습니다. 필터를 해제하면 ${hiddenPatches.toLocaleString()}건을 볼 수 있습니다.
+              <button type="button" className="ct-next" onClick=${() => patch({ keepers: [] }, { stayOnLink: true })}>Keeper 필터 해제</button>`
             : busy ? '외부 활동을 확인하고 있습니다…'
             : incomplete ? '조회가 불완전합니다. 위의 목록과 기록 상태를 확인하세요.'
               : canPageReceipts ? '불러온 기록에 일치하는 활동이 없습니다. 이전 수발신 더 보기로 범위를 넓혀 보세요.'

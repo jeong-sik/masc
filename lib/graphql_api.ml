@@ -803,6 +803,7 @@ type live_ctx = {
   tasks_cache : (memoized_tasks, string) result option ref;
   task_goal_map_cache :
     (string list Workspace_goal_index.Task_id_map.t, string) result option ref;
+  rocq_cache : Dashboard_rocq.t option ref;
   verification_runs_cache : memoized_verification_runs option ref;
   goal_verification_runs_cache : memoized_goal_verification_runs option ref;
   keeper_groups_cache : memoized_keeper_groups option ref;
@@ -1408,6 +1409,7 @@ let make_live_ctx ~(config : Workspace_utils.config) ~caller ?read_cache_stats
       goals_cache = ref None;
       tasks_cache;
       task_goal_map_cache = ref None;
+      rocq_cache = ref None;
       verification_runs_cache = ref None;
       goal_verification_runs_cache = ref None;
       keeper_groups_cache = ref None;
@@ -4688,6 +4690,12 @@ let verification_specs_snapshot_typ =
           ~args:Arg.[]
           ~resolve:(fun _ (s : verification_specs_snapshot) ->
             s.vsp_entries)
+      ; Graphql_rocq.make_field ~read:(fun ctx ->
+          (* The parent authorizes this request. Aliases share the same
+             observation without carrying a verdict across requests. *)
+          let live = require_live ctx in
+          memoize "rocq" live.rocq_cache (fun () ->
+            Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ Dashboard_rocq.snapshot))
       ]
 
 type verification_tlc_results_snapshot = {

@@ -3780,6 +3780,41 @@ enum VerificationReviewState {
   SUPERSEDED
 }
 
+enum VerificationRocqProblem {
+  NO_REGISTRY
+  INVALID_REGISTRY
+  UNREADABLE_SOURCE
+  INVALID_REPORT
+  INVENTORY_CHANGED
+  INPUTS_CHANGED
+}
+
+type VerificationRocqSnapshot {
+  status: VerificationRocqStatus!
+  problem: VerificationRocqProblem
+  verifiedAt: String
+  coqc: String
+  ocaml: String
+  inputsSha256: String
+  suites: [VerificationRocqSuite!]!
+}
+
+enum VerificationRocqStatus {
+  UNAVAILABLE
+  NOT_RUN
+  STALE
+  VERIFIED
+}
+
+type VerificationRocqSuite {
+  name: String!
+  namespace: String!
+  proof: String!
+  extraction: String!
+  listed: Int!
+  closed: Int
+}
+
 type VerificationRun implements Node {
   id: ID!
   verificationId: String!
@@ -3851,6 +3886,7 @@ type VerificationSpecsSnapshot {
   generatedAt: String!
   specsDir: String
   entries: [VerificationSpec!]!
+  rocq: VerificationRocqSnapshot!
 }
 
 type VerificationSummary {

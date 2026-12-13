@@ -150,11 +150,67 @@ let test_global_id_round_trips_every_node_type () =
     ; ("type name in another case", Base64.encode_string "goal:abc")
     ]
 
+let test_rocq_projection () =
+  with_workspace @@ fun ~base_path ~config ->
+  let with_env name value f =
+    let saved = Sys.getenv_opt name in
+    Unix.putenv name value;
+    Fun.protect ~finally:(fun () -> Unix.putenv name (Option.value saved ~default:"")) f
+  in
+  let root = Filename.concat base_path "src" in
+  Unix.mkdir root 0o700;
+  let fixture_path = Filename.concat root in
+  with_env "MASC_LAUNCH_SOURCE_ROOT" root @@ fun () ->
+  let open Yojson.Safe.Util in
+  let loads = ref 0 in
+  Graphql_api.For_testing.with_memo_load_observer
+    (fun label -> if String.equal label "rocq" then incr loads) @@ fun () ->
+  ignore (exec_ok ~config "{ verificationSpecs { generatedAt } }" : Yojson.Safe.t);
+  Alcotest.(check int) "legacy callers do no proof I/O" 0 !loads;
+  let read () =
+    let data = exec_ok ~config
+      {|{ verificationSpecs {
+            rocq { status problem inputsSha256 verifiedAt suites { name listed closed } }
+          }
+          other: verificationSpecs { rocq { status } } }|}
+      |> member "data" in
+    let result = data |> member "verificationSpecs" |> member "rocq" in
+    Alcotest.(check string) "aliases see the same answer"
+      (result |> member "status" |> to_string)
+      (data |> member "other" |> member "rocq" |> member "status" |> to_string);
+    result
+  in
+  let unavailable = read () in
+  Alcotest.(check int) "one inventory per request" 1 !loads;
+  Alcotest.(check string) "missing source" "NO_REGISTRY"
+    (unavailable |> member "problem" |> to_string);
+  Unix.mkdir (fixture_path "proofs") 0o700;
+  Fs_compat.save_file (fixture_path "proofs/suites.tsv")
+    "proofs/demo\tMascDemo\tDemo.v\tdemo_laws\tlib/demo\t2\n";
+  let pending = read () in
+  Alcotest.(check string) "registry without result" "NOT_RUN"
+    (pending |> member "status" |> to_string);
+  Alcotest.(check bool) "no closed proof claim" true
+    (pending |> member "suites" |> index 0 |> member "closed" = `Null);
+  Unix.mkdir (fixture_path "artifacts") 0o700;
+  Unix.mkdir (fixture_path "artifacts/rocq") 0o700;
+  Fs_compat.save_file (fixture_path "artifacts/rocq/verified.json") "{}";
+  let stale = read () in
+  Alcotest.(check string) "invalid result" "STALE" (stale |> member "status" |> to_string);
+  Alcotest.(check string) "typed reason" "INVALID_REPORT" (stale |> member "problem" |> to_string);
+  Alcotest.(check bool) "no false timestamp" true (stale |> member "verifiedAt" = `Null);
+  Alcotest.(check int) "read again on later requests" 3 !loads
+;;
+
 (* 2. Every enum type exposes every expected uppercase variant via __type. *)
 let test_enum_exhaustiveness () =
   with_workspace @@ fun ~base_path:_ ~config ->
   let expected_enums =
-    [ ( "AgentStatus"
+    [ ( "VerificationRocqStatus", [ "UNAVAILABLE"; "NOT_RUN"; "STALE"; "VERIFIED" ] )
+    ; ( "VerificationRocqProblem"
+      , [ "NO_REGISTRY"; "INVALID_REGISTRY"; "UNREADABLE_SOURCE"; "INVALID_REPORT"
+        ; "INVENTORY_CHANGED"; "INPUTS_CHANGED" ] )
+    ; ( "AgentStatus"
       , [ "ACTIVE"; "BUSY"; "LISTENING"; "INACTIVE" ] )
     ; ( "CompletionAuthorityKind"
       , [ "SYSTEM_LLM_AGENT"; "HUMAN_OPERATOR" ] )
@@ -9017,6 +9073,7 @@ let () =
             test_enum_exhaustiveness
         ; test_case "every Node type's global id round-trips" `Quick
             test_global_id_round_trips_every_node_type
+        ; test_case "Rocq verification is lazy and request-scoped" `Quick test_rocq_projection
         ] )
     ; ( "planning"
       , [ test_case "snapshot measures, paused resumePhase, cache, node round-trip"

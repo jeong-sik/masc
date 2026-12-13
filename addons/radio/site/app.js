@@ -1303,7 +1303,7 @@
         renderStage(null);
         updateProgress();
       }
-      refreshOnAir();
+      return refreshOnAir();
     });
   }
   if (window.RadioPlayer && typeof window.RadioPlayer.setOnPendingFlushed === "function") {

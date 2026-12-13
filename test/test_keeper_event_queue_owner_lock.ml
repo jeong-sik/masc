@@ -283,6 +283,97 @@ let test_cancelled_waiter_does_not_leak_owner_lock () =
       (Persistence.load ~base_path ~keeper_name:peer_name |> post_ids))
 ;;
 
+let test_selection_batch_keeps_positions_and_errors () =
+  with_temp_dir "event-queue-batch" (fun base_path ->
+    let admit keeper_name post_id =
+      Persistence.update_result ~base_path ~keeper_name (fun queue ->
+        Queue.enqueue queue (stimulus ~post_id ~arrived_at:11.0))
+      |> require_ok "admit selection"
+    in
+    admit "alpha" "first";
+    admit "beta" "second";
+    admit "broken" "third";
+    let wal =
+      Filename.concat (Common.keepers_runtime_dir_of_base ~base_path)
+        (Filename.concat "broken" Persistence.transition_wal_filename)
+    in
+    Out_channel.with_open_bin wal (fun out -> output_string out "truncated");
+    let names = [ "beta"; "broken"; "alpha"; ".."; "beta"; "missing" ] in
+    let batch names = Persistence.load_selections_for_keepers ~base_path names in
+    let expected =
+      List.map (fun keeper_name ->
+        Persistence.load_selections_with_errors ~base_path ~keeper_name) names
+    in
+    let posts (row : Persistence.selections_with_errors) =
+      List.map (fun (entry : Keeper_event_queue_state.pending_selection) ->
+        entry.source.post_id) row.pending
+    in
+    Alcotest.(check (list (list string))) "per-owner pending entries"
+      [ [ "second" ]; []; [ "first" ]; []; [ "second" ]; [] ] (List.map posts expected);
+    Alcotest.(check (list bool)) "only faulty entries report errors"
+      [ false; true; false; true; false; false ]
+      (List.map (fun (r : Persistence.selections_with_errors) -> r.read_errors <> []) expected);
+    Alcotest.(check bool) "same selections and diagnostics in input order"
+      true (batch names = expected);
+    Alcotest.(check bool) "domain reader" true
+      (Domain.join (Domain.spawn (fun () -> batch names)) = expected);
+    admit "missing" "late";
+    Alcotest.(check (list (list string))) "next read sees the write"
+      [ [ "late" ]; [ "first" ] ] (List.map posts (batch [ "missing"; "alpha" ]));
+    Alcotest.(check string) "broken WAL remains" "truncated"
+      (In_channel.with_open_bin wal In_channel.input_all))
+;;
+
+let test_cancel_batch_behind_owner () =
+  with_temp_dir "event-queue-batch-cancel" (fun base_path ->
+    let keeper_name = "held" in
+    let entered = Atomic.make false and release = Atomic.make false in
+    let names = [ "free"; keeper_name; "later" ] in
+    let batch () = Persistence.load_selections_for_keepers ~base_path names in
+    let reads = Persistence.For_testing.snapshot_cache_reads in
+    let rec wait_for_prefix before =
+      if reads () = before then (Eio.Fiber.yield (); wait_for_prefix before)
+    in
+    Persistence.update_result ~base_path ~keeper_name:"later" (fun queue ->
+      Queue.enqueue queue (stimulus ~post_id:"suffix" ~arrived_at:6.0))
+    |> require_ok "admit suffix";
+    let writer =
+      Domain.spawn (fun () ->
+        Persistence.update_result ~base_path ~keeper_name (fun queue ->
+          Atomic.set entered true;
+          await_atomic_in_domain release;
+          Queue.enqueue queue (stimulus ~post_id:"committed" ~arrived_at:5.0)))
+    in
+    let rows =
+      Fun.protect
+        ~finally:(fun () ->
+          Atomic.set release true;
+          require_ok "batch writer" (Domain.join writer))
+        (fun () ->
+           await_atomic entered;
+           let before = reads () in
+           let cancelled =
+             Eio.Fiber.first
+               (fun () -> ignore (batch ()); false)
+               (fun () -> wait_for_prefix before; true)
+           in
+           Alcotest.(check bool) "cancel while the writer holds the queue" true cancelled;
+           let before = reads () in
+           let rows, () =
+             Eio.Fiber.pair batch (fun () ->
+               wait_for_prefix before;
+               Atomic.set release true)
+           in
+           rows)
+    in
+    let expected =
+      List.map (fun keeper_name ->
+        Persistence.load_selections_with_errors ~base_path ~keeper_name) names
+    in
+    Alcotest.(check bool) "resumed read includes the commit and the suffix"
+      true (rows = expected))
+;;
+
 let test_exception_does_not_poison_owner_or_other_lane () =
   with_temp_dir "event-queue-owner-exception" (fun base_path ->
     let keeper_a = "exception_owner" in
@@ -375,6 +466,8 @@ let () =
   Eio_main.run (fun _env ->
     test_canonical_owner_and_cross_context_isolation ();
     test_cancelled_waiter_does_not_leak_owner_lock ();
+    test_selection_batch_keeps_positions_and_errors ();
+    test_cancel_batch_behind_owner ();
     test_exception_does_not_poison_owner_or_other_lane ();
     test_fleet_summary_serializes_with_owner_commit ());
   print_endline "test_keeper_event_queue_owner_lock: OK"

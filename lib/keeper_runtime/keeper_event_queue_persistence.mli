@@ -238,6 +238,14 @@ val load_selections_with_errors :
     [Keeper_event_queue_state.pending_selections]; each entry keeps its
     [admitted_revision]. *)
 
+val load_selections_for_keepers :
+  base_path:string -> string list -> selections_with_errors list
+(** One {!load_selections_with_errors} result per input name, in order,
+    including duplicate and invalid names. Each read takes only its own
+    owner lock. This is not an atomic snapshot of the fleet. A busy owner
+    is awaited on the calling fiber, where cancellation remains possible.
+    Once acquired, a queue's transaction finishes before cancellation. *)
+
 val observe_state_result :
   base_path:string ->
   keeper_name:string ->

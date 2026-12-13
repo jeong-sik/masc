@@ -65,8 +65,8 @@ let resolve ~base_path ~keeper_name =
 let base_path owner = fst owner.owner_key
 let keeper_name owner = snd owner.owner_key
 
-let with_durable_lock owner f =
-  match Cross_context_mutex.with_durable_lock owner.lock f with
+let with_owner_lock lock owner f =
+  match lock owner.lock f with
   | value ->
     let _ = Sys.opaque_identity owner.owner_key in
     value
@@ -74,4 +74,15 @@ let with_durable_lock owner f =
     let backtrace = Printexc.get_raw_backtrace () in
     let _ = Sys.opaque_identity owner.owner_key in
     Printexc.raise_with_backtrace exn backtrace
+;;
+
+let with_durable_lock owner f =
+  with_owner_lock Cross_context_mutex.with_durable_lock owner f
+;;
+
+let try_with_durable_lock owner f =
+  let run () = with_owner_lock Cross_context_mutex.try_with_lock owner f in
+  match Eio_guard.execution_context () with
+  | Non_eio -> run ()
+  | Eio_fiber -> Eio.Cancel.protect run
 ;;

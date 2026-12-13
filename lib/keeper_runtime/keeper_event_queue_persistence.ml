@@ -850,21 +850,24 @@ let load_state_unlocked ?after_read owner =
       replay_transition_wal_unlocked ~wal_only:true owner State.empty
 ;;
 
+let load_exception owner = function
+  | Eio.Cancel.Cancelled _ as exn -> raise exn
+  | exn ->
+    Error
+      (Printf.sprintf
+         "event queue state load raised keeper=%s path=%s: %s"
+         (keeper_name_of_owner owner)
+         (snapshot_path_of_owner owner)
+         (Printexc.to_string exn))
+;;
+
 let load_state_result ~base_path ~keeper_name =
   match resolve_owner ~base_path ~keeper_name with
   | Error _ as error -> error
   | Ok owner ->
     (try Owner_lock.with_durable_lock owner (fun () -> load_state_unlocked owner) with
-     | Eio.Cancel.Cancelled _ as exn -> raise exn
-     | exn ->
-       Error
-         (Printf.sprintf
-            "event queue state load raised keeper=%s path=%s: %s"
-            (keeper_name_of_owner owner)
-            (snapshot_path_of_owner owner)
-            (Printexc.to_string exn)))
+     | exn -> load_exception owner exn)
 ;;
-
 
 type durable_file =
   | Snapshot
@@ -1180,17 +1183,59 @@ let diagnose_snapshot_read_error ~base_path ~keeper_name message =
      | None -> [ { kind = Parse_failed; path = None; message } ])
 ;;
 
-let load_with_read_errors ~projection ~base_path ~keeper_name =
-  match load_state_result ~base_path ~keeper_name with
-  | Ok state -> { pending = projection state; read_errors = [] }
+let selections_of_load ~base_path ~keeper_name = function
+  | Ok state -> { pending = State.pending_selections state; read_errors = [] }
   | Error message ->
-    { pending = projection State.empty
+    { pending = []
     ; read_errors = diagnose_snapshot_read_error ~base_path ~keeper_name message
     }
 ;;
 
 let load_selections_with_errors ~base_path ~keeper_name =
-  load_with_read_errors ~projection:State.pending_selections ~base_path ~keeper_name
+  load_state_result ~base_path ~keeper_name
+  |> selections_of_load ~base_path ~keeper_name
+;;
+
+(* Never park the batch worker on a queue owner. Return the unread suffix
+   at the first contested lock so the calling fiber can wait cooperatively.
+   Check cancellation between owners, never in the middle of WAL retirement. *)
+let load_selections_for_keepers ~base_path names =
+  let try_read keeper_name =
+    match resolve_owner ~base_path ~keeper_name with
+    | Error _ as error -> Some error
+    | Ok owner ->
+      (try Owner_lock.try_with_durable_lock owner (fun () -> load_state_unlocked owner) with
+       | exn -> Some (load_exception owner exn))
+  in
+  let rec scan ~check rev names =
+    check ();
+    match names with
+    | [] -> rev, []
+    | keeper_name :: rest ->
+      (match try_read keeper_name with
+       | None -> rev, names
+       | Some state ->
+         let result = selections_of_load ~base_path ~keeper_name state in
+         scan ~check (result :: rev) rest)
+  in
+  let one keeper_name = load_selections_with_errors ~base_path ~keeper_name in
+  let rec collect rev names =
+    Eio_guard.check_if_ready ();
+    match names with
+    | [] -> List.rev rev
+    | [ keeper_name ] -> collect (one keeper_name :: rev) []
+    | _ :: _ :: _ ->
+      let rev, remaining =
+        Eio_guard.run_in_systhread_with_cancel_check ~label:__FUNCTION__
+          (fun ~check -> scan ~check rev names)
+      in
+      (match remaining with
+       | [] -> List.rev rev
+       | keeper_name :: rest -> collect (one keeper_name :: rev) rest)
+  in
+  match Eio_guard.execution_context () with
+  | Non_eio -> List.map one names
+  | Eio_fiber -> collect [] names
 ;;
 
 let observe_state_result_with ~between_samples ~base_path ~keeper_name =

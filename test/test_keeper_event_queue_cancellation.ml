@@ -65,7 +65,7 @@ let fresh_process ~base_path ~keeper_name ?projection () =
       Fun.protect ~finally:(fun () -> Unix.close fd) (fun () ->
         Unix.create_process executable (Array.of_list arguments) Unix.stdin fd Unix.stderr)
     in
-    (match snd (Unix.waitpid [] pid) with
+    (match snd (Safe_ops.waitpid_nointr pid) with
      | Unix.WEXITED 0 -> ()
      | Unix.WEXITED code -> failf "fresh reader exited %d" code
      | Unix.WSIGNALED signal -> failf "fresh reader received signal %d" signal

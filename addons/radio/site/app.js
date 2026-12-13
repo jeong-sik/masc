@@ -1247,14 +1247,16 @@
 
   function searchStatus(message = "", state = "") {
     if (!status) return;
-    status.textContent = message;
-    status.setAttribute?.("data-state", state);
+    const chosen = !composing && selection?.value === requestQuery.value.trim()
+      ? requestText(`Selected · ${selection.label}`, `선택한 곡 · ${selection.label}`) : "";
+    status.textContent = [chosen, message].filter(Boolean).join(" · ");
+    status.setAttribute?.("data-state", state || (chosen ? "selected" : ""));
   }
 
   function closeSearch() {
     discoverSeq += 1;
     window.clearTimeout(discoverTimer);
-    discovering?.abort();
+    discovering?.controller.abort();
     discovering = null;
     results.hidden = true;
     results.textContent = "";
@@ -1278,16 +1280,16 @@
     $("req-track-id").value = catalog ? item.id : "";
     $("req-video").value = item.video && VIDEO_RE.test(item.video) ? item.video : "";
     selection = {
-      value: requestQuery.value,
+      label, value: requestQuery.value.trim(),
       query: apple ? `https://music.apple.com/us/song/${item.apple_song}` : requestQuery.value,
     };
-    searchStatus(requestText(`Selected · ${label}`, `선택한 곡 · ${label}`), "selected");
+    searchStatus();
   }
 
   async function findSongs(q, seq) {
     if (seq !== discoverSeq) return;
     const ctrl = new AbortController();
-    discovering = ctrl;
+    discovering = { query: q, controller: ctrl };
     searchStatus(requestText("Searching…", "곡을 찾고 있어요…"));
     try {
       const data = await fetchJson(`/discover?q=${encodeURIComponent(q)}&limit=6`, ctrl.signal);
@@ -1322,15 +1324,17 @@
         ? requestText("Too many searches. Try again in a minute.", "검색이 많아 잠시 쉬고 있어요. 1분 뒤 다시 시도해 주세요.")
         : requestText("Search failed. Try again or send the title directly.", "검색에 실패했습니다. 다시 검색하거나 곡명으로 신청해 주세요."), "error");
     } finally {
-      if (discovering === ctrl) discovering = null;
+      if (discovering?.controller === ctrl) discovering = null;
     }
   }
 
   function search(immediate = false) {
-    closeSearch();
-    clearChoice();
-    $("req-feedback").textContent = "";
+    if (composing) return;
     const q = requestQuery.value.trim();
+    if (discovering?.query === q) return;
+    if (selection?.value !== q) clearChoice();
+    closeSearch();
+    $("req-feedback").textContent = "";
     if (!q) {
       if (immediate) searchStatus(requestText("Enter a song or artist.", "곡명이나 가수 이름을 입력해 주세요."));
       return;
@@ -1344,7 +1348,6 @@
   requestQuery.addEventListener("compositionstart", () => {
     composing = true;
     closeSearch();
-    clearChoice();
   });
   requestQuery.addEventListener("compositionend", () => {
     composing = false;
@@ -1357,7 +1360,7 @@
     if (event.defaultPrevented || composing || event.isComposing || event.keyCode === 229) return;
     if (event.key === "Enter") {
       event.preventDefault();
-      search(true);
+      if (!event.repeat) search(true);
     } else if (event.key === "Escape") closeSearch();
   });
   $("req-search")?.addEventListener("click", () => search(true));
@@ -1410,6 +1413,7 @@
         requestQuery.value = "";
         $("req-note").value = "";
         clearChoice();
+        searchStatus();
       }
     } catch (_) {
       fb.textContent = changed()

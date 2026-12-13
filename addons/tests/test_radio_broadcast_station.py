@@ -2780,6 +2780,11 @@ async function main() {
     for (const fn of reqQuery.listeners.input) fn();
   };
   const click = b => b.listeners.click.forEach(fn => fn());
+  const enter = (repeat = false) => {
+    let prevented = false;
+    reqQuery.listeners.keydown[0]({ key: "Enter", repeat, preventDefault() { prevented = true; } });
+    assert.ok(prevented);
+  };
   const submit = () => els.get("request-form").listeners.submit[0]({preventDefault(){}});
   const expected = [
     ["spotify:track:4cOdK2wGLETKBW3PvgPWqT", ""],
@@ -2801,6 +2806,13 @@ async function main() {
     assert.strictEqual(field("req-track-id"), expected[i][1]);
     assert.strictEqual(box.hidden, true);
     assert.strictEqual(submitted.length, i);
+    const saved = lookup;
+    lookup = async () => ({ ok: false, status: 429 });
+    reqQuery.listeners.compositionstart[0]();
+    reqQuery.listeners.compositionend[0]();
+    enter();
+    await new Promise(r => setImmediate(r));
+    lookup = saved;
     await submit();
     assert.strictEqual(submitted[i].query, i === 5 ? "https://music.apple.com/us/song/123456789" : expected[i][0]);
     assert.strictEqual(submitted[i].track_id || "", expected[i][1]);
@@ -2811,15 +2823,20 @@ async function main() {
   await scheduledDiscover();
   const old = box.children[3];
   let release;
-  lookup = () => new Promise(r => { release = r; });
+  let lookups = 0;
+  lookup = () => new Promise(r => { lookups++; release = r; });
   input("next");
   assert.strictEqual(box.hidden, true);
   const earlier = scheduledDiscover();
+  enter();
+  enter(true);
+  click(els.get("req-search"));
+  assert.strictEqual(lookups, 1);
   input("last");
   click(old);
   assert.strictEqual(field("req-track-id"), "");
   assert.strictEqual(field("req-query"), "last");
-  lookup = async () => ({ ok: false, status: 429 });
+  lookup = async () => { lookups++; return { ok: false, status: 429 }; };
   await scheduledDiscover();
   const afterError = els.get("discover-status").textContent;
   assert.ok(afterError);
@@ -2833,9 +2850,10 @@ async function main() {
   reqQuery.value = "밤";
   reqQuery.listeners.compositionend[0]();
   assert.ok(scheduledDiscover);
-  let keyBlocked = false;
-  reqQuery.listeners.keydown[0]({ key: "Enter", preventDefault() { keyBlocked = true; } });
-  assert.ok(keyBlocked);
+  enter(true);
+  assert.strictEqual(lookups, 2);
+  enter();
+  assert.strictEqual(lookups, 3);
   assert.strictEqual(submitted.length, expected.length);
   // Do not erase the next draft or submit the same song twice during a slow POST.
   post = () => new Promise(r => { release = r; });

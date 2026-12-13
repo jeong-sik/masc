@@ -1,0 +1,590 @@
+/* Multi-channel station controller: channel switcher (?ch=), race-safe polling, discovery, requests. */
+(function () {
+  "use strict";
+
+  const VIDEO_RE = /^[A-Za-z0-9_-]{11}$/;
+  const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+  const PLAYLIST_PAGE_SIZE = 20;
+  const ON_AIR_FAIL_STOP_THRESHOLD = 2;
+
+  const params = new URLSearchParams(window.location.search);
+  let activeChannel = (params.get("ch") && SLUG_RE.test(params.get("ch"))) ? params.get("ch") : "";
+  let channelSeq = 0;
+  let onAirSeq = 0;
+  let stationSeq = 0;
+  let playlistSeq = 0;
+  let discoverSeq = 0;
+  let activeAbort = null;
+  let onAirAbort = null;
+  let stationAbort = null;
+  let onAirFailures = 0;
+  let currentSlotStart = null;
+  let lastOnAir = null;
+  let lastOnAirReceivedAt = 0;
+  let lastShowsKey = "";
+  let playlistItems = [];
+  let playlistNextBefore = null;
+  let discoverTimer = null;
+
+  const $ = (id) => document.getElementById(id);
+
+  function safeHttpsUrl(raw) {
+    if (typeof raw !== "string") return null;
+    try {
+      const u = new URL(raw);
+      return u.protocol === "https:" ? u.href : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function formatTime(sec) {
+    const s = Math.max(0, Math.floor(sec || 0));
+    const m = Math.floor(s / 60);
+    const r = s % 60;
+    return `${m}:${String(r).padStart(2, "0")}`;
+  }
+
+  function channelQuery() {
+    return activeChannel ? `ch=${encodeURIComponent(activeChannel)}` : "";
+  }
+
+  function syncUrlChannel(chId) {
+    activeChannel = chId || "";
+    const url = new URL(window.location.href);
+    if (activeChannel) {
+      url.searchParams.set("ch", activeChannel);
+    } else {
+      url.searchParams.delete("ch");
+    }
+    window.history.replaceState(null, "", url.toString());
+  }
+
+  function syncMuteUi(isMuted) {
+    const btn = $("mute");
+    if (!btn) return;
+    btn.classList.toggle("is-muted", Boolean(isMuted));
+    btn.textContent = isMuted ? "MUTE" : "VOL";
+  }
+
+  async function fetchJson(path, signal) {
+    const resp = await fetch(path, { credentials: "same-origin", signal });
+    if (!resp.ok) {
+      const err = new Error(`HTTP ${resp.status}`);
+      err.status = resp.status;
+      throw err;
+    }
+    return resp.json();
+  }
+
+  function switchChannel(chId) {
+    if (chId === activeChannel) return;
+    channelSeq += 1;
+    onAirSeq += 1;
+    stationSeq += 1;
+    playlistSeq += 1;
+    onAirFailures = 0;
+    for (const ctrl of [activeAbort, onAirAbort, stationAbort]) {
+      if (ctrl) {
+        try { ctrl.abort(); } catch (_) {}
+      }
+    }
+    onAirAbort = null;
+    stationAbort = null;
+    activeAbort = new AbortController();
+    syncUrlChannel(chId);
+    lastOnAir = null;
+    currentSlotStart = null;
+    playlistItems = [];
+    playlistNextBefore = null;
+    lastShowsKey = "";
+    if (window.RadioPlayer) window.RadioPlayer.stop();
+    refreshAll();
+  }
+
+  function renderChannels(channels, selectedId) {
+    const bar = $("channels");
+    if (!bar) return;
+    bar.textContent = "";
+    for (const ch of channels || []) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "ch-btn" + (ch.id === selectedId ? " is-active" : "");
+      btn.setAttribute("aria-pressed", ch.id === selectedId ? "true" : "false");
+
+      const dot = document.createElement("span");
+      dot.className = "ch-live-dot" + (ch.state === "live" ? " live" : "");
+      btn.appendChild(dot);
+
+      const freq = document.createElement("span");
+      freq.className = "ch-freq";
+      freq.textContent = ch.frequency || ch.id.toUpperCase();
+      btn.appendChild(freq);
+
+      const info = document.createElement("span");
+      info.className = "ch-info";
+      const name = document.createElement("span");
+      name.className = "ch-name";
+      name.textContent = ch.name;
+      const sub = document.createElement("span");
+      sub.className = "ch-sub";
+      sub.textContent = ch.show_title || ch.credit || "";
+      info.appendChild(name);
+      info.appendChild(sub);
+      btn.appendChild(info);
+
+      btn.addEventListener("click", () => switchChannel(ch.id));
+      bar.appendChild(btn);
+    }
+  }
+
+  function renderSchedule(schedule) {
+    const box = $("shows");
+    if (!box) return;
+    const key = JSON.stringify((schedule || []).map((s) => [
+      s.start, s.end, s.start_hour, s.end_hour, s.title, s.credit, s.concept, s.topic, s.sound,
+    ]));
+    if (key === lastShowsKey) return;
+    lastShowsKey = key;
+    box.textContent = "";
+    if (!schedule || !schedule.length) {
+      const empty = document.createElement("p");
+      empty.className = "muted";
+      empty.textContent = "Continuous broadcast";
+      box.appendChild(empty);
+      return;
+    }
+    for (const s of schedule) {
+      const det = document.createElement("details");
+      const sum = document.createElement("summary");
+      const hh = `${String(s.start_hour).padStart(2, "0")}:00-${String(s.end_hour).padStart(2, "0")}:00`;
+      sum.textContent = `${hh}  ${s.title}` + (s.credit ? ` · ${s.credit}` : "");
+      det.appendChild(sum);
+      if (s.concept || s.topic || s.sound) {
+        const desc = document.createElement("p");
+        desc.className = "show-desc";
+        desc.textContent = [s.concept, s.topic, s.sound].filter(Boolean).join(" / ");
+        det.appendChild(desc);
+      }
+      box.appendChild(det);
+    }
+  }
+
+  function renderPlaylist(items, append) {
+    const ul = $("playlist");
+    const moreBtn = $("more");
+    if (!ul) return;
+    if (append) {
+      const existingIds = new Set(playlistItems.map((x) => x.id));
+      for (const item of items) {
+        if (!existingIds.has(item.id)) playlistItems.push(item);
+      }
+    } else if (playlistItems.length > 0) {
+      const known = new Set(items.map((x) => x.id));
+      const tail = playlistItems.filter((x) => !known.has(x.id));
+      playlistItems = [...items, ...tail];
+    } else {
+      playlistItems = [...items];
+    }
+
+    ul.textContent = "";
+    if (!playlistItems.length) {
+      const li = document.createElement("li");
+      li.className = "muted";
+      li.textContent = "No tracks played on this channel yet";
+      ul.appendChild(li);
+    } else {
+      for (const item of playlistItems) {
+        const li = document.createElement("li");
+        const left = document.createElement("span");
+        const tr = item.track;
+        if (tr && tr.video && VIDEO_RE.test(tr.video)) {
+          const a = document.createElement("a");
+          a.className = "ext-link";
+          a.href = `https://www.youtube.com/watch?v=${tr.video}`;
+          a.target = "_blank";
+          a.rel = "noopener noreferrer";
+          a.textContent = item.title || `${tr.artist} - ${tr.title}`;
+          left.appendChild(a);
+        } else {
+          left.textContent = item.title || "Track";
+        }
+        const right = document.createElement("span");
+        right.className = "muted";
+        right.textContent = item.started_at
+          ? new Date(item.started_at * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+          : "";
+        li.appendChild(left);
+        li.appendChild(right);
+        ul.appendChild(li);
+      }
+    }
+    if (moreBtn) moreBtn.hidden = !playlistNextBefore;
+  }
+
+  function updateProgress() {
+    if (!lastOnAir || lastOnAir.state !== "live" || !lastOnAir.playing) {
+      $("progress-fill").style.width = "0%";
+      $("time-elapsed").textContent = "0:00";
+      $("time-total").textContent = "0:00";
+      return;
+    }
+    const seg = lastOnAir.playing;
+    const dur = Math.max(1, Number(seg.duration) || 1);
+    const drift = (Date.now() - lastOnAirReceivedAt) / 1000;
+    const elapsed = Math.min(dur, Math.max(0, (Number(seg.elapsed) || 0) + drift));
+    $("progress-fill").style.width = `${Math.min(100, (elapsed / dur) * 100).toFixed(1)}%`;
+    $("time-elapsed").textContent = formatTime(elapsed);
+    $("time-total").textContent = formatTime(dur);
+  }
+
+  function renderOnAir(data, forceResync) {
+    lastOnAir = data;
+    lastOnAirReceivedAt = Date.now();
+
+    const pill = $("live-pill");
+    const stateEl = $("live-state");
+    pill.classList.toggle("is-live", data.state === "live");
+    pill.classList.toggle("is-waiting", data.state === "waiting");
+    stateEl.textContent = data.state === "live" ? "ON AIR" : (data.state === "waiting" ? "STANDBY" : "OFF AIR");
+
+    $("channel-freq").textContent = `${data.channel.frequency} · ${data.channel.name}`;
+    $("show-title").textContent = (data.show && data.show.title) || data.channel.name;
+    const metaParts = [];
+    if (data.show && data.show.credit) metaParts.push(data.show.credit);
+    if (data.show && data.show.concept) metaParts.push(data.show.concept);
+    $("show-meta").textContent = metaParts.join(" — ");
+    currentSlotStart = (data.show && typeof data.show.start === "number") ? data.show.start : null;
+
+    const r = data.reactions || {};
+    $("rc-enjoy").textContent = String(r.enjoy || 0);
+    $("rc-music").textContent = String(r.music || 0);
+    $("rc-talk").textContent = String(r.talk || 0);
+
+    const extLink = $("ext-link");
+    const npText = $("np-text");
+    if (data.state === "live" && data.playing) {
+      const seg = data.playing;
+      const kindMap = { voice: seg.is_panel ? "PANEL" : "HOST", track: "MUSIC", spot: "SPOT" };
+      $("np-kind").textContent = kindMap[seg.kind] || "LIVE";
+      $("np-speaker").textContent = seg.speaker || "";
+      $("np-title").textContent = seg.title || (seg.track ? `${seg.track.artist} - ${seg.track.title}` : "On Air");
+
+      if (seg.text) {
+        npText.textContent = seg.text;
+        npText.hidden = false;
+      } else {
+        npText.hidden = true;
+      }
+
+      if (seg.track && seg.track.video && VIDEO_RE.test(seg.track.video)) {
+        extLink.href = `https://www.youtube.com/watch?v=${seg.track.video}`;
+        extLink.dataset.video = seg.track.video;
+        extLink.hidden = false;
+      } else {
+        const safe = seg.track ? safeHttpsUrl(seg.track.url) : null;
+        if (safe) {
+          extLink.href = safe;
+          delete extLink.dataset.video;
+          extLink.hidden = false;
+        } else {
+          extLink.hidden = true;
+        }
+      }
+    } else {
+      $("np-kind").textContent = data.state === "off" ? "OFF AIR" : "STANDBY";
+      $("np-speaker").textContent = "";
+      $("np-title").textContent = data.state === "off"
+        ? "Broadcast paused"
+        : "Waiting for host or next track";
+      npText.hidden = true;
+      extLink.hidden = true;
+    }
+
+    const upWrap = $("up-next-wrap");
+    const upList = $("up-next");
+    upList.textContent = "";
+    if (data.up_next && data.up_next.length) {
+      for (const item of data.up_next) {
+        const li = document.createElement("li");
+        const left = document.createElement("span");
+        left.textContent = item.title || item.speaker || item.kind;
+        const right = document.createElement("span");
+        right.className = "muted";
+        right.textContent = formatTime(item.duration);
+        li.appendChild(left);
+        li.appendChild(right);
+        upList.appendChild(li);
+      }
+      upWrap.hidden = false;
+    } else {
+      upWrap.hidden = true;
+    }
+
+    updateProgress();
+    if (window.RadioPlayer) {
+      window.RadioPlayer.sync(data, 0, forceResync ? { force: true } : undefined);
+    }
+  }
+
+  async function refreshStation() {
+    const mySeq = channelSeq;
+    stationSeq += 1;
+    const myStationSeq = stationSeq;
+    if (stationAbort) {
+      try { stationAbort.abort(); } catch (_) {}
+    }
+    const ctrl = new AbortController();
+    stationAbort = ctrl;
+    try {
+      const qs = channelQuery();
+      const data = await fetchJson(`/station${qs ? "?" + qs : ""}`, ctrl.signal);
+      if (mySeq !== channelSeq || myStationSeq !== stationSeq) return;
+      if (data.station && data.station.name) {
+        $("station-name").textContent = data.station.name;
+        document.title = data.station.name;
+      }
+      $("station-motto").textContent = (data.station && data.station.motto) || "";
+      if (!activeChannel && data.selected_channel) {
+        syncUrlChannel(data.selected_channel);
+      }
+      renderChannels(data.channels, data.selected_channel);
+      renderSchedule(data.schedule);
+    } catch (err) {
+      if (mySeq !== channelSeq || myStationSeq !== stationSeq) return;
+      if (err && err.name === "AbortError") return;
+      if (activeChannel && (err.status === 400 || err.status === 404)) {
+        // Recover cleanly when a pop-up channel closes or URL has an unknown ?ch=
+        switchChannel("");
+      }
+    } finally {
+      if (stationAbort === ctrl) stationAbort = null;
+    }
+  }
+
+  async function refreshOnAir() {
+    const mySeq = channelSeq;
+    onAirSeq += 1;
+    const myOnAirSeq = onAirSeq;
+    if (onAirAbort) {
+      try { onAirAbort.abort(); } catch (_) {}
+    }
+    const ctrl = new AbortController();
+    onAirAbort = ctrl;
+    try {
+      const qs = channelQuery();
+      const data = await fetchJson(`/on-air${qs ? "?" + qs : ""}`, ctrl.signal);
+      if (mySeq !== channelSeq || myOnAirSeq !== onAirSeq) return;
+      const recovering = onAirFailures > 0;
+      onAirFailures = 0;
+      renderOnAir(data, recovering);
+    } catch (err) {
+      if (mySeq !== channelSeq || myOnAirSeq !== onAirSeq) return;
+      if (err && err.name === "AbortError") return;
+      if (activeChannel && (err.status === 400 || err.status === 404)) {
+        onAirFailures = 0;
+        switchChannel("");
+        return;
+      }
+      onAirFailures += 1;
+      if (onAirFailures >= ON_AIR_FAIL_STOP_THRESHOLD) {
+        if (window.RadioPlayer) window.RadioPlayer.stop();
+        const pill = $("live-pill");
+        const stateEl = $("live-state");
+        if (pill) {
+          pill.classList.remove("is-live", "is-waiting");
+        }
+        if (stateEl) stateEl.textContent = "RECONNECTING";
+      }
+    } finally {
+      if (onAirAbort === ctrl) onAirAbort = null;
+    }
+  }
+
+  async function refreshPlaylist(before) {
+    const mySeq = channelSeq;
+    const myPlaylistSeq = before ? playlistSeq : (playlistSeq += 1);
+    const sig = activeAbort ? activeAbort.signal : undefined;
+    try {
+      const q = new URLSearchParams();
+      if (activeChannel) q.set("ch", activeChannel);
+      q.set("limit", String(PLAYLIST_PAGE_SIZE));
+      if (before) q.set("before", String(before));
+      const data = await fetchJson(`/playlist?${q.toString()}`, sig);
+      if (mySeq !== channelSeq || (!before && myPlaylistSeq !== playlistSeq)) return;
+      const hasMore = Array.isArray(data.items) && data.items.length >= PLAYLIST_PAGE_SIZE && Boolean(data.next_before);
+      if (before) {
+        playlistNextBefore = hasMore ? data.next_before : null;
+        renderPlaylist(data.items, true);
+      } else {
+        if (!playlistItems.length) playlistNextBefore = hasMore ? data.next_before : null;
+        renderPlaylist(data.items, false);
+      }
+    } catch (_) {}
+  }
+
+  async function refreshAll() {
+    await refreshStation();
+    await Promise.all([refreshOnAir(), refreshPlaylist(null)]);
+  }
+
+  // Live YouTube t= offset computed at click time
+  $("ext-link").addEventListener("click", (ev) => {
+    const vid = ev.currentTarget.dataset.video;
+    if (vid && VIDEO_RE.test(vid) && lastOnAir && lastOnAir.playing) {
+      const drift = (Date.now() - lastOnAirReceivedAt) / 1000;
+      const t = Math.max(0, Math.floor((lastOnAir.playing.elapsed || 0) + drift));
+      ev.currentTarget.href = `https://www.youtube.com/watch?v=${vid}&t=${t}s`;
+    }
+  });
+
+  // Tune In / Stop toggle with live drift compensation
+  $("tune").addEventListener("click", () => {
+    if (!window.RadioPlayer) return;
+    const isNowTuned = window.RadioPlayer.toggleTune();
+    const btn = $("tune");
+    btn.textContent = isNowTuned ? "Stop" : "Tune In";
+    btn.classList.toggle("is-tuned", isNowTuned);
+    if (isNowTuned && lastOnAir) {
+      const drift = (Date.now() - lastOnAirReceivedAt) / 1000;
+      window.RadioPlayer.sync(lastOnAir, drift);
+    }
+  });
+
+  $("hear").addEventListener("click", () => {
+    if (!window.RadioPlayer) return;
+    syncMuteUi(window.RadioPlayer.unmuteNow());
+  });
+
+  $("volume").addEventListener("input", (ev) => {
+    if (!window.RadioPlayer) return;
+    const res = window.RadioPlayer.setVolume(ev.target.value);
+    $("volume-pct").textContent = `${res.volume}%`;
+    syncMuteUi(res.muted);
+  });
+
+  $("mute").addEventListener("click", () => {
+    if (!window.RadioPlayer) return;
+    syncMuteUi(window.RadioPlayer.toggleMute());
+  });
+
+  // Reactions
+  document.querySelectorAll("[data-react]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const kind = btn.getAttribute("data-react");
+      const mySeq = channelSeq;
+      try {
+        const body = { channel: activeChannel || undefined, kind };
+        if (typeof currentSlotStart === "number") body.start = currentSlotStart;
+        const resp = await fetch("/react", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          credentials: "same-origin",
+          body: JSON.stringify(body),
+        });
+        if (resp.ok && mySeq === channelSeq) {
+          const data = await resp.json();
+          const r = data.reactions || {};
+          $("rc-enjoy").textContent = String(r.enjoy || 0);
+          $("rc-music").textContent = String(r.music || 0);
+          $("rc-talk").textContent = String(r.talk || 0);
+        }
+      } catch (_) {}
+    });
+  });
+
+  // Live discovery autocomplete with sequence guard
+  $("req-query").addEventListener("input", () => {
+    $("req-track-id").value = "";
+    $("req-video").value = "";
+    discoverSeq += 1;
+    const myDisc = discoverSeq;
+    const q = $("req-query").value.trim();
+    window.clearTimeout(discoverTimer);
+    if (q.length < 2) {
+      $("discover-results").hidden = true;
+      return;
+    }
+    discoverTimer = window.setTimeout(async () => {
+      try {
+        const data = await fetchJson(`/discover?q=${encodeURIComponent(q)}&limit=6`);
+        if (myDisc !== discoverSeq) return;
+        const box = $("discover-results");
+        box.textContent = "";
+        if (!data.items || !data.items.length) {
+          box.hidden = true;
+          return;
+        }
+        for (const item of data.items) {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.className = "discover-item";
+          const label = `${item.artist} - ${item.title}`;
+          b.textContent = item.store ? `${label} [${item.store}]` : label;
+          b.addEventListener("click", () => {
+            discoverSeq += 1;
+            $("req-query").value = label;
+            $("req-track-id").value = item.provider === "catalog" && item.id ? item.id : "";
+            $("req-video").value = item.video && VIDEO_RE.test(item.video) ? item.video : "";
+            box.hidden = true;
+          });
+          box.appendChild(b);
+        }
+        box.hidden = false;
+      } catch (_) {}
+    }, 300);
+  });
+
+  // Request submission
+  $("request-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const submitBtn = $("request-submit");
+    const fb = $("req-feedback");
+    submitBtn.disabled = true;
+    fb.textContent = "Sending...";
+    try {
+      const payload = {
+        channel: activeChannel || undefined,
+        listener: $("req-listener").value.trim() || "Listener",
+        query: $("req-query").value.trim(),
+        note: $("req-note").value.trim(),
+      };
+      if ($("req-track-id").value) payload.track_id = $("req-track-id").value;
+      if ($("req-video").value) payload.video = $("req-video").value;
+      const resp = await fetch("/request", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify(payload),
+      });
+      const data = await resp.json();
+      if (!resp.ok) {
+        fb.textContent = data.error || "Request failed";
+      } else {
+        fb.textContent = "Request sent to studio!";
+        $("req-query").value = "";
+        $("req-note").value = "";
+        $("req-track-id").value = "";
+        $("req-video").value = "";
+        $("discover-results").hidden = true;
+      }
+    } catch (_) {
+      fb.textContent = "Network error";
+    } finally {
+      submitBtn.disabled = false;
+    }
+  });
+
+  $("more").addEventListener("click", () => {
+    if (playlistNextBefore) refreshPlaylist(playlistNextBefore);
+  });
+
+  activeAbort = new AbortController();
+  refreshAll();
+  window.setInterval(refreshOnAir, 3000);
+  window.setInterval(() => {
+    refreshStation();
+    refreshPlaylist(null);
+  }, 30000);
+  window.setInterval(updateProgress, 1000);
+})();

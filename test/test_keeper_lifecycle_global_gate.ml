@@ -246,6 +246,75 @@ let test_periodic_reactions_surface_due_work () =
     (List.mem WO.Scheduled_automation_due (reasons ~meta ~wake:WO.Attention_wake scheduled))
 ;;
 
+(* Exercise the real gate readers, queue partition, approvals, cycle
+   selection, ordered reasons and turn counter on the same observation. *)
+let test_cycle_matrix () =
+  without_overrides @@ fun () ->
+  let module Pulse = Masc.Keeper_turn_pulse in
+  let meta = ready_meta () in
+  let approval : Keeper_event_queue.task_outcome =
+    { to_task_id = "carry"; to_verification_id = "approval"; to_producer = meta.name;
+      to_authority = Masc_domain.System_llm_agent {agent_run_id = "judge"} } in
+  let row : Keeper_event_queue.stimulus =
+    { post_id = Keeper_event_queue.task_outcome_post_id approval; urgency = Low;
+      arrived_at = 1.; payload = Task_outcome approval } in
+  let event = WO.pending_board_event_of_stimulus ~base_path:(Filename.get_temp_dir_name ())
+      ~meta row |> Result.get_ok |> Option.get in
+  let examined = ref 0 in
+  let include_if yes reason = if yes then [reason] else [] in
+  let backlog = WO.Task_backlog {unclaimed=0; failed=1} in
+  let run wake idx =
+    incr examined;
+    let bit n = idx land (1 lsl n) <> 0 in
+    let paused = bit 0 and reaction = bit 1 and proactive = bit 2 and mention = bit 3 in
+    let queued = bit 4 and observed = bit 5 and approval = bit 6 in
+    Config_boot_overrides.set "MASC_KEEPER_REACTIVE_ENABLED" (string_of_bool reaction);
+    Config_boot_overrides.set "MASC_KEEPER_AUTONOMOUS_ENABLED" (string_of_bool proactive);
+    let obs = { base_obs with
+      pending_messages = (if mention then mention_obs.pending_messages else []);
+      pending_board_events = include_if approval event;
+      failed_task_count = 1;
+      scheduled_automation = (if observed then schedule_attention_obs else base_obs).scheduled_automation } in
+    let event_queue_triggers = include_if queued WO.Scheduled_automation_stimulus in
+    let decision = WO.keeper_cycle_decision ~wake ~meta:{meta with paused} ~event_queue_triggers obs in
+    let periodic, deferred, name = match wake with
+      | WO.Periodic_tick -> true, false, "periodic"
+      | Attention_wake -> false, false, "attention"
+      | Deferred_runtime_lane {periodic_due} -> periodic_due, true,
+          (if periodic_due then "deferred and periodic" else "deferred") in
+    let due = queued || observed in
+    let duties = include_if due WO.Scheduled_automation_due @ include_if approval WO.Task_outcome_pending in
+    let stop (channel : WO.keeper_cycle_channel) reason = channel, WO.Skip {reasons = reason, []}, None in
+    let channel, verdict, cause =
+      if paused then stop (if mention then Reactive else Scheduled_autonomous) Keeper_paused
+      else if mention && reaction then
+        WO.Reactive, WO.Run {reasons = Mention_pending,
+          include_if (periodic && proactive) backlog @ duties @
+          include_if deferred WO.Deferred_runtime_lane_pending}, Some Pulse.Reacted
+      else if due || deferred || (periodic && (proactive || approval)) then
+        let first, tail = if deferred
+          then WO.Deferred_runtime_lane_pending, [WO.Scheduled_autonomous_turn]
+          else WO.Scheduled_autonomous_turn, [] in
+        WO.Scheduled_autonomous, WO.Run {reasons = first, tail @ (backlog :: duties)},
+        Some (if due then Pulse.Scheduled else Pulse.Own)
+      else if mention then stop Reactive Reactive_disabled
+      else stop Scheduled_autonomous
+          (if proactive then No_periodic_or_scheduled_stimulus else Scheduled_autonomous_disabled) in
+    let age_expected = not paused && not (mention && reaction) in
+    if decision.channel <> channel || decision.verdict <> verdict ||
+       decision.should_run <> Option.is_some cause || Pulse.cause_of_decision decision <> cause ||
+       Option.is_some decision.since_last_scheduled_autonomous <> age_expected then
+      failf "%s case %d expected %s [%s], observed %s [%s]" name idx
+        (WO.channel_to_string channel) (String.concat "," (WO.verdict_reasons_to_strings verdict))
+        (WO.channel_to_string decision.channel)
+        (String.concat "," (WO.verdict_reasons_to_strings decision.verdict))
+  in
+  List.iter (fun wake -> for i = 0 to 127 do run wake i done)
+    [WO.Periodic_tick; Attention_wake; Deferred_runtime_lane {periodic_due=false};
+     Deferred_runtime_lane {periodic_due=true}];
+  check int "all clock, gate and work combinations" 512 !examined
+;;
+
 let test_global_proactive_off_suppresses () =
   with_flag "MASC_KEEPER_AUTONOMOUS_ENABLED" "false" @@ fun () ->
   let meta = ready_meta () in
@@ -564,6 +633,7 @@ let () =
         ] )
     ; ( "reactive"
       , [ test_case "a task approval rides an eligible turn" `Quick test_approved_task_rides_the_next_eligible_turn
+        ; test_case "turn admission and duties across all cycle inputs" `Quick test_cycle_matrix
         ; test_case "periodic reactions surface due work" `Quick test_periodic_reactions_surface_due_work
         ; test_case "default runs" `Quick test_default_reactive_runs
         ; test_case "global off does not suppress typed mention" `Quick

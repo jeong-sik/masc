@@ -305,6 +305,17 @@ class Journal:
         return [r[0] for r in self.db.execute("SELECT video FROM music WHERE start=? ORDER BY placed DESC",
                                                (slot(now),))]
 
+    def previous_programme(self, now):
+        """Only songs actually placed in the preceding two-hour show."""
+        return [r[0] for r in self.db.execute("SELECT video FROM music WHERE start=? ORDER BY placed DESC",
+                                               (slot(now) - SLOT,))]
+
+    def earlier_openings(self, now):
+        """Give the host reminders of public material beyond the last exchange."""
+        return [r[0] for r in self.db.execute("""SELECT substr(words,1,70) FROM breaks
+                    WHERE start=? AND status='finished' AND until<=?
+                    ORDER BY voiced DESC,rowid DESC LIMIT 24 OFFSET 2""", (slot(now), now))]
+
     def playlist(self, before=None, limit=12):
         rows = self.db.execute("""SELECT m.start,placed,artist,title,video,
                                    CASE WHEN starts>0 THEN 'observed' WHEN failures>0 THEN 'reported_error'

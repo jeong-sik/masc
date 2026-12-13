@@ -60,7 +60,7 @@ FORMS = {
     "keeper_peer_withdraw": ("Either party can withdraw a pending question or accepted appearance.", {"id": STR}),
     "live_radio_speak": ("Booked presenter only. Speak this break now. For play, supply track id, link story to "
                          "literal {song} and give a specific listening point in listen_for. Use one line each. "
-                         "Aim at 100-160 Korean characters for story and 30-60 for listen_for. No private data. "
+                         "Use the current direction for pace. Limit play story to 370 characters. No private data. "
                          "If panel_offer is given include guest=to and question exactly as spoken in story. consent=true authorizes the indicated use. For talk and close omit track and listen_for.",
                          {"ticket": STR, "kind": {"type": "string", "enum": ["play", "talk", "close"]},
                           "story": {**STR, "maxLength": 520}, "consent": {"type": "boolean"}, "track": STR,
@@ -177,13 +177,7 @@ class Worker:
                     key = self.peers.propose(actor, args["ticket"], args["to"], args["question"], self.mic.time(now))
                 return self.peers.status(actor, key)
             case "live_radio_desk":
-                result = self.mic.desk(actor, now)
-                mic = result["microphone"]
-                if mic and mic["mode"] == "live" and "play" in mic["context"]["allow"]:
-                    candidate = self.peers.candidate(mic["programme"]["start"], now)
-                    if candidate:
-                        mic["panel_offer"] = candidate
-                return result
+                return self.mic.desk(actor, now, panel_offer=self.peers.candidate)
             case "live_radio_speak":
                 form = dict(args)
                 key = form.pop("ticket")

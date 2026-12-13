@@ -289,6 +289,72 @@ class StudioTests(Harness, unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.link.speech(item["id"], self.now), b"x" * (8000 * self.voice_seconds))
         return call, item
 
+    async def play_records(self, count):
+        self.room.tick()
+        for idx in range(count):
+            call = self.stage.call
+            song = self.library.songs[call["context"]["songs"][0]["id"]]
+            self.reply(call, song)
+            self.room.tick()
+            await self.room.render
+            self.room.tick()
+            self.advance(self.voice_seconds)
+            self.room.tick()
+            self.assertEqual(self.link.public(self.now)["song"]["video"], song.video)
+            self.advance(song.seconds)
+            self.room.tick()
+
+    async def test_host_can_debate_once_and_then_returns_to_a_fresh_record(self):
+        await self.play_records(3)
+        first, second, third = self.journal.archive(START)["breaks"][:3]
+        turn = self.stage.call
+        context = turn["context"]
+        self.assertEqual(context["earlier_openings"], [first["words"][:70]])
+        self.assertEqual([x["words"] for x in context["recent"]], [third["words"], second["words"]])
+        self.assertIn("talk", context["allow"])
+        self.mic.desk(HOST, self.now)
+        story = "저는 첫차를 한 대 늘리는 편이에요. 그 시간에 일을 마치는 사람도 버스를 탈 수 있게요."
+        self.mic.answer(HOST, turn["ticket"], {"kind":"talk", "story":story, "consent":True}, self.now)
+        self.room.tick()
+        await self.room.render
+        self.room.tick()
+        self.assertEqual(self.link.public(self.now)["words"], story)
+        self.advance(self.voice_seconds)
+        self.room.tick()
+        self.assertEqual(self.stage.call["context"]["allow"], ["play"])
+        self.assertEqual(self.stage.call["context"]["recent"][0]["words"], story)
+        self.assertEqual(len(self.journal.archive(START)["songs"]), 3)
+
+    async def test_discussion_yields_to_the_listener_and_isolated_from_another_shift(self):
+        await self.play_records(3)
+        self.journal.vote(self.now, identity("feedback"), "music")
+        self.assertNotIn("talk", self.room.question(self.now, START)["allow"])
+        song = self.stage.call["context"]["songs"][0]["id"]
+        self.journal.vote(self.now, identity("second"), "talk")
+        self.journal.request(self.now, identity("request"), song)
+        fresh = self.room.question(self.now, START)
+        self.assertEqual(fresh["allow"], ["play"])
+        self.assertEqual(fresh["songs"][0]["id"], song)
+        played = self.journal.recent(self.now)
+        self.room.cut("end_of_test")
+        self.advance(START + SLOT - self.now)
+        next_show = self.room.question(self.now, START + SLOT)
+        self.assertTrue(next_show["opening"])
+        self.assertFalse(next_show["earlier_openings"])
+        self.assertFalse(next_show["recent"])
+        self.assertEqual(played, self.journal.previous_programme(self.now))
+        self.assertFalse(set(played).intersection(s["id"] for s in next_show["songs"]))
+        self.journal.request(self.now, identity("encore"), played[0])
+        self.assertEqual(self.room.question(self.now, START + SLOT)["songs"][0]["id"], played[0])
+
+    async def test_discussion_vote_can_open_the_floor_sooner_without_repeating_records(self):
+        await self.play_records(2)
+        self.assertNotIn("talk", self.stage.call["context"]["allow"])
+        self.journal.vote(self.now, identity("more-opinions"), "talk")
+        fresh = self.room.question(self.now, START)
+        self.assertIn("talk", fresh["allow"])
+        self.assertFalse(set(self.journal.recent(self.now)).intersection(s["id"] for s in fresh["songs"]))
+
     async def test_clock_does_not_depend_on_listener_presence(self):
         self.assertEqual(self.link.public(self.now)["kind"], "waiting")
         call, voice = await self.first_voice()

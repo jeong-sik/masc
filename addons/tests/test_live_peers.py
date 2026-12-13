@@ -79,6 +79,51 @@ class PeerTests(Harness, unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.call(GUEST, "keeper_peer_inbox")["questions"], [])
         return ask
 
+    def mixed_format_desk(self):
+        self.studio.cut("new_turn")
+        call = self.stage.open({"allow": ["play", "talk"], "songs": [self.track.candidate(0)]},
+                               seconds=300, expected_start=START)
+        desk = self.call(HOST, "live_radio_desk")["microphone"]
+        self.assertEqual(desk["ticket"], call["ticket"])
+        return desk
+
+    def test_panel_offer_displays_only_play(self):
+        desk = self.mixed_format_desk()
+        self.assertEqual(desk["panel_offer"]["to"], GUEST)
+        self.assertEqual(desk["context"]["allow"], ["play"])
+
+    def test_panel_offer_rejects_talk_even_without_guest_fields(self):
+        desk = self.mixed_format_desk()
+        self.assertEqual(desk["panel_offer"]["to"], GUEST)
+        self.call(HOST, "live_radio_speak", ticket=desk["ticket"], kind="talk",
+                  story="저는 동네 극장이 오래 남았으면 좋겠어요.", consent=True, denied=True)
+        self.assertIsNone(self.worker.mic.answered(desk["ticket"]))
+        self.assertIsNone(self.stage.receive())
+
+    def test_offered_question_stays_bound_to_a_song_after_the_booking_window_closes(self):
+        self.advance(START + SLOT - 361 - self.now)
+        desk = self.mixed_format_desk()
+        self.assertIn("panel_offer", desk)
+        self.advance(3)
+        self.worker = Worker(self.office, clock=lambda: self.now, peers=self.config)
+        same = self.call(HOST, "live_radio_desk")["microphone"]
+        self.assertNotIn("panel_offer", same)
+        self.assertEqual(same["ticket"], desk["ticket"])
+        self.assertEqual(same["context"]["allow"], ["play"])
+        self.call(HOST, "live_radio_speak", ticket=desk["ticket"], kind="talk",
+                  story=QUESTION, consent=True, denied=True)
+        self.assertIsNone(self.stage.receive())
+
+    def test_mixed_format_without_a_panel_offer_still_accepts_talk(self):
+        self.advance(START + SLOT - 350 - self.now)  # Outside the panel invitation window.
+        desk = self.mixed_format_desk()
+        self.assertNotIn("panel_offer", desk)
+        self.assertEqual(desk["context"]["allow"], ["play", "talk"])
+        result = self.call(HOST, "live_radio_speak", ticket=desk["ticket"], kind="talk",
+                           story="저는 동네 극장이 오래 남았으면 좋겠어요.", consent=True)
+        self.assertEqual(result["state"], "submitted")
+        self.assertEqual(self.stage.receive()["kind"], "talk")
+
     async def invite_panel(self):
         ask = self.submit()
         self.studio.tick()

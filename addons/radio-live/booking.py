@@ -37,6 +37,8 @@ def connect(path):
           ticket TEXT PRIMARY KEY, deadline INTEGER NOT NULL,
           closed INTEGER, presented INTEGER, focus TEXT);
         CREATE INDEX IF NOT EXISTS open_microphone ON microphone_calls(ticket) WHERE closed IS NULL;
+        CREATE TABLE IF NOT EXISTS panel_introductions(
+          ticket TEXT PRIMARY KEY REFERENCES microphone_calls(ticket));
         CREATE TABLE IF NOT EXISTS answers(
           ticket TEXT PRIMARY KEY, host TEXT NOT NULL, start INTEGER NOT NULL, mode TEXT NOT NULL,
           issued INTEGER NOT NULL, deadline INTEGER NOT NULL, submitted INTEGER NOT NULL,

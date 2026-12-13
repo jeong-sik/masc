@@ -3,7 +3,11 @@ module Sql = Keeper_sqlite_observation_io
 module Scopes = Map.Make (String)
 
 type owner = Installation | Keeper of { name : string; principal : string }
-type channel = Discord | Slack | Telegram | Imessage
+type channel =
+  | Discord of { guild_id : string option }
+  | Slack of { team_id : string option }
+  | Telegram
+  | Imessage
 type outcome = Confirmed | Not_sent | Unconfirmed
 type interaction = Message | Ambient | Reply of outcome | Post of outcome
 type detail_code =
@@ -56,8 +60,11 @@ let scope = function
   | Installation -> "installation"
   | Keeper { name; principal } -> digest [name; principal]
 
-let service = function
-  | Discord -> "discord" | Slack -> "slack" | Telegram -> "telegram" | Imessage -> "imessage"
+let origin = function
+  | Discord { guild_id } -> "discord", guild_id
+  | Slack { team_id } -> "slack", team_id
+  | Telegram -> "telegram", None
+  | Imessage -> "imessage", None
 
 let status = function
   | Confirmed -> "confirmed" | Not_sent -> "not_sent" | Unconfirmed -> "unconfirmed"
@@ -67,7 +74,8 @@ let fields = function
       let kind, state = match interaction with
         | Message -> "message", "received" | Ambient -> "ambient", "received"
         | Reply result -> "reply", status result | Post result -> "post", status result in
-      service channel, kind, state, room, None, None
+      let service, tenant_id = origin channel in
+      service, kind, state, room, None, None, tenant_id
   | Webhook { installation; binding; delivery } ->
       let kind, state, http = match delivery with
         | Received -> "webhook_in", "received", None
@@ -75,7 +83,7 @@ let fields = function
         | Acknowledged code -> "webhook_out", "confirmed", Some code
         | Not_dispatched -> "webhook_out", "not_sent", None
         | Unknown code -> "webhook_out", "unconfirmed", code in
-      "webhook", kind, state, Some binding, Some installation, http
+      "webhook", kind, state, Some binding, Some installation, http, None
 
 (* No body, URL, headers, user handle, secrets or freeform diagnostic text.
    [receipt_id] is restricted to opaque RBAC-guarded webhook event IDs, and
@@ -87,6 +95,7 @@ let table_ddl table_name = Printf.sprintf {|
     service TEXT NOT NULL, kind TEXT NOT NULL, state TEXT NOT NULL,
     label TEXT, installation TEXT, http INTEGER,
     receipt_id TEXT, detail TEXT,
+    tenant_id TEXT CHECK (tenant_id IS NULL OR service IN ('slack','discord')),
     CHECK (service IN ('slack','discord','telegram','imessage','webhook')),
     CHECK (CASE WHEN service='webhook'
       THEN kind IN ('webhook_in','webhook_out','webhook_rejected') AND installation IS NOT NULL AND label IS NOT NULL
@@ -113,18 +122,18 @@ let table_ddl table_name = Printf.sprintf {|
   ) STRICT;
 |} table_name
 
-let schema_v1 =
+let schema_v2 =
   table_ddl "activity"
-  ^ "CREATE INDEX IF NOT EXISTS by_scope ON activity(scope, at DESC, id DESC);\nPRAGMA user_version=1;"
+  ^ "CREATE INDEX IF NOT EXISTS by_scope ON activity(scope, at DESC, id DESC);\nPRAGMA user_version=2;"
 
-let migrate_v0_to_v1 =
+let migrate_v0_to_v2 =
   "ALTER TABLE activity RENAME TO activity_v0;\n"
   ^ table_ddl "activity"
   ^ "INSERT INTO activity(id,event_key,scope,at,service,kind,state,label,installation,http) \
      SELECT id,event_key,scope,at,service,kind,state,label,installation,http FROM activity_v0;\n\
      DROP TABLE activity_v0;\n\
      CREATE INDEX IF NOT EXISTS by_scope ON activity(scope, at DESC, id DESC);\n\
-     PRAGMA user_version=1;"
+     PRAGMA user_version=2;"
 
 let storage_failure ~operation ~detail =
   Log.Keeper.warn "external activity %s: %s" operation detail;
@@ -152,16 +161,20 @@ let table_exists db =
   | Some 1L -> Ok true
   | Some _ | None -> Error Unavailable
 
-let ensure_v1_schema db =
+let ensure_schema db =
   let* () = exec db ~operation:"begin schema check" "BEGIN IMMEDIATE" in
   let run () =
     let* version = Sql.scalar ~error:storage_failure ~on_cleanup:cleanup db "PRAGMA user_version" in
     match Sqlite3.Data.to_int64 version with
-    | Some 1L -> Ok ()
+    | Some 2L -> Ok ()
+    | Some 1L ->
+        exec db ~operation:"add activity tenant"
+          "ALTER TABLE activity ADD COLUMN tenant_id TEXT \
+           CHECK (tenant_id IS NULL OR service IN ('slack','discord')); PRAGMA user_version=2;"
     | Some 0L ->
         let* exists = table_exists db in
-        if exists then exec db ~operation:"migrate v0 to v1" migrate_v0_to_v1
-        else exec db ~operation:"initialize" schema_v1
+        if exists then exec db ~operation:"upgrade activity" migrate_v0_to_v2
+        else exec db ~operation:"initialize" schema_v2
     | Some _ | None -> Error Unavailable
   in
   match run () with
@@ -193,7 +206,7 @@ let with_store ~base_path ~write ~missing f =
               else
                 let* () = Sqlite_file.configure_lock_wait db |> Result.map_error (fun _ -> Unavailable) in
                 let* () = Sqlite_file.set_journal db Delete |> Result.map_error (fun _ -> Unavailable) in
-                ensure_v1_schema db in
+                ensure_schema db in
             f db))
   with
   | Eio.Cancel.Cancelled _ as exn -> raise exn
@@ -210,9 +223,11 @@ let is_webhook_receipt_id value =
     | None -> false
 
 let write_row ~base_path ~owner ~key ~at ?receipt_id ?detail event =
-  let service, kind, state, label, installation, http = fields event in
+  let service, kind, state, label, installation, http, tenant_id = fields event in
   let visibility = scope owner in
-  let event_key = digest [visibility; service; kind; key] in
+  (* Provider event ids can recur in different workspaces. The reader
+     still authorizes on the frozen owner alone. *)
+  let event_key = digest ([visibility; service; kind; key] @ Option.to_list tenant_id) in
   let valid_scope = match owner, event with
     | Installation, Chat _ -> false
     | Installation, Webhook _ -> true
@@ -228,12 +243,12 @@ let write_row ~base_path ~owner ~key ~at ?receipt_id ?detail event =
     with_store ~base_path ~write:true ~missing:(Error Unavailable) (fun db ->
       let operation = "record" in
       statement db ~operation
-        {|INSERT INTO activity(event_key,scope,at,service,kind,state,label,installation,http,receipt_id,detail)
-          VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(event_key) DO NOTHING|} (fun st ->
+        {|INSERT INTO activity(event_key,scope,at,service,kind,state,label,installation,http,receipt_id,detail,tenant_id)
+          VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(event_key) DO NOTHING|} (fun st ->
         let* () = bind db st [text event_key; text visibility; Sqlite3.Data.FLOAT at;
           text service; text kind; text state; optional text label; optional text installation;
           optional (fun n -> Sqlite3.Data.INT (Int64.of_int n)) http;
-          optional text receipt_id; optional text detail_str] in
+          optional text receipt_id; optional text detail_str; optional text tenant_id] in
         Sql.done_ ~error:storage_failure db st ~operation))
 
 let observe ~base_path ~owner ~key ~at ?receipt_id ?detail event =
@@ -251,7 +266,7 @@ let response entries next =
   `Assoc ["schema", `String "masc.external_activity.v1"; "entries", `List entries;
           "next", (match next with None -> `Null | Some id -> `String id)]
 
-let row_json ~v1 scopes st =
+let row_json scopes st =
   let col = Sqlite3.column_text st in
   let optional_string i = match Sqlite3.column st i with
     | Sqlite3.Data.TEXT value -> `String value
@@ -261,8 +276,6 @@ let row_json ~v1 scopes st =
     | Sqlite3.Data.INT code -> `Int (Int64.to_int code)
     | NULL -> `Null
     | NONE | FLOAT _ | TEXT _ | BLOB _ -> raise (Sqlite3.Error "invalid activity status") in
-  let receipt_id = if v1 then optional_string 9 else `Null in
-  let detail = if v1 then optional_string 10 else `Null in
   let at = Sqlite3.column_double st 2 in
   let* owner = Scopes.find_opt (col 1) scopes |> Option.to_result ~none:Unavailable in
   if not (Float.is_finite at) || at <= 0. then Error Unavailable
@@ -271,7 +284,8 @@ let row_json ~v1 scopes st =
     Ok (`Assoc ["id", `String (col 0); "keeper", keeper; "ts", `Float at;
       "service", `String (col 3); "kind", `String (col 4); "state", `String (col 5);
       "label", optional_string 6; "installation", optional_string 7; "http_status", http;
-      "receipt_id", receipt_id; "detail", detail])
+      "receipt_id", optional_string 9; "detail", optional_string 10;
+      "tenant_id", optional_string 11])
 
 let cursor db scopes = function
   | None -> Ok ("", [])
@@ -293,14 +307,17 @@ let newest a b =
   | 0 -> String.compare b.id a.id
   | order -> order
 
-let details ~v1 db scopes page =
+(* Reads never rewrite the database or guess past tenants from today's bindings. *)
+type schema = V0 | V1 | V2
+
+let details ~schema db scopes page =
   let operation = "load visible page" in
-  let sql =
-    if v1 then
-      "SELECT id,scope,at,service,kind,state,label,installation,http,receipt_id,detail FROM activity WHERE id=?"
-    else
-      "SELECT id,scope,at,service,kind,state,label,installation,http FROM activity WHERE id=?"
-  in
+  let extra = match schema with
+    | V0 -> "NULL,NULL,NULL"
+    | V1 -> "receipt_id,detail,NULL"
+    | V2 -> "receipt_id,detail,tenant_id" in
+  let sql = "SELECT id,scope,at,service,kind,state,label,installation,http,"
+    ^ extra ^ " FROM activity WHERE id=?" in
   statement db ~operation sql
     (fun st ->
       let rec read acc = function
@@ -311,13 +328,13 @@ let details ~v1 db scopes page =
             | Failed rc -> Error (Sql.failure ~error:storage_failure db ~operation rc)
             | Done -> Error Unavailable
             | Row ->
-                let* json = row_json ~v1 scopes st in
+                let* json = row_json scopes st in
                 let rc = Sqlite3.reset st in
                 if Sqlite3.Rc.is_success rc then read (json :: acc) tail
                 else Error (Sql.failure ~error:storage_failure db ~operation rc) in
       read [] page)
 
-let window ~v1 db scopes before =
+let window ~schema db scopes before =
   let* more, cursor_params = cursor db scopes before in
   let query = "SELECT id,at FROM activity \
     WHERE scope=?" ^ more ^ " ORDER BY at DESC,id DESC LIMIT ?" in
@@ -345,7 +362,7 @@ let window ~v1 db scopes before =
     let next = match List.rev page with
       | last :: _ when List.length rows > page_size -> Some last.id
       | [] | _ :: _ -> None in
-    let+ entries = details ~v1 db scopes page in
+    let+ entries = details ~schema db scopes page in
     response entries next)
 
 let page ~base_path ~readers ~before =
@@ -358,10 +375,11 @@ let page ~base_path ~readers ~before =
       let read_result =
         let* version = Sql.scalar ~error:storage_failure ~on_cleanup:cleanup db "PRAGMA user_version" in
         match Sqlite3.Data.to_int64 version with
-        | Some 1L -> window ~v1:true db scopes before
+        | Some 2L -> window ~schema:V2 db scopes before
+        | Some 1L -> window ~schema:V1 db scopes before
         | Some 0L ->
             let* exists = table_exists db in
-            if not exists then empty else window ~v1:false db scopes before
+            if not exists then empty else window ~schema:V0 db scopes before
         | Some _ | None -> Error Unavailable
       in
       let* () = exec db ~operation:"end page" "COMMIT" in

@@ -14,7 +14,7 @@ let in_workspace run =
 
 let keeper = A.Keeper { name = "studio"; principal = "owner-a" }
 let other = A.Keeper { name = "studio"; principal = "owner-b" }
-let chat interaction = A.Chat { channel = Slack; room = Some "team"; interaction }
+let chat ?team_id interaction = A.Chat { channel = Slack { team_id }; room = Some "team"; interaction }
 let webhook delivery = A.Webhook { installation = "reports"; binding = "release"; delivery }
 let entries json = Yojson.Safe.Util.(json |> member "entries" |> to_list)
 let next json = Yojson.Safe.Util.(json |> member "next" |> to_string_option)
@@ -113,6 +113,20 @@ let interleaved () =
   check (list (float 0.)) "global newest first across scopes"
     (List.init 112 (fun i -> float_of_int (112 - i))) times
 
+let tenant_identity () =
+  in_workspace @@ fun base_path _ ->
+  let put ?team_id ~owner at =
+    A.observe ~base_path ~owner ~key:"event-id" ~at (chat ?team_id Message) in
+  put ~team_id:"T1" ~owner:keeper 1.;
+  put ~team_id:"T2" ~owner:keeper 2.;
+  put ~team_id:"T1" ~owner:keeper 3.;
+  put ~team_id:"T2" ~owner:other 4.;
+  put ~owner:keeper 5.;
+  let rows = entries (read ~base_path ~readers:[keeper] None) in
+  check (list (option string)) "same channel and event, separate teams and private owners"
+    [None; Some "T2"; Some "T1"]
+    (List.map (fun row -> Yojson.Safe.Util.(row |> member "tenant_id" |> to_string_option)) rows)
+
 let webhook_diagnostics_and_v0_migration () =
   in_workspace @@ fun base_path directory ->
   (* Seed a legacy v0 database (no receipt_id/detail columns, user_version = 0). *)
@@ -137,13 +151,13 @@ let webhook_diagnostics_and_v0_migration () =
   check int "legacy v0 row readable" 1 (List.length legacy_rows);
   check bool "legacy row emits null receipt_id" true
     (Yojson.Safe.Util.member "receipt_id" (List.hd legacy_rows) = `Null);
-  (* Writing v1 rows migrates atomically and preserves the legacy row. *)
+  (* The first write updates the schema and preserves the original row. *)
   let event_id = "webhook:" ^ String.make 64 'a' in
   A.observe ~base_path ~owner:Installation ~key:"v1-in" ~at:20. ~receipt_id:event_id (webhook Received);
   A.observe ~base_path ~owner:Installation ~key:"v1-rej" ~at:30. ~detail:A.Signature_invalid (webhook (Rejected 401));
   A.observe ~base_path ~owner:Installation ~key:"v1-to" ~at:40. ~detail:A.Timeout (webhook (Unknown None));
   let rows = entries (read ~base_path ~readers:[Installation] None) in
-  check int "all 4 rows present after v0->v1 migration" 4 (List.length rows);
+  check int "all 4 rows present after migration" 4 (List.length rows);
   check (list string) "kinds newest first"
     ["webhook_out"; "webhook_rejected"; "webhook_in"; "webhook_in"] (List.map (field "kind") rows);
   check (option string) "timeout detail code" (Some "timeout")
@@ -155,9 +169,46 @@ let webhook_diagnostics_and_v0_migration () =
   check (option string) "received receipt_id retained" (Some event_id)
     Yojson.Safe.Util.(List.nth rows 2 |> member "receipt_id" |> to_string_option)
 
+let tenant_upgrade () =
+  in_workspace @@ fun base_path directory ->
+  let path = Filename.concat directory "external-activity.sqlite3" in
+  let use_db f =
+    let db = Sqlite3.db_open path in
+    Fun.protect ~finally:(fun () -> ignore (Sqlite3.db_close db : bool)) (fun () -> f db) in
+  use_db (fun db ->
+    Unix.chmod path 0o600;
+    let rc = Sqlite3.exec db {|
+      CREATE TABLE activity (
+        id TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(32)))),
+        event_key TEXT UNIQUE NOT NULL, scope TEXT NOT NULL, at REAL NOT NULL,
+        service TEXT NOT NULL, kind TEXT NOT NULL, state TEXT NOT NULL,
+        label TEXT, installation TEXT, http INTEGER, receipt_id TEXT, detail TEXT
+      ) STRICT;
+      INSERT INTO activity(event_key,scope,at,service,kind,state,label,installation,http,detail)
+        VALUES ('e','installation',10.0,'webhook','webhook_rejected','rejected','deploy','ops',401,'signature_invalid');
+      PRAGMA user_version=1;
+    |} in
+    if not (Sqlite3.Rc.is_success rc) then fail (Sqlite3.errmsg db));
+  let all () = entries (read ~base_path ~readers:[Installation; keeper] None) in
+  let old = List.hd (all ()) in
+  check string "v1 detail" "signature_invalid" (field "detail" old);
+  check bool "no invented tenant" true (Yojson.Safe.Util.member "tenant_id" old = `Null);
+  use_db (fun db ->
+    let rc = Sqlite3.exec db ~cb:(fun row _ ->
+      check (option string) "read has not upgraded the database" (Some "1") row.(0)) "PRAGMA user_version" in
+    if not (Sqlite3.Rc.is_success rc) then fail (Sqlite3.errmsg db));
+  A.observe ~base_path ~owner:keeper ~at:20. ~key:"new" (chat ~team_id:"T1" Message);
+  match all () with
+  | [fresh; previous] ->
+      check string "new team" "T1" (field "tenant_id" fresh);
+      check bool "old id and receipt preserved" true (Yojson.Safe.equal old previous)
+  | _ -> fail "upgrade lost a receipt"
+
 let () =
   run "external activity" [
     "timeline", [test_case "scoped receipts" `Quick reception_and_dispatch;
+                 test_case "independent provider tenants" `Quick tenant_identity;
+                 test_case "preserve unscoped activity" `Quick tenant_upgrade;
                  test_case "resumed reply" `Quick resumed_reply;
                  test_case "workspace cursor" `Quick workspace_cursor;
                  test_case "overlapping time windows" `Quick interleaved;

@@ -40,6 +40,18 @@ describe('External activity contract', () => {
     expect(() => decode([{ ...webhook, installation: '\u200f' }])).toThrow()
   })
 
+  it('keeps observed workspace and server identities without inventing them for unscoped records', () => {
+    const rows = decode([
+      { ...incoming, tenant_id: 'T1' },
+      { ...incoming, service: 'discord', id: '2'.repeat(64), tenant_id: '12345' },
+      { ...incoming, id: '3'.repeat(64) },
+    ]).entries
+    expect(rows.map(row => row.service === 'webhook' ? undefined : row.tenantId)).toEqual(['T1', '12345', null])
+    expect(() => decode([{ ...webhook, tenant_id: 'T1' }])).toThrow()
+    expect(() => decode([{ ...incoming, service: 'telegram', tenant_id: 'T1' }])).toThrow()
+    expect(() => decode([{ ...incoming, tenant_id: 'T\u202e1' }])).toThrow()
+  })
+
   it('requires a valid source, scope and receipt outcome', () => {
     for (const invalid of [
       { ...incoming, service: 'mystery' }, { ...incoming, keeper: null }, { ...incoming, id: 'broken' },

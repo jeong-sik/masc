@@ -120,6 +120,7 @@ let test_duplicate_wire_delivery_keeps_one_pending () =
       let entries = page |> member "entries" |> to_list in
       check int "one incoming message" 1 (List.length entries);
       check string "Slack service" "slack" (List.hd entries |> member "service" |> to_string);
+      check string "workspace" "T1" (List.hd entries |> member "tenant_id" |> to_string);
       check string "receipt" "message" (List.hd entries |> member "kind" |> to_string)
   | Error _ -> fail "Slack activity unavailable"
 

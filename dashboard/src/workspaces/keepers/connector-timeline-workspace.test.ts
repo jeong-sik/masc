@@ -155,6 +155,25 @@ describe('Keeper workspace connector timeline', () => {
     expect(originals.sort()).toEqual(['art', 'studio'])
   })
 
+  it('separates matching channel names by recorded workspace while leaving unscoped rows searchable', async () => {
+    const activity = vi.fn(() => activityPage([
+      { ...incoming, tenant_id: 'T1' },
+      { ...incoming, id: 'b'.repeat(64), tenant_id: 'T2' },
+      { ...incoming, id: 'c'.repeat(64) },
+    ]))
+    network({ activity })
+    resetRouterForTests('/keepers?view=connectors')
+    const view = render(html`<${route} />`)
+    const search = await view.findByRole('searchbox', { name: /Keeper, 서비스/ })
+    await view.findByText('T2')
+    fireEvent.change(search, { target: { value: 'T2' } })
+    await waitFor(() => expect(view.getAllByText('#product-reviews')).toHaveLength(1))
+    expect(view.getByText('T2').closest('article')).toBe(view.getByText('#product-reviews').closest('article'))
+    fireEvent.change(search, { target: { value: 'product-reviews' } })
+    await waitFor(() => expect(view.getAllByText('#product-reviews')).toHaveLength(3))
+    expect(activity).toHaveBeenCalledTimes(1)
+  })
+
   it('links only webhook receipts to their own installation, independent of Keeper and binding', async () => {
     const activity = vi.fn(() => activityPage([
       incoming,

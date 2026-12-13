@@ -3,7 +3,15 @@
     to acknowledge, retry, or fail an external effect. *)
 
 type owner = Installation | Keeper of { name : string; principal : string }
-type channel = Discord | Slack | Telegram | Imessage
+
+(** Only the provider's server or workspace id at observation time. [None]
+    means the source gave no tenant, including posts with no such address.
+    This label neither grants read access nor identifies a DM recipient. *)
+type channel =
+  | Discord of { guild_id : string option }
+  | Slack of { team_id : string option }
+  | Telegram
+  | Imessage
 type outcome = Confirmed | Not_sent | Unconfirmed
 type interaction = Message | Ambient | Reply of outcome | Post of outcome
 type detail_code =

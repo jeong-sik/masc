@@ -1788,7 +1788,7 @@ let replay_connector_post_with_senders
       ~input
       ~call_summary:(connector_post_call_summary replay)
     @@ fun () ->
-    let observe = post Discord in
+    let observe = post (Discord { guild_id = None }) in
     (* Read after approval: the bytes sent are the bytes stored now. A
        missing or unreadable file, or audio that does not transcode, stops
        the post before anything is sent. *)
@@ -1903,7 +1903,7 @@ let replay_connector_post_with_senders
       ~input
       ~call_summary:(connector_post_call_summary replay)
     @@ fun () ->
-    let observe = post Slack in
+    let observe = post (Slack { team_id = None }) in
     (* Re-validate the Slack route and channel after approval: a Keeper whose
        route switched (e.g. Own_app -> Shared_rows) or whose channel/DM row
        was unbound while approval waited must not post to an unauthorized

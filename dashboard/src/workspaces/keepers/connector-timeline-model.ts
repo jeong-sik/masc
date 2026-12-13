@@ -71,7 +71,7 @@ export function receiptRow(receipt: Receipt): TimelineReceipt {
   const detailLabel = service === 'webhook' && receipt.detail ? ACTIVITY_DETAIL_LABELS[receipt.detail] : ''
   const search = [providerLabel, providerAliases[service], keeper ?? '워크스페이스', label, operation,
     receiptStatus[state], detailLabel, direction === 'in' ? '수신 inbound' : '발신 outbound',
-    service === 'webhook' ? receipt.installation : '', http === null ? '' : 'HTTP ' + http]
+    service === 'webhook' ? receipt.installation : receipt.tenantId, http === null ? '' : 'HTTP ' + http]
   return {
     id: 'receipt:' + receipt.id, receipt, flow: direction, instant, day: calendarDay(instant),
     connection: { providerId: service, providerLabel }, operation, search: normalize(search.join(' ')),

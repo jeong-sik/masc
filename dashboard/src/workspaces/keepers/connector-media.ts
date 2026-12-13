@@ -28,6 +28,18 @@ export function resultImage(raw: unknown, ...hosts: string[]) {
   return serviceLink(source, ...hosts) ?? undefined
 }
 
+// Prefer a photo already in the record over contacting another host.
+// The caller supplies only candidate sizes belonging to the same person.
+export function portraitSource(candidates: readonly unknown[], check: (raw: unknown) => string | undefined) {
+  let remote: string | undefined
+  for (const candidate of candidates) {
+    const src = check(candidate)
+    if (src?.startsWith('data:')) return src
+    remote ??= src
+  }
+  return remote
+}
+
 export function matchesRasterHeader(mime: WorkspaceRasterMime, data: string) {
   switch (mime) {
     case 'image/png': return data.startsWith('\x89PNG\r\n\x1a\n') && data.slice(12, 16) === 'IHDR'

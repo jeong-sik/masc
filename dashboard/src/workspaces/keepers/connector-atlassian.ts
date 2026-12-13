@@ -1,9 +1,9 @@
 import { asRecord, asString } from '../../lib/json-coerce'
 import { parseUrl } from '../../lib/parse-url'
-import { inlineRaster } from './connector-media'
+import { inlineRaster, portraitSource } from './connector-media'
 import {
   collection, date, hasError, list, meta, nonnegativeInt, operations, serviceLink, single,
-  type ConnectorBody, type ConnectorFile, type ConnectorItem, type ConnectorPerson, type Row,
+  type ConnectorBody, type ConnectorComment, type ConnectorFile, type ConnectorItem, type ConnectorPerson, type Row,
 } from './connector-model'
 
 export const atlassianTemplates = [
@@ -105,8 +105,10 @@ function identity(field: ConnectorPerson['field'], person: unknown, base: string
   const name = asString(user?.displayName) ?? asString(user?.publicName) ?? asString(person)
   if (!name || name === '[REDACTED]' || hasError(user)) return []
   const avatars = asRecord(user?.avatarUrls)
-  const raw = avatars?.['48x48'] ?? avatars?.['32x32'] ?? avatars?.['24x24'] ?? asRecord(user?.profilePicture)?.path
-  const avatar = image(raw, base)
+  const avatar = portraitSource([
+    avatars?.['48x48'], avatars?.['32x32'], avatars?.['24x24'], avatars?.['16x16'],
+    asRecord(user?.profilePicture)?.path, user?.avatarUrl,
+  ], value => image(value, base))
   const href = relatedLink(base, user?.webUrl, asRecord(user?._links)?.webui)
   return [{ field, name, avatar, href }]
 }
@@ -262,6 +264,23 @@ function jiraDetail(value: unknown, envelope: Row | null, input?: unknown) {
   return group?.items.length === 1 ? group : null
 }
 
+// The comment count may cover a longer thread than the returned page.
+// Never reconstruct a missing reply or look up a user by account ID.
+function jiraComments(section: Row | null, base: string | null, format: unknown): ConnectorComment[] {
+  if (hasError(section) || !Array.isArray(section?.comments)) return []
+  return section.comments.flatMap(raw => {
+    const item = asRecord(raw)
+    if (!item || hasError(item)) return []
+    const body = richBody(item.body, item.appliedContentFormat ?? format)
+    if (!body) return []
+    const created = asString(item.created)
+    return [{
+      body, author: identity('author', item.author, base)[0],
+      created: created && Number.isFinite(Date.parse(created)) ? created : undefined,
+    }]
+  })
+}
+
 function issue(row: Row, envelope: Row | null, args: Row | null): ConnectorItem | null {
   const fields = asRecord(row.fields) ?? row
   if (hasError(fields)) return null
@@ -273,9 +292,11 @@ function issue(row: Row, envelope: Row | null, args: Row | null): ConnectorItem 
   const people = [...identity('assignee', fields.assignee, base), ...identity('reporter', fields.reporter, base)]
   const status = asRecord(fields.status)
   const media = files(fields.attachment, base)
-  const body = richBody(fields.description, row.appliedContentFormat ?? envelope?.appliedContentFormat)
+  const format = row.appliedContentFormat ?? envelope?.appliedContentFormat
+  const body = richBody(fields.description, format)
+  const comments = jiraComments(asRecord(fields.comment), base, format)
   return {
-    kind: 'issue', title: key + ' · ' + summary, href, people, files: media, body,
+    kind: 'issue', title: key + ' · ' + summary, href, people, files: media, body, comments,
     tags: labels(fields.labels),
     statusCategory: asString(asRecord(status?.statusCategory)?.key),
     parentTitle: asString(asRecord(asRecord(fields.parent)?.fields)?.summary),

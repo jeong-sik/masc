@@ -8,7 +8,7 @@ import {
 } from 'lucide-react'
 import { AttachmentGallery } from '../../components/attachments/attachment-gallery'
 import type { AttachmentRef } from '../../api/attachments'
-import { ConnectorByline, ConnectorFiles, ConnectorPortrait } from './connector-people'
+import { bylines, ConnectorFiles, ConnectorPortrait } from './connector-people'
 import { AtlassianCard } from './connector-atlassian-card'
 import { ConnectorGallery } from './connector-gallery'
 import { ToolResultGallery } from './tool-result-gallery'
@@ -212,8 +212,8 @@ function Metadata({ item, fields }: { readonly item: ConnectorItem; readonly fie
     <div className="connector-meta">
       ${item.timestamp && html`<time dateTime=${item.timestamp} title=${item.timestamp}>${messageTime(item.timestamp)}</time>`}
       ${fields.map(field => {
-        const person = item.people?.find(candidate => candidate.field === field)
-        if (person) return html`<${ConnectorByline} key=${field} person=${person} label=${false} />`
+        const people = bylines(item, field, field === 'assignee' || field === 'reviewer' || field === 'editor')
+        if (people) return people
         const value = item.metadata[field]
         if (field === 'labels' && item.tags?.length) return html`<span key=${field} className="cr-labels">
           ${item.tags.map((tag, i) => html`<span key=${i}>${tag}</span>`)}
@@ -283,10 +283,8 @@ function ResultRow({ item, service, index }: {
             <dl>
               ${item.timestamp && html`<div><dt>시각 (UTC)</dt><dd>${item.timestamp}</dd></div>`}
               ${metadata.map(field => {
-                const person = item.people?.find(p => p.field === field)
                 return html`<div key=${field}><dt>${columnNames[field]}</dt>
-                  <dd>${person ? html`<${ConnectorByline} person=${person} label=${false} />`
-                    : html`<bdi>${item.metadata[field]}</bdi>`}</dd></div>`
+                  <dd>${bylines(item, field) ?? html`<bdi>${item.metadata[field]}</bdi>`}</dd></div>`
               })}
             </dl>
           </div>

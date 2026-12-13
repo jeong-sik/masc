@@ -4,9 +4,9 @@ import { publicToolOutput } from './connector-mcp'
 import { atlassianTemplates } from './connector-atlassian'
 import {
   collection, date, hasError, isSheetCell, list, meta, nonnegativeInt, operations, serviceLink, single,
-  type ConnectorItem, type ConnectorResult, type Row, type SheetResult, type Template,
+  type ConnectorItem, type ConnectorPerson, type ConnectorResult, type Row, type SheetResult, type Template,
 } from './connector-model'
-import { mediaTemplates, resultImage } from './connector-media'
+import { mediaTemplates, portraitSource, resultImage } from './connector-media'
 import { studioTemplates } from './connector-studio'
 import { developmentTemplates } from './connector-development'
 import { operationsTemplates } from './connector-operations'
@@ -22,9 +22,11 @@ const templates = new Map<string, Template>([
   ...operations('github', ['search_issues'], '이슈 검색', githubSearch(githubIssue)),
   ...operations('github', ['list_issues'], '이슈 목록', collection('items', githubIssue)),
   ...operations('github', ['issue_read'], '이슈 조회', single(githubIssue)),
+  ...operations('github', ['fetch_issue'], '이슈 조회', (_, row) => list([row?.issue], githubIssue)),
   ...operations('github', ['search_pull_requests', 'search_prs'], 'PR 검색', githubSearch(githubPull)),
   ...operations('github', ['list_pull_requests'], 'PR 목록', collection('items', githubPull)),
   ...operations('github', ['pull_request_read', 'get_pr_info'], 'PR 조회', single(githubPull)),
+  ...operations('github', ['fetch_pr'], 'PR 조회', (_, row) => list([row?.pull_request], githubPull)),
   ...operations('googledrive', ['search_files', 'list_recent_files'], '파일 검색', collection('files', driveFile)),
   ...operations('googledrive', ['get_file_metadata'], '파일 정보', single(driveFile)),
   ...workspaceTemplates,
@@ -56,6 +58,23 @@ function githubSearch(decode: typeof githubIssue): Template['decode'] {
   }
 }
 
+function githubPerson(field: ConnectorPerson['field'], raw: unknown): ConnectorPerson | undefined {
+  const account = asRecord(raw)
+  const login = asString(account?.login)
+  if (!account || hasError(account) || !login || login === '[REDACTED]') return
+  const avatar = portraitSource([account.avatar_url, account.avatarUrl],
+    value => resultImage(value, 'avatars.githubusercontent.com'))
+  const href = serviceLink(account.html_url ?? account.url, 'github.com') ?? undefined
+  const display = asString(account.name)
+  const name = display && display !== '[REDACTED]' ? display : login
+  return { field, name, avatar, href, handle: name === login ? undefined : login }
+}
+
+function githubPeople(field: 'reviewer' | 'assignee', entries: unknown) {
+  if (!Array.isArray(entries)) return []
+  return entries.flatMap(entry => githubPerson(field, entry) ?? [])
+}
+
 function githubItem(row: Row, kind: 'issue' | 'pull_request'): ConnectorItem | null {
   const title = asString(row.title)
   const number = row.number ?? row.issue_number
@@ -65,10 +84,9 @@ function githubItem(row: Row, kind: 'issue' | 'pull_request'): ConnectorItem | n
   const deleted = nonnegativeInt(row.deletions)
   const tags = Array.isArray(row.labels)
     ? row.labels.map(v => asString(asRecord(v)?.name ?? v)).filter((label): label is string => !!label) : []
-  const account = [asRecord(row.user), asRecord(row.author)].find(candidate => asString(candidate?.login))
-  const author = asString(account?.login)
-  const avatar = resultImage(account?.avatar_url ?? account?.avatarUrl, 'avatars.githubusercontent.com')
-  const profile = serviceLink(account?.html_url ?? account?.url, 'github.com') ?? undefined
+  const author = githubPerson('author', row.user) ?? githubPerson('author', row.author)
+  const reviewers = kind === 'pull_request' ? githubPeople('reviewer', row.requested_reviewers) : []
+  const assignees = githubPeople('assignee', row.assignees ?? [row.assignee])
   const href = serviceLink(row.html_url ?? row.display_url ?? row.url, 'github.com')
   const repository = href && new URL(href).pathname.match(/^\/([^/]+\/[^/]+)\/(?:pull|issues)\/\d+\/?$/)?.[1]
   const pull = kind === 'pull_request'
@@ -78,9 +96,11 @@ function githubItem(row: Row, kind: 'issue' | 'pull_request'): ConnectorItem | n
   return {
     kind, title: '#' + number + ' · ' + title,
     href, tags,
-    people: author ? [{ field: 'author', name: author, avatar, href: profile }] : [],
+    people: [...(author ? [author] : []), ...reviewers, ...assignees],
     metadata: meta({
-      status, author, project: repository,
+      status, author: author?.name, project: repository,
+      reviewer: reviewers.map(person => person.name).join(', '),
+      assignee: assignees.map(person => person.name).join(', '),
       updated: date(row.updated_at ?? row.updatedAt), labels: tags.join(', '),
       comments: nonnegativeInt(row.comments), files: nonnegativeInt(row.changed_files),
       head: ref(row.head), base: ref(row.base),
@@ -103,23 +123,33 @@ function driveFile(row: Row): ConnectorItem | null {
   const title = asString(row.title) ?? asString(row.name)
   if (!title || !asString(row.id)) return null
   const owners = Array.isArray(row.owners) ? asRecord(row.owners[0]) : null
-  const folder = row.mimeType === 'application/vnd.google-apps.folder'
+  const mime = asString(row.mimeType) ?? asString(row.mime_type)
+  const folder = mime === 'application/vnd.google-apps.folder' || row.file_or_folder === 'folder'
   const owner = asString(row.ownerName) ?? asString(owners?.displayName) ?? asString(row.owner)
-  const avatar = owner && owner === asString(owners?.displayName)
-    ? resultImage(owners?.photoLink, '.googleusercontent.com') : undefined
+  const editor = asRecord(row.lastModifyingUser)
+  const lastEditor = asString(row.lastModifyingUserName) ?? asString(editor?.displayName)
+  const people: ConnectorPerson[] = []
+  const addPerson = (field: 'editor' | 'owner', name: string | undefined, user: Row | null) => {
+    if (!name || name === '[REDACTED]') return
+    const avatar = name === asString(user?.displayName) && !hasError(user)
+      ? resultImage(user?.photoLink, '.googleusercontent.com') : undefined
+    people.push({ field, name, avatar })
+  }
+  addPerson('owner', owner, owners)
+  addPerson('editor', lastEditor, editor)
   const thumbnail = !folder ? resultImage(row.thumbnailLink, '.googleusercontent.com', 'drive.google.com') : undefined
   const bytes = row.fileSize ?? row.size
   const size = typeof bytes === 'string' && /^\d+$/.test(bytes) ? bytes : nonnegativeInt(bytes)
   return {
     kind: folder ? 'folder' : 'file', title,
-    href: serviceLink(row.viewUrl ?? row.webViewLink, 'drive.google.com', 'docs.google.com'),
-    people: owner ? [{ field: 'owner', name: owner, avatar }] : [],
+    href: serviceLink(row.viewUrl ?? row.webViewLink ?? row.display_url ?? row.url, 'drive.google.com', 'docs.google.com'),
+    people,
     files: thumbnail ? [{ name: title, thumbnail }] : [],
     metadata: meta({
       owner,
-      updated: date(row.modifiedTime), type: folder ? '폴더' : row.mimeType,
+      updated: date(row.modifiedTime ?? row.modified_time), type: folder ? '폴더' : mime,
       size: size && size + ' B', access: row.readOnly === true ? '읽기 전용' : undefined,
-      editor: row.lastModifyingUserName ?? asRecord(row.lastModifyingUser)?.displayName,
+      editor: lastEditor,
     }),
     excerpt: asString(row.contentSnippet) ?? asString(row.description),
     textLabel: asString(row.description) && asString(row.contentSnippet) ? '파일 설명과 검색 발췌'

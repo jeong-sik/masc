@@ -139,7 +139,7 @@ function adf(nodes: readonly unknown[], base: string | null): ReactNode {
 export function AtlassianBody({ body, href, label, children }: {
   readonly body: ConnectorBody
   readonly href: string | null
-  readonly label: string
+  readonly label?: string
   readonly children?: ReactNode
 }) {
   const { format } = body
@@ -158,5 +158,5 @@ export function AtlassianBody({ body, href, label, children }: {
     }
   }, [format, text, adfContent, href])
   if (!content) return children ?? html`<small>본문은 결과 원문에서 확인하세요.</small>`
-  return html`<small>${label}</small><div className="ca-body" dir="auto">${content}</div>`
+  return html`${label && html`<small>${label}</small>`}<div className="ca-body" dir="auto">${content}</div>`
 }

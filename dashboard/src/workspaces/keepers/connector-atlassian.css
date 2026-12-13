@@ -127,3 +127,14 @@
   .ca-facts { gap: 6px 10px; }
   .ca-foot .connector-local { min-height: 36px; }
 }
+
+.ca-thread { min-width: 0; margin-block-start: 14px; }
+.ca-thread h4, .ca-comment-by { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; }
+.ca-thread h4 { margin: 0; font-size: var(--fs-14); }
+.ca-thread h4 small, .ca-comment-by time { color: var(--fg-2); font-size: var(--fs-12); font-weight: 450; }
+.ca-comment { margin-top: 10px; border-top: 1px solid var(--line-1); padding-block-start: 12px; }
+.ca-comment-by .cr-avatar { width: 28px; height: 28px; }
+.ca-thread .ca-body { margin-block-start: 6px; font-size: var(--fs-14); }
+@container connector-list (min-width: 31rem) {
+  .ca-comment-by:has(.cr-person) + .ca-body { margin-inline-start: 33px; }
+}

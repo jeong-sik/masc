@@ -2,10 +2,11 @@
 
     Builds Slack Block Kit prompts with unique [action_id]s per button, encodes
     and strictly decodes compact button [value] payloads, renders buttonless
-    settled replacements for [chat.update], enforces requester/operator
-    authorization against bystander clicks in shared channels, and tracks
-    in-flight Slack approval prompts in memory so clicks are verified against
-    the exact posted message and turn requester. *)
+    settled replacements for [chat.update], enforces fail-closed operator
+    authorization (requiring an explicit [User_only] Slack operator AND an
+    Operator Keeper), and tracks in-flight and recently-timed-out Slack
+    approval prompts in memory so clicks are verified against the exact posted
+    message and settled with a single [chat.update] owner. *)
 
 (** Closed sum of operator decisions from Slack tool approval buttons. *)
 type decision =
@@ -89,35 +90,45 @@ val settled_fallback_text :
 (** {1 Authorization guard} *)
 
 (** Result of checking whether a clicking Slack user may settle an approval
-    prompt. Fail-closed: unattributed prompts cannot be approved by arbitrary
-    channel members unless a [User_only] operator is configured. *)
+    prompt. Strictly fail-closed: requires BOTH an Operator Keeper
+    ([operator_keeper_authorized = true]) AND an explicitly configured
+    [User_only] Slack operator matching [clicking_user_id]. *)
 type authorization =
   | Authorized
   | Unauthorized of string
 
 val authorize_actor :
   only_user_id:string option ->
-  requester_user_id:string option ->
+  operator_keeper_authorized:bool ->
   clicking_user_id:string ->
   authorization
-(** Enforce bystander protection:
-    - When [only_user_id = Some op] (from [User_only op]), only [op] is
-      authorized.
-    - Otherwise, [requester_user_id] must be [Some req] and equal
-      [clicking_user_id]. Missing requester or mismatched user is
-      [Unauthorized]. *)
+(** Enforce fail-closed operator authority:
+    - If [operator_keeper_authorized] is [false] (Person Keeper or unresolved
+      authz zone), returns [Unauthorized].
+    - If [only_user_id] is [None] (default [Mention_or_thread], [Mention_only],
+      or [All]), returns [Unauthorized] so external Slack users can never
+      self-approve held tool calls.
+    - When [only_user_id = Some op] and [operator_keeper_authorized = true],
+      only [op] is [Authorized]. *)
 
 (** {1 In-process active prompt registry} *)
 
-(** Whether the Slack gateway already settled and updated the prompt message, so
-    {!Keeper_chat_slack} avoids overwriting the actor label or issuing duplicate
-    [chat.update] calls when [Tool_approval_settled] arrives. *)
+(** Prompt lifecycle state shared between {!Server_slack_in_process_gateway}
+    and {!Keeper_chat_slack}:
+    - [Open]: posted in Slack and awaiting settlement.
+    - [Timed_out_pending_late]: wait timed out and buttons were removed, but
+      coordinates remain retained until [expires_at] so a racing late click can
+      be verified and remembered once via {!Keeper_late_approval}.
+    - [Settled_via_slack]: claimed atomically by the Slack gateway BEFORE
+      waking {!Keeper_tool_approval_registry.settle}, making the gateway the
+      sole [chat.update] owner so {!Keeper_chat_slack} skips duplicate updates
+      and never overwrites the Slack actor mention. *)
 type prompt_settlement =
   | Open
+  | Timed_out_pending_late of { expires_at : float }
   | Settled_via_slack of
       { actor : string
       ; outcome_label : string
-      ; message_updated : bool
       }
 
 (** Binding recorded when MASC posts an interactive tool-approval prompt into
@@ -132,8 +143,6 @@ type active_prompt =
   ; message_ts : string option
       (** [None] only while the initial [chat.postMessage] HTTP call is still
           in flight; attached immediately once Slack returns [ts]. *)
-  ; requester_user_id : string option
-      (** The Slack user who initiated the turn, or [None] if unknown. *)
   ; settlement : prompt_settlement
   }
 
@@ -145,26 +154,57 @@ val register_prompt :
   channel_id:string ->
   ?thread_ts:string ->
   ?message_ts:string ->
-  ?requester_user_id:string ->
+  ?now:float ->
   unit ->
   unit
-(** Register an active prompt before (or upon) posting to Slack. *)
+(** Register an active prompt before (or upon) posting to Slack. When [now] is
+    supplied, expired [Timed_out_pending_late] entries are reaped first. *)
 
 val attach_message_ts : approval_id:string -> message_ts:string -> unit
 (** Attach Slack's returned [ts] to an already-registered prompt. No-op if the
     prompt was already removed. *)
 
-val find_prompt : approval_id:string -> active_prompt option
-(** Look up a currently registered prompt by [approval_id]. *)
+val find_prompt : now:float -> approval_id:string -> active_prompt option
+(** Look up a registered prompt by [approval_id]. Returns [None] for expired
+    [Timed_out_pending_late] entries ([now > expires_at]). *)
 
-val record_slack_settlement :
+val claim_slack_settlement :
   approval_id:string ->
   actor:string ->
   outcome_label:string ->
-  message_updated:bool ->
+  bool
+(** Atomically transition an [Open] prompt to [Settled_via_slack] before
+    calling {!Keeper_tool_approval_registry.settle}. Returns [true] iff this
+    call won the [Open -> Settled_via_slack] transition (preventing double
+    settlement and duplicate concurrent [chat.update] calls). *)
+
+val update_slack_settlement :
+  approval_id:string ->
+  actor:string ->
+  outcome_label:string ->
   unit
-(** Mark an active prompt as settled via Slack button click by [actor] with
-    [outcome_label]. No-op if the prompt was already removed. *)
+(** Update the recorded [actor] and [outcome_label] on an already-claimed
+    [Settled_via_slack] prompt (e.g., when a racing click transitions into a
+    remembered late approval). No-op if absent or not [Settled_via_slack]. *)
+
+val mark_timed_out :
+  now:float ->
+  ttl_sec:float ->
+  approval_id:string ->
+  active_prompt option
+(** Called when [Tool_approval_settled { outcome = Timed_out }] arrives:
+    - Reaps expired [Timed_out_pending_late] entries at [now].
+    - If [Open] and [ttl_sec > 0.0], transitions to
+      [Timed_out_pending_late { expires_at = now +. ttl_sec }] and returns the
+      prior [Open] entry so the adapter removes the buttons while keeping
+      coordinates available for a racing late click.
+    - If [Settled_via_slack _], removes the entry and returns it so the adapter
+      skips overwriting the gateway's [chat.update]. *)
+
+val claim_late_settlement : now:float -> approval_id:string -> bool
+(** Atomically consume a non-expired [Timed_out_pending_late] prompt (reaping
+    expired entries at [now]). Returns [true] iff this call claimed the single
+    late-approval attempt. *)
 
 val take_prompt : approval_id:string -> active_prompt option
 (** Atomically remove and return the registered prompt for [approval_id], or

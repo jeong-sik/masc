@@ -1091,7 +1091,6 @@ module String_map = Map.Make (String)
 type approval_context =
   { channel_id : string
   ; thread_ts : string option
-  ; requester_user_id : string option
   }
 
 type posted_approval =
@@ -1248,20 +1247,18 @@ let adapter_loop_with_transport
            | Some _ -> Slack_tool_approval.take_prompt ~approval_id
            | None -> None
          in
-         let skip_update, effective_label, actor =
+         let skip_update =
            match global_prompt with
+           | Some { Slack_tool_approval.settlement = Settled_via_slack _; _ } ->
+             true
            | Some
                { Slack_tool_approval.settlement =
-                   Settled_via_slack
-                     { actor; outcome_label = slack_label; message_updated }
-               ; _ } ->
-             (message_updated, slack_label, Some actor)
-           | Some { Slack_tool_approval.settlement = Open; _ } | None ->
-             (false, outcome_label, None)
+                   Open | Timed_out_pending_late _
+               ; _ }
+           | None -> false
          in
          if not skip_update then
-           update_posted_approval ~ts ~tool_call_name
-             ~outcome_label:effective_label ~actor)
+           update_posted_approval ~ts ~tool_call_name ~outcome_label ~actor:None)
       pending_messages;
     (match approval_context with
      | Some _ ->
@@ -2429,10 +2426,12 @@ let adapter_loop_with_transport
     | Native_tool_progress _ ->
         (* The task cards took these above. *)
         loop ()
-    (* Post an interactive Approve/Deny Block Kit prompt into the Slack thread
-       (bound to the turn's requester so bystanders cannot settle it), move the
-       agent session to [suspended], and replace the buttons via [chat.update]
-       once the wait settles before returning to [processing]. *)
+    (* Move the agent session to [suspended] on [Tool_approval_requested].
+       Only when [post_approval] is enabled (Operator Keeper + configured
+       [User_only] Slack operator) post an interactive Approve/Deny Block Kit
+       prompt into the thread; otherwise approval falls back to Dashboard/TUI.
+       Replace the buttons via [chat.update] once settled unless the Slack
+       gateway already claimed the single settlement update. *)
     | Tool_approval_requested
         { tool_call_id; approval_id; tool_call_name; args; question; because } ->
         if not (List.mem approval_id !open_approvals) then
@@ -2456,10 +2455,10 @@ let adapter_loop_with_transport
                  approval_id
              | Some blocks ->
                (match approval_context with
-                | Some { channel_id; thread_ts; requester_user_id } ->
+                | Some { channel_id; thread_ts } ->
                   Slack_tool_approval.register_prompt ~approval_id ~tool_call_id
                     ~keeper_name ~tool_call_name ~channel_id ?thread_ts
-                    ?requester_user_id ();
+                    ~now:(now ()) ();
                   registered_approval_ids :=
                     approval_id :: !registered_approval_ids
                 | None -> ());
@@ -2502,26 +2501,37 @@ let adapter_loop_with_transport
               List.filter
                 (fun id -> not (String.equal id approval_id))
                 !registered_approval_ids;
-            Slack_tool_approval.take_prompt ~approval_id
+            (match outcome with
+             | Keeper_chat_events.Timed_out ->
+               Slack_tool_approval.mark_timed_out ~now:(now ())
+                 ~ttl_sec:Keeper_late_approval.ttl_sec ~approval_id
+             | Keeper_chat_events.Answered_approve
+             | Keeper_chat_events.Answered_deny
+             | Keeper_chat_events.Remembered_approve
+             | Keeper_chat_events.Remembered_deny
+             | Keeper_chat_events.Displaced
+             | Keeper_chat_events.Cancelled
+             | Keeper_chat_events.Failed ->
+               Slack_tool_approval.take_prompt ~approval_id)
           | None -> None
         in
         (match String_map.find_opt approval_id !approval_messages with
          | None -> ()
          | Some { ts; tool_call_name } ->
            approval_messages := String_map.remove approval_id !approval_messages;
-           let skip_update, outcome_label, actor =
+           let skip_update =
              match global_prompt with
+             | Some { Slack_tool_approval.settlement = Settled_via_slack _; _ } ->
+               true
              | Some
                  { Slack_tool_approval.settlement =
-                     Settled_via_slack
-                       { actor; outcome_label; message_updated }
-                 ; _ } ->
-               (message_updated, outcome_label, Some actor)
-             | Some { Slack_tool_approval.settlement = Open; _ } | None ->
-               (false, approval_settlement_label outcome, None)
+                     Open | Timed_out_pending_late _
+                 ; _ }
+             | None -> false
            in
            if not skip_update then
-             update_posted_approval ~ts ~tool_call_name ~outcome_label ~actor);
+             update_posted_approval ~ts ~tool_call_name
+               ~outcome_label:(approval_settlement_label outcome) ~actor:None);
         (match !open_approvals with
          | [] ->
            emit_plan_update Plan_working;
@@ -2631,8 +2641,8 @@ let make_initial_title_status_sender ?initial_session_title ~send () =
     send ?title ~status ()
 
 let adapter_loop ~clock ~token ~channel ?thread_ts ?recipient
-    ?initial_session_title ?requester_user_id ~keeper_name ~events ?base_path
-    ?base_url ?on_visible_reply ?on_send_result () =
+    ?initial_session_title ?(interactive_tool_approval = false) ~keeper_name
+    ~events ?base_path ?base_url ?on_visible_reply ?on_send_result () =
   let session_closed, clear_closed =
     match thread_ts with
     | Some thread_ts ->
@@ -2691,17 +2701,28 @@ let adapter_loop ~clock ~token ~channel ?thread_ts ?recipient
         "keeper_chat_slack: no stream without a thread_ts and a recipient";
       None
   in
+  let post_approval, update_approval, approval_context =
+    if interactive_tool_approval then
+      ( Some
+          (fun ~content ~blocks ->
+             post_message_with_blocks_ts ~clock ?thread_ts ~token ~channel
+               ~content ~blocks ())
+      , Some
+          (fun ~ts ~content ~blocks ->
+             edit_message_with_blocks ~clock ~token ~channel ~ts ~content
+               ~blocks ())
+      , Some { channel_id = channel; thread_ts } )
+    else (None, None, None)
+  in
   Fun.protect ~finally:clear_closed (fun () ->
     adapter_loop_with_transport ?stream_transport
       ~send_plain:(fun ~content ->
         send_message ~clock ?thread_ts ~token ~channel ~content ())
       ~send_blocks:(fun ~content ~blocks ->
         send_message_with_blocks ~clock ?thread_ts ~token ~channel ~content ~blocks ())
-      ~post_approval:(fun ~content ~blocks ->
-        post_message_with_blocks_ts ~clock ?thread_ts ~token ~channel ~content ~blocks ())
-      ~update_approval:(fun ~ts ~content ~blocks ->
-        edit_message_with_blocks ~clock ~token ~channel ~ts ~content ~blocks ())
-      ~approval_context:{ channel_id = channel; thread_ts; requester_user_id }
+      ?post_approval
+      ?update_approval
+      ?approval_context
       ~keeper_name ~events ?set_activity_status ~session_closed
       ?base_path ?upload_file ?base_url ?on_visible_reply ?on_send_result ())
 
@@ -2741,11 +2762,16 @@ module For_testing = struct
   let clear_session_closed = clear_session_closed
 
   let adapter_loop ~keeper_name ~events ?stream_transport ~send_plain
-      ~send_blocks ?post_approval ?update_approval ?set_activity_status
-      ?session_closed ?now ?base_path ?upload_file ?base_url
-      ?on_visible_reply ?on_send_result () =
+      ~send_blocks ?post_approval ?update_approval ?approval_channel_id
+      ?set_activity_status ?session_closed ?now ?base_path ?upload_file
+      ?base_url ?on_visible_reply ?on_send_result () =
+    let approval_context =
+      Option.map
+        (fun channel_id -> { channel_id; thread_ts = None })
+        approval_channel_id
+    in
     adapter_loop_with_transport ~keeper_name ~events ?stream_transport
       ~send_plain ~send_blocks ?post_approval ?update_approval
-      ?set_activity_status ?session_closed ?now ?base_path ?upload_file
-      ?base_url ?on_visible_reply ?on_send_result ()
+      ?approval_context ?set_activity_status ?session_closed ?now ?base_path
+      ?upload_file ?base_url ?on_visible_reply ?on_send_result ()
 end

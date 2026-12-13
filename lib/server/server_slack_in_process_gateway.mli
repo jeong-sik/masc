@@ -96,6 +96,7 @@ module For_testing : sig
     ?approval_registry:Keeper_tool_approval_registry.t ->
     ?approval_late_store:Keeper_late_approval.t ->
     ?approval_trigger_policy:Slack_gateway_state.trigger_policy ->
+    ?approval_operator_keeper_authorized:bool ->
     ?edit_message:
       (channel_id:string ->
        ts:string ->

@@ -2210,16 +2210,124 @@ let test_tool_approval_prompt_post_and_settle_updates_message () =
      check bool "prompt redacts secret token" false
        (contains wire ("xoxb-" ^ "secret-999999999999"))
    | _ -> fail "expected one posted approval prompt");
-  match !updated with
-  | [ (ts, _content, blocks) ] ->
-    check string "chat.update targets exact posted message ts"
-      "1700000100.000001" ts;
-    let wire = json_string (`List blocks) in
-    check bool "settled update removes actions block" false
-      (contains wire "\"actions\"");
-    check bool "settled update shows approval outcome" true
-      (contains wire "승인됨")
-  | _ -> fail "expected one chat.update on settlement"
+  (match !updated with
+   | [ (ts, _content, blocks) ] ->
+     check string "chat.update targets exact posted message ts"
+       "1700000100.000001" ts;
+     let wire = json_string (`List blocks) in
+     check bool "settled update removes actions block" false
+       (contains wire "\"actions\"");
+     check bool "settled update shows approval outcome" true
+       (contains wire "승인됨")
+   | _ -> fail "expected one chat.update on settlement");
+  (* When the Slack gateway claims Settled_via_slack before Tool_approval_settled
+     arrives, Keeper_chat_slack skips chat.update so only one update fires and
+     the Slack actor mention is never overwritten. *)
+  let claimed_updates = ref [] in
+  let claimed_stream = Masc.Keeper_chat_events.create () in
+  let claimed_id = "ap-10-slack-claimed" in
+  let claimed_req =
+    Masc.Keeper_chat_events.Tool_approval_requested
+      { tool_call_id = "tc-10-c"
+      ; approval_id = claimed_id
+      ; tool_call_name = "keeper_shell"
+      ; args = "{}"
+      ; question = "Allow?"
+      ; because = "policy"
+      }
+  in
+  let claimed_settled =
+    Masc.Keeper_chat_events.Tool_approval_settled
+      { tool_call_id = "tc-10-c"
+      ; approval_id = claimed_id
+      ; outcome = Masc.Keeper_chat_events.Answered_approve
+      }
+  in
+  List.iter (Masc.Keeper_chat_events.publish claimed_stream)
+    [ Masc.Keeper_chat_events.Run_started { run_id = "run-ap-c"; thread_id = "t" }
+    ; claimed_req
+    ; claimed_settled
+    ; reply_details "done via slack"
+    ; Masc.Keeper_chat_events.Run_finished { run_id = "run-ap-c" }
+    ];
+  Masc.Keeper_chat_events.close claimed_stream;
+  Fun.protect
+    ~finally:(fun () -> Slack_tool_approval.remove_prompt ~approval_id:claimed_id)
+    (fun () ->
+       S.adapter_loop ~keeper_name:feedback_keeper ~events:claimed_stream
+         ~send_plain:(fun ~content:_ -> Ok ())
+         ~send_blocks:(fun ~content:_ ~blocks:_ -> Ok ())
+         ~approval_channel_id:"C123"
+         ~post_approval:(fun ~content:_ ~blocks:_ ->
+           check bool "gateway claims settlement before Tool_approval_settled" true
+             (Slack_tool_approval.claim_slack_settlement ~approval_id:claimed_id
+                ~actor:"U_OP" ~outcome_label:"승인됨");
+           Ok "1700000100.000002")
+         ~update_approval:(fun ~ts ~content ~blocks ->
+           claimed_updates := (ts, content, blocks) :: !claimed_updates;
+           Ok ())
+         ~now:(fun () -> 1000.0)
+         ();
+       check int "gateway-claimed settlement skips duplicate adapter chat.update"
+         0 (List.length !claimed_updates);
+       check bool "settled prompt cleaned from registry" true
+         (Option.is_none
+            (Slack_tool_approval.find_prompt ~now:1001.0 ~approval_id:claimed_id)));
+  (* On Timed_out, Keeper_chat_slack removes buttons and retains the prompt in
+     Timed_out_pending_late for Keeper_late_approval.ttl_sec so a racing late
+     Slack click remains verifiable. *)
+  let timeout_updates = ref [] in
+  let timeout_stream = Masc.Keeper_chat_events.create () in
+  let timeout_id = "ap-10-timeout" in
+  List.iter (Masc.Keeper_chat_events.publish timeout_stream)
+    [ Masc.Keeper_chat_events.Run_started { run_id = "run-ap-t"; thread_id = "t" }
+    ; Masc.Keeper_chat_events.Tool_approval_requested
+        { tool_call_id = "tc-10-t"
+        ; approval_id = timeout_id
+        ; tool_call_name = "keeper_shell"
+        ; args = "{}"
+        ; question = "Allow?"
+        ; because = "policy"
+        }
+    ; Masc.Keeper_chat_events.Tool_approval_settled
+        { tool_call_id = "tc-10-t"
+        ; approval_id = timeout_id
+        ; outcome = Masc.Keeper_chat_events.Timed_out
+        }
+    ; reply_details "timed out"
+    ; Masc.Keeper_chat_events.Run_finished { run_id = "run-ap-t" }
+    ];
+  Masc.Keeper_chat_events.close timeout_stream;
+  Fun.protect
+    ~finally:(fun () -> Slack_tool_approval.remove_prompt ~approval_id:timeout_id)
+    (fun () ->
+       S.adapter_loop ~keeper_name:feedback_keeper ~events:timeout_stream
+         ~send_plain:(fun ~content:_ -> Ok ())
+         ~send_blocks:(fun ~content:_ ~blocks:_ -> Ok ())
+         ~approval_channel_id:"C123"
+         ~post_approval:(fun ~content:_ ~blocks:_ -> Ok "1700000100.000003")
+         ~update_approval:(fun ~ts ~content ~blocks ->
+           timeout_updates := (ts, content, blocks) :: !timeout_updates;
+           Ok ())
+         ~now:(fun () -> 2000.0)
+         ();
+       check int "timeout removes buttons via chat.update" 1
+         (List.length !timeout_updates);
+       (match
+          Slack_tool_approval.find_prompt ~now:2050.0 ~approval_id:timeout_id
+        with
+        | Some
+            { Slack_tool_approval.settlement =
+                Slack_tool_approval.Timed_out_pending_late _
+            ; message_ts = Some "1700000100.000003"
+            ; _ } -> ()
+        | Some _ | None ->
+          fail "timed-out prompt must stay retained for late approval within TTL");
+       check bool "timed-out prompt expires after ttl_sec" true
+         (Option.is_none
+            (Slack_tool_approval.find_prompt
+               ~now:(2000.0 +. Masc.Keeper_late_approval.ttl_sec +. 1.0)
+               ~approval_id:timeout_id)))
 
 let test_tool_approval_stale_buttons_cleared_on_error_close_restart_and_interrupt () =
   let make_req id =

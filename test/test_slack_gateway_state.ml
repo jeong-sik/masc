@@ -1564,28 +1564,78 @@ let test_slack_tool_approval_codec_and_blocks () =
        else scan (i + 1)
      in
      scan 0);
-  (* Authorization guard matrix. *)
-  check bool "matching requester authorized" true
-    (A.authorize_actor ~only_user_id:None ~requester_user_id:(Some "U_REQ")
-       ~clicking_user_id:"U_REQ" = A.Authorized);
+  (* Five or six consecutive backticks in args must never leave a literal
+     triple-backtick inside the fenced preview body. *)
   (match
-     A.authorize_actor ~only_user_id:None ~requester_user_id:(Some "U_REQ")
-       ~clicking_user_id:"U_BYSTANDER"
+     A.prompt_blocks ~keeper_name:"sol" ~approval_id:"ap-ticks"
+       ~tool_call_name:"keeper_shell"
+       ~args:"before ````` mid `````` after"
+       ~question:"Allow?" ~because:"policy"
+   with
+   | None -> fail "expected prompt blocks for multi-backtick args"
+   | Some (section :: _) ->
+     let text =
+       Yojson.Safe.Util.(section |> member "text" |> member "text" |> to_string)
+     in
+     let open_fence = "```\n" and close_fence = "\n```" in
+     let find_from needle start =
+       let nlen = String.length needle and hlen = String.length text in
+       let rec scan i =
+         if i + nlen > hlen then None
+         else if String.sub text i nlen = needle then Some i
+         else scan (i + 1)
+       in
+       scan start
+     in
+     (match find_from open_fence 0 with
+      | None -> fail "expected fenced args block"
+      | Some open_idx ->
+        let body_start = open_idx + String.length open_fence in
+        (match find_from close_fence body_start with
+         | None -> fail "expected closing fence"
+         | Some close_idx ->
+           let body = String.sub text body_start (close_idx - body_start) in
+           let has_triple =
+             let blen = String.length body in
+             let rec scan i =
+               if i + 3 > blen then false
+               else if String.sub body i 3 = "```" then true
+               else scan (i + 1)
+             in
+             scan 0
+           in
+           check bool "5+ backticks never leave triple-backtick inside fence"
+             false has_triple))
+   | Some [] -> fail "expected non-empty prompt blocks");
+  (* Authorization guard matrix (fail-closed: requires BOTH User_only operator
+     AND Operator Keeper authority). *)
+  (match
+     A.authorize_actor ~only_user_id:None ~operator_keeper_authorized:true
+       ~clicking_user_id:"U_REQ"
    with
    | A.Unauthorized _ -> ()
-   | A.Authorized -> fail "bystander must be unauthorized");
-  (match
-     A.authorize_actor ~only_user_id:None ~requester_user_id:None
-       ~clicking_user_id:"U_ANY"
-   with
-   | A.Unauthorized _ -> ()
-   | A.Authorized -> fail "missing requester must fail closed");
-  check bool "user_only operator authorized" true
-    (A.authorize_actor ~only_user_id:(Some "U_OP") ~requester_user_id:None
-       ~clicking_user_id:"U_OP" = A.Authorized);
+   | A.Authorized ->
+     fail "external Slack user must never self-approve without User_only");
   (match
      A.authorize_actor ~only_user_id:(Some "U_OP")
-       ~requester_user_id:(Some "U_OTHER") ~clicking_user_id:"U_OTHER"
+       ~operator_keeper_authorized:false ~clicking_user_id:"U_OP"
+   with
+   | A.Unauthorized _ -> ()
+   | A.Authorized ->
+     fail "global User_only operator must not approve a Person Keeper");
+  (match
+     A.authorize_actor ~only_user_id:(Some "   ")
+       ~operator_keeper_authorized:true ~clicking_user_id:"U_OP"
+   with
+   | A.Unauthorized _ -> ()
+   | A.Authorized -> fail "blank user_only id must fail closed");
+  check bool "user_only operator authorized for Operator Keeper" true
+    (A.authorize_actor ~only_user_id:(Some "U_OP")
+       ~operator_keeper_authorized:true ~clicking_user_id:"U_OP"
+     = A.Authorized);
+  (match
+     A.authorize_actor ~only_user_id:(Some "U_OP")
+       ~operator_keeper_authorized:true ~clicking_user_id:"U_OTHER"
    with
    | A.Unauthorized _ -> ()
    | A.Authorized -> fail "non-operator must be unauthorized under User_only")

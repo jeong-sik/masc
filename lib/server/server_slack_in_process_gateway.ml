@@ -1182,17 +1182,19 @@ let tool_approval_late_outcome_label = function
       [Keeper_gateway] for that keeper, or [Shared_gateway] bound to that
       keeper's channel/DM while the keeper has [Shared_rows]).
    2. The clicked [(keeper_name, approval_id, channel_id, message_ts)] must
-      match an active prompt MASC actually posted into Slack (blocks forged
-      button payloads and arbitrary message overwrites).
+      match an active or recently timed-out prompt MASC actually posted into
+      Slack (blocks forged button payloads and arbitrary message overwrites).
    3. Clicking [user_id] must pass {!Slack_tool_approval.authorize_actor}:
-      either the configured [User_only] operator or the Slack user who
-      initiated the turn. Bystanders in a shared channel cannot settle another
-      user's privileged tool call; they receive an ephemeral refusal while the
-      shared prompt's buttons remain intact for the requester. *)
+      BOTH an Operator Keeper ([operator_keeper_authorized = true], blocking
+      Person Keepers) AND an explicitly configured [User_only] Slack operator.
+      External Slack users under [Mention_only]/[Mention_or_thread]/[All] can
+      never self-approve held tool calls; they receive an ephemeral refusal
+      while any shared prompt remains untouched. *)
 let handle_tool_approval_action ~app ~ingress ~clock ~base_dir
     ~approval_registry ~approval_late_store ~trigger_policy
-    ~edit_message ~post_ephemeral ~channel_id ~message_ts ~thread_ts ~user_id
-    ~keeper_name ~approval_id ~decision ~event_team_id =
+    ~operator_keeper_authorized ~edit_message ~post_ephemeral ~channel_id
+    ~message_ts ~thread_ts ~user_id ~keeper_name ~approval_id ~decision
+    ~event_team_id =
   Slack_observability.record_gateway_event ~route:Slack_observability.Control
     Slack_observability.Tool_approval_answered;
   let schedule_slack_ui ~opaque_id run =
@@ -1224,6 +1226,11 @@ let handle_tool_approval_action ~app ~ingress ~clock ~base_dir
     | Gw.User_only id -> Some id
     | Gw.Mention_only | Gw.Mention_or_thread | Gw.All -> None
   in
+  let unauthorized_notice =
+    "이 도구 승인 요청은 설정된 운영자만 Slack에서 응답할 수 있습니다. 대시보드 또는 TUI에서 승인해 주세요."
+  in
+  let expired_notice = "이미 처리되었거나 만료된 도구 승인 요청입니다." in
+  let now = Eio.Time.now clock in
   match choose_session_keeper ~app ~channel_id ~team_id:event_team_id with
   | Error reason ->
     let detail =
@@ -1243,17 +1250,18 @@ let handle_tool_approval_action ~app ~ingress ~clock ~base_dir
       keeper_name channel_id resolution.State.keeper_name;
     Ok (Gw.Intentionally_ignored Gw.Observational_event)
   | Ok (Chosen _) ->
-    (match Slack_tool_approval.find_prompt ~approval_id with
+    (match Slack_tool_approval.find_prompt ~now ~approval_id with
      | None ->
        Log.Server.info
          "Slack tool approval ignored: no active prompt keeper=%s approval_id=%s channel=%s"
          keeper_name approval_id channel_id;
        let notice =
-         match only_user_id with
-         | Some op when not (String.equal (String.trim user_id) (String.trim op)) ->
-           "이 도구 승인 요청은 요청자 본인만 응답할 수 있습니다."
-         | Some _ | None ->
-           "이미 처리되었거나 만료된 도구 승인 요청입니다."
+         match
+           Slack_tool_approval.authorize_actor ~only_user_id
+             ~operator_keeper_authorized ~clicking_user_id:user_id
+         with
+         | Slack_tool_approval.Unauthorized _ -> unauthorized_notice
+         | Slack_tool_approval.Authorized -> expired_notice
        in
        send_ephemeral ~reply_thread_ts:thread_ts ~text:notice;
        Ok (Gw.Intentionally_ignored Gw.Observational_event)
@@ -1261,7 +1269,7 @@ let handle_tool_approval_action ~app ~ingress ~clock ~base_dir
        let message_ts_matches =
          match prompt.message_ts with
          | Some expected_ts -> String.equal expected_ts message_ts
-         | None -> true
+         | None -> false
        in
        let thread_ts_matches =
          match prompt.thread_ts, thread_ts with
@@ -1287,35 +1295,17 @@ let handle_tool_approval_action ~app ~ingress ~clock ~base_dir
          in
          match
            Slack_tool_approval.authorize_actor ~only_user_id
-             ~requester_user_id:prompt.requester_user_id
-             ~clicking_user_id:user_id
+             ~operator_keeper_authorized ~clicking_user_id:user_id
          with
          | Slack_tool_approval.Unauthorized reason ->
            Log.Server.warn
              "Slack tool approval unauthorized keeper=%s approval_id=%s user=%s channel=%s: %s"
              keeper_name approval_id user_id channel_id reason;
-           send_ephemeral ~reply_thread_ts
-             ~text:"이 도구 승인 요청은 요청자 본인만 응답할 수 있습니다.";
+           send_ephemeral ~reply_thread_ts ~text:unauthorized_notice;
            Ok (Gw.Intentionally_ignored Gw.Observational_event)
          | Slack_tool_approval.Authorized ->
            let registry_decision = tool_approval_decision_of_slack decision in
-           let settled =
-             Keeper_tool_approval_registry.settle
-               ~base_path:base_dir
-               approval_registry
-               ~keeper_name
-               ~tool_call_id:prompt.tool_call_id
-               ~approval_id
-               registry_decision
-           in
-           if settled then (
-             let outcome_label = tool_approval_outcome_label decision in
-             (* Record actor and outcome before enqueuing [chat.update] so
-                {!Keeper_chat_slack} keeps the same label and actor if
-                [Tool_approval_settled] runs first. *)
-             Slack_tool_approval.record_slack_settlement ~approval_id
-               ~actor:user_id ~outcome_label ~message_updated:false;
-             let actor = Some user_id in
+           let schedule_update ~opaque_suffix ~outcome_label ~actor =
              let blocks =
                Slack_tool_approval.settled_blocks
                  ~tool_call_name:prompt.tool_call_name ~outcome_label ~actor
@@ -1324,106 +1314,115 @@ let handle_tool_approval_action ~app ~ingress ~clock ~base_dir
                Slack_tool_approval.settled_fallback_text
                  ~tool_call_name:prompt.tool_call_name ~outcome_label ~actor
              in
-             Log.Server.info
-               "Slack tool approval settled keeper=%s tool=%s approval_id=%s decision=%s actor=%s"
-               keeper_name prompt.tool_call_name approval_id
-               (Slack_tool_approval.decision_to_string decision)
-               user_id;
-             schedule_slack_ui ~opaque_id:(approval_id ^ ":update") (fun () ->
+             schedule_slack_ui ~opaque_id:(approval_id ^ opaque_suffix) (fun () ->
                match edit_message ~channel_id ~ts:message_ts ~text ~blocks with
-               | Ok () ->
-                 Slack_tool_approval.record_slack_settlement ~approval_id
-                   ~actor:user_id ~outcome_label ~message_updated:true
+               | Ok () -> ()
                | Error detail ->
                  Log.Server.warn
                    "Slack tool approval chat.update failed keeper=%s approval_id=%s channel=%s: %s"
-                   keeper_name approval_id channel_id detail);
-             Ok Gw.Durable_accepted)
-           else
-             let remembered =
-               match prompt.settlement with
-               | Slack_tool_approval.Settled_via_slack _ -> false
-               | Slack_tool_approval.Open ->
-                 (match
-                    Keeper_late_approval.remember_late
-                      approval_late_store
-                      ~now:(Eio.Time.now clock)
-                      ~base_path:base_dir
-                      ~keeper_name
-                      ~tool_call_id:prompt.tool_call_id
-                      ~approval_id
-                      ~actor:("slack:" ^ user_id)
-                      registry_decision
-                      ()
-                  with
-                  | Keeper_late_approval.Remembered _ -> true
-                  | Keeper_late_approval.No_matching_ask -> false)
-             in
-             if remembered then (
-               let outcome_label = tool_approval_late_outcome_label decision in
-               Slack_tool_approval.record_slack_settlement ~approval_id
-                 ~actor:user_id ~outcome_label ~message_updated:false;
-               let actor = Some user_id in
-               let blocks =
-                 Slack_tool_approval.settled_blocks
-                   ~tool_call_name:prompt.tool_call_name ~outcome_label ~actor
-               in
-               let text =
-                 Slack_tool_approval.settled_fallback_text
-                   ~tool_call_name:prompt.tool_call_name ~outcome_label ~actor
-               in
-               Log.Server.info
-                 "Slack late tool approval remembered keeper=%s tool=%s approval_id=%s decision=%s actor=%s"
-                 keeper_name prompt.tool_call_name approval_id
-                 (Slack_tool_approval.decision_to_string decision)
-                 user_id;
-               schedule_slack_ui ~opaque_id:(approval_id ^ ":late_update")
-                 (fun () ->
-                   match edit_message ~channel_id ~ts:message_ts ~text ~blocks with
-                   | Ok () ->
-                     Slack_tool_approval.record_slack_settlement ~approval_id
-                       ~actor:user_id ~outcome_label ~message_updated:true
-                   | Error detail ->
-                     Log.Server.warn
-                       "Slack late tool approval chat.update failed keeper=%s approval_id=%s channel=%s: %s"
-                       keeper_name approval_id channel_id detail);
-               Ok Gw.Durable_accepted)
-             else (
-               Log.Server.info
-                 "Slack tool approval already settled or expired keeper=%s approval_id=%s user=%s"
-                 keeper_name approval_id user_id;
-               (match prompt.settlement with
-                | Slack_tool_approval.Open ->
-                  let outcome_label = "이미 처리됨 / 만료됨" in
-                  let blocks =
-                    Slack_tool_approval.settled_blocks
-                      ~tool_call_name:prompt.tool_call_name ~outcome_label
-                      ~actor:None
-                  in
-                  let text =
-                    Slack_tool_approval.settled_fallback_text
-                      ~tool_call_name:prompt.tool_call_name ~outcome_label
-                      ~actor:None
-                  in
-                  schedule_slack_ui ~opaque_id:(approval_id ^ ":stale_update")
-                    (fun () ->
-                      match
-                        edit_message ~channel_id ~ts:message_ts ~text ~blocks
-                      with
-                      | Ok () -> ()
-                      | Error detail ->
-                        Log.Server.warn
-                          "Slack stale tool approval chat.update failed keeper=%s approval_id=%s: %s"
-                          keeper_name approval_id detail)
-                | Slack_tool_approval.Settled_via_slack _ -> ());
-               send_ephemeral ~reply_thread_ts
-                 ~text:"이미 처리되었거나 만료된 도구 승인 요청입니다.";
-               Ok (Gw.Intentionally_ignored Gw.Observational_event)))
+                   keeper_name approval_id channel_id detail)
+           in
+           let try_remember_late () =
+             match
+               Keeper_late_approval.remember_late
+                 approval_late_store
+                 ~now
+                 ~base_path:base_dir
+                 ~keeper_name
+                 ~tool_call_id:prompt.tool_call_id
+                 ~approval_id
+                 ~actor:("slack:" ^ user_id)
+                 registry_decision
+                 ()
+             with
+             | Keeper_late_approval.Remembered _ -> true
+             | Keeper_late_approval.No_matching_ask -> false
+           in
+           (match prompt.settlement with
+            | Slack_tool_approval.Settled_via_slack _ ->
+              Log.Server.info
+                "Slack tool approval already settled via Slack keeper=%s approval_id=%s user=%s"
+                keeper_name approval_id user_id;
+              send_ephemeral ~reply_thread_ts ~text:expired_notice;
+              Ok (Gw.Intentionally_ignored Gw.Observational_event)
+            | Slack_tool_approval.Timed_out_pending_late _ ->
+              if
+                Slack_tool_approval.claim_late_settlement ~now ~approval_id
+                && try_remember_late ()
+              then (
+                let outcome_label = tool_approval_late_outcome_label decision in
+                Log.Server.info
+                  "Slack late tool approval remembered keeper=%s tool=%s approval_id=%s decision=%s actor=%s"
+                  keeper_name prompt.tool_call_name approval_id
+                  (Slack_tool_approval.decision_to_string decision)
+                  user_id;
+                schedule_update ~opaque_suffix:":late_update" ~outcome_label
+                  ~actor:(Some user_id);
+                Ok Gw.Durable_accepted)
+              else (
+                Log.Server.info
+                  "Slack late tool approval expired or already consumed keeper=%s approval_id=%s user=%s"
+                  keeper_name approval_id user_id;
+                send_ephemeral ~reply_thread_ts ~text:expired_notice;
+                Ok (Gw.Intentionally_ignored Gw.Observational_event))
+            | Slack_tool_approval.Open ->
+              let outcome_label = tool_approval_outcome_label decision in
+              (* Claim exclusive [chat.update] ownership BEFORE calling
+                 [Keeper_tool_approval_registry.settle] so {!Keeper_chat_slack}
+                 never races to issue a duplicate update or erase [<@USER>]. *)
+              if
+                not
+                  (Slack_tool_approval.claim_slack_settlement ~approval_id
+                     ~actor:user_id ~outcome_label)
+              then (
+                send_ephemeral ~reply_thread_ts ~text:expired_notice;
+                Ok (Gw.Intentionally_ignored Gw.Observational_event))
+              else
+                let settled =
+                  Keeper_tool_approval_registry.settle
+                    ~base_path:base_dir
+                    approval_registry
+                    ~keeper_name
+                    ~tool_call_id:prompt.tool_call_id
+                    ~approval_id
+                    registry_decision
+                in
+                if settled then (
+                  Log.Server.info
+                    "Slack tool approval settled keeper=%s tool=%s approval_id=%s decision=%s actor=%s"
+                    keeper_name prompt.tool_call_name approval_id
+                    (Slack_tool_approval.decision_to_string decision)
+                    user_id;
+                  schedule_update ~opaque_suffix:":update" ~outcome_label
+                    ~actor:(Some user_id);
+                  Ok Gw.Durable_accepted)
+                else if try_remember_late () then (
+                  let late_label = tool_approval_late_outcome_label decision in
+                  Slack_tool_approval.update_slack_settlement ~approval_id
+                    ~actor:user_id ~outcome_label:late_label;
+                  Log.Server.info
+                    "Slack late tool approval remembered keeper=%s tool=%s approval_id=%s decision=%s actor=%s"
+                    keeper_name prompt.tool_call_name approval_id
+                    (Slack_tool_approval.decision_to_string decision)
+                    user_id;
+                  schedule_update ~opaque_suffix:":late_update"
+                    ~outcome_label:late_label ~actor:(Some user_id);
+                  Ok Gw.Durable_accepted)
+                else (
+                  Slack_tool_approval.remove_prompt ~approval_id;
+                  Log.Server.info
+                    "Slack tool approval already settled or expired keeper=%s approval_id=%s user=%s"
+                    keeper_name approval_id user_id;
+                  schedule_update ~opaque_suffix:":stale_update"
+                    ~outcome_label:"이미 처리됨 / 만료됨" ~actor:None;
+                  send_ephemeral ~reply_thread_ts ~text:expired_notice;
+                  Ok (Gw.Intentionally_ignored Gw.Observational_event))))
 
 let submit_event ~app ?deliver ?binding ?team_id ?user_directory ?bot_user_id
     ?(context_cache = default_context_cache) ?set_suggested_prompts
     ?download_file ?approval_registry ?approval_late_store
-    ?approval_trigger_policy ?edit_message ?post_ephemeral ingress
+    ?approval_trigger_policy ?approval_operator_keeper_authorized
+    ?edit_message ?post_ephemeral ingress
     ~dispatch_for_delivery ~clock ~base_dir (ev : Gw.slack_event) =
   let download_file =
     match download_file with
@@ -1578,6 +1577,15 @@ let submit_event ~app ?deliver ?binding ?team_id ?user_directory ?bot_user_id
       | Some policy -> policy
       | None -> current_trigger_policy ()
     in
+    let operator_keeper_authorized =
+      match approval_operator_keeper_authorized with
+      | Some authorized -> authorized
+      | None ->
+        Keeper_access.check_in_process
+          ~caller:Keeper_access.Operator_keeper_turn
+          ~scope:Keeper_access_scope.Private_mutate
+          ~keeper:keeper_name
+    in
     let edit_message =
       match edit_message with
       | Some fn -> fn
@@ -1590,8 +1598,9 @@ let submit_event ~app ?deliver ?binding ?team_id ?user_directory ?bot_user_id
     in
     handle_tool_approval_action ~app ~ingress ~clock ~base_dir
       ~approval_registry ~approval_late_store ~trigger_policy
-      ~edit_message ~post_ephemeral ~channel_id ~message_ts ~thread_ts
-      ~user_id ~keeper_name ~approval_id ~decision ~event_team_id
+      ~operator_keeper_authorized ~edit_message ~post_ephemeral ~channel_id
+      ~message_ts ~thread_ts ~user_id ~keeper_name ~approval_id ~decision
+      ~event_team_id
   | Gw.App_home_opened { channel_id; user_id; tab; context_entities; team_id = event_team_id } ->
     Slack_observability.record_gateway_event ~route:Slack_observability.Control
       Slack_observability.App_home_opened;

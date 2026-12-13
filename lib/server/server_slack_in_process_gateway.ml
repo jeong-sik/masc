@@ -692,7 +692,10 @@ let rewrite_mentions ?user_directory ?bot_user_id ~keeper_name text =
       | Some bot_user_id ->
         Slack_user_directory.Bound_keeper { bot_user_id; keeper_name }
     in
-    Slack_user_directory.rewrite_mentions directory ~self text
+    Slack_user_directory.rewrite_mentions directory ~self
+      ~known_keeper_of_bot:(fun user_id ->
+        Slack_apps.keeper_name_of_bot_user_id ~user_id)
+      text
 
 let rewrite_event_mentions ?user_directory ?bot_user_id ~keeper_name
     (ev : Gw.slack_event) =
@@ -1285,7 +1288,8 @@ let prepare_without_gateway ~state =
   (* stdio restores the same Owner queues, but runs no socket. Resolve
      shared routes and explicitly close apps that cannot receive hello. *)
   match Env_config_slack.connector_state () with
-  | Disabled | Invalid_configuration _ -> ()
+  | Disabled | Invalid_configuration _ ->
+    Slack_apps.set_keeper_apps ~folder_problems:[] []
   | Enabled ->
     List.iter
       (fun (keeper_name, _) ->
@@ -1297,6 +1301,7 @@ let start_gateways ~sw ~env ~state =
   match resolved_trigger_policy () with
   | Error error ->
     let detail = trigger_policy_load_error_to_string error in
+    Slack_apps.set_keeper_apps ~folder_problems:[] [];
     State.record_startup_error detail;
     Log.Server.error
       "Slack trigger-policy configuration rejected; gateway not \
@@ -1313,7 +1318,9 @@ let start_gateways ~sw ~env ~state =
     let keeper_apps =
       match Env_config_slack.connector_state () with
       | Enabled -> load_keeper_apps ~state
-      | Disabled | Invalid_configuration _ -> []
+      | Disabled | Invalid_configuration _ ->
+        Slack_apps.set_keeper_apps ~folder_problems:[] [];
+        []
     in
     (match shared_app_token with
      | Some _ -> ()
@@ -1353,6 +1360,8 @@ let start ~sw ~env ~state =
   | exception exn ->
     let backtrace = Printexc.get_raw_backtrace () in
     (* The auxiliary supervisor isolates startup exceptions. Release any
-       restored replies before returning the original cause to it. *)
+       restored replies and settle pending discovery before returning the
+       original cause to it. *)
     State.record_startup_error "Slack gateway startup failed";
+    Slack_apps.set_keeper_apps ~folder_problems:[] [];
     Printexc.raise_with_backtrace exn backtrace

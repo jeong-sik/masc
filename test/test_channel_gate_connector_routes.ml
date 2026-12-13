@@ -593,6 +593,39 @@ let test_slack_direct_messages_bind_over_the_route () =
           check (list (pair string string)) "no row is listed" [] (dm_rows json);
           check (option string) "the DM is unbound again" None (resolved ())))))
 
+let test_slack_bind_refused_409_for_own_app_keeper () =
+  init_runtime_default_for_tests ();
+  with_temp_base_path (fun env dir state fx ->
+    with_env Env_config_core.base_path_env_key (Some dir) (fun () ->
+      with_sidecar_paths "slack" dir (fun () ->
+        Channel_gate_connector.register (module Channel_gate_slack_state);
+        write_bindable_keeper (Mcp_server.workspace_config state) "sol";
+        Slack_apps.set_keeper_apps ~folder_problems:[]
+          [ "sol", Slack_apps.Starting { bot_token = "xoxb-sol" } ];
+        Fun.protect
+          ~finally:(fun () -> Slack_apps.set_keeper_apps ~folder_problems:[] [])
+          (fun () ->
+            let clock = Eio.Stdenv.clock env in
+            Eio.Switch.run (fun sw ->
+              let headers =
+                Masc_test_rbac_fixture.admin_headers
+                  ~origin:"http://127.0.0.1:8935" ~unsafe:true fx
+              in
+              let post path body =
+                parse_http_response
+                  (dispatch_gate_route ~meth:"POST" ~body ~sw ~clock state ~headers path)
+              in
+              let status, _ =
+                post "/api/v1/gate/connector/bind?name=slack"
+                  {|{"channel_id":"C123","keeper_name":"sol"}|}
+              in
+              check int "channel bind refused 409 for Own_app keeper" 409 status;
+              let status, _ =
+                post "/api/v1/gate/connector/bind?name=slack"
+                  {|{"target_kind":"direct_messages","target_id":"T123","keeper_name":"sol"}|}
+              in
+              check int "DM bind refused 409 for Own_app keeper" 409 status)))))
+
 let test_keeper_status_http_200_valid_keeper () =
   init_runtime_default_for_tests ();
   with_temp_base_path (fun env _dir state fx ->
@@ -893,6 +926,8 @@ let () =
             test_connector_bind_unbind_requires_admin_session;
           test_case "Slack DM row binds and unbinds over the route" `Quick
             test_slack_direct_messages_bind_over_the_route;
+          test_case "Slack bind returns 409 for Own_app keeper" `Quick
+            test_slack_bind_refused_409_for_own_app_keeper;
           test_case "sandbox reads do not monopolize one worker" `Quick
             test_sandbox_reads_share_a_single_worker_without_waiting_for_each_other;
         ] );

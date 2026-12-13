@@ -52,8 +52,11 @@ defaults to that channel, which is the usual case for replying to a mention. \
 Set it only to post to a different channel than the one in hand. It names a \
 channel, never the surface: a bound Discord or Slack channel id, or that \
 channel's name (with or without a leading '#') — not the word 'discord' or \
-'slack'. A name resolves to the bound channel's id automatically; the channel \
-must be bound and have received at least one message so its name is known. \
+'slack'. A Keeper with its own Slack app posts to any Slack channel or DM \
+its app belongs to, and must pass the Slack channel or DM id (C..., G..., or \
+D...) rather than a channel name. A name resolves to the bound channel's id \
+automatically for shared-app Slack bindings and Discord; the channel must be \
+bound and have received at least one message so its name is known. \
 Unresolvable references are rejected."""
 
 [[params]]

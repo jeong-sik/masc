@@ -171,6 +171,10 @@ type unreachable =
   | App_verifying
   | App_closed of close_reason
 
+let unreachable_to_string = function
+  | App_verifying -> "the Keeper's Slack app is not verified yet"
+  | App_closed reason -> "the Keeper's Slack app is closed: " ^ close_reason_to_string reason
+
 type token_error =
   | Slack_disabled
   | Shared_token_unset
@@ -186,6 +190,4 @@ let token_error_to_string = function
   | Shared_route_unreadable error ->
     Channel_gate_binding_store.binding_store_error_to_string error
   | Slack_config_invalid detail -> "Slack configuration rejected: " ^ detail
-  | App_unreachable App_verifying -> "the Keeper's Slack app is not verified yet"
-  | App_unreachable (App_closed reason) ->
-    "the Keeper's Slack app is closed: " ^ close_reason_to_string reason
+  | App_unreachable reason -> unreachable_to_string reason

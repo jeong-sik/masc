@@ -69,11 +69,25 @@ val set_keeper_apps : folder_problems:folder_problem list -> (string * keeper_st
 (** Once, when the server starts, by Keeper name. Replaces every Keeper entry
     and the folder problems, and announces. *)
 
+val discovery_pending : unit -> bool
+(** [true] while the Slack connector is enabled, {!begin_keeper_app_load}
+    has not yet been settled by {!set_keeper_apps}, and the shared gateway has
+    no recorded startup error. Callers outside the delivery-wait path use this
+    to avoid treating an undiscovered Keeper as {!Slack_app.Shared_rows}. *)
+
 val keeper_app : keeper_name:string -> Slack_app.keeper_app_entry option
 (** [None] when the Keeper had no app file at startup. *)
 
 val keeper_route : keeper_name:string -> Slack_app.keeper_route
 (** [Own_app] exactly when the entry is [Started _]. *)
+
+type keeper_route_status =
+  | Discovery_pending
+  | Route of Slack_app.keeper_route
+
+val keeper_route_status : keeper_name:string -> keeper_route_status
+(** Atomic single-snapshot read of discovery status and {!keeper_route} for
+    [keeper_name]. *)
 
 val claim_keeper_hello :
   keeper_name:string ->
@@ -100,6 +114,15 @@ val bot_of_another_app : Slack_app.t -> user_id:string -> bool
     app's bot once its [auth.test] answered, or an [Open] Keeper app's bot
     (RFC a-keeper-has-its-own-slack-app §3.5). *)
 
+val keeper_name_of_bot_user_id : user_id:string -> string option
+(** The Keeper whose [Open] own app owns [user_id], if any (RFC
+    a-keeper-has-its-own-slack-app §3.4 mention rewriting). *)
+
+val connected_for_keeper : keeper_name:string -> bool
+(** Whether the Slack app [keeper_name] reaches is currently connected: its
+    own app when {!Slack_app.Own_app} (only once [Open]), else the shared
+    app's socket (RFC a-keeper-has-its-own-slack-app §3.6). *)
+
 val bot_token_for : keeper_name:string -> (string, Slack_app.token_error) result
 (** The bot token a Keeper writes with (RFC a-keeper-has-its-own-slack-app
     §3.8): its own app's once [hello] opened it, the shared [SLACK_BOT_TOKEN]
@@ -114,6 +137,14 @@ val await_delivery_token :
     closure. Only a shared reply consults [shared_target], and only after
     discovery. The current binding must still name this Keeper. Interactive
     calls keep using the nonblocking {!bot_token_for}. *)
+
+val route_token :
+  keeper_name:string ->
+  (Slack_app.keeper_route * string, Slack_app.token_error) result
+(** Atomic single-snapshot read of the Keeper's current route and the bot
+    token belonging to that route. Callers that validate a destination against
+    {!Channel_gate_slack_state.of_keeper} use this so token selection cannot
+    silently cross between {!Slack_app.Own_app} and {!Slack_app.Shared_rows}. *)
 
 val keeper_app_problems : unit -> string list
 (** The folder problems, then one line per Keeper app file that did not

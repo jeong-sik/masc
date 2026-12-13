@@ -117,14 +117,14 @@ let roster (lane : Store.chat_message list) : participant list =
    page — and a gate label with zero rows anywhere honest about it. *)
 
 type connector_bindings =
-  { slack : string list
-  ; slack_direct_messages : string list
+  { slack : Channel_gate_slack_state.reach
   ; discord : string list
   ; discord_servers : string list
   }
 
 type binding_verdict =
   | Unbound_connector
+  | Unreachable_connector of string
   | Unknown_label of string list  (* distinct labels present on this page *)
 
 (* Exactly the labels this page carries, in the exact-trimmed form the
@@ -140,12 +140,29 @@ let page_labels (messages : Store.chat_message list) : string list =
 
 let unbound_connector_hint (b : connector_bindings) =
   let fmt = function [] -> "none" | chans -> String.concat ", " chans in
+  let slack_channels, slack_direct_messages, slack_app_note =
+    match b.slack with
+    | Channel_gate_slack_state.Through_rows
+        { channels; direct_messages; app_not_started } ->
+      let note =
+        match app_not_started with
+        | None -> ""
+        | Some reason ->
+          "; its own Slack app did not start: "
+          ^ Slack_app.not_started_to_string reason
+      in
+      fmt channels, fmt direct_messages, note
+    | Channel_gate_slack_state.Through_own_app { team_id } ->
+      "own app " ^ team_id, "own app", ""
+    | Channel_gate_slack_state.Unreachable reason ->
+      "unreachable: " ^ Slack_app.unreachable_to_string reason, "none", ""
+  in
   Printf.sprintf
     "this keeper has no bound channels there (slack: [%s]; slack direct \
-     messages: [%s]; discord: [%s]; discord servers: [%s]); a channel becomes \
+     messages: [%s]; discord: [%s]; discord servers: [%s])%s; a channel becomes \
      connected after its first inbound event — read a connected lane instead"
-    (fmt b.slack) (fmt b.slack_direct_messages) (fmt b.discord)
-    (fmt b.discord_servers)
+    slack_channels slack_direct_messages (fmt b.discord)
+    (fmt b.discord_servers) slack_app_note
 
 let unknown_label_hint = function
   | [] ->
@@ -173,9 +190,14 @@ let classify_surface ~bindings ~whole_history ~(page_labels : string list)
   match surface with
   | "dashboard" | "agent" | "broadcast" | "webhook" -> None
   | "slack" ->
-      if bindings.slack = [] && bindings.slack_direct_messages = []
-      then Some Unbound_connector
-      else None
+      (match bindings.slack with
+       | Channel_gate_slack_state.Through_own_app _ -> None
+       | Channel_gate_slack_state.Unreachable reason ->
+         Some (Unreachable_connector (Slack_app.unreachable_to_string reason))
+       | Channel_gate_slack_state.Through_rows
+           { channels = []; direct_messages = []; app_not_started = _ } ->
+         Some Unbound_connector
+       | Channel_gate_slack_state.Through_rows _ -> None)
   | "discord" ->
       if bindings.discord = [] && bindings.discord_servers = []
       then Some Unbound_connector
@@ -238,6 +260,8 @@ let respond ?bindings ?passive_replay_error ~surface ~cursor
              Error
                (Printf.sprintf "surface %s is not connected: %s" surface
                   (unbound_connector_hint bindings))
+         | Some (Unreachable_connector reason) ->
+             Error (Printf.sprintf "surface %s is unreachable: %s" surface reason)
          | Some (Unknown_label labels) ->
              Error
                (Printf.sprintf "surface %s matches no lane on this page: %s"

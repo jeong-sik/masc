@@ -128,6 +128,9 @@ type unreachable =
           one app that no other app uses, nothing is sent in its name. *)
   | App_closed of close_reason
 
+val unreachable_to_string : unreachable -> string
+(** Operator- and Keeper-facing explanation of why an own app cannot act. *)
+
 (** Why no bot token was chosen for a Keeper (§3.8). *)
 type token_error =
   | Slack_disabled  (** runtime.toml [[slack] enabled = false]. *)

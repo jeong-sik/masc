@@ -1105,9 +1105,15 @@ let test_resumed_slack_reply_waits_for_its_app () =
       [ keeper_name, Slack_apps.Starting { bot_token = "own-test" } ]
   in
   Slack_apps.begin_keeper_app_load ();
+  check bool "discovery is pending while loading" true (Slack_apps.discovery_pending ());
+  check bool "keeper_route_status reports Discovery_pending while loading" true
+    (Slack_apps.keeper_route_status ~keeper_name = Slack_apps.Discovery_pending);
   let first = resume () in
   check_pending "the app inventory is unknown, so no shared reply" first;
   start ();
+  check bool "discovery settles after set_keeper_apps" false (Slack_apps.discovery_pending ());
+  check bool "keeper_route_status reports Route Own_app after load" true
+    (Slack_apps.keeper_route_status ~keeper_name = Slack_apps.Route Slack_app.Own_app);
   check_pending "a verifying app has no terminal reply yet" first;
   Slack_apps.set_connection app Slack_gateway_state.Awaiting_hello;
   check_pending "a socket alone does not select an app" first;
@@ -1126,6 +1132,9 @@ let test_resumed_slack_reply_waits_for_its_app () =
   Slack_apps.begin_keeper_app_load ();
   let failed = resume () in
   Slack_apps.set_startup_error Slack_app.Shared (Some "test startup error");
+  check bool "startup error settles discovery_pending" false (Slack_apps.discovery_pending ());
+  check bool "startup error settles keeper_route_status" true
+    (Slack_apps.keeper_route_status ~keeper_name = Slack_apps.Route Slack_app.Shared_rows);
   check bool "startup failure is terminal" true
     (Eio.Promise.await_exn failed = Error (Slack_app.Slack_config_invalid "Slack gateway startup failed"));
   Slack_apps.begin_keeper_app_load ();
@@ -1664,6 +1673,36 @@ let test_a_dm_rows_turn_posts_back_into_its_dm () =
   check bool "once the row is gone the DM is closed" true
     (Result.is_error (post_target ~keeper_name:"sol" dm_turn))
 
+(* RFC a-keeper-has-its-own-slack-app §3.6: a Keeper with its own open Slack
+   app posts to any channel or past DM by id, refuses channel names, and
+   fails closed while verifying or closed. *)
+let test_own_app_keeper_posts_by_id_and_refuses_names () =
+  let own_reach = Channel_gate_slack_state.Through_own_app { team_id = "T999" } in
+  let post ?channel_id ?continuation_channel slack_reach =
+    match
+      Keeper_surface_post.resolve_target ~surface:"slack" ~channel_id
+        ?continuation_channel ~slack_reach ()
+    with
+    | Ok (Keeper_surface_post.To_slack { channel_id; _ }) -> Ok channel_id
+    | Ok Keeper_surface_post.(To_native _ | To_dashboard | To_discord _) ->
+      Error "not a Slack target"
+    | Error message -> Error message
+  in
+  check (result string string) "own app posts to any past DM by id" (Ok "D888")
+    (post ~channel_id:"D888" own_reach);
+  check (result string string) "own app posts to any channel by id" (Ok "C999")
+    (post ~channel_id:"C999" own_reach);
+  check bool "own app refuses channel name with hash" true
+    (Result.is_error (post ~channel_id:"#general" own_reach));
+  check bool "own app refuses bare channel name" true
+    (Result.is_error (post ~channel_id:"general" own_reach));
+  check bool "own app requires channel_id without Slack continuation" true
+    (Result.is_error (post own_reach));
+  check bool "verifying own app refuses post" true
+    (Result.is_error
+       (post ~channel_id:"D888"
+          (Channel_gate_slack_state.Unreachable Slack_app.App_verifying)))
+
 (* RFC a-slack-app-is-one-keepers-agent §3.3: the stop button of an agent
    session stops that thread's work and nothing else. Driven through
    [submit_event] with the event Slack sends, against real Owners whose
@@ -1917,6 +1956,8 @@ let () =
             test_a_recovered_direct_message_stays_a_direct_message
         ; test_case "a DM row's turn posts back into its DM" `Quick
             test_a_dm_rows_turn_posts_back_into_its_dm
+        ; test_case "an Own_app Keeper posts by id and refuses names" `Quick
+            test_own_app_keeper_posts_by_id_and_refuses_names
         ; test_case "a feedback click is counted" `Quick test_a_feedback_click_is_counted
         ; test_case "the stop button stops only its thread's work" `Quick
             test_the_stop_button_stops_only_its_threads_work

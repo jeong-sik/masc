@@ -3058,3 +3058,107 @@ test("the restored tune button keeps the guide language", () => {
   assert.equal(tune.textContent, listening.tuneLabel(true));
   radio.stop();
 });
+
+function listenerPanel() {
+  function element() {
+    return {
+      hidden: false, children: [], dataset: {}, attrs: {}, listeners: {},
+      set textContent(value) { this.text = value; this.children.length = 0; },
+      get textContent() { return this.text; },
+      getAttribute(key) { return this.attrs[key]; },
+      setAttribute(key, value) { this.attrs[key] = value; },
+      addEventListener(key, fn) { this.listeners[key] = fn; },
+      appendChild(child) { this.children.push(child); },
+      click() { this.listeners.click(); }, focus() {},
+    };
+  }
+  const el = Object.fromEntries([
+    "tune", "listen-controls", "listen-help", "listen-guide", "listen-steps", "read-guide", "player-caption",
+    "player-current", "preferred-player", "player-panel", "player-hint", "player-options", "mute", "volume",
+  ].map(id => [id, element()]));
+  el["direct-audio"] = media();
+  el["listen-help"].setAttribute("aria-controls", "listen-guide");
+  el["preferred-player"].setAttribute("aria-controls", "player-panel");
+  el["listen-guide"].hidden = el["player-panel"].hidden = true;
+  const voices = [{lang: "en-US", localService: true}, {lang: "ko-KR", localService: false}];
+  const spoken = [], events = {};
+  const { radio, listening: panel } = receiver({
+    navigator: { language: "en-US" },
+    document: { getElementById: id => el[id], createElement: element },
+    SpeechSynthesisUtterance: class { constructor(text) { this.text = text; } },
+    speechSynthesis: {
+      getVoices: () => voices, speak(line) { spoken.push(line); },
+      cancel() { spoken.push("stop"); }, addEventListener(key, fn) { events[key] = fn; },
+    },
+    addEventListener(key, fn) { events[key] = fn; },
+  });
+  radio.toggleTune(); // Start on a receiver that has never tuned to a segment.
+  const begin = () => {
+    panel.closePanel();
+    radio.toggleTune();
+    radio.sync(withOriginal(apple("222")));
+  };
+  el.tune.addEventListener("click", begin);
+  panel.bindControls(begin);
+  return { panel, radio, el, voices, spoken, events };
+}
+
+test("picking a player starts on the selection gesture and an open guide leaves playback alone", () => {
+  const { el, panel, radio, spoken } = listenerPanel();
+  el["preferred-player"].click();
+  const initial = el["player-hint"].textContent;
+  panel.configure("ko-KR");
+  assert.notEqual(el["player-hint"].textContent, initial);
+  assert.equal(radio.isTuned(), false);
+  const station = el["player-options"].children.find(b => b.dataset.player === "station");
+  station.click();
+  assert.equal(radio.isTuned(), true);
+  assert.equal(el["player-panel"].hidden, true);
+  assert.equal(station.getAttribute("aria-pressed"), "true");
+  assert.equal(el["direct-audio"].src, original.audio_url);
+  el["listen-help"].click();
+  assert.equal(el["read-guide"].hidden, true);
+  el["preferred-player"].click();
+  station.click();
+  assert.equal(radio.isTuned(), true);
+  assert.equal(el["direct-audio"].plays.length, 1);
+  assert.deepEqual(spoken, []);
+  radio.stop();
+});
+
+test("the guide uses the station's local voice, honors volume and yields to tuning", () => {
+  const { el, panel, radio, voices, events, spoken } = listenerPanel();
+  el["listen-help"].click();
+  const read = el["read-guide"];
+  assert.equal(read.hidden, true, "the initial browser locale is provisional");
+  panel.configure(undefined);
+  assert.equal(read.hidden, true);
+  panel.configure("ko");
+  assert.equal(read.hidden, true, "neither English nor a remote voice should read Korean");
+  voices.push({ lang: "ko_KR", localService: true });
+  events.voiceschanged();
+  assert.equal(read.hidden, false);
+  assert.deepEqual(spoken, []);
+  read.click();
+  const first = spoken[0];
+  assert.equal(first.voice, voices.at(-1));
+  assert.equal(first.text, el["listen-steps"].children[0].textContent);
+  radio.setVolume(42);
+  el.volume.listeners.input();
+  assert.equal(spoken.length, 1);
+  first.onend();
+  assert.equal(spoken[1].volume, 0.42);
+  radio.setVolume(0);
+  el.volume.listeners.input();
+  assert.equal(spoken.at(-1), "stop");
+  radio.setVolume(85);
+  el.volume.listeners.input();
+  read.click();
+  spoken[1].onend();
+  assert.equal(spoken.length, 4, "a late completion cannot advance a new guide");
+  el.tune.click();
+  assert.equal(spoken.at(-1), "stop");
+  assert.equal(radio.isTuned(), true);
+  assert.equal(el["listen-guide"].hidden, true);
+  radio.stop();
+});

@@ -12,6 +12,7 @@
   };
   const valid = value => Object.prototype.hasOwnProperty.call(labels, value);
   let language = 0;
+  let stationReady = false;
   let preferred = "auto";
   let segmentId = null;
   let selected = null;
@@ -27,24 +28,191 @@
     return language ? "방송 듣기" : "Tune In";
   }
 
-  function configure(locale) {
-    language = /^ko([_-]|$)/i.test(locale || "") ? 1 : 0;
-    const tune = document.getElementById("tune");
+  const steps = [
+    [
+      "Tap Tune In once. Speech and music follow the live channel until you press Stop.",
+      "To start with a different player, open Player and choose one. This browser remembers your choice.",
+      "Without a subscription, try Station audio. A different instrumental is labeled on screen. Song links are optional.",
+    ],
+    [
+      "‘방송 듣기’를 한 번 누르면 멘트와 음악이 이어져요. ‘원곡 보기’는 누르지 않아도 돼요.",
+      "‘재생기’에서 원하는 서비스를 고르면 바로 시작해요. 이 브라우저가 선택을 기억해요.",
+      "애플 뮤직이 없으면 ‘방송국 음원’을 골라 보세요. 다른 연주곡이 나올 때는 화면에 제목이 표시돼요.",
+    ],
+  ];
+  const element = id => document.getElementById(id);
+  const help = element("listen-help");
+  const guide = element("listen-guide");
+  const readButton = element("read-guide");
+  const choices = new Map();
+  let openButton = null;
+  let narration = null;
+
+  function localVoice() {
+    const lang = language ? "ko" : "en";
+    try {
+      if (!stationReady || !window.SpeechSynthesisUtterance) return null;
+      return window.speechSynthesis?.getVoices().find(v =>
+        v.localService && v.lang.toLowerCase().split(/[-_]/)[0] === lang);
+    } catch (_) { return null; }
+  }
+
+  function refreshReadButton() {
+    if (!readButton || guide.hidden) return;
+    readButton.hidden = window.RadioPlayer.isTuned()
+      || !window.RadioPlayer.outputLevel() || (!narration && !localVoice());
+    readButton.textContent = narration
+      ? (language ? "안내 중지" : "Stop reading")
+      : (language ? "안내 듣기" : "Read aloud");
+  }
+
+  function stopReading() {
+    if (!narration) return;
+    narration = null;
+    try { window.speechSynthesis.cancel(); } catch (_) {}
+    refreshReadButton();
+  }
+
+  function readGuide() {
+    if (narration) return stopReading();
+    const voice = localVoice();
+    if (guide.hidden || !voice || window.RadioPlayer.isTuned()) return;
+    const synth = window.speechSynthesis;
+    if (synth.speaking || synth.pending) return;
+
+    // Read the visible steps. Each new step picks up volume changes without
+    // repeating earlier words. A late event from a cancelled line owns nothing.
+    function speak(index) {
+      const level = window.RadioPlayer.outputLevel();
+      if (!level || index === steps[language].length) return refreshReadButton();
+      const line = new window.SpeechSynthesisUtterance(steps[language][index]);
+      line.voice = voice;
+      line.lang = voice.lang;
+      line.volume = level;
+      line.onend = () => {
+        if (narration !== line) return;
+        narration = null;
+        speak(index + 1);
+      };
+      line.onerror = () => {
+        if (narration !== line) return;
+        narration = null;
+        refreshReadButton();
+      };
+      narration = line;
+      refreshReadButton();
+      try { synth.speak(line); } catch (_) { line.onerror(); }
+    }
+    speak(0);
+  }
+
+  function closePanel() {
+    if (!openButton) return;
+    element(openButton.getAttribute("aria-controls")).hidden = true;
+    openButton.setAttribute("aria-expanded", "false");
+    openButton = null;
+    stopReading();
+  }
+
+  function updateChoice() {
+    if (!picker) return;
+    element("player-current").textContent = labels[preferred][language];
+    for (const [value, button] of choices) {
+      button.textContent = labels[value][language];
+      button.setAttribute("aria-pressed", String(value === preferred));
+    }
+  }
+
+  function updatePlayerHint() {
+    element("player-hint").textContent = window.RadioPlayer.isTuned()
+      ? (language ? "재생기를 바꿔도 지금 듣는 멘트는 이어져요." : "Changing players keeps the current speech playing.")
+      : (language ? "원하는 항목을 누르면 바로 듣기를 시작해요." : "Choose a player to start listening.");
+  }
+
+  function configure(locale, ready = true) {
+    const tag = typeof locale === "string" ? locale.trim() : "";
+    stationReady = ready && Boolean(tag);
+    const next = /^ko([_-]|$)/i.test(tag || window.navigator?.language || "") ? 1 : 0;
+    if (!stationReady || next !== language) stopReading();
+    language = next;
+    const tune = element("tune");
     if (tune) tune.textContent = tuneLabel(window.RadioPlayer?.isTuned?.());
     if (!picker) return;
-    const caption = document.getElementById("player-caption");
-    if (caption) caption.textContent = language ? "재생기" : "Player";
-    for (const option of picker.options) {
-      if (valid(option.value)) option.textContent = labels[option.value][language];
+    const controls = element("listen-controls");
+    const lang = language ? "ko" : "en";
+    // Station polling must not replace the instructions under a reader's cursor.
+    if (controls.lang === lang) return refreshReadButton();
+    controls.lang = lang;
+    element("player-caption").textContent = language ? "재생기" : "Player";
+    help.textContent = language ? "듣는 법" : "How to listen";
+    const list = element("listen-steps");
+    list.textContent = "";
+    for (const text of steps[language]) {
+      const item = document.createElement("li");
+      item.textContent = text;
+      list.appendChild(item);
     }
-    picker.value = preferred;
+    updateChoice();
+    if (openButton === picker) updatePlayerHint();
+    refreshReadButton();
+  }
+
+  function bindControls(start) {
+    if (!picker) return;
+    for (const value of Object.keys(labels)) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "btn-secondary";
+      button.dataset.player = value;
+      button.addEventListener("click", () => {
+        closePanel();
+        select(value);
+        // Keep the user's activation in this click, even on a first visit.
+        if (!window.RadioPlayer.isTuned()) start();
+        picker.focus();
+      });
+      choices.set(value, button);
+      element("player-options").appendChild(button);
+    }
+    updateChoice();
+    for (const trigger of [picker, help]) {
+      trigger.addEventListener("click", () => {
+        const closing = trigger === openButton;
+        closePanel();
+        if (closing) return;
+        openButton = trigger;
+        trigger.setAttribute("aria-expanded", "true");
+        element(trigger.getAttribute("aria-controls")).hidden = false;
+        if (trigger === picker) {
+          updatePlayerHint();
+          choices.get(preferred).focus();
+        } else {
+          refreshReadButton();
+        }
+      });
+    }
+    element("listen-controls").addEventListener("keydown", event => {
+      if (event.key === "Escape" && openButton) {
+        openButton.focus();
+        closePanel();
+      }
+    });
+    readButton.addEventListener("click", readGuide);
+    try { window.speechSynthesis?.addEventListener?.("voiceschanged", refreshReadButton); } catch (_) {}
+    window.addEventListener("pagehide", closePanel);
+    const onVolume = () => {
+      if (!window.RadioPlayer.outputLevel()) stopReading();
+      refreshReadButton();
+    };
+    element("volume").addEventListener("input", onVolume);
+    element("mute").addEventListener("click", onVolume);
   }
 
   function select(value) {
     if (!valid(value)) return;
     preferred = value;
     unavailable.clear();
-    if (picker) picker.value = preferred;
+    updateChoice();
     try { window.localStorage.setItem(key, preferred); } catch (_) {}
     window.RadioPlayer?.reselect?.();
   }
@@ -171,7 +339,6 @@
     if (status.textContent !== note) status.textContent = note;
   }
 
-  configure(document.documentElement?.lang);
-  if (picker) picker.addEventListener("change", () => select(picker.value));
-  window.RadioListening = { slot, choose, failed, reset, render, configure, select, tuneLabel };
+  configure(window.navigator?.language || document.documentElement?.lang, false);
+  window.RadioListening = { slot, choose, failed, reset, render, configure, select, tuneLabel, bindControls, closePanel };
 })();

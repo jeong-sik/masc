@@ -47,6 +47,24 @@
           </div>
         </div>
 
+        <div id="listen-controls" class="listen-controls">
+          <div class="listen-bar">
+            <button type="button" id="tune" class="btn-primary">Tune In</button>
+            <button type="button" id="preferred-player" class="btn-secondary" aria-expanded="false" aria-controls="player-panel">
+              <span id="player-caption">Player</span> <span id="player-current">Automatic</span>
+            </button>
+            <button type="button" id="listen-help" class="btn-secondary" aria-expanded="false" aria-controls="listen-guide">How to listen</button>
+          </div>
+          <div id="player-panel" class="listen-panel" hidden>
+            <p id="player-hint"></p>
+            <div id="player-options" role="group" aria-labelledby="player-hint"></div>
+          </div>
+          <div id="listen-guide" class="listen-panel" hidden>
+            <button type="button" id="read-guide" class="btn-secondary" hidden>Read aloud</button>
+            <ul id="listen-steps"></ul>
+          </div>
+        </div>
+
         <div class="now-playing">
           <div class="np-meta">
             <span class="kind-badge" id="np-kind">STANDBY</span>
@@ -78,18 +96,6 @@
 
         <div class="console">
           <div class="console-controls">
-            <button type="button" id="tune" class="btn-primary">Tune In</button>
-            <label class="player-choice" for="preferred-player">
-              <span id="player-caption">Player</span>
-              <select id="preferred-player">
-                <option value="auto">Automatic</option>
-                <option value="station">Station audio</option>
-                <option value="youtube">YouTube</option>
-                <option value="apple_music">Apple Music</option>
-                <option value="spotify">Spotify</option>
-                <option value="soundcloud">SoundCloud</option>
-              </select>
-            </label>
             <button type="button" id="hear" class="btn-secondary" hidden>Unmute Audio</button>
             <button type="button" id="apple-connect-btn" class="btn-secondary" hidden>Connect Apple Music</button>
           </div>

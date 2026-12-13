@@ -24,6 +24,12 @@ Ask the other reader for a specific counterexample. Save the topic, the decision
 
 Prepare one short interpretation the host can offer if each question expires or the guest declines. Keep it in the host's voice.
 
+## 청취자가 듣는 법을 물어볼 때
+
+한국어 화면이라면 “방송 듣기를 한 번 누르세요. 애플 뮤직이 없으면 재생기에서 방송국 음원을 골라 보세요”라고
+안내하세요. 청취를 시작하기 전에는 **듣는 법 → 안내 듣기**로 기기 음성이 지원되는 경우 설명을 들을 수 있습니다.
+대체곡이 나오면 원곡과 제목이 달라질 수 있다고 알려 주세요. 안내를 위해 방송을 시작하거나 편성을 바꾸지 마세요.
+
 ## 원고를 보내고 다시 읽는 방법
 
 방송국의 구성은 Patchbay 연결을 따릅니다. 검수자를 이름으로 부르거나,

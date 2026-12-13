@@ -79,6 +79,7 @@ masc dashboard --base-path /path/to/your/workspace
 
 | 어떤 일이 생기면 | 어디로 연결하나요 | 무엇을 할 수 있나요 |
 | --- | --- | --- |
+| [라디오 원고](addons/radio/README.ko.md)를 보내면 | 전담 검수자 또는 교대 그룹 | 수정 의견은 작성자에게 돌려보내고 승인된 멘트와 곡을 함께 예약합니다. |
 | [웹훅 Add-on](docs/guides/lane-webhooks.md)이 서명된 이벤트를 받으면 | Keeper 받은함 | 바로 깨우거나 다음 턴에 읽도록 남깁니다. |
 | 구현 그룹이 작업을 제출하면 | 리뷰 그룹의 쉬는 한 명 | 작성자를 제외하고 검토를 맡깁니다. |
 | [도구 실행이 실패하면](docs/examples/patches/02-tool-failure-tapout-and-carry.toml) | 대응할 사람이 있는지 확인하는 게이트 | 여유가 있을 때만 담당 Keeper를 깨웁니다. |
@@ -396,6 +397,7 @@ Keeper가 작업을 이어갈 수 있으며, TUI가 자동 시작해 소유한 �
 | 터미널 인터페이스 익히기 | [TUI 가이드](docs/TUI-GUIDE.md) |
 | 내 에이전트 연결하기 | [MCP 템플릿](docs/MCP-TEMPLATE.md) |
 | Keeper 설정과 운영 | [Keeper 매뉴얼](docs/KEEPER-USER-MANUAL.ko.md) · [파일 모델](docs/KEEPER-FILE-MODEL.md) |
+| 라디오 듣기와 방송 원고 검수 | [MASC 라디오 설명서](addons/radio/README.ko.md) · [검수자 연결](addons/radio/README.ko.md#검수자-연결) |
 | 이벤트 연결하기 | [패치베이 실습](docs/guides/patchbay-walkthrough.md) · [웹훅](docs/guides/lane-webhooks.md) |
 | 외부 서비스 연결하기 | [Keeper 외부 계정](docs/KEEPER-IDENTITY-MANUAL.md) |
 | 절차와 스킬 추가하기 | [스킬](docs/SKILLS.md) |

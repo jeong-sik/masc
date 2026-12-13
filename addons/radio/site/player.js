@@ -1999,6 +1999,9 @@
     isTuned() {
       return tuned;
     },
+    outputLevel() {
+      return outputSilent() ? 0 : volume;
+    },
     syncSoloist(channel) {
       if (!spSoloist || (channel && channel !== spSoloist.channel)) return Promise.resolve(false);
       return syncDesktop(spSoloist, true);

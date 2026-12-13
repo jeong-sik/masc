@@ -86,13 +86,7 @@
     if (stationCapabilities.local_channel && ch && ch !== stationCapabilities.local_channel) {
       return;
     }
-    const payload = ch ? { channel: ch } : {};
-    fetch("/spotify/stop", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      credentials: "same-origin",
-      body: JSON.stringify(payload),
-    }).catch(() => {});
+    window.RadioPlayer?.stopSoloist(ch);
   }
 
   function extLinkLabel(urlStr) {
@@ -896,15 +890,8 @@
 
   const spotifyBtn = $("spotify-sync-btn");
   if (spotifyBtn) {
-    spotifyBtn.addEventListener("click", async () => {
-      try {
-        await fetch("/spotify/sync", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          credentials: "same-origin",
-          body: JSON.stringify({ channel: activeChannel || undefined, force: true }),
-        });
-      } catch (_) {}
+    spotifyBtn.addEventListener("click", () => {
+      window.RadioPlayer?.syncSoloist(activeChannel || undefined);
     });
   }
 

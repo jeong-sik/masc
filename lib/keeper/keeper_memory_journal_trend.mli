@@ -15,7 +15,8 @@ val points
     Only when a newer snapshot might anchor an otherwise unknown segment
     do we ask for a fresh tail. [None] then means no successor can be
     confirmed. Never include that later observation in the scanned series.
-    Check the IDs named by a direct write before ordinary projection.
+    Check the IDs named by a direct write before ordinary projection
+    and each loss of support against the IDs before and after the change.
     On a contradiction the reverse walk keeps only points independently
     confirmed by the available images. A conflicting rewrite timestamp
     suppresses its point. The change still affects adjacent counts.

@@ -1016,3 +1016,84 @@ Theorem same_count_mutant :
   consistent Nat.eqb (Supersede 7 8) [] [8] [(7,Replacement 9)] = false.
 Proof. repeat split; reflexivity. Qed.
 End Direct.
+
+Module Support.
+Section Facts.
+Context {K : Type}.
+
+(** A fact can have several alternative derivations. All premises in
+    at least one rule must be held. Observations have no rules. *)
+Definition available (held : K -> bool) (rules : list (list K)) :=
+  existsb (forallb held) rules.
+
+Theorem available_iff held rules :
+  available held rules = true <->
+  exists premises, In premises rules /\ (forall p, In p premises -> held p = true).
+Proof.
+  unfold available. rewrite existsb_exists.
+  now setoid_rewrite forallb_forall.
+Qed.
+
+Definition justified (same : list K -> list K -> bool)
+    (prior current : K -> bool) id rules expected reported :=
+  prior id && negb (current id) && available prior rules &&
+  negb (available current rules) &&
+  match reported with [] => false | _ :: _ => same expected reported end.
+
+Variable same : list K -> list K -> bool.
+Hypothesis eq : forall xs ys, same xs ys = true <-> xs = ys.
+
+Theorem justified_iff prior current id rules expected reported :
+  justified same prior current id rules expected reported = true <->
+  prior id = true /\ current id = false /\
+  available prior rules = true /\ available current rules = false /\
+  reported <> [] /\ expected = reported.
+Proof.
+  unfold justified. rewrite !andb_true_iff, !negb_true_iff.
+  destruct reported; [intuition discriminate|rewrite eq; intuition discriminate].
+Qed.
+
+Theorem loses_premise prior current id rules expected reported :
+  justified same prior current id rules expected reported = true ->
+  exists rule p, In rule rules /\ In p rule /\ prior p = true /\ current p = false.
+Proof.
+  rewrite justified_iff. intros [_ [_ [was [gone _]]]].
+  apply available_iff in was as [r [R A]].
+  destruct (forallb current r) eqn:F.
+  - assert (T : available current rules = true)
+      by (apply available_iff; exists r; rewrite <- forallb_forall; auto).
+    congruence.
+  - assert (L : existsb (fun p => negb (current p)) r = true).
+    { clear R A. induction r; [discriminate|].
+      cbn in F |- *. destruct (current a); cbn in *; auto. }
+    apply existsb_exists in L as [p [P N]]. apply negb_true_iff in N.
+    exists r,p. auto.
+Qed.
+
+Theorem observations_never_expire prior current id expected reported :
+  justified same prior current id [] expected reported = false.
+Proof.
+  unfold justified. now destruct (prior id), (current id).
+Qed.
+
+Theorem surviving_rule prior current id rules expected reported rule :
+  In rule rules -> (forall p, In p rule -> current p = true) ->
+  justified same prior current id rules expected reported = false.
+Proof.
+  intros R A. assert (T : available current rules = true)
+    by (apply available_iff; eauto).
+  unfold justified. rewrite T. now destruct (prior id), (current id), (available prior rules).
+Qed.
+End Facts.
+
+(** One alternative was already missing 0. The other loses 1 now.
+    Fact 3 was supported by 1 and 2. The report includes both 0 and 1. *)
+Theorem earlier_absence_allowed :
+  let prior := fun k => negb (k =? 0) in
+  let current := Nat.eqb 2 in
+  let matches := fun xs ys => if list_eq_dec Nat.eq_dec xs ys then true else false in
+  justified matches prior current 3 [[0];[1;2]] [0;1] [0;1] = true /\
+  justified matches prior current 3 [[0];[1;2]] [0;1] [1] = false /\
+  justified matches prior current 3 [[0];[1;2]] [0;1] [] = false.
+Proof. repeat split; reflexivity. Qed.
+End Support.

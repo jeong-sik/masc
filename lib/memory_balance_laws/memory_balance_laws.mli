@@ -201,3 +201,12 @@ module Direct :
     ('a1 -> 'a1 -> bool) -> 'a1 request -> 'a1 list -> 'a1 list -> ('a1 * 'a1
     reason) list -> bool
  end
+
+module Support :
+ sig
+  val available : ('a1 -> bool) -> 'a1 list list -> bool
+
+  val justified :
+    ('a1 list -> 'a1 list -> bool) -> ('a1 -> bool) -> ('a1 -> bool) -> 'a1
+    -> 'a1 list list -> 'a1 list -> 'a1 list -> bool
+ end

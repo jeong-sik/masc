@@ -315,11 +315,11 @@ let read ~range ~max_bytes path = read_tails ~observe:ignore ~range ~max_bytes p
 
 type formation = { rows : Librarian_formation_row.t list; starts_empty : bool }
 
-let read_with_formation ~range ~max_bytes path =
+let read_with_formation ~current ~range ~max_bytes path =
   let module Formation = Librarian_formation_archive in
   let module Row = Librarian_formation_row in
   let live = ref [] and prior = ref None in
-  let starts_empty = ref false and consistent = ref true in
+  let starts_empty = ref false in
   let observe line =
     if List.is_empty !live then prior := Formation.previous_segment line;
     (match line with
@@ -327,13 +327,13 @@ let read_with_formation ~range ~max_bytes path =
        let empty = Librarian_envelope.empty ~at ~turn_log in
        starts_empty := List.is_empty !live && revision = empty.revision
                        && snapshot = Librarian_envelope.digest empty
-     | Committed c -> if not (Librarian_history_effects.consistent c) then consistent := false);
-    live := Row.of_log line :: !live
+     | Committed _ -> ());
+    live := Librarian_history_effects.entry line :: !live
   in
   let open Result.Syntax in
   let* history = read_tails ~observe ~range ~max_bytes path in
   let first (c : Change.t) = includes range ~at:c.at ~revision:(Some c.revision) in
-  let suffix () =
+  let suffix live =
     (* Earlier dates influence the cut too. Cross-check every retained
        coordinate with the checkpoint-selected formation chain. *)
     let predecessor = Option.fold ~none:0
@@ -345,7 +345,6 @@ let read_with_formation ~range ~max_bytes path =
       | (Row.Started _ | Row.Committed _) :: _ when predecessor = 0 -> None
       | (Row.Started _ | Row.Committed _) :: rest -> from rest
     in
-    let live = List.rev !live in
     match from live with
     | Some _ as found -> found
     | None ->
@@ -358,10 +357,12 @@ let read_with_formation ~range ~max_bytes path =
         |> Option.fold ~none:None ~some:(fun previous -> from (previous @ live)))
   in
   let formation =
-    if not !consistent || history.input_limited || history.unreadable <> 0 || history.conflicting <> 0
+    if history.input_limited || history.unreadable <> 0 || history.conflicting <> 0
        || history.unsequenced_count <> 0 || not (List.exists first history.changes)
     then None
-    else Option.map (fun rows -> { rows; starts_empty = !starts_empty }) (suffix ())
+    else
+      let validated = Librarian_history_effects.project ~current !live in
+      Option.map (fun rows -> { rows; starts_empty = !starts_empty }) (Option.bind validated suffix)
   in
   Ok (history, formation)
 ;;

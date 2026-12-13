@@ -7,13 +7,14 @@ module Current = Keeper_memory_os_current_types
 module Types = Keeper_memory_os_types
 module Stock = Balance.Stock
 module Series = Balance.Series
-module Ids = Set.Make (String)
+module Ids = Set_util.StringSet
+module Evidence = Librarian_history_effects
 
 (* Do not retain historical payloads or personal IDs in the scan. *)
 type row =
   { at : float
   ; rewritten : bool
-  ; consistent : bool
+  ; evidence : Evidence.t
   ; movement : string Stock.movement
   }
 
@@ -59,7 +60,7 @@ let row (c : Log.commit) =
   in
   { at = c.at
   ; rewritten = not (same c.basis c.after || reset c.cause)
-  ; consistent = Librarian_history_effects.consistent c
+  ; evidence = Evidence.inspect c
   ; movement
   }
 ;;
@@ -98,6 +99,13 @@ let observe (c : Log.commit) = function
 
 let update = Stock.update Ids.mem Ids.remove Ids.add Int.max_int
 
+let advance stock entry =
+  match update stock entry.movement with
+  | Some next when Evidence.valid entry.evidence ~before:(fst stock) ~after:(fst next) ->
+    Some next
+  | Some _ | None -> None
+;;
+
 let ordinary_ids facts =
   List.filter_map
     (fun f -> if Types.is_ordinary f then Some (Types.memory_id f) else None)
@@ -114,7 +122,12 @@ let agrees (a, n) (b, m) = n = m && Ids.equal a b
 (* An unchanged line leaves the latest rewrite's image available.
    During replay we have both the resulting image and its predecessor. *)
 let undo images stock entry =
-  let previous = if entry.consistent then update stock (Stock.reverse entry.movement) else None in
+  let previous =
+    match update stock (Stock.reverse entry.movement) with
+    | Some prior when Evidence.valid entry.evidence ~before:(fst prior) ~after:(fst stock) ->
+      Some prior
+    | Some _ | None -> None
+  in
   match images, entry.rewritten with
   | [], _ | _ :: _, false -> Option.map (fun s -> images, s) previous
   | snap :: rest, true ->
@@ -151,16 +164,15 @@ let backward t images closing =
 
 let rec forward stock points = function
   | [] -> List.rev points
-  | entry :: _ when not entry.consistent -> []
   | entry :: rest ->
-    match update stock entry.movement with
+    match advance stock entry with
     | None -> []
     | Some ((_, n) as next) -> forward next (add_point entry n points) rest
 ;;
 
 let replay t snap commit entry =
   let before = inventory snap in
-  match Librarian_snapshot_replay.verified ~previous:snap commit, update before entry.movement with
+  match Librarian_snapshot_replay.verified ~previous:snap commit, advance before entry with
   | Some (image, _), Some changed ->
     let stock = inventory image in
     let counts = Stock.counts entry.movement in
@@ -179,7 +191,7 @@ let points t ~snapshot ~successor =
     | From_zero, _ -> forward (Ids.empty, 0) [] (List.rev t.newest)
     | Uncertain, _ | (Snapshot | Apply_tail | Inspect_successor), None -> []
     | Snapshot, Some (snap, _) -> backward t [snap] (inventory snap)
-    | Apply_tail, Some (snap, _) -> if last.consistent then replay t snap c last else []
+    | Apply_tail, Some (snap, _) -> replay t snap c last
     | Inspect_successor, Some (snap, _) ->
       match successor () with
       | Some next when

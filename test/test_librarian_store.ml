@@ -1746,6 +1746,68 @@ let test_window_undo_removal () =
   check_total "confirmed empty balance" (Some 0) (read (revisions r2.revision r2.revision))
 ;;
 
+let test_compaction_preserves_contradiction () =
+  with_balance_store @@ fun place read ->
+  let one, r1 = committed (booted place) ~at:201. (remember port) in
+  let _, r2 = committed one ~at:202. (remember owner) in
+  let start = List.hd (String.split_on_char '\n' (file_bytes (log_path place))) in
+  let wrong = { r2 with cause = r1.cause } in
+  write_file (log_path place)
+    (String.concat "\n" [start; encoded (Committed r1); encoded (Committed wrong); ""]);
+  let range = revisions r1.revision r2.revision in
+  check_total "direct command contradicts effects" None (read range);
+  let compacted, _ = Result.get_ok (Store.compact_log (booted place) ~at:203.) in
+  check_total "a compacted projection must not restore a rejected balance" None (read range);
+  check bool "no invalid replay segment" true
+    (Option.is_none (Masc.Librarian_formation_archive.previous_segment (Store.tail compacted)))
+;;
+
+let test_first_projection_row () =
+  with_balance_store @@ fun place _ ->
+  let one, r1 = committed (booted place) ~at:201. (remember port) in
+  let two, r2 = committed one ~at:202. (remember owner) in
+  (* Compaction may reject a headerless journal before reaching capture.
+     Exercise capture itself against the exact on-disk rows. *)
+  let capture first =
+    let content = String.concat "\n" [encoded (Committed first); encoded (Committed r2); ""] in
+    write_file (log_path place) content;
+    match Masc.Librarian_formation_archive.capture ~current:(Store.memory two).facts
+            ~log_path:(log_path place) ~expected_rows_end:(String.length content)
+            ~expected_tail:(Log.Committed r2) with
+    | Ok receipt -> Option.is_some receipt
+    | Error detail -> fail detail
+  in
+  check bool "first command can be projected without a header" true (capture r1);
+  check bool "check the first command in a headerless segment" false
+    (capture { r1 with cause = r2.cause })
+;;
+
+let test_support_evidence forged () =
+  with_balance_store @@ fun place read ->
+  let id = Types.memory_id_of_claim port in
+  let one, first = committed (booted place) ~at:201. (remember port) in
+  let basis = Types.Derived [{rule_id = "route"; premise_ids = [id]}] in
+  let two, _ = committed one ~at:202. (Direct.Remember {claim = "routing"; category = Lesson; basis}) in
+  let prefix = file_bytes (log_path place) in
+  let empty, lost = committed two ~at:203. (Direct.Retract {id; reason = "gone"}) in
+  let _, final = committed empty ~at:204. (remember owner) in
+  let range = revisions first.revision final.revision in
+  if forged then (
+    let removed = List.map (function
+      | fact, Effects.Support_lost _ ->
+        fact, Effects.Support_lost {missing = [Types.memory_id_of_claim "unrelated"]}
+      | other -> other) lost.effects.removed in
+    let wrong = { lost with effects = {lost.effects with removed} } in
+    write_file (log_path place)
+      (prefix ^ encoded (Committed wrong) ^ "\n" ^ encoded (Committed final) ^ "\n"));
+  let expected = if forged then None else Some 1 in
+  check_total "live support witness" expected (read range);
+  let compacted, _ = Result.get_ok (Store.compact_log (booted place) ~at:205.) in
+  check bool "only validated support is retained" (not forged)
+    (Option.is_some (Masc.Librarian_formation_archive.previous_segment (Store.tail compacted)));
+  check_total "archived support witness" expected (read range)
+;;
+
 let test_window_rejects_mismatch () =
   with_balance_store @@ fun place read ->
   let one, r1 = committed (booted place) ~at:201. (remember port) in
@@ -2142,6 +2204,11 @@ let () =
         ; test_case "an imported initial snapshot" `Quick test_imported_window
         ; test_case "archive footer is part of the evidence" `Quick test_window_footer
         ; test_case "past withdrawals and an empty count" `Quick test_window_undo_removal
+        ; test_case "rejected effects stay rejected after compaction" `Quick
+            test_compaction_preserves_contradiction
+        ; test_case "the first direct command matters" `Quick test_first_projection_row
+        ; test_case "support evidence survives compaction" `Quick (test_support_evidence false)
+        ; test_case "a false missing premise cannot be archived" `Quick (test_support_evidence true)
         ; test_case "inconsistent snapshot or successor" `Quick test_window_rejects_mismatch
         ] )
     ; ( "adopt"

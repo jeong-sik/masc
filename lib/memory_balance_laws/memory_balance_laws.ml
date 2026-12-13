@@ -557,3 +557,24 @@ module Direct =
           | _ :: _ -> false)
        | _ :: _ -> false)
  end
+
+module Support =
+ struct
+  (** val available : ('a1 -> bool) -> 'a1 list list -> bool **)
+
+  let available held rules =
+    Stdlib.List.exists (Stdlib.List.for_all held) rules
+
+  (** val justified :
+      ('a1 list -> 'a1 list -> bool) -> ('a1 -> bool) -> ('a1 -> bool) -> 'a1
+      -> 'a1 list list -> 'a1 list -> 'a1 list -> bool **)
+
+  let justified same prior current id rules expected reported =
+    (&&)
+      ((&&)
+        ((&&) ((&&) (prior id) (negb (current id))) (available prior rules))
+        (negb (available current rules)))
+      (match reported with
+       | [] -> false
+       | _ :: _ -> same expected reported)
+ end

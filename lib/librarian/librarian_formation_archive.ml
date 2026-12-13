@@ -92,7 +92,7 @@ let publish ~log_path segment =
   Ok sha
 ;;
 
-let capture ~log_path ~expected_rows_end ~expected_tail =
+let capture ~current ~log_path ~expected_rows_end ~expected_tail =
   let collect rows raw = raw :: rows in
   let* raw =
     match Fs_compat.fold_private_jsonl_locked_result log_path ~init:[] ~f:collect with
@@ -114,12 +114,13 @@ let capture ~log_path ~expected_rows_end ~expected_tail =
     | last :: _ when decode_log_row last = Some expected_tail -> Ok (List.rev raw)
     | [] | _ :: _ -> Error "live Librarian journal no longer has the expected formation tail"
   in
+  let module Evidence = Librarian_history_effects in
   let rec project rows = function
-    | [] -> Some (List.rev rows)
+    | [] -> Evidence.project ~current rows
     | raw :: rest ->
       (match decode_log_row raw with
        | None -> None
-       | Some line -> project (Row.of_log line :: rows) rest)
+       | Some line -> project (Evidence.entry line :: rows) rest)
   in
   match raw with
   | [] -> Error "live Librarian journal is empty"
@@ -127,7 +128,7 @@ let capture ~log_path ~expected_rows_end ~expected_tail =
     (match decode_log_row first with
      | None -> Ok None
      | Some line ->
-       match project [Row.of_log line] rest with
+       match project [Evidence.entry line] rest with
        | None -> Ok None
        | Some rows ->
          let* sha = publish ~log_path { previous = previous_segment line; rows } in

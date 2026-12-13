@@ -345,12 +345,23 @@ class AirEngine:
     def _reset_host_wait(self, channel_id: str) -> None:
         """Forget deadlines and reminders from the previous turn at the microphone."""
         self._idle_since.pop(channel_id, None)
+        self._clear_host_deadlines(channel_id)
+
+    def _clear_host_deadlines(self, channel_id: str) -> None:
+        # Station fill uses _idle_since even when no host response is due.
         self._last_idle_key.pop(channel_id, None)
         self._last_break_key.pop(channel_id, None)
         self._pre_break_sent.pop(channel_id, None)
         self._reminder_sent_key.pop(channel_id, None)
         self._host_silent_since.pop(channel_id, None)
         self._clear_channel_wakes(channel_id)
+
+    def host_copy_submitted(self, channel_id: str, host: str, now: float) -> None:
+        station = self.config.station
+        active, _, start, _ = self.effective_host(station.channel(channel_id), now, station.tz())
+        if active == host:
+            self.record_host_response(channel_id, host, now, slot_start=start)
+            self._clear_host_deadlines(channel_id)
 
     def stage_started(self, channel_id: str, now: float) -> None:
         self._reset_host_wait(channel_id)
@@ -537,6 +548,9 @@ class AirEngine:
         for ch in st.channels:
             if not ch.enabled or self.store.mode() != PlaybackMode.LIVE:
                 continue
+            # Older workers could have left calls pending after submission.
+            if host := self.scripts.reconcile(ch.id, ts):
+                self.store.retire_host_calls(ch.id, host, ts)
             buffer = self._buffer(ch.id)
             current = self.store.current_segment(ch.id)
             if current:
@@ -795,7 +809,7 @@ class AirEngine:
         local_action: tuple[str, dict | None] | None = None
         buffer = self._buffer(ch.id)
         ended = None
-        self.scripts.reconcile(ch.id, now)
+        reviewing_host = self.scripts.reconcile(ch.id, now)
         cur = self.store.current_segment(ch.id)
         if cur is not None and cur["ends_at"] is not None and now >= cur["ends_at"]:
             ended = cur
@@ -990,9 +1004,12 @@ class AirEngine:
                     return ("play", started) if ch.id == self.local_channel else local_action
             return local_action
 
+        waiting_for_review = active_host is not None and active_host == reviewing_host
+        if waiting_for_review:
+            self._clear_host_deadlines(ch.id)
         lead = self.adaptive_pre_break_seconds(active_host, st)
 
-        if (cur is not None and cur["kind"] == SegmentKind.TRACK and cur["ends_at"] is not None
+        if (not waiting_for_review and cur is not None and cur["kind"] == SegmentKind.TRACK and cur["ends_at"] is not None
                 and not has_queued and not expired_asks and active_host):
             remaining = cur["ends_at"] - now
             if 0 < remaining <= lead:
@@ -1015,7 +1032,7 @@ class AirEngine:
                             "duty_mode": "committed_shift",
                             "tools": ["radio_status", "radio_search", "radio_speak"],
                         },
-                        dedup_key=bkey,
+                        dedup_key=self.scripts.host_call_key(ch.id, active_host, bkey),
                         coalesce_key=f"break:{ch.id}:{active_host}",
                         now=now,
                     )
@@ -1039,7 +1056,7 @@ class AirEngine:
                                 "duty_mode": "committed_shift",
                                 "tools": ["radio_status", "radio_search", "radio_speak"],
                             },
-                            dedup_key=rkey,
+                            dedup_key=self.scripts.host_call_key(ch.id, active_host, rkey),
                             coalesce_key=f"break:{ch.id}:{active_host}",
                             now=now,
                         )
@@ -1082,7 +1099,7 @@ class AirEngine:
 
         if started_fill and (self._next_boundary is None or cur["ends_at"] < self._next_boundary):
             self._next_boundary = cur["ends_at"]
-        if stop_grace:
+        if stop_grace or waiting_for_review:
             return local_action
         needs_host = started_fill and ch.id not in self._host_silent_since
         if (cur is None or needs_host) and not has_queued:
@@ -1094,8 +1111,8 @@ class AirEngine:
                 if self._last_idle_key.get(ch.id) != ikey:
                     self._last_idle_key[ch.id] = ikey
                     self._pending_wake_at.setdefault((ch.id, active_host), (slot_start, now))
-                    self._host_silent_since.setdefault(ch.id, (active_host, slot_start, now))
-                    if not started_fill and now - idle_start >= st.idle_spot_delay_seconds:
+                    _, _, called_at = self._host_silent_since.setdefault(ch.id, (active_host, slot_start, now))
+                    if not started_fill and now - max(idle_start, called_at) >= st.idle_spot_delay_seconds:
                         self.store.record_shift_miss(ch.id, slot_start, now)
                     self.store.enqueue_signal(
                         binding=self._host_binding(active_host),
@@ -1109,7 +1126,7 @@ class AirEngine:
                             "duty_mode": "committed_shift",
                             "tools": ["radio_status", "radio_search", "radio_speak"],
                         },
-                        dedup_key=ikey,
+                        dedup_key=self.scripts.host_call_key(ch.id, active_host, ikey),
                         coalesce_key=None if started_fill else f"idle:{ch.id}:{active_host}",
                         now=now,
                     )

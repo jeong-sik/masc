@@ -394,6 +394,13 @@ authorize a review. No editor name or group membership belongs in station data.
    when the track starts. Only the first pending script in a
    programme is assigned, so a later approval cannot overtake a rewrite.
    A pending introduction reserves its track against Auto DJ and direct plays.
+   While the editor has the active host's first script, station fill continues
+   without idle or pre-break reminders, missed breaks or standby offers.
+   This grace period runs from the revision's submission for the longer of
+   `pre_break_seconds` and `standby_failover_seconds`. A restart or another
+   queued draft does not extend it. A request for changes returns the turn
+   to the author. If review stalls, normal host reminders and failover resume
+   while the script remains available for review or withdrawal.
    A disconnected patch leaves work pending. After rewiring, withdraw an
    undelivered script and resubmit to issue a fresh event. A channel stop
    cancels outstanding copy. Old-show decisions cannot air in another show.

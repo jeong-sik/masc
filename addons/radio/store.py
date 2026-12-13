@@ -2118,6 +2118,26 @@ class RadioStore:
             )
         return [{**dict(r), "state": StandbyState.EXPIRED.value, "decline_reason": "timeout", "updated_at": now} for r in rows]
 
+    def retire_host_calls(self, channel: str, host: str, now: float) -> None:
+        """A submitted script supersedes only this host's unsent calls for help."""
+        with self.transaction():
+            self.db.execute(
+                """UPDATE standby_offers SET state = ?, decline_reason = 'primary_returned', updated_at = ?
+                   WHERE channel = ? AND primary_host = ? AND state = ?""",
+                (StandbyState.CANCELLED.value, now, channel, host, StandbyState.OPEN.value),
+            )
+            self.db.execute(
+                """UPDATE signals SET terminal_error = 'primary_returned'
+                   WHERE delivered_at IS NULL AND terminal_error IS NULL
+                     AND kind IN (?, ?, ?) AND json_extract(payload_json, '$.channel') = ?
+                     AND ((kind = ? AND json_extract(payload_json, '$.primary_host') = ?)
+                          OR (json_extract(payload_json, '$.host') = ?
+                              AND json_extract(payload_json, '$.reason')
+                                  IN ('idle', 'station_fill', 'pre_break', 'pre_break_reminder')))""",
+                (SignalKind.BREAK_DUE.value, SignalKind.BREAK_REMINDER.value, SignalKind.STANDBY_OFFER.value,
+                 channel, SignalKind.STANDBY_OFFER.value, host, host),
+            )
+
     def cancel_open_standby_offers(self, channel_id: str, *, reason: str = "primary_returned", now: float | None = None) -> int:
         cid = slug(channel_id, "channel")
         ts = time.time() if now is None else now

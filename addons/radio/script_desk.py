@@ -16,6 +16,7 @@ from models import (
 from patchbay_signal import event_id
 
 if TYPE_CHECKING:
+    from sqlite3 import Row
     from air import AirEngine
 
 
@@ -80,7 +81,7 @@ class ScriptDesk:
 
     def _get(self, script_id: str) -> dict:
         row = self.db.execute(
-            """SELECT s.*, v.copy_json, v.review_event_id
+            """SELECT s.*, v.copy_json, v.review_event_id, v.submitted_at
                FROM radio_scripts s JOIN radio_script_versions v USING(script_id, revision)
                WHERE s.script_id = ?""", (token(script_id),),
         ).fetchone()
@@ -105,6 +106,28 @@ class ScriptDesk:
             raise ValueError("Review the first outstanding script of the current programme")
         return row
 
+    def host_call_key(self, channel: str, host: str, key: str) -> str:
+        """A fresh review ends the old host turn, even within the same track or minute."""
+        row = self.db.execute(
+            """SELECT v.review_event_id FROM radio_scripts s
+               JOIN radio_script_versions v USING(script_id, revision)
+               WHERE s.channel=? AND s.author=? AND v.review_event_id IS NOT NULL
+                 AND json_type(v.copy_json, '$.newsroom') IS NULL
+               ORDER BY s.rowid DESC LIMIT 1""", (channel, host),
+        ).fetchone()
+        return f"{key}:{row['review_event_id']}" if row else key
+
+    def _waiting_host(self, row: dict | Row | None, now: float) -> str | None:
+        """Only the first live revision can be waiting for the editor."""
+        if row is None or row["state"] != State.REVIEW or "newsroom" in json.loads(row["copy_json"]):
+            return None
+        st = self.air.config.station
+        # Allow one preparation window, at least the normal failover delay.
+        # Persisted submission time keeps a restart or another draft from extending it.
+        if 0 <= now - row["submitted_at"] < max(st.pre_break_seconds, st.standby_failover_seconds):
+            return row["author"]
+        return None
+
     def _signal(self, row: dict, kind: SignalKind, now: float):
         review = kind == SignalKind.SCRIPT_REVIEW
         binding = "script_review" if review else binding_id("script", row["author"])
@@ -122,6 +145,8 @@ class ScriptDesk:
                 "UPDATE radio_script_versions SET review_event_id=? WHERE script_id=? AND revision=?",
                 (event_id(self.installation, binding, delivery), row["script_id"], row["revision"]),
             )
+            if host := self._waiting_host(row, now):
+                self.store.retire_host_calls(row["channel"], host, now)
 
     def _wake_next(self, programme: str, now: float):
         first = self._first(programme)
@@ -322,7 +347,10 @@ class ScriptDesk:
             row = self._get(script_id)
             if self._first(programme) == script_id:
                 self._signal(row, SignalKind.SCRIPT_REVIEW, now)
-            return self._summary(row)
+            result = self._summary(row)
+        if result["next_for_review"] and "newsroom" not in copy:
+            self.air.host_copy_submitted(channel, author, now)
+        return result
 
     def _version(self, script_id: str, revision: int, copy: dict, now: float):
         self.db.execute(
@@ -353,7 +381,10 @@ class ScriptDesk:
                             (State.REVIEW, revision + 1, script_id))
             updated = self._get(script_id)
             self._signal(updated, SignalKind.SCRIPT_REVIEW, now)
-            return self._summary(updated)
+            result = self._summary(updated)
+        if "newsroom" not in copy:
+            self.air.host_copy_submitted(row["channel"], row["author"], now)
+        return result
 
     def cancel(self, actor: str | None, script_id: str, revision: int) -> dict:
         with self.store.transaction():
@@ -395,22 +426,27 @@ class ScriptDesk:
         if not self._request_pending(request_id):
             raise ValueError("The listener request has already been handled")
 
-    def reconcile(self, channel: str, now: float):
-        # A rewrite cannot change the recording, request or programme.
+    def reconcile(self, channel: str, now: float) -> str | None:
+        """Cancel stale work and identify the host waiting on the current review."""
         rows = self.db.execute(
-            """SELECT s.*, v.copy_json FROM radio_scripts s JOIN radio_script_versions v USING(script_id,revision)
-               WHERE s.channel=? AND s.state IN (?,?)""", (channel, State.REVIEW, State.CHANGES),
+            """SELECT s.*, v.copy_json, v.submitted_at FROM radio_scripts s
+               JOIN radio_script_versions v USING(script_id,revision)
+               WHERE s.channel=? AND s.state IN (?,?) ORDER BY s.rowid""", (channel, State.REVIEW, State.CHANGES),
         ).fetchall()
         stale = []
+        first = None
         for row in rows:
             if reason := self._stale_reason(row, json.loads(row["copy_json"]), now):
                 stale.append((row, reason))
+            elif first is None:
+                first = row
         if stale:
             with self.store.transaction():
                 for row, reason in stale:
                     self._withdraw(row, reason)
                 for programme in {r["programme"] for r, _ in stale}:
                     self._wake_next(programme, now)
+        return self._waiting_host(first, now)
 
     def _stale_reason(self, row: dict, copy: dict, now: float, *, admitted_voice: str | None = None) -> str | None:
         if not self._current(row, now):

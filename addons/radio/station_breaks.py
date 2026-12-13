@@ -22,6 +22,10 @@ from spot_mix import probe_audio_duration
 from voice import MAX_MP3_BYTES, _atomic_write_mp3, voice_stamp
 
 
+TIMED_WINDOW_SECONDS = 8 * 60
+TIMED_REST_SECONDS = 4 * 3600
+
+
 def _instant(value: str) -> float:
     if not isinstance(value, str):
         raise ValueError("Use an ISO 8601 date and time with an offset")
@@ -106,7 +110,7 @@ class Rotation:
         second = math.floor(now)
         local = datetime.fromtimestamp(second, tz)
         elapsed = ((local.minute - self.minute) % 60) * 60 + local.second
-        if elapsed >= 8 * 60:
+        if elapsed >= TIMED_WINDOW_SECONDS:
             return None
         slot = second - elapsed
         # A late handoff cannot backdate an ad into the previous campaign.

@@ -1884,6 +1884,32 @@ id = "lounge"''',
             await refresh_calendar(self.air)
             self.assertFalse(await self._pump_news())
 
+    async def test_calendar_alerts_the_editor_when_hours_outgrow_a_break_pool(self):
+        from editorial import refresh_calendar
+        self._assign_editors()
+        self._editor_reel()
+        normal = (self.data_dir / "station.toml").read_text()
+        self._write_station(normal.replace("end_hour = 20", "end_hour = 19", 1))
+
+        async def december():
+            await refresh_calendar(self.air)
+            return self.air.calendar_preview.channels["main"]["months"][0]
+
+        brief = await december()
+        self.assertFalse(brief["timed_shortages"])
+        self.assertEqual(await self._pump_news(), ["desk-news-cal"])
+        self.assertEqual(await self._pump_news(), ["desk-news-cal"])
+        self._write_station(normal)
+        expanded = await december()
+        self.assertEqual(expanded["inventory"], brief["inventory"])
+        shortage, = expanded["timed_shortages"]
+        self.assertEqual((shortage["minute"], shortage["kinds"], shortage["missing"]), (30, ["ad"], 1))
+        self.assertEqual(await self._pump_news(), ["desk-news-cal"])
+        self.clock.advance(86400)
+        self.assertEqual((await december())["timed_shortages"][0]["missing"], 1)
+        self.assertFalse(await self._pump_news())
+        self.assertFalse(self.voice.calls)
+
     async def test_inherited_panel_signal_keeps_its_receipt_until_the_question_plays(self):
         await self.air.play_track(actor="host-a", channel="main", track_id=self.track["id"])
         asked = await self._keeper("host-a", "radio_speak", {

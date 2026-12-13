@@ -62,7 +62,7 @@ from models import (
 from script_desk import Approval, ScriptDesk
 from search import YOUTUBE_CACHE_TTL
 from standby import Standby
-from station_breaks import StationBreaks
+from station_breaks import TIMED_REST_SECONDS, StationBreaks
 from news_wire import PublisherPreviews
 from store import RadioStore
 from voice import DialogueChime, SpeechTiming, VoiceSynthesizer, voice_stamp
@@ -2025,7 +2025,7 @@ class AirEngine:
             space = left - self.store.reserved_seconds(ch.id) if left is not None and queued else left
             clip = reel.select(ch.id, music=False, remaining=space, now=now, tz=tz, timed=True,
                                last_slot=self.store.last_station_slot(ch.id),
-                               recent_timed=self.store.recent_timed_clips(ch.id, now - 4 * 3600))
+                               recent_timed=self.store.recent_timed_clips(ch.id, now - TIMED_REST_SECONDS))
         if clip is None and not timed_only:
             clip = reel.select(ch.id, music=after_notice, remaining=left, now=now, tz=tz)
             if clip is None:

@@ -43,9 +43,11 @@ result, run the verifier in a trusted checkout. To inspect a trusted CI
 report, download it into a private temporary directory. Use the same
 temporary-file and rename sequence above with the contents of the downloaded
 `verified.json` in place of the local command's output. The workflow never
-writes a report into the running server. Check its `inputsSha256` and
-`verifiedAt` in the observation below. A stale artifact keeps its original
-timestamp even when copied into a newer checkout.
+writes a report into the running server. Check `inputs_sha256` and
+`verified_at` (Unix seconds) in the downloaded file. Only `VERIFIED`
+observations expose `inputsSha256` and `verifiedAt` (UTC) for comparison.
+When the report is `STALE`, use the file for those values. `generatedAt`
+always describes when the server made the observation.
 
 ## Inspect a checkout
 
@@ -57,8 +59,8 @@ before using the new TUI query. Older clients can retain their current
 GraphQL selections.
 
 In Work, open a verification request from a goal or task. Press `v`
-to cycle to Rocq. The screen shows the time of the observation and the
-time of the recorded run separately. Return to the tab or press `r`
+to cycle to Rocq. The screen shows the observation time and, for
+`VERIFIED`, the time of the recorded run. Return to the tab or press `r`
 after a change to request another comparison. Observations are point-in-time.
 The client does not run the proof compiler.
 

@@ -42,12 +42,7 @@ jobs:
           out="$RUNNER_TEMP/rocq"
           mkdir -m 700 "$out"
           bash proofs/verify.sh --with-tests --json >"$out/run.tmp"
-          jq -es '
-            length == 1 and (.[0] |
-              .schema == "masc.rocq.verification.v1" and
-              (.suites | type == "array" and length > 0) and
-              (.inputs_sha256 | test("^[0-9a-f]{64}$")))
-          ' "$out/run.tmp" >/dev/null
+          jq -esf proofs/ci-report.jq "$out/run.tmp" >/dev/null
           mv "$out/run.tmp" "$out/verified.json"
 
       - name: Upload the verified Rocq report

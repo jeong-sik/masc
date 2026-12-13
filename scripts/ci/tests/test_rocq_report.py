@@ -64,11 +64,26 @@ class VerificationReportTest(unittest.TestCase):
         return reports.report(self.source, self.work, self.suites, self.original,
                               coqc="Coq", ocaml="OCaml", now=10)
 
+    def assert_report(self, result, *, verified_at, coqc, ocaml, closed):
+        self.assertEqual(result, {
+            "schema": "masc.rocq.verification.v1",
+            "verified_at": verified_at,
+            "inputs_sha256": reports.fingerprint(self.root, self.suites),
+            "coqc": coqc,
+            "ocaml": ocaml,
+            "suites": [{
+                "suite": "sample",
+                "namespace": "Sample",
+                "proof": "proofs/sample/Sample.v",
+                "extraction": "lib/demo/sample_laws",
+                "listed": 2,
+                "closed": closed,
+            }],
+        })
+
     def test_report_is_bound_to_the_verified_snapshot(self):
         result = self.receipt()
-        self.assertEqual(result["inputs_sha256"], reports.fingerprint(self.root, self.suites))
-        self.assertEqual(result["suites"][0]["listed"], 2)
-        self.assertEqual(result["suites"][0]["closed"], 3)
+        self.assert_report(result, verified_at=10, coqc="Coq", ocaml="OCaml", closed=3)
         for name in ("proofs/sample/Composition.v", "proofs/proof_inventory.py", "lib/demo/sample_laws.mli"):
             with self.subTest(name=name):
                 path = self.root / name
@@ -213,9 +228,13 @@ class VerificationReportTest(unittest.TestCase):
         self.assertIn("OK: proofs/sample", verify())
         self.assertFalse((self.root / ".rocq-stage").exists())
         receipt = json.loads(verify("--json"))
-        self.assertEqual(receipt["inputs_sha256"], reports.fingerprint(self.root, self.suites))
-        self.assertEqual(receipt["suites"][0]["listed"], 2)
-        self.assertEqual(receipt["suites"][0]["closed"], 5)
+        self.assertIs(type(receipt["verified_at"]), int)
+        self.assertGreater(receipt["verified_at"], 0)
+        self.assert_report(
+            receipt, verified_at=receipt["verified_at"], closed=5,
+            coqc=subprocess.check_output(["coqc", "--version"], text=True).splitlines()[0],
+            ocaml=subprocess.check_output(["ocamlopt", "-version"], text=True).splitlines()[0],
+        )
         good = target.read_bytes()
         target.write_bytes(good + b"x")
         verify(success=False)

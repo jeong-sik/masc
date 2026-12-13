@@ -12,6 +12,7 @@ from models import (
     AIR_TICK_SECONDS, NewsroomKind, NewsroomStatus, PlaybackMode, RequestStatus, SegmentStatus, SignalKind,
     binding_id, identity, plain, spoken, token,
 )
+from news_wire import selected_article
 from patchbay_signal import event_id
 
 if TYPE_CHECKING:
@@ -329,8 +330,11 @@ class ScriptDesk:
             (State.REVIEW, State.CHANGES, SegmentStatus.QUEUED, item_id),
         ).fetchone()
 
+    def newsroom_reserved(self, item_id: str) -> bool:
+        return self._news_reservation(item_id) is not None
+
     def check_newsroom_available(self, item_id: str):
-        if self._news_reservation(item_id):
+        if self.newsroom_reserved(item_id):
             raise ValueError("This newsroom item already has an outstanding script")
 
     def dismiss_newsroom(self, item_id: str, now: float):
@@ -341,7 +345,7 @@ class ScriptDesk:
             self._withdraw(row, "newsroom_closed")
             self._wake_next(row["programme"], now)
 
-    def _news_item(self, source: dict, script_id: str) -> dict | None:
+    def _news_item(self, source: dict, script_id: str, *, starting_at: float | None = None) -> dict | None:
         if "id" not in source:
             if "created_at" in source or source["kind"] != NewsroomKind.BULLETIN:
                 return source
@@ -355,7 +359,8 @@ class ScriptDesk:
         item = self.store.get_newsroom_item(source["id"])
         if (item and item["status"] in (NewsroomStatus.PENDING, NewsroomStatus.APPROVED)
                 and source.get("edition") == self.store.wire_edition(item)):
-            return item
+            now = float(self.air.clock()) if starting_at is None else starting_at
+            return selected_article(self.air, item, now, allow_stored=True, commit=starting_at is not None)
         return None
 
     def submit_newsroom(
@@ -601,7 +606,9 @@ class ScriptDesk:
         channel = row["channel"]
         station = self.air.config.station
         if "newsroom" in copy:
-            item = self._news_item(copy["newsroom"], row["script_id"])
+            item = self._news_item(copy["newsroom"], row["script_id"], starting_at=now if starting else None)
+            if not item:
+                return "newsroom_closed"
             deadline = self.store.news_deadline(item)
             until = json.loads(row["context_json"]).get("end")
             finish = start_at + row["duration"]

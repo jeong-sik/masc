@@ -22,6 +22,7 @@ from contextlib import contextmanager
 import json
 import logging
 import os
+from itertools import islice
 from pathlib import Path
 import sqlite3
 import stat
@@ -317,6 +318,14 @@ CREATE TABLE IF NOT EXISTS news_feed_memberships (
     publisher TEXT NOT NULL,
     expires_at REAL NOT NULL,
     PRIMARY KEY (item_id, source_id)
+);
+CREATE TABLE IF NOT EXISTS news_editor_picks (
+    item_id TEXT PRIMARY KEY REFERENCES news_sources(item_id) ON DELETE CASCADE,
+    edition TEXT NOT NULL,
+    editor TEXT,
+    checked_at REAL NOT NULL,
+    recommend_from REAL NOT NULL,
+    recommend_until REAL NOT NULL CHECK (recommend_until > recommend_from)
 );
 CREATE INDEX IF NOT EXISTS idx_newsroom_ch_status ON newsroom_items(channel, status, priority DESC, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_newsroom_seg ON newsroom_items(aired_segment_id);
@@ -2773,25 +2782,39 @@ class RadioStore:
                )""", (feed["publisher"], item_id, item_id),
         )
 
+    def selected_feed(self, item_id, current, allowed, *, commit_at=None):
+        """Use the longest original deadline among the configured, observed feeds."""
+        if allowed is None:
+            return current
+        if not allowed:
+            return None
+        keep = current["source_id"] in allowed
+        if keep and len(allowed) == 1:
+            return current
+        alternative = self.db.execute(
+            """SELECT source_id, publisher, expires_at FROM news_feed_memberships
+                 WHERE item_id=? AND source_id IN (SELECT value FROM json_each(?))
+                 ORDER BY expires_at DESC, source_id LIMIT 1""", (item_id, json.dumps(allowed)),
+        ).fetchone()
+        if keep and (not alternative or current["expires_at"] >= alternative["expires_at"]):
+            return current
+        if not alternative:
+            return None
+        if commit_at is not None and commit_at < alternative["expires_at"]:
+            self._select_feed(item_id, alternative)
+        return {**current, **alternative}
+
     def withdraw_feeds(self, sources: dict[str, tuple[str, ...]], now: float):
         """Retain evidence but withdraw pending or queued items from retired feeds."""
         rows = self.db.execute(
-            """SELECT n.id,n.channel,n.aired_segment_id,s.source_id FROM newsroom_items n
+            """SELECT n.id,n.channel,n.aired_segment_id,s.source_id,s.expires_at FROM newsroom_items n
                 JOIN news_sources s ON s.item_id=n.id WHERE n.status IN ('pending','approved','queued')"""
         ).fetchall()
         with self.transaction():
             for row in rows:
                 allowed = sources.get(row["channel"], ())
-                if row["source_id"] in allowed:
-                    continue
-                alternate = self.db.execute(
-                    """SELECT * FROM news_feed_memberships
-                         WHERE item_id=? AND expires_at>? AND source_id IN (SELECT value FROM json_each(?))
-                         ORDER BY expires_at DESC, source_id LIMIT 1""",
-                    (row["id"], now, json.dumps(allowed)),
-                ).fetchone()
-                if alternate:
-                    self._select_feed(row["id"], alternate)
+                chosen = self.selected_feed(row["id"], row, allowed, commit_at=now)
+                if chosen and (row["source_id"] in allowed or chosen["expires_at"] > now):
                     continue
                 self.db.execute(
                     "UPDATE newsroom_items SET status='dismissed',updated_at=? WHERE id=?", (now, row["id"]),
@@ -2811,15 +2834,27 @@ class RadioStore:
         ).fetchone()
         return dict(row) if row else None
 
-    def unreported_leads(self, channel: str, now: float, limit: int = 3) -> list[dict]:
+    def unreported_leads(self, channel: str, now: float, limit: int = 3, *, selected=None) -> list[dict]:
+        if (selected is not None and not selected) or limit <= 0:
+            return []
         rows = self.db.execute(
-            """SELECT n.id, n.title, s.publisher, s.url, s.published_at, s.expires_at
+            """SELECT n.id, n.title, s.publisher, s.url, s.published_at, s.expires_at, s.source_id
                  FROM newsroom_items n JOIN news_sources s ON n.id=s.item_id
                 WHERE n.channel=? AND n.status IN ('pending','approved')
-                  AND s.published_at<=? AND ?<s.expires_at
-                ORDER BY s.published_at DESC, n.id DESC LIMIT ?""", (channel, now, now, limit),
-        ).fetchall()
-        return [dict(r, untrusted_content=True) for r in rows]
+                  AND s.published_at<=?
+                ORDER BY s.published_at DESC, n.id DESC""", (channel, now),
+        )
+        leads = []
+        for row in rows:
+            source = self.selected_feed(row["id"], row, selected)
+            if not source or now >= source["expires_at"]:
+                continue
+            lead = dict(source, untrusted_content=True)
+            del lead["source_id"]
+            leads.append(lead)
+            if len(leads) == limit:
+                break
+        return leads
 
     def pending_lead_ids(self, channel: str, now: float) -> list[str]:
         """Assignment handoff covers the entire queue, independent of the status page limit."""
@@ -2828,6 +2863,23 @@ class RadioStore:
                 WHERE n.channel=? AND n.status IN ('pending','approved')
                   AND s.published_at<=? AND ?<s.expires_at ORDER BY n.id""", (channel, now, now),
         )]
+
+    def record_editor_pick(self, item: dict, editor: str | None, now: float, start: float, end: float):
+        # An internal source check must never set the presenter's verified_at.
+        self.db.execute(
+            """INSERT OR REPLACE INTO news_editor_picks(
+                 item_id, edition, editor, checked_at, recommend_from, recommend_until
+               ) VALUES (?,?,?,?,?,?)""", (item["id"], self.wire_edition(item), editor, now, start, end),
+        )
+
+    def editor_picks(self, channel: str, editor: str | None, now: float) -> sqlite3.Cursor:
+        return self.db.execute(
+            """SELECT e.* FROM newsroom_items n
+                 JOIN news_editor_picks e ON e.item_id=n.id
+                WHERE n.channel=:channel AND n.status='approved' AND (e.editor=:editor OR e.editor IS NULL)
+                  AND e.checked_at<=:now AND e.recommend_from<=:now AND :now<e.recommend_until
+                ORDER BY e.checked_at DESC, e.rowid DESC""", {"channel": channel, "editor": editor, "now": now},
+        )
 
     def edition_pending(self, channel: str, items: list[str] | None, now: float) -> bool:
         if items is None:
@@ -2840,10 +2892,10 @@ class RadioStore:
                 LIMIT 1""", (channel, now, now, json.dumps(items)),
         ).fetchone() is not None
 
-    def retire_news(self, now: float):
+    def retire_news(self, now: float, *, sources_for=None):
         # Keep expired leads and their provenance while closing the live queue.
         expired = self.db.execute(
-            """SELECT n.id, n.aired_segment_id FROM newsroom_items n
+            """SELECT n.id, n.channel, n.aired_segment_id, s.source_id, s.expires_at FROM newsroom_items n
                 LEFT JOIN news_sources s ON n.id=s.item_id
                 WHERE n.kind='bulletin' AND n.status IN ('pending','approved','queued')
                   AND coalesce(s.expires_at,n.created_at+7200)<=?""", (now,),
@@ -2852,6 +2904,10 @@ class RadioStore:
             return
         with self.transaction():
             for row in expired:
+                if row["source_id"] and sources_for:
+                    source = self.selected_feed(row["id"], row, sources_for(row["channel"]), commit_at=now)
+                    if source and source["expires_at"] > now:
+                        continue
                 self.db.execute(
                     "UPDATE newsroom_items SET status='expired', updated_at=? WHERE id=?", (now, row["id"]),
                 )
@@ -2943,19 +2999,44 @@ class RadioStore:
     def _news_detail(row) -> dict:
         item = dict(row)
         source = {k: item.pop(k) for k in ("source_id", "publisher", "url", "published_at", "expires_at", "verified_at")}
-        if "visible_status" in item:
-            item["status"] = item.pop("visible_status")
         if source["source_id"] is not None:
             item["source"] = source
             item["untrusted_content"] = True
         return item
 
-    # Both status and the desk list are read-only. Project expiry before
-    # filtering or limiting the result, even between two air ticks.
-    _NEWS_VIEW = """SELECT news.*, CASE
-        WHEN kind='bulletin' AND status IN ('pending','approved','queued')
-          AND coalesce(expires_at,created_at+7200)<=? THEN 'expired'
-        ELSE status END AS visible_status FROM (""" + _NEWS_QUERY + ") news"
+    def _visible_news(self, channel, status, kind, now, sources):
+        """Project cross-post credit and expiry before filtering and pagination."""
+        clauses, values = [], []
+        if channel is not None:
+            clauses.append("n.channel = ?")
+            values.append(slug(channel, "channel"))
+        if kind is not None:
+            clauses.append("n.kind = ?")
+            values.append(kind.value)
+        if status is not None:
+            # Only open rows can change state in the read view.
+            if status in (NewsroomStatus.EXPIRED, NewsroomStatus.DISMISSED):
+                clauses.append("n.status IN (?, 'pending', 'approved', 'queued')")
+            else:
+                clauses.append("n.status = ?")
+            values.append(status.value)
+        where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+        sql = self._NEWS_QUERY + where + " ORDER BY n.priority DESC, n.created_at DESC"
+        for row in self.db.execute(sql, values):
+            item = self._news_detail(row)
+            if item["status"] in (NewsroomStatus.PENDING, NewsroomStatus.APPROVED, NewsroomStatus.QUEUED):
+                if sources is not None and item.get("source"):
+                    source = self.selected_feed(item["id"], item["source"], sources.get(item["channel"], ()))
+                    if not source:
+                        item["status"] = NewsroomStatus.DISMISSED.value
+                    else:
+                        item["source"] = source
+                deadline = self.news_deadline(item)
+                if (item["status"] != NewsroomStatus.DISMISSED and deadline is not None
+                        and now is not None and now >= deadline):
+                    item["status"] = NewsroomStatus.EXPIRED.value
+            if status is None or item["status"] == status:
+                yield item
 
     def list_newsroom_items(
         self,
@@ -2965,25 +3046,10 @@ class RadioStore:
         kind: NewsroomKind | None = None,
         limit: int = 30,
         now: float | None = None,
+        sources: dict[str, tuple[str, ...]] | None = None,
     ) -> list[dict]:
-        clauses: list[str] = []
-        params = [now]
-        if channel is not None:
-            clauses.append("channel = ?")
-            params.append(slug(channel, "channel"))
-        if status is not None:
-            clauses.append("visible_status = ?")
-            params.append(status.value)
-        if kind is not None:
-            clauses.append("kind = ?")
-            params.append(kind.value)
-        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
-        params.append(max(1, min(int(limit), 100)))
-        rows = self.db.execute(
-            f"SELECT * FROM ({self._NEWS_VIEW}) {where} ORDER BY priority DESC, created_at DESC LIMIT ?",
-            params,
-        ).fetchall()
-        return [self._news_detail(r) for r in rows]
+        rows = self._visible_news(channel, status, kind, now, sources)
+        return list(islice(rows, max(1, min(int(limit), 100))))
 
     def update_newsroom_item(
         self,
@@ -3019,13 +3085,8 @@ class RadioStore:
                 return None
         return self.get_newsroom_item(item_id)
 
-    def pending_newsroom_count(self, channel: str | None = None, *, now: float | None = None) -> int:
-        query = f"SELECT count(*) FROM ({self._NEWS_VIEW}) WHERE visible_status='pending'"
-        params = [now]
-        if channel is not None:
-            query += " AND channel=?"
-            params.append(slug(channel, "channel"))
-        return self.db.execute(query, params).fetchone()[0]
+    def pending_newsroom_count(self, channel: str | None = None, *, now: float | None = None, sources=None) -> int:
+        return sum(1 for _ in self._visible_news(channel, NewsroomStatus.PENDING, None, now, sources))
 
     def segment_roles(self, ids: list[str]) -> dict[str, str]:
         """Look up actual roles for a live segment or a whole page of aired scripts."""

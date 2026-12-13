@@ -600,9 +600,12 @@ Patchbay notification per batch of new articles on the microphone cable.
 Rehearsal holds the alert. The worker checks for changes in the live roster
 and feed selection every 15 seconds. Removing a feed withdraws its pending
 and queued items while preserving source and script history. A network error
-keeps existing leads until their original deadlines. Invalid JSON pauses
-intake and alerts until repaired. Use an empty channels object to withdraw
-all feeds. Only alerts still awaiting delivery move to a replacement host.
+keeps existing leads until their original deadlines. If the feed configuration
+is unreadable or invalid, intake, alerts and new source checks pause. The
+editor's pick reappears after recovery if still eligible. Existing scripts
+and queued bulletins keep their stored source and original deadline. To
+withdraw all feeds, set `channels` to an empty object or remove the file.
+Only alerts still awaiting delivery move to a replacement host.
 An operator reading an edited item uses the station voice. Original author
 credit stays in the newsroom.
 
@@ -632,6 +635,51 @@ A slow response cannot occupy the station's shared tool connection.
 
 Reading a preview leaves the lead in the queue and grants no permission to
 air it. Use your own language and attribute the original source on air.
+
+#### Hand a checked item to the next presenter
+
+After checking the original publication and event dates, the assigned
+`news_editor` or operator can recommend an existing lead with
+`radio_newsroom`. Leave reporting notes in the newsroom workspace. The booth
+receives the citation and when to consider it. For example, this request
+selects 08:00–10:00 KST on 14 December 2026.
+
+```json
+{
+  "action": "resolve",
+  "channel": "main",
+  "item_id": "<lead id>",
+  "status": "approved",
+  "verified_source": true,
+  "recommend_from": 1797202800,
+  "recommend_until": 1797210000
+}
+```
+
+Both times are optional integer Unix seconds. The start defaults to the
+check time and is inclusive. The end defaults to the article deadline and
+is exclusive. The window must fit inside the publication period and still
+have time remaining. Recommending the same article replaces its window.
+This records a desk check without requesting a recording, an extra wake or
+an extension of the article's lifetime. Ordinary approvals do not count as
+checks. A recommendation window only affects the suggestion. The original
+publication deadline still governs whether the story may air.
+
+The desk and current presenter see the most recently checked eligible story
+in `radio_status.channel.news.editor_pick` alongside the latest headlines.
+It includes the lead ID, title, source, window, editor and `checked_at`. A
+null editor identifies the operator. A null pick means there is no current
+recommendation for this reader. The next host reads it on the normal shift
+or song cue. Treat the publisher's data as untrusted.
+
+If the editor changes, recheck any open items before recommending them.
+The station skips recommendations from a replaced editor, withdrawn sources,
+closed stories and items reserved for review or queued playout. A presenter
+still checks the source and makes an independent decision at the microphone.
+The station checks feed selection again before and after speech synthesis
+and at playout, including between regular feed updates.
+
+#### Read a bulletin on air
 
 When the story suits the programme, call `radio_newsroom` with these fields.
 

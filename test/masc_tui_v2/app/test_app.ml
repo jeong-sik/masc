@@ -2631,10 +2631,40 @@ let test_artifact_list_respects_invalidation_during_read () =
   check "late prior reply preserves the fresh list" (Some (2, false)) (list_state late);
   check "a workspace change rejects the entire old read" None (list_state fenced)
 
+(* The transport decodes the percent-escapes that may travel raw in a request
+   target, so the wire form of a GraphQL GET differs from
+   [Cmd.get_request_path]. Compare request targets after decoding. *)
+let percent_decoded s =
+  let len = String.length s in
+  let buf = Buffer.create len in
+  let hex c =
+    match c with
+    | '0' .. '9' -> Some (Char.code c - Char.code '0')
+    | 'a' .. 'f' -> Some (10 + Char.code c - Char.code 'a')
+    | 'A' .. 'F' -> Some (10 + Char.code c - Char.code 'A')
+    | _ -> None
+  in
+  let rec loop i =
+    if i >= len then Buffer.contents buf
+    else if i + 2 < len && s.[i] = '%' then (
+      match hex s.[i + 1], hex s.[i + 2] with
+      | Some hi, Some lo ->
+        Buffer.add_char buf (Char.chr ((hi lsl 4) lor lo));
+        loop (i + 3)
+      | _ ->
+        Buffer.add_char buf s.[i];
+        loop (i + 1))
+    else (
+      Buffer.add_char buf s.[i];
+      loop (i + 1))
+  in
+  loop 0
+
 let test_tool_series_readers_each_receive_the_latest_reply () =
   let raw = Cmd.Get_tool_series { bucket = `Hour; since_hours = 24 } in
   let summary = Cmd.Get_tool_series_filtered { bucket = `Hour; since_hours = 24; tool = None } in
   let raw_path = Cmd.get_request_path raw and summary_path = Cmd.get_request_path summary in
+  let decoded_raw_path = percent_decoded raw_path in
   Alcotest.(check bool) "the chart reads GraphQL and the summary reads REST" true
     (String.starts_with ~prefix:"/graphql?query=" raw_path
      && String.starts_with ~prefix:"/api/v1/tool-metrics/series?" summary_path);
@@ -2650,7 +2680,7 @@ let test_tool_series_readers_each_receive_the_latest_reply () =
      | 2 -> Eio.Promise.resolve second_arrived (); Eio.Promise.await release_summary
      | _ -> ());
     let generated_at = `Float (Float.of_int generation) in
-    if String.equal received raw_path then
+    if String.equal (percent_decoded received) decoded_raw_path then
       (200, `Assoc [ "data", `Assoc [ "toolSeries", `Assoc [
         "generatedAt", generated_at;
         "buckets", `List [`Assoc [ "start", `Float 0.; "callCount", `Int 0; "failureCount", `Int 0;

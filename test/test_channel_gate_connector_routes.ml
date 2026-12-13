@@ -866,6 +866,133 @@ let test_slack_apps_crud_validation_conflicts_unbind_and_no_token_echo () =
                        check bool "503 does not wedge keeper in Verifying" true
                          (Option.is_none (Slack_apps.keeper_app ~keeper_name:"sol"))))))))))
 
+let test_slack_unbind_reconciles_rows_remain_keeper_app () =
+  init_runtime_default_for_tests ();
+  with_temp_base_path (fun env dir state fx ->
+    with_env Env_config_core.base_path_env_key (Some dir) (fun () ->
+      with_sidecar_paths "slack" dir (fun () ->
+        with_env "SLACK_APP_TOKEN" (Some "xapp-shared-secret-000") (fun () ->
+          with_env "SLACK_BOT_TOKEN" (Some ("xoxb-" ^ "shared-secret-000")) (fun () ->
+            Channel_gate_connector.register (module Channel_gate_slack_state);
+            write_bindable_keeper (Mcp_server.workspace_config state) "sol";
+            write_bindable_keeper (Mcp_server.workspace_config state) "luna";
+            Fun.protect
+              ~finally:(fun () ->
+                Server_slack_in_process_gateway.stop_keeper_app ~keeper_name:"sol";
+                Server_slack_in_process_gateway.stop_keeper_app ~keeper_name:"luna";
+                Slack_apps.set_keeper_apps ~folder_problems:[] [])
+              (fun () ->
+                let clock = Eio.Stdenv.clock env in
+                Eio.Switch.run (fun sw ->
+                  let headers =
+                    Masc_test_rbac_fixture.admin_headers
+                      ~origin:"http://127.0.0.1:8935" ~unsafe:true fx
+                  in
+                  let post_unbind body =
+                    let raw =
+                      dispatch_gate_route ~meth:"POST" ~body ~sw ~clock state ~headers
+                        "/api/v1/gate/connector/unbind?name=slack"
+                    in
+                    let status, json = parse_http_response raw in
+                    (status, json, raw)
+                  in
+                  let find_keeper_app json name =
+                    json |> U.member "slack_apps" |> U.member "apps" |> U.to_list
+                    |> List.find_opt (fun row ->
+                         row |> U.member "kind" |> U.to_string = "keeper"
+                         && row |> U.member "keeper_name" |> U.to_string_option = Some name)
+                  in
+                  (* Prepare sol with a saved 0o600 app file blocked by 1 channel + 1 DM row. *)
+                  let sol_app_tok = "xapp-1-sol-auto-start-001" in
+                  let sol_bot_tok = "xoxb-" ^ "sol-auto-start-001" in
+                  (match
+                     Server_slack_keeper_apps.write_app_file ~base_path:dir ~keeper_name:"sol"
+                       ~app_token:sol_app_tok ~bot_token:sol_bot_tok
+                   with
+                   | Ok () -> ()
+                   | Error err -> fail (Server_slack_keeper_apps.write_error_to_string err));
+                  (match
+                     Channel_gate_slack_state.bind ~channel_id:"C123" ~keeper_name:"sol"
+                       ~actor_name:"dashboard"
+                   with
+                   | Ok _ -> ()
+                   | Error err -> fail err);
+                  (match
+                     Channel_gate_slack_state.bind_direct_messages ~team_id:"T123"
+                       ~keeper_name:"sol" ~actor_name:"dashboard"
+                   with
+                   | Ok _ -> ()
+                   | Error err -> fail err);
+                  Slack_apps.upsert_keeper_app ~keeper_name:"sol"
+                    (Slack_apps.Not_starting
+                       (Slack_app.Rows_remain
+                          { channels = [ "C123" ]; direct_messages = [ "T123" ] }));
+
+                  (* Unbinding channel C123 updates remaining_channels live while DM T123 remains. *)
+                  let status, json, raw =
+                    post_unbind {|{"channel_id":"C123","keeper_name":"sol"}|}
+                  in
+                  check int "first unbind returns 200" 200 status;
+                  check bool "first unbind never echoes app_token" false
+                    (contains ~needle:sol_app_tok raw);
+                  check bool "first unbind never echoes bot_token" false
+                    (contains ~needle:sol_bot_tok raw);
+                  (match find_keeper_app json "sol" with
+                   | None -> fail "expected sol row in slack_apps"
+                   | Some row ->
+                     check string "still rows_remain while DM row remains" "rows_remain"
+                       (row |> U.member "phase" |> U.to_string);
+                     check (list string) "remaining_channels updated to empty" []
+                       (row |> U.member "remaining_channels" |> U.to_list |> List.map U.to_string);
+                     check (list string) "remaining_direct_messages keeps T123" [ "T123" ]
+                       (row |> U.member "remaining_direct_messages" |> U.to_list
+                        |> List.map U.to_string));
+
+                  (* Unbinding the last DM row T123 auto-starts sol's dedicated Slack app immediately. *)
+                  let status, json, raw =
+                    post_unbind
+                      {|{"target_kind":"direct_messages","target_id":"T123","keeper_name":"sol"}|}
+                  in
+                  check int "second unbind returns 200" 200 status;
+                  check bool "second unbind never echoes app_token" false
+                    (contains ~needle:sol_app_tok raw);
+                  check bool "second unbind never echoes bot_token" false
+                    (contains ~needle:sol_bot_tok raw);
+                  (match find_keeper_app json "sol" with
+                   | None -> fail "expected sol row in slack_apps after auto-start"
+                   | Some row ->
+                     check string "auto-transitioned from rows_remain to verifying" "verifying"
+                       (row |> U.member "phase" |> U.to_string));
+                  check bool "Slack_apps state moved to Started Verifying" true
+                    (Slack_apps.keeper_app ~keeper_name:"sol"
+                     = Some (Slack_app.Started Slack_app.Verifying));
+
+                  (* A rows_remain keeper whose saved file reuses the shared token is refused cleanly. *)
+                  (match
+                     Server_slack_keeper_apps.write_app_file ~base_path:dir ~keeper_name:"luna"
+                       ~app_token:"xapp-shared-secret-000" ~bot_token:("xoxb-" ^ "luna-uniq-2")
+                   with
+                   | Ok () -> ()
+                   | Error err -> fail (Server_slack_keeper_apps.write_error_to_string err));
+                  (match
+                     Channel_gate_slack_state.bind ~channel_id:"C999" ~keeper_name:"luna"
+                       ~actor_name:"dashboard"
+                   with
+                   | Ok _ -> ()
+                   | Error err -> fail err);
+                  Slack_apps.upsert_keeper_app ~keeper_name:"luna"
+                    (Slack_apps.Not_starting
+                       (Slack_app.Rows_remain { channels = [ "C999" ]; direct_messages = [] }));
+                  let status, json, _ =
+                    post_unbind {|{"channel_id":"C999","keeper_name":"luna"}|}
+                  in
+                  check int "unbind for conflicting keeper returns 200" 200 status;
+                  (match find_keeper_app json "luna" with
+                   | None -> fail "expected luna row in slack_apps"
+                   | Some row ->
+                     check string "duplicate shared token transitions to refused" "refused"
+                       (row |> U.member "phase" |> U.to_string)))))))))
+
 let test_keeper_status_http_200_valid_keeper () =
   init_runtime_default_for_tests ();
   with_temp_base_path (fun env _dir state fx ->
@@ -1172,6 +1299,8 @@ let () =
             test_slack_apps_routes_require_admin_session;
           test_case "Slack apps CRUD validates, checks conflicts/unbind_shared, writes 0o600, never echoes tokens" `Quick
             test_slack_apps_crud_validation_conflicts_unbind_and_no_token_echo;
+          test_case "Slack unbind reconciles rows_remain keeper apps and auto-starts when cleared" `Quick
+            test_slack_unbind_reconciles_rows_remain_keeper_app;
           test_case "sandbox reads do not monopolize one worker" `Quick
             test_sandbox_reads_share_a_single_worker_without_waiting_for_each_other;
         ] );

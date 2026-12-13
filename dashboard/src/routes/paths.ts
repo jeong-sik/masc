@@ -29,6 +29,7 @@ export const ROUTE = {
   infraRepos: '/observability/repos',
   infraLogs: '/observability/logs',
   settings: '/settings',
+  settingsConnectors: '/settings/connectors',
   sharedStorage: '/settings/storage',
   account: '/account',
   accountProfile: '/account/profile',
@@ -137,6 +138,19 @@ export function quotasPath(view: QuotasView): string {
 /** The path of one Settings section. */
 export function settingsSectionPath(section: string): string {
   return `${ROUTE.settings}/${encodeURIComponent(section)}`
+}
+
+export function settingsConnectorsPath(opts?: {
+  readonly connector?: string
+  readonly keeper?: string
+}): string {
+  const params = new URLSearchParams()
+  const connector = opts?.connector?.trim()
+  const keeper = opts?.keeper?.trim()
+  if (connector) params.set('connector', connector)
+  if (keeper) params.set('keeper', keeper)
+  const query = params.toString()
+  return query ? `${ROUTE.settingsConnectors}?${query}` : ROUTE.settingsConnectors
 }
 
 export function sharedStoragePath(keeper?: string): string {

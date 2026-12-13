@@ -1,0 +1,713 @@
+/* Messenger Connectors Workspace Panel — 100% MASC OKLCH Tokens (Dark & Light) */
+
+.conn-panel {
+  align-self: start;
+  overflow-wrap: anywhere;
+}
+
+.conn-panel .kp-pill-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1);
+  min-width: 0;
+}
+
+.conn-panel .kp-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  max-width: 100%;
+  min-width: 0;
+  padding: var(--sp-0) var(--sp-2);
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line-1);
+  background: var(--bg-2);
+  color: var(--fg-2);
+  font-size: var(--fs-11);
+  line-height: 1.35;
+}
+
+.conn-panel .kp-pill[data-tone="ok"] {
+  background: var(--ok-soft);
+  border-color: var(--ok-border);
+  color: var(--ok-fg);
+}
+
+.conn-panel .kp-pill[data-tone="warn"] {
+  background: var(--warn-soft);
+  border-color: var(--warn-border);
+  color: var(--warn-fg);
+}
+
+.conn-panel .kp-pill[data-tone="bad"] {
+  background: var(--err-soft);
+  border-color: var(--err-border);
+  color: var(--err-fg);
+}
+
+.conn-panel .kp-pill[data-tone="info"] {
+  background: var(--info-soft);
+  border-color: var(--info-border);
+  color: var(--info-fg);
+}
+
+.conn-panel .kp-pill[data-tone="brass"] {
+  background: var(--brass-soft);
+  border-color: var(--brass-border);
+  color: var(--brass-1);
+}
+
+.conn-readonly-notice {
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--info-border);
+  background: var(--info-soft);
+  color: var(--info-fg);
+  font-size: var(--fs-12);
+  line-height: 1.45;
+}
+
+/* ── Visual Flow Compare (대화용 vs 도구용) ── */
+.flow-compare {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--sp-2);
+}
+
+.flow-box {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-1);
+  background: var(--bg-2);
+  font-size: var(--fs-12);
+  min-width: 0;
+}
+
+.flow-box.is-here {
+  border-color: var(--selection-border);
+  background: var(--selection-bg);
+}
+
+.flow-diagram {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  flex-wrap: wrap;
+  font-size: var(--fs-11);
+}
+
+.flow-node {
+  padding: var(--sp-0) var(--sp-2);
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--line-2);
+  background: var(--bg-1);
+  color: var(--fg-1);
+  font-weight: 600;
+}
+
+.flow-arrow {
+  color: var(--fg-3);
+  font-family: var(--font-mono);
+  font-size: var(--fs-10);
+}
+
+/* ── Connector Selector Strip ── */
+.conn-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--sp-2);
+}
+
+.conn-tile {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-0);
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-1);
+  background: var(--bg-2);
+  color: var(--fg-1);
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+  transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
+}
+
+.conn-tile:hover {
+  background: var(--bg-3);
+  border-color: var(--line-2);
+}
+
+.conn-tile[aria-selected="true"] {
+  background: var(--selection-bg);
+  border-color: var(--selection-border);
+}
+
+.conn-tile-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  font-size: var(--fs-13);
+  font-weight: 600;
+  color: var(--fg-1);
+}
+
+.conn-tile-meta {
+  font-size: var(--fs-11);
+  color: var(--fg-3);
+}
+
+.conn-dot,
+.conn-panel .dot {
+  width: 7px;
+  height: 7px;
+  border-radius: var(--radius-circle);
+  flex: none;
+  display: inline-block;
+  background: var(--idle);
+}
+
+.conn-dot.ok,
+.conn-panel .dot.ok {
+  background: var(--ok);
+}
+
+.conn-dot.warn,
+.conn-panel .dot.warn {
+  background: var(--warn);
+}
+
+.conn-dot.idle,
+.conn-panel .dot.idle {
+  background: var(--idle);
+}
+
+/* ── Connector Detail Blocks ── */
+.conn-detail-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  min-width: 0;
+}
+
+.conn-block {
+  padding: var(--sp-3);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--line-1);
+  background: var(--bg-2);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  min-width: 0;
+}
+
+.conn-block-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+}
+
+.conn-block-title h3 {
+  margin: 0;
+  font-size: var(--fs-13);
+  font-weight: 600;
+  color: var(--fg-1);
+}
+
+.conn-desc {
+  margin: 0;
+  font-size: var(--fs-12);
+  color: var(--fg-2);
+  line-height: 1.5;
+}
+
+.conn-muted {
+  margin: 0;
+  font-size: var(--fs-11);
+  color: var(--fg-3);
+  line-height: 1.45;
+}
+
+/* ── Policy Editor Split + Radio Stack ── */
+.policy-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+  gap: var(--sp-3);
+  align-items: start;
+}
+
+.policy-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  min-width: 0;
+}
+
+.policy-opt {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-sm);
+  background: var(--bg-1);
+  cursor: pointer;
+  font-size: var(--fs-12);
+  transition: border-color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease);
+}
+
+.policy-opt:hover {
+  border-color: var(--line-2);
+}
+
+.policy-opt:has(:checked) {
+  border-color: var(--input-border-focus);
+  background: var(--selection-bg);
+}
+
+.policy-opt input[type="radio"] {
+  margin-top: 3px;
+  accent-color: var(--focus);
+}
+
+.policy-opt strong {
+  display: block;
+  color: var(--fg-1);
+  font-weight: 600;
+}
+
+.policy-opt small {
+  display: block;
+  color: var(--fg-3);
+  font-size: var(--fs-11);
+  margin-top: var(--sp-0);
+  line-height: 1.4;
+}
+
+.user-only-box {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--info-border);
+  background: var(--info-soft);
+  font-size: var(--fs-12);
+}
+
+.user-only-box .ap-input {
+  width: 190px;
+}
+
+/* ── Live Abstracted Slack / Discord Thread Preview ── */
+.chat-preview {
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-md);
+  background: var(--bg-0);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.chat-preview-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  padding: var(--sp-1) var(--sp-3);
+  background: var(--bg-1);
+  border-bottom: 1px solid var(--line-1);
+  font-size: var(--fs-11);
+}
+
+.chat-preview-chan {
+  font-weight: 650;
+  color: var(--fg-1);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+}
+
+.chat-preview-tag {
+  font-size: var(--fs-10);
+  color: var(--fg-3);
+  font-family: var(--font-mono);
+  padding: 1px var(--sp-2);
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line-1);
+  background: var(--bg-2);
+}
+
+.chat-preview-body {
+  padding: var(--sp-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  font-size: var(--fs-12);
+}
+
+.chat-preview-foot {
+  padding: var(--sp-1) var(--sp-3);
+  background: var(--bg-1);
+  border-top: 1px solid var(--line-1);
+  font-size: var(--fs-11);
+  color: var(--fg-3);
+}
+
+.cmsg {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-2);
+  transition: opacity var(--t-fast) var(--ease);
+}
+
+.cmsg.is-dim {
+  opacity: 0.48;
+}
+
+.cmsg-av {
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-sm);
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--fs-11);
+  font-weight: 700;
+  font-family: var(--font-mono);
+  background: var(--bg-3);
+  color: var(--fg-2);
+  border: 1px solid var(--line-2);
+}
+
+.cmsg-av.bot {
+  background: color-mix(in oklch, var(--k-5) 20%, var(--bg-1));
+  border-color: color-mix(in oklch, var(--k-5) 48%, transparent);
+  color: var(--k-5);
+}
+
+.cmsg-av.bot-alt {
+  background: color-mix(in oklch, var(--k-9) 20%, var(--bg-1));
+  border-color: color-mix(in oklch, var(--k-9) 48%, transparent);
+  color: var(--k-9);
+}
+
+.cmsg-av.operator {
+  border-color: var(--info-border);
+  color: var(--info-fg);
+}
+
+.cmsg-av.discord {
+  border-radius: var(--radius-circle);
+}
+
+.cmsg-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-0);
+}
+
+.cmsg-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  flex-wrap: wrap;
+  line-height: 1.25;
+}
+
+.cmsg-name {
+  font-weight: 650;
+  color: var(--fg-1);
+  font-size: var(--fs-12);
+}
+
+.cmsg-app {
+  font-size: var(--fs-10);
+  font-weight: 700;
+  font-family: var(--font-mono);
+  padding: 0 var(--sp-1);
+  border-radius: var(--radius-xs);
+  background: var(--info-soft);
+  border: 1px solid var(--info-border);
+  color: var(--info-fg);
+}
+
+.cmsg-time {
+  font-size: var(--fs-10);
+  color: var(--fg-4);
+  font-family: var(--font-mono);
+}
+
+.cmsg-text {
+  color: var(--fg-2);
+  line-height: 1.45;
+}
+
+.cmsg-mention {
+  padding: 0 var(--sp-1);
+  border-radius: var(--radius-xs);
+  background: var(--info-soft);
+  color: var(--info-fg);
+  font-weight: 600;
+}
+
+.cmsg-outcome {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  width: fit-content;
+  font-size: var(--fs-10);
+  padding: 1px var(--sp-2);
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line-1);
+  background: var(--bg-1);
+  color: var(--fg-3);
+}
+
+.cmsg-outcome.ok {
+  background: var(--ok-soft);
+  border-color: var(--ok-border);
+  color: var(--ok-fg);
+}
+
+.cmsg-outcome.warn {
+  background: var(--warn-soft);
+  border-color: var(--warn-border);
+  color: var(--warn-fg);
+}
+
+.cmsg-outcome.info {
+  background: var(--info-soft);
+  border-color: var(--info-border);
+  color: var(--info-fg);
+}
+
+/* Thread indentation line */
+.cthread {
+  margin-left: var(--sp-3);
+  padding-left: var(--sp-3);
+  border-left: 2px solid var(--line-2);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+/* Slack Task / Tool Streaming Card inside thread */
+.ctool-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  padding: var(--sp-1) var(--sp-2);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-1);
+  background: var(--bg-1);
+  font-size: var(--fs-11);
+  color: var(--fg-2);
+}
+
+.ctool-ok {
+  color: var(--ok-fg);
+  font-weight: 600;
+}
+
+/* Slack Interactive Tool Approval Block */
+.capprove-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--warn-border);
+  border-left: 3px solid var(--warn);
+  background: var(--bg-1);
+  font-size: var(--fs-11);
+}
+
+.capprove-btns {
+  display: flex;
+  gap: var(--sp-1);
+  flex-wrap: wrap;
+}
+
+.capprove-yes {
+  padding: var(--sp-0) var(--sp-2);
+  border-radius: var(--radius-sm);
+  background: var(--ok-soft);
+  border: 1px solid var(--ok-border);
+  color: var(--ok-fg);
+  font-size: var(--fs-11);
+  font-weight: 600;
+}
+
+.capprove-no {
+  padding: var(--sp-0) var(--sp-2);
+  border-radius: var(--radius-sm);
+  background: var(--err-soft);
+  border: 1px solid var(--err-border);
+  color: var(--err-fg);
+  font-size: var(--fs-11);
+  font-weight: 600;
+}
+
+/* Dedicated Bot vs Shared Bot Visual Compare Banner */
+.mode-visual {
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr);
+  gap: var(--sp-2);
+  padding: var(--sp-2);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-1);
+  background: var(--bg-0);
+}
+
+.slack-mini-nav {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-0);
+  padding: var(--sp-2);
+  border-radius: var(--radius-xs);
+  background: var(--bg-1);
+  border: 1px solid var(--line-1);
+  font-size: var(--fs-11);
+}
+
+.slack-mini-section {
+  font-size: var(--fs-10);
+  color: var(--fg-4);
+  font-weight: 600;
+  margin-top: var(--sp-0);
+}
+
+.slack-mini-item {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  padding: var(--sp-0) var(--sp-1);
+  border-radius: var(--radius-xs);
+  color: var(--fg-2);
+}
+
+.slack-mini-item.is-hi {
+  background: var(--selection-bg);
+  color: var(--fg-1);
+  font-weight: 600;
+}
+
+/* ── Row Lists & Inline Forms ── */
+.conn-row-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.conn-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-1);
+  background: var(--bg-1);
+  font-size: var(--fs-12);
+}
+
+.conn-row.is-warn {
+  border-color: var(--warn-border);
+}
+
+.conn-row-main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-0);
+  min-width: 0;
+}
+
+.conn-row-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+}
+
+.conn-row-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  flex-wrap: wrap;
+}
+
+.conn-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-3);
+  border-radius: var(--radius-sm);
+  border: 1px dashed var(--line-2);
+  background: var(--bg-1);
+}
+
+.conn-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--sp-2);
+}
+
+.conn-field,
+.conn-panel .field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  font-size: var(--fs-12);
+  min-width: 0;
+}
+
+.conn-field label,
+.conn-panel .field label {
+  color: var(--fg-2);
+  font-weight: 500;
+}
+
+.conn-field small,
+.conn-panel .field small {
+  color: var(--fg-3);
+  font-size: var(--fs-11);
+}
+
+.conn-step-list,
+.conn-panel .step-list {
+  margin: 0;
+  padding-left: var(--sp-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+}
+
+@media (max-width: 1080px) {
+  .policy-split,
+  .flow-compare,
+  .mode-visual {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 900px) {
+  .conn-strip,
+  .conn-form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

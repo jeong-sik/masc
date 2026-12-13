@@ -1,0 +1,513 @@
+// @vitest-environment happy-dom
+import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { authSession, resetAuthStateForTests, resourceCache } from '../../core'
+import { html } from '../../lib/html'
+import { ROUTE, settingsConnectorsPath } from '../../routes/paths'
+import {
+  currentRoute,
+  evaluateRouteAccess,
+  navigate,
+  resetRouterForTests,
+  resolveRoute,
+} from '../../routes/router'
+import { buildPaletteCommands } from '../../shell/command-palette'
+import { resetShellStateForTests } from '../../shell/shell-state'
+import { makePlayerSession, makeSignedInSession, makeSignedOutSession } from '../../test-support/auth-session'
+import {
+  fetchConnectorAuditApi,
+  formatTriggerPolicy,
+  isKnownTriggerPolicy,
+  parseTriggerPolicy,
+  triggerPolicyLabelKo,
+  useConnectorNameDirectory,
+} from './connectors-shared'
+import { SettingsWorkspace } from './index'
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  })
+}
+
+const SAMPLE_CONNECTORS = [
+  {
+    connector_id: 'slack',
+    display_name: 'Slack',
+    channel: 'slack',
+    status: 'connected',
+    connected: true,
+    error: '',
+    binding_store_read_ok: true,
+    configured_bindings: [{ channel_id: 'C045OPS99', keeper_name: 'luna' }],
+    workspace_id: 'T0123ABC',
+    configured_direct_messages: [],
+    gateway_state: 'connected',
+    bot_token_present: true,
+    app_token_present: true,
+    trigger_policy: 'mention_or_thread',
+    last_ready_at: '2026-12-13T10:00:00Z',
+    slack_apps: {
+      apps: [
+        {
+          kind: 'keeper',
+          keeper_name: 'sangsu',
+          phase: 'open',
+          connected: true,
+          gateway_state: 'connected',
+          bot_user_id: 'U0987SANGSU',
+          workspace_id: 'T0123ABC',
+          error: null,
+          remaining_channels: [],
+          remaining_direct_messages: [],
+        },
+        {
+          kind: 'keeper',
+          keeper_name: 'luna',
+          phase: 'rows_remain',
+          connected: false,
+          gateway_state: 'disconnected',
+          bot_user_id: null,
+          workspace_id: 'T0123ABC',
+          error: null,
+          remaining_channels: ['C045OPS99'],
+          remaining_direct_messages: [],
+        },
+      ],
+      stray_files: [],
+      folder_error: null,
+    },
+  },
+  {
+    connector_id: 'discord',
+    display_name: 'Discord',
+    channel: 'discord',
+    status: 'connected',
+    connected: true,
+    error: '',
+    binding_store_read_ok: true,
+    configured_bindings: [],
+    configured_targets: [
+      {
+        target_kind: 'channel',
+        target_id: '1001',
+        keeper_name: 'sangsu',
+        trigger: null,
+        unmentioned: 'passive',
+      },
+      {
+        target_kind: 'server',
+        target_id: '2001',
+        keeper_name: 'sol',
+        trigger: 'mention_only',
+        unmentioned: 'wake',
+      },
+    ],
+    gateway_state: 'connected',
+    bot_token_present: true,
+    trigger_policy: 'mention_or_thread',
+    last_ready_at: '2026-12-13T10:00:00Z',
+    bot_user_name: 'masc-bot',
+    guild_count: 2,
+    directory_state: 'complete',
+    directory_authentication_failed: [],
+    directory_permission_denied: [],
+    directory_errors: [],
+  },
+  {
+    connector_id: 'telegram',
+    display_name: 'Telegram',
+    channel: 'telegram',
+    status: 'offline',
+    connected: false,
+    error: '',
+    binding_store_read_ok: true,
+    configured_bindings: [],
+  },
+  {
+    connector_id: 'imessage',
+    display_name: 'iMessage',
+    channel: 'imessage',
+    status: 'offline',
+    connected: false,
+    error: '',
+    binding_store_read_ok: true,
+    configured_bindings: [],
+  },
+]
+
+describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
+  let originalFetch: typeof globalThis.fetch
+
+  beforeEach(() => {
+    originalFetch = globalThis.fetch
+    resetAuthStateForTests()
+    resetRouterForTests('/lanes')
+    resetShellStateForTests()
+    resourceCache.clearAll()
+  })
+
+  afterEach(() => {
+    cleanup()
+    resourceCache.clearAll()
+    globalThis.fetch = originalFetch
+    vi.restoreAllMocks()
+  })
+
+  it('resolves /settings/connectors and /connectors for members while keeping /settings and /settings/storage admin-only', () => {
+    expect(settingsConnectorsPath()).toBe('/settings/connectors')
+    expect(settingsConnectorsPath({ connector: 'slack', keeper: 'sangsu' })).toBe(
+      '/settings/connectors?connector=slack&keeper=sangsu',
+    )
+    expect(settingsConnectorsPath({ connector: '  ', keeper: '' })).toBe('/settings/connectors')
+
+    expect(resolveRoute('/settings/connectors')).toMatchObject({
+      path: ROUTE.settingsConnectors,
+      workspace: 'settings',
+      subroute: 'connectors',
+      access: 'member',
+      supportsTimeWindow: false,
+      defaultProvenance: 'SYNCED',
+    })
+    expect(resolveRoute('#/connectors?connector=discord&keeper=sangsu')).toMatchObject({
+      path: ROUTE.settingsConnectors,
+      workspace: 'settings',
+      subroute: 'connectors',
+      query: { connector: 'discord', keeper: 'sangsu' },
+      access: 'member',
+    })
+    expect(resolveRoute('/settings').access).toBe('admin')
+    expect(resolveRoute('/settings/storage').access).toBe('admin')
+
+    const worker = makeSignedInSession({ role: 'worker' })
+    const admin = makeSignedInSession({ role: 'admin' })
+    const player = makePlayerSession()
+    const signedOut = makeSignedOutSession({ google: true, github: false, local_operator: false })
+
+    expect(evaluateRouteAccess(resolveRoute('/settings/connectors').access, worker)).toEqual({ allowed: true })
+    expect(evaluateRouteAccess(resolveRoute('/connectors').access, worker)).toEqual({ allowed: true })
+    expect(evaluateRouteAccess(resolveRoute('/settings').access, worker)).toEqual({ allowed: false, reason: 'admin_only' })
+    expect(evaluateRouteAccess(resolveRoute('/settings/storage').access, worker)).toEqual({ allowed: false, reason: 'admin_only' })
+    expect(evaluateRouteAccess(resolveRoute('/settings/connectors').access, admin)).toEqual({ allowed: true })
+    expect(evaluateRouteAccess(resolveRoute('/settings/connectors').access, player)).toEqual({ allowed: false, reason: 'role_restricted' })
+    expect(evaluateRouteAccess(resolveRoute('/settings/connectors').access, signedOut)).toEqual({ allowed: false, reason: 'auth_required' })
+
+    const workerPalette = buildPaletteCommands(worker)
+    expect(workerPalette.find((cmd) => cmd.id === 'route:settings-connectors')?.locked).toBe(false)
+    expect(workerPalette.find((cmd) => cmd.id === 'route:settings')?.locked).toBe(true)
+    expect(workerPalette.find((cmd) => cmd.id === 'route:shared-storage')?.locked).toBe(true)
+    expect(buildPaletteCommands(player).find((cmd) => cmd.id === 'route:settings-connectors')?.locked).toBe(true)
+  })
+
+  it('parses, validates, formats, and labels trigger policies without inventing wire values', () => {
+    expect(isKnownTriggerPolicy('mention_or_thread')).toBe(true)
+    expect(isKnownTriggerPolicy('mention_only')).toBe(true)
+    expect(isKnownTriggerPolicy('all')).toBe(true)
+    expect(isKnownTriggerPolicy('user_only:U0123ABC')).toBe(true)
+    expect(isKnownTriggerPolicy('user_only:')).toBe(false)
+    expect(isKnownTriggerPolicy('user_only:   ')).toBe(false)
+    expect(isKnownTriggerPolicy('custom_policy')).toBe(false)
+    expect(isKnownTriggerPolicy('')).toBe(false)
+    expect(isKnownTriggerPolicy(null)).toBe(false)
+    expect(isKnownTriggerPolicy(undefined)).toBe(false)
+
+    expect(parseTriggerPolicy('mention_or_thread')).toEqual({ mode: 'mention_or_thread', userId: '' })
+    expect(parseTriggerPolicy('mention_only')).toEqual({ mode: 'mention_only', userId: '' })
+    expect(parseTriggerPolicy('all')).toEqual({ mode: 'all', userId: '' })
+    expect(parseTriggerPolicy('user_only: U0123ABC ')).toEqual({ mode: 'user_only', userId: 'U0123ABC' })
+    expect(parseTriggerPolicy('unknown_policy')).toEqual({ mode: 'mention_or_thread', userId: '' })
+
+    expect(formatTriggerPolicy('mention_or_thread', '')).toBe('mention_or_thread')
+    expect(formatTriggerPolicy('mention_only', '')).toBe('mention_only')
+    expect(formatTriggerPolicy('all', '')).toBe('all')
+    expect(formatTriggerPolicy('user_only', ' U0123ABC ')).toBe('user_only:U0123ABC')
+    expect(formatTriggerPolicy('user_only', '   ')).toBeNull()
+
+    expect(triggerPolicyLabelKo('mention_or_thread')).toBe('@멘션 + 스레드')
+    expect(triggerPolicyLabelKo('mention_only')).toBe('@멘션만')
+    expect(triggerPolicyLabelKo('all')).toBe('모든 글')
+    expect(triggerPolicyLabelKo('user_only:U0123ABC')).toBe('지정 관리자만 (U0123ABC)')
+    expect(triggerPolicyLabelKo('custom_policy')).toBe('custom_policy')
+    expect(triggerPolicyLabelKo(null)).toBe('미설정')
+  })
+
+  it('renders read-only Connectors view for non-admin members with zero config/schema fetches and only connectorsTab in nav', async () => {
+    const requestedUrls: string[] = []
+    authSession.value = makeSignedInSession({ role: 'worker' })
+    resetRouterForTests('/settings/connectors')
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      requestedUrls.push(url)
+      if (url === '/api/v1/gate/connectors') {
+        return jsonResponse({ connectors: SAMPLE_CONNECTORS })
+      }
+      return jsonResponse({ error: 'unexpected' }, 500)
+    }) as typeof fetch
+
+    const view = render(
+      html`<${SettingsWorkspace} subroute="connectors" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+    )
+
+    expect(view.getByRole('heading', { level: 1 }).textContent).toBe('메신저 커넥터')
+    expect(view.getByTestId('connectors-readonly-notice').textContent).toContain(
+      '현재 읽기 전용 모드입니다. 연결 추가·변경은 관리자만 할 수 있습니다.',
+    )
+
+    await waitFor(() => {
+      expect(view.getByTestId('connector-detail-slack')).toBeTruthy()
+    })
+
+    // Zero speculative 403 schema or admin-only fetches
+    expect(requestedUrls).toEqual(['/api/v1/gate/connectors'])
+    expect(requestedUrls.some((u) => u.includes('/api/v1/config/schema'))).toBe(false)
+
+    // Left navigation shows ONLY 메신저 커넥터 (no Storage or admin schema categories)
+    const nav = within(view.getByRole('navigation', { name: '설정 카테고리' }))
+    expect(nav.getByRole('link', { name: '메신저 커넥터' }).getAttribute('aria-current')).toBe('page')
+    expect(nav.queryByText('Storage · 공유 폴더')).toBeNull()
+    expect(nav.queryAllByRole('button')).toHaveLength(0)
+
+    // Flow compare links OAuth card to #/keepers
+    const flow = within(view.getByTestId('connectors-flow-compare'))
+    expect(flow.getByRole('link', { name: '이동 →' }).getAttribute('href')).toBe(`#${ROUTE.keepers}`)
+  })
+
+  it('renders admin view with connectorsTab above storageTab, switches all 4 messenger tabs, and syncs URL query', async () => {
+    const requestedUrls: string[] = []
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    resetRouterForTests('/settings/connectors?keeper=sangsu')
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      requestedUrls.push(url)
+      if (url === '/api/v1/gate/connectors') {
+        return jsonResponse({ connectors: SAMPLE_CONNECTORS })
+      }
+      if (url === '/api/v1/gate/keepers') {
+        return jsonResponse({ keepers: [{ name: 'sangsu' }, { name: 'luna' }, { name: 'sol' }] })
+      }
+      return jsonResponse({ error: 'unexpected' }, 404)
+    }) as typeof fetch
+
+    const onNavigate = vi.fn((path: string) => {
+      navigate(path)
+    })
+    const view = render(
+      html`<${SettingsWorkspace} subroute="connectors" onNavigate=${onNavigate} onInspect=${vi.fn()} />`,
+    )
+
+    await waitFor(() => {
+      expect(view.getByTestId('connector-detail-slack')).toBeTruthy()
+    })
+    expect(view.queryByTestId('connectors-readonly-notice')).toBeNull()
+    expect(requestedUrls.some((u) => u.includes('/api/v1/config/schema'))).toBe(false)
+    expect(requestedUrls).toContain('/api/v1/gate/connectors')
+    expect(requestedUrls).toContain('/api/v1/gate/keepers')
+
+    // SettingsCategoryNav puts 메신저 커넥터 right above Storage · 공유 폴더
+    const navLinks = Array.from(
+      view.getByRole('navigation', { name: '설정 카테고리' }).querySelectorAll('.set-nav-desktop a'),
+    )
+    expect(navLinks.map((a) => a.textContent?.trim())).toEqual(['메신저 커넥터', 'Storage · 공유 폴더'])
+
+    // 4-messenger tab strip shows live metadata
+    const tablist = within(view.getByRole('tablist', { name: '메신저 선택' }))
+    const slackTab = tablist.getByRole('tab', { name: /Slack/ })
+    const discordTab = tablist.getByRole('tab', { name: /Discord/ })
+    const telegramTab = tablist.getByRole('tab', { name: /Telegram/ })
+    const imessageTab = tablist.getByRole('tab', { name: /iMessage/ })
+
+    expect(slackTab.getAttribute('aria-selected')).toBe('true')
+    expect(slackTab.textContent).toContain('전용 봇 2 · 공용 연결 1')
+    expect(discordTab.textContent).toContain('서버 2곳 · 연결 2개')
+    expect(telegramTab.textContent).toContain('봇 토큰 미설정')
+    expect(imessageTab.textContent).toContain('macOS 전용 · 꺼짐')
+
+    // Switch to Discord -> updates active panel & preserves keeper query
+    fireEvent.click(discordTab)
+    expect(discordTab.getAttribute('aria-selected')).toBe('true')
+    expect(view.getByTestId('connector-detail-discord')).toBeTruthy()
+    expect(onNavigate).toHaveBeenCalledWith('/settings/connectors?connector=discord&keeper=sangsu')
+
+    // Switch to Telegram & iMessage
+    fireEvent.click(telegramTab)
+    expect(telegramTab.getAttribute('aria-selected')).toBe('true')
+    expect(view.getByTestId('connector-detail-telegram')).toBeTruthy()
+    expect(onNavigate).toHaveBeenCalledWith('/settings/connectors?connector=telegram&keeper=sangsu')
+
+    fireEvent.click(imessageTab)
+    expect(imessageTab.getAttribute('aria-selected')).toBe('true')
+    expect(view.getByTestId('connector-detail-imessage')).toBeTruthy()
+    expect(onNavigate).toHaveBeenCalledWith('/settings/connectors?connector=imessage&keeper=sangsu')
+
+    // Manual refresh triggers fresh connectors fetch
+    const beforeRefresh = requestedUrls.filter((u) => u === '/api/v1/gate/connectors').length
+    fireEvent.click(view.getByRole('button', { name: '새로고침' }))
+    await waitFor(() => {
+      expect(requestedUrls.filter((u) => u === '/api/v1/gate/connectors').length).toBe(beforeRefresh + 1)
+    })
+  })
+
+  it('supports /connectors slash command and moves focus to the connectors heading', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    resetRouterForTests(ROUTE.settings)
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.startsWith('/api/v1/config/schema')) {
+        return jsonResponse({
+          schema_version: 1,
+          instance_id: 'inst-1',
+          generated_at_unix: 1_700_000_000,
+          data: { target: 'runtime', file_exists: true, file_sha256: 'abc', categories: [] },
+        })
+      }
+      if (url === '/api/v1/gate/connectors') {
+        return jsonResponse({ connectors: SAMPLE_CONNECTORS })
+      }
+      if (url === '/api/v1/gate/keepers') {
+        return jsonResponse({ keepers: [] })
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+
+    function RoutedSettings() {
+      return html`<${SettingsWorkspace} subroute=${currentRoute.value.subroute} onNavigate=${navigate} onInspect=${vi.fn()} />`
+    }
+    const view = render(html`<${RoutedSettings} />`)
+    const search = await view.findByRole('combobox', { name: '설정 키 검색' })
+    search.focus()
+    fireEvent.input(search, { target: { value: '/connectors' } })
+    fireEvent.keyDown(search, { key: 'Enter' })
+
+    await waitFor(() => {
+      expect(currentRoute.value.path).toBe(ROUTE.settingsConnectors)
+      expect(view.getByTestId('settings-connectors-panel')).toBeTruthy()
+    })
+    expect(document.activeElement).toBe(view.getByRole('heading', { level: 1 }))
+  })
+
+  it('decodes connector audit logs safely and paginates directory names with strict lexical ordering', async () => {
+    authSession.value = makeSignedInSession({ role: 'worker' })
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://localhost')
+      if (url.pathname === '/api/v1/gate/connector/status') {
+        return jsonResponse({
+          channel: 'discord',
+          recent_audit: [
+            {
+              timestamp: '2026-12-13T10:01:00Z',
+              action: 'bind',
+              guild_id: '',
+              channel_id: '1001',
+              keeper_name: 'sangsu',
+              actor_id: 'admin',
+              actor_name: 'admin',
+              previous_keeper: '',
+            },
+            {
+              timestamp: '2026-12-13T10:02:00Z',
+              action: 'unbind',
+              guild_id: '2001',
+              channel_id: '',
+              keeper_name: 'sol',
+              actor_id: 'admin',
+              actor_name: 'admin',
+              previous_keeper: 'sol',
+            },
+            {
+              timestamp: '2026-12-13T10:03:00Z',
+              action: 'bind',
+              team_id: 'T0123ABC',
+              channel_id: '',
+              keeper_name: 'luna',
+              actor_id: 'op-1',
+              actor_name: '',
+              previous_keeper: '',
+            },
+          ],
+        })
+      }
+      if (url.pathname === '/api/v1/gate/connector/names') {
+        const after = url.searchParams.get('after_id')
+        if (after === null) {
+          return jsonResponse({
+            connector_id: 'discord',
+            kind: 'channel',
+            after_id: null,
+            next_after_id: '1001',
+            has_more: true,
+            mappings: [{ id: '1001', name: 'dev-masc' }],
+          })
+        }
+        return jsonResponse({
+          connector_id: 'discord',
+          kind: 'channel',
+          after_id: after,
+          next_after_id: null,
+          has_more: false,
+          mappings: [{ id: '1002', name: 'general' }],
+        })
+      }
+      return jsonResponse({}, 404)
+    }) as typeof fetch
+
+    const audit = await fetchConnectorAuditApi('discord', new AbortController().signal, 10)
+    expect(audit.ok).toBe(true)
+    if (audit.ok) {
+      expect(audit.value).toEqual([
+        {
+          timestamp: '2026-12-13T10:01:00Z',
+          action: 'bind',
+          targetId: '1001',
+          keeperName: 'sangsu',
+          actorName: 'admin',
+          previousKeeper: '',
+        },
+        {
+          timestamp: '2026-12-13T10:02:00Z',
+          action: 'unbind',
+          targetId: '2001',
+          keeperName: 'sol',
+          actorName: 'admin',
+          previousKeeper: 'sol',
+        },
+        {
+          timestamp: '2026-12-13T10:03:00Z',
+          action: 'bind',
+          targetId: 'T0123ABC',
+          keeperName: 'luna',
+          actorName: 'op-1',
+          previousKeeper: '',
+        },
+      ])
+    }
+
+    function DirectoryHarness() {
+      const dir = useConnectorNameDirectory('discord', 'channel', true)
+      return html`
+        <div>
+          <span data-testid="dir-status">${dir.status}</span>
+          <span data-testid="dir-names">${dir.mappings.map((m) => `${m.id}:${m.name}`).join(',')}</span>
+          ${dir.hasMore && html`<button type="button" onClick=${dir.loadMore}>more</button>`}
+          <button type="button" onClick=${dir.reload}>reload</button>
+        </div>
+      `
+    }
+
+    const dirView = render(html`<${DirectoryHarness} />`)
+    await waitFor(() => {
+      expect(dirView.getByTestId('dir-status').textContent).toBe('ready')
+      expect(dirView.getByTestId('dir-names').textContent).toBe('1001:dev-masc')
+    })
+
+    fireEvent.click(dirView.getByRole('button', { name: 'more' }))
+    await waitFor(() => {
+      expect(dirView.getByTestId('dir-names').textContent).toBe('1001:dev-masc,1002:general')
+    })
+    expect(dirView.queryByRole('button', { name: 'more' })).toBeNull()
+  })
+})

@@ -1,5 +1,6 @@
 """Exercise script review via the installed radio tools and their signed outbox."""
 
+import asyncio
 import json
 from pathlib import Path
 import sys
@@ -172,7 +173,7 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.store.open_panel_asks(channel="main"))
         self.assertFalse(any(s["kind"] == SignalKind.PANEL_ASK for s in self.store.due_signals(self.now)))
 
-    async def test_stale_live_question_releases_only_its_own_guest_and_track(self):
+    async def queue_live_question(self):
         self.cfg.write_text(MULTI_CHANNEL_TOML.split("  [[channels.shows]]", 1)[0])
         self.cfg_live.reload_strict()
         await self.call("host-a", "radio_speak", text="다음 코너입니다.", consent=True)
@@ -181,6 +182,57 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         sid = question["voice_segment"]["id"]
         tid = question["track_segment"]["id"]
         ask = question["panel_ask"]["ask_id"]
+        return sid, tid, ask
+
+    async def test_resume_waiting_for_the_clock_does_not_air_an_expired_question(self):
+        sid, tid, ask = await self.queue_live_question()
+        await self.call(None, "radio_control", command="pause")
+        self.now += self.store.AUDIO_RETENTION_SECONDS
+        async with self.air._tick_lock:
+            resuming = asyncio.create_task(self.call(None, "radio_control", command="resume"))
+            await asyncio.sleep(0)
+            self.assertFalse(resuming.done())
+            self.now += 1
+        await resuming
+        self.assertEqual(self.store.get_panel_ask(ask)["state"], "withdrawn")
+        for part in (sid, tid):
+            self.assertEqual(self.store.get_segment(part)["status"], "cancelled")
+            self.assertIsNone(self.store.get_segment(part)["started_at"])
+
+    async def test_retiring_another_channel_can_cross_the_playout_deadline(self):
+        sid, _, ask = await self.queue_live_question()
+        self.now += self.store.AUDIO_RETENTION_SECONDS
+
+        async def pending_audio():
+            try:
+                await asyncio.Event().wait()
+            finally:
+                self.now += 1
+
+        self.air._buffer("removed").pending = asyncio.create_task(pending_audio())
+        await asyncio.sleep(0)
+        fresh = await self.call("host-a", "radio_speak", channel="main", text="새 소식입니다.", consent=True)
+        self.assertEqual(self.store.get_segment(fresh["voice_segment"]["id"])["status"], "playing")
+        self.assertIsNone(self.store.get_segment(sid)["started_at"])
+        self.assertEqual(self.store.get_panel_ask(ask)["state"], "withdrawn")
+
+    async def test_boot_withdraws_a_legacy_unplayed_question_before_it_can_time_out(self):
+        sid, tid, ask = await self.queue_live_question()
+        await self.call(None, "radio_control", command="pause")
+        self.now += self.store.AUDIO_RETENTION_SECONDS + 1
+        # The older booth retired the sound but left its invitation open.
+        self.store.db.execute("UPDATE segments SET status='cancelled' WHERE id IN (?,?)", (sid, tid))
+        self.assertEqual(self.store.get_panel_ask(ask)["state"], "open")
+        self.open_worker()
+        self.air.reconcile_on_boot()
+        await self.call(None, "radio_control", command="resume")
+        invitation = self.store.get_panel_ask(ask)
+        self.assertEqual((invitation["state"], invitation["decline_reason"]), ("withdrawn", "queue_expired"))
+        self.assertFalse(any(json.loads(s["payload_json"]).get("panel_missed", {}).get("ask_id") == ask
+                             for s in self.store.due_signals(self.now)))
+
+    async def test_stale_live_question_releases_only_its_own_guest_and_track(self):
+        sid, tid, ask = await self.queue_live_question()
         # A pre-upgrade booth may have inserted the song slightly later.
         self.store.db.execute("UPDATE segments SET created_at=created_at+2 WHERE id=?", (tid,))
         sent, pending, other = [

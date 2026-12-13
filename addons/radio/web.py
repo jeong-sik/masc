@@ -519,23 +519,34 @@ def build_app(
                 continue
             show, s_ts, e_ts = ch.current_show(now, tz)
             eff_host, _, _, _ = air.effective_host(ch, now, tz)
+            has_schedule = bool(ch.shows)
+            on_schedule = (show is not None) if has_schedule else True
             cur = store.current_segment(ch.id) if is_live else None
             stage = hub.stage.active_cue(ch.id, now=now) if (is_live and cur is None and hub is not None) else None
+            ch_state = (
+                "live" if (is_live and (cur is not None or stage is not None))
+                else ("off_schedule" if (is_live and has_schedule and not on_schedule)
+                      else ("waiting" if is_live else "off"))
+            )
             channels_out.append({
                 "id": ch.id,
                 "name": ch.name,
                 "frequency": ch.frequency,
                 "description": ch.description,
                 "dynamic": ch.dynamic,
-                "show_title": show.title if show else ch.name,
+                "schedule_mode": ch.schedule_mode(),
+                "on_schedule": on_schedule,
+                "show_title": show.title if show else (stage["title"] if stage else None),
+                "show_hours": (
+                    f"{show.start_hour:02d}:00-{show.end_hour:02d}:00" if show else None
+                ),
+                "next_show": None if show else ch.next_show(now, tz, st.credits),
                 "credit": (
                     (show.credit or st.participant_credit(eff_host))
                     if (show and eff_host == show.host)
-                    else st.participant_credit(eff_host)
+                    else (st.participant_credit(eff_host) if (show or (on_schedule and eff_host)) else None)
                 ),
-                "state": "live" if (is_live and (cur is not None or stage is not None)) else (
-                    "waiting" if is_live else "off"
-                ),
+                "state": ch_state,
                 "playing_kind": cur["kind"] if (is_live and cur) else (stage["mode"] if stage else None),
                 "playing_title": cur["title"] if (is_live and cur) else (stage["title"] if stage else None),
             })
@@ -568,7 +579,7 @@ def build_app(
         if hub is not None:
             stage = _public_stage_cue(cid)
             payload["stage"] = stage
-            if stage is not None and payload.get("state") == "waiting":
+            if stage is not None and payload.get("state") in ("waiting", "off_schedule"):
                 payload["state"] = "live"
         return web.json_response(payload)
 

@@ -127,7 +127,7 @@ class VoiceSynthesizer:
         self._voices_map: dict[str, str] = {}
 
     def _master_audio_bytes(self, raw: bytes, suffix: str) -> bytes:
-        """Apply brief lead-in (0.35s) and tail (0.55s) silence padding via FFmpeg when available."""
+        """Apply lead-in (1.0s) and tail (0.9s) silence padding via FFmpeg when available."""
         if not self.ffmpeg or len(raw) < 64:
             return raw
         self.audio_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -139,7 +139,7 @@ class VoiceSynthesizer:
                 enc = subprocess.run(
                     [
                         self.ffmpeg, "-y", "-v", "error", "-nostdin", "-i", str(src),
-                        "-af", "adelay=350:all=1,apad=pad_dur=0.55",
+                        "-af", "adelay=1000:all=1,apad=pad_dur=0.9",
                         "-ar", "44100", "-codec:a", "libmp3lame", "-b:a", "128k", str(out),
                     ],
                     capture_output=True, timeout=20, check=False,

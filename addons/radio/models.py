@@ -504,6 +504,13 @@ class ChannelConfig:
     dynamic: bool = False
     shows: tuple[ShowSlot, ...] = ()
 
+    def schedule_mode(self) -> str:
+        if self.shows:
+            return "scheduled"
+        if self.default_host:
+            return "continuous"
+        return "on_demand"
+
     def current_show(self, now: float, tz: ZoneInfo) -> tuple[ShowSlot | None, int, int]:
         if not math.isfinite(now):
             raise ValueError("Invalid clock timestamp")
@@ -515,6 +522,14 @@ class ChannelConfig:
                 return show, st_ts, en_ts
         st_ts, en_ts = _day_window(now, tz, hour, hour + 1)
         return None, st_ts, en_ts
+
+    def next_show(self, now: float, tz: ZoneInfo, credits: dict[str, str]) -> dict | None:
+        if not self.shows:
+            return None
+        for row in self.day_schedule(now, tz, credits, for_keeper=False):
+            if row["start"] > now:
+                return row
+        return None
 
     def active_host(self, now: float, tz: ZoneInfo) -> str | None:
         if not self.enabled:

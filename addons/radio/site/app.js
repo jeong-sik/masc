@@ -27,6 +27,7 @@
   let playlistItems = [];
   let playlistNextBefore = null;
   let discoverTimer = null;
+  let handoverTimer = null;
 
   const $ = (id) => document.getElementById(id);
 
@@ -121,6 +122,10 @@
     }
     onAirAbort = null;
     stationAbort = null;
+    if (handoverTimer) {
+      window.clearTimeout(handoverTimer);
+      handoverTimer = null;
+    }
     activeAbort = new AbortController();
     syncUrlChannel(chId);
     lastOnAir = null;
@@ -133,6 +138,17 @@
     refreshAll();
   }
 
+  function formatSlotHours(show) {
+    if (!show || typeof show.start_hour !== "number" || typeof show.end_hour !== "number") return "";
+    return `${String(show.start_hour).padStart(2, "0")}:00-${String(show.end_hour).padStart(2, "0")}:00`;
+  }
+
+  function channelScheduleLabel(mode, onSchedule) {
+    if (mode === "scheduled") return onSchedule === false ? "Scheduled · Off Hours" : "Scheduled";
+    if (mode === "on_demand") return "On-Demand";
+    return "Continuous";
+  }
+
   function renderChannels(channels, selectedId) {
     const bar = $("channels");
     if (!bar) return;
@@ -140,7 +156,9 @@
     for (const ch of channels || []) {
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = "ch-btn" + (ch.id === selectedId ? " is-active" : "");
+      btn.className = "ch-btn"
+        + (ch.id === selectedId ? " is-active" : "")
+        + (ch.state === "off_schedule" ? " is-off-schedule" : "");
       btn.setAttribute("aria-pressed", ch.id === selectedId ? "true" : "false");
 
       const dot = document.createElement("span");
@@ -159,29 +177,50 @@
       name.textContent = ch.name;
       const sub = document.createElement("span");
       sub.className = "ch-sub";
-      sub.textContent = ch.show_title || ch.credit || "";
+      if (ch.show_title) {
+        sub.textContent = ch.show_hours ? `${ch.show_hours} · ${ch.show_title}` : ch.show_title;
+      } else if (ch.state === "off_schedule" && ch.next_show) {
+        const nextHh = formatSlotHours(ch.next_show);
+        sub.textContent = `Next ${nextHh} · ${ch.next_show.title}`;
+      } else if (ch.state === "off_schedule") {
+        sub.textContent = "Off schedule";
+      } else if (ch.schedule_mode === "on_demand") {
+        sub.textContent = "On-demand · Standby";
+      } else {
+        sub.textContent = ch.credit || "Continuous";
+      }
       info.appendChild(name);
       info.appendChild(sub);
       btn.appendChild(info);
+
+      const badge = document.createElement("span");
+      const badgeClass = ch.state === "live" ? " live" : (ch.state === "waiting" ? " waiting" : "");
+      badge.className = "ch-state-pill" + badgeClass;
+      badge.textContent = ch.state === "live"
+        ? "ON AIR"
+        : (ch.state === "off_schedule" ? "OFF HRS" : (ch.state === "waiting" ? "STANDBY" : "OFF"));
+      btn.appendChild(badge);
 
       btn.addEventListener("click", () => switchChannel(ch.id));
       bar.appendChild(btn);
     }
   }
 
-  function renderSchedule(schedule) {
+  function renderSchedule(schedule, scheduleMode) {
     const box = $("shows");
     if (!box) return;
-    const key = JSON.stringify((schedule || []).map((s) => [
+    const key = JSON.stringify([scheduleMode || "", (schedule || []).map((s) => [
       s.start, s.end, s.start_hour, s.end_hour, s.title, s.credit, s.concept, s.topic, s.sound,
-    ]));
+    ])]);
     if (key === lastShowsKey) return;
     lastShowsKey = key;
     box.textContent = "";
     if (!schedule || !schedule.length) {
       const empty = document.createElement("p");
       empty.className = "muted";
-      empty.textContent = "Continuous broadcast";
+      empty.textContent = scheduleMode === "on_demand"
+        ? "On-demand channel (no fixed schedule)"
+        : "Continuous broadcast";
       box.appendChild(empty);
       return;
     }
@@ -381,14 +420,36 @@
     const stateEl = $("live-state");
     pill.classList.toggle("is-live", data.state === "live");
     pill.classList.toggle("is-waiting", data.state === "waiting");
-    stateEl.textContent = data.state === "live" ? "ON AIR" : (data.state === "waiting" ? "STANDBY" : "OFF AIR");
+    pill.classList.toggle("is-off-schedule", data.state === "off_schedule");
+    stateEl.textContent = data.state === "live"
+      ? "ON AIR"
+      : (data.state === "off_schedule"
+        ? "OFF SCHEDULE"
+        : (data.state === "waiting" ? "STANDBY" : "OFF AIR"));
 
-    $("channel-freq").textContent = `${data.channel.frequency} · ${data.channel.name}`;
-    $("show-title").textContent = (data.show && data.show.title) || data.channel.name;
+    const modeLabel = channelScheduleLabel(data.channel.schedule_mode, data.channel.on_schedule);
+    $("channel-freq").textContent = `${data.channel.frequency} · ${data.channel.name} · ${modeLabel}`;
+    if (data.show && data.show.title) {
+      $("show-title").textContent = data.show.title;
+    } else if (data.stage && data.stage.title) {
+      $("show-title").textContent = data.stage.title;
+    } else if (data.state === "off_schedule") {
+      $("show-title").textContent = `${data.channel.name} (Off Schedule)`;
+    } else {
+      $("show-title").textContent = data.channel.name;
+    }
     const metaParts = [];
+    const slotHh = formatSlotHours(data.show);
+    if (slotHh) metaParts.push(slotHh);
     if (data.show && data.show.credit) metaParts.push(data.show.credit);
     if (data.show && data.show.concept) metaParts.push(data.show.concept);
-    $("show-meta").textContent = metaParts.join(" — ");
+    if (!metaParts.length && data.state === "off_schedule" && data.next_show) {
+      const nextHh = formatSlotHours(data.next_show);
+      metaParts.push(`Next broadcast: ${nextHh ? nextHh + " " : ""}${data.next_show.title}`);
+    } else if (!metaParts.length && data.channel.description) {
+      metaParts.push(data.channel.description);
+    }
+    $("show-meta").textContent = metaParts.join(" · ");
     currentSlotStart = (data.show && typeof data.show.start === "number") ? data.show.start : null;
 
     const r = data.reactions || {};
@@ -472,11 +533,20 @@
         extLink.hidden = true;
       }
     } else {
-      $("np-kind").textContent = data.state === "off" ? "OFF AIR" : "STANDBY";
+      $("np-kind").textContent = data.state === "off"
+        ? "OFF AIR"
+        : (data.state === "off_schedule" ? "OFF SCHEDULE" : "STANDBY");
       $("np-speaker").textContent = "";
-      $("np-title").textContent = data.state === "off"
-        ? "Broadcast paused"
-        : "Waiting for host or next track";
+      if (data.state === "off") {
+        $("np-title").textContent = "Broadcast paused";
+      } else if (data.state === "off_schedule") {
+        const nextHh = formatSlotHours(data.next_show);
+        $("np-title").textContent = data.next_show
+          ? `Off schedule — Next: ${nextHh ? nextHh + " " : ""}${data.next_show.title}`
+          : "No broadcast scheduled at this hour";
+      } else {
+        $("np-title").textContent = "Waiting for host or next track";
+      }
       npText.hidden = true;
       delete extLink.dataset.video;
       extLink.hidden = true;
@@ -504,6 +574,24 @@
 
     renderStage(data);
     updateProgress();
+    if (handoverTimer) {
+      window.clearTimeout(handoverTimer);
+      handoverTimer = null;
+    }
+    const remSec = (data.state === "live" && data.playing && typeof data.playing.remaining === "number")
+      ? data.playing.remaining
+      : null;
+    const waitingForHandover = (remSec !== null && remSec <= 3.5)
+      || (data.state === "live" && !data.playing && Array.isArray(data.up_next) && data.up_next.length > 0);
+    if (waitingForHandover) {
+      const waitMs = (remSec !== null && remSec > 0)
+        ? Math.max(120, Math.ceil(remSec * 1000) + 180)
+        : 220;
+      handoverTimer = window.setTimeout(() => {
+        handoverTimer = null;
+        refreshOnAir();
+      }, waitMs);
+    }
     if (window.RadioPlayer) {
       window.RadioPlayer.sync(data, 0, forceResync ? { force: true } : undefined);
     }
@@ -546,7 +634,12 @@
         syncUrlChannel(data.selected_channel);
       }
       renderChannels(data.channels, data.selected_channel);
-      renderSchedule(data.schedule);
+      const selectedObj = (data.channels || []).find((c) => c.id === data.selected_channel);
+      const schedHead = $("schedule-heading");
+      if (schedHead) {
+        schedHead.textContent = selectedObj ? `Schedule · ${selectedObj.name}` : "Channel Schedule";
+      }
+      renderSchedule(data.schedule, selectedObj ? selectedObj.schedule_mode : "");
     } catch (err) {
       if (mySeq !== channelSeq || myStationSeq !== stationSeq) return;
       if (err && err.name === "AbortError") return;
@@ -589,7 +682,7 @@
         const pill = $("live-pill");
         const stateEl = $("live-state");
         if (pill) {
-          pill.classList.remove("is-live", "is-waiting");
+          pill.classList.remove("is-live", "is-waiting", "is-off-schedule");
         }
         if (stateEl) stateEl.textContent = "RECONNECTING";
       }
@@ -820,6 +913,9 @@
   });
 
   activeAbort = new AbortController();
+  if (window.RadioPlayer && typeof window.RadioPlayer.setOnTrackEnded === "function") {
+    window.RadioPlayer.setOnTrackEnded(() => refreshOnAir());
+  }
   refreshAll();
   window.setInterval(refreshOnAir, 3000);
   window.setInterval(() => {

@@ -1397,7 +1397,7 @@ async def air_loop(air: AirEngine):
             raise
         except Exception as exc:
             LOG.warning("Air tick error (%s): %s", type(exc).__name__, exc)
-        await asyncio.sleep(0.5)
+        await asyncio.sleep(0.2)
 
 
 async def signal_loop(store: RadioStore, workspace: Path | None, port: int | None, installation: str):

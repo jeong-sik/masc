@@ -344,6 +344,47 @@ let test_open_during_turn_preparation () =
       check int "one writer across preparation, reads and close" 1 (Atomic.get boots)))
 ;;
 
+(* Stop in the real prompt callback, before any provider or close hint.
+   [statuses] cannot create a writer. *)
+let test_fleet_prompt_already_has_a_writer () =
+  let open Masc in
+  with_workspace (fun config ->
+    Eio.Switch.run (fun sw ->
+      let name = "keeper-fleet" in
+      let meta =
+        match Masc_test_deps.meta_of_json_fixture (`Assoc [ "name", `String name ]) with
+        | Ok meta -> meta
+        | Error detail -> fail detail
+      in
+      let base_path = config.base_path in
+      let (_ : Keeper_registry_types.registry_entry) = Registry.register_offline ~base_path name meta in
+      let writers =
+        Host.start ~sw ~ask:Masc_test_deps.never_asks ~ask_room:Masc_test_deps.never_makes_room
+          ~start_turn_log:(store_start config) ~config
+      in
+      let exception Saw_prompt of string list in
+      let snapshot = Skill_catalog_snapshot.config_unreadable ~detail:"no skill publication" in
+      match
+        Keeper_agent_run.run_turn ~keeper_turn_id:1
+          ~approval_admission:Keeper_approval_origin.Unavailable ~config ~meta ~base_dir:base_path
+          ~publication_recovery:
+            { Keeper_publication_recovery_availability.provider =
+                Keeper_publication_recovery_availability.non_runtime_provider
+            ; keeper_name = name }
+          ~profile_defaults:Keeper_types_profile_defaults.empty_keeper_profile_defaults
+          ~turn_ctx_cell:(Keeper_tool_call_log.create_turn_ctx_cell ()) ~max_context:4096
+          ~build_turn_prompt:(fun ~base_system_prompt:_ ~messages:_ ->
+            raise (Saw_prompt (List.map fst (Writers.statuses writers))))
+          ~user_message:"continue" ~input_speaker:(Keeper_input_speaker.Person Keeper_input_speaker.Owner)
+          ~woken_by:[] ~turn_kind:Turn_record.Direct ~skill_snapshot:snapshot
+          ~tool_authority:(Keeper_turn_tool_authority.capture ~config ~keeper_name:name ~snapshot)
+          ~runtime_id:"unconfigured-test-runtime" ()
+      with
+      | exception Saw_prompt names -> check (list string) "writer before prompt" [ name ] names
+      | { result = Error error; _ } -> fail (Agent_core.Error.to_string error)
+      | { result = Ok _; _ } -> fail "turn returned without preparing a prompt"))
+;;
+
 module Source = Masc.Keeper_memory_source_current
 
 let with_writer_pair ?(pool = false) body =
@@ -1511,6 +1552,8 @@ let () =
         ; test_case "a Keeper without a turn log" `Quick test_a_keeper_without_a_turn_log
         ; test_case "open a store during turn preparation without waiting" `Quick
             test_open_during_turn_preparation
+        ; test_case "a fleet turn requests its writer before building the prompt" `Quick
+            test_fleet_prompt_already_has_a_writer
         ; test_case "a closed turn is told to the writer" `Quick
             test_a_closed_turn_is_told_to_the_writer
         ] )

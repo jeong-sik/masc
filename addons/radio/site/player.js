@@ -2044,14 +2044,18 @@
     }
   }
 
+  // A fulfilled play() can still be waiting for the next frame.
+  function meterActive(media, playing) {
+    return playing && media && !media.paused && !media.ended && media.readyState >= media.HAVE_FUTURE_DATA;
+  }
+
   function drawMeter() {
     if (!canvas) return;
     const ctx2d = canvas.getContext("2d");
     if (!ctx2d) return;
 
     let rms = null;
-    const direct = directAudioPlaying && directAudio && !directAudio.paused && !directAudio.ended
-      && directAudio.readyState >= 2;
+    const direct = meterActive(directAudio, directAudioPlaying);
     const measured = tuned && audioCtx && audioCtx.state === "running"
       && (voiceSource || (direct && directAudioConnected)) && analyser && voiceData;
     if (measured) {
@@ -2067,8 +2071,7 @@
       youtube: ytPlaying && "YouTube", spotify: spPlaying && "Spotify",
       apple_music: mkPlaying && "Apple Music", soundcloud: scPlaying && "SoundCloud",
     })[activeSource] || (direct && !directAudioConnected ? "Audio" : null)
-      || (vaultPlaying && vaultVideo && !vaultVideo.paused && !vaultVideo.ended
-        && vaultVideo.readyState >= 2 && !vaultVideo.muted && !outputSilent() ? "Video" : null);
+      || (meterActive(vaultVideo, vaultPlaying) && !vaultVideo.muted && !outputSilent() ? "Video" : null);
     const modeText = !tuned ? "VU OFF" : measured ? "VU LIVE"
       : source || (voiceSource || direct ? "Audio" : "VU IDLE");
     const db = rms > 0 ? 20 * Math.log10(rms) : -Infinity;

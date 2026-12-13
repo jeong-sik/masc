@@ -11,7 +11,7 @@ const flush = () => new Promise(resolve => setImmediate(resolve));
 
 function media() {
   return {
-    readyState: 1, duration: 180, currentTime: 0, plays: [],
+    HAVE_FUTURE_DATA: 3, readyState: 1, duration: 180, currentTime: 0, plays: [],
     play() { this.plays.push(this.currentTime); return Promise.resolve(); },
     pause() {}, load() { this.currentTime = 0; }, removeAttribute() {},
     addEventListener(event, fn) { this[event] = fn; },
@@ -2089,6 +2089,27 @@ test("the fallback meter reports only a playing, audible standalone video", asyn
     radio.refreshStalledMeter();
     assert.equal(elements["vu-mode"].textContent, state === "playing" ? "Video" : "VU IDLE", state);
     assert.equal(elements["vu-db"].textContent, state === "playing" ? "EXTERNAL" : "—", state);
+  }
+});
+
+test("the meter clears on buffer starvation and recovers without replaying the item", async t => {
+  for (const kind of ["audio", "video"]) {
+    const { radio, video, audio, elements, advance } = receiver({}, { visibility: "visible" });
+    t.after(() => radio.stop());
+    const media = kind === "audio" ? audio : video;
+    media.readyState = 4;
+    radio.sync(kind === "audio" ? { state: "live", playing: song(30) }
+      : { state: "live", playing: null, stage: stage(3) });
+    await flush();
+    const active = kind === "audio" ? "VU LIVE" : "Video";
+    for (const [state, expected] of [[4, active], [2, "VU IDLE"], [3, active]]) {
+      media.readyState = state;
+      advance(1.1);
+      radio.refreshStalledMeter();
+      assert.equal(elements["vu-mode"].textContent, expected, kind + " " + state);
+      if (state === 2) assert.equal(elements["vu-db"].textContent, "—");
+    }
+    assert.equal(media.plays.length, 1);
   }
 });
 

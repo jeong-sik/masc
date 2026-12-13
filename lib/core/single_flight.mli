@@ -10,8 +10,9 @@
 
     If a caller already running inside a pool worker
     ({!Executor_pool_ref.in_worker_context}) encounters an unclaimed [Queued]
-    flight, it steals and runs that flight inline so a worker never deadlocks
-    waiting on a job queued behind itself.
+    flight — either immediately or once an active [Reading] flight settles and
+    promotes its trailing waiter to [Queued] — it steals and runs that flight
+    inline so a worker never deadlocks waiting on a job queued behind itself.
 
     Outside Eio ({!Eio_guard.Non_eio}), callers run [compute] directly without
     creating or awaiting Eio promises. *)
@@ -32,7 +33,10 @@ val run
 
     When the caller owns a new flight on a non-worker Eio fiber, [submit]
     schedules the flight's thunk onto the target pool (and may apply an outer
-    cooperative gate before submitting). Cancellation of the owner releases an
-    unclaimed flight so joined waiters retry instead of failing on another
-    caller's cancellation. Exceptions raised by [compute] while not cancelled
-    propagate with their original backtrace to the runner and joined waiters. *)
+    cooperative gate before submitting). [submit] must be synchronous: it must
+    not return before the scheduled thunk finishes or is cancelled, because
+    [run] abandons an unclaimed flight as soon as [submit] returns.
+    Cancellation of the owner releases an unclaimed flight so joined waiters
+    retry instead of failing on another caller's cancellation. Exceptions
+    raised by [compute] while not cancelled propagate with their original
+    backtrace to the runner and joined waiters. *)

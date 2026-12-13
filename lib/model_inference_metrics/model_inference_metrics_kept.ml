@@ -462,22 +462,13 @@ let refresh_shared_now ?(name = __FUNCTION__) ?fallback ~base_path ~window_minut
 ;;
 
 let refresh_shared ?(name = __FUNCTION__) ?fallback ~base_path ~window_minutes ~now () =
-  let res =
-    Single_flight.run shared_flights
-      ~key:(base_path, window_minutes)
-      ~submit:(submit_for_base_path ~name base_path)
-      (fun () -> run_refresh_once ~base_path ~window_minutes ~fallback ~now)
-  in
-  if Float.equal res.observed_at now
-  then res
-  else
-    (* Coalesced with a concurrent flight that sampled a different timestamp;
-       the shared cursors are now warm, so evaluate at the exact requested
-       [now] without duplicating a cold scan. *)
-    with_base_path_gate base_path (fun () ->
-      Pool_work.submit
-        (Pool_work.cpu ~name (fun () ->
-           run_refresh_once ~base_path ~window_minutes ~fallback ~now)))
+  (* Explicit-timestamp refreshes stay separate from live-clock [shared_flights]
+     so historical or mock timestamps never leak to live callers and never
+     trigger a redundant fallback scan after coalescing on a different [now]. *)
+  with_base_path_gate base_path (fun () ->
+    Pool_work.submit
+      (Pool_work.cpu ~name (fun () ->
+         run_refresh_once ~base_path ~window_minutes ~fallback ~now)))
 ;;
 
 module For_testing = struct

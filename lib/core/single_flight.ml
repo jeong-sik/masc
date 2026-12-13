@@ -73,6 +73,11 @@ let run_inline_claimed t key flight compute =
 
 let rec run_eio t ~key ~submit compute =
   let in_worker = Executor_pool_ref.in_worker_context () in
+  let settle_outcome = function
+    | Observed value -> value
+    | Failed (exn, bt) -> Printexc.raise_with_backtrace exn bt
+    | Released -> run_eio t ~key ~submit compute
+  in
   let action =
     Stdlib.Mutex.protect t.lock (fun () ->
       match Hashtbl.find_opt t.slots key with
@@ -93,7 +98,8 @@ let rec run_eio t ~key ~submit compute =
           Hashtbl.replace t.slots key (Reading (queued, None));
           `Run_inline queued)
         else `Join queued
-      | Some (Reading (_, Some next)) -> `Join next
+      | Some (Reading (current, Some next)) ->
+        if in_worker then `Join_trailing (current, next) else `Join next
       | Some (Reading (current, None)) ->
         let next = new_flight Unclaimed in
         Hashtbl.replace t.slots key (Reading (current, Some next));
@@ -101,11 +107,35 @@ let rec run_eio t ~key ~submit compute =
   in
   match action with
   | `Run_inline flight -> run_inline_claimed t key flight compute
-  | `Join flight ->
-    (match Eio.Promise.await flight.outcome with
-     | Observed value -> value
-     | Failed (exn, bt) -> Printexc.raise_with_backtrace exn bt
-     | Released -> run_eio t ~key ~submit compute)
+  | `Join flight -> settle_outcome (Eio.Promise.await flight.outcome)
+  | `Join_trailing (current, next) ->
+    (* Wait until either [next] already settles (e.g. abandoned by its owner)
+       or [current] finishes and promotes [next] to [Queued next]. If [current]
+       settles first, attempt to steal [Queued next] inline so a pool worker
+       never deadlocks waiting on a trailing job submitted back to its pool. *)
+    (match
+       Eio.Fiber.first
+         (fun () -> `Next (Eio.Promise.await next.outcome))
+         (fun () ->
+            ignore (Eio.Promise.await current.outcome);
+            `Current_done)
+     with
+     | `Next outcome -> settle_outcome outcome
+     | `Current_done ->
+       Eio.Fiber.check ();
+       let stolen =
+         Stdlib.Mutex.protect t.lock (fun () ->
+           match Hashtbl.find_opt t.slots key with
+           | Some (Queued queued)
+             when queued == next
+                  && Atomic.compare_and_set next.claim Unclaimed Claimed_by_stealer ->
+             Hashtbl.replace t.slots key (Reading (next, None));
+             true
+           | Some (Queued _ | Reading _) | None -> false)
+       in
+       if stolen
+       then run_inline_claimed t key next compute
+       else settle_outcome (Eio.Promise.await next.outcome))
   | `Own (flight, previous) ->
     let abandon () =
       if Atomic.compare_and_set flight.claim Unclaimed Abandoned
@@ -134,11 +164,6 @@ let rec run_eio t ~key ~submit compute =
             Printexc.raise_with_backtrace exn bt)
           else finish t key flight (Failed (exn, bt)))
     in
-    let settle_outcome = function
-      | Observed value -> value
-      | Failed (exn, bt) -> Printexc.raise_with_backtrace exn bt
-      | Released -> run_eio t ~key ~submit compute
-    in
     (match
        Option.iter (fun prev -> ignore (Eio.Promise.await prev)) previous;
        Eio.Fiber.check ();
@@ -153,7 +178,11 @@ let rec run_eio t ~key ~submit compute =
               if is_unclaimed flight then submit run_owner_job;
               abandon ();
               Eio.Promise.await flight.outcome)
-           (fun () -> Eio.Promise.await flight.outcome)
+           (fun () ->
+              let outcome = Eio.Promise.await flight.outcome in
+              match Atomic.get flight.claim with
+              | Claimed_by_owner -> Eio.Fiber.await_cancel ()
+              | Unclaimed | Claimed_by_stealer | Abandoned -> outcome)
      with
      | outcome -> settle_outcome outcome
      | exception exn ->

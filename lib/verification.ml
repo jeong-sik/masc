@@ -520,6 +520,11 @@ let list_projected listing base_path =
         match try_cached_dir_snapshot listing dir with
         | Some result -> result
         | None ->
+          (* NDT-OK: wall-clock timestamp captured before [readdir] and compared
+             solely against POSIX directory mtime/ctime for same-tick settle
+             validation so a slow scan starting inside an unsettled tick cannot
+             appear settled when it finishes. *)
+          let scan_started_at = Unix.gettimeofday () in
           let gen_before = Atomic.get write_generation in
           let sig_before = stat_dir_signature dir in
           (match
@@ -535,14 +540,11 @@ let list_projected listing base_path =
                 when (not has_io_error)
                      && Atomic.get write_generation = gen_before
                      && same_dir_signature before after ->
-                (* NDT-OK: wall-clock timestamp compared solely against POSIX
-                   directory mtime/ctime for same-tick settle validation. *)
-                let scanned_at = Unix.gettimeofday () in
                 store_dir_snapshot listing dir
                   { dir_version
                   ; dir_ctime
                   ; write_generation = gen_before
-                  ; scanned_at
+                  ; scanned_at = scan_started_at
                   ; scan
                   }
               | Some _, Some _ | Some _, None | None, Some _ | None, None ->

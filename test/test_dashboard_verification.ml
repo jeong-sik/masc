@@ -1437,14 +1437,12 @@ let test_summary_and_all_requests_coalesce_cache_and_invalidate_on_writes () =
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   Fun.protect ~finally:Fs_compat.clear_fs @@ fun () ->
   with_temp_base_path (fun base_path ->
-    let req1 =
-      create_pending_request ~base_path ~task_id:"task-coal-1" ~worker:"w"
-        ~criteria:[ "c1" ] ~evidence:[]
-    in
-    let _req2 =
-      create_pending_request ~base_path ~task_id:"task-coal-2" ~worker:"w"
-        ~criteria:[ "c2" ] ~evidence:[]
-    in
+    ignore
+      (create_pending_request ~base_path ~task_id:"task-coal-1" ~worker:"w"
+         ~criteria:[ "c1" ] ~evidence:[]);
+    ignore
+      (create_pending_request ~base_path ~task_id:"task-coal-2" ~worker:"w"
+         ~criteria:[ "c2" ] ~evidence:[]);
     let dir = Filename.concat base_path ".masc/verifications" in
     Fs_compat.save_file (Filename.concat dir "vrf-superseded.json") superseded_criteria_record;
     (* Part 1: Concurrent cold Verification_summary + All_requests coalesce on a
@@ -1571,70 +1569,117 @@ let test_summary_and_all_requests_coalesce_cache_and_invalidate_on_writes () =
                  Alcotest.(check int) "queued summary count" 1 s.S.total;
                  Alcotest.(check int) "queued page count" 1 p.P.total)))));
     (* Part 3: Settled directory snapshot skips redundant walks, while review
-       verdicts, create_request, and delete_request reflect immediately. *)
-    let settled_scans = Atomic.make 0 in
-    V.For_testing.with_dir_settle_s (-60.0) (fun () ->
-      V.For_testing.with_scan_hook
-        (fun ~base_path:path ->
-           if String.equal path base_path then Atomic.incr settled_scans)
-        (fun () ->
-           ignore (read_summary ~base_path);
-           let after_warm = Atomic.get settled_scans in
-           Alcotest.(check int) "initial refresh ran one walk" 1 after_warm;
-           for _ = 1 to 5 do
-             let s = read_summary ~base_path in
-             Alcotest.(check int) "cached summary total" 2 s.S.total;
-             Alcotest.(check int) "cached summary unreadable" 1 (List.length s.S.unreadable);
-             match P.read_page ~base_path ~view:P.All_requests () with
-             | Ok p ->
-               Alcotest.(check int) "cached page total" 2 p.P.total;
-               Alcotest.(check int) "cached page unreadable" 1 (List.length p.P.unreadable)
-             | Error detail -> Alcotest.fail detail
-           done;
-           Alcotest.(check int)
-             "settled directory snapshot performs zero redundant walks"
-             after_warm (Atomic.get settled_scans);
-           let registry = Masc.Verification_run_registry.global () in
-           Masc.Verification_run_registry.register_running registry
-             ~verification_id:req1.V.id ~task_id:req1.V.task_id
-             ~producer:req1.V.worker
-             ~authority_kind:Masc.Verification_run_registry.System_llm_agent_kind
-             ~authority_actor:"verifier_exact" ~started_at:1.0;
-           Masc.Verification_run_registry.mark_completed registry
-             ~verification_id:req1.V.id
-             ~outcome:(Masc.Verification_run_registry.Approved { reason = "fresh verdict" })
-             ~tools:[] ~elapsed_s:0.5 ();
-           let page_with_verdict =
-             match P.read_page ~base_path ~view:P.All_requests () with
-             | Ok p -> p
-             | Error detail -> Alcotest.fail detail
-           in
-           let req1_obs =
-             List.find
-               (fun (o : P.observed) -> String.equal o.P.request.P.request_id req1.V.id)
-               page_with_verdict.P.requests
-           in
-           Alcotest.(check string) "fresh verdict reflects without stale cache"
-             "approved" (P.review_state_to_string req1_obs.P.review.P.state);
-           Alcotest.(check int) "verdict join needed zero extra directory walks"
-             after_warm (Atomic.get settled_scans);
-           let req3 =
-             create_pending_request ~base_path ~task_id:"task-coal-3" ~worker:"w"
-               ~criteria:[ "c3" ] ~evidence:[]
-           in
-           Alcotest.(check int) "create_request invalidates snapshot immediately"
-             3 (read_summary ~base_path).S.total;
-           (match P.read_page ~base_path ~view:P.All_requests () with
-            | Ok p -> Alcotest.(check int) "All_requests sees created request immediately" 3 p.P.total
-            | Error detail -> Alcotest.fail detail);
-           (match V.delete_request base_path req3.V.id with
-            | Ok () -> ()
-            | Error detail -> Alcotest.fail detail);
-           Alcotest.(check int) "delete_request invalidates snapshot immediately"
-             2 (read_summary ~base_path).S.total;
-           match P.read_page ~base_path ~view:P.All_requests () with
-           | Ok p -> Alcotest.(check int) "All_requests sees deleted request immediately" 2 p.P.total
-           | Error detail -> Alcotest.fail detail)))
+       verdicts, create_request, and delete_request reflect immediately.
+       Isolated in its own workspace so it does not depend on Part 2 bumping
+       [write_generation]. *)
+    with_temp_base_path (fun settled_base ->
+      let req1 =
+        create_pending_request ~base_path:settled_base ~task_id:"task-settled-1"
+          ~worker:"w" ~criteria:[ "c1" ] ~evidence:[]
+      in
+      ignore
+        (create_pending_request ~base_path:settled_base ~task_id:"task-settled-2"
+           ~worker:"w" ~criteria:[ "c2" ] ~evidence:[]);
+      let settled_dir = Filename.concat settled_base ".masc/verifications" in
+      Fs_compat.save_file
+        (Filename.concat settled_dir "vrf-superseded.json")
+        superseded_criteria_record;
+      let settled_scans = Atomic.make 0 in
+      V.For_testing.with_dir_settle_s (-60.0) (fun () ->
+        V.For_testing.with_scan_hook
+          (fun ~base_path:path ->
+             if String.equal path settled_base then Atomic.incr settled_scans)
+          (fun () ->
+             ignore (read_summary ~base_path:settled_base);
+             let after_warm = Atomic.get settled_scans in
+             Alcotest.(check int) "initial refresh ran one walk" 1 after_warm;
+             for _ = 1 to 5 do
+               let s = read_summary ~base_path:settled_base in
+               Alcotest.(check int) "cached summary total" 2 s.S.total;
+               Alcotest.(check int) "cached summary unreadable" 1 (List.length s.S.unreadable);
+               match P.read_page ~base_path:settled_base ~view:P.All_requests () with
+               | Ok p ->
+                 Alcotest.(check int) "cached page total" 2 p.P.total;
+                 Alcotest.(check int) "cached page unreadable" 1 (List.length p.P.unreadable)
+               | Error detail -> Alcotest.fail detail
+             done;
+             Alcotest.(check int)
+               "settled directory snapshot performs zero redundant walks"
+               after_warm (Atomic.get settled_scans);
+             let registry = Masc.Verification_run_registry.global () in
+             Masc.Verification_run_registry.register_running registry
+               ~verification_id:req1.V.id ~task_id:req1.V.task_id
+               ~producer:req1.V.worker
+               ~authority_kind:Masc.Verification_run_registry.System_llm_agent_kind
+               ~authority_actor:"verifier_exact" ~started_at:1.0;
+             Masc.Verification_run_registry.mark_completed registry
+               ~verification_id:req1.V.id
+               ~outcome:(Masc.Verification_run_registry.Approved { reason = "fresh verdict" })
+               ~tools:[] ~elapsed_s:0.5 ();
+             let page_with_verdict =
+               match P.read_page ~base_path:settled_base ~view:P.All_requests () with
+               | Ok p -> p
+               | Error detail -> Alcotest.fail detail
+             in
+             let req1_obs =
+               List.find
+                 (fun (o : P.observed) -> String.equal o.P.request.P.request_id req1.V.id)
+                 page_with_verdict.P.requests
+             in
+             Alcotest.(check string) "fresh verdict reflects without stale cache"
+               "approved" (P.review_state_to_string req1_obs.P.review.P.state);
+             Alcotest.(check int) "verdict join needed zero extra directory walks"
+               after_warm (Atomic.get settled_scans);
+             let req3 =
+               create_pending_request ~base_path:settled_base ~task_id:"task-settled-3"
+                 ~worker:"w" ~criteria:[ "c3" ] ~evidence:[]
+             in
+             Alcotest.(check int) "create_request invalidates snapshot immediately"
+               3 (read_summary ~base_path:settled_base).S.total;
+             (match P.read_page ~base_path:settled_base ~view:P.All_requests () with
+              | Ok p -> Alcotest.(check int) "All_requests sees created request immediately" 3 p.P.total
+              | Error detail -> Alcotest.fail detail);
+             (match V.delete_request settled_base req3.V.id with
+              | Ok () -> ()
+              | Error detail -> Alcotest.fail detail);
+             Alcotest.(check int) "delete_request invalidates snapshot immediately"
+               2 (read_summary ~base_path:settled_base).S.total;
+             match P.read_page ~base_path:settled_base ~view:P.All_requests () with
+             | Ok p -> Alcotest.(check int) "All_requests sees deleted request immediately" 2 p.P.total
+             | Error detail -> Alcotest.fail detail)));
+    (* Part 4: A slow scan that starts inside the settle window must NOT be
+       marked settled just because wall time crossed [dir_settle_s] before the
+       scan finished. *)
+    with_temp_base_path (fun slow_base ->
+      ignore
+        (create_pending_request ~base_path:slow_base ~task_id:"task-slow-1"
+           ~worker:"w" ~criteria:[ "s" ] ~evidence:[]);
+      let slow_dir = Filename.concat slow_base ".masc/verifications" in
+      let stats = Unix.stat slow_dir in
+      let initial_age =
+        Float.max 0.0
+          (Unix.gettimeofday () -. Float.min stats.Unix.st_mtime stats.Unix.st_ctime)
+      in
+      let settle_s = initial_age +. 0.25 in
+      let slow_scans = Atomic.make 0 in
+      let slept_once = Atomic.make false in
+      V.For_testing.with_dir_settle_s settle_s (fun () ->
+        V.For_testing.with_scan_hook
+          (fun ~base_path:path ->
+             if String.equal path slow_base then (
+               Atomic.incr slow_scans;
+               if Atomic.compare_and_set slept_once false true then
+                 Eio.Time.sleep (Eio.Stdenv.clock env) 0.35))
+          (fun () ->
+             ignore (read_summary ~base_path:slow_base);
+             ignore (read_summary ~base_path:slow_base);
+             Alcotest.(check int)
+               "slow scan started before settle_s is not falsely cached as settled"
+               2 (Atomic.get slow_scans);
+             ignore (read_summary ~base_path:slow_base);
+             Alcotest.(check int)
+               "second scan started after settle_s caches cleanly"
+               2 (Atomic.get slow_scans)))))
 
 let () =
   Alcotest.run "dashboard_verification" [

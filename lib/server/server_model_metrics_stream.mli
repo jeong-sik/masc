@@ -100,6 +100,13 @@ val observe_cost_24h_usd :
     transient store error neither wipes the last cached cost nor extends its
     staleness TTL. *)
 
+val observe_cost_24h_usd_now :
+  ?name:string -> base_path:string -> unit -> float * cost_24h_observation
+(** Live-clock counterpart to {!observe_cost_24h_usd}. Coalesces outside the
+    executor pool with concurrent live 24h model-metrics and runtime-metrics
+    readers and returns [(observed_at, observation)] sampled when the shared
+    scan starts. *)
+
 val read_cost_24h_usd :
   base_path:string -> now:float -> float option
 (** Refresh or read the 24h provider total cost in USD for [base_path] using

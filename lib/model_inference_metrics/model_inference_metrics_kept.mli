@@ -67,9 +67,10 @@ val refresh_shared :
   now:float ->
   unit ->
   shared_reading
-(** Refresh [(base_path, window_minutes)] through the shared LRU using
-    two-stage single-flight coalescing before pool submission and per-workspace
-    serialization across windows, answering at the supplied [now]. *)
+(** Refresh [(base_path, window_minutes)] through the shared LRU at the exact
+    supplied [now], serialized per workspace across windows without sharing
+    live-clock single-flight entries (so historical or mock timestamps never
+    leak to live readers). *)
 
 val refresh_shared_now :
   ?name:string ->
@@ -78,9 +79,10 @@ val refresh_shared_now :
   window_minutes:int ->
   unit ->
   shared_reading
-(** Live-clock counterpart to {!refresh_shared}. Samples {!Time_compat.now}
-    when the single-flight owner starts so concurrent live callers share one
-    scan and one [observed_at]. *)
+(** Live-clock counterpart to {!refresh_shared}. Uses two-stage single-flight
+    coalescing before pool submission plus per-workspace serialization across
+    windows, sampling {!Time_compat.now} when the flight runner starts so
+    concurrent live callers share one scan and one [observed_at]. *)
 
 module For_testing : sig
   val reset_shared : unit -> unit

@@ -272,15 +272,8 @@ let peek_cached_cost_24h_usd ~base_path ~now =
   | Some _ | None -> None
 ;;
 
-let observe_cost_24h_usd ~base_path ~now =
+let finish_cost_24h_observation ~base_path ~cache_was_absent shared =
   let request = { window_minutes = cost_24h_window_minutes; bucket_minutes = 0 } in
-  let cache_was_absent =
-    Option.is_none (peek_cached_cost_24h_usd ~base_path ~now)
-  in
-  let shared =
-    Model_inference_metrics_kept.refresh_shared
-      ~name:__FUNCTION__ ~base_path ~window_minutes:cost_24h_window_minutes ~now ()
-  in
   let observed_at = shared.Model_inference_metrics_kept.observed_at in
   let cost_usd, result =
     snapshot_of_reading ~request ~now:observed_at
@@ -294,7 +287,30 @@ let observe_cost_24h_usd ~base_path ~now =
   in
   if not read_failed
   then store_cached_cost_24h ~base_path ~now:observed_at cost_usd;
-  { cost_usd; read_failed; next_change_at; cache_was_absent }
+  observed_at, { cost_usd; read_failed; next_change_at; cache_was_absent }
+;;
+
+let observe_cost_24h_usd ~base_path ~now =
+  let cache_was_absent =
+    Option.is_none (peek_cached_cost_24h_usd ~base_path ~now)
+  in
+  let shared =
+    Model_inference_metrics_kept.refresh_shared
+      ~name:__FUNCTION__ ~base_path ~window_minutes:cost_24h_window_minutes ~now ()
+  in
+  snd (finish_cost_24h_observation ~base_path ~cache_was_absent shared)
+;;
+
+let observe_cost_24h_usd_now ?(name = __FUNCTION__) ~base_path () =
+  let cache_was_absent =
+    Option.is_none
+      (peek_cached_cost_24h_usd ~base_path ~now:(Time_compat.now ()))
+  in
+  let shared =
+    Model_inference_metrics_kept.refresh_shared_now
+      ~name ~base_path ~window_minutes:cost_24h_window_minutes ()
+  in
+  finish_cost_24h_observation ~base_path ~cache_was_absent shared
 ;;
 
 let read_cost_24h_usd ~base_path ~now =

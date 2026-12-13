@@ -470,12 +470,142 @@ let test_owner_cancellation_releases_metrics_flight_for_waiter env () =
       Eio.Fiber.yield ();
       Eio.Switch.fail owner_sw Exit;
       release_blocker ();
-      let _owner_status = Eio.Promise.await_exn owner_done in
+      let owner_status = Eio.Promise.await_exn owner_done in
+      Alcotest.(check bool) "owner observed cancellation" true (owner_status = `Cancelled);
       match Eio.Promise.await_exn waiter_p with
       | Ok agg ->
         Alcotest.(check int) "waiter recovers cleanly after owner cancellation" 1
           agg.Model_inference_metrics.total_entries
       | Error detail -> Alcotest.fail detail))
+;;
+
+let test_worker_joining_trailing_flight_does_not_deadlock_single_worker_pool env () =
+  let flights : (string, int) Single_flight.t = Single_flight.create () in
+  let f1_started, signal_f1_started = Eio.Promise.create () in
+  let f1_release, signal_f1_release = Eio.Promise.create () in
+  let worker_entered, signal_worker_entered = Eio.Promise.create () in
+  let runs = Atomic.make 0 in
+  Eio.Switch.run (fun sw ->
+    let bg_pool = Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env) in
+    let read_pool = Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env) in
+    Domain_pool_ref.clear_for_tests ();
+    Domain_pool_ref.set bg_pool;
+    Domain_pool_ref.set_read read_pool;
+    Fun.protect ~finally:Domain_pool_ref.clear_for_tests (fun () ->
+      Executor_pool_ref.For_testing.with_pool (Domain_pool.executor_pool bg_pool) (fun () ->
+        Executor_pool_ref.For_testing.with_read_pool (Domain_pool.executor_pool read_pool) (fun () ->
+          let submit body = Pool_work.submit (Pool_work.cpu ~name:"test_sf" body) in
+          let compute () =
+            let n = Atomic.fetch_and_add runs 1 + 1 in
+            if n = 1 then (
+              Eio.Promise.resolve signal_f1_started ();
+              Eio.Promise.await f1_release);
+            n
+          in
+          let f1_p =
+            Eio.Fiber.fork_promise ~sw (fun () ->
+              Pool_lane.with_read (fun () ->
+                Single_flight.run flights ~key:"shared-24h" ~submit compute))
+          in
+          Eio.Promise.await f1_started;
+          let trailing_owner_p =
+            Eio.Fiber.fork_promise ~sw (fun () ->
+              Single_flight.run flights ~key:"shared-24h" ~submit compute)
+          in
+          Eio.Fiber.yield ();
+          let bg_worker_p =
+            Eio.Fiber.fork_promise ~sw (fun () ->
+              Pool_work.submit (Pool_work.cpu ~name:"bg_worker" (fun () ->
+                Eio.Promise.resolve signal_worker_entered ();
+                Single_flight.run flights ~key:"shared-24h" ~submit compute)))
+          in
+          Eio.Promise.await worker_entered;
+          Eio.Time.sleep (Eio.Stdenv.clock env) 0.02;
+          Eio.Promise.resolve signal_f1_release ();
+          match
+            Eio.Time.with_timeout (Eio.Stdenv.clock env) 5.0 (fun () ->
+              let r1 = Eio.Promise.await_exn f1_p in
+              let r2 = Eio.Promise.await_exn trailing_owner_p in
+              let r3 = Eio.Promise.await_exn bg_worker_p in
+              Ok (r1, r2, r3))
+          with
+          | Error `Timeout ->
+            Alcotest.fail
+              "worker joining Reading(current, Some next) deadlocked single-worker pool"
+          | Ok (r1, r2, r3) ->
+            Alcotest.(check int) "first flight result" 1 r1;
+            Alcotest.(check int) "trailing owner shares stolen second flight" 2 r2;
+            Alcotest.(check int) "worker stealer runs second flight inline" 2 r3;
+            Alcotest.(check int) "exactly two flights ran" 2 (Atomic.get runs)))))
+;;
+
+let test_live_and_explicit_now_metrics_flights_are_isolated_and_cost_warmer_coalesces env () =
+  with_workspace (fun config ->
+    Kept.For_testing.reset_shared ();
+    let base_path = config.Masc.Workspace.base_path in
+    let live_now = Unix.gettimeofday () in
+    append config (row ~id:"live-1" ~at:(live_now -. 10.0));
+    (* Part 1: Queued explicit historical [refresh_shared ~now] stays isolated
+       from live [refresh_shared_now] so historical timestamps never leak to
+       live callers. *)
+    let historical_now = 1_000.0 in
+    with_read_pool env ~domain_count:1 (fun sw read_pool ->
+      let release_blocker = occupy_pool_worker sw read_pool in
+      let hist_p =
+        Eio.Fiber.fork_promise ~sw (fun () ->
+          Pool_lane.with_read (fun () ->
+            Kept.refresh_shared ~base_path ~window_minutes:60
+              ~now:historical_now ()))
+      in
+      Eio.Fiber.yield ();
+      let live_p =
+        Eio.Fiber.fork_promise ~sw (fun () ->
+          Pool_lane.with_read (fun () ->
+            Kept.refresh_shared_now ~base_path ~window_minutes:60 ()))
+      in
+      Eio.Fiber.yield ();
+      release_blocker ();
+      let hist_res = Eio.Promise.await_exn hist_p in
+      let live_res = Eio.Promise.await_exn live_p in
+      Alcotest.(check (float 0.001))
+        "explicit refresh returns exact requested timestamp"
+        historical_now hist_res.Kept.observed_at;
+      Alcotest.(check bool)
+        "live refresh never inherits historical timestamp"
+        true (live_res.Kept.observed_at >= live_now -. 5.0));
+    (* Part 2: Live [observe_cost_24h_usd_now] coalesces with queued
+       [Runtime_metrics_history.read_now] into one 24h scan. *)
+    Kept.For_testing.reset_shared ();
+    let scans = Atomic.make 0 in
+    with_read_pool env ~domain_count:1 (fun sw read_pool ->
+      let release_blocker = occupy_pool_worker sw read_pool in
+      Kept.For_testing.with_refresh_hook
+        (fun ~base_path:path ~window_minutes ->
+           if String.equal path base_path && window_minutes = 1440
+           then Atomic.incr scans)
+        (fun () ->
+           let rt_p =
+             Eio.Fiber.fork_promise ~sw (fun () ->
+               Pool_lane.with_read (fun () ->
+                 Masc.Runtime_metrics_history.read_now ~base_path))
+           in
+           let cost_p =
+             Eio.Fiber.fork_promise ~sw (fun () ->
+               Pool_lane.with_read (fun () ->
+                 Stream.observe_cost_24h_usd_now ~base_path ()))
+           in
+           Eio.Fiber.yield ();
+           release_blocker ();
+           let rt_json = Eio.Promise.await_exn rt_p in
+           let observed_at, obs = Eio.Promise.await_exn cost_p in
+           Alcotest.(check int)
+             "queued runtime_metrics and observe_cost_24h_usd_now share one scan"
+             1 (Atomic.get scans);
+           Alcotest.(check bool) "cost warmer observation succeeded" false obs.Stream.read_failed;
+           Alcotest.(check bool) "cost warmer sampled live clock"
+             true (observed_at >= live_now -. 5.0);
+           Alcotest.(check int) "runtime history sees initial row" 1
+             (rt_json |> member "unattributed_entries" |> to_int))))
 ;;
 
 let eio_test name f = Alcotest.test_case name `Quick (fun () -> Eio_main.run (fun env ->
@@ -503,4 +633,8 @@ let () = Alcotest.run "Native model metrics query"
       test_concurrent_metrics_keep_second_read_worker_free_and_reflect_appends;
     eio_env_test "owner cancellation releases metrics flight for waiter"
       test_owner_cancellation_releases_metrics_flight_for_waiter;
+    eio_env_test "worker joining trailing flight does not deadlock single-worker pool"
+      test_worker_joining_trailing_flight_does_not_deadlock_single_worker_pool;
+    eio_env_test "live and explicit-now metrics flights are isolated and cost warmer coalesces"
+      test_live_and_explicit_now_metrics_flights_are_isolated_and_cost_warmer_coalesces;
     Alcotest.test_case "typed query and invalidation" `Quick test_typed_query_and_invalidation]]

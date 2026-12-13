@@ -74,6 +74,7 @@ import {
   isLocalhostUrl,
   isSafeWebhookComponent,
   pokeInboundWebhook,
+  pokeReceiptLabel,
   provisionInstallationWebhookKey,
   provisionKeeperWebhookKey,
   SIGNAL_TRIGGER_CATEGORIES,
@@ -139,7 +140,7 @@ const HTTP_WEBHOOK_WIZARD_CHOICES: readonly WizardTriggerChoice[] = [
     popular: true,
     label: 'GitHub · Gitea · Forgejo',
     shortLabel: 'GitHub',
-    summary: 'PR 열림·코멘트·Push·Issue·CI 이벤트가 오면 Keeper가 바로 깨어나 리뷰·대응합니다.',
+    summary: 'GitHub의 PR 열림·코멘트·Push·Issue·CI 이벤트를 Patchbay에 연결합니다.',
     keywords: ['github', 'gitea', 'forgejo', 'bitbucket', 'pr', 'push', 'issue', 'webhook', '깃헙'],
     defaultDirection: 'inbound',
     bidirectional: true,
@@ -235,7 +236,7 @@ const HTTP_WEBHOOK_WIZARD_CHOICES: readonly WizardTriggerChoice[] = [
     popular: false,
     label: 'Linear 이슈 · 댓글 웹훅',
     shortLabel: 'Linear',
-    summary: 'Linear 이슈 생성·상태 변경·코멘트 이벤트를 Linear-Signature 검증으로 받아 Keeper를 깨웁니다.',
+    summary: 'Linear-Signature를 검증해 이슈 생성·상태 변경·코멘트 이벤트를 받습니다.',
     keywords: ['linear', '이슈', '리니어', '티켓'],
     defaultDirection: 'inbound',
     bidirectional: true,
@@ -301,7 +302,7 @@ const HTTP_WEBHOOK_WIZARD_CHOICES: readonly WizardTriggerChoice[] = [
     defaultPort: 'received',
     setupSteps: [
       '송신 측에 아래 수신 주소와 저장한 서명 키를 전달합니다.',
-      '아래 테스트 curl 명령으로 즉시 전달 여부를 확인할 수 있습니다.',
+      '아래 테스트 curl 명령으로 웹훅 접수 여부를 확인하세요.',
     ],
   },
 ]
@@ -321,15 +322,15 @@ const POPULAR_SIGNALS = new Set<SignalTriggerKind>([
 const SIGNAL_SETUP_STEPS: Readonly<Record<SignalTriggerKind, readonly string[]>> = {
   udp: [
     '아래 브리지 명령을 터미널에 붙여 넣어 UDP 리스너를 시작합니다 (Python 표준 라이브러리만 사용).',
-    '같은 명령 아래의 `--send-udp` 한 줄이나 IoT 기기·Wake-on-LAN 패킷을 보내면 Keeper가 즉시 깨어납니다.',
+    '`--send-udp` 또는 IoT 기기·Wake-on-LAN 패킷으로 신호 수신을 확인하세요.',
   ],
   port_knock: [
     '아래 브리지 명령을 터미널에서 실행하면 지정한 포트 시퀀스 노킹을 감시합니다.',
-    '함께 제공된 `nc -z` 순서로 포트를 두드리면 Patchbay 잭이 즉시 울립니다.',
+    '지정한 순서가 감지되면 브리지가 Patchbay에 신호를 보냅니다.',
   ],
   tcp: [
     '아래 브리지 명령을 실행하면 지정한 포트에서 줄바꿈 구분 TCP 메시지를 기다립니다.',
-    '`--send-tcp` 또는 `nc` 로 JSON·텍스트 한 줄을 보내면 Keeper가 깨어납니다.',
+    '`--send-tcp` 또는 `nc`로 JSON·텍스트 한 줄을 보내 수신을 확인하세요.',
   ],
   unix: [
     '아래 브리지 명령을 실행하면 소유자 전용(0600) Unix 도메인 소켓 파일이 생성됩니다.',
@@ -337,7 +338,7 @@ const SIGNAL_SETUP_STEPS: Readonly<Record<SignalTriggerKind, readonly string[]>>
   ],
   net_presence: [
     '아래 브리지 명령을 실행하면 Wi-Fi SSID 전환 또는 지정 호스트의 온라인·오프라인 변화를 감지합니다.',
-    '출근/귀가 Wi-Fi 변경이나 사내 서버 다운 시 Keeper가 자동으로 깨어납니다.',
+    'Wi-Fi 변경이나 사내 서버의 연결 상태가 바뀔 때 수신 기록을 확인하세요.',
   ],
   websocket: [
     '아래 브리지 명령을 실행하면 로컬 RFC 6455 WebSocket 서버가 열립니다.',
@@ -345,7 +346,7 @@ const SIGNAL_SETUP_STEPS: Readonly<Record<SignalTriggerKind, readonly string[]>>
   ],
   mqtt: [
     'Mosquitto·Home Assistant·Zigbee2MQTT 브로커 주소와 토픽(`home/#` 등)을 확인합니다.',
-    '아래 브리지 명령을 실행하면 해당 토픽에 메시지가 올라올 때마다 Keeper가 깨어납니다.',
+    '아래 브리지 명령을 실행하면 구독한 토픽의 메시지를 Patchbay로 보냅니다.',
   ],
   sse: [
     '구독할 SSE(`text/event-stream`) 주소를 확인한 뒤 아래 브리지 명령을 실행합니다.',
@@ -353,7 +354,7 @@ const SIGNAL_SETUP_STEPS: Readonly<Record<SignalTriggerKind, readonly string[]>>
   ],
   audio_freq: [
     '아래 브리지 명령을 실행하면 마이크 입력에서 지정 주파수(Hz)·DTMF·박수 피크를 실시간 분석합니다.',
-    '음향 톤이나 초음파·DTMF 키패드 소리가 감지되면 Keeper가 즉시 깨어납니다.',
+    '음향 톤이나 초음파·DTMF 키패드 소리가 감지되면 브리지가 신호를 보냅니다.',
   ],
   osc: [
     '아래 브리지 명령을 실행하면 TouchOSC·Max/MSP·Ableton 등의 OSC 패킷을 수신합니다.',
@@ -361,11 +362,11 @@ const SIGNAL_SETUP_STEPS: Readonly<Record<SignalTriggerKind, readonly string[]>>
   ],
   midi: [
     '아래 브리지 명령을 실행하면 MIDI UDP / Apple RTP-MIDI Note·CC 신호를 수신합니다.',
-    '패드·건반 입력이나 `--send-midi` 테스트 한 줄로 Keeper를 바로 깨울 수 있습니다.',
+    '패드·건반 입력이나 `--send-midi` 테스트 명령으로 수신을 확인하세요.',
   ],
   bluetooth: [
     '아래 브리지 명령을 실행하면 macOS/Linux 블루투스 기기 연결·해제 변화를 감시합니다.',
-    'AirPods·키보드 등 지정 기기가 연결되거나 해제될 때 Keeper가 깨어납니다.',
+    'AirPods·키보드 등 지정 기기가 연결되거나 해제될 때 수신 기록을 확인하세요.',
   ],
   thunderbolt_usb: [
     '아래 브리지 명령을 실행하면 Thunderbolt 독·모니터·USB·YubiKey 탈착 이벤트를 감시합니다.',
@@ -373,19 +374,19 @@ const SIGNAL_SETUP_STEPS: Readonly<Record<SignalTriggerKind, readonly string[]>>
   ],
   serial_uart: [
     'Arduino·ESP32·시리얼 장치 경로(`/dev/cu.usbmodem...`)와 보레이트를 확인합니다.',
-    '아래 브리지 명령을 실행하면 시리얼 포트로 들어오는 한 줄 신호마다 Keeper가 깨어납니다.',
+    '아래 브리지 명령을 실행하면 시리얼 포트의 입력을 한 줄씩 Patchbay로 보냅니다.',
   ],
   fs_watch: [
     '감시할 폴더 경로(예: `./inbox`)를 확인하고 아래 브리지 명령을 실행합니다.',
     '폴더에 파일이 추가·수정·삭제되면 즉시 Patchbay 이벤트가 발생합니다.',
   ],
   call_poke: [
-    '당장 테스트하려면 위 `⚡ 테스트 신호 보내기` 버튼을 누르세요 (외부 도구 불필요).',
+    '‘테스트 신호 보내기’를 누른 뒤 접수 결과와 Patchbay 케이블 통과 기록을 확인하세요.',
     'Apple 단축어·Siri·Twilio 전화/SMS와 연결하려면 아래 로컬 HTTP 브리지 명령을 실행하면 됩니다.',
   ],
   cron_pulse: [
     '아래 브리지 명령을 실행하면 지정한 크론 스케줄 또는 초 간격마다 규칙적으로 신호를 보냅니다.',
-    '정기 브리핑·주기 점검 Keeper를 손쉽게 자동 기상시킬 수 있습니다.',
+    '정기 브리핑이나 점검을 담당하는 Keeper에 케이블을 연결하세요.',
   ],
   git_watch: [
     'MASC 저장소 루트에서 실행하세요. 기본값 .은 MASC를 감시합니다. 다른 저장소는 절대 경로를 입력하세요.',
@@ -401,7 +402,7 @@ const SIGNAL_SETUP_STEPS: Readonly<Record<SignalTriggerKind, readonly string[]>>
   ],
   process_watch: [
     '감시할 프로세스 이름(예: `dune`, `pytest`, `docker`, `ffmpeg`)을 넣고 아래 명령을 실행하세요.',
-    '긴 빌드나 인코딩이 끝나는 순간(`all_exited: true`) Keeper가 자동으로 다음 단계를 이어받습니다.',
+    '감시 중인 프로세스가 모두 종료되면 `all_exited: true` 신호를 보냅니다.',
   ],
   power_battery: [
     '아래 명령을 실행하면 macOS `pmset` / Linux `power_supply`로 전원 연결·해제와 저전력 임계치를 감시합니다.',
@@ -496,7 +497,6 @@ export interface PatchbayTriggerWizardProps {
   readonly onRefreshAll: () => void
   readonly onWireCable?: (fromJack: string, toJack: string) => Promise<WizardWireOutcome>
   readonly onSignalConfigured?: (installation: string, binding: string, port: string, value: string) => void
-  readonly onPokeSucceeded?: (patchbayJack: string, allJack: string | null) => void
   readonly onOpenAdvancedTab?: (tab: 'webhooks' | 'signals' | 'logs') => void
 }
 
@@ -641,8 +641,6 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
   onSelectInstallationRef.current = props.onSelectInstallation
   const onRefreshAllRef = useRef(props.onRefreshAll)
   onRefreshAllRef.current = props.onRefreshAll
-  const onPokeSucceededRef = useRef(props.onPokeSucceeded)
-  onPokeSucceededRef.current = props.onPokeSucceeded
 
   const dynamicDecls = useMemo(() => {
     const rank = (d: WebhookDeclarationInventory) =>
@@ -1391,11 +1389,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
         return
       }
       setPokeReceipt(res.value)
-      pushShellToast(`⚡ ${completion.bindingId} 테스트 신호를 Patchbay로 보냈습니다!`, 'success')
-      onPokeSucceededRef.current?.(
-        completion.patchbayJack,
-        `addon:${completion.runId}/${completion.installationId}.out.all`,
-      )
+      pushShellToast(`${completion.bindingId} · ${pokeReceiptLabel(res.value)} · ${res.value.eventId}`, 'success')
       onRefreshAllRef.current()
     } finally {
       if (pokeGenRef.current === gen) {
@@ -1460,7 +1454,6 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
     readonly fromJack: string
     readonly toJack: string
     readonly patchLabel: string | null
-    readonly pulsing?: boolean
     readonly testId?: string
   }) => {
     const wireColor = params.dir === 'outbound' ? 'var(--pb-orange)' : 'var(--pb-green)'
@@ -1480,7 +1473,6 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
             className="pb-wiz-wire-svg"
             viewBox="0 0 140 36"
             aria-hidden="true"
-            data-pulsing=${params.pulsing ? 'true' : 'false'}
             style=${{ ['--wiz-wire-color' as string]: wireColor }}
           >
             <path className="pb-wiz-wire-shadow" d=${curveD} />
@@ -1713,7 +1705,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
           <div className="pb-wiz-key-head">
             <span className="pb-wiz-label">
               ${direction === 'inbound'
-                ? '신호가 오면 누구를 바로 깨울까요? (Patchbay 케이블 자동 연결)'
+                ? '신호를 받을 Keeper나 그룹을 선택하세요 (Patchbay 케이블 자동 연결)'
                 : '누구의 완료 신호를 외부로 보낼까요? (Patchbay 케이블 자동 연결)'}
             </span>
             ${keepers.length + groups.length > 8 && html`
@@ -2113,9 +2105,6 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
   const wire = completion.wireOutcome
   const from = 'fromJack' in wire ? splitJackMarker(wire.fromJack, '.out.') : null
   const to = 'toJack' in wire ? splitJackMarker(wire.toJack, '.in.') : null
-  const canRoute = (wire.state === 'saved' && wire.patchEnabled)
-    || (wire.state === 'already_wired' && wire.patchEnabled && !wire.unsavedDraft && !wire.hooksBlocked)
-
   const wireSummary = (() => {
     const w = completion.wireOutcome
     switch (w.state) {
@@ -2216,13 +2205,12 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
         fromJack: wire.fromJack,
         toJack: wire.toJack,
         patchLabel: wire.patchName,
-        pulsing: canRoute && pokeBusy,
       })}
 
       ${pokeReceipt !== null && html`
         <div className="pb-wiz-status-banner" data-tone="ok" role="status" data-testid="pb-wiz-poke-receipt">
           <span>
-            ⚡ 신호를 접수했습니다. Keeper 실행 여부는 별도로 확인하세요. (event <code className="mono">${pokeReceipt.eventId}</code> · delivery <code className="mono">${pokeReceipt.deliveryId}</code>)
+            ${pokeReceiptLabel(pokeReceipt)} · Keeper 실행 여부는 별도로 확인하세요. (event <code className="mono">${pokeReceipt.eventId}</code> · delivery <code className="mono">${pokeReceipt.deliveryId}</code>)
           </span>
           <div className="pb-wiz-key-btns">
             <button

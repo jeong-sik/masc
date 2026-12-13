@@ -37,6 +37,7 @@ import {
   isDynamicWebhookPackage,
   isSafeWebhookComponent,
   pokeInboundWebhook,
+  pokeReceiptLabel,
   signalArgumentError,
   signalTransportForBinding,
   SIGNAL_TRIGGER_CATEGORIES,
@@ -78,7 +79,6 @@ export interface PatchbayWebhooksDrawerProps {
   readonly activePatchName?: string | null
   readonly onSelectInstallation: (installationId: string) => void
   readonly onWireCable?: (fromJack: string, toJack: string) => Promise<WizardWireOutcome>
-  readonly onPokeSucceeded?: (patchbayJack: string, allJack: string | null) => void
   readonly onClose: () => void
   readonly onRefreshAll: () => void
 }
@@ -450,12 +450,10 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
     }
   }
 
-  const handleQuickPokeSignal = async (bindingId: string, kind: SignalTriggerKind, patchbayJack: string) => {
+  const handleQuickPokeSignal = async (bindingId: string, kind: SignalTriggerKind) => {
     if (picked === null || signalInFlightRef.current || signalBusyId !== null || !picked.enabled || !picked.operatorAuthority) return
     signalInFlightRef.current = true
     const targetPath = picked.sourcePath
-    const targetRunId = picked.runId
-    const targetInstallationId = picked.installationId
     const startEpoch = currentSessionEpoch()
     const gen = ++signalGenRef.current
     const stillActive = () =>
@@ -464,7 +462,7 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
     setEditError(null)
     try {
       const res = await pokeInboundWebhook({
-        installationId: targetInstallationId,
+        installationId: picked.installationId,
         bindingId,
         payload: { trigger_kind: kind, source: 'patchbay_signal_hub' },
       })
@@ -474,8 +472,7 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
         setEditError(res.error.message)
         return
       }
-      pushShellToast(`⚡ ${bindingId} 트리거 신호를 Patchbay로 즉시 쐈습니다.`, 'success')
-      props.onPokeSucceeded?.(patchbayJack, `addon:${targetRunId}/${targetInstallationId}.out.all`)
+      pushShellToast(`${bindingId} · ${pokeReceiptLabel(res.value)} · ${res.value.eventId}`, 'success')
       onRefreshAll()
     } finally {
       if (signalGenRef.current === gen) {
@@ -663,7 +660,6 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
             }}
             onWireCable=${props.onWireCable}
             onSignalConfigured=${rememberSignal}
-            onPokeSucceeded=${props.onPokeSucceeded}
             onOpenAdvancedTab=${(tab: 'webhooks' | 'signals' | 'logs') => switchDrawerTab(tab)}
           />
         </div>
@@ -837,7 +833,6 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
             onEditDeclaration=${handleEditDeclaration}
             onRefreshInventory=${onRefreshAll}
             onCredentialProvisioned=${onRefreshAll}
-            onPokeSucceeded=${props.onPokeSucceeded}
           />
         </div>
       `}
@@ -1007,7 +1002,7 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
                                   className="pb-btn pb-btn--sm pb-btn--primary"
                                   data-testid=${`pb-sig-poke-${tr.id}`}
                                   disabled=${anySignalBusy}
-                                  onClick=${() => void handleQuickPokeSignal(bound.id, tr.id, bound.patchbayJack)}
+                                  onClick=${() => void handleQuickPokeSignal(bound.id, tr.id)}
                                 >
                                   <${Zap} size=${13} aria-hidden="true" />
                                   ${thisBusy ? '전송 중...' : '테스트 신호 보내기'}

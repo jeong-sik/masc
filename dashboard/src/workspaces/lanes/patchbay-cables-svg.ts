@@ -10,7 +10,7 @@
  */
 
 import { html } from '../../lib/html'
-import { useLayoutEffect, useState, type CSSProperties } from 'react'
+import { useLayoutEffect, useState } from 'react'
 import {
   cableFlowStateLabel,
   SILENT_JACK_REASON,
@@ -25,7 +25,8 @@ import {
 } from './patchbay-model'
 import { wakeModeText } from './patchbay-keeper-card'
 import { drawnCableState, type CableDrawContext } from './patchbay-rack-status'
-import type { SignalHop, SignalWave } from './patchbay-signal-flow'
+import type { CableActivity } from './patchbay-cable-activity'
+import { PatchbayWirePacket } from './patchbay-wire-packet'
 
 export type JackShelf = 'top' | 'bot'
 
@@ -60,7 +61,7 @@ export interface PatchbayCablesSvgProps {
   readonly focusedCableIds: ReadonlySet<string> | null
   readonly unsavedCableIds: ReadonlySet<string>
   readonly ghostWire: GhostWireState | null
-  readonly activeWave: SignalWave | null
+  readonly activity: CableActivity
   readonly layoutSignature: string
   readonly onSelectCable: (cableId: string) => void
   readonly onHoverCable: (cableId: string | null) => void
@@ -288,10 +289,6 @@ function cableColorTone(
 
 export function PatchbayCablesSvg(props: PatchbayCablesSvgProps) {
   const layout = useMeasuredSockets(props.chassisEl, props.layoutSignature)
-  const hasFocus = props.selectedCableId !== null
-    || props.hoveredCableId !== null
-    || (props.focusedCableIds !== null && props.focusedCableIds.size > 0)
-
   const utilById = new Map(props.utilities.map((u) => [u.id, u]))
   const drawContext: CableDrawContext = {
     utilities: props.utilities,
@@ -300,13 +297,6 @@ export function PatchbayCablesSvg(props: PatchbayCablesSvgProps) {
     nowSec: props.nowSec,
     producedByJack: props.producedByJack,
   }
-  const hopByCable = new Map<string, SignalHop>()
-  if (props.activeWave !== null) {
-    for (const hop of props.activeWave.hops) {
-      if (!hopByCable.has(hop.cableId)) hopByCable.set(hop.cableId, hop)
-    }
-  }
-
   // Assign staggered depth lanes per shelf-pair bucket so adjacent cords never stack.
   let topLoopLane = 0
   let botLoopLane = 0
@@ -345,8 +335,8 @@ export function PatchbayCablesSvg(props: PatchbayCablesSvgProps) {
       layout.corridor,
       isSelected || isHovered || isChipFocused,
     )
-    const hop = hopByCable.get(cable.id) ?? null
-    const { kind, gateState, flowState } = drawnCableState(cable, drawContext, hop !== null)
+    const pulses = props.activity.byCable.get(cable.id)
+    const { kind, gateState, flowState } = drawnCableState(cable, drawContext, props.activity.observedIds.has(cable.id))
     const tone = cableColorTone(cable, kind, utilById)
     const isUnsaved = props.unsavedCableIds.has(cable.id)
 
@@ -358,7 +348,7 @@ export function PatchbayCablesSvg(props: PatchbayCablesSvgProps) {
       kind,
       tone,
       gateState,
-      hop,
+      pulses,
       isSelected,
       isHovered,
       isChipFocused,
@@ -367,16 +357,8 @@ export function PatchbayCablesSvg(props: PatchbayCablesSvgProps) {
     }]
   })
 
-  // Draw highlighted/pulsing/live cords on top of warm/standby cords.
-  const ordered = [...drawn].sort((a, b) => {
-    const score = (x: typeof a) =>
-      (x.isSelected ? 8 : 0)
-      + (x.isHovered ? 6 : 0)
-      + (x.isChipFocused ? 4 : 0)
-      + (x.hop ? 3 : 0)
-      + (x.flowState === 'live' ? 2 : x.flowState === 'warm' || x.flowState === 'stalled' ? 1 : 0)
-    return score(a) - score(b)
-  })
+  // Transient activity must not change the Tab order of the cable buttons.
+  const hasFocus = drawn.some((item) => item.isSelected || item.isHovered || item.isChipFocused)
 
   // Live rubber-band ghost cord when click-to-patch is armed.
   let ghostPath: string | null = null
@@ -415,19 +397,16 @@ export function PatchbayCablesSvg(props: PatchbayCablesSvgProps) {
       viewBox=${layout.width > 0 && layout.height > 0 ? `0 0 ${fmt(layout.width)} ${fmt(layout.height)}` : undefined}
       aria-label="연결 케이블"
     >
-      ${ordered.map((item) => {
-        const highlighted = item.isSelected || item.isHovered || item.isChipFocused || item.hop !== null
+      ${drawn.map((item) => {
+        const highlighted = item.isSelected || item.isHovered || item.isChipFocused || item.pulses !== undefined
         const dimmed = hasFocus && !highlighted
-        const pathId = `pb-path-${item.cable.id.replace(/[^a-zA-Z0-9_-]/g, '_')}`
         const { flowState } = item
         const isClosedGate = flowState === 'blocked'
         const isLive = flowState === 'live'
         const isWarm = flowState === 'warm'
         const isStandby = flowState === 'standby'
         const isStalled = flowState === 'stalled'
-        const isPulsing = item.hop !== null
-        const hopDelay = item.hop ? `${item.hop.delayMs}ms` : '0ms'
-        const style: CSSProperties = { ['--pb-hop-delay' as string]: hopDelay }
+        const isPulsing = item.pulses !== undefined
         const classes = [
           'pb-cable',
           `pb-cable--${item.tone}`,
@@ -447,9 +426,6 @@ export function PatchbayCablesSvg(props: PatchbayCablesSvgProps) {
         const stateLabel = cableFlowStateLabel(flowState)
         const activityText = formatLastActivityKo(item.cable, props.nowSec)
         const humanLabel = describeCableFlow(item.cable, props.groupNameById, utilById)
-        const beadDurSec = item.tone === 'ochre' ? 2.4 : 2.0
-        const beadDur = `${beadDurSec}s`
-        const beadHalfBegin = `-${(beadDurSec / 2).toFixed(2)}s`
         const delivery = cableDelivery(item.cable)
         const wake = delivery?.kind === 'keeper' ? wakeModeText(item.cable.wake) : null
         const tagText = delivery?.kind === 'port' ? delivery.label : wake ?? '잘못된 연결'
@@ -464,65 +440,31 @@ export function PatchbayCablesSvg(props: PatchbayCablesSvgProps) {
           <g
             key=${item.cable.id}
             className=${classes}
-            style=${style}
             data-cable-id=${item.cable.id}
             data-testid=${`patchbay-cable-${item.cable.id}`}
             data-signal=${item.kind}
             data-flow-state=${flowState}
             data-unsaved=${item.isUnsaved ? 'true' : 'false'}
             data-pulsing=${isPulsing ? 'true' : 'false'}
-            data-hop=${item.hop ? String(item.hop.hopIndex) : undefined}
+            data-activity=${item.pulses?.[0]?.kind}
+            data-hop=${item.pulses?.[0]?.hopIndex}
           >
             <path className="pb-cable-shadow" d=${item.pathD} />
             ${(isLive || isWarm || isStandby || highlighted) && html`
               <path className="pb-cable-glow" d=${item.pathD} />
             `}
-            <path id=${pathId} className="pb-cable-core" d=${item.pathD} />
+            <path className="pb-cable-core" d=${item.pathD} />
             ${!isClosedGate && flowState !== 'silent' && html`
               <path className="pb-cable-sheen" d=${item.pathD} />
             `}
-            ${isLive && html`
-              <path className="pb-cable-flow" d=${item.pathD} pathLength="100" />
-            `}
-
-            ${isLive && !isPulsing && html`
-              <g className="pb-bead-group">
-                <g>
-                  <rect className="pb-comet-tail" x="-11" y="-1.8" width="11" height="3.6" rx="1.8" />
-                  <circle className="pb-bead-halo" cx="0" cy="0" r="5.5" />
-                  <circle className="pb-bead pb-bead--idle" cx="0" cy="0" r="2.7" />
-                  <animateMotion dur=${beadDur} begin="-0.35s" repeatCount="indefinite" rotate="auto">
-                    <mpath href=${`#${pathId}`} />
-                  </animateMotion>
-                </g>
-                <g>
-                  <rect className="pb-comet-tail" x="-9" y="-1.5" width="9" height="3" rx="1.5" />
-                  <circle className="pb-bead pb-bead--idle" cx="0" cy="0" r="2.2" />
-                  <animateMotion dur=${beadDur} begin=${beadHalfBegin} repeatCount="indefinite" rotate="auto">
-                    <mpath href=${`#${pathId}`} />
-                  </animateMotion>
-                </g>
-              </g>
-            `}
-
-            ${isPulsing && item.hop !== null && props.activeWave !== null && html`
-              <g key=${`wave-${props.activeWave.waveId}-${item.cable.id}`} className="pb-pulse-packet">
-                <g>
-                  <rect className="pb-comet-tail pb-comet-tail--pulse" x="-16" y="-2.4" width="16" height="4.8" rx="2.4" />
-                  <circle className="pb-bead-halo pb-bead-halo--pulse" cx="0" cy="0" r="8.5" />
-                  <circle className="pb-bead pb-bead--pulse" cx="0" cy="0" r="3.4" />
-                  <animateMotion
-                    dur="0.68s"
-                    begin=${`${item.hop.delayMs}ms`}
-                    repeatCount="2"
-                    fill="freeze"
-                    rotate="auto"
-                  >
-                    <mpath href=${`#${pathId}`} />
-                  </animateMotion>
-                </g>
-              </g>
-            `}
+            ${item.pulses?.map((pulse) => html`
+              <${PatchbayWirePacket}
+                key=${pulse.key}
+                testId=${`pb-shelf-${pulse.kind}-${item.cable.id}`}
+                pulse=${pulse}
+                path=${item.pathD}
+              />
+            `)}
 
             ${isClosedGate
               ? html`

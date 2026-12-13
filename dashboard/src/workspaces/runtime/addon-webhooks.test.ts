@@ -13,6 +13,7 @@ import {
   buildWebhookCurlExample,
   decodeKeeperWebhooksPayload,
   decodePokeReceipt,
+  pokeReceiptLabel,
   decodeWebhookInventoryPayload,
   generateBridgeToken,
   generateWebhookKey,
@@ -928,6 +929,12 @@ describe('AddonWebhooksPanel and KeeperWebhooksCard UI flows', () => {
 
     const receipt = decodePokeReceipt({ event_id: 'evt-poke-1', delivery_id: 'poke-1', state: 'retained' })
     expect(receipt).toEqual({ eventId: 'evt-poke-1', deliveryId: 'poke-1', state: 'retained' })
+    expect(pokeReceiptLabel(receipt)).toBe('신호 접수')
+    expect(pokeReceiptLabel(decodePokeReceipt({ event_id: 'e', delivery_id: 'd', state: 'already_retained' })))
+      .toBe('이미 접수된 신호')
+    for (const field of ['delivery_id', 'event_id']) {
+      expect(() => decodePokeReceipt({ event_id: 'e', delivery_id: 'd', state: 'retained', [field]: ' ' })).toThrow()
+    }
     expect(() => decodePokeReceipt({ event_id: 'e', delivery_id: 'd', state: 'invalid' })).toThrow(/예상치 못한 응답 상태/)
 
     const posted: Record<string, unknown>[] = []
@@ -935,6 +942,7 @@ describe('AddonWebhooksPanel and KeeperWebhooksCard UI flows', () => {
       const url = String(input)
       if (url === '/api/v1/lane-addons/webhook-poke' && init?.method === 'POST') {
         posted.push(JSON.parse(String(init.body)) as Record<string, unknown>)
+        if (posted.length > 1) return jsonResponse({ error: 'rejected' }, 422)
         return jsonResponse({ event_id: 'evt-poke-42', delivery_id: 'poke-42', state: 'retained' }, 202)
       }
       return jsonResponse({}, 404)
@@ -972,6 +980,9 @@ describe('AddonWebhooksPanel and KeeperWebhooksCard UI flows', () => {
     expect(posted[0]?.installation_id).toBe('signal-hub')
     expect(posted[0]?.binding_id).toBe('udp-in')
     expect(view.getByTestId('webhook-poke-receipt-udp-in').textContent).toContain('evt-poke-42')
+    await act(async () => { fireEvent.submit(view.getByTestId('webhook-poke-form-udp-in')) })
+    expect(posted).toHaveLength(2)
+    expect(view.queryByTestId('webhook-poke-receipt-udp-in')).toBeNull()
     expect(onProvisioned).toHaveBeenCalledTimes(1)
     expect(view.getByTestId('addon-webhook-open-wizard').getAttribute('href')).toBe('#/lanes?view=patchbay&triggers=wizard&install=signal-hub')
     expect(view.getByTestId('addon-webhook-open-logs').getAttribute('href')).toBe('#/lanes?view=patchbay&triggers=logs&install=signal-hub')

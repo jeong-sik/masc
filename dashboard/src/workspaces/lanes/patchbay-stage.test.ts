@@ -1269,6 +1269,22 @@ describe('PatchbayStageView', () => {
     })
   })
 
+  it('remeasures a different jack with the same socket count and ignores a vanished hover target', async () => {
+    const view = await mount({
+      patch: patchOf('diamond', DIAMOND_CABLES, DIAMOND_LAYOUT),
+      hoveredCableId: 'deleted',
+    })
+    expect(q('pb-stage-wire-f1')?.getAttribute('data-dimmed')).toBe('false')
+    const rewired = DIAMOND_CABLES.map((cable) => cable.fromJack === 'domain:tasks.out.task_submitted'
+      ? { ...cable, fromJack: 'domain:tasks.out.task_done' } : cable)
+    await view.rerender({ patch: patchOf('diamond', rewired, DIAMOND_LAYOUT) })
+    await waitFor(() => {
+      expect(q('pb-stage-jack-domain:tasks.out.task_done')).not.toBeNull()
+      expect(q('pb-stage-wire-f1')).not.toBeNull()
+      expect(q('pb-stage-wire-f2')).not.toBeNull()
+    })
+  })
+
   it('renders live wire pulse packets, endpoint plug rings, focus dimming, card pulse glow, and trigger wizard shortcut', async () => {
     const onHover = vi.fn()
     const onWizard = vi.fn()
@@ -1278,26 +1294,11 @@ describe('PatchbayStageView', () => {
       hoveredCableId: null,
       onHoverCable: onHover,
       onOpenTriggerWizard: onWizard,
-      cableFlowStates: new Map([['f2', 'live']]),
-      activeWave: {
-        waveId: 7,
-        originJack: 'domain:tasks.out.task_submitted',
-        hops: [{
-          cableId: 'f1',
-          fromJack: 'domain:tasks.out.task_submitted',
-          toJack: 'keeper:a.in.inbox',
-          hopIndex: 0,
-          delayMs: 0,
-          durationMs: 640,
-          kind: 'addon',
-          targetModule: 'keeper:a',
-          blockedByGate: false,
-        }],
-        reachedJacks: ['domain:tasks.out.task_submitted', 'keeper:a.in.inbox'],
-        reachedModules: ['domain:tasks', 'keeper:a'],
-        blockedUtilities: [],
-        cycleEdgesDetected: [],
-        totalDurationMs: 820,
+      activity: {
+        byCable: new Map([['f1', [{ kind: 'observed', key: 'dispatch', delayMs: 0, durationMs: 640, hopIndex: 0 }]]]),
+        observedIds: new Set(['f1']),
+        reachedJacks: new Set(['domain:tasks.out.task_submitted', 'keeper:a.in.inbox']),
+        reachedModules: new Set(['domain:tasks', 'keeper:a']),
       },
     })
 
@@ -1305,12 +1306,14 @@ describe('PatchbayStageView', () => {
     const f2 = q('pb-stage-wire-f2')!
     expect(f1.getAttribute('data-pulsing')).toBe('true')
     expect(f1.getAttribute('data-dimmed')).toBe('false')
-    expect(q('pb-stage-pulse-f1')).not.toBeNull()
+    expect(q('pb-stage-observed-f1')).not.toBeNull()
     expect(f1.querySelectorAll('.pb-stage-plug-ring')).toHaveLength(2)
     expect(f1.querySelectorAll('.pb-stage-plug-dot')).toHaveLength(2)
-    expect(f2.getAttribute('data-flow-state')).toBe('live')
+    expect(f1.getAttribute('data-activity')).toBe('observed')
+    expect(f2.hasAttribute('data-activity')).toBe(false)
+    expect(f1.compareDocumentPosition(f2) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(f2.getAttribute('data-dimmed')).toBe('true')
-    expect(f2.querySelector('.pb-stage-bead-group')).not.toBeNull()
+    expect(q('pb-stage-observed-f2')).toBeNull()
     expect(q('pb-stage-card-keeper:a')?.getAttribute('data-pulsed')).toBe('true')
     expect(q('pb-stage-card-keeper:b')?.getAttribute('data-pulsed')).toBe('false')
 

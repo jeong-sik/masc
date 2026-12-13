@@ -740,6 +740,19 @@
   flex: none;
 }
 
+.pb-bar2-right:empty { display: none; }
+
+/* Keep the pointer over the same wire while its last passage appears.
+   Long subject keys stay available in the title and cable inspector. */
+.pb-bar2--flows .pb-flow-activity {
+  flex: 0 0 min(24ch, 24%);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pb-flow-activity:empty { visibility: hidden; }
+
 /* Wrap whole routes before shortening either endpoint. Even a compact rack
    should not collapse several different senders to the same ellipsis. */
 .pb-flow-chips {
@@ -2282,7 +2295,7 @@
   pointer-events: none;
 }
 
-/* State 1: `live` (지금 통과 중) — luminous halo + animated comet stream */
+/* Recent activity keeps its halo. Only an observed change moves a packet. */
 .pb-cable-glow {
   fill: none;
   stroke: var(--cord-color);
@@ -2312,19 +2325,53 @@
   transition: opacity 120ms ease;
 }
 
-.pb-cable-flow {
-  fill: none;
-  stroke: var(--pb-flow-ink);
-  stroke-width: 1.85;
-  stroke-linecap: round;
-  stroke-dasharray: 10 22;
-  pointer-events: none;
-  animation: pb-signal-stream 2.1s linear infinite;
+/* Keep the rack still while its status briefly names a pulse. */
+.pb-status-detail {
+  display: grid;
+  min-width: 0;
+  align-items: center;
 }
 
-@keyframes pb-signal-stream {
-  from { stroke-dashoffset: 32; }
-  to { stroke-dashoffset: 0; }
+.pb-status-detail > span { grid-area: 1 / 1; }
+
+.pb-status-detail:has([data-activity]) .pb-status-rest {
+  visibility: hidden;
+}
+
+.pb-activity-label {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1);
+}
+
+.pb-activity-label:empty { display: none; }
+
+.pb-activity-label strong {
+  color: var(--pb-ink);
+  border-bottom: 2px solid var(--pb-green);
+  white-space: nowrap;
+}
+
+.pb-activity-label [data-activity="preview"] {
+  border-color: var(--pb-orange);
+  border-bottom-style: dashed;
+}
+
+.pb-pulse-packet {
+  pointer-events: none;
+  offset-anchor: 0 0;
+  offset-rotate: auto;
+  visibility: hidden;
+  animation-name: pb-packet-travel;
+  animation-timing-function: linear;
+}
+
+.pb-pulse-packet[data-activity="observed"] { --cord-color: var(--pb-green); }
+.pb-pulse-packet[data-activity="preview"] { --cord-color: var(--pb-orange); }
+
+@keyframes pb-packet-travel {
+  from { offset-distance: 0%; visibility: visible; }
+  to { offset-distance: 100%; visibility: visible; }
 }
 
 /* State 2: `warm` (통과 이력) — crisp luminous static curve with subtle specular sheen */
@@ -2435,13 +2482,11 @@
   opacity: var(--pb-glow-hot);
 }
 
-.pb-cable--pulsing .pb-cable-flow {
-  stroke-width: 2;
-  stroke-dasharray: 12 13;
-  animation-duration: 0.72s;
+.pb-cable[data-activity="preview"] .pb-cable-sheen {
+  stroke-dasharray: 6 4;
 }
 
-.pb-cable--dimmed { opacity: 0.12; }
+.pb-cable--dimmed:not(:focus-within) { opacity: 0.12; }
 
 .pb-plug-ring {
   fill: none;
@@ -2465,28 +2510,19 @@
 
 .pb-comet-tail {
   fill: var(--pb-bead-fill);
-  opacity: 0.65;
-  pointer-events: none;
+  opacity: 0.88;
 }
-
-.pb-comet-tail--pulse { opacity: 0.88; }
 
 .pb-bead-halo {
   fill: var(--cord-color);
-  opacity: 0.36;
-  pointer-events: none;
+  opacity: 0.56;
 }
-
-.pb-bead-halo--pulse { opacity: 0.56; }
 
 .pb-bead {
   fill: var(--pb-bead-fill);
   stroke: var(--cord-color);
-  stroke-width: 1.5;
-  pointer-events: none;
+  stroke-width: 1.9;
 }
-
-.pb-bead--pulse { stroke-width: 1.9; }
 
 .pb-dir-arrow polygon {
   pointer-events: none;
@@ -2779,13 +2815,9 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .pb-bead-group,
-  .pb-bead,
-  .pb-bead-halo,
-  .pb-comet-tail,
-  .pb-cable-flow,
-  .pb-wiz-wire-flow {
+  .pb-pulse-packet {
     display: none;
+    animation: none;
   }
   .pb-root [data-walkthrough-target="true"] {
     animation: none;
@@ -2948,6 +2980,12 @@
 
 @media (max-width: 650px) {
   .pb-bar2--flows { flex-wrap: wrap; padding: 8px 10px; }
+  .pb-bar2--flows .pb-bar-label { order: -2; }
+  .pb-bar2--flows .pb-flow-activity {
+    order: -1;
+    flex: 1 1 0;
+    text-align: right;
+  }
   .pb-flow-chips {
     flex-basis: 100%;
     display: grid;
@@ -3589,15 +3627,6 @@
   stroke-width: 1.75;
   stroke-linecap: round;
   stroke-dasharray: 10 22;
-}
-.pb-wiz-wire-svg[data-pulsing="true"] .pb-wiz-wire-glow {
-  stroke-width: 12;
-  opacity: 0.45;
-}
-.pb-wiz-wire-svg[data-pulsing="true"] .pb-wiz-wire-flow {
-  stroke-width: 2.2;
-  stroke-dasharray: 14 10;
-  animation: pb-signal-stream 0.65s linear infinite;
 }
 .pb-wiz-wire-plug-ring {
   fill: none;

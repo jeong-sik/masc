@@ -763,14 +763,14 @@ describe('patchbay-model', () => {
     }
 
     // Never fired -> standby
-    expect(classifyCableTemporalState(baseCable, 'trigger', 'open', { nowSec, isPulsing: false, groups: snap.groups, fromJackSilent: false })).toBe('standby')
+    expect(classifyCableTemporalState(baseCable, 'trigger', 'open', { nowSec, hasNewDispatch: false, groups: snap.groups, fromJackSilent: false })).toBe('standby')
     // Fired within 45s window -> live
     expect(
       classifyCableTemporalState(
         { ...baseCable, lastFiredAt: nowSec - LIVE_SIGNAL_WINDOW_SEC, lastSubjectKey: 'task-1' },
         'trigger',
         'open',
-        { nowSec, isPulsing: false, groups: snap.groups, fromJackSilent: false },
+        { nowSec, hasNewDispatch: false, groups: snap.groups, fromJackSilent: false },
       ),
     ).toBe('live')
     // Fired 46s ago -> warm (static colored curve, NO moving beads!)
@@ -779,7 +779,7 @@ describe('patchbay-model', () => {
         { ...baseCable, lastFiredAt: nowSec - (LIVE_SIGNAL_WINDOW_SEC + 1), lastSubjectKey: 'task-1' },
         'trigger',
         'open',
-        { nowSec, isPulsing: false, groups: snap.groups, fromJackSilent: false },
+        { nowSec, hasNewDispatch: false, groups: snap.groups, fromJackSilent: false },
       ),
     ).toBe('warm')
     // Historical lastDigest without recent timestamp -> warm
@@ -788,7 +788,7 @@ describe('patchbay-model', () => {
         { ...baseCable, lastDigest: 'rev-old' },
         'trigger',
         'open',
-        { nowSec, isPulsing: false, groups: snap.groups, fromJackSilent: false },
+        { nowSec, hasNewDispatch: false, groups: snap.groups, fromJackSilent: false },
       ),
     ).toBe('warm')
     // Target group BUSY with matching in-flight subjectKey -> live
@@ -797,18 +797,18 @@ describe('patchbay-model', () => {
         { ...baseCable, toJack: 'group:reviewers.in.dispatch_one', lastSubjectKey: 'task-42', lastFiredAt: nowSec - 120 },
         'trigger',
         'open',
-        { nowSec, isPulsing: false, groups: snap.groups, fromJackSilent: false },
+        { nowSec, hasNewDispatch: false, groups: snap.groups, fromJackSilent: false },
       ),
     ).toBe('live')
-    // Manual pulse simulation -> live even on standby
-    expect(classifyCableTemporalState(baseCable, 'trigger', 'open', { nowSec, isPulsing: true, groups: snap.groups, fromJackSilent: false })).toBe('live')
+    // A newly observed dispatch can be active even when the timestamp is old
+    expect(classifyCableTemporalState(baseCable, 'trigger', 'open', { nowSec, hasNewDispatch: true, groups: snap.groups, fromJackSilent: false })).toBe('live')
     // Closed gate -> blocked even with pulse/recent fire
     expect(
       classifyCableTemporalState(
         { ...baseCable, lastFiredAt: nowSec - 2 },
         'gate',
         'closed',
-        { nowSec, isPulsing: true, groups: snap.groups, fromJackSilent: false },
+        { nowSec, hasNewDispatch: true, groups: snap.groups, fromJackSilent: false },
       ),
     ).toBe('blocked')
     // Stalled port with history -> stalled
@@ -817,7 +817,7 @@ describe('patchbay-model', () => {
         { ...baseCable, lastDigest: 'rev-stall' },
         'stalled',
         'open',
-        { nowSec, isPulsing: false, groups: snap.groups, fromJackSilent: false },
+        { nowSec, hasNewDispatch: false, groups: snap.groups, fromJackSilent: false },
       ),
     ).toBe('stalled')
 
@@ -1110,27 +1110,27 @@ describe('PatchbayRack DOM integration', () => {
     expect(meter.textContent).toContain('2/3')
 
     // Honest 4-state temporal flow assertions:
-    // 1. `submit-to-gate` fired 12s ago -> `live` with moving comet beads
+    // 1. `submit-to-gate` fired 12s ago -> recent, with no animated replay on entry
     expect(container.querySelector('[data-testid="patchbay-cable-submit-to-gate"]')?.getAttribute('data-flow-state')).toBe('live')
-    expect(container.querySelector('[data-testid="patchbay-cable-submit-to-gate"] .pb-bead-group')).not.toBeNull()
+    expect(container.querySelector('[data-testid="patchbay-cable-submit-to-gate"] .pb-pulse-packet')).toBeNull()
     // 2. `tool-to-refresh` fired 300s ago -> `warm` static colored line with ZERO moving beads!
     expect(container.querySelector('[data-testid="patchbay-cable-tool-to-refresh"]')?.getAttribute('data-flow-state')).toBe('warm')
-    expect(container.querySelector('[data-testid="patchbay-cable-tool-to-refresh"] .pb-bead-group')).toBeNull()
+    expect(container.querySelector('[data-testid="patchbay-cable-tool-to-refresh"] .pb-pulse-packet')).toBeNull()
     // 3. `reject-to-builders` never fired -> `standby`
     expect(container.querySelector('[data-testid="patchbay-cable-reject-to-builders"]')?.getAttribute('data-flow-state')).toBe('standby')
-    expect(container.querySelector('[data-testid="patchbay-cable-reject-to-builders"] .pb-bead-group')).toBeNull()
+    expect(container.querySelector('[data-testid="patchbay-cable-reject-to-builders"] .pb-pulse-packet')).toBeNull()
     // 4. `stalled-escalate` -> `stalled` with alert mark
     expect(container.querySelector('[data-testid="patchbay-cable-stalled-escalate"]')?.getAttribute('data-flow-state')).toBe('stalled')
     expect(container.querySelector('[data-testid="patchbay-cable-stalled-escalate"] .pb-stall-mark')).not.toBeNull()
     // The 상태 row says the same in words, and each chip names its state.
     expect(container.querySelector('[data-testid="pb-flow-legend"]')).toBeNull()
     expect(container.querySelector('[data-testid="pb-status-line"]')?.textContent?.replace(/\s+/g, ' ').trim()).toBe(
-      '켜짐 · 마지막 통과 12초 전 · 통과 중 1',
+      '켜짐 · 마지막 통과 12초 전 · 최근 활동 1',
     )
-    // ① submit → gate → review holds the cable that fired 12s ago, so its chip reads 지금 통과 중.
+    // ① submit → gate → review holds the cable that fired 12s ago, so its chip reads 최근 활동.
     // ③ holds `stalled-escalate`, drawn 정체, so the chip says 정체 too, and 차단 does not count it.
     expect([...container.querySelectorAll('.pb-flow-state')].map((el) => el.textContent?.trim())).toEqual([
-      '지금 통과 중',
+      '최근 활동',
       '첫 신호 대기',
       '정체',
       '통과 이력',
@@ -1226,6 +1226,8 @@ describe('PatchbayRack DOM integration', () => {
     const cable1 = container.querySelector('[data-testid="patchbay-cable-gate-to-review"]')
     expect(cable0?.classList.contains('pb-cable--pulsing')).toBe(true)
     expect(cable0?.getAttribute('data-pulsing')).toBe('true')
+    expect(cable0?.getAttribute('data-activity')).toBe('preview')
+    expect(container.querySelector('[data-testid="pb-activity"]')?.textContent).toContain('배선 미리보기')
     expect(cable0?.getAttribute('data-hop')).toBe('0')
     expect(cable1?.classList.contains('pb-cable--pulsing')).toBe(true)
     expect(cable1?.getAttribute('data-hop')).toBe('1')
@@ -1273,6 +1275,7 @@ describe('PatchbayRack DOM integration', () => {
       fireEvent.doubleClick(outJack)
     })
     expect(container.querySelector('[data-testid="patchbay-cable-tool-to-refresh"]')?.getAttribute('data-pulsing')).toBe('true')
+    expect(container.querySelector('[data-testid="patchbay-cable-tool-to-refresh"]')?.getAttribute('data-flow-state')).toBe('warm')
 
     // A patch with `operatorAuthority: false` and zero inserts that includes an `in.act:` cable is ALSO locked for non-admins.
     const base = makeFixtureSnapshot({ operatorAuthority: false })
@@ -4062,7 +4065,7 @@ describe('PatchbayRack DOM integration', () => {
     expect(leavePage()).toBe(false)
   })
 
-  it('reads the clock again with the patches, so a cable that rang between two ticks is drawn 지금 통과 중', async () => {
+  it('reads the clock again with the patches, so a cable that rang between two ticks is drawn 최근 활동', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     try {
       const tick = 1_800_000_000
@@ -5823,7 +5826,7 @@ describe('PatchbayRack DOM integration', () => {
       })
       expect(mode()).toBe('view')
       const status = onRack('pb-status-line')
-      expect(status?.textContent?.replace(/\s+/g, ' ').trim()).toBe('켜짐 · 마지막 통과 30초 전 · 통과 중 1')
+      expect(status?.textContent?.replace(/\s+/g, ' ').trim()).toBe('켜짐 · 마지막 통과 30초 전 · 최근 활동 1')
       expect(status?.dataset.blocked).toBe('false')
       expect(onRack('pb-bar-state')?.contains(status ?? null)).toBe(true)
       expect([...container.querySelectorAll<HTMLElement>('.pb-flow-chip')].map((chip) => [
@@ -5831,7 +5834,7 @@ describe('PatchbayRack DOM integration', () => {
         chip.dataset.state,
         chip.querySelector('.pb-flow-state')?.textContent?.trim(),
       ])).toEqual([
-        ['검증 승인 → wkbl-data', 'live', '지금 통과 중'],
+        ['검증 승인 → wkbl-data', 'live', '최근 활동'],
         ['검증 승인 → wkbl-front', 'warm', '통과 이력'],
         ['검증 승인 → wkbl-web-leader', 'standby', '첫 신호 대기'],
       ])
@@ -5913,13 +5916,13 @@ describe('PatchbayRack DOM integration', () => {
         expect(card.getAttribute('aria-describedby')).toBe('pb-module-summary')
         // 내보내는 것: the card's 내보냄 jacks, whether the server rings each, and the state of its cable.
         expect(rows('pb-module-summary-emits')).toEqual([
-          '요약 · 울릴 수 있음 · 지금 통과 중',
+          '요약 · 울릴 수 있음 · 최근 활동',
           '완료: publish_card · 울리지 않음',
         ])
         // 가는 곳: the cable leaving 요약, named as the receiving end, in the state it is drawn in.
-        expect(rows('pb-module-summary-destinations')).toEqual(['요약 → wkbl-data · 받은함 · 지금 통과 중'])
+        expect(rows('pb-module-summary-destinations')).toEqual(['요약 → wkbl-data · 받은함 · 최근 활동'])
         expect(onRack('patchbay-cable-addon-to-data')?.getAttribute('data-flow-state')).toBe('live')
-        expect(onRack('pb-flow-chip-state-1')?.textContent?.trim()).toBe('지금 통과 중')
+        expect(onRack('pb-flow-chip-state-1')?.textContent?.trim()).toBe('최근 활동')
         // 받는 것: the 받음 jacks, the Add-on's actions among them. No cable arrives at either.
         expect(rows('pb-module-summary-takes')).toEqual(['새로고침', '실행: publish_card'])
         // The server sends no Add-on description yet, so the line is not drawn.
@@ -5961,7 +5964,7 @@ describe('PatchbayRack DOM integration', () => {
         expect(rows('pb-module-summary-takes')).toEqual(['검증 승인 → 새로고침 · 첫 신호 대기', '실행: publish_card'])
         expect(onRack('patchbay-cable-verdict-to-refresh')?.getAttribute('data-flow-state')).toBe('standby')
         // A module that only receives is still in the patch; the empty line is about what leaves it.
-        expect(rows('pb-module-summary-destinations')).toEqual(['요약 → wkbl-data · 받은함 · 지금 통과 중'])
+        expect(rows('pb-module-summary-destinations')).toEqual(['요약 → wkbl-data · 받은함 · 최근 활동'])
       })
 
       it('lists the first lines under a heading and counts the rest, so a busy module stays inside the window', async () => {
@@ -6022,7 +6025,7 @@ describe('PatchbayRack DOM integration', () => {
         await act(async () => {
           fireEvent.mouseEnter(onRack(ADDON_CARD)!)
         })
-        expect(rows('pb-module-summary-destinations')).toEqual(['요약 → wkbl-data · 받은함 · 지금 통과 중'])
+        expect(rows('pb-module-summary-destinations')).toEqual(['요약 → wkbl-data · 받은함 · 최근 활동'])
         await act(async () => {
           fireEvent.mouseLeave(onRack(ADDON_CARD)!)
         })

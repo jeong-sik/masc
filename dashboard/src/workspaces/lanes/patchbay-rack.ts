@@ -4,7 +4,7 @@
  * - Strictly `<= 2` compact header bars (Bar 1 controls + metrics + 4-state legend;
  *   Bar 2 single-row flow chips swapping in-place to Cable / Hook / Armed inspector).
  * - Zero raw code DSL inputs (structured Korean dropdown builders for Gate, Filter, Hook).
- * - Honest 4-state temporal signal flow (`지금 통과 중`, `통과 이력`, `첫 신호 대기`, `차단 / 정체`).
+ * - Honest 4-state temporal signal flow (`최근 활동`, `통과 이력`, `첫 신호 대기`, `차단 / 정체`).
  * - Distinct A2 receptor (`↓ 받음`) vs emitter (`↑ 내보냄`) sockets + unified bidirectional
  *   Plugin cards (zero duplicate cards, zero cable-over-text overlap inside central corridor).
  * - Inline `[[inserts]]` hook pills on owning Group/Tool cards.
@@ -23,6 +23,8 @@ import {
   fetchLaneAddonWebhooks,
   isDynamicWebhookPackage,
   pokeInboundWebhook,
+  pokeReceiptLabel,
+  signalTransportForBinding,
   protocolShortLabel,
   signalTransportLabelForPort,
   type WebhookBindingInventory,
@@ -105,6 +107,7 @@ import {
   evaluateGateState,
   extractJackModuleKey,
   filterPatchByGoal,
+  cableSignature,
   formatLastActivityKo,
   DEFAULT_GOAL_PHASE,
   GOAL_PHASE_OPTIONS,
@@ -215,11 +218,10 @@ import {
 } from './patchbay-rack-status'
 import {
   traceCablePulse,
-  traceCablePulseMulti,
   traceSignalFlow,
-  traceSignalFlowMulti,
   type SignalWave,
 } from './patchbay-signal-flow'
+import { cablesWithActivity, recordSavedPatch, useCableActivity } from './patchbay-cable-activity'
 import type { SeatedKeeper, StageRoster } from './patchbay-stage-keepers'
 import type { SeatOccupant } from './patchbay-stage-reseat'
 import { PatchbayStageView } from './patchbay-stage-view'
@@ -325,7 +327,7 @@ function keepersWiredBy(cables: readonly PatchbayCable[]): readonly string[] {
 }
 type OpenPopover = 'head' | 'preset' | 'walkthrough' | 'add' | 'filter' | 'modules' | null
 
-/** A patch the list reads is not on the rack, so none of its cables carries a 통과 미리보기 pulse. */
+/** The list summarizes stored activity without any transient pulse. */
 const NO_PULSE: ReadonlySet<string> = new Set()
 
 const REFRESH_KEPT_EDITS_NOTICE = '목록을 다시 읽었습니다. 저장하지 않은 변경은 그대로 두었습니다.'
@@ -474,10 +476,6 @@ function formatAddonHandlerLabel(addon: string | null): string {
   const trimmed = addon.trim()
   const slash = trimmed.indexOf('/')
   return slash >= 0 ? trimmed.slice(slash + 1) : trimmed
-}
-
-function cableSignature(c: PatchbayCable): string {
-  return `${c.id}|${c.fromJack}|${c.toJack}|${c.wake}|${c.whenFilter}|${c.excludeActor ? '1' : '0'}|${c.gate ?? ''}`
 }
 
 function wiredOutPortsFor(moduleKey: string, cables: readonly PatchbayCable[]): readonly string[] {
@@ -789,12 +787,18 @@ export function PatchbayRack(input: PatchbayRackProps) {
     return () => clearInterval(id)
   }, [props.nowSec])
 
+  // Mutation results can update the editor while an observer read is in
+  // flight. They cannot seed a new route or advance a pulse baseline.
+  const [lastRead, setLastRead] = useState(() => ({
+    epoch: currentSessionEpoch(), patches: props.initialSnapshot?.patches,
+  }))
   const [snapshot, setSnapshotState] = useState<PatchbaySnapshot | null>(props.initialSnapshot ?? null)
   /** The snapshot changes only with what the server answered: a load, a change it announced, a save. An
    *  answer can carry a cable that rang after the clock's last tick, so the clock is read again with each
    *  one, and the rack never judges fresh data by an older now. */
   const setSnapshot = useCallback((next: SetStateAction<PatchbaySnapshot | null>) => {
     setClockSec(epochSecNow())
+    if (typeof next !== 'function') setLastRead({ epoch: currentSessionEpoch(), patches: next?.patches })
     setSnapshotState(next)
   }, [])
   const onSnapshotChangeRef = useRef(props.onSnapshotChange)
@@ -926,6 +930,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
       }
       if (res.error.kind === 'aborted' || res.error.kind === 'epoch_stale') return
       if (res.error.status === 401 || res.error.status === 403 || res.error.status === 404) {
+        setWebhookDecls([])
         setWebhookError(null)
         return
       }
@@ -941,13 +946,6 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const [canvasPokeBusyKey, setCanvasPokeBusyKey] = useState<string | null>(null)
   const canvasPokeGenRef = useRef(0)
   const canvasPokeInFlightRef = useRef(false)
-  const pulseLiveJacksRef = useRef<((jacks: readonly string[]) => void) | null>(null)
-  const pendingPokeAtRef = useRef<Map<string, number>>(new Map())
-  const firedBaselineRef = useRef<{
-    readonly patchId: string
-    readonly epoch: number
-    readonly map: Map<string, number | null>
-  } | null>(null)
 
   const epoch = sessionEpoch.value
   const lastSessionEpochRef = useRef(epoch)
@@ -959,8 +957,6 @@ export function PatchbayRack(input: PatchbayRackProps) {
       webhookAbortRef.current?.abort()
       canvasPokeGenRef.current += 1
       canvasPokeInFlightRef.current = false
-      pendingPokeAtRef.current.clear()
-      firedBaselineRef.current = null
       setCanvasPokeBusyKey(null)
       setWebhookDrawerOpen(false)
       if (props.initialWebhookDeclarations === undefined) setWebhookDecls([])
@@ -1098,9 +1094,18 @@ export function PatchbayRack(input: PatchbayRackProps) {
     setFocusDelivery(false)
   }, [focusDelivery])
   const [hoveredCableId, setHoveredCableId] = useState<string | null>(null)
+  useLayoutEffect(() => { setHoveredCableId(null) }, [epoch, draft?.id, activePresetId, activeWalkthroughId, rackView])
   const [hoveredFlowId, setHoveredFlowId] = useState<string | null>(null)
   const [pinnedFlowId, setPinnedFlowId] = useState<string | null>(null)
-  const [activeWave, setActiveWave] = useState<SignalWave | null>(null)
+  const previewScope = useMemo(
+    () => ({ epoch, practice, activePresetId, activeWalkthroughId }),
+    [epoch, practice, activePresetId, activeWalkthroughId],
+  )
+  const [preview, setPreview] = useState<{
+    readonly scope: typeof previewScope
+    readonly patchId: string | null
+    readonly wave: SignalWave
+  } | null>(null)
 
   const [presetSheetOpen, setPresetSheetOpen] = useState(false)
   const presetDialog = useRef<HTMLDialogElement>(null)
@@ -1344,7 +1349,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
       const res = await pokeInboundWebhook({
         installationId: decl.installationId,
         bindingId: binding.id,
-        payload: { trigger_kind: binding.port, source: 'patchbay_canvas' },
+        payload: { trigger_kind: signalTransportForBinding(binding)?.id ?? binding.port, source: 'patchbay_canvas' },
       })
       if (!mountedRef.current || canvasPokeGenRef.current !== gen || !isEpochCurrent(startEpoch)) return
       if (!res.ok) {
@@ -1352,11 +1357,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
         pushShellToast(`찌르기 실패 (${binding.id}): ${res.error.message}`, 'error')
         return
       }
-      pushShellToast(`⚡ ${decl.installationId}/${binding.id} (out.${binding.port}) 신호 전송됨 · ${res.value.eventId}`, 'success')
-      pulseLiveJacksRef.current?.([
-        binding.patchbayJack,
-        `addon:${decl.runId}/${decl.installationId}.out.all`,
-      ])
+      pushShellToast(`${decl.installationId}/${binding.id} (out.${binding.port}) · ${pokeReceiptLabel(res.value)} · ${res.value.eventId}`, 'success')
       rereads.restart(0)
     } finally {
       if (canvasPokeGenRef.current === gen) {
@@ -1595,7 +1596,14 @@ export function PatchbayRack(input: PatchbayRackProps) {
   )
   const throughput = snapshot?.goalThroughput ?? emptyThroughput()
   const utilities = draft?.utilities ?? []
-  const cables = draft?.cables ?? []
+  const savedPatchId = activePresetId === null && activeWalkthroughId === null && !isNewPatch ? draft?.id ?? null : null
+  const savedShownPatch = savedPatchId === null ? null : patches.find((patch) => patch.id === savedPatchId) ?? null
+  const savedShownCables = useMemo(() => savedShownPatch?.cables ?? [], [savedShownPatch])
+  const cables = useMemo(() => {
+    if (draft === null) return []
+    if (savedPatchId === null) return draft.cables
+    return cablesWithActivity(draft.cables, lastRead.epoch === epoch ? savedShownCables : [])
+  }, [draft, savedPatchId, lastRead.epoch, epoch, savedShownCables])
   const inserts = draft?.inserts ?? []
   const hooksBlockSave = inserts.length > 0
 
@@ -1747,8 +1755,8 @@ export function PatchbayRack(input: PatchbayRackProps) {
   )
 
   const goalScope = useMemo(
-    () => filterPatchByGoal(draft, groups, focusedGoalId),
-    [draft, groups, focusedGoalId],
+    () => filterPatchByGoal(draft === null ? null : { ...draft, cables }, groups, focusedGoalId),
+    [draft, cables, groups, focusedGoalId],
   )
 
   const flowChips = useMemo(
@@ -1764,7 +1772,6 @@ export function PatchbayRack(input: PatchbayRackProps) {
 
   const wiredModuleKeys = useMemo(() => rackScopeOf(cables), [cables])
   // The modules this reader hid from a saved patch's 보기. A preview, a walkthrough or a new patch opens in 편집.
-  const savedPatchId = activePresetId === null && activeWalkthroughId === null && !isNewPatch ? draft?.id ?? null : null
   const hiddenRecord = hiddenModulesByPatch.value
   const hiddenModules = useMemo(() => {
     const hidden = savedPatchId === null ? new Set<string>() : new Set(hiddenIn(hiddenRecord, savedPatchId))
@@ -1876,12 +1883,6 @@ export function PatchbayRack(input: PatchbayRackProps) {
 
   // Whether something rings each out jack, as the server answers it. A jack it does not offer stays unknown.
   // The saved patch on the rack answers for its own cables' jacks; a jack it does not name falls back on the snapshot.
-  const savedShownCables = useMemo(
-    () => (activePresetId === null && activeWalkthroughId === null && !isNewPatch
-      ? snapshot?.patches.find((p) => p.id === draft?.id)?.cables ?? []
-      : []),
-    [activePresetId, activeWalkthroughId, isNewPatch, snapshot?.patches, draft?.id],
-  )
   const producedByJack = useMemo(
     () => jackRingsFor(snapshot?.outJacks ?? [], savedShownCables),
     [snapshot?.outJacks, savedShownCables],
@@ -1998,8 +1999,19 @@ export function PatchbayRack(input: PatchbayRackProps) {
     [groups],
   )
 
-  const reachedJacks = useMemo(() => new Set(activeWave?.reachedJacks ?? []), [activeWave])
-  const reachedModules = useMemo(() => new Set(activeWave?.reachedModules ?? []), [activeWave])
+  const activeWave = useMemo(() => {
+    if (preview?.scope !== previewScope || preview.patchId !== draftId) return null
+    const routes = new Set(goalScope.visibleCables.map(cableSignature))
+    return preview.wave.hops.every((hop) => routes.has(hop.route)) ? preview.wave : null
+  }, [preview, previewScope, draftId, goalScope.visibleCables])
+  useLayoutEffect(() => {
+    if (preview !== null && activeWave === null) setPreview(null)
+  }, [preview, activeWave])
+  const observedPatch = practice === null && savedShownPatch?.enabled && draftEnabled
+    && lastRead.epoch === epoch && loadError === null && snapshot?.stateError === null
+    ? lastRead.patches?.find((patch) => patch.id === savedPatchId) ?? null : null
+  const activity = useCableActivity(observedPatch, goalScope.visibleCables, epoch, activeWave)
+  const { reachedJacks, reachedModules, observedIds } = activity
   const blockedUtils = useMemo(() => new Set(activeWave?.blockedUtilities ?? []), [activeWave])
 
   const moduleFlowTooltip = useCallback((moduleKey: string, fallback: string): string => {
@@ -2009,83 +2021,13 @@ export function PatchbayRack(input: PatchbayRackProps) {
     return lines.length > 0 ? `${fallback}\n${lines.join('\n')}` : fallback
   }, [cables, groupNameById, utilById])
 
-  const triggerWave = useCallback((wave: SignalWave) => {
-    setActiveWave(wave)
+  const triggerWave = useCallback((wave: SignalWave, patchId = draftId) => {
+    setPreview({ scope: previewScope, patchId, wave })
     if (waveTimerRef.current !== null) clearTimeout(waveTimerRef.current)
     waveTimerRef.current = setTimeout(() => {
-      if (mountedRef.current) setActiveWave(null)
-    }, wave.totalDurationMs + 200)
-  }, [])
-
-  const pulseFromLiveJacks = useCallback((jacks: readonly string[]) => {
-    if (practice !== null || activePresetId !== null || activeWalkthroughId !== null) return
-    const wave = traceSignalFlowMulti(jacks, goalScope.visibleCables, utilities, {
-      waveId: ++waveSeqRef.current,
-      gateContext,
-    })
-    if (wave.hops.length === 0) return
-    // Only a local Poke can have an echo in the following server snapshot.
-    // Previews and real traffic do not suppress the next independent event.
-    const nowMs = Date.now()
-    for (const hop of wave.hops) pendingPokeAtRef.current.set(hop.cableId, nowMs)
-    triggerWave(wave)
-  }, [practice, activePresetId, activeWalkthroughId, goalScope.visibleCables, utilities, gateContext, triggerWave])
-  pulseLiveJacksRef.current = pulseFromLiveJacks
-
-  // Automatically pulse cables whenever live server traffic advances `lastFiredAt`
-  // on the open saved patch (seeded silently on mount/switch so opening a patch never
-  // invents pulses, and deduplicated against a manual Poke wave within the last 2s).
-  useEffect(() => {
-    const curEpoch = currentSessionEpoch()
-    if (
-      practice !== null
-      || activePresetId !== null
-      || activeWalkthroughId !== null
-      || draft === null
-      || snapshot === null
-    ) {
-      firedBaselineRef.current = null
-      return
-    }
-    const serverPatch = snapshot.patches.find((p) => p.id === draft.id)
-    if (serverPatch === undefined) {
-      firedBaselineRef.current = null
-      return
-    }
-    const nextMap = new Map<string, number | null>()
-    for (const cable of serverPatch.cables) {
-      nextMap.set(cable.id, cable.lastFiredAt ?? null)
-    }
-    const prev = firedBaselineRef.current
-    if (prev === null || prev.patchId !== serverPatch.id || prev.epoch !== curEpoch) {
-      pendingPokeAtRef.current.clear()
-      firedBaselineRef.current = { patchId: serverPatch.id, epoch: curEpoch, map: nextMap }
-      return
-    }
-    const visibleIds = new Set(goalScope.visibleCables.map((c) => c.id))
-    const nowMs = Date.now()
-    const newlyFired: string[] = []
-    for (const [id, at] of pendingPokeAtRef.current) {
-      if (!nextMap.has(id) || nowMs - at >= 2000) pendingPokeAtRef.current.delete(id)
-    }
-    for (const cable of serverPatch.cables) {
-      const firedAt = cable.lastFiredAt ?? null
-      if (firedAt === null || !visibleIds.has(cable.id)) continue
-      if (!prev.map.has(cable.id)) continue
-      const oldTs = prev.map.get(cable.id) ?? null
-      if (oldTs === null || firedAt > oldTs) {
-        if (!pendingPokeAtRef.current.delete(cable.id)) newlyFired.push(cable.id)
-      }
-    }
-    firedBaselineRef.current = { patchId: serverPatch.id, epoch: curEpoch, map: nextMap }
-    if (newlyFired.length > 0) {
-      const wave = traceCablePulseMulti(newlyFired, goalScope.visibleCables, utilities, {
-        waveId: ++waveSeqRef.current,
-        gateContext,
-      })
-      if (wave.hops.length > 0) triggerWave(wave)
-    }
-  }, [snapshot, draft?.id, epoch, practice, activePresetId, activeWalkthroughId, goalScope.visibleCables, utilities, gateContext, triggerWave])
+      if (mountedRef.current) setPreview(null)
+    }, wave.totalDurationMs)
+  }, [previewScope, draftId])
 
   // A preview counts only when the wave actually traversed a lesson cable. The flash
   // on connecting a new cable is separate and never completes the preview step.
@@ -2102,7 +2044,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
     const wave = request.kind === 'cable'
       ? traceCablePulse(request.cableId, lines, modules, options)
       : traceSignalFlow(source, lines, modules, options)
-    triggerWave(wave)
+    triggerWave(wave, nextDraft?.id ?? draftId)
     if (walkthroughProgress !== null && !walkthroughProgress.allDone) {
       const passed = wave.hops.filter((hop) => !hop.blockedByGate)
       setPulsedCableIds(passed.map((hop) => hop.cableId))
@@ -2110,7 +2052,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
         pushShellToast('통과 조건에서 신호가 멈췄습니다. 케이블의 통과 조건을 확인하세요.', 'info')
       }
     }
-  }, [silentJacks, goalScope.visibleCables, utilities, gateContext, triggerWave, walkthroughProgress])
+  }, [silentJacks, goalScope.visibleCables, utilities, gateContext, triggerWave, walkthroughProgress, draftId])
 
   const handlePulseJack = useCallback((fromJack: string) => {
     previewSignal({ kind: 'jack', fromJack })
@@ -2451,15 +2393,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
     setSnapshot((prev) => {
       if (prev === null) return prev
       const updatedGroups = mergeGroupAndRoleProgress(prev.groups, createdGroups, assignedPairs)
-      const exists = prev.patches.some((p) => p.id === savedPatch.id)
-      const nextPatches = exists
-        ? prev.patches.map((p) => (p.id === savedPatch.id ? savedPatch : p))
-        : [...prev.patches, savedPatch]
-      return {
-        ...prev,
-        groups: updatedGroups,
-        patches: nextPatches,
-      }
+      return { ...prev, groups: updatedGroups, patches: recordSavedPatch(prev.patches, savedPatch) }
     })
     if (savedBeforePresetRef.current?.dirty) {
       exitPresetPreview()
@@ -2738,14 +2672,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
         forgetUnwiredHidden(saved)
         setSnapshot((prev) => {
           if (prev === null) return prev
-          const exists = prev.patches.some((p) => p.id === saved.id)
-          const nextPatches = exists
-            ? prev.patches.map((p) => (p.id === saved.id ? saved : p))
-            : [...prev.patches, saved]
-          return {
-            ...prev,
-            patches: nextPatches,
-          }
+          return { ...prev, patches: recordSavedPatch(prev.patches, saved) }
         })
         const current = latestEditor.current
         if (current.draft !== draft) {
@@ -3106,8 +3033,8 @@ export function PatchbayRack(input: PatchbayRackProps) {
       lastFiredAt: null,
     }
     const nextCables = [...cables, newCable]
+    const slug = draft?.id ?? nextUniqueSlug('patch', takenPatchIds)
     if (draft === null) {
-      const slug = nextUniqueSlug('patch', takenPatchIds)
       startNewPatch({ ...createEmptyPatch(slug, slug), cables: [newCable] })
       pushShellToast(`${slug} 초안을 꺼진 채로 만들었습니다. 패치 활성화 스위치를 켜고 저장하세요.`, 'info')
     } else {
@@ -3119,7 +3046,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
     setSelectedCableId(id)
     setPinnedFlowId(null)
     waveSeqRef.current += 1
-    triggerWave(traceCablePulse(id, nextCables, utilities, { waveId: waveSeqRef.current, gateContext }))
+    triggerWave(traceCablePulse(id, nextCables, utilities, { waveId: waveSeqRef.current, gateContext }), slug)
     return true
   }
 
@@ -3287,11 +3214,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
           forgetUnwiredHidden(saved)
           setSnapshot((prev) => {
             if (prev === null) return prev
-            const exists = prev.patches.some((p) => p.id === saved.id)
-            const nextPatches = exists
-              ? prev.patches.map((p) => (p.id === saved.id ? saved : p))
-              : [...prev.patches, saved]
-            return { ...prev, patches: nextPatches }
+            return { ...prev, patches: recordSavedPatch(prev.patches, saved) }
           })
           const cur = latestWizardWireCtxRef.current
           if (
@@ -3313,7 +3236,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
             triggerWave(traceCablePulse(id, saved.cables, saved.utilities, {
               waveId: waveSeqRef.current,
               gateContext: cur.gateContext,
-            }))
+            }), saved.id)
           }
           return {
             state: 'saved',
@@ -4439,7 +4362,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
       : {
           kind: 'patch',
           enabled: draft.enabled,
-          lines: draft.cables
+          lines: cables
             .filter((c) => c.toJack.startsWith(`${moduleKey}.in.`))
             .map((c) => ({
               id: c.id,
@@ -4891,14 +4814,10 @@ export function PatchbayRack(input: PatchbayRackProps) {
     const reserved = priorDraftId ? [...takenPatchIds, priorDraftId] : takenPatchIds
     return nextUniqueSlug(activePreset.patch.id, reserved)
   }, [activePreset, takenPatchIds, priorDraftId])
-  const pulsingCableSet = useMemo(
-    () => new Set(activeWave?.hops.map((h) => h.cableId) ?? []),
-    [activeWave],
-  )
   // Each cable's state as the overlay draws it. The chips name it, the 상태 sentence and the head tile count it.
   const cableStates = useMemo(
-    () => drawnCableStates(cables, { utilities, gateContext, groups, nowSec, producedByJack }, pulsingCableSet),
-    [cables, utilities, gateContext, groups, nowSec, producedByJack, pulsingCableSet],
+    () => drawnCableStates(cables, { utilities, gateContext, groups, nowSec, producedByJack }, observedIds),
+    [cables, utilities, gateContext, groups, nowSec, producedByJack, observedIds],
   )
 
   // Each other saved patch's state, said in the patch list the way the 상태 row says it for the open one.
@@ -4941,15 +4860,15 @@ export function PatchbayRack(input: PatchbayRackProps) {
     shownToolFilter,
     showAllFlows ? '1' : '0',
     armedOutJack ?? '',
-    utilities.map((u) => `${u.id}:${u.slots.length}:${u.branches.length}:${u.joinProgress.length}`).join(','),
+    JSON.stringify(utilities.map((u) => [u.id, u.slots, u.branches, u.joinProgress.length])),
     groups.map((g) => `${g.id}:${g.members.length}:${quorumByGroup[g.id] ?? 2}`).join(','),
-    allAddons.map((a) => `${a.runId}/${a.installationId}:${a.outputs.length}:${a.actions.length}`).join(','),
+    JSON.stringify(allAddons.map((a) => [a.runId, a.installationId, a.outputs, a.actions])),
     inserts.length,
     selectedCableId ?? '',
     selectedInsertId ?? '',
   ].join('|')
 
-  // What the patch is doing, in words, from the states the cables are drawn in, a simulated pulse included.
+  // What the patch is doing, in words, from the states the cables are drawn in, a new dispatch included.
   const statusInput = draft === null
     ? null
     : { enabled: draft.enabled, cables, states: cableStates, utilities, groupNameById, nowSec }
@@ -5444,10 +5363,12 @@ export function PatchbayRack(input: PatchbayRackProps) {
             </button>
           `}
         </div>
+        <span
+          className="pb-activity-meta pb-flow-activity"
+          data-testid="pb-flow-activity"
+          title=${hoveredActivity ?? undefined}
+        >${hoveredActivity}</span>
         <div className="pb-bar2-right">
-          ${hoveredActivity && html`
-            <span className="pb-activity-meta" data-testid="pb-flow-activity">${hoveredActivity}</span>
-          `}
           ${activePreset !== null && practice === null && html`
             ${props.canWrite && !viewing && html`
               <button
@@ -5735,7 +5656,13 @@ export function PatchbayRack(input: PatchbayRackProps) {
                   <span className="pb-power-track" aria-hidden="true"></span>
                   <span data-testid="patchbay-power-state">${patchStatus.power}</span>
                 </button>
-                <span className="pb-status-rest">${`${PATCH_STATUS_SEPARATOR}${patchStatusTail(patchStatus)}`}</span>
+                <span className="pb-status-detail">
+                  <span className="pb-status-rest">${`${PATCH_STATUS_SEPARATOR}${patchStatusTail(patchStatus)}`}</span>
+                  <span className="pb-activity-label" role="status" data-testid="pb-activity">
+                    ${observedIds.size > 0 && html`<strong data-activity="observed" title="엔진이 케이블로 신호를 보낸 기록입니다. Keeper의 실행 여부는 별도로 확인하세요.">통과 기록 갱신</strong>`}
+                    ${activeWave !== null && html`<strong data-activity="preview">배선 미리보기</strong>`}
+                  </span>
+                </span>
                 ${deliveries?.length === 0 && html`<span className="pb-status-rest"> · 전달 대기 없음</span>`}
               </p>
             `}
@@ -6265,8 +6192,6 @@ export function PatchbayRack(input: PatchbayRackProps) {
           activePatchName=${activePreset === null && !inWalkthrough && draft !== null ? (draft.name || draft.id) : null}
           onSelectInstallation=${(id: string) => setWebhookDrawerTarget(id)}
           onWireCable=${handleWizardWireCable}
-          onPokeSucceeded=${(patchbayJack: string, allJack: string | null) =>
-            pulseLiveJacksRef.current?.(allJack !== null ? [patchbayJack, allJack] : [patchbayJack])}
           onClose=${() => setWebhookDrawerOpen(false)}
           onRefreshAll=${() => {
             void refreshWebhookInventory()
@@ -6611,8 +6536,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
           selectedCableId=${selectedCableId}
           hoveredCableId=${hoveredCableId}
           onHoverCable=${setHoveredCableId}
-          activeWave=${activeWave}
-          cableFlowStates=${cableStates}
+          activity=${activity}
           onOpenTriggerWizard=${canMutateWebhooks
             ? () => openWebhookDrawer(webhookDrawerTarget ?? undefined, 'wizard')
             : undefined}
@@ -6788,7 +6712,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
           focusedCableIds=${focusedCableIds}
           unsavedCableIds=${unsavedCableIds}
           ghostWire=${ghostWire}
-          activeWave=${activeWave}
+          activity=${activity}
           layoutSignature=${layoutSignature}
           onSelectCable=${(id: string) => {
             setOpenPopover(null)

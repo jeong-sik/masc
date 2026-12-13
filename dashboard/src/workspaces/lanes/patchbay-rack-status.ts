@@ -64,13 +64,13 @@ export interface DrawnCable {
   readonly flowState: CableFlowState
 }
 
-/** The state a cable is drawn in. A simulated pulse draws it 지금 통과 중, so it counts as one here too. */
-export function drawnCableState(cable: PatchbayCable, ctx: CableDrawContext, isPulsing: boolean): DrawnCable {
+/** The state a cable is drawn in. Only observed dispatches can contribute a transient activity indication. */
+export function drawnCableState(cable: PatchbayCable, ctx: CableDrawContext, hasNewDispatch: boolean): DrawnCable {
   const kind = classifyCableSignal(cable, ctx.utilities)
   const gateState = cableGateState(cable, ctx.utilities, ctx.gateContext)
   const flowState = classifyCableTemporalState(cable, kind, gateState, {
     nowSec: ctx.nowSec,
-    isPulsing,
+    hasNewDispatch,
     groups: ctx.groups,
     fromJackSilent: ctx.producedByJack.get(cable.fromJack) === false,
   })
@@ -106,9 +106,9 @@ export function jackRingsFor(
 export function drawnCableStates(
   cables: readonly PatchbayCable[],
   ctx: CableDrawContext,
-  pulsingCableIds: ReadonlySet<string>,
+  observedIds: ReadonlySet<string>,
 ): ReadonlyMap<string, CableFlowState> {
-  return new Map(cables.map((cable) => [cable.id, drawnCableState(cable, ctx, pulsingCableIds.has(cable.id)).flowState]))
+  return new Map(cables.map((cable) => [cable.id, drawnCableState(cable, ctx, observedIds.has(cable.id)).flowState]))
 }
 
 /** A chip stands for one or more cables. A closed gate speaks first, then a stall alert, then a jack nothing
@@ -250,7 +250,7 @@ export function readPatchStatus(input: PatchStatusInput): PatchStatusParts {
     enabled: input.enabled,
     power: input.enabled ? '켜짐' : '꺼짐',
     lastPass,
-    flowing: flowing === 0 ? null : `통과 중 ${flowing}`,
+    flowing: flowing === 0 ? null : `최근 활동 ${flowing}`,
     blocked: blockedText,
     silent: silent === 0 ? null : `${SILENT_JACK_WORD} ${silent}`,
     flowingCount: flowing,

@@ -143,6 +143,12 @@ export interface PatchbayCable {
   readonly fromJackProduced?: boolean
 }
 
+// A routing edit invalidates both a saved observation and a preview.
+export function cableSignature(cable: PatchbayCable): string {
+  const { id, fromJack, toJack, wake, whenFilter, excludeActor, gate } = cable
+  return JSON.stringify([id, fromJack, toJack, wake, whenFilter, excludeActor, gate])
+}
+
 export interface PatchbayInsert {
   readonly id: string
   readonly scope: string
@@ -1995,7 +2001,7 @@ export type CableFlowState = 'live' | 'warm' | 'standby' | 'silent' | 'blocked' 
 
 export interface TemporalFlowContext {
   readonly nowSec: number
-  readonly isPulsing: boolean
+  readonly hasNewDispatch: boolean
   readonly groups: readonly PatchbayGroup[]
   /** The server says nothing rings the cable's sending jack. False when it says something does, or says nothing. */
   readonly fromJackSilent: boolean
@@ -2034,7 +2040,7 @@ function isTargetBusyOnSubject(
 /**
  * Classifies a cable's honest visual flow state without 24/7 fake moving dots:
  * - `blocked`: closed Gate condition.
- * - `live`: active `PULSE` simulation, fired within `LIVE_SIGNAL_WINDOW_SEC` (45s),
+ * - `live`: new dispatch, fired within `LIVE_SIGNAL_WINDOW_SEC`,
  *   or target Group/Keeper is `BUSY` with `lastSubjectKey` in-flight.
  * - `stalled`: `.out.stalled` cable with an observed stall record.
  * - `warm`: has prior firing history (`lastFiredAt`, `lastDigest`, or `lastSubjectKey`),
@@ -2052,7 +2058,7 @@ export function classifyCableTemporalState(
   // A jack nothing rings holds no signal for a gate to stop, so opening the gate would not help.
   if (ctx.fromJackSilent && !hasHistory) return 'silent'
   if (kind === 'gate' && gateState === 'closed') return 'blocked'
-  if (ctx.isPulsing) return 'live'
+  if (ctx.hasNewDispatch) return 'live'
 
   const firedAt = typeof cable.lastFiredAt === 'number' && Number.isFinite(cable.lastFiredAt)
     ? cable.lastFiredAt
@@ -2087,7 +2093,7 @@ export const SILENT_JACK_REASON = '이 잭은 지금 울릴 수 없어요'
 export function cableFlowStateLabel(state: CableFlowState): string {
   switch (state) {
     case 'live':
-      return '지금 통과 중'
+      return '최근 활동'
     case 'warm':
       return '통과 이력'
     case 'standby':

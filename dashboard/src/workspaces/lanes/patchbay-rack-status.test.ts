@@ -61,13 +61,13 @@ function drawContext(utilities: readonly PatchbayUtility[] = []): CableDrawConte
 
 function statusOf(
   cables: readonly PatchbayCable[],
-  extra: Partial<PatchStatusInput> & { readonly pulsing?: ReadonlySet<string> } = {},
+  extra: Partial<PatchStatusInput> & { readonly observed?: ReadonlySet<string> } = {},
 ): PatchStatusInput {
   const utilities = extra.utilities ?? []
   return {
     enabled: true,
     cables,
-    states: drawnCableStates(cables, drawContext(utilities), extra.pulsing ?? new Set()),
+    states: drawnCableStates(cables, drawContext(utilities), extra.observed ?? new Set()),
     utilities,
     groupNameById: new Map([['reviewers', '리뷰어']]),
     nowSec: NOW,
@@ -110,7 +110,7 @@ describe('drawnCableState', () => {
     expect(drawnCableState(STALL, drawContext(), false).flowState).toBe('stalled')
   })
 
-  it('draws a cable under a simulated pulse as live', () => {
+  it('draws a cable with a new dispatch as live', () => {
     expect(drawnCableStates(HANDOFF, drawContext(), new Set(['c3'])).get('c3')).toBe('live')
   })
 })
@@ -138,14 +138,14 @@ describe('chipFlowState', () => {
 
   it('names each state with the overlay label', () => {
     expect((['live', 'warm', 'standby', 'blocked', 'stalled'] as const).map(cableFlowStateLabel))
-      .toEqual(['지금 통과 중', '통과 이력', '첫 신호 대기', '차단됨', '정체'])
+      .toEqual(['최근 활동', '통과 이력', '첫 신호 대기', '차단됨', '정체'])
   })
 })
 
 describe('readPatchStatus', () => {
   it('says the handoff is on, passed 30 seconds ago, carries one signal now and has nothing blocked', () => {
     const parts = readPatchStatus(statusOf(HANDOFF))
-    expect(patchStatusSentence(parts)).toBe('켜짐 · 마지막 통과 30초 전 · 통과 중 1')
+    expect(patchStatusSentence(parts)).toBe('켜짐 · 마지막 통과 30초 전 · 최근 활동 1')
     expect(parts.flowingCount).toBe(1)
   })
 
@@ -165,8 +165,8 @@ describe('readPatchStatus', () => {
     expect(parts.blocked).toMatch(/^차단 1 \(.+ → .+: 통과 조건 닫힘: 리뷰어에 쉬는 Keeper 있을 때\)$/)
   })
 
-  it('counts a cable under a simulated pulse as 통과 중, as it is drawn', () => {
-    expect(readPatchStatus(statusOf(HANDOFF, { pulsing: new Set(['c3']) })).flowing).toBe('통과 중 2')
+  it('counts a newly observed dispatch as recent activity', () => {
+    expect(readPatchStatus(statusOf(HANDOFF, { observed: new Set(['c3']) })).flowing).toBe('최근 활동 2')
   })
 })
 
@@ -218,7 +218,7 @@ describe('a cable from a jack nothing rings', () => {
     const cables = [SILENT, cable('r1', 'domain:tasks.out.task_submitted', 'keeper:a.in.inbox', { lastFiredAt: NOW - 10 })]
     const states = drawnCableStates(cables, silentContext(), new Set())
     const parts = readPatchStatus({ ...statusOf(cables), states })
-    expect(patchStatusSentence(parts)).toBe('켜짐 · 마지막 통과 10초 전 · 통과 중 1 · 울리지 않음 1')
+    expect(patchStatusSentence(parts)).toBe('켜짐 · 마지막 통과 10초 전 · 최근 활동 1 · 울리지 않음 1')
     expect(chipFlowState(['s1', 'r1'], states)).toBe('silent')
   })
 })
@@ -229,13 +229,13 @@ describe('a patch in the patch list', () => {
       enabled: true,
       power: '켜짐',
       lastPass: '마지막 통과 3분 전',
-      flowing: '통과 중 1',
+      flowing: '최근 활동 1',
       blocked: '차단 2 (작업 제출 → reviewers: 승인 대기 없을 때)',
       silent: '울리지 않음 1',
       flowingCount: 1,
       blockedCount: 2,
     }
-    expect(patchListLine(parts)).toBe('켜짐 · 마지막 통과 3분 전 · 통과 중 1 · 차단 2 · 울리지 않음 1')
+    expect(patchListLine(parts)).toBe('켜짐 · 마지막 통과 3분 전 · 최근 활동 1 · 차단 2 · 울리지 않음 1')
     expect(patchListLine({ ...parts, enabled: false, power: '꺼짐', flowing: null, blocked: null, blockedCount: 0, silent: null }))
       .toBe('꺼짐 · 마지막 통과 3분 전')
   })

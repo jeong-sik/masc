@@ -813,20 +813,20 @@ let signal_full_health_refresh_wakeup () =
       if Eio.Stream.is_empty full_health_refresh_wakeup
       then Eio.Stream.add full_health_refresh_wakeup ())
 ;;
-let full_health_refresh_timeout_sec =
-  Env_config_runtime.Dashboard.full_health_refresh_timeout_sec
+let full_health_refresh_timeout_sec () =
+  Env_config_runtime.Dashboard.full_health_refresh_timeout_sec_live ()
 ;;
 
-let full_health_critical_failure_threshold =
-  Env_config_runtime.Dashboard.full_health_critical_failure_threshold
+let full_health_critical_failure_threshold () =
+  Env_config_runtime.Dashboard.full_health_critical_failure_threshold_live ()
 ;;
 
-let full_health_refresh_interval_sec =
-  Float.max 30.0 (full_health_refresh_timeout_sec +. 5.0)
+let full_health_refresh_interval_sec () =
+  Float.max 30.0 (full_health_refresh_timeout_sec () +. 5.0)
 ;;
 
-let full_health_snapshot_ttl_sec =
-  Float.max 60.0 (full_health_refresh_interval_sec *. 2.0)
+let full_health_snapshot_ttl_sec () =
+  Float.max 60.0 (full_health_refresh_interval_sec () *. 2.0)
 ;;
 
 let full_health_refresh_wakeup_coalesce_sec = 0.1
@@ -1194,7 +1194,7 @@ let mark_full_health_snapshot_failure_locked ~workspace_epoch ~worker_active fai
       in
       let state, critical_edge =
         Health_observation.fail ~workspace_epoch ~now ~failure ~cold_fields
-          ~critical_threshold:full_health_critical_failure_threshold state
+          ~critical_threshold:(full_health_critical_failure_threshold ()) state
       in
       full_health_observation := state;
       critical_edge
@@ -1482,7 +1482,7 @@ let await_full_health_refresh_worker ~sw ~compute =
 
 let snapshot_is_stale ~now (snapshot : Health_observation.snapshot) =
   Option.is_some snapshot.stale_since_ts
-  || now -. snapshot.computed_at > full_health_snapshot_ttl_sec
+  || now -. snapshot.computed_at > full_health_snapshot_ttl_sec ()
 
 let full_health_snapshot_stale_reason ~now (snapshot : Health_observation.snapshot option) =
   match snapshot with
@@ -1507,7 +1507,7 @@ let full_health_snapshot_stale_age_ms ~now (snapshot : Health_observation.snapsh
         (match snapshot.stale_since_ts with
          | Some ts -> Some ts
          | None when snapshot_is_stale ~now snapshot ->
-             Some (snapshot.computed_at +. full_health_snapshot_ttl_sec)
+             Some (snapshot.computed_at +. full_health_snapshot_ttl_sec ())
          | None -> None)
   in
   match stale_started_at with
@@ -1531,7 +1531,7 @@ let full_health_snapshot_metadata ~now (view : full_health_state_view) =
   let component_timed_out =
     match (refresh_in_flight, refresh_started_at) with
     | true, Some started_at ->
-        now -. started_at > full_health_refresh_timeout_sec
+        now -. started_at > full_health_refresh_timeout_sec ()
     | _ ->
         (match snapshot with
          | Some { failure = Some (Proactive_refresh.Timed_out _); _ } -> true
@@ -1587,7 +1587,7 @@ let full_health_snapshot_metadata ~now (view : full_health_state_view) =
       ("stale_age_ms", stale_age_ms);
       ("computed_at_unix", computed_at);
       ("duration_ms", duration_ms);
-      ("ttl_ms", `Int (int_of_float (full_health_snapshot_ttl_sec *. 1000.)));
+      ("ttl_ms", `Int (int_of_float (full_health_snapshot_ttl_sec () *. 1000.)));
       ("refresh_in_flight", `Bool refresh_in_flight);
       ("refresh_requested", `Bool refresh_requested);
       ("refresh_worker_active", `Bool worker_active);
@@ -1601,7 +1601,7 @@ let full_health_snapshot_metadata ~now (view : full_health_state_view) =
         | Some started_at -> `Float started_at
         | None -> `Null );
       ( "refresh_timeout_ms",
-        `Int (int_of_float (full_health_refresh_timeout_sec *. 1000.)) );
+        `Int (int_of_float (full_health_refresh_timeout_sec () *. 1000.)) );
       ("component_timed_out", `Bool component_timed_out);
       ("error", error);
       ("last_good_available", `Bool (Option.fold ~none:false ~some:(fun (s : Health_observation.snapshot) -> s.last_good_available) snapshot));
@@ -1797,9 +1797,9 @@ let start_full_health_snapshot_refresh_loop ~sw ~clock ~request_authority =
       {
         (Proactive_refresh.default_config
            ~label:"full_health_snapshot"
-           ~interval_s:full_health_refresh_interval_sec)
+           ~interval_s:(full_health_refresh_interval_sec ()))
         with
-        timeout_s = full_health_refresh_timeout_sec;
+        timeout_s = full_health_refresh_timeout_sec ();
         on_failure = Some mark_full_health_refresh_wait_failure;
         wakeup_coalesce_s = full_health_refresh_wakeup_coalesce_sec;
         warm_delay_s = 0.5;
@@ -1859,9 +1859,9 @@ module For_testing = struct
   let mark_full_health_refresh_wait_failure = mark_full_health_refresh_wait_failure
 
   let full_health_refresh_timing () =
-    ( full_health_refresh_interval_sec,
-      full_health_refresh_timeout_sec,
-      full_health_snapshot_ttl_sec )
+    ( full_health_refresh_interval_sec (),
+      full_health_refresh_timeout_sec (),
+      full_health_snapshot_ttl_sec () )
 
   let full_health_refresh_wakeup_coalesce_sec () =
     full_health_refresh_wakeup_coalesce_sec

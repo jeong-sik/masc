@@ -292,17 +292,12 @@ end
 
    minor_heap_size is per domain in OCaml 5, so it is not set here but on
    each domain as it starts ([minor_heap] above). *)
-let () =
-  ignore (Dashboard.force_link, Operator_tool.force_link);
+let apply_gc_space_overhead () =
   if Option.is_none (Sys.getenv_opt "OCAMLRUNPARAM") then begin
     let open Gc in
-    (* A negative MASC_GC_SPACE_OVERHEAD gets the default. A malformed one
+    (* A negative MASC_GC_SPACE_OVERHEAD is refused. A malformed one
        is handled like every integer knob ([Env_config_core.get_int]). *)
-    let gc_space_overhead =
-      Env_config_core.get_int_nonneg
-        ~default:(Env_setting.Int_knob.default Gc_space_overhead)
-        (Env_setting.Int_knob.env_name Gc_space_overhead)
-    in
+    let gc_space_overhead = Env_config.Server_gc.space_overhead () in
     let ctrl = get () in
     (* Default 100, below the runtime's 120: the major GC works harder and
        keeps less free memory. Much lower values stalled the server: at 40,
@@ -310,6 +305,10 @@ let () =
        faults blocked the Eio loop (2026-04 analysis). *)
     set { ctrl with space_overhead = gc_space_overhead }
   end
+
+let () =
+  ignore (Dashboard.force_link, Operator_tool.force_link);
+  apply_gc_space_overhead ()
 
 
 let init_runtime_context env =
@@ -408,6 +407,7 @@ let create_server_state ~sw ~base_path ?input_base_path ~clock ~mono_clock ~net
     Runtime_model_catalog_boot.configure_agent_core_model_catalog_env ()
   in
   apply_runtime_toml ~base_path;
+  apply_gc_space_overhead ();
   Keeper_runtime_resolved.init ();
   (* Boot-time observability: emit the resolved runtime knobs once, right after
      they freeze. Without this line a knob that is CONFIGURED in runtime.toml but

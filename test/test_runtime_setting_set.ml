@@ -493,6 +493,11 @@ let test_float_settings_reach_their_boot_consumers_exactly () =
         ; "operator.cache_ttl_sec", "30.1234567"
         ; "operator.cache_stale_grace_factor", "3.1234567"
         ; "host_pressure.fd_poll_interval_sec", "1.1234567"
+        ; "heartbeat.body_timeout_sec", "45.1234567"
+        ; "transport.sse_reconnect_min_interval_s", "1.1234567"
+        ; "transport.sse_connect_window_s", "60.1234567"
+        ; "maintenance.full_health_refresh_timeout_sec", "20.1234567"
+        ; "maintenance.schedule_runner_interval_sec", "15.1234567"
         ]
       in
       let registered = R.toml_settings |> List.filter_map (fun row ->
@@ -579,7 +584,17 @@ let test_float_settings_reach_their_boot_consumers_exactly () =
       exact "operator stale grace factor" 3.1234567
         (Env_config_runtime_services.Operator.cache_stale_grace_factor ());
       exact "host fd poll interval" 1.1234567
-        (Env_config_runtime_services.Host_pressure.fd_poll_interval_sec ())))
+        (Env_config_runtime_services.Host_pressure.fd_poll_interval_sec ());
+      exact_opt "body timeout" 45.1234567
+        (Env_config_keeper.KeeperKeepalive.body_timeout_sec_override ());
+      exact "SSE reconnect min interval" 1.1234567
+        (Env_config_runtime.Sse_connect_guard.Re_read.reconnect_min_interval_seconds ());
+      exact "SSE connect window" 60.1234567
+        (Env_config_runtime.Sse_connect_guard.Re_read.connect_window_seconds ());
+      exact "full health refresh timeout" 20.1234567
+        (Env_config_runtime.Dashboard.full_health_refresh_timeout_sec_live ());
+      exact "schedule runner interval" 15.1234567
+        (Env_config_runtime_services.ScheduleRunner.interval_sec_live ())))
 ;;
 
 (* RFC-0482 §3.2: a command that saves through the running server edits the

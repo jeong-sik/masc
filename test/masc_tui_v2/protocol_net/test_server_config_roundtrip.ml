@@ -161,14 +161,14 @@ let test_config_schema_server_to_tui_roundtrip () =
            (thinking.kind = Wc.Field_bool);
          Alcotest.(check bool) "turn.enable_thinking value=Val_null" true
            (thinking.value = Wc.Val_null);
-         let body_timeout = find_decoded "MASC_KEEPER_BODY_TIMEOUT_SEC" in
+         let body_timeout = find_decoded "heartbeat.body_timeout_sec" in
          (match body_timeout.kind with
           | Wc.Field_float _ -> ()
           | Wc.Field_bool | Wc.Field_int _ | Wc.Field_string | Wc.Field_text
           | Wc.Field_enum _ | Wc.Field_string_list | Wc.Field_structured
           | Wc.Field_secret ->
-            Alcotest.fail "MASC_KEEPER_BODY_TIMEOUT_SEC expected Field_float");
-         Alcotest.(check bool) "MASC_KEEPER_BODY_TIMEOUT_SEC value=Val_null" true
+            Alcotest.fail "heartbeat.body_timeout_sec expected Field_float");
+         Alcotest.(check bool) "heartbeat.body_timeout_sec value=Val_null" true
            (body_timeout.value = Wc.Val_null);
          let routing_sec =
            match

@@ -183,6 +183,10 @@ module Board : sig
   (** [board.flush_interval_sec]: seconds between board persistence
       flushes. *)
 
+  val flusher_inbox_capacity_live : unit -> int
+  (** [board.flusher_inbox_capacity]: re-readable capacity of the board flusher
+      inbox so boot-time [runtime.toml] overrides reach new stores. *)
+
   val flusher_inbox_capacity : int
 end
 
@@ -334,7 +338,14 @@ module Dashboard : sig
   (** [dashboard.shell_light_timeout_sec]: the light shell render's compute
       budget, at least 0.5. *)
 
+  val full_health_refresh_timeout_sec_live : unit -> float
+  (** [maintenance.full_health_refresh_timeout_sec], floored at 1s. *)
+
   val full_health_refresh_timeout_sec : float
+
+  val full_health_critical_failure_threshold_live : unit -> int
+  (** [maintenance.full_health_critical_failure_threshold], floored at 1. *)
+
   val full_health_critical_failure_threshold : int
 end
 
@@ -370,7 +381,18 @@ end
 (** {1 Workspace file endpoint limits} *)
 
 module Workspace_file : sig
+  val max_read_bytes_live : unit -> int
+  (** [operator.workspace_file_max_read_bytes], floored at 1. *)
+
   val max_read_bytes : int
+end
+
+(** {1 Server GC tuning} *)
+
+module Server_gc : sig
+  val space_overhead : unit -> int
+  (** [operator.gc_space_overhead]: OCaml GC [space_overhead] applied when
+      [OCAMLRUNPARAM] is unset, non-negative. *)
 end
 
 (** {1 Official clients} *)

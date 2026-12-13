@@ -380,7 +380,7 @@ type workspace_file_read_error =
   | File_too_large of int
   | File_read_failed of string
 
-let workspace_file_read_max_bytes = Env_config_runtime.Workspace_file.max_read_bytes
+let workspace_file_read_max_bytes () = Env_config_runtime.Workspace_file.max_read_bytes_live ()
 
 (* Resolve [requested] (a slash-separated path relative to [base]) into
    an absolute path guaranteed to stay within [base], or a typed
@@ -444,7 +444,7 @@ let read_fd_to_string fd len =
   in
   loop 0
 
-let load_workspace_file_content ?(max_bytes = workspace_file_read_max_bytes) file =
+let load_workspace_file_content ?(max_bytes = workspace_file_read_max_bytes ()) file =
   run_blocking_file_io (fun () ->
     try
       let before_open = Unix.lstat file.resolved_path in
@@ -517,7 +517,7 @@ let read_workspace_save_file ~sw ~parent ~leaf =
     if opened.kind <> `Regular_file || not (same_capability_identity before opened)
     then Error Save_conflict
     else if Optint.Int63.compare opened.size
-        (Optint.Int63.of_int workspace_file_read_max_bytes) > 0
+        (Optint.Int63.of_int (workspace_file_read_max_bytes ())) > 0
     then Error Save_too_large
     else
       let bytes = Cstruct.create (Optint.Int63.to_int opened.size) in
@@ -549,7 +549,7 @@ let save_workspace_file_before_publication ~before_publication
   let ( let* ) = Result.bind in
   let* _ = Tool_output.validate_sha256 expected_revision
     |> Result.map_error (fun _ -> Save_invalid_revision) in
-  let* () = if String.length content > workspace_file_read_max_bytes
+  let* () = if String.length content > workspace_file_read_max_bytes ()
     then Error Save_too_large else Ok () in
   let* () = if String.contains path '\000' then Error Save_invalid_path else Ok () in
   let resolve () = resolve_workspace_file base path
@@ -975,14 +975,15 @@ let respond_sandbox_file ~state ~name ~base ~source file request reqd =
     let unreadable detail =
       respond_sandbox_unreadable ~site:"sandbox_file" ~path:file.lexical_path request reqd detail
     in
+    let max_bytes = workspace_file_read_max_bytes () in
     (match
        R.read_prefix ~config ~meta ~host_path:file.lexical_path
-         ~max_bytes:(workspace_file_read_max_bytes + 1)
+         ~max_bytes:(max_bytes + 1)
          ~timeout_sec:(sandbox_read_timeout_sec ()) ()
      with
      | Ok opened when not (sandbox_place_shown opened.opened) ->
        json_response ~status:`Bad_request request reqd (json_error "Invalid path")
-     | Ok opened when String.length opened.content > workspace_file_read_max_bytes ->
+     | Ok opened when String.length opened.content > max_bytes ->
        json_response ~status:`Payload_too_large request reqd (json_error "File too large")
      | Ok opened ->
        let revision = workspace_file_revision ~base file opened.content in
@@ -1385,7 +1386,7 @@ let workspace_search ~base ~path ~query ~ignore_case =
               | Some answer -> answer
               | None ->
                   let answer =
-                    vetted_regular_file ~max_bytes:workspace_file_read_max_bytes ~base ~root
+                    vetted_regular_file ~max_bytes:(workspace_file_read_max_bytes ()) ~base ~root
                       repo_relative
                   in
                   Hashtbl.add vetted repo_relative answer;
@@ -1527,7 +1528,7 @@ let sandbox_search_answer ~base (found : Keeper_sandbox_tree_search.found) =
                 ; sm_line = row.gm_line
                 ; sm_text = utf8_lossy_prefix ~max_bytes:search_line_max_bytes row.gm_text
                 })
-              (sandbox_vetted ~max_bytes:workspace_file_read_max_bytes ~base
+              (sandbox_vetted ~max_bytes:(workspace_file_read_max_bytes ()) ~base
                  ~checkout:found.checkout file))
         found.result.gr_matches
     in

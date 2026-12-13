@@ -62,10 +62,17 @@ end
 (** {1 Schedule runner} *)
 
 module ScheduleRunner : sig
+  val interval_env : string
+  val interval_toml_key : string
+
+  val interval_sec_live : unit -> float
+  (** [maintenance.schedule_runner_interval_sec] (env:
+      [MASC_SCHEDULE_RUNNER_INTERVAL_SEC]). Floor [1.0]. Re-readable so
+      boot-time [runtime.toml] overrides reach callers. *)
+
   val interval_sec : float
-  (** [MASC_SCHEDULE_RUNNER_INTERVAL_SEC] (default [15.0]). Floor [1.0].
-      Poll cadence of the schedule runner; a poll granularity, not a
-      wake authority. *)
+  (** Module-init snapshot of {!interval_sec_live}. Poll cadence of the schedule
+      runner; a poll granularity, not a wake authority. *)
 
   val clamp_interval_sec : float -> float
   (** Applies the [1.0] floor to a candidate interval. Exposed for
@@ -101,10 +108,16 @@ module Operator : sig
       to [cache_ttl_sec] to determine how long a stale snapshot is served
       while recomputing in the background. *)
 
+  val cache_background_revalidate_env : string
+  val cache_background_revalidate_toml_key : string
+
+  val cache_background_revalidate_live : unit -> bool
+  (** [operator.cache_background_revalidate] (env:
+      [MASC_OPERATOR_CACHE_BACKGROUND_REVALIDATE]). When [false], stale entries
+      block on recompute like the original TTL cache. *)
+
   val cache_background_revalidate : bool
-  (** [MASC_OPERATOR_CACHE_BACKGROUND_REVALIDATE] feature flag
-      (default [true]). When [false], stale entries block on recompute
-      like the original TTL cache. *)
+  (** Module-init snapshot of {!cache_background_revalidate_live}. *)
 end
 
 (** {1 Host pressure} *)

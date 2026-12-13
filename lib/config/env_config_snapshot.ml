@@ -63,11 +63,18 @@ let server_entries =
     entry ~default:"(cwd)" Env_config_core.base_path_env_key "Base storage directory";
   ]
 
-(* Rows from {!Env_setting} declarations. A knob declared there is reported
-   without being restated here, which is the shape the hand-written lists below
-   are being moved to. *)
+(* Rows from {!Env_setting} declarations that are not already owned by
+   {!Keeper_runtime_setting_registry}. A knob promoted into the registry reaches
+   the snapshot through [registry_entries] once, so filtering here avoids
+   reporting it twice. *)
 let declared_entries category =
   Env_setting.rows_in ~category
+  |> List.filter (fun (row : Env_setting.row) ->
+    not
+      (List.exists
+         (fun (reg : Keeper_runtime_setting_registry.setting) ->
+            String.equal reg.env_name row.env_name)
+         Keeper_runtime_setting_registry.all))
   |> List.map (fun (row : Env_setting.row) ->
     entry ~default:row.default_display row.env_name row.description)
 ;;
@@ -97,9 +104,6 @@ let runtime_entries =
     entry ~default:"52428800" "MASC_TELEMETRY_MAX_BYTES"
       "Telemetry JSONL byte cap. Positive values override; non-positive \
        disables byte-cap pruning.";
-    entry ~default:"15.0" "MASC_SCHEDULE_RUNNER_INTERVAL_SEC"
-      "Schedule runner due-row poll interval (seconds, floor 1.0); \
-       stale_after is derived as interval x4";
   ]
 
 let transport_entries =

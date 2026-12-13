@@ -149,7 +149,7 @@ let checks_pass ~now ~http_get ~config ~runner_tick_sec =
 ;;
 
 let pass ~now ~http_get ~config =
-  let runner_tick_sec = Env_config_runtime_services.ScheduleRunner.interval_sec in
+  let runner_tick_sec = Env_config_runtime_services.ScheduleRunner.interval_sec_live () in
   match run_pass ~now ~http_get ~config ~runner_tick_sec with
   | None -> poll_interval_sec
   | Some run_failures ->

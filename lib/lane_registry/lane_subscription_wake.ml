@@ -534,9 +534,9 @@ module For_testing = struct
   let enqueue_due_wakes_detailed ?now ?runner_tick_sec ~config () =
     let now = match now with Some t -> t | None -> Time_compat.now () in
     let runner_tick_sec =
-      Option.value
-        runner_tick_sec
-        ~default:Env_config_runtime_services.ScheduleRunner.interval_sec
+      match runner_tick_sec with
+      | Some tick -> tick
+      | None -> Env_config_runtime_services.ScheduleRunner.interval_sec_live ()
     in
     let cancel_outcomes = reconcile_stale_wakes ~config in
     match Sub.unread_wake_candidates ~config with

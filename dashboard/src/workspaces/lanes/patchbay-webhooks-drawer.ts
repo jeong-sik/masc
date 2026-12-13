@@ -136,22 +136,15 @@ async function copyText(label: string, text: string): Promise<void> {
   pushShellToast('클립보드에 복사하지 못했습니다. 직접 선택해 복사해 주세요.', 'info')
 }
 
-interface SignalSetting {
-  readonly kind: SignalTriggerKind
-  readonly value: string
-}
-
 function settingKey(installationId: string, bindingId: string, port: string): string {
   return JSON.stringify([installationId, bindingId, port])
 }
 
 // Classify each binding once. Multiple routes can share the same output jack.
-function signalCards(decl: WebhookDeclarationInventory, settings: Readonly<Record<string, SignalSetting>>) {
+function signalCards(decl: WebhookDeclarationInventory, settings: Readonly<Record<string, string>>) {
   const byKind = new Map<SignalTriggerKind, WebhookBindingInventory[]>()
   for (const binding of decl.bindings) {
-    if (binding.direction !== 'inbound') continue
-    const saved = settings[settingKey(decl.installationId, binding.id, binding.port)]
-    const kind = saved?.kind ?? signalTransportForBinding(binding)?.id
+    const kind = signalTransportForBinding(binding)?.id
     if (kind === undefined) continue
     const group = byKind.get(kind) ?? []
     group.push(binding)
@@ -162,7 +155,7 @@ function signalCards(decl: WebhookDeclarationInventory, settings: Readonly<Recor
     const slots: readonly (WebhookBindingInventory | null)[] = matches ?? [null]
     return slots.map((bound) => {
       const argKey = bound === null ? tr.id : settingKey(decl.installationId, bound.id, bound.port)
-      const argVal = settings[argKey]?.value ?? tr.defaultArgValue
+      const argVal = settings[argKey] ?? tr.defaultArgValue
       const error = signalArgumentError(tr.id, argVal)
       const route: SignalHubBundleRoute | null = bound?.endpointPath ? {
         id: bound.id,
@@ -209,10 +202,10 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
   const [createError, setCreateError] = useState<string | null>(null)
 
   const [signalCategory, setSignalCategory] = useState<'all' | SignalTriggerCategory>('all')
-  const [signalArgs, setSignalArgs] = useState<Readonly<Record<string, SignalSetting>>>({})
-  const rememberSignal = (installationId: string, bindingId: string, port: string, kind: SignalTriggerKind, value: string) => {
+  const [signalArgs, setSignalArgs] = useState<Readonly<Record<string, string>>>({})
+  const rememberSignal = (installationId: string, bindingId: string, port: string, value: string) => {
     const key = settingKey(installationId, bindingId, port)
-    setSignalArgs((current) => ({ ...current, [key]: { kind, value } }))
+    setSignalArgs((current) => ({ ...current, [key]: value }))
   }
   useEffect(() => {
     let epoch = currentSessionEpoch()
@@ -992,7 +985,7 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
                             placeholder=${tr.defaultArgValue || '비워 두면 전체 감지'}
                             onInput=${(e: SyntheticEvent) => {
                               const next = (e.currentTarget as HTMLInputElement).value
-                              rememberSignal(picked.installationId, bound.id, bound.port, tr.id, next)
+                              rememberSignal(picked.installationId, bound.id, bound.port, next)
                             }}
                           />
                         </label>

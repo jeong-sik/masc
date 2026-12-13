@@ -2258,6 +2258,33 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     expect(view.getByTestId('pb-wiz-route-preview').textContent).not.toContain('webhook-secondary')
   })
 
+  it.each([
+    ['git-watch-2', 'studio_updates'],
+    ['git-watch', 'fs_watch'],
+    ['git-watch', 'stdin_pipe'],
+  ])('stops an unrecoverable Git signal before any declaration write (%s, %s)', async (id, port) => {
+    const requests: string[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      requests.push((init?.method ?? 'GET') + ' ' + String(input))
+      return jsonResponse({}, 404)
+    }) as typeof fetch
+    const view = render(html`
+      <${PatchbayTriggerWizard}
+        declarations=${[multiPortWebhookDecl]} keepers=${[]} groups=${[]} activePatchName=${null}
+        onSelectInstallation=${vi.fn()} onRefreshAll=${vi.fn()}
+      />
+    `)
+    await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-choice-sig-git_watch')) })
+    await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-advanced-toggle')) })
+    await act(async () => {
+      fireEvent.input(view.getByLabelText(/binding id/), { target: { value: id } })
+      fireEvent.input(view.getByLabelText(/Patchbay 포트 이름/), { target: { value: port } })
+    })
+    await act(async () => { fireEvent.submit(view.getByTestId('pb-trigger-wizard-step2')) })
+    expect(requests).toEqual([])
+    expect(view.getByTestId('pb-wiz-error').textContent).toContain('git_watch')
+  })
+
   it('keeps the wizard argument on the new binding when switching tabs and does not confuse a dotted keeper name', async () => {
     const git = (id: string) => ({
       ...multiPortWebhookDecl.bindings[0]!, id, port: 'git_watch', protocol: 'masc_v1' as const,
@@ -2302,6 +2329,9 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     const value = (id: string) => view.container.querySelector<HTMLInputElement>('[data-binding-id="' + id + '"] input')?.value
     expect(value('git-watch')).toBe('.')
     expect(value('git-watch-2')).toBe('/project/b')
+    await act(async () => { window.dispatchEvent(new Event('pagehide')) })
+    expect(value('git-watch-2')).toBe('.')
+    expect(view.getByTestId('pb-sig-copy-bundle')).not.toBeNull()
   })
 
   it('uses each inbound port once, keeps duplicate kinds distinct, and omits stdin from the copied JSON', async () => {

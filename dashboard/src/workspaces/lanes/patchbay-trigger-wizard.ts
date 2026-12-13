@@ -64,6 +64,7 @@ import {
 import {
   buildSignalBridgeCommand,
   signalArgumentError,
+  signalTransportForBinding,
   buildWebhookCurlExample,
   DEFAULT_STANDARD_TOLERANCE_SECONDS,
   fullEndpointUrl,
@@ -494,7 +495,7 @@ export interface PatchbayTriggerWizardProps {
   readonly onSelectInstallation: (installationId: string) => void
   readonly onRefreshAll: () => void
   readonly onWireCable?: (fromJack: string, toJack: string) => Promise<WizardWireOutcome>
-  readonly onSignalConfigured?: (installation: string, binding: string, port: string, kind: SignalTriggerKind, value: string) => void
+  readonly onSignalConfigured?: (installation: string, binding: string, port: string, value: string) => void
   readonly onOpenAdvancedTab?: (tab: 'webhooks' | 'signals' | 'logs') => void
 }
 
@@ -1024,6 +1025,21 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
       return
     }
 
+    if (selectedChoice.signalKind !== undefined) {
+      const { webhookId, spec } = draftCheck.value
+      const transport = spec.direction === 'inbound'
+        ? signalTransportForBinding({ id: webhookId, port: spec.outputId, direction: spec.direction })
+        : null
+      if (transport?.id !== selectedChoice.signalKind) {
+        setAdvancedOpen(true)
+        const reason = transport === null
+          ? '이 연결 ID와 포트만으로는 신호 종류를 확인할 수 없습니다.'
+          : `이 포트와 연결 ID는 ${transport.shortLabel} 신호로 열립니다.`
+        setFormError(`${reason} ${selectedChoice.shortLabel} 연결을 유지하려면 Patchbay 포트 이름을 ${selectedChoice.defaultPort}로 바꾸세요.`)
+        return
+      }
+    }
+
     submitInFlightRef.current = true
     const gen = ++submitGenRef.current
     const startEpoch = currentSessionEpoch()
@@ -1234,7 +1250,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
         : null
 
       if (selectedChoice.signalKind !== undefined) {
-        props.onSignalConfigured?.(installId, draftCheck.value.webhookId, finalPort, selectedChoice.signalKind, signalArg)
+        props.onSignalConfigured?.(installId, draftCheck.value.webhookId, finalPort, signalArg)
       }
       onSelectInstallationRef.current(installId)
       refreshed = true

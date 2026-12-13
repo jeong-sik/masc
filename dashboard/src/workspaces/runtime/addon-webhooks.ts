@@ -692,7 +692,11 @@ export function signalTransportLabelForPort(port: string): string | null {
   return SIGNAL_TRANSPORT_BY_PORT.get(port)?.shortLabel ?? null
 }
 
-export function signalTransportForBinding(binding: WebhookBindingInventory): SignalTriggerTransportInfo | null {
+// The declaration stores the output and binding ID. The chosen wizard card
+// is not persisted, so creation and reopening must use this same projection.
+export function signalTransportForBinding(
+  binding: Pick<WebhookBindingInventory, 'id' | 'port' | 'direction'>,
+): SignalTriggerTransportInfo | null {
   if (binding.direction !== 'inbound') return null
   return SIGNAL_TRANSPORT_BY_PORT.get(binding.port)
     ?? SIGNAL_TRIGGER_TRANSPORTS.find((transport) => transport.defaultBindingId === binding.id)

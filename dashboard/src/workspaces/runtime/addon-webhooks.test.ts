@@ -19,6 +19,7 @@ import {
   isDynamicWebhookPackage,
   SIGNAL_TRIGGER_CATEGORIES,
   SIGNAL_TRIGGER_TRANSPORTS,
+  signalTransportForBinding,
   signalTransportLabelForPort,
   validateWebhookDraft,
   validateWebhookKey,
@@ -837,6 +838,15 @@ describe('AddonWebhooksPanel and KeeperWebhooksCard UI flows', () => {
       fireEvent.click(view.getByTestId('webhook-preset-discord-out'))
     })
     expect(view.getByTestId('addon-webhook-editor-form').textContent).toContain('Discord')
+  })
+
+  it('resolves persisted signals using exact port first and exact binding ID for custom ports', () => {
+    const lookup = (id: string, port: string) => signalTransportForBinding({ direction: 'inbound', id, port })?.id
+    expect(lookup('git-watch-2', 'git_watch')).toBe('git_watch')
+    expect(lookup('git-watch', 'studio_updates')).toBe('git_watch')
+    expect(lookup('git-watch', 'fs_watch')).toBe('fs_watch')
+    expect(lookup('git-watch-2', 'studio_updates')).toBeUndefined()
+    expect(signalTransportForBinding({ direction: 'outbound', id: 'git-watch', port: 'git_watch' })).toBeNull()
   })
 
   it('rejects invalid launch inputs consistently and preserves significant log filter whitespace', () => {

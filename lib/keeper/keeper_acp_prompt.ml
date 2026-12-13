@@ -12,6 +12,18 @@ type results =
   ; record_delivery : Host.transmitted_model_input -> unit
   }
 
+(* A failed write leaves the results inline. The history fit and final
+   typed refusal remain authoritative. *)
+let switch ~keeper_name carrier =
+  match Outbox.switch_to_address carrier with
+  | Ok Keeper_memory_delivery_reprojection.Reprojected -> true
+  | Ok Keeper_memory_delivery_reprojection.Unchanged -> false
+  | Error detail ->
+    Log.Keeper.warn ~keeper_name
+      "ACP retained results stay inline after address preparation failed: %s" detail;
+    false
+;;
+
 let results_for_run ~base_path ~keeper_name ~viewer ~read_media =
   (* Serial attempts share the first successful read. A new receipt stays
      outside the snapshot that the eventual acceptance will acknowledge. *)
@@ -35,7 +47,15 @@ let results_for_run ~base_path ~keeper_name ~viewer ~read_media =
     let start_carrier =
       match !last_delivery with
       | Some (reader, prior) when Bool.equal reader artifact_reader_available -> prior
-      | Some _ | None -> project ~artifact_reader_available
+      | None -> project ~artifact_reader_available
+      | Some (_, prior) ->
+        (* Do this before a capacity retry reserves space for its results.
+           The inline form may exceed the new capacity on its own. *)
+        let current = project ~artifact_reader_available in
+        (match Outbox.carrier_form prior with
+         | Inline -> ()
+         | By_address -> ignore (switch ~keeper_name current));
+        current
     in
     let resume_carrier = project ~artifact_reader_available in
     let record_delivery transmitted =
@@ -57,18 +77,6 @@ type start =
 
 (* The prompt has one text block. Images have their own validation. *)
 let prompt_bytes prompt = Acp.prompt_text_bytes [ Acp.Text_block prompt ]
-
-(* A failed write leaves the results inline. The history fit and final
-   typed refusal remain authoritative. *)
-let switch ~keeper_name carrier =
-  match Outbox.switch_to_address carrier with
-  | Ok Keeper_memory_delivery_reprojection.Reprojected -> true
-  | Ok Keeper_memory_delivery_reprojection.Unchanged -> false
-  | Error detail ->
-    Log.Keeper.warn ~keeper_name
-      "ACP retained results stay inline after address preparation failed: %s" detail;
-    false
-;;
 
 let with_results carrier (prepared : Host.prepared_turn) =
   match Outbox.carrier_message carrier with

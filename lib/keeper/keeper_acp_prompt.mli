@@ -22,8 +22,9 @@ val results_for_run
     turn hooks. Load only once. The two candidates share the snapshot and
     derived readings, but a rejected resume plan cannot shorten a fresh
     start. Call [record_delivery] with the transmitted input so an authorized
-    capacity retry can retain the delivered form on the same tool surface.
-    Acceptance and acknowledgement remain with the caller. *)
+    capacity retry can retain the delivered form. If the reader changes,
+    rebuild a previously delivered address with the new reading instructions
+    before the retry reserves space for it. Acceptance and acknowledgement remain with the caller. *)
 
 type start =
   { prompt : string

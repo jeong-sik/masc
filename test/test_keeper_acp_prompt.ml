@@ -235,10 +235,25 @@ let test_reader_follows_hook () =
     |> Result.get_ok
   in
   let last = ok (results disabled) in
+  (* The retry reserves results before fitting the opening message. Once
+     delivered by address, the original inline data would not even pass
+     that range projection. *)
+  let admits carrier =
+    let reserved_bytes =
+      String.length disabled.system_prompt + String.length "continue"
+      + Option.fold ~none:0 ~some:Host.measure_message_bytes (Outbox.carrier_message carrier)
+    in
+    Runtime_model_input_tail_window.project ~allow_empty_history:true
+      ~measure_message_bytes:Host.measure_message_bytes ~capacity_bytes:limit
+      ~reserved_bytes []
+    |> Result.is_ok
+  in
+  check bool "retry can project history before rendering" true (admits last.start_carrier);
   ignore (start last.start_carrier ~goal:"continue" disabled);
   let without_reader =
     Outbox.carrier ~base_path ~artifact_reader_available:false first.snapshot
   in
+  check bool "an inline reservation would refuse the retry" false (admits without_reader);
   ignore (ok (Outbox.switch_to_address without_reader));
   check (list string) "no inaccessible reader in the selected carrier"
     (Outbox.carrier_context without_reader) (Outbox.carrier_context last.start_carrier);

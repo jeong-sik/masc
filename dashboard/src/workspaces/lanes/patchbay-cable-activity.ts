@@ -114,7 +114,15 @@ function useObservedDispatches(reading: Reading | null) {
     // dispatch is accepted, even when it occurs on the same wire.
     const timer = setTimeout(() => {
       timers.current.delete(timer)
-      setActive((current) => new Map([...current].filter(([, item]) => item.batch !== batch)))
+      setActive((current) => {
+        let next: Map<string, Dispatch> | undefined
+        for (const route of updates.keys()) {
+          if (current.get(route)?.batch !== batch) continue
+          next ??= new Map(current)
+          next.delete(route)
+        }
+        return next ?? current
+      })
     }, PULSE_HOP_DURATION_MS)
     timers.current.add(timer)
   }, [reading])

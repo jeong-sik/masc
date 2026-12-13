@@ -54,6 +54,19 @@ describe('observed Patchbay activity', () => {
     expect(activity().byCable.size).toBe(0)
   })
 
+  it('keeps a replacement packet intact until its own animation expires', () => {
+    const { read, activity } = watch(saved(direct))
+    read({ patch: saved({ ...direct, lastFiredAt: 1 }) })
+    act(() => { vi.advanceTimersByTime(PULSE_HOP_DURATION_MS / 2) })
+    read({ patch: saved({ ...direct, lastFiredAt: 2 }) })
+    const replacement = activity().byCable.get(direct.id)
+    expect(replacement?.[0]?.kind).toBe('observed')
+    act(() => { vi.advanceTimersByTime(PULSE_HOP_DURATION_MS / 2) })
+    expect(activity().byCable.get(direct.id)).toBe(replacement)
+    act(() => { vi.advanceTimersByTime(PULSE_HOP_DURATION_MS / 2) })
+    expect(activity().byCable.size).toBe(0)
+  })
+
   it('observes tied and delayed dispatches, without replaying holds or applying a quiet period', () => {
     const { read, activity, unmount } = watch(saved(direct))
     const hold = { ...direct, lastDigest: 'armed' }

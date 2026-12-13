@@ -691,7 +691,7 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
                   >
                     <div className="rack-wh-key-head">
                       <strong>⚡ ${binding.id} 즉시 찌르기 (out.${binding.port})</strong>
-                      <span className="rack-wh-key-note">호스트가 서명 영수증을 기록하고 연결된 Patchbay 케이블·Keeper를 즉시 깨웁니다. 입력을 비워 두면 기본 <code className="mono">call_poke</code> 페이로드로 전송합니다.</span>
+                      <span className="rack-wh-key-note">실제 신호를 보냅니다. 접수 후 Keeper가 깨어날지는 활성 패치와 케이블 설정에 달려 있습니다. 통과 기록은 Patchbay에서 확인하세요. 입력을 비워 두면 기본 <code className="mono">call_poke</code> 페이로드로 전송합니다.</span>
                     </div>
                     <div className="rack-wh-key-row">
                       <input
@@ -711,11 +711,11 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
                         className="btn-primary"
                         data-testid=${`webhook-poke-submit-${binding.id}`}
                         disabled=${pokeBusy}
-                      >${pokeBusy ? '전송 중...' : '신호 쏘기'}</button>
+                      >${pokeBusy ? '전송 중...' : '신호 보내기'}</button>
                     </div>
                     ${pokeReceipt !== null && html`
                       <div className="rack-wh-key-note" data-testid=${`webhook-poke-receipt-${binding.id}`}>
-                        ${pokeReceiptLabel(pokeReceipt)} · <code className="mono">${pokeReceipt.eventId}</code> · <a href="#/keepers?view=connectors">커넥터 타임라인에서 원문 보기 →</a>
+                        마지막 요청 · ${pokeReceiptLabel(pokeReceipt)} · <code className="mono">${pokeReceipt.eventId}</code> · <a href="#/keepers?view=connectors">커넥터 타임라인에서 원문 보기 →</a>
                       </div>
                     `}
                     ${pokeError !== null && html`<div className="ap-error" role="alert">${pokeError}</div>`}

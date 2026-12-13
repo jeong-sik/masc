@@ -1,0 +1,1319 @@
+// Full 3-step Slack connector section for Settings → 메신저 커넥터.
+// Step 1: Connection status + Manifest copy + 3-step setup guide
+// Step 2: Live trigger policy editor (ConnectorPolicyEditor)
+// Step 3: Dedicated keeper bots (hot-reload CRUD + rows_remain 1-click overlap resolution),
+//         shared bot channel/DM bindings (with channel name directory picker), and audit log.
+
+import { useEffect, useId, useMemo, useRef, useState, type ReactElement, type SyntheticEvent } from 'react'
+import type {
+  GateConnectorBinding,
+  GateConnectorDirectMessagesRow,
+  GateConnectorRow,
+  SlackAppPhase,
+  SlackAppRow,
+} from '../../api/schemas/gate-connectors'
+import { copyToClipboard } from '../../components/common/copyable-code'
+import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
+import { apiMutate } from '../../core/transport'
+import { html } from '../../lib/html'
+import { pushShellToast } from '../../shell/shell-state'
+import { bindRequestBody, unbindRequestBody } from '../runtime/connector-bindings'
+import { formatIsoTime } from '../runtime/types'
+import { ConnectorPolicyEditor } from './connector-policy-editor'
+import { SlackModeVisual } from './connector-previews'
+import {
+  useConnectorAudit,
+  useConnectorNameDirectory,
+  type ConnectorAuditEntry,
+  type ConnectorSectionProps,
+} from './connectors-shared'
+
+export const SLACK_AGENT_MANIFEST_JSON = JSON.stringify(
+  {
+    display_information: { name: 'MASC Keeper' },
+    features: {
+      agent_view: {
+        agent_description: 'MASC Keeper agent',
+        suggested_prompts: [
+          { title: '현재 상태 요약', message: '지금 진행 중인 작업을 요약해줘' },
+        ],
+      },
+      app_home: {
+        home_tab_enabled: false,
+        messages_tab_enabled: true,
+        messages_tab_read_only_enabled: false,
+        agent_tasks_enabled: true,
+      },
+      bot_user: { display_name: 'masc-keeper', always_online: true },
+    },
+    oauth_config: {
+      scopes: {
+        bot: [
+          'assistant:write',
+          'chat:write',
+          'app_mentions:read',
+          'im:history',
+          'im:read',
+          'channels:history',
+          'channels:read',
+          'groups:history',
+          'groups:read',
+          'reactions:read',
+          'reactions:write',
+          'users:read',
+          'files:read',
+          'files:write',
+        ],
+      },
+    },
+    settings: {
+      socket_mode_enabled: true,
+      interactivity: { is_enabled: true },
+      event_subscriptions: {
+        bot_events: [
+          'app_mention',
+          'message.im',
+          'message.channels',
+          'message.groups',
+          'reaction_added',
+          'agent_session_stopped',
+          'app_home_opened',
+          'app_context_changed',
+          'agent_session_title_changed',
+        ],
+      },
+    },
+  },
+  null,
+  2,
+)
+
+type PillTone = 'ok' | 'warn' | 'bad' | 'info' | 'brass' | null
+type SlackSubTab = 'apps' | 'shared' | 'audit'
+type SlackBindKind = 'channel' | 'direct_messages'
+type CopyState = 'idle' | 'copied' | 'failed'
+type FeedbackBanner = { readonly kind: 'ok' | 'err'; readonly text: string }
+
+interface PhaseView {
+  readonly label: string
+  readonly tone: PillTone
+  readonly warnRow: boolean
+}
+
+const SLACK_APP_PHASE_VIEW: Readonly<Record<SlackAppPhase, PhaseView>> = {
+  not_configured: { label: '미설정', tone: null, warnRow: false },
+  verifying: { label: '확인 중', tone: 'warn', warnRow: false },
+  open: { label: '재연결 중', tone: 'warn', warnRow: true },
+  closed: { label: '닫힘', tone: 'bad', warnRow: true },
+  rows_remain: { label: '공용 봇과 겹침', tone: 'warn', warnRow: true },
+  refused: { label: '거절됨', tone: 'bad', warnRow: true },
+}
+
+function slackAppPhaseView(app: SlackAppRow): PhaseView {
+  if (app.phase === 'open' && app.connected) {
+    return { label: '연결됨', tone: 'ok', warnRow: false }
+  }
+  return SLACK_APP_PHASE_VIEW[app.phase]
+}
+
+function slackConnectionSummary(
+  row: GateConnectorRow,
+  keeperApps: readonly SlackAppRow[],
+): { readonly label: string; readonly tone: PillTone } {
+  const connectedDedicated = keeperApps.some((app) => app.phase === 'open' && app.connected)
+  if (connectedDedicated || row.connected || row.gateway?.gateway_state === 'connected') {
+    return { label: '연결됨', tone: 'ok' }
+  }
+  const sharedConfigured = Boolean(
+    row.gateway && (row.gateway.bot_token_present || row.gateway.app_token_present),
+  )
+  if (!sharedConfigured && keeperApps.length === 0) {
+    return { label: '미설정', tone: null }
+  }
+  return { label: '끊김', tone: 'warn' }
+}
+
+function formatChannelHash(name: string): string {
+  return name.startsWith('#') ? name : `#${name}`
+}
+
+function auditActionLabelKo(action: string): { readonly label: string; readonly tone: PillTone } {
+  switch (action) {
+    case 'bind':
+      return { label: '연결', tone: 'ok' }
+    case 'unbind':
+      return { label: '연결 해제', tone: 'warn' }
+    default:
+      return { label: action || '변경', tone: null }
+  }
+}
+
+function formatAuditTimestamp(timestamp: string): string {
+  const formatted = formatIsoTime(timestamp)
+  return formatted === '미보고' ? timestamp : formatted
+}
+
+function hasWhitespace(value: string): boolean {
+  return /\s/.test(value)
+}
+
+const SUBTAB_STACK_STYLE = {
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 'var(--sp-2)',
+} as const
+
+const FORM_SUBMIT_ROW_STYLE = {
+  display: 'flex',
+  justifyContent: 'flex-end',
+  gap: 'var(--sp-2)',
+} as const
+
+const CHECKBOX_LABEL_STYLE = {
+  display: 'flex',
+  alignItems: 'center',
+  gap: '6px',
+  cursor: 'pointer',
+  fontWeight: 400,
+} as const
+
+const FIELD_ALIGN_END_STYLE = {
+  justifyContent: 'flex-end',
+} as const
+
+export function SlackConnectorSection({
+  row,
+  canAdmin,
+  keeperNames,
+  preselectedKeeper,
+  refreshNonce,
+  onMutated,
+}: ConnectorSectionProps): ReactElement {
+  const idPrefix = useId()
+  const slackApps = row.gateway?.slackApps ?? null
+  const keeperApps = useMemo(
+    () => slackApps?.apps.filter((app) => app.kind === 'keeper') ?? [],
+    [slackApps],
+  )
+  const activeDedicatedCount = useMemo(
+    () => keeperApps.filter((app) => app.phase === 'open' && app.connected).length,
+    [keeperApps],
+  )
+  const hasRemainingChannels = useMemo(
+    () => keeperApps.some((app) => app.remaining_channels.length > 0),
+    [keeperApps],
+  )
+
+  const channelRows: readonly GateConnectorBinding[] =
+    row.bindings.kind === 'read' ? row.bindings.rows : []
+  const dmRows: readonly GateConnectorDirectMessagesRow[] =
+    row.directMessages?.rows.kind === 'read' ? row.directMessages.rows.rows : []
+  const sharedBindingCount = channelRows.length + dmRows.length
+
+  const normalizedPreselected = preselectedKeeper?.trim() ?? ''
+
+  const [activeTab, setActiveTab] = useState<SlackSubTab>('apps')
+  const [copyState, setCopyState] = useState<CopyState>('idle')
+
+  // Dedicated app form & row action states
+  const [appKeeper, setAppKeeper] = useState(normalizedPreselected)
+  const [customAppKeeper, setCustomAppKeeper] = useState(false)
+  const [appToken, setAppToken] = useState('')
+  const [botToken, setBotToken] = useState('')
+  const [unbindShared, setUnbindShared] = useState(true)
+  const [appSubmitting, setAppSubmitting] = useState(false)
+  const [confirmDeleteKeeper, setConfirmDeleteKeeper] = useState<string | null>(null)
+  const [deletingKeeper, setDeletingKeeper] = useState<string | null>(null)
+  const [resolvingOverlapKeeper, setResolvingOverlapKeeper] = useState<string | null>(null)
+  const [appFeedback, setAppFeedback] = useState<FeedbackBanner | null>(null)
+
+  // Shared binding form & row action states
+  const [bindKind, setBindKind] = useState<SlackBindKind>('channel')
+  const [bindTargetId, setBindTargetId] = useState('')
+  const [manualChannelInput, setManualChannelInput] = useState(false)
+  const [bindKeeper, setBindKeeper] = useState(normalizedPreselected)
+  const [customBindKeeper, setCustomBindKeeper] = useState(false)
+  const [bindSubmitting, setBindSubmitting] = useState(false)
+  const [unbindingKey, setUnbindingKey] = useState<string | null>(null)
+  const [sharedFeedback, setSharedFeedback] = useState<FeedbackBanner | null>(null)
+
+  // Always call shared hooks unconditionally (Rules of Hooks).
+  const channelDirectory = useConnectorNameDirectory(
+    'slack',
+    'channel',
+    activeTab === 'shared' || hasRemainingChannels,
+  )
+  const audit = useConnectorAudit('slack', refreshNonce)
+
+  const channelNameById = useMemo(() => {
+    const map = new Map<string, string>()
+    for (const mapping of channelDirectory.mappings) {
+      map.set(mapping.id, mapping.name)
+    }
+    return map
+  }, [channelDirectory.mappings])
+
+  const dedicatedKeeperSet = useMemo(() => {
+    const set = new Set<string>()
+    for (const app of keeperApps) {
+      if (app.keeper_name) set.add(app.keeper_name)
+    }
+    return set
+  }, [keeperApps])
+
+  const availableKeepers = useMemo(() => {
+    const names = new Set<string>()
+    for (const name of keeperNames) {
+      const trimmed = name.trim()
+      if (trimmed) names.add(trimmed)
+    }
+    for (const app of keeperApps) {
+      if (app.keeper_name) names.add(app.keeper_name)
+    }
+    if (normalizedPreselected) {
+      names.add(normalizedPreselected)
+    }
+    return [...names].sort((a, b) => a.localeCompare(b))
+  }, [keeperNames, keeperApps, normalizedPreselected])
+
+  // Read signal during render so htm's managed signal wrapper tracks sessionEpoch transitions.
+  const epoch = sessionEpoch.value
+  const mountedRef = useRef(true)
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const lastEpochRef = useRef(epoch)
+  const lastPreselectedRef = useRef(normalizedPreselected)
+  const appFormRef = useRef<HTMLFormElement | null>(null)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      if (copyTimerRef.current !== null) {
+        clearTimeout(copyTimerRef.current)
+        copyTimerRef.current = null
+      }
+    }
+  }, [])
+
+  // Security & lifecycle fence: wipe tokens and unlock busy states on epoch change or admin downgrade.
+  useEffect(() => {
+    const epochChanged = lastEpochRef.current !== epoch
+    lastEpochRef.current = epoch
+    if (canAdmin && !epochChanged) return
+    if (epochChanged) {
+      setAppKeeper(normalizedPreselected)
+      setCustomAppKeeper(false)
+      setBindKeeper(normalizedPreselected)
+      setCustomBindKeeper(false)
+      setBindTargetId('')
+      setBindKind('channel')
+      setManualChannelInput(false)
+    }
+    setAppToken('')
+    setBotToken('')
+    setUnbindShared(true)
+    setAppSubmitting(false)
+    setConfirmDeleteKeeper(null)
+    setDeletingKeeper(null)
+    setResolvingOverlapKeeper(null)
+    setAppFeedback(null)
+    setBindSubmitting(false)
+    setUnbindingKey(null)
+    setSharedFeedback(null)
+  }, [canAdmin, epoch, normalizedPreselected])
+
+  // Sync deep-link ?keeper=... when it changes without leaking entered tokens across targets.
+  useEffect(() => {
+    if (lastPreselectedRef.current === normalizedPreselected) return
+    lastPreselectedRef.current = normalizedPreselected
+    if (!normalizedPreselected) return
+    setAppToken('')
+    setBotToken('')
+    setAppKeeper(normalizedPreselected)
+    setCustomAppKeeper(false)
+    setBindKeeper(normalizedPreselected)
+    setCustomBindKeeper(false)
+  }, [normalizedPreselected])
+
+  const selectAppKeeperTarget = (nextKeeper: string, nextCustom?: boolean) => {
+    if (nextKeeper !== appKeeper) {
+      setAppToken('')
+      setBotToken('')
+    }
+    setAppKeeper(nextKeeper)
+    if (nextCustom !== undefined) {
+      setCustomAppKeeper(nextCustom)
+    }
+  }
+
+  const handleCopyManifest = () => {
+    void copyToClipboard(SLACK_AGENT_MANIFEST_JSON).then((ok) => {
+      if (!mountedRef.current) return
+      if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current)
+      setCopyState(ok ? 'copied' : 'failed')
+      if (ok) {
+        pushShellToast('Slack 앱 설정 템플릿(Manifest JSON)을 복사했습니다.', 'success')
+      } else {
+        pushShellToast('클립보드 복사 권한이 거부되었습니다.', 'error')
+      }
+      copyTimerRef.current = setTimeout(() => {
+        copyTimerRef.current = null
+        if (!mountedRef.current) return
+        setCopyState('idle')
+      }, 2000)
+    })
+  }
+
+  const appBusy = appSubmitting || deletingKeeper !== null || resolvingOverlapKeeper !== null
+  const sharedBusy = bindSubmitting || unbindingKey !== null || resolvingOverlapKeeper !== null
+
+  const handleAppUpsert = async (ev: SyntheticEvent) => {
+    ev.preventDefault()
+    if (!canAdmin || appBusy) return
+
+    const targetKeeper = appKeeper.trim()
+    const trimmedApp = appToken.trim()
+    const trimmedBot = botToken.trim()
+
+    if (!targetKeeper) {
+      setAppFeedback({ kind: 'err', text: '연결할 Keeper를 선택하거나 입력하세요.' })
+      return
+    }
+    if (!trimmedApp.startsWith('xapp-') || hasWhitespace(trimmedApp)) {
+      setAppFeedback({ kind: 'err', text: '앱 연결 토큰은 공백 없이 xapp- 로 시작해야 합니다.' })
+      return
+    }
+    if (!trimmedBot.startsWith('xoxb-') || hasWhitespace(trimmedBot)) {
+      setAppFeedback({ kind: 'err', text: '봇 토큰은 공백 없이 xoxb- 로 시작해야 합니다.' })
+      return
+    }
+
+    const startEpoch = currentSessionEpoch()
+    setAppSubmitting(true)
+    setAppFeedback(null)
+    try {
+      const res = await apiMutate<unknown>(
+        'POST',
+        '/api/v1/gate/connector/slack/apps',
+        {
+          keeper_name: targetKeeper,
+          app_token: trimmedApp,
+          bot_token: trimmedBot,
+          unbind_shared: unbindShared,
+        },
+      )
+      if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
+      if (!res.ok) {
+        setAppFeedback({ kind: 'err', text: `전용 봇 적용 실패: ${res.error.message}` })
+        return
+      }
+      setAppToken('')
+      setBotToken('')
+      setAppFeedback({
+        kind: 'ok',
+        text: `${targetKeeper} 전용 Slack 봇을 저장하고 바로 연결했습니다.`,
+      })
+      pushShellToast(`${targetKeeper} 전용 Slack 봇을 등록하고 바로 연결했습니다.`, 'success')
+      onMutated()
+    } finally {
+      if (mountedRef.current && isEpochCurrent(startEpoch)) {
+        setAppSubmitting(false)
+      }
+    }
+  }
+
+  const handleAppDelete = async (targetKeeper: string) => {
+    if (!canAdmin || appBusy) return
+    const startEpoch = currentSessionEpoch()
+    setDeletingKeeper(targetKeeper)
+    setAppFeedback(null)
+    try {
+      const res = await apiMutate<unknown>(
+        'DELETE',
+        '/api/v1/gate/connector/slack/apps',
+        { keeper_name: targetKeeper },
+      )
+      if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
+      setConfirmDeleteKeeper(null)
+      if (!res.ok) {
+        setAppFeedback({ kind: 'err', text: `전용 봇 제거 실패: ${res.error.message}` })
+        return
+      }
+      setAppFeedback({
+        kind: 'ok',
+        text: `${targetKeeper} 전용 Slack 봇을 제거했습니다.`,
+      })
+      pushShellToast(`${targetKeeper} 전용 Slack 봇을 제거했습니다.`, 'success')
+      onMutated()
+    } finally {
+      if (mountedRef.current && isEpochCurrent(startEpoch)) {
+        setDeletingKeeper(null)
+      }
+    }
+  }
+
+  const handleResolveOverlap = async (app: SlackAppRow) => {
+    const targetKeeper = app.keeper_name
+    if (!canAdmin || !targetKeeper || appBusy) return
+
+    const unbindQueue: { readonly label: string; readonly body: Record<string, string> }[] = [
+      ...app.remaining_channels.map((channelId) => ({
+        label: channelNameById.get(channelId) ? formatChannelHash(channelNameById.get(channelId)!) : channelId,
+        body: { channel_id: channelId, keeper_name: targetKeeper },
+      })),
+      ...app.remaining_direct_messages.map((teamId) => ({
+        label: `DM ${teamId}`,
+        body: { target_kind: 'direct_messages', target_id: teamId, keeper_name: targetKeeper },
+      })),
+    ]
+
+    if (unbindQueue.length === 0) {
+      selectAppKeeperTarget(targetKeeper, false)
+      setUnbindShared(true)
+      setAppFeedback({
+        kind: 'ok',
+        text: `${targetKeeper}를 아래 폼에 선택했습니다. 토큰을 입력하고 저장하면 겹치는 공용 연결을 풀고 즉시 시작합니다.`,
+      })
+      appFormRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' })
+      return
+    }
+
+    const startEpoch = currentSessionEpoch()
+    setResolvingOverlapKeeper(targetKeeper)
+    setConfirmDeleteKeeper(null)
+    setAppFeedback(null)
+    let unboundCount = 0
+    try {
+      for (const item of unbindQueue) {
+        const res = await apiMutate<unknown>(
+          'POST',
+          '/api/v1/gate/connector/unbind?name=slack',
+          item.body,
+        )
+        if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
+        if (!res.ok) {
+          setAppFeedback({
+            kind: 'err',
+            text: `${targetKeeper}의 공용 연결(${item.label}) 해제 실패: ${res.error.message}`,
+          })
+          if (unboundCount > 0) onMutated()
+          return
+        }
+        unboundCount += 1
+      }
+      selectAppKeeperTarget(targetKeeper, false)
+      setAppFeedback({
+        kind: 'ok',
+        text: `${targetKeeper}의 겹치는 공용 연결 ${unboundCount}건을 해제했습니다. 전용 봇을 즉시 시작하려면 아래에서 토큰을 다시 적용하거나 서버를 재시작하세요.`,
+      })
+      pushShellToast(`${targetKeeper}의 겹치는 공용 연결 ${unboundCount}건을 해제했습니다.`, 'success')
+      onMutated()
+    } finally {
+      if (mountedRef.current && isEpochCurrent(startEpoch)) {
+        setResolvingOverlapKeeper(null)
+      }
+    }
+  }
+
+  const handleSharedBind = async (ev: SyntheticEvent) => {
+    ev.preventDefault()
+    if (!canAdmin || sharedBusy) return
+
+    const trimmedTarget = bindTargetId.trim()
+    const trimmedKeeper = bindKeeper.trim()
+    if (!trimmedTarget) {
+      setSharedFeedback({
+        kind: 'err',
+        text: bindKind === 'direct_messages' ? '워크스페이스(팀) ID를 입력하세요.' : '연결할 Slack 채널을 선택하거나 ID를 입력하세요.',
+      })
+      return
+    }
+    if (!trimmedKeeper) {
+      setSharedFeedback({ kind: 'err', text: '담당 Keeper를 선택하거나 입력하세요.' })
+      return
+    }
+
+    const body = bindRequestBody({
+      connectorId: 'slack',
+      shape: 'slack',
+      workspaceId: row.directMessages?.workspaceId ?? null,
+      targetKind: bindKind,
+      targetId: trimmedTarget,
+      keeperName: trimmedKeeper,
+      trigger: '',
+      triggerUserId: '',
+      unmentioned: 'passive',
+    })
+
+    const startEpoch = currentSessionEpoch()
+    setBindSubmitting(true)
+    setSharedFeedback(null)
+    try {
+      const res = await apiMutate<unknown>('POST', '/api/v1/gate/connector/bind?name=slack', body)
+      if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
+      if (!res.ok) {
+        setSharedFeedback({ kind: 'err', text: `공용 연결 추가 실패: ${res.error.message}` })
+        return
+      }
+      setBindTargetId(bindKind === 'direct_messages' ? (row.directMessages?.workspaceId ?? '') : '')
+      const resolvedTargetName = channelNameById.get(trimmedTarget)
+      let targetDisplay = trimmedTarget
+      if (bindKind === 'direct_messages') {
+        targetDisplay = `DM 전체 (${trimmedTarget})`
+      } else if (resolvedTargetName) {
+        targetDisplay = `${formatChannelHash(resolvedTargetName)} (${trimmedTarget})`
+      }
+      setSharedFeedback({ kind: 'ok', text: `${targetDisplay} → ${trimmedKeeper} 연결을 추가했습니다.` })
+      pushShellToast(`Slack 공용 연결(${targetDisplay} → ${trimmedKeeper})을 추가했습니다.`, 'success')
+      onMutated()
+    } finally {
+      if (mountedRef.current && isEpochCurrent(startEpoch)) {
+        setBindSubmitting(false)
+      }
+    }
+  }
+
+  const handleSharedUnbind = async (
+    rowKey: string,
+    label: string,
+    target: GateConnectorBinding | GateConnectorDirectMessagesRow,
+  ) => {
+    if (!canAdmin || sharedBusy) return
+    const startEpoch = currentSessionEpoch()
+    setUnbindingKey(rowKey)
+    setSharedFeedback(null)
+    try {
+      const res = await apiMutate<unknown>(
+        'POST',
+        '/api/v1/gate/connector/unbind?name=slack',
+        unbindRequestBody(target),
+      )
+      if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
+      if (!res.ok) {
+        setSharedFeedback({ kind: 'err', text: `공용 연결 해제 실패: ${res.error.message}` })
+        return
+      }
+      setSharedFeedback({ kind: 'ok', text: `${label} 연결을 해제했습니다.` })
+      pushShellToast(`Slack ${label} 연결을 해제했습니다.`, 'success')
+      onMutated()
+    } finally {
+      if (mountedRef.current && isEpochCurrent(startEpoch)) {
+        setUnbindingKey(null)
+      }
+    }
+  }
+
+  const connectionStatus = slackConnectionSummary(row, keeperApps)
+  let copyButtonLabel = '앱 설정 템플릿 복사'
+  if (copyState === 'copied') copyButtonLabel = '템플릿 복사됨'
+  else if (copyState === 'failed') copyButtonLabel = '복사 실패'
+
+  let dedicatedCountBadge: string | null = null
+  if (activeDedicatedCount > 0) dedicatedCountBadge = `전용 봇 ${activeDedicatedCount}개 동작 중`
+  else if (keeperApps.length > 0) dedicatedCountBadge = `전용 봇 ${keeperApps.length}개 등록됨`
+
+  const showChannelPicker = bindKind === 'channel' && channelDirectory.mappings.length > 0 && !manualChannelInput
+  const canSubmitApp = !appBusy && appKeeper.trim() !== '' && appToken.trim() !== '' && botToken.trim() !== ''
+  const canSubmitSharedBind = !sharedBusy && bindTargetId.trim() !== '' && bindKeeper.trim() !== ''
+
+  const formatRemainingOverlap = (app: SlackAppRow): string => {
+    const parts: string[] = []
+    if (app.remaining_channels.length > 0) {
+      const names = app.remaining_channels.map((id) => {
+        const name = channelNameById.get(id)
+        return name ? `${formatChannelHash(name)} (${id})` : id
+      })
+      parts.push(`채널 ${names.join(', ')}`)
+    }
+    if (app.remaining_direct_messages.length > 0) {
+      parts.push(`DM ${app.remaining_direct_messages.join(', ')}`)
+    }
+    return parts.join(' · ')
+  }
+
+  const renderAuditRow = (entry: ConnectorAuditEntry, idx: number): ReactElement => {
+    const actionMeta = auditActionLabelKo(entry.action)
+    const channelName = channelNameById.get(entry.targetId)
+    const targetDisplay = channelName ? `${formatChannelHash(channelName)} (${entry.targetId})` : entry.targetId
+    return html`
+      <div key=${`${entry.timestamp}-${entry.targetId}-${idx}`} className="conn-row" data-testid="slack-audit-row">
+        <div className="conn-row-head">
+          <span className="kp-pill" data-tone=${actionMeta.tone ?? undefined}>${actionMeta.label}</span>
+          <strong className="mono">${targetDisplay}</strong>
+          ${entry.keeperName && html`<span>→ <strong>${entry.keeperName}</strong></span>`}
+          ${entry.previousKeeper && html`<span className="conn-muted">(이전: ${entry.previousKeeper})</span>`}
+        </div>
+        <span className="conn-muted mono">
+          ${formatAuditTimestamp(entry.timestamp)} · ${entry.actorName || 'system'}
+        </span>
+      </div>
+    `
+  }
+
+  return html`
+    <div className="set-inspector" data-testid="slack-connector-section" style=${{ padding: 0, border: 0, background: 'transparent' }}>
+      <!-- Step 1: Slack connection status + manifest copy + 3-step guide -->
+      <div className="conn-block" data-testid="slack-step-status">
+        <div className="conn-block-title">
+          <div className="kp-pill-row">
+            <h3>1. Slack 연결 상태</h3>
+            <span className="kp-pill" data-testid="slack-status-pill" data-tone=${connectionStatus.tone ?? undefined}>
+              ${connectionStatus.label}
+            </span>
+            ${dedicatedCountBadge !== null && html`<span className="kp-pill">${dedicatedCountBadge}</span>`}
+            ${row.gateway?.last_ready_at
+              ? html`<span className="conn-muted mono">최근 연결 ${formatIsoTime(row.gateway.last_ready_at)}</span>`
+              : null}
+          </div>
+          <button
+            type="button"
+            className="btn-ghost btn-sm"
+            data-testid="slack-copy-manifest-btn"
+            onClick=${handleCopyManifest}
+          >
+            ${copyButtonLabel}
+          </button>
+        </div>
+
+        ${row.error && html`
+          <div role="alert" className="ap-error" data-testid="slack-connector-error">${row.error}</div>
+        `}
+
+        <details className="ap-disclosure" data-testid="slack-setup-guide">
+          <summary className="ap-disclosure-trigger">
+            <span>처음 연결하시나요? Slack 앱 3단계 만들기 가이드</span>
+            <span className="conn-muted" aria-hidden="true">펼치기 ▾</span>
+          </summary>
+          <div className="ap-disclosure-body">
+            <ol className="conn-step-list">
+              <li>
+                위 <strong>[앱 설정 템플릿 복사]</strong>를 누른 뒤 <code>api.slack.com/apps</code> →
+                <strong> Create New App → From a manifest</strong>에 그대로 붙여넣으세요.
+              </li>
+              <li>
+                워크스페이스에 앱을 설치하고 <strong>앱 연결 토큰(<code>xapp-...</code>)</strong>과
+                <strong> 봇 토큰(<code>xoxb-...</code>)</strong> 2개를 복사하세요.
+              </li>
+              <li>
+                아래 <strong>3. 연결된 Keeper 관리 → [+ Keeper 전용 Slack 봇 추가]</strong>에 붙여넣고 저장하면
+                재시작 없이 바로 연결됩니다.
+              </li>
+            </ol>
+          </div>
+        </details>
+      </div>
+
+      <!-- Step 2: Live trigger policy editor -->
+      <${ConnectorPolicyEditor}
+        connector="slack"
+        currentPolicy=${row.gateway?.trigger_policy ?? 'mention_or_thread'}
+        canAdmin=${canAdmin}
+        onSaved=${onMutated}
+      />
+
+      <!-- Step 3: Connected Keepers (Dedicated Apps / Shared Bindings / Audit) -->
+      <div className="conn-block" data-testid="slack-step-keepers">
+        <div className="conn-block-title">
+          <h3>3. 연결된 Keeper 관리</h3>
+          <div className="ap-seg" role="radiogroup" aria-label="Slack 연결 방식">
+            <button
+              type="button"
+              role="radio"
+              className="ap-seg-btn"
+              data-testid="slack-tab-apps"
+              aria-checked=${activeTab === 'apps'}
+              onClick=${() => setActiveTab('apps')}
+            >
+              Keeper별 전용 봇 (${keeperApps.length})
+            </button>
+            <button
+              type="button"
+              role="radio"
+              className="ap-seg-btn"
+              data-testid="slack-tab-shared"
+              aria-checked=${activeTab === 'shared'}
+              onClick=${() => setActiveTab('shared')}
+            >
+              공용 봇 채널 연결 (${sharedBindingCount})
+            </button>
+            <button
+              type="button"
+              role="radio"
+              className="ap-seg-btn"
+              data-testid="slack-tab-audit"
+              aria-checked=${activeTab === 'audit'}
+              onClick=${() => setActiveTab('audit')}
+            >
+              최근 변경 기록
+            </button>
+          </div>
+        </div>
+
+        ${activeTab === 'apps' && html`
+          <div style=${SUBTAB_STACK_STYLE} data-testid="slack-subtab-apps">
+            <${SlackModeVisual} mode="dedicated" />
+
+            ${slackApps?.folder_error && html`
+              <div role="alert" className="ap-error" data-testid="slack-apps-folder-error">
+                전용 봇 설정 폴더 읽기 실패: ${slackApps.folder_error}
+              </div>
+            `}
+
+            ${slackApps && slackApps.stray_files.length > 0 && html`
+              <div role="status" className="conn-muted" data-testid="slack-apps-stray-files">
+                Keeper와 맞지 않는 설정 파일: <span className="mono">${slackApps.stray_files.join(', ')}</span>
+              </div>
+            `}
+
+            <div className="conn-row-list">
+              ${keeperApps.length === 0
+                ? html`<p className="conn-muted">등록된 Keeper 전용 Slack 봇이 없습니다. 아래에서 바로 추가할 수 있습니다.</p>`
+                : keeperApps.map((app) => {
+                    const rowKeeper = app.keeper_name ?? '(unknown)'
+                    const phase = slackAppPhaseView(app)
+                    const metaParts = [
+                      app.workspace_id ? `팀 ${app.workspace_id}` : null,
+                      app.bot_user_id ? `봇 ${app.bot_user_id}` : null,
+                    ].filter((part): part is string => part !== null)
+                    const overlapSummary = app.phase === 'rows_remain' ? formatRemainingOverlap(app) : ''
+                    const confirming = app.keeper_name !== null && confirmDeleteKeeper === app.keeper_name
+                    return html`
+                      <div
+                        key=${`keeper:${rowKeeper}`}
+                        className=${phase.warnRow ? 'conn-row is-warn' : 'conn-row'}
+                        data-testid="slack-dedicated-app-row"
+                        data-keeper=${rowKeeper}
+                        data-phase=${app.phase}
+                      >
+                        <div className="conn-row-main">
+                          <div className="conn-row-head">
+                            <strong>${rowKeeper}</strong>
+                            <span className="kp-pill" data-tone=${phase.tone ?? undefined}>${phase.label}</span>
+                            ${metaParts.length > 0 && html`
+                              <span className="conn-muted mono">${metaParts.join(' · ')}</span>
+                            `}
+                          </div>
+                          ${app.phase === 'rows_remain' && html`
+                            <span className="conn-muted" data-testid="slack-overlap-hint">
+                              ${overlapSummary
+                                ? `공용 연결(${overlapSummary})을 먼저 풀어야 전용 봇이 켜집니다.`
+                                : '공용 봇과 겹치는 연결을 먼저 풀어야 전용 봇이 켜집니다.'}
+                            </span>
+                          `}
+                          ${app.error && app.phase !== 'rows_remain' && html`
+                            <span className=${app.phase === 'not_configured' ? 'conn-muted' : 'ap-error'}>
+                              ${app.error}
+                            </span>
+                          `}
+                        </div>
+
+                        ${canAdmin && app.keeper_name !== null && html`
+                          <div className="conn-row-actions">
+                            ${confirming
+                              ? html`
+                                  <span className="conn-muted">제거할까요?</span>
+                                  <button
+                                    type="button"
+                                    className="btn-danger btn-sm"
+                                    data-testid="slack-app-delete-confirm"
+                                    disabled=${appBusy}
+                                    onClick=${() => void handleAppDelete(app.keeper_name!)}
+                                  >
+                                    ${deletingKeeper === app.keeper_name ? '제거 중…' : '제거 확인'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn-ghost btn-sm"
+                                    data-testid="slack-app-delete-cancel"
+                                    disabled=${appBusy}
+                                    onClick=${() => setConfirmDeleteKeeper(null)}
+                                  >
+                                    취소
+                                  </button>
+                                `
+                              : html`
+                                  ${app.phase === 'rows_remain' && html`
+                                    <button
+                                      type="button"
+                                      className="btn-primary btn-sm"
+                                      data-testid="slack-app-resolve-overlap-btn"
+                                      disabled=${appBusy}
+                                      onClick=${() => void handleResolveOverlap(app)}
+                                    >
+                                      ${resolvingOverlapKeeper === app.keeper_name ? '해제 중…' : '공용 연결 해제 후 시작'}
+                                    </button>
+                                  `}
+                                  <button
+                                    type="button"
+                                    className="btn-ghost btn-sm"
+                                    data-testid="slack-app-rotate-btn"
+                                    aria-label=${`${app.keeper_name} 토큰 교체`}
+                                    disabled=${appBusy}
+                                    onClick=${() => {
+                                      selectAppKeeperTarget(app.keeper_name!, false)
+                                      setConfirmDeleteKeeper(null)
+                                      setAppFeedback(null)
+                                      appFormRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' })
+                                    }}
+                                  >
+                                    토큰 교체
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn-danger btn-sm"
+                                    data-testid="slack-app-delete-btn"
+                                    aria-label=${`${app.keeper_name} 전용 봇 제거`}
+                                    disabled=${appBusy}
+                                    onClick=${() => {
+                                      setConfirmDeleteKeeper(app.keeper_name)
+                                      setAppFeedback(null)
+                                    }}
+                                  >
+                                    제거
+                                  </button>
+                                `}
+                          </div>
+                        `}
+                      </div>
+                    `
+                  })}
+            </div>
+
+            ${appFeedback !== null && html`
+              <div
+                role=${appFeedback.kind === 'err' ? 'alert' : 'status'}
+                className=${appFeedback.kind === 'err' ? 'ap-error' : 'conn-muted'}
+                data-testid="slack-app-feedback"
+              >
+                ${appFeedback.text}
+              </div>
+            `}
+
+            ${canAdmin && html`
+              <form
+                ref=${appFormRef}
+                className="conn-form"
+                data-testid="slack-app-upsert-form"
+                onSubmit=${(ev: SyntheticEvent) => void handleAppUpsert(ev)}
+              >
+                <div className="wka-h">
+                  <strong>+ Keeper 전용 Slack 봇 추가</strong>
+                  <div className="conn-row-actions">
+                    <span className="conn-muted">토큰은 서버에만 보호 저장(0600)되며 다시 표시되지 않습니다.</span>
+                    ${availableKeepers.length > 0 && html`
+                      <button
+                        type="button"
+                        className="btn-ghost btn-sm"
+                        data-testid="slack-app-keeper-mode-toggle"
+                        disabled=${appBusy}
+                        onClick=${() => selectAppKeeperTarget('', !customAppKeeper)}
+                      >
+                        ${customAppKeeper ? '목록에서 선택' : '직접 입력'}
+                      </button>
+                    `}
+                  </div>
+                </div>
+
+                <div className="conn-form-grid">
+                  <div className="conn-field">
+                    <label htmlFor=${`${idPrefix}-app-keeper`}>연결할 Keeper</label>
+                    ${availableKeepers.length > 0 && !customAppKeeper
+                      ? html`
+                          <select
+                            id=${`${idPrefix}-app-keeper`}
+                            className="ap-select"
+                            data-testid="slack-app-keeper-select"
+                            value=${availableKeepers.includes(appKeeper) ? appKeeper : ''}
+                            disabled=${appBusy}
+                            onChange=${(ev: SyntheticEvent) =>
+                              selectAppKeeperTarget((ev.currentTarget as HTMLSelectElement).value)
+                            }
+                          >
+                            <option value="">Keeper 선택…</option>
+                            ${availableKeepers.map((name) => html`
+                              <option key=${name} value=${name}>
+                                ${dedicatedKeeperSet.has(name) ? `${name} (토큰 교체)` : name}
+                              </option>
+                            `)}
+                          </select>
+                        `
+                      : html`
+                          <input
+                            id=${`${idPrefix}-app-keeper`}
+                            type="text"
+                            className="ap-input"
+                            data-testid="slack-app-keeper-input"
+                            placeholder="keeper_name"
+                            value=${appKeeper}
+                            disabled=${appBusy}
+                            onChange=${(ev: SyntheticEvent) =>
+                              selectAppKeeperTarget((ev.currentTarget as HTMLInputElement).value)
+                            }
+                          />
+                        `}
+                  </div>
+
+                  <div className="conn-field" style=${FIELD_ALIGN_END_STYLE}>
+                    <label style=${CHECKBOX_LABEL_STYLE}>
+                      <input
+                        type="checkbox"
+                        data-testid="slack-app-unbind-shared-checkbox"
+                        checked=${unbindShared}
+                        disabled=${appBusy}
+                        onChange=${(ev: SyntheticEvent) =>
+                          setUnbindShared((ev.currentTarget as HTMLInputElement).checked)
+                        }
+                      />
+                      <span>기존 공용 채널 연결 자동으로 풀기</span>
+                    </label>
+                    <small>중복 응답 경고를 자동으로 방지합니다.</small>
+                  </div>
+
+                  <div className="conn-field">
+                    <label htmlFor=${`${idPrefix}-xapp-token`}>앱 연결 토큰 (<code>xapp-...</code>)</label>
+                    <input
+                      id=${`${idPrefix}-xapp-token`}
+                      type="password"
+                      autoComplete="off"
+                      className="ap-input mono"
+                      data-testid="slack-app-token-input"
+                      placeholder="xapp-1-..."
+                      value=${appToken}
+                      disabled=${appBusy}
+                      onChange=${(ev: SyntheticEvent) => setAppToken((ev.currentTarget as HTMLInputElement).value)}
+                    />
+                    <small>Basic Information → App-Level Tokens</small>
+                  </div>
+
+                  <div className="conn-field">
+                    <label htmlFor=${`${idPrefix}-xoxb-token`}>봇 토큰 (<code>xoxb-...</code>)</label>
+                    <input
+                      id=${`${idPrefix}-xoxb-token`}
+                      type="password"
+                      autoComplete="off"
+                      className="ap-input mono"
+                      data-testid="slack-bot-token-input"
+                      placeholder="xoxb-..."
+                      value=${botToken}
+                      disabled=${appBusy}
+                      onChange=${(ev: SyntheticEvent) => setBotToken((ev.currentTarget as HTMLInputElement).value)}
+                    />
+                    <small>OAuth & Permissions → Bot User OAuth Token</small>
+                  </div>
+                </div>
+
+                <div style=${FORM_SUBMIT_ROW_STYLE}>
+                  <button
+                    type="submit"
+                    className="btn-primary btn-sm"
+                    data-testid="slack-app-upsert-submit"
+                    disabled=${!canSubmitApp}
+                  >
+                    ${appSubmitting ? '연결 중…' : '등록하고 바로 연결'}
+                  </button>
+                </div>
+              </form>
+            `}
+          </div>
+        `}
+
+        ${activeTab === 'shared' && html`
+          <div style=${SUBTAB_STACK_STYLE} data-testid="slack-subtab-shared">
+            <${SlackModeVisual} mode="shared" />
+
+            ${row.bindings.kind === 'unreadable' && html`
+              <div role="alert" className="ap-error" data-testid="slack-bindings-unreadable">
+                공용 채널 연결 저장소를 읽지 못했습니다: ${row.bindings.error}
+              </div>
+            `}
+
+            ${row.directMessages?.rows.kind === 'unreadable' && html`
+              <div role="alert" className="ap-error" data-testid="slack-dm-unreadable">
+                공용 DM 연결 파일을 읽지 못했습니다: ${row.directMessages.rows.error}
+              </div>
+            `}
+
+            <div className="conn-row-list">
+              ${channelRows.map((binding) => {
+                const rowKey = `channel:${binding.channel_id}:${binding.keeper_name}`
+                const resolvedName = channelNameById.get(binding.channel_id)
+                const label = resolvedName
+                  ? `${formatChannelHash(resolvedName)} (${binding.channel_id})`
+                  : `채널 ${binding.channel_id}`
+                return html`
+                  <div key=${rowKey} className="conn-row" data-testid="slack-shared-binding-row">
+                    <div className="conn-row-head">
+                      ${resolvedName
+                        ? html`
+                            <strong>${formatChannelHash(resolvedName)}</strong>
+                            <span className="conn-muted mono">${binding.channel_id}</span>
+                          `
+                        : html`<strong className="mono">${binding.channel_id}</strong>`}
+                      <span>→ <strong>${binding.keeper_name}</strong></span>
+                    </div>
+                    ${canAdmin && html`
+                      <button
+                        type="button"
+                        className="btn-danger btn-sm"
+                        data-testid="slack-shared-unbind-btn"
+                        disabled=${sharedBusy}
+                        onClick=${() => void handleSharedUnbind(rowKey, label, binding)}
+                      >
+                        ${unbindingKey === rowKey ? '해제 중…' : '연결 해제'}
+                      </button>
+                    `}
+                  </div>
+                `
+              })}
+
+              ${dmRows.map((dm) => {
+                const rowKey = `dm:${dm.team_id}:${dm.keeper_name}`
+                const label = `DM 전체 (${dm.team_id})`
+                return html`
+                  <div key=${rowKey} className="conn-row" data-testid="slack-shared-dm-row">
+                    <div className="conn-row-head">
+                      <strong>워크스페이스 DM 전체</strong>
+                      <span className="conn-muted mono">${dm.team_id}</span>
+                      <span>→ <strong>${dm.keeper_name}</strong></span>
+                    </div>
+                    ${canAdmin && html`
+                      <button
+                        type="button"
+                        className="btn-danger btn-sm"
+                        data-testid="slack-shared-unbind-btn"
+                        disabled=${sharedBusy}
+                        onClick=${() => void handleSharedUnbind(rowKey, label, dm)}
+                      >
+                        ${unbindingKey === rowKey ? '해제 중…' : '연결 해제'}
+                      </button>
+                    `}
+                  </div>
+                `
+              })}
+
+              ${row.bindings.kind === 'read' && sharedBindingCount === 0 && html`
+                <p className="conn-muted">공용 봇에 연결된 채널이나 DM이 없습니다.</p>
+              `}
+            </div>
+
+            ${sharedFeedback !== null && html`
+              <div
+                role=${sharedFeedback.kind === 'err' ? 'alert' : 'status'}
+                className=${sharedFeedback.kind === 'err' ? 'ap-error' : 'conn-muted'}
+                data-testid="slack-shared-feedback"
+              >
+                ${sharedFeedback.text}
+              </div>
+            `}
+
+            ${canAdmin && html`
+              <form
+                className="conn-form"
+                data-testid="slack-shared-bind-form"
+                onSubmit=${(ev: SyntheticEvent) => void handleSharedBind(ev)}
+              >
+                <div className="wka-h">
+                  <strong>+ 공용 봇 채널 · DM 연결</strong>
+                  <div className="conn-row-actions">
+                    ${bindKind === 'channel' && channelDirectory.mappings.length > 0 && html`
+                      <button
+                        type="button"
+                        className="btn-ghost btn-sm"
+                        data-testid="slack-shared-channel-mode-toggle"
+                        disabled=${sharedBusy}
+                        onClick=${() => setManualChannelInput((prev) => !prev)}
+                      >
+                        ${manualChannelInput ? '목록에서 선택' : 'ID 직접 입력'}
+                      </button>
+                    `}
+                    ${availableKeepers.length > 0 && html`
+                      <button
+                        type="button"
+                        className="btn-ghost btn-sm"
+                        disabled=${sharedBusy}
+                        onClick=${() => {
+                          setBindKeeper('')
+                          setCustomBindKeeper((prev) => !prev)
+                        }}
+                      >
+                        ${customBindKeeper ? 'Keeper 목록 선택' : 'Keeper 직접 입력'}
+                      </button>
+                    `}
+                  </div>
+                </div>
+
+                <div className="conn-form-grid">
+                  <div className="conn-field">
+                    <label htmlFor=${`${idPrefix}-bind-kind`}>연결 종류</label>
+                    <select
+                      id=${`${idPrefix}-bind-kind`}
+                      className="ap-select"
+                      data-testid="slack-shared-kind-select"
+                      value=${bindKind}
+                      disabled=${sharedBusy}
+                      onChange=${(ev: SyntheticEvent) => {
+                        const nextKind = (ev.currentTarget as HTMLSelectElement).value as SlackBindKind
+                        setBindKind(nextKind)
+                        setBindTargetId(
+                          nextKind === 'direct_messages' ? (row.directMessages?.workspaceId ?? '') : '',
+                        )
+                        setSharedFeedback(null)
+                      }}
+                    >
+                      <option value="channel">특정 채널</option>
+                      <option value="direct_messages">워크스페이스 DM 전체</option>
+                    </select>
+                  </div>
+
+                  <div className="conn-field">
+                    <label htmlFor=${`${idPrefix}-bind-keeper`}>담당 Keeper</label>
+                    ${availableKeepers.length > 0 && !customBindKeeper
+                      ? html`
+                          <select
+                            id=${`${idPrefix}-bind-keeper`}
+                            className="ap-select"
+                            data-testid="slack-shared-keeper-select"
+                            value=${availableKeepers.includes(bindKeeper) ? bindKeeper : ''}
+                            disabled=${sharedBusy}
+                            onChange=${(ev: SyntheticEvent) =>
+                              setBindKeeper((ev.currentTarget as HTMLSelectElement).value)
+                            }
+                          >
+                            <option value="">Keeper 선택…</option>
+                            ${availableKeepers.map((name) => html`
+                              <option key=${name} value=${name}>${name}</option>
+                            `)}
+                          </select>
+                        `
+                      : html`
+                          <input
+                            id=${`${idPrefix}-bind-keeper`}
+                            type="text"
+                            className="ap-input"
+                            data-testid="slack-shared-keeper-input"
+                            placeholder="keeper_name"
+                            value=${bindKeeper}
+                            disabled=${sharedBusy}
+                            onChange=${(ev: SyntheticEvent) =>
+                              setBindKeeper((ev.currentTarget as HTMLInputElement).value)
+                            }
+                          />
+                        `}
+                  </div>
+
+                  <div className="conn-field">
+                    <label htmlFor=${`${idPrefix}-bind-target`}>
+                      ${bindKind === 'direct_messages' ? '워크스페이스 ID' : 'Slack 채널'}
+                    </label>
+                    ${showChannelPicker
+                      ? html`
+                          <select
+                            id=${`${idPrefix}-bind-target`}
+                            className="ap-select"
+                            data-testid="slack-shared-channel-select"
+                            value=${channelDirectory.mappings.some((m) => m.id === bindTargetId.trim()) ? bindTargetId.trim() : ''}
+                            disabled=${sharedBusy}
+                            onChange=${(ev: SyntheticEvent) =>
+                              setBindTargetId((ev.currentTarget as HTMLSelectElement).value)
+                            }
+                          >
+                            <option value="">채널 선택…</option>
+                            ${channelDirectory.mappings.map((m) => html`
+                              <option key=${m.id} value=${m.id}>
+                                ${formatChannelHash(m.name)} (${m.id})
+                              </option>
+                            `)}
+                          </select>
+                        `
+                      : html`
+                          <input
+                            id=${`${idPrefix}-bind-target`}
+                            type="text"
+                            className="ap-input mono"
+                            data-testid="slack-shared-target-input"
+                            placeholder=${bindKind === 'direct_messages' ? 'T01234567' : 'C01234567'}
+                            value=${bindTargetId}
+                            disabled=${sharedBusy}
+                            onChange=${(ev: SyntheticEvent) =>
+                              setBindTargetId((ev.currentTarget as HTMLInputElement).value)
+                            }
+                          />
+                        `}
+
+                    ${bindKind === 'channel' && channelDirectory.status === 'loading' && html`
+                      <small role="status">채널 이름 목록을 읽는 중입니다…</small>
+                    `}
+                    ${bindKind === 'channel' && channelDirectory.status === 'ready' && channelDirectory.mappings.length === 0 && html`
+                      <small>기록된 채널 이름이 없습니다. Slack 채널 ID(C...)를 직접 입력하세요.</small>
+                    `}
+                    ${bindKind === 'channel' && channelDirectory.status === 'ready' && channelDirectory.hasMore && !manualChannelInput && html`
+                      <div>
+                        <button
+                          type="button"
+                          className="btn-ghost btn-sm"
+                          data-testid="slack-channel-load-more-btn"
+                          onClick=${channelDirectory.loadMore}
+                        >
+                          채널 더 불러오기
+                        </button>
+                      </div>
+                    `}
+                    ${bindKind === 'channel' && channelDirectory.status === 'error' && html`
+                      <div className="conn-row-actions">
+                        <small role="alert" className="ap-error">
+                          채널 목록 조회 실패: ${channelDirectory.error ?? '알 수 없는 오류'}
+                        </small>
+                        <button
+                          type="button"
+                          className="btn-ghost btn-sm"
+                          onClick=${channelDirectory.reload}
+                        >
+                          다시 불러오기
+                        </button>
+                      </div>
+                    `}
+                    ${bindKind === 'direct_messages' && html`
+                      <small>공용 봇으로 들어오는 해당 워크스페이스의 모든 DM을 이 Keeper로 전달합니다.</small>
+                    `}
+                  </div>
+                </div>
+
+                <div style=${FORM_SUBMIT_ROW_STYLE}>
+                  <button
+                    type="submit"
+                    className="btn-primary btn-sm"
+                    data-testid="slack-shared-bind-submit"
+                    disabled=${!canSubmitSharedBind}
+                  >
+                    ${bindSubmitting ? '연결 중…' : '연결 추가'}
+                  </button>
+                </div>
+              </form>
+            `}
+          </div>
+        `}
+
+        ${activeTab === 'audit' && html`
+          <div style=${SUBTAB_STACK_STYLE} data-testid="slack-subtab-audit">
+            ${audit.status === 'loading' && audit.entries.length === 0 && html`
+              <div role="status" className="conn-muted">최근 변경 기록을 불러오는 중입니다…</div>
+            `}
+            ${audit.status === 'error' && html`
+              <div role="alert" className="ap-error" data-testid="slack-audit-error">
+                변경 기록을 불러오지 못했습니다: ${audit.error ?? '알 수 없는 오류'}
+              </div>
+            `}
+            ${audit.status === 'ready' && audit.entries.length === 0 && html`
+              <p className="conn-muted">최근 Slack 연결 변경 기록이 없습니다.</p>
+            `}
+            ${audit.entries.length > 0 && html`
+              <div className="conn-row-list">
+                ${audit.entries.map((entry, idx) => renderAuditRow(entry, idx))}
+              </div>
+            `}
+          </div>
+        `}
+      </div>
+    </div>
+  `
+}

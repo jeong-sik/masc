@@ -1,4 +1,8 @@
 
+val negb : bool -> bool
+
+
+
 val enabled :
   ('a1 -> 'a2 -> bool) -> ('a1 -> 'a1 list list) -> 'a2 -> 'a1 -> bool
 
@@ -44,4 +48,22 @@ module Opening :
   val candidate :
     ('a1 -> 'a2 -> 'a2) -> ('a1 -> 'a2 -> 'a2) -> 'a2 -> 'a1 evidence list ->
     'a2
+ end
+
+module Frontier :
+ sig
+  val external_root : ('a1 -> bool) -> ('a1 -> bool) -> 'a1 -> bool
+ end
+
+module Seen :
+ sig
+  type 't limit =
+  | Exact of 't
+  | At_most of 't
+
+  val accepts : ('a1 -> 'a1 -> bool) -> 'a1 limit option -> 'a1 -> bool
+
+  val touch : ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 -> 'a1
+
+  val rewind : ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 limit -> 'a1 limit option
  end

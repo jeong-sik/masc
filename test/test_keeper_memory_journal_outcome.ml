@@ -258,6 +258,49 @@ let test_rooted_cycle h =
   expect "an external observation grounded both facts" h [4; 1; 2]
 ;;
 
+let test_transient_loss h =
+  let root = Types.memory_id_of_claim "first observation" in
+  let name = "a route" in
+  let self = Types.memory_id_of_claim name in
+  let store = add_derived (reopen h) 14500. name [[root]; [self]] in
+  let first = Store.tail store in
+  let after, row = commit_write store 18100. (Direct.Retract {id = root; reason = "gone"}) in
+  let _, later = commit after 21700. "later" in
+  let root_only = List.filter (fun (f, _) -> Types.memory_id f = root) row.effects.removed in
+  let wrong = {row with effects = {row.effects with removed = root_only}} in
+  let apply loss = write_log h.journal
+      [h.start; Committed h.first; Committed h.second; Committed h.third;
+       first; Committed loss; Committed later]
+  in
+  Sys.remove h.snapshot;
+  apply row;
+  expect "a forward check has the whole supported prefix" h [1; 2; 2; 3; 1; 2];
+  apply wrong;
+  expect "the surviving self-reference cannot replace a lost root" h []
+;;
+
+let test_withdrawn_payload h =
+  let id = Types.memory_id_of_claim "second observation" in
+  let after, row = commit_write (reopen h) 14500. (Direct.Retract {id; reason = "gone"}) in
+  let _, later = commit after 18100. "later" in
+  let prior, reason = List.hd row.effects.removed in
+  let replay fact =
+    let wrong = {row with effects = {row.effects with removed = [fact, reason]}} in
+    write_log h.journal [h.start; Committed h.first; Committed h.second; Committed h.third;
+                         Committed wrong; Committed later]
+  in
+  replay prior;
+  expect "a touched fact can be withdrawn" h [1; 2; 2; 1; 2];
+  replay {prior with last_seen = 10901.};
+  expect "a touch cannot advance past its timestamp" h [1; 2];
+  replay {prior with last_seen = 10899.};
+  expect "a reobserved fact cannot forget the touch" h [1; 2];
+  replay {prior with category = Lesson};
+  expect "the same claim cannot silently switch categories" h [1; 2];
+  Sys.remove h.snapshot;
+  expect "forward replay checks the withdrawn body too" h []
+;;
+
 let test_alternative_support h =
   let a = Types.memory_id_of_claim "first observation" in
   let b = Types.memory_id_of_claim "second observation" in
@@ -417,6 +460,8 @@ let () =
       ; case "support loss and zero" test_support_loss
       ; case "unfounded cycles" test_unfounded_cycle
       ; case "externally grounded cycles" test_rooted_cycle
+      ; case "transient loss" test_transient_loss
+      ; case "withdrawal after a touch" test_withdrawn_payload
       ; case "alternative and transitive support" test_alternative_support
       ; case "fabricated support loss" test_fabricated_support_loss
       ; case "wrong direct claim" test_wrong_direct

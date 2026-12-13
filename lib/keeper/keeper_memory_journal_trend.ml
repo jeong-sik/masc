@@ -4,10 +4,9 @@ module Hour = Balance.Hour
 module Projection = Balance.Projection
 module Recovery = Librarian_recovery_laws
 module Current = Keeper_memory_os_current_types
-module Types = Keeper_memory_os_types
 module Stock = Balance.Stock
 module Series = Balance.Series
-module Ids = Set_util.StringSet
+module Inventory = Librarian_history_inventory
 module Evidence = Librarian_history_effects
 
 (* Do not retain historical payloads or personal IDs in the scan. *)
@@ -49,19 +48,11 @@ let edge prior (c : Log.commit) : Hour.edge =
 ;;
 
 let row (c : Log.commit) =
-  let effects = Librarian_effects.ordinary_projection c.effects in
-  let movement : string Stock.movement =
-    { at_revision = c.revision
-    ; dated = Keeper_memory_time.displayable c.at
-    ; gains = List.map Types.memory_id effects.added
-    ; losses = List.map (fun (fact, _) -> Types.memory_id fact) effects.removed
-    ; touches = effects.touched
-    }
-  in
+  let evidence = Evidence.inspect c in
   { at = c.at
   ; rewritten = not (same c.basis c.after || reset c.cause)
-  ; evidence = Evidence.inspect c
-  ; movement
+  ; evidence
+  ; movement = Evidence.movement evidence
   }
 ;;
 
@@ -97,42 +88,19 @@ let observe (c : Log.commit) = function
     | Invalid_revision -> Hour.Invalid
 ;;
 
-let update = Stock.update Ids.mem Ids.remove Ids.add Int.max_int
-
-let advance stock entry =
-  match update stock entry.movement with
-  | Some next when Evidence.valid entry.evidence ~before:(fst stock) ~after:(fst next) ->
-    Some next
-  | Some _ | None -> None
-;;
-
-let ordinary_ids facts =
-  List.filter_map
-    (fun f -> if Types.is_ordinary f then Some (Types.memory_id f) else None)
-    facts
-;;
-
-let inventory (image : Current.t) =
-  let ids = ordinary_ids image.facts in
-  Ids.of_list ids, List.length ids
-;;
-
-let agrees (a, n) (b, m) = n = m && Ids.equal a b
+let inventory (image : Current.t) = Inventory.snapshot image.facts
 
 (* An unchanged line leaves the latest rewrite's image available.
    During replay we have both the resulting image and its predecessor. *)
 let undo images stock entry =
-  let previous =
-    match update stock (Stock.reverse entry.movement) with
-    | Some prior when Evidence.valid entry.evidence ~before:(fst prior) ~after:(fst stock) ->
-      Some prior
-    | Some _ | None -> None
+  let previous ?observed_at rest =
+    Option.map (fun s -> rest, s) (Evidence.undo ?observed_at stock entry.evidence)
   in
   match images, entry.rewritten with
-  | [], _ | _ :: _, false -> Option.map (fun s -> images, s) previous
+  | [], _ | _ :: _, false -> previous images
   | snap :: rest, true ->
     if Librarian_snapshot_change.agrees snap entry.movement
-    then Option.map (fun s -> rest, s) previous
+    then previous ~observed_at:snap.updated_at rest
     else None
 ;;
 
@@ -150,10 +118,10 @@ let add_point entry count points =
 (* A contradiction invalidates earlier candidate counts all the way
    back to the last independently witnessed stock. *)
 let backward t images closing =
-  let rec walk images ((ids, n) as stock) series = function
-    | [] -> Series.finish (not t.zero || Ids.is_empty ids) series
+  let rec walk images stock series = function
+    | [] -> Series.finish (not t.zero || Inventory.count stock = 0) series
     | entry :: rest ->
-      let point = if entry.movement.dated then Some (entry.at, n) else None in
+      let point = if entry.movement.dated then Some (entry.at, Inventory.count stock) else None in
       let series = Series.push series (link images entry) point in
       match undo images stock entry with
       | None -> Series.finish false series
@@ -165,19 +133,19 @@ let backward t images closing =
 let rec forward stock points = function
   | [] -> List.rev points
   | entry :: rest ->
-    match advance stock entry with
+    match Evidence.advance stock entry.evidence with
     | None -> []
-    | Some ((_, n) as next) -> forward next (add_point entry n points) rest
+    | Some next -> forward next (add_point entry (Inventory.count next) points) rest
 ;;
 
 let replay t snap commit entry =
   let before = inventory snap in
-  match Librarian_snapshot_replay.verified ~previous:snap commit, advance before entry with
+  match Librarian_snapshot_replay.verified ~previous:snap commit, Evidence.advance before entry.evidence with
   | Some (image, _), Some changed ->
     let stock = inventory image in
     let counts = Stock.counts entry.movement in
-    (match Balance.Pending.confirm Int.max_int (snd before) counts (Some (snd stock)) with
-     | Some _ when agrees changed stock -> backward t [image; snap] stock
+    (match Balance.Pending.confirm Int.max_int (Inventory.count before) counts (Some (Inventory.count stock)) with
+     | Some _ when Inventory.same_ids changed stock -> backward t [image; snap] stock
      | Some _ | None -> [])
   | None, _ | Some _, None -> []
 ;;
@@ -188,7 +156,7 @@ let points t ~snapshot ~successor =
   | Some (Committed c), last :: _ ->
     let file = snapshot () in
     match Hour.choose t.zero c.revision (observe c file), file with
-    | From_zero, _ -> forward (Ids.empty, 0) [] (List.rev t.newest)
+    | From_zero, _ -> forward Inventory.empty [] (List.rev t.newest)
     | Uncertain, _ | (Snapshot | Apply_tail | Inspect_successor), None -> []
     | Snapshot, Some (snap, _) -> backward t [snap] (inventory snap)
     | Apply_tail, Some (snap, _) -> replay t snap c last

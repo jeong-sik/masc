@@ -337,3 +337,145 @@ Proof. intros D E. rewrite candidate_spec. cbn. now rewrite E, D. Qed.
 
 End Model.
 End Opening.
+
+Module Frontier.
+(** A local support check can reuse derivations outside the changed
+    region. Edges point from premises to dependent conclusions. This
+    works equally well for a forward edit and its reverse. *)
+Definition external_root {K} (held recheck : K -> bool) key :=
+  held key && negb (recheck key).
+
+Section Region.
+Context {K S : Type}.
+Variable member : K -> S -> bool.
+Variable insert : K -> S -> S.
+Hypothesis set_law : forall k x s,
+  member k (insert x s) = true <-> k = x \/ member k s = true.
+Variable previous current local : K -> list (list K).
+Variable earlier now seeds : S.
+Variable affected : K -> Prop.
+
+(** The adapter visits every dependent of each changed ID. A retained
+    conclusion outside this region keeps its alternatives and no
+    member of one of these alternatives can be in the region. *)
+Hypothesis retained_root : forall x, ~affected x ->
+  member x earlier = true -> member x now = true.
+Hypothesis retained_rule : forall x ps, ~affected x -> In ps (previous x) ->
+  In ps (current x) /\ forall p, In p ps -> ~affected p.
+
+Theorem untouched k :
+  grounded member previous earlier k -> ~affected k -> grounded member current now k.
+Proof.
+  intro G. induction G as [x M|x ps R D IH]; intro stable.
+  - apply Root. auto.
+  - destruct (retained_rule x ps stable R) as [H F].
+    eapply Step; [exact H|]. intros p I. apply IH; auto.
+Qed.
+
+Theorem external_iff held check (k : K) :
+  external_root held check k = true <-> held k = true /\ check k = false.
+Proof. unfold external_root. rewrite andb_true_iff, negb_true_iff. reflexivity. Qed.
+
+Hypothesis available : forall k, member k seeds = true ->
+  member k now = true \/ (grounded member previous earlier k /\ ~affected k).
+Hypothesis subset : forall k ps, In ps (local k) -> In ps (current k).
+
+Theorem extend k : grounded member local seeds k -> grounded member current now k.
+Proof.
+  intro G. induction G as [x M|x ps R D IH].
+  - destruct (available x M) as [O|[P U]]; [apply Root; exact O|].
+    now apply untouched.
+  - eapply Step; [apply subset; exact R|exact IH].
+Qed.
+
+Theorem rechecked targets order :
+  certify member insert local seeds targets order = true ->
+  forall k, In k targets -> grounded member current now k.
+Proof.
+  intros C k I. apply extend.
+  eapply sound; [exact set_law|exact C|exact I].
+Qed.
+
+Theorem all_held targets order (held : K -> Prop) :
+  certify member insert local seeds targets order = true ->
+  (forall k, held k -> member k now = true \/ In k targets \/
+       (grounded member previous earlier k /\ ~affected k)) ->
+  forall k, held k -> grounded member current now k.
+Proof.
+  intros C H k P. destruct (H k P) as [O|[T|[G F]]].
+  - apply Root. exact O.
+  - eapply rechecked; eauto.
+  - now apply untouched.
+Qed.
+End Region.
+End Frontier.
+
+Module Seen.
+(** A reobservation retains all fields except last_seen and takes its
+    maximum with the event time. Running this backwards may give only
+    an upper bound on the preceding value. *)
+Section Times.
+Context {T : Type}.
+Variable le : T -> T -> bool.
+
+Inductive limit := Exact (value : T) | At_most (value : T).
+Definition accepts bound value :=
+  match bound with
+  | None => false
+  | Some (Exact k) => le value k && le k value
+  | Some (At_most k) => le value k
+  end.
+
+Definition touch previous stamp := if le previous stamp then stamp else previous.
+
+Definition rewind stamp bound :=
+  match bound with
+  | Exact last =>
+    if le stamp last then Some (if le last stamp then At_most last else Exact last)
+    else None
+  | At_most last => if le stamp last then Some (At_most last) else None
+  end.
+
+Hypothesis total : forall a b, le a b = false -> le b a = true.
+Hypothesis transitive : forall a b c, le a b = true -> le b c = true -> le a c = true.
+
+Theorem rewind_exact stamp last value :
+  accepts (rewind stamp (Exact last)) value =
+  accepts (Some (Exact last)) (touch value stamp).
+Proof.
+  unfold rewind, touch. destruct (le value stamp) eqn:VA.
+  - destruct (le stamp last) eqn:AL; cbn; rewrite AL; [|reflexivity].
+    destruct (le last stamp) eqn:LA; cbn.
+    + eauto.
+    + destruct (le last value) eqn:LV; [|now rewrite andb_false_r].
+      pose proof (transitive _ _ _ LV VA) as X. congruence.
+  - assert (AV := total _ _ VA).
+    destruct (le stamp last) eqn:AL.
+    + destruct (le last stamp) eqn:LA; cbn; [|reflexivity].
+      now rewrite (transitive _ _ _ LA AV), andb_true_r.
+    + cbn. destruct (le value last) eqn:VL; [|reflexivity].
+      pose proof (transitive _ _ _ AV VL) as X. congruence.
+Qed.
+
+Theorem rewind_bound stamp last value :
+  accepts (rewind stamp (At_most last)) value =
+  accepts (Some (At_most last)) (touch value stamp).
+Proof.
+  unfold rewind, touch. destruct (le value stamp) eqn:VA.
+  - destruct (le stamp last) eqn:AL; cbn; rewrite AL; eauto.
+  - destruct (le stamp last) eqn:AL; [reflexivity|].
+    cbn. destruct (le value last) eqn:VL; [|reflexivity].
+    pose proof (transitive _ _ _ (total _ _ VA) VL) as X. congruence.
+Qed.
+
+Theorem rewind_iff stamp bound value :
+  accepts (rewind stamp bound) value = true <->
+  accepts (Some bound) (touch value stamp) = true.
+Proof. destruct bound; [now rewrite rewind_exact|now rewrite rewind_bound]. Qed.
+
+Theorem earlier_than_touch stamp last :
+  le stamp last = false -> rewind stamp (Exact last) = None /\ rewind stamp (At_most last) = None.
+Proof. intro H. unfold rewind. now rewrite H. Qed.
+
+End Times.
+End Seen.

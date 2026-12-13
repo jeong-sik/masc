@@ -12,4 +12,6 @@ Extraction Language OCaml.
 Extraction "memory_support_laws.ml"
   certify
   Notification.receive
-  Opening.candidate.
+  Opening.candidate
+  Frontier.external_root
+  Seen.accepts Seen.touch Seen.rewind.

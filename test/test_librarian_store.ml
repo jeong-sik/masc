@@ -1808,6 +1808,57 @@ let test_support_evidence forged () =
   check_total "archived support witness" expected (read range)
 ;;
 
+let test_inventory_before_adoption variant () =
+  with_balance_store @@ fun place read ->
+  let p = Types.memory_id_of_claim port and d = Types.memory_id_of_claim "routing" in
+  let add claim premise =
+    let basis = Types.Derived [{rule_id = "original"; premise_ids = [premise]}] in
+    Direct.Remember {claim; category = Lesson; basis}
+  in
+  let base, _ = Result.get_ok (Store.compact_log (booted place) ~at:200.5) in
+  let one, first = committed base ~at:201. (remember port) in
+  let head = file_bytes (log_path place) in
+  let two, again = committed one ~at:202. (remember port) in
+  let modified = match variant with
+    | `Duplicate | `Observation ->
+      let row = if variant = `Duplicate then {again with effects = first.effects} else again in
+      head ^ encoded (Committed row) ^ "\n"
+    | `Real | `Omission | `Basis ->
+      let three, _ = committed two ~at:203. (add "routing" p) in
+      let four, _ = committed three ~at:204. (add "dependent" d) in
+      let before = file_bytes (log_path place) in
+      let _, gone = committed four ~at:205. (Direct.Retract {id = p; reason = "gone"}) in
+      let alter ((f : Types.fact), r) =
+        if variant = `Omission && f.claim = "dependent" then None
+        else if variant = `Basis && Types.memory_id f = d then
+          let absent = Types.memory_id_of_claim "never recorded" in
+          let basis = Types.Derived [{rule_id = "original"; premise_ids = [p]};
+                                     {rule_id = "invented"; premise_ids = [absent]}] in
+          Some ({f with basis}, Effects.Support_lost {missing = List.sort String.compare [p; absent]})
+        else Some (f, r)
+      in
+      let removed = List.filter_map alter gone.effects.removed in
+      before ^ encoded (Committed {gone with effects = {gone.effects with removed}}) ^ "\n"
+  in
+  let changes = file_bytes (log_path place) in
+  let external_image = { (Envelope.empty ~at:206. ~turn_log) with revision = 7 } in
+  write_file (snapshot_path place) (Snapshot_codec.snapshot_bytes external_image);
+  let adopted = Result.get_ok (adopt ~at:207. place (digest_of_file (snapshot_path place))) in
+  let _, entry = committed adopted ~at:208. (remember owner) in
+  let suffix from bytes =
+    String.sub bytes (String.length from) (String.length bytes - String.length from) in
+  let resume = suffix changes (file_bytes (log_path place)) in
+  let range = revisions entry.revision entry.revision in
+  write_file (log_path place) (modified ^ resume);
+  let consistent = variant = `Real || variant = `Observation in
+  let expected = if consistent then Some 1 else None in
+  check_total "prior edits must be possible in sequence" expected (read range);
+  let compacted, _ = Result.get_ok (Store.compact_log (booted place) ~at:209.) in
+  check bool "only a consistent inventory is published" consistent
+    (Option.is_some (Masc.Librarian_formation_archive.previous_segment (Store.tail compacted)));
+  check_total "the checkpoint keeps the same evidence" expected (read range)
+;;
+
 let test_imported_support variant () =
   with_balance_store @@ fun place read ->
   let p = Types.memory_id_of_claim port in
@@ -2302,6 +2353,11 @@ let () =
         ; test_case "support evidence survives compaction" `Quick (test_support_evidence false)
         ; test_case "a false missing premise cannot be archived" `Quick (test_support_evidence true)
         ; test_case "support loss before a new inventory" `Quick test_post_adoption_window
+        ; test_case "ordinary edits before adoption" `Quick (test_inventory_before_adoption `Real)
+        ; test_case "ordinary reobservation before adoption" `Quick (test_inventory_before_adoption `Observation)
+        ; test_case "duplicate gains before adoption" `Quick (test_inventory_before_adoption `Duplicate)
+        ; test_case "missing transitive withdrawal" `Quick (test_inventory_before_adoption `Omission)
+        ; test_case "changed derivation on withdrawal" `Quick (test_inventory_before_adoption `Basis)
         ; test_case "grounded pre-adoption cycles" `Quick (test_imported_support `Real)
         ; test_case "explicitly withdrawn derivative" `Quick (test_imported_support `Derived)
         ; test_case "later gain cannot ground a prior loss" `Quick (test_imported_support `Late)

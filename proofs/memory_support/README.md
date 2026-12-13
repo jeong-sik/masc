@@ -9,13 +9,15 @@ Rule decoding ensures nonempty lists of distinct IDs. The OCaml queue
 indexes the occurrences, schedules those notifications and deduplicates
 conclusions.
 
-For a historical withdrawal, the initial observations include referenced
-IDs held before the write outside the withdrawn derived facts. The direct
-target of a withdrawal may also need a derivation. Use the queue's order as
-a certificate. The extracted checker independently looks up the original
-rules by ID and requires a previously grounded alternative at every step.
-This is a local check of the supplied premises and stock. It relies on the
-earlier support of retained IDs and cannot recover omitted historical facts.
+For historical edits, `Librarian_history_inventory` records the IDs, rules,
+and a digest of the immutable fields. It updates the reverse dependency
+index when a fact enters or leaves, in either direction. Removing a root
+can affect dependents that the journal did not list as withdrawn. Traverse
+their dependents transitively. Newly introduced derivations are targets
+too, including restored facts on the reverse walk. Start with referenced
+IDs held outside the target set. Use the queue's order as a certificate.
+The checker looks up the original rules by ID and requires a previously
+grounded alternative at every step.
 
 - `sound` proves that every accepted target has a finite derivation.
   `certificate_iff` proves the converse for the existence of an order.
@@ -26,6 +28,14 @@ earlier support of retained IDs and cannot recover omitted historical facts.
 - `MemoryBalanceLaws.Support.justified` checks the loss against the stock
   on each side of the write, including the canonical missing IDs.
   Dropping an explicitly retracted fact does not require loss of support.
+
+`Frontier.all_held` combines a checked local certificate with unchanged
+derivations outside the affected region. The adapter must start from a
+supported inventory, maintain the inverse edges, visit every dependent
+and supply the original rules. `Seen.rewind_iff` characterizes all possible
+times before a touch, including a touch that left a newer time unchanged.
+The clock comparison assumes a total, transitive order on decoded finite
+times. Comparing immutable fields relies on canonical encoding and SHA-256.
 
 The certificate is transient. The on-disk records and HTTP format stay
 unchanged. Run `bash proofs/verify.sh --with-tests` for the proof and
@@ -39,7 +49,7 @@ that starts at a checkpoint with no known inventory, `Opening.candidate`
 reads edits newest first. The earliest constraint on an ID determines
 its initial presence. Withdrawal takes priority over a simultaneous
 gain. An otherwise untouched premise is present unless reported missing.
-Optional alternatives on a directly removed fact contribute possible
+Optional alternatives on an addition or a directly removed fact contribute possible
 roots only where the segment leaves them unconstrained.
 
 `candidate_spec` makes this choice precise under the membership laws for

@@ -827,6 +827,85 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
         await self._call_op("radio_shifts", {"action": "release", "shift_id": row["id"]})
         self.assertTrue((await self._call_keeper("host-b", "radio_speak", speech))["isError"])
         self.assertEqual(self.voice.calls, [])
+        attempt = await self._call_keeper("host-b", "radio_shifts", {
+            "action": "book", "slot_index": 0, "channel": "cinema",
+        })
+        self.assertTrue(attempt["isError"])
+        self.assertIsNone(self.store.active_shift_for_host("host-b", self.now))
+
+    async def test_reinvitation_requires_a_new_decision_and_webhook(self):
+        self._add_substitute()
+        self.now = _kst_ts(14)
+        book = {"action": "book", "channel": "cinema", "slot_index": 0, "host": "guest-c"}
+        async def invite(note):
+            result = await self._call_keeper("host-a", "radio_shifts", {**book, "note": note})
+            return result["structuredContent"]["shift"]["id"]
+        first = await invite("First show")
+        self.assertEqual(await invite("First show"), first)
+        declined = await self._call_keeper("guest-c", "radio_shifts", {"action": "decline", "shift_id": first})
+        self.assertFalse(declined["isError"])
+        self.now += 12
+        second = await invite("Revised terms")
+        self.assertNotEqual(second, first)
+        old = await self._call_keeper("guest-c", "radio_shifts", {"action": "accept", "shift_id": first})
+        self.assertTrue(old["isError"])
+        self.assertEqual(self.store.get_shift_by_id(second)["status"], "invited")
+        signals = self.store.due_signals(self.now)
+        self.assertTrue(any(json.loads(s["payload_json"]).get("shift_id") == second for s in signals))
+
+    async def test_disabled_booth_releases_host_and_open_questions(self):
+        self._add_substitute()
+        await self.air.tick(self.now)
+        intro = await self._call_keeper("host-b", "radio_speak", {
+            "text": "A guest question", "ask_guest": "guest-c", "consent": True,
+        })
+        self.assertFalse(intro["isError"])
+        self.cfg_path.write_text(self.cfg_path.read_text().replace(
+            'id = "cinema"', 'id = "cinema"\nenabled = false',
+        ))
+        self.config.reload_strict()
+        await self.air.tick(self.now)
+        for tool, args in (("radio_status", {}), ("radio_inbox", {}), ("radio_shifts", {"action":"list"})):
+            self.assertIsNone((await self._call_keeper("host-b", tool, args))["structuredContent"]["my_active_shift"])
+        self.assertFalse(self.store.open_panel_asks(channel="cinema"))
+        substitute = await self._call_op("radio_shifts", {
+            "action": "book", "channel": "main", "slot_index": 0, "host": "host-b",
+        })
+        self.assertEqual(substitute["structuredContent"]["status"], "confirmed")
+
+    async def test_panel_duty_change_closes_question_and_wakes_original_host(self):
+        self.now = _kst_ts(16, 0) - 7
+        original = await self._call_keeper("host-a", "radio_speak", {
+            "text":"What is your favourite score?", "ask_guest":"host-b", "consent":True,
+        })
+        self.assertFalse(original["isError"])
+        self.now += 7
+        await self.air.tick(self.now)
+        self.assertFalse(self.store.open_panel_asks(channel="main"))
+        self.assertTrue(any(sig["binding"] == "mic-host-a" and sig["kind"] == SignalKind.BREAK_DUE
+                            for sig in self.store.due_signals(self.now)))
+
+    async def test_released_cover_does_not_double_book_the_recurring_host(self):
+        self._add_substitute()
+        self.now = _kst_ts(11)
+        day = "2026-06-16"
+        async def cover(channel, host):
+            result = await self._call_op("radio_shifts", {
+                "action":"book", "channel":channel, "host":host, "slot_index":0, "date":day,
+            })
+            return result["structuredContent"]["result"]["shift"]
+        substitute = await cover("main", "guest-c")
+        await cover("cinema", "host-a")
+        result = await self._call_keeper("guest-c", "radio_shifts", {
+            "action":"release", "shift_id":substitute["id"],
+        })
+        self.assertFalse(result["isError"])
+        self.now = _kst_ts(1) + 86400
+        await self.air.tick(self.now)
+        main = (await self._call_keeper("host-a", "radio_status", {"channel":"main"}))["structuredContent"]
+        self.assertIsNone(main["channel"]["active_host"])
+        self.assertNotIn("mic-host-a", {s["binding"] for s in self.store.due_signals(self.now)})
+        self.assertTrue(self.air.public_on_air("main")["channel"]["on_schedule"])
 
     async def test_concurrent_two_channel_broadcast_and_authority(self):
         # host-a broadcasts on main, host-b broadcasts simultaneously on cinema

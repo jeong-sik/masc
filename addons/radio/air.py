@@ -294,6 +294,7 @@ class AirEngine:
         self._last_idle_key: dict[str, str] = {}
         self._last_shift_start_key: dict[str, str] = {}
         self._last_shift_closing_key: dict[str, str] = {}
+        self._roster: StationConfig | None = None
         self._last_retire: float = 0.0
 
         # Real-time telemetry, adaptive host-latency lookahead, mid-window reminders, and SSE hooks
@@ -691,7 +692,7 @@ class AirEngine:
             return None, None, start, end
         row = self.store.get_shift(ch.id, start)
         scheduled = ch.active_host(now, tz)
-        if row and row["slot_end"] != end:
+        if row and (row["slot_end"] != end or row["show_title"] != (show.title if show else ch.name)):
             row = None
         if row:
             state = ShiftStatus(row["status"])
@@ -703,10 +704,35 @@ class AirEngine:
                 return None, row, start, end
         if scheduled:
             # A timetable reload may introduce a conflict with an already accepted cover.
-            other = self.store.active_shift_for_host(scheduled, now)
-            if other and other["channel"] != ch.id:
+            if self.store.find_shift_conflict(scheduled, ch.id, start, end):
                 return None, row, start, end
         return scheduled, row, start, end
+
+    def active_shift(self, host: str | None, now: float) -> dict | None:
+        row = self.store.active_shift_for_host(host, now) if host else None
+        if not row:
+            return None
+        st = self.config.station
+        ch = next((c for c in st.channels if c.id == row["channel"]), None)
+        if ch is not None:
+            owner, current, _, _ = self.effective_host(ch, now, st.tz())
+            if owner == host and current and current["id"] == row["id"]:
+                return row
+        return None
+
+    def _reconcile_roster(self, st: StationConfig, now: float):
+        enabled = {c.id: c for c in st.channels if c.enabled}
+        for row in self.store.outstanding_shifts(now):
+            ch = enabled.get(row["channel"])
+            if ch is not None and st.is_host(row["host"]):
+                show, start, end = ch.current_show(row["slot_start"], st.tz())
+                if ((show or not ch.shows) and (start, end, show.title if show else ch.name)
+                        == (row["slot_start"], row["slot_end"], row["show_title"])):
+                    continue
+            self.store.transition_shift(row["id"], ShiftStatus.RELEASED, now=now, note="programme_removed")
+            if row["slot_start"] <= now:
+                self.store.close_channel_asks(row["channel"], reason="programme_removed", now=now)
+                self.store.cancel_queued(row["channel"])
 
     def shift_conflict(self, host: str, channel: str, start: int, end: int) -> str | None:
         """Include recurring programmes that have no database row yet."""
@@ -786,6 +812,9 @@ class AirEngine:
             await self._discard_standby(list(self._standby))
             return ("stop", None)
         st = self.config.station
+        if st != self._roster:
+            self._reconcile_roster(st, ts)
+            self._roster = st
         enabled_ids = {c.id for c in st.channels if c.enabled}
         await self._discard_standby(self._standby.keys() - enabled_ids)
         pending_action: tuple[str, dict | None] | None = None
@@ -947,7 +976,7 @@ class AirEngine:
                     return local_action
 
             # Wake the committed DJ once when their 2-hour shift begins (with previous show baton handover)
-            skey = f"shift-start:{ch.id}:{slot_start}:{active_host}"
+            skey = f"shift-start:{shift_row['id']}"
             if self._last_shift_start_key.get(ch.id) != skey:
                 self._last_shift_start_key[ch.id] = skey
                 handover = self.store.previous_show_handover(ch.id, slot_start)
@@ -973,7 +1002,7 @@ class AirEngine:
 
             # Wake the committed DJ during the final 4 minutes of their 2-hour shift for a clean handover
             if 0 < shift_remaining_sec <= 240:
-                ckey = f"shift-close:{ch.id}:{slot_start}:{active_host}"
+                ckey = f"shift-close:{shift_row['id']}"
                 if self._last_shift_closing_key.get(ch.id) != ckey:
                     self._last_shift_closing_key[ch.id] = ckey
                     self.store.enqueue_signal(
@@ -994,7 +1023,18 @@ class AirEngine:
                     )
 
         panel_cutoff = now - st.panel_ask_timeout_seconds
-        expired_asks = self.store.expire_stale_panel_asks(ch.id, panel_cutoff, now=now)
+        withdrawn = []
+        for ask in self.store.open_panel_asks(channel=ch.id, limit=100):
+            try:
+                self._check_guest_duty(st, ch, ask, now)
+            except ValueError:
+                if self.store.resolve_panel_ask(
+                    ask["id"], AskState.WITHDRAWN, decline_reason="programme_changed", now=now,
+                ):
+                    withdrawn.append(ask)
+        expired_asks = self.store.expire_stale_panel_asks(
+            ch.id, now - st.panel_ask_timeout_seconds, now=now,
+        )
         self.store.expire_stale_standby_offers(ch.id, now)
         slot_state = (active_host, slot_start)
         prev_slot_state = self._active_slot_state.get(ch.id)
@@ -1017,18 +1057,18 @@ class AirEngine:
             buffer.clear()
             buffer.at_boundary = True
             return local_action
-        if expired_asks and active_host:
+        if (expired_asks or withdrawn) and active_host:
             self._reset_host_wait(ch.id)
             self._host_silent_since[ch.id] = (active_host, slot_start, now)
             self._pending_wake_at[(ch.id, active_host)] = (slot_start, now)
-            last_exp = expired_asks[-1]
+            last_exp = (expired_asks or withdrawn)[-1]
             self.store.enqueue_signal(
                 binding=self._host_binding(active_host),
                 kind=SignalKind.BREAK_DUE,
                 payload={
                     "channel": ch.id,
                     "host": active_host,
-                    "reason": "panel_timeout",
+                    "reason": "panel_timeout" if expired_asks else "panel_unavailable",
                     "panel_missed": {
                         "ask_id": last_exp["id"],
                         "guest": last_exp["guest"],

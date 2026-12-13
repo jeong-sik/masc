@@ -35,3 +35,8 @@ val notify_committed : event -> unit
     propagate with their backtraces after the remaining subscribers run. One
     failure retains its shape. Several are reported as [Eio.Exn.Multiple].
     This does not read or depend on a journal. *)
+
+val with_cleanup : (unit -> 'a) -> (unit -> unit) -> 'a
+(** Finish publication after the write returns or raises. A lone exception
+    propagates with its trace. If both raise, keep the original exception
+    first and the cleanup exception second, including cancellation. *)

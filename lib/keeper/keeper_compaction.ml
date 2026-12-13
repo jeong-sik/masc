@@ -1452,10 +1452,13 @@ let compact_evicted_messages
   | { prefix = _; later = _ } ->
     let atoms = Keeper_compaction_atom.atoms_of_messages messages in
     let budget = effective_anchor_budget ?max_anchor_bytes trigger in
-    (* Read the latest anchor, decide the new atoms, fold, and commit inside
-       ONE [BEGIN IMMEDIATE] transaction off-domain, so concurrent callers
-       serialize on the write lock and never fold onto a stale anchor. *)
-    let* committed =
+    (* Read, fold, and commit in one [BEGIN IMMEDIATE] transaction so
+       concurrent callers never fold onto a stale anchor. A cancelled pool
+       submission joins an entered worker but can discard its return value.
+       Record the committed anchor separately for the submitting domain. *)
+    let module Publication = Keeper_memory_budget_laws.Publication in
+    let publication = Atomic.make Publication.Not_written in
+    let transact () =
       with_db ~create:true ~keepers_dir ~keeper_id (fun db ->
         let effective_redact = resolve_redact ?redact ~keepers_dir ~keeper_id () in
         let* () = exec_sql db "begin_tx" "BEGIN IMMEDIATE;" in
@@ -1480,6 +1483,7 @@ let compact_evicted_messages
           | Some (anchor, archived) ->
             let* () = insert_epoch_and_atoms_in_tx db ~frame ~trigger ~anchor ~archived in
             let* () = exec_sql db "commit_tx" "COMMIT;" in
+            Atomic.set publication (Publication.Saved anchor);
             Ok (Some anchor)
         in
         match work () with
@@ -1491,11 +1495,17 @@ let compact_evicted_messages
           rollback ();
           raise exn)
     in
-    (match committed with
-     | None -> Ok None
-     | Some anchor ->
-       notify_epoch_committed ?on_epoch_committed ~keepers_dir ~keeper_id anchor;
-       Ok (Some anchor))
+    let notify () =
+      let state, anchor = Publication.publish (Atomic.get publication) in
+      Atomic.set publication state;
+      let dispatch () =
+        Option.iter (notify_epoch_committed ?on_epoch_committed ~keepers_dir ~keeper_id) anchor
+      in
+      match Fs_compat.execution_context () with
+      | Eio_fiber when Eio.Fiber.is_cancelled () -> Eio.Cancel.protect dispatch
+      | Eio_fiber | Non_eio -> dispatch ()
+    in
+    Keeper_memory_commit_notifications.with_cleanup transact notify
 ;;
 
 (* What [commit_prepared_anchor] needs to fold again under the write lock,

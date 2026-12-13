@@ -286,7 +286,7 @@ let test_a_closed_turn_is_told_to_the_writer () =
 
 module Source = Masc.Keeper_memory_source_current
 
-let with_writer_pair body =
+let with_writer_pair ?(pool = false) body =
   let root = Unix.realpath (Filename.temp_dir "writer-pair" "") in
   Fun.protect ~finally:(fun () ->
     Registry.For_testing.clear ();
@@ -296,8 +296,11 @@ let with_writer_pair body =
   Masc_test_deps.with_file_owned_values
     [ Env_config.KeeperMemoryOs.facts_max_bytes_env_key, "500" ]
   @@ fun () ->
-  Eio_main.run @@ fun (_ : Eio_unix.Stdenv.base) ->
+  Eio_main.run @@ fun (env : Eio_unix.Stdenv.base) ->
   Eio.Switch.run @@ fun sw ->
+  if pool then (
+    Domain_pool_ref.set (Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env));
+    Eio.Switch.on_release sw Domain_pool_ref.clear_for_tests);
   let keeper_id = "shared-name" in
   let make name start_turn_log =
     let dir = Filename.concat root name in
@@ -418,6 +421,22 @@ let test_overlapping_publications ~cancel () =
    escaping the cleanup. Run this case under the child process watchdog. *)
 module Fresh = Masc_test_deps.Fresh_process
 
+let compact_turn ?measure_message_bytes ~keepers_dir ~keeper_id ~on_epoch_committed turn =
+  let open Agent_core.Types in
+  let message role metadata text =
+    { origin = Conversation; role; content = [ Text text ]; name = None; tool_call_id = None; metadata }
+  in
+  let metadata =
+    (Masc.Keeper_turn_ref_metadata.canonical_key, `String turn)
+    :: Masc.Keeper_input_speaker.(metadata (Person Owner))
+  in
+  let messages = [ message User metadata "question"; message Assistant [] "reply" ] in
+  Masc.Keeper_compaction.compact_evicted_messages ~keepers_dir ~keeper_id ~messages ~frame:Message_history
+    ~trigger:(Explicit_hard_limit { capacity_bytes = 64_000; observed_bytes = 70_000 })
+    ~eviction:{ prefix = 2; later = [] }
+    ?measure_message_bytes ~on_epoch_committed ()
+;;
+
 let compaction_observers () =
   with_writer_pair @@ fun ~keeper_id ~left ~right:_ ~active ~stopped ~save:_ ->
   let module C = Masc.Keeper_compaction in
@@ -425,23 +444,12 @@ let compaction_observers () =
   let local = ref [] in
   let local_error = ref None in
   let compact turn =
-    let open Agent_core.Types in
-    let message role metadata text =
-      { origin = Conversation; role; content = [ Text text ]; name = None; tool_call_id = None; metadata }
-    in
-    let metadata =
-      (Masc.Keeper_turn_ref_metadata.canonical_key, `String turn)
-      :: Masc.Keeper_input_speaker.(metadata (Person Owner))
-    in
-    let messages = [ message User metadata "question"; message Assistant [] "reply" ] in
-    C.compact_evicted_messages ~keepers_dir ~keeper_id ~messages ~frame:Message_history
-      ~trigger:(Explicit_hard_limit { capacity_bytes = 64_000; observed_bytes = 70_000 })
-      ~eviction:{ prefix = 2; later = [] }
+    compact_turn ~keepers_dir ~keeper_id
       ~on_epoch_committed:(fun anchor ->
          Eio.Fiber.check ();
          local := anchor.epoch_id :: !local;
          Option.iter raise !local_error)
-      ()
+      turn
   in
   check_raises "the first observer cancels the committing fiber" (Eio.Cancel.Cancelled Exit)
     (fun () -> Eio.Cancel.sub @@ fun cc ->
@@ -487,6 +495,64 @@ let compaction_observers () =
     (fun () -> ignore (compact "notice#4"));
   check int "the local error cannot roll back the epoch" 4 (count ());
   check (list int) "one attempt per committed epoch" [ 4; 3; 2; 1 ] !local
+;;
+
+let cancelled_pool_commit () =
+  with_writer_pair ~pool:true @@ fun ~keeper_id ~left ~right:_ ~active ~stopped:_ ~save:_ ->
+  let module C = Masc.Keeper_compaction in
+  let keepers_dir = (Host.binding ~base_path:left.base_path).keepers_dir in
+  let caller = Domain.self () in
+  let seen = ref [] in
+  let record label (anchor : C.compaction_anchor) =
+    Eio.Fiber.check ();
+    check bool "delivery stays on the submitting domain" true (Domain.self () = caller);
+    seen := (label, anchor.epoch_id) :: !seen
+  in
+  C.set_on_canonical_epoch_committed (Some (fun ~keepers_dir:_ ~keeper_id:_ -> record "watermark"));
+  let attempt ?measure_message_bytes () =
+    compact_turn ?measure_message_bytes ~keepers_dir ~keeper_id
+      ~on_epoch_committed:(record "local") "pooled#1"
+  in
+  check_raises "an exception in the worker rolls back" Exit
+    (fun () -> ignore (attempt ~measure_message_bytes:(fun _ -> raise Exit) ()));
+  check (list (pair string int)) "rollback did not announce" [] !seen;
+  let entered, signal_entry = Eio.Promise.create () in
+  let release, allow_commit = Eio.Promise.create () in
+  let context, signal_context = Eio.Promise.create () in
+  let first = Atomic.make true in
+  let measure_message_bytes _ =
+    if Atomic.exchange first false then (
+      Eio.Promise.resolve signal_entry (Domain.self ());
+      Eio.Cancel.protect (fun () -> Eio.Promise.await release));
+    1
+  in
+  Eio.Fiber.both
+    (fun () ->
+       check_raises "caller still observes cancellation" (Eio.Cancel.Cancelled Exit)
+         (fun () -> Eio.Cancel.sub @@ fun cc ->
+            Eio.Promise.resolve signal_context cc;
+            ignore (attempt ~measure_message_bytes ())))
+    (fun () ->
+       Fun.protect ~finally:(fun () -> Eio.Promise.resolve allow_commit ()) @@ fun () ->
+       let worker = Eio.Promise.await entered in
+       check bool "real worker domain" true (worker <> caller);
+       Eio.Cancel.cancel (Eio.Promise.await context) Exit;
+       Eio.Fiber.yield ());
+  (match C.inspect_stats ~keepers_dir ~keeper_id with
+   | Ok stats -> check int "worker committed before cancellation escaped" 1 stats.epoch_count
+   | Error err -> fail (C.store_error_to_string err));
+  let expected = [ "watermark", 1; "local", 1 ] in
+  check (list (pair string int)) "notify after joining" expected (List.rev !seen);
+  ignore (Writers.resume active keeper_id : Machine.act_answer);
+  (match List.assoc_opt keeper_id (Writers.held active) with
+   | Some (Held state) ->
+     check (option int) "worker commit reaches the workspace" (Some 1)
+       state.pending_molt.compaction_epoch
+   | _ -> fail "pooled commit lost its structural notice");
+  (match attempt () with
+   | Ok None -> ()
+   | _ -> fail "retry after cancellation was not a no-op");
+  check (list (pair string int)) "one dispatch per commit" expected (List.rev !seen)
 ;;
 
 let isolated_cases =
@@ -552,11 +618,11 @@ let isolated_cases =
     check int "first publication" 1 saved.revision;
     check (list int) "only the installed snapshot notified" [ 1 ] !seen
   in
-  { Fresh.all = [ `Recheck; `Lock; `Epoch ]
+  { Fresh.all = [ `Recheck; `Lock; `Epoch; `Pool ]
   ; name = (function `Recheck -> "source-recheck-fifo" | `Lock -> "source-lock-fifo"
-                     | `Epoch -> "compaction-observers")
+                     | `Epoch -> "compaction-observers" | `Pool -> "cancelled-pool-commit")
   ; run = (function `Recheck -> recheck () | `Lock -> source_lock ()
-                    | `Epoch -> compaction_observers ())
+                    | `Epoch -> compaction_observers () | `Pool -> cancelled_pool_commit ())
   }
 ;;
 
@@ -1363,6 +1429,9 @@ let () =
         ; test_case "committed epochs reach remaining observers" `Quick (fun () ->
             Fresh.check isolated_cases `Epoch ~within_s:10.
               ~contract:"an observer interruption hid a committed compaction epoch")
+        ; test_case "committed epoch outlives the cancelled caller" `Quick (fun () ->
+            Fresh.check isolated_cases `Pool ~within_s:15.
+              ~contract:"a worker commit must notify once even if pool submission is cancelled")
         ; test_case "recheck after the confirmed save" `Quick test_after_save_recheck
         ; test_case "one growth receiver" `Quick test_source_notifies_only_its_workspace
         ; test_case "source wake on callback failure" `Quick test_source_wake_survives_callback_failure

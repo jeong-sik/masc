@@ -45,7 +45,10 @@ let category_of_subdir = function
   | _ -> "other"
 ;;
 
-let is_tla_file name = Filename.check_suffix name ".tla"
+let is_tla_file name =
+  Filename.check_suffix name ".tla"
+  && not (String.equal (String.trim (Filename.chop_suffix name ".tla")) "")
+;;
 
 let safe_stat_mtime path =
   try (Unix.stat path).st_mtime with

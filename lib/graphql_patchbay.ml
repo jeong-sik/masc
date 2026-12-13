@@ -1057,12 +1057,15 @@ let project_patch ~installed ~all_patches ~state ~(state_index : state_index)
       (fun (cable : Patchbay_signal.cable) ->
         let last_digest, last_subject_key, last_fired_at =
           match
-            Patchbay_engine.cable_last_activity state ~patch_id:doc.id
-              ~cable_id:cable.id
+            Patchbay_engine.cable_activity_on_wiring state ~patch_id:doc.id
+              ~cable
           with
-          | Some (subject_key, digest, fired_at) ->
+          | Patchbay_engine.Activity_on_wiring { subject_key; digest; fired_at } ->
               (Some digest, Some subject_key, fired_at)
-          | None ->
+          (* The id was rewired: the Sample & Hold digest below was also
+             written over the earlier jack pair. *)
+          | Patchbay_engine.Activity_on_other_wiring -> (None, None, None)
+          | Patchbay_engine.Activity_unrecorded ->
               ( last_digest_for_cable ~state ~state_index ~patch_id:doc.id
                   cable.id
               , None

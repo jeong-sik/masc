@@ -414,7 +414,28 @@ val cable_last_activity :
 (** Return [Some (subject_key, digest, fired_at)] for the most recent actual
     dispatch on [(patch_id, cable_id)], or [None] when the cable has never
     dispatched (blocked, filtered-out, excluded, understaffed, or Sample & Hold
-    suppressed attempts are not recorded). *)
+    suppressed attempts are not recorded). The record may belong to an earlier
+    wiring of the same cable id; {!cable_activity_on_wiring} tells them apart. *)
+
+type cable_activity_reading =
+  | Activity_unrecorded  (** No dispatch was ever recorded under this id. *)
+  | Activity_on_wiring of {
+      subject_key : string;
+      digest : string;
+      fired_at : float option;
+    }
+      (** The latest record was made over the cable's current jack pair, or
+          was read from a state that predates kept jack pairs. *)
+  | Activity_on_other_wiring
+      (** The id has a record, but it was made over another jack pair: the
+          cable was rewired under the same id since. *)
+
+val cable_activity_on_wiring :
+  state -> patch_id:string -> cable:Patchbay_signal.cable ->
+  cable_activity_reading
+(** The activity of [cable] as it is wired now. A routed input records the
+    jack pair it travelled. A queued group input taken after a rewire keeps
+    its original pair and leaves the new wiring's record in place. *)
 
 val heard_at :
   rosters:group_roster list ->
@@ -481,7 +502,9 @@ val drain_group_on_member_idle :
     oldest [group_inbox_item] whose [exclude_actor <> Some keeper_name] and
     return [Some (Wake_keeper _)]. When [?now_unix] is [Some ts], updates
     {!cable_last_activity} for [(item.patch_id, item.cable_id)] to [Some ts];
-    otherwise preserves existing activity unchanged. *)
+    otherwise preserves existing activity unchanged. The item keeps the jack
+    pair it was routed over; when the cable id already records another pair,
+    that record is kept and the taken item records nothing. *)
 
 val state_version : int
 (** The [version] {!state_to_yojson} writes and the only one

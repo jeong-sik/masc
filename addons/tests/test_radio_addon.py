@@ -576,6 +576,10 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(covered["invited_host"])
         self.assertEqual(covered["scheduled_host"], "host-b")
         self.assertEqual(covered["booking_status"], "committed")
+        self.assertEqual((covered["panelists"], covered["panelist_credits"]), ([], []))
+        self.now = _kst_ts(16, 0)
+        live = (await self._call_op("radio_status", {"channel": "cinema"}))["structuredContent"]["result"]
+        self.assertEqual(live["channel"]["available_panelists"], [])
 
     async def test_preview_follows_the_next_programme_during_music_and_rechecks_releases(self):
         self.cfg_path.write_text(MULTI_CHANNEL_TOML.replace(
@@ -612,6 +616,37 @@ id = "cinema" """))
         self.assertIsNone(changed["next_show"]["credit"])
         self.assertEqual(changed["next_show"]["booking_status"], "released")
         self.assertEqual(self.store.current_segment("main")["id"], playing["id"])
+
+    async def test_next_panel_is_available_when_the_show_starts(self):
+        self._add_substitute()
+        self.now = _kst_ts(14)
+        self.cfg_path.write_text(self.cfg_path.read_text().replace(
+            'panelists = ["guest-c"]', 'panelists = ["guest-c", "host-a"]'
+        ))
+        self.config.reload_strict()
+        async def panel():
+            result = await self._call_keeper("host-b", "radio_status", {"channel": "cinema"})
+            return result["structuredContent"]["channel"]["next_show"]["panelists"]
+
+        self.assertEqual(await panel(), ["guest-c"])
+        await self._call_op("radio_shifts", {
+            "action": "book", "channel": "main", "host": "guest-c", "slot_index": 0,
+        })
+        self.assertEqual(await panel(), ["host-a"])
+
+    async def test_next_show_skips_an_hour_lost_to_daylight_saving(self):
+        self.cfg_path.write_text(MULTI_CHANNEL_TOML.replace("Asia/Seoul", "America/New_York")
+                                 .replace("start_hour = 16", "start_hour = 2")
+                                 .replace("end_hour = 18", "end_hour = 3"))
+        self.config.reload_strict()
+        tz = self.config.station.tz()
+        for day, hour in [(7, 2), (7, 21), (8, 1)]:
+            self.now = datetime(2026, 3, day, hour, 59, tzinfo=tz).timestamp()
+            result = await self._call_keeper("host-b", "radio_status", {"channel": "cinema"})
+            show = result["structuredContent"]["channel"]["next_show"]
+            self.assertEqual(show["start"], datetime(2026, 3, 9, 2, tzinfo=tz).timestamp())
+            self.assertEqual(show["end"], datetime(2026, 3, 9, 3, tzinfo=tz).timestamp())
+            self.assertEqual(show["host"], "host-b")
 
     async def test_status_can_inspect_later_queue_entries_without_writing(self):
         # Stale items still participate in the revision, not in visible offsets.

@@ -754,7 +754,12 @@ class RadioWorker:
             host, booking, _, _ = self.air.effective_host(ch, next_show["start"], tz)
             if host is None or host != next_show["host"]:
                 next_show.update(host=host, credit=st.participant_credit(host) if host else None)
+            guests = st.active_panelists(
+                ch.id, next_show["start"], exclude=host, busy=self.air.busy_hosts(st, next_show["start"], ch.id),
+            )
             next_show.update(
+                panelists=[p["handle"] for p in guests],
+                panelist_credits=[p["credit"] for p in guests],
                 scheduled_host=scheduled,
                 shift_id=booking["id"] if booking else None,
                 booking_status=booking["status"] if booking else None,
@@ -792,6 +797,8 @@ class RadioWorker:
         ][:8]
 
         extra_busy = self.air.busy_hosts(st, now, ch.id)
+        if active_host:
+            extra_busy.add(active_host)
         avail_panelists = st.active_panelists(ch.id, now, exclude=actor, busy=extra_busy)
         open_asks = [a for a in self.store.open_panel_asks(channel=ch.id, limit=20, cutoff_ts=now - st.panel_ask_timeout_seconds)
                      if self.air.question_live(a, now)]

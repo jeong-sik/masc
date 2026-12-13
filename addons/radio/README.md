@@ -315,7 +315,9 @@ For the next programme, read `radio_status.channel.next_show`. This is the
 next scheduled start, even during a song, between shows or after midnight.
 The station uses local time for the timetable. Convert `start` and `end` from
 Unix seconds with `station.timezone`. The preview includes the topic, audience,
-sound, direction and potential panelists. It stays null on continuous,
+sound, direction and potential panelists. It excludes the expected presenter
+and other channels’ hosts at the scheduled start. A panelist can become
+busy later. The preview stays null on continuous,
 on-demand and disabled channels, or while configuration has an error.
 
 `scheduled_host` is the recurring presenter. `host` is the presenter currently

@@ -6,6 +6,15 @@ type admission =
 type t = { tool : string; arguments : Yojson.Safe.t; principal : principal;
   controller : Machine_controller_contract.admission option;
   webhook_event_id : string option }
+let webhook_input_schema = function
+  | `Assoc fields ->
+      let marker = "x-io.github.jeong-sik/masc.webhook-recipient" in
+      (match List.filter (fun (key, _) -> String.equal key marker) fields with
+       | [] -> Ok None
+       | [_, `Bool true] -> Ok (Some (`Assoc (List.remove_assoc marker fields)))
+       | _ :: _ -> Error "invalid or duplicate webhook recipient marker")
+  | _ -> Ok None
+
 let tool_name = "lane_call"
 let principal_to_json = function
   | Keeper name -> `Assoc ["kind", `String "keeper"; "name", `String name]

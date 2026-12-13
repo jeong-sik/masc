@@ -12,6 +12,9 @@ type admission =
 type t = private { tool : string; arguments : Yojson.Safe.t; principal : principal;
   controller : Machine_controller_contract.admission option;
   webhook_event_id : string option }
+val webhook_input_schema : Yojson.Safe.t -> (Yojson.Safe.t option, string) result
+(** [Some schema] is the input contract without the single root recipient
+    marker. An absent marker gives [None]. Malformed markers are refused. *)
 val tool_name : string
 val to_json_with_admission : admission:admission option ->
   tool:string -> arguments:Yojson.Safe.t -> principal:principal -> Yojson.Safe.t

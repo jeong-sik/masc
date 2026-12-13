@@ -264,10 +264,9 @@ let owned_body ~config ~access ~event_id =
 
 let recipient_admission ~config ~principal ~input_schema ~arguments =
   let module C = Lane_addon_call_context in
-  let requested = match input_schema with
-    | `Assoc fields ->
-        List.assoc_opt "x-io.github.jeong-sik/masc.webhook-recipient" fields = Some (`Bool true)
-    | _ -> false in
+  let* recipient_schema = C.webhook_input_schema input_schema
+    |> Result.map_error (fun detail -> C.Rejected detail) in
+  let requested = Option.is_some recipient_schema in
   let event_ids = match arguments with
     | `Assoc fields when requested ->
         List.filter_map (function "webhook_event_id", value -> Some value | _ -> None) fields

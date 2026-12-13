@@ -256,12 +256,19 @@ export function ConnectorTimeline({ target, sources, rows, renderResult, notice,
   // A detached tool can also be a channel. Keep its filter when there is
   // still a visible receipt, and while either source is loading or failed.
   const previousSources = useRef(sources)
+  const linkedKeeper = useRef(entry.filters.keepers?.[0])
+  const linkedService = useRef(entry.filters.services?.[0])
   useEffect(() => {
+    // A link still describes the requested history after disconnection.
+    // Once cleared, choosing the same value again is a regular picker choice.
+    if (linkedKeeper.current && !filters.keepers?.includes(linkedKeeper.current)) linkedKeeper.current = undefined
+    if (linkedService.current && !filters.services?.includes(linkedService.current)) linkedService.current = undefined
     if (!sourcesReady) return
     const previous = previousSources.current
     previousSources.current = sources
-    const keepers = filters.keepers?.filter(name => keeperNames.includes(name) || !previous.some(s => s.name === name))
-    const selected = filters.services?.filter(id => services.has(id)
+    const keepers = filters.keepers?.filter(name => name === linkedKeeper.current
+      || keeperNames.includes(name) || !previous.some(s => s.name === name))
+    const selected = filters.services?.filter(id => id === linkedService.current || services.has(id)
       || !previous.some(s => s.connections.some(c => c.providerId === id)))
     const lostService = selected?.length !== filters.services?.length
     if (lostService || keepers?.length !== filters.keepers?.length) {
@@ -281,14 +288,18 @@ export function ConnectorTimeline({ target, sources, rows, renderResult, notice,
   }, [rows, entry])
   const { results, counts, tools, total, directions, hours } = useMemo(() => timelineOptions(rows, later), [rows, later])
   const shown = useMemo(() => results.slice(0, limit), [results, limit])
-  const lastChoice = useRef({ later, compact, openTools })
+  const lastChoice = useRef<{ later: TimelineFilters; compact: boolean; openTools: ReadonlySet<string> } | null>(null)
   useEffect(() => {
     const prior = lastChoice.current
-    if (prior.later === later && prior.compact === compact && prior.openTools === openTools) return
+    if (!onFilter || (prior?.later === later && prior.compact === compact && prior.openTools === openTools)) return
+    // A route change remounts this list but keeps the result reader. Hand it
+    // the first matching rows once, without cancelling on each arriving page.
+    const visible = shown.filter((row): row is TimelineCall =>
+      row.flow === 'tool' && (!compact || openTools.has(row.id)))
+    if (!prior && busy && !visible.length) return
     lastChoice.current = { later, compact, openTools }
-    onFilter?.(shown.filter((row): row is TimelineCall =>
-      row.flow === 'tool' && (!compact || openTools.has(row.id))))
-  }, [later, compact, openTools, shown, onFilter])
+    onFilter(visible)
+  }, [later, compact, openTools, shown, onFilter, busy])
   const remaining = results.length - shown.length
   useEffect(() => {
     if (remaining <= 0 || !next.current || typeof IntersectionObserver !== 'function') return

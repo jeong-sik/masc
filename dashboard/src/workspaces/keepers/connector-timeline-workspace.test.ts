@@ -53,14 +53,16 @@ function network(options: {
   activity?: (url: URL) => Response | Promise<Response>
   catalog?: (url: URL) => Response | Promise<Response>
   patchbay?: () => Response | Promise<Response>
+  beforeRead?: (path: string, signal?: AbortSignal | null) => Promise<void>
 } = {}) {
   const calls: string[] = []
   const limits: number[] = []
   const originals: string[] = []
   const instance = { id: 'one' }
-  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(input instanceof Request ? input.url : String(input), 'http://localhost')
     const { pathname } = url
+    if (options.beforeRead) await options.beforeRead(pathname, init?.signal ?? (input instanceof Request ? input.signal : null))
     if (pathname === '/graphql' && url.searchParams.get('operationName') === 'ConnectorPatchActivityQuery') {
       return options.patchbay?.() ?? Response.json({ data: { patchbay: {
         state: { __typename: 'PatchbayStateAbsent' }, patches: [], pendingDeliveries: null, refusedPatches: [],
@@ -479,6 +481,79 @@ describe('Keeper workspace connector timeline', () => {
       .toBe('#/keepers/studio/config?section=oauth&provider=github')
     expect(activity).toHaveBeenCalledTimes(1)
     expect(calls).toHaveLength(3)
+  })
+
+  function connectStudio(connected: boolean) {
+    vi.mocked(readKeeperIdentityConnections).mockReturnValue(observedValue({ byKeeper: new Map([
+      ['studio', connected ? [github] : []], ['art', [notion]],
+    ]) }))
+  }
+
+  it.each([
+    { kind: 'tools', keeper: 'studio' },
+    { kind: 'service', service: 'github', keeper: 'studio' },
+  ] as const)('keeps $kind link filters after detaching the last service until explicit removal', async target => {
+    network()
+    connectStudio(true)
+    resetRouterForTests(connectorTimelinePath(target))
+    const view = render(html`<${route} />`)
+    await view.findByText('#1 · studio revision')
+    connectStudio(false)
+    view.rerender(html`<${route} />`)
+    await view.findByText('불러온 기록에 일치하는 활동이 없습니다.')
+    expect(view.queryByRole('article')).toBeNull()
+    const removeKeeper = view.getByRole('button', { name: 'studio 필터 해제' })
+    if (target.kind === 'service') {
+      fireEvent.click(removeKeeper)
+      expect(view.queryByRole('article')).toBeNull()
+      fireEvent.click(view.getByRole('button', { name: /github 필터 해제/i }))
+    } else {
+      fireEvent.click(view.getByRole('button', { name: '필터 초기화' }))
+    }
+    await view.findByRole('article', { name: 'art · Notion · misc' })
+  })
+
+  it('treats a service picked again after resetting its link as an ordinary filter on detach', async () => {
+    network()
+    connectStudio(true)
+    resetRouterForTests(connectorTimelinePath({ kind: 'service', service: 'github' }))
+    const view = render(html`<${route} />`)
+    await view.findByText('#1 · studio revision')
+    fireEvent.click(view.getByRole('button', { name: '필터 초기화' }))
+    await view.findByRole('article', { name: 'art · Notion · misc' })
+    fireEvent.click(view.getByRole('button', { name: 'GitHub만 보기' }))
+    expect(view.getByRole('button', { name: 'GitHub 필터 해제' })).toBeTruthy()
+    connectStudio(false)
+    view.rerender(html`<${route} />`)
+    await view.findByRole('article', { name: 'art · Notion · misc' })
+    expect(view.queryByRole('button', { name: /github 필터 해제/i })).toBeNull()
+  })
+
+  it('hands all four result slots to a new route once its delayed tool history arrives', async () => {
+    const roster = ['art', 'audio', 'design', 'print', 'voice'].map(name => ({ name, ownership: operator }))
+    vi.mocked(readKeeperIdentityConnections).mockReturnValue(observedValue({
+      byKeeper: new Map(roster.map(({ name }) => [name, [github]])),
+    }))
+    let release!: () => void
+    const hold = new Promise<void>(resolve => { release = resolve })
+    const blocked: AbortSignal[] = []
+    const { calls } = network({ roster, beforeRead: async (path, signal) => {
+      if (path.endsWith('/voice/tool-calls')) await hold
+      if (path.endsWith('/tool-result') && !path.endsWith('/voice/tool-result') && signal) {
+        blocked.push(signal)
+        await new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }))
+      }
+    } })
+    resetRouterForTests(connectorTimelinePath({ kind: 'service', service: 'github' }))
+    const view = render(html`<${route} />`)
+    await waitFor(() => expect(blocked).toHaveLength(4))
+    act(() => resetRouterForTests(connectorTimelinePath({ kind: 'tools', keeper: 'voice' })))
+    expect(view.queryByRole('article')).toBeNull()
+    expect(blocked.some(signal => signal.aborted)).toBe(false)
+    await act(async () => { release() })
+    await view.findByText('#1 · voice revision')
+    expect(blocked.every(signal => signal.aborted)).toBe(true)
+    expect(calls.slice().sort()).toEqual(roster.map(k => k.name))
   })
 
   it('links only webhook receipts to their own installation, independent of Keeper and binding', async () => {

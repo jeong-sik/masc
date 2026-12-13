@@ -289,23 +289,52 @@ let test_shared_app_phase_tracks_hello_and_closed_keeper_state () =
             Slack_apps.set_connection Slack_app.Shared Slack_gateway_state.Disconnected;
             Slack_apps.set_keeper_apps ~folder_problems:[] [])
           (fun () ->
+             Slack_apps.set_connection (Slack_app.Keeper_app { keeper_name = "sol" })
+               (Slack_gateway_state.Reconnect_pending
+                  { backoff_until_mono = 0.0; reason = "ratelimited" });
              let before = State.status_json () in
-             let shared_before =
-               before |> U.member "slack_apps" |> U.member "apps" |> U.to_list |> List.hd
+             let apps_before =
+               before |> U.member "slack_apps" |> U.member "apps" |> U.to_list
              in
+             let shared_before = List.nth apps_before 0 in
+             let sol_before = List.nth apps_before 1 in
              check string "shared verifying before first hello" "verifying"
                (shared_before |> U.member "phase" |> U.to_string);
              check (option string) "shared reconnect reason surfaced before hello"
                (Some "invalid_auth")
                (shared_before |> U.member "error" |> U.to_string_option);
+             check string "keeper verifying before first hello" "verifying"
+               (sol_before |> U.member "phase" |> U.to_string);
+             check (option string) "keeper reconnect reason surfaced while verifying"
+               (Some "ratelimited")
+               (sol_before |> U.member "error" |> U.to_string_option);
+             Slack_apps.set_connection (Slack_app.Keeper_app { keeper_name = "sol" })
+               (Slack_gateway_state.Reconnect_pending
+                  { backoff_until_mono = 0.0; reason = "   " });
+             let sol_blank =
+               List.nth
+                 (State.status_json () |> U.member "slack_apps" |> U.member "apps"
+                  |> U.to_list)
+                 1
+             in
+             check (option string) "blank reconnect reason normalized to null"
+               None
+               (sol_blank |> U.member "error" |> U.to_string_option);
              let bot : Slack_app.bot_identity =
                { bot_user_id = "USOL"; team_id = "TSOL"; bot_app_id = "ASHARED" }
              in
              (match Slack_apps.claim_keeper_hello ~keeper_name:"sol" ~bot ~app_id:(Some "ASHARED") with
               | Ok () -> ()
               | Error _ -> fail "expected hello claim to open sol before shared hello");
-             Slack_apps.set_connection (Slack_app.Keeper_app { keeper_name = "sol" })
-               Slack_gateway_state.Connected;
+             let sol_opened =
+               List.nth
+                 (State.status_json () |> U.member "slack_apps" |> U.member "apps"
+                  |> U.to_list)
+                 1
+             in
+             check string "claim_keeper_hello atomically sets gateway_state connected"
+               "connected"
+               (sol_opened |> U.member "gateway_state" |> U.to_string);
              Slack_apps.claim_shared_hello ~app_id:(Some "ASHARED");
              let after = State.status_json () in
              let apps_after = after |> U.member "slack_apps" |> U.member "apps" |> U.to_list in
@@ -318,7 +347,12 @@ let test_shared_app_phase_tracks_hello_and_closed_keeper_state () =
              check string "colliding keeper closed" "closed"
                (sol_after |> U.member "phase" |> U.to_string);
              check string "closed keeper gateway_state is failed" "failed"
-               (sol_after |> U.member "gateway_state" |> U.to_string)))))
+               (sol_after |> U.member "gateway_state" |> U.to_string);
+             Slack_apps.begin_keeper_app_load ();
+             check bool "begin_keeper_app_load clears stale keeper app entries" true
+               ((Slack_apps.find (Slack_app.Keeper_app { keeper_name = "sol" }))
+                  .Slack_apps.connection
+                = Slack_gateway_state.Disconnected)))))
 
 let () =
   run "channel_gate_slack_state"

@@ -7713,7 +7713,9 @@ let gate_connector_unmentioned_typ =
          all_of_gate_connector_unmentioned)
 
 (* A connector writes "" for a value it has not observed yet. *)
-let non_blank = function "" -> None | text -> Some text
+let non_blank text =
+  let trimmed = String.trim text in
+  if String.equal trimmed "" then None else Some trimmed
 
 let gate_connector_directory_typ =
   Schema.obj "GateConnectorDirectory"

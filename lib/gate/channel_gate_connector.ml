@@ -284,7 +284,9 @@ let slack_app_phase_label = function
 
 let opt_string_json = function
   | None -> `Null
-  | Some value -> `String value
+  | Some value ->
+    let trimmed = String.trim value in
+    if String.equal trimmed "" then `Null else `String trimmed
 
 let slack_app_row_json (row : slack_app_row) =
   `Assoc

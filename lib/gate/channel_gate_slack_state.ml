@@ -210,7 +210,10 @@ let shared_app_row ~app ~shared_opened ~bot_present ~credential_error
         | Slack_gateway_state.Awaiting_hello ->
           Channel_gate_connector.Slack_app_verifying, None
         | Slack_gateway_state.Reconnect_pending { reason; _ } ->
-          Channel_gate_connector.Slack_app_verifying, Some reason))
+          let error =
+            if String.equal (String.trim reason) "" then None else Some reason
+          in
+          Channel_gate_connector.Slack_app_verifying, error))
   in
   { Channel_gate_connector.app_kind = Channel_gate_connector.Slack_app_shared
   ; keeper_name = None
@@ -231,6 +234,17 @@ let keeper_app_row (k : Slack_apps.keeper_app_snapshot) :
     Channel_gate_connector.slack_app_row =
   match k.entry with
   | Slack_app.Started Slack_app.Verifying ->
+    let error =
+      match k.gateway_state with
+      | Slack_gateway_state.Reconnect_pending { reason; _ } ->
+        if String.equal (String.trim reason) "" then None else Some reason
+      | Slack_gateway_state.Failed reason ->
+        Some (Slack_app.close_reason_to_string reason)
+      | Slack_gateway_state.Disconnected
+      | Slack_gateway_state.Awaiting_hello
+      | Slack_gateway_state.Connected ->
+        None
+    in
     { Channel_gate_connector.app_kind = Channel_gate_connector.Slack_app_keeper
     ; keeper_name = Some k.keeper_name
     ; phase = Channel_gate_connector.Slack_app_verifying
@@ -238,7 +252,7 @@ let keeper_app_row (k : Slack_apps.keeper_app_snapshot) :
     ; gateway_state = gateway_state_of k.gateway_state
     ; bot_user_id = None
     ; workspace_id = k.workspace_id
-    ; error = None
+    ; error
     ; remaining_channels = []
     ; remaining_direct_messages = []
     }

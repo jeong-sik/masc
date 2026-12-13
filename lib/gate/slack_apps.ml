@@ -123,7 +123,7 @@ let begin_keeper_app_load () =
   ignore
     (update (fun current ->
        let shared = entry_in current.apps Slack_app.Shared in
-       { apps = App_map.add Slack_app.Shared { shared with startup_error = None } current.apps
+       { apps = App_map.singleton Slack_app.Shared { shared with startup_error = None }
        ; inventory = Loading
        ; folder_problems = []
        ; keepers = Name_map.empty
@@ -202,8 +202,15 @@ let claim_keeper_hello ~keeper_name ~bot ~app_id =
         match keeper_hello_verdict current ~keeper_name ~bot ~app_id with
         | Ok (), _ ->
           verdict := Ok ();
+          let app = Slack_app.Keeper_app { keeper_name } in
+          let apps =
+            App_map.add app
+              { (entry_in current.apps app) with connection = Slack_gateway_state.Connected }
+              current.apps
+          in
           { current with
-            keepers =
+            apps
+          ; keepers =
               with_state current.keepers ~keeper_name ~bot_token
                 (Slack_app.Open { bot; connected = true })
           }

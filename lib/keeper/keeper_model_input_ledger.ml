@@ -214,7 +214,8 @@ let next_turn_peak ~finished_turn t =
 (* A ledger that knows nothing but the request in hand. The whole carried
    range is one block of unknown size; the usage, when present, is the total
    the next difference will be taken against. *)
-let start (request : request) ~counted (usage : usage option) =
+let start ?opens_turn (request : request) ~counted (usage : usage option) =
+  let opens_turn = Option.value opens_turn ~default:request.turn_context in
   { prefix_digest = request.prefix_digest
   ; total_tokens = Option.map (fun (u : usage) -> u.input_tokens) usage
   ; measured_end_atom = Option.map (fun (_ : usage) -> request.atom_count) usage
@@ -222,7 +223,7 @@ let start (request : request) ~counted (usage : usage option) =
   ; blocks = base_blocks request
   ; last = request
   ; last_usage = counted
-  ; growth = growth_from ~opens_turn:request.turn_context counted
+  ; growth = growth_from ~opens_turn counted
   }
 ;;
 
@@ -330,6 +331,7 @@ let history_holds ~digest_at (last : request) =
 ;;
 
 let observe_trimmed
+      ~opens_turn
       (t : t)
       (request : request)
       ~counted
@@ -392,8 +394,11 @@ let observe_trimmed
       ; last_usage = counted
       ; growth =
           (let opens_turn =
-             opens_turn_after t.last ~turn_context:request.turn_context
-               ~turn_boundary:request.turn_boundary
+             match opens_turn with
+             | Some explicit -> explicit
+             | None ->
+               opens_turn_after t.last ~turn_context:request.turn_context
+                 ~turn_boundary:request.turn_boundary
            in
            if evicted_atoms > 0
            then moved_growth t.growth ~opens_turn counted
@@ -417,8 +422,8 @@ let sampled (request : request) (usage : usage option) =
   if request.turn_context then None else usage
 ;;
 
-let restarted ~previous_tail_bytes (request : request) (usage : usage option) event =
-  { ledger = start request ~counted:usage (sampled request usage)
+let restarted ?opens_turn ~previous_tail_bytes (request : request) (usage : usage option) event =
+  { ledger = start ?opens_turn request ~counted:usage (sampled request usage)
   ; event
   ; delta_tokens = None
   ; tail_delta_bytes =
@@ -428,13 +433,14 @@ let restarted ~previous_tail_bytes (request : request) (usage : usage option) ev
   }
 ;;
 
-let observe ~digest_at (previous : t option) (request : request) (usage : usage option)
+let observe ?opens_turn ~digest_at (previous : t option) (request : request) (usage : usage option)
   : observation
   =
   let counted = usage in
   let usage = sampled request usage in
   let restart event =
     restarted
+      ?opens_turn
       ~previous_tail_bytes:(Option.map (fun t -> t.last.tail_bytes) previous)
       request
       counted
@@ -458,13 +464,14 @@ let observe ~digest_at (previous : t option) (request : request) (usage : usage 
        let new_block_start = max t.last.atom_count request.first_atom in
        if request.atom_count <= new_block_start
        then
-         observe_trimmed t request ~counted usage ~evicted_atoms ~kept ~evicted_tokens
+         observe_trimmed ~opens_turn t request ~counted usage ~evicted_atoms ~kept ~evicted_tokens
            ~appended:None
        else (
          match digest_at new_block_start with
          | None -> restart History_reset
          | Some block_first_digest ->
            observe_trimmed
+             ~opens_turn
              t
              request
              ~counted
@@ -703,15 +710,16 @@ let in_list ~openings (stored : stored) : t option =
 (* [observe] over a stored ledger, on the list the request was composed from.
    A stored ledger that names a position off that list restarts as a history
    that no longer holds it would. *)
-let observe_on_list ~openings (previous : stored option) (request : request) usage =
+let observe_on_list ?opens_turn ~openings (previous : stored option) (request : request) usage =
   let digest_at = Window.opening_digest openings in
   match previous with
-  | None -> observe ~digest_at None request usage
+  | None -> observe ?opens_turn ~digest_at None request usage
   | Some stored ->
     (match in_list ~openings stored with
-     | Some t -> observe ~digest_at (Some t) request usage
+     | Some t -> observe ?opens_turn ~digest_at (Some t) request usage
      | None ->
        restarted
+         ?opens_turn
          ~previous_tail_bytes:(Some stored.last.tail_bytes)
          request
          usage
@@ -761,7 +769,7 @@ module Table = struct
     else ledgers
   ;;
 
-  let observe ~keeper_name ~runtime_id ~session_id ~openings ~request ~usage =
+  let observe_internal ~opens_turn ~keeper_name ~runtime_id ~session_id ~openings ~request ~usage =
     let key = key ~keeper_name ~runtime_id ~session_id in
     let rec commit_loop () =
       let prev =
@@ -770,7 +778,7 @@ module Table = struct
       in
       (* Hash and convert outside [global.mutex] so an exception cannot
          poison the process-wide mutex under [~protect:true]. *)
-      let observation = observe_on_list ~openings prev request usage in
+      let observation = observe_on_list ?opens_turn ~openings prev request usage in
       let stored = to_stored ~openings observation.ledger in
       let committed =
         Eio.Mutex.use_rw ~protect:true global.mutex (fun () ->
@@ -809,6 +817,29 @@ module Table = struct
       else commit_loop ()
     in
     commit_loop ()
+  ;;
+
+  let observe ~keeper_name ~runtime_id ~session_id ~openings ~request ~usage =
+    observe_internal ~opens_turn:None ~keeper_name ~runtime_id ~session_id ~openings ~request ~usage
+  ;;
+
+  let observe_with_opens_turn
+        ~opens_turn
+        ~keeper_name
+        ~runtime_id
+        ~session_id
+        ~openings
+        ~request
+        ~usage
+    =
+    observe_internal
+      ~opens_turn:(Some opens_turn)
+      ~keeper_name
+      ~runtime_id
+      ~session_id
+      ~openings
+      ~request
+      ~usage
   ;;
 
   let find_stored ~keeper_name ~runtime_id ~session_id =

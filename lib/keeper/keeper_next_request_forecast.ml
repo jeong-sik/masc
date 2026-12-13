@@ -444,6 +444,7 @@ type range_reads =
   ; openings : Runtime_model_input_tail_window.openings
   ; continuity : Keeper_turn_driver_try_provider.continuity
   ; turn_start : Keeper_carried_front.turn_start
+  ; continues : Keeper_turn_log_store.continuation
   ; this_turn_start : int option
   ; seed : Keeper_carried_front.seed option Lazy.t
   }
@@ -471,6 +472,10 @@ let read_range ~config ~keeper_name ~trace_id ~first_message history =
     | Runtime_account_access.Authz_uncertain ->
       Keeper_turn_driver_try_provider.No_read_end, None
   in
+  let starts =
+    Keeper_turn_driver_try_provider.turn_starts
+      ~config ~keeper_name ~trace_id ~openings:history_openings
+  in
   { messages
   ; atom_count
   ; digest_at
@@ -478,10 +483,8 @@ let read_range ~config ~keeper_name ~trace_id ~first_message history =
   ; continuity
   ; (* Where a candidate with no front starts: the end of the last
        completed turn on this history, as the driver reads it. *)
-    turn_start =
-      (Keeper_turn_driver_try_provider.turn_starts
-         ~config ~keeper_name ~trace_id ~openings:history_openings)
-        .Keeper_turn_driver_try_provider.boundary
+    turn_start = starts.Keeper_turn_driver_try_provider.boundary
+  ; continues = starts.Keeper_turn_driver_try_provider.continues
   ; (* The next turn is not open yet. It begins from the history as it is
        stored now, after its every atom, before the wake line. *)
     this_turn_start = Some (Runtime_model_input_tail_window.openings_atom_count history_openings)
@@ -519,18 +522,21 @@ let first_request ~keeper_name ~trace_id ~runtime_id reads =
     | Some ledger when Keeper_model_input_ledger.holds ~digest_at:reads.digest_at ledger ->
       let front = Keeper_carried_front.of_ledger ledger in
       (* The next request carries the turn context. It is a turn's first
-         unless the turn the ledger's last request ran in is still open, as
-         the driver reads it ({!Keeper_model_input_ledger.opens_turn}). At a
+         unless the turn the ledger's last request ran in is still open without
+         a rollover, as the driver reads it
+         ({!Keeper_turn_driver_try_provider.opens_turn_for_request}). At a
          turn's first request the driver reads the size signal and the
          window it holds from the same ledger and the same input-budget
          declaration; in a turn still open it holds the window and reads no
          signal. *)
       let opens_turn =
-        Keeper_model_input_ledger.opens_turn
-          (Some ledger)
+        Keeper_turn_driver_try_provider.opens_turn_for_request
+          ~continues:reads.continues
+          ~first_composition_in_attempt:true
           ~turn_context:true
           ~turn_boundary:
             (Keeper_turn_driver_try_provider.turn_boundary_for_ledger reads.turn_start)
+          (Some ledger)
       in
       let input_limit =
         Keeper_turn_driver_try_provider.input_limit_of_runtime

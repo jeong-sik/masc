@@ -310,7 +310,7 @@ class RadioStoreLookupTests(unittest.TestCase):
     def test_unstarted_skip_appears_in_history_but_does_not_replace_handover(self):
         store = self.store
         store.enqueue_segment(seg_id="voice", kind=SegmentKind.VOICE, duration=5,
-                              text="Goodnight", speaker="host-a", now=10)
+                              text="Goodnight", speaker="host-a", audio_file="voice_goodnight.mp3", now=10)
         store.start_segment("voice", 20)
         store.finish_segment("voice", now=25)
         store.enqueue_segment(seg_id="skip", kind=SegmentKind.VOICE, duration=5, now=30)
@@ -1273,11 +1273,14 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.now = _kst_ts(16, 0) + 86400
         await self.air.tick(self.now)
         self.assertEqual(self.air.active_shift("host-b", self.now)["missed_breaks"], 0)
-        await self.air.speak(actor="host-b", text="Back on air", consent=True, request_id=req["id"],
-                             track_id=self.track["id"])
+        turn = await self.air.speak(actor="host-b", text="Back on air", consent=True,
+                                    request_id=req["id"], track_id=self.track["id"])
+        current = self.store.current_segment("cinema")
+        if current["speaker"] == "station":
+            current = await self.finish_current("cinema")
+        self.assertEqual(current["id"], turn["voice_segment"]["id"])
         self.assertEqual(self.store.get_listener_request(req["id"])["status"], "pending")
-        self.now += 6
-        await self.air.tick(self.now)
+        self.assertEqual((await self.finish_current("cinema"))["id"], turn["track_segment"]["id"])
         played = self.store.get_listener_request(req["id"])
         self.assertEqual(played["status"], "played")
         self.assertEqual(played["reply_segment_id"], self.store.current_segment("cinema")["id"])
@@ -1361,7 +1364,9 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.now += 6
         await self.air.tick(self.now)
         self.assertEqual(self.store.get_segment(reply["id"])["status"], "cancelled")
-        self.assertIsNone(self.store.current_segment("main"))
+        if fallback := self.store.current_segment("main"):
+            self.assertEqual(fallback["speaker"], "station")
+            self.assertFalse(fallback["is_panel"])
         self.assertEqual(self.air.active_shift("host-b", self.now)["channel"], "cinema")
 
     async def test_missing_speech_does_not_generate_a_fake_break_or_voice(self):

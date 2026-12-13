@@ -279,8 +279,6 @@ let with_fixture ?on_request ~reply f =
   Eio_main.run
   @@ fun stdenv ->
   Fs_compat.set_fs (Eio.Stdenv.fs stdenv);
-  Eio.Switch.run
-  @@ fun sw ->
   let net = Eio.Stdenv.net stdenv in
   let clock = Eio.Stdenv.clock stdenv in
   Masc_test_deps.with_process_env Env_config_core.base_path_env_key None @@ fun () ->
@@ -301,6 +299,9 @@ let with_fixture ?on_request ~reply f =
       Llm_provider.Catalog_snapshot.publish previous_catalog;
       Fs_compat.remove_tree root)
   @@ fun () ->
+  (* A settled reply can precede the writer's index update. Wait for
+     every daemon and its lock release before removing the directory. *)
+  Eio.Switch.run @@ fun sw ->
   Llm_provider.Catalog_snapshot.reset ();
   let server =
     Fixture.start_server ?on_request_before_reply:on_request ~sw ~net ~clock (Fixture.Reply_with reply)

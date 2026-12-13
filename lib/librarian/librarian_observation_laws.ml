@@ -552,3 +552,30 @@ module Recovery =
   let candidate fresh cut boundary stated removed =
     if (&&) ((&&) fresh (negb cut)) ((<) 0 boundary) then removed else stated
  end
+
+module Replay =
+ struct
+  (** val keep : bool -> bool -> bool -> bool **)
+
+  let keep folded published copy =
+    (||) ((||) folded published) (negb copy)
+
+  (** val previous : bool -> 'a1 list -> 'a1 list -> 'a1 list **)
+
+  let previous fresh backwards implied =
+    if fresh
+    then Stdlib.List.rev backwards
+    else witnessed false (Some (Stdlib.List.length implied)) backwards
+
+  type test =
+  | Exact
+  | At_most
+  | Inserts_only
+
+  (** val compare : bool -> bool -> bool -> test **)
+
+  let compare fresh cut lower =
+    if (&&) fresh (negb cut)
+    then if lower then At_most else Exact
+    else Inserts_only
+ end

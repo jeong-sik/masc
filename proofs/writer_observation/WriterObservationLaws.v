@@ -1198,3 +1198,42 @@ Theorem inherited {A} boundary cut (prior removed : list A) :
   candidate true cut 0 prior removed = prior.
 Proof. destruct cut; split; reflexivity. Qed.
 End Recovery.
+
+(** An interrupted publication may leave both representations.
+    A fold or a coverage footer separates old withdrawals from details.
+    Only the earlier bare sidecar may duplicate a detailed record. *)
+Module Replay.
+Definition keep (folded published copy : bool) :=
+  folded || published || negb copy.
+
+Theorem discard_only_bare folded published copy :
+  keep folded published copy = false <->
+  folded = false /\ published = false /\ copy = true.
+Proof. destruct folded, published, copy; cbn; intuition congruence. Qed.
+
+(** [backwards] has the same order as the decoder. An imported
+    snapshot may also hold withdrawals from a previous generation. *)
+Definition previous {A} (fresh : bool) (backwards implied : list A) :=
+  if fresh then rev backwards
+  else witnessed false (Some (length implied)) backwards.
+
+Theorem inherited {A} (old live : list A) :
+  previous false (rev (old ++ live)) live = live.
+Proof. apply discard_old_exits. Qed.
+Theorem fresh_all {A} (old live : list A) :
+  previous true (rev old) live = old.
+Proof. cbn. apply rev_involutive. Qed.
+
+Inductive test := Exact | At_most | Inserts_only.
+Definition compare (fresh cut lower : bool) :=
+  if fresh && negb cut then if lower then At_most else Exact
+  else Inserts_only.
+
+Theorem limit_removals fresh cut lower :
+  compare fresh cut lower <> Inserts_only <-> fresh = true /\ cut = false.
+Proof. destruct fresh, cut, lower; cbn; intuition congruence. Qed.
+
+Theorem exact_or_partial lower :
+  compare true false lower = if lower then At_most else Exact.
+Proof. reflexivity. Qed.
+End Replay.

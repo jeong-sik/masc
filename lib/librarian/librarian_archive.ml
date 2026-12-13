@@ -512,6 +512,31 @@ let add_change events (c : Change.t) =
     | Some copies -> Some (c :: copies)) events
 ;;
 
+(* Replay only through the counter frontier. Imported removals can
+   predate this file, but the seed never contributes an insertion. *)
+let replay_counts ~fresh ~cut prefix = function
+  | None -> Ok None
+  | Some (counts : Memory_id_clset.t) ->
+    let module C = Memory_id_clset in
+    if counts.through_seq = 0 then Ok (Some counts)
+    else
+      let replay = List.fold_left (fun acc (c : Change.t) ->
+        if c.seq <= counts.through_seq then count_change acc c else acc) C.empty prefix in
+      let agrees =
+        match Laws.Replay.compare fresh (Option.is_some cut) counts.lower_bound with
+        | Exact -> C.equal counts replay
+        | At_most ->
+          let ceiling = C.mark_lower_bound replay in
+          C.equal (C.join counts ceiling) ceiling
+        | Inserts_only ->
+          By_id.for_all (fun id (c : C.counter) ->
+            c.inserted <= (C.find replay id).inserted) counts.by_id
+      in
+      (* A partial legacy map can omit facts still present in live.
+         Preserve the replayed lower bound before replacing that file. *)
+      if agrees then Ok (Some (C.join counts replay)) else Error ()
+;;
+
 let scan_unlocked path =
   let open Result.Syntax in
   (* A checkpoint publishes the archive first. Capturing live before cold
@@ -655,9 +680,8 @@ let scan_unlocked path =
     List.iter (fun (fact, removal) -> Hashtbl.replace known (Types.memory_id fact, removal, c.at) ())
       c.removed) changes;
   let not_copied (e : left) =
-    (* Detail after a fold is strictly newer than every folded Left.
-       An id may have been reinserted and retracted at the same time. *)
-    Option.is_some folded || not (Hashtbl.mem known (Types.memory_id e.fact, e.removal, e.at))
+    Laws.Replay.keep (Option.is_some folded) (Option.is_some !footer)
+      (Hashtbl.mem known (Types.memory_id e.fact, e.removal, e.at))
   in
   let unsequenced = List.rev old |> List.filter not_copied in
   let id_counts, counter_failure =
@@ -698,13 +722,6 @@ let scan_unlocked path =
       let valid = List.length stated = rows && String.equal digest (witness_digest since stated) in
       List.filter not_copied stated, counts_match && valid
   in
-  (* A v1 fold has no cut. While the original journal is still present,
-     compare its entire folded prefix with the removal rows. Keep that
-     witness through another interrupted publication. A bare inherited
-     sidecar (no fold) supplies no evidence of a new withdrawal. *)
-  let witnessed = Laws.Recovery.candidate
-      (!started && not !broken_origin) (Option.is_some cut)
-      (through_seq folded) witnessed unsequenced in
   (* An undecodable final line invalidates [last] for ledger matching.
      Its presence does not erase the last known sequence of this start. *)
   (* Damage alone supplies no competing generation. Keep it available
@@ -732,16 +749,24 @@ let scan_unlocked path =
      removal, even past the 2,000-row detail limit. Incompatible
      archives remain intact. The live journal still speaks for new
      exits but cannot certify the missing prefix. *)
-  let current, detached =
-    if not !started || !broken_origin then None, !broken_origin
+  let current, detached, witnessed, recovered =
+    if not !started || !broken_origin then None, !broken_origin, witnessed, history.id_counts
     else
       let rows = List.rev live in
       let boundary = through_seq folded in
       let prefix = List.take_while (fun (c : Change.t) -> c.seq <= boundary) rows in
       let implied = (left_of_history { history with unsequenced = []; changes = prefix } ~current:[]).left in
+      (* Recover a missing legacy cut only from a matching replay.
+         Imported withdrawals precede every removal from this file. *)
+      let candidate = Laws.Replay.previous !origin_known old implied in
+      let witnessed = Laws.Recovery.candidate true (Option.is_some cut) boundary witnessed candidate in
       let prior = if Option.is_some since then witnessed else unsequenced in
-      let matched = Laws.covers sequence 0 boundary prefix && prior = implied in
-      let detached = not (copies && matched) in
+      let recovery =
+        if copies && Laws.covers sequence 0 boundary prefix && prior = implied
+        then replay_counts ~fresh:!origin_known ~cut prefix history.id_counts
+        else Error ()
+      in
+      let detached = Result.is_error recovery in
       let inherited =
         if not detached then []
         else
@@ -755,7 +780,8 @@ let scan_unlocked path =
           (left_of_history { history with unsequenced = List.rev old; changes = older }
              ~current:[]).left
       in
-      Some (rows, Opaque_rows.cardinal live_opaque, inherited), detached
+      Some (rows, Opaque_rows.cardinal live_opaque, inherited), detached,
+      (if detached then [] else witnessed), Result.value ~default:history.id_counts recovery
   in
   (* A checkpoint can coexist with a newer archive during the two
      renames. Its future rows and counters must never be attributed to
@@ -784,8 +810,8 @@ let scan_unlocked path =
         ([], Opaque_rows.cardinal opaque)
       |> fun (rows, damage) -> List.rev rows, damage
   in
-  let retained = { retained with detached; live_only; live_unreadable } in
-  Ok ({ history with retained }, last, current)
+  let retained = { retained with detached; live_only; live_unreadable; witnessed } in
+  Ok ({ history with retained; id_counts = recovered }, last, current)
 ;;
 
 let history_unlocked path = Result.map (fun (history, _, _) -> history) (scan_unlocked path)

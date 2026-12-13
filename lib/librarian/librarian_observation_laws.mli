@@ -186,3 +186,17 @@ module Recovery :
 
   val candidate : bool -> bool -> int -> 'a1 list -> 'a1 list -> 'a1 list
  end
+
+module Replay :
+ sig
+  val keep : bool -> bool -> bool -> bool
+
+  val previous : bool -> 'a1 list -> 'a1 list -> 'a1 list
+
+  type test =
+  | Exact
+  | At_most
+  | Inserts_only
+
+  val compare : bool -> bool -> bool -> test
+ end

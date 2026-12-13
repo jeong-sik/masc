@@ -831,12 +831,35 @@ let test_interrupted_v1_fold repeat () =
   publish ();
   let rows = In_channel.with_open_bin archive_path In_channel.input_lines in
   (match rows with
-   | left :: header :: details ->
+   | left :: header :: counter :: details ->
      (match Yojson.Safe.from_string header with
       | `List [`String "librarian.id_counts.v2"; `Int 2; `Bool false; `Int 1; _] -> ()
       | _ -> fail "expected the first two changes to be folded");
-     Fs_compat.save_file archive_path
-       (String.concat "\n" (left :: "[\"librarian.id_counts.v1\",2,false]" :: details) ^ "\n")
+     let legacy row = String.concat "\n"
+         (left :: "[\"librarian.id_counts.v1\",2,false]" :: row :: details) ^ "\n" in
+     let reject inserted retracted =
+       let bad = `List [`String "librarian.id_count.v1"; `String (id_of_claim port);
+         `Int inserted; `Int retracted; `Int 0; `Float 102.] |> Yojson.Safe.to_string |> legacy in
+       Fs_compat.save_file archive_path bad;
+       let h = read () in
+       let c = Masc.Memory_id_clset.find (Archive.memory_id_counts h) (id_of_claim port) in
+       let expected = if repeat then 2 else 1 in
+       check (pair int int) "overstated legacy counts yield to live evidence"
+         (expected, expected) (c.inserted, c.retracted);
+       check bool "a mismatch blocks the live rename" true
+         (Result.is_error (Archive.write_history ~archive_path h));
+       check string "keep conflicting counters" bad (Fs_compat.load_file archive_path)
+     in
+     reject 2 1;
+     reject 1 99;
+     let partial = `List [`String "librarian.id_count.v1"; `String (id_of_claim port);
+         `Int 0; `Int 1; `Int 0; `Float 102.] in
+     Fs_compat.save_file archive_path (legacy (Yojson.Safe.to_string partial));
+     let recovered = Archive.memory_id_counts (read ()) in
+     check int "recover missing inserts while the original is present" (if repeat then 2 else 1)
+       (Masc.Memory_id_clset.find recovered (id_of_claim port)).inserted;
+     check bool "legacy uncertainty survives replay" true recovered.lower_bound;
+     Fs_compat.save_file archive_path (legacy counter)
    | _ -> fail "expected an archive");
   let check_retained () =
     let history = read () in
@@ -858,7 +881,50 @@ let test_interrupted_v1_fold repeat () =
   publish ()
 ;;
 
-let test_witness_after_an_imported_fold () =
+let test_same_time_after_inherited_checkpoint () =
+  let module Codec = Masc.Librarian_log_codec in
+  let place = started_place () in
+  Fun.protect ~finally:(fun () ->
+    Fs_compat.remove_tree place.memory_dir; Fs_compat.remove_tree place.turns_dir)
+  @@ fun () ->
+  let live = log_path place in
+  let archive_path = Log_store.archive_path_of_log_path live in
+  let boot at = Machine.booted place ~at ~lane:None ~last_ask:0 (Machine.boot place ~at) in
+  let remove state =
+    let holding = write place state ~at:200. (remember port) in
+    write place holding ~at:201. (Direct.Retract { id = id_of_claim port; reason = "same" })
+  in
+  ignore (remove (boot 100.) : Machine.t);
+  let inherited = List.hd (Result.get_ok (Archive.read live ~current:[])).left in
+  Sys.remove live;
+  let previous = `Assoc [ "fact", Types.fact_to_json inherited.fact
+      ; "removal", Codec.removal_to_json inherited.removal
+      ; "at", `Float inherited.at; "line_at", `Int inherited.line_at ] in
+  Fs_compat.save_file archive_path (Yojson.Safe.to_string previous ^ "\n");
+  let read () = Result.get_ok (Archive.history live) in
+  let checkpoint at =
+    let store = Result.get_ok
+        (Store.boot ~memory_dir:place.memory_dir ~turns_dir:place.turns_dir ~keeper_id ~at) in
+    match Store.compact_log store ~at with
+    | Ok _ -> () | Error _ -> fail "cannot compact inherited exit"
+  in
+  checkpoint 203.;
+  ignore (remove (boot 204.) : Machine.t);
+  let counted () =
+    let counts = Archive.memory_id_counts (read ()) in
+    let module Window = Masc.Librarian_history_window in
+    let window = Result.get_ok
+        (Window.read ~range:(Time (201.,201.)) ~max_bytes:1_000_000 live) in
+    check int "the window keeps the earlier exit" 1 (List.length window.unsequenced);
+    check int "separate withdrawals on both sides of the checkpoint" 2
+      (Masc.Memory_id_clset.find counts (id_of_claim port)).retracted
+  in
+  counted ();
+  checkpoint 205.;
+  counted ()
+;;
+
+let test_witness_after_an_imported_fold legacy =
   let module Log = Masc.Librarian_log in
   let module Codec = Masc.Librarian_log_codec in
   let place = started_place () in
@@ -904,6 +970,15 @@ let test_witness_after_an_imported_fold () =
       (List.map (fun (row : Archive.left) -> row.fact.claim) history.left)
   in
   publish ();
+  if legacy then (
+    let rows = In_channel.with_open_bin archive_path In_channel.input_lines in
+    let downgrade raw = match Yojson.Safe.from_string raw with
+      | `List [`String "librarian.coverage.v2"; _; _; _; base] -> Yojson.Safe.to_string base
+      | `List [`String "librarian.id_counts.v2"; seq; partial; _; _] ->
+        Yojson.Safe.to_string (`List [`String "librarian.id_counts.v1"; seq; partial])
+      | _ -> raw
+    in
+    Fs_compat.save_file archive_path (String.concat "\n" (List.map downgrade rows) ^ "\n"));
   verify "interruption before the live rename";
   publish ();
   let replace seq = Out_channel.with_open_bin live (fun oc -> output oc (baseline seq)) in
@@ -927,8 +1002,11 @@ let () =
       , [ test_case "ordered memory changes before and after molt" `Quick test_memory_diff_through_compaction
         ; test_case "interrupted v1 fold can be retried" `Quick (test_interrupted_v1_fold false)
         ; test_case "same timestamp on both sides of a fold" `Quick (test_interrupted_v1_fold true)
+        ; test_case "same time after inherited checkpoint" `Quick test_same_time_after_inherited_checkpoint
         ; test_case "inherited and witnessed removal across folded overlap" `Quick
-            test_witness_after_an_imported_fold
+            (fun () -> test_witness_after_an_imported_fold false)
+        ; test_case "interrupted imported legacy fold" `Quick
+            (fun () -> test_witness_after_an_imported_fold true)
         ; test_case "what left and why" `Quick test_what_left_and_why
         ; test_case "a fact added again" `Quick test_a_fact_added_again_is_not_left
         ; test_case "a fact the snapshot holds" `Quick test_a_fact_the_snapshot_holds_is_not_left

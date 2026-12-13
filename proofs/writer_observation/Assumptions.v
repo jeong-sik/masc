@@ -92,3 +92,8 @@ Print Assumptions Recovery.headerless.
 Print Assumptions Recovery.inserted_at_most_once.
 Print Assumptions Recovery.retry.
 Print Assumptions Recovery.inherited.
+Print Assumptions Replay.discard_only_bare.
+Print Assumptions Replay.inherited.
+Print Assumptions Replay.fresh_all.
+Print Assumptions Replay.limit_removals.
+Print Assumptions Replay.exact_or_partial.

@@ -292,6 +292,7 @@ class AirEngine:
         # authorization to resume the generic catalogue or old commercials.
         self.breaks_error = store.station_reel_required()
         self.news_updates: dict[str, dict] = {}
+        self.news_feeds: dict[str, tuple[str, ...]] | None = None
         self._programme_keys: dict[str, str] = {}
         self._idle_since: dict[str, float] = {}
         self._standby: dict[str, Standby] = {}
@@ -533,7 +534,7 @@ class AirEngine:
     def signal_current(self, sig: dict, payload: dict, now: float) -> bool:
         """Recheck delayed Patchbay wakes against the current speaker and slot."""
         kind = sig["kind"]
-        if kind == SignalKind.NEWSROOM_BRIEF and payload.get("source") == "wire":
+        if kind == SignalKind.NEWSROOM_BRIEF:
             if self.store.mode() != PlaybackMode.LIVE:
                 return False
             st = self.config.station
@@ -541,9 +542,27 @@ class AirEngine:
             if not ch:
                 return False
             host, _, start, end = self.effective_host(ch, now, st.tz())
-            return bool(host and host == payload["host"] and sig["binding"] == self._host_binding(host)
-                        and (start, end) == (payload["slot_start"], payload["slot_end"])
-                        and self.store.unreported_leads(ch.id, now, 1))
+            if payload.get("source") == "wire":
+                return bool(host and host == payload["host"] and sig["binding"] == self._host_binding(host)
+                            and (not ch.shows or (start, end) == (payload["slot_start"], payload["slot_end"]))
+                            and self.store.unreported_leads(ch.id, now, 1))
+            item = self.store.get_newsroom_item(payload.get("item_id"))
+            if (not item or item["channel"] != ch.id
+                    or item["status"] not in (NewsroomStatus.PENDING, NewsroomStatus.APPROVED)):
+                return False
+            deadline = self.store.news_deadline(item)
+            if deadline is not None and now >= deadline:
+                return False
+            recipient = payload.get("recipient")
+            if payload.get("desk"):
+                return bool(recipient in st.all_newsroom() and sig["binding"] == self._newsroom_binding(recipient))
+            if recipient:
+                return host == recipient and sig["binding"] == self._host_binding(host)
+            # Old signals with a shared fallback binding cannot establish who was paged.
+            return sig["binding"] != "cue" and (
+                bool(host and sig["binding"] == self._host_binding(host))
+                or any(sig["binding"] == self._newsroom_binding(n) for n in st.all_newsroom())
+            )
         if kind not in (SignalKind.SHIFT_START, SignalKind.SHIFT_CLOSING, SignalKind.SHIFT_INVITE,
                         SignalKind.BREAK_DUE, SignalKind.BREAK_REMINDER, SignalKind.PANEL_ASK, SignalKind.PANEL_REPLY,
                         SignalKind.STANDBY_OFFER, SignalKind.LISTENER_REQUEST):
@@ -1246,6 +1265,9 @@ class AirEngine:
                      and not first["is_panel"] and first["speaker"] == host
                      and (not ch.shows or earliest + first["duration"] <= end)
                      and self._voice_ready(first))
+        if ready and (news := self.store.queued_news(first["id"])):
+            ready = (self._news_presenter_allowed(news, ch, now)
+                     and self._news_fits(news, earliest, first["duration"], end if ch.shows else None))
         until = None
         if not active:
             state = "off_duty"
@@ -1270,6 +1292,30 @@ class AirEngine:
             "other_work_allowed": until is not None and until > now,
         }
 
+    def _news_presenter_allowed(self, item: dict, ch: ChannelConfig, now: float) -> bool:
+        actor = item["handled_by"]
+        st = self.config.station
+        if actor == "operator":
+            return True
+        if not actor or actor in self.busy_hosts(st, now, ch.id):
+            return False
+        if st.is_newsroom(actor):
+            return True
+        try:
+            self._check_host_authority(st, ch, actor, now)
+        except ValueError:
+            return False
+        return True
+
+    def _news_fits(self, item: dict, start: float, duration: float, until: float | None) -> bool:
+        if item["status"] != NewsroomStatus.QUEUED:
+            return False
+        if (source := item.get("source")) and (source["verified_at"] is None or start < source["published_at"]):
+            return False
+        deadline = self.store.news_deadline(item)
+        return ((deadline is None or start + duration <= deadline)
+                and (until is None or start + duration <= until))
+
     def _next_air(self, ch: ChannelConfig, key: str | None, now: float, end: int,
                   host: str | None, start: int) -> dict | None:
         with self.store.transaction():
@@ -1281,9 +1327,14 @@ class AirEngine:
                 if stale_notice or not self._matches_programme(seg, ch, key, now):
                     self.store.finish_segment(seg["id"], SegmentStatus.CANCELLED, now)
                     continue
-                if not self.store.newsroom_allows_start(seg["id"], now, seg["duration"]):
-                    self.store.expire_bulletin(seg["id"], now)
-                    continue
+                news = self.store.queued_news(seg["id"])
+                if news:
+                    if not self._news_presenter_allowed(news, ch, now):
+                        self.store.finish_segment(seg["id"], SegmentStatus.CANCELLED, now)
+                        continue
+                    if not self._news_fits(news, now, seg["duration"], end if ch.shows else None):
+                        self.store.expire_bulletin(seg["id"], now)
+                        continue
                 if not self._audio_ready(seg):
                     self.store.finish_segment(seg["id"], SegmentStatus.FAILED, now)
                     continue
@@ -1770,6 +1821,7 @@ class AirEngine:
             return None
         clip = None
         if (not self.store.count_open_panel_asks(ch.id)
+                and not (queued and self.store.has_queued_news(ch.id))
                 and not self.store.list_listener_requests(channel=ch.id, status=RequestStatus.PENDING, limit=1)):
             space = left - self.store.reserved_seconds(ch.id) if left is not None and queued else left
             clip = reel.select(ch.id, music=False, remaining=space, now=now, tz=tz, timed=True,
@@ -2746,15 +2798,12 @@ class AirEngine:
         if issued is None:
             raise ValueError("Channel is off schedule")
         source = src.get("source")
-        expires = None
-        if kind == NewsroomKind.BULLETIN:
-            expires = src.get("created_at", ts) + 7200
+        expires = self.store.news_deadline({**src, "created_at": src.get("created_at", ts)})
         if source:
             if not verified_source or not spoken_text or spoken(spoken_text, 480) in (src["body"], src["title"]):
                 raise ValueError("Read the linked source, confirm verified_source and supply original spoken_text")
             if source["published_at"] > ts:
                 raise ValueError("Publication is in the future")
-            expires = source["expires_at"]
         if expires is not None and ts >= expires:
             raise ValueError("This bulletin has expired")
         raw_words = spoken_text or src.get("spoken_text") or src["body"]
@@ -2795,12 +2844,15 @@ class AirEngine:
                 raise ValueError(f"Channel '{ch.id}' is no longer live")
             if not audio_file or self._programme_key(ch_post, post_ts) != issued:
                 raise ValueError("Missing newsroom audio or programme changed during synthesis")
-            if expires is not None:
+            if expires is not None or ch_post.shows:
                 active = self.current_air(ch_post, post_ts)
                 earliest = active["ends_at"] if active else post_ts
-                deadline = min(expires, ch_post.current_show(post_ts, st_post.tz())[2]) if ch_post.shows else expires
-                if earliest + self.store.reserved_seconds(ch.id) + max(1.0, dur) > deadline:
+                finish = earliest + self.store.reserved_seconds(ch.id) + max(1.0, dur)
+                if ((expires is not None and finish > expires)
+                        or (ch_post.shows and finish > ch_post.current_show(post_ts, st_post.tz())[2])):
                     raise ValueError("Bulletin cannot finish before its deadline")
+            if actor and actor in self.busy_hosts(st_post, post_ts, ch.id):
+                raise ValueError("Newsroom presenter is busy on another channel")
             if actor is not None and not st_post.is_newsroom(actor):
                 if st.is_newsroom(actor):
                     raise ValueError("Newsroom assignment was withdrawn")
@@ -2836,7 +2888,7 @@ class AirEngine:
                         status=NewsroomStatus.QUEUED,
                         handled_by=actor or "operator",
                         aired_segment_id=seg["id"],
-                        now=post_ts,
+                        now=ts,
                     )
                 else:
                     assert item is not None
@@ -2849,8 +2901,7 @@ class AirEngine:
                     )
                     if updated is None:
                         raise ValueError("Newsroom item was already queued, aired or dismissed")
-                    if source:
-                        self.store.record_verification(item["id"], words, post_ts)
+                    self.store.record_news_script(item["id"], words, post_ts)
         except BaseException:
             if audio_file:
                 _safe_unlink(self.store.audio_dir / audio_file)

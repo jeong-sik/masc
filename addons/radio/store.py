@@ -2312,6 +2312,7 @@ class RadioStore:
             SELECT speaker, speaker_name, text, started_at FROM segments
             WHERE channel = ? AND kind = ? AND status IN (?, ?) AND started_at < ?
               AND is_panel = 0 AND audio_file IS NOT NULL AND speaker != 'station'
+              AND NOT EXISTS (SELECT 1 FROM newsroom_items n WHERE n.aired_segment_id=segments.id)
             ORDER BY started_at DESC, status, created_at, id LIMIT 1
             """,
             (cid, SegmentKind.VOICE.value, SegmentStatus.FINISHED.value, SegmentStatus.PLAYING.value, before_ts),
@@ -2543,7 +2544,23 @@ class RadioStore:
             )
             return row["id"]
 
-    def record_verification(self, item_id: str, words: str, now: float):
+    def withdraw_feeds(self, sources: dict[str, tuple[str, ...]], now: float):
+        """Retain evidence but withdraw pending or queued items from retired feeds."""
+        rows = self.db.execute(
+            """SELECT n.id,n.channel,n.aired_segment_id,s.source_id FROM newsroom_items n
+                JOIN news_sources s ON s.item_id=n.id WHERE n.status IN ('pending','approved','queued')"""
+        ).fetchall()
+        with self.transaction():
+            for row in rows:
+                if row["source_id"] in sources.get(row["channel"], ()):
+                    continue
+                self.db.execute(
+                    "UPDATE newsroom_items SET status='dismissed',updated_at=? WHERE id=?", (now, row["id"]),
+                )
+                if row["aired_segment_id"]:
+                    self.finish_segment(row["aired_segment_id"], SegmentStatus.CANCELLED, now)
+
+    def record_news_script(self, item_id: str, words: str, now: float):
         self.db.execute("UPDATE news_sources SET verified_at=? WHERE item_id=?", (now, item_id))
         self.db.execute("UPDATE newsroom_items SET spoken_text=? WHERE id=?", (words, item_id))
 
@@ -2594,18 +2611,22 @@ class RadioStore:
             )
             self.finish_segment(segment_id, SegmentStatus.CANCELLED, now)
 
-    def newsroom_allows_start(self, seg_id: str, now: float, duration: float) -> bool:
-        item = self.db.execute(
-            """SELECT n.status, n.kind, n.created_at, s.expires_at, s.verified_at FROM newsroom_items n
-                LEFT JOIN news_sources s ON n.id=s.item_id WHERE n.aired_segment_id=?""", (seg_id,),
-        ).fetchone()
-        if item is None or item["kind"] != NewsroomKind.BULLETIN:
-            return True
-        if item["status"] not in (NewsroomStatus.QUEUED, NewsroomStatus.AIRED):
-            return False
-        if item["expires_at"] is not None:
-            return item["verified_at"] is not None and now + duration <= item["expires_at"]
-        return now + duration <= item["created_at"] + 7200
+    def queued_news(self, seg_id: str) -> dict | None:
+        row = self.db.execute(self._NEWS_QUERY + " WHERE n.aired_segment_id=?", (seg_id,)).fetchone()
+        return self._news_detail(row) if row else None
+
+    def has_queued_news(self, channel: str) -> bool:
+        return self.db.execute(
+            "SELECT 1 FROM newsroom_items WHERE channel=? AND status='queued' LIMIT 1", (channel,),
+        ).fetchone() is not None
+
+    @staticmethod
+    def news_deadline(item: dict) -> float | None:
+        if item["kind"] != NewsroomKind.BULLETIN:
+            return None
+        if source := item.get("source"):
+            return source["expires_at"]
+        return item["created_at"] + 7200
 
     def create_newsroom_item(
         self,

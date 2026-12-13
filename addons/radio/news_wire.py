@@ -105,14 +105,31 @@ async def fetch_feed(key: str) -> bytes:
             return bytes(raw)
 
 
+def sync_feeds(air, home) -> dict[str, tuple[str, ...]]:
+    """Apply withdrawals even while paused, on restart or during network failure."""
+    try:
+        selected = load_sources(home)
+    except (OSError, ValueError, TypeError):
+        LOG.warning("Invalid news feed configuration. Disabling incoming news.")
+        selected = {}
+    configured = {ch.id: selected[ch.id] for ch in air.config.station.channels if ch.enabled and ch.id in selected}
+    if configured != air.news_feeds:
+        air.store.withdraw_feeds(configured, float(air.clock()))
+        for channel in list(air.news_updates):
+            if configured.get(channel) != (air.news_feeds or {}).get(channel):
+                del air.news_updates[channel]
+        air.news_feeds = configured
+    return configured
+
+
 async def refresh_news(air, home, fetch=fetch_feed):
     """No wake on an empty or repeated edition. Never wait in the air clock."""
-    sources = load_sources(home)
+    sources = sync_feeds(air, home)
     requested = sorted({key for keys in sources.values() for key in keys})
     if not requested or air.store.mode() != PlaybackMode.LIVE:
         return
     results = await asyncio.gather(*(fetch(k) for k in requested), return_exceptions=True)
-    if load_sources(home) != sources or air.store.mode() != PlaybackMode.LIVE:
+    if sync_feeds(air, home) != sources or air.store.mode() != PlaybackMode.LIVE:
         return
     now = float(air.clock())
     by_source = {}
@@ -123,7 +140,7 @@ async def refresh_news(air, home, fetch=fetch_feed):
             by_source[key] = await asyncio.to_thread(parse_feed, key, raw, now)
         except (ElementTree.ParseError, ValueError, RecursionError):
             LOG.warning("No usable RSS edition from %s", key)
-    if load_sources(home) != sources or air.store.mode() != PlaybackMode.LIVE:
+    if sync_feeds(air, home) != sources or air.store.mode() != PlaybackMode.LIVE:
         return
     now = float(air.clock())
     st = air.config.station
@@ -163,11 +180,26 @@ async def refresh_news(air, home, fetch=fetch_feed):
 
 
 async def news_loop(air, home):
+    last_selection, due = None, 0.0
     while True:
+        wait = REFRESH_SECONDS
         try:
-            await refresh_news(air, home)
+            sources = sync_feeds(air, home)
+            # A new live slot or configuration should not wait a full refresh interval.
+            now = float(air.clock())
+            st = air.config.station
+            selection = (sources, air.store.mode(), tuple(
+                (ch.id, host, start if ch.shows else None)
+                for ch in st.channels if ch.id in sources
+                for host, _, start, _ in [air.effective_host(ch, now, st.tz())]
+            ))
+            if selection != last_selection or now >= due:
+                due = now + REFRESH_SECONDS
+                await refresh_news(air, home)
+                last_selection = selection
+            wait = max(1, min(15, due - now))
         except asyncio.CancelledError:
             raise
         except Exception as exc:
             LOG.warning("News desk refresh failed (%s)", type(exc).__name__)
-        await asyncio.sleep(REFRESH_SECONDS)
+        await asyncio.sleep(wait)

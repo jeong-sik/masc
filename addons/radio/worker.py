@@ -64,7 +64,7 @@ from models import (
     video_id,
     workspace_root,
 )
-from news_wire import news_loop
+from news_wire import news_loop, sync_feeds
 from patchbay_signal import deliver
 from protocol import INPUT_SCHEMA, OUTPUT_SCHEMA, InvalidInput, stable_id, validate_json
 from radio_mcp import closed, requests, tool_description, tool_result
@@ -1202,15 +1202,11 @@ class RadioWorker:
             items = self.store.list_newsroom_items(channel=ch_id, status=status_filter, kind=kind, limit=lim)
             return {"count": len(items), "items": items}
 
-        if actor is not None and not (st.is_newsroom(actor) or st.is_host(actor)):
-            raise Refusal("unauthorized_newsroom", f"'{actor}' is not authorized for newsroom actions")
-
         if action == "submit":
-            ch_id = (
-                slug(require_str(args["channel"], "channel", max_len=64), "channel")
-                if "channel" in args else st.default_channel_for(actor, now).id
-            )
-            ch = st.channel(ch_id)
+            ch = (st.channel(slug(require_str(args["channel"], "channel", max_len=64), "channel"))
+                  if "channel" in args else self.air.default_channel(actor, now))
+            if actor is not None and not (st.is_newsroom(actor) or st.is_host(actor)):
+                self.air._check_host_authority(st, ch, actor, now)
             kind = NewsroomKind(require_enum(args.get("kind"), "kind", {k.value for k in NewsroomKind}))
             title = plain(require_str(args.get("title"), "title", max_len=140), 140)
             body = plain(require_str(args.get("body"), "body", max_len=1200), 1200)
@@ -1266,6 +1262,7 @@ class RadioWorker:
                     binding=self.air._host_binding(active_host),
                     kind=SignalKind.NEWSROOM_BRIEF,
                     payload={
+                        "recipient": active_host,
                         "item_id": item["id"],
                         "channel": ch.id,
                         "kind": item["kind"],
@@ -1286,6 +1283,8 @@ class RadioWorker:
                     binding=self.air._newsroom_binding(member),
                     kind=SignalKind.NEWSROOM_BRIEF,
                     payload={
+                        "recipient": member,
+                        "desk": True,
                         "item_id": item["id"],
                         "channel": ch.id,
                         "kind": item["kind"],
@@ -1303,6 +1302,7 @@ class RadioWorker:
 
         if action == "resolve":
             item_id = token(require_str(args.get("item_id"), "item_id", max_len=64))
+            self.store.retire_news(now)
             existing = self.store.get_newsroom_item(item_id)
             if existing is None:
                 raise Refusal("not_found", "Newsroom item not found")
@@ -2247,6 +2247,7 @@ async def serve(args):
             stage_active_fn=hub.stage.has_audio,
             search=search,
         )
+        sync_feeds(air, args.data_dir)
         revision = await reload_station_breaks(air, args.data_dir, None)
         air.reconcile_on_boot()
         worker = RadioWorker(store, config, search, air, hub=hub)

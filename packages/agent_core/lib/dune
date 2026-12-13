@@ -5,6 +5,7 @@
  (public_name masc.agent_core)
  (modules_without_implementation agent_execution_projection_intf)
  (private_modules
+  checkpoint_object_fields
   execution_id
   execution_cause
   execution_provider_response_snapshot

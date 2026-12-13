@@ -227,14 +227,16 @@ let set_field name replacement (field, value) =
   if String.equal field name then field, replacement else field, value
 ;;
 
+let invalid_json_detail text =
+  match Yojson.Safe.from_string text with
+  | exception Yojson.Json_error message -> "not JSON: " ^ message
+  | _ -> Alcotest.fail "expected an unreadable JSON value"
+;;
+
 let test_object_json_boundaries () =
   let plan = plan_ok (O.create_memo ()) O.Turn_closes (checkpoint (turn 1)) in
   let truncated = {|{"format":"mixed\n\uD83D\uDE00","history":{"open":[|} in
-  let detail =
-    match Yojson.Safe.from_string truncated with
-    | exception Yojson.Json_error message -> "not JSON: " ^ message
-    | _ -> Alcotest.fail "expected a truncated object"
-  in
+  let detail = invalid_json_detail truncated in
   let digest = O.digest_of_bytes truncated in
   (match O.head_of_string truncated with
    | Error (O.Head_invalid message) ->
@@ -245,12 +247,56 @@ let test_object_json_boundaries () =
      Alcotest.(check bool) "segment address" true (segment = digest);
      Alcotest.(check string) "segment JSON diagnostic" detail message
    | Ok _ | Error _ -> Alcotest.fail "expected an unreadable segment");
+  (* The next line completes the JSON. Only the first line is the header. *)
+  let bytes = truncated ^ "\n]}}\n" in
+  let address = O.digest_of_bytes bytes in
+  let read_object id = Ok (if id = address then Some bytes else None) in
+  (match O.load_bundle ~read_object address with
+   | Error (O.Bundle_invalid { bundle; detail = message }) ->
+     Alcotest.(check bool) "bundle address" true (bundle = address);
+     Alcotest.(check string) "bundle header JSON diagnostic" ("header is " ^ detail) message
+   | Ok _ | Error _ -> Alcotest.fail "expected an unreadable bundle header");
   let pretty = Yojson.Safe.pretty_to_string (Yojson.Safe.from_string plan.head_bytes) in
   let restored = Result.get_ok (O.head_of_string pretty) in
   Alcotest.(check bool) "a formatted head names the same objects"
     true (O.head_objects restored = O.head_objects plan.head);
   Alcotest.(check bool) "a formatted head names the same chain"
     true (O.head_chain restored = O.head_chain plan.head)
+;;
+
+let test_exact_object_fields () =
+  let plan = plan_ok (O.create_memo ()) O.Turn_closes (checkpoint (turn 1)) in
+  let fields = Yojson.Safe.Util.to_assoc (Yojson.Safe.from_string plan.head_bytes) in
+  let parse fields = O.head_of_string (Yojson.Safe.to_string (`Assoc fields)) in
+  let reordered = Result.get_ok (parse (List.rev fields)) in
+  Alcotest.(check bool) "field order does not affect object references"
+    true (O.head_objects reordered = O.head_objects plan.head);
+  let refused label fields =
+    match parse fields with
+    | Error (O.Head_invalid _) -> ()
+    | Ok _ | Error _ -> Alcotest.fail label
+  in
+  refused "unexpected suffix" (fields @ [ "extra", `Null ]);
+  let duplicate =
+    List.map (fun key -> key, List.assoc key fields)
+      [ "history"; "format"; "checkpoint"; "header_objects"; "history" ]
+  in
+  (match parse duplicate with
+   | Error (O.Head_invalid detail) ->
+     Alcotest.(check string) "report duplicate keys in input order"
+       "head fields are [history,format,checkpoint,header_objects,history], \
+        expected [format,checkpoint,header_objects,history]"
+       detail
+   | Ok _ | Error _ -> Alcotest.fail "duplicate suffix");
+  refused "missing field" (List.remove_assoc "history" fields);
+  refused "duplicate replacing a missing key"
+    (List.map (fun (key, v) -> (if key = "history" then "header_objects" else key), v) fields);
+  let valid = String.make 64 'a' in
+  Alcotest.(check bool) "lowercase digest" true (Result.is_ok (O.digest_of_hex valid));
+  List.iter
+    (fun text ->
+       Alcotest.(check bool) "malformed digest" true (Result.is_error (O.digest_of_hex text)))
+    [ ""; String.make 63 'b'; valid ^ "a"; "G" ^ String.make 63 'a'; String.make 63 'a' ^ "A" ]
 ;;
 
 (* Counts in the head must add up in an [int], even when no objects are
@@ -1086,9 +1132,11 @@ let test_header_validation_refuses_actual_object_damage () =
    | O.Object_digest_mismatch {expected;_} when expected = prompt -> ()
    | _ -> Alcotest.fail "changed header bytes must fail their digest");
   Hashtbl.replace objects (prompt :> string) original;
-  let malformed = replace_header_object objects plan "tools" "not json" in
+  let bytes = {|[{"name":"mixed\n\uD83D\uDE00","schema":|} in
+  let malformed = replace_header_object objects plan "tools" bytes in
   (match check_same_error (read objects) malformed with
-   | O.Header_object_invalid {digest;_} when digest = malformed.header_objects.tools -> ()
+   | O.Header_object_invalid { digest; detail } when digest = malformed.header_objects.tools ->
+     Alcotest.(check string) "header object JSON diagnostic" (invalid_json_detail bytes) detail
    | _ -> Alcotest.fail "a correctly addressed malformed object must fail JSON decoding");
   List.iter (fun (field, bytes) ->
     let malformed = replace_header_object objects plan field bytes in
@@ -2771,6 +2819,8 @@ let () =
             test_a_load_refuses_what_it_cannot_prove
         ; Alcotest.test_case "object JSON boundaries and diagnostics" `Quick
             test_object_json_boundaries
+        ; Alcotest.test_case "object key order, multiplicity and digest spelling" `Quick
+            test_exact_object_fields
         ; Alcotest.test_case "an overflowing history count is refused" `Quick
             test_an_overflowing_history_count_is_refused
         ; Alcotest.test_case "an overflowing bundle length is refused" `Quick

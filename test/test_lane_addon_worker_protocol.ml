@@ -359,6 +359,22 @@ let with_finalizer_fixture ?(mode="context") ~hooks ~invocation run = Eio_main.r
         require (Protocol.initialize protocol client);
         run protocol (fun () -> In_channel.with_open_bin calls In_channel.input_all))))))
 
+let direct_recipient_refusal () =
+  with_finalizer_fixture ~hooks:[] ~invocation:Lane_addon_types.Direct (fun protocol calls ->
+    let authorize : Lane_addon_call_context.mediation =
+      fun ~release_controller:_ ~snapshot:_ ~invoke ->
+        invoke (Some (Lane_addon_call_context.Webhook_recipient "test-event")) in
+    let arguments = `Assoc ["value", `Int 1] in
+    let result = Protocol.call_exported_tool ~authorize protocol ~name:"increment" ~arguments in
+    (match result with
+     | Error (Protocol.Host_refusal (Lane_addon_call_context.Rejected _)) -> ()
+     | Error (Host_refusal (Unavailable _ | Activity_disabled _ | Activity_unobserved _)
+              | Invalid_contract _ | Protocol_failed _ | Invalid_observation _ | Stopped)
+     | Ok _ -> fail "a direct worker must refuse the private admission before transport");
+    check string "no private admission reached a direct worker" "" (calls ());
+    ignore (require (Protocol.call_exported_tool protocol ~name:"increment" ~arguments));
+    check string "normal direct calls remain available" "increment\n" (calls ()))
+
 let finalized_receipt () = with_finalizer_fixture
   ~hooks:[Lane_addon_types.Validate_input;Validate_output] ~invocation:Lane_addon_types.Host_context
   (fun protocol calls ->
@@ -499,6 +515,7 @@ let () = run "Addon engine-independent MCP admission"
     test_case "a legacy export takes precedence over the effect port" `Quick (legacy_effect_name "legacy-export");
     test_case "an export role takes precedence over an effect marker" `Quick (legacy_effect_name "legacy-export-marked");
     test_case "private operator port never enters model exports or error detail" `Quick private_operator;
+    test_case "private receipt on a direct port refuses before dispatch" `Quick direct_recipient_refusal;
     test_case "host finalization retains original context and allows another RPC" `Quick finalized_receipt;
     test_case "selected output hook validates finalized receipt" `Quick
       (finalized_output ~hooks:[Lane_addon_types.Validate_output] ~accepted:false);

@@ -1,15 +1,18 @@
 open Lane_addon_types
 open Result.Syntax
 let run ~invocation ~authorize ~principal ~name ~arguments ~call =
-  let invoke admission =
-    (match invocation, admission with
-    | Direct, Some _ -> Error "private admission requires host-context invocation"
-    | Direct, None -> call ~name ~arguments
-    | Host_context, admission ->
-        call ~name:Lane_addon_call_context.tool_name
-          ~arguments:(Lane_addon_call_context.to_json_with_admission ~admission
-            ~tool:name ~arguments ~principal))
+  let dispatch ~name ~arguments =
+    call ~name ~arguments
     |> Result.map_error (fun detail -> Lane_addon_call_context.Transport_error detail) in
+  let invoke admission =
+    match invocation, admission with
+    | Direct, Some _ -> Error (Lane_addon_call_context.Host_refusal
+        (Rejected "private admission requires host-context invocation"))
+    | Direct, None -> dispatch ~name ~arguments
+    | Host_context, admission ->
+        dispatch ~name:Lane_addon_call_context.tool_name
+          ~arguments:(Lane_addon_call_context.to_json_with_admission ~admission
+            ~tool:name ~arguments ~principal) in
   let release_controller ~holder ~reason =
     match invocation with
     | Direct -> Error (Lane_addon_call_context.Host_refusal

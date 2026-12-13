@@ -18,6 +18,15 @@ val render
 (** Rank an exact-scope snapshot with the admitted message text. The text
     contains only matching fact claims and is bounded for prompt use. *)
 
+val render_for_workspace
+  :  base_path:string
+  -> keeper_id:string
+  -> request
+  -> (string option, string) result
+(** Bind to {!Keeper_memory_writers.binding} for [base_path], run {!render}
+    against its pinned directory, and verify {!Keeper_memory_writers.current}
+    before returning the prompt text. *)
+
 val for_turn
   :  base_path:string
   -> keeper_id:string

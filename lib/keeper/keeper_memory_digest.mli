@@ -84,6 +84,17 @@ val load_or_compile_with_emitted_facts
   -> facts:Keeper_memory_os_types.fact list
   -> digest * (string * Keeper_memory_os_types.fact) list
 
+(** Like {!load_or_compile_with_emitted_facts}, but skips reading or updating
+    the disk cache file when [should_cache ()] returns [false] (used to avoid
+    writing a stale cache after a writer table replacement). *)
+val load_or_compile_with_emitted_facts_if_current
+  :  should_cache:(unit -> bool)
+  -> keepers_dir:string
+  -> keeper_id:string
+  -> revision:int
+  -> facts:Keeper_memory_os_types.fact list
+  -> digest * (string * Keeper_memory_os_types.fact) list
+
 (** Read-only metadata inspection of [<keepers_dir>/<keeper_id>.memory-digest.json]
     off-domain via {!Domain_pool_ref.submit_io_or_inline}. Never writes or
     compiles a missing file. *)

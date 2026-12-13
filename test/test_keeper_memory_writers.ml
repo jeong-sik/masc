@@ -663,6 +663,356 @@ let test_source_location_required () =
     (List.is_empty (Writers.statuses active) && List.is_empty (Writers.statuses stopped))
 ;;
 
+let test_recall_and_secondary_reads_follow_writer_binding () =
+  let module Recall = Masc.Keeper_memory_os_recall in
+  let module Digest_mod = Masc.Keeper_memory_digest in
+  let module Formation = Masc.Keeper_memory_formation in
+  let module Connector_recall = Masc.Keeper_connector_memory_recall in
+  let module Attention = Masc.Keeper_external_attention in
+  let module Context = Masc.Workspace_memory_context in
+  let module Resource = Masc.Mcp_server_eio_resource in
+  let module Acc = Masc.Keeper_run_tools_hook_accumulator in
+  let open Yojson.Safe.Util in
+  Masc_test_deps.with_file_owned_values
+    [ Env_config.KeeperMemoryOs.recall_env_key, "true" ]
+  @@ fun () ->
+  with_workspace @@ fun config ->
+  ignore (Masc.Workspace.init config ~agent_name:None);
+  Eio.Switch.run @@ fun sw ->
+  let keeper_id = "bound-recall" in
+  let base_path = config.Masc.Workspace.base_path in
+  let link = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  let a = Filename.concat base_path "a" in
+  let b = Filename.concat base_path "b" in
+  List.iter Fs_compat.mkdir_p [ a; b; Filename.dirname link ];
+  if Sys.file_exists link then fail "test needs a fresh Keeper directory";
+  register config keeper_id;
+  persist config keeper_id;
+  start_turn_log config keeper_id;
+  let meta =
+    match
+      Masc_test_deps.meta_of_json_fixture
+        (`Assoc [ "name", `String keeper_id; "trace_id", `String "trace-bound-recall" ])
+    with
+    | Ok meta -> meta
+    | Error detail -> fail detail
+  in
+  let sandbox = Masc.Keeper_sandbox.host_root_abs_of_meta ~config meta in
+  Fs_compat.mkdir_p sandbox;
+  let account = Option.get (Masc.Connector_account_ref.discord_user "200") in
+  let surface : Attention.surface_ref =
+    Discord
+      { guild_id = Some "100"
+      ; channel_id = "300"
+      ; channel_name = None
+      ; parent_channel_id = None
+      ; thread_id = None
+      }
+  in
+  let item : Attention.item =
+    { event_id = "400"
+    ; dedupe_key = "400"
+    ; keeper_name = keeper_id
+    ; conversation = { conversation_id = "300"; surface }
+    ; external_message = Some { surface; message_id = "400"; reply_to_message_id = None }
+    ; source_label = "discord"
+    ; actor =
+        { actor_id = Some "200"
+        ; display_name = Some "tester"
+        ; authority = External
+        ; account = Some (Account_of_original_message account)
+        }
+    ; urgency = Mention
+    ; content_preview = "discord preference"
+    ; content_ref = None
+    ; received_at = 100.0
+    ; metadata = []
+    }
+  in
+  let start ~sw () =
+    Host.start ~sw ~ask:Masc_test_deps.never_asks ~ask_room:Masc_test_deps.never_makes_room
+      ~start_turn_log:(fun _ -> Ok ()) ~config
+  in
+  let seed_store ~dir ~ordinary_claim ~personal_claim ~source_path ~now =
+    Masc_test_deps.declare_fixture_keeper
+      ~sandbox_image:"base"
+      ~base_path
+      ~sandbox_profile:(Some Masc.Keeper_types_profile.Docker)
+      keeper_id;
+    check string "ordinary fact written" "written" (write config keeper_id ordinary_claim);
+    let personal_write =
+      match Direct.remember_personal ~claim:personal_claim ~category:Types.Constraint item with
+      | Some w -> w
+      | None -> fail "personal write fixture refused"
+    in
+    check string "personal fact written" "written"
+      (answer_text (Writers.write (table config) keeper_id ~by:Effects.Keeper ~trace:"turn-2" personal_write));
+    let host_source = Filename.concat sandbox source_path in
+    Fs_compat.save_file host_source "before";
+    let _ =
+      must_save
+        (Source.upsert_file_fact
+           ~ordinary_facts:(fun ~keepers_dir:_ -> Ok [])
+           ~config ~meta ~keepers_dir:dir ~now ~claim:("claim for " ^ source_path) ~source_path ())
+    in
+    Fs_compat.save_file host_source "after";
+    match Source.revalidate ~config ~meta ~keepers_dir:dir ~now:(now +. 10.0) () with
+    | Ok projection ->
+      check int "seeded one pending source invalidation" 1 (List.length projection.invalidations)
+    | Error detail -> fail detail
+  in
+  (* Populate B first inside a closed switch, then pin the live writer to A. *)
+  Unix.symlink b link;
+  Eio.Switch.run (fun b_sw ->
+    ignore (start ~sw:b_sw ());
+    seed_store ~dir:b ~ordinary_claim:"beta wrong store fact"
+      ~personal_claim:"beta discord preference" ~source_path:"beta.txt" ~now:100.0);
+  Unix.unlink link;
+  Unix.symlink a link;
+  ignore (start ~sw ());
+  seed_store ~dir:a ~ordinary_claim:"alpha pinned fact"
+    ~personal_claim:"alpha discord preference" ~source_path:"alpha.txt" ~now:150.0;
+  (* Link_only shift: symlink now targets B while the running writer stays pinned to A. *)
+  Unix.unlink link;
+  Unix.symlink b link;
+  (* 1. Automatic recall reads from A, caches digest in A, and matches dashboard internals + formation. *)
+  let captured_dir, rendered =
+    match
+      Recall.render_if_enabled_for_workspace_with_delivered
+        ~memory_search_available:true
+        ~artifact_reader_available:false
+        ~config
+        ~meta
+        ~keeper_id
+        ~now:200.0
+        ()
+    with
+    | Some pair -> pair
+    | None -> fail "expected automatic recall result"
+  in
+  check string "auto-recall captures pinned writer directory A" a captured_dir;
+  check bool "auto-recall includes A fact" true
+    (String_util.string_contains_substring ~needle:"alpha pinned fact" rendered.text);
+  check bool "auto-recall excludes B fact" false
+    (String_util.string_contains_substring ~needle:"beta wrong store fact" rendered.text);
+  check (list string) "auto-recall delivers A invalidation only" [ "alpha.txt" ]
+    (List.map (fun (inv : Source.invalidation) -> inv.source_path) rendered.delivered_invalidations);
+  check bool "digest cache written in A" true
+    (Sys.file_exists (Digest_mod.path_for_keepers_dir ~keepers_dir:a ~keeper_id));
+  check bool "digest cache absent in B" false
+    (Sys.file_exists (Digest_mod.path_for_keepers_dir ~keepers_dir:b ~keeper_id));
+  let internals =
+    Server_dashboard_http_keeper_memory_reads.memory_os_internals_json ~config ~keeper_id
+  in
+  let internals_digest = internals |> member "memory_digest" in
+  let cached_a = Digest_mod.read_cached_meta ~keepers_dir:a ~keeper_id in
+  check bool "dashboard memory_os_internals sees digest in A" true
+    (internals_digest |> member "present" |> to_bool);
+  check (option string) "dashboard memory_os_internals digest matches A cache"
+    cached_a.digest_sha256
+    (Some (internals_digest |> member "digest_sha256" |> to_string));
+  let proof =
+    match rendered.ordinary_digest with
+    | Some proof -> proof
+    | None -> fail "expected ordinary_digest proof from A"
+  in
+  let formation_facts =
+    List.map (fun (fact : Recall.ordinary_fact) -> fact.memory_id, fact.fact_version) proof.facts
+  in
+  let formation_resolved =
+    Formation.resolve_many
+      ~keepers_dir:(Host.binding ~base_path).keepers_dir
+      ~turns_dir:(Masc.Workspace.keepers_runtime_dir config)
+      ~keeper_id
+      ~facts:formation_facts
+      ~snapshot_sha256:(proof.snapshot_digest ())
+      ~snapshot_revision:proof.snapshot_revision
+  in
+  check int "formation resolved every emitted ordinary fact on A"
+    (List.length formation_facts) (List.length formation_resolved);
+  List.iter
+    (fun (claim_opt, outcome) ->
+       check (option string) "formation claim matches A" (Some "alpha pinned fact") claim_opt;
+       match outcome with
+       | Ok _ -> ()
+       | Error _ -> fail "formation proof on bound writer A returned unavailable")
+    formation_resolved;
+  (* 2. Connector personal recall follows writer binding A instead of B. *)
+  let route =
+    match
+      Keeper_continuation_channel.discord ~guild_id:(Some "100")
+        ~channel_id:"300" ~parent_channel_id:None ~thread_id:None
+        ~reply_to_message_id:"400" ~user_id:"200" ()
+    with
+    | Ok route -> route
+    | Error detail -> fail detail
+  in
+  let stimulus : Keeper_event_queue.stimulus =
+    { post_id = "400"
+    ; arrived_at = 100.0
+    ; urgency = Low
+    ; payload = Connector_attention { event_id = "400"; channel = route }
+    }
+  in
+  let connector_req =
+    match Connector_recall.select ~keeper_id ~route ~stimuli:[ stimulus ] ~recorded:[ "400", item ] with
+    | Some req -> req
+    | None -> fail "expected connector recall request"
+  in
+  (match Connector_recall.render_for_workspace ~base_path ~keeper_id connector_req with
+   | Ok (Some text) ->
+     check bool "connector recall reads A personal claim" true
+       (String_util.string_contains_substring ~needle:"alpha discord preference" text);
+     check bool "connector recall excludes B personal claim" false
+       (String_util.string_contains_substring ~needle:"beta discord preference" text)
+   | Ok None -> fail "expected connector recall text from A"
+   | Error detail -> fail detail);
+  (* 3. Workspace_memory_context reads A instead of B. *)
+  let collected =
+    match Context.collect ~base_path with
+    | Ok ctx -> ctx
+    | Error detail -> fail detail
+  in
+  let ctx_keeper =
+    match
+      List.find_opt (fun (k : Context.keeper) -> String.equal k.keeper_id keeper_id)
+        (Context.keepers collected)
+    with
+    | Some row -> row
+    | None -> fail "expected keeper in workspace memory context"
+  in
+  (match ctx_keeper.ordinary with
+   | Context.Available snap ->
+     let claims = List.map (fun (f : Types.fact) -> f.claim) snap.facts in
+     check bool "workspace context reads A ordinary fact" true (List.mem "alpha pinned fact" claims);
+     check bool "workspace context excludes B ordinary fact" false (List.mem "beta wrong store fact" claims)
+   | Context.Missing | Context.Unavailable _ -> fail "expected readable ordinary snapshot in context");
+  (match ctx_keeper.source_bound with
+   | Context.Available ssnap ->
+     check (list string) "workspace context reads A source invalidations" [ "alpha.txt" ]
+       (List.map (fun (inv : Source.invalidation) -> inv.source_path) ssnap.invalidations)
+   | Context.Missing | Context.Unavailable _ -> fail "expected readable source snapshot in context");
+  (* 4. MCP keeper memory & memory/health resources read A instead of B. *)
+  let server_state = Masc.Mcp_server_eio.For_testing.create_state ~base_path () in
+  let read_mcp uri =
+    let response =
+      Resource.handle_read_resource_eio ~caller:Resource.Operator_admin server_state (`Int 1)
+        (Some (`Assoc [ "uri", `String uri ]))
+    in
+    response |> member "result" |> member "contents" |> to_list |> List.hd |> member "text"
+    |> to_string |> Yojson.Safe.from_string
+  in
+  let mcp_mem = read_mcp ("masc://keepers/" ^ keeper_id ^ "/memory") in
+  let mcp_claims =
+    mcp_mem |> member "ordinary" |> member "facts" |> to_list
+    |> List.map (fun row -> row |> member "claim" |> to_string)
+  in
+  check bool "MCP keeper memory reads A fact" true (List.mem "alpha pinned fact" mcp_claims);
+  check bool "MCP keeper memory excludes B fact" false (List.mem "beta wrong store fact" mcp_claims);
+  let mcp_inv_paths =
+    mcp_mem |> member "source_bound" |> member "invalidations" |> to_list
+    |> List.map (fun row -> row |> member "source_path" |> to_string)
+  in
+  check (list string) "MCP keeper memory reads A invalidations" [ "alpha.txt" ] mcp_inv_paths;
+  let mcp_health = read_mcp ("masc://keepers/" ^ keeper_id ^ "/memory/health") in
+  let snapshot_sha256_in keepers_dir =
+    match Current.read_classified_with_fingerprint ~keepers_dir ~keeper_id with
+    | Current.Readable _, Some (_, sha) -> sha
+    | Current.Readable _, None
+    | Current.(No_snapshot | Undecodable _ | Io_unreadable _), (None | Some _) ->
+      fail ("expected readable snapshot fingerprint in " ^ keepers_dir)
+  in
+  let a_sha256 = snapshot_sha256_in a in
+  let b_sha256 = snapshot_sha256_in b in
+  check bool "A and B ordinary snapshots have distinct fingerprints" false
+    (String.equal a_sha256 b_sha256);
+  check string "MCP memory health ordinary readable" "readable"
+    (mcp_health |> member "ordinary" |> member "status" |> to_string);
+  check string "MCP memory health ordinary snapshot fingerprint matches A" a_sha256
+    (mcp_health |> member "ordinary" |> member "snapshot_sha256" |> to_string);
+  check int "MCP memory health source invalidation count from A" 1
+    (mcp_health |> member "source_bound" |> member "invalidation_count" |> to_int);
+  check (float 0.001) "MCP memory health source updated_at matches A (160.0) not B (110.0)" 160.0
+    (mcp_health |> member "source_bound" |> member "updated_at" |> to_float);
+  (* 5. Turn-end retirement targets the turn-start captured directory A even if a new writer starts on B. *)
+  let acc =
+    Acc.create ~meta
+      ~tool_surface:
+        { Masc.Keeper_agent_tool_surface.turn_lane = Lane_tool_optional
+        ; config_root = ""
+        ; runtime_config_path = None
+        }
+      ~turn_started:(Mtime_clock.now ())
+  in
+  Acc.set_delivered_source_invalidations acc ~keepers_dir:captured_dir rendered.delivered_invalidations;
+  (* Replace writer with B mid-turn before turn-end settlement. *)
+  ignore (start ~sw ());
+  let retire_dir, retire_delivered =
+    match acc.delivered_source_invalidations with
+    | Some { keepers_dir; invalidations } -> keepers_dir, invalidations
+    | None -> fail "expected captured delivered invalidations in accumulator"
+  in
+  check string "accumulator preserves turn-start directory A after writer takeover" a retire_dir;
+  (match
+     Recall.retire_after_turn_settlement
+       ~keepers_dir:retire_dir
+       ~keeper_id
+       ~settlement:Recall.Turn_committed
+       ~delivered:retire_delivered
+       ()
+   with
+   | Ok retired -> check int "retired 1 delivered invalidation in A" 1 retired
+   | Error detail -> fail detail);
+  let remaining keepers_dir =
+    match Source.read_for_keepers_dir ~keepers_dir ~keeper_id with
+    | Ok (Some snap) -> List.map (fun (inv : Source.invalidation) -> inv.source_path) snap.invalidations
+    | Ok None -> fail "expected source snapshot"
+    | Error detail -> fail detail
+  in
+  check (list string) "A invalidations retired" [] (remaining a);
+  check (list string) "B invalidations untouched" [ "beta.txt" ] (remaining b)
+;;
+
+let test_recall_withholds_stale_cache_when_writer_changes () =
+  let module Recall = Masc.Keeper_memory_os_recall in
+  let module Digest_mod = Masc.Keeper_memory_digest in
+  with_workspace @@ fun config ->
+  Eio.Switch.run @@ fun sw ->
+  let keeper_id = "stale-recall-cache" in
+  let keepers_dir =
+    Config_dir_resolver.keepers_dir_for_base_path ~base_path:config.base_path
+  in
+  ignore
+    (Host.start ~sw ~ask:Masc_test_deps.never_asks ~ask_room:Masc_test_deps.never_makes_room
+       ~start_turn_log:(fun _ -> Ok ()) ~config);
+  register config keeper_id;
+  start_turn_log config keeper_id;
+  check string "written" "written" (write config keeper_id "stale store claim");
+  let digest_path = Digest_mod.path_for_keepers_dir ~keepers_dir ~keeper_id in
+  if Sys.file_exists digest_path then Sys.remove digest_path;
+  let observed =
+    Masc.Keeper_recall_artifact.observe_current ~config ~keeper_id ~kind:Memory_os
+  in
+  let rendered =
+    Recall.render_demand_notice_if_current
+      ~writer_current:(fun () -> false)
+      ~memory_select_route:Unavailable
+      ~memory_search_available:true
+      ~config
+      ~keepers_dir
+      ~keeper_id
+      ~observed
+  in
+  check bool "stale writer suppresses ordinary digest proof" true
+    (Option.is_none rendered.ordinary_digest);
+  check (list string) "stale writer suppresses inline memory ids" [] rendered.inline_memory_ids;
+  check int "stale writer suppresses delivered invalidations" 0
+    (List.length rendered.delivered_invalidations);
+  check bool "stale writer withholds stale claim from prompt" false
+    (String_util.string_contains_substring ~needle:"stale store claim" rendered.text);
+  check bool "stale writer does not write digest cache" false (Sys.file_exists digest_path)
+;;
+
 let () =
   run "keeper_memory_writers"
     [ ( "table"
@@ -673,6 +1023,10 @@ let () =
         ; test_case "source mixed failures" `Quick test_source_mixed_failures
         ; test_case "source location required" `Quick test_source_location_required
         ; test_case "directory pin" `Quick test_retargeted_directory
+        ; test_case "recall and secondary reads follow writer binding" `Quick
+            test_recall_and_secondary_reads_follow_writer_binding
+        ; test_case "recall withholds stale cache when writer changes" `Quick
+            test_recall_withholds_stale_cache_when_writer_changes
         ; test_case "local backstop" `Quick test_backstop_is_local
         ; test_case "a second start replaces it" `Quick test_a_second_start_replaces_the_table
         ] )

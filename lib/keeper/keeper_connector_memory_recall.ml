@@ -83,6 +83,14 @@ let render ~keepers_dir ~keeper_id { scope; query } =
     else Ok (Some (heading ^ String.concat "" (List.rev accepted)))
 ;;
 
+let render_for_workspace ~base_path ~keeper_id request =
+  let binding = Keeper_memory_writers.binding ~base_path in
+  let* rendered = render ~keepers_dir:binding.keepers_dir ~keeper_id request in
+  if Keeper_memory_writers.current ~base_path binding
+  then Ok rendered
+  else Error "memory_store_changed"
+;;
+
 let for_turn ~base_path ~keeper_id ~batch ~route =
   let stimuli = Keeper_heartbeat_source_batch.stimuli batch in
   let recorded = Keeper_heartbeat_source_batch.connector_items batch in
@@ -95,9 +103,7 @@ let for_turn ~base_path ~keeper_id ~batch ~route =
           ~base_path keeper_id ~selection) batch
     in
     if not (List.is_empty withdrawn) then Ok None
-    else
-      let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
-      render ~keepers_dir ~keeper_id request
+    else render_for_workspace ~base_path ~keeper_id request
 ;;
 
 let select_direct_operation ~base_path ~keeper_id ~route

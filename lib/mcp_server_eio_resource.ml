@@ -520,8 +520,15 @@ let read_world_memory_log_json ~since_seq ~limit ~base_path =
         ])
 ;;
 
-let keeper_exists_hint ~base_path ~keepers_dir ~keeper ~ordinary ~source_bound =
-  Option.is_some (Config_dir_resolver.keeper_toml_path_opt_for_base_path ~base_path keeper)
+let regular_toml_exists ~keepers_dir ~keeper =
+  match Unix.stat (Filename.concat keepers_dir (keeper ^ ".toml")) with
+  | { Unix.st_kind = Unix.S_REG; _ } -> true
+  | { Unix.st_kind = Unix.(S_DIR | S_CHR | S_BLK | S_LNK | S_FIFO | S_SOCK); _ } -> false
+  | exception Unix.Unix_error _ -> false
+;;
+
+let keeper_exists_hint ~keepers_dir ~keeper ~ordinary ~source_bound =
+  regular_toml_exists ~keepers_dir ~keeper
   || (match ordinary with
       | Keeper_memory_os_current.No_snapshot -> false
       | Readable _ | Undecodable _ | Io_unreadable _ -> true)
@@ -714,12 +721,15 @@ let read_keeper_memory_inputs_blocking ~config ~caller ~keeper_caller ~keeper =
   match reader_res with
   | Error _ as err -> err
   | Ok reader ->
-    let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+    let binding = Keeper_memory_writers.binding ~base_path in
+    let keepers_dir = binding.keepers_dir in
     let ordinary = Keeper_memory_os_current.read_classified ~keepers_dir ~keeper_id:keeper_str in
     let source_bound =
       Keeper_memory_source_current.read_for_keepers_dir ~keepers_dir ~keeper_id:keeper_str
     in
-    if not (keeper_exists_hint ~base_path ~keepers_dir ~keeper:keeper_str ~ordinary ~source_bound)
+    if not (Keeper_memory_writers.current ~base_path binding)
+    then Error (Mcp_error_code.Internal_error, "memory_store_changed")
+    else if not (keeper_exists_hint ~keepers_dir ~keeper:keeper_str ~ordinary ~source_bound)
     then Ok None
     else (
       match ordinary with
@@ -734,7 +744,7 @@ let read_keeper_memory_inputs_blocking ~config ~caller ~keeper_caller ~keeper =
          | Error detail ->
            Log.Server.warn "keeper source memory unreadable (%s): %s" keeper_str detail;
            Error (Mcp_error_code.Internal_error, "keeper source-bound memory snapshot unreadable")
-         | Ok source_opt -> Ok (Some (reader, ordinary_ok, source_opt))))
+         | Ok source_opt -> Ok (Some (binding, reader, ordinary_ok, source_opt))))
 ;;
 
 let read_keeper_memory_json ~config ~caller ~keeper_caller ~keeper:raw_keeper =
@@ -754,7 +764,7 @@ let read_keeper_memory_json ~config ~caller ~keeper_caller ~keeper:raw_keeper =
         with
         | Error err -> Error err
         | Ok None -> Ok None
-        | Ok (Some (reader, ordinary_ok, source_opt)) ->
+        | Ok (Some (binding, reader, ordinary_ok, source_opt)) ->
           let ordinary_json, withheld_fact_count =
             match ordinary_ok with
             | Keeper_memory_os_current.Readable snap ->
@@ -774,14 +784,17 @@ let read_keeper_memory_json ~config ~caller ~keeper_caller ~keeper:raw_keeper =
             | None -> `Null
             | Some snap -> Keeper_memory_source_current.to_json snap
           in
-          Ok
-            (Some
-               (`Assoc
-                  [ "keeper", `String keeper_str
-                  ; "ordinary", ordinary_json
-                  ; "source_bound", source_json
-                  ; "withheld_fact_count", `Int withheld_fact_count
-                  ]))))
+          if not (Keeper_memory_writers.current ~base_path:config.base_path binding)
+          then Error (Mcp_error_code.Internal_error, "memory_store_changed")
+          else
+            Ok
+              (Some
+                 (`Assoc
+                    [ "keeper", `String keeper_str
+                    ; "ordinary", ordinary_json
+                    ; "source_bound", source_json
+                    ; "withheld_fact_count", `Int withheld_fact_count
+                    ]))))
 ;;
 
 (* RFC §12.1 G16: health surface carries only closed status/outcome/kind tokens,
@@ -828,14 +841,17 @@ let read_keeper_memory_health_json ~base_path ~caller ~keeper_caller ~keeper:raw
      | Error err -> Error err
      | Ok () ->
        run_blocking_resource_result (fun () ->
-         let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+         let binding = Keeper_memory_writers.binding ~base_path in
+         let keepers_dir = binding.keepers_dir in
          let ordinary, fingerprint =
            Keeper_memory_os_current.read_classified_with_fingerprint ~keepers_dir ~keeper_id:keeper
          in
          let source_bound =
            Keeper_memory_source_current.read_for_keepers_dir ~keepers_dir ~keeper_id:keeper
          in
-         if not (keeper_exists_hint ~base_path ~keepers_dir ~keeper ~ordinary ~source_bound)
+         if not (Keeper_memory_writers.current ~base_path binding)
+         then Error (Mcp_error_code.Internal_error, "memory_store_changed")
+         else if not (keeper_exists_hint ~keepers_dir ~keeper ~ordinary ~source_bound)
          then Ok None
          else
            let ordinary_json =
@@ -973,16 +989,19 @@ let read_keeper_memory_health_json ~base_path ~caller ~keeper_caller ~keeper:raw
                  ; "recent_entries", `List (List.rev entries)
                  ]
            in
-           Ok
-             (Some
-                (`Assoc
-                   [ "schema", `String "keeper.memory.health.v1"
-                   ; "keeper", `String keeper
-                   ; "ordinary", ordinary_json
-                   ; "source_bound", source_bound_json
-                   ; "events", events_json
-                   ; "journal", journal_json
-                   ]))))
+           if not (Keeper_memory_writers.current ~base_path binding)
+           then Error (Mcp_error_code.Internal_error, "memory_store_changed")
+           else
+             Ok
+               (Some
+                  (`Assoc
+                     [ "schema", `String "keeper.memory.health.v1"
+                     ; "keeper", `String keeper
+                     ; "ordinary", ordinary_json
+                     ; "source_bound", source_bound_json
+                     ; "events", events_json
+                     ; "journal", journal_json
+                     ]))))
 ;;
 
 module For_testing = struct

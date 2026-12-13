@@ -365,12 +365,14 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.store.open_panel_asks(channel="main"))
         self.assertEqual(self.store.get_listener_request(rid)["status"], "pending")
         await self.call("host-a", "radio_speak", text=REVISION, delivery="ad_lib", consent=True)
-        expected = self.store.queued_segments()[-1]["id"]
+        old_ad_lib = self.store.queued_segments()[-1]["id"]
         self.now += 125
         self.open_worker()
         self.air.reconcile_on_boot()
         await self.air.tick()
-        self.assertEqual(self.store.current_segment()["id"], expected)
+        # The ad-lib line also belonged to yesterday's show.
+        self.assertEqual(self.store.get_segment(old_ad_lib)["status"], "cancelled")
+        self.assertIsNone(self.store.get_segment(old_ad_lib)["started_at"])
         status = await self.call(None, "radio_scripts", script_id=ref["script_id"])
         self.assertEqual((status["voice_status"], status["track_status"]), ("cancelled", "cancelled"))
         self.assertFalse(self.store.open_panel_asks(channel="main"))

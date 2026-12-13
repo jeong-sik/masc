@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
 import json
@@ -515,72 +514,67 @@ class ScriptDesk:
         request = self.store.get_listener_request(request_id)
         return bool(request and request["status"] == RequestStatus.PENDING)
 
-    def start_next(self, channel: str, now: float, *, can_start: Callable[[dict], bool]) -> dict | None:
-        """Recheck persisted introductions at the actual handoff, also after a restart."""
-        with self.store.transaction():
-            while (seg := self.store.next_queued(channel)) is not None:
-                if not can_start(seg):
-                    self.store.finish_segment(seg["id"], SegmentStatus.CANCELLED, now)
-                    continue
-                row = self.db.execute(
-                    """SELECT s.*, v.copy_json FROM radio_scripts s JOIN radio_script_versions v USING(script_id,revision)
-                       WHERE s.voice_segment_id=? OR s.track_segment_id=?""", (seg["id"], seg["id"]),
-                ).fetchone()
-                if row is None:
-                    return self.store.start_segment(seg["id"], now)
-                copy = json.loads(row["copy_json"])
-                voice = seg["id"] == row["voice_segment_id"]
-                guest = copy["ask_guest"]
-                station = self.air.config.station
-                request = copy["request_id"]
-                reason = self._stale_reason(row, copy, now)
-                if voice and copy.get("previous_segment_id"):
-                    recent = self.store.recent_segments(channel, limit=1)
-                    if not recent or recent[0]["id"] != copy["previous_segment_id"]:
-                        reason = reason or "previous_song_changed"
-                if voice and row["track_segment_id"] and not self._fits_intro(row, seg, now):
-                    reason = reason or "intro_too_late"
-                if voice and guest and ((not station.is_panelist(guest) and not station.allow_open_hosting)
-                                        or guest in station.busy_hosts(now, exclude_channel=channel)
-                                        or guest in self.store.active_shift_hosts(now, exclude_channel=channel)):
-                    reason = reason or "guest_unavailable"
-                if reason:
-                    self.db.execute(
-                        "UPDATE segments SET status=?, ends_at=? WHERE id IN (?,?) AND status=?",
-                        (SegmentStatus.CANCELLED, now, row["voice_segment_id"], row["track_segment_id"],
-                         SegmentStatus.QUEUED),
-                    )
-                    self._withdraw(row, reason)
-                    continue
-                started = self.store.start_segment(seg["id"], now)
-                if started and "newsroom" in copy:
-                    source = copy["newsroom"]
-                    if "id" in source:
-                        updated = self.store.update_newsroom_item(
-                            source["id"], status=NewsroomStatus.AIRED, handled_by=row["author"],
-                            spoken_text=started["text"], aired_segment_id=started["id"], now=now,
-                        )
-                        if not updated:
-                            raise ValueError("This newsroom item is already closed")
-                    else:
-                        # A new prepared bulletin is private until its approved words air.
-                        self.store.create_newsroom_item(
-                            channel=channel, author=source["author"], kind=NewsroomKind(source["kind"]),
-                            title=source["title"], priority=source["priority"], body=started["text"],
-                            spoken_text=started["text"], status=NewsroomStatus.AIRED, handled_by=row["author"],
-                            aired_segment_id=started["id"], now=now,
-                        )
-                elif started and voice:
-                    self.air._announce(started, guest, copy["question"], now)
-                # Earlier queues did not link the request until its segment started.
-                if (started and request and (not voice or not row["track_segment_id"])
-                        and self._request_pending(request)):
-                    self.store.update_listener_request(
-                        request, status=RequestStatus.REPLIED if voice else RequestStatus.PLAYED,
-                        handled_by=row["author"], reply_segment_id=seg["id"], now=now,
-                    )
-                return started
-        return None
+    def start_item(self, seg: dict, now: float, *, until: float | None) -> dict | None:
+        """Check the exact queue item inside the station's playout transaction."""
+        channel = seg["channel"]
+        row = self.db.execute(
+            """SELECT s.*, v.copy_json FROM radio_scripts s JOIN radio_script_versions v USING(script_id,revision)
+               WHERE s.voice_segment_id=? OR s.track_segment_id=?""", (seg["id"], seg["id"]),
+        ).fetchone()
+        if row is None:
+            return self.store.start_segment(seg["id"], now, until=until)
+        copy = json.loads(row["copy_json"])
+        voice = seg["id"] == row["voice_segment_id"]
+        guest = copy["ask_guest"]
+        station = self.air.config.station
+        request = copy["request_id"]
+        reason = self._stale_reason(row, copy, now)
+        if voice and copy.get("previous_segment_id"):
+            recent = self.store.recent_segments(channel, limit=1)
+            if not recent or recent[0]["id"] != copy["previous_segment_id"]:
+                reason = reason or "previous_song_changed"
+        if voice and row["track_segment_id"] and not self._fits_intro(row, seg, now):
+            reason = reason or "intro_too_late"
+        if voice and guest and ((not station.is_panelist(guest) and not station.allow_open_hosting)
+                                or guest in station.busy_hosts(now, exclude_channel=channel)
+                                or guest in self.store.active_shift_hosts(now, exclude_channel=channel)):
+            reason = reason or "guest_unavailable"
+        if reason:
+            self.db.execute(
+                "UPDATE segments SET status=?, ends_at=? WHERE id IN (?,?) AND status=?",
+                (SegmentStatus.CANCELLED, now, row["voice_segment_id"], row["track_segment_id"],
+                 SegmentStatus.QUEUED),
+            )
+            self._withdraw(row, reason)
+            return None
+        started = self.store.start_segment(seg["id"], now, until=until)
+        if started and "newsroom" in copy:
+            source = copy["newsroom"]
+            if "id" in source:
+                updated = self.store.update_newsroom_item(
+                    source["id"], status=NewsroomStatus.AIRED, handled_by=row["author"],
+                    spoken_text=started["text"], aired_segment_id=started["id"], now=now,
+                )
+                if not updated:
+                    raise ValueError("This newsroom item is already closed")
+            else:
+                # A new prepared bulletin is private until its approved words air.
+                self.store.create_newsroom_item(
+                    channel=channel, author=source["author"], kind=NewsroomKind(source["kind"]),
+                    title=source["title"], priority=source["priority"], body=started["text"],
+                    spoken_text=started["text"], status=NewsroomStatus.AIRED, handled_by=row["author"],
+                    aired_segment_id=started["id"], now=now,
+                )
+        elif started and voice:
+            self.air._announce(started, guest, copy["question"], now)
+        # Earlier queues did not link the request until its segment started.
+        if (started and request and (not voice or not row["track_segment_id"])
+                and self._request_pending(request)):
+            self.store.update_listener_request(
+                request, status=RequestStatus.REPLIED if voice else RequestStatus.PLAYED,
+                handled_by=row["author"], reply_segment_id=seg["id"], now=now,
+            )
+        return started
 
     async def review(self, actor: str | None, script_id: str, revision: int, verdict: Verdict,
                      feedback: str | None, suggestion: str | None, grant: str | None, mark_effect) -> dict:

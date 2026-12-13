@@ -1359,7 +1359,7 @@ class MultiChannelWebReceiverTests(unittest.IsolatedAsyncioTestCase):
         self.store.cancel_queued("main")
         self.assertEqual((await self.client.get(url)).status, 404)
         new = self.store.enqueue_segment(channel="main", kind=SegmentKind.VOICE, duration=8, audio_file=name,
-                                         now=self.now)["id"]
+                                         text="Updated host line", now=self.now)["id"]
         replacement = await self.client.get(f"/voice-buffer/{new}?ch=main")
         self.assertEqual(replacement.status, 200)
         (self.store.audio_dir / name).write_bytes(b"ID3-file-updated")
@@ -1407,6 +1407,22 @@ class MultiChannelWebReceiverTests(unittest.IsolatedAsyncioTestCase):
             self.now += 10
             await self.air.tick()
             self.assertEqual((await self.client.get(f"/voice/{name}")).status, 200)
+
+    async def test_station_and_playlist_share_the_programme_end_before_next_tick(self):
+        self.now = datetime(2026, 6, 15, 17, 59, 51, tzinfo=ZoneInfo("Asia/Seoul")).timestamp()
+        await self.air.play_track(actor="host-b", channel="cinema", track_id=self.track["id"])
+        current = await (await self.client.get("/on-air?ch=cinema")).json()
+        self.assertEqual(current["playing"]["duration"], 9)
+        self.now += 9
+        for _ in range(2):
+            station = await (await self.client.get("/station?ch=cinema")).json()
+            channel = next(c for c in station["channels"] if c["id"] == "cinema")
+            self.assertEqual(channel["state"], "off_schedule")
+            listing = await (await self.client.get("/playlist?ch=cinema")).json()
+            song, = listing["items"]
+            self.assertEqual(song["duration"], 9)
+            self.assertEqual(song["track"]["seconds"], self.track["seconds"])
+            await self.air.tick(self.now)
 
     async def test_multichannel_station_on_air_and_voice_range(self):
         # Broadcast simultaneously on main and cinema

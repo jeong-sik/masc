@@ -139,6 +139,7 @@ CREATE TABLE IF NOT EXISTS segments (
     track_id TEXT REFERENCES tracks(id) ON DELETE SET NULL,
     thread_id TEXT,
     duration REAL NOT NULL,
+    programme_key TEXT,
     created_at REAL NOT NULL,
     started_at REAL,
     ends_at REAL
@@ -163,6 +164,11 @@ CREATE INDEX IF NOT EXISTS idx_segments_active_track ON segments(track_id)
     WHERE status IN ('queued', 'playing');
 CREATE INDEX IF NOT EXISTS idx_segments_thread ON segments(thread_id, created_at);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_segments_one_playing ON segments(channel) WHERE status = 'playing';
+
+CREATE TABLE IF NOT EXISTS track_intros (
+    track_segment_id TEXT PRIMARY KEY REFERENCES segments(id),
+    intro_segment_id TEXT NOT NULL REFERENCES segments(id)
+);
 
 CREATE TABLE IF NOT EXISTS panel_asks (
     id TEXT PRIMARY KEY,
@@ -200,6 +206,7 @@ CREATE TABLE IF NOT EXISTS listener_requests (
     created_at REAL NOT NULL,
     updated_at REAL NOT NULL
 );
+CREATE INDEX IF NOT EXISTS idx_req_reply_segment ON listener_requests(reply_segment_id);
 CREATE INDEX IF NOT EXISTS idx_req_channel_status ON listener_requests(channel, status, created_at);
 
 CREATE TABLE IF NOT EXISTS reactions (
@@ -375,10 +382,18 @@ class RadioStore:
             columns = {row["name"] for row in self.db.execute("PRAGMA table_info(panel_asks)")}
             if "callout_guest" not in columns:
                 self.db.execute("ALTER TABLE panel_asks ADD COLUMN callout_guest TEXT")
-            if "roster_managed" not in {c["name"] for c in self.db.execute("PRAGMA table_info(shifts)")}:
+            if "programme_key" not in {c["name"] for c in self.db.execute("PRAGMA table_info(segments)")}:
+                self.db.execute("ALTER TABLE segments ADD COLUMN programme_key TEXT")
+            shift_columns = {c["name"] for c in self.db.execute("PRAGMA table_info(shifts)")}
+            if "roster_managed" not in shift_columns:
                 # Legacy notes are free text. Preserve existing assignments as
                 # explicit until they expire, even when their note says "scheduled".
                 self.db.execute("ALTER TABLE shifts ADD COLUMN roster_managed INTEGER NOT NULL DEFAULT 0")
+            if "programme_booking_id" not in shift_columns:
+                # Keep the exact key used by existing broadcasts. A roster
+                # programme starts without a booking, even if confirmed later.
+                self.db.execute("ALTER TABLE shifts ADD COLUMN programme_booking_id TEXT")
+                self.db.execute("UPDATE shifts SET programme_booking_id = id WHERE roster_managed = 0")
             self.db.execute(
                 "INSERT OR IGNORE INTO meta(key, value) VALUES('mode', ?)",
                 (PlaybackMode.LIVE.value,),
@@ -956,6 +971,8 @@ class RadioStore:
         if row is None:
             return None
         seg = dict(row)
+        if seg["started_at"] is not None and seg["ends_at"] is not None:
+            seg["duration"] = max(0.0, seg["ends_at"] - seg["started_at"])
         seg["is_panel"] = bool(seg["is_panel"])
         if seg.get("track_id"):
             seg["track"] = self.get_track(seg["track_id"])
@@ -978,6 +995,7 @@ class RadioStore:
         track_id: str | None = None,
         thread_id: str | None = None,
         seg_id: str | None = None,
+        programme_key: str | None = None,
         now: float | None = None,
     ) -> dict:
         cid = slug(channel, "channel")
@@ -988,13 +1006,13 @@ class RadioStore:
                 """
                 INSERT INTO segments(
                     id, channel, kind, status, speaker, speaker_name, is_panel,
-                    text, title, audio_file, track_id, thread_id, duration, created_at
-                ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    text, title, audio_file, track_id, thread_id, duration, created_at, programme_key
+                ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     sid, cid, kind.value, SegmentStatus.QUEUED.value, speaker, speaker_name,
                     1 if is_panel else 0, text, title, audio_file, track_id,
-                    thread_id, max(1.0, float(duration)), ts,
+                    thread_id, max(1.0, float(duration)), ts, programme_key,
                 ),
             )
         return self.get_segment(sid)
@@ -1063,10 +1081,19 @@ class RadioStore:
         ).fetchall()
         return [self._row_to_segment(r) for r in rows]
 
+    def queued_ownership(self, channel: str) -> list[dict]:
+        """Read the full queue for a tick without loading audio, text or track metadata."""
+        rows = self.db.execute(
+            """SELECT id, kind, programme_key, created_at, speaker, is_panel, thread_id, status
+               FROM segments WHERE channel = ? AND status = ?""",
+            (slug(channel, "channel"), SegmentStatus.QUEUED.value),
+        )
+        return [dict(row) for row in rows]
+
     def next_queued(self, channel: str = "main") -> dict | None:
         return next(iter(self.queued_segments(channel, limit=1)), None)
 
-    def start_segment(self, seg_id: str, now: float) -> dict | None:
+    def start_segment(self, seg_id: str, now: float, *, until: float | None = None) -> dict | None:
         with self.transaction():
             row = self.db.execute(
                 "SELECT channel, duration, status, kind, speaker FROM segments WHERE id = ?", (seg_id,)
@@ -1074,6 +1101,10 @@ class RadioStore:
             if row is None or row["status"] != SegmentStatus.QUEUED.value:
                 return None
             ends_at = now + max(1.0, float(row["duration"]))
+            if until is not None:
+                if until <= now:
+                    return None
+                ends_at = min(ends_at, until)
             try:
                 cur = self.db.execute(
                     "UPDATE segments SET status = ?, started_at = ?, ends_at = ? "
@@ -1134,6 +1165,18 @@ class RadioStore:
                     (SegmentStatus.CANCELLED.value, SegmentStatus.QUEUED.value),
                 )
             return cur.rowcount
+
+    def attach_intro(self, track_segment_id: str, intro_segment_id: str):
+        self.db.execute("INSERT INTO track_intros VALUES (?,?)", (track_segment_id, intro_segment_id))
+
+    def missing_intro(self, track_segment_id: str) -> bool:
+        # Existing independent songs and the operator's direct cue have no pair.
+        row = self.db.execute(
+            """SELECT s.status, s.started_at FROM track_intros t
+               JOIN segments s ON t.intro_segment_id=s.id WHERE t.track_segment_id=?""",
+            (track_segment_id,),
+        ).fetchone()
+        return row is not None and (row["status"] != SegmentStatus.FINISHED or row["started_at"] is None)
 
     def playlist(self, channel: str = "main", *, limit: int = 40, before: float | None = None) -> list[dict]:
         cid = slug(channel, "channel")
@@ -1794,6 +1837,7 @@ class RadioStore:
         host: str,
         status: ShiftStatus = ShiftStatus.COMMITTED,
         roster_managed: bool = False,
+        continue_roster: bool = False,
         note: str = "",
         now: float | None = None,
     ) -> dict:
@@ -1841,11 +1885,13 @@ class RadioStore:
                 """
                 INSERT INTO shifts(
                     id, channel, slot_start, slot_end, show_title, host, status,
-                    note, roster_managed, breaks_delivered, missed_breaks, last_checkin_at, created_at, updated_at
-                ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, NULL, ?, ?)
+                    note, roster_managed, programme_booking_id, breaks_delivered, missed_breaks,
+                    last_checkin_at, created_at, updated_at
+                ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, NULL, ?, ?)
                 ON CONFLICT(channel, slot_start) DO UPDATE SET
                     id = excluded.id, created_at = excluded.created_at,
                     roster_managed = excluded.roster_managed,
+                    programme_booking_id = excluded.programme_booking_id,
                     breaks_delivered = 0, missed_breaks = 0, last_checkin_at = NULL,
                     slot_end = excluded.slot_end,
                     show_title = excluded.show_title,
@@ -1854,7 +1900,8 @@ class RadioStore:
                     note = excluded.note,
                     updated_at = excluded.updated_at
                 """,
-                (shift_id, cid, slot_start, slot_end, clean_title, clean_host, status.value, clean_note, roster_managed, ts, ts),
+                (shift_id, cid, slot_start, slot_end, clean_title, clean_host, status.value, clean_note,
+                 roster_managed, None if roster_managed or continue_roster else shift_id, ts, ts),
             )
             row = self.db.execute("SELECT * FROM shifts WHERE channel = ? AND slot_start = ?", (cid, slot_start)).fetchone()
         return dict(row)
@@ -2128,6 +2175,7 @@ class RadioStore:
             """
             SELECT speaker, speaker_name, text, started_at FROM segments
             WHERE channel = ? AND kind = ? AND status IN (?, ?) AND started_at < ?
+              AND is_panel = 0 AND audio_file IS NOT NULL AND speaker != 'station'
             ORDER BY started_at DESC, status, created_at, id LIMIT 1
             """,
             (cid, SegmentKind.VOICE.value, SegmentStatus.FINISHED.value, SegmentStatus.PLAYING.value, before_ts),

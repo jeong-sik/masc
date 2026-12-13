@@ -2312,7 +2312,10 @@ class RadioStore:
             SELECT speaker, speaker_name, text, started_at FROM segments
             WHERE channel = ? AND kind = ? AND status IN (?, ?) AND started_at < ?
               AND is_panel = 0 AND audio_file IS NOT NULL AND speaker != 'station'
-              AND NOT EXISTS (SELECT 1 FROM newsroom_items n WHERE n.aired_segment_id=segments.id)
+              AND (NOT EXISTS (SELECT 1 FROM newsroom_items n WHERE n.aired_segment_id=segments.id)
+                   OR EXISTS (SELECT 1 FROM shifts h WHERE h.channel=segments.channel
+                              AND h.host=segments.speaker AND segments.started_at>=h.slot_start
+                              AND segments.started_at<h.slot_end))
             ORDER BY started_at DESC, status, created_at, id LIMIT 1
             """,
             (cid, SegmentKind.VOICE.value, SegmentStatus.FINISHED.value, SegmentStatus.PLAYING.value, before_ts),
@@ -2582,6 +2585,17 @@ class RadioStore:
         ).fetchall()
         return [dict(r) for r in rows]
 
+    def edition_pending(self, channel: str, items: list[str] | None, now: float) -> bool:
+        if items is None:
+            # Earlier alerts are channel-wide.
+            return bool(self.unreported_leads(channel, now, 1))
+        return self.db.execute(
+            """SELECT 1 FROM news_sources s JOIN newsroom_items n ON n.id=s.item_id
+                WHERE s.channel=? AND s.published_at<=? AND ?<s.expires_at
+                  AND n.status IN ('pending','approved') AND n.id IN (SELECT value FROM json_each(?))
+                LIMIT 1""", (channel, now, now, json.dumps(items)),
+        ).fetchone() is not None
+
     def retire_news(self, now: float):
         # Keep expired leads and their provenance while closing the live queue.
         expired = self.db.execute(
@@ -2611,7 +2625,7 @@ class RadioStore:
             )
             self.finish_segment(segment_id, SegmentStatus.CANCELLED, now)
 
-    def queued_news(self, seg_id: str) -> dict | None:
+    def segment_news(self, seg_id: str) -> dict | None:
         row = self.db.execute(self._NEWS_QUERY + " WHERE n.aired_segment_id=?", (seg_id,)).fetchone()
         return self._news_detail(row) if row else None
 
@@ -2883,6 +2897,13 @@ class RadioStore:
                    WHERE id = ? AND delivered_at IS NULL AND terminal_error IS NULL""",
                 (now, receipt_id, signal_id),
             )
+
+    def defer_signal(self, signal_id: str, until: float):
+        """Waiting for a receiver is not a failed delivery attempt."""
+        self.db.execute(
+            "UPDATE signals SET next_attempt_at=? WHERE id=? AND delivered_at IS NULL AND terminal_error IS NULL",
+            (until, signal_id),
+        )
 
     def fail_signal(self, signal_id: str, now: float, *, terminal: str | None = None):
         with self.transaction():

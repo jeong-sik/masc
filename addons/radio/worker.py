@@ -64,7 +64,7 @@ from models import (
     video_id,
     workspace_root,
 )
-from news_wire import news_loop, sync_feeds
+from news_wire import news_loop, notify_desk, sync_feeds
 from patchbay_signal import deliver
 from protocol import INPUT_SCHEMA, OUTPUT_SCHEMA, InvalidInput, stable_id, validate_json
 from radio_mcp import closed, requests, tool_description, tool_result
@@ -848,6 +848,7 @@ class RadioWorker:
                 "standby_offers": self.air.standby_offers(now, channel=ch.id, limit=5),
                 "pending_newsroom_count": self.store.pending_newsroom_count(ch.id),
                 "news": {
+                    "config_error": self.air.news_config_error,
                     "refresh": self.air.news_updates.get(ch.id),
                     "leads": self.store.unreported_leads(ch.id, now)
                     if actor is None or actor == active_host or st.is_newsroom(actor) else [],
@@ -1272,7 +1273,6 @@ class RadioWorker:
                         "tools": ["radio_newsroom", "radio_speak"],
                     },
                     dedup_key=f"news:{item['id']}:{active_host}",
-                    coalesce_key=f"news:{ch.id}:{active_host}",
                     now=now,
                 )
                 notified.append(active_host)
@@ -1294,7 +1294,6 @@ class RadioWorker:
                         "tools": ["radio_newsroom"],
                     },
                     dedup_key=f"news:{item['id']}:{member}",
-                    coalesce_key=f"news:{ch.id}:{member}",
                     now=now,
                 )
                 notified.append(member)
@@ -2066,7 +2065,21 @@ async def deliver_signal(air: AirEngine, workspace: Path, port: int, installatio
         return
     now = float(air.clock())
     payload = json.loads(sig["payload_json"])
+    wire = sig["kind"] == SignalKind.NEWSROOM_BRIEF and payload.get("source") == "wire"
+    if wire and air.news_config_error:
+        store.defer_signal(sig["id"], now + 15)
+        return
     if not air.signal_current(sig, payload, now):
+        if wire and store.edition_pending(payload["channel"], payload.get("items"), now):
+            st = air.config.station
+            ch = next((c for c in st.channels if c.enabled and c.id == payload["channel"]), None)
+            if ch and not air.effective_host(ch, now, st.tz())[0]:
+                store.defer_signal(sig["id"], now + 15)
+                return
+            with store.transaction():
+                store.fail_signal(sig["id"], now, terminal="superseded")
+                notify_desk(air, payload["channel"], sig["id"], now, payload.get("items"))
+            return
         with store.transaction():
             if sig["kind"] == SignalKind.STANDBY_OFFER:
                 store.resolve_standby_offer(payload["offer_id"], StandbyState.CANCELLED,

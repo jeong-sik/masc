@@ -293,6 +293,7 @@ class AirEngine:
         self.breaks_error = store.station_reel_required()
         self.news_updates: dict[str, dict] = {}
         self.news_feeds: dict[str, tuple[str, ...]] | None = None
+        self.news_config_error = False
         self._programme_keys: dict[str, str] = {}
         self._idle_since: dict[str, float] = {}
         self._standby: dict[str, Standby] = {}
@@ -545,7 +546,7 @@ class AirEngine:
             if payload.get("source") == "wire":
                 return bool(host and host == payload["host"] and sig["binding"] == self._host_binding(host)
                             and (not ch.shows or (start, end) == (payload["slot_start"], payload["slot_end"]))
-                            and self.store.unreported_leads(ch.id, now, 1))
+                            and self.store.edition_pending(ch.id, payload.get("items"), now))
             item = self.store.get_newsroom_item(payload.get("item_id"))
             if (not item or item["channel"] != ch.id
                     or item["status"] not in (NewsroomStatus.PENDING, NewsroomStatus.APPROVED)):
@@ -1138,6 +1139,10 @@ class AirEngine:
                         and seg["speaker"] not in self._unavailable_for_relief(st, now, ch.id))
             return True
         st = self.config.station
+        if seg["kind"] in (SegmentKind.VOICE, SegmentKind.SPOT):
+            news = self.store.segment_news(seg["id"])
+            if news and not self._news_presenter_allowed(news, seg, ch, now):
+                return False
         if seg["is_panel"]:
             return ((st.allow_open_hosting or st.is_panelist(seg["speaker"]))
                     and seg["speaker"] not in self.busy_hosts(st, now, ch.id))
@@ -1265,9 +1270,8 @@ class AirEngine:
                      and not first["is_panel"] and first["speaker"] == host
                      and (not ch.shows or earliest + first["duration"] <= end)
                      and self._voice_ready(first))
-        if ready and (news := self.store.queued_news(first["id"])):
-            ready = (self._news_presenter_allowed(news, ch, now)
-                     and self._news_fits(news, earliest, first["duration"], end if ch.shows else None))
+        if ready and (news := self.store.segment_news(first["id"])):
+            ready = self._news_fits(news, earliest, first["duration"], end if ch.shows else None)
         until = None
         if not active:
             state = "off_duty"
@@ -1292,12 +1296,12 @@ class AirEngine:
             "other_work_allowed": until is not None and until > now,
         }
 
-    def _news_presenter_allowed(self, item: dict, ch: ChannelConfig, now: float) -> bool:
+    def _news_presenter_allowed(self, item: dict, seg: dict, ch: ChannelConfig, now: float) -> bool:
         actor = item["handled_by"]
         st = self.config.station
         if actor == "operator":
-            return True
-        if not actor or actor in self.busy_hosts(st, now, ch.id):
+            return seg["speaker"] == "station"
+        if not actor or seg["speaker"] != actor or actor in self.busy_hosts(st, now, ch.id):
             return False
         if st.is_newsroom(actor):
             return True
@@ -1327,11 +1331,8 @@ class AirEngine:
                 if stale_notice or not self._matches_programme(seg, ch, key, now):
                     self.store.finish_segment(seg["id"], SegmentStatus.CANCELLED, now)
                     continue
-                news = self.store.queued_news(seg["id"])
+                news = self.store.segment_news(seg["id"])
                 if news:
-                    if not self._news_presenter_allowed(news, ch, now):
-                        self.store.finish_segment(seg["id"], SegmentStatus.CANCELLED, now)
-                        continue
                     if not self._news_fits(news, now, seg["duration"], end if ch.shows else None):
                         self.store.expire_bulletin(seg["id"], now)
                         continue
@@ -2808,8 +2809,8 @@ class AirEngine:
             raise ValueError("This bulletin has expired")
         raw_words = spoken_text or src.get("spoken_text") or src["body"]
         words = spoken(raw_words, 480)
-        speaker = actor or src["author"] or "station"
-        speaker_name = st.participant_credit(speaker)
+        speaker = actor or "station"
+        speaker_name = st.participant_credit(speaker) if actor else st.name
 
         if approval is None:
             if delivery is None:

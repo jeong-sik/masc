@@ -110,8 +110,11 @@ def sync_feeds(air, home) -> dict[str, tuple[str, ...]]:
     try:
         selected = load_sources(home)
     except (OSError, ValueError, TypeError):
-        LOG.warning("Invalid news feed configuration. Disabling incoming news.")
-        selected = {}
+        if not air.news_config_error:
+            LOG.warning("Invalid news feed configuration. Suspending news intake.")
+        air.news_config_error = True
+        return {}
+    air.news_config_error = False
     configured = {ch.id: selected[ch.id] for ch in air.config.station.channels if ch.enabled and ch.id in selected}
     if configured != air.news_feeds:
         air.store.withdraw_feeds(configured, float(air.clock()))
@@ -120,6 +123,25 @@ def sync_feeds(air, home) -> dict[str, tuple[str, ...]]:
                 del air.news_updates[channel]
         air.news_feeds = configured
     return configured
+
+
+def notify_desk(air, channel: str, edition: str, now: float, item_ids: list[str] | None):
+    """One alert per new edition, routed to whoever currently has the mic."""
+    st = air.config.station
+    ch = next((c for c in st.channels if c.enabled and c.id == channel), None)
+    if not ch or not air.store.unreported_leads(channel, now, 1):
+        return
+    host, _, start, end = air.effective_host(ch, now, st.tz())
+    if not host:
+        return
+    air.store.enqueue_signal(
+        binding=air._host_binding(host),
+        kind=SignalKind.NEWSROOM_BRIEF,
+        payload={"channel": ch.id, "host": host, "slot_start": start, "slot_end": end,
+                 "source": "wire", "items": item_ids, "tools": ["radio_status", "radio_newsroom"]},
+        dedup_key=f"wire:{ch.id}:{edition}",
+        now=now,
+    )
 
 
 async def refresh_news(air, home, fetch=fetch_feed):
@@ -162,15 +184,7 @@ async def refresh_news(air, home, fetch=fetch_feed):
                         new_ids.append(saved)
             # Existing Patchbay mic cable. No separate periodic Keeper wake.
             if new_ids:
-                air.store.enqueue_signal(
-                    binding=air._host_binding(host),
-                    kind=SignalKind.NEWSROOM_BRIEF,
-                    payload={"channel": ch.id, "host": host, "slot_start": start, "slot_end": end,
-                             "source": "wire", "tools": ["radio_status", "radio_newsroom"]},
-                    dedup_key=f"wire:{ch.id}:{new_ids[0]}",
-                    coalesce_key=f"wire:{ch.id}:{host}",
-                    now=now,
-                )
+                notify_desk(air, ch.id, new_ids[0], now, new_ids)
         air.news_updates[ch.id] = {
             "checked_at": now,
             "available": [key for key in keys if key in by_source],

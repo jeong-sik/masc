@@ -317,7 +317,8 @@ let failure_class_of_masc_internal_error error =
   | Keeper_internal_error.Wire_internal_contract_rejected -> Internal_error
   | Keeper_internal_error.Wire_resumable_cli_session
   | Keeper_internal_error.Wire_receipt_persistence_failed
-  | Keeper_internal_error.Wire_gate_replay_repair_required -> No_failure_policy
+  | Keeper_internal_error.Wire_gate_replay_repair_required
+  | Keeper_internal_error.Wire_provider_paths_waiting -> No_failure_policy
 ;;
 
 let failure_class = function

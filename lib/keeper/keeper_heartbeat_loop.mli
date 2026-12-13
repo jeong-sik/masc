@@ -422,6 +422,17 @@ module For_testing : sig
     basis:Keeper_turn_driver.wait_basis ->
     (now:float -> bool)
   (** Revalidate a provider wait against its dispatch and observed path rest. *)
+
+  val pre_turn_provider_rest :
+    now:float ->
+    keeper_name:string ->
+    assignment_id:string ->
+    deferred_runtime_lane:Keeper_turn_driver.deferred_runtime_lane option ->
+    Keeper_turn_driver.provider_rest option
+  (** Check provider standing before opening an autonomous turn (#58306).
+      Returns [Some rest] when every candidate in the effective walk is
+      currently resting, and [None] when a serving candidate can dispatch
+      immediately. *)
   (** The production checkpoint retention pass. Counts are observations only.
       Connector conversations rotate with their entire pending suffix in FIFO
       order. Messages, producer/decision outcomes and scheduled occurrences

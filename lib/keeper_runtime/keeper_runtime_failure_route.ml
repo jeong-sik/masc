@@ -66,6 +66,10 @@ type route =
       }
   | Rotate_now of { rotate : rotate_class }
   | Exhausted_visible_alive of { terminal : terminal_class }
+  | Wait_for_stated_release of
+      { release_at : float
+      ; waiting_on : string
+      }
 
 let hard_quota_source (err : Agent_core.Error.t) =
   match err with
@@ -274,6 +278,8 @@ let route_of_masc_internal ~has_backup_candidates
        exhaust (Tool_correction_lost Fenced_effect_attempted)
      | Keeper_provider_attempt_effect_core.Observation_unavailable ->
        exhaust (Tool_correction_lost Fenced_observation_unavailable))
+  | Keeper_internal_error.Provider_paths_waiting { runtime_id; release_at } ->
+    Wait_for_stated_release { release_at; waiting_on = runtime_id }
   | Keeper_internal_error.Internal_unhandled_exception _
   | Keeper_internal_error.Internal_bridge_exception _ ->
     exhaust Internal_opaque
@@ -504,7 +510,8 @@ let route_of_error ?(has_backup_candidates = false) ~boundary (err : Agent_core.
        | Keeper_internal_error.Provider_attempt_effect_fenced _
        | Keeper_internal_error.Tool_correction_lost _
        | Keeper_internal_error.Runtime_connection_closed _
-       | Keeper_internal_error.Official_client_recovery_required _ ) as internal) ->
+       | Keeper_internal_error.Official_client_recovery_required _
+       | Keeper_internal_error.Provider_paths_waiting _ ) as internal) ->
     route_of_masc_internal ~has_backup_candidates internal
   (* The provider walk reads its result at the AGENT_CORE boundary, after
      MASC's accept gate may have rejected the SDK-preserved empty truncation.
@@ -569,6 +576,7 @@ let route_kind_label = function
   | Retry_after_observed _ -> "retry_after_observed"
   | Rotate_now _ -> "rotate_now"
   | Exhausted_visible_alive _ -> "exhausted_visible_alive"
+  | Wait_for_stated_release _ -> "wait_for_stated_release"
 
 let retry_class_label = function
   | Rate_limited -> "rate_limited"
@@ -628,6 +636,7 @@ let route_class_label = function
   | Retry_after_observed { retry_class; _ } -> retry_class_label retry_class
   | Rotate_now { rotate } -> rotate_class_label rotate
   | Exhausted_visible_alive { terminal } -> terminal_class_label terminal
+  | Wait_for_stated_release _ -> "provider_paths_waiting"
 
 (* Whether the provider answered the request that carried the turn's input.
    Read by the heartbeat to settle a Gate continuation that failed on this
@@ -761,6 +770,9 @@ let response_observed = function
           rejections: the model answered, the correction round did not
           land. *)
        true)
+  | Wait_for_stated_release _ ->
+    (* no candidate was called, so the model did not observe the input. *)
+    false
 
 let route_is_stall = function
   | Retry_after_observed { retry_class; retry_after = _ } ->
@@ -781,7 +793,7 @@ let route_is_stall = function
        (* The provider answered, refused, or dated its own recovery: the next
           call does not simply run again. *)
        false)
-  | Rotate_now _ | Exhausted_visible_alive _ -> false
+  | Rotate_now _ | Exhausted_visible_alive _ | Wait_for_stated_release _ -> false
 
 let route_connection_not_opened = function
   | Retry_after_observed { retry_class; retry_after = _ } ->
@@ -801,7 +813,7 @@ let route_connection_not_opened = function
      | Provider_timeout ->
        (* the provider received the request. *)
        false)
-  | Rotate_now _ | Exhausted_visible_alive _ -> false
+  | Rotate_now _ | Exhausted_visible_alive _ | Wait_for_stated_release _ -> false
 
 let route_resumes_on_same_path = function
   | Retry_after_observed { retry_class; retry_after } ->
@@ -903,3 +915,7 @@ let route_resumes_on_same_path = function
        (* the request, its size, the configuration, a tool, or MASC itself
           failed: sending it again to the same path fails the same way. *)
        false)
+  | Wait_for_stated_release _ ->
+    (* every candidate waits for a provider-stated release time that passes
+       with time. *)
+    true

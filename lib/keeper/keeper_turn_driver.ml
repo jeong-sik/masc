@@ -409,7 +409,10 @@ type walk_rest =
       ; resting_runtime_id : string
       }
 
-type wait_basis = Failure_response | Observed_path_rest
+type wait_basis =
+  | Failure_response
+  | Observed_path_rest
+  | Stated_walk_wait
 
 type next_dispatch =
   | Dispatch_now of { runtime_id : string }
@@ -638,6 +641,8 @@ let next_dispatch_after_failure ?keeper_name ~now ~route ~assignment_id deferred
       Some (Wait_until { release_at; waiting_on = resting_runtime_id; basis = Observed_path_rest })
   in
   match route, deferred with
+  | Route.Wait_for_stated_release { release_at; waiting_on }, (Some _ | None) ->
+    Some (Wait_until { release_at; waiting_on; basis = Stated_walk_wait })
   | ( ( Route.Retry_after_observed
           { retry_class =
               ( Route.Rate_limited | Route.Hard_quota _ | Route.Provider_capacity
@@ -711,6 +716,8 @@ let provider_rest_of_failure ~now ~route ~assignment_id deferred =
     | Some (Dispatch_now _) | None -> None
   in
   match route with
+  | Route.Wait_for_stated_release { release_at; waiting_on } ->
+    Some { release_at; waiting_on; basis = Stated_walk_wait }
   | Route.Retry_after_observed { retry_class = Route.Hard_quota _; retry_after } ->
     (match Route.usable_retry_after retry_after with
      | Some _ -> rest_of_wait ()
@@ -1290,8 +1297,10 @@ let attempt_runtime_candidates
             { rotate = Keeper_runtime_failure_route.Server_error_not_transient } ->
           note_failed_attempt Runtime_candidate_backpressure.Server_error
         (* The turn's input or MASC itself failed; another candidate would not
-           do better, so this is no evidence about this one. *)
-        | Keeper_runtime_failure_route.Exhausted_visible_alive _ -> ()
+           do better, so this is no evidence about this one. Similarly, a walk
+           wait carries existing stated waits and adds no new attempt mark. *)
+        | Keeper_runtime_failure_route.Exhausted_visible_alive _
+        | Keeper_runtime_failure_route.Wait_for_stated_release _ -> ()
        in
        (* When an HTTP 403 refusal was confirmed as a spent quota window by
           [usage-read], promote the error to typed [HardQuota] (carrying the
@@ -1345,7 +1354,8 @@ let attempt_runtime_candidates
                 | Keeper_runtime_failure_route.Context_window_exceeded )
               , (Some _ | None) ) -> error, route)
          | Keeper_runtime_failure_route.Retry_after_observed _
-         | Keeper_runtime_failure_route.Exhausted_visible_alive _ -> error, route
+         | Keeper_runtime_failure_route.Exhausted_visible_alive _
+         | Keeper_runtime_failure_route.Wait_for_stated_release _ -> error, route
        in
        let report_attempt_error reported_error () =
          on_attempt_error
@@ -1698,16 +1708,123 @@ let attempt_runtime_candidates
           | false, (Untried_attempted | No_untried_attempted), _ -> ());
          lane_terminal (this_candidate terminal_error)))
   in
-  (* K1 at the walk's first call: a candidate inside a stated wait goes
-     behind the ones that can be called. A walk whose every candidate waits
-     is left as it is and calls its head once; ending it without a call
-     needs a typed rest of its own (RFC-provider-path-rest 6.1, K3). *)
-  let candidates =
-    match split_by_stated_wait candidates with
-    | [], _ | _, [] -> candidates
-    | (_ :: _ as callable), (_ :: _ as waiting) -> callable @ List.map fst waiting
-  in
-  loop ~observed_overflow:None ~untried:No_untried_attempted 0 candidates
+  (* RFC-provider-path-rest §6.1 (K1, K3): a candidate inside a stated wait
+     goes behind the ones that can be called. When every candidate of the walk
+     is inside a wait its provider stated (K3), end the walk without calling
+     any candidate, returning [Provider_paths_waiting] dated to the earliest
+     stated release with every waiting candidate recorded in [held]. *)
+  match split_by_stated_wait candidates with
+  | [], [] ->
+    loop ~observed_overflow:None ~untried:No_untried_attempted 0 []
+  | [], ((first_candidate, first_until) :: rest_waiting as waiting) ->
+    let waiting_on, earliest =
+      List.fold_left
+        (fun ((_, earliest) as best) (candidate, until) ->
+           if Float.compare until earliest < 0
+           then runtime_id_of candidate, until
+           else best)
+        (runtime_id_of first_candidate, first_until)
+        rest_waiting
+    in
+    let held =
+      List.map
+        (fun (candidate, until) ->
+           { Keeper_runtime_walk_evidence.runtime_id = runtime_id_of candidate
+           ; until
+           })
+        waiting
+    in
+    let k3_error =
+      core_error_of_masc_internal_error
+        (Provider_paths_waiting { runtime_id = waiting_on; release_at = earliest })
+    in
+    Log.Keeper.info
+      ?keeper_name:(keeper_name_of_walk_owner walk_owner)
+      "runtime lane %S waits without calling any candidate: all %d candidate(s) \
+       wait for the time their provider stated (earliest %.0f on %s): %s"
+      runtime_id
+      (List.length waiting)
+      earliest
+      waiting_on
+      (String.concat
+         ","
+         (List.map (fun (candidate, _) -> runtime_id_of candidate) waiting));
+    emit_runtime_manifest
+      ~status:"provider_paths_waiting"
+      ~decision:
+        (`Assoc
+          [ "waiting_on", `String waiting_on
+          ; "release_at", `Float earliest
+          ; "held_count", `Int (List.length waiting)
+          ])
+      Keeper_runtime_manifest.Runtime_routed;
+    (* Preserve a direct chat retry that resumed from a saved checkpoint:
+       no request was sent, so the checkpoint must not be dropped while the
+       walk waits for its earliest stated release. *)
+    (match retry_deferral with
+     | Some
+         { continuation =
+             Resume_operation_checkpoint { operation_id; start = From_runtime_retry }
+         ; on_deferred
+         } ->
+       let waiting_ids =
+         List.map (fun (candidate, _) -> runtime_id_of candidate) waiting
+       in
+       let later_runtime_ids =
+         List.filter (fun id -> not (String.equal id waiting_on)) waiting_ids
+       in
+       Log.Keeper.info
+         "deferred operation %s to stated release wait \
+          (waiting_on=%s assignment=%s release_at=%.0f)"
+         (Keeper_operation_id.to_string operation_id)
+         waiting_on
+         runtime_id
+         earliest;
+       emit_runtime_manifest
+         ~status:"deferred_same_path"
+         ~decision:
+           (`Assoc
+             [ "idx", `Int 0
+             ; "runtime_id", `String waiting_on
+             ; "operation_id", `String (Keeper_operation_id.to_string operation_id)
+             ; "route", `String "wait_for_stated_release:provider_paths_waiting"
+             ; "basis", `String (same_path_basis_label Request_not_sent)
+             ])
+         Keeper_runtime_manifest.Runtime_routed;
+       on_deferred
+         { assignment_id = runtime_id
+         ; failed_runtime_id = waiting_on
+         ; next_runtime_id = waiting_on
+         ; later_runtime_ids
+         ; failure = k3_error
+         ; resumed = Not_resumed
+         }
+     | Some
+         { continuation =
+             ( Resume_operation_checkpoint
+                 { operation_id = _
+                 ; start = From_admitted_input _ | From_other_continuation
+                 }
+             | Restart_cycle )
+         ; on_deferred = _
+         }
+     | None -> ());
+    lane_terminal
+      { origin_runtime_id = waiting_on
+      ; origin_attempt = 0
+      ; lane_error = k3_error
+      ; checkpoint_after = None
+      ; last_composed_request = Not_composed
+      ; held
+      }
+  | (_ :: _ as callable), [] ->
+    loop ~observed_overflow:None ~untried:No_untried_attempted 0 callable
+  | (_ :: _ as callable), (_ :: _ as waiting) ->
+    loop
+      ~observed_overflow:None
+      ~untried:No_untried_attempted
+      0
+      (callable @ List.map fst waiting)
 
 (* A candidate a reload removed is a binding that cannot serve, not an
    internal defect: typed as the provider's own NotFound, the lane walk

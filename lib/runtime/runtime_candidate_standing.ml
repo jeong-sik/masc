@@ -213,16 +213,34 @@ let observe_http_error ~now ~candidate ~quota_scope error =
     note (Hard_quota {source; resets_at}) in
   match error with
   | Llm_provider.Http_client.HttpError {code; body; retry_after_header} ->
-    (match Llm_provider.Retry.classify_refusal ~status:code ~body ~retry_after_header with
-     | Llm_provider.Retry.RateLimited {retry_after; _} -> note (Rate_limited {retry_after})
-     | Llm_provider.Retry.PaymentRequired _ ->
-       hard_quota Runtime_quota_window.Payment_refused (Llm_provider.Retry.resolve_retry_after
-         ~body:(Llm_provider.Http_client.refusal_body_text body) ~header:retry_after_header)
-     | Llm_provider.Retry.Overloaded _ | Llm_provider.Retry.ServerError _
-     | Llm_provider.Retry.AuthError _ | Llm_provider.Retry.AuthorizationError _
-     | Llm_provider.Retry.InvalidRequest _ | Llm_provider.Retry.NotFound _
-     | Llm_provider.Retry.ContextOverflow _ | Llm_provider.Retry.InputCapacity _
-     | Llm_provider.Retry.NetworkError _ | Llm_provider.Retry.Connect_failed _ | Llm_provider.Retry.Timeout _ -> ())
+    let structured_account_quota =
+      match body with
+      | Llm_provider.Http_client.Received raw when code = 429 ->
+        (match
+           Llm_provider.Retry.classify_structured_refusal
+             ~retry_after_header ~status:code ~body:raw
+         with
+         | Some (Llm_provider.Retry.Structured_account_quota { retry_after; _ }) ->
+           Some retry_after
+         | Some (Llm_provider.Retry.Structured_context_overflow _) | None -> None)
+      | Llm_provider.Http_client.Received _
+      | Llm_provider.Http_client.Received_not_json _
+      | Llm_provider.Http_client.Not_received_in_window -> None
+    in
+    (match structured_account_quota with
+     | Some retry_after ->
+       hard_quota Runtime_quota_window.Provider_quota_refused retry_after
+     | None ->
+       (match Llm_provider.Retry.classify_refusal ~status:code ~body ~retry_after_header with
+        | Llm_provider.Retry.RateLimited {retry_after; _} -> note (Rate_limited {retry_after})
+        | Llm_provider.Retry.PaymentRequired _ ->
+          hard_quota Runtime_quota_window.Payment_refused (Llm_provider.Retry.resolve_retry_after
+            ~body:(Llm_provider.Http_client.refusal_body_text body) ~header:retry_after_header)
+        | Llm_provider.Retry.Overloaded _ | Llm_provider.Retry.ServerError _
+        | Llm_provider.Retry.AuthError _ | Llm_provider.Retry.AuthorizationError _
+        | Llm_provider.Retry.InvalidRequest _ | Llm_provider.Retry.NotFound _
+        | Llm_provider.Retry.ContextOverflow _ | Llm_provider.Retry.InputCapacity _
+        | Llm_provider.Retry.NetworkError _ | Llm_provider.Retry.Connect_failed _ | Llm_provider.Retry.Timeout _ -> ()))
   | Llm_provider.Http_client.ProviderFailure {kind; _} ->
     (match kind with
      | Llm_provider.Http_client.Hard_quota {retry_after} ->

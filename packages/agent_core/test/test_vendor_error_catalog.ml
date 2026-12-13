@@ -334,9 +334,13 @@ let test_vendor_tokens_classify_identically () =
     ; "invalid cached_content handle"
     ; "cached content not found"
     ];
-  (* Mistral 2303 *)
+  (* Mistral 2303 / billing_api_budget_exhausted *)
   check bool "Mistral 2303 http quota code" true (Catalog.is_http_quota_code "2303");
   check bool "Mistral 2303 structured quota code" true (Catalog.is_structured_quota_code "2303");
+  check bool "Mistral billing_api_budget_exhausted http quota code" true
+    (Catalog.is_http_quota_code "billing_api_budget_exhausted");
+  check bool "Mistral billing_api_budget_exhausted http quota type" true
+    (Catalog.is_http_quota_type "billing_api_budget_exhausted");
   (match
      Retry.classify_error
        ~retry_after_header:None
@@ -345,6 +349,23 @@ let test_vendor_tokens_classify_identically () =
    with
    | Retry.PaymentRequired _ -> ()
    | other -> failf "Mistral 2303 HTTP 400: got %s" (Retry.error_message other));
+  (match
+     Retry.classify_error
+       ~retry_after_header:None
+       ~status:400
+       ~body:{|{"object":"error","type":"billing_api_budget_exhausted","message":"API budget exhausted"}|}
+   with
+   | Retry.PaymentRequired _ -> ()
+   | other -> failf "Mistral billing_api_budget_exhausted HTTP 400: got %s" (Retry.error_message other));
+  (match
+     Retry.classify_structured_refusal
+       ~retry_after_header:None
+       ~status:429
+       ~body:{|{"object":"error","type":"billing_api_budget_exhausted","message":"API budget exhausted"}|}
+   with
+   | Some (Retry.Structured_account_quota _) -> ()
+   | Some (Retry.Structured_context_overflow _) | None ->
+     fail "Mistral billing_api_budget_exhausted HTTP 429 must classify as Structured_account_quota");
   (match
      Retry.classify_structured_json
        (parse {|{"error":{"code":2303,"message":"budget exhausted"}}|})

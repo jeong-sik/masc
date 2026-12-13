@@ -702,7 +702,8 @@ let failure_kind_of_cause = function
       | Keeper_internal_error.Host_stopped_turn _
       | Keeper_internal_error.Runtime_connection_closed _
       | Keeper_internal_error.Receipt_persistence_failed _
-      | Keeper_internal_error.Gate_replay_repair_required _ ) ->
+      | Keeper_internal_error.Gate_replay_repair_required _
+      | Keeper_internal_error.Provider_paths_waiting _ ) ->
     Failure_kind.No_answer
   | Core { Keeper_request_failure_core.category = Agent_core.Error.Config_category; _ } ->
     Failure_kind.Configuration_refused

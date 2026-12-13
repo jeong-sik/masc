@@ -278,6 +278,52 @@ let test_a_zero_second_hint_holds_the_rate_limit_until_success () =
        (Runtime_candidate_backpressure.candidate_backpressure ~now:1e12 ~candidate))
 ;;
 
+(* Issue #58306: a raw HTTP 429 carrying a structured account-quota /
+   budget-exhausted envelope (e.g. Mistral billing_api_budget_exhausted)
+   must record account-scoped [Runtime_quota_window] exhaustion rather than
+   candidate-only rate-limit backpressure, so siblings sharing the account
+   also skip the exhausted account immediately. *)
+let test_observe_http_error_promotes_429_budget_exhausted_to_hard_quota () =
+  Runtime_quota_window.reset_for_testing ();
+  Fun.protect ~finally:Runtime_quota_window.reset_for_testing (fun () ->
+    let candidate =
+      Runtime_candidate_backpressure.create_candidate
+        ~binding:(Runtime_candidate_backpressure.Http_binding_unavailable "mistral-fixture")
+    in
+    let quota_scope =
+      Runtime_quota_window.scope_of_credential ~provider_id:"mistral" None
+    in
+    let now = Unix.gettimeofday () in
+    let err =
+      Llm_provider.Http_client.HttpError
+        { code = 429
+        ; body =
+            Llm_provider.Http_client.Received
+              {|{"object":"error","type":"billing_api_budget_exhausted","code":"2303","message":"API budget exhausted"}|}
+        ; retry_after_header = None
+        }
+    in
+    Runtime_candidate_standing.observe_http_error ~now ~candidate ~quota_scope err;
+    Alcotest.(check bool) "account quota window is marked exhausted" true
+      (Runtime_quota_window.is_exhausted ~scope:quota_scope ~now);
+    Alcotest.(check bool) "candidate cell was not downgraded to a soft rate limit" true
+      (Option.is_none
+         (Runtime_candidate_backpressure.candidate_backpressure ~now ~candidate));
+    let dated_err =
+      Llm_provider.Http_client.HttpError
+        { code = 429
+        ; body =
+            Llm_provider.Http_client.Received
+              {|{"object":"error","type":"billing_api_budget_exhausted","code":"2303","message":"API budget exhausted"}|}
+        ; retry_after_header = Some 300.0
+        }
+    in
+    Runtime_candidate_standing.observe_http_error ~now ~candidate ~quota_scope dated_err;
+    Alcotest.(check (option (float 0.01))) "dated 429 account quota records stated reset"
+      (Some (now +. 300.0))
+      (Runtime_quota_window.active_until ~scope:quota_scope ~now))
+;;
+
 let () =
   Alcotest.run "runtime_candidate_backpressure"
     [ ( "candidate backpressure"
@@ -313,6 +359,8 @@ let () =
             test_a_candidate_cell_holds_the_observation_until_success
         ; Alcotest.test_case "a zero-second hint holds until success" `Quick
             test_a_zero_second_hint_holds_the_rate_limit_until_success
+        ; Alcotest.test_case "HTTP 429 budget-exhausted promotes to account hard quota (#58306)" `Quick
+            test_observe_http_error_promotes_429_budget_exhausted_to_hard_quota
         ] )
     ]
 ;;

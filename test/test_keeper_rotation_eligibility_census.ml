@@ -467,6 +467,7 @@ let route_claim = function
           | Keeper_runtime_failure_route.No_progress_thinking_only
           | Keeper_runtime_failure_route.No_progress_truncated )
       } -> No_claim_this_walk_checks
+  | Keeper_runtime_failure_route.Wait_for_stated_release _ -> No_claim_this_walk_checks
   | Keeper_runtime_failure_route.Exhausted_visible_alive _ -> Walk_stops
 
 let route_of error =

@@ -53,7 +53,8 @@ let update_metrics_from_failure (meta : keeper_meta) ~(latency_ms : int)
              | Keeper_turn_driver.Host_stopped_turn _
              | Keeper_turn_driver.Runtime_connection_closed _
              | Keeper_turn_driver.Receipt_persistence_failed _
-             | Keeper_turn_driver.Gate_replay_repair_required _ ) as err) ->
+             | Keeper_turn_driver.Gate_replay_repair_required _
+             | Keeper_turn_driver.Provider_paths_waiting _ ) as err) ->
             Option.value
               ~default:reason
               (Keeper_turn_driver.summary_of_masc_internal_error err)

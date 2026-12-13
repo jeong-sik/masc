@@ -199,6 +199,12 @@ let corpus : (string * Tr.t) list =
            ; stage = KIE.Replay_journal
            ; detail = "journal"
            }) )
+  ; ( "provider_paths_waiting"
+    , masc
+        (KIE.Provider_paths_waiting
+           { runtime_id = "glm.glm-5"
+           ; release_at = 1_700_000_300.0
+           }) )
   ; "internal_error", Tr.Failed (Agent_core.Error.Internal "unenveloped internal failure")
   ; ( "config_error"
     , Tr.Failed (Agent_core.Error.Config (Agent_core.Error.MissingEnvVar { var_name = "X" })) )

@@ -631,6 +631,7 @@ let failure_of_agent_core_error ?(is_person_key = false) error =
           | Route.Server_error_not_transient | Route.Context_window_exceeded )
       }
   | Route.Exhausted_visible_alive _ -> Provider_rejected detail
+  | Route.Wait_for_stated_release _ -> Rate_limited detail
 ;;
 
 let failure_of_codex_turn detail (info : Runtime_codex_app_server.Codex_error_info.t option) =

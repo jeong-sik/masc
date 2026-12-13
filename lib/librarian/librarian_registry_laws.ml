@@ -78,3 +78,27 @@ let recovery_stop unwritable = function
 let recovered_line = function
 | Append_unconfirmed _ -> None
 | Snapshot_pending line -> Some line
+
+module Owner =
+ struct
+  type ('key, 'writer) work =
+  | Start of 'writer
+  | Retire of 'key * 'writer
+
+  type ('key, 'writer) action =
+  | Run of 'writer
+  | Wait of 'key * 'writer
+  | Abort of 'writer
+  | Release of 'key
+
+  (** val route : bool -> ('a1, 'a2) work -> ('a1, 'a2) action **)
+
+  let route closed = function
+  | Start w -> if closed then Abort w else Run w
+  | Retire (k, w) -> if closed then Release k else Wait (k, w)
+
+  (** val eligible : bool -> bool -> (unit -> bool) -> bool **)
+
+  let eligible closed claimed registered =
+    (&&) ((&&) (negb closed) (negb claimed)) (negb (registered ()))
+ end

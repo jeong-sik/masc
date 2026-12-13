@@ -466,6 +466,65 @@ let test_off_and_on_again () =
     | _ -> fail "missing the re-registered writer")
 ;;
 
+let test_pulse_from_another_domain () =
+  Eio_main.run @@ fun env ->
+  Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 10. @@ fun () ->
+  Eio.Switch.run @@ fun sw ->
+  let f = fixture ~sw [ "keeper-a"; "keeper-b" ] in
+  check string "open before retirement" "written as commit 1" (write f "keeper-a" port);
+  f.registered := [ "keeper-b" ];
+  let sender = Eio.Domain_manager.run (Eio.Stdenv.domain_mgr env) (fun () ->
+    Writers.pulse f.writers [ "keeper-b" ];
+    Writers.pulse f.writers [];
+    Domain.self ())
+  in
+  check bool "the pulse crossed domains" true (sender <> Domain.self ());
+  let rec retired () =
+    if List.mem_assoc "keeper-a" (Writers.statuses f.writers)
+    then (Eio.Fiber.yield (); retired ())
+  in
+  retired ();
+  check string "the spawner still owns other writers" "written as commit 1"
+    (write f "keeper-b" port);
+  f.registered := [ "keeper-a"; "keeper-b" ];
+  check string "old writer released the lock" "written as commit 2" (write f "keeper-a" owner)
+;;
+
+let test_retirement_lookup_interrupted () =
+  with_clock_switch (fun ~clock sw ->
+    Eio.Time.with_timeout_exn clock 10. @@ fun () ->
+    let reported, failed = Eio.Promise.create () in
+    let inspect = ref (fun () -> ()) in
+    let f = fixture ~sw ~before_lookup:(fun () -> !inspect ()) [ "keeper-a"; "keeper-b" ] in
+    check string "first commit" "written as commit 1" (write f "keeper-a" port);
+    Writers.compaction_epoch_advanced f.writers "keeper-a" ~epoch_id:8;
+    f.registered := [ "keeper-b" ];
+    inspect := (fun () ->
+      if List.assoc_opt "keeper-a" (Writers.statuses f.writers) = Some Writer.Retired then (
+        inspect := ignore;
+        f.registered := [ "keeper-a"; "keeper-b" ];
+        Eio.Promise.resolve failed ();
+        failwith "registration lookup after lock release"));
+    Writers.pulse f.writers [];
+    Eio.Promise.await reported;
+    check string "the spawner survived the failed lookup" "written as commit 1"
+      (write f "keeper-b" port);
+    check string "the retry recovered the first writer" "written as commit 2"
+      (write f "keeper-a" owner);
+    (match List.assoc_opt "keeper-a" (Writers.held f.writers) with
+     | Some (Writer.Held state) ->
+       check (option int) "lookup failure kept the payload" (Some 8)
+         state.pending_molt.compaction_epoch
+     | _ -> fail "expected a successor");
+    f.registered := [ "keeper-b" ];
+    Writers.pulse f.writers [];
+    let rec gone () =
+      if List.mem_assoc "keeper-a" (Writers.statuses f.writers)
+      then (Eio.Fiber.yield (); gone ())
+    in
+    gone ())
+;;
+
 let test_retire_before_the_files_go () =
   with_switch (fun sw ->
     let f = fixture ~sw [ "keeper-a" ] in
@@ -817,6 +876,9 @@ let () =
       , [ test_case "a Keeper that is not registered has no writer" `Quick
             test_unregistered_keeper_has_no_writer
         ; test_case "off and on again" `Quick test_off_and_on_again
+        ; test_case "retire from another domain" `Quick test_pulse_from_another_domain
+        ; test_case "retirement lookup raises after release" `Quick
+            test_retirement_lookup_interrupted
         ; test_case "a closed workspace does not unregister a Keeper" `Quick
             test_closed_table_is_not_retirement
         ; test_case "closure during reservation also releases a queued waiter" `Quick

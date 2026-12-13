@@ -6,4 +6,6 @@ Unset Extraction Optimize.
 Set Extraction Output Directory ".".
 Extraction Language OCaml.
 Extraction "keeper_cycle_laws.ml"
-  separate decide.
+  separate decide
+  Cadence.served Cadence.settle Cadence.next_cycle Cadence.retry_at_boundary
+  Cadence.stage Cadence.advance.

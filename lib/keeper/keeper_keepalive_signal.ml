@@ -195,16 +195,21 @@ type idle_backoff_stage =
   | Idle_1h
   | Idle_2h
 
-type idle_activity =
-  | Quiet_since_self_wake
-  | Reacted_since_self_wake
+module Heartbeat_laws = Keeper_heartbeat_laws
+module Cadence = Keeper_cycle_laws.Cadence
 
 type adaptive_idle_state =
-  { boundary : periodic_cadence
-  ; boundary_stage : idle_backoff_stage
-  ; first_reaction_at : float option
-  ; since_self_wake : idle_activity
+  (periodic_cadence, float, Heartbeat_laws.idle_backoff_stage, Heartbeat_laws.idle_activity)
+    Cadence.idle
+
+let idle_policy : (Heartbeat_laws.idle_backoff_stage, Heartbeat_laws.idle_activity) Cadence.policy =
+  { initial = Heartbeat_laws.Stage_30m
+  ; quiet = Heartbeat_laws.Act_quiet_since_self_wake
+  ; reacted = Heartbeat_laws.Act_reacted_since_self_wake
+  ; effective = Heartbeat_laws.effective_idle_stage
+  ; next_stage = Heartbeat_laws.next_self_wake_stage
   }
+;;
 
 let stagger_offset_sec ~keeper_name ~tick_interval_sec =
   if not (Float.is_finite tick_interval_sec) || tick_interval_sec <= 0.0
@@ -302,20 +307,8 @@ let adaptive_idle_interval ~base_interval_sec stage =
   | Idle_2h -> base *. 4.0
 ;;
 
-let adaptive_idle_init ~now ~warmup_sec =
-  { boundary = Initial_due (now +. Float.max 0.0 warmup_sec)
-  ; boundary_stage = Idle_30m
-  ; first_reaction_at = None
-  ; since_self_wake = Quiet_since_self_wake
-  }
-;;
-
-module Heartbeat_laws = Keeper_heartbeat_laws
-
-let idle_stage_to_laws = function
-  | Idle_30m -> Heartbeat_laws.Stage_30m
-  | Idle_1h -> Heartbeat_laws.Stage_1h
-  | Idle_2h -> Heartbeat_laws.Stage_2h
+let adaptive_idle_init ~now ~warmup_sec : adaptive_idle_state =
+  Cadence.reset (Initial_due (now +. Float.max 0.0 warmup_sec)) idle_policy.initial idle_policy.quiet
 ;;
 
 let idle_stage_of_laws = function
@@ -324,71 +317,28 @@ let idle_stage_of_laws = function
   | Heartbeat_laws.Stage_2h -> Idle_2h
 ;;
 
-let idle_activity_to_laws = function
-  | Quiet_since_self_wake -> Heartbeat_laws.Act_quiet_since_self_wake
-  | Reacted_since_self_wake -> Heartbeat_laws.Act_reacted_since_self_wake
+let adaptive_idle_stage (state : adaptive_idle_state) =
+  Cadence.stage idle_policy state |> idle_stage_of_laws
 ;;
 
-let idle_activity_of_laws = function
-  | Heartbeat_laws.Act_quiet_since_self_wake -> Quiet_since_self_wake
-  | Heartbeat_laws.Act_reacted_since_self_wake -> Reacted_since_self_wake
+let adaptive_idle_apply ~now action (state : adaptive_idle_state) =
+  Cadence.advance idle_policy now (consume_periodic ~now) action state
 ;;
 
-let () =
-  List.iter
-    (fun s -> assert (idle_stage_to_laws (idle_stage_of_laws s) = s))
-    Heartbeat_laws.all_idle_backoff_stages;
-  List.iter
-    (fun a -> assert (idle_activity_to_laws (idle_activity_of_laws a) = a))
-    Heartbeat_laws.all_idle_activities
+let adaptive_idle_hold_stage ~now state = adaptive_idle_apply ~now Hold_stage state
+let adaptive_idle_after_self_wake ~now state = adaptive_idle_apply ~now Self_wake state
+let adaptive_idle_after_served_boundary ~now state = adaptive_idle_apply ~now Schedule_alone state
+
+let adaptive_idle_after_reaction_at_boundary ~now : adaptive_idle_state =
+  Cadence.reset (consume_periodic ~now) idle_policy.initial idle_policy.reacted
 ;;
 
-let adaptive_idle_stage state =
-  Heartbeat_laws.effective_idle_stage
-    (Option.is_some state.first_reaction_at)
-    (idle_stage_to_laws state.boundary_stage)
-  |> idle_stage_of_laws
-;;
-
-let serve_idle_boundary ~now boundary_stage since_self_wake =
-  { boundary = consume_periodic ~now; boundary_stage; first_reaction_at = None; since_self_wake }
-;;
-
-let adaptive_idle_hold_stage ~now state =
-  serve_idle_boundary ~now (adaptive_idle_stage state) state.since_self_wake
-;;
-
-let adaptive_idle_after_self_wake ~now state =
-  let next_stage =
-    Heartbeat_laws.next_self_wake_stage
-      (idle_activity_to_laws state.since_self_wake)
-      (idle_stage_to_laws (adaptive_idle_stage state))
-    |> idle_stage_of_laws
-  in
-  serve_idle_boundary ~now next_stage Quiet_since_self_wake
-;;
-
-let adaptive_idle_after_served_boundary ~now state =
-  serve_idle_boundary ~now Idle_30m state.since_self_wake
-;;
-
-let adaptive_idle_after_reaction_at_boundary ~now =
-  serve_idle_boundary ~now Idle_30m Reacted_since_self_wake
-;;
-
-let adaptive_idle_pull_in_on_reactive ~now state =
-  let first_reaction_at =
-    match state.first_reaction_at with
-    | Some _ as first -> first
-    | None -> Some now
-  in
-  { state with first_reaction_at; since_self_wake = Reacted_since_self_wake }
-;;
+let adaptive_idle_pull_in_on_reactive ~now state = adaptive_idle_apply ~now Pull_in state
 
 (* Both deadlines are relative to completed work. Re-reading the setting can
    change which one is earlier. Later reactions cannot postpone either one. *)
-let adaptive_idle_due_at ~base_interval_sec state =
-  let interval = adaptive_idle_interval ~base_interval_sec state.boundary_stage in
+let adaptive_idle_due_at ~base_interval_sec (state : adaptive_idle_state) =
+  let interval = adaptive_idle_interval ~base_interval_sec (idle_stage_of_laws state.boundary_stage) in
   let periodic_at = periodic_due_at ~interval state.boundary in
   match state.first_reaction_at with
   | None -> periodic_at

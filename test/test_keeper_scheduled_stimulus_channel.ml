@@ -52,6 +52,10 @@ let reasons_of_verdict = function
 ;;
 
 let decide ?(event_queue_triggers = []) obs =
+  Config_boot_overrides.reset_for_tests ();
+  Config_boot_overrides.declare_file_owned
+    [ Env_config.KeeperReactive.enabled_env; Env_config.KeeperBootstrap.enabled_env ];
+  Fun.protect ~finally:Config_boot_overrides.reset_for_tests @@ fun () ->
   WO.keeper_cycle_decision ~event_queue_triggers ~meta:(make_meta "sched-keeper") obs
 ;;
 

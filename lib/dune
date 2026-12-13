@@ -147,6 +147,7 @@
   keeper_runtime_trust_snapshot_core
   graphql_patchbay_delivery
   graphql_runtime_observables
+  graphql_rocq
   graphql_patchbay)
  (libraries
   masc.sse_queue_inventory
@@ -155,6 +156,7 @@
   ; Query.verificationTlcResults reads the TLC logs through it. It depends only
   ; on extracted leaf libraries, so this edge cannot close a cycle.
   masc.dashboard_tla_specs
+  masc.dashboard_rocq
   mcp_protocol
   mcp_protocol.eio
   fpath

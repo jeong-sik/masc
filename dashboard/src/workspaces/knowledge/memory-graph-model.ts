@@ -549,12 +549,13 @@ export function buildCategoryDistribution(
 
 export function buildKeeperMergeVelocityData(events: readonly KeeperGraphEvent[]): uPlot.AlignedData {
   if (events.length === 0) return [[], [], [], []]
-  const byRev = new Map<number, { ts: number; created: number; merged: number; removed: number }>()
+  // The brush compares raw timestamps. Give simultaneous changes one
+  // coordinate and keep their separate identities in the event list.
+  const byTime = new Map<number, { created: number; merged: number; removed: number }>()
   for (const ev of events) {
     const ts = memoryInstant(ev.recordedAt)
     if (ts === null) continue
-    const cur = byRev.get(ev.revision) ?? { ts, created: 0, merged: 0, removed: 0 }
-    cur.ts = Math.max(cur.ts, ts)
+    const cur = byTime.get(ts) ?? { created: 0, merged: 0, removed: 0 }
     switch (ev.kind) {
       case 'created':
       case 'reobserved':
@@ -572,23 +573,15 @@ export function buildKeeperMergeVelocityData(events: readonly KeeperGraphEvent[]
       case 'relation_unavailable':
         break
     }
-    byRev.set(ev.revision, cur)
+    byTime.set(ts, cur)
   }
-  const rows = [...byRev.entries()].sort((a, b) => a[1].ts - b[1].ts || a[0] - b[0])
-  if (rows.length === 0) return [[], [], [], []]
-  const timestamps: number[] = []
-  const created: number[] = []
-  const merged: number[] = []
-  const removed: number[] = []
-  for (const [, row] of rows) {
-    // Guarantee strictly increasing x timestamps for uPlot
-    const prevTs = timestamps.length > 0 ? timestamps[timestamps.length - 1]! : -Infinity
-    timestamps.push(row.ts <= prevTs ? prevTs + 1 : row.ts)
-    created.push(row.created)
-    merged.push(row.merged)
-    removed.push(row.removed)
-  }
-  return [timestamps, created, merged, removed]
+  const rows = [...byTime.entries()].sort(([a], [b]) => a - b)
+  return [
+    rows.map(([ts]) => ts),
+    rows.map(([, row]) => row.created),
+    rows.map(([, row]) => row.merged),
+    rows.map(([, row]) => row.removed),
+  ]
 }
 
 export function buildKeeperCategoryGraphLayout(input: {

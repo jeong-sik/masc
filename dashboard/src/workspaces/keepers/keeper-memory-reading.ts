@@ -240,7 +240,7 @@ export function KeeperMemoryReading({ keeper, facts, journal, captures, query, c
   const storedFallback = useMemo(() => {
     if (visible.length || facts?.ordinary.state !== 'present' || order === 'changes') return []
     const term = query.trim().toLocaleLowerCase()
-    return facts.ordinary.facts.filter(fact => fact.claim && (order === 'search' ? fact.retrieved_count > 0 : fact.last_seen > 0)
+    return facts.ordinary.facts.filter(fact => fact.claim && (order === 'search' ? fact.retrieved_count > 0 : fact.last_seen !== 0)
       && (!term || [fact.claim, fact.category, fact.memory_id].some(text => text.toLocaleLowerCase().includes(term))))
       .sort((a, b) => (order === 'search' ? b.retrieved_count - a.retrieved_count : memoryDateKey(b.last_seen) - memoryDateKey(a.last_seen))
         || a.memory_id.localeCompare(b.memory_id)).slice(0, PAGE_SIZE)

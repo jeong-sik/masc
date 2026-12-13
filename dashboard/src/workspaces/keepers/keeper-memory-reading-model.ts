@@ -1,4 +1,4 @@
-import { memoryDateKey } from '../knowledge/memory-time'
+import { memoryDateKey, memoryInstant } from '../knowledge/memory-time'
 import type { KeeperGraphEvent } from '../knowledge/memory-graph-model'
 import type { RichOrdinaryMemoryFact } from './keeper-memory-graph-api'
 import type { PromptCaptureIndexEntry } from './prompt-capture-wire'
@@ -77,8 +77,11 @@ export function orderMemoryRows(
   const term = query.trim().toLocaleLowerCase()
   const matching = rows.filter(row => !term || row.claim?.toLocaleLowerCase().includes(term)
     || row.fact?.category.toLocaleLowerCase().includes(term) || row.id.toLowerCase().includes(term))
+  // Captures are newest first. Leave their identities and selection order intact.
+  const latest = (row: MemoryReadingRow) =>
+    row.appearances.find(a => memoryInstant(a.turn.captured_at) !== null)?.turn.captured_at ?? 0
   const recent = (a: MemoryReadingRow, b: MemoryReadingRow) =>
-    memoryDateKey(b.appearances[0]?.turn.captured_at) - memoryDateKey(a.appearances[0]?.turn.captured_at)
+    latest(b) - latest(a)
     || b.searches - a.searches || b.changes.length - a.changes.length || a.id.localeCompare(b.id)
   switch (order) {
     case 'recent': return matching.filter(row => row.appearances.length > 0).sort(recent)

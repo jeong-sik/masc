@@ -1493,7 +1493,7 @@ val view : Keeper_name.t -> (view, [ `Booting | `Stopped of store_stop | `No_wri
 - `Error` 면 요청 builder 는 seed 에서 시작하고 하던 일을 싣지 않는다. 기본값으로 덮어 「읽은 자리가 처음」인 것처럼 굴지 않는다.
 - Keeper 는 cursor 파일, continuity 스냅샷, 안 읽은 것의 장부, Librarian 의 읽은 자리 파일을 읽지 않는다. 그 파일들은 없어진다.
 - `view` 는 `ensure` 를 지난다(§8.6). 등록된 Keeper 를 처음 물으면 쓰는 쪽이 만들어지고 답은 `Booting` 이다. 그래서 켜진 Keeper 에게 「쓰는 쪽이 아직 없다」는 답은 없다.
-- 운영자 Keeper는 턴 기록에 `Opened`를 남긴 뒤 프롬프트를 준비하기 전에 `prepare_view`를 부른다. 그 사이에 저장소가 열릴 수 있다. 이 동작은 `Turn_closed`나 pulse를 보내지 않으며 모델 호출을 앞당기지 않는다. 요청을 구성하는 시점에 `view`를 읽고 현재 이력에 읽은 자리를 대조한다. 그때까지 `Booting`이면 기다리지 않고 §11.2를 따른다. 사람 Keeper와 일회성 검토에는 이 준비 단계를 적용하지 않는다.
+- 운영자 Keeper는 턴 기록에 `Opened`를 남긴 뒤 프롬프트를 준비하기 전에 `prepare_view`를 부른다. 그 사이에 저장소가 열릴 수 있다. 이 동작은 `Turn_closed`나 pulse를 보내지 않는다. 저장소를 열기만 하면 Librarian은 읽기나 정리를 위한 모델 슬롯을 요청하지 않는다. 단, 복구한 스냅샷을 알리는 동작(§8.6)은 그대로여서 새로 분류할 사실이 있으면 별도의 Workspace Curator가 동작할 수 있다. 요청을 구성하는 시점에 `view`를 읽고 현재 이력에 읽은 자리를 대조한다. 그때까지 `Booting`이면 기다리지 않고 §11.2를 따른다. 사람 Keeper와 일회성 검토에는 이 준비 단계를 적용하지 않는다.
 - `No_writer` 는 쓰는 쪽을 갖지 않는 Keeper 다. 등록되지 않은 Keeper 와 사람 Keeper 가 그렇다. 쓰는 쪽은 등록된 Keeper 가운데 턴 기록을 쓰는 Keeper 에게만 있다.
 
 ### 11.2 요청의 시작점

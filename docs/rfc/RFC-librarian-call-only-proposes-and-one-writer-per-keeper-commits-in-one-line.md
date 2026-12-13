@@ -1155,6 +1155,7 @@ boot 는 새 쓰는 쪽이 맨 먼저 하는 일이다. 서버가 checkpoint 꼬
 - 어느 행인지는 맡길 때 읽은 꼬리 줄이 정한다. 멈출 때 적은 이유로 정하지 않는다. 꼬리 줄이 해석되면 첫째 행이다. 해석되지 않거나 줄이 하나도 없으면 둘째 행이다.
 - 둘째 행의 `Started` 는 해석되지 않는 줄 바로 뒤에 덧붙인다. 그 줄은 지우지 않는다.
 - 스냅샷 파일은 쓰지 않는다. 줄 하나만 덧붙인다.
+- 멈출 때 들고 있던 마지막 줄의 끝 위치와 원문 해시가 맡김을 쓴 바로 앞줄과 모두 일치해야 이전 묻기 판정을 이어 쓴다. 같은 스냅샷이라도 다른 줄에 이었거나 처음부터 시작하면 바닥의 크기 사실, 마지막 읽기와 자리 내기 판정, 항목만 읽은 표시를 비운다. 선언, 마지막 질문 번호, 대기 중인 정리 요청은 유지한다.
 - 둘째 행에서는 턴 기록을 처음부터 한 번 더 읽는다. 지나치는 줄은 없다. 값은 반영 기록이 없어졌을 때와 같다(§8.6).
 - 읽은 자리를 모를 때 하는 일은 어디서나 하나다. 처음부터 읽는다. 첫 boot, 이 행, `Restart_reading` 이 같다.
 
@@ -1363,7 +1364,7 @@ Memory 를 바꾼 쓰기 뒤에는 새 질문을 slot 마다 한 번 묻는다. 
 | `Ask_ended` | 늦은 답 |
 | `Declaration_changed` | 저장하고 폭 기억을 비운다 → `Stopped s` |
 | `Resume` | `Booting`. 저장소 시작을 다시 한다. 턴 기록 모듈이 파일을 확인하고, 그다음 boot 다(§8.6) |
-| `Adopt`, s 가 `Log_diverged` 나 `Log_unreadable` 이고, 파일의 sha 가 `observed` 와 같고 codec 으로 해석된다 | §8.7 의 줄을 쓴다. 폭 기억을 비운다 → 다음 묻기 |
+| `Adopt`, s 가 `Log_diverged` 나 `Log_unreadable` 이고, 파일의 sha 가 `observed` 와 같고 codec 으로 해석된다 | §8.7 의 줄을 쓴다. 폭 기억을 비우고 앞줄이 달라졌으면 묻기 판정도 비운다 → 다음 묻기 |
 | `Adopt`, s 가 그 둘인데 파일의 sha 가 다르다 | `Refused Snapshot_mismatch` |
 | `Adopt`, s 가 그 둘이고 sha 는 같은데 파일이 해석되지 않는다 | `Refused Snapshot_unreadable` |
 | `Adopt`, s 가 `Memory_unreadable`, `Store_unwritable`, `Raised _` | `Refused (Store_stopped s)` |

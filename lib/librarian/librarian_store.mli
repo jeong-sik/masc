@@ -63,6 +63,12 @@ val tail : t -> Librarian_log.line
 (** Byte position just after the held journal row. *)
 val log_end : t -> int
 
+(** A receipt for the exact last complete row, with its end offset and
+    raw byte digest. Comparing receipts assumes the same journal path. *)
+type tip
+val tip : t -> tip
+val equal_tip : tip -> tip -> bool
+
 (** Equality of canonical commit records, including cause and effects. *)
 val same_line : Librarian_log.line -> Librarian_log.line -> bool
 
@@ -279,7 +285,9 @@ type adoption_refusal =
       names [observed]. The place reading had reached was in the line that is
       lost, so the turn log is read from its first line again.
 
-    The snapshot file is not written. *)
+    Returns the store and the tip of the readable predecessor used by the
+    confirmed append. [None] means reading started over. The snapshot file
+    is not written. *)
 val adopt
   :  memory_dir:string
   -> turns_dir:string
@@ -287,4 +295,4 @@ val adopt
   -> at:float
   -> by:string
   -> observed:Digest.digest
-  -> (t, adoption_refusal) result
+  -> (t * tip option, adoption_refusal) result

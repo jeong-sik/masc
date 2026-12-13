@@ -96,3 +96,6 @@ Print Assumptions Head.one_item_input.
 Print Assumptions Head.skip_must_clear.
 Print Assumptions LaneChange.repeat_declaration.
 Print Assumptions LaneChange.refresh_witness.
+Print Assumptions Head.retains_exactly.
+Print Assumptions Head.adoption_head.
+Print Assumptions Head.discarded_no_adoption.

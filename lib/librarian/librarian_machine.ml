@@ -70,6 +70,7 @@ type t =
   ; last_ask : int
   ; narrowing : Librarian_width.t
   ; bottom : Librarian_bottom.t
+  ; stopped_at : Store.tip option
   ; last_read : Last.read option
   ; last_room : Last.room option
   ; read_alone : bool
@@ -122,7 +123,13 @@ let secret_redaction_of_place (place : place) =
 ;;
 
 let stop_machine t stop =
-  { t with state = Stopped stop; pending_molt_categories = None }
+  let stopped_at =
+    match t.state with
+    | Idle { store; _ } | Asking { store; _ } | Resting store | Refused_at_bottom store ->
+      Some (Store.tip store)
+    | Stopped _ -> t.stopped_at
+  in
+  { t with state = Stopped stop; stopped_at; pending_molt_categories = None }
 ;;
 
 let distinct_categories_of_facts (facts : Keeper_memory_os_types.fact list) =
@@ -384,6 +391,7 @@ let stopped_with_pending ~lane ~last_ask ~pending_molt stop =
   ; last_ask
   ; narrowing = Librarian_width.empty
   ; bottom = Librarian_bottom.empty
+  ; stopped_at = None
   ; last_read = None
   ; last_room = None
   ; read_alone = false
@@ -414,6 +422,7 @@ let booted_with_pending place ~at ~lane ~last_ask ~pending_molt (opened : (Store
       ; last_ask
       ; narrowing = Librarian_width.empty
       ; bottom = Librarian_bottom.empty
+      ; stopped_at = None
       ; last_read = None
       ; last_room = None
       ; read_alone = false
@@ -1281,12 +1290,24 @@ let adopt { memory_dir; turns_dir; keeper_id } t ~at ~by ~observed =
     t, Not_done (Act_unavailable (Store_stopped stop))
   | Stopped _ ->
     (match Store.adopt ~memory_dir ~turns_dir ~keeper_id ~at ~by ~observed with
-     | Ok store ->
-       next_ask
-         { memory_dir; turns_dir; keeper_id }
-         { t with narrowing = Librarian_width.empty; pending_molt_categories = None }
-         ~at store
-       , Done
+     | Ok (store, predecessor) ->
+       let place = { memory_dir; turns_dir; keeper_id } in
+       (* A different decodable row can also put the cursor back. *)
+       let next =
+         if Librarian_progress_laws.Head.retain Store.equal_tip t.stopped_at predecessor
+         then
+           next_ask place
+             { t with
+               narrowing = Librarian_width.empty
+             ; stopped_at = None
+             ; pending_molt_categories = None
+             }
+             ~at store
+         else
+           booted_with_pending place ~at ~lane:t.lane ~last_ask:t.last_ask
+             ~pending_molt:t.pending_molt (Ok store)
+       in
+       next, Done
      | Error Snapshot_mismatch -> t, Not_done Snapshot_mismatch
      | Error Snapshot_unreadable -> t, Not_done Snapshot_unreadable
      | Error (Not_adopted stop) -> stop_machine t stop, Not_done (Act_unavailable (Store_stopped stop)))

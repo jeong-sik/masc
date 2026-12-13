@@ -182,4 +182,6 @@ module Head :
   | Skipped_large of 'l
 
   val last : 'a1 -> ('a2 -> 'a1) -> 'a2 crossing -> 'a1 option
+
+  val retain : ('a1 -> 'a1 -> bool) -> 'a1 option -> 'a1 option -> bool
  end

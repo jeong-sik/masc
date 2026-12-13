@@ -23,4 +23,5 @@ Extraction "librarian_progress_laws.ml"
   Schedule.schedule
   LaneChange.replaced LaneChange.wide
   Head.last
-  LaneChange.same_lane.
+  LaneChange.same_lane
+  Head.retain.

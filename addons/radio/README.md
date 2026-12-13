@@ -189,8 +189,8 @@ Tuning in stops the guide.
 The player remembers a preferred provider in this browser, including
 **Station audio**. A change applies at the current position and leaves speech
 alone. With browser storage disabled the setting lasts for the page visit.
-If the browser blocks playback, tap **Unmute Audio** below the listening
-controls to retry at the current live position.
+If **Unmute Audio** appears below the listening controls, tap it to retry
+playback.
 
 The web receiver uses the scheduled recording when it can start it, then
 other station-declared sources for that same recording. Add a group to

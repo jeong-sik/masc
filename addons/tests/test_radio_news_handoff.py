@@ -181,6 +181,39 @@ class NewsHandoffTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(playing["title"], "Seoul")
         self.assertEqual(playing["source"]["expires_at"], self.clock() + 592)
 
+    async def test_approval_and_queue_use_the_same_publication_and_deadline_as_the_booth(self):
+        self.cross_post()
+        self.feeds.write_text('{"version":1,"channels":{"main":["seoul"]}}')
+        result = await self.call()
+        self.assertFalse(result.get("isError"), result)
+        expected = result["structuredContent"]["item"]["source"]
+        self.assertEqual(expected["publisher"], "Seoul")
+        self.assertEqual(expected["expires_at"], self.clock() + 600)
+        before = self.store.db.total_changes
+        args = {"action": "list", "status": "approved", "limit": 1}
+        row, = (await self.call(args=args))["structuredContent"]["items"]
+        self.assertEqual(row["source"], expected)
+        self.clock.advance(601)
+        self.assertFalse((await self.call(args=args))["structuredContent"]["items"])
+        row, = (await self.call(args={**args, "status": "expired"}))["structuredContent"]["items"]
+        self.assertEqual(row["source"], expected)
+        self.assertEqual(self.store.db.total_changes, before)
+
+    async def test_reopening_a_known_cross_post_restores_only_its_original_deadline(self):
+        self.cross_post()
+        self.store.withdraw_feeds({"main": ("seoul",)}, self.clock())
+        self.clock.advance(599)
+        self.assertFalse((await self.call())["isError"])
+        self.assertEqual((await self.news())["editor_pick"]["recommend_until"], self.clock() + 301)
+        read = await self.call("host-a", args={
+            "action": "resolve", "item_id": self.item, "air_now": True, "consent": True,
+            "spoken_text": "The city published a concert announcement.", "verified_source": True,
+        })
+        self.assertFalse(read.get("isError"), read)
+        playing = self.air.public_on_air("main")["playing"]
+        self.assertEqual(playing["title"], "Seoul culture")
+        self.assertEqual(playing["source"]["expires_at"], self.clock() + 301)
+
     async def test_only_the_assigned_desk_or_operator_can_record_a_source_check(self):
         for who in ("host-a", "host-b", "news-cal", "guest-c"):
             self.assertTrue((await self.call(who))["isError"], who)

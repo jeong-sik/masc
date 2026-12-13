@@ -1207,7 +1207,11 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
             "published_at": self.now - 60, "expires_at": self.now + 720,
         }, self.now)
         await self.call("host-a", "radio_play", track_id=self.track["id"])
-        self.voice.on_before_finish = lambda: self.store.withdraw_feeds({"main": ("seoul",)}, self.now)
+        def remove_culture():
+            (self.root / "news-feeds.json").write_text('{"version":1,"channels":{"main":["seoul"]}}')
+            self.store.withdraw_feeds({"main": ("seoul",)}, self.now)
+
+        self.voice.on_before_finish = remove_culture
         reply = await self.call("producer", "radio_newsroom", action="resolve", item_id=item_id,
                                 consent=True, air_now=True, verified_source=True,
                                 delivery="scripted" if scripted else "ad_lib",
@@ -1248,6 +1252,7 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         await self.call("host-a", "radio_play", track_id=self.track["id"])
         await self.call("producer", "radio_newsroom", action="resolve", item_id=item_id, delivery="ad_lib",
                         consent=True, air_now=True, verified_source=True, spoken_text="공연 시간이 바뀌었습니다.")
+        (self.root / "news-feeds.json").write_text('{"version":1,"channels":{"main":["seoul"]}}')
         self.store.withdraw_feeds({"main": ("seoul",)}, self.now)
         self.now += 181
         await self.air.tick()
@@ -1255,7 +1260,7 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(current["title"], current["source"]["publisher"])
         self.assertEqual(current["title"], "서울시")
 
-    async def _change_feed_before_script_start(self, ttl):
+    async def _change_feed_before_script_start(self, ttl, *, restore=False):
         item_id = self.wire_story(ttl=ttl)
         self.store.accept_lead("main", {
             "source_id": "seoul-culture", "title": "공연 시간 변경", "publisher": "서울시 문화",
@@ -1268,6 +1273,9 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         await self.review(EDITOR, script_id=draft["script_id"], revision=1, decision="approve")
         line, = self.store.queued_segments("main")
         (self.root / "news-feeds.json").write_text('{"version":1,"channels":{"main":["seoul"]}}')
+        if restore:
+            self.store.withdraw_feeds({"main": ("seoul",)}, self.now)
+            (self.root / "news-feeds.json").write_text('{"version":1,"channels":{"main":["seoul","seoul-culture"]}}')
         self.now += 181
         await self.air.tick()
         return self.store.get_segment(line["id"])
@@ -1282,6 +1290,12 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         line = await self._change_feed_before_script_start(182)
         self.assertIsNone(line["started_at"])
         self.assertIsNone(self.store.bulletin_source(line["id"]))
+
+    async def test_restored_culture_credit_applies_before_the_short_feed_deadline(self):
+        line = await self._change_feed_before_script_start(182, restore=True)
+        self.assertEqual(line["started_at"], self.now)
+        self.assertEqual(line["title"], "서울시 문화")
+        self.assertEqual(self.store.bulletin_source(line["id"])["publisher"], "서울시 문화")
 
     async def test_a_reviewed_bulletin_reserves_its_reader_while_private(self):
         self.enable_newsroom()

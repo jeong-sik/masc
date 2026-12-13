@@ -695,6 +695,7 @@ class RadioWorker:
         show, slot_start, slot_end = ch.current_show(now, tz)
         active_host, shift_row, _, _ = self.air.effective_host(ch, now, tz)
         cur = self.air.current_air(ch, now)
+        feeds = active_sources(self.config.data_dir)
         calendar = self.air.breaks.status(ch.id, now, tz) if self.air.breaks else {
             "ready": False, "update_error": self.air.breaks_error,
         }
@@ -892,13 +893,13 @@ class RadioWorker:
                 "panel_recap": self.store.panel_recap(ch.id, slot_start, slot_end),
                 "pending_panel_callout": pending_callout,
                 "standby_offers": self.air.standby_offers(now, channel=ch.id, limit=5),
-                "pending_newsroom_count": self.store.pending_newsroom_count(ch.id, now=now),
+                "pending_newsroom_count": self.store.pending_newsroom_count(ch.id, now=now, sources=feeds),
                 "news": {
                     **({"editor": st.news_editor, "editor_wired": bool(desk_binding(self.air, st.news_editor))}
                        if actor is None or st.is_newsroom(actor) else {}),
                     "config_error": self.air.news_config_error,
                     "refresh": self.air.news_updates.get(ch.id),
-                    "leads": self.store.unreported_leads(ch.id, now, selected=active_sources(self.config.data_dir, ch.id))
+                    "leads": self.store.unreported_leads(ch.id, now, selected=feeds.get(ch.id, ()))
                     if actor is None or actor == active_host or st.is_newsroom(actor) else [],
                     "editor_pick": self._editor_pick(actor, ch.id, st.news_editor, now)
                     if actor is None or actor == active_host or st.is_newsroom(actor) else None,
@@ -1297,6 +1298,7 @@ class RadioWorker:
         if not source["published_at"] <= start < end <= source["expires_at"] or end <= now:
             raise Refusal("invalid_window", "Choose a live or upcoming window inside the publication period")
         self.store.record_editor_pick(item, actor, now, start, end)
+        return item
 
     def _calendar_materials(self, actor: str | None, args: dict) -> dict:
         fields(args, ("action", "channel", "month"), ("offset", "limit", "edition"))
@@ -1378,6 +1380,7 @@ class RadioWorker:
             status_filter = None if status_raw == "all" else NewsroomStatus(status_raw)
             items = self.store.list_newsroom_items(
                 channel=ch_id, status=status_filter, kind=kind, limit=lim, now=now,
+                sources=active_sources(self.config.data_dir),
             )
             return {"count": len(items), "items": items}
 
@@ -1512,7 +1515,9 @@ class RadioWorker:
                 if updated is None:
                     raise Refusal("invalid_state", "Newsroom item was already aired or dismissed")
                 if recommend:
-                    self._recommend(actor, item_id, args)
+                    updated = self._recommend(actor, item_id, args)
+                elif new_status == NewsroomStatus.APPROVED and updated.get("source"):
+                    updated = self._readable_lead(actor, item_id, ch.id)
                 if new_status == NewsroomStatus.DISMISSED:
                     self.air.scripts.dismiss_newsroom(item_id, now)
             mark_effect()

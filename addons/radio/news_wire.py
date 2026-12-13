@@ -57,27 +57,25 @@ def load_sources(home: Path | None) -> dict[str, tuple[str, ...]]:
     return sources
 
 
-def active_sources(home: Path | None, channel: str) -> tuple[str, ...]:
+def active_sources(home: Path | None) -> dict[str, tuple[str, ...]]:
     try:
-        return load_sources(home).get(channel, ())
+        return load_sources(home)
     except (OSError, ValueError, TypeError):
-        return ()
+        return {}
 
 
 def selected_article(air, item: dict | None, now: float, *, commit=False) -> dict | None:
     """Project the remaining cross-post between syncs. Commit only inside a playout transaction."""
     if not item or not (source := item.get("source")):
         return item
-    selected = active_sources(air.config.data_dir, item["channel"])
-    if source["source_id"] in selected and now < source["expires_at"]:
-        return item
-    alt = air.store.alternative_feed(item["id"], selected, now, commit=commit)
-    return {**item, "source": {**source, **alt}} if alt else None
+    selected = active_sources(air.config.data_dir).get(item["channel"], ())
+    current = air.store.selected_feed(item["id"], source, selected, commit_at=now if commit else None)
+    return {**item, "source": current} if current and now < current["expires_at"] else None
 
 
 def retire_news(air, now: float):
     # Consult the local selection only for wires reaching the stored deadline.
-    air.store.retire_news(now, sources_for=lambda channel: active_sources(air.config.data_dir, channel))
+    air.store.retire_news(now, sources_for=lambda channel: active_sources(air.config.data_dir).get(channel, ()))
 
 
 def parse_feed(key: str, raw: bytes, now: float) -> list[dict]:

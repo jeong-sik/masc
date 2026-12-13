@@ -1281,6 +1281,24 @@ class RadioStore:
         ).fetchone()
         return row is not None and (row["status"] != SegmentStatus.FINISHED or row["started_at"] is None)
 
+    def station_measurements(self) -> dict[str, float]:
+        try:
+            data = json.loads(self.get_meta("station_durations_v1") or "{}")
+        except (ValueError, RecursionError):
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    def save_station_measurements(self, lengths: dict[str, float]):
+        self.set_meta("station_durations_v1", json.dumps(lengths, allow_nan=False, sort_keys=True))
+
+    def recent_station_starts(self, channel: str, *, music: bool) -> list[str]:
+        rows = self.db.execute(
+            """SELECT s.audio_file FROM station_plays p JOIN segments s ON s.id=p.segment_id
+                WHERE p.channel=? AND (p.category='original')=? AND s.started_at IS NOT NULL
+                ORDER BY s.started_at DESC, s.rowid DESC LIMIT 8""", (channel, music),
+        ).fetchall()
+        return [row["audio_file"] for row in reversed(rows)]
+
     def last_station_slot(self, channel: str) -> float | None:
         return self.db.execute(
             "SELECT max(slot) FROM station_plays WHERE channel=?", (channel,),

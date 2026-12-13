@@ -1367,7 +1367,7 @@ let all =
       ~category:Board
       "Seconds between board persistence flushes"
   ; shipped_setting
-      ~range:(int_range ~min:1 ())
+      ~range:(int_range ~min:Env_config_runtime.Board.flusher_inbox_min_capacity ())
       ~effective:
         (Reader
            (fun () -> display_int (Env_config_runtime.Board.flusher_inbox_capacity_live ())))

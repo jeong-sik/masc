@@ -331,6 +331,8 @@ module Board = struct
       ~default:(Shipped_runtime_toml.float flush_interval_toml_key)
       flush_interval_env
 
+  let flusher_inbox_min_capacity = 2
+
   (** Capacity of the board flusher inbox (scheduled sweep/flush messages
       enqueued by the sweeper). Single source of truth shared by the
       persistence layer, its [.mli] doc, and the stream creation site.
@@ -338,7 +340,7 @@ module Board = struct
       @category Concurrency
       @ops_class operator *)
   let flusher_inbox_capacity_live () =
-    Env_setting.Int_knob.get Board_flusher_inbox_capacity
+    max flusher_inbox_min_capacity (Env_setting.Int_knob.get Board_flusher_inbox_capacity)
 
   let flusher_inbox_capacity = flusher_inbox_capacity_live ()
 end

@@ -322,6 +322,28 @@ let with_env name value f =
       | None -> unsetenv name)
     f
 
+let test_board_flusher_inbox_capacity () =
+  let key = "MASC_BOARD_FLUSHER_INBOX_CAPACITY" in
+  let capacity = Env_config.Board.flusher_inbox_capacity_live in
+  with_env key None @@ fun () ->
+  with_clean_boot_overrides @@ fun () ->
+  with_base_path @@ fun base_path ->
+  let load slots =
+    write_toml base_path (Printf.sprintf "[board]\nflusher_inbox_capacity = %d\n" slots);
+    Keeper_runtime_config.load_and_apply ~base_path
+  in
+  (match load 1 with
+   | Error { kind = Keeper_runtime_config.Validate; _ } -> ()
+   | Error error -> fail (Keeper_runtime_config.load_failure_to_string error)
+   | Ok _ -> fail "one slot cannot hold a sweep and a flush together");
+  (match load 2 with
+   | Error error -> fail (Keeper_runtime_config.load_failure_to_string error)
+   | Ok _ -> check int "one complete batch fits" 2 (capacity ()));
+  with_env key (Some "1") (fun () ->
+    check int "a legacy override still fits a full batch" 2 (capacity ()));
+  with_env key (Some "3") (fun () ->
+    check int "a larger override takes precedence" 3 (capacity ()))
+
 (* ---- web search provider addresses (#56516) ---- *)
 
 (* Every provider but SearXNG answers on a vendor's API whose address
@@ -1582,6 +1604,8 @@ let () =
         ; test_case "zero-retention TOML reaches legacy JSONL rotation" `Quick
             test_zero_retention_toml_reaches_legacy_jsonl_rotation
         ; test_case "missing file returns 0 overrides" `Quick test_missing_file_returns_zero
+        ; test_case "board inbox fits a sweep and a flush together" `Quick
+            test_board_flusher_inbox_capacity
         ; test_case "applies sleep/batch overrides" `Quick test_applies_sleep_and_batch_overrides
         ; test_case "applies turn execution overrides" `Quick test_applies_turn_execution_overrides
         ; test_case "applies the whole wire_capture table" `Quick

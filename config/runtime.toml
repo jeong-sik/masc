@@ -417,9 +417,8 @@ audio_test_tone_timeout_sec = 2.0
 # this long after the last flush asks the flusher to write the changed posts
 # and comments. Read on each board call.
 flush_interval_sec = 30.0
-# Capacity of the board flusher inbox that queues scheduled sweep and flush
-# work, at least 1. MASC_BOARD_FLUSHER_INBOX_CAPACITY in the environment comes
-# first.
+# Allow at least 2 slots so a sweep and a flush can queue together.
+# MASC_BOARD_FLUSHER_INBOX_CAPACITY takes precedence and is floored at 2.
 flusher_inbox_capacity = 1000
 
 # OpenTelemetry export. No collector ships with masc, so export starts off.

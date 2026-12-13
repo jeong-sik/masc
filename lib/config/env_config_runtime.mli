@@ -183,9 +183,13 @@ module Board : sig
   (** [board.flush_interval_sec]: seconds between board persistence
       flushes. *)
 
+  val flusher_inbox_min_capacity : int
+  (** A sweep and a flush can become due together and must fit as one batch. *)
+
   val flusher_inbox_capacity_live : unit -> int
   (** [board.flusher_inbox_capacity]: re-readable capacity of the board flusher
-      inbox so boot-time [runtime.toml] overrides reach new stores. *)
+      inbox so boot-time [runtime.toml] overrides reach new stores. Smaller
+      environment overrides are raised to [flusher_inbox_min_capacity]. *)
 
   val flusher_inbox_capacity : int
 end

@@ -908,6 +908,42 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
                 await self.air._enqueue_spot(channel)
             self.assertIsNone(self.store.next_queued(channel))
 
+    async def test_stage_started_after_render_displaces_the_queued_notice(self):
+        self.install_notice()
+        self.air.dialogue_chime = DialogueChime(b"station-id", 3.0)
+        turn = await self.ask_without_track()
+        await self.finish_current()
+        await self.finish_current()
+        render = await self.voice.synthesize("station", "Stay tuned.")
+        with patch.object(self.voice, "synthesize_spot", return_value=render):
+            await self.air._enqueue_spot("main")
+        queued = self.store.next_queued("main")
+        self.air.stage_active_fn = lambda channel, now: channel == "main"
+        await self.air.tick()
+        self.assertIsNone(self.store.current_segment("main"))
+        self.assertEqual(self.store.get_segment(queued["id"])["status"], SegmentStatus.CANCELLED)
+        self.assertIsNone(self.store.get_segment(queued["id"])["started_at"])
+        self.air.stage_active_fn = None
+        answer = await self.answer_panel(turn)
+        self.assertEqual(self.store.current_segment("main")["id"], answer["id"])
+
+    async def test_cancelled_notice_does_not_force_a_song_on_a_continuous_channel(self):
+        self.install_notice()
+        self.cfg_path.write_text(MULTI_CHANNEL_TOML.split("[[channels.shows]]", 1)[0])
+        render = await self.voice.synthesize("station", "Stay tuned.")
+        with patch.object(self.voice, "synthesize_spot", return_value=render):
+            await self.air._enqueue_spot("main")
+            self.air.stage_active_fn = lambda channel, now: True
+            await self.air.tick()
+            self.assertIsNone(self.store.current_segment("main"))
+            self.air.stage_active_fn = None
+            await self.air.tick()
+            self.now += self.config.station.idle_spot_delay_seconds
+            await self.air.tick()
+            await asyncio.gather(*self.air._spot_tasks.values())
+            await self.air.tick()
+            self.assertEqual(self.store.current_segment("main")["kind"], SegmentKind.SPOT)
+
     async def test_queued_notice_cannot_start_in_a_later_slot(self):
         self.install_notice()
         self.now = _kst_ts(17, 59) + 50

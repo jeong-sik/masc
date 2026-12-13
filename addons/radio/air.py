@@ -729,13 +729,17 @@ class AirEngine:
                 local_action = ("stop", None)
             cur = None
 
+        tz = st.tz()
+        show, slot_start, slot_end = ch.current_show(now, tz)
+        stage_active = self.stage_active_fn is not None and self.stage_active_fn(ch.id, now)
         if cur is None and self.store.mode() == PlaybackMode.LIVE:
             nxt = self.store.next_queued(ch.id)
-            # A rendered notice can outlive its slot between admission and
-            # the next clock tick. Leave the rest of the queue in place.
-            while nxt and nxt["kind"] == SegmentKind.SPOT and ch.shows:
-                show, start, end = ch.current_show(now, st.tz())
-                if show and start <= nxt["created_at"] and now + nxt["duration"] <= end:
+            # A live cue or a slot boundary can supersede an idle notice
+            # between admission and playout. Keep presenter cues in order.
+            while nxt and nxt["kind"] == SegmentKind.SPOT:
+                fits = not ch.shows or (show and slot_start <= nxt["created_at"]
+                                         and now + nxt["duration"] <= slot_end)
+                if not stage_active and fits:
                     break
                 self.store.finish_segment(nxt["id"], SegmentStatus.CANCELLED, now)
                 nxt = self.store.next_queued(ch.id)
@@ -750,9 +754,7 @@ class AirEngine:
                         local_action = ("play", started)
                     cur = started
 
-        tz = st.tz()
         self.store.complete_expired_shifts(ch.id, now)
-        show, slot_start, slot_end = ch.current_show(now, tz)
         active_host, shift_row, _, _ = self.effective_host(ch, now, tz)
         shift_remaining_sec = max(0, int(slot_end - now))
         shift_remaining_min = max(1, (shift_remaining_sec + 59) // 60) if shift_remaining_sec > 0 else 0
@@ -880,7 +882,7 @@ class AirEngine:
             if up_seg.get("track"):
                 self._schedule_fallback_bg(ch.id, up_seg["track"])
 
-        if self.stage_active_fn is not None and self.stage_active_fn(ch.id, now):
+        if stage_active:
             # Also cover cues restored from the station database after restart.
             self._reset_host_wait(ch.id)
             if self.store.open_standby_offers(channel=ch.id, limit=1):

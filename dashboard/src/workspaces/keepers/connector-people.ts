@@ -6,7 +6,7 @@ import './connector-people.css'
 
 // Keep external profiles opt-in. A replaced result or URL never inherits
 // consent to contact another host. Embedded raster bytes are already local.
-function Portrait({ avatar, name }: Pick<ConnectorPerson, 'name' | 'avatar'>) {
+export function ConnectorPortrait({ avatar, name }: Pick<ConnectorPerson, 'name' | 'avatar'>) {
   const [requested, setRequested] = useState(false)
   const [failed, setFailed] = useState(false)
   const parts = name.replace(/^@/, '').split(/\s+/u)
@@ -25,7 +25,7 @@ function Portrait({ avatar, name }: Pick<ConnectorPerson, 'name' | 'avatar'>) {
 export function ConnectorByline({ person, label = true }: { readonly person: ConnectorPerson; readonly label?: boolean }) {
   return html`<span className="cr-person" title=${columnNames[person.field]}>
     ${label && html`<small>${columnNames[person.field]}</small>`}
-    <${Portrait} key=${person.avatar ?? person.name} name=${person.name} avatar=${person.avatar} />
+    <${ConnectorPortrait} key=${person.avatar ?? person.name} name=${person.name} avatar=${person.avatar} />
     ${person.href ? html`<a href=${person.href} target="_blank" rel="noopener noreferrer">
       <bdi>${person.name}</bdi><${ExternalLink} size=${11} aria-hidden="true" /></a>` : html`<bdi>${person.name}</bdi>`}
   </span>`

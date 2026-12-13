@@ -1,4 +1,3 @@
-import { isSecretJsonKey, isSecretJsonValue } from '../../components/primitives/structured-payload'
 import { asRecord, asString } from '../../lib/json-coerce'
 import { parseUrl } from '../../lib/parse-url'
 import { inlineRaster } from './connector-media'
@@ -17,18 +16,8 @@ export const atlassianTemplates = [
   ...operations('atlassian', ['fetch'], 'Rovo 조회', single(reference)),
 ]
 
-function safeLink(raw: unknown, ...hosts: string[]) {
-  const url = serviceLink(raw, ...hosts)
-  if (!url || isSecretJsonValue(url)) return null
-  const parsed = new URL(url)
-  for (const [key, value] of parsed.searchParams) {
-    if (isSecretJsonKey(key) || isSecretJsonValue(value)) return null
-  }
-  return url
-}
-
 export function atlassianLink(raw: unknown) {
-  return safeLink(raw, '.atlassian.net', 'www.atlassian.com')
+  return serviceLink(raw, '.atlassian.net', 'www.atlassian.com')
 }
 
 // Use a site only when the recorded call names a literal tenant host or URL.
@@ -42,7 +31,7 @@ function siteOrigin(input: Row | null) {
   const id = asString(input?.cloudId)
   if (!id) return
   const raw = /^[a-z0-9-]+\.atlassian\.net$/i.test(id) ? 'https://' + id : id
-  const href = safeLink(raw, '.atlassian.net')
+  const href = serviceLink(raw, '.atlassian.net')
   if (!href) return
   const site = new URL(href)
   if (!site.search && !site.hash && ['/', '/wiki', '/wiki/'].includes(site.pathname)) return site.origin
@@ -107,7 +96,7 @@ function image(value: unknown, base: string | null) {
   if (!source) return
   if (source.startsWith('data:')) return inlineRaster(source)
   if (!base) return
-  return safeLink(source, 'avatar-management--avatars.us-west-2.prod.public.atl-paas.net')
+  return serviceLink(source, 'avatar-management--avatars.us-west-2.prod.public.atl-paas.net')
     ?? pageLink([source], [base]) ?? undefined
 }
 

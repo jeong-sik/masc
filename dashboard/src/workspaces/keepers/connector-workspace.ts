@@ -1,4 +1,5 @@
 import { asRecord, asString } from '../../lib/json-coerce'
+import { resultImage } from './connector-media'
 import {
   collection, date, hasError, list, meta, nonnegativeInt, operations, serviceLink, single,
   type ConnectorItem, type Registration, type Row, type Template,
@@ -15,12 +16,29 @@ function sentAt(value: unknown): string | undefined {
 
 function slackMessage(row: Row, envelope: Row | null): ConnectorItem | null {
   const text = asString(row.text)
-  const author = asString(row.username) ?? asString(asRecord(row.user_profile)?.display_name) ?? asString(row.user)
+  const profile = asRecord(row.user_profile)
+  const author = asString(profile?.display_name) ?? asString(profile?.real_name) ?? asString(row.username) ?? asString(row.user)
+  const avatar = resultImage(profile?.image_72 ?? profile?.image_48, 'avatars.slack-edge.com')
+  const files = Array.isArray(row.files) ? row.files.flatMap(raw => {
+    const file = asRecord(raw)
+    const name = asString(file?.title) ?? asString(file?.name)
+    if (!name || !file || hasError(file)) return []
+    const href = serviceLink(file.permalink, '.slack.com') ?? undefined
+    const thumbnail = resultImage(file.thumb_360 ?? file.thumb_160, 'files.slack.com')
+    return [{ name, href, thumbnail }]
+  }) : []
+  const reactions = Array.isArray(row.reactions) ? row.reactions.flatMap(raw => {
+    const reaction = asRecord(raw)
+    const name = asString(reaction?.name)
+    const count = nonnegativeInt(reaction?.count)
+    return name && count !== undefined ? [{ name, count: Number(count) }] : []
+  }) : []
   const room = row.channel ?? envelope?.channel
   const channel = asString(asRecord(room)?.name) ?? asString(room)
-  if (!text || !(author || channel || asString(row.ts))) return null
+  if ((!text && !files.length) || !(author || channel || asString(row.ts))) return null
   return {
     kind: 'message', title: author ?? '메시지', href: serviceLink(row.permalink, '.slack.com'),
+    people: author ? [{ field: 'sender', name: author, avatar }] : [], files, reactions,
     metadata: meta({ channel: channel && '#' + channel.replace(/^#/, ''), updated: date(row.timestamp), replies: nonnegativeInt(row.reply_count) }),
     excerpt: text, timestamp: sentAt(row.ts),
   }
@@ -89,6 +107,7 @@ function notionPage(row: Row): ConnectorItem | null {
   if (!title || !(asString(row.id) || href)) return null
   return {
     kind: 'page', title, href,
+    titleEmoji: asRecord(row.icon)?.type === 'emoji' ? asString(asRecord(row.icon)?.emoji) : undefined,
     metadata: meta({ type: row.object ?? row.type, updated: date(row.last_edited_time ?? row.timestamp) }),
     excerpt: asString(row.highlight) ?? asString(row.text), bodyText: asString(row.text),
     textLabel: asString(row.text) ? '문서 내용' : '검색 발췌',
@@ -124,6 +143,11 @@ function email(service: 'gmail' | 'resend' | 'microsoft') {
         : serviceLink(row.url, 'resend.com')
     return {
       kind: 'mail', title: subject ?? '제목 없음', href, excerpt, bodyText: plain,
+      files: Array.isArray(row.attachments) ? row.attachments.flatMap(raw => {
+        const file = asRecord(raw)
+        const name = asString(file?.filename) ?? asString(file?.name)
+        return name && !hasError(file) ? [{ name }] : []
+      }) : [],
       textLabel: plain ? '메일 본문' : '메일 미리보기',
       metadata: meta({
         sender, recipient: recipients(row.toRecipients ?? row.to) || messageHeader(row, 'to'),

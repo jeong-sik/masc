@@ -591,7 +591,7 @@ function TimelineView({ target, sources, rows, renderResult, notice, busy, incom
               ? settingsConnectorsPath({ connector: receipt.service, keeper: receipt.keeper }) : null
           const state = row.flow === 'tool'
             ? switches.get(row.entry.keeper)?.find(c => c.providerId === connection.providerId)?.state : null
-          const status = receipt ? receiptStatus[receipt.state] : row.flow === 'patch' ? row.status : outcomes[outcome]
+          const status = receipt ? receiptStatus[receipt.state] : row.flow === 'patch' ? row.status : '호출 ' + outcomes[outcome]
           const day = instant ? dateLabel.format(instant) : '시각 미기록'
           const operation = row.flow === 'patch' && row.deliveryId !== null
             ? row.operation + ' #' + row.deliveryId : row.operation

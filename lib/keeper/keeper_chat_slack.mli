@@ -35,6 +35,9 @@ type error =
 
 val pp_error : Format.formatter -> error -> unit
 
+val error_of_rest_error : Slack_rest_client.error -> error
+(** Map a {!Slack_rest_client.error} into {!error}. *)
+
 val effect_disposition : error -> Tool_result.failure_effect_disposition
 (** [effect_disposition error] states what the Slack transport proves about
     the requested send. Slack answers every Web API call with HTTP 200 and
@@ -101,6 +104,7 @@ val adapter_loop :
   ?initial_session_title:string ->
   keeper_name:string ->
   events:Keeper_chat_events.t ->
+  ?base_path:string ->
   ?base_url:string ->
   ?on_visible_reply:((unit, error) result -> unit) ->
   ?on_send_result:((unit, error) result -> unit) ->
@@ -248,6 +252,13 @@ module For_testing : sig
     ?set_activity_status:(status:session_status -> (unit, error) result) ->
     ?session_closed:(unit -> bool) ->
     ?now:(unit -> float) ->
+    ?base_path:string ->
+    ?upload_file:
+      (filename:string ->
+       title:string option ->
+       content_type:string ->
+       bytes:string ->
+       (string, error) result) ->
     ?base_url:string ->
     ?on_visible_reply:((unit, error) result -> unit) ->
     ?on_send_result:((unit, error) result -> unit) ->

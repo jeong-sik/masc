@@ -642,6 +642,7 @@ let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
            ; content = "reply in slack thread"
            ; blocks = []
            ; mention_user_ids = []
+           ; files = SP.Slack_text_only
            }
        in
        let slack_result =
@@ -1850,6 +1851,171 @@ let test_approved_discord_input_carries_files () =
   | Error _ -> ()
   | Ok _ -> fail "an approved input with a malformed id decoded"
 
+let test_slack_files_args_and_replay () =
+  let id c = "att_" ^ String.make 64 c in
+  let decode ?(surface = "slack") fields =
+    SP.slack_files_of_args ~surface (`Assoc fields)
+  in
+  let ids values = ("attachment_ids", `List (List.map (fun v -> `String v) values)) in
+  check bool "absent decodes to text only" true
+    (decode [] = Ok SP.Slack_text_only);
+  check bool "ids keep their order on Slack" true
+    (decode [ ids [ id 'b'; id 'a' ] ]
+     = Ok (SP.Slack_files (id 'b', [ id 'a' ])));
+  let refused label = function
+    | Error (_ : string) -> ()
+    | Ok _ -> fail (label ^ " was accepted")
+  in
+  refused "as_voice_message on Slack"
+    (decode [ ids [ id 'a' ]; ("as_voice_message", `Bool true) ]);
+  refused "as_voice_message false on Slack"
+    (decode [ ("as_voice_message", `Bool false) ]);
+  refused "files on dashboard" (decode ~surface:"dashboard" [ ids [ id 'a' ] ]);
+  refused "empty array" (decode [ ("attachment_ids", `List []) ]);
+  refused "repeated id" (decode [ ids [ id 'a'; id 'a' ] ]);
+  refused "malformed id" (decode [ ids [ "att_xyz" ] ]);
+  let distinct n =
+    ids (List.init n (fun i -> "att_" ^ Printf.sprintf "%064x" i))
+  in
+  check bool "ten files fit one Slack batch" true
+    (match decode [ distinct 10 ] with
+     | Ok (SP.Slack_files (_, rest)) -> List.length rest = 9
+     | Ok SP.Slack_text_only | Error _ -> false);
+  refused "eleventh Slack file" (decode [ distinct 11 ]);
+  let slack_input files =
+    Masc.Keeper_connector_post_replay.connector_post_gate_input
+      ~connector:"slack" ~channel_id:"C-FILES" ~content:"차트 공유해요"
+      ~mention_user_ids:[ "U123ABC" ] ~thread_ts:"1700000000.000100"
+      ~blocks:[] ~slack_files:files ()
+  in
+  (match
+     Masc.Keeper_connector_post_replay.connector_post_replay_of_gate_input
+       (slack_input (SP.Slack_files (id 'b', [ id 'a' ])))
+   with
+   | Ok (Masc.Keeper_connector_post_replay.Replay_slack_post { files; _ } as replay) ->
+     check bool "approved Slack files keep order" true
+       (files = SP.Slack_files (id 'b', [ id 'a' ]));
+     check (option string) "call summary names file count"
+       (Some "slack C-FILES: 차트 공유해요 (+2 files)")
+       (Masc.Keeper_connector_post_replay.connector_post_call_summary replay)
+   | Ok _ -> fail "Slack post decoded as another connector"
+   | Error detail -> fail detail);
+  (match slack_input SP.Slack_text_only with
+   | `Assoc fields ->
+     check bool "text-only Slack gate input omits attachment_ids" false
+       (List.mem_assoc "attachment_ids" fields)
+   | _ -> fail "approved input is not an object");
+  let base_path = Filename.temp_dir "surface-post-slack-files-" "" in
+  Masc_test_deps.with_process_env Env_config_core.base_path_env_key (Some base_path)
+  @@ fun () ->
+  Masc_test_deps.with_process_env "MASC_SLACK_BINDING_STORE_PATH" None
+  @@ fun () ->
+  Masc_test_deps.with_process_env "MASC_SLACK_BINDING_AUDIT_PATH" None
+  @@ fun () ->
+  Eio_main.run @@ fun env ->
+  Fun.protect
+    ~finally:(fun () -> Fs_compat.remove_tree base_path)
+    (fun () ->
+       if not (Fs_compat.has_fs ()) then Fs_compat.set_fs (Eio.Stdenv.fs env);
+       let config = Masc.Workspace.default_config base_path in
+       ignore (Masc.Workspace.init config ~agent_name:(Some "slack-files-test"));
+       let meta =
+         match Masc_test_deps.meta_of_json_fixture (`Assoc [ "name", `String "alice" ]) with
+         | Ok m -> m
+         | Error detail -> fail detail
+       in
+       let store = Attachment_store.create ~base_path in
+       let png_id =
+         match
+           Attachment_store.put ~declared_mime:"image/png" ~filename:"chart.png"
+             ~origin:Attachment_store.Model_generated ~created_by:"alice"
+             ~retention:Attachment_store.Durable store ~bytes:tiny_png
+         with
+         | Ok (m : Attachment_store.meta) -> m.id
+         | Error err -> fail (Attachment_store.put_error_to_string err)
+       in
+       let blocks_and_files_res =
+         Masc.Keeper_tool_in_process_runtime.handle_surface_post_with_outcome
+           ~config ~meta
+           ~args:
+             (`Assoc
+                [ "surface", `String "slack"
+                ; "content", `String "차트 공유해요"
+                ; "blocks", `List [ `Assoc [ "type", `String "divider" ] ]
+                ; "attachment_ids", `List [ `String png_id ]
+                ])
+           ()
+       in
+       (match
+          blocks_and_files_res.disposition,
+          blocks_and_files_res.failure_effect_disposition
+        with
+        | Tool_result.Failed _, Tool_result.Proven_pre_effect -> ()
+        | (Tool_result.Completed () | Tool_result.Deferred () | Tool_result.Failed _), _ ->
+          fail "combining custom blocks with attachment_ids must fail Proven_pre_effect");
+       (match
+          Channel_gate_slack_state.bind ~channel_id:"C-FILES"
+            ~keeper_name:meta.name ~actor_name:"test"
+        with
+        | Ok (_ : Yojson.Safe.t) -> ()
+        | Error detail -> fail detail);
+       let slack_cont =
+         Keeper_continuation_channel.slack ~team_id:(Some "T1")
+           ~channel_id:"C-FILES" ~thread_ts:(Some "1700000000.000100")
+           ~user_id:"U123ABC"
+         |> Result.get_ok
+       in
+       let replay files =
+         Masc.Keeper_tool_in_process_runtime.Replay_slack_post
+           { input = slack_input files
+           ; channel_id = "C-FILES"
+           ; thread_ts = Some "1700000000.000100"
+           ; content = "차트 공유해요"
+           ; blocks = []
+           ; mention_user_ids = [ "U123ABC" ]
+           ; files
+           }
+       in
+       let observed = ref None in
+       let res =
+         Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
+           ~config ~meta ~continuation_channel:slack_cont
+           ~slack_files_send:
+             (fun ~channel_id ~thread_ts ~initial_comment ~files ->
+                observed :=
+                  Some
+                    ( channel_id
+                    , thread_ts
+                    , initial_comment
+                    , List.map
+                        (fun (f : Slack_rest_client.upload_file_spec) ->
+                           (f.filename, f.content_type))
+                        files );
+                Ok [ "F_UPLOADED_1" ])
+           (replay (SP.Slack_files (png_id, [])))
+       in
+       check bool "Slack file replay succeeded" true
+         (res.disposition = Tool_result.Completed ());
+       check bool "Slack file upload received channel, thread, mention comment, and file"
+         true
+         (!observed
+          = Some
+              ( "C-FILES"
+              , Some "1700000000.000100"
+              , "<@U123ABC>\n차트 공유해요"
+              , [ ("chart.png", "image/png") ] ));
+       let missing_res =
+         Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
+           ~config ~meta ~continuation_channel:slack_cont
+           ~slack_files_send:(fun ~channel_id:_ ~thread_ts:_ ~initial_comment:_ ~files:_ ->
+             fail "missing file must fail before calling Slack")
+           (replay (SP.Slack_files (id 'e', [])))
+       in
+       (match missing_res.disposition, missing_res.failure_effect_disposition with
+        | Tool_result.Failed _, Tool_result.Proven_pre_effect -> ()
+        | (Tool_result.Completed () | Tool_result.Deferred () | Tool_result.Failed _), _ ->
+          fail "missing Slack file must fail Proven_pre_effect"))
+
 let test_blocks_args_decode () =
   check bool "absent decodes to None" true
     (SP.blocks_of_args ~surface:"slack" (`Assoc []) = Ok None);
@@ -2445,6 +2611,8 @@ let () =
             test_approved_discord_input_carries_reply;
           test_case "approved Discord input carries files and voice" `Quick
             test_approved_discord_input_carries_files;
+          test_case "Slack attachment_ids args, gate input, and file upload replay" `Quick
+            test_slack_files_args_and_replay;
           test_case "attachments are held before approval" `Quick
             test_discord_attachments_held_before_approval;
           test_case "files become durable only at the gate" `Quick

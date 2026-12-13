@@ -58,6 +58,7 @@ type connector_post_replay = Keeper_connector_post_replay.connector_post_replay 
       ; content : string
       ; blocks : Yojson.Safe.t list
       ; mention_user_ids : string list
+      ; files : Keeper_surface_post.slack_files
       }
 
 val connector_post_replay_of_gate_input :
@@ -528,6 +529,16 @@ module For_testing : sig
   (** Makes a Discord post's files durable. The post handler calls it last,
       after the binding, target and mention checks, right before the gate. *)
 
+  val slack_files_held :
+    base_path:string -> keeper:string -> Keeper_surface_post.slack_files ->
+    (unit, string) result
+  (** The check a Slack post's files pass before approval: each id is readable
+      by [keeper]. It changes no file. *)
+
+  val slack_files_promoted :
+    base_path:string -> Keeper_surface_post.slack_files -> (unit, string) result
+  (** Makes a Slack post's files durable right before the gate. *)
+
   val replay_connector_post_with_senders :
     config:Workspace.config ->
     meta:keeper_meta ->
@@ -547,6 +558,12 @@ module For_testing : sig
        blocks:Yojson.Safe.t list ->
        mention_user_ids:string list ->
        (unit, Keeper_chat_slack.error) result) ->
+    ?slack_files_send:
+      (channel_id:string ->
+       thread_ts:string option ->
+       initial_comment:string ->
+       files:Slack_rest_client.upload_file_spec list ->
+       (string list, Keeper_chat_slack.error) result) ->
     connector_post_replay ->
     Keeper_tool_execution.t
 

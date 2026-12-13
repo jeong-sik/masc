@@ -21,7 +21,9 @@ let admit_person_caller ~engine_name ~user_id ~channel ~pat =
   |> Result.map (fun stored_scope -> { user_id; stored_scope })
 ;;
 
-type connector_attachment = Discord_image of { attachment_id : string }
+type connector_attachment =
+  | Discord_image of { attachment_id : string }
+  | Slack_image of { attachment_id : string }
 
 type decoded_source =
   { submitted_by : string
@@ -456,10 +458,27 @@ let decode_connector_attachments ~continuation_channel ~external_message_id json
       else loop (id :: seen) (Discord_image { attachment_id = id } :: acc) rest
     in
     loop [] [] values
-  (* The guard above is a runtime check, so Discord with another reply target,
-     original ID or attachment shape falls through to the first alternative.
-     Every other connector is named so a new one must decide here whether it
-     can carry attachments; a wildcard would reject it without a compile error. *)
+  | Keeper_continuation_channel.Slack _, Some original, `List (_ :: _ as values)
+    when String.trim original <> "" ->
+    let rec loop seen acc = function
+    | [] -> Ok (List.rev acc)
+    | value :: rest ->
+      let* fields = strict_fields ~context:"Connector attachment"
+        ~expected:[ "kind"; "attachment_id" ] value in
+      let* kind = string_field ~context:"Connector attachment" fields "kind" in
+      let* id = string_field ~context:"Connector attachment" fields "attachment_id" in
+      if kind <> "slack_image"
+         || Result.is_error (Attachment_store.parse_id id)
+         || List.mem id seen
+      then Error "Connector attachment kind or ID is invalid or duplicated"
+      else loop (id :: seen) (Slack_image { attachment_id = id } :: acc) rest
+    in
+    loop [] [] values
+  (* The guards above are runtime checks, so Discord/Slack with another reply
+     target, original ID, or attachment shape falls through to the alternatives
+     below. Every other connector is named so a new one must decide here
+     whether it can carry attachments; a wildcard would reject it without a
+     compile error. *)
   | ( Keeper_continuation_channel.Discord _
     | Keeper_continuation_channel.Dashboard _
     | Keeper_continuation_channel.Slack _
@@ -468,7 +487,7 @@ let decode_connector_attachments ~continuation_channel ~external_message_id json
     | Keeper_continuation_channel.Gate _
     | Keeper_continuation_channel.Keeper _
     | Keeper_continuation_channel.Unrouted _ ), _, _ ->
-    Error "Connector attachments require a matching Discord original message"
+    Error "Connector attachments require a matching Discord or Slack original message"
 ;;
 
 let source_of_json json =
@@ -615,8 +634,11 @@ let with_connector_attachments ~source attachments =
   | attachments, `Assoc fields ->
     let refs =
       List.map
-        (fun (Discord_image { attachment_id }) ->
-          `Assoc [ "kind", `String "discord_image"; "attachment_id", `String attachment_id ])
+        (function
+          | Discord_image { attachment_id } ->
+            `Assoc [ "kind", `String "discord_image"; "attachment_id", `String attachment_id ]
+          | Slack_image { attachment_id } ->
+            `Assoc [ "kind", `String "slack_image"; "attachment_id", `String attachment_id ])
         attachments
     in
     let encoded =

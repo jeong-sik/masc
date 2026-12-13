@@ -17,7 +17,9 @@ val admit_person_caller
   -> pat:Authz_types.Pat_binding.t
   -> (person_caller, Runtime_account_access.refusal) result
 
-type connector_attachment = Discord_image of { attachment_id : string }
+type connector_attachment =
+  | Discord_image of { attachment_id : string }
+  | Slack_image of { attachment_id : string }
 
 type decoded_source =
   { submitted_by : string
@@ -103,8 +105,8 @@ val input_to_json :
 
 val with_connector_attachments :
   source:Yojson.Safe.t -> connector_attachment list -> (Yojson.Safe.t, string) result
-(** Retain attachment IDs on a Discord source matching its original message.
-    Sources without attachments retain their existing wire version. *)
+(** Retain attachment IDs on a Discord or Slack source matching its original
+    message. Sources without attachments retain their existing wire version. *)
 
 val source_of_json : Yojson.Safe.t -> (decoded_source, string) result
 val input_of_json : Yojson.Safe.t -> (decoded_input, string) result

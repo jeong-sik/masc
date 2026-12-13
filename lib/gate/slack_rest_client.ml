@@ -105,6 +105,82 @@ let send_message ?clock ?(timeout_sec = default_http_timeout_sec) ~token
   | Error msg -> Error (Network msg)
   | Ok (status, body) -> parse_post_response ~status ~body
 
+let build_edit_message_request ~token ~channel_id ~ts ~text ?blocks () =
+  let url = "https://slack.com/api/chat.update" in
+  let headers = ("Content-Type", "application/json") :: auth_headers ~token in
+  let fields =
+    [ ("channel", `String channel_id)
+    ; ("ts", `String ts)
+    ; ("text", `String text)
+    ]
+  in
+  let fields =
+    match blocks with
+    | None -> fields
+    | Some blocks -> fields @ [ ("blocks", `List blocks) ]
+  in
+  let body = Yojson.Safe.to_string (`Assoc fields) in
+  (url, headers, body)
+
+let parse_ok_unit_response ~default_error ~status ~body =
+  if status < 200 || status >= 300 then Error (Http_status { code = status; body })
+  else
+    match parse_json_safe body with
+    | Error msg -> Error (Other (Printf.sprintf "response rejected (%s): %s" msg body))
+    | Ok json ->
+      let ok =
+        match Gate_rest_json.bool_field "ok" json with Some b -> b | None -> false
+      in
+      if ok then Ok ()
+      else
+        let err =
+          match Gate_rest_json.string_field "error" json with
+          | Some e -> e
+          | None -> default_error
+        in
+        Error (Slack_api { error = err })
+
+let parse_edit_message_response ~status ~body =
+  parse_ok_unit_response ~default_error:"chat.update failed" ~status ~body
+
+let edit_message ?clock ?(timeout_sec = default_http_timeout_sec) ~token
+    ~channel_id ~ts ~text ?blocks () =
+  let (url, headers, body) =
+    build_edit_message_request ~token ~channel_id ~ts ~text ?blocks ()
+  in
+  match Masc_http_client.post_sync ?clock ~timeout_sec ~url ~headers ~body () with
+  | Error msg -> Error (Network msg)
+  | Ok (status, body) -> parse_edit_message_response ~status ~body
+
+let build_post_ephemeral_request ~token ~channel_id ~user_id ~text ?thread_ts () =
+  let url = "https://slack.com/api/chat.postEphemeral" in
+  let headers = ("Content-Type", "application/json") :: auth_headers ~token in
+  let fields =
+    [ ("channel", `String channel_id)
+    ; ("user", `String user_id)
+    ; ("text", `String text)
+    ]
+  in
+  let fields =
+    match thread_ts with
+    | None -> fields
+    | Some ts -> fields @ [ ("thread_ts", `String ts) ]
+  in
+  let body = Yojson.Safe.to_string (`Assoc fields) in
+  (url, headers, body)
+
+let parse_post_ephemeral_response ~status ~body =
+  parse_ok_unit_response ~default_error:"chat.postEphemeral failed" ~status ~body
+
+let post_ephemeral ?clock ?(timeout_sec = default_http_timeout_sec) ~token
+    ~channel_id ~user_id ~text ?thread_ts () =
+  let (url, headers, body) =
+    build_post_ephemeral_request ~token ~channel_id ~user_id ~text ?thread_ts ()
+  in
+  match Masc_http_client.post_sync ?clock ~timeout_sec ~url ~headers ~body () with
+  | Error msg -> Error (Network msg)
+  | Ok (status, body) -> parse_post_ephemeral_response ~status ~body
+
 (* auth.test — resolve the bot's own identity. [user_id] gates inbound mention
    detection ([Slack_gateway_state.parse_envelope ~bot_user_id]) and [team_id]
    fills the Slack surface. Called at gateway start with the bot token

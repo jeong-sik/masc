@@ -727,8 +727,9 @@ let test_transport_refusal_and_exception_withhold_ack () =
     (match event with
      | Gw.Message_create {ts;_} -> check string "original source on retry" "1710000001.000001" ts
      | Gw.App_mention _ | Gw.Reaction_added _ | Gw.Agent_session_stopped _
-     | Gw.Feedback_given _ | Gw.App_home_opened _ | Gw.App_context_changed _
-     | Gw.Agent_session_title_changed _ | Gw.Ignored_event _ -> fail "changed original event");
+     | Gw.Feedback_given _ | Gw.Tool_approval_action _ | Gw.App_home_opened _
+     | Gw.App_context_changed _ | Gw.Agent_session_title_changed _
+     | Gw.Ignored_event _ -> fail "changed original event");
     if !attempts=1 then Error (Gw.Retryable_refusal "host storage refused")
     else Ok Gw.Durable_accepted
   in
@@ -2352,6 +2353,416 @@ let test_inbound_slack_image_download_and_fallback () =
        (Astring.String.is_infix ~affix:"[file] shot.png" content)
    | Some _ | None -> fail "HTML payload must not persist as Slack_image")
 
+let drain_keeper_lane ingress ~keeper_name =
+  let done_p, done_r = Eio.Promise.create () in
+  (match
+     Connector_ingress_lane.submit ingress
+       ~lane:(Connector_ingress_lane.Keeper_lane keeper_name)
+       ~event_id:{ Connector_ingress_lane.source = "test_barrier"; opaque_id = "drain" }
+       (fun () -> Eio.Promise.resolve done_r ())
+   with
+   | Ok () -> Eio.Promise.await done_p
+   | Error error ->
+     fail (Connector_ingress_lane.submit_error_to_string error))
+
+let contains_substring haystack needle =
+  let hlen = String.length haystack and nlen = String.length needle in
+  let rec scan i =
+    if i + nlen > hlen then false
+    else if String.sub haystack i nlen = needle then true
+    else scan (i + 1)
+  in
+  scan 0
+
+let unused_approval_dispatch _ =
+  fun ~channel:_ ~channel_user_id:_ ~channel_user_name:_ ~channel_workspace_id:_
+      ~keeper_name:_ ~idempotency_key:_ ~metadata:_ ~content:_ ->
+    fail "tool approval clicks start no turn"
+
+let test_tool_approval_authorized_approve_and_deny () =
+  with_slack_owners @@ fun env sw base ->
+  let clock = Eio.Stdenv.clock env in
+  let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
+  let run_case decision expected_outcome expected_label approval_id =
+    let registry = Keeper_tool_approval_registry.create () in
+    let late = Keeper_late_approval.create () in
+    let edits = ref [] in
+    let ephemerals = ref [] in
+    let registered_p, registered_r = Eio.Promise.create () in
+    let outcome_p, outcome_r = Eio.Promise.create () in
+    Eio.Fiber.fork ~sw (fun () ->
+      let outcome =
+        Keeper_tool_approval_registry.await ~base_path:base registry ~clock
+          ~on_registered:(fun () -> Eio.Promise.resolve registered_r ())
+          ~keeper_name:"luna" ~tool_call_id:"tc-1" ~approval_id
+          ~tool_name:"keeper_shell" ~args:{|{"cmd":"ls"}|}
+          ~question:"Allow?" ~because:"policy" ~timeout_sec:5.0
+      in
+      Eio.Promise.resolve outcome_r outcome);
+    Eio.Promise.await registered_p;
+    Slack_tool_approval.register_prompt ~approval_id ~tool_call_id:"tc-1"
+      ~keeper_name:"luna" ~tool_call_name:"keeper_shell" ~channel_id:"C123"
+      ~thread_ts:"1765400000.000001" ~message_ts:"1765400020.000100"
+      ~requester_user_id:"U_REQ" ();
+    Fun.protect
+      ~finally:(fun () -> Slack_tool_approval.remove_prompt ~approval_id)
+      (fun () ->
+         let receipt =
+           G.For_testing.submit_event ~app:G.Shared_gateway
+             ~deliver:(fun () -> fail "tool approval delivers no reply")
+             ~approval_registry:registry ~approval_late_store:late
+             ~approval_trigger_policy:Gw.Mention_or_thread
+             ~edit_message:(fun ~channel_id ~ts ~text ~blocks ->
+               edits := (channel_id, ts, text, blocks) :: !edits;
+               Ok ())
+             ~post_ephemeral:(fun ~channel_id ~user_id ?thread_ts ~text () ->
+               ephemerals := (channel_id, user_id, thread_ts, text) :: !ephemerals;
+               Ok ())
+             ingress ~dispatch_for_delivery:unused_approval_dispatch ~clock
+             ~base_dir:base
+             (Gw.Tool_approval_action
+                { channel_id = "C123"
+                ; message_ts = "1765400020.000100"
+                ; thread_ts = Some "1765400000.000001"
+                ; user_id = "U_REQ"
+                ; keeper_name = "luna"
+                ; approval_id
+                ; decision
+                ; team_id = Some "T123"
+                })
+         in
+         expect_ingress receipt;
+         check bool "registry wait settled with expected decision" true
+           (Eio.Promise.await outcome_p = expected_outcome);
+         drain_keeper_lane ingress ~keeper_name:"luna";
+         check int "no ephemeral error on authorized settlement" 0
+           (List.length !ephemerals);
+         match !edits with
+         | [ (ch, ts, _text, blocks) ] ->
+           check string "updated channel" "C123" ch;
+           check string "updated message_ts" "1765400020.000100" ts;
+           let wire = Yojson.Safe.to_string (`List blocks) in
+           check bool "buttons removed on chat.update" false
+             (contains_substring wire "\"actions\"");
+           check bool "outcome label rendered" true
+             (contains_substring wire expected_label);
+           check bool "requester actor mention rendered" true
+             (contains_substring wire "<@U_REQ>")
+         | _ -> fail "expected exactly one chat.update after settlement")
+  in
+  run_case Slack_tool_approval.Approve
+    (Keeper_tool_approval_registry.Answered Keeper_tool_approval_registry.Approve)
+    "승인됨" "ap-auth-approve";
+  run_case Slack_tool_approval.Deny
+    (Keeper_tool_approval_registry.Answered Keeper_tool_approval_registry.Deny)
+    "거절됨" "ap-auth-deny"
+
+let test_tool_approval_bystander_refused_and_requester_still_settles () =
+  with_slack_owners @@ fun env sw base ->
+  let clock = Eio.Stdenv.clock env in
+  let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
+  let registry = Keeper_tool_approval_registry.create () in
+  let late = Keeper_late_approval.create () in
+  let approval_id = "ap-bystander-guard" in
+  let edits = ref [] in
+  let ephemerals = ref [] in
+  let registered_p, registered_r = Eio.Promise.create () in
+  let outcome_p, outcome_r = Eio.Promise.create () in
+  Eio.Fiber.fork ~sw (fun () ->
+    let outcome =
+      Keeper_tool_approval_registry.await ~base_path:base registry ~clock
+        ~on_registered:(fun () -> Eio.Promise.resolve registered_r ())
+        ~keeper_name:"luna" ~tool_call_id:"tc-priv" ~approval_id
+        ~tool_name:"keeper_shell" ~args:{|{"cmd":"rm -rf /tmp/x"}|}
+        ~question:"Allow?" ~because:"policy" ~timeout_sec:5.0
+    in
+    Eio.Promise.resolve outcome_r outcome);
+  Eio.Promise.await registered_p;
+  Slack_tool_approval.register_prompt ~approval_id ~tool_call_id:"tc-priv"
+    ~keeper_name:"luna" ~tool_call_name:"keeper_shell" ~channel_id:"C123"
+    ~thread_ts:"1765400000.000010" ~message_ts:"1765400020.000200"
+    ~requester_user_id:"U_REQ" ();
+  Fun.protect
+    ~finally:(fun () -> Slack_tool_approval.remove_prompt ~approval_id)
+    (fun () ->
+       let click ~user_id decision =
+         G.For_testing.submit_event ~app:G.Shared_gateway
+           ~deliver:(fun () -> fail "tool approval delivers no reply")
+           ~approval_registry:registry ~approval_late_store:late
+           ~approval_trigger_policy:Gw.Mention_or_thread
+           ~edit_message:(fun ~channel_id ~ts ~text ~blocks ->
+             edits := (channel_id, ts, text, blocks) :: !edits;
+             Ok ())
+           ~post_ephemeral:(fun ~channel_id ~user_id ?thread_ts ~text () ->
+             ephemerals := (channel_id, user_id, thread_ts, text) :: !ephemerals;
+             Ok ())
+           ingress ~dispatch_for_delivery:unused_approval_dispatch ~clock
+           ~base_dir:base
+           (Gw.Tool_approval_action
+              { channel_id = "C123"
+              ; message_ts = "1765400020.000200"
+              ; thread_ts = Some "1765400000.000010"
+              ; user_id
+              ; keeper_name = "luna"
+              ; approval_id
+              ; decision
+              ; team_id = Some "T123"
+              })
+       in
+       (* Bystander in the same shared channel clicks Approve: MUST NOT settle. *)
+       (match click ~user_id:"U_BYSTANDER" Slack_tool_approval.Approve with
+        | Ok (Gw.Intentionally_ignored Gw.Observational_event) -> ()
+        | Ok _ | Error _ -> fail "bystander click must be ignored");
+       drain_keeper_lane ingress ~keeper_name:"luna";
+       check int "wait remains pending after bystander click" 1
+         (List.length (Keeper_tool_approval_registry.pending ~base_path:base registry));
+       check int "shared prompt message not mutated on bystander refusal" 0
+         (List.length !edits);
+       (match !ephemerals with
+        | [ ("C123", "U_BYSTANDER", Some "1765400000.000010", _text) ] -> ()
+        | _ -> fail "expected ephemeral refusal targeted to bystander in thread");
+       (* Real requester can still click Approve and settle the pending wait. *)
+       expect_ingress (click ~user_id:"U_REQ" Slack_tool_approval.Approve);
+       check bool "real requester settles the wait" true
+         (Eio.Promise.await outcome_p
+          = Keeper_tool_approval_registry.Answered
+              Keeper_tool_approval_registry.Approve);
+       drain_keeper_lane ingress ~keeper_name:"luna";
+       check int "chat.update ran once for real requester" 1 (List.length !edits))
+
+let test_tool_approval_user_only_and_fail_closed_unattributed () =
+  with_slack_owners @@ fun env sw base ->
+  let clock = Eio.Stdenv.clock env in
+  let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
+  let registry = Keeper_tool_approval_registry.create () in
+  let late = Keeper_late_approval.create () in
+  let approval_id = "ap-unattributed" in
+  let edits = ref [] in
+  let ephemerals = ref [] in
+  let registered_p, registered_r = Eio.Promise.create () in
+  let outcome_p, outcome_r = Eio.Promise.create () in
+  Eio.Fiber.fork ~sw (fun () ->
+    let outcome =
+      Keeper_tool_approval_registry.await ~base_path:base registry ~clock
+        ~on_registered:(fun () -> Eio.Promise.resolve registered_r ())
+        ~keeper_name:"luna" ~tool_call_id:"tc-u" ~approval_id
+        ~tool_name:"keeper_shell" ~args:"{}" ~question:"Allow?" ~because:"policy"
+        ~timeout_sec:5.0
+    in
+    Eio.Promise.resolve outcome_r outcome);
+  Eio.Promise.await registered_p;
+  (* Prompt has no requester_user_id: fail-closed under Mention_or_thread,
+     authorized ONLY for U_OP under User_only "U_OP". *)
+  Slack_tool_approval.register_prompt ~approval_id ~tool_call_id:"tc-u"
+    ~keeper_name:"luna" ~tool_call_name:"keeper_shell" ~channel_id:"C123"
+    ~message_ts:"1765400020.000300" ();
+  Fun.protect
+    ~finally:(fun () -> Slack_tool_approval.remove_prompt ~approval_id)
+    (fun () ->
+       let click ~policy ~user_id =
+         G.For_testing.submit_event ~app:G.Shared_gateway
+           ~deliver:(fun () -> fail "no reply")
+           ~approval_registry:registry ~approval_late_store:late
+           ~approval_trigger_policy:policy
+           ~edit_message:(fun ~channel_id ~ts ~text ~blocks ->
+             edits := (channel_id, ts, text, blocks) :: !edits;
+             Ok ())
+           ~post_ephemeral:(fun ~channel_id ~user_id ?thread_ts ~text () ->
+             ephemerals := (channel_id, user_id, thread_ts, text) :: !ephemerals;
+             Ok ())
+           ingress ~dispatch_for_delivery:unused_approval_dispatch ~clock
+           ~base_dir:base
+           (Gw.Tool_approval_action
+              { channel_id = "C123"
+              ; message_ts = "1765400020.000300"
+              ; thread_ts = None
+              ; user_id
+              ; keeper_name = "luna"
+              ; approval_id
+              ; decision = Slack_tool_approval.Approve
+              ; team_id = Some "T123"
+              })
+       in
+       (match click ~policy:Gw.Mention_or_thread ~user_id:"U_ANY" with
+        | Ok (Gw.Intentionally_ignored Gw.Observational_event) -> ()
+        | Ok _ | Error _ -> fail "unattributed prompt must fail closed");
+       (match click ~policy:(Gw.User_only "U_OP") ~user_id:"U_OTHER" with
+        | Ok (Gw.Intentionally_ignored Gw.Observational_event) -> ()
+        | Ok _ | Error _ -> fail "non-operator must fail under User_only");
+       drain_keeper_lane ingress ~keeper_name:"luna";
+       check int "still pending after both unauthorized attempts" 1
+         (List.length (Keeper_tool_approval_registry.pending ~base_path:base registry));
+       check int "no chat.update while unauthorized" 0 (List.length !edits);
+       check int "ephemeral refusal sent for both unauthorized clicks" 2
+         (List.length !ephemerals);
+       expect_ingress (click ~policy:(Gw.User_only "U_OP") ~user_id:"U_OP");
+       check bool "configured User_only operator settles the wait" true
+         (Eio.Promise.await outcome_p
+          = Keeper_tool_approval_registry.Answered
+              Keeper_tool_approval_registry.Approve);
+       drain_keeper_lane ingress ~keeper_name:"luna";
+       check int "chat.update ran once for operator" 1 (List.length !edits))
+
+let test_tool_approval_app_channel_keeper_and_spoof_guards () =
+  with_slack_owners @@ fun env sw base ->
+  let clock = Eio.Stdenv.clock env in
+  let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
+  let registry = Keeper_tool_approval_registry.create () in
+  let late = Keeper_late_approval.create () in
+  let approval_id = "ap-spoof-guard" in
+  let edits = ref [] in
+  let ephemerals = ref [] in
+  let registered_p, registered_r = Eio.Promise.create () in
+  let outcome_p, outcome_r = Eio.Promise.create () in
+  Eio.Fiber.fork ~sw (fun () ->
+    let outcome =
+      Keeper_tool_approval_registry.await ~base_path:base registry ~clock
+        ~on_registered:(fun () -> Eio.Promise.resolve registered_r ())
+        ~keeper_name:"sol" ~tool_call_id:"tc-sol" ~approval_id
+        ~tool_name:"keeper_shell" ~args:"{}" ~question:"Allow?" ~because:"policy"
+        ~timeout_sec:5.0
+    in
+    Eio.Promise.resolve outcome_r outcome);
+  Eio.Promise.await registered_p;
+  Slack_tool_approval.register_prompt ~approval_id ~tool_call_id:"tc-sol"
+    ~keeper_name:"sol" ~tool_call_name:"keeper_shell" ~channel_id:"D777"
+    ~message_ts:"1765400020.000400" ~requester_user_id:"U_REQ" ();
+  Fun.protect
+    ~finally:(fun () ->
+      Slack_tool_approval.remove_prompt ~approval_id;
+      Slack_apps.set_keeper_apps ~folder_problems:[] [])
+    (fun () ->
+       let send ?(app = G.Shared_gateway) ~channel_id ~message_ts ~keeper_name
+           ~approval_id ~user_id () =
+         G.For_testing.submit_event ~app ~deliver:(fun () -> fail "no reply")
+           ~approval_registry:registry ~approval_late_store:late
+           ~approval_trigger_policy:Gw.Mention_or_thread
+           ~edit_message:(fun ~channel_id ~ts ~text ~blocks ->
+             edits := (channel_id, ts, text, blocks) :: !edits;
+             Ok ())
+           ~post_ephemeral:(fun ~channel_id ~user_id ?thread_ts ~text () ->
+             ephemerals := (channel_id, user_id, thread_ts, text) :: !ephemerals;
+             Ok ())
+           ingress ~dispatch_for_delivery:unused_approval_dispatch ~clock
+           ~base_dir:base
+           (Gw.Tool_approval_action
+              { channel_id
+              ; message_ts
+              ; thread_ts = None
+              ; user_id
+              ; keeper_name
+              ; approval_id
+              ; decision = Slack_tool_approval.Approve
+              ; team_id = Some "T123"
+              })
+       in
+       (* Wrong channel bound to luna naming sol -> rejected. *)
+       (match
+          send ~channel_id:"C123" ~message_ts:"1765400020.000400"
+            ~keeper_name:"sol" ~approval_id ~user_id:"U_REQ" ()
+        with
+        | Ok (Gw.Intentionally_ignored Gw.Observational_event) -> ()
+        | Ok _ | Error _ -> fail "cross-keeper click on another channel must be ignored");
+       (* Forged message_ts in the right channel -> rejected. *)
+       (match
+          send ~channel_id:"D777" ~message_ts:"1765400099.999999"
+            ~keeper_name:"sol" ~approval_id ~user_id:"U_REQ" ()
+        with
+        | Ok (Gw.Intentionally_ignored Gw.Observational_event) -> ()
+        | Ok _ | Error _ -> fail "forged message_ts must be ignored");
+       (* Unknown approval_id -> ephemeral notice, never calls edit_message. *)
+       (match
+          send ~channel_id:"D777" ~message_ts:"1765400020.000400"
+            ~keeper_name:"sol" ~approval_id:"ap-unknown" ~user_id:"U_REQ" ()
+        with
+        | Ok (Gw.Intentionally_ignored Gw.Observational_event) -> ()
+        | Ok _ | Error _ -> fail "unknown approval_id must be ignored");
+       drain_keeper_lane ingress ~keeper_name:"sol";
+       check int "no chat.update for spoofed or unknown clicks" 0
+         (List.length !edits);
+       check int "ephemeral sent for unknown/expired approval_id" 1
+         (List.length !ephemerals);
+       (* When sol has its own Slack app, Shared_gateway drops the click, and
+          only sol's Keeper_gateway settles it (while rejecting clicks for luna). *)
+       Slack_apps.set_keeper_apps ~folder_problems:[]
+         [ ("sol", Slack_apps.Starting { bot_token = "xoxb-sol" }) ];
+       (match
+          send ~app:G.Shared_gateway ~channel_id:"D777"
+            ~message_ts:"1765400020.000400" ~keeper_name:"sol" ~approval_id
+            ~user_id:"U_REQ" ()
+        with
+        | Ok (Gw.Intentionally_ignored Gw.Keeper_has_own_app) -> ()
+        | Ok _ | Error _ -> fail "shared app must not settle an Own_app keeper");
+       let sol_app =
+         G.Keeper_gateway
+           { keeper_name = "sol"; team_id = "T123"; bot_token = "xoxb-sol" }
+       in
+       (match
+          send ~app:sol_app ~channel_id:"D777"
+            ~message_ts:"1765400020.000400" ~keeper_name:"luna" ~approval_id
+            ~user_id:"U_REQ" ()
+        with
+        | Ok (Gw.Intentionally_ignored Gw.Observational_event) -> ()
+        | Ok _ | Error _ -> fail "dedicated app must reject another keeper name");
+       expect_ingress
+         (send ~app:sol_app ~channel_id:"D777" ~message_ts:"1765400020.000400"
+            ~keeper_name:"sol" ~approval_id ~user_id:"U_REQ" ());
+       check bool "dedicated app settles its own keeper's wait" true
+         (Eio.Promise.await outcome_p
+          = Keeper_tool_approval_registry.Answered
+              Keeper_tool_approval_registry.Approve);
+       drain_keeper_lane ingress ~keeper_name:"sol";
+       check int "chat.update ran once via dedicated app" 1 (List.length !edits))
+
+let test_tool_approval_late_answer_remembered () =
+  with_slack_owners @@ fun env sw base ->
+  let clock = Eio.Stdenv.clock env in
+  let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
+  let registry = Keeper_tool_approval_registry.create () in
+  let late = Keeper_late_approval.create () in
+  let approval_id = "ap-late-1" in
+  let args_json = `Assoc [ "cmd", `String "status" ] in
+  Keeper_late_approval.note_timed_out late ~now:(Eio.Time.now clock)
+    ~base_path:base ~keeper_name:"luna" ~tool_call_id:"tc-late" ~approval_id
+    ~tool_name:"keeper_shell" ~args:args_json ();
+  Slack_tool_approval.register_prompt ~approval_id ~tool_call_id:"tc-late"
+    ~keeper_name:"luna" ~tool_call_name:"keeper_shell" ~channel_id:"C123"
+    ~message_ts:"1765400020.000500" ~requester_user_id:"U_REQ" ();
+  let edits = ref [] in
+  Fun.protect
+    ~finally:(fun () -> Slack_tool_approval.remove_prompt ~approval_id)
+    (fun () ->
+       expect_ingress
+         (G.For_testing.submit_event ~app:G.Shared_gateway
+            ~deliver:(fun () -> fail "no reply")
+            ~approval_registry:registry ~approval_late_store:late
+            ~approval_trigger_policy:Gw.Mention_or_thread
+            ~edit_message:(fun ~channel_id ~ts ~text ~blocks ->
+              edits := (channel_id, ts, text, blocks) :: !edits;
+              Ok ())
+            ~post_ephemeral:(fun ~channel_id:_ ~user_id:_ ?thread_ts:_ ~text:_ () ->
+              Ok ())
+            ingress ~dispatch_for_delivery:unused_approval_dispatch ~clock
+            ~base_dir:base
+            (Gw.Tool_approval_action
+               { channel_id = "C123"
+               ; message_ts = "1765400020.000500"
+               ; thread_ts = None
+               ; user_id = "U_REQ"
+               ; keeper_name = "luna"
+               ; approval_id
+               ; decision = Slack_tool_approval.Approve
+               ; team_id = Some "T123"
+               }));
+       drain_keeper_lane ingress ~keeper_name:"luna";
+       check int "chat.update replaced buttons on late approval" 1
+         (List.length !edits);
+       check bool "late approval remembered for identical retry" true
+         (Keeper_late_approval.take late ~now:(Eio.Time.now clock)
+            ~base_path:base ~keeper_name:"luna" ~tool_name:"keeper_shell"
+            ~args:args_json ()
+          = Some Keeper_tool_approval_registry.Approve))
+
 let () =
   run "server_slack_trigger_policy"
     [ ( "resolved_trigger_policy (env > TOML > default)"
@@ -2450,6 +2861,16 @@ let () =
         ; test_case "app_home_opened sets Keeper-tailored suggested prompts best-effort" `Quick
             test_app_home_opened_sets_suggested_prompts_best_effort
         ; test_case "a feedback click is counted" `Quick test_a_feedback_click_is_counted
+        ; test_case "authorized Slack click settles Approve and Deny" `Quick
+            test_tool_approval_authorized_approve_and_deny
+        ; test_case "unauthorized bystander in shared channel cannot settle" `Quick
+            test_tool_approval_bystander_refused_and_requester_still_settles
+        ; test_case "User_only operator and fail-closed unattributed approval" `Quick
+            test_tool_approval_user_only_and_fail_closed_unattributed
+        ; test_case "app, channel, keeper, and message_ts spoof guards" `Quick
+            test_tool_approval_app_channel_keeper_and_spoof_guards
+        ; test_case "late Slack click after timeout remembers once for retry" `Quick
+            test_tool_approval_late_answer_remembered
         ; test_case "the stop button stops only its thread's work" `Quick
             test_the_stop_button_stops_only_its_threads_work
         ; test_case "Slack_image operation payload roundtrip and validation" `Quick

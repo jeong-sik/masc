@@ -98,6 +98,8 @@ let test_reply_outcome_labels () =
    decision, not an oversight. *)
 let test_event_vocabularies_stay_separate () =
   check string "slack hello" "hello" (Slack.gateway_event_label Slack.Hello);
+  check string "slack tool_approval_answered" "tool_approval_answered"
+    (Slack.gateway_event_label Slack.Tool_approval_answered);
   check string "discord ready" "ready" (Discord.gateway_event_label Discord.Ready);
   check
     string

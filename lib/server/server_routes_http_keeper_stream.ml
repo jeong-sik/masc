@@ -3377,6 +3377,9 @@ let operation_executor ~state ~clock : Keeper_owner.operation_executor =
                         (Keeper_chat_slack.stream_recipient ~direct_messages_team_id
                            ~team_id ~user_id)
                       ?initial_session_title
+                      ?requester_user_id:
+                        (if String.equal (String.trim user_id) "" then None
+                         else Some user_id)
                       ~keeper_name
                       ~events
                       ~base_path

@@ -111,6 +111,16 @@ type slack_event =
       ; message_ts : string
       ; team_id : string option
       }
+  | Tool_approval_action of
+      { channel_id : string
+      ; message_ts : string
+      ; thread_ts : string option
+      ; user_id : string
+      ; keeper_name : string
+      ; approval_id : string
+      ; decision : Slack_tool_approval.decision
+      ; team_id : string option
+      }
   | App_home_opened of
       { channel_id : string
       ; user_id : string
@@ -289,6 +299,10 @@ let admission (cfg : config) = function
   | Feedback_given _ ->
     (* A rating starts no turn; whoever pressed it, it is counted. *)
     Turn
+  | Tool_approval_action _ ->
+    (* A tool approval button starts no turn; the host enforces authorization
+       and settles the waiting call. *)
+    Turn
   | App_home_opened _ | App_context_changed _ | Agent_session_title_changed _ ->
     (* Observational agent_view events: routed to host for metrics/logging and
        immediately ACKed; never start a turn. *)
@@ -373,6 +387,7 @@ let step t ~now_mono input =
           | App_mention _
           | Agent_session_stopped _
           | Feedback_given _
+          | Tool_approval_action _
           | App_home_opened _
           | App_context_changed _
           | Agent_session_title_changed _
@@ -396,8 +411,8 @@ let step t ~now_mono input =
     (t, ack_effect env @ [ Close_wss; Schedule_backoff { delay_ms = delay } ])
   | Connected, Envelope_received ({ kind = Interactive_env; event; envelope_id } as env) ->
     (match event with
-     | Some (Feedback_given _ as e) ->
-       (* The host counts the click, then its receipt ACKs the envelope. *)
+     | Some ((Feedback_given _ | Tool_approval_action _) as e) ->
+       (* The host handles the click, then its receipt ACKs the envelope. *)
        (t, [ Emit_event { envelope_id; event = e } ])
      | Some (Ignored_event reason) ->
        (t, ack_effect env @ log `Info ("slack interactive payload ignored: " ^ reason))
@@ -743,8 +758,8 @@ let attach_app_context_user ~bot_user_id ~wrapper = function
     App_context_changed { user_id; context_entities; team_id }
   | ( App_context_changed { user_id = Some _; _ }
     | Message_create _ | App_mention _ | Reaction_added _
-    | Agent_session_stopped _ | Feedback_given _ | App_home_opened _
-    | Agent_session_title_changed _ | Ignored_event _ ) as event ->
+    | Agent_session_stopped _ | Feedback_given _ | Tool_approval_action _
+    | App_home_opened _ | Agent_session_title_changed _ | Ignored_event _ ) as event ->
     event
 ;;
 
@@ -762,10 +777,15 @@ let decode_events_api_payload ~bot_user_id payload =
   | other -> Ok (Ignored_event other)
 ;;
 
-(* An [interactive] payload. Only a click on masc's feedback buttons is
-   surfaced: the first [feedback_buttons] action with masc's [action_id] in a
-   [block_actions] payload, under the message [container] names. *)
-let decode_interactive_payload payload =
+(* An [interactive] payload. Surfaces either masc's feedback buttons or masc's
+   tool-approval buttons inside a [block_actions] payload, under the message
+   [container] names. Any other action or malformed payload becomes
+   [Ignored_event] so the gateway ACKs it cleanly. *)
+let decode_interactive payload =
+  let non_empty_opt = function
+    | Some s when not (String.equal (String.trim s) "") -> Some s
+    | Some _ | None -> None
+  in
   match string_field "type" payload with
   | "block_actions" ->
     let actions =
@@ -773,27 +793,85 @@ let decode_interactive_payload payload =
       | Some (`List actions) -> actions
       | Some _ | None -> []
     in
+    let team_id =
+      match object_field "team" payload with
+      | Ok team -> non_empty_opt (string_field_opt "id" team)
+      | Error _ -> None
+    in
     let is_feedback action =
       String.equal (string_field "type" action) "feedback_buttons"
       && String.equal (string_field "action_id" action) Slack_feedback.action_id
     in
-    let team_id =
-      match object_field "team" payload with
-      | Ok team -> string_field_opt "id" team
-      | Error _ -> None
+    let find_tool_approval action =
+      if String.equal (string_field "type" action) "button" then
+        Option.map
+          (fun kind -> (kind, action))
+          (Slack_tool_approval.button_kind_of_action_id
+             (string_field "action_id" action))
+      else None
     in
-    (match List.find_opt is_feedback actions, object_field "container" payload with
-     | None, (Ok _ | Error _) -> Ignored_event "block_actions"
-     | Some _, Error e -> Ignored_event ("feedback_buttons " ^ e)
-     | Some action, Ok container ->
-       let channel_id = string_field "channel_id" container in
-       let message_ts = string_field "message_ts" container in
-       (match Slack_feedback.of_value (string_field "value" action) with
-        | Error e -> Ignored_event ("feedback_buttons value: " ^ e)
-        | Ok feedback ->
-          if String.equal channel_id "" || String.equal message_ts "" then
-            Ignored_event "feedback_buttons container missing channel_id/message_ts"
-          else Feedback_given { feedback; channel_id; message_ts; team_id }))
+    (match List.find_opt is_feedback actions with
+     | Some action ->
+       (match object_field "container" payload with
+        | Error e -> Ignored_event ("feedback_buttons " ^ e)
+        | Ok container ->
+          let channel_id = string_field "channel_id" container in
+          let message_ts = string_field "message_ts" container in
+          (match Slack_feedback.of_value (string_field "value" action) with
+           | Error e -> Ignored_event ("feedback_buttons value: " ^ e)
+           | Ok feedback ->
+             if String.equal channel_id "" || String.equal message_ts "" then
+               Ignored_event "feedback_buttons container missing channel_id/message_ts"
+             else Feedback_given { feedback; channel_id; message_ts; team_id }))
+     | None ->
+       (match List.find_map find_tool_approval actions with
+        | None -> Ignored_event "block_actions"
+        | Some (button_kind, action) ->
+          (match object_field "container" payload, object_field "user" payload with
+           | Error e, (Ok _ | Error _) -> Ignored_event ("tool_approval " ^ e)
+           | Ok _, Error e -> Ignored_event ("tool_approval " ^ e)
+           | Ok container, Ok user ->
+             let channel_id = string_field "channel_id" container in
+             let message_ts = string_field "message_ts" container in
+             let user_id = string_field "id" user in
+             let thread_ts =
+               match non_empty_opt (string_field_opt "thread_ts" container) with
+               | Some _ as ts -> ts
+               | None ->
+                 (match object_field "message" payload with
+                  | Ok message -> non_empty_opt (string_field_opt "thread_ts" message)
+                  | Error _ -> None)
+             in
+             (match Slack_tool_approval.of_value (string_field "value" action) with
+              | Error e -> Ignored_event ("tool_approval value: " ^ e)
+              | Ok { Slack_tool_approval.keeper_name; approval_id; decision } ->
+                let decision_matches_button =
+                  match button_kind, decision with
+                  | Slack_tool_approval.Approve_button, Slack_tool_approval.Approve
+                  | Slack_tool_approval.Deny_button, Slack_tool_approval.Deny -> true
+                  | Slack_tool_approval.Approve_button, Slack_tool_approval.Deny
+                  | Slack_tool_approval.Deny_button, Slack_tool_approval.Approve -> false
+                in
+                if not decision_matches_button then
+                  Ignored_event "tool_approval action_id/decision mismatch"
+                else if
+                  String.equal (String.trim channel_id) ""
+                  || String.equal (String.trim message_ts) ""
+                then
+                  Ignored_event "tool_approval container missing channel_id/message_ts"
+                else if String.equal (String.trim user_id) "" then
+                  Ignored_event "tool_approval user missing id"
+                else
+                  Tool_approval_action
+                    { channel_id
+                    ; message_ts
+                    ; thread_ts
+                    ; user_id
+                    ; keeper_name
+                    ; approval_id
+                    ; decision
+                    ; team_id
+                    }))))
   | "" -> Ignored_event "interactive payload missing {type}"
   | other -> Ignored_event ("interactive." ^ other)
 ;;
@@ -835,7 +913,7 @@ let parse_envelope ~bot_user_id json =
     let event =
       match object_field "payload" json with
       | Error e -> Ignored_event ("interactive envelope " ^ e)
-      | Ok payload -> decode_interactive_payload payload
+      | Ok payload -> decode_interactive payload
     in
     Ok { kind = Interactive_env; envelope_id; event = Some event }
   | "slash_commands" -> Ok { kind = Ignored_env type_str; envelope_id; event = None }

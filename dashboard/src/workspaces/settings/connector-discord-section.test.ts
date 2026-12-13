@@ -1472,6 +1472,19 @@ describe('SimpleConnectorSection', () => {
     expect(cursor.value).toBe('after-save')
   })
 
+  it('tracks a normalized server interval after saving an equivalent decimal', async () => {
+    const onMutated = vi.fn()
+    globalThis.fetch = vi.fn(async () => jsonResponse({ ok: true })) as typeof fetch
+    const view = render(imessageEditor(2, onMutated))
+    const poll = view.getByTestId('imessage-poll-interval-input') as HTMLInputElement
+    fireEvent.change(poll, { target: { value: '3.00' } })
+    fireEvent.click(view.getByTestId('imessage-config-submit'))
+    await waitFor(() => expect(onMutated).toHaveBeenCalledOnce())
+    view.rerender(imessageEditor(3, onMutated))
+    view.rerender(imessageEditor(4, onMutated))
+    expect(poll.value).toBe('4')
+  })
+
   it('handles iMessage enable/disable toggle, runtime.toml config validation & submit, and read-only view', async () => {
     const requests: { readonly url: string; readonly method: string; readonly body: unknown }[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {

@@ -446,7 +446,9 @@ export function SimpleConnectorSection({
     const sync = (key: keyof ImessageConfig) => (draft: string) =>
       draft === String(previous[key]) ? String(cfg[key]) : draft
     setImessageReplyMode(sync('reply_mode'))
-    setImessagePollInterval(sync('poll_interval_sec'))
+    setImessagePollInterval(draft =>
+      Number(draft) === previous.poll_interval_sec ? String(cfg.poll_interval_sec) : draft,
+    )
     setImessageChatDbPath(sync('chat_db_path'))
     setImessageCursorPath(sync('cursor_path'))
     if (!cfg.self_chat_guid_configured) setClearImessageSelfChatGuid(false)

@@ -1152,12 +1152,6 @@ let heard_at ~rosters (envelope : Patchbay_signal.trigger_envelope) =
     ~groups_of_keeper:(groups_of_keeper rosters)
     envelope
 
-let wake_urgency = function
-  | Patchbay_first_class.Wake_steer -> 3
-  | Patchbay_first_class.Wake_now -> 2
-  | Patchbay_first_class.Wake_at_tick -> 1
-  | Patchbay_first_class.Wake_carry -> 0
-
 let dedup_refs refs =
   let rec loop acc = function
     | [] -> List.rev acc
@@ -1184,10 +1178,13 @@ let merge_wake_effects (effects : dispatched_effect list) =
             match Hashtbl.find_opt wakes key with
             | None -> next
             | Some previous ->
+                let module Selection = Patchbay_wake_laws.Selection in
                 let primary, other =
-                  if wake_urgency next.wake > wake_urgency previous.wake then
-                    (next, previous)
-                  else (previous, next)
+                  Selection.order (fun (w : keeper_wake) -> w.wake) previous next
+                in
+                let also_via, active_via =
+                  Selection.combine other.wake (cable_of_wake other) other.also_via
+                    other.active_via primary.also_via primary.active_via
                 in
                 let envelope =
                   { primary.envelope with
@@ -1195,16 +1192,7 @@ let merge_wake_effects (effects : dispatched_effect list) =
                     causes = List.sort_uniq Stdlib.compare
                       (primary.envelope.causes @ other.envelope.causes) }
                 in
-                { primary with
-                  envelope;
-                  active_via =
-                    (match other.wake with
-                     | Patchbay_first_class.Wake_carry -> other.active_via
-                     | Wake_steer | Wake_now | Wake_at_tick -> cable_of_wake other :: other.active_via)
-                    @ primary.active_via;
-                  also_via =
-                    cable_of_wake other
-                    :: List.rev_append other.also_via primary.also_via }
+                { primary with envelope; also_via; active_via }
           in
           Hashtbl.replace wakes key merged
       | Enqueued_group_inbox _ | Emit_derived_trigger _ | Quorum_understaffed _

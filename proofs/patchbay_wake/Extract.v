@@ -6,6 +6,8 @@
 From Coq Require Import ExtrOcamlBasic.
 From MascPatchbayWake Require Import PatchbayWakeLaws.
 
+Extract Inlined Constant List.rev_append => "Stdlib.List.rev_append".
+Extract Inlined Constant List.app => "Stdlib.List.append".
 Unset Extraction Optimize.
 Set Extraction Output Directory ".".
 Extraction Language OCaml.
@@ -20,4 +22,5 @@ Extraction "patchbay_wake_laws.ml"
   decide
   hold_update_of
   pending_after
-  progress_of.
+  progress_of
+  Selection.order Selection.combine.

@@ -312,7 +312,7 @@ type insert_decision =
 | `wake = "steer"` | 애드온의 지정 출력을 연결한 Keeper에 즉시 예약한다. 진행 중인 턴에는 다음 도구 경계에서 알림을 보낼 수 있다 | 예약은 같다 | §7 |
 | `wake = "now"` | 대상 Keeper를 즉시 깨우도록 예약한다 | 같다 | §7 |
 | `wake = "at_tick"` | 대상 Keeper 큐에 넣고 그 Keeper 의 다음 틱 경계에 깨운다. 틱 길이는 `heartbeat.turn_tick_sec` 다. `off` 면 바로 깨운다 | 같다 | §7 |
-| `wake = "carry"` | 대상 Keeper 큐에 넣고 깨우지 않는다. 큐를 읽는 다음 턴이 읽는다 | 같다 | §7 |
+| `wake = "carry"` | `persist_carry_receipt`로 대상 Keeper의 다음 턴이 읽을 영수증을 저장한다. 깨우기를 예약하지 않는다 | 같다 | §7 |
 
 - `exclude_actor` 를 적지 않은 케이블은 `false` 다.
 - `dispatch_one` 의 선택 규칙은 잭의 규격이다. 케이블에 다른 규칙을 적는 키는 없다. 순환 케이스 하나가 라운드 로빈으로 풀리지 않으면 그때 닫힌 합타입 필드로 더한다. 적지 않으면 라운드 로빈이고, 선언이 없다고 기동을 거부하지 않는다(헌법 `<gates>`).

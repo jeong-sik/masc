@@ -2583,16 +2583,44 @@ let test_direct_addon_cue () =
     | [E.Wake_keeper wake] ->
         let json = E.wake_receipt_to_yojson (E.receipt_of_wake wake) in
         (match E.wake_receipt_of_yojson json with
-         | Ok receipt -> receipt
+         | Ok receipt -> wake.wake, receipt
          | Error err -> Alcotest.fail err)
     | _ -> Alcotest.fail "one cue should create exactly one wake"
   in
   List.iter (fun cables ->
-      let receipt = deliver cables in
+      let _, receipt = deliver cables in
       Alcotest.(check bool) "explicit cue survives durable replay" true receipt.steer;
       Alcotest.(check string) "cue wins independently of cable order" "return" receipt.primary.ref_cable_id;
       Alcotest.(check int) "normal delivery keeps its causal visit" 1 (List.length receipt.active_via))
     [cue ^ ordinary; ordinary ^ cue];
+  (* Three independently configured cables cover replacement of the
+     primary after an earlier merge, including ties and passive paths.
+     The declaration order deliberately differs from cable ID order. *)
+  let modes = [FC.Wake_steer, 3; FC.Wake_now, 2; FC.Wake_at_tick, 1; FC.Wake_carry, 0] in
+  let combinations a b c =
+    let choices = ["z", a; "a", b; "m", c] in
+    let primary, (mode, _) =
+      List.fold_left (fun ((_, (_, prior)) as current) ((_, (_, urgency)) as incoming) ->
+        if urgency > prior then incoming else current)
+        ("z", a) ["a", b; "m", c]
+    in
+    let cables = List.map (fun (id, (mode, _)) ->
+        cable id input inbox (FC.wake_mode_to_string mode)) choices in
+    let chosen, receipt = deliver (String.concat "" cables) in
+    Alcotest.(check string) "the selected mode survives the merge"
+      (FC.wake_mode_to_string mode) (FC.wake_mode_to_string chosen);
+    let secondary = List.filter (fun (id, _) -> not (String.equal id primary)) choices in
+    let active = List.filter (fun (_, (m, _)) -> m <> FC.Wake_carry) secondary in
+    let sorted rows = List.map fst rows |> List.sort String.compare in
+    let ids rows = List.map (fun (c : E.cable_ref) -> c.ref_cable_id) rows in
+    Alcotest.(check string) "first strongest cable" primary receipt.primary.ref_cable_id;
+    Alcotest.(check bool) "only steer carries a cue" (mode = FC.Wake_steer) receipt.steer;
+    Alcotest.(check (list string)) "each other contributor appears once"
+      (sorted secondary) (ids receipt.also_via);
+    Alcotest.(check (list string)) "only active contributors cause visits"
+      (sorted active) (ids receipt.active_via)
+  in
+  List.iter (fun a -> List.iter (fun b -> List.iter (combinations a b) modes) modes) modes;
   let persisted target wake =
     let patch = must_parse_patch ~id:"show" (header ^ cable "signal" input target wake) in
     let rosters : E.group_roster list =
@@ -2618,7 +2646,7 @@ let test_direct_addon_cue () =
   let group = persisted "group:hosts.in.dispatch_one" "now" in
   Alcotest.(check bool) "group wait recovers" true (Result.is_ok (E.state_of_yojson group));
   refuses "a waiting group member cannot acquire a steer" (replace "wake" "steer" group);
-  let normal = deliver ordinary in
+  let _, normal = deliver ordinary in
   Alcotest.(check bool) "v1 receipt remains ordinary" false normal.steer;
   let invalid = { normal with steer = true; event = close_event "host" "done" [] } in
   Alcotest.(check bool) "a turn-close cannot steer from a persisted marker" true

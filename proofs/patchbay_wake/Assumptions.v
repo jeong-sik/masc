@@ -26,3 +26,12 @@ Print Assumptions bug_event_id_compare_delivers_every_empty_round.
 Print Assumptions bug_announce_every_block_repeats_stall.
 Print Assumptions steer_step.
 Print Assumptions steer_trace.
+Print Assumptions Selection.outranks_iff.
+Print Assumptions Selection.active_iff.
+Print Assumptions Selection.stable.
+Print Assumptions Selection.promote.
+Print Assumptions Selection.winner_max.
+Print Assumptions Selection.first_maximum.
+Print Assumptions Selection.contributions.
+Print Assumptions Selection.visits.
+Print Assumptions Selection.visits_subset.

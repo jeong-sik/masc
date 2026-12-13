@@ -42,8 +42,12 @@ through the table unchanged. For the same target, starting state and
 sequence of arrivals and turn starts, they yield the same decisions and
 final hold state. A steering cue remains available for delivery. When
 multiple cables match one occurrence at one Keeper, the strongest mode wins
-in the order `steer`, `now`, `at_tick`, `carry`. All contributing cables remain
-on the receipt. Existing receipts omit the optional `steer` field.
+in the order `steer`, `now`, `at_tick`, `carry`. Within one group the extracted
+`Selection.order` keeps the first maximum in the engine's effect order.
+`Selection.combine` records all other cables and keeps the active ones
+separately. A passive carry does not add a causal visit. The engine groups
+effects by Keeper and event, merges payload references and causes, removes
+the primary from the secondaries and sorts distinct cable references. Existing receipts omit the optional `steer` field.
 
 Steering adds immediate queue priority and a cue on the system-issued receipt.
 An active Keeper sees which add-on and output need attention at the next tool
@@ -146,6 +150,8 @@ extraction, and byte parity with the committed `lib/patchbay_stage` files.
 | `turn_bearing_carry_never_coalesces_or_announces` | Turn-bearing carry never coalesces or announces and ignores `pending`. |
 | `turnless_never_coalesces_and_reads_only_the_hold` | A turnless target never coalesces; `wake` and `pending` do not change its decision. |
 | `hold_update_of_laws`, `pending_after_laws`, `progress_of_skips_only_same_content` | What the caller writes back after a decision, and that only content equal to the last digest is not progress. |
+| `Selection.first_maximum` | For any nonempty sequence, the selected value has no equally strong predecessor and no stronger successor. |
+| `Selection.contributions`, `Selection.visits`, `Selection.visits_subset` | A merge preserves secondary membership. Active contributions are a subset if the inputs have that property. |
 | `steer_step`, `steer_trace` | Replacing `now` by `steer` on a cable preserves every hold decision and the final single-slot state. |
 | `step_state_laws` | Delivery stores the value and clears the mark; only `Block_announce` sets the mark; only a turn-bearing `steer`/`now`/`at_tick` delivery sets `pending`; a turn start clears only `pending`. |
 | `empty_loop_delivers_at_most_once` | With one repeated comparison value, at most one delivery, and none when it is already stored. |

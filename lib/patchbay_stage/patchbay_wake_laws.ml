@@ -143,3 +143,55 @@ let progress_of = function
 | Content_unseen -> Count_progress
 | Content_same -> Skip_progress
 | Content_changed -> Count_progress
+
+module Selection =
+ struct
+  (** val active : wake_mode -> bool **)
+
+  let active = function
+  | Wake_steer -> true
+  | Wake_now -> true
+  | Wake_at_tick -> true
+  | Wake_carry -> false
+
+  (** val outranks : wake_mode -> wake_mode -> bool **)
+
+  let outranks incoming current =
+    match incoming with
+    | Wake_steer ->
+      (match current with
+       | Wake_steer -> false
+       | Wake_now -> true
+       | Wake_at_tick -> true
+       | Wake_carry -> true)
+    | Wake_now ->
+      (match current with
+       | Wake_steer -> false
+       | Wake_now -> false
+       | Wake_at_tick -> true
+       | Wake_carry -> true)
+    | Wake_at_tick ->
+      (match current with
+       | Wake_steer -> false
+       | Wake_now -> false
+       | Wake_at_tick -> false
+       | Wake_carry -> true)
+    | Wake_carry -> false
+
+  (** val order : ('a1 -> wake_mode) -> 'a1 -> 'a1 -> 'a1 * 'a1 **)
+
+  let order mode previous next =
+    if outranks (mode next) (mode previous)
+    then (next, previous)
+    else (previous, next)
+
+  (** val combine :
+      wake_mode -> 'a1 -> 'a1 list -> 'a1 list -> 'a1 list -> 'a1 list -> 'a1
+      list * 'a1 list **)
+
+  let combine secondary_mode secondary others visits primary_others primary_visits =
+    ((secondary :: (Stdlib.List.rev_append others primary_others)),
+      (Stdlib.List.append
+        (if active secondary_mode then secondary :: visits else visits)
+        primary_visits))
+ end

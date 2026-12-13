@@ -405,8 +405,10 @@ val project_with_drop_from
   -> (projection, budget_error) result
 (** The canonical projection result, including the exact atom cut selected
     from the unmodified input. [messages] is physically the input list when
-    [dropped_atoms = 0]. [first_message] is the message number of the list's
-    first unpinned message. The quantized grid counts unpinned messages from
+    it leaves nothing out: [dropped_atoms = 0] on a list from message 0.
+    [first_message] is the message number of the list's first unpinned
+    message. A tail cut at its first atom still leaves out the messages
+    before it, and takes the preamble as {!project_from_atom} says. The quantized grid counts unpinned messages from
     message 0 of the whole history, so a list that starts later and the whole
     history it ends offer the same cuts from the list's first grid line on.
     A list whose first message is off the grid does not offer its atom 0: it
@@ -462,6 +464,7 @@ val project
 val project_from_atom
   :  ?allow_empty_history:bool
   -> ?history_already_announced:bool
+  -> first_message:int
   -> measure_message_bytes:(Agent_core.Types.message -> int)
   -> first_atom:int
   -> Agent_core.Types.message list
@@ -478,6 +481,12 @@ val project_from_atom
     [history_already_announced=true] means the caller supplies the saved summary:
     an empty suffix needs no omission preamble. A non-User suffix still gets
     the opening preamble required by its message role.
+    [first_message] is the message number of the list's first message, as
+    {!openings_from} takes it. Past 0 the list is a tail: the messages before
+    it are left out as the atoms below [first_atom] are, so a range from
+    [first_atom = 0] gets the preamble on a non-[User] head as the whole
+    history's range from the same atom does. That holds while no pinned
+    message stands before the tail; the whole history would keep one.
     [measure_message_bytes] is called only for the messages in the view,
     never for an atom the cut leaves out.
     Never raises. *)

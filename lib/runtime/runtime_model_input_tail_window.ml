@@ -586,9 +586,21 @@ let exact_drop ~available_bytes ~atom_count suffix =
 ;;
 
 (* [assemble] and whether it prepended the synthetic preamble, which
-   [project_from_atom] charges only when it is transmitted. *)
-let assemble_with_preamble ?(history_already_announced = false) ~allow_empty_history ~atom_count ~drop ~messages labelled =
-  if drop = 0
+   [project_from_atom] charges only when it is transmitted.
+
+   A list whose [first_message] is past message 0 is a tail: the history's
+   messages before it are left out as the atoms below [drop] are, so a
+   range from the tail's first atom opens mid-conversation too and takes
+   the preamble by the same rule as any cut. The whole history decides the
+   same only while every message before the tail is an atom: a pinned
+   message there, which the whole history keeps, may be a compaction anchor
+   that turns the preamble off. A turn reads a tail only after stored pinned
+   messages are refused (RFC keeper-checkpoint-cost-follows-what-a-turn-touches,
+   S3e). *)
+let assemble_with_preamble
+      ?(history_already_announced = false) ~first_message ~allow_empty_history ~atom_count ~drop
+      ~messages labelled =
+  if drop = 0 && first_message = 0
   then messages, false
   else (
     let kept_labelled =
@@ -621,8 +633,8 @@ let assemble_with_preamble ?(history_already_announced = false) ~allow_empty_his
       else preamble_message :: kept, true)
 ;;
 
-let assemble ~allow_empty_history ~atom_count ~drop ~messages labelled =
-  fst (assemble_with_preamble ~allow_empty_history ~atom_count ~drop ~messages labelled)
+let assemble ~first_message ~allow_empty_history ~atom_count ~drop ~messages labelled =
+  fst (assemble_with_preamble ~first_message ~allow_empty_history ~atom_count ~drop ~messages labelled)
 ;;
 
 let project_with_drop_from
@@ -675,7 +687,7 @@ let project_with_drop_from
     | Some drop ->
       Ok
         { messages =
-            assemble ~allow_empty_history ~atom_count ~drop ~messages labelled
+            assemble ~first_message ~allow_empty_history ~atom_count ~drop ~messages labelled
         ; dropped_atoms = drop
         ; atom_count
         }
@@ -689,7 +701,7 @@ let project_with_drop_from
       else
         Ok
           { messages =
-              assemble ~allow_empty_history ~atom_count ~drop ~messages labelled
+              assemble ~first_message ~allow_empty_history ~atom_count ~drop ~messages labelled
           ; dropped_atoms = drop
           ; atom_count
           })
@@ -753,7 +765,7 @@ let kept_atom_bytes ~measure_message_bytes ~drop labelled =
 ;;
 
 let project_from_atom ?(allow_empty_history = false)
-    ?(history_already_announced = false) ~measure_message_bytes ~first_atom messages =
+    ?(history_already_announced = false) ~first_message ~measure_message_bytes ~first_atom messages =
   let messages = for_compaction_replay messages in
   let labelled, atom_count = annotate_by Fun.id messages in
   let pinned_bytes = pinned_bytes_of ~measure_message_bytes labelled in
@@ -763,7 +775,8 @@ let project_from_atom ?(allow_empty_history = false)
     let last = if allow_empty_history then atom_count else atom_count - 1 in
     let drop = max 0 (min first_atom last) in
     let assembled, preamble_prepended =
-      assemble_with_preamble ~history_already_announced ~allow_empty_history ~atom_count ~drop ~messages labelled
+      assemble_with_preamble ~history_already_announced ~first_message ~allow_empty_history ~atom_count
+        ~drop ~messages labelled
     in
     let transmitted_bytes =
       pinned_bytes

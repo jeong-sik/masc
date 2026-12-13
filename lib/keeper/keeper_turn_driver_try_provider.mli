@@ -369,6 +369,7 @@ val carried_working_state :
 
 val project_range_start :
   ?compaction_anchor:Keeper_compaction.compaction_anchor ->
+  first_message:int ->
   working_state:Keeper_model_input_ledger.working_state option ->
   measure_message_bytes:(Agent_core.Types.message -> int) ->
   atom_count:int ->
@@ -386,7 +387,9 @@ val project_range_start :
     [messages] does not hold covers none. The anchor rides whole, as its
     epoch was committed: it is not cut again to the sending candidate's
     window. Only the newest epoch's leading boundary is read: its [beyond]
-    atoms and the other frame's boundary are not. *)
+    atoms and the other frame's boundary are not. [first_message] is the
+    message number of [messages]' first message
+    ({!Runtime_model_input_tail_window.project_from_atom}). *)
 
 type request_input =
   | Keeper_history of { trace_id : string; continuity : continuity }

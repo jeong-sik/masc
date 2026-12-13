@@ -395,6 +395,19 @@ let test_a_tail_past_the_read_end_needs_the_whole_history =
     (outcomes ~config ~read_end_after:5 ())
 ;;
 
+(* Under a read end the range reads the seed even when a ledger holds, so a
+   seed before the base needs the whole history there too. *)
+let test_a_read_end_reads_the_seed_under_a_holding_ledger =
+  with_workspace
+  @@ fun ~config ->
+  turn_log_ends_after config 6;
+  ledger_from ~front:4;
+  check (list outcome_t) "read end, ledger and seed, each while the tail holds it"
+    [ Same; Same; seed 1; seed 1; ledger; read_end_before 5; read_end_before 5; read_end_before 5
+    ; read_end_before 5 ]
+    (outcomes ~config ~seeds:[ seed_at 1 ] ~read_end_after:5 ())
+;;
+
 let () =
   run "keeper next request forecast tail"
     [ ( "first request after a base"
@@ -414,6 +427,8 @@ let () =
             test_an_empty_history_front_needs_the_whole_history_past_message_0
         ; test_case "a tail past the read end needs the whole history" `Quick
             test_a_tail_past_the_read_end_needs_the_whole_history
+        ; test_case "a read end reads the seed under a holding ledger" `Quick
+            test_a_read_end_reads_the_seed_under_a_holding_ledger
         ] )
     ]
 ;;

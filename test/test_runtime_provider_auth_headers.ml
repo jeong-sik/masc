@@ -3185,7 +3185,7 @@ let test_runtime_trimmed_reasoning_boundary () =
           let projection_calls = ref 0 in
           let project messages =
             incr projection_calls;
-            let projection, _ = Window.project_from_atom ~first_atom:1
+            let projection, _ = Window.project_from_atom ~first_message:0 ~first_atom:1
                 ~measure_message_bytes:(fun message ->
                   Agent_core.Checkpoint.message_to_json message
                   |> Yojson.Safe.to_string |> String.length) messages in

@@ -2477,7 +2477,7 @@ let test_a_working_state_the_window_cannot_carry_is_left_out () =
   let alone = range position in
   let labelled, atom_count = Window.annotate alone.Host.messages in
   let _, floor_bytes =
-    Window.project_from_atom ~allow_empty_history:true
+    Window.project_from_atom ~first_message:0 ~allow_empty_history:true
       ~measure_message_bytes:Host.measure_message_bytes ~first_atom:atom_count
       alone.Host.messages
   in

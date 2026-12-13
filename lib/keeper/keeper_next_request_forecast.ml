@@ -142,7 +142,7 @@ let measure (message : Agent_core.Types.message) =
 ;;
 
 let carry_indexed ~measure ~past_max_context ~held_window ~continuity ~front ~accepted
-      ~turn_start ~this_turn_start ~counted_tokens ~atom_count ~digest_at messages =
+      ~turn_start ~this_turn_start ~counted_tokens ~atom_count ~digest_at ~first_message messages =
   let { Keeper_turn_driver_try_provider.start; outlived_seed = _; moved_at_max_context = _ } =
     Keeper_turn_driver_try_provider.choose_range_start
       ~past_max_context
@@ -175,6 +175,7 @@ let carry_indexed ~measure ~past_max_context ~held_window ~continuity ~front ~ac
   in
   let projection, transmitted_bytes =
     Keeper_turn_driver_try_provider.project_range_start
+      ~first_message
       ~working_state:(Keeper_turn_driver_try_provider.carried_working_state ~held_window start)
       ~measure_message_bytes:measure
       ~atom_count
@@ -207,7 +208,7 @@ let carry ?past_max_context ?held_window ~measure ~continuity ~front ~accepted ~
       ~this_turn_start ~counted_tokens messages =
   let atom_count, digest_at = Runtime_model_input_tail_window.atom_opening_index messages in
   carry_indexed ~measure ~past_max_context ~held_window ~continuity ~front ~accepted
-    ~turn_start ~this_turn_start ~counted_tokens ~atom_count ~digest_at messages
+    ~turn_start ~this_turn_start ~counted_tokens ~atom_count ~digest_at ~first_message:0 messages
 ;;
 
 (* The request in travel order. The system prompt and the tool array are
@@ -595,6 +596,7 @@ let compose ~runtime_id reads ~holding =
         ~counted_tokens
         ~atom_count:reads.atom_count
         ~digest_at:reads.digest_at
+        ~first_message:(Runtime_model_input_tail_window.openings_first_message reads.openings)
         reads.messages
   ; ledger_front
   }

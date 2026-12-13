@@ -183,7 +183,8 @@ val carry
   -> carried
 (** The pure arithmetic: {!Keeper_turn_driver_try_provider.choose_range_start}
     over these values, projected by
-    {!Keeper_turn_driver_try_provider.project_range_start}. [counted_tokens]
+    {!Keeper_turn_driver_try_provider.project_range_start}. The messages are
+    a whole history: their first is message 0. [counted_tokens]
     rides along only when the range opens on a ledger [front].
     [past_max_context] is the size signal the driver reads at a turn's first
     request ({!Keeper_turn_driver_try_provider.past_max_context}); omitted,

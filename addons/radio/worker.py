@@ -2104,7 +2104,8 @@ async def deliver_signal(air: AirEngine, workspace: Path, port: int, installatio
                                             decline_reason="assignment_changed", now=now)
             store.fail_signal(sig["id"], now, terminal="superseded")
         return
-    await _deliver_one_signal(store, workspace, port, installation, sig, context=payload, clock=air.clock)
+    context = None if payload.get("kind_only") == 1 else payload
+    await _deliver_one_signal(store, workspace, port, installation, sig, context=context, clock=air.clock)
 
 
 async def signal_loop(air: AirEngine, workspace: Path | None, port: int | None, installation: str):

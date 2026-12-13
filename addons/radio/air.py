@@ -65,6 +65,7 @@ from store import RadioStore
 from voice import DialogueChime, SpeechTiming, VoiceSynthesizer, voice_stamp
 
 LOG = logging.getLogger("radio.air")
+HANDOVER_SECONDS = 4 * 60
 
 
 def _safe_unlink(path: Path):
@@ -468,6 +469,14 @@ class AirEngine:
                 return ch.id
         return st.channels[0].id if st.channels else "main"
 
+    @staticmethod
+    def _shift_cue(phase: str, row: dict) -> str:
+        # Preserve acknowledgements only for an inherited occurrence. A new
+        # assignment in the same slot has its own id, even for the same host.
+        if row["id"] == identity("radio-shift-v1", row["channel"], row["slot_start"]):
+            return f"shift-{phase}:{row['channel']}:{row['slot_start']}:{row['host']}"
+        return f"shift-{phase}:{row['id']}"
+
     def _host_binding(self, host: str) -> str:
         specific = binding_id("mic", host)
         if not self.wired_outputs or specific in self.wired_outputs:
@@ -624,6 +633,8 @@ class AirEngine:
             if payload.get("track_segment_id") and (not cur or cur["id"] != payload["track_segment_id"]):
                 return False
             if ch.shows and cur and cur["kind"] == SegmentKind.TRACK and cur["ends_at"] >= end:
+                return False
+            if self._covered_handover(ch, row, cur, now):
                 return False
             if payload.get("reason") == "station_fill" and cur and cur["speaker"] != "station":
                 return False
@@ -903,6 +914,16 @@ class AirEngine:
             if (host := self.effective_host(ch, now, tz)[0]) is not None
         }
 
+    def _covered_handover(self, ch, row, current, now):
+        """A host who has spoken in the closing window can leave the remaining cut to the station."""
+        return bool(ch.shows and row and row["status"] == ShiftStatus.ON_AIR
+                    and row["last_checkin_at"] is not None
+                    and row["slot_end"] - HANDOVER_SECONDS <= row["last_checkin_at"] <= now < row["slot_end"]
+                    and current and self._idle_notice(current)
+                    and self.store.finished_host_line(row, current["programme_key"])
+                    and not self.store.count_pending_requests(ch.id)
+                    and not self._has_live_question(ch.id, now))
+
     def standby_current(self, offer: dict, now: float) -> bool:
         if offer["state"] != StandbyState.OPEN or now >= offer["expires_at"] or not offer["programme_key"]:
             return False
@@ -910,7 +931,9 @@ class AirEngine:
         ch = next((c for c in st.channels if c.enabled and c.id == offer["channel"]), None)
         if not ch or self._programme_key(ch, now) != offer["programme_key"]:
             return False
-        host, _, start, _ = self.effective_host(ch, now, st.tz())
+        host, row, start, _ = self.effective_host(ch, now, st.tz())
+        if self._covered_handover(ch, row, self.current_air(ch, now), now):
+            return False
         guest = offer["relief_host"]
         return (start == offer["slot_start"] and host == offer["primary_host"]
                 and st.is_standby_host(guest) and guest not in self._unavailable_for_relief(st, now, ch.id))
@@ -1289,7 +1312,7 @@ class AirEngine:
             state = "awaiting_panel"
         elif self.store.count_pending_requests(ch.id):
             state = "listener_request"
-        elif ch.shows and (end - now <= 240 or earliest >= end):
+        elif ch.shows and (end - now <= HANDOVER_SECONDS or earliest >= end):
             state = "handover"
         elif not cur or cur["kind"] != SegmentKind.TRACK:
             state = "at_mic"
@@ -1460,7 +1483,7 @@ class AirEngine:
 
         if active_host and shift_row and ch.shows:
             # Wake the committed DJ once when their 2-hour shift begins (with previous show baton handover)
-            skey = f"shift-start:{shift_row['id']}"
+            skey = self._shift_cue("start", shift_row)
             if self._last_shift_start_key.get(ch.id) != skey:
                 self._last_shift_start_key[ch.id] = skey
                 handover = self.store.previous_show_handover(ch.id, slot_start)
@@ -1486,8 +1509,8 @@ class AirEngine:
                 )
 
             # Wake the committed DJ during the final 4 minutes of their 2-hour shift for a clean handover
-            if 0 < shift_remaining_sec <= 240:
-                ckey = f"shift-close:{shift_row['id']}"
+            if 0 < slot_end - now <= HANDOVER_SECONDS:
+                ckey = self._shift_cue("close", shift_row)
                 if self._last_shift_closing_key.get(ch.id) != ckey:
                     self._last_shift_closing_key[ch.id] = ckey
                     self.store.enqueue_signal(
@@ -1733,6 +1756,18 @@ class AirEngine:
             self._next_boundary = cur["ends_at"]
         if stop_grace or waiting_for_review:
             return local_action
+        if self._covered_handover(ch, shift_row, cur, now):
+            if started_fill or ch.id in self._host_silent_since:
+                self._reset_host_wait(ch.id)
+                self.store.cancel_open_standby_offers(ch.id, reason="closing_covered", now=now)
+            return local_action
+        # A request can arrive midway through a long closing song. Its
+        # listener wake starts a fresh wait without a second idle reminder.
+        if (ch.shows and active_host and slot_end - now <= HANDOVER_SECONDS
+                and not (started_fill or has_queued or has_open_panel)
+                and ch.id not in self._host_silent_since and cur and self._idle_notice(cur)
+                and self.store.count_pending_requests(ch.id)):
+            self._host_silent_since[ch.id] = (active_host, slot_start, now)
         needs_host = started_fill and ch.id not in self._host_silent_since
         if (cur is None or needs_host) and not has_queued:
             idle_start = self._idle_since.get(ch.id, now)
@@ -1790,7 +1825,8 @@ class AirEngine:
                         primary_host=active_host,
                         relief_host=relief,
                         programme_key=key,
-                        expires_at=now + float(st.standby_offer_timeout_seconds),
+                        expires_at=min(slot_end, now + st.standby_offer_timeout_seconds)
+                        if ch.shows else now + st.standby_offer_timeout_seconds,
                         now=now,
                     )
                     self.store.enqueue_signal(

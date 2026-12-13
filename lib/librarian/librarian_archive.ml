@@ -816,6 +816,16 @@ let scan_unlocked path =
         ([], Opaque_rows.cardinal opaque)
       |> fun (rows, damage) -> List.rev rows, damage
   in
+  let current = Option.map (fun (rows, damage, inherited) ->
+    (* A clean sequence can be used once in each generation. The raw scan
+       retains both versions for recovery. Search counts a conflict only
+       when at least one generation disagrees with itself. [live_only]
+       contains only unambiguous sequences from the active generation. *)
+    let unreadable = List.fold_left (fun n (c : Change.t) ->
+      match By_seq.find_opt c.seq cold_versions, By_seq.find_opt c.seq versions with
+      | Some [_], Some (_ :: _ :: _) -> n - 1
+      | _ -> n) unreadable live_only in
+    rows, damage, { left = inherited; unreadable }) current in
   let retained = { retained with detached; live_only; live_unreadable; witnessed } in
   Ok ({ history with retained; id_counts = recovered }, last, current)
 ;;
@@ -840,8 +850,8 @@ let read_projection ~ledger path ~current =
                    && Option.is_none history.retained.since && suffix_covered in
   let projection, suffix_covered =
     match ledger, current_rows with
-    | false, Some (_, _, inherited) when history.retained.detached ->
-      { history with unsequenced = inherited; changes = history.retained.live_only }, false
+    | false, Some (_, _, { left; unreadable }) when history.retained.detached ->
+      { history with unsequenced = left; changes = history.retained.live_only; unreadable }, false
     | false, None when history.retained.detached ->
       live_projection history, false
     | true, Some (rows, unreadable, _) ->

@@ -936,6 +936,41 @@ let test_same_time_after_inherited_checkpoint bare () =
   counted ()
 ;;
 
+let test_search_reports_only_within_generation_conflicts () =
+  let place = started_place () in
+  Fun.protect ~finally:(fun () ->
+    Fs_compat.remove_tree place.memory_dir; Fs_compat.remove_tree place.turns_dir)
+  @@ fun () ->
+  let live = log_path place in
+  let archive_path = Log_store.archive_path_of_log_path live in
+  let read () = Result.get_ok (Archive.history live) in
+  let _ : Machine.t = after_two_removals place in
+  let previous = read () in
+  Result.get_ok (Archive.write_history ~archive_path previous);
+  Sys.remove live;
+  let state = Machine.booted place ~at:210. ~lane:None ~last_ask:0 (Machine.boot place ~at:210.) in
+  let _ : Machine.t = write place state ~at:211.
+      (Direct.Retract { id = id_of_claim new_owner; reason = "after restart" }) in
+  let check_damage expected =
+    let history = read () in
+    let receipt = Masc.Keeper_memory_id_history.of_history ~memory_id:(id_of_claim new_owner) history in
+    let search, journal = Result.get_ok (Archive.read_with_journal live ~current:[]) in
+    check int "receipt sees the current withdrawal" 1 receipt.retracted;
+    check int "physical damage" expected receipt.unreadable;
+    check int "search does not count a reused sequence" expected search.unreadable;
+    check bool "the restart is not a continuous history" false journal.continuous;
+    check bool "preserve earlier exits and the latest withdrawal" true
+      (List.for_all (fun claim ->
+         List.exists (fun (e : Archive.left) -> e.fact.claim = claim) search.left) [port; new_owner]);
+    check bool "preserve both copies for recovery" true
+      (Result.is_error (Archive.write_history ~archive_path history))
+  in
+  check_damage 0;
+  Out_channel.with_open_gen [Open_wronly; Open_append; Open_binary] 0o600 live
+    (fun oc -> output_string oc "damaged\n");
+  check_damage 1
+;;
+
 let test_witness_after_an_imported_fold legacy =
   let module Log = Masc.Librarian_log in
   let module Codec = Masc.Librarian_log_codec in
@@ -1022,6 +1057,8 @@ let () =
             (test_same_time_after_inherited_checkpoint false)
         ; test_case "bare sidecar from a different observation" `Quick
             (test_same_time_after_inherited_checkpoint true)
+        ; test_case "a restarted journal can reuse a sequence from the archive" `Quick
+            test_search_reports_only_within_generation_conflicts
         ; test_case "inherited and witnessed removal across folded overlap" `Quick
             (fun () -> test_witness_after_an_imported_fold false)
         ; test_case "interrupted imported legacy fold" `Quick

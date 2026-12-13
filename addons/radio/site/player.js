@@ -721,6 +721,7 @@
     // Keep rejecting the old card until sync receives its replacement.
     retireAudio(keepBuffer);
     stopVaultVideo();
+    refreshVisibleMeter();
   }
 
   function loadYouTubeAPI() {
@@ -1889,7 +1890,9 @@
         directAudioPlaying = true;
       } catch (error) {
         if (directAudioActive) failed(error);
+        return;
       }
+      refreshVisibleMeter();
     };
     directAudio.onended = () => {
       if (mySeq !== seq || !tuned || !directAudioActive) return;
@@ -2034,7 +2037,7 @@
     }
   }
 
-  function renderMeterFrame() {
+  function drawMeter() {
     if (!canvas) return;
     const ctx2d = canvas.getContext("2d");
     if (!ctx2d) return;
@@ -2091,6 +2094,19 @@
       ctx2d.fillRect(x, 3, Math.max(2, ledW), h - 6);
     }
 
+    return true;
+  }
+
+  // A restored window may get a single frame while the deck is still
+  // paused. Media events can repaint without starting another frame loop.
+  function refreshVisibleMeter() {
+    if (document.visibilityState === "visible") drawMeter();
+  }
+
+  directAudio?.addEventListener?.("timeupdate", refreshVisibleMeter);
+
+  function renderMeterFrame() {
+    if (!drawMeter()) return;
     if (tuned || peakLevel > 0.001 || smoothedLevel > 0.001) {
       meterRaf = window.requestAnimationFrame(renderMeterFrame);
     } else {

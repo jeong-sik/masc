@@ -1986,6 +1986,60 @@ test("only analysed samples drive the decibel meter and LEDs", async () => {
   assert.deepEqual(readMeter(0.6), { mode: "VU OFF", value: "—", lit: 0 });
 });
 
+test("a visible deck recovers its meter even when the browser delivers only one return frame", async t => {
+  const pending = [];
+  const { radio, audio, elements, advance } = receiver({
+    requestAnimationFrame(fn) { pending.push(fn); return 1; },
+  }, { visibility: "visible" });
+  t.after(() => radio.stop());
+  audio.readyState = 4;
+  radio.sync(announcedSong(118));
+  await flush();
+  audio.currentTime = 24;
+  advance(24);
+  radio.onVisible();
+  audio.paused = true;
+  pending.shift()(); // the single frame runs while the old deck is paused
+  assert.equal(elements["vu-mode"].textContent, "VU IDLE");
+  audio.play = async function () {
+    this.paused = false;
+    return media().play.call(this);
+  };
+  radio.sync(announcedSong(94));
+  await flush();
+  assert.equal(elements["vu-mode"].textContent, "VU LIVE");
+  assert.deepEqual(audio.plays, [0, 24]);
+  assert.equal(pending.length, 1);
+  radio.toggleTune();
+  assert.equal(elements["vu-mode"].textContent, "VU OFF");
+});
+
+test("a visible time update reads real levels and a paused or hidden deck stays quiet", async t => {
+  const { radio, audio, elements, readMeter } = receiver({}, { visibility: "visible" });
+  t.after(() => radio.stop());
+  audio.readyState = 4;
+  radio.sync(announcedSong(118));
+  await flush();
+  audio.paused = true;
+  assert.equal(readMeter(0.5).mode, "VU IDLE");
+  audio.paused = false;
+  audio.timeupdate();
+  assert.equal(elements["vu-db"].textContent, "-6 dBFS");
+  audio.paused = true;
+  audio.timeupdate();
+  assert.equal(elements["vu-mode"].textContent, "VU IDLE");
+  assert.deepEqual(audio.plays, [0]);
+  const hidden = receiver({}, { visibility: "hidden" });
+  t.after(() => hidden.radio.stop());
+  hidden.audio.readyState = 4;
+  hidden.radio.sync(announcedSong(118));
+  await flush();
+  const initial = hidden.elements["vu-mode"].textContent;
+  assert.notEqual(initial, "VU LIVE");
+  hidden.audio.timeupdate();
+  assert.equal(hidden.elements["vu-mode"].textContent, initial);
+});
+
 test("waiting for the local play promise cannot light the meter or claim the next stage", async () => {
   const { radio, audio, readMeter } = receiver();
   let ready;

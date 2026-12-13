@@ -356,12 +356,26 @@ class SkippedTypeCheck(unittest.TestCase):
             MERGE.auto_merge_default(REPO, 101)
         self.assertEqual(github.mutations, [self.ARM])
 
+    def test_a_skip_on_a_release_refold_scope_is_admitted_and_armed(self):
+        # A refold deletes fragments and rewrites CHANGELOG.md. No build rule
+        # reads the folded file, so the scope proves the skip like a docs one.
+        with FakeGitHub() as github, redirect_stdout(io.StringIO()):
+            github.type_checks[sha(101)] = [type_check(1, sha(101))]
+            github.compared[sha(101)] = [
+                'CHANGELOG.md', 'changelog.d/101.md',
+                {'filename': 'changelog.d/102.md', 'status': 'removed'}]
+            MERGE.prepare(REPO, 101)
+            MERGE.auto_merge_default(REPO, 101)
+        self.assertEqual(github.mutations, [self.ARM])
+
     def test_a_skip_on_a_scope_with_sources_is_held_and_never_armed(self):
         scopes = {
             'source file': ['dashboard/a.ts', 'lib/a.ml'],
             'build file': ['test/dune'],
             'moved away from a source path': [
                 {'filename': 'docs/old.ml', 'previous_filename': 'lib/old.ml', 'status': 'renamed'}],
+            'a refold that also changes a source': ['CHANGELOG.md', 'changelog.d/101.md', 'lib/a.ml'],
+            'only a prefix of the exempt changelog file': ['CHANGELOG.md.bak'],
         }
         for label, files in scopes.items():
             with self.subTest(label), FakeGitHub() as github, redirect_stdout(io.StringIO()):

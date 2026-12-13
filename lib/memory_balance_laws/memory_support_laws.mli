@@ -19,3 +19,29 @@ module Notification :
 
   val receive : int -> update
  end
+
+module Opening :
+ sig
+  type 'k evidence = { withdrawn : 'k list; touched : 'k list;
+                       gained : 'k list; reported_premises : 'k list;
+                       missing : 'k list }
+
+  val withdrawn : 'a1 evidence -> 'a1 list
+
+  val touched : 'a1 evidence -> 'a1 list
+
+  val gained : 'a1 evidence -> 'a1 list
+
+  val reported_premises : 'a1 evidence -> 'a1 list
+
+  val missing : 'a1 evidence -> 'a1 list
+
+  val mark : ('a1 -> 'a2 -> 'a2) -> 'a2 -> 'a1 list -> 'a2
+
+  val undo :
+    ('a1 -> 'a2 -> 'a2) -> ('a1 -> 'a2 -> 'a2) -> 'a2 -> 'a1 evidence -> 'a2
+
+  val candidate :
+    ('a1 -> 'a2 -> 'a2) -> ('a1 -> 'a2 -> 'a2) -> 'a2 -> 'a1 evidence list ->
+    'a2
+ end

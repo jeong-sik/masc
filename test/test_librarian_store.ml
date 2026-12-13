@@ -1808,6 +1808,77 @@ let test_support_evidence forged () =
   check_total "archived support witness" expected (read range)
 ;;
 
+let test_imported_support variant () =
+  with_balance_store @@ fun place read ->
+  let p = Types.memory_id_of_claim port in
+  let d = Types.memory_id_of_claim "routing" in
+  let e = Types.memory_id_of_claim "dependent" in
+  let never = Types.memory_id_of_claim "not in this inventory" in
+  let add fact rules =
+    let rule i premise_ids : Types.derivation =
+      {rule_id = "option-" ^ string_of_int i; premise_ids} in
+    Direct.Remember {claim = fact; category = Lesson; basis = Derived (List.mapi rule rules)}
+  in
+  let three =
+    match variant with
+    | `Derived ->
+      let b = Types.memory_id_of_claim "other observation" in
+      let one, _ = committed (booted place) ~at:201. (remember "other observation") in
+      let two, _ = committed one ~at:202. (add port [[d]; [b]]) in
+      fst (committed two ~at:202.25 (add "routing" [[p]]))
+    | `Real | `Missing | `Extra | `Circular | `Primary | `Late ->
+      let one, _ = committed (booted place) ~at:201. (remember port) in
+      let two, _ = committed one ~at:202. (add "routing" [[d]; [e]; [never]; [p]]) in
+      fst (committed two ~at:202.25 (add "dependent" [[d]]))
+  in
+  let base, _ = Result.get_ok (Store.compact_log three ~at:202.5) in
+  let prefix = file_bytes (log_path place) in
+  let after, lost = committed base ~at:203. (Direct.Retract {id = p; reason = "gone"}) in
+  let offset = String.length (file_bytes (log_path place)) in
+  (* The earlier inventory could not already have held this later gain. *)
+  let _, _ = committed after ~at:203.5 (remember "not in this inventory") in
+  let external_image = { (Envelope.empty ~at:204. ~turn_log) with revision = 7 } in
+  write_file (snapshot_path place) (Snapshot_codec.snapshot_bytes external_image);
+  let adopted = Result.get_ok (adopt ~at:205. place (digest_of_file (snapshot_path place))) in
+  let _, entry = committed adopted ~at:206. (remember owner) in
+  let change ((fact : Types.fact), reason) =
+    if Types.memory_id fact <> d then fact, reason
+    else
+      let loss missing = Effects.Support_lost {missing = List.sort String.compare missing} in
+      let only premises = Types.Derived [{rule_id = "only"; premise_ids = premises}] in
+      match variant with
+      | `Real | `Derived -> fact, reason
+      | `Late -> fact, loss [p; d; e]
+      | `Missing -> fact, loss [p; d; never]
+      | `Extra -> fact, loss [p; d; never; e; Types.memory_id_of_claim owner]
+      | `Circular -> {fact with basis = only [e]}, loss [e]
+      | `Primary ->
+        {fact with basis = only [p]}, loss [p]
+  in
+  let removed = List.map change lost.effects.removed in
+  let removed = match variant with
+    | `Primary ->
+      List.map (fun ((f : Types.fact), r) ->
+        if Types.memory_id f = p then
+          {f with basis = Derived [{rule_id = "loop"; premise_ids = [d]}]}, r
+        else f, r) removed
+    | `Real | `Derived | `Late | `Missing | `Extra | `Circular -> removed
+  in
+  let row = {lost with effects = {lost.effects with removed}} in
+  let bytes = file_bytes (log_path place) in
+  let suffix = String.sub bytes offset (String.length bytes - offset) in
+  let consistent = variant = `Real || variant = `Derived in
+  if not consistent then
+    write_file (log_path place) (prefix ^ encoded (Committed row) ^ "\n" ^ suffix);
+  let range = revisions entry.revision entry.revision in
+  let expected = if consistent then Some 1 else None in
+  check_total "prior evidence after a checkpoint and adoption" expected (read range);
+  let compacted, _ = Result.get_ok (Store.compact_log (booted place) ~at:207.) in
+  check bool "preserve only a consistent imported projection" consistent
+    (Option.is_some (Masc.Librarian_formation_archive.previous_segment (Store.tail compacted)));
+  check_total "prior evidence after a second compaction" expected (read range)
+;;
+
 let test_post_adoption_window () =
   with_balance_store @@ fun place read ->
   let id = Types.memory_id_of_claim port in
@@ -2231,6 +2302,13 @@ let () =
         ; test_case "support evidence survives compaction" `Quick (test_support_evidence false)
         ; test_case "a false missing premise cannot be archived" `Quick (test_support_evidence true)
         ; test_case "support loss before a new inventory" `Quick test_post_adoption_window
+        ; test_case "grounded pre-adoption cycles" `Quick (test_imported_support `Real)
+        ; test_case "explicitly withdrawn derivative" `Quick (test_imported_support `Derived)
+        ; test_case "later gain cannot ground a prior loss" `Quick (test_imported_support `Late)
+        ; test_case "omitted pre-adoption premise" `Quick (test_imported_support `Missing)
+        ; test_case "unrelated pre-adoption premise" `Quick (test_imported_support `Extra)
+        ; test_case "pre-adoption cycle" `Quick (test_imported_support `Circular)
+        ; test_case "cycle through an explicit retraction" `Quick (test_imported_support `Primary)
         ; test_case "inconsistent snapshot or successor" `Quick test_window_rejects_mismatch
         ] )
     ; ( "adopt"

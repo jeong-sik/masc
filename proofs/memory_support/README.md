@@ -31,3 +31,21 @@ The certificate is transient. The on-disk records and HTTP format stay
 unchanged. Run `bash proofs/verify.sh --with-tests` for the proof and
 extraction checks. The journal outcome and store suites exercise real
 withdrawals, compaction and reconstructed counts.
+
+## Before adoption
+
+A replacement image cuts off backward reconstruction. For a segment
+that starts at a checkpoint with no known inventory, `Opening.candidate`
+reads edits newest first. The earliest constraint on an ID determines
+its initial presence. Withdrawal takes priority over a simultaneous
+gain. An otherwise untouched premise is present unless reported missing.
+Optional alternatives on a directly removed fact contribute possible
+roots only where the segment leaves them unconstrained.
+
+`candidate_spec` makes this choice precise under the membership laws for
+insertion and deletion. `greatest` covers optional IDs that could have
+been present. The candidate can still be inconsistent. The reader runs
+the extracted stock update and derivation checks forward on every edit.
+This only establishes that the edits checked were possible from a
+candidate inventory. No count is ever reported from it. A known empty
+opening always starts empty.

@@ -232,3 +232,108 @@ Proof.
   rewrite delivered_once. destruct (n <? k); auto.
 Qed.
 End Notification.
+
+Module Opening.
+(** An adoption cuts the link to the current snapshot. Recover one
+    candidate starting stock for the older segment, solely to check
+    feasibility by replay. Rows are supplied newest first. *)
+Section Model.
+Context {K S : Type}.
+
+Record evidence := Evidence {
+  withdrawn : list K;
+  touched : list K;
+  gained : list K;
+  reported_premises : list K;
+  missing : list K
+}.
+
+Variable add erase : K -> S -> S.
+Definition mark (op : K -> S -> S) stock keys := fold_left (fun s k => op k s) keys stock.
+Definition undo s row :=
+  let post := mark erase (mark add s (reported_premises row)) (missing row) in
+  let kept := mark erase post (gained row) in
+  mark add (mark add kept (touched row)) (withdrawn row).
+Definition candidate fallback rows := fold_left undo rows fallback.
+
+Variable eqb : K -> K -> bool.
+Variable has : K -> S -> bool.
+Hypothesis add_spec : forall k x s,
+  has k (add x s) = if eqb k x then true else has k s.
+Hypothesis erase_spec : forall k x s,
+  has k (erase x s) = if eqb k x then false else has k s.
+
+Theorem mark_spec op v :
+  (forall k x s, has k (op x s) = if eqb k x then v else has k s) ->
+  forall k keys s, has k (mark op s keys) =
+    if existsb (eqb k) keys then v else has k s.
+Proof.
+  intros law k keys. induction keys as [|x xs IH]; intro s; [reflexivity|].
+  change (has k (mark op (op x s) xs) = if existsb (eqb k) (x :: xs) then v else has k s).
+  rewrite IH, law. cbn. now destruct (eqb k x), (existsb (eqb k) xs).
+Qed.
+
+(** Before the edit, a withdrawal or a touch requires presence.
+    Only a gain with no withdrawal requires absence. Unedited IDs
+    mentioned by a support report keep their post-edit membership. *)
+Definition demands k row :=
+  if existsb (eqb k) (withdrawn row) then Some true else
+  if existsb (eqb k) (touched row) then Some true else
+  if existsb (eqb k) (gained row) then Some false else
+  if existsb (eqb k) (missing row) then Some false else
+  if existsb (eqb k) (reported_premises row) then Some true else None.
+
+Theorem undo_spec k s row :
+  has k (undo s row) =
+  match demands k row with Some v => v | None => has k s end.
+Proof.
+  unfold undo, demands.
+  rewrite (mark_spec add true add_spec), (mark_spec add true add_spec),
+          (mark_spec erase false erase_spec), (mark_spec erase false erase_spec),
+          (mark_spec add true add_spec).
+  now repeat match goal with |- context [if ?b then _ else _] => destruct b end.
+Qed.
+
+Fixpoint earliest k rows :=
+  match rows with
+  | [] => None
+  | r :: older =>
+    match earliest k older with Some v => Some v | None => demands k r end
+  end.
+
+Theorem candidate_spec k rows s :
+  has k (candidate s rows) =
+  match earliest k rows with Some v => v | None => has k s end.
+Proof.
+  revert s. induction rows as [|r rs IH]; intro s; [reflexivity|].
+  change (has k (candidate (undo s r) rs) =
+    match earliest k (r :: rs) with Some v => v | None => has k s end).
+  rewrite IH. cbn [earliest]. destruct (earliest k rs); [reflexivity|].
+  apply undo_spec.
+Qed.
+
+Theorem determined k rows v : earliest k rows = Some v ->
+  forall s, has k (candidate s rows) = v.
+Proof. intros E s. now rewrite candidate_spec, E. Qed.
+
+Theorem unrestricted k rows : earliest k rows = None ->
+  forall s, has k (candidate s rows) = has k s.
+Proof. intros E s. now rewrite candidate_spec, E. Qed.
+
+Theorem greatest rows optional actual :
+  (forall k v, earliest k rows = Some v -> has k actual = v) ->
+  forall k, has k optional = true -> has k actual = true ->
+            has k (candidate optional rows) = true.
+Proof.
+  intros H k O A. rewrite candidate_spec.
+  destruct (earliest k rows) as [v|] eqn:E; [|assumption].
+  now rewrite <- (H k v E).
+Qed.
+
+Theorem added_later k s r older :
+  demands k r = Some false -> earliest k older = None ->
+  has k (candidate s (r :: older)) = false.
+Proof. intros D E. rewrite candidate_spec. cbn. now rewrite E, D. Qed.
+
+End Model.
+End Opening.

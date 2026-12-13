@@ -24,4 +24,6 @@ val project
     Adoption separates inventories. Earlier rows can locate the cut, but
     they cannot justify counts in the new inventory. A known empty
     opening permits an independent forward check of that older segment.
+    For an unknown older opening, check whether an inventory could
+    satisfy the observed edits, derivations and missing IDs together.
     No personal IDs from support checks are published with the rows. *)

@@ -142,25 +142,57 @@ let replaces_inventory (c : Row.commit) =
   | Direct | Read _ | Make_room _ | Synthesize _ | Skip | Checkpoint -> false
 ;;
 
-(* A different adopted snapshot has no arithmetic relationship to its
-   predecessor. Check an independently known opening forwards. Older
-   imported segments still carry coordinates and command evidence. *)
-let older_segment entries =
-  let rec check stock = function
+module Opening = Memory_support_laws.Opening
+
+(* A checkpoint may leave the older opening unknown. Only IDs referenced
+   by withdrawn derivations could help to ground them. Give those IDs the
+   benefit of the doubt unless an edit or report constrains membership.
+   Optional premises of explicitly removed facts do not assert presence. *)
+let candidate rows =
+  let optional = ref Ids.empty in
+  let observe ((m : string Stock.movement), removed) : string Opening.evidence =
+    let collect (premises, absent) w =
+      match w.missing with
+      | None ->
+        optional := fold_premises (fun ids k -> Ids.add k ids) !optional w;
+        premises, absent
+      | Some missing ->
+        fold_premises (fun ids k -> k :: ids) premises w, List.rev_append missing absent
+    in
+    let reported_premises, missing = List.fold_left collect ([], []) removed in
+    { withdrawn = m.losses; touched = m.touches; gained = m.gains; reported_premises; missing }
+  in
+  let newest_first = List.rev_map observe rows in
+  Opening.candidate Ids.add Ids.remove !optional newest_first
+;;
+
+(* Forward replay checks all constraints together, including conflicting
+   reports and later gains of an ID claimed as an earlier premise. Never
+   publish this hypothetical inventory or carry it across an adoption. *)
+let possible ~starts_empty rows =
+  let opening = if starts_empty then Ids.empty else candidate rows in
+  let rec check ((before, _) as held) = function
     | [] -> true
+    | (m, removed) :: rest ->
+      match update held m with
+      | Some ((after, _) as next) when valid (Checked removed) ~before ~after -> check next rest
+      | Some _ | None -> false
+  in
+  check (opening, Ids.cardinal opening) rows
+;;
+
+let older_segment entries =
+  let rec collect rows = function
+    | [] -> possible ~starts_empty:false rows
     | { evidence = Invalid; _ } :: _ -> false
     | { row = Row.Started _; starts_empty; evidence = Checked _ } :: more ->
-      check (if starts_empty then Some (Ids.empty, 0) else None) more
-    | { row = Row.Committed c; evidence = Checked _ as evidence; _ } :: more ->
-      match stock with
-      | None -> check None more
-      | Some _ when replaces_inventory c -> check None more
-      | Some ((before, _) as held) ->
-        match update held (movement c) with
-        | Some ((after, _) as next) when valid evidence ~before ~after -> check (Some next) more
-        | Some _ | None -> false
+      possible ~starts_empty rows && collect [] more
+    | { row = Row.Committed c; evidence = Checked removed; _ } :: more ->
+      if replaces_inventory c then
+        List.is_empty removed && possible ~starts_empty:false rows && collect [] more
+      else collect ((movement c, removed) :: rows) more
   in
-  check None (List.rev entries)
+  collect [] entries
 ;;
 
 (* Without a derived withdrawal there is no need to reconstruct an inventory

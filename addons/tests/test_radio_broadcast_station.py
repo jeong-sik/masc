@@ -2868,6 +2868,17 @@ async function main() {
   assert.strictEqual(field("req-query"), "새 곡");
   assert.strictEqual(field("req-note"), "다음 신청");
   assert.strictEqual(els.get("request-submit").disabled, false);
+  const same = submit();
+  let delayed;
+  lookup = () => new Promise(r => { delayed = r; });
+  enter();
+  release({ ok: true, status: 201, json: async () => ({ accepted: true }) });
+  await same;
+  assert.strictEqual(field("req-query"), "");
+  assert.strictEqual(field("req-note"), "");
+  delayed({ ok: true, json: async () => ({ items: discoverItems }) });
+  await new Promise(r => setImmediate(r));
+  assert.strictEqual(box.hidden, true);
   console.log("DISCOVER_REF_OK");
 }
 main().catch((e) => { console.error(e); process.exit(1); });

@@ -1334,6 +1334,7 @@
     if (discovering?.query === q) return;
     if (selection?.value !== q) clearChoice();
     closeSearch();
+    if (selection && !immediate) return;
     $("req-feedback").textContent = "";
     if (!q) {
       if (immediate) searchStatus(requestText("Enter a song or artist.", "곡명이나 가수 이름을 입력해 주세요."));
@@ -1375,19 +1376,18 @@
       fb.textContent = requestText("Enter a song or artist.", "신청할 곡이나 가수 이름을 입력해 주세요.");
       return;
     }
-    const chosen = selection?.value === entered;
+    const chosen = selection?.value === entered ? selection : null;
     const listener = $("req-listener").value.trim();
     const payload = {
       channel: activeChannel || undefined,
       listener: listener || requestText("Listener", "청취자"),
-      query: chosen ? selection.query : entered,
+      query: chosen?.query || entered,
       note: $("req-note").value.trim(),
     };
     if (chosen && $("req-track-id").value) payload.track_id = $("req-track-id").value;
     if (chosen && $("req-video").value) payload.video = $("req-video").value;
     closeSearch();
-    const seq = discoverSeq;
-    const changed = () => seq !== discoverSeq || entered !== requestQuery.value.trim()
+    const changed = () => composing || chosen !== selection || entered !== requestQuery.value.trim()
       || listener !== $("req-listener").value.trim() || payload.note !== $("req-note").value.trim()
       || payload.channel !== (activeChannel || undefined);
     submitBtn.disabled = true;
@@ -1413,7 +1413,7 @@
         requestQuery.value = "";
         $("req-note").value = "";
         clearChoice();
-        searchStatus();
+        closeSearch();
       }
     } catch (_) {
       fb.textContent = changed()

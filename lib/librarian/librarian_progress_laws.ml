@@ -174,3 +174,22 @@ module Pulse =
                  | None -> true)
     | None -> true
  end
+
+module Completion =
+ struct
+  type ('a, 'x) outcome =
+  | Returned of 'a
+  | Threw of 'x
+
+  type ('a, 'x) decision =
+  | Send of 'a
+  | Interrupt of 'x
+
+  (** val resolve :
+      ('a2 -> bool) -> (unit -> 'a1) -> ('a1, 'a2) outcome -> ('a1, 'a2)
+      decision **)
+
+  let resolve reserved failed = function
+  | Returned answer -> Send answer
+  | Threw x -> if reserved x then Interrupt x else Send (failed ())
+ end

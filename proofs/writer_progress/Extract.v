@@ -16,4 +16,5 @@ Set Extraction Output Directory ".".
 Extraction Language OCaml.
 Extraction "librarian_progress_laws.ml"
   alarms level
-  Pulse.changed.
+  Pulse.changed
+  Completion.resolve.

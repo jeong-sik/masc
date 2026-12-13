@@ -27,3 +27,13 @@ Print Assumptions Pulse.replacement_wakes.
 Print Assumptions Pulse.missed_hint.
 Print Assumptions Pulse.sampling_too_late.
 Print Assumptions Pulse.length_alone_is_insufficient.
+Print Assumptions Completion.worker_result.
+Print Assumptions Completion.recoverable.
+Print Assumptions Completion.cancellation.
+Print Assumptions Completion.returned_at_back.
+Print Assumptions Completion.raised_at_back.
+Print Assumptions Completion.no_duplicate.
+Print Assumptions Completion.final.
+Print Assumptions Completion.every_ask_ends.
+Print Assumptions Completion.finished_stays.
+Print Assumptions Completion.callback_once.

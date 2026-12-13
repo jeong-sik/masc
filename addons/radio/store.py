@@ -1370,6 +1370,13 @@ class RadioStore:
                     ask_segment_id, AskState.OPEN.value, ts, ts,
                 ),
             )
+            # An invitation takes priority over an unanswered relief offer,
+            # even when another channel made the offer first.
+            self.db.execute(
+                "UPDATE standby_offers SET state=?, decline_reason='panel_duty', updated_at=? "
+                "WHERE relief_host=? AND state=?",
+                (StandbyState.CANCELLED.value, ts, guest, StandbyState.OPEN.value),
+            )
         return self.get_panel_ask(ask_id)
 
     def question_for_segment(self, segment_id: str) -> dict | None:

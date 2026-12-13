@@ -549,7 +549,7 @@ class AirEngine:
                         and offer["expires_at"] > now and offer["slot_start"] == start
                         and host == offer["primary_host"] and st.is_standby_host(offer["relief_host"])
                         and sig["binding"] == self._relief_binding(offer["relief_host"], st)
-                        and offer["relief_host"] not in self.busy_hosts(st, now, ch.id))
+                        and offer["relief_host"] not in self._unavailable_for_relief(st, now, ch.id))
         if kind in (SignalKind.PANEL_ASK, SignalKind.PANEL_REPLY):
             ask = self.store.get_panel_ask(payload["ask_id"])
             if not ask or ask["channel"] != ch.id:
@@ -577,11 +577,13 @@ class AirEngine:
             return False
         if kind not in (SignalKind.BREAK_DUE, SignalKind.BREAK_REMINDER):
             return True
-        if payload.get("reason") in ("prepare_script", "pre_break", "pre_break_reminder", "idle"):
+        if payload.get("reason") in ("prepare_script", "pre_break", "pre_break_reminder", "idle", "station_fill"):
             cur = self.current_air(ch, now)
             if payload.get("track_segment_id") and (not cur or cur["id"] != payload["track_segment_id"]):
                 return False
             if ch.shows and cur and cur["kind"] == SegmentKind.TRACK and cur["ends_at"] >= end:
+                return False
+            if payload.get("reason") == "station_fill" and cur and cur["speaker"] != "station":
                 return False
             if payload.get("reason") == "idle" and cur and cur["kind"] != SegmentKind.SPOT:
                 return False
@@ -857,6 +859,11 @@ class AirEngine:
             if (host := self.effective_host(ch, now, tz)[0]) is not None
         }
 
+    def _unavailable_for_relief(self, st: StationConfig, now: float, channel: str) -> set[str]:
+        return self.busy_hosts(st, now, channel) | self.store.open_panel_guests(
+            {c.id for c in st.channels if c.enabled}, now - st.panel_ask_timeout_seconds,
+        )
+
     def schedule(self, ch: ChannelConfig, now: float, st: StationConfig) -> list[dict]:
         tz = st.tz()
         rows = ch.day_schedule(now, tz, st.credits, for_keeper=False)
@@ -955,7 +962,7 @@ class AirEngine:
                 self.store.cancel_open_standby_offers(offer["channel"], reason="channel_disabled", now=ts)
                 self._clear_channel_wakes(offer["channel"])
             elif (not st.is_standby_host(offer["relief_host"])
-                  or offer["relief_host"] in self.busy_hosts(st, ts, offer["channel"])
+                  or offer["relief_host"] in self._unavailable_for_relief(st, ts, offer["channel"])
                   or self.effective_host(st.channel(offer["channel"]), ts, st.tz())[0] != offer["primary_host"]):
                 self.store.resolve_standby_offer(offer["id"], StandbyState.CANCELLED,
                                                  decline_reason="assignment_changed", now=ts)
@@ -1372,7 +1379,6 @@ class AirEngine:
                         now=now,
                     )
 
-        panel_cutoff = now - st.panel_ask_timeout_seconds
         # Continuous shows keep the same programme across synthetic hourly rows.
         break_context = {"channel": ch.id, "host": active_host, "programme_key": key}
         if ch.shows and shift_row:
@@ -1624,8 +1630,7 @@ class AirEngine:
                 cooldown_since = max(silent_info[2], now - 600.0)
                 excluded = (
                     {active_host}
-                    | self.busy_hosts(st, now, ch.id)
-                    | self.store.open_panel_guests({c.id for c in st.channels if c.enabled}, panel_cutoff)
+                    | self._unavailable_for_relief(st, now, ch.id)
                     | self.store.open_standby_relief_hosts(now=now)
                     | self.store.recent_standby_relief_hosts(ch.id, cooldown_since)
                 )
@@ -2480,9 +2485,9 @@ class AirEngine:
             raise ValueError("Standby offer is no longer valid for the current show slot")
         if not st.is_participant(speaker):
             raise ValueError(f"'{speaker}' is no longer in the station participant roster")
-        busy_elsewhere = self.busy_hosts(st, ts, ch_id)
+        busy_elsewhere = self._unavailable_for_relief(st, ts, ch_id)
         if speaker in busy_elsewhere:
-            raise ValueError(f"'{speaker}' is currently hosting another channel")
+            raise ValueError(f"'{speaker}' is currently hosting another channel or answering a panel question")
 
         if track_id is not None:
             self.scripts.check_unreserved(ch_id, track_id, ts)
@@ -2511,9 +2516,9 @@ class AirEngine:
                 raise ValueError("Show slot rolled over while synthesizing standby relief")
             if not st_post.is_participant(speaker):
                 raise ValueError(f"'{speaker}' is no longer in the station participant roster")
-            busy_post = self.busy_hosts(st_post, post_ts, ch_id)
+            busy_post = self._unavailable_for_relief(st_post, post_ts, ch_id)
             if speaker in busy_post:
-                raise ValueError(f"'{speaker}' is now hosting another channel")
+                raise ValueError(f"'{speaker}' is now hosting another channel or answering a panel question")
             latest = self.store.get_standby_offer(oid)
             if latest is None or latest["state"] != StandbyState.OPEN.value or post_ts >= float(latest["expires_at"]):
                 raise ValueError("Standby offer is no longer open (primary host may have returned)")

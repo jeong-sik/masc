@@ -1307,6 +1307,29 @@ id = "lounge"''',
         self.assertEqual(send.call_args.args[5], SignalKind.EXTERNAL_AGENT_REQUEST)
         self.assertEqual(self.store.pending_signals_count(), 20)
 
+    async def test_panel_guest_is_released_from_relief_and_does_not_receive_another_offer(self):
+        from worker import deliver_signal
+        await self.air.tick()
+        self.clock.advance(95)
+        await self.air.tick()
+        offer, = self.store.open_standby_offers(channel="lounge")
+        self.assertEqual(offer["relief_host"], "guest-c")
+        sig = next(s for s in self.store.due_signals(self.clock()) if s["kind"] == SignalKind.STANDBY_OFFER
+                   and json.loads(s["payload_json"])["offer_id"] == offer["id"])
+        invite = self.store.create_panel_ask(channel="main", host="host-a", guest="guest-c",
+                                             prompt="Can we come back to you?", now=self.clock())
+        self.assertEqual(self.store.get_standby_offer(offer["id"])["state"], "cancelled")
+        with patch("worker.deliver") as send:
+            await deliver_signal(self.air, self.root, 8935, "radio", sig)
+            send.assert_not_called()
+        # The primary is still missing. Offer the next turn to someone else.
+        await self.air.tick()
+        other, = self.store.open_standby_offers(channel="lounge")
+        self.assertNotEqual(other["relief_host"], "guest-c")
+        self.assertIn("guest-c", self.air._unavailable_for_relief(self.config.station, self.clock(), "lounge"))
+        self.store.resolve_panel_ask(invite["id"], AskState.DECLINED, now=self.clock())
+        self.assertNotIn("guest-c", self.air._unavailable_for_relief(self.config.station, self.clock(), "lounge"))
+
     async def test_late_standby_page_releases_the_offer_when_relief_host_is_booked_elsewhere(self):
         from worker import deliver_signal
         await self.air.tick()

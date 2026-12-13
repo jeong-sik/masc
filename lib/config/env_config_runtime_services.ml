@@ -94,6 +94,9 @@ end
 (** {1 Schedule Runner Configuration} *)
 
 module ScheduleRunner = struct
+  let interval_env = "MASC_SCHEDULE_RUNNER_INTERVAL_SEC"
+  let interval_toml_key = "maintenance.schedule_runner_interval_sec"
+
   (** Schedule runner poll cadence (seconds). The runner wakes on this
       interval to collect due occurrences; it is a poll granularity, not a
       wake authority — due-time evidence decides what fires. Clamped to
@@ -102,10 +105,10 @@ module ScheduleRunner = struct
       @ops_class operator *)
   let interval_floor_sec = 1.0
 
-  (* Default poll cadence when the env var is unset or non-finite. Single
-     source of truth: used by both the [get_float] default and the
+  (* Default poll cadence from the shipped runtime.toml when unset or
+     non-finite. Single source of truth shared by [interval_sec_live] and the
      non-finite fallback below, so the two never drift. *)
-  let schedule_runner_interval_default_sec = 15.0
+  let default_interval_sec () = Shipped_runtime_toml.float interval_toml_key
 
   (* Exposed as a pure function so the floor contract is testable in-process:
      [interval_sec] is read once at module load, so a test cannot exercise the
@@ -116,13 +119,12 @@ module ScheduleRunner = struct
        schedule runner (fiber sleeps forever / on nan; no more occurrences
        fire until process restart). Reject non-finite at the boundary. *)
     if Float.is_finite value then Float.max interval_floor_sec value
-    else schedule_runner_interval_default_sec
+    else default_interval_sec ()
 
-  let interval_sec =
-    clamp_interval_sec
-      (get_float
-         ~default:schedule_runner_interval_default_sec
-         "MASC_SCHEDULE_RUNNER_INTERVAL_SEC")
+  let interval_sec_live () =
+    clamp_interval_sec (get_float ~default:(default_interval_sec ()) interval_env)
+
+  let interval_sec = interval_sec_live ()
 end
 
 (** {1 Operator Snapshot Cache Configuration} *)
@@ -150,11 +152,19 @@ module Operator = struct
          ~default:(Shipped_runtime_toml.float cache_stale_grace_factor_toml_key)
          cache_stale_grace_factor_env)
 
+  let cache_background_revalidate_env = "MASC_OPERATOR_CACHE_BACKGROUND_REVALIDATE"
+  let cache_background_revalidate_toml_key = "operator.cache_background_revalidate"
+
   (** Enable background revalidation when serving stale snapshots.
-      Default: true. Disabling makes stale entries behave like the old
-      blocking TTL cache, which is useful for tests or strict-freshness mode. *)
-  let cache_background_revalidate =
-    get_bool ~default:true "MASC_OPERATOR_CACHE_BACKGROUND_REVALIDATE"
+      Default is in the shipped [config/runtime.toml] under [[operator]].
+      Disabling makes stale entries behave like the old blocking TTL cache,
+      which is useful for tests or strict-freshness mode. *)
+  let cache_background_revalidate_live () =
+    get_bool
+      ~default:(Shipped_runtime_toml.bool cache_background_revalidate_toml_key)
+      cache_background_revalidate_env
+
+  let cache_background_revalidate = cache_background_revalidate_live ()
 end
 
 (** {1 Host pressure} *)

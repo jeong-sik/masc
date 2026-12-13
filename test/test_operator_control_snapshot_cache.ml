@@ -51,23 +51,31 @@ let test_singleflight () =
   Eio.Switch.run @@ fun sw ->
   with_test_eio env sw (fun () ->
     invalidate ();
-    Unix.putenv "MASC_OPERATOR_CACHE_BACKGROUND_REVALIDATE" "false";
-    let compute_count = ref 0 in
-    let compute () =
-      Eio.Time.sleep (Eio.Stdenv.clock env) 0.1;
-      incr compute_count;
-      `Assoc [ ("count", `Int !compute_count) ]
-    in
-    let p1, r1 = Eio.Promise.create () in
-    let p2, r2 = Eio.Promise.create () in
-    Eio.Fiber.fork ~sw (fun () ->
-      Eio.Promise.resolve r1 (get_or_compute "singleflight-key" ~ttl:60.0 compute));
-    Eio.Fiber.fork ~sw (fun () ->
-      Eio.Promise.resolve r2 (get_or_compute "singleflight-key" ~ttl:60.0 compute));
-    let v1 = Eio.Promise.await p1 in
-    let v2 = Eio.Promise.await p2 in
-    Alcotest.(check int) "concurrent callers share one compute" 1 !compute_count;
-    Alcotest.(check yojson) "both waiters got the same value" v1 v2)
+    let env_key = "MASC_OPERATOR_CACHE_BACKGROUND_REVALIDATE" in
+    let prev_bg = Sys.getenv_opt env_key in
+    Unix.putenv env_key "false";
+    Fun.protect
+      ~finally:(fun () ->
+        match prev_bg with
+        | Some value -> Unix.putenv env_key value
+        | None -> Unix.unsetenv env_key)
+      (fun () ->
+        let compute_count = ref 0 in
+        let compute () =
+          Eio.Time.sleep (Eio.Stdenv.clock env) 0.1;
+          incr compute_count;
+          `Assoc [ ("count", `Int !compute_count) ]
+        in
+        let p1, r1 = Eio.Promise.create () in
+        let p2, r2 = Eio.Promise.create () in
+        Eio.Fiber.fork ~sw (fun () ->
+          Eio.Promise.resolve r1 (get_or_compute "singleflight-key" ~ttl:60.0 compute));
+        Eio.Fiber.fork ~sw (fun () ->
+          Eio.Promise.resolve r2 (get_or_compute "singleflight-key" ~ttl:60.0 compute));
+        let v1 = Eio.Promise.await p1 in
+        let v2 = Eio.Promise.await p2 in
+        Alcotest.(check int) "concurrent callers share one compute" 1 !compute_count;
+        Alcotest.(check yojson) "both waiters got the same value" v1 v2))
 ;;
 
 let test_stale_while_revalidate () =

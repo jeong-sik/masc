@@ -104,7 +104,7 @@ let display_string_option = function
   | None -> "(none)"
 ;;
 
-let display_float_option = Option.fold ~none:"(none)" ~some:display_float
+let display_float_option = Option.fold ~none:"(none)" ~some:display_file_float
 
 (* An unset thinking request leaves the selected runtime's provider default in
    place; the row's advertised default and its effective value say so alike. *)
@@ -506,6 +506,59 @@ let all =
       ~consumers:[ "Operator_control_snapshot_cache" ]
       ~category:Operator
       "Multiple of the TTL a stale operator snapshot is served while it is recomputed"
+  ; shipped_setting
+      ~effective:
+        (Reader
+           (fun () ->
+              display_bool
+                (Env_config_runtime_services.Operator.cache_background_revalidate_live ())))
+      ~env_name:Env_config_runtime_services.Operator.cache_background_revalidate_env
+      ~toml_key:Env_config_runtime_services.Operator.cache_background_revalidate_toml_key
+      ~value_kind:Boolean
+      ~consumers:[ "Operator_control_snapshot_cache" ]
+      ~category:Operator
+      "Serve stale operator snapshots while refreshing in the background instead of blocking"
+  ; shipped_setting
+      ~range:(int_range ~min:0 ())
+      ~effective:
+        (Reader
+           (fun () ->
+              display_int
+                (Option.value ~default:0 (Env_config_runtime.Executor.domain_count_override ()))))
+      ~env_name:(Env_setting.Int_knob.env_name Env_setting.Int_knob.Executor_domain_count)
+      ~toml_key:(Env_setting.Int_knob.toml_key Env_setting.Int_knob.Executor_domain_count)
+      ~value_kind:Integer
+      ~consumers:[ "Env_config_runtime.Executor"; "Server_runtime_bootstrap" ]
+      ~category:Operator
+      "Executor domain count override; 0 keeps the host-aware recommendation"
+  ; shipped_setting
+      ~range:(int_range ~min:0 ())
+      ~effective:
+        (Reader
+           (fun () ->
+              (* The server defers to the OCaml runtime when this is set. *)
+              let applied =
+                match Sys.getenv_opt "OCAMLRUNPARAM" with
+                | Some _ -> (Gc.get ()).space_overhead
+                | None -> Env_config_runtime.Server_gc.space_overhead ()
+              in
+              display_int applied))
+      ~env_name:(Env_setting.Int_knob.env_name Env_setting.Int_knob.Gc_space_overhead)
+      ~toml_key:(Env_setting.Int_knob.toml_key Env_setting.Int_knob.Gc_space_overhead)
+      ~value_kind:Integer
+      ~consumers:[ "Env_config_runtime.Server_gc"; "Server_runtime_bootstrap" ]
+      ~category:Operator
+      "OCaml GC space_overhead the server sets at boot when OCAMLRUNPARAM is unset"
+  ; shipped_setting
+      ~range:(int_range ~min:1 ())
+      ~effective:
+        (Reader (fun () -> display_int (Env_config_runtime.Workspace_file.max_read_bytes_live ())))
+      ~env_name:(Env_setting.Int_knob.env_name Env_setting.Int_knob.Workspace_file_max_read_bytes)
+      ~toml_key:(Env_setting.Int_knob.toml_key Env_setting.Int_knob.Workspace_file_max_read_bytes)
+      ~value_kind:Integer
+      ~consumers:[ "Env_config_runtime.Workspace_file"; "Server_routes_http_routes_workspace" ]
+      ~category:Operator
+      "Maximum bytes the IDE workspace file endpoint serves in one response"
   ; shipped_file_setting
       ~range:(float_range ~min:0.5 ~max:60.0 ())
       ~effective:
@@ -675,7 +728,7 @@ let all =
               display_float_option
                 (Env_config_keeper.KeeperKeepalive.body_timeout_sec_override ())))
       ~env_name:Env_config_keeper.KeeperKeepalive.body_timeout_env_key
-      ~exposure:Env_only
+      ~exposure:(Toml_and_env Env_config_keeper.KeeperKeepalive.body_timeout_toml_key)
       ~value_kind:Float
       ~default:"(none)"
       ~consumers:[ "Keeper_runtime_resolved"; "Runtime_agent_context sync body reader" ]
@@ -1112,6 +1165,51 @@ let all =
       ~consumers:[ "Server_bootstrap_maintenance repo_sync" ]
       ~category:Maintenance
       "Seconds between two passes that sync the auto_sync repositories whose own interval has passed"
+  ; shipped_setting
+      ~range:(float_range ~min:1.0 ())
+      ~effective:
+        (Reader
+           (fun () ->
+              display_file_float
+                (Env_config_runtime.Dashboard.full_health_refresh_timeout_sec_live ())))
+      ~env_name:(Env_setting.Float_knob.env_name Env_setting.Float_knob.Full_health_refresh_timeout_sec)
+      ~toml_key:(Env_setting.Float_knob.toml_key Env_setting.Float_knob.Full_health_refresh_timeout_sec)
+      ~value_kind:Float
+      ~consumers:[ "Env_config_runtime.Dashboard"; "Server_routes_http_runtime" ]
+      ~category:Maintenance
+      "Timeout for a /health?full=1 cache refresh in seconds; floored at 1s"
+  ; shipped_setting
+      ~range:(int_range ~min:1 ())
+      ~effective:
+        (Reader
+           (fun () ->
+              display_int
+                (Env_config_runtime.Dashboard.full_health_critical_failure_threshold_live ())))
+      ~env_name:
+        (Env_setting.Int_knob.env_name Env_setting.Int_knob.Full_health_critical_failure_threshold)
+      ~toml_key:
+        (Env_setting.Int_knob.toml_key Env_setting.Int_knob.Full_health_critical_failure_threshold)
+      ~value_kind:Integer
+      ~consumers:[ "Env_config_runtime.Dashboard"; "Server_routes_http_runtime" ]
+      ~category:Maintenance
+      "Consecutive /health?full=1 refresh failures before the critical counter fires; floored at 1"
+  ; shipped_setting
+      ~range:(float_range ~min:1.0 ())
+      ~effective:
+        (Reader
+           (fun () ->
+              display_file_float
+                (Env_config_runtime_services.ScheduleRunner.interval_sec_live ())))
+      ~env_name:Env_config_runtime_services.ScheduleRunner.interval_env
+      ~toml_key:Env_config_runtime_services.ScheduleRunner.interval_toml_key
+      ~value_kind:Float
+      ~consumers:
+        [ "Env_config_runtime_services.ScheduleRunner"
+        ; "Server_schedule_runner_policy"
+        ; "Tool_schedule"
+        ]
+      ~category:Maintenance
+      "Schedule runner due-row poll interval (seconds, floor 1.0); stale_after is derived as interval x4"
   ; shipped_file_setting
       ~range:(int_range ~min:1 ())
       ~effective:
@@ -1146,6 +1244,68 @@ let all =
       ~consumers:[ "Mcp_server_eio_tool_profile.page_items_with_cursor" ]
       ~category:Transport
       "Items one MCP list page holds: tools, resources, resource templates, prompts"
+  ; shipped_setting
+      ~effective:
+        (Reader
+           (fun () ->
+              display_int
+                (Env_config_runtime.Sse_connect_guard.Re_read.connect_max_in_window ())))
+      ~env_name:(Env_setting.Int_knob.env_name Env_setting.Int_knob.Sse_connect_max_in_window)
+      ~toml_key:(Env_setting.Int_knob.toml_key Env_setting.Int_knob.Sse_connect_max_in_window)
+      ~value_kind:Integer
+      ~consumers:[ "Env_config_runtime.Sse_connect_guard"; "Server_mcp_transport_http_conn" ]
+      ~category:Transport
+      "SSE reconnects admitted inside one window; <= 0 disables the window limit"
+  ; shipped_setting
+      ~range:(float_range ())
+      ~effective:
+        (Reader
+           (fun () ->
+              display_file_float
+                (Env_config_runtime.Sse_connect_guard.Re_read.reconnect_min_interval_seconds ())))
+      ~env_name:
+        (Env_setting.Float_knob.env_name Env_setting.Float_knob.Sse_reconnect_min_interval_s)
+      ~toml_key:
+        (Env_setting.Float_knob.toml_key Env_setting.Float_knob.Sse_reconnect_min_interval_s)
+      ~value_kind:Float
+      ~consumers:[ "Env_config_runtime.Sse_connect_guard"; "Server_mcp_transport_http_conn" ]
+      ~category:Transport
+      "Minimum interval between SSE reconnects for one session; <= 0 disables the cooldown"
+  ; shipped_setting
+      ~range:(float_range ())
+      ~effective:
+        (Reader
+           (fun () ->
+              display_file_float
+                (Env_config_runtime.Sse_connect_guard.Re_read.connect_window_seconds ())))
+      ~env_name:(Env_setting.Float_knob.env_name Env_setting.Float_knob.Sse_connect_window_s)
+      ~toml_key:(Env_setting.Float_knob.toml_key Env_setting.Float_knob.Sse_connect_window_s)
+      ~value_kind:Float
+      ~consumers:[ "Env_config_runtime.Sse_connect_guard"; "Server_mcp_transport_http_conn" ]
+      ~category:Transport
+      "Sliding window over which SSE reconnects are counted; <= 0 disables the window limit"
+  ; shipped_setting
+      ~range:(int_range ~min:Env_config_runtime.Transport.tcp_listen_backlog_min ())
+      ~effective:(Reader (fun () -> display_int (Env_config_runtime.Transport.tcp_listen_backlog ())))
+      ~env_name:(Env_setting.Int_knob.env_name Env_setting.Int_knob.Tcp_listen_backlog)
+      ~toml_key:(Env_setting.Int_knob.toml_key Env_setting.Int_knob.Tcp_listen_backlog)
+      ~value_kind:Integer
+      ~consumers:[ "Env_config_runtime.Transport"; "Http_server_eio.make_config" ]
+      ~category:Transport
+      "TCP listen backlog, at least 1"
+  ; shipped_setting
+      ~range:(int_range ~min:1 ())
+      ~effective:
+        (Reader
+           (fun () ->
+              display_int
+                (max 1 (Env_setting.Int_knob.get Env_setting.Int_knob.Channel_gate_max_content_bytes))))
+      ~env_name:(Env_setting.Int_knob.env_name Env_setting.Int_knob.Channel_gate_max_content_bytes)
+      ~toml_key:(Env_setting.Int_knob.toml_key Env_setting.Int_knob.Channel_gate_max_content_bytes)
+      ~value_kind:Integer
+      ~consumers:[ "Channel_gate.max_content_length" ]
+      ~category:Transport
+      "Largest inbound connector message in bytes; floored at 1"
   ; shipped_file_setting
       ~range:(float_range ~min:30.0 ~max:600.0 ())
       ~effective:
@@ -1214,6 +1374,17 @@ let all =
       ~consumers:[ "Board_core_persist.maybe_sweep" ]
       ~category:Board
       "Seconds between board persistence flushes"
+  ; shipped_setting
+      ~range:(int_range ~min:Env_config_runtime.Board.flusher_inbox_min_capacity ())
+      ~effective:
+        (Reader
+           (fun () -> display_int (Env_config_runtime.Board.flusher_inbox_capacity_live ())))
+      ~env_name:(Env_setting.Int_knob.env_name Env_setting.Int_knob.Board_flusher_inbox_capacity)
+      ~toml_key:(Env_setting.Int_knob.toml_key Env_setting.Int_knob.Board_flusher_inbox_capacity)
+      ~value_kind:Integer
+      ~consumers:[ "Env_config_runtime.Board"; "Board_core_persist" ]
+      ~category:Board
+      "Board flusher inbox capacity"
   ;(* The workspace default for a microVM guest's size. A keeper's own
        [microvm_memory] / [microvm_cpus] wins per dimension. runtime.toml is
        the only input and the process environment is not read: [masc restart]
@@ -1730,6 +1901,8 @@ let value_range_label = function
       "[%s, %s]"
       (Option.fold ~none:"-inf" ~some:string_of_int min_inclusive)
       (Option.fold ~none:"+inf" ~some:string_of_int max_inclusive)
+  | Float_range { min_inclusive = None; min_exclusive = None; max_inclusive = None } ->
+    "finite numbers"
   | Float_range { min_inclusive; min_exclusive; max_inclusive } ->
     let lower =
       match min_inclusive, min_exclusive with

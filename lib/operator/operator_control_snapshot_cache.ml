@@ -270,7 +270,9 @@ let get_or_compute key ~ttl compute =
   if not (Eio_guard.is_ready ())
   then compute ()
   else (
-    let bg_enabled = Env_config_runtime_services.Operator.cache_background_revalidate in
+    let bg_enabled =
+      Env_config_runtime_services.Operator.cache_background_revalidate_live ()
+    in
     let rec try_get ~waited ~watching_token =
       let action =
         atomic_update table (fun map ->

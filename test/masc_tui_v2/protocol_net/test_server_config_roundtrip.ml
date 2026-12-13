@@ -161,14 +161,14 @@ let test_config_schema_server_to_tui_roundtrip () =
            (thinking.kind = Wc.Field_bool);
          Alcotest.(check bool) "turn.enable_thinking value=Val_null" true
            (thinking.value = Wc.Val_null);
-         let body_timeout = find_decoded "MASC_KEEPER_BODY_TIMEOUT_SEC" in
+         let body_timeout = find_decoded "heartbeat.body_timeout_sec" in
          (match body_timeout.kind with
           | Wc.Field_float _ -> ()
           | Wc.Field_bool | Wc.Field_int _ | Wc.Field_string | Wc.Field_text
           | Wc.Field_enum _ | Wc.Field_string_list | Wc.Field_structured
           | Wc.Field_secret ->
-            Alcotest.fail "MASC_KEEPER_BODY_TIMEOUT_SEC expected Field_float");
-         Alcotest.(check bool) "MASC_KEEPER_BODY_TIMEOUT_SEC value=Val_null" true
+            Alcotest.fail "heartbeat.body_timeout_sec expected Field_float");
+         Alcotest.(check bool) "heartbeat.body_timeout_sec value=Val_null" true
            (body_timeout.value = Wc.Val_null);
          let routing_sec =
            match
@@ -435,6 +435,90 @@ let test_keeper_file_write_announces_the_patchbay () =
       (patched ~dry_run:false))
 ;;
 
+let test_runtime_editor_after_boot () =
+  with_temp_workspace (fun config ->
+    let base_path = config.Workspace.base_path in
+    let env = "MASC_TCP_LISTEN_BACKLOG" in
+    let saved = Sys.getenv_opt env in
+    let reset () =
+      Config_boot_overrides.reset_for_tests ();
+      Keeper_runtime_resolved.reset_for_tests ()
+    in
+    Fun.protect
+      ~finally:(fun () ->
+        reset ();
+        match saved with
+        | Some value -> Unix.putenv env value
+        | None -> Unix.unsetenv env)
+      (fun () ->
+        reset ();
+        Unix.unsetenv env;
+        write_file_raw
+          (Filename.concat base_path ".masc/config/runtime.toml")
+          {|[runtime]
+default = "test_provider.test_model"
+[providers.test_provider]
+display-name = "Test Provider"
+protocol = "openai-compatible-http"
+endpoint = "http://127.0.0.1:1"
+[models.test_model]
+api-name = "test-model"
+max-context = 8192
+tools-support = true
+streaming = true
+[test_provider.test_model]
+is-default = true
+max-concurrent = 1
+[transport]
+tcp_listen_backlog = 321
+|};
+        (match Keeper_runtime_config.load_and_apply ~base_path with
+         | Ok _ -> ()
+         | Error e -> Alcotest.fail (Keeper_runtime_config.load_failure_to_string e));
+        let table = "transport" and key = "tcp_listen_backlog" in
+        let full_key = table ^ "." ^ key in
+        let read label provenance value =
+          let json =
+            Candle_cfg_api.config_schema_json ~base_path ~target:Target_runtime ()
+            |> ok_or_fail "read runtime settings"
+          in
+          match Wc.decode_config_schema json with
+          | Error msg -> Alcotest.fail msg
+          | Ok decoded ->
+            let field =
+              List.concat_map (fun (s : Wc.schema_section) -> s.fields) decoded.sections
+              |> List.find (fun (f : Wc.schema_field) -> String.equal f.full_key full_key)
+            in
+            Alcotest.(check bool) (label ^ " source") true (field.provenance = provenance);
+            Alcotest.(check bool) (label ^ " value") true (field.value = Wc.Val_int value);
+            decoded.file_sha256
+        in
+        let apply sha op =
+          let request : Wc.patch_request =
+            { target = Wc.Target_runtime
+            ; keeper_name = None
+            ; dry_run = false
+            ; expected_sha256 = Some sha
+            ; ops = [ op ]
+            }
+          in
+          Candle_cfg_api.config_patch_json ~config ~actor:"tui-test" ~caller:None
+            ~body_str:(Yojson.Safe.to_string (Wc.encode_patch_request request)) ()
+          |> ok_or_fail "edit runtime settings"
+          |> ignore
+        in
+        let before = read "boot" Wc.Prov_project 321 in
+        apply before (Wc.Set_int { table; key; value = 654 });
+        let after = read "saved" Wc.Prov_project 654 in
+        Unix.putenv env "987";
+        ignore (read "environment" Wc.Prov_env_override 987);
+        Unix.unsetenv env;
+        apply after (Wc.Remove_key { table; key });
+        ignore (read "removed" Wc.Prov_default (Shipped_runtime_toml.int full_key));
+        Alcotest.(check (option string)) "running listener retains the boot value"
+          (Some "321") (Config_boot_overrides.get_opt env)))
+;;
+
 let () =
   Alcotest.run
     "server_config_roundtrip"
@@ -455,6 +539,10 @@ let () =
             "a config editor Keeper write announces the patchbay once"
             `Quick
             test_keeper_file_write_announces_the_patchbay
+        ; Alcotest.test_case
+            "runtime edits take precedence over the boot snapshot in the editor"
+            `Quick
+            test_runtime_editor_after_boot
         ] )
     ]
 ;;

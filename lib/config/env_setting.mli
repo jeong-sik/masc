@@ -29,6 +29,7 @@ module Int_knob : sig
   [@@deriving enumerate]
 
   val env_name : t -> string
+  val toml_key : t -> string
   val default : t -> int
   val get : t -> int
 end
@@ -41,6 +42,7 @@ module Float_knob : sig
   [@@deriving enumerate]
 
   val env_name : t -> string
+  val toml_key : t -> string
   val default : t -> float
   val get : t -> float
 end

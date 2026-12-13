@@ -28,8 +28,6 @@ module Otel_for_testing = struct
   let start_exporter_background = start_otel_exporter_background
 end
 
-let schedule_runner_interval_sec = Server_schedule_runner_policy.interval_sec
-
 let record_schedule_runner_tick_outcome outcome =
   Otel_metric_store.inc_counter
     Otel_metric_store.metric_schedule_runner_tick_outcomes
@@ -675,7 +673,7 @@ let start_background_maintenance ~sw ~clock ~env (state : Mcp_server.server_stat
             (Mcp_server.workspace_config state)
             ~state:runner_state
         in
-        Eio.Time.sleep clock schedule_runner_interval_sec;
+        Eio.Time.sleep clock (Server_schedule_runner_policy.interval_sec_live ());
         loop next_state
       in
       loop initial_schedule_runner_state);
@@ -686,7 +684,7 @@ let start_background_maintenance ~sw ~clock ~env (state : Mcp_server.server_stat
     ~on_error:(log_server_fiber_crash "schedule_runner_staleness")
     (fun () ->
       Server_schedule_runner_staleness.watch ~clock
-        ~stale_after_sec:Server_schedule_runner_policy.stale_after_sec
+        ~stale_after_sec:(Server_schedule_runner_policy.stale_after_sec_live ())
         ~finished_at:(fun () ->
           (Schedule_runner_status.snapshot ()).last_tick_finished_at)
         ~on_deadline:(fun () ->

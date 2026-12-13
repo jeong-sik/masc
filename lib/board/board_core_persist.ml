@@ -39,6 +39,7 @@ let record_persist_error ~where msg =
 ;;
 
 let create_store_on_binding workspace_binding posts_source_io comments_source_io sub_boards_source_io votes_source_io reactions_source_io deletion_source_io () =
+  let flusher_inbox_capacity = Env_config.Board.flusher_inbox_capacity_live () in
   { posts_source = Posts_unobserved
   ; posts_source_io
   ; comments_source = Comments_unobserved
@@ -72,6 +73,7 @@ let create_store_on_binding workspace_binding posts_source_io comments_source_io
   ; dirty_comment_ids = Hashtbl.create 512
   ; last_flush = Time_compat.now ()
   ; flusher_inbox = Eio.Stream.create flusher_inbox_capacity
+  ; flusher_inbox_capacity
   ; sub_boards = Hashtbl.create 64
   ; sub_boards_by_slug = Hashtbl.create 64
   ; posts_by_turn_ref = Hashtbl.create 256
@@ -551,16 +553,17 @@ let enqueue_scheduled_msg store scheduled =
 let enqueue_scheduled_msgs store scheduled =
   let scheduled_count = List.length scheduled in
   let inbox_len = Eio.Stream.length store.flusher_inbox in
+  let capacity = store.flusher_inbox_capacity in
   if scheduled_count = 0
   then ()
-  else if scheduled_count > flusher_inbox_capacity - inbox_len
+  else if scheduled_count > capacity - inbox_len
   then (
     record_flusher_schedule_drop scheduled_count;
     List.iter (rollback_scheduled_msg store) scheduled;
     Log.BoardLog.warn
       "board flusher inbox full; skipped scheduling sweep/flush messages \
        (queued=%d, requested=%d, capacity=%d)"
-      inbox_len scheduled_count flusher_inbox_capacity)
+      inbox_len scheduled_count capacity)
   else (
     (* [maybe_sweep] is the only producer of these messages and reserves
        timestamps under [store.mutex] before this check. Once there is room for

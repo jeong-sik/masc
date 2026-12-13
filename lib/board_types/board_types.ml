@@ -1501,8 +1501,9 @@ type store = {
   mutable deletion_state: deletion_state;
   dirty_post_ids: (string, unit) Hashtbl.t;                 (** Deferred post snapshots *)
   dirty_comment_ids: (string, unit) Hashtbl.t;              (** Deferred comment snapshots *)
-  mutable last_flush: float;
-  flusher_inbox: flusher_msg Eio.Stream.t;                               (** Last deferred flush time *)
+  mutable last_flush: float;                               (** Last deferred flush time *)
+  flusher_inbox: flusher_msg Eio.Stream.t;
+  flusher_inbox_capacity: int;
   sub_boards: (string, sub_board) Hashtbl.t;               (** sub_board_id -> sub_board *)
   sub_boards_by_slug: (string, string) Hashtbl.t;          (** slug -> sub_board_id *)
   (* Real secondary indexes for origin lookup, mirroring

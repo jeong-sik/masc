@@ -812,7 +812,7 @@ let enqueue_keeper_wake ~(config : Workspace.config) ~now ~due_at ~keeper_name
           ~event_id:receipt.event.event_id ~due_at
       in
       let runner_tick_sec =
-        Env_config_runtime_services.ScheduleRunner.interval_sec
+        Env_config_runtime_services.ScheduleRunner.interval_sec_live ()
       in
       let create_fn () =
         Schedule_service.create config ~now ~runner_tick_sec ~schedule_id

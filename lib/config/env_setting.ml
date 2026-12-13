@@ -34,35 +34,38 @@ module Int_knob = struct
   let spec = function
     | Sse_connect_max_in_window ->
       ( "MASC_SSE_CONNECT_MAX_IN_WINDOW"
-      , 10
+      , "transport.sse_connect_max_in_window"
       , "runtime"
       , "SSE reconnects admitted inside one window; <= 0 disables the window limit" )
     | Board_flusher_inbox_capacity ->
       ( "MASC_BOARD_FLUSHER_INBOX_CAPACITY"
-      , 1000
+      , "board.flusher_inbox_capacity"
       , "runtime"
       , "Board flusher inbox capacity" )
     | Executor_domain_count ->
       ( "MASC_EXECUTOR_DOMAIN_COUNT"
-      , 0
+      , "operator.executor_domain_count"
       , "runtime"
-      , "Executor domain count override; <= 0 keeps the host-aware recommendation" )
+      , "Executor domain count override; 0 keeps the host-aware recommendation" )
     | Full_health_critical_failure_threshold ->
       ( "MASC_FULL_HEALTH_CRITICAL_FAILURE_THRESHOLD"
-      , 5
+      , "maintenance.full_health_critical_failure_threshold"
       , "runtime"
       , "Consecutive /health?full=1 refresh failures before the critical counter \
          fires; floored at 1" )
     | Workspace_file_max_read_bytes ->
       ( "MASC_WORKSPACE_FILE_MAX_READ_BYTES"
-      , 1_048_576
+      , "operator.workspace_file_max_read_bytes"
       , "runtime"
       , "Maximum bytes the IDE workspace file endpoint serves in one response" )
     | Tcp_listen_backlog ->
-      ( "MASC_TCP_LISTEN_BACKLOG", 128, "server", "TCP listen backlog" )
+      ( "MASC_TCP_LISTEN_BACKLOG"
+      , "transport.tcp_listen_backlog"
+      , "server"
+      , "TCP listen backlog" )
     | Gc_space_overhead ->
       ( "MASC_GC_SPACE_OVERHEAD"
-      , 100
+      , "operator.gc_space_overhead"
       , "runtime"
       , "OCaml GC space_overhead the server sets at boot" )
     (* A message past this bound is dropped, so it has to stay above the largest
@@ -71,17 +74,18 @@ module Int_knob = struct
        Discord (4,000 characters) and Telegram (4,096) are far below it. *)
     | Channel_gate_max_content_bytes ->
       ( "MASC_CHANNEL_GATE_MAX_CONTENT_LENGTH"
-      , 262_144
+      , "transport.channel_gate_max_content_bytes"
       , "channel"
       , "Largest inbound connector message in bytes; floored at 1" )
   ;;
 
   let env_name t = let n, _, _, _ = spec t in n
-  let default t = let _, d, _, _ = spec t in d
+  let toml_key t = let _, k, _, _ = spec t in k
+  let default t = Shipped_runtime_toml.int (toml_key t)
 
   let row t =
-    let env_name, default, category, description = spec t in
-    { env_name; default_display = string_of_int default; category; description }
+    let env_name, _, category, description = spec t in
+    { env_name; default_display = string_of_int (default t); category; description }
   ;;
 
   let get t = Env_config_core.get_int ~default:(default t) (env_name t)
@@ -134,7 +138,7 @@ module String_opt_knob = struct
     { env_name; default_display; category; description }
   ;;
 
-  let get t = Env_config_core.trim_opt (Sys.getenv_opt (env_name t))
+  let get t = Env_config_core.trim_opt (Env_config_core.raw_value_opt (env_name t))
 end
 
 module Float_knob = struct
@@ -147,30 +151,31 @@ module Float_knob = struct
   let spec = function
     | Sse_reconnect_min_interval_s ->
       ( "MASC_SSE_RECONNECT_MIN_INTERVAL_S"
-      , 1.0
+      , "transport.sse_reconnect_min_interval_s"
       , "runtime"
       , "Minimum interval between SSE reconnects for one session; <= 0 disables \
          the cooldown" )
     | Sse_connect_window_s ->
       ( "MASC_SSE_CONNECT_WINDOW_S"
-      , 60.0
+      , "transport.sse_connect_window_s"
       , "runtime"
       , "Sliding window over which SSE reconnects are counted; <= 0 disables \
          the window limit" )
     | Full_health_refresh_timeout_sec ->
       ( "MASC_FULL_HEALTH_REFRESH_TIMEOUT_SEC"
-      , 20.0
+      , "maintenance.full_health_refresh_timeout_sec"
       , "runtime"
       , "Timeout for a /health?full=1 cache refresh; floored at 1s" )
   ;;
 
   let env_name t = let n, _, _, _ = spec t in n
-  let default t = let _, d, _, _ = spec t in d
+  let toml_key t = let _, k, _, _ = spec t in k
+  let default t = Shipped_runtime_toml.float (toml_key t)
 
   let row t =
-    let env_name, default, category, description = spec t in
+    let env_name, _, category, description = spec t in
     { env_name
-    ; default_display = Printf.sprintf "%g" default
+    ; default_display = Printf.sprintf "%g" (default t)
     ; category
     ; description
     }

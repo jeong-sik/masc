@@ -1624,9 +1624,13 @@ let runtime_schema_json ~now ~base_path =
            | Registry.Reader _ -> is_secret_key full_key || is_secret_key row.env_name
          in
          let configured_opt = Option.bind toml_key_opt (fun k -> List.assoc_opt k doc) in
+         (* The live getter can still see the file loaded at boot. Only
+            a real environment override takes precedence over the edited file. *)
          let env_set =
            Registry.reads_process_env row
-           && Option.is_some (Env_config_core.raw_value_opt row.env_name)
+           && Config_boot_overrides.source row.env_name = Config_boot_overrides.Env
+           && (not is_cred
+               || Option.is_some (Env_config_core.trim_opt (Sys.getenv_opt row.env_name)))
          in
          let prov =
            if env_set
@@ -1638,10 +1642,7 @@ let runtime_schema_json ~now ~base_path =
          let current_json =
            if is_cred
            then (
-             let configured =
-               Option.is_some configured_opt
-               || Option.is_some (Env_config_core.raw_value_opt row.env_name)
-             in
+             let configured = env_set || Option.is_some configured_opt in
              let source =
                if env_set
                then "env:" ^ row.env_name
@@ -1658,6 +1659,10 @@ let runtime_schema_json ~now ~base_path =
            else (
              match configured_opt with
              | Some v -> toml_value_to_json ~secret:false v
+             | None when Option.is_some toml_key_opt
+                         && Option.is_some (Config_boot_overrides.get_typed_opt row.env_name) ->
+               (* Removing a key resets the editor, even before a restart. *)
+               effective_value_to_json row (Registry.default_display row)
              | None ->
                (match Registry.effective_value row with
                 | eff -> effective_value_to_json row eff

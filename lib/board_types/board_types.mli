@@ -1249,6 +1249,8 @@ type store = {
   dirty_comment_ids : (string, unit) Hashtbl.t;
   mutable last_flush : float;
   flusher_inbox : flusher_msg Eio.Stream.t;
+  flusher_inbox_capacity : int;
+  (** Fixed when this store's [flusher_inbox] is created. *)
   sub_boards : (string, sub_board) Hashtbl.t;
   (** Sub-board id -> sub_board record. *)
   sub_boards_by_slug : (string, string) Hashtbl.t;

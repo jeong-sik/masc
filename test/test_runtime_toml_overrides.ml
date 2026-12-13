@@ -322,6 +322,89 @@ let with_env name value f =
       | None -> unsetenv name)
     f
 
+let test_board_flusher_inbox_capacity () =
+  let key = "MASC_BOARD_FLUSHER_INBOX_CAPACITY" in
+  let capacity = Env_config.Board.flusher_inbox_capacity_live in
+  with_env key None @@ fun () ->
+  with_clean_boot_overrides @@ fun () ->
+  with_base_path @@ fun base_path ->
+  let load slots =
+    write_toml base_path (Printf.sprintf "[board]\nflusher_inbox_capacity = %d\n" slots);
+    Keeper_runtime_config.load_and_apply ~base_path
+  in
+  (match load 1 with
+   | Error { kind = Keeper_runtime_config.Validate; _ } -> ()
+   | Error error -> fail (Keeper_runtime_config.load_failure_to_string error)
+   | Ok _ -> fail "one slot cannot hold a sweep and a flush together");
+  (match load 2 with
+   | Error error -> fail (Keeper_runtime_config.load_failure_to_string error)
+   | Ok _ -> check int "one complete batch fits" 2 (capacity ()));
+  with_env key (Some "1") (fun () ->
+    check int "a legacy override still fits a full batch" 2 (capacity ()));
+  with_env key (Some "3") (fun () ->
+    check int "a larger override takes precedence" 3 (capacity ()))
+
+let test_sse_windows_require_finite_values () =
+  List.iter (fun name ->
+    let valid value =
+      Printf.sprintf "[transport]\n%s = %s\n" name value
+      |> parse_or_fail
+      |> Keeper_runtime_config.validate_doc
+      |> Keeper_runtime_config.validation_report_is_valid
+    in
+    List.iter (fun value -> check bool (name ^ " rejects " ^ value) false (valid value))
+      [ "nan"; "inf"; "-inf" ];
+    List.iter (fun value -> check bool (name ^ " accepts " ^ value) true (valid value))
+      [ "-1.5"; "0"; "0.25" ])
+    [ "sse_reconnect_min_interval_s"; "sse_connect_window_s" ]
+
+let test_gc_space_overhead_source () =
+  let row =
+    match Keeper_runtime_setting_registry.find_by_toml_key "operator.gc_space_overhead" with
+    | Some row -> row
+    | None -> fail "missing GC space overhead setting"
+  in
+  let check_value label expected =
+    check string label (string_of_int expected)
+      (Keeper_runtime_setting_registry.effective_value row)
+  in
+  let applied = (Gc.get ()).space_overhead in
+  let requested = if applied = 123 then 124 else 123 in
+  with_env "MASC_GC_SPACE_OVERHEAD" (Some (string_of_int requested)) @@ fun () ->
+  with_env "OCAMLRUNPARAM" None (fun () -> check_value "server config" requested);
+  with_env "OCAMLRUNPARAM" (Some "s=1M") (fun () -> check_value "runtime setting" applied)
+
+let test_tcp_listen_backlog () =
+  let key = "MASC_TCP_LISTEN_BACKLOG" in
+  with_env key None @@ fun () ->
+  with_clean_boot_overrides @@ fun () ->
+  with_base_path @@ fun base_path ->
+  let load slots =
+    write_toml base_path (Printf.sprintf "[transport]\ntcp_listen_backlog = %d\n" slots);
+    Keeper_runtime_config.load_and_apply ~base_path
+  in
+  let row =
+    match Keeper_runtime_setting_registry.find_by_toml_key "transport.tcp_listen_backlog" with
+    | Some row -> row
+    | None -> fail "missing TCP listen backlog setting"
+  in
+  let check_backlog expected =
+    let config = Http_server_eio.make_config ~port:9000 ~host:"127.0.0.1" in
+    check int "listener backlog" expected config.listen_backlog;
+    check string "settings effective backlog" (string_of_int expected)
+      (Keeper_runtime_setting_registry.effective_value row)
+  in
+  (match load 0 with
+   | Error { kind = Keeper_runtime_config.Validate; _ } -> ()
+   | Error error -> fail (Keeper_runtime_config.load_failure_to_string error)
+   | Ok _ -> fail "a zero TOML backlog must be rejected");
+  (match load 32 with
+   | Error error -> fail (Keeper_runtime_config.load_failure_to_string error)
+   | Ok _ -> check_backlog 32);
+  List.iter (fun (raw, expected) ->
+    with_env key (Some raw) (fun () -> check_backlog expected))
+    [ "-5", 1; "0", 1; "256", 256 ]
+
 (* ---- web search provider addresses (#56516) ---- *)
 
 (* Every provider but SearXNG answers on a vendor's API whose address
@@ -1582,6 +1665,14 @@ let () =
         ; test_case "zero-retention TOML reaches legacy JSONL rotation" `Quick
             test_zero_retention_toml_reaches_legacy_jsonl_rotation
         ; test_case "missing file returns 0 overrides" `Quick test_missing_file_returns_zero
+        ; test_case "board inbox fits a sweep and a flush together" `Quick
+            test_board_flusher_inbox_capacity
+        ; test_case "SSE intervals require finite values and still allow disabling" `Quick
+            test_sse_windows_require_finite_values
+        ; test_case "GC follows the runtime when OCAMLRUNPARAM is set" `Quick
+            test_gc_space_overhead_source
+        ; test_case "TCP backlog agrees between the listener and settings" `Quick
+            test_tcp_listen_backlog
         ; test_case "applies sleep/batch overrides" `Quick test_applies_sleep_and_batch_overrides
         ; test_case "applies turn execution overrides" `Quick test_applies_turn_execution_overrides
         ; test_case "applies the whole wire_capture table" `Quick

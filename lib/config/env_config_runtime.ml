@@ -54,16 +54,8 @@ module Sse_connect_guard = struct
       limit. *)
   let connect_max_in_window = Env_setting.Int_knob.get Sse_connect_max_in_window
 
-  (* Re-readable twins of the three bindings above.  They exist so a
-     test can pin the documented disable semantics — [<= 0], negative
-     included — by setting the env-var and calling the thunk, without
-     forking a process (the bindings above are fixed at module init).
-     They deliberately use the raw [get_float]/[get_int] readers, NOT
-     the [*_nonneg] variants: those clamp a negative to the default,
-     which would silently turn "disable" into "default cooldown" — the
-     exact regression this module's contract forbids (task-534).  The
-     transport keeps reading the cached bindings; these thunks are for
-     tests and any future hot-reload call site. *)
+  (* The transport reads these per check, after boot applies runtime.toml.
+     Preserve finite negative values because they disable the check. *)
   module Re_read = struct
     let reconnect_min_interval_seconds () =
       Env_setting.Float_knob.get Sse_reconnect_min_interval_s
@@ -134,6 +126,10 @@ end
 (** {1 Transport Configuration} *)
 
 module Transport = struct
+  let tcp_listen_backlog_min = 1
+  let tcp_listen_backlog () =
+    max tcp_listen_backlog_min (Env_setting.Int_knob.get Tcp_listen_backlog)
+
   type h2_mode =
     | Auto
     | H1_only
@@ -331,14 +327,18 @@ module Board = struct
       ~default:(Shipped_runtime_toml.float flush_interval_toml_key)
       flush_interval_env
 
+  let flusher_inbox_min_capacity = 2
+
   (** Capacity of the board flusher inbox (scheduled sweep/flush messages
       enqueued by the sweeper). Single source of truth shared by the
       persistence layer, its [.mli] doc, and the stream creation site.
-      Default: 1000.
+      Default is in the shipped [config/runtime.toml] under [[board]].
       @category Concurrency
       @ops_class operator *)
-  let flusher_inbox_capacity =
-    Env_setting.Int_knob.get Board_flusher_inbox_capacity
+  let flusher_inbox_capacity_live () =
+    max flusher_inbox_min_capacity (Env_setting.Int_knob.get Board_flusher_inbox_capacity)
+
+  let flusher_inbox_capacity = flusher_inbox_capacity_live ()
 end
 
 (** {1 Tool Surface Configuration} *)
@@ -651,8 +651,11 @@ module Dashboard = struct
       so the issue is what carries the obligation. A cap raise whose removal
       target is unnamed does not expire, and the next one cites it as
       precedent. *)
-  let full_health_refresh_timeout_sec =
+  let full_health_refresh_timeout_sec_live () =
     Float.max 1.0 (Env_setting.Float_knob.get Full_health_refresh_timeout_sec)
+
+  let full_health_refresh_timeout_sec =
+    full_health_refresh_timeout_sec_live ()
 
   (** Number of consecutive [/health?full=1] cache-refresh failures
       that must accumulate before
@@ -662,8 +665,11 @@ module Dashboard = struct
       threshold in production logs where 1-4 transient timeouts
       typically self-recover.  Floor 1 keeps the counter at least
       reachable.  *)
-  let full_health_critical_failure_threshold =
+  let full_health_critical_failure_threshold_live () =
     Stdlib.max 1 (Env_setting.Int_knob.get Full_health_critical_failure_threshold)
+
+  let full_health_critical_failure_threshold =
+    full_health_critical_failure_threshold_live ()
 end
 
 (** {1 Internal Timers and TTLs}
@@ -741,12 +747,22 @@ module Workspace_file = struct
       them in memory on a server fiber.
       @category Policies
       @ops_class operator *)
-  let max_read_bytes =
+  let max_read_bytes_live () =
     max
       1
       (get_int_nonneg
          ~default:(Env_setting.Int_knob.default Workspace_file_max_read_bytes)
          (Env_setting.Int_knob.env_name Workspace_file_max_read_bytes))
+
+  let max_read_bytes = max_read_bytes_live ()
+end
+
+module Server_gc = struct
+  let space_overhead () =
+    get_int_nonneg
+      ~default:(Env_setting.Int_knob.default Gc_space_overhead)
+      (Env_setting.Int_knob.env_name Gc_space_overhead)
+  ;;
 end
 
 (** {1 Server memory log} *)

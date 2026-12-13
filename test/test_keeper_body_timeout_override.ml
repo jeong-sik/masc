@@ -98,10 +98,8 @@ max-context = 200000
   (match Runtime.init_default ~config_path with
    | Ok () -> ()
    | Error detail -> fail detail);
-  (* The override is declared the way the operator declares it: the setting
-     has no runtime.toml key, so the boot never writes it as an override and
-     the process environment is its only channel. Setting it there also
-     covers whatever the shell running this suite inherited. *)
+  (* The environment overrides heartbeat.body_timeout_sec and any
+     value inherited from the shell running this suite. *)
   Unix.putenv "MASC_KEEPER_BODY_TIMEOUT_SEC" (Printf.sprintf "%g" declared_body_timeout_s);
   Keeper_runtime_resolved.reset_for_tests ();
   check

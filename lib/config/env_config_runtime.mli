@@ -42,14 +42,8 @@ module Sse_connect_guard : sig
   (** Reconnects admitted inside one window. [<= 0] disables the window
       limit. *)
 
-  (** Re-readable reads of the same three knobs.  The [float]/[int]
-      bindings above are evaluated once at process start; these thunks
-      read the environment at each call, so tests can pin the
-      documented disable semantics ([<= 0], including negative
-      values) without forking a process.  An operator flipping the
-      env-var mid-flight is {e not} promised a hot reload — the
-      transport still reads the cached bindings — only that the
-      reader itself never clamps a negative to the default. *)
+  (** The transport reads these at each check so boot-time TOML values reach
+      it. Finite non-positive values disable the corresponding check. *)
   module Re_read : sig
     val reconnect_min_interval_seconds : unit -> float
     val connect_window_seconds : unit -> float
@@ -97,6 +91,11 @@ module Transport : sig
   val configure_h2_from_env : unit -> h2_mode
   val effective_h2_mode : unit -> h2_mode
   val h2_snapshot_entry : Env_config_snapshot_collector.t
+
+  val tcp_listen_backlog_min : int
+  val tcp_listen_backlog : unit -> int
+  (** [transport.tcp_listen_backlog] for new listeners. An environment
+      override takes precedence and is floored at [tcp_listen_backlog_min]. *)
 
   val https_port_name : string
   (** The registry name of {!https_port}. The setting is read from
@@ -183,7 +182,16 @@ module Board : sig
   (** [board.flush_interval_sec]: seconds between board persistence
       flushes. *)
 
+  val flusher_inbox_min_capacity : int
+  (** A sweep and a flush can become due together and must fit as one batch. *)
+
+  val flusher_inbox_capacity_live : unit -> int
+  (** [board.flusher_inbox_capacity]: re-readable capacity of the board flusher
+      inbox so boot-time [runtime.toml] overrides reach new stores. Smaller
+      environment overrides are raised to [flusher_inbox_min_capacity]. *)
+
   val flusher_inbox_capacity : int
+  (** Module initialization value. New stores use [flusher_inbox_capacity_live]. *)
 end
 
 (** {1 Tool surface} *)
@@ -334,7 +342,14 @@ module Dashboard : sig
   (** [dashboard.shell_light_timeout_sec]: the light shell render's compute
       budget, at least 0.5. *)
 
+  val full_health_refresh_timeout_sec_live : unit -> float
+  (** [maintenance.full_health_refresh_timeout_sec], floored at 1s. *)
+
   val full_health_refresh_timeout_sec : float
+
+  val full_health_critical_failure_threshold_live : unit -> int
+  (** [maintenance.full_health_critical_failure_threshold], floored at 1. *)
+
   val full_health_critical_failure_threshold : int
 end
 
@@ -370,7 +385,18 @@ end
 (** {1 Workspace file endpoint limits} *)
 
 module Workspace_file : sig
+  val max_read_bytes_live : unit -> int
+  (** [operator.workspace_file_max_read_bytes], floored at 1. *)
+
   val max_read_bytes : int
+end
+
+(** {1 Server GC tuning} *)
+
+module Server_gc : sig
+  val space_overhead : unit -> int
+  (** [operator.gc_space_overhead]: OCaml GC [space_overhead] applied when
+      [OCAMLRUNPARAM] is unset, non-negative. *)
 end
 
 (** {1 Official clients} *)

@@ -27,6 +27,35 @@ let test_missing_change () =
     (projected Int.max_int [remove 100.])
 ;;
 
+let test_revision_axis () =
+  let tick rev at_unix added removed : Flow.revision_tick = {rev; at_unix; added; removed} in
+  let trajectory from_rev to_rev revisions total_now =
+    let input : Flow.input =
+      { revisions; from_unix = None; to_unix = None; total_now; is_world = false
+      ; window = Window_revs { from_rev; to_rev } }
+    in
+    match (Flow.build ~now_unix:400. ~mode:Net_total input).spec.kind with
+    | Time_series {series; _} ->
+        Array.to_list series.samples |> List.map (function
+          | Masc_tui_ui.Chart.Series.Zero -> 0
+          | Value value -> int_of_float value
+          | Unread | Absent -> fail "missing balance")
+    | _ -> fail "net total must yield a series"
+  in
+  let first = tick 1 100. 1 0 and last = tick 3 300. 1 0 in
+  List.iter (fun at ->
+    let second = tick 2 at 0 1 in
+    check (list int) "nearby revisions retain their own balances" [1; 0; 1]
+      (trajectory 1 3 [second; last; first] 1)) [100.; 101.];
+  check (list int) "no change in the middle revision" [1; 1; 2]
+    (trajectory 1 3 [first; last] 2);
+  check (list int) "revision arithmetic near the machine limit" [1; 1; 2]
+    (trajectory (max_int - 2) max_int
+       [tick (max_int - 2) 100. 1 0; tick max_int 200. 1 0] 2);
+  check (list int) "out-of-window input cannot support a balance" []
+    (trajectory 2 3 [first; last] 2)
+;;
+
 let test_balance () =
   let module Balance = Memory_balance_laws in
   let tick revision added removed : Balance.change =
@@ -44,5 +73,6 @@ let test_balance () =
 let () =
   run "memory_flow_observations"
     ["net", [test_case "unplaced changes" `Quick test_missing_change
+           ; test_case "revision positions" `Quick test_revision_axis
            ; test_case "bounded balances" `Quick test_balance]]
 ;;

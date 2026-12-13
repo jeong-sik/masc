@@ -3222,24 +3222,20 @@ let memory_flow_input_of_diff (diff : Wire_knowledge.memory_diff)
       }
   | Wire_knowledge.World_diff { counts; revisions; _ } ->
       let revs =
-        List.filter_map
+        List.map
           (fun (r : Wire_knowledge.world_revision_tick) ->
-            match Wire_common.parse_rfc3339_unix r.recorded_at with
-            | Error _ -> None
-            | Ok at_unix ->
-                let added, removed =
-                  match Wire_knowledge.classify_world_revision_op r.op with
-                  | Wire_knowledge.World_op_added -> (1, 0)
-                  | Wire_knowledge.World_op_retracted -> (0, 1)
-                  | Wire_knowledge.World_op_other _ -> (0, 0)
-                in
-                Some
-                  {
-                    Masc_tui_ui.Memory_flow.rev = r.rev;
-                    at_unix;
-                    added;
-                    removed;
-                  })
+            (* Keep the delta when a legacy server has an unreadable date.
+               Flow can still use other rows. Total needs every change. *)
+            let at_unix =
+              Result.value ~default:0. (Wire_common.parse_rfc3339_unix r.recorded_at)
+            in
+            let added, removed =
+              match Wire_knowledge.classify_world_revision_op r.op with
+              | Wire_knowledge.World_op_added -> (1, 0)
+              | Wire_knowledge.World_op_retracted -> (0, 1)
+              | Wire_knowledge.World_op_other _ -> (0, 0)
+            in
+            { Masc_tui_ui.Memory_flow.rev = r.rev; at_unix; added; removed })
           revisions
       in
       {

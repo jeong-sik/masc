@@ -94,6 +94,31 @@ let removals () =
   check int "loss of support counted once" 2 (List.hd input.revisions).removed
 ;;
 
+let world_flow () =
+  let row rev recorded_at : Wire_knowledge.world_revision_tick =
+    { rev; recorded_at; batch_id = "b"; fact_id = string_of_int rev; op = "added" } in
+  let diff : Wire_knowledge.memory_diff =
+    { scope = Scope_world; retrieval_heat = None
+    ; range = { window = None; from_rev = Some 1; to_rev = Some 3;
+                from_unix = None; to_unix = None }
+    ; body = World_diff
+        { counts = { total_claims_now = 3; added = 3; updated = 0; retracted = 0
+                   ; incomplete_batches = 0; aborted_batches = 0 }
+        ; history = None; unparseable_timestamps = 0
+        ; revisions = [row 1 "2026-01-02T00:00:00Z"; row 2 "bad"; row 3 "2026-01-03T00:00:00Z"]
+        ; added = []; updated = []; retracted = [] } }
+  in
+  let input = Knowledge_store.memory_flow_input_of_diff diff
+      (Window_revs { from_rev = 1; to_rev = 3 }) in
+  check int "preserve every delta before reconstruction" 3 (List.length input.revisions);
+  let dated (row : Masc_tui_ui.Memory_flow.revision_tick) =
+    Memory_instant.known row.at_unix in
+  check (list int) "only two placed events" [1; 3]
+    (input.revisions |> List.filter dated
+     |> List.map (fun (r : Masc_tui_ui.Memory_flow.revision_tick) -> r.rev));
+  check int "preserve an undated addition" 1 (List.nth input.revisions 1).added
+;;
+
 let coverage () =
   let row keeper_id facts age_bins : Wire_knowledge.keeper_memory_health_row =
     { keeper_id; revision = 1; updated_at_unix = Some 100.; facts; observed_facts = facts
@@ -122,6 +147,7 @@ let () =
     ["dates", [test_case "preserve facts and retrievals" `Quick order
              ; test_case "timeline bounds" `Quick timeline
              ; test_case "local and UTC range" `Quick range
+             ; test_case "undated World change" `Quick world_flow
              ; test_case "count support loss once" `Quick removals
              ; test_case "age coverage" `Quick coverage]]
 ;;

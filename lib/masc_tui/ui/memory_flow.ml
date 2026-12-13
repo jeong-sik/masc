@@ -59,11 +59,30 @@ let window_duration_s = function
   | Window_30d -> 30.0 *. 86400.0
   | Window_revs _ -> 0.0
 
-let bucket_count_for ~rev_count = function
+let bucket_count_for = function
   | Window_24h -> 24
   | Window_7d -> 28
   | Window_30d -> 30
-  | Window_revs _ -> Int.min 48 (Int.max 1 rev_count)
+  | Window_revs { from_rev; to_rev } -> 1 + Int.min 47 (to_rev - from_rev)
+
+let in_range window (row : revision_tick) =
+  match window with
+  | Window_revs { from_rev; to_rev } ->
+      0 <= from_rev && from_rev <= row.rev && row.rev <= to_rev
+  | Window_24h | Window_7d | Window_30d -> true
+
+(* Split an inclusive range into n buckets. The first offset in bucket i
+   is ceil((span + 1) * i / n). Split the quotient before multiplying so
+   even 0..max_int is representable. Only 0 <= i < n <= 48 is needed. *)
+let revision_bucket ~span ~n offset =
+  let first i = span / n * i + ((span mod n + 1) * i + n - 1) / n in
+  let rec locate lo hi =
+    if hi <= lo + 1 then lo
+    else
+      let mid = (lo + hi) / 2 in
+      if offset < first mid then locate lo mid else locate mid hi
+  in
+  locate 0 n
 
 let finite_pos = Memory_instant.known
 
@@ -72,18 +91,7 @@ let resolve_time_bounds ~now_unix (inp : input) (valid : revision_tick list) =
   | Some a, Some b when finite_pos a && finite_pos b && b > a -> (a, b)
   | _ -> (
       match inp.window with
-      | Window_revs _ -> (
-          match valid with
-          | [] -> (0.0, 0.0)
-          | first :: rest ->
-              let lo, hi =
-                List.fold_left
-                  (fun (mn, mx) (r : revision_tick) ->
-                    (Float.min mn r.at_unix, Float.max mx r.at_unix))
-                  (first.at_unix, first.at_unix)
-                  rest
-              in
-              (lo, hi))
+      | Window_revs _ -> (0., 0.)
       | Window_24h | Window_7d | Window_30d ->
           let dur = window_duration_s inp.window in
           let max_tick =
@@ -119,13 +127,13 @@ let stats_of_array (arr : int array) =
     , Observed.known ~observed_at:Clock.Mono.zero pk
     , Observed.known ~observed_at:Clock.Mono.zero avg )
 
-let balances total rows =
+let balances window total rows =
   let module Balance = Memory_balance_laws in
   let nonnegative (r : revision_tick) = r.rev >= 0 && r.added >= 0 && r.removed >= 0 in
   if total < 0 || not (List.for_all nonnegative rows) then None
   else
     let newest_first = List.rev_map (fun (r : revision_tick) ->
-      { Balance.revision = r.rev; placed = finite_pos r.at_unix;
+      { Balance.revision = r.rev; placed = finite_pos r.at_unix && in_range window r;
         added = r.added; removed = r.removed }) rows in
     Balance.reconstruct Int.max_int total newest_first
 
@@ -140,9 +148,9 @@ let build ~now_unix ~mode (inp : input) =
   let valid, balance, incomplete =
     match mode with
     | Flow_io ->
-      List.filter (fun (r : revision_tick) -> finite_pos r.at_unix) ordered, None, false
+      List.filter (fun (r : revision_tick) -> finite_pos r.at_unix && in_range inp.window r) ordered, None, false
     | Net_total ->
-      match balances inp.total_now ordered with
+      match balances inp.window inp.total_now ordered with
       | Some _ as series -> ordered, series, false
       | None -> [], None, true
   in
@@ -223,25 +231,27 @@ let build ~now_unix ~mode (inp : input) =
         observed_count = 0;
       }
   | _ ->
-      let n_buckets = if observed_count = 1 then 1
-        else bucket_count_for ~rev_count:observed_count inp.window in
-      let t_start, t_end = resolve_time_bounds ~now_unix inp valid in
-      let span = t_end -. t_start in
-      let bucket idx (r : revision_tick) =
-        if span > 0.0 then
-          let ratio = (r.at_unix -. t_start) /. span in
-          let clamped = Float.max 0.0 (Float.min 1.0 ratio) in
-          let raw = int_of_float (Float.floor (clamped *. float_of_int n_buckets)) in
-          Int.max 0 (Int.min (n_buckets - 1) raw)
-        else idx * n_buckets / observed_count
+      let n_buckets = if observed_count = 1 then 1 else bucket_count_for inp.window in
+      let bucket : revision_tick -> int =
+        match inp.window with
+        | Window_revs { from_rev; to_rev } ->
+            let span = to_rev - from_rev in
+            fun r -> revision_bucket ~span ~n:n_buckets (r.rev - from_rev)
+        | Window_24h | Window_7d | Window_30d ->
+            let t_start, t_end = resolve_time_bounds ~now_unix inp valid in
+            let span = t_end -. t_start in
+            fun r ->
+              let ratio = (r.at_unix -. t_start) /. span in
+              let clamped = Float.max 0.0 (Float.min 1.0 ratio) in
+              Int.min (n_buckets - 1) (int_of_float (clamped *. float_of_int n_buckets))
       in
       let kind =
         match balance with
         | None ->
             let added_b = Array.make n_buckets 0 in
             let removed_b = Array.make n_buckets 0 in
-            List.iteri (fun idx r ->
-              let i = bucket idx r in
+            List.iter (fun r ->
+              let i = bucket r in
               added_b.(i) <- added_b.(i) + Int.max 0 r.added;
               removed_b.(i) <- removed_b.(i) + Int.max 0 r.removed) valid;
             let up_cur, up_pk, up_avg = stats_of_array added_b in
@@ -279,7 +289,7 @@ let build ~now_unix ~mode (inp : input) =
                the preceding balance without repeating the arithmetic. *)
             let placed = Array.make n_buckets None in
             let posts = Array.of_list posts in
-            List.iteri (fun i row -> placed.(bucket i row) <- Some posts.(i)) valid;
+            List.iteri (fun i row -> placed.(bucket row) <- Some posts.(i)) valid;
             let running = ref opening in
             let stock = Array.map (fun value ->
               running := Option.value ~default:!running value;

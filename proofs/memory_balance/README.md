@@ -23,8 +23,11 @@ The input counts and revisions must be nonnegative OCaml integers.
   timestamps can still use revision order. An undated change invalidates
   the reconstructed series. Individually dated changes remain visible.
 
-The OCaml adapter places the last count in each time bucket, carrying
-the previous count through empty buckets. The proof assumes the caller
+The OCaml adapter places the last count in each bucket, carrying
+the previous count through empty buckets. For revision ranges it assigns
+the buckets by revision number even if the dates tie. Other windows use
+timestamps. A row outside an explicit revision range prevents a total.
+The proof assumes the caller
 supplies a complete window and a count for that window's end. Checking
 the origin of that count, source coverage, sorting timestamps and
 rendering the result are separate from the arithmetic proof. A locally

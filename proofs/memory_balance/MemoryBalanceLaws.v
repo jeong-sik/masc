@@ -159,12 +159,12 @@ Proof.
     apply ordered in H; inversion H; lia end.
 Qed.
 
-Example same_time_order :
+Theorem same_time_order :
   reconstruct 9 0 [Build_change 2 true 0 1; Build_change 1 true 1 0] =
   Some (0, [1;0]).
 Proof. reflexivity. Qed.
 
-Example missing_middle :
+Theorem missing_middle :
   reconstruct 9 3 [Build_change 3 true 1 0; Build_change 2 false 1 0;
                    Build_change 1 true 1 0] = None.
 Proof. reflexivity. Qed.

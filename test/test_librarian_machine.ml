@@ -898,11 +898,19 @@ let test_a_refusal_narrows () =
   check string "a foreign result cannot park the new walk"
     "asking #2, holding: " (state_text fresh);
   check string "its old refusal cannot narrow it" "all" (asked_text fresh);
+  let refreshed =
+    Machine.decide place fresh ~at:300.5 (Declaration_changed (Some (declared [ wide ])))
+  in
+  let current = { (question place refreshed) with offered = { units = 4; head_items = 2 } } in
   let ended_current =
-    Machine.decide place fresh ~at:301.0
-      (ended fresh 2 (No_answer { question = question place fresh; slots = [ wide, Silent Busy ] }))
+    Machine.decide place refreshed ~at:301.0
+      (ended refreshed 2 (No_answer { question = current; slots = [ wide, Silent Busy ] }))
   in
   check string "only one reissue for that change" "resting, holding: " (state_text ended_current);
+  check bool "the current wide walk rested on silence" true
+    (match ended_current.last_read with
+     | Some (Lane { one_item = false; silent = true; _ }) -> true
+     | _ -> false);
   let units = refused value 1 { units = 4; head_items = 2 } in
   check string "four units refused: two" "2 units" (asked_text units);
   let fewer = refused units 2 { units = 2; head_items = 2 } in
@@ -2241,6 +2249,22 @@ let test_idle_pulse_lost_file () =
 
 let restart place value ~observed = Machine.restart_reading place value ~at:400.0 ~observed
 
+let test_restart_clears_refusal () =
+  let place, value = asking_place () in
+  let question = question place value in
+  let parked =
+    Machine.decide place value ~at:300.0
+      (ended value 1 (No_answer { question; slots = [ fast, Refused Unsized ] }))
+  in
+  replace_turn_log place ~id:other_log ~until:32;
+  let kept, answer = restart place parked ~observed:turn_log in
+  check string "wrong log" "not replaced" (act_text answer);
+  check (list string) "the journal position did not change" [ "E4"; "W1" ] (alarms_of kept);
+  let changed, answer = restart place kept ~observed:other_log in
+  check string "confirmed cursor change" "done" (act_text answer);
+  check (list string) "the next head carries no stale refusal" [ "W1" ] (alarms_of changed)
+;;
+
 let test_restart_on_another_turn_log () =
   let place, asking = asking_place () in
   let same, answer = restart place asking ~observed:turn_log in
@@ -2637,7 +2661,8 @@ let test_skip_line_does_not_pass_the_line_the_turn_log_stops_on () =
   in
   let passed, answer = skip_line place same ~offset:bad in
   check string "with that turn closed after it" "done" (act_text answer);
-  check string "the fault is forgotten" "none" (last_read_text passed)
+  check string "the fault is forgotten" "none" (last_read_text passed);
+  check (list string) "the next head carries no stale line error" [ "W1" ] (alarms_of passed)
 ;;
 
 (* The act passes nothing but the line reading stops on now: not a line
@@ -2685,11 +2710,22 @@ let test_growth_expires_before_delivery () =
   let next = Machine.decide place shrunk ~at:213.0 (Molts_requested growth) in
   check string "a delayed growth request cannot ask about a shrunken store"
     "idle, holding: " (state_text next);
+  check bool "the expired request left no pending work" true
+    (Masc.Pending_molt_lattice.is_bottom next.pending_molt);
   let both =
     Masc.Pending_molt_lattice.latch growth (Compaction_epoch_advanced { epoch_id = 9 })
   in
   let next = Machine.decide place next ~at:214.0 (Molts_requested both) in
-  check string "the unconditional reason still runs" "making room" (asked_of next)
+  check bool "the epoch still runs on a mixed wake" true
+    (match next.state with
+     | Asking
+         { asking =
+             { asked = Room { molt_trigger = Some (Compaction_epoch_advanced { epoch_id = 9 }); _ }
+             ; _
+             }
+         ; _
+         } -> true
+     | _ -> false)
 ;;
 
 let test_compaction_when_an_alone_read_loses_its_head () =
@@ -3052,6 +3088,7 @@ let () =
         ; test_case "E5 needs all original slots" `Quick test_room_requires_all_original_slots
         ; test_case "slots changing during a walk" `Quick test_changed_slots_during_walk
         ; test_case "only issued slots can speak" `Quick test_only_issued_slots_can_speak
+        ; test_case "restart clears refusal" `Quick test_restart_clears_refusal
         ; test_case "E4 on the lane judged at completion" `Quick test_e4_reads_the_judged_lane
         ; test_case "E4 ends on an unrelated completion" `Quick test_e4_ends_on_an_unrelated_completion
         ; test_case "a spurious item-alone result cannot skip" `Quick test_spurious_alone_cannot_skip

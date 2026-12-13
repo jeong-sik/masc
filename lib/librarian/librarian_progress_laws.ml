@@ -67,9 +67,9 @@ type writer =
 
 (** val waiting : phase -> last_read -> bool -> bool **)
 
-let waiting state last declared =
+let waiting state last0 declared =
   (||) (negb declared)
-    (match last with
+    (match last0 with
      | Fresh -> true
      | Committed ->
        (match state with
@@ -98,7 +98,7 @@ let lit e4 w a =
      | W3 -> false)
   | Retired -> false
   | Live sample ->
-    let { mode = state; previous = last; room_result = room; has_lane =
+    let { mode = state; previous = last0; room_result = room; has_lane =
       declared; pending = unread; gap = behind; read_alone = alone } = sample
     in
     (match a with
@@ -117,14 +117,14 @@ let lit e4 w a =
         | Bottom -> true
         | Stopped -> false)
      | E3 ->
-       (match last with
+       (match last0 with
         | Fresh -> false
         | Committed -> false
         | Fault -> unread
         | Lane -> false
         | Refused (_, _) -> false)
      | E4 ->
-       (match last with
+       (match last0 with
         | Fresh -> false
         | Committed -> false
         | Fault -> false
@@ -134,7 +134,7 @@ let lit e4 w a =
        (match room with
         | Some p -> let (m, l) = p in (&&) m l
         | None -> false)
-     | W1 -> (&&) unread (waiting state last declared)
+     | W1 -> (&&) unread (waiting state last0 declared)
      | W2 -> behind
      | W3 -> alone)
 
@@ -396,6 +396,18 @@ module LaneChange =
   let wide replaced0 refused =
     if replaced0 then Retry else if refused then Narrow else Pause
 
+  (** val same_lane :
+      ('a1 -> 'a1 -> bool) -> 'a1 option -> 'a1 option -> bool **)
+
+  let same_lane same old next =
+    match old with
+    | Some a -> (match next with
+                 | Some b -> same a b
+                 | None -> false)
+    | None -> (match next with
+               | Some _ -> false
+               | None -> true)
+
   (** val moved : ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 option -> bool **)
 
   let moved same issued = function
@@ -407,4 +419,19 @@ module LaneChange =
 
   let replaced same issued now empty =
     (&&) empty (moved same issued now)
+ end
+
+module Head =
+ struct
+  type 'l crossing =
+  | Reset
+  | Read_or_skip
+  | Skipped_large of 'l
+
+  (** val last : 'a1 -> ('a2 -> 'a1) -> 'a2 crossing -> 'a1 option **)
+
+  let last committed lane = function
+  | Reset -> None
+  | Read_or_skip -> Some committed
+  | Skipped_large report -> Some (lane report)
  end

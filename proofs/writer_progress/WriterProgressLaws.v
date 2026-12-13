@@ -963,6 +963,13 @@ Section Changes.
 Context {L : Type} (same : L -> L -> bool).
 Hypothesis identical : forall x, same x x = true.
 
+Definition same_lane old next :=
+  match old, next with
+  | Some a, Some b => same a b
+  | None, None => true
+  | _, _ => false
+  end.
+
 Definition moved (issued : L) (now : option L) :=
   match now with None => true | Some current => negb (same current issued) end.
 Definition replaced issued now (empty : bool) := empty && moved issued now.
@@ -996,7 +1003,9 @@ Definition advance s e :=
   let lane := declared s in let origin := owner s in
   let count := changes s in let used := redirects s in
   match e with
-  | Published to => Account to origin (S count) used
+  | Published to =>
+    (* A resolution refresh preserves the semantic value. *)
+    if same_lane lane to then s else Account to origin (S count) used
   | Issued => Account lane lane count used
   | Refusal empty =>
     let charged := match origin with
@@ -1012,10 +1021,16 @@ Definition balanced s :=
   redirects s <= changes s /\
   forall l, owner s = Some l -> moved l (declared s) = true -> redirects s < changes s.
 
+Theorem repeat_declaration s : advance s (Published (declared s)) = s.
+Proof.
+  cbn. unfold same_lane. destruct (declared s); [rewrite identical|]; reflexivity.
+Qed.
+
 Theorem preserved s e : balanced s -> balanced (advance s e).
 Proof.
   intros [U R]. destruct e; cbn.
-  - unfold balanced. cbn. split; intros; lia.
+  - destruct (same_lane (declared s) to); [now split|].
+    unfold balanced. cbn. split; intros; lia.
   - unfold balanced. cbn. split; [assumption|].
     intros l E. rewrite E. unfold moved. rewrite identical. discriminate.
   - unfold balanced. cbn. split; [|discriminate].
@@ -1038,4 +1053,135 @@ Proof.
   exact (proj1 (B _ I)).
 Qed.
 End Changes.
+
+Theorem refresh_witness :
+  let b := @Published bool (Some false) in
+  let final := fold_left (advance Bool.eqb)
+    [Issued; b; b; Refusal true; Issued; b; Refusal false]
+    (Account (Some true) None 0 0) in
+  (changes final, redirects final) = (1, 1).
+Proof. reflexivity. Qed.
 End LaneChange.
+
+(** Cursor replacement, an explicit skip and a restart clear even the
+    display history. Automatic progress may report a size skip, but
+    cannot carry over a fault or a refusal from the previous head. *)
+Module Head.
+Inductive crossing (L : Type) :=
+  | Reset
+  | Read_or_skip
+  | Skipped_large (report : L).
+Arguments Reset {L}.
+Arguments Read_or_skip {L}.
+Arguments Skipped_large {L} _.
+
+Definition last {R L : Type} (committed : R) (lane : L -> R) how :=
+  match how with
+  | Reset => None
+  | Read_or_skip => Some committed
+  | Skipped_large report => Some (lane report)
+  end.
+
+Section History.
+Context {Cursor Report : Type}.
+Inductive event :=
+  | Move (next : Cursor) (how : crossing Report)
+  | Read_error
+  | Not_sized
+  | Other_lane
+  | Keep.
+
+Inductive result :=
+  | Failed_at (at_cursor : Cursor)
+  | Refused_at (at_cursor : Cursor)
+  | No_verdict (what : last_read).
+Record stamp := Stamp { position : Cursor; previous : result }.
+
+Definition advance s event :=
+  let cursor := position s in
+  match event with
+  | Move next how =>
+    let after := last Committed (fun _ => Lane) how in
+    Stamp next (No_verdict (match after with Some r => r | None => Fresh end))
+  | Read_error => Stamp cursor (Failed_at cursor)
+  | Not_sized => Stamp cursor (Refused_at cursor)
+  | Other_lane => Stamp cursor (No_verdict Lane)
+  | Keep => s
+  end.
+
+Definition initial cursor := Stamp cursor (No_verdict Fresh).
+Definition current s :=
+  match previous s with
+  | Failed_at at_cursor | Refused_at at_cursor => at_cursor = position s
+  | No_verdict (Refused _ _ | Fault) => False
+  | No_verdict _ => True
+  end.
+
+Theorem current_after s event : current s -> current (advance s event).
+Proof.
+  intro H. destruct event; cbn; try reflexivity; try exact H.
+  now destruct how.
+Qed.
+
+Theorem history_current cursor events :
+  current (fold_left advance events (initial cursor)).
+Proof.
+  assert (H : forall s, current s -> current (fold_left advance events s)).
+  { induction events as [|e tail IH]; intros s I; cbn; [exact I|].
+    apply IH. now apply current_after. }
+  apply H. exact I.
+Qed.
+
+Definition verdict s memory lane :=
+  match previous s with
+  | Failed_at _ => Fault
+  | Refused_at _ => Refused memory lane
+  | No_verdict what => what
+  end.
+
+Variable e4 : bool -> bool -> bool -> bool.
+Definition row s memory lane mode room d u b a :=
+  alarms e4 (Running mode (verdict s memory lane) room d u b a).
+
+Theorem e3_on_head_line cursor events memory lane mode room d u b a :
+  let s := fold_left advance events (initial cursor) in
+  In E3 (row s memory lane mode room d u b a) ->
+  previous s = Failed_at (position s).
+Proof.
+  cbn zeta. pose proof (history_current cursor events) as H.
+  unfold row. rewrite fault_visible. unfold current in H. unfold verdict.
+  destruct (previous _) as [at_cursor|at_cursor|[]]; intuition congruence.
+Qed.
+
+Theorem e4_on_head_line cursor events memory lane mode room d u b a :
+  let s := fold_left advance events (initial cursor) in
+  In E4 (row s memory lane mode room d u b a) ->
+  previous s = Refused_at (position s).
+Proof.
+  cbn zeta. pose proof (history_current cursor events) as H.
+  unfold row. rewrite displayed. unfold current in H. unfold verdict.
+  destruct (previous _) as [at_cursor|at_cursor|[]]; cbn; intuition congruence.
+Qed.
+
+Theorem no_stale_head s next how m l mode room d u b a :
+  let after := row (advance s (Move next how)) m l mode room d u b a in
+  ~ In E3 after /\ ~ In E4 after.
+Proof.
+  cbn zeta. unfold row. rewrite !displayed. destruct how; cbn; intuition discriminate.
+Qed.
+
+Theorem explicit_reset s next m l :
+  verdict (advance s (Move next Reset)) m l = Fresh.
+Proof. reflexivity. Qed.
+
+Theorem one_item_input s m l room d u b a :
+  ~ In E4 (row (advance s Other_lane) m l Asking room d u b a).
+Proof. apply alone_after_input. Qed.
+End History.
+
+Theorem skip_must_clear :
+  let stale := @Stamp nat 1 (Failed_at 0) in
+  let good := @advance nat unit (Stamp 0 (Failed_at 0)) (Move 1 Reset) in
+  ~ current stale /\ current good.
+Proof. cbn. split; [discriminate|exact I]. Qed.
+End Head.

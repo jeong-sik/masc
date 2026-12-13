@@ -6855,8 +6855,11 @@ let verification_dive_tab_lines ~width (m : Model.t)
   | Work_store.Verif_tab_specs ->
       let say ~ko ~en = Say.resolve m.lang (Say.make ~ko ~en) in
       (match m.work.verification_specs with
-      | Observed.Loading _ | Observed.Unreported ->
+      | Observed.Loading _ ->
           push_wrap (say ~ko:"Rocq 결과를 확인하는 중입니다." ~en:"Checking Rocq evidence…")
+      | Observed.Unreported ->
+          push_wrap (say ~ko:"조회 결과가 없습니다. [r]로 다시 확인하세요."
+                       ~en:"No observation yet. Press [r] to refresh.")
       | Observed.Failed { reason; _ } ->
           push_kv ~tone:Line_error ~prefix:"Rocq · " reason
       | Observed.Absent ->
@@ -6881,18 +6884,24 @@ let verification_dive_tab_lines ~width (m : Model.t)
                push_wrap ~tone text
              in
              Rocq_inspector.show ~lang:m.lang ~line snapshot);
-          if not (List.is_empty sp.entries) then
-            push_wrap ~tone:Line_section
-              (say ~ko:"외부 TLA+ 명세" ~en:"External TLA+ specifications");
-          List.iter
-            (fun (e : Wire_work.tla_spec_entry) ->
-              push_kv
-                ~prefix:(Printf.sprintf "  [%s] " e.category)
-                (Printf.sprintf "%s (clean=%s buggy=%s) · %s" e.name
-                   (if e.has_clean_cfg then "y" else "n")
-                   (if e.has_buggy_cfg then "y" else "n")
-                   e.path))
-            sp.entries);
+          (match sp.external_specs with
+           | Invalid_external_specs ->
+             push_wrap ~tone:Line_warn
+               (say ~ko:"외부 TLA+ 명세를 읽지 못했습니다."
+                  ~en:"Could not read external TLA+ specifications.")
+           | External_specs { entries = []; _ } -> ()
+           | External_specs { entries; _ } ->
+             push_wrap ~tone:Line_section
+               (say ~ko:"외부 TLA+ 명세" ~en:"External TLA+ specifications");
+             List.iter
+               (fun (e : Wire_work.tla_spec_entry) ->
+                 push_kv
+                   ~prefix:(Printf.sprintf "  [%s] " e.category)
+                   (Printf.sprintf "%s (clean=%s buggy=%s) · %s" e.name
+                      (if e.has_clean_cfg then "y" else "n")
+                      (if e.has_buggy_cfg then "y" else "n")
+                      e.path))
+               entries));
       List.rev !lines
   | Work_store.Verif_tab_tlc ->
       (match m.work.verification_tlc_results with

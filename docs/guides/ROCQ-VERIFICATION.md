@@ -43,6 +43,18 @@ time of the recorded run separately. Return to the tab or press `r`
 after a change to request another comparison. Observations are point-in-time.
 The client does not run the proof compiler.
 
+The TUI uses the same path, uniqueness and count checks as the server.
+It rejects a run dated after its observation. The server emits `verifiedAt`
+as a whole UTC second ending in `Z`. The observation time can include a
+fraction or an offset. The client compares whole seconds without rounding
+the observation up.
+
+A legacy response that omits `rocq` can still supply external entries.
+Upgrade servers that reject the new GraphQL selection. If the external list cannot
+be decoded, the TUI can still show a complete Rocq observation with a
+separate warning. Duplicate fields, GraphQL errors and malformed proof
+evidence invalidate the response. Refresh after correcting the source.
+
 Without a pending request, use the same GraphQL field with read-state access.
 
 ```graphql

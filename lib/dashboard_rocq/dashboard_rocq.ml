@@ -55,12 +55,6 @@ let number = function
 
 module Evidence = Verification_report_laws
 
-let descriptor (suite : suite) =
-  Evidence.{ suite_name = suite.name; logical_name = suite.namespace;
-             proof_path = suite.proof; extraction_path = suite.extraction;
-             listed = suite.listed }
-;;
-
 let result_row json =
   let* get = fields ["suite"; "namespace"; "proof"; "extraction"; "listed"; "closed"] json in
   let path key =
@@ -129,7 +123,8 @@ let verify ~now ~compare_inputs suites raw =
   let* entries = match get "suites" with
     | `List entries -> rows [] entries
     | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `Null | `String _ -> Error Invalid_report in
-  match Evidence.review String.equal descriptor 2_147_483_647 suites entries raw
+  match Evidence.review String.equal Rocq_registry.descriptor Rocq_registry.count_limit
+          suites entries raw
           (fun () -> compare_inputs inputs_sha256) with
   | Accept results -> Ok { verified_at; coqc; ocaml; inputs_sha256; results }
   | Reject Bad_report -> Error Invalid_report

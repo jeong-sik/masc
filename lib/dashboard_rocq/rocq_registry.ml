@@ -25,44 +25,73 @@ let folder s =
   | _ -> false
 ;;
 
+let count_limit = 2_147_483_647
+
+let descriptor (suite : suite) =
+  Verification_report_laws.
+    { suite_name = suite.name; logical_name = suite.namespace
+    ; proof_path = suite.proof; extraction_path = suite.extraction
+    ; listed = suite.listed }
+;;
+
+let valid_closed suite count =
+  count >= 0 && Verification_report_laws.valid count_limit (descriptor suite, count)
+;;
+
+let make ~name ~namespace ~main ~target ~base ~listed =
+  if identifier ~capital:false name
+     && identifier ~capital:true namespace
+     && String.ends_with ~suffix:".v" main
+     && identifier ~capital:true (String.drop_last 2 main)
+     && not (List.mem (String.lowercase_ascii main)
+               ["assumptions.v"; "composition.v"; "extract.v"; "allassumptions.v"])
+     && String.ends_with ~suffix:"_laws" base
+     && identifier ~capital:false base
+     && folder target && listed > 0 && listed <= count_limit
+  then Ok { name; namespace; proof = "proofs/" ^ name ^ "/" ^ main;
+            extraction = target ^ "/" ^ base; listed }
+  else Error ()
+;;
+
+let of_fields ~name ~namespace ~proof ~extraction ~listed =
+  match make ~name ~namespace ~main:(Filename.basename proof) ~target:(Filename.dirname extraction)
+          ~base:(Filename.basename extraction) ~listed with
+  | Ok s when String.equal s.proof proof && String.equal s.extraction extraction -> Ok s
+  | Ok _ | Error () -> Error ()
+;;
+
 let row s =
   match String.split_on_char '\t' s with
-  | [dir; namespace; main; base; target; n]
-    when String.starts_with ~prefix:"proofs/" dir
-         && String.ends_with ~suffix:".v" main
-         && identifier ~capital:true (String.drop_last 2 main)
-         && not (List.mem (String.lowercase_ascii main)
-                   ["assumptions.v"; "composition.v"; "extract.v"; "allassumptions.v"])
-         && identifier ~capital:true namespace
-         && String.ends_with ~suffix:"_laws" base
-         && identifier ~capital:false base
-         && folder target ->
-    let name = String.drop_first 7 dir in
+  | [dir; namespace; main; base; target; n] when String.starts_with ~prefix:"proofs/" dir ->
     (match int_of_string_opt n with
-     | Some listed when listed > 0 && listed <= 2_147_483_647
-                        && String.equal n (string_of_int listed)
-                        && identifier ~capital:false name ->
-       Ok { name; namespace; proof = dir ^ "/" ^ main;
-            extraction = target ^ "/" ^ base; listed }
+     | Some listed when String.equal n (string_of_int listed) ->
+       make ~name:(String.drop_first 7 dir) ~namespace ~main ~base ~target ~listed
      | None | Some _ -> Error ())
   | _ -> Error ()
 ;;
 
+let unique suites =
+  let rec loop dirs modules outputs = function
+    | [] -> true
+    | suite :: rest ->
+      let base = Filename.basename suite.extraction in
+      not (Names.mem suite.name dirs || Names.mem suite.namespace modules || Names.mem base outputs)
+      && loop (Names.add suite.name dirs) (Names.add suite.namespace modules)
+           (Names.add base outputs) rest
+  in
+  loop Names.empty Names.empty Names.empty suites
+;;
+
 let decode bytes =
   let source = if String.ends_with ~suffix:"\n" bytes then String.drop_last 1 bytes else bytes in
-  let rec loop dirs modules outputs acc = function
-    | [] -> Ok (List.rev acc)
+  let rec loop acc = function
+    | [] -> if unique acc then Ok (List.rev acc) else Error ()
     | line :: rest ->
       (match row line with
        | Error () -> Error ()
-       | Ok suite ->
-         let base = Filename.basename suite.extraction in
-         if Names.mem suite.name dirs || Names.mem suite.namespace modules || Names.mem base outputs
-         then Error ()
-         else loop (Names.add suite.name dirs) (Names.add suite.namespace modules)
-                (Names.add base outputs) (suite :: acc) rest)
+       | Ok suite -> loop (suite :: acc) rest)
   in
-  loop Names.empty Names.empty Names.empty [] (String.split_on_char '\n' source)
+  loop [] (String.split_on_char '\n' source)
 ;;
 
 let manifest suites files =

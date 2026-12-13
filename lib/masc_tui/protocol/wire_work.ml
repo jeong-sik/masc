@@ -2791,11 +2791,14 @@ type tla_spec_entry = {
 
 module Rocq = Wire_rocq
 
+type external_specs =
+  | External_specs of { specs_dir : string option; entries : tla_spec_entry list }
+  | Invalid_external_specs
+
 type verification_specs = {
   rocq : Rocq.t option;
   updated_at : string;
-  specs_dir : string option;
-  entries : tla_spec_entry list;
+  external_specs : external_specs;
 }
 
 type tlc_result_entry = {
@@ -3002,41 +3005,68 @@ let decode_tla_spec_entry_graphql
         mtime_iso = row.mtime;
       }
 
+(* atdgen assigns the last value of a repeated field. Reject ambiguous
+   responses before either projection can make a verification claim. *)
+let rec unique_verification_fields (json : Yojson.Safe.t) =
+  match json with
+  | `Assoc fields ->
+    let keys = List.map fst fields in
+    List.length keys = List.length (List.sort_uniq String.compare keys)
+    && List.for_all (fun (_, v) -> unique_verification_fields v) fields
+  | `List values -> List.for_all unique_verification_fields values
+  | `Bool _ | `Float _ | `Int _ | `Intlit _ | `Null | `String _ -> true
+
 let decode_verification_specs json =
+  let module Read = Verification_specs_graphql_j in
+  let* () =
+    if unique_verification_fields json then Ok ()
+    else Error "duplicate verification data"
+  in
   let* normalized = Planning_graphql_normalize.extract_normalized_data json in
-  let* (root : Verification_specs_graphql_t.query_root) =
-    try
-      Ok
-        (Verification_specs_graphql_j.read_query_root
-           (Yojson.Safe.init_lexer ())
-           (Lexing.from_string (Yojson.Safe.to_string normalized)))
-    with
-    | Atdgen_runtime.Oj_run.Error msg ->
-        Error ("verificationSpecs GraphQL decode failed: " ^ msg)
-    | Yojson.Json_error msg ->
-        Error ("verificationSpecs GraphQL JSON error: " ^ msg)
+  (* ATD treats an explicit null like an omitted optional field. Only
+     legacy responses that omit the non-null Rocq selection may skip it. *)
+  let* () =
+    match required_member (member "verificationSpecs" normalized) "rocq" with
+    | Ok `Null -> Error "verificationSpecs.rocq must not be null"
+    | Ok _ | Error _ -> Ok ()
   in
-  let snap = root.Verification_specs_graphql_t.verification_specs in
-  let* entries =
-    List.fold_left
-      (fun acc row ->
-        let* xs = acc in
-        let* decoded = decode_tla_spec_entry_graphql row in
-        Ok (decoded :: xs))
-      (Ok []) snap.entries
-    |> Result.map List.rev
+  let encoded = Yojson.Safe.to_string normalized in
+  let read decode =
+    match decode encoded with
+    | value -> Ok value
+    | exception (Atdgen_runtime.Oj_run.Error msg | Yojson.Json_error msg) ->
+      Error ("verificationSpecs GraphQL decode failed: " ^ msg)
   in
-  let* rocq = match snap.rocq with
-    | None -> Ok None
-    | Some snapshot -> Result.map Option.some (Rocq.decode snapshot)
+  let observed updated_at rocq external_specs =
+    let* observed_at = Time_codec.parse_rfc3339_whole_seconds updated_at
+      |> Result.map_error (fun _ -> "invalid verificationSpecs.generatedAt") in
+    let* rocq = match rocq with
+      | None -> Ok None
+      | Some snapshot -> Result.map Option.some (Rocq.decode ~observed_at snapshot)
+    in
+    let* external_specs = match external_specs, rocq with
+      | Ok data, _ -> Ok data
+      | Error _, Some _ -> Ok Invalid_external_specs
+      | Error e, None -> Error e
+    in
+    Ok { rocq; updated_at; external_specs }
   in
-  Ok
-    {
-      rocq;
-      updated_at = snap.generated_at;
-      specs_dir = nonblank_opt snap.specs_dir;
-      entries;
-    }
+  match read Read.query_root_of_string with
+  | Ok root ->
+    let snap = root.verification_specs in
+    let external_specs =
+      let* entries =
+        decode_list "verificationSpecs.entries" decode_tla_spec_entry_graphql snap.entries
+      in
+      Ok (External_specs { specs_dir = nonblank_opt snap.specs_dir; entries })
+    in
+    observed snap.generated_at snap.rocq external_specs
+  | Error original ->
+    (match read Read.rocq_observation_root_of_string with
+     | Error _ -> Error original
+     | Ok root ->
+       let snap = root.verification_specs in
+       observed snap.generated_at (Some snap.rocq) (Error original))
 
 let verification_tlc_status_to_string = function
   | Verification_tlc_results_graphql_t.PASSED -> "passed"

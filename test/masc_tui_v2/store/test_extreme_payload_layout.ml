@@ -821,18 +821,20 @@ let test_skill_and_exact_run_and_file_and_verification_inspectors () =
          {
            updated_at = "2026-12-01T12:00:00Z";
            rocq = None;
-           specs_dir = Some ("/very/long/path/" ^ String.make 80 'd');
-           entries =
-             [
-               {
-                 name = "ExtremeSpec";
-                 category = "safety";
-                 has_clean_cfg = true;
-                 has_buggy_cfg = false;
-                 path = "/specs/" ^ String.make 120 't' ^ ".tla";
-                 mtime_iso = "2026-12-01T12:00:00Z";
-               };
-             ];
+           external_specs = External_specs {
+             specs_dir = Some ("/very/long/path/" ^ String.make 80 'd');
+             entries =
+               [
+                 {
+                   name = "ExtremeSpec";
+                   category = "safety";
+                   has_clean_cfg = true;
+                   has_buggy_cfg = false;
+                   path = "/specs/" ^ String.make 120 't' ^ ".tla";
+                   mtime_iso = "2026-12-01T12:00:00Z";
+                 };
+               ];
+           };
          }
     |> Work_store.apply_verification_tlc_results ~observed_at:t0
          {

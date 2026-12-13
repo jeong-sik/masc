@@ -6,13 +6,7 @@ type problem = Verification_specs_graphql_t.rocq_problem =
   | INVENTORY_CHANGED
   | INPUTS_CHANGED
 
-type suite =
-  { name : string
-  ; namespace : string
-  ; proof : string
-  ; extraction : string
-  ; listed : int
-  }
+type suite = Rocq_registry.suite
 
 type t =
   | Unavailable of problem
@@ -26,6 +20,7 @@ type t =
       ; results : (suite * int) list
       }
 
-val decode : Verification_specs_graphql_t.rocq_snapshot -> (t, string) result
+val decode :
+  observed_at:float -> Verification_specs_graphql_t.rocq_snapshot -> (t, string) result
 (** Only a complete matching run may carry closure counts. A recorded
     failure is distinct from an absent or inconsistent GraphQL field. *)

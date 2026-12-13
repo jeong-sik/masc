@@ -928,11 +928,14 @@ type tla_spec_entry = {
 
 module Rocq = Wire_rocq
 
+type external_specs =
+  | External_specs of { specs_dir : string option; entries : tla_spec_entry list }
+  | Invalid_external_specs
+
 type verification_specs = {
   rocq : Rocq.t option;
   updated_at : string;
-  specs_dir : string option;
-  entries : tla_spec_entry list;
+  external_specs : external_specs;
 }
 
 type tlc_result_entry = {
@@ -958,8 +961,12 @@ val decode_verification_evidence :
   Yojson.Safe.t -> (verification_evidence_bundle, string) result
 val decode_verification_summary :
   Yojson.Safe.t -> (verification_summary, string) result
+
+(** Only a valid Rocq observation may survive malformed external specs.
+    A legacy reply with no Rocq field still needs valid external data. *)
 val decode_verification_specs :
   Yojson.Safe.t -> (verification_specs, string) result
+
 val decode_verification_tlc_results :
   Yojson.Safe.t -> (verification_tlc_results, string) result
 

@@ -67,7 +67,7 @@ let test_lifecycle () =
   write "artifacts/rocq/verified.json" report;
   let both = fetch () in
   (match Work.decode_verification_specs both with
-   | Ok { entries = [{ name = "Valid"; _ }]; _ } -> ()
+   | Ok { external_specs = External_specs { entries = [{ name = "Valid"; _ }]; _ }; _ } -> ()
    | Error msg -> fail msg
    | Ok _ -> fail "only named external modules are listed");
   (match read both with
@@ -85,6 +85,63 @@ let test_lifecycle () =
   | R.Stale (INVALID_REPORT, [_]) -> () | _ -> fail "truncated report"
 ;;
 
+let test_external_failure () =
+  with_source @@ fun write fetch ->
+  write "proofs/suites.tsv" "proofs/demo\tMascDemo\tDemo.v\tdemo_laws\tlib/demo\t2\n";
+  write "artifacts/rocq/verified.json" report;
+  let snapshot = Yojson.Safe.Util.(fetch () |> member "data" |> member "verificationSpecs"
+                                   |> to_assoc) in
+  let change key value = (key, value) :: List.remove_assoc key snapshot in
+  let reply fields =
+    `Assoc ["data", `Assoc ["verificationSpecs", `Assoc fields]]
+  in
+  let blank = `Assoc [ "name", `String " "; "path", `String "old.tla"; "category", `String "old"
+                    ; "hasCleanCfg", `Bool false; "hasBuggyCfg", `Bool false
+                    ; "mtime", `String "2026-01-01T00:00:00Z" ] in
+  List.iter (fun fields ->
+    match Work.decode_verification_specs (reply fields) with
+    | Ok { rocq = Some (R.Verified { results = [_, 3]; _ });
+           external_specs = Invalid_external_specs; _ } -> ()
+    | Error msg -> fail msg
+    | _ -> fail "valid Rocq evidence survives malformed external specs")
+    [change "entries" (`List [blank]); change "entries" (`List [`Null]); change "specsDir" (`Int 0)];
+  let fail_closed fields =
+    check bool "do not recover malformed proof evidence" true
+      (Result.is_error (Work.decode_verification_specs (reply fields)))
+  in
+  let legacy =
+    change "generatedAt" (`String "2026-01-01T00:00:00.125+09:00")
+    |> List.remove_assoc "rocq" in
+  (match Work.decode_verification_specs (reply legacy) with
+   | Ok { rocq = None; external_specs = External_specs { entries = [_]; _ }; _ } -> ()
+   | _ -> fail "a legacy observation keeps offset precision and external entries");
+  fail_closed (change "generatedAt" (`String "not-a-time"));
+  fail_closed (change "rocq" `Null);
+  fail_closed (("rocq", `Null) :: snapshot);
+  fail_closed (("entries", `List [`Null]) ::
+    List.remove_assoc "entries" (change "rocq" (`Assoc [])))
+;;
+
+let test_observed_before_whole_second () =
+  with_source @@ fun write fetch ->
+  write "proofs/suites.tsv" "proofs/demo\tMascDemo\tDemo.v\tdemo_laws\tlib/demo\t2\n";
+  write "artifacts/rocq/verified.json" report;
+  let snapshot = Yojson.Safe.Util.(fetch () |> member "data" |> member "verificationSpecs"
+                                   |> to_assoc) in
+  let run = List.assoc "rocq" snapshot |> Yojson.Safe.Util.to_assoc in
+  let change key value data = (key, value) :: List.remove_assoc key data in
+  let run = change "verifiedAt" (`String "2026-01-01T00:00:00Z") run in
+  let observe at =
+    let fields = snapshot |> change "rocq" (`Assoc run) |> change "generatedAt" (`String at) in
+    Work.decode_verification_specs (`Assoc ["data", `Assoc ["verificationSpecs", `Assoc fields]])
+  in
+  check bool "fraction before the whole second stays earlier" true
+    (Result.is_error (observe "2025-12-31T23:59:59.999999999Z"));
+  match observe "2026-01-01T09:00:00.000000001+09:00" with
+  | Ok { rocq = Some (R.Verified _); _ } -> ()
+  | _ -> fail "an observation after the whole second is valid"
+;;
+
 let test_inconsistent () =
   let malformed fields =
     let snapshot = `Assoc
@@ -94,13 +151,28 @@ let test_inconsistent () =
     check bool "discard incompatible proof evidence" true
       (Result.is_error (Work.decode_verification_specs reply))
   in
-  let item closed = `Assoc
-      [ "name", `String "demo"; "namespace", `String "Demo"; "proof", `String "Demo.v"
-      ; "extraction", `String "demo_laws"; "listed", `Int 3; "closed", closed ] in
+  let item ?(name = "demo") ?(namespace = "Demo") ?(proof = "proofs/demo/Demo.v")
+      ?(extraction = "lib/demo/demo_laws") closed = `Assoc
+      [ "name", `String name; "namespace", `String namespace; "proof", `String proof
+      ; "extraction", `String extraction; "listed", `Int 3; "closed", closed ] in
   let details =
     [ "problem", `Null; "coqc", `String "Coq"; "ocaml", `String "5.3"
     ; "verifiedAt", `String "2026-01-01T00:00:00Z"; "inputsSha256", `String (String.make 64 'a') ] in
   let good = item (`Int 3) in
+  let verified rows = ("status", `String "VERIFIED") :: ("suites", `List rows) :: details in
+  let bad field value =
+    malformed ((field, value) :: List.remove_assoc field (verified [good]))
+  in
+  malformed (verified [item ~proof:"proofs/other/Demo.v" (`Int 3)]);
+  malformed (verified [item ~extraction:"lib/../demo_laws" (`Int 3)]);
+  malformed (verified [good; item ~name:"next" ~namespace:"Next" ~proof:"proofs/next/Next.v"
+                                ~extraction:"lib/other/demo_laws" (`Int 4)]);
+  malformed (("status", `String "NOT_RUN") :: verified [good]);
+  bad "coqc" (`String (String.make 201 'c'));
+  bad "verifiedAt" (`String "2026-01-01T00:00:01Z");
+  bad "verifiedAt" (`String "2026-01-01T00:00:00.000000001Z");
+  bad "verifiedAt" (`String "1970-01-01T00:00:00Z");
+  bad "verifiedAt" (`String "2025-02-29T00:00:00Z");
   malformed (("status", `String "VERIFIED") :: ("suites", `List [item (`Int 2)]) :: details);
   malformed (("status", `String "VERIFIED") :: ("suites", `List [good; good]) :: details);
   malformed (("status", `String "VERIFIED") :: ("suites", `List []) :: details);
@@ -117,5 +189,7 @@ let test_inconsistent () =
 let () =
   run "tui_graphql_rocq"
     [ "roundtrip", [ test_case "registry, result, drift, read failure" `Quick test_lifecycle
+                   ; test_case "separate external data errors" `Quick test_external_failure
+                   ; test_case "observation clock precision" `Quick test_observed_before_whole_second
                    ; test_case "inconsistent verification result" `Quick test_inconsistent ] ]
 ;;

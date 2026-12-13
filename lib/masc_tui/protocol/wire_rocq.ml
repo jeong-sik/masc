@@ -6,13 +6,7 @@ type problem = Verification_specs_graphql_t.rocq_problem =
   | INVENTORY_CHANGED
   | INPUTS_CHANGED
 
-type suite =
-  { name : string
-  ; namespace : string
-  ; proof : string
-  ; extraction : string
-  ; listed : int
-  }
+type suite = Rocq_registry.suite
 
 type t =
   | Unavailable of problem
@@ -27,38 +21,35 @@ type t =
       }
 
 module Wire = Verification_specs_graphql_t
-module Seen = Set.Make (String)
 
 let ( let* ) = Result.bind
 let invalid field = Error ("inconsistent verificationSpecs.rocq." ^ field)
 let present s =
-  not (String.equal (String.trim s) "") && String.for_all (fun c -> c >= ' ' && c <= '~') s
+  String.length s <= 200 && not (String.equal (String.trim s) "")
+  && String.for_all (fun c -> c >= ' ' && c <= '~') s
 ;;
 
-let count n = n > 0 && n <= 2_147_483_647
-
-let decode (input : Wire.rocq_snapshot) =
-  let rec collect names namespaces outputs entries results = function
-    | [] -> Ok (List.rev entries, List.rev results)
+let decode ~observed_at (input : Wire.rocq_snapshot) =
+  let rec collect entries results = function
+    | [] ->
+      if Rocq_registry.unique entries then Ok (List.rev entries, List.rev results)
+      else invalid "suites"
     | (row : Wire.rocq_suite) :: rest ->
-      if not (List.for_all present [row.name; row.namespace; row.proof; row.extraction])
-         || not (count row.listed)
-         || Seen.mem row.name names || Seen.mem row.namespace namespaces
-         || Seen.mem row.extraction outputs
-      then invalid "suites"
-      else
-        let suite = { name = row.name; namespace = row.namespace; proof = row.proof;
-                      extraction = row.extraction; listed = row.listed } in
-        let* results =
-          match input.status, row.closed with
-          | VERIFIED, Some n when count n && n >= row.listed -> Ok ((suite, n) :: results)
-          | (UNAVAILABLE | NOT_RUN | STALE), None -> Ok results
-          | VERIFIED, _ | (UNAVAILABLE | NOT_RUN | STALE), Some _ -> invalid "suites.closed"
-        in
-        collect (Seen.add row.name names) (Seen.add row.namespace namespaces)
-          (Seen.add row.extraction outputs) (suite :: entries) results rest
+      let* suite =
+        Rocq_registry.of_fields ~name:row.name ~namespace:row.namespace ~proof:row.proof
+          ~extraction:row.extraction ~listed:row.listed
+        |> Result.map_error (fun () -> "invalid verificationSpecs.rocq.suites entry")
+      in
+      let* results =
+        match input.status, row.closed with
+        | VERIFIED, Some n when Rocq_registry.valid_closed suite n -> Ok ((suite, n) :: results)
+        | (UNAVAILABLE | NOT_RUN | STALE), None -> Ok results
+        | VERIFIED, (None | Some _) | (UNAVAILABLE | NOT_RUN | STALE), Some _ ->
+          invalid "suites.closed"
+      in
+      collect (suite :: entries) results rest
   in
-  let* suites, results = collect Seen.empty Seen.empty Seen.empty [] [] input.suites in
+  let* suites, results = collect [] [] input.suites in
   match input.status, input.problem, input.verified_at, input.coqc, input.ocaml, input.inputs_sha256 with
   | UNAVAILABLE, Some code, None, None, None, None when List.is_empty suites ->
     (match code with
@@ -74,7 +65,14 @@ let decode (input : Wire.rocq_snapshot) =
     when not (List.is_empty results) && List.for_all present [verified_at; coqc; ocaml]
          && String.length inputs_sha256 = 64
          && String.for_all (function '0' .. '9' | 'a' .. 'f' -> true | _ -> false) inputs_sha256 ->
-    let* _ = Wire_common.parse_rfc3339_unix verified_at in
-    Ok (Verified { verified_at; coqc; ocaml; inputs_sha256; results })
+    (* A v1 report is published at a whole UTC second. Check its actual
+       spelling so subsecond inputs cannot disappear in float conversion. *)
+    (match Time_codec.parse_rfc3339_whole_seconds verified_at with
+     | Ok at when at > 0. && Float.is_finite observed_at && at <= observed_at ->
+       (match Time_codec.rfc3339_of_unix_checked at with
+        | Ok canonical when String.equal verified_at canonical ->
+          Ok (Verified { verified_at; coqc; ocaml; inputs_sha256; results })
+        | Ok _ | Error _ -> invalid "verifiedAt")
+     | Ok _ | Error _ -> invalid "verifiedAt")
   | (VERIFIED | UNAVAILABLE | NOT_RUN | STALE), _, _, _, _, _ -> invalid "status"
 ;;

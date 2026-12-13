@@ -952,7 +952,7 @@ class RadioStore:
                    UNION ALL
                    SELECT MAX(rowid) FROM segments WHERE channel = ?1
                )
-               ORDER BY rowid""",
+               ORDER BY created_at, id""",
             (channel,),
         )
         return [tuple(row) for row in rows]

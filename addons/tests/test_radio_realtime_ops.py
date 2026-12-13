@@ -1013,6 +1013,22 @@ id = "lounge"''',
         self.addCleanup(reopened.close)
         self.assertEqual(reopened.latest_panel_callout("main")["callout_guest"], "guest-d")
 
+    async def test_song_intro_at_the_reply_timestamp_supersedes_the_pending_guest(self):
+        invite = await self._keeper("host-a", "radio_speak", {
+            "channel": "main", "text": "어떤 장면이었나요?", "consent": True, "ask_guest": "guest-c",
+        })
+        reply = await self._keeper("guest-c", "radio_panel_reply", {
+            "ask_id": invite["structuredContent"]["panel_ask"]["ask_id"], "decision": "accept",
+            "text": "델타 씨는 어떻게 보셨어요?", "callout_guest": "guest-d", "consent": True,
+        })
+        self.assertFalse(reply.get("isError"), reply)
+        self.assertIsNotNone(self.store.latest_panel_callout("main"))
+        intro = await self._keeper("host-a", "radio_speak", {
+            "channel": "main", "track_id": self.track["id"], "text": "다음 곡은 {song}입니다.", "consent": True,
+        })
+        self.assertFalse(intro.get("isError"), intro)
+        self.assertIsNone(self.store.latest_panel_callout("main"))
+
     async def test_host_break_supersedes_panel_callout_without_another_invitation(self):
         invite = await self._keeper("host-a", "radio_speak", {
             "channel": "main", "text": "오늘의 곡은요?", "consent": True, "ask_guest": "guest-c",

@@ -3,11 +3,8 @@ name: Rocq proofs and OCaml extraction
 # Verify Rocq (.v) proof suites under proofs/ and check byte-for-byte parity
 # with their committed OCaml extractions under lib/.
 #
-# This workflow is path-filtered and intentionally not a required check:
-# PRs that do not touch proofs or extracted *_laws.{ml,mli} modules pay zero
-# Coq/Rocq CI cost. Local runs and CI share proofs/verify.sh using the same
-# pinned Debian trixie Coq 8.20.1 + OCaml 5.3.0 base image digest so
-# extraction output is deterministic byte-for-byte.
+# This optional check runs on matching pull requests and manual dispatch.
+# The verifier uses the same pinned base image for local Docker runs and CI.
 on:
   workflow_dispatch: {}
   pull_request:

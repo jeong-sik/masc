@@ -1264,14 +1264,20 @@ let classify_runtime_key_reload_scope ?known_provider_ids (full_key : string) : 
       | None -> false
     in
     (* Only sections actually republished into [Runtime]'s materialized state
-       by [Runtime.commit_config_text_locked] ([set_loaded]) qualify as
-       [Hot_reload]; every other section defaults to [Restart_required]. *)
+       by [Runtime.commit_config_text_locked] ([set_loaded]) — plus exact
+       canonical connector keys synced live after [Target_runtime] patch
+       commit — qualify as [Hot_reload]; every other section defaults to
+       [Restart_required]. *)
     let is_hot_reload_section =
       match segs_norm with
       | ("providers" | "models" | "runtime" | "media_readers"
         | "browser" | "machines" | "typesafeai") :: _ -> true
       | "lsp" :: "servers" :: _ -> true
-      | _ -> is_known_provider_binding
+      | _ ->
+        (match segs with
+         | [ "slack"; ("enabled" | "trigger_policy") ] -> true
+         | [ "discord"; "trigger_policy" ] -> true
+         | _ -> is_known_provider_binding)
     in
     if is_hot_reload_section
     then Hot_reload
@@ -1339,6 +1345,8 @@ let human_leaf_label_en ~table ~key : string =
   | _, ("timeout-s" | "timeout_s" | "request-timeout-s" | "request_timeout_s") ->
     "Request Timeout (s)"
   | _, ("max-retries" | "max_retries") -> "Max Retries"
+  | "slack", "enabled" -> "Slack Enabled"
+  | "slack", "poll_interval_sec" -> "Poll Interval (s)"
   | _, "enabled" -> "Enabled"
   | _, ("api-name" | "api_name" | "model") -> "API Model ID"
   | _, ("max-context" | "max_context" | "context-window" | "context_window") ->
@@ -1611,6 +1619,79 @@ let runtime_schema_json ~now ~base_path =
          ]
          @ Config_field_kind.(wire_members Line)
          @ entity_meta_fields ~table:"runtime.media" ~key:"image_generator"));
+    (* 1b. Project connector runtime fields in Cat_economy_connectors so they
+       always appear in Settings even when absent from runtime.toml. *)
+    let push_explicit_runtime_field ~cat ~table ~key ~kind ~default_json ~reload ~description =
+      let full_key = table ^ "." ^ key in
+      let current_opt = List.assoc_opt full_key doc in
+      push
+        cat
+        (`Assoc
+          ([ "table", `String table
+           ; "key", `String key
+           ; "full_key", `String full_key
+           ; ( "current_value"
+             , match current_opt with
+               | Some v -> toml_value_to_json ~secret:false v
+               | None -> default_json )
+           ; "default_value", default_json
+           ; ( "provenance"
+             , `String
+                 (provenance_to_string
+                    (if Option.is_some current_opt then Prov_project else Prov_default)) )
+           ; "reload_scope", `String (reload_scope_to_string reload)
+           ; "secret", `Bool false
+           ; "writable", `Bool true
+           ; "description", `String description
+           ]
+           @ Config_field_kind.wire_members kind
+           @ entity_meta_fields ~table ~key))
+    in
+    push_explicit_runtime_field
+      ~cat:Cat_economy_connectors
+      ~table:"slack"
+      ~key:"enabled"
+      ~kind:Config_field_kind.Boolean
+      ~default_json:(`Bool true)
+      ~reload:Hot_reload
+      ~description:
+        "Enable or disable the Slack connector (Socket Mode & per-Keeper dedicated apps). Applies immediately without restarting the server.";
+    push_explicit_runtime_field
+      ~cat:Cat_economy_connectors
+      ~table:"slack"
+      ~key:"trigger_policy"
+      ~kind:Config_field_kind.Line
+      ~default_json:(`String "mention_or_thread")
+      ~reload:Hot_reload
+      ~description:
+        "When Slack bots reply: mention_or_thread, mention_only, all, or user_only:<USER_ID>.";
+    push_explicit_runtime_field
+      ~cat:Cat_economy_connectors
+      ~table:"slack"
+      ~key:"poll_enabled"
+      ~kind:Config_field_kind.Boolean
+      ~default_json:(`Bool false)
+      ~reload:Restart_required
+      ~description:
+        "Enable the legacy Slack polling lane fallback (requires server restart).";
+    push_explicit_runtime_field
+      ~cat:Cat_economy_connectors
+      ~table:"slack"
+      ~key:"poll_interval_sec"
+      ~kind:(Config_field_kind.Integer { min_inclusive = Some 60; max_inclusive = None })
+      ~default_json:(`Int 900)
+      ~reload:Restart_required
+      ~description:
+        "Polling interval in seconds when slack.poll_enabled is true (minimum 60, default 900).";
+    push_explicit_runtime_field
+      ~cat:Cat_economy_connectors
+      ~table:"discord"
+      ~key:"trigger_policy"
+      ~kind:Config_field_kind.Line
+      ~default_json:(`String "mention_or_thread")
+      ~reload:Hot_reload
+      ~description:
+        "When Discord bot replies: mention_or_thread, mention_only, all, or user_only:<USER_ID>.";
     (* 2. Project every Keeper_runtime_setting_registry row exhaustively across categories *)
     List.iter
       (fun (row : Registry.setting) ->
@@ -1698,6 +1779,11 @@ let runtime_schema_json ~now ~base_path =
     Hashtbl.replace known_keys "runtime.default" ();
     Hashtbl.replace known_keys "runtime.media.vision_reader" ();
     Hashtbl.replace known_keys "runtime.media.image_generator" ();
+    Hashtbl.replace known_keys "slack.enabled" ();
+    Hashtbl.replace known_keys "slack.trigger_policy" ();
+    Hashtbl.replace known_keys "slack.poll_enabled" ();
+    Hashtbl.replace known_keys "slack.poll_interval_sec" ();
+    Hashtbl.replace known_keys "discord.trigger_policy" ();
     List.iter
       (fun row ->
          Option.iter (fun k -> Hashtbl.replace known_keys k ()) (Registry.toml_key_opt row))
@@ -2787,13 +2873,182 @@ let validate_patched_group ~config ~id ~after_text =
                  "cannot verify [group].goals: %s"
                  (Goal_store.unavailable_to_string err))))
 
+let exact_op_segments = function
+  | Op_set { table; key; _ } | Op_remove { table; key } ->
+    let full_key = if String.equal table "" then key else table ^ "." ^ key in
+    split_dotted_key_segments full_key
+    |> List.map strip_toml_quotes
+;;
+
+let ops_touch_runtime_key ~ops target_segs =
+  List.exists (fun op -> exact_op_segments op = target_segs) ops
+;;
+
+let validate_connector_runtime_ops ~ops toml =
+  let open Result.Syntax in
+  let slack_table = Runtime_toml_namespace.(key Slack) in
+  let discord_table = Runtime_toml_namespace.(key Discord) in
+  let* () =
+    if not (ops_touch_runtime_key ~ops [ "slack"; "enabled" ])
+    then Ok ()
+    else (
+      match Field_resolution.resolve_bool toml [ slack_table; "enabled" ] with
+      | Field_resolution.Missing | Field_resolution.Present _ -> Ok ()
+      | Field_resolution.Type_mismatch { expected; message; _ } ->
+        Error (Printf.sprintf "slack.enabled expected %s: %s" expected message))
+  in
+  let* () =
+    if not (ops_touch_runtime_key ~ops [ "slack"; "trigger_policy" ])
+    then Ok ()
+    else (
+      match Field_resolution.resolve_string toml [ slack_table; "trigger_policy" ] with
+      | Field_resolution.Missing -> Ok ()
+      | Field_resolution.Type_mismatch { expected; message; _ } ->
+        Error (Printf.sprintf "slack.trigger_policy expected %s: %s" expected message)
+      | Field_resolution.Present raw ->
+        let trimmed = String.trim raw in
+        if String.equal trimmed ""
+        then Ok ()
+        else (
+          match Slack_gateway_state.parse_trigger_policy trimmed with
+          | Ok _ -> Ok ()
+          | Error detail -> Error ("invalid slack.trigger_policy: " ^ detail)))
+  in
+  let* () =
+    if not (ops_touch_runtime_key ~ops [ "discord"; "trigger_policy" ])
+    then Ok ()
+    else (
+      match Field_resolution.resolve_string toml [ discord_table; "trigger_policy" ] with
+      | Field_resolution.Missing -> Ok ()
+      | Field_resolution.Type_mismatch { expected; message; _ } ->
+        Error (Printf.sprintf "discord.trigger_policy expected %s: %s" expected message)
+      | Field_resolution.Present raw ->
+        let trimmed = String.trim raw in
+        if String.equal trimmed ""
+        then Ok ()
+        else (
+          match Discord_gateway_state.parse_trigger_policy trimmed with
+          | Ok _ -> Ok ()
+          | Error detail -> Error ("invalid discord.trigger_policy: " ^ detail)))
+  in
+  let* () =
+    if not (ops_touch_runtime_key ~ops [ "slack"; "poll_enabled" ])
+    then Ok ()
+    else (
+      match Field_resolution.resolve_bool toml [ slack_table; "poll_enabled" ] with
+      | Field_resolution.Missing | Field_resolution.Present _ -> Ok ()
+      | Field_resolution.Type_mismatch { expected; message; _ } ->
+        Error (Printf.sprintf "slack.poll_enabled expected %s: %s" expected message))
+  in
+  if not (ops_touch_runtime_key ~ops [ "slack"; "poll_interval_sec" ])
+  then Ok ()
+  else (
+    match Field_resolution.resolve_int toml [ slack_table; "poll_interval_sec" ] with
+    | Field_resolution.Missing -> Ok ()
+    | Field_resolution.Type_mismatch { expected; message; _ } ->
+      Error (Printf.sprintf "slack.poll_interval_sec expected %s: %s" expected message)
+    | Field_resolution.Present n when n >= 60 -> Ok ()
+    | Field_resolution.Present n ->
+      Error
+        (Printf.sprintf
+           "invalid slack.poll_interval_sec: must be an int >= 60 seconds, got %d"
+           n))
+;;
+
+let connector_policy_sync_mu = Eio.Mutex.create ()
+let last_discord_policy_commit_order : Runtime.config_commit_order option ref = ref None
+
+let with_connector_policy_sync_lock f =
+  if Eio_guard.is_eio_fiber () then Eio.Mutex.use_ro connector_policy_sync_mu f else f ()
+;;
+
+let sync_runtime_connector_hot_reload ~base_path ~actor ~ops ~commit_order committed_text =
+  let touched_slack_enabled = ops_touch_runtime_key ~ops [ "slack"; "enabled" ] in
+  let touched_slack_policy = ops_touch_runtime_key ~ops [ "slack"; "trigger_policy" ] in
+  let touched_discord_policy = ops_touch_runtime_key ~ops [ "discord"; "trigger_policy" ] in
+  if not (touched_slack_enabled || touched_slack_policy || touched_discord_policy)
+  then Ok ()
+  else (
+    match Otoml.Parser.from_string_result committed_text with
+    | Error detail ->
+      Error ("committed runtime.toml could not be reparsed for live sync: " ^ detail)
+    | Ok toml ->
+      let actor =
+        let trimmed = String.trim actor in
+        if String.equal trimmed "" then "operator" else trimmed
+      in
+      let slack_table = Runtime_toml_namespace.(key Slack) in
+      let discord_table = Runtime_toml_namespace.(key Discord) in
+      if touched_slack_policy
+      then (
+        let policy =
+          match Field_resolution.resolve_string toml [ slack_table; "trigger_policy" ] with
+          | Field_resolution.Present raw ->
+            let trimmed = String.trim raw in
+            if String.equal trimmed ""
+            then Some Server_slack_in_process_gateway.default_trigger_policy
+            else (
+              match Slack_gateway_state.parse_trigger_policy trimmed with
+              | Ok parsed -> Some parsed
+              | Error _ -> None)
+          | Field_resolution.Missing ->
+            Some Server_slack_in_process_gateway.default_trigger_policy
+          | Field_resolution.Type_mismatch _ -> None
+        in
+        Option.iter
+          (fun parsed ->
+             Server_slack_in_process_gateway.apply_trigger_policy
+               ~commit_order ~clear_override_for_base_path:base_path ~actor parsed)
+          policy);
+      if touched_discord_policy
+      then (
+        let policy =
+          match Field_resolution.resolve_string toml [ discord_table; "trigger_policy" ] with
+          | Field_resolution.Present raw ->
+            let trimmed = String.trim raw in
+            if String.equal trimmed ""
+            then Some Server_discord_in_process_gateway.default_trigger_policy
+            else (
+              match Discord_gateway_state.parse_trigger_policy trimmed with
+              | Ok parsed -> Some parsed
+              | Error _ -> None)
+          | Field_resolution.Missing ->
+            Some Server_discord_in_process_gateway.default_trigger_policy
+          | Field_resolution.Type_mismatch _ -> None
+        in
+        Option.iter
+          (fun parsed ->
+             with_connector_policy_sync_lock (fun () ->
+               let superseded =
+                 match !last_discord_policy_commit_order with
+                 | Some prev -> Runtime.compare_config_commit_order commit_order prev < 0
+                 | None -> false
+               in
+               if not superseded
+               then (
+                 last_discord_policy_commit_order := Some commit_order;
+                 Connector_trigger_params.set_discord_configured parsed;
+                 Runtime_params.clear ~base_path ~actor Connector_trigger_params.discord)))
+          policy);
+      if touched_slack_enabled
+      then (
+        let enabled =
+          match Field_resolution.resolve_bool toml [ slack_table; "enabled" ] with
+          | Field_resolution.Present false -> false
+          | Field_resolution.Present true | Field_resolution.Missing -> true
+          | Field_resolution.Type_mismatch _ -> false
+        in
+        Server_slack_in_process_gateway.set_enabled ~commit_order ~enabled ())
+      else Ok ())
+;;
+
 let validate_patched_toml ~target ~expected_keeper_name ~after_text ~target_path
-    ~config ~config_root ~stores_group =
+    ~config ~config_root ~stores_group ~ops =
   (* Step 1: Parse TOML 1.0 syntax strictly with Otoml *)
   match Otoml.Parser.from_string after_text with
   | exception Otoml.Parse_error (_, msg) ->
     Error ("patched TOML failed to parse: " ^ msg)
-  | _ ->
+  | toml ->
     (match target with
      | Target_group id -> validate_patched_group ~config ~id ~after_text
      | Target_runtime ->
@@ -2814,11 +3069,14 @@ let validate_patched_toml ~target ~expected_keeper_name ~after_text ~target_path
             in
             Error first_err)
           else (
-            match
-              Runtime.validate_config_text ~runtime_config_path:target_path after_text
-            with
-            | Ok () -> Ok []
-            | Error msg -> Error ("runtime validation failed: " ^ msg)))
+            match validate_connector_runtime_ops ~ops toml with
+            | Error msg -> Error msg
+            | Ok () ->
+              (match
+                 Runtime.validate_config_text ~runtime_config_path:target_path after_text
+               with
+               | Ok () -> Ok []
+               | Error msg -> Error ("runtime validation failed: " ^ msg))))
      | Target_keeper _ | Target_keeper_create ->
        (match Keeper_toml_loader.parse_toml after_text with
         | Error msg -> Error ("keeper TOML parse failed: " ^ msg)
@@ -3032,6 +3290,7 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~caller ~body_s
          (* No other target writes a new Keeper. *)
          | Target_runtime | Target_keeper _ | Target_group _ -> Ok ()
        in
+       let committed_runtime_commit = ref None in
        let run_patch () =
          let exists = Sys.file_exists target_path in
          if target = Target_keeper_create && exists
@@ -3210,6 +3469,7 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~caller ~body_s
                          (Config_dir_resolver.config_root_path_for_base_path
                             ~base_path)
                        ~stores_group:(patch_stores_group ~target file_ops)
+                       ~ops:file_ops
                  in
                  Ok (after_text, warnings, runtime_assign_preview)
                in
@@ -3316,7 +3576,9 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~caller ~body_s
                                      ~runtime_config_path:target_path
                                      after_text
                                  with
-                                 | Ok _receipt ->
+                                 | Ok receipt ->
+                                   committed_runtime_commit :=
+                                     Some (after_text, receipt.Runtime.order);
                                    Workspace_dataset_event.announce
                                      Workspace_dataset_event.Runtime_config;
                                    Ok ()
@@ -3486,7 +3748,22 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~caller ~body_s
                  Runtime.with_config_lock ~runtime_config_path:target_path (fun () ->
                    Ok (run_patch ()))
                with
-               | Ok res -> res
+               | Ok (Ok response_json) ->
+                 (* Live connector hot-reload runs outside [Runtime.with_config_lock]
+                    so owner-domain switch dispatch never nests inside the config file lock. *)
+                 (match !committed_runtime_commit with
+                  | None -> Ok response_json
+                  | Some (committed_text, commit_order) ->
+                    (match
+                       sync_runtime_connector_hot_reload
+                         ~base_path ~actor ~ops ~commit_order committed_text
+                     with
+                     | Ok () -> Ok response_json
+                     | Error detail ->
+                       error_result
+                         Env.Store_unavailable
+                         ("runtime.toml was saved, but live connector sync failed: " ^ detail)))
+               | Ok (Error _ as err) -> err
                | Error detail ->
                  error_result
                    Env.Store_unavailable

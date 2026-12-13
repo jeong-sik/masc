@@ -245,10 +245,20 @@ let next_page window (page : Rest.conversations_history_ok) =
 
 type collect_error = Fetch_failed of string | Checkpoint_failed of string | Page_invalid of string
 
+let is_connector_enabled () =
+  match Env_config_slack.connector_state () with
+  | Env_config_slack.Enabled -> true
+  | Env_config_slack.Disabled | Env_config_slack.Invalid_configuration _ -> false
+;;
+
 let collect ~now ~cursor ~fetch ~save ~publish =
-  let save state = Result.map_error (fun detail -> Checkpoint_failed detail) (save state) in
+  let save state =
+    if is_connector_enabled () then Result.map_error (fun detail -> Checkpoint_failed detail) (save state)
+    else Ok ()
+  in
   let parse result = Result.map_error (fun detail -> Page_invalid detail) result in
   let rec run pages_left = function
+    | _ when not (is_connector_enabled ()) -> Ok ()
     | Ready ready ->
       (* A failed publish or idle checkpoint leaves Ready durable for replay.
          Slack_lane dedupes ts; its capacity remains recent-view retention. *)
@@ -258,9 +268,12 @@ let collect ~now ~cursor ~fetch ~save ~publish =
     | Scanning window ->
       let* page = fetch ~oldest:window.oldest ~latest:window.before
         |> Result.map_error (fun detail -> Fetch_failed detail) in
-      let* next = parse (next_page window page) in
-      let* () = save next in
-      run (pages_left - 1) next
+      (* A disable during the request leaves the previous window replayable. *)
+      if not (is_connector_enabled ()) then Ok ()
+      else
+        let* next = parse (next_page window page) in
+        let* () = save next in
+        run (pages_left - 1) next
     | Idle oldest ->
       let upper = Printf.sprintf "%.6f" now in
       let* low = parse (timestamp oldest) in let* high = parse (timestamp upper) in
@@ -296,46 +309,50 @@ let pollable ~bot_user_id (m : Rest.history_message) : bool =
 (* Each page commits before the next fetch. A failed checkpoint write ends
    this cycle, so an uncertain disk state is reread before any further change. *)
 let poll_cycle ~clock ~token ~bot_user_id ~base_dir ~capacity () =
-  let path = cursor_path ~base_dir in
-  let result =
-    let* bindings = Channel_gate_slack_state.read_bindings_result ()
-      |> Result.map_error Channel_gate_binding_store.binding_store_error_to_string in
-    let* checkpoints = read_checkpoints ~path in
-    let committed = ref checkpoints in
-    let rec channels = function
-      | [] -> Ok ()
-      | (binding : Channel_gate_binding_store.binding) :: rest ->
-        let channel_id = binding.Channel_gate_binding_store.channel_id in
-        let save state =
-          let next = (channel_id, state) :: List.remove_assoc channel_id !committed in
-          let* () = write_checkpoints ~path next in
-          committed := next;
-          Ok () in
-        let fetch ~oldest ~latest =
-          Rest.conversations_history ~clock ~token ~channel_id ~oldest ~latest ()
-          |> Result.map_error error_to_string in
-        let publish messages =
-          let kept = List.filter (pollable ~bot_user_id) messages in
-          List.iter (fun (message : Rest.history_message) ->
-            match message.user_id with
-            | None -> ()
-            | Some user_id -> Lane.push ~channel_id ~capacity
-                { Lane.channel_id; ts=message.ts; user_id; text=message.text;
-                  received_unix=Unix.gettimeofday () }) kept;
-          Log.Server.info "slack-lane: channel %s completed window, published %d message(s) (recent buffer capacity %d)"
-            channel_id (List.length kept) capacity in
-        (match collect ~now:(Unix.gettimeofday ())
-          ~cursor:(List.assoc_opt channel_id !committed) ~fetch ~save ~publish with
-         | Ok () -> channels rest
-         | Error (Checkpoint_failed detail) -> Error ("channel " ^ channel_id ^ ": " ^ detail)
-         | Error (Fetch_failed detail | Page_invalid detail) ->
-           Log.Server.warn "slack-lane: channel %s held for replay: %s" channel_id detail;
-           channels rest)
-    in channels bindings
-  in
-  match result with
-  | Ok () -> ()
-  | Error detail -> Log.Server.warn "slack-lane: cycle stopped; durable checkpoint held for replay: %s" detail
+  if not (is_connector_enabled ()) then ()
+  else
+    let path = cursor_path ~base_dir in
+    let result =
+      let* bindings = Channel_gate_slack_state.read_bindings_result ()
+        |> Result.map_error Channel_gate_binding_store.binding_store_error_to_string in
+      let* checkpoints = read_checkpoints ~path in
+      let committed = ref checkpoints in
+      let rec channels = function
+        | [] -> Ok ()
+        | (binding : Channel_gate_binding_store.binding) :: rest ->
+          if not (is_connector_enabled ()) then Ok ()
+          else
+            let channel_id = binding.Channel_gate_binding_store.channel_id in
+            let save state =
+              let next = (channel_id, state) :: List.remove_assoc channel_id !committed in
+              let* () = write_checkpoints ~path next in
+              committed := next;
+              Ok () in
+            let fetch ~oldest ~latest =
+              Rest.conversations_history ~clock ~token ~channel_id ~oldest ~latest ()
+              |> Result.map_error error_to_string in
+            let publish messages =
+              let kept = List.filter (pollable ~bot_user_id) messages in
+              List.iter (fun (message : Rest.history_message) ->
+                match message.user_id with
+                | None -> ()
+                | Some user_id -> Lane.push ~channel_id ~capacity
+                    { Lane.channel_id; ts=message.ts; user_id; text=message.text;
+                      received_unix=Unix.gettimeofday () }) kept;
+              Log.Server.info "slack-lane: channel %s completed window, published %d message(s) (recent buffer capacity %d)"
+                channel_id (List.length kept) capacity in
+            (match collect ~now:(Unix.gettimeofday ())
+              ~cursor:(List.assoc_opt channel_id !committed) ~fetch ~save ~publish with
+             | Ok () -> channels rest
+             | Error (Checkpoint_failed detail) -> Error ("channel " ^ channel_id ^ ": " ^ detail)
+             | Error (Fetch_failed detail | Page_invalid detail) ->
+               Log.Server.warn "slack-lane: channel %s held for replay: %s" channel_id detail;
+               channels rest)
+      in channels bindings
+    in
+    match result with
+    | Ok () -> ()
+    | Error detail -> Log.Server.warn "slack-lane: cycle stopped; durable checkpoint held for replay: %s" detail
 ;;
 
 module For_testing = struct
@@ -349,6 +366,8 @@ module For_testing = struct
   let decode = decode
   let read_checkpoints = read_checkpoints
   let collect = collect
+  let is_connector_enabled = is_connector_enabled
+  let poll_cycle = poll_cycle
 end
 
 (* ── start ─────────────────────────────────────────────────────── *)
@@ -362,10 +381,9 @@ let start ~sw ~env ~state =
        Log.Server.warn
          "slack-lane: SLACK_BOT_TOKEN is unset; poll lane not started")
   | Some token -> (
-    let resolution = Config_dir_resolver.resolve () in
+    let base_dir = (Mcp_server.workspace_config state).base_path in
     let toml_path =
-      Filename.concat resolution.Config_dir_resolver.config_root.path
-        Config_dir_resolver.runtime_toml_filename
+      Config_dir_resolver.runtime_toml_path_for_base_path ~base_path:base_dir
     in
     match load_poll_config ~path:toml_path with
     | Error error ->
@@ -377,7 +395,6 @@ let start ~sw ~env ~state =
         "slack-lane: poll disabled (slack.poll_enabled absent or false)"
     | Ok (Poll_enabled config) ->
       let clock = Eio.Stdenv.clock env in
-      let base_dir = (Mcp_server.workspace_config state).base_path in
       Eio.Fiber.fork ~sw (fun () ->
         try
           (* Without the bot identity the mention filter is unenforceable, and

@@ -174,6 +174,7 @@ type status = {
   recent_audit : Yojson.Safe.t list;
   bot_token_present : bool;
   app_token_present : bool;
+  enabled : bool;
   updated_at : string;
   last_ready : ready_info option;
   slack_apps : Channel_gate_connector.slack_apps_status;
@@ -367,7 +368,11 @@ let read_status ~audit_limit =
            false)
       apps_snap.keepers
   in
-  let connector_enabled = Option.is_none (Env_config_slack.unavailable_reason ()) in
+  let connector_enabled =
+    match Env_config_slack.connector_state () with
+    | Env_config_slack.Enabled -> true
+    | Env_config_slack.Disabled | Env_config_slack.Invalid_configuration _ -> false
+  in
   let shared_ready = app_present && bot_present && binding_store_read_ok in
   let available =
     connector_enabled && startup_ok && (shared_ready || has_open_keeper_app)
@@ -428,6 +433,7 @@ let read_status ~audit_limit =
     recent_audit;
     bot_token_present = bot_present;
     app_token_present = app_present;
+    enabled = connector_enabled;
     updated_at;
     last_ready = app.ready;
     slack_apps;
@@ -450,6 +456,7 @@ let snapshot_of_status (status : status) : Channel_gate_connector.snapshot =
         { state = gateway_state_of status.gateway_state
         ; bot_token_present = status.bot_token_present
         ; app_token_present = Some status.app_token_present
+        ; enabled = Some status.enabled
         ; trigger_policy =
             Slack_gateway_state.trigger_policy_to_string status.trigger_policy
         ; last_ready_at =

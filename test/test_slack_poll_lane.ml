@@ -136,6 +136,36 @@ let history_source values requests ~oldest ~latest =
   | [] -> Ok (page [] false)
   | n :: rest -> Ok (page [history_message ~ts:(ts n) ~text:(string_of_int n) ()] (rest <> []))
 
+let test_hot_disable_holds_checkpoint () =
+  let previous = Env_config_slack.connector_state () in
+  let configure = Env_config_slack.configure_connector in
+  Fun.protect ~finally:(fun () -> configure previous) (fun () ->
+    let disk = ref (Some (Checkpoint.idle (ts 1))) and requests = ref [] and published = ref [] in
+    let save = disk_save disk in
+    let publish messages =
+      published := !published @ List.map (fun (m : Rest.history_message) -> m.ts) messages
+    in
+    let cycle fetch =
+      Checkpoint.collect ~now:10. ~cursor:!disk ~fetch ~save ~publish |> unwrap
+    in
+    let source = history_source [2] requests in
+    configure Env_config_slack.Enabled;
+    cycle (fun ~oldest ~latest ->
+      let response = source ~oldest ~latest in
+      configure Env_config_slack.Disabled;
+      response);
+    check string "late page leaves pending window" "scanning" (checkpoint_kind (Option.get !disk));
+    check (list string) "no late publication" [] !published;
+    cycle source;
+    configure (Env_config_slack.Invalid_configuration "fixture");
+    cycle source;
+    check int "disabled or invalid connector cannot resume" 1 (List.length !requests);
+    configure Env_config_slack.Enabled;
+    cycle source;
+    check int "re-enabling replays the page" 2 (List.length !requests);
+    check (list string) "publish once after resuming" [ts 2] !published;
+    check string "advance only after resume" (ts 2) (Checkpoint.high_water (Option.get !disk)))
+
 let test_pagination_survives_cycle_and_restart () =
   let disk = ref (Some (Checkpoint.idle (ts 1))) and requests = ref [] and published = ref [] in
   let source = history_source [20;9;8;7;6;5;4;3;2] requests in
@@ -346,7 +376,8 @@ let () =
     ; ( "filter"
       , [ test_case "pollable" `Quick test_pollable_filter ] )
     ; ( "pagination"
-      , [ test_case "cycle cap and restart preserve unfinished window" `Quick test_pagination_survives_cycle_and_restart
+      , [ test_case "hot-disable pauses and replays a pending page" `Quick test_hot_disable_holds_checkpoint
+        ; test_case "cycle cap and restart preserve unfinished window" `Quick test_pagination_survives_cycle_and_restart
         ; test_case "fetch failure resumes saved boundary" `Quick test_fetch_failure_resumes_saved_boundary
         ; test_case "write failure and publication replay" `Quick test_checkpoint_failure_and_publish_replay
         ; test_case "incomplete page and corrupt checkpoint" `Quick test_incomplete_page_and_corrupt_checkpoint ] )

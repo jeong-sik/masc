@@ -966,6 +966,19 @@ let test_slack_unbind_reconciles_rows_remain_keeper_app () =
                        (row |> U.member "remaining_direct_messages" |> U.to_list
                         |> List.map U.to_string));
 
+                  (* A transient read failure between the two unbinds must
+                     not permanently exclude this app from reconciliation. *)
+                  let broken = Filename.concat dir "unreadable-bindings.json" in
+                  Out_channel.with_open_text broken (fun ch -> output_string ch "[");
+                  with_envs [ "MASC_SLACK_BINDING_STORE_PATH"; "SLACK_BINDING_STORE_PATH" ]
+                    (Some broken) (fun () ->
+                      Server_slack_in_process_gateway.reconcile_rows_remain_keeper_apps ~state);
+                  check bool "unreadable rows keep sol paused" true
+                    (match Slack_apps.keeper_app ~keeper_name:"sol" with
+                     | Some (Slack_app.Not_started
+                               (Slack_app.Refused (Slack_app.Rows_unreadable _))) -> true
+                     | _ -> false);
+
                   (* Unbinding the last DM row T123 auto-starts sol's dedicated Slack app immediately. *)
                   let status, json, raw =
                     post_unbind
@@ -1214,6 +1227,217 @@ let test_slack_unbind_reconciles_rows_remain_keeper_app () =
                    | Some row ->
                      check string "duplicate shared token transitions to refused" "refused"
                        (row |> U.member "phase" |> U.to_string)))))))))
+
+let test_slack_enabled_route_requires_admin_session () =
+  with_temp_base_path (fun env _dir state fx ->
+    let clock = Eio.Stdenv.clock env in
+    Eio.Switch.run (fun sw ->
+      let admin_headers =
+        Masc_test_rbac_fixture.admin_headers ~origin:"http://127.0.0.1:8935" ~unsafe:true fx
+      in
+      let admin_pat = Masc_test_rbac_fixture.pat_headers fx.admin_pat in
+      let worker_pat = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
+      let path = "/api/v1/gate/connector/slack/enabled" in
+      let anon_status, _ =
+        parse_http_response
+          (dispatch_gate_route ~meth:"POST" ~body:{|{"enabled":false}|} ~sw ~clock state
+             ~headers:[] path)
+      in
+      check int "anonymous 401" 401 anon_status;
+      let worker_status, _ =
+        parse_http_response
+          (dispatch_gate_route ~meth:"POST" ~body:{|{"enabled":false}|} ~sw ~clock state
+             ~headers:worker_pat path)
+      in
+      check int "worker PAT 403" 403 worker_status;
+      let admin_pat_status, _ =
+        parse_http_response
+          (dispatch_gate_route ~meth:"POST" ~body:{|{"enabled":false}|} ~sw ~clock state
+             ~headers:admin_pat path)
+      in
+      check int "admin PAT 403" 403 admin_pat_status;
+      let admin_status, _ =
+        parse_http_response
+          (dispatch_gate_route ~meth:"POST" ~body:"{}" ~sw ~clock state
+             ~headers:admin_headers path)
+      in
+      check int "admin session reaches validation 400" 400 admin_status))
+
+let test_slack_enabled_route_persists_bool_and_hot_toggles () =
+  init_runtime_default_for_tests ();
+  let previous_connector = Env_config_slack.connector_state () in
+  let previous_slack_policy = Runtime_params.get Connector_trigger_params.slack in
+  let previous_discord_policy = Runtime_params.get Connector_trigger_params.discord in
+  with_temp_base_path (fun env dir state fx ->
+    with_env Env_config_core.base_path_env_key (Some dir) (fun () ->
+      with_sidecar_paths "slack" dir (fun () ->
+        with_env "SLACK_APP_TOKEN" None (fun () ->
+          with_env "SLACK_BOT_TOKEN" None (fun () ->
+            Channel_gate_connector.register (module Channel_gate_slack_state);
+            Config_dir_resolver.reset ();
+            let runtime_path =
+              Config_dir_resolver.runtime_toml_path_for_base_path ~base_path:dir
+            in
+            Fs_compat.mkdir_p (Filename.dirname runtime_path);
+            (match Fs_compat.save_file_atomic runtime_path runtime_toml with
+             | Ok () -> ()
+             | Error msg -> Alcotest.failf "seed runtime.toml failed: %s" msg);
+            Fun.protect
+              ~finally:(fun () ->
+                Env_config_slack.configure_connector previous_connector;
+                Connector_trigger_params.set_slack_configured previous_slack_policy;
+                Connector_trigger_params.set_discord_configured previous_discord_policy;
+                Runtime_params.clear ~base_path:dir Connector_trigger_params.slack;
+                Runtime_params.clear ~base_path:dir Connector_trigger_params.discord;
+                Channel_gate_slack_state.clear_startup_error ();
+                Slack_apps.set_keeper_apps ~folder_problems:[] [];
+                Config_dir_resolver.reset ();
+                init_runtime_default_for_tests ())
+              (fun () ->
+                let clock = Eio.Stdenv.clock env in
+                Eio.Switch.run (fun sw ->
+                  Env_config_slack.configure_connector Env_config_slack.Disabled;
+                  Server_slack_in_process_gateway.start ~sw ~env ~state;
+                  let headers =
+                    Masc_test_rbac_fixture.admin_headers
+                      ~origin:"http://127.0.0.1:8935" ~unsafe:true fx
+                  in
+                  let post path body =
+                    parse_http_response
+                      (dispatch_gate_route ~meth:"POST" ~body ~sw ~clock state ~headers path)
+                  in
+                  let path = "/api/v1/gate/connector/slack/enabled" in
+                  (* Validation rejects missing/non-bool/extra keys with 400 *)
+                  let status, _ = post path "{}" in
+                  check int "missing enabled -> 400" 400 status;
+                  let status, _ = post path {|{"enabled":"true"}|} in
+                  check int "string enabled -> 400" 400 status;
+                  let status, _ = post path {|{"enabled":true,"extra":1}|} in
+                  check int "unknown field -> 400" 400 status;
+                  (* Hot-enable from Disabled boot state *)
+                  let status, json = post path {|{"enabled":true}|} in
+                  check int "hot-enable returns 200" 200 status;
+                  check bool "hot-enable ok=true" true (json |> U.member "ok" |> U.to_bool);
+                  check bool "hot-enable enabled=true" true
+                    (json |> U.member "enabled" |> U.to_bool);
+                  check string "hot-enable reload_scope=hot_reload" "hot_reload"
+                    (json |> U.member "reload_scope" |> U.to_string);
+                  check bool "Env_config_slack is Enabled" true
+                    (Env_config_slack.connector_state () = Env_config_slack.Enabled);
+                  (match Server_slack_connector_config.load ~path:runtime_path with
+                   | Ok Env_config_slack.Enabled -> ()
+                   | Ok (Env_config_slack.Disabled | Env_config_slack.Invalid_configuration _)
+                   | Error _ ->
+                     fail "expected runtime.toml [slack] enabled = true");
+                  check bool "status_json enabled=true" true
+                    (Channel_gate_slack_state.status_json () |> U.member "enabled" |> U.to_bool);
+                  (* Hot-disable back to Disabled *)
+                  let status, json = post path {|{"enabled":false}|} in
+                  check int "hot-disable returns 200" 200 status;
+                  check bool "hot-disable enabled=false" false
+                    (json |> U.member "enabled" |> U.to_bool);
+                  check bool "Env_config_slack is Disabled" true
+                    (Env_config_slack.connector_state () = Env_config_slack.Disabled);
+                  (match Server_slack_connector_config.load ~path:runtime_path with
+                   | Ok Env_config_slack.Disabled -> ()
+                   | Ok (Env_config_slack.Enabled | Env_config_slack.Invalid_configuration _)
+                   | Error _ ->
+                     fail "expected runtime.toml [slack] enabled = false");
+                  check bool "status_json enabled=false" false
+                    (Channel_gate_slack_state.status_json () |> U.member "enabled" |> U.to_bool);
+                  (* Concurrent reload_keeper_app while disabled must fail without reviving
+                     a phantom Closed Gateway_unavailable entry in Slack_apps. *)
+                  check bool "reload_keeper_app rejected while Slack is disabled" true
+                    (Result.is_error
+                       (Server_slack_in_process_gateway.reload_keeper_app ~state
+                          ~keeper_name:"sol" ~app_token:"xapp-1-disabled-race"
+                          ~bot_token:("xoxb-" ^ "disabled-race")));
+                  check bool "disabled reload_keeper_app leaves no phantom Slack_apps entry" true
+                    (Option.is_none (Slack_apps.keeper_app ~keeper_name:"sol"));
+                  (* Poll lane short-circuits while hot-disabled without touching cursor disk state. *)
+                  check bool "poll lane observes disabled connector state" false
+                    (Server_slack_poll_lane.For_testing.is_connector_enabled ());
+                  Server_slack_poll_lane.For_testing.poll_cycle ~clock
+                    ~token:("xoxb-" ^ "disabled-poll-unused") ~bot_user_id:(Some "U_BOT")
+                    ~base_dir:dir ~capacity:10 ();
+                  check bool "disabled poll_cycle writes no poll-cursor.json" false
+                    (Sys.file_exists
+                       (Filename.concat
+                          (Common.connector_state_dir_of_base ~base_path:dir Common.Connector_slack)
+                          "poll-cursor.json"));
+                  (* config/patch hot-syncs slack.trigger_policy and discord.trigger_policy *)
+                  let config = Mcp_server.workspace_config state in
+                  let current_sha =
+                    match
+                      Server_dashboard_http_candle_config.config_schema_json
+                        ~base_path:dir
+                        ~target:Server_dashboard_http_candle_config.Target_runtime ()
+                    with
+                    | Ok schema_json ->
+                      schema_json |> U.member "data" |> U.member "file_sha256" |> U.to_string
+                    | Error _ -> fail "expected runtime schema read to succeed"
+                  in
+                  let patch_body =
+                    Printf.sprintf
+                      {|{"target":"runtime","dry_run":false,"expected_sha256":%S,"changes":[
+                        {"op":"set_bool","table":"slack","key":"enabled","value":true},
+                        {"op":"set_scalar","table":"slack","key":"trigger_policy","value":"all"},
+                        {"op":"set_scalar","table":"discord","key":"trigger_policy","value":"mention_only"}
+                      ]}|}
+                      current_sha
+                  in
+                  (match
+                     Server_dashboard_http_candle_config.config_patch_json
+                       ~config ~actor:"admin-test" ~caller:None ~body_str:patch_body ()
+                   with
+                   | Error (st, err_json) ->
+                     Alcotest.failf "config_patch_json failed (HTTP %d): %s"
+                       (Httpun.Status.to_code st) (Yojson.Safe.to_string err_json)
+                   | Ok resp ->
+                     check string "patch reload_scope is hot_reload" "hot_reload"
+                       (resp |> U.member "data" |> U.member "reload_scope" |> U.to_string);
+                     check bool "patch hot-enabled Slack" true
+                       (Env_config_slack.connector_state () = Env_config_slack.Enabled);
+                     check string "patch synced slack.trigger_policy" "all"
+                       (Slack_gateway_state.trigger_policy_to_string
+                          (Runtime_params.get Connector_trigger_params.slack));
+                     check string "patch synced discord.trigger_policy" "mention_only"
+                       (Discord_gateway_state.trigger_policy_to_string
+                          (Runtime_params.get Connector_trigger_params.discord)));
+                  (* A pending policy edit must clear the older override even
+                     when a later enable has already read that policy. *)
+                  let save text =
+                    match Runtime.save_config_text ~runtime_config_path:runtime_path text with
+                    | Ok receipt -> receipt.Runtime.order
+                    | Error detail -> failf "could not save policy fixture: %s" detail
+                  in
+                  let policy_text = runtime_toml ^ "\n[slack]\ntrigger_policy = \"mention_only\"\n" in
+                  let edit = save policy_text in
+                  let enable = save (policy_text ^ "enabled = true\n") in
+                  let override () =
+                    check (result unit string) "override policy" (Ok ())
+                      (Runtime_params.set ~base_path:dir Connector_trigger_params.slack
+                         Slack_gateway_state.All)
+                  in
+                  let apply commit_order policy =
+                    Server_slack_in_process_gateway.apply_trigger_policy ~commit_order
+                      ~clear_override_for_base_path:dir policy
+                  in
+                  let expect label expected =
+                    check string label expected (Slack_gateway_state.trigger_policy_to_string
+                      (Runtime_params.get Connector_trigger_params.slack))
+                  in
+                  override ();
+                  check (result unit string) "later enable" (Ok ())
+                    (Server_slack_in_process_gateway.set_enabled ~commit_order:enable ~enabled:true ());
+                  expect "enable preserves override" "all";
+                  apply edit Slack_gateway_state.Mention_only;
+                  expect "pending edit clears override" "mention_only";
+                  let newer = save runtime_toml in
+                  apply newer Slack_gateway_state.Mention_or_thread;
+                  override ();
+                  apply edit Slack_gateway_state.Mention_only;
+                  expect "superseded edit cannot clear newer override" "all")))))))
 
 let test_keeper_status_http_200_valid_keeper () =
   init_runtime_default_for_tests ();
@@ -1523,6 +1747,10 @@ let () =
             test_slack_apps_crud_validation_conflicts_unbind_and_no_token_echo;
           test_case "Slack unbind reconciles rows_remain keeper apps and auto-starts when cleared" `Quick
             test_slack_unbind_reconciles_rows_remain_keeper_app;
+          test_case "POST /api/v1/gate/connector/slack/enabled requires admin session" `Quick
+            test_slack_enabled_route_requires_admin_session;
+          test_case "POST /api/v1/gate/connector/slack/enabled persists bool, hot-toggles, and config/patch syncs policies" `Quick
+            test_slack_enabled_route_persists_bool_and_hot_toggles;
           test_case "sandbox reads do not monopolize one worker" `Quick
             test_sandbox_reads_share_a_single_worker_without_waiting_for_each_other;
         ] );

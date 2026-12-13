@@ -519,6 +519,211 @@ tcp_listen_backlog = 321
           (Some "321") (Config_boot_overrides.get_opt env)))
 ;;
 
+let test_connector_runtime_schema_validation_and_hot_sync () =
+  let previous_connector = Env_config_slack.connector_state () in
+  Fun.protect
+    ~finally:(fun () -> Env_config_slack.configure_connector previous_connector)
+    (fun () ->
+       with_temp_workspace (fun config ->
+         let base_path = config.Workspace.base_path in
+         let runtime_toml_path = Filename.concat base_path ".masc/config/runtime.toml" in
+         write_file_raw
+           runtime_toml_path
+           "[runtime]\n\
+            default = \"test_provider.test_model\"\n\
+            \n\
+            [providers.test_provider]\n\
+            display-name = \"Test Provider\"\n\
+            protocol = \"openai-compatible-http\"\n\
+            endpoint = \"http://127.0.0.1:1\"\n\
+            \n\
+            [models.test_model]\n\
+            api-name = \"test-model\"\n\
+            max-context = 8192\n\
+            tools-support = true\n\
+            streaming = true\n\
+            \n\
+            [test_provider.test_model]\n\
+            is-default = true\n\
+            max-concurrent = 1\n";
+         let raw_schema =
+           Candle_cfg_api.config_schema_json ~base_path ~target:Target_runtime ()
+           |> ok_or_fail "GET /api/v1/config/schema?target=runtime"
+         in
+         let decoded =
+           match Wc.decode_config_schema raw_schema with
+           | Ok s -> s
+           | Error msg -> Alcotest.fail ("decode_config_schema failed: " ^ msg)
+         in
+         let connectors_sec =
+           match
+             List.find_opt
+               (fun (s : Wc.schema_section) -> s.category = Wc.Cat_voice_integrations)
+               decoded.sections
+           with
+           | Some s -> s
+           | None -> Alcotest.fail "expected Cat_voice_integrations section"
+         in
+         let find_field key =
+           match
+             List.find_opt
+               (fun (f : Wc.schema_field) -> String.equal f.full_key key)
+               connectors_sec.fields
+           with
+           | Some f -> f
+           | None -> Alcotest.fail ("missing connector schema field " ^ key)
+         in
+         let slack_enabled = find_field "slack.enabled" in
+         Alcotest.(check bool) "slack.enabled default is true" true
+           (slack_enabled.value = Wc.Val_bool true
+            && slack_enabled.default_value = Some (Wc.Val_bool true)
+            && slack_enabled.reload_scope = Wc.Hot_reload);
+         let slack_policy = find_field "slack.trigger_policy" in
+         Alcotest.(check bool) "slack.trigger_policy default & hot_reload" true
+           (slack_policy.value = Wc.Val_string "mention_or_thread"
+            && slack_policy.reload_scope = Wc.Hot_reload);
+         let slack_poll_enabled = find_field "slack.poll_enabled" in
+         Alcotest.(check bool) "slack.poll_enabled default & restart_required" true
+           (slack_poll_enabled.value = Wc.Val_bool false
+            && slack_poll_enabled.reload_scope = Wc.Restart_required);
+         let slack_poll_interval = find_field "slack.poll_interval_sec" in
+         Alcotest.(check bool) "slack.poll_interval_sec default 900 & restart_required" true
+           (slack_poll_interval.value = Wc.Val_int 900
+            && slack_poll_interval.reload_scope = Wc.Restart_required);
+         let discord_policy = find_field "discord.trigger_policy" in
+         Alcotest.(check bool) "discord.trigger_policy default & hot_reload" true
+           (discord_policy.value = Wc.Val_string "mention_or_thread"
+            && discord_policy.reload_scope = Wc.Hot_reload);
+         Alcotest.(check bool) "classify slack.enabled Hot_reload" true
+           (Candle_cfg_api.classify_runtime_key_reload_scope "slack.enabled"
+            = Candle_cfg_api.Hot_reload);
+         Alcotest.(check bool) "classify slack.trigger_policy Hot_reload" true
+           (Candle_cfg_api.classify_runtime_key_reload_scope "slack.trigger_policy"
+            = Candle_cfg_api.Hot_reload);
+         Alcotest.(check bool) "classify discord.trigger_policy Hot_reload" true
+           (Candle_cfg_api.classify_runtime_key_reload_scope "discord.trigger_policy"
+            = Candle_cfg_api.Hot_reload);
+         Alcotest.(check bool) "classify slack.poll_enabled Restart_required" true
+           (Candle_cfg_api.classify_runtime_key_reload_scope "slack.poll_enabled"
+            = Candle_cfg_api.Restart_required);
+         Alcotest.(check bool) "classify slack.poll_interval_sec Restart_required" true
+           (Candle_cfg_api.classify_runtime_key_reload_scope "slack.poll_interval_sec"
+            = Candle_cfg_api.Restart_required);
+         Alcotest.(check bool) "non-canonical slack.trigger-policy is Restart_required" true
+           (Candle_cfg_api.classify_runtime_key_reload_scope "slack.trigger-policy"
+            = Candle_cfg_api.Restart_required);
+         Alcotest.(check bool) "non-canonical Slack.ENABLED is Restart_required" true
+           (Candle_cfg_api.classify_runtime_key_reload_scope "Slack.ENABLED"
+            = Candle_cfg_api.Restart_required);
+         Alcotest.(check bool) "non-canonical Discord.trigger_policy is Restart_required" true
+           (Candle_cfg_api.classify_runtime_key_reload_scope "Discord.trigger_policy"
+            = Candle_cfg_api.Restart_required);
+         Alcotest.(check bool) "quoted canonical connector name is hot" true
+           (Candle_cfg_api.classify_runtime_key_reload_scope {|"slack".enabled|}
+            = Candle_cfg_api.Hot_reload);
+         Alcotest.(check bool) "quoted spaces are part of the table name" true
+           (Candle_cfg_api.classify_runtime_key_reload_scope {|" slack ".enabled|}
+            = Candle_cfg_api.Restart_required);
+         let assert_patch_rejected label expected_needle ops =
+           let req : Wc.patch_request =
+             { target = Wc.Target_runtime
+             ; keeper_name = None
+             ; dry_run = true
+             ; expected_sha256 = Some decoded.file_sha256
+             ; ops
+             }
+           in
+           match
+             Candle_cfg_api.config_patch_json
+               ~config ~actor:"tui-test" ~caller:None
+               ~body_str:(Yojson.Safe.to_string (Wc.encode_patch_request req))
+               ()
+           with
+           | Error (_status, err_json) ->
+             let body = Yojson.Safe.to_string err_json in
+             Alcotest.(check bool)
+               (label ^ " error names " ^ expected_needle)
+               true
+               (contains_substr ~needle:expected_needle body)
+           | Ok _ -> Alcotest.fail ("expected patch to fail closed: " ^ label)
+         in
+         assert_patch_rejected "invalid slack.trigger_policy" "slack.trigger_policy"
+           [ Wc.Set_scalar { table = "slack"; key = "trigger_policy"; value = "bogus" } ];
+         assert_patch_rejected "invalid discord.trigger_policy" "discord.trigger_policy"
+           [ Wc.Set_scalar { table = "discord"; key = "trigger_policy"; value = "bogus" } ];
+         assert_patch_rejected "wrong type slack.enabled" "slack.enabled"
+           [ Wc.Set_scalar { table = "slack"; key = "enabled"; value = "yes" } ];
+         assert_patch_rejected "too-small slack.poll_interval_sec" "slack.poll_interval_sec"
+           [ Wc.Set_int { table = "slack"; key = "poll_interval_sec"; value = 30 } ];
+         let disable_req : Wc.patch_request =
+           { target = Wc.Target_runtime
+           ; keeper_name = None
+           ; dry_run = false
+           ; expected_sha256 = Some decoded.file_sha256
+           ; ops = [ Wc.Set_bool { table = "slack"; key = "enabled"; value = false } ]
+           }
+         in
+         let disable_res =
+           Candle_cfg_api.config_patch_json
+             ~config ~actor:"tui-test" ~caller:None
+             ~body_str:(Yojson.Safe.to_string (Wc.encode_patch_request disable_req))
+             ()
+           |> ok_or_fail "POST /api/v1/config/patch (slack.enabled=false)"
+         in
+         let next_sha =
+           match Wc.decode_patch_response disable_res with
+           | Ok pr ->
+             Alcotest.(check bool) "slack.enabled patch reload_scope is Hot_reload" true
+               (pr.reload_scope = Wc.Hot_reload);
+             pr.new_sha256
+           | Error msg -> Alcotest.fail ("decode_patch_response failed: " ^ msg)
+         in
+         Alcotest.(check bool) "live Env_config_slack flipped to Disabled" true
+           (Env_config_slack.connector_state () = Env_config_slack.Disabled);
+         let noncanonical_req : Wc.patch_request =
+           { target = Wc.Target_runtime
+           ; keeper_name = None
+           ; dry_run = false
+           ; expected_sha256 = Some next_sha
+           ; ops = [ Wc.Set_bool { table = "Slack"; key = "ENABLED"; value = false } ]
+           }
+         in
+         let next_sha =
+           let res =
+             Candle_cfg_api.config_patch_json
+               ~config ~actor:"tui-test" ~caller:None
+               ~body_str:(Yojson.Safe.to_string (Wc.encode_patch_request noncanonical_req))
+               ()
+             |> ok_or_fail "POST /api/v1/config/patch (Slack.ENABLED non-canonical)"
+           in
+           match Wc.decode_patch_response res with
+           | Ok pr ->
+             Alcotest.(check bool) "non-canonical Slack.ENABLED stays Restart_required" true
+               (pr.reload_scope = Wc.Restart_required);
+             pr.new_sha256
+           | Error msg -> Alcotest.fail ("decode_patch_response failed: " ^ msg)
+         in
+         Alcotest.(check bool) "non-canonical Slack.ENABLED does not re-enable live Slack" true
+           (Env_config_slack.connector_state () = Env_config_slack.Disabled);
+         let enable_req : Wc.patch_request =
+           { target = Wc.Target_runtime
+           ; keeper_name = None
+           ; dry_run = false
+           ; expected_sha256 = Some next_sha
+           ; ops = [ Wc.Set_bool { table = "slack"; key = "enabled"; value = true } ]
+           }
+         in
+         ignore
+           (Candle_cfg_api.config_patch_json
+              ~config ~actor:"tui-test" ~caller:None
+              ~body_str:(Yojson.Safe.to_string (Wc.encode_patch_request enable_req))
+              ()
+            |> ok_or_fail "POST /api/v1/config/patch (slack.enabled=true)"
+             : Yojson.Safe.t);
+         Alcotest.(check bool) "live Env_config_slack flipped back to Enabled" true
+           (Env_config_slack.connector_state () = Env_config_slack.Enabled)))
+;;
+
 let () =
   Alcotest.run
     "server_config_roundtrip"
@@ -543,6 +748,10 @@ let () =
             "runtime edits take precedence over the boot snapshot in the editor"
             `Quick
             test_runtime_editor_after_boot
+        ; Alcotest.test_case
+            "connector runtime schema, fail-closed validation, and slack.enabled hot-sync"
+            `Quick
+            test_connector_runtime_schema_validation_and_hot_sync
         ] )
     ]
 ;;

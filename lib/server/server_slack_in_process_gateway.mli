@@ -61,6 +61,16 @@ val resolved_trigger_policy :
     or blank value yields {!default_trigger_policy}. There is no env plane —
     which inbound messages start a turn is written in the config file. *)
 
+val apply_trigger_policy :
+  ?commit_order:Runtime.config_commit_order ->
+  ?clear_override_for_base_path:string ->
+  ?actor:string ->
+  Slack_gateway_state.trigger_policy ->
+  unit
+(** Publish a live Slack trigger policy behind the shared policy-sync mutex
+    and [commit_order] fence so concurrent [config/patch] and hot-enable
+    transitions never revert a newer committed policy. *)
+
 (** The app a gateway serves (RFC a-keeper-has-its-own-slack-app §3.3,
     §3.4). The shared app finds the Keeper by its binding rows and drops an
     event whose row names a Keeper with its own app. A Keeper's own app
@@ -217,12 +227,30 @@ val stop_keeper_app : keeper_name:string -> unit
     its entry via {!Slack_apps.remove_keeper_app}. *)
 
 val reconcile_rows_remain_keeper_apps : state:Mcp_server.server_state -> unit
-(** Re-evaluate every Keeper app currently paused in {!Slack_app.Rows_remain}.
+(** Re-evaluate Keeper apps paused in {!Slack_app.Rows_remain} or by a
+    previous {!Slack_app.Rows_unreadable} error.
     Intended to run after a Slack shared-binding unbind or ownership-transfer
     bind while holding the Slack apps CRUD mutex: skips when discovery is
     pending, the shared gateway has a startup error, or Slack is unavailable;
     drops stale entries for undeclared Keepers; refreshes remaining channel/DM
     lists when rows still exist; and automatically validates and hot-reloads
     the saved [.toml] file via {!reload_keeper_app} as soon as a declared
-    Keeper has zero remaining shared rows. No-op when no Keeper app is in
-    [Rows_remain]. *)
+    Keeper has zero remaining shared rows. Other refusals are left alone. *)
+
+val set_enabled :
+  ?commit_order:Runtime.config_commit_order ->
+  enabled:bool ->
+  unit ->
+  (unit, string) result
+(** In-process hot-enable / hot-disable for the Slack connector without
+    restarting the server. Runs on the owner domain and serializes concurrent
+    lifecycle transitions. When [commit_order] is supplied, any call older than
+    an already-applied [runtime.toml] commit is treated as superseded and
+    returns [Ok ()] without overwriting newer live state.
+    - When [enabled = true]: installs {!Env_config_slack.Enabled}, validates
+      {!resolved_trigger_policy}, and starts the shared and per-Keeper Socket
+      Mode gateway fibers on the captured host switch when not already running.
+    - When [enabled = false]: installs {!Env_config_slack.Disabled}, cancels
+      and awaits all running shared and per-Keeper gateway fibers, clears
+      in-memory Keeper app state and shared gateway connection state, and
+      announces the connector change. *)

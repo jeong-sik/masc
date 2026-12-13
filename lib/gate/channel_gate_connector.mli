@@ -84,13 +84,17 @@ type slack_apps_status = {
 }
 
 (** A connector with a gateway socket. [app_token_present] is [None] for a
-    connector that has no app token. [last_ready_at] is [None] until the
-    transport has been ready once, and keeps its value across reconnects.
-    [trigger_policy] is the connector's own spelling of its policy. *)
+    connector that has no app token. [enabled] is [Some true] / [Some false]
+    when the connector has an operator-configured enable toggle (Slack's
+    [[slack] enabled]), and [None] for connectors without one (Discord).
+    [last_ready_at] is [None] until the transport has been ready once, and
+    keeps its value across reconnects. [trigger_policy] is the connector's own
+    spelling of its policy. *)
 type gateway = {
   state : gateway_state;
   bot_token_present : bool;
   app_token_present : bool option;
+  enabled : bool option;
   trigger_policy : string;
   last_ready_at : string option;
   directory : directory option;

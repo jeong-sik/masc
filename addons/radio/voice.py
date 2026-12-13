@@ -251,8 +251,12 @@ class DialogueChime:
             return None
 
     @staticmethod
-    def filename(question_id: str) -> str:
-        return f"{identity('radio-dialogue-chime-v1', question_id)}.mp3"
+    def segment_id(question_id: str) -> str:
+        return identity("radio-dialogue-chime-v1", question_id)
+
+    @classmethod
+    def filename(cls, question_id: str) -> str:
+        return f"{cls.segment_id(question_id)}.mp3"
 
     def publish(self, directory: Path, question_id: str) -> Path:
         path = directory / self.filename(question_id)

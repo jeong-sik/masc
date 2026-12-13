@@ -665,6 +665,19 @@ class AirEngine:
             self.store.retire_expired_audio(now=ts, protected=protected)
         return pending_action
 
+    def _panel_blocks_programming(self, channel: str) -> bool:
+        cue = self.dialogue_chime
+        if cue is None:
+            return self.store.count_open_panel_asks(channel) > 0
+        # A finished ID releases only its own turn. The invitation remains
+        # open for a late reply, including across a worker restart.
+        for question_id in self.store.pending_question_ids(channel):
+            segment = self.store.get_segment(cue.segment_id(question_id)) if question_id else None
+            if (not segment or segment["channel"] != channel or segment["kind"] != SegmentKind.SPOT
+                    or segment["status"] != SegmentStatus.FINISHED or segment["started_at"] is None):
+                return True
+        return False
+
     def _start_reply_chime(
         self, ch: ChannelConfig, st: StationConfig, ended: dict, host: str,
         slot_start: int, slot_end: int, now: float,
@@ -688,7 +701,8 @@ class AirEngine:
             with self.store.transaction():
                 segment = self.store.enqueue_segment(
                     channel=ch.id, kind=SegmentKind.SPOT, speaker="station", speaker_name=st.name,
-                    title=st.name, audio_file=path.name, duration=cue.duration, now=now,
+                    seg_id=cue.segment_id(ended["id"]), title=st.name, audio_file=path.name,
+                    duration=cue.duration, now=now,
                 )
                 started = self.store.start_segment(segment["id"], now)
                 if started is None:
@@ -867,9 +881,8 @@ class AirEngine:
             buffer.at_boundary = True
             return local_action
         has_queued = bool(upcoming_rows)
-        has_open_panel = self.store.count_open_panel_asks(ch.id) > 0
         # Report the timeout above, but don't count another guest's turn as host silence.
-        if has_open_panel:
+        if self._panel_blocks_programming(ch.id):
             self._reset_host_wait(ch.id)
             buffer.clear()
             buffer.at_boundary = True
@@ -947,7 +960,10 @@ class AirEngine:
                 fill_due = (not stop_grace if stopped is not None else
                             buffer.at_boundary or now - idle_start >= st.idle_spot_delay_seconds)
                 if fill_due:
-                    cur = buffer.take(st, now, automatic=automatic, until=slot_end if ch.shows else None)
+                    cur = buffer.take(
+                        st, now, automatic=automatic, until=slot_end if ch.shows else None,
+                        panel_blocks=self._panel_blocks_programming,
+                    )
                     if cur:
                         started_fill = True
                         self._idle_since.pop(ch.id, None)

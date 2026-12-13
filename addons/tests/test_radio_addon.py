@@ -851,6 +851,41 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(await self.finish_current())
         self.assertEqual(self.store.count_open_panel_asks(), 1)
 
+    async def test_unanswered_chime_releases_auto_dj_without_closing_the_invitation(self):
+        self.air.dialogue_chime = DialogueChime(b"station-id", 3.0)
+        turn = await self.ask_without_track()
+        self.assertEqual((await self.finish_current())["kind"], SegmentKind.SPOT)
+        self.assertIsNone(await self.finish_current())
+        self.now += self.config.station.idle_spot_delay_seconds
+        await self.air.tick()
+        track = self.store.current_segment("main")
+        self.assertEqual(track["kind"], SegmentKind.TRACK)
+        self.assertEqual(self.store.count_open_panel_asks("main"), 1)
+        reply = await self.answer_panel(turn)
+        self.assertEqual(self.store.current_segment("main")["id"], track["id"])
+        self.assertEqual((await self.finish_current())["id"], reply["id"])
+
+    async def test_spot_after_chime_rechecks_the_exact_pending_turn(self):
+        self.air.dialogue_chime = DialogueChime(b"station-id", 3.0)
+        await self.ask_without_track()
+        await self.finish_current()
+        await self.finish_current()
+        spots = self.data_dir / "spots.json"
+        spots.write_text(json.dumps([{"id": "notice", "title": "Notice", "words": "Stay tuned."}]))
+        spots.chmod(0o600)
+        render = await self.voice.synthesize("station", "Stay tuned.")
+        with patch.object(self.voice, "synthesize_spot", return_value=render):
+            await self.air._enqueue_spot("main")
+            self.assertEqual(self.store.next_queued("main")["kind"], SegmentKind.SPOT)
+            self.store.cancel_queued("main")
+            await self.ask_without_track()
+            self.assertEqual(self.store.count_open_panel_asks("main"), 2)
+            self.air.stage_active_fn = lambda channel, now: channel == "main"
+            self.assertIsNone(await self.finish_current())
+            self.air.stage_active_fn = None
+            await self.air._enqueue_spot("main")
+            self.assertIsNone(self.store.next_queued("main"))
+
     async def test_no_chime_for_declined_stage_or_off_air_turns(self):
         self.air.dialogue_chime = DialogueChime(b"station-id", 3.0)
         turn = await self.ask_without_track()

@@ -244,8 +244,9 @@ short handoff. When the host finishes asking a question and there is no
 queued item, active stage cue or programme change, the station can play
 its three-note ID once for about three seconds. A reply that arrives
 during the ID goes through the usual queue at its end. If the guest is
-still unavailable, normal station programming resumes. A ready answer
-or a cued track always goes first.
+still unavailable, normal station programming resumes with the configured
+idle delay. The invitation stays open until its usual deadline. A ready
+answer or a cued track always goes first.
 
 The chime is off by default and independent of the voice model. FFmpeg
 renders it once on worker startup. There are no additional API calls.

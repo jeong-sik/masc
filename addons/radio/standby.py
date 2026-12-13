@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from dataclasses import dataclass
 import logging
 import math
@@ -202,7 +203,10 @@ class Standby:
             choices = [s for s in spots if s.id not in self.recent_spots] or spots
             self.pending = asyncio.create_task(self._render(secrets.choice(choices), st.language))
 
-    def take(self, st: StationConfig, now: float, *, automatic: bool, until: float | None) -> dict | None:
+    def take(
+        self, st: StationConfig, now: float, *, automatic: bool, until: float | None,
+        panel_blocks: Callable[[str], bool],
+    ) -> dict | None:
         """Publish only after the host queue, panel and stage have had priority."""
         spot = self.spot if self.spot_streak < st.max_consecutive_spots else None
         if until is not None and spot and now + spot.duration > until:
@@ -214,7 +218,7 @@ class Standby:
             return None
         with self.store.transaction():
             if (self.store.mode() != PlaybackMode.LIVE or self.store.current_segment(self.channel)
-                    or self.store.next_queued(self.channel) or self.store.count_open_panel_asks(self.channel)):
+                    or self.store.next_queued(self.channel) or panel_blocks(self.channel)):
                 return None
             if track:
                 duration = float(track["seconds"])

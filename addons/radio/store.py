@@ -1200,6 +1200,13 @@ class RadioStore:
             (channel, question_id, host, AskState.OPEN.value),
         ).fetchone() is not None
 
+    def pending_question_ids(self, channel: str) -> list[str | None]:
+        rows = self.db.execute(
+            "SELECT ask_segment_id FROM panel_asks WHERE channel = ? AND state = ?",
+            (channel, AskState.OPEN.value),
+        )
+        return [row["ask_segment_id"] for row in rows]
+
     def open_panel_asks(
         self,
         *,

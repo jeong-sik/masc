@@ -703,7 +703,9 @@ class RadioWorker:
 
         extra_busy = self.store.active_shift_hosts(now, exclude_channel=ch.id)
         avail_panelists = st.active_panelists(ch.id, now, exclude=actor, extra_busy=extra_busy)
-        open_asks = self.store.open_panel_asks(channel=ch.id, limit=20)
+        open_asks = self.store.open_panel_asks(
+            channel=ch.id, limit=20, cutoff_ts=now - st.panel_ask_timeout_seconds,
+        )
         raw_callout = (
             self.store.latest_panel_callout(ch.id, host=active_host, since=slot_start)
             if (active_host and not open_asks) else None
@@ -812,7 +814,9 @@ class RadioWorker:
         tz = st.tz()
         now = float(self.air.clock())
         cid = slug(channel_id, "channel") if channel_id else None
-        asks = self.store.open_panel_asks(channel=cid, guest=actor, limit=25)
+        asks = self.store.open_panel_asks(
+            channel=cid, guest=actor, limit=25, cutoff_ts=now - st.panel_ask_timeout_seconds,
+        )
         items = []
         for ask in asks:
             try:

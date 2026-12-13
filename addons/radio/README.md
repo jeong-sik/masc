@@ -85,8 +85,11 @@ participating Keepers through Patchbay cables.
   check a source, challenge an angle and review the live exchange.
   New standby offers skip guests with an open question on any enabled
   channel, including questions still queued behind music. The reply window
-  starts when the question starts playing. Stopping a channel
-  withdraws its open questions along with the cancelled queue, so a late
+  starts when the question starts playing. Once the deadline passes,
+  the question leaves the guest inbox and a late reply cannot be queued,
+  even if synthesis started in time. The next station tick retires the
+  pending guest notification and informs the active host of the timeout.
+  Stopping a channel withdraws its open questions along with the cancelled queue, so a late
   answer cannot go on air by itself.
   `radio_status.channel.panel_recap` is null until the first question starts
   in the current slot. It counts started questions, queued and started

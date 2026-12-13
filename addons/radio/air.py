@@ -1454,6 +1454,8 @@ class AirEngine:
 
         if self.store.mode() == PlaybackMode.REHEARSAL:
             raise ValueError("Live panel replies cannot be recorded in rehearsal")
+        if not self.store.panel_reply_allowed(aid, ts - st.panel_ask_timeout_seconds):
+            raise ValueError("Panel ask expired")
         if decision == ReplyDecision.DECLINE:
             if consent is True or text is not None or callout_guest is not None:
                 raise ValueError("Declining a panel ask must not include consent=true, spoken text, or callout_guest")
@@ -1551,6 +1553,8 @@ class AirEngine:
             if not audio_file:
                 raise ValueError("Panel audio unavailable. Please retry the open invitation.")
             with self.store.transaction():
+                if not self.store.panel_reply_allowed(aid, post_ts - st_post.panel_ask_timeout_seconds):
+                    raise ValueError("Panel ask expired or closed while synthesizing")
                 seg = self.store.enqueue_segment(
                     channel=ch_id,
                     kind=SegmentKind.VOICE,

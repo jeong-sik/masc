@@ -1229,6 +1229,15 @@ class RadioStore:
         )
         return [row["ask_segment_id"] for row in rows]
 
+    # A queued question has no deadline yet. Reads and writes can arrive
+    # between ticks, before the clock records expiry and notifies the host.
+    _OPEN_PANEL_SQL = """
+        FROM panel_asks AS a
+        LEFT JOIN segments AS s ON s.id = a.ask_segment_id AND s.channel = a.channel
+        WHERE a.state = 'open'
+          AND (:cutoff IS NULL OR s.status = 'queued' OR COALESCE(s.started_at, a.created_at) > :cutoff)
+    """
+
     def open_panel_asks(
         self,
         *,
@@ -1236,36 +1245,30 @@ class RadioStore:
         guest: str | None = None,
         host: str | None = None,
         limit: int = 50,
+        cutoff_ts: float | None = None,
     ) -> list[dict]:
-        clauses = ["state = ?"]
-        params: list = [AskState.OPEN.value]
+        query = "SELECT a.* " + self._OPEN_PANEL_SQL
+        params: dict[str, object] = {"cutoff": cutoff_ts, "limit": max(1, min(int(limit), 100))}
         if channel is not None:
-            clauses.append("channel = ?")
-            params.append(slug(channel, "channel"))
+            query += " AND a.channel = :channel"
+            params["channel"] = slug(channel, "channel")
         if guest is not None:
-            clauses.append("guest = ?")
-            params.append(guest)
+            query += " AND a.guest = :guest"
+            params["guest"] = guest
         if host is not None:
-            clauses.append("host = ?")
-            params.append(host)
-        params.append(max(1, min(int(limit), 100)))
-        rows = self.db.execute(
-            f"SELECT * FROM panel_asks WHERE {' AND '.join(clauses)} ORDER BY created_at ASC LIMIT ?",
-            params,
-        ).fetchall()
+            query += " AND a.host = :host"
+            params["host"] = host
+        rows = self.db.execute(query + " ORDER BY a.created_at ASC LIMIT :limit", params)
         return [dict(r) for r in rows]
 
+    def panel_reply_allowed(self, ask_id: str, cutoff_ts: float) -> bool:
+        return self.db.execute(
+            "SELECT 1 " + self._OPEN_PANEL_SQL + " AND a.id = :id",
+            {"cutoff": cutoff_ts, "id": ask_id},
+        ).fetchone() is not None
+
     def open_panel_guests(self, enabled_channels: set[str], cutoff_ts: float) -> set[str]:
-        """Mirror expire_stale_panel_asks even if another channel has not ticked yet."""
-        rows = self.db.execute(
-            """
-            SELECT a.channel, a.guest
-            FROM panel_asks AS a
-            LEFT JOIN segments AS s ON s.id = a.ask_segment_id AND s.channel = a.channel
-            WHERE a.state = ? AND (s.status = ? OR COALESCE(s.started_at, a.created_at) > ?)
-            """,
-            (AskState.OPEN.value, SegmentStatus.QUEUED.value, cutoff_ts),
-        )
+        rows = self.db.execute("SELECT a.channel, a.guest " + self._OPEN_PANEL_SQL, {"cutoff": cutoff_ts})
         return {row["guest"] for row in rows if row["channel"] in enabled_channels}
 
     def count_open_panel_asks(self, channel: str | None = None) -> int:
@@ -1357,6 +1360,12 @@ class RadioStore:
                 f"UPDATE panel_asks SET state = ?, decline_reason = ?, updated_at = ? "
                 f"WHERE id IN ({placeholders}) AND state = ?",
                 (AskState.EXPIRED.value, "timeout", ts, *ids, AskState.OPEN.value),
+            )
+            self.db.execute(
+                f"""UPDATE signals SET terminal_error = 'panel_expired'
+                    WHERE delivered_at IS NULL AND terminal_error IS NULL AND kind = ?
+                      AND json_extract(payload_json, '$.ask_id') IN ({placeholders})""",
+                (SignalKind.PANEL_ASK.value, *ids),
             )
         expired: list[dict] = []
         for r in rows:

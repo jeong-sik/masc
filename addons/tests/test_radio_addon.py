@@ -830,6 +830,55 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
         await self.air.tick()
         self.assertEqual(self.store.get_panel_ask(turn["panel_ask"]["ask_id"])["state"], AskState.EXPIRED)
 
+    async def test_panel_deadline_applies_before_the_next_tick(self):
+        turn = await self.ask_before_music()
+        aid = turn["panel_ask"]["ask_id"]
+        deadline = self.store.current_segment("main")["started_at"] + self.config.station.panel_ask_timeout_seconds
+        await self.finish_current()
+        self.now = deadline
+        calls = len(self.voice.calls)
+        for decision in ({"decision": "accept", "consent": True, "text": "Too late."}, {"decision": "decline"}):
+            reply = await self._call_keeper("guest-c", "radio_panel_reply", {"ask_id": aid, **decision})
+            self.assertTrue(reply["isError"], reply)
+        self.assertEqual(len(self.voice.calls), calls)
+        inbox = await self._call_keeper("guest-c", "radio_inbox", {})
+        self.assertEqual(inbox["structuredContent"]["questions"], [])
+        status = await self._call_keeper("host-a", "radio_status", {"channel": "main"})
+        self.assertEqual(status["structuredContent"]["channel"]["open_panel_asks"], [])
+        await self.air.tick()
+        self.assertEqual(self.store.get_panel_ask(aid)["state"], AskState.EXPIRED)
+        status = await self._call_keeper("host-a", "radio_status", {"channel": "main"})
+        recap = status["structuredContent"]["channel"]["panel_recap"]
+        self.assertEqual((recap["expired"], recap["answers_queued"], recap["declined"]), (1, 0, 0))
+
+    async def test_panel_deadline_is_rechecked_after_synthesis(self):
+        turn = await self.ask_before_music()
+        deadline = self.store.current_segment("main")["started_at"] + self.config.station.panel_ask_timeout_seconds
+        await self.finish_current()
+        self.now = deadline - 0.1
+        files = set(self.store.audio_dir.iterdir())
+        self.voice.on_before_finish = lambda: setattr(self, "now", deadline + 0.1)
+        reply = await self._call_keeper("guest-c", "radio_panel_reply", {
+            "ask_id": turn["panel_ask"]["ask_id"], "decision": "accept", "consent": True, "text": "Too late.",
+        })
+        self.assertTrue(reply["isError"], reply)
+        self.assertEqual(set(self.store.audio_dir.iterdir()), files)
+        self.assertFalse(any(s["is_panel"] for s in self.store.queued_segments("main")))
+
+    async def test_panel_timeout_retires_only_the_expired_guest_cue(self):
+        first = await self.ask_before_music()
+        self.now += 1
+        second = await self.ask_before_music(channel="cinema")
+        self.now += self.config.station.panel_ask_timeout_seconds - 1
+        await self.air.tick()
+        signals = self.store.due_signals(self.now, limit=50)
+        asks = [json.loads(s["payload_json"])["ask_id"] for s in signals if s["kind"] == SignalKind.PANEL_ASK]
+        self.assertEqual(asks, [second["panel_ask"]["ask_id"]])
+        reminders = [json.loads(s["payload_json"]) for s in signals if s["kind"] == SignalKind.BREAK_DUE]
+        self.assertEqual([r["panel_missed"]["ask_id"] for r in reminders if r.get("reason") == "panel_timeout"],
+                         [first["panel_ask"]["ask_id"]])
+        self.assertEqual(self.store.get_panel_ask(first["panel_ask"]["ask_id"])["state"], AskState.EXPIRED)
+
     async def test_expiry_of_started_cancelled_and_legacy_questions(self):
         def ask(segment=None):
             return self.store.create_panel_ask(

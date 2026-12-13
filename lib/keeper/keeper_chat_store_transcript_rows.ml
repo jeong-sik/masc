@@ -215,17 +215,31 @@ let trimmed_slice_bounds text ~start ~stop =
 
 type transcript_position = Line_number of int | Byte_offset of int
 
-let strict_decoded_message ~path ~redaction ~position decoded =
-  let location = match position with
+(* On valid input only the JSON reader needs a copy of the slice. The
+   single-line decoder owns syntax diagnostics and counts a dropped row
+   once, so give it the original line on malformed JSON. *)
+let decode_slice ~file_path text ~off ~len =
+  match Llm_provider.Compact_json.from_substring text ~off ~len with
+  | json -> parse_json_decoded ~file_path json
+  | exception Yojson.Json_error _ -> parse_line_decoded ~file_path (String.sub text off len)
+;;
+
+let unreadable ~path ~position cause =
+  let location =
+    match position with
     | Line_number line -> Printf.sprintf "%s:%d" path line
-    | Byte_offset offset -> Printf.sprintf "%s at byte %d" path offset in
+    | Byte_offset offset -> Printf.sprintf "%s at byte %d" path offset
+  in
+  { location; cause }
+;;
+
+let strict_decoded_message ~path ~redaction ~position decoded =
   match decoded with
-  | { strict_decode_error = Some cause; _ } ->
-    `Unreadable { location; cause }
+  | { strict_decode_error = Some cause; _ } -> `Unreadable (unreadable ~path ~position cause)
   | { message = Some message; strict_decode_error = None } ->
     `Message (redact_message redaction message)
   | { message = None; strict_decode_error = None } ->
-    `Unreadable { location; cause = Invalid_row_contract "unreadable chat row" }
+    `Unreadable (unreadable ~path ~position (Invalid_row_contract "unreadable chat row"))
 ;;
 
 let parse_transcript_json_strict ~path ~redaction ~position json =
@@ -257,8 +271,7 @@ let parse_transcript_rows ~path ~redaction rows =
       if left >= right
       then loop next_pos acc
       else (
-        let line = String.sub rows left (right - left) in
-        let decoded = parse_line_decoded ~file_path:path line in
+        let decoded = decode_slice ~file_path:path rows ~off:left ~len:(right - left) in
         match decoded.message with
         | None -> loop next_pos acc
         | Some message -> loop next_pos (redact_message redaction message :: acc)))
@@ -367,13 +380,12 @@ let parse_transcript_rows_result ~path ~redaction rows =
       if left >= right
       then loop next_pos (line_no + 1) acc
       else (
-        let line = String.sub rows left (right - left) in
         match
           strict_decoded_message
             ~path
             ~redaction
             ~position:(Line_number line_no)
-            (parse_line_decoded ~file_path:path line)
+            (decode_slice ~file_path:path rows ~off:left ~len:(right - left))
         with
         | `Message message -> loop next_pos (line_no + 1) (message :: acc)
         | `Unreadable error -> Error error))

@@ -30,7 +30,8 @@ let mediation ~config ~principal ~participation ~arguments ~handoff ~release_con
                 match target with
                 | Error message -> Error (refusal (Authority.Refused message))
                 | Ok handoff_target ->
-                    invoke (Some {Machine_controller_contract.observed_holder;release;handoff_target})) in
+                    invoke (Some (Lane_addon_call_context.Controller
+                      {Machine_controller_contract.observed_holder;release;handoff_target}))) in
       match admitted with
       | Ok result -> result
       | Error detail -> Error (refusal (Authority.Seats_unknown detail))
@@ -114,6 +115,16 @@ let call_with_participation ~principal ~config ~participation ~access ~reserved 
         match authorize with
         | None -> guarded None
         | Some authorize -> authorize ~release_controller ~snapshot ~invoke:guarded) in
+  let open Result.Syntax in
+  let* authorize = match authorize with
+    | Some _ -> Ok authorize
+    | None ->
+        let* admission =
+          Lane_webhook_ingress_store.recipient_admission ~config ~principal
+            ~input_schema:export.tool.input_schema ~arguments
+          |> Result.map_error (fun refusal -> Lane_addon_runtime.Host_refusal refusal) in
+        Ok (Option.map (fun verified ~release_controller:_ ~snapshot:_ ~invoke ->
+          invoke (Some verified)) admission) in
   let events = event_batch ~principal ~name in
   let on_result result = Option.iter (fun batch -> Machine_addon_events.record batch result) events in
   let on_complete () = Option.iter Machine_addon_events.ready events in

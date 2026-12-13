@@ -36,8 +36,13 @@ class Standby:
     def __init__(
         self, channel: str, store: RadioStore, config: LiveConfig, voice: VoiceSynthesizer,
         *, music_dir: Path | None, vault: MediaVault | None,
+        reserved_tracks: Callable[[str, float], set[str]],
+        recording_ids: Callable[[set[str]], set[str]],
     ):
         self.channel = channel
+        self._reserved_tracks = reserved_tracks
+        self._recording_ids = recording_ids
+        self._reserved: set[str] = set()
         self.store = store
         self.config = config
         self.voice = voice
@@ -90,8 +95,13 @@ class Standby:
                 if not task.cancelled() and task.exception():
                     LOG.warning("Discarding failed file check for %s", self.channel)
 
-    def _candidates(self, avoid: str | None):
-        repeat = None
+    def _candidates(self, avoid: str | None, now: float):
+        recent = self._recording_ids(self.store.recently_played_track_ids(self.channel, now=now))
+        if not avoid:
+            last = self.store.playlist(self.channel, limit=1)
+            avoid = last[0]["track_id"] if last else None
+        previous = self._recording_ids({avoid}) if avoid else set()
+        played, repeats = [], []
         for source in ROTATION[self.source_index:] + ROTATION[:self.source_index]:
             if source == TrackSource.LOCAL and not self.music_dir:
                 continue
@@ -103,14 +113,16 @@ class Standby:
             for track in sorted(rows, key=lambda t: (
                 t["id"] in self.recent_tracks, prefer_fallback and not t.get("fallback_video"),
             )):
-                if track["seconds"] <= 0:
+                if track["seconds"] <= 0 or track["id"] in self._reserved:
                     continue
-                if track["id"] == avoid:
-                    repeat = track
+                if track["id"] in previous:
+                    repeats.append(track)
+                elif track["id"] in recent:
+                    played.append(track)
                 else:
                     yield track
-        if repeat:
-            yield repeat
+        yield from played
+        yield from repeats
 
     def _file_ready(self, track: dict) -> bool:
         if track["source"] == TrackSource.LOCAL:
@@ -134,6 +146,11 @@ class Standby:
         return None
 
     def _plan_track(self, current: dict | None, now: float, remaining: float | None):
+        # A host may reserve a song after the file was prepared.
+        reserved = self._reserved_tracks(self.channel, now)
+        if reserved != self._reserved:
+            self._reserved = reserved
+            self._reset_track()
         if self.track_task and self.track_task.done():
             task, self.track_task = self.track_task, None
             if not task.cancelled() and not task.cancelling():
@@ -150,7 +167,7 @@ class Standby:
         self._planned_for = segment_id
         self.track = self.alternate = None
         files = []
-        for track in self._candidates(current.get("track_id") if current else None):
+        for track in self._candidates(current.get("track_id") if current else None, now):
             if remaining is not None and max(1.0, track["seconds"]) > remaining:
                 continue
             if track["source"] in (TrackSource.LOCAL, TrackSource.VAULT):

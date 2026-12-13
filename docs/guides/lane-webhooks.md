@@ -199,6 +199,26 @@ The receiving Keeper can pass `webhook_event_id` from its cable receipt to
 decoded payload. Append `/body` for the original signed bytes. Access follows
 the installation or personal owner and the concrete wired recipients.
 
+### Act on a delivery as its recipient
+
+A host-context tool may use an installation webhook as a work assignment.
+Declare `"x-io.github.jeong-sik/masc.webhook-recipient": true` on the root
+of its input schema and accept a string `webhook_event_id` in its properties.
+The Keeper supplies the ID from its Patchbay receipt. The host checks the
+retained recipient grant against that Keeper's current identity and passes the
+verified event ID on the **outer** `lane_call` envelope. A Keeper receiving
+work through a group uses the same mechanism as a direct recipient. A grant can precede
+wake publication. It can also come from a contributing input to a Join.
+It proves neither an exclusive assignment nor a completed Keeper turn.
+
+Require this outer field for assigned operations. Match it to the expected
+event in the package's own outbox and recheck the work revision at commit.
+The value inside `arguments` is only a request. A missing grant, a personal
+connection, a changed principal or a caller outside the receiving Keepers
+cannot establish an assignment. A worker on a host without this capability
+must reject the assigned operation when the outer field is absent. Tools
+without the annotation keep their existing calls.
+
 ## Check a retry
 
 Try this in a disposable local workspace with the `masc_v1` installation

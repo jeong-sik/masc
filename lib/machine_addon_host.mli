@@ -1,5 +1,6 @@
 (** Host-mediated machine calls. Published activity and credential policy belong here; emulator state
-    stays in the worker. Other exported tools pass through unchanged. *)
+    stays in the worker. Exports may opt in to verified Patchbay webhook recipient context.
+    Other exported tools pass through unchanged. *)
 val call :
   principal:Lane_addon_call_context.principal -> config:Workspace.config ->
   access:Lane_addon_sources.access -> reserved:string list ->

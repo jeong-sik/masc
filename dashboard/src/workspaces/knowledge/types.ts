@@ -10,6 +10,7 @@
  */
 
 import type { ReactNode } from 'react'
+import { memoryInstant } from './memory-time'
 import { decodeAttachmentRef, dedupeAttachments, type AttachmentRef } from '../../api/attachments'
 import { boardTypedMedia, normalizeBoardAttachments, type BoardTypedMedia } from '../../api/board'
 import type { TimeWindow } from '../../core/time-window'
@@ -943,6 +944,8 @@ export interface PublicReplacement {
 }
 
 export interface WorldDiffViewModel {
+  /** Server-verified active public claims at the end of this selection. */
+  readonly rangeEndTotal?: number | null
   readonly window: string | null
   readonly sourceKind?: 'world_memory_db'
   readonly observedRev?: number
@@ -1035,7 +1038,13 @@ export function decodeWorldDiff(raw: unknown): Result<WorldDiffViewModel, string
       ...(replacement && { replacement }),
     })
   }
+  const endTotal = asSafeInt(range.end_total)
+  const complete = observedRev !== null && observedRev >= 0
+    && asSafeInt(history?.missing_evidence) === 0 && undated === 0
+    && asSafeInt(counts.incomplete_batches) === 0 && asSafeInt(counts.aborted_batches) === 0
+    && revisions.length === revisionsRaw.length
   return ok({
+    rangeEndTotal: complete && endTotal !== null && endTotal >= 0 ? endTotal : null,
     window: asNonEmptyString(range.window),
     ...(raw.source === 'world_memory_db' && { sourceKind: 'world_memory_db' }),
     ...(observedRev !== null && observedRev >= 0 && { observedRev }),
@@ -1080,7 +1089,7 @@ export interface MemoryFlowSeries {
   readonly timestamps: number[]
   readonly added: number[]
   readonly retracted: number[]
-  readonly netTotal: number[]
+  readonly netTotal: number[] | null
 }
 
 /**
@@ -1089,19 +1098,19 @@ export interface MemoryFlowSeries {
  */
 export function buildMemoryFlowSeries(diff: WorldDiffViewModel): MemoryFlowSeries {
   if (diff.revisions.length === 0) {
-    return { timestamps: [], added: [], retracted: [], netTotal: [] }
+    return { timestamps: [], added: [], retracted: [], netTotal: null }
   }
   const parsed = diff.revisions
     .map((r) => ({
       ts: Math.floor((Date.parse(r.recordedAt) || 0) / 1000),
-      op: r.op.toLowerCase(),
+      op: r.op.trim().toLowerCase(),
       rev: r.rev,
     }))
-    .filter((p) => p.ts > 0)
+    .filter((p) => memoryInstant(p.ts) !== null)
     .sort((a, b) => a.ts - b.ts || a.rev - b.rev)
 
   if (parsed.length === 0) {
-    return { timestamps: [], added: [], retracted: [], netTotal: [] }
+    return { timestamps: [], added: [], retracted: [], netTotal: null }
   }
 
   // Group into 6-hour (>3d), 1-hour (>=2h), or 1-minute buckets
@@ -1126,23 +1135,40 @@ export function buildMemoryFlowSeries(diff: WorldDiffViewModel): MemoryFlowSerie
   const timestamps: number[] = []
   const added: number[] = []
   const retracted: number[] = []
-  const netDelta: number[] = []
-
-  let totalNetDelta = 0
   for (const k of keys) {
     const b = buckets.get(k)!
     timestamps.push(k)
     added.push(b.added)
     retracted.push(b.retracted === 0 ? 0 : -b.retracted)
-    totalNetDelta += b.added - b.retracted
-    netDelta.push(totalNetDelta)
   }
 
-  // Anchor final bucket to `counts.totalClaimsNow` so Net Total ends accurately at current total
-  const startBase = Math.max(0, diff.counts.totalClaimsNow - totalNetDelta)
-  const netTotal = netDelta.map((d) => Math.max(0, startBase + d))
-
-  return { timestamps, added, retracted, netTotal }
+  // Undo each tick, including those sharing a bucket. A net delta can
+  // hide an impossible intermediate balance. Keep the dated flows either way.
+  const balances = (): number[] | null => {
+    let stock = diff.rangeEndTotal
+    if (stock == null || !Number.isSafeInteger(stock) || stock < 0 || parsed.length !== diff.revisions.length) return null
+    const { rangeStartSec: start, rangeEndSec: end } = diff
+    if (start == null || end == null || start >= end) return null
+    const totals: number[] = []
+    let nextRev = Infinity
+    let nextBucket = Infinity
+    for (let i = parsed.length - 1; i >= 0; i--) {
+      const { rev, ts, op } = parsed[i]!
+      if (rev <= 0 || rev >= nextRev || (diff.observedRev !== undefined && rev > diff.observedRev)) return null
+      // World revision timestamps are serialized to whole seconds.
+      if (ts < Math.floor(start) || ts > end) return null
+      nextRev = rev
+      const bucket = Math.floor(ts / bucketSize)
+      if (bucket !== nextBucket) totals.push(stock)
+      nextBucket = bucket
+      if (op === 'added') stock--
+      else if (op === 'retracted') stock++
+      else if (!['updated', 'edge_added', 'index_upserted', 'digest_committed'].includes(op)) return null
+      if (stock < 0 || !Number.isSafeInteger(stock)) return null
+    }
+    return totals.reverse()
+  }
+  return { timestamps, added, retracted, netTotal: balances() }
 }
 
 export { buildMemoryRecoveryPayload } from '../../lib/memory-recovery'

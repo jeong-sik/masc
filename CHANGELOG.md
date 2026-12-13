@@ -31,6 +31,10 @@
 - Inspect Rocq results in Work and keep late replies from overriding a newer comparison (#59173).
 - Let operators send a named add-on signal to a Keeper at the next tool boundary using Patchbay steer (#59167).
 - Route time-sensitive mic returns and active panel conversations through optional Patchbay steer cables (#59168).
+- Lane tools can opt into a private host check that the calling Keeper has access to a retained installation webhook (#59087).
+- Radio hosts can submit prepared copy for Patchbay review, revise it with fresh consent and inspect each decision and playout result. Live improvisation stays available (#59088).
+- Radio remembers the listener’s player choice and follows the broadcast using station-approved versions or clearly identified station instrumentals when a service is unavailable (#59092).
+- The radio receiver starts with one tap or a two-tap player choice and offers a short, optional spoken guide. The Korean manual covers listening and script review (#59162).
 
 ### Changed
 
@@ -102,6 +106,9 @@
 - Separate the verified historical Keeper fact count from current inventory and withhold it when the journal cannot support it (#59190).
 - Check World claim balances against the public fact history and the latest allocated sequence (#59191).
 - Use only verified window totals for memory charts and keep a single event at its observed time (#59192).
+- Radio keeps a DJ’s introduction and song together in channel order, even with concurrent voice rendering, restarts and station fill (#59086).
+- Listeners who are already tuned in hear delayed introductions and adjacent replies from the first word. macOS speech fallback selects a voice for the station language (#59089).
+- Show historical World memory totals from the verified count at the end of the selected window. Keep dated additions and retractions visible when totals are unavailable (#59195).
 
 ### Performance
 

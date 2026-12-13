@@ -34,7 +34,7 @@ for p in (str(RADIO_PKG_DIR), str(ADDONS_DIR)):
     if p not in sys.path:
         sys.path.insert(0, p)
 
-from models import StationConfig, binding_id, directory, load_spotify_toml, read_private_file, slug, workspace_root
+from models import StationConfig, binding_id, directory, load_spotify_toml, plain, read_private_file, slug, workspace_root
 from patchbay_signal import signing_key
 from voice import DialogueModel
 
@@ -45,12 +45,14 @@ PACKAGE_FILES = (
     "hub.py",
     "human_bridge.py",
     "inputs.py",
+    "listening.py",
     "media_vault.py",
     "models.py",
     "patchbay_signal.py",
     "radio_mcp.py",
     "say_live.py",
     "search.py",
+    "script_desk.py",
     "spot_mix.py",
     "spotify_bridge.py",
     "stage.py",
@@ -65,6 +67,7 @@ PACKAGE_FILES = (
     "site/dial.css",
     "site/app.js",
     "site/player.js",
+    "site/listening.js",
     "site/mark.svg",
 )
 
@@ -417,8 +420,32 @@ def _toml_key(value: str) -> str:
     return _quote(value)
 
 
+def _cable_text(cable_id: str, source: str, target: str, wake: str) -> str:
+    return (
+        f'\n[[cables]]\nid = {_quote(cable_id)}\n'
+        f'from = {_quote(source)}\n'
+        f'to = {_quote(target)}\n'
+        f'wake = {_quote(wake)}\nwhen = "any"\nexclude_actor = false\n'
+    )
+
+
+def _add_return_cables(installed: str, generated: str) -> str:
+    """An explicit steer upgrade adds missing routes without replacing operator wiring."""
+    cables = tomllib.loads(installed).get("cables", [])
+    sources = {c["from"] for c in cables}
+    ids = {c["id"] for c in cables}
+    additions = []
+    for cable in tomllib.loads(generated).get("cables", []):
+        if cable["wake"] != "steer" or cable["from"] in sources:
+            continue
+        if cable["id"] in ids:
+            raise ValueError(f"Patch already uses {cable['id']} for a different output. Check its routing.")
+        additions.append(_cable_text(cable["id"], cable["from"], cable["to"], cable["wake"]))
+    return installed + "".join(additions)
+
+
 def _render_outputs_and_cables(
-    installation: str, station: StationConfig, *, steer: bool = False,
+    installation: str, station: StationConfig, review_to: tuple[str, ...] = (), *, steer: bool = False,
 ) -> tuple[str, str, str, list[str]]:
     hosts, panelists = station.all_participants()
     standby_hosts = station.all_standby_hosts()
@@ -426,7 +453,11 @@ def _render_outputs_and_cables(
     output_blocks: list[str] = []
     webhook_blocks: list[str] = []
     cable_blocks: list[str] = []
-    bindings: list[str] = ["cue", "requests", "human_requests", "external_requests"]
+    bindings: list[str] = ["cue", "requests", "human_requests", "external_requests", "script_review"]
+
+    def cable(cable_id: str, output: str, target: str, wake: str = "now"):
+        source = f"addon:{installation}/{installation}.out.{output}"
+        cable_blocks.append(_cable_text(cable_id, source, target, wake))
 
     def route(prefix: str, name: str, wake: str = "now") -> None:
         b = binding_id(prefix, name)
@@ -434,15 +465,15 @@ def _render_outputs_and_cables(
             return
         bindings.append(b)
         output_blocks.append(f'\n[world.outputs.{_toml_key(b)}]\nlanes = [{_quote(f"radio/{b}")}]\n')
-        cable_blocks.append(
-            f'\n[[cables]]\nid = {_quote(b)}\n'
-            f'from = {_quote(f"addon:{installation}/{installation}.out.{b}")}\n'
-            f'to = {_quote(f"keeper:{name}.in.inbox")}\n'
-            f'wake = {_quote(wake)}\nwhen = "any"\nexclude_actor = false\n'
-        )
+        cable(b, b, f"keeper:{name}.in.inbox", wake)
+
+    for index, target in enumerate(dict.fromkeys(review_to), 1):
+        cable(f"review-route-{index}", "script_review", plain(target))
 
     for name in [*hosts, *standby_hosts]:
         route("mic", name)
+    for name in [*hosts, *standby_hosts, *newsroom]:
+        route("script", name)
     for name in panelists:
         route("panel", name)
     for name in newsroom:
@@ -681,7 +712,7 @@ def install_radio(args) -> dict:
         station.channel(local_channel)
 
     extra_outputs, webhook_blocks, patch_toml, bindings = _render_outputs_and_cables(
-        installation, station, steer=getattr(args, "steer", False),
+        installation, station, tuple(getattr(args, "review_to", ())), steer=getattr(args, "steer", False),
     )
     manifest_source = (RADIO_PKG_DIR / "lane.toml").read_bytes()
     manifest_text = _render_manifest(
@@ -774,6 +805,16 @@ def install_radio(args) -> dict:
 
         with _publication_lock(config_dir, dry_run=args.dry_run):
             release = None if args.dry_run else _release_source(staging, manifest_source)
+            # Resolve the operator's current routing under the publication lock.
+            installed = _installed_text(patch_path)
+            preserve_patch = installed is not None and not getattr(args, "replace_patch", False)
+            if preserve_patch:
+                if getattr(args, "steer", False):
+                    patch_toml = _add_return_cables(installed, patch_toml)
+                    preserve_patch = patch_toml == installed
+                else:
+                    tomllib.loads(installed)
+                    patch_toml = installed
             publish_id, changed = _publish_pair(
                 decl_path, patch_path, declaration_toml, patch_toml,
                 dry_run=args.dry_run, publish=args.publish, prepare=prepare,
@@ -796,6 +837,7 @@ def install_radio(args) -> dict:
         "manifest_path": str(manifest_path),
         "declaration_path": str(decl_path),
         "patch_path": str(patch_path),
+        "patch_preserved": preserve_patch,
         "channels": [ch.id for ch in station.channels],
         "webhooks": bindings,
         "declaration_toml": declaration_toml,
@@ -837,6 +879,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--no-youtube", action="store_true", help="Disable live YouTube search")
     parser.add_argument("--steer", action="store_true",
                         help="Route live mic handovers and panel calls to active turns (needs Patchbay steer)")
+    parser.add_argument("--review-to", action="append", default=[], metavar="PATCHBAY_INPUT",
+                        help="Initial script_review destination, e.g. group:editors.in.dispatch_one (repeatable)")
+    parser.add_argument("--replace-patch", action="store_true",
+                        help="Explicitly replace edited station wiring with a new generated patch")
     parser.add_argument("--print-preset", action="store_true", help="Print the shipped broadcast-station Patchbay preset TOML and exit")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--publish", metavar="ID", help="Publish the exact replacement previewed with --dry-run")

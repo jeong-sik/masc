@@ -7,7 +7,7 @@ Fallback chain:
 4. macOS `say` via stdin (`-f -`, never argv) + `ffmpeg` to MP3
 
 When FFmpeg is available, rendered speech is mastered with brief lead-in and
-tail silence padding so browser Web Audio transitions never clip spoken ments.
+tail silence padding for handoffs between songs and speech.
 """
 
 from __future__ import annotations
@@ -24,7 +24,6 @@ from pathlib import Path
 import re
 import secrets
 import shutil
-import stat
 import subprocess
 import tempfile
 import threading
@@ -177,6 +176,23 @@ async def _turbo_dialogue(api_key: str, voice_id: str, words: str) -> bytes:
     except aiohttp.ClientError as exc:
         raise OSError("Dialogue connection failed") from exc
     raise ValueError("Incomplete dialogue audio")
+
+
+def _say_voice(listing: str, language: str) -> str | None:
+    """Match the installed locale, retaining spaces and localized qualifiers in voice names."""
+    locale = language.lower().replace("-", "_")
+    primary = locale.split("_", 1)[0]
+    alternative = None
+    for line in listing.splitlines():
+        parts = line.partition("#")[0].rsplit(None, 1)
+        if len(parts) != 2:
+            continue
+        name, code = parts[0].strip(), parts[1].lower()
+        if code == locale:
+            return name
+        if alternative is None and code.split("_", 1)[0] == primary:
+            alternative = name
+    return alternative
 
 
 def _probe_mp3_duration(ffprobe: str | None, path: Path, *, dialogue: bool = False) -> float:
@@ -522,8 +538,9 @@ class VoiceSynthesizer:
         }
         if not flash:
             body["voice_settings"] = voice_settings
-        if language and len(language) == 2 and language.isalpha():
-            body["language_code"] = language.lower()
+        primary = language.replace("_", "-").split("-", 1)[0].lower()
+        if len(primary) == 2 and primary.isascii() and primary.isalpha():
+            body["language_code"] = primary
         req = urllib.request.Request(
             url,
             data=json.dumps(body, ensure_ascii=False).encode("utf-8"),
@@ -695,6 +712,7 @@ class VoiceSynthesizer:
         dest: Path,
         *,
         timing: SpeechTiming = SpeechTiming.NORMAL,
+        language: str | None = None,
         spot_kind: str | None = None,
         spot_mood: str | None = None,
     ) -> bool:
@@ -704,9 +722,20 @@ class VoiceSynthesizer:
         with tempfile.TemporaryDirectory(prefix="radio-say-", dir=self.audio_dir) as tmpdir:
             aiff_path = (Path(tmpdir) / "out.aiff").resolve()
             try:
+                voice_args = []
+                if language:
+                    listed = subprocess.run(
+                        [say_bin, "-v", "?"], text=True, encoding="utf-8", errors="replace",
+                        capture_output=True, timeout=10, check=True,
+                    )
+                    name = _say_voice(listed.stdout, language)
+                    if not name:
+                        LOG.warning("No macOS voice installed for station language %s", language)
+                        return False
+                    voice_args = ["-v", name]
                 # Security: ALWAYS feed words via stdin (`-f -`), never as positional argv.
                 proc = subprocess.run(
-                    [say_bin, "-o", str(aiff_path), "-f", "-"],
+                    [say_bin, *voice_args, "-o", str(aiff_path), "-f", "-"],
                     input=words, text=True, capture_output=True, timeout=30, check=False,
                 )
                 if proc.returncode != 0 or not aiff_path.is_file():
@@ -761,7 +790,7 @@ class VoiceSynthesizer:
         if spot_kind:
             resolved_kind = infer_spot_kind(None, spot_kind)
             resolved_mood = normalize_spot_mood(spot_mood, resolved_kind)
-            filename = f"{identity('radio-spot-v1', speaker, key, words, resolved_kind, resolved_mood)}.mp3"
+            filename = f"{identity('radio-spot-v2', speaker, key, language, words, resolved_kind, resolved_mood)}.mp3"
         elif self.dialogue_model is not None:
             resolved_kind = None
             resolved_mood = None
@@ -770,7 +799,7 @@ class VoiceSynthesizer:
             timing = SpeechTiming.NORMAL
             resolved_kind = None
             resolved_mood = None
-            filename = f"{identity('radio-voice-v2', speaker, key, words)}.mp3"
+            filename = f"{identity('radio-voice-v3', speaker, key, language, words)}.mp3"
         dest = self.audio_dir / filename
         if not dest.is_symlink() and dest.is_file():
             try:
@@ -790,7 +819,7 @@ class VoiceSynthesizer:
                 speaker, words, dest, language, **options,
             ),
             lambda: self._synth_macos_say_sync(
-                words, dest, **options,
+                words, dest, language=language, **options,
             ),
         ):
             if backend():

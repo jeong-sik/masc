@@ -54,6 +54,10 @@ def signing_key(workspace: Path, installation: str, binding: str, *, create: boo
         os.close(directory)
 
 
+def event_id(installation: str, binding: str, delivery_id: str) -> str:
+    return "webhook:" + stable_id("lane-webhook-event-v1", installation, binding, delivery_id)
+
+
 async def deliver(
     workspace: Path,
     port: int,
@@ -61,9 +65,13 @@ async def deliver(
     binding: str,
     delivery_id: str,
     kind: str,
+    *, script_ref: dict | None = None,
 ) -> tuple[str | None, bool]:
     """Send a signed Patchbay webhook. Returns (receipt_or_none, terminal_failure)."""
-    body = json.dumps({"delivery_id": delivery_id, "payload": {"kind": kind}}, separators=(",", ":"))
+    payload = {"kind": kind}
+    if script_ref is not None:
+        payload.update({key: script_ref[key] for key in ("script_id", "revision", "channel")})
+    body = json.dumps({"delivery_id": delivery_id, "payload": payload}, separators=(",", ":"))
     try:
         key = signing_key(workspace, installation, binding)
     except ValueError:
@@ -101,7 +109,7 @@ async def deliver(
         receipt = json.loads(payload)
     except (json.JSONDecodeError, UnicodeDecodeError):
         return None, False
-    expected = "webhook:" + stable_id("lane-webhook-event-v1", installation, binding, delivery_id)
+    expected = event_id(installation, binding, delivery_id)
     if (isinstance(receipt, dict) and receipt.get("state") in ("retained", "already_retained")
             and receipt.get("event_id") == expected):
         return expected, False

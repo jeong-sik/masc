@@ -5,6 +5,7 @@ const fs = require("node:fs");
 const vm = require("node:vm");
 const { webcrypto } = require("node:crypto");
 
+const listening = new vm.Script(fs.readFileSync(require.resolve("../radio/site/listening.js"), "utf8"));
 const player = new vm.Script(fs.readFileSync(require.resolve("../radio/site/player.js"), "utf8"));
 const flush = () => new Promise(resolve => setImmediate(resolve));
 
@@ -42,8 +43,8 @@ function receiver(overrides = {}, options = {}) {
   const elements = {
     "vu-meter": { getContext: () => led, width: 240, height: 20 },
     "vu-db": {}, "vu-mode": {},
-    "direct-audio": audio, "vault-video": video, "embed-stage": embed,
-    "spotify-stage": mount(), "spotify-player": mount(), "yt-player": mount(),
+    hear: mount(), "direct-audio": audio, "vault-video": video, "embed-stage": embed,
+    "spotify-sync-btn": mount(), "spotify-stage": mount(), "spotify-player": mount(), "yt-player": mount(),
   };
   const decodes = [];
   const starts = [];
@@ -67,7 +68,7 @@ function receiver(overrides = {}, options = {}) {
         const rates = [];
         return {
           playbackRate: { setValueAtTime(rate, at) { rates.push([rate, at]); } },
-          start(at, offset) { starts.push({ offset, rates }); },
+          start(at, offset) { starts.push({ offset, rates, source: this }); },
           stop() {}, connect() {}, disconnect() {},
         };
       }
@@ -75,6 +76,7 @@ function receiver(overrides = {}, options = {}) {
   };
   Object.assign(browser, overrides);
   browser.window = browser;
+  listening.runInNewContext(browser);
   player.runInNewContext(browser);
   const radio = browser.RadioPlayer;
   if (options.tune !== false) radio.toggleTune();
@@ -83,7 +85,7 @@ function receiver(overrides = {}, options = {}) {
     frame();
     return { value: elements["vu-db"].textContent, mode: elements["vu-mode"].textContent, lit };
   }
-  return { radio, audio, video, embed, decodes, starts, readMeter, spotifyFrame: elements["spotify-player"],
+  return { radio, elements, listening: browser.RadioListening, audio, video, embed, decodes, starts, readMeter, spotifyFrame: elements["spotify-player"],
     signal() { frame(); return elements["vu-mode"].textContent; }, advance(seconds) { now += seconds; } };
 }
 
@@ -112,6 +114,104 @@ test("a visual-only stage retires a pending voice decode but keeps the video", a
   assert.deepEqual(starts, []);
   assert.deepEqual(video.plays, [5]);
   assert.equal(video.muted, false);
+});
+
+test("restoring sound retries only the blocked stage video at the current live position", async () => {
+  for (const action of ["mute", "volume", "hear"]) {
+    const { radio, video, elements, advance } = receiver();
+    const state = { state: "live", playing: null, stage: stage(5) };
+    video.paused = true;
+    video.play = async () => { throw Object.assign(new Error(), { name: "NotAllowedError" }); };
+    radio.sync(state);
+    await flush();
+    assert.equal(elements.hear.hidden, false);
+    if (action === "mute") radio.toggleMute();
+    if (action === "volume") radio.setVolume(0);
+    advance(3);
+    radio.sync(state, 3);
+    assert.equal(elements.hear.hidden, action !== "hear");
+    video.play = media().play;
+    if (action === "mute") radio.toggleMute();
+    if (action === "volume") radio.setVolume(55);
+    if (action === "hear") radio.unmuteNow();
+    await flush();
+    radio.sync(state, 3);
+    assert.deepEqual(video.plays, [8]);
+    assert.equal(elements.hear.hidden, true);
+    radio.stop();
+  }
+});
+
+test("a late stage pause can request Hear and retry once at the current live time", async () => {
+  for (const [action, event] of [["hear", "paused"], ["mute", "ended"], ["volume", "paused"]]) {
+    const { radio, video, elements, advance } = receiver();
+    const at = elapsed => ({ state: "live", playing: null, stage: stage(elapsed) });
+    video.readyState = 4;
+    radio.sync(at(3));
+    await flush();
+    if (action === "mute") radio.toggleMute();
+    if (action === "volume") radio.setVolume(0);
+    radio.onVisible();
+    // The tab can suspend the video after visibilitychange, before /on-air.
+    video[event] = true;
+    video.play = async () => { throw new Error("blocked"); };
+    radio.sync(at(28));
+    await flush();
+    assert.equal(elements.hear.hidden, action !== "hear", action);
+    advance(3);
+    video[event] = false;
+    video.play = media().play;
+    if (action === "hear") radio.unmuteNow();
+    if (action === "mute") radio.toggleMute();
+    if (action === "volume") radio.setVolume(55);
+    await flush();
+    radio.sync(at(31));
+    assert.deepEqual(video.plays, [3, 31], action);
+    assert.equal(elements.hear.hidden, true);
+    radio.stop();
+  }
+});
+
+test("a late rejection from an earlier load of the same video cannot request a tap", async () => {
+  const { radio, video, elements } = receiver();
+  const state = { state: "live", playing: null, stage: stage(5) };
+  let reject;
+  video.play = () => new Promise((_, fail) => { reject = fail; });
+  radio.sync(state);
+  video.play = media().play;
+  radio.sync(state, 2, { force: true });
+  reject(new Error("interrupted"));
+  await flush();
+  assert.equal(elements.hear.hidden, true);
+  radio.toggleMute();
+  radio.toggleMute();
+  assert.deepEqual(video.plays, [7]);
+  radio.stop();
+});
+
+test("a blocked video yields to speech and its prompt follows the current stage", async () => {
+  const { radio, video, elements, decodes, starts } = receiver();
+  const cue = { state: "live", playing: null, stage: stage(5) };
+  video.play = async () => { throw new Error("blocked"); };
+  radio.sync(cue);
+  await flush();
+  assert.equal(elements.hear.hidden, false);
+  radio.sync({ ...cue, playing: voice(16, 0) });
+  await flush();
+  decodes.shift()(speech(16));
+  await flush();
+  assert.equal(elements.hear.hidden, true);
+  video.play = media().play;
+  radio.toggleMute();
+  radio.toggleMute();
+  assert.deepEqual(video.plays, []);
+  assert.equal(starts.length, 1);
+  radio.sync(cue, 16);
+  assert.equal(elements.hear.hidden, false);
+  radio.sync({ ...cue, stage: { ...stage(1), id: "replacement" } });
+  assert.equal(elements.hear.hidden, true);
+  assert.deepEqual(video.plays, [1]);
+  radio.stop();
 });
 
 test("the last fraction of a local track and stage video never replays the beginning", () => {
@@ -191,6 +291,273 @@ test("a short panel reply survives a delayed decode only on a recoverable live h
       assert.deepEqual(starts[0].rates, [], "no speed change needed");
     } else assert.equal(starts[0].offset, 0.55, scenario);
   }
+});
+
+const station = (now, part, finished = null, ch = "main") => ({
+  state: part ? "live" : "waiting", channel: { id: ch }, now,
+  playing: part ? { ...part, started_at: now - part.elapsed } : null,
+  finished_voice_ids: Array.isArray(finished) ? finished : (finished ? [finished] : []),
+});
+
+test("tuned listeners hear a quiet first word and finish a short intro before joining the song", async () => {
+  const { radio, decodes, starts, audio, advance } = receiver();
+  radio.sync(station(10, song(5)));
+  const intro = station(13, voice(5, 2));
+  radio.sync(intro);
+  await flush();
+  advance(0.6);
+  const soft = speech(5);
+  const right = new Float32Array(5000);
+  right[213] = 0.0002;
+  decodes.shift()({ ...soft, numberOfChannels: 2, getChannelData: n => n ? right : soft.getChannelData() });
+  await flush();
+  assert.equal(starts.length, 1);
+  assert.ok(starts[0].offset < 0.213);
+  assert.deepEqual(starts[0].rates, []);
+  radio.sync(intro, 0.6, { force: true });
+  await flush();
+  assert.equal(decodes.length, 0);
+  const next = station(16.2, { ...song(0.2), id: "next", remaining: 60 }, "intro");
+  assert.equal(radio.sync(next), "deferred");
+  assert.deepEqual(audio.plays, [5]);
+  advance(0.8);
+  radio.sync(station(17, { ...song(1), id: "next", remaining: 59 }, "intro"));
+  advance(1.1);
+  starts[0].source.onended();
+  assert.deepEqual(audio.plays, [5, 2.1]);
+});
+
+test("a voice already being decoded hands off to another voice, and then to idle", async () => {
+  const { radio, decodes, starts, advance } = receiver();
+  radio.sync(station(9, null));
+  radio.sync(station(12, voice(4, 2)));
+  await flush();
+  advance(2.1);
+  const next = station(14.1, { ...voice(6, 0.1), id: "reply" }, "intro");
+  assert.equal(radio.sync(next), "deferred");
+  decodes.shift()(speech(4));
+  await flush();
+  assert.ok(starts[0].offset < 1);
+  advance(3);
+  starts[0].source.onended();
+  await flush();
+  decodes.shift()(speech(6));
+  await flush();
+  assert.ok(starts[1].offset < 1);
+  assert.equal(radio.sync(station(20, null, "reply")), "deferred");
+  starts[1].source.onended();
+  assert.equal(radio.isTuned(), true);
+});
+
+test("an interrupted voice cannot resurrect a skipped song or bleed into a different station", async () => {
+  for (const interrupt of ["skip", "withdraw", "station", "stop"]) {
+    const { radio, decodes, starts, audio } = receiver();
+    radio.sync(station(9, null));
+    radio.sync(station(12, voice(5, 2)));
+    await flush();
+    decodes.shift()(speech(5));
+    await flush();
+    const ended = starts[0].source.onended;
+    if (interrupt !== "skip") assert.equal(radio.sync(station(15, song(0), "intro")), "deferred");
+    if (interrupt === "stop") radio.toggleTune();
+    else if (interrupt === "withdraw") radio.sync(station(15, null, null));
+    else radio.sync(station(15, { ...song(4), id: "other" },
+                            interrupt === "station" ? "intro" : null, interrupt === "station" ? "fm" : "main"));
+    ended();
+    assert.deepEqual(audio.plays, ["stop", "withdraw"].includes(interrupt) ? [] : [4]);
+  }
+});
+
+test("a fresh tune follows live playout, even with an earlier snapshot on screen", async () => {
+  const { radio, decodes, starts } = receiver();
+  radio.toggleTune();
+  radio.sync(station(8, song(1)));
+  radio.toggleTune();
+  radio.sync(station(18, voice(12, 8)));
+  await flush();
+  decodes.shift()(speech(12));
+  await flush();
+  assert.equal(starts[0].offset, 8);
+});
+
+test("decode before the transition poll waits for proof, skip and stop never replay it", async () => {
+  for (const action of ["natural", "skip", "stop", "switch"]) {
+    const { radio, decodes, starts, advance } = receiver();
+    let refreshes = 0;
+    radio.setOnTrackEnded(() => { refreshes++; });
+    radio.sync({ ...station(9, null), state: "off_schedule" });
+    radio.sync(station(12, voice(4, 2)));
+    await flush();
+    advance(2.05);
+    decodes.shift()(speech(4));
+    await flush();
+    assert.equal(refreshes, 1);
+    assert.equal(starts.length, 0);
+    if (action === "stop") radio.stop();
+    else radio.sync(station(14.1, song(0.1), action === "skip" ? null : "intro",
+                            action === "switch" ? "elsewhere" : "main"));
+    await flush();
+    assert.equal(starts.length, action === "natural" ? 1 : 0);
+    if (action === "natural") {
+      assert.ok(starts[0].offset < 1);
+      starts[0].source.onended();
+    }
+  }
+});
+
+test("buffer a short panel reply only while active and require the matching natural end", async () => {
+  for (const outcome of ["finished", "withdrawn", "previous-withdrawn"]) {
+    const urls = [];
+    const { radio, decodes, starts, audio, advance } = receiver({
+      fetch: async url => {
+        urls.push(url);
+        return { ok: true, arrayBuffer: async () => new ArrayBuffer(8) };
+      },
+    });
+    radio.sync(station(10, null));
+    radio.sync(station(14, voice(5, 4)));
+    await flush();
+    decodes.shift()(speech(5));
+    await flush();
+    advance(1);
+    const reply = station(15, { ...voice(2, 0), id: "reply", remaining: 2,
+                              is_panel: true, audio_url: "/voice/voice_reply002.mp3" }, "intro");
+    assert.equal(radio.sync(reply), "deferred");
+    assert.equal(radio.sync(reply), "deferred");
+    assert.deepEqual(urls, ["/voice/voice_sample01.mp3", "/voice/voice_reply002.mp3"]);
+    advance(2);
+    const proof = outcome === "finished" ? ["reply", "intro"] : outcome === "previous-withdrawn" ? ["reply"] : [];
+    const next = station(17, { ...song(0), remaining: 30 }, proof);
+    radio.sync(next);
+    if (outcome === "finished") {
+      starts[0].source.onended();
+      await flush();
+      decodes.shift()(speech(2));
+      await flush();
+      assert.ok(starts[1].offset < 1);
+      advance(0.4);
+      starts[1].source.onended();
+      assert.deepEqual(audio.plays, [0.4]);
+    } else {
+      assert.deepEqual(audio.plays, [0]);
+      assert.equal(starts.length, 1);
+      assert.equal(decodes.length, 0);
+    }
+    assert.equal(urls.length, 2);
+  }
+});
+
+test("a failed attempt preserves the opening and a resumed decoder renews the tail timer", async () => {
+  let requests = 0;
+  const timers = new Map();
+  const { radio, decodes, starts, advance } = receiver({
+    fetch: async () => ({ ok: ++requests > 1, arrayBuffer: async () => new ArrayBuffer(1) }),
+    setTimeout(fn, ms) { timers.set(fn, ms); return fn; },
+    clearTimeout(fn) { timers.delete(fn); },
+  });
+  radio.sync(station(9, null));
+  radio.sync(station(10, voice(5, 0)));
+  await flush();
+  advance(4);
+  const [retry] = timers.keys();
+  retry();
+  await flush();
+  assert.equal(requests, 2);
+  radio.sync(station(14, voice(5, 4)));
+  await flush();
+  advance(1);
+  radio.sync(station(15, { ...song(0), remaining: 30 }, "intro"));
+  const before = Array.from(timers.keys());
+  advance(10);
+  decodes.shift()(speech(5));
+  await flush();
+  assert.ok(starts[0].offset < 1);
+  assert.equal(before.length, 1);
+  assert.ok(!timers.has(before[0]));
+  assert.equal(timers.size, 1);
+  starts[0].source.onended();
+  assert.equal(timers.size, 0);
+});
+
+test("an automatic resync in trailing silence leaves completed speech alone", async () => {
+  const { radio, starts, decodes, advance } = receiver();
+  radio.sync(station(9, null));
+  radio.sync(station(10, voice(5, 0)));
+  await flush();
+  decodes.shift()(speech(5));
+  await flush();
+  advance(4.3);
+  starts[0].source.onended();
+  radio.unmuteNow();
+  radio.sync(station(14.3, voice(5, 4.3)), 0, { force: true });
+  await flush();
+  assert.equal(decodes.length, 0);
+  assert.equal(starts.length, 1);
+});
+
+test("an active voice can recover before the next event, but expiry and stopping retire the retry", async () => {
+  for (const outcome of ["retry", "stop", "expire", "failed"]) {
+    const timers = new Set();
+    let attempts = 0;
+    const { radio, starts, decodes, advance } = receiver({
+      fetch: async () => ({ ok: ++attempts > 1 && outcome !== "failed", arrayBuffer: async () => new ArrayBuffer(1) }),
+      setTimeout(fn) { timers.add(fn); return fn; },
+      clearTimeout(fn) { timers.delete(fn); },
+    });
+    radio.sync(station(9, null));
+    radio.sync(station(10, voice(5, 0)));
+    await flush();
+    assert.equal(timers.size, 1);
+    if (outcome === "stop") radio.toggleTune();
+    advance(outcome === "expire" ? 5.1 : 0.3);
+    for (const fn of [...timers]) { timers.delete(fn); fn(); }
+    await flush();
+    assert.equal(attempts, ["retry", "failed"].includes(outcome) ? 2 : 1);
+    assert.equal(timers.size, 0);
+    if (outcome === "retry") {
+      decodes.shift()(speech(5));
+      await flush();
+      assert.ok(starts[0].offset < 1);
+    } else {
+      assert.equal(decodes.length, 0);
+    }
+  }
+});
+
+test("a short adjacent reply retries its own fetch even when the previous voice is past its slot", async () => {
+  const timers = new Map();
+  let requests = 0;
+  const { radio, advance, starts, decodes } = receiver({
+    fetch: async () => ({ ok: ++requests !== 2, arrayBuffer: async () => new ArrayBuffer(1) }),
+    setTimeout(fn, ms) { timers.set(fn, ms); return fn; },
+    clearTimeout(fn) { timers.delete(fn); },
+  });
+  radio.sync(station(10, null));
+  const intro = station(14, voice(5, 4));
+  radio.sync(intro);
+  await flush();
+  decodes.shift()(speech(5));
+  await flush();
+  advance(1);
+  const reply = station(15, { ...voice(2, 0), id: "reply", remaining: 2,
+                            audio_url: "/voice/voice_reply002.mp3" }, "intro");
+  radio.sync(reply);
+  await flush();
+  advance(0.3);
+  const retry = [...timers].sort((a, b) => a[1] - b[1])[0][0];
+  retry();
+  await flush();
+  assert.equal(requests, 3);
+  radio.sync(intro, 1.3, { force: true });
+  advance(1.7);
+  radio.sync(station(17, { ...song(0), remaining: 30 }, ["reply", "intro"]));
+  starts[0].source.onended();
+  await flush();
+  decodes.shift()(speech(2));
+  await flush();
+  assert.equal(starts.length, 2);
+  starts[1].source.onended();
+  assert.equal(timers.size, 0);
 });
 
 const track = (id, details) => ({
@@ -1154,6 +1521,18 @@ test("an existing Apple grant takes over from the same video at live time withou
   radio.stop();
 });
 
+test("a pending Apple grant cannot replace the listener's explicit video choice", async () => {
+  const { radio, grant, events, listening } = await appleWithVideo();
+  listening.select("youtube");
+  grant(true);
+  await flush();
+  radio.sync(track("intro", { apple_song: "111", fallback_video: "a".repeat(11) }));
+  await flush();
+  assert.equal(events.includes("111"), false);
+  assert.equal(events.at(-1), "a".repeat(11));
+  radio.stop();
+});
+
 test("only explicit Apple Connect can authorize and replace the current fallback", async () => {
   const { radio, grant, events } = await appleWithVideo();
   grant(false);
@@ -1278,6 +1657,7 @@ test("an Apple playback timeout restores video and never stops a newer Apple son
     advance(8);
     timeout();
     await flush();
+    await flush(); // The fallback creates a fresh YouTube controller after the Apple handoff.
     assert.equal(current, null);
     assert.equal(events.at(-1), "a".repeat(11));
     if (newer) {
@@ -1578,7 +1958,11 @@ test("a late YouTube unlock cannot undo Mute or play an expired selection", asyn
     YT: {
       PlayerState: { PLAYING: 1, PAUSED: 2, ENDED: 0 },
       Player: class {
-        constructor(el, opts) { events = opts.events; }
+        constructor(el, opts) {
+          events = opts.events;
+          // Each new iframe signals readiness, including a return after a pause.
+          queueMicrotask(events.onReady);
+        }
         loadVideoById({ startSeconds }) { calls.push(startSeconds); }
         stopVideo() {}
         unMute() { calls.push("unmute"); }
@@ -1589,8 +1973,6 @@ test("a late YouTube unlock cannot undo Mute or play an expired selection", asyn
   });
   const video = track("yt", { video: "b".repeat(11) });
   r.radio.sync(video);
-  await flush();
-  events.onReady();
   await flush();
   events.onStateChange({ data: 1 });
   events.onStateChange({ data: 2 });
@@ -1860,7 +2242,11 @@ test("late YouTube playback and end events stay with the previous video", async 
     YT: {
       PlayerState: { PLAYING: 1, PAUSED: 2, ENDED: 0 },
       Player: class {
-        constructor(el, opts) { events = opts.events; }
+        constructor(el, opts) {
+          events = opts.events;
+          // Each new iframe signals readiness, including a return after a pause.
+          queueMicrotask(events.onReady);
+        }
         loadVideoById({ startSeconds }) { loads.push(startSeconds); }
         stopVideo() {} unMute() {} playVideo() {}
       },
@@ -1871,8 +2257,6 @@ test("late YouTube playback and end events stay with the previous video", async 
   const clip = id => track(id, { video: id.repeat(11) });
   const event = (id, data) => ({ target: { getVideoData: () => ({ video_id: id.repeat(11) }) }, data });
   r.radio.sync(clip("A"));
-  await flush();
-  events.onReady();
   await flush();
   const latest = clip("B");
   r.radio.sync(latest);
@@ -2301,4 +2685,711 @@ test("Apple Connect completing during a return poll follows the next fresh respo
     assert.deepEqual(calls, ["stop", "mute"].includes(action) ? [] : [id, "play", 32], action);
     r.radio.stop();
   }
+});
+
+test("a restored guest joins the live word when the station actually supplies a clock", async () => {
+  const { radio, starts, decodes } = receiver();
+  radio.sync(station(10, song(1)));
+  radio.onVisible();
+  radio.sync(station(46, { ...voice(40, 15), is_panel: true }));
+  await flush();
+  decodes.shift()(speech(40));
+  await flush();
+  assert.deepEqual(starts.map(s => s.offset), [15]);
+  radio.stop();
+});
+
+test("a completed guest cannot send stale voice handoff data before the return poll", async () => {
+  const { radio, decodes, starts, audio, advance } = receiver();
+  const shown = [];
+  radio.setOnHandoff(data => shown.push(data.playing.id));
+  radio.sync(station(10, null));
+  radio.sync(station(14, { ...voice(5, 4), is_panel: true }));
+  await flush();
+  decodes.shift()(speech(5));
+  await flush();
+  advance(1);
+  assert.equal(radio.sync(station(15, { ...song(0), remaining: 100 }, "intro")), "deferred");
+  radio.onVisible();
+  starts[0].source.onended();
+  await flush();
+  assert.deepEqual(shown, []);
+  assert.deepEqual(audio.plays, []);
+  radio.sync(station(21, { ...song(6), remaining: 94 }, "intro"));
+  assert.deepEqual(audio.plays, [6]);
+  radio.stop();
+});
+
+test("a restore poll following a voice decode has no phantom voice to drain", async () => {
+  const { radio, decodes, advance, audio, starts } = receiver();
+  radio.sync(station(10, null));
+  radio.sync(station(14, voice(5, 4)));
+  await flush();
+  radio.onVisible();
+  decodes.shift()(speech(5));
+  await flush();
+  assert.equal(starts.length, 0);
+  advance(2);
+  const result = radio.sync(station(16, { ...song(1), remaining: 60 }, "intro"));
+  radio.stop();
+  assert.notEqual(result, "deferred");
+  assert.deepEqual(audio.plays, [1]);
+});
+
+test("a guest already on air when the listener returns from an idle station starts at live time", async () => {
+  const { radio, starts, decodes } = receiver();
+  radio.sync(station(10, null));
+  radio.onVisible();
+  radio.sync(station(46, { ...voice(40, 15), is_panel: true }));
+  await flush();
+  decodes.shift()(speech(40));
+  await flush();
+  assert.deepEqual(starts.map(s => s.offset), [15]);
+  radio.stop();
+});
+
+test("a deferred natural end takes the new poll if the listener returns while speech is playing", async () => {
+  const { radio, decodes, starts, audio, advance } = receiver();
+  const shown = [];
+  radio.setOnHandoff(data => shown.push(data.playing.id));
+  radio.sync(station(10, null));
+  radio.sync(station(14, { ...voice(5, 4), is_panel: true }));
+  await flush();
+  decodes.shift()(speech(5));
+  await flush();
+  advance(1);
+  assert.equal(radio.sync(station(15, { ...song(0), remaining: 100 }, "intro")), "deferred");
+  radio.onVisible();
+  const latest = { ...song(3), id: "next", remaining: 97 };
+  assert.equal(radio.sync(station(18, latest, "intro")), "deferred");
+  starts[0].source.onended();
+  await flush();
+  assert.deepEqual(shown, ["next"]);
+  assert.deepEqual(audio.plays, [3]);
+  radio.stop();
+});
+
+const original = {
+  title: "바람의 결", audio_url: "/interval/" + "a".repeat(64) + ".mp3", seconds: 180,
+};
+const withOriginal = snap => ({
+  ...snap, playing: { ...snap.playing, station_music: original, remaining: 118 },
+});
+
+test("a late video match follows the selected player and a failed match stays retired", async () => {
+  let events;
+  const loads = [];
+  const { audio, radio, listening, embed, advance } = receiver({
+    location: { origin: "http://localhost" },
+    YT: {
+      Player: class {
+        constructor(el, options) { events = options.events; }
+        loadVideoById({ videoId }) { loads.push(videoId); }
+        stopVideo() {}
+      },
+    },
+  });
+  const state = withOriginal(apple("123"));
+  radio.sync(state);
+  assert.equal(audio.src, original.audio_url);
+  listening.select("apple_music");
+  const video = "y".repeat(11);
+  const matched = withOriginal(track("123", { apple_song: "123", fallback_video: video }));
+  radio.sync(matched);
+  await flush();
+  assert.match(embed.children[0].src, /apple/);
+  assert.equal(events, undefined);
+  listening.select("auto");
+  await flush();
+  events.onReady();
+  await flush();
+  assert.deepEqual(loads, [video]);
+  advance(3);
+  events.onError({ data: 150 });
+  await flush();
+  assert.equal(audio.src, original.audio_url);
+  assert.deepEqual(audio.plays, [2, 5]);
+  radio.sync(matched, 3);
+  assert.deepEqual(loads, [video]);
+  assert.deepEqual(audio.plays, [2, 5]);
+  radio.stop();
+});
+
+test("a resolved video participates in selection without overriding an explicit choice", () => {
+  for (const [provider, song] of [["apple_music", apple("123")], ["spotify", spotify("A")]]) {
+    const { radio, listening } = receiver();
+    const { playing } = withOriginal(song);
+    playing.track.fallback_video = "z".repeat(11);
+    const ready = { soloist: false, apple: false };
+    assert.equal(listening.choose(playing, ready).provider, "youtube");
+    assert.equal(listening.failed(), true);
+    assert.equal(listening.choose(playing, ready).provider, "station");
+    listening.select(provider);
+    assert.equal(listening.choose(playing, ready).provider, provider);
+    listening.select("station");
+    assert.equal(listening.choose(playing, ready).provider, "station");
+    listening.select("auto");
+    assert.equal(listening.choose(playing, { soloist: true, apple: true }).provider, provider);
+    radio.stop();
+  }
+});
+
+test("desktop Spotify controls follow the chosen player, not a scheduled Spotify URI", async () => {
+  const calls = [];
+  const { radio, listening, elements, audio, advance } = receiver({
+    fetch: async (path, options) => {
+      const body = JSON.parse(options.body);
+      calls.push([path, body]);
+      return { ok: true, json: async () => ({ synced: true, uri: body.uri }) };
+    },
+  });
+  const local = { spotify_soloist: true, local_channel: "main" };
+  radio.setCapabilities(local);
+  const scheduled = { ...withOriginal(spotify("A")), channel: { id: "main" } };
+  listening.select("station");
+  radio.sync(scheduled);
+  const button = elements["spotify-sync-btn"];
+  assert.equal(button.hidden, true);
+  assert.equal(audio.src, original.audio_url);
+  await radio.syncSoloist("main");
+  radio.toggleTune();
+  await flush();
+  assert.deepEqual(calls, []);
+  radio.toggleTune();
+  radio.sync(scheduled);
+  listening.select("spotify");
+  await flush();
+  assert.equal(button.hidden, false);
+  assert.equal(elements["spotify-stage"].inert, true);
+  await radio.syncSoloist("other");
+  await radio.syncSoloist("main");
+  assert.deepEqual(calls.map(([path, body]) => [path, body.key, body.force]), [
+    ["/spotify/sync", "seg:A", false], ["/spotify/sync", "seg:A", true],
+  ]);
+  assert.equal(calls[1][1].uri, "spotify:track:" + "A".repeat(22));
+  advance(119);
+  await radio.syncSoloist("main");
+  radio.setCapabilities({ ...local, local_channel: "other" });
+  await flush();
+  assert.equal(button.hidden, true);
+  assert.deepEqual(calls.slice(2), [["/spotify/stop", { channel: "main" }]]);
+  radio.toggleTune();
+});
+
+test("a queued desktop resync cannot start over a new station recording", async () => {
+  let release;
+  const calls = [];
+  const { radio, listening, elements, audio } = receiver({
+    fetch: async (path, options) => {
+      calls.push(path);
+      if (path === "/spotify/sync" && !JSON.parse(options.body).force) {
+        await new Promise(resolve => { release = resolve; });
+      }
+      return { ok: true };
+    },
+  });
+  radio.setCapabilities({ spotify_soloist: true, local_channel: "main" });
+  radio.sync({ ...withOriginal(spotify("A")), channel: { id: "main" } });
+  await flush();
+  const click = radio.syncSoloist("main");
+  listening.select("station");
+  assert.equal(elements["spotify-sync-btn"].hidden, true);
+  assert.equal(audio.src, original.audio_url);
+  release();
+  await click;
+  await flush();
+  assert.deepEqual(calls, ["/spotify/sync", "/spotify/stop"]);
+  radio.toggleTune();
+});
+
+test("disconnected listeners follow consecutive music slots without launching another app", () => {
+  const { audio, radio, embed } = receiver();
+  const song = withOriginal(apple("222"));
+  song.playing.elapsed = 182;
+  song.playing.duration = 300;
+  radio.sync(song);
+  radio.sync(song);
+  assert.deepEqual(audio.plays, [2]);
+  assert.equal(audio.loop, true);
+  assert.equal(audio.src, original.audio_url);
+  assert.equal(embed.children.length, 0);
+  radio.sync(withOriginal(spotify("A")));
+  assert.deepEqual(audio.plays, [2, 2]);
+  radio.toggleTune();
+  assert.equal(audio.loop, false);
+});
+
+test("operator-provided renditions and saved preferences reselect at live time without replay", async () => {
+  const storage = new Map();
+  const localStorage = { getItem: k => storage.get(k), setItem: (k, v) => storage.set(k, v) };
+  const { audio, radio, listening, advance, embed } = receiver({ localStorage });
+  const state = withOriginal(apple("111"));
+  const local = { source: "local", audio_url: "/track/local:" + "f".repeat(64) };
+  state.playing.track.alternatives = [local, { source: "soundcloud", soundcloud_url: "https://soundcloud.com/a/b" }];
+  radio.sync(state);
+  assert.equal(audio.src, local.audio_url);
+  assert.deepEqual(audio.plays, [2]);
+  advance(3);
+  listening.select("soundcloud");
+  await flush();
+  assert.match(embed.children[0].src, /soundcloud/);
+  listening.select("auto");
+  assert.deepEqual(audio.plays, [2, 5]);
+  assert.equal(embed.children.length, 0);
+  listening.select("station");
+  assert.deepEqual(audio.plays, [2, 5]);
+  radio.stop();
+  const second = receiver({ localStorage });
+  const yt = withOriginal(track("yt", { video: "A".repeat(11) }));
+  second.radio.sync(yt);
+  assert.equal(second.audio.src, original.audio_url);
+  second.radio.stop();
+});
+
+test("one failed rendition falls through to station music without retrying every poll", () => {
+  const { audio, radio, advance } = receiver();
+  const state = withOriginal(apple("111"));
+  state.playing.track.alternatives = [{ audio_url: "/track/local:" + "f".repeat(64) }];
+  radio.sync(state);
+  const staleError = audio.onerror;
+  advance(5);
+  staleError();
+  assert.equal(audio.src, original.audio_url);
+  assert.deepEqual(audio.plays, [2, 7]);
+  staleError();
+  radio.sync(state, 5);
+  assert.deepEqual(audio.plays, [2, 7]);
+  radio.stop();
+});
+
+test("a blocked YouTube embed changes the route once and later events cannot restart it", async () => {
+  let events;
+  const { audio, radio } = receiver({
+    location: { origin: "http://localhost" },
+    YT: {
+      Player: class {
+        constructor(el, options) { events = options.events; }
+        loadVideoById() {}
+        stopVideo() {}
+      },
+    },
+  });
+  const state = withOriginal(track("first", { video: "b".repeat(11) }));
+  radio.sync(state);
+  await flush();
+  events.onReady();
+  await flush();
+  events.onAutoplayBlocked();
+  events.onError();
+  radio.sync(state);
+  assert.deepEqual(audio.plays, [2]);
+  assert.equal(audio.src, original.audio_url);
+  radio.stop();
+});
+
+function timedReceiver(options = {}) {
+  const timers = new Map();
+  return {
+    ...receiver({
+      ...options,
+      setTimeout(fn, ms) { timers.set(fn, ms); return fn; },
+      clearTimeout(fn) { timers.delete(fn); },
+    }),
+    timers,
+    fire(ms) {
+      const timer = [...timers.keys()].find(fn => timers.get(fn) === ms);
+      assert.ok(timer, "expected timer at " + ms);
+      timers.delete(timer);
+      timer();
+    },
+  };
+}
+
+test("muted and zero-volume media errors still select a working rendition at live time", async () => {
+  for (const fault of ["local", "vault", "startup", "seek"]) {
+    const { radio, audio, elements, advance, fire } = timedReceiver();
+    if (fault === "vault") radio.setVolume(0);
+    else radio.toggleMute();
+    if (fault === "startup") audio.readyState = 0;
+    if (fault === "seek") audio.duration = 1;
+    const url = fault === "vault" ? "/media/" + "a".repeat(64) : "/track/local:sample01";
+    const state = withOriginal(track("first", { audio_url: url }));
+    radio.sync(state);
+    await flush();
+    if (fault === "startup") {
+      advance(8);
+      audio.readyState = 1;
+      fire(8000);
+    } else if (fault !== "seek") audio.onerror();
+    await flush();
+    assert.equal(audio.src, original.audio_url);
+    assert.equal(audio.plays.at(-1), fault === "startup" ? 10 : fault === "seek" ? 0 : 2);
+    assert.equal(elements.hear.hidden, true);
+    const plays = audio.plays.length;
+    radio.setVolume(50);
+    radio.sync(state);
+    assert.equal(audio.plays.length, plays);
+    radio.stop();
+  }
+});
+
+test("autoplay permission preserves the station route until the listener retries", async () => {
+  for (const preference of ["auto", "station"]) {
+    const { radio, audio, elements, embed, advance, timers, listening } = timedReceiver();
+    listening.select(preference);
+    const state = withOriginal(apple("111"));
+    audio.play = async () => { throw Object.assign(new Error(), { name: "NotAllowedError" }); };
+    radio.sync(state);
+    await flush();
+    assert.equal(elements.hear.hidden, false);
+    assert.equal([...timers.values()].includes(8000), false);
+    assert.equal(embed.children.length, 0);
+    advance(9);
+    radio.sync(state, 9);
+    audio.play = media().play;
+    radio.unmuteNow();
+    await flush();
+    assert.equal(audio.src, original.audio_url);
+    assert.deepEqual(audio.plays, [11]);
+    assert.equal(elements.hear.hidden, true);
+    radio.stop();
+  }
+});
+
+test("silent autoplay rejection waits for the volume gesture without abandoning the slot", async () => {
+  const { radio, audio, elements, advance } = timedReceiver();
+  radio.setVolume(0);
+  const state = withOriginal(apple("111"));
+  audio.play = async () => { throw Object.assign(new Error(), { name: "NotAllowedError" }); };
+  radio.sync(state);
+  await flush();
+  assert.equal(elements.hear.hidden, true);
+  advance(4);
+  audio.play = media().play;
+  radio.setVolume(70);
+  await flush();
+  assert.deepEqual(audio.plays, [6]);
+  assert.equal(audio.src, original.audio_url);
+  radio.stop();
+});
+
+test("silent YouTube errors fall through once while muted autoplay signals do not reject the song", async () => {
+  for (const fault of ["init", "error", "blocked", "no-backup"]) {
+    const handlers = [];
+    const loads = [];
+    const { radio, audio, elements, fire } = timedReceiver({
+      location: { origin: "http://localhost" },
+      YT: { PlayerState: { PLAYING: 1 }, Player: class {
+        constructor(el, options) { handlers.push(options.events); }
+        loadVideoById(song) { loads.push(song.startSeconds); }
+        stopVideo() {}
+        destroy() {}
+      } },
+    });
+    if (fault === "init") radio.toggleMute();
+    else radio.setVolume(0);
+    const song = track("first", { video: "a".repeat(11) });
+    const state = fault === "no-backup" ? song : withOriginal(song);
+    radio.sync(state);
+    await flush();
+    const events = handlers[0];
+    if (fault !== "init" && fault !== "no-backup") { events.onReady(); await flush(); }
+    if (fault === "blocked") {
+      events.onAutoplayBlocked();
+      fire(1800);
+      assert.equal(elements.hear.hidden, true);
+      assert.deepEqual(audio.plays, []);
+      radio.setVolume(60);
+      await flush();
+      assert.deepEqual(audio.plays, []);
+      assert.deepEqual(loads, [2, 2]);
+    } else {
+      events.onError();
+      await flush();
+      radio.sync(state, 3);
+      await flush();
+      assert.equal(handlers.length, 1);
+      if (fault === "no-backup") {
+        radio.setVolume(60);
+        await flush();
+        assert.equal(handlers.length, 2);
+      } else assert.deepEqual(audio.plays, [2]);
+    }
+    assert.equal(elements.hear.hidden, true);
+    radio.stop();
+  }
+});
+
+test("unavailable browser storage and invalid interval URLs never block the original embed", () => {
+  const { radio, listening, embed, audio } = receiver({
+    localStorage: { getItem() { throw Error("private"); }, setItem() { throw Error("private"); } },
+  });
+  const snap = withOriginal(apple("111"));
+  snap.playing.station_music = { ...original, audio_url: "https://other.invalid/audio.mp3" };
+  listening.select("station");
+  radio.sync(snap);
+  assert.match(embed.children[0].src, /apple/);
+  assert.deepEqual(audio.plays, []);
+  radio.stop();
+});
+
+test("a standalone music cue follows the same preferences until a real segment takes over", async () => {
+  const { radio, audio, embed, listening, advance, decodes } = receiver();
+  const stage = { id: "cue", title: "무대", elapsed: 2, remaining: 30, started: 100,
+    apple_music: "222", track: { source: "apple_music", apple_song: "222" }, station_music: original };
+  const state = { state: "live", channel: { id: "main" }, now: 102, stage, playing: null };
+  radio.sync(state);
+  assert.equal(audio.src, original.audio_url);
+  advance(2);
+  listening.select("apple_music");
+  assert.match(embed.children[0].src, /apple/);
+  listening.select("station");
+  assert.deepEqual(audio.plays, [2, 4]);
+  radio.sync({ ...state, playing: voice(6, 0) });
+  await flush();
+  assert.equal(decodes.length, 1);
+  assert.equal(audio.loop, false);
+  assert.equal(embed.children.length, 0);
+  radio.stop();
+});
+
+test("a stalled metadata load, stalled play or early EOF falls through using current airtime", async () => {
+  for (const fault of ["metadata", "play", "short"]) {
+    const timers = new Map();
+    const { radio, audio, advance } = receiver({
+      setTimeout(fn, ms) { timers.set(fn, ms); return fn; },
+      clearTimeout(fn) { timers.delete(fn); },
+    });
+    const snap = withOriginal(apple("111"));
+    snap.playing.track.alternatives = [{ audio_url: "/track/local:" + "e".repeat(64) }];
+    if (fault === "metadata") audio.readyState = 0;
+    if (fault === "play") audio.play = () => new Promise(() => {});
+    radio.sync(snap);
+    await flush();
+    advance(9);
+    audio.readyState = 1;
+    audio.play = media().play;
+    if (fault === "short") audio.onended();
+    else {
+      assert.equal(timers.size, 1);
+      [...timers.keys()][0]();
+    }
+    await flush();
+    assert.equal(audio.src, original.audio_url);
+    assert.equal(audio.plays.at(-1), 11);
+    radio.stop();
+    assert.equal(timers.size, 0);
+  }
+});
+
+test("late YouTube errors from another song cannot fail a subsequent YouTube load", async () => {
+  const controllers = [];
+  const { radio, audio } = receiver({
+    location: { origin: "http://localhost" },
+    YT: { PlayerState: { PLAYING: 1, ENDED: 0 }, Player: class {
+      constructor(el, options) { controllers.push(options.events); }
+      loadVideoById() {}
+      stopVideo() {}
+      destroy() {}
+    } },
+  });
+  for (const id of ["a", "b"]) {
+    radio.sync(withOriginal(track(id, { video: id.repeat(11) })));
+    await flush();
+    controllers.at(-1).onReady();
+    await flush();
+  }
+  controllers[0].onError();
+  controllers[0].onAutoplayBlocked();
+  controllers[0].onStateChange({ data: 1 });
+  assert.deepEqual(audio.plays, []);
+  controllers[1].onError();
+  assert.equal(audio.src, original.audio_url);
+  radio.stop();
+});
+
+test("a MusicKit grant revoked while queueing cannot start playback", async () => {
+  let release;
+  let plays = 0;
+  const kit = { isAuthorized: true, authorize() {}, stop() {},
+    setQueue: () => new Promise(resolve => { release = resolve; }),
+    play() { plays++; } };
+  const { radio, audio } = receiver({
+    fetch: async () => ({ ok: true, json: async () => ({ token: "fixture" }) }),
+    MusicKit: { configure: async () => kit },
+  });
+  radio.setCapabilities({ apple_music: true });
+  await radio.connectAppleMusic();
+  radio.sync(withOriginal(apple("123")));
+  await flush();
+  kit.isAuthorized = false;
+  release();
+  await flush();
+  assert.equal(plays, 0);
+  assert.equal(audio.src, original.audio_url);
+  radio.stop();
+});
+
+test("a looping station recording stays live beyond its first cycle after focus", async () => {
+  const { radio, listening, audio } = receiver();
+  listening.select("station");
+  audio.readyState = 3;
+  audio.paused = false;
+  const at = elapsed => {
+    const data = withOriginal(apple("222"));
+    Object.assign(data.playing, { elapsed, remaining: 300 - elapsed, duration: 300 });
+    return data;
+  };
+  radio.sync(at(182));
+  await flush();
+  assert.equal(audio.loop, true);
+  assert.equal(audio.currentTime, 2);
+  radio.onVisible();
+  radio.sync(at(197));
+  assert.equal(audio.loop, true);
+  assert.equal(audio.currentTime, 17);
+  assert.deepEqual(audio.plays, [2]);
+  radio.stop();
+});
+
+test("the selected player and mute survive a cached return", async () => {
+  const events = {};
+  const history = { state: {}, replaceState(s) { this.state = s; } };
+  const { radio, listening: choices, audio, embed } = receiver({
+    history, addEventListener(name, fn) { events[name] = fn; },
+  });
+  choices.select("station");
+  radio.sync(withOriginal(apple("222")));
+  radio.toggleMute();
+  await flush();
+  events.pagehide({ persisted: true });
+  events.pageshow({ persisted: true });
+  const snap = withOriginal(apple("222"));
+  snap.playing.elapsed = 27;
+  radio.sync(snap);
+  await flush();
+  assert.equal(audio.src, original.audio_url);
+  assert.deepEqual(audio.plays, [2, 27]);
+  assert.equal(embed.children.length, 0);
+  assert.equal(radio.toggleMute(), false);
+  assert.deepEqual(audio.plays, [2, 27]);
+  radio.stop();
+});
+
+test("the restored tune button keeps the guide language", () => {
+  const events = {};
+  const tune = { classList: { add() {}, remove() {} } };
+  const { radio, listening } = receiver({
+    document: { getElementById: id => id === "tune" ? tune : null, createElement: mount },
+    addEventListener(name, fn) { events[name] = fn; },
+  });
+  listening.configure("ko-KR");
+  events.pagehide({ persisted: true });
+  events.pageshow({ persisted: true });
+  assert.equal(tune.textContent, listening.tuneLabel(true));
+  radio.stop();
+});
+
+function listenerPanel() {
+  function element() {
+    return {
+      hidden: false, children: [], dataset: {}, attrs: {}, listeners: {},
+      set textContent(value) { this.text = value; this.children.length = 0; },
+      get textContent() { return this.text; },
+      getAttribute(key) { return this.attrs[key]; },
+      setAttribute(key, value) { this.attrs[key] = value; },
+      addEventListener(key, fn) { this.listeners[key] = fn; },
+      appendChild(child) { this.children.push(child); },
+      click() { this.listeners.click(); }, focus() {},
+    };
+  }
+  const el = Object.fromEntries([
+    "tune", "listen-controls", "listen-help", "listen-guide", "listen-steps", "read-guide", "player-caption",
+    "player-current", "preferred-player", "player-panel", "player-hint", "player-options", "mute", "volume",
+  ].map(id => [id, element()]));
+  el["direct-audio"] = media();
+  el["listen-help"].setAttribute("aria-controls", "listen-guide");
+  el["preferred-player"].setAttribute("aria-controls", "player-panel");
+  el["listen-guide"].hidden = el["player-panel"].hidden = true;
+  const voices = [{lang: "en-US", localService: true}, {lang: "ko-KR", localService: false}];
+  const spoken = [], events = {};
+  const { radio, listening: panel } = receiver({
+    navigator: { language: "en-US" },
+    document: { getElementById: id => el[id], createElement: element },
+    SpeechSynthesisUtterance: class { constructor(text) { this.text = text; } },
+    speechSynthesis: {
+      getVoices: () => voices, speak(line) { spoken.push(line); },
+      cancel() { spoken.push("stop"); }, addEventListener(key, fn) { events[key] = fn; },
+    },
+    addEventListener(key, fn) { events[key] = fn; },
+  });
+  radio.toggleTune(); // Start on a receiver that has never tuned to a segment.
+  const begin = () => {
+    panel.closePanel();
+    radio.toggleTune();
+    radio.sync(withOriginal(apple("222")));
+  };
+  el.tune.addEventListener("click", begin);
+  panel.bindControls(begin);
+  return { panel, radio, el, voices, spoken, events };
+}
+
+test("picking a player starts on the selection gesture and an open guide leaves playback alone", () => {
+  const { el, panel, radio, spoken } = listenerPanel();
+  el["preferred-player"].click();
+  const initial = el["player-hint"].textContent;
+  panel.configure("ko-KR");
+  assert.notEqual(el["player-hint"].textContent, initial);
+  assert.equal(radio.isTuned(), false);
+  const station = el["player-options"].children.find(b => b.dataset.player === "station");
+  station.click();
+  assert.equal(radio.isTuned(), true);
+  assert.equal(el["player-panel"].hidden, true);
+  assert.equal(station.getAttribute("aria-pressed"), "true");
+  assert.equal(el["direct-audio"].src, original.audio_url);
+  el["listen-help"].click();
+  assert.equal(el["read-guide"].hidden, true);
+  el["preferred-player"].click();
+  station.click();
+  assert.equal(radio.isTuned(), true);
+  assert.equal(el["direct-audio"].plays.length, 1);
+  assert.deepEqual(spoken, []);
+  radio.stop();
+});
+
+test("the guide uses the station's local voice, honors volume and yields to tuning", () => {
+  const { el, panel, radio, voices, events, spoken } = listenerPanel();
+  el["listen-help"].click();
+  const read = el["read-guide"];
+  assert.equal(read.hidden, true, "the initial browser locale is provisional");
+  panel.configure(undefined);
+  assert.equal(read.hidden, true);
+  panel.configure("ko");
+  assert.equal(read.hidden, true, "neither English nor a remote voice should read Korean");
+  voices.push({ lang: "ko_KR", localService: true });
+  events.voiceschanged();
+  assert.equal(read.hidden, false);
+  assert.deepEqual(spoken, []);
+  read.click();
+  const first = spoken[0];
+  assert.equal(first.voice, voices.at(-1));
+  assert.equal(first.text, el["listen-steps"].children[0].textContent);
+  radio.setVolume(42);
+  el.volume.listeners.input();
+  assert.equal(spoken.length, 1);
+  first.onend();
+  assert.equal(spoken[1].volume, 0.42);
+  radio.setVolume(0);
+  el.volume.listeners.input();
+  assert.equal(spoken.at(-1), "stop");
+  radio.setVolume(85);
+  el.volume.listeners.input();
+  read.click();
+  spoken[1].onend();
+  assert.equal(spoken.length, 4, "a late completion cannot advance a new guide");
+  el.tune.click();
+  assert.equal(spoken.at(-1), "stop");
+  assert.equal(radio.isTuned(), true);
+  assert.equal(el["listen-guide"].hidden, true);
+  radio.stop();
 });

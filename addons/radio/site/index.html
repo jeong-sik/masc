@@ -47,6 +47,25 @@
           </div>
         </div>
 
+        <div id="listen-controls" class="listen-controls">
+          <div class="listen-bar">
+            <button type="button" id="tune" class="btn-primary">Tune In</button>
+            <button type="button" id="preferred-player" class="btn-secondary" aria-expanded="false" aria-controls="player-panel">
+              <span id="player-caption">Player</span> <span id="player-current">Automatic</span>
+            </button>
+            <button type="button" id="listen-help" class="btn-secondary" aria-expanded="false" aria-controls="listen-guide">How to listen</button>
+          </div>
+          <button type="button" id="hear" class="btn-primary full" hidden>Unmute Audio</button>
+          <div id="player-panel" class="listen-panel" hidden>
+            <p id="player-hint"></p>
+            <div id="player-options" role="group" aria-labelledby="player-hint"></div>
+          </div>
+          <div id="listen-guide" class="listen-panel" hidden>
+            <button type="button" id="read-guide" class="btn-secondary" hidden>Read aloud</button>
+            <ul id="listen-steps"></ul>
+          </div>
+        </div>
+
         <div class="now-playing">
           <div class="np-meta">
             <span class="kind-badge" id="np-kind">STANDBY</span>
@@ -58,6 +77,7 @@
             <div class="progress-bar"><div class="progress-fill" id="progress-fill"></div></div>
             <div class="progress-times"><span id="time-elapsed">0:00</span><span id="time-total">0:00</span></div>
           </div>
+          <p id="listening-status" class="listening-status" role="status" hidden></p>
           <div class="np-links">
             <a id="ext-link" class="ext-link" target="_blank" rel="noopener noreferrer" hidden>Open on YouTube</a>
             <button type="button" id="spotify-sync-btn" class="btn-secondary" hidden>Sync Spotify</button>
@@ -77,8 +97,6 @@
 
         <div class="console">
           <div class="console-controls">
-            <button type="button" id="tune" class="btn-primary">Tune In</button>
-            <button type="button" id="hear" class="btn-secondary" hidden>Unmute Audio</button>
             <button type="button" id="apple-connect-btn" class="btn-secondary" hidden>Connect Apple Music</button>
           </div>
 
@@ -170,6 +188,7 @@
     </main>
   </div>
 
+  <script src="/listening.js" defer></script>
   <script src="/player.js" defer></script>
   <script src="/app.js" defer></script>
 </body>

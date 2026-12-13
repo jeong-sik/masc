@@ -6,6 +6,10 @@ import os
 from pathlib import Path
 import re
 import stat
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from listening import LocalMaster
 
 VOICE_FILE_RE = re.compile(r"[A-Za-z0-9_-]{8,80}\.mp3")
 LOCAL_TRACK_ID_RE = re.compile(r"local:[A-Za-z0-9_-]{8,80}")
@@ -85,6 +89,7 @@ def read_local_track_slice_safe(
     end: int | None = None,
     *,
     expected_total: int | None = None,
+    master: LocalMaster | None = None,
 ) -> tuple[int, str, bytes | None] | None:
     """Safely stat and optionally read a bounded slice from an audio file confined inside music_dir."""
     target = Path(local_path)
@@ -120,14 +125,17 @@ def read_local_track_slice_safe(
         total = int(info.st_size)
         if expected_total is not None and total != expected_total:
             return None
-        if start is None or end is None:
-            return total, mime, None
-        if start < 0 or end < start or end >= total:
-            return None
-        expected_len = end - start + 1
-        data = os.pread(fd, expected_len, start)
-        if len(data) != expected_len:
-            return None
+        with os.fdopen(fd, "rb", closefd=False) as stream:
+            if master and not master.matches(stream):
+                return None
+            if start is None or end is None:
+                return total, mime, None
+            if start < 0 or end < start or end >= total:
+                return None
+            expected_len = end - start + 1
+            data = os.pread(fd, expected_len, start)
+            if len(data) != expected_len or (master and not master.matches(stream)):
+                return None
         return total, mime, data
     except OSError:
         return None

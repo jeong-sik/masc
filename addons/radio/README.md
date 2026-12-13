@@ -1,5 +1,7 @@
 # Radio Lane Add-on
 
+[한국어 설명서 · 방송 듣기와 원고 검수](README.ko.md)
+
 A single, station-agnostic, multi-channel live multimedia broadcast station for MASC.
 
 MASC ships the transmission engine and Patchbay preset—never a specific station. Station identity,
@@ -117,7 +119,13 @@ participating Keepers through Patchbay cables.
 - **Voice mastering & synthesis fallback chain**: ElevenLabs API → optional MASC
   Runtime TTS (`--runtime-tts` via `masc voice-render`) → local Supertonic ONNX
   (`say_live.py`) → macOS `say` (via stdin) + `ffmpeg` lead-in/tail padding
-  (1 second before speech and 0.9 seconds after). On a late join, the receiver
+  (1 second before speech and 0.9 seconds after). The macOS fallback selects
+  an installed voice for the station language, preferring the specified locale.
+  For an already tuned listener the receiver keeps the first word, even on a
+  delayed download. Only an immediately preceding voice that the server
+  reports as naturally finished can drain. The next song joins at its current
+  broadcast position. Skip, withdrawal and retuning cancel that handoff.
+  On a late join, the receiver
   replays the intro at up to 1.06× speed if the speech fits before the next
   segment. When music is queued next, it can also wait up to 6.5 seconds for
   the last words before joining the song at its live position. If the song has
@@ -141,8 +149,8 @@ participating Keepers through Patchbay cables.
   **Back to Latest Scripts** to resume live updates.
 - **Shipped MASC Patchbay Preset (`11 · 방송국 운영`)**: `config/patch-templates/preset-broadcast-station.toml`
   wires external Agent and human requests, media generation, stage cues, live host
-  speech, panel wakes, director QC switch (`approve` → `addon:radio/radio.in.refresh`,
-  `reject` → producer revision), and stall escalation.
+  script review, director QC switch (`approve` → `addon:radio/radio.in.refresh`,
+  `reject` → producer revision), and stall escalation. The installer wires invitations to each named panelist.
 
 ## External Data Directory Layout
 
@@ -169,6 +177,63 @@ Create an owner-only directory (`chmod 700 /path/to/radio-data`) containing:
   TOML (`[spotify]` with `client_id` and `client_secret`) auto-discovered from
   `--data-dir` (or overridden via `--spotify-toml`) for live Spotify keyword
   search (direct Spotify URLs also work zero-auth via Spotify oEmbed).
+
+### Listen without opening a provider for each song
+
+Tap **Tune In** once to follow speech and tracks on the current channel.
+To start with a preferred source, tap **Player**, then choose a player.
+**How to listen** opens a short guide. Before tuning in, use **Read aloud**
+when an appropriate local voice is available and the receiver is audible.
+Tuning in stops the guide.
+
+The player remembers a preferred provider in this browser, including
+**Station audio**. A change applies at the current position and leaves speech
+alone. With browser storage disabled the setting lasts for the page visit.
+If **Unmute Audio** appears below the listening controls, tap it to retry
+playback.
+
+The web receiver uses the scheduled recording when it can start it, then
+other station-declared sources for that same recording. Add a group to
+`station.toml` for each recording. Replace both example values with canonical
+IDs from `radio_search` for the **same master and running time**.
+
+```toml
+[[recordings]]
+tracks = ["apple:123456789", "ABCDEFGHIJK"]
+```
+
+Local and vault IDs are also supported. For a local file, point `--music-dir`
+at the approved directory when installing the worker. For each local ID add
+`[recordings.local_sha256]` immediately below that group, with each quoted
+local ID as a key and the SHA-256 of the audio file as its value. This binds
+the approval to its contents even when a new file replaces the same path.
+The receiver skips catalog alternatives whose duration in whole seconds
+differs from the slot's original duration. A standalone provider stage cue
+uses the same selection until a segment takes precedence.
+The active slot opens only its own alternatives. A similar title alone never
+grants access to local files. The operator approves the audio they serve. The station
+does not download or proxy subscription streams.
+
+When no connected player or equivalent source is available, Automatic can
+play a different, clearly labeled station instrumental for that slot. The
+scheduled song remains visible with its original link and in station history.
+The selected instrumental follows the slot clock, loops if necessary, and
+ends at the next handoff. Choosing a provider explicitly permits its official
+embed, which may need a login or gesture. Without an eligible recording or
+station master the receiver can only offer the provider and continue with
+the next segment.
+
+To publish station originals, use the external data directory's existing
+`intervals/catalog.json` approval list. Only put station-made recordings cleared
+for public playback in it. Each array entry carries `key`, `title`, `genre`,
+`digest` and `seconds`. Save each 128 kbit/s CBR MP3 without tags or a Xing
+header as `intervals/<digest>.mp3`. Use lowercase SHA-256 of the full file
+and its size in bytes divided by 16,000 for `seconds`. Keep the directory
+owner-only (0700), with private masters and catalog (0600). Publish the
+masters before replacing the catalog atomically. Only the current slot's
+selected, verified master is available via `GET /interval/<digest>.mp3`.
+Remove entries to revoke them, or set `station_music = false` under
+`[station]` to disable this pool. It is empty on a fresh installation.
 
 ### External Agent HTTP Signature Protocol
 
@@ -262,6 +327,18 @@ receipt proves publication on disk. Check the active worker and the live
 queue separately before sending a new segment. To roll back, revert the
 change on main and publish the reviewed revision through the same path.
 
+Check the running module
+under **Lanes → Add-ons → 모듈** (Modules). Verify the active worker matches the
+requested revision with the same workspace and port used at install time.
+
+```bash
+python3 scripts/radio-ctl.py --base-path /path/to/masc-workspace --masc-port 8935 status
+```
+
+With the ports above, open `http://127.0.0.1:19425/station` on the host to
+check the station name. Both ports listen on loopback. Route the public
+origin through a proxy to port 19424, preserving its public Host header.
+
 ### Short exchanges between hosts and guests
 
 To give panel conversations a dedicated voice provider, add one
@@ -347,11 +424,86 @@ Inspect the shipped Patchbay preset template (`11 · 방송국 운영`) with thi
 python3 scripts/install-radio.py --print-preset
 ```
 
+### Route broadcast copy through Patchbay
+
+The patch chooses who edits the programme. A Keeper can review one revision
+when the host has verified the recipient grant for its signed webhook.
+The radio worker needs the host-context recipient support described in the
+[webhook guide](../../docs/guides/lane-webhooks.md#act-on-a-delivery-as-its-recipient).
+Upgrade the host before enabling scripted delivery. An old host cannot
+authorize a review. No editor name or group membership belongs in station data.
+
+1. Wire `addon:<installation>/<installation>.out.script_review` to your
+   editorial input. A direct Keeper inbox, a group's `dispatch_one` input,
+   or a pipeline preserving the original webhook reference can supply the
+   receiving Keeper. Preset 11 starts disabled. Assign an independent editor
+   to its review group, apply the preset, then enable the patch and save it
+   again. If multiple recipients act, the first committed decision closes
+   that revision.
+2. Connect each `script-<author>` return output to its writer. The installer
+   creates those cables and the panel invitation outputs. Use the output
+   names printed at install time for handles that require encoding.
+   To seed a review cable on a new patch add, for example,
+   `--review-to group:evening-desk.in.dispatch_one` or
+   `--review-to keeper:copy-editor.in.inbox` to the install command.
+   Subsequent installs preserve existing routes and manual edits. With
+   `--steer`, the preview adds only missing live return cables. An existing
+   return route keeps its destination and wake mode, including a manual
+   change to `now` for draining deliveries.
+   Add the new outputs to existing wiring in Patchbay. Use `--replace-patch`
+   only to deliberately regenerate the whole patch.
+3. Send prepared introductions with `delivery="scripted"` on `radio_speak`
+   or `radio_play` with an intro. For prepared bulletins and promos, the
+   `radio_newsroom` submit and resolve actions accept the same setting
+   with `air_now=true` and `consent=true`. A scripted item becomes aired when
+   playout starts. Its original author and speaker cannot review their own item.
+   To make review the station default set
+   `script_delivery = "scripted"` under `[station]` in `station.toml`.
+   Without that setting the default is `ad_lib`. Live improvisation
+   can explicitly use `delivery="ad_lib"`. A music-only play and a live
+   panel reply remain separate operations.
+4. On a review wake, pass the receipt's `webhook_event_id` to `radio_scripts`.
+   Check the programme, language, recording and actual copy. Call
+   `radio_script_review` with that ID, `script_id`, `revision`, and either
+   `decision="revise"` plus specific `feedback` and optional `suggestion`,
+   or `decision="approve"`. The host reconsents to the changed wording via
+   `radio_script_revise`. Each revision gets a new Patchbay event.
+5. Approval commits the exact wording, track and playout references in one
+   transaction. The air engine rechecks programme, recording and request at
+   the front of the queue, including after a restart. The panel invitation
+   goes out when the approved voice starts, and a song request is credited
+   when the track starts. Only the first pending script in a
+   programme is assigned, so a later approval cannot overtake a rewrite.
+   A pending introduction reserves its track against Auto DJ and direct plays.
+   When the active host submits the first script for review, station fill
+   continues without idle or pre-break reminders, missed breaks or standby
+   offers. A bulletin ahead of the script keeps its place in the review
+   queue. A bulletin alone never counts as a host response.
+   This grace period runs from the revision's submission for the longer of
+   `pre_break_seconds` and `standby_failover_seconds`. A restart or another
+   queued draft does not extend it. A request for changes returns the turn
+   to the author. If review stalls, normal host reminders and failover resume
+   while the script remains available for review or withdrawal.
+   A disconnected patch leaves work pending. After rewiring, withdraw an
+   undelivered script and resubmit to issue a fresh event. A channel stop
+   cancels outstanding copy. Old-show decisions cannot air in another show.
+
+Use `radio_scripts(script_id=...)` to see the submission, feedback, reviewer,
+revisions and separate voice and track states. The latest `delivery` includes
+its kind, pending/retained/failed/withdrawn status, attempts and any failure
+reason. A retained webhook may still have no editor. Request earlier versions
+with `before_revision`, or inspect past work with `include_closed=true`
+and `before`. The signed wake contains references only. The public player
+receives no unapproved copy. A stored receipt, a decision, a queue entry,
+on-air state and audio heard at a receiver are separate observations.
+
 ## Operator CLI (`scripts/radio-ctl.py`)
 
 ```bash
 python3 scripts/radio-ctl.py --base-path /path/to/masc-workspace --masc-port 8935 status
 python3 scripts/radio-ctl.py --base-path /path/to/masc-workspace --masc-port 8935 reload
+python3 scripts/radio-ctl.py --base-path /path/to/masc-workspace --masc-port 8935 scripts --channel main --include-closed
+python3 scripts/radio-ctl.py --base-path /path/to/masc-workspace --masc-port 8935 scripts --script-id <id>
 python3 scripts/radio-ctl.py --base-path /path/to/masc-workspace --masc-port 8935 human-requests --status pending
 python3 scripts/radio-ctl.py --base-path /path/to/masc-workspace --masc-port 8935 human-reply \
   --ticket <ticket> --decision approve --message "Approved for prime time"

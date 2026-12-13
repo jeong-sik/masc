@@ -11,6 +11,12 @@
   const VOICE_PATH_RE = /^\/voice\/[A-Za-z0-9_-]{8,80}\.mp3$/;
   const MEDIA_PATH_RE = /^\/media\/[0-9a-f]{64}$/;
   const TRACK_PATH_RE = /^\/track\/local:[A-Za-z0-9_-]{8,80}$/;
+  const INTERVAL_PATH_RE = /^\/interval\/[0-9a-f]{64}\.mp3$/;
+  const listening = window.RadioListening;
+  let activeRoute = null;
+  let intervalTimer = null;
+  let directStartup = null;
+  let gestureSeq = null;
   const LED_COUNT = 24;
   const VOICE_FETCH_TIMEOUT_MS = 12000;
   const VOICE_CACHE_MAX = 4;
@@ -27,11 +33,10 @@
   let hadLiveSegment = false;
   let onTrackEndedCb = null;
   let onPendingFlushedCb = null;
-  let activeStageVideoId = null;
+  let activeStageVideo = null;
   let activeStageYtId = null;
   let vaultVideoMuteOverride = false;
   let vaultLoadedHandler = null;
-  let vaultAttempt = 0;
   let vaultPlaying = false;
   let directLoadedHandler = null;
   let directAudioConnected = false;
@@ -47,6 +52,10 @@
   let analyser = null;
   let voiceSource = null;
   let voiceClock = null;
+  let observation = null;
+  let continuousVoice = null;
+  let completedVoiceSeq = null;
+  let onHandoffCb = null;
   let voiceData = null;
   let voiceAbort = null;
   let nextVoice = null;
@@ -78,6 +87,8 @@
   let ytApiPromise = null;
   let ytInitPromise = null;
   let ytPlayer = null;
+  let ytLoadSeq = null;
+  let ytLoadKey = null;
   let ytPlaying = false;
   let ytVideoId = null;
   let ytBlockTimer = null;
@@ -88,8 +99,7 @@
   let spApiUnavailable = false;
   let spPlaying = false;
   let spotifyRequest = null;
-  let spSoloistOwned = false;
-  let spSyncPending = false;
+  let spSoloist = null;
   let spCommands = Promise.resolve();
 
   let mkApiPromise = null;
@@ -113,6 +123,7 @@
   const vuDbEl = document.getElementById("vu-db");
   const ytStage = document.getElementById("yt-stage");
   const spotifyStage = document.getElementById("spotify-stage");
+  const spotifySync = document.getElementById("spotify-sync-btn");
   const embedStage = document.getElementById("embed-stage");
   const directAudio = document.getElementById("direct-audio");
   const vaultVideo = document.getElementById("vault-video");
@@ -169,13 +180,6 @@
     pendingAfterVoice = null;
   }
 
-  function isHostSpotifyActive() {
-    return Boolean(
-      capabilities.spotify_soloist
-      && (!capabilities.local_channel || !activeChannelId || activeChannelId === capabilities.local_channel)
-    );
-  }
-
   function isAppleMusicReady() {
     return Boolean(capabilities.apple_music && mkInstance && mkInstance.isAuthorized);
   }
@@ -218,11 +222,15 @@
       retireAudio(awaitingHandoff(lastSyncOnAir, true));
       return;
     }
-    markFallbackVideoFailed(fallback.videoId);
+    changeAfterFailure(seg, fallback, drift);
+  }
+
+  function changeAfterFailure(seg, fallback, drift) {
+    if (fallback) markFallbackVideoFailed(fallback.videoId);
     window.RadioPlayer.sync(lastSyncOnAir, drift, { force: true });
     // An explicit Connect may still be awaiting consent for this exact song.
     // Link only this handoff, never a later tune-in to the same segment.
-    if (fallback.appleSong && activeSource === "apple_music" && activeSegId === fallback.segId
+    if (fallback?.appleSong && activeSource === "apple_music" && activeSegId === fallback.segId
         && seg.track?.apple_song === fallback.appleSong) {
       fallback.appleSeq = seq;
     }
@@ -246,7 +254,7 @@
     return true;
   }
 
-  function speechBounds(decoded) {
+  function speechBounds(decoded, preserveQuiet) {
     const sr = decoded.sampleRate;
     const duration = decoded.duration;
     let first = Infinity;
@@ -257,13 +265,13 @@
         if (!samples) continue;
         const limit = Math.min(samples.length, Math.floor(sr * 4.5), first);
         for (let i = 0; i < limit; i++) {
-          if (Math.abs(samples[i]) >= 0.003) {
+          if (preserveQuiet ? samples[i] !== 0 : Math.abs(samples[i]) >= 0.003) {
             first = i;
             break;
           }
         }
         for (let i = samples.length - 1; i > last; i--) {
-          if (Math.abs(samples[i]) >= 0.003) {
+          if (preserveQuiet ? samples[i] !== 0 : Math.abs(samples[i]) >= 0.003) {
             last = i;
             break;
           }
@@ -272,25 +280,125 @@
     }
     return {
       onset: Number.isFinite(first) ? Math.max(0, first / sr - 0.08) : null,
-      end: last < 0 ? duration : Math.min(duration, last / sr + 0.15),
+      end: last < 0 ? duration : Math.min(duration, preserveQuiet ? (last + 1) / sr + 0.08 : last / sr + 0.15),
       lastSample: last,
     };
   }
 
+  // A listener who witnessed the handoff can finish a delayed introduction.
+  // The server confirms natural completion, never infer it from the song title
+  // or allow a skip, withdrawal, channel switch or stop to drain stale speech.
+  function releaseTurn(turn) {
+    if (turn.timer) window.clearTimeout(turn.timer);
+    if (turn.confirm) turn.confirm(false);
+    continuousVoice = null;
+  }
+
+  function finishHandoff(turn) {
+    if (!turn || turn !== continuousVoice) return false;
+    releaseTurn(turn);
+    // A pending handoff belongs to the old poll until the return poll
+    // confirms it. Do not publish its card or start a stale recording.
+    if (awaitingFirstSnapshot) {
+      turn.next?.download?.controller.abort();
+      return false;
+    }
+    if (!turn.next || !tuned || turn.seq !== seq) return false;
+    const { data, received, drift, download, after } = turn.next;
+    const extra = drift + (performance.now() - received) / 1000;
+    stopVoice();
+    if (!download && data.playing && extra >= data.playing.remaining) {
+      if (onTrackEndedCb) onTrackEndedCb();
+      return true;
+    }
+    if (onHandoffCb) onHandoffCb(data, extra);
+    window.RadioPlayer.sync(data, extra, { force: true, download });
+    if (after) window.RadioPlayer.sync(after.data, after.drift + (performance.now() - after.received) / 1000);
+    return true;
+  }
+
+  function armHandoff(turn) {
+    if (turn.timer) window.clearTimeout(turn.timer);
+    // Bound an outstanding decode. Once the source starts, use its actual end.
+    const remaining = turn.endsAt == null ? VOICE_FETCH_TIMEOUT_MS
+      : Math.max(0, turn.endsAt - audioCtx.currentTime) * 1000;
+    turn.timer = window.setTimeout(() => finishHandoff(turn), Math.ceil(remaining) + 100);
+  }
+
+  function holdForVoice(data, extra) {
+    const turn = continuousVoice;
+    if (!turn || !data || data.channel?.id !== turn.channel
+        || !["live", "waiting", "off_schedule"].includes(data.state)
+        || audioCtx?.state !== "running" || outputSilent()) return false;
+    const snapshot = { data, received: performance.now(), drift: Math.max(0, Number(extra) || 0) };
+    const previous = turn.next;
+    const [last, before] = Array.isArray(data.finished_voice_ids) ? data.finished_voice_ids : [];
+    if (previous?.download && last === previous.data.playing.id) {
+      // Both voices need fresh confirmation. Either participant can retract.
+      if (before !== turn.id) return false;
+      previous.after = snapshot;
+      return true;
+    }
+    if (last !== turn.id) return false;
+    const seg = data.playing;
+    const reuse = previous?.download && previous.data.playing.id === seg?.id
+      && previous.data.playing.audio_url === seg.audio_url;
+    if (previous?.download && !reuse) previous.download.controller.abort();
+    // A voice is downloadable only while it is actually on air. Hold at most
+    // one adjacent reply, never touch queued or withdrawn recordings.
+    if (seg && (seg.kind === "voice" || seg.kind === "spot") && VOICE_PATH_RE.test(seg.audio_url)) {
+      snapshot.download = reuse ? previous.download
+        : downloadVoice(seg.audio_url, playbackClock(seg, snapshot.received, snapshot.drift),
+            updateVoiceBuffer(data, seg, snapshot.drift));
+    }
+    turn.next = snapshot;
+    if (turn.confirm) turn.confirm(true);
+    if (!turn.timer) armHandoff(turn);
+    return true;
+  }
+
+  function confirmHandoff(turn) {
+    return new Promise(resolve => {
+      turn.confirm = ok => {
+        window.clearTimeout(turn.timer);
+        turn.timer = null;
+        turn.confirm = null;
+        resolve(ok);
+      };
+      turn.timer = window.setTimeout(() => finishHandoff(turn), VOICE_FETCH_TIMEOUT_MS);
+      if (onTrackEndedCb) onTrackEndedCb();
+    });
+  }
+
   // Capture this response's airtime. Later polls can arrive before metadata or
   // decoding finishes and must not reset the clock for an in-flight start.
-  function playbackClock(part) {
-    const at = lastSyncAt;
+  function playbackClock(part, at = lastSyncAt, drift = lastSyncExtraDrift) {
     const elapsed = Math.max(0, Number(part.elapsed) || 0);
-    const initial = elapsed + lastSyncExtraDrift;
+    const initial = elapsed + drift;
     const end = Number.isFinite(part.remaining) ? elapsed + part.remaining
       : Number.isFinite(part.duration) ? part.duration : Infinity;
     return { end, position: () => initial + (performance.now() - at) / 1000 };
   }
 
-  function seekLive(media, clock) {
-    const offset = clock.position();
-    if (offset >= clock.end || offset >= media.duration) return false;
+  function requestGesture() {
+    gestureSeq = seq;
+    if (hearBtn) hearBtn.hidden = outputSilent();
+  }
+
+  function retryPlayer(mySeq) {
+    const seg = listening?.slot(lastSyncOnAir);
+    if (!tuned || mySeq !== seq || activeKind !== "track" || !seg || seg.id !== activeSegId) return false;
+    const drift = (performance.now() - lastSyncAt) / 1000 + lastSyncExtraDrift;
+    if (drift >= seg.remaining || !listening.failed()) return false;
+    changeAfterFailure(seg, activeFallbackMeta, drift);
+    return true;
+  }
+
+  function seekLive(media, clock, repeat = false) {
+    let offset = clock.position();
+    if (offset >= clock.end) return false;
+    if (repeat && Number.isFinite(media.duration) && media.duration > 0) offset %= media.duration;
+    if (offset >= media.duration) return false;
     try {
       media.currentTime = offset;
       return true;
@@ -301,9 +409,14 @@
 
   // A browser may resume the media deck just before visibilitychange.
   // Only move forward, once. Ordinary clock jitter must not restart playback.
-  function catchUpMedia(media, clock) {
-    const at = clock.position();
-    if (at >= clock.end || at >= media.duration) return false;
+  function catchUpMedia(media, clock, repeat = false) {
+    let at = clock.position();
+    if (at >= clock.end) return false;
+    if (repeat && Number.isFinite(media.duration) && media.duration > 0) {
+      at %= media.duration;
+      return Math.abs(at - media.currentTime) <= 1 || seekLive(media, clock, true);
+    }
+    if (at >= media.duration) return false;
     return at - media.currentTime <= 1 || seekLive(media, clock);
   }
 
@@ -356,6 +469,8 @@
     voiceClock = null;
     voiceSpeechEndsAt = null;
     voiceChannelId = null;
+    if (continuousVoice?.next?.download) continuousVoice.next.download.controller.abort();
+    if (continuousVoice) releaseTurn(continuousVoice);
     if (voiceAbort) {
       try { voiceAbort.abort(); } catch (_) {}
       voiceAbort = null;
@@ -372,8 +487,13 @@
 
   function stopDirectAudio() {
     directAudioActive = false;
+    if (directStartup) window.clearTimeout(directStartup);
+    directStartup = null;
+    if (intervalTimer) window.clearTimeout(intervalTimer);
+    intervalTimer = null;
     directAudioPlaying = false;
     if (directAudio) {
+      directAudio.loop = false;
       directAudio.onended = null;
       directAudio.onerror = null;
       if (directLoadedHandler) {
@@ -390,6 +510,7 @@
 
   function stopYouTube() {
     ytVideoId = null;
+    ytLoadKey = null;
     ytPlaying = false;
     if (ytBlockTimer) {
       window.clearTimeout(ytBlockTimer);
@@ -428,16 +549,39 @@
           credentials: "same-origin",
           signal: abort.signal,
           body: JSON.stringify(payload),
-        }).then(response => response.ok ? response.json() : null));
+        }).then(response => response.ok ? response.json() : false));
       } catch (_) {
         abort.abort();
+        return false;
       }
     });
     return spCommands;
   }
 
-  function stopSoloist(channel) {
-    return sendSoloist("/spotify/stop", channel ? { channel } : {});
+  function canUseDesktop() {
+    return Boolean(capabilities.spotify_soloist
+      && (!capabilities.local_channel || !activeChannelId || activeChannelId === capabilities.local_channel));
+  }
+
+  function setDesktopOwner(owner) {
+    spSoloist = owner;
+    if (spotifySync) spotifySync.hidden = !owner;
+    if (spotifyStage) spotifyStage.inert = Boolean(owner);
+  }
+
+  function syncDesktop(owner, force) {
+    const { channel, uri, key, clock, current } = owner;
+    owner.pending = (owner.pending || 0) + 1;
+    return sendSoloist("/spotify/sync", { uri, key, force }, () => {
+      // A queued click may outlive both the selected recording and the channel.
+      if (owner !== spSoloist || !current() || !canUseDesktop()
+          || activeChannelId !== channel || clock.position() >= clock.end) return false;
+      owner.sent = true;
+      return true;
+    }).then(result => {
+      if (owner === spSoloist && current()) spPlaying = result?.synced === true && result.uri === uri;
+      return result;
+    }).finally(() => { owner.pending -= 1; });
   }
 
   function discardSpotifyController(ctrl) {
@@ -456,12 +600,11 @@
   }
 
   function stopSpotify() {
-    const shouldStopSoloist = spSoloistOwned && capabilities.spotify_soloist;
-    spSoloistOwned = false;
-    spSyncPending = false;
+    const owner = spSoloist;
+    setDesktopOwner(null);
     clearSpotifyFrame();
     if (spotifyStage) spotifyStage.hidden = true;
-    if (shouldStopSoloist) stopSoloist(activeChannelId);
+    if (owner?.sent) sendSoloist("/spotify/stop", owner.channel ? { channel: owner.channel } : {});
   }
 
   function stopAppleMusic() {
@@ -499,10 +642,14 @@
     stopEmbed();
   }
 
+  function waitingForVideoAudio() {
+    return activeStageVideo?.blocked && !vaultVideoMuteOverride;
+  }
+
   function stopVaultVideo() {
-    vaultAttempt += 1;
+    if (waitingForVideoAudio() && hearBtn) hearBtn.hidden = true;
+    activeStageVideo = null;
     vaultPlaying = false;
-    activeStageVideoId = null;
     vaultVideoMuteOverride = false;
     if (vaultVideo) {
       if (vaultLoadedHandler) {
@@ -527,6 +674,9 @@
     activeDeckKey = null;
     activeFallbackMeta = null;
     hadLiveSegment = false;
+    observation = null;
+    activeRoute = null;
+    listening?.reset();
     activeStageYtId = null;
     lastSyncOnAir = null;
     if (!keepBuffer) discardNextVoice();
@@ -610,6 +760,33 @@
     } catch (_) { return false; }
   }
 
+  function youtubeFailed(mySeq, errorCode) {
+    if (mySeq !== seq || !tuned || activeSource !== "youtube" || !activeSegId || retryPlayer(mySeq)) return;
+    // Bound both initialization and playback retries for a slot without a backup.
+    if (ytRetrySegId !== activeSegId) {
+      ytRetrySegId = activeSegId;
+      ytRetryCount = 0;
+    }
+    if (activeFallbackMeta && (errorCode === 101 || errorCode === 150 || ytRetryCount >= 1)) {
+      useOriginalTrack(mySeq);
+      return;
+    }
+    if (!outputSilent() && ytRetryCount < 1) {
+      ytRetryCount += 1;
+      activeDeckKey = null;
+      activeSegId = null;
+      activeKind = null;
+      activeSource = null;
+    } else {
+      requestGesture();
+    }
+  }
+
+  function youtubeBlocked(mySeq) {
+    if (mySeq !== seq || !tuned || activeSource !== "youtube" || ytPlaying) return;
+    if (outputSilent() || !retryPlayer(mySeq)) requestGesture();
+  }
+
   function ensureYouTubePlayer() {
     if (ytPlayer) return Promise.resolve(ytPlayer);
     if (ytInitPromise) return ytInitPromise;
@@ -657,11 +834,20 @@
             settled = true;
             window.clearTimeout(initTimer);
             ytPlayer = p;
+            // A completed initialization leaves one retry for loading this song.
+            ytRetrySegId = null;
+            ytRetryCount = 0;
             applyVolume();
             resolve(p);
           },
           onStateChange: (ev) => {
-            if ((settled && p !== ytPlayer) || previousVideoEvent(ev)) return;
+            if (p !== ytPlayer || ytLoadSeq !== seq) {
+              if (ev.data === YT.PlayerState.PLAYING) {
+                try { p.stopVideo(); } catch (_) {}
+              }
+              return;
+            }
+            if (previousVideoEvent(ev)) return;
             const isPlaying = ev.data === YT.PlayerState.PLAYING;
             if (isPlaying && (!tuned || activeSource !== "youtube")) {
               ytPlaying = false;
@@ -676,7 +862,8 @@
                 window.clearTimeout(ytBlockTimer);
                 ytBlockTimer = null;
               }
-              if (p.isMuted && p.isMuted() && !muted && hearBtn) {
+              gestureSeq = null;
+              if (p.isMuted && p.isMuted() && !outputSilent() && hearBtn) {
                 hearBtn.hidden = false;
               } else if (hearBtn) {
                 hearBtn.hidden = true;
@@ -687,8 +874,11 @@
               }
             }
           },
+          onAutoplayBlocked: () => {
+            if (p === ytPlayer) youtubeBlocked(ytLoadSeq);
+          },
           onError: (ev) => {
-            if ((settled && p !== ytPlayer) || previousVideoEvent(ev)) return;
+            if ((settled && (p !== ytPlayer || ytLoadSeq !== seq)) || previousVideoEvent(ev)) return;
             ytPlaying = false;
             if (ytBlockTimer) {
               window.clearTimeout(ytBlockTimer);
@@ -702,28 +892,7 @@
               reject(new Error("YouTube player init error"));
               return;
             }
-            if (tuned && activeSource === "youtube" && activeSegId) {
-              const failedSegId = activeSegId;
-              if (ytRetrySegId !== failedSegId) {
-                ytRetrySegId = failedSegId;
-                ytRetryCount = 0;
-              }
-              const errCode = ev && typeof ev.data === "number" ? ev.data : null;
-              const fbMeta = activeFallbackMeta;
-              if (fbMeta && (errCode === 101 || errCode === 150 || ytRetryCount >= 1)) {
-                useOriginalTrack(seq);
-                return;
-              }
-              if (ytRetryCount < 1) {
-                ytRetryCount += 1;
-                activeSegId = null;
-                activeKind = null;
-                activeSource = null;
-                activeDeckKey = null;
-              } else if (hearBtn) {
-                hearBtn.hidden = false;
-              }
-            }
+            youtubeFailed(ytLoadSeq, ev?.data);
           },
         },
       });
@@ -834,7 +1003,7 @@
     }));
   }
 
-  async function playSpotify(spotifyId, clock, mySeq, syncKey) {
+  async function playSpotify(spotifyId, clock, mySeq, syncKey, allowDesktop = true) {
     if (!SPOTIFY_ID_RE.test(spotifyId)) return;
     stopVoice();
     stopDirectAudio();
@@ -848,20 +1017,17 @@
       return;
     }
     const uri = `spotify:track:${spotifyId}`;
-    const desktop = isHostSpotifyActive();
-    if (spSoloistOwned && !desktop) stopSpotify();
+    const desktop = allowDesktop && canUseDesktop();
+    if (spSoloist && !desktop) stopSpotify();
     else clearSpotifyFrame();
     if (spotifyStage) spotifyStage.hidden = false;
 
     if (desktop) {
-      spSoloistOwned = true;
-      spSyncPending = true;
+      const owner = { channel: activeChannelId, uri, key: syncKey || uri, clock, current, sent: Boolean(spSoloist?.sent) };
+      setDesktopOwner(owner);
       mountSpotifyFallbackIframe(spotifyId);
-      const result = await sendSoloist("/spotify/sync", { uri, key: syncKey || uri }, current);
-      if (mySeq === seq && spSoloistOwned) {
-        spSyncPending = false;
-        spPlaying = current() && result?.synced === true && result.uri === uri;
-      }
+      const result = await syncDesktop(owner, false);
+      if (result === false && spSoloist === owner && current()) retryPlayer(mySeq);
       return;
     }
 
@@ -891,6 +1057,7 @@
         return;
       }
       clearSpotifyFrame();
+      if (retryPlayer(mySeq)) return;
       mountSpotifyFallbackIframe(spotifyId);
     }
   }
@@ -1037,7 +1204,12 @@
     if (isAppleMusicReady() && failedAppleSegId !== activeSegId) {
       mkOwner = mySeq;
       const superseded = () => {
-        if (current()) return false;
+        if (current() && mkOwner === mySeq) {
+          if (capabilities.apple_music && mkInstance.isAuthorized) return false;
+          stopAppleMusic();
+          window.RadioPlayer.reselect();
+          return true;
+        }
         // The same MusicKit instance may already be playing a newer song.
         if (mkOwner === null || mkOwner === mySeq) stopAppleMusic();
         return true;
@@ -1096,14 +1268,16 @@
         const seg = lastSyncOnAir?.playing;
         if (seg?.id === activeSegId && seg.track?.apple_song === songId && fallbackVideo(seg.track)) {
           failedAppleSegId = seg.id;
+          if (retryPlayer(mySeq)) return;
           const drift = (performance.now() - lastSyncAt) / 1000 + lastSyncExtraDrift;
           window.RadioPlayer.sync(lastSyncOnAir, drift);
           return;
         }
+        if (retryPlayer(mySeq)) return;
       }
     }
     if (current()) {
-      if (mkOwner !== null) stopAppleMusic();
+      if (mkPlaying || mkOwner !== null) stopAppleMusic();
       mountAppleEmbedIframe(songId);
     }
   }
@@ -1222,7 +1396,8 @@
     }
     if (outputSilent()) {
       discardNextVoice();
-      if (activeSource === "spotify" || spPlaying || spSoloistOwned) {
+      if (hearBtn) hearBtn.hidden = true;
+      if (activeSource === "spotify" || spPlaying || spSoloist) {
         stopSpotify();
       }
       if (embedStage && !embedStage.hidden) {
@@ -1234,7 +1409,7 @@
   function providerStalled() {
     // The selected URI, ownership of a desktop sync and confirmed playback
     // are different states. Leave an unobservable manual iframe alone.
-    if (activeSource === "spotify") return Boolean(spotifyRequest || spSoloistOwned) && !spPlaying && !spSyncPending;
+    if (activeSource === "spotify") return Boolean(spotifyRequest || spSoloist) && !spPlaying && !spSoloist?.pending;
     if (activeSource === "youtube") return !ytPlaying;
     if (activeSource === "apple_music") {
       return Boolean(mkInitPromise) || (mkOwner !== null && (!mkPlaying || mkInstance?.isPlaying === false));
@@ -1250,15 +1425,15 @@
   function updateOutput(wasSilent) {
     applyVolume();
     if (outputSilent()) resumeProvider = false;
-    if (wasSilent && activeFallbackMeta?.appleSong) {
-      if (!awaitingFirstSnapshot) resumeAuthorizedApple(seq);
+    if (!wasSilent || outputSilent() || !tuned || !lastSyncOnAir) return;
+    if (awaitingFirstSnapshot) {
+      resumeProvider = gestureSeq === seq || providerNeedsStart();
       return;
     }
-    if (wasSilent && !outputSilent() && tuned && lastSyncOnAir && providerNeedsStart()) {
-      if (awaitingFirstSnapshot) {
-        resumeProvider = true;
-        return;
-      }
+    if (retryVaultVideo()) return;
+    if (activeFallbackMeta?.appleSong && isAppleMusicReady()) {
+      resumeAuthorizedApple(seq);
+    } else if (gestureSeq === seq || providerNeedsStart()) {
       const drift = ((performance.now() - lastSyncAt) / 1000) + lastSyncExtraDrift;
       window.RadioPlayer.sync(lastSyncOnAir, drift, { force: true });
     }
@@ -1301,7 +1476,7 @@
     return first ? first.id === nextVoice.id : nextVoice.station;
   }
 
-  function updateVoiceBuffer(onAir, seg) {
+  function updateVoiceBuffer(onAir, seg, drift = lastSyncExtraDrift) {
     const channel = onAir.channel && onAir.channel.id;
     const eligible = channel && seg && !outputSilent() && window.crypto && window.crypto.subtle
       && !(window.navigator && window.navigator.connection && window.navigator.connection.saveData);
@@ -1314,7 +1489,7 @@
       discardNextVoice();
     }
     if (!nextVoice && typeof id === "string" && /^[a-f0-9]{64}$/.test(id) && id !== seg.id) {
-      const remaining = Math.max(0, (Number(seg.remaining) || 0) - lastSyncExtraDrift);
+      const remaining = Math.max(0, (Number(seg.remaining) || 0) - drift);
       nextVoice = {
         id, channel, after: seg.id, station: Array.isArray(onAir.up_next) && !onAir.up_next.length,
         until: performance.now() + (remaining + 2) * 1000,
@@ -1334,48 +1509,69 @@
     }, key, new Uint8Array(entry.data, 12));
   }
 
-  async function playVoice(url, clock, mySeq, isTransition, buffered = null, panelHandoff = false) {
+  function downloadVoice(url, clock, buffered) {
+    const controller = new AbortController();
+    const { signal } = controller;
+    async function read() {
+      const timer = window.setTimeout(() => controller.abort(), VOICE_FETCH_TIMEOUT_MS);
+      try {
+        const response = await fetch(url, { credentials: "same-origin", signal });
+        if (response.ok) return await response.arrayBuffer();
+        if (response.status >= 400 && response.status < 500) controller.abort();
+      } catch (_) {
+        // A short network interruption can recover before the next live event.
+      } finally {
+        window.clearTimeout(timer);
+      }
+      return null;
+    }
+    const active = () => !signal.aborted && tuned && clock.position() < clock.end;
+    const first = buffered
+      ? openVoice(buffered).catch(() => signal.aborted ? null : read())
+      : read();
+    const bytes = first.then(async result => {
+      if (result || !active()) return result;
+      // Include a prefetched reply in this one retry, using its own airtime.
+      await new Promise(resolve => {
+        const timer = window.setTimeout(done, 250);
+        function done() {
+          signal.removeEventListener("abort", done);
+          window.clearTimeout(timer);
+          resolve();
+        }
+        signal.addEventListener("abort", done, { once: true });
+      });
+      return active() ? read() : null;
+    });
+    return { controller, bytes };
+  }
+
+  async function playVoice(url, clock, mySeq, isTransition, fromStart = false, prepared = null, buffered = null, panelHandoff = false) {
     if (!VOICE_PATH_RE.test(url) && !MEDIA_PATH_RE.test(url)) return;
     stopTrackDecks();
     stopVoice();
     const ctx = ensureAudioContext();
     if (!ctx) return;
-    let decoded = getCachedVoiceBuffer(url);
+    const turn = fromStart ? { seq: mySeq, id: activeSegId, channel: activeChannelId } : null;
+    continuousVoice = turn;
+    const cacheKey = `${activeSegId}:${url}`;
+    let decoded = getCachedVoiceBuffer(cacheKey);
     if (!decoded) {
-      let buf = null;
-      if (buffered) {
-        try { buf = await openVoice(buffered); } catch (_) {}
-        if (mySeq !== seq || !tuned || clock.position() >= clock.end) return;
-      }
-      if (!buf) {
-        const controller = new AbortController();
-        voiceAbort = controller;
-        const timeoutId = window.setTimeout(() => {
-          try { controller.abort(); } catch (_) {}
-        }, VOICE_FETCH_TIMEOUT_MS);
-        try {
-          const resp = await fetch(url, { credentials: "same-origin", signal: controller.signal });
-          if (mySeq !== seq || !tuned) return;
-          if (!resp.ok) {
-            throw new Error(`Voice fetch HTTP ${resp.status}`);
-          }
-          buf = await resp.arrayBuffer();
-        } finally {
-          window.clearTimeout(timeoutId);
-          if (voiceAbort === controller) {
-            voiceAbort = null;
-          }
-        }
-      }
+      const download = prepared || downloadVoice(url, clock, buffered);
+      voiceAbort = download.controller;
+      const buf = await download.bytes;
+      if (voiceAbort === download.controller) voiceAbort = null;
       if (mySeq !== seq || !tuned) return;
+      if (!buf) throw new Error("Voice unavailable");
       decoded = await decodeAudioCompat(ctx, buf);
-      if (mySeq !== seq || !tuned) return;
-      setCachedVoiceBuffer(url, decoded);
+      if (mySeq !== seq || !tuned || (turn && turn !== continuousVoice)) return;
+      setCachedVoiceBuffer(cacheKey, decoded);
     }
 
     // A tab may have returned during download, decryption or decoding.
     // Keep the decoded bytes but never start from an unconfirmed poll.
     if (awaitingFirstSnapshot) {
+      if (turn) stopVoice();
       activeSegId = null;
       activeDeckKey = null;
       return;
@@ -1385,6 +1581,7 @@
     if (restoring) clock = playbackClock(current);
 
     if (ctx.state !== "running") {
+      if (turn && finishHandoff(turn)) return;
       if (hearBtn) hearBtn.hidden = false;
       if (mySeq === seq) {
         activeSegId = null;
@@ -1405,16 +1602,21 @@
     }
 
     const liveOffset = clock.position();
-    if (liveOffset >= clock.end) return;
+    if (liveOffset >= clock.end && !turn?.next) {
+      if (!turn || !await confirmHandoff(turn)) return;
+      if (turn !== continuousVoice || mySeq !== seq || !tuned || audioCtx.state !== "running") return;
+    }
     let startOffset = liveOffset;
     let catchupRate = 1.0;
     let catchupSec = 0;
-    const { onset, end: speechEnd, lastSample } = speechBounds(decoded);
+    const { onset, end: speechEnd, lastSample } = speechBounds(decoded, Boolean(turn));
     // Handover can preserve the tail across music, but the next voice
     // or an idle station replaces this audio immediately.
     const canDeferTrack = lastSyncOnAir?.up_next?.[0]?.kind === "track";
     const maxCatchup = isTransition ? 6.0 : 5.5;
-    if (!restoring && onset !== null && liveOffset > onset && (liveOffset - onset) <= maxCatchup) {
+    if (turn && !restoring) {
+      startOffset = Math.min(liveOffset, onset ?? 0);
+    } else if (!restoring && onset !== null && liveOffset > onset && (liveOffset - onset) <= maxCatchup) {
       const lag = liveOffset - onset;
       const remainingDur = Math.max(0, decoded.duration - onset);
       const airtime = clock.end - liveOffset;
@@ -1434,6 +1636,7 @@
       }
     }
     if (startOffset >= decoded.duration - 0.1) {
+      if (turn) finishHandoff(turn);
       return;
     }
     const src = ctx.createBufferSource();
@@ -1444,7 +1647,7 @@
       src.playbackRate.setValueAtTime(catchupRate, at);
       src.playbackRate.setValueAtTime(1.0, at + catchupSec);
     }
-    if (hasCtxClock && Number.isFinite(decoded.duration)) {
+    if (!turn && hasCtxClock && Number.isFinite(decoded.duration)) {
       const targetEnd = Math.max(startOffset, speechEnd);
       const remSpeechAudio = Math.max(0, targetEnd - startOffset);
       let speechPlaySec = remSpeechAudio;
@@ -1460,10 +1663,17 @@
       voiceSpeechEndsAt = null;
       voiceChannelId = null;
     }
+    const end = turn ? speechEnd : decoded.duration;
+    if (turn) {
+      turn.endsAt = at + end - startOffset;
+      if (turn.next) armHandoff(turn);
+    }
     src.connect(gainNode);
     src.onended = () => {
       if (voiceSource === src) {
+        completedVoiceSeq = mySeq;
         voiceSource = null;
+        if (finishHandoff(turn)) return;
         voiceSpeechEndsAt = null;
         voiceChannelId = null;
         if (pendingAfterVoice) {
@@ -1475,13 +1685,15 @@
         }
       }
     };
-    src.start(at, startOffset);
+    if (turn && end > startOffset) src.start(at, startOffset, end - startOffset);
+    else src.start(at, startOffset);
     voiceSource = src;
     voiceClock = hasCtxClock ? { at, wall: performance.now() } : null;
   }
 
-  function playDirectAudio(url, clock, mySeq) {
-    if (!directAudio || (!TRACK_PATH_RE.test(url) && !MEDIA_PATH_RE.test(url))) return;
+  function playDirectAudio(url, clock, mySeq, hasBackup = false) {
+    const repeat = INTERVAL_PATH_RE.test(url);
+    if (!directAudio || (!TRACK_PATH_RE.test(url) && !MEDIA_PATH_RE.test(url) && !repeat)) return;
     stopVoice();
     stopYouTube();
     stopSpotify();
@@ -1491,7 +1703,27 @@
     const ctx = ensureAudioContext();
     applyVolume();
     directAudioActive = true;
+    function clearStartup() {
+      if (directStartup) window.clearTimeout(directStartup);
+      directStartup = null;
+    }
+    function failed(error) {
+      if (mySeq !== seq || !tuned) return;
+      clearStartup();
+      directAudioPlaying = false;
+      // Autoplay permission says nothing about the recording. Keep it for the next gesture.
+      if (error?.name === "NotAllowedError" || !retryPlayer(mySeq)) requestGesture();
+    }
+    if (hasBackup) directStartup = window.setTimeout(failed, PROVIDER_READY_MS);
+    directAudio.loop = repeat;
     directAudio.src = url;
+    if (repeat && Number.isFinite(clock.end)) {
+      intervalTimer = window.setTimeout(() => {
+        if (!tuned || mySeq !== seq) return;
+        stopDirectAudio();
+        if (onTrackEndedCb) onTrackEndedCb();
+      }, Math.max(0, Math.ceil((clock.end - clock.position()) * 1000)));
+    }
     const startPlay = async () => {
       if (directLoadedHandler === startPlay) directLoadedHandler = null;
       if (mySeq !== seq || !tuned) return;
@@ -1501,40 +1733,36 @@
           new Promise((resolve) => window.setTimeout(resolve, 1200)),
         ]);
         if (mySeq !== seq || !tuned) return;
-        if (ctx.state !== "running" && hearBtn) {
-          hearBtn.hidden = false;
-        }
+        if (ctx.state !== "running") requestGesture();
       }
-      if (!seekLive(directAudio, clock)) return;
+      if (!seekLive(directAudio, clock, repeat)) {
+        if (clock.position() < clock.end) failed();
+        return;
+      }
       try {
         await directAudio.play();
-        if (mySeq === seq && tuned && !directAudio.paused && !directAudio.ended) {
-          // play() can be held for the entire time a tab was hidden.
-          if (!catchUpMedia(directAudio, clock)) stopDirectAudio();
-          else directAudioPlaying = true;
-        }
-      } catch (_) {
-        if (mySeq !== seq) return;
-        directAudioPlaying = false;
-        if (tuned && hearBtn) hearBtn.hidden = false;
+        if (mySeq !== seq || !tuned) return;
+        clearStartup();
+        if (directAudio.paused || directAudio.ended) return;
+        // play() may have been held for the entire time the tab was hidden.
+        if (!catchUpMedia(directAudio, clock, repeat)) stopDirectAudio();
+        else directAudioPlaying = true;
+      } catch (error) {
+        failed(error);
       }
     };
     directAudio.onended = () => {
-      if (mySeq !== seq) return;
+      if (mySeq !== seq || !tuned) return;
       directAudioPlaying = false;
-      if (tuned && mySeq === seq && typeof onTrackEndedCb === "function") {
+      clearStartup();
+      // Catalog duration is rounded to whole seconds. Ordinary EOF refreshes
+      // the live timeline, a short or truncated rendition tries another route.
+      if (clock.position() + 1 < clock.end && retryPlayer(mySeq)) return;
+      if (typeof onTrackEndedCb === "function") {
         try { onTrackEndedCb(); } catch (_) {}
       }
     };
-    directAudio.onerror = () => {
-      if (mySeq !== seq) return;
-      directAudioPlaying = false;
-      if (mySeq === seq) {
-        activeSegId = null;
-        activeKind = null;
-        activeSource = null;
-      }
-    };
+    directAudio.onerror = failed;
     if (directAudio.readyState >= 1) {
       startPlay();
     } else {
@@ -1551,6 +1779,17 @@
     stopAppleMusic();
     stopEmbed();
     if (ytStage) ytStage.hidden = false;
+    // YouTube error and blocked events carry no load ID. Give consecutive
+    // songs distinct iframe owners so late events cannot fail the next song.
+    const loadKey = JSON.stringify([activeChannelId, activeSegId, videoId]);
+    if (ytPlayer && ytLoadSeq !== null && ytLoadKey !== loadKey) {
+      const old = ytPlayer;
+      ytPlayer = null;
+      ytLoadSeq = null;
+      ytInitPromise = null;
+      resetYouTubeMount(old);
+    }
+    ytPlaying = false;
     const p = await ensureYouTubePlayer();
     if (mySeq !== seq || !tuned || activeSource !== "youtube") return;
     const offset = clock.position();
@@ -1561,7 +1800,10 @@
     applyVolume();
     ytVideoId = videoId;
     ytPlaying = false;
+    ytLoadSeq = mySeq;
+    ytLoadKey = loadKey;
     p.loadVideoById({ videoId, startSeconds: Math.floor(offset) });
+    if (mySeq !== seq || !tuned) return;
     if (!muted && typeof p.unMute === "function") {
       p.unMute();
     }
@@ -1569,17 +1811,16 @@
       try { p.playVideo(); } catch (_) {}
     }
     if (ytBlockTimer) window.clearTimeout(ytBlockTimer);
-    ytBlockTimer = window.setTimeout(() => {
-      if (mySeq === seq && tuned && activeSource === "youtube" && !ytPlaying && hearBtn) {
-        hearBtn.hidden = false;
-      }
-    }, 1800);
+    ytBlockTimer = window.setTimeout(() => youtubeBlocked(mySeq), 1800);
   }
 
   function playVaultVideo(stageId, url, clock, muteForSegmentAudio, keepTrackEmbed, force) {
     if (!vaultVideo || !MEDIA_PATH_RE.test(url)) return;
+    const same = !force && activeStageVideo && activeStageVideo.id === stageId;
+    if (waitingForVideoAudio() && (!same || muteForSegmentAudio) && hearBtn) hearBtn.hidden = true;
     vaultVideoMuteOverride = Boolean(muteForSegmentAudio);
-    if (!force && activeStageVideoId === stageId) {
+    if (same) {
+      if (waitingForVideoAudio() && hearBtn) hearBtn.hidden = outputSilent();
       try {
         vaultVideo.volume = volume;
         vaultVideo.muted = muted || vaultVideoMuteOverride;
@@ -1593,14 +1834,29 @@
       try { vaultVideo.removeEventListener("loadedmetadata", vaultLoadedHandler); } catch (_) {}
       vaultLoadedHandler = null;
     }
-    const attempt = ++vaultAttempt;
-    const current = () => tuned && attempt === vaultAttempt && activeStageVideoId === stageId;
-    vaultPlaying = false;
-    activeStageVideoId = stageId;
     vaultVideo.hidden = false;
     vaultVideo.src = url;
     vaultVideo.volume = volume;
     vaultVideo.muted = muted || vaultVideoMuteOverride;
+    startVaultVideo(stageId, clock);
+  }
+
+  function retryVaultVideo() {
+    const stage = lastSyncOnAir?.stage;
+    if (!tuned || awaitingFirstSnapshot || !stage || outputSilent() || !waitingForVideoAudio()) return false;
+    if (stage.id !== activeStageVideo.id) return false;
+    if (hearBtn) hearBtn.hidden = true;
+    startVaultVideo(stage.id, playbackClock(stage));
+    return true;
+  }
+
+  function startVaultVideo(stageId, clock) {
+    // A visual-only poll retires audio callbacks. Keep ownership of this
+    // play attempt independently until the stage changes or we try again.
+    const attempt = { id: stageId, blocked: false };
+    activeStageVideo = attempt;
+    vaultPlaying = false;
+    const current = () => tuned && activeStageVideo === attempt;
     const startPlay = async () => {
       if (vaultLoadedHandler === startPlay) vaultLoadedHandler = null;
       if (!current() || !seekLive(vaultVideo, clock)) return;
@@ -1610,7 +1866,9 @@
         if (!catchUpMedia(vaultVideo, clock)) stopVaultVideo();
         else vaultPlaying = true;
       } catch (_) {
-        if (current() && hearBtn) hearBtn.hidden = false;
+        if (!current()) return;
+        attempt.blocked = true;
+        if (!vaultVideoMuteOverride && hearBtn) hearBtn.hidden = outputSilent();
       }
     };
     if (vaultVideo.readyState >= 1) {
@@ -1644,7 +1902,7 @@
       youtube: ytPlaying && "YouTube", spotify: spPlaying && "Spotify",
       apple_music: mkPlaying && "Apple Music", soundcloud: scPlaying && "SoundCloud",
     })[activeSource] || (direct && !directAudioConnected ? "Audio" : null)
-      || (activeStageVideoId && vaultVideo && !vaultVideo.muted ? "Video" : null);
+      || (activeStageVideo?.id && vaultVideo && !vaultVideo.muted ? "Video" : null);
     const modeText = !tuned ? "VU OFF" : measured ? "VU LIVE"
       : source || (voiceSource || direct ? "Audio" : "VU IDLE");
     const db = rms > 0 ? 20 * Math.log10(rms) : -Infinity;
@@ -1736,7 +1994,7 @@
     if (tuned) startMeterLoop();
     const tune = document.getElementById("tune");
     if (tune && tuned) {
-      tune.textContent = "Stop";
+      tune.textContent = listening?.tuneLabel(true) || "Stop";
       tune.classList.add("is-tuned");
     }
     const slider = document.getElementById("volume");
@@ -1762,7 +2020,7 @@
     returnFromCache = false;
     const tuneBtn = document.getElementById("tune");
     if (tuneBtn && !tuned) {
-      tuneBtn.textContent = "Tune In";
+      tuneBtn.textContent = listening?.tuneLabel(false) || "Tune In";
       tuneBtn.classList.remove("is-tuned");
     }
   });
@@ -1773,9 +2031,20 @@
     isTuned() {
       return tuned;
     },
-    stopSoloist,
+    outputLevel() {
+      return outputSilent() ? 0 : volume;
+    },
     syncSoloist(channel) {
-      return sendSoloist("/spotify/sync", { channel, force: true }, () => !outputSilent());
+      if (!spSoloist || (channel && channel !== spSoloist.channel)) return Promise.resolve(false);
+      return syncDesktop(spSoloist, true);
+    },
+    reselect() {
+      if (!tuned || !listening?.slot(lastSyncOnAir)?.track || activeKind !== "track") return;
+      const drift = (performance.now() - lastSyncAt) / 1000 + lastSyncExtraDrift;
+      window.RadioPlayer.sync(lastSyncOnAir, drift);
+    },
+    setOnHandoff(fn) {
+      onHandoffCb = typeof fn === "function" ? fn : null;
     },
     setOnTrackEnded(fn) {
       onTrackEndedCb = typeof fn === "function" ? fn : null;
@@ -1794,6 +2063,10 @@
           spotify_soloist: Boolean(caps.spotify_soloist),
           local_channel: typeof caps.local_channel === "string" ? caps.local_channel : null,
         };
+        if (spSoloist && !canUseDesktop()) {
+          stopSpotify();
+          window.RadioPlayer.reselect();
+        }
       }
     },
     async connectAppleMusic() {
@@ -1802,7 +2075,10 @@
       const inst = await ensureMusicKitConfigured();
       await inst.authorize();
       const target = fallback?.appleSeq ?? mySeq;
-      if (target === seq && inst.isAuthorized) failedAppleSegId = null;
+      if (target === seq && inst.isAuthorized) {
+        if (failedAppleSegId === activeSegId && fallback?.appleSong) listening?.reset();
+        failedAppleSegId = null;
+      }
       resumeAuthorizedApple(target);
       return Boolean(inst.isAuthorized);
     },
@@ -1820,14 +2096,14 @@
       const stalled = (media, playing) =>
         !playing || media.paused || media.ended || media.readyState < 2;
       const suspended = audioCtx && audioCtx.state !== "running";
-      if (activeStageVideoId && vaultVideo && stalled(vaultVideo, vaultPlaying)) stopVaultVideo();
+      if (activeStageVideo?.id && vaultVideo && stalled(vaultVideo, vaultPlaying)) stopVaultVideo();
       const retryDirect = directAudioActive && (stalled(directAudio, directAudioPlaying)
         || (directAudioConnected && suspended));
       // Invalidate an unfinished start as well as an already paused deck.
       // Initialization promises may still be reused by the next live item.
       // A pending desktop sync owns a separate player. Let it settle, then
       // retry a confirmed failure only on the fresh station response.
-      const retryProvider = !spSoloistOwned && providerStalled();
+      const retryProvider = !spSoloist && providerStalled();
       // A tab may already have resumed Web Audio after a long freeze.
       // Compare elapsed clocks, independent of the speech catch-up rate.
       const missedAudio = voiceClock && audioCtx &&
@@ -1882,6 +2158,7 @@
       const ctx = ensureAudioContext();
       applyVolume();
       if (hearBtn) hearBtn.hidden = true;
+      if (!pendingAfterVoice && retryVaultVideo()) return muted;
       const resumeSeq = seq;
       const waiting = awaitingFirstSnapshot;
       if (waiting && providerNeedsStart()) resumeProvider = true;
@@ -1890,14 +2167,15 @@
         if (flushPendingAfterVoice(resumeSeq)) return;
         if (!lastSyncOnAir || lastSyncOnAir.state !== "live") return;
         if (!lastSyncOnAir.playing && !lastSyncOnAir.stage) return;
+        if (activeSource === "voice" && (voiceSource || continuousVoice || completedVoiceSeq === seq)) return;
         const drift = ((performance.now() - lastSyncAt) / 1000) + lastSyncExtraDrift;
         const clock = playbackClock(lastSyncOnAir.playing || lastSyncOnAir.stage);
         if (clock.position() >= clock.end) {
           retireAudio(awaitingHandoff(lastSyncOnAir, true));
           return;
         }
-        if (activeStageVideoId && vaultVideo && vaultVideo.paused) {
-          activeStageVideoId = null;
+        if (activeStageVideo && vaultVideo && vaultVideo.paused) {
+          activeStageVideo = null;
         }
         if (activeFallbackMeta?.appleSong && resumeAuthorizedApple(resumeSeq)) return;
         if (activeSource === "youtube" && ytPlayer && ytPlaying) {
@@ -1924,6 +2202,15 @@
     },
     sync(onAir, extraDriftSec, opts) {
       if (awaitingFirstSnapshot && onAir && snapshotBeforeReturn === onAir) return;
+      if (tuned && (!awaitingFirstSnapshot || voiceSource) && holdForVoice(onAir, extraDriftSec)) {
+        if (awaitingFirstSnapshot) {
+          restoredItem = onAir.playing?.id ?? null;
+          awaitingFirstSnapshot = false;
+          snapshotBeforeReturn = null;
+        }
+        return "deferred";
+      }
+      const previous = observation;
       const receivedAt = performance.now();
       const extraDrift = Math.max(0, Number(extraDriftSec) || 0);
       const remSpeech = remainingVoiceTailSec(onAir);
@@ -1938,7 +2225,7 @@
             flushPendingAfterVoice(deferSeq);
           }, Math.ceil(remSpeech * 1000) + 60);
         }
-        return;
+        return "deferred";
       }
       clearPendingAfterVoice();
       // A poll received while stopped is cached below. Tune In can use
@@ -1951,12 +2238,19 @@
         ? onAir.channel.id
         : activeChannelId;
       if (!tuned) return;
+      const stamp = onAir?.channel?.id && Number.isFinite(onAir.now)
+        ? { channel: onAir.channel.id, now: onAir.now + lastSyncExtraDrift, id: onAir.playing?.id }
+        : null;
       if (!onAir || onAir.state !== "live") {
         stopAll(awaitingHandoff(onAir));
+        if (["waiting", "off_schedule"].includes(onAir?.state)) observation = stamp;
         return;
       }
-      const seg = onAir.playing || null;
+      const seg = listening?.slot(onAir) || onAir.playing || null;
       const buffered = updateVoiceBuffer(onAir, seg);
+      const witnessed = Boolean(opts?.download || (previous && stamp && previous.channel === stamp.channel
+        && (previous.id === seg?.id ? previous.witnessed : previous.now <= seg?.started_at)));
+      observation = stamp && { ...stamp, witnessed };
       const stage = onAir.stage || null;
       const restoring = fresh && awaitingFirstSnapshot;
       // A pause event may race the visibility change. Recheck on the first
@@ -1971,9 +2265,11 @@
         restoredVoice = handoff ? null : (seg || stage)?.id ?? null;
         resumeProvider = false;
         if (directAudioPlaying && seg?.id === activeSegId
-            && !catchUpMedia(directAudio, playbackClock(seg))) stopDirectAudio();
-        if (vaultPlaying && stage?.id === activeStageVideoId
-            && !catchUpMedia(vaultVideo, playbackClock(stage))) stopVaultVideo();
+            && !catchUpMedia(directAudio, playbackClock(seg), directAudio.loop)) stopDirectAudio();
+        if (vaultPlaying && stage?.id === activeStageVideo?.id
+            && (vaultVideo.paused || vaultVideo.ended || !catchUpMedia(vaultVideo, playbackClock(stage)))) {
+          stopVaultVideo();
+        }
       }
       if (fresh && (awaitingFirstSnapshot || document.visibilityState === "hidden")) {
         // A plain embedded card has no live seek. Do not automatically start
@@ -1990,16 +2286,23 @@
         seg && (seg.kind === "voice" || seg.kind === "spot") && seg.audio_url
         && (VOICE_PATH_RE.test(seg.audio_url) || MEDIA_PATH_RE.test(seg.audio_url))
       );
-      const tr = seg && seg.kind === "track" ? seg.track : null;
+      const route = listening?.choose(seg, {
+        failedFallbackVideos,
+        apple: Boolean(capabilities.apple_music && mkInstance?.isAuthorized),
+        soloist: canUseDesktop(),
+      });
+      const tr = seg && seg.kind === "track" ? route?.track || seg.track : null;
+      listening?.render(seg);
       const segHasYouTube = Boolean(tr && tr.video && VIDEO_RE.test(tr.video));
-      const fallbackYt = fallbackVideo(tr);
+      const fallbackYt = route ? null : fallbackVideo(tr);
       const spId = tr ? extractSpotifyId(tr.spotify_id || tr.spotify_uri) : null;
       const apId = tr && typeof tr.apple_song === "string" && APPLE_SONG_RE.test(tr.apple_song) ? tr.apple_song : null;
       const scUrl = tr ? safeSoundCloudUrl(tr.soundcloud_url || tr.url) : null;
-      const directUrl = tr && typeof tr.audio_url === "string" && (TRACK_PATH_RE.test(tr.audio_url) || MEDIA_PATH_RE.test(tr.audio_url))
+      const directUrl = tr && typeof tr.audio_url === "string" && (TRACK_PATH_RE.test(tr.audio_url) || MEDIA_PATH_RE.test(tr.audio_url)
+          || (route?.substitute && INTERVAL_PATH_RE.test(tr.audio_url)))
         ? tr.audio_url
         : null;
-      const useSpotifyFallbackYt = Boolean(spId && !isHostSpotifyActive() && fallbackYt);
+      const useSpotifyFallbackYt = Boolean(spId && !canUseDesktop() && fallbackYt);
       const useAppleFallbackYt = Boolean(apId && fallbackYt
         && (!isAppleMusicReady() || failedAppleSegId === seg.id));
       const segHasAudio = Boolean(
@@ -2116,6 +2419,9 @@
         return;
       }
 
+      // Reconnects can arrive in the trailing silence after natural completion.
+      if (segHasVoice && seg.id === activeSegId && activeChannelId === previous?.channel
+          && (voiceSource || continuousVoice || completedVoiceSeq === seq)) return;
       if (expiredTrack(seg, lastSyncExtraDrift)) {
         // A forced resync may use a stale response while the next poll is pending.
         retireAudio(awaitingHandoff(onAir, true));
@@ -2133,10 +2439,18 @@
         : stageYtKey ? `stage-yt:${stageYtKey}`
         : null;
 
-      if (!force && seg.id === activeSegId && stageYtKey === activeStageYtId && desiredDeckKey === activeDeckKey) return;
-
+      // MusicKit authorization can finish inside the first play request.
+      // The next poll then has a connected route for the song already playing.
+      const sameApplePlayer = route?.provider === "apple_music" && route.connected && mkOwner === seq;
+      if (!force && seg.id === activeSegId && stageYtKey === activeStageYtId
+          && desiredDeckKey === activeDeckKey && (activeRoute === (route?.key || null) || sameApplePlayer)) {
+        activeRoute = route?.key || null;
+        return;
+      }
+      activeRoute = route?.key || null;
       const panelHandoff = seg.is_panel === true && ["voice", "track", "spot"].includes(activeKind)
         && activeSegId !== null && seg.id !== activeSegId;
+      if (gestureSeq === seq && hearBtn) hearBtn.hidden = true;
       seq += 1;
       const mySeq = seq;
       activeSegId = seg.id;
@@ -2162,13 +2476,19 @@
       hadLiveSegment = true;
       if (segHasVoice) {
         activeSource = "voice";
-        playVoice(seg.audio_url, clock, mySeq, isTransition, buffered, panelHandoff).catch(clearOnError);
+        playVoice(seg.audio_url, clock, mySeq, isTransition, witnessed, opts?.download, buffered, panelHandoff).catch(() => {
+          if (mySeq === seq && !finishHandoff(continuousVoice)) clearOnError();
+        });
       } else if (directUrl) {
-        activeSource = tr.source || "local";
-        playDirectAudio(directUrl, clock, mySeq);
+        activeSource = route?.substitute ? "station" : tr.source || "local";
+        playDirectAudio(directUrl, clock, mySeq, route?.hasNext);
       } else if (segHasYouTube) {
         activeSource = "youtube";
-        playYouTube(tr.video, clock, mySeq).catch(clearOnError);
+        if (route?.fallbackVideo) activeFallbackMeta = { segId: seg.id, videoId: tr.video, appleSong: route.appleSong };
+        playYouTube(tr.video, clock, mySeq).catch(() => youtubeFailed(mySeq));
+        if (route?.appleSong && capabilities.apple_music && !mkInstance) {
+          ensureMusicKitConfigured().then(() => resumeAuthorizedApple(mySeq), () => {});
+        }
       } else if (useSpotifyFallbackYt || useAppleFallbackYt) {
         activeSource = "youtube";
         const appleSong = useAppleFallbackYt && !useSpotifyFallbackYt ? apId : null;
@@ -2179,7 +2499,7 @@
         }
       } else if (spId) {
         activeSource = "spotify";
-        playSpotify(spId, clock, mySeq, `seg:${seg.id}`);
+        playSpotify(spId, clock, mySeq, `seg:${seg.id}`, route?.primary !== false);
       } else if (apId) {
         activeSource = "apple_music";
         playAppleMusic(apId, clock, mySeq);

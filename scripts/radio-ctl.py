@@ -194,6 +194,16 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("status", help="Show station, channels, tracks, and revision")
     sub.add_parser("reload", help="Reload station.toml, spots.json, spotify.toml, and seed library")
 
+    scripts = sub.add_parser("scripts", help="Inspect draft revisions, review decisions and playout references")
+    scripts.add_argument("--channel")
+    scripts.add_argument("--script-id")
+    scripts.add_argument("--before-revision", type=int)
+    scripts.add_argument("--include-closed", action="store_true")
+    scripts.add_argument("--before")
+    cancel = sub.add_parser("cancel-script", help="Withdraw a pending script at an exact revision")
+    cancel.add_argument("--script-id", required=True)
+    cancel.add_argument("--revision", type=int, required=True)
+
     open_ch = sub.add_parser("open-channel", help="Open or update a dynamic pop-up channel")
     open_ch.add_argument("--channel-id", required=True)
     open_ch.add_argument("--name", required=True)
@@ -297,6 +307,14 @@ def main():
         client = RadioOperatorClient(args.base_path, args.masc_port, args.installation, timeout=effective_timeout)
         if args.cmd == "status":
             out = client.invoke("radio_configure", {"action": "status"})
+        elif args.cmd == "scripts":
+            out = client.invoke("radio_scripts", {
+                key: getattr(args, key)
+                for key in ("script_id", "channel", "before_revision", "include_closed", "before")
+                if getattr(args, key) is not None
+            })
+        elif args.cmd == "cancel-script":
+            out = client.invoke("radio_script_cancel", {"script_id": args.script_id, "revision": args.revision})
         elif args.cmd == "reload":
             out = client.invoke("radio_configure", {"action": "reload"})
         elif args.cmd == "open-channel":

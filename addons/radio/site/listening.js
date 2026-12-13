@@ -1,0 +1,346 @@
+/* Per-receiver playback choices. The station schedule and song history do not change. */
+(function () {
+  "use strict";
+
+  const key = "masc.radio.player.v1";
+  const picker = document.getElementById("preferred-player");
+  const status = document.getElementById("listening-status");
+  const labels = {
+    auto: ["Automatic", "자동 선택"], station: ["Station audio", "방송국 음원"],
+    youtube: ["YouTube", "YouTube"], apple_music: ["Apple Music", "Apple Music"],
+    spotify: ["Spotify", "Spotify"], soundcloud: ["SoundCloud", "SoundCloud"],
+  };
+  const valid = value => Object.prototype.hasOwnProperty.call(labels, value);
+  let language = 0;
+  let stationReady = false;
+  let preferred = "auto";
+  let segmentId = null;
+  let selected = null;
+  let unavailable = new Set();
+
+  try {
+    const saved = window.localStorage.getItem(key);
+    if (valid(saved)) preferred = saved;
+  } catch (_) {}
+
+  function tuneLabel(tuned) {
+    if (tuned) return language ? "듣기 중지" : "Stop";
+    return language ? "방송 듣기" : "Tune In";
+  }
+
+  const steps = [
+    [
+      "Tap Tune In once. Speech and music follow the live channel until you press Stop.",
+      "To start with a different player, open Player and choose one. This browser remembers your choice.",
+      "Without a subscription, try Station audio. A different instrumental is labeled on screen. Song links are optional.",
+    ],
+    [
+      "‘방송 듣기’를 한 번 누르면 멘트와 음악이 이어져요. ‘원곡 보기’는 누르지 않아도 돼요.",
+      "‘재생기’에서 원하는 서비스를 고르면 바로 시작해요. 이 브라우저가 선택을 기억해요.",
+      "애플 뮤직이 없으면 ‘방송국 음원’을 골라 보세요. 다른 연주곡이 나올 때는 화면에 제목이 표시돼요.",
+    ],
+  ];
+  const element = id => document.getElementById(id);
+  const help = element("listen-help");
+  const guide = element("listen-guide");
+  const readButton = element("read-guide");
+  const choices = new Map();
+  let openButton = null;
+  let narration = null;
+
+  function localVoice() {
+    const lang = language ? "ko" : "en";
+    try {
+      if (!stationReady || !window.SpeechSynthesisUtterance) return null;
+      return window.speechSynthesis?.getVoices().find(v =>
+        v.localService && v.lang.toLowerCase().split(/[-_]/)[0] === lang);
+    } catch (_) { return null; }
+  }
+
+  function refreshReadButton() {
+    if (!readButton || guide.hidden) return;
+    readButton.hidden = window.RadioPlayer.isTuned()
+      || !window.RadioPlayer.outputLevel() || (!narration && !localVoice());
+    readButton.textContent = narration
+      ? (language ? "안내 중지" : "Stop reading")
+      : (language ? "안내 듣기" : "Read aloud");
+  }
+
+  function stopReading() {
+    if (!narration) return;
+    narration = null;
+    try { window.speechSynthesis.cancel(); } catch (_) {}
+    refreshReadButton();
+  }
+
+  function readGuide() {
+    if (narration) return stopReading();
+    const voice = localVoice();
+    if (guide.hidden || !voice || window.RadioPlayer.isTuned()) return;
+    const synth = window.speechSynthesis;
+    if (synth.speaking || synth.pending) return;
+
+    // Read the visible steps. Each new step picks up volume changes without
+    // repeating earlier words. A late event from a cancelled line owns nothing.
+    function speak(index) {
+      const level = window.RadioPlayer.outputLevel();
+      if (!level || index === steps[language].length) return refreshReadButton();
+      const line = new window.SpeechSynthesisUtterance(steps[language][index]);
+      line.voice = voice;
+      line.lang = voice.lang;
+      line.volume = level;
+      line.onend = () => {
+        if (narration !== line) return;
+        narration = null;
+        speak(index + 1);
+      };
+      line.onerror = () => {
+        if (narration !== line) return;
+        narration = null;
+        refreshReadButton();
+      };
+      narration = line;
+      refreshReadButton();
+      try { synth.speak(line); } catch (_) { line.onerror(); }
+    }
+    speak(0);
+  }
+
+  function closePanel() {
+    if (!openButton) return;
+    element(openButton.getAttribute("aria-controls")).hidden = true;
+    openButton.setAttribute("aria-expanded", "false");
+    openButton = null;
+    stopReading();
+  }
+
+  function updateChoice() {
+    if (!picker) return;
+    element("player-current").textContent = labels[preferred][language];
+    for (const [value, button] of choices) {
+      button.textContent = labels[value][language];
+      button.setAttribute("aria-pressed", String(value === preferred));
+    }
+  }
+
+  function updatePlayerHint() {
+    element("player-hint").textContent = window.RadioPlayer.isTuned()
+      ? (language ? "재생기를 바꿔도 지금 듣는 멘트는 이어져요." : "Changing players keeps the current speech playing.")
+      : (language ? "원하는 항목을 누르면 바로 듣기를 시작해요." : "Choose a player to start listening.");
+  }
+
+  function configure(locale, ready = true) {
+    const tag = typeof locale === "string" ? locale.trim() : "";
+    stationReady = ready && Boolean(tag);
+    const next = /^ko([_-]|$)/i.test(tag || window.navigator?.language || "") ? 1 : 0;
+    if (!stationReady || next !== language) stopReading();
+    language = next;
+    const tune = element("tune");
+    if (tune) tune.textContent = tuneLabel(window.RadioPlayer?.isTuned?.());
+    if (!picker) return;
+    const controls = element("listen-controls");
+    const lang = language ? "ko" : "en";
+    // Station polling must not replace the instructions under a reader's cursor.
+    if (controls.lang === lang) return refreshReadButton();
+    controls.lang = lang;
+    element("player-caption").textContent = language ? "재생기" : "Player";
+    help.textContent = language ? "듣는 법" : "How to listen";
+    const hear = element("hear");
+    if (hear) hear.textContent = language ? "소리 켜기" : "Unmute Audio";
+    const list = element("listen-steps");
+    list.textContent = "";
+    for (const text of steps[language]) {
+      const item = document.createElement("li");
+      item.textContent = text;
+      list.appendChild(item);
+    }
+    updateChoice();
+    if (openButton === picker) updatePlayerHint();
+    refreshReadButton();
+  }
+
+  function bindControls(start) {
+    if (!picker) return;
+    for (const value of Object.keys(labels)) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "btn-secondary";
+      button.dataset.player = value;
+      button.addEventListener("click", () => {
+        closePanel();
+        select(value);
+        // Keep the user's activation in this click, even on a first visit.
+        if (!window.RadioPlayer.isTuned()) start();
+        picker.focus();
+      });
+      choices.set(value, button);
+      element("player-options").appendChild(button);
+    }
+    updateChoice();
+    for (const trigger of [picker, help]) {
+      trigger.addEventListener("click", () => {
+        const closing = trigger === openButton;
+        closePanel();
+        if (closing) return;
+        openButton = trigger;
+        trigger.setAttribute("aria-expanded", "true");
+        element(trigger.getAttribute("aria-controls")).hidden = false;
+        if (trigger === picker) {
+          updatePlayerHint();
+          choices.get(preferred).focus();
+        } else {
+          refreshReadButton();
+        }
+      });
+    }
+    element("listen-controls").addEventListener("keydown", event => {
+      if (event.key === "Escape" && openButton) {
+        openButton.focus();
+        closePanel();
+      }
+    });
+    readButton.addEventListener("click", readGuide);
+    try { window.speechSynthesis?.addEventListener?.("voiceschanged", refreshReadButton); } catch (_) {}
+    window.addEventListener("pagehide", closePanel);
+    const onVolume = () => {
+      if (!window.RadioPlayer.outputLevel()) stopReading();
+      refreshReadButton();
+    };
+    element("volume").addEventListener("input", onVolume);
+    element("mute").addEventListener("click", onVolume);
+  }
+
+  function select(value) {
+    if (!valid(value)) return;
+    preferred = value;
+    unavailable.clear();
+    updateChoice();
+    try { window.localStorage.setItem(key, preferred); } catch (_) {}
+    window.RadioPlayer?.reselect?.();
+  }
+
+  function candidate(track, primary, ready) {
+    let provider;
+    let code;
+    if (/^\/(track\/local:[A-Za-z0-9_-]{8,80}|media\/[0-9a-f]{64})$/.test(track.audio_url)) {
+      provider = "station";
+      code = track.audio_url;
+    } else if (/^[A-Za-z0-9_-]{11}$/.test(track.video || "")) {
+      provider = "youtube";
+      code = track.video;
+    } else if (/^[1-9][0-9]{0,19}$/.test(track.apple_song || "")) {
+      provider = "apple_music";
+      code = track.apple_song;
+    } else if (/^(spotify:track:)?[a-zA-Z0-9]{22}$/.test(track.spotify_id || track.spotify_uri || "")) {
+      provider = "spotify";
+      code = track.spotify_id || track.spotify_uri;
+    } else if (track.soundcloud_url || track.source === "soundcloud") {
+      provider = "soundcloud";
+      code = track.soundcloud_url || track.url;
+    } else {
+      return null;
+    }
+    const connected = provider === "apple_music" ? ready.apple
+      : provider === "spotify" ? primary && ready.soloist
+      : provider !== "soundcloud";
+    return { key: [provider, code, connected].join(":"), provider, track, primary, connected };
+  }
+
+  function options(seg, ready) {
+    const originals = [seg.track, ...(seg.track.alternatives || [])]
+      .map((track, i) => candidate(track, i === 0, ready)).filter(Boolean);
+    // A resolved video is another recording choice, so it cannot override
+    // an explicit Apple, Spotify or station selection.
+    const video = seg.track.fallback_video;
+    if (["apple_music", "spotify"].includes(originals[0]?.provider)
+        && typeof video === "string" && /^[A-Za-z0-9_-]{11}$/.test(video)
+        && !ready.failedFallbackVideos?.[video]
+        && !originals.some(item => item.track.video === video)) {
+      originals.push({
+        ...candidate({ source: "youtube", video }, false, ready), fallbackVideo: true,
+        appleSong: preferred === "auto" && originals[0]?.provider === "apple_music" ? seg.track.apple_song : null,
+      });
+    }
+    const station = seg.station_music;
+    const pool = originals.filter(item => item.connected);
+    // A provider-specific preference also allows its own official embed.
+    // Automatic selection avoids sending an unconnected listener to a sign-in screen.
+    const favorites = originals.filter(item => item.provider === preferred);
+    const fallback = /^\/interval\/[a-f0-9]{64}\.mp3$/.test(station?.audio_url)
+      ? [{ key: station.audio_url, provider: "station", track: station, substitute: true }] : [];
+    const ordered = preferred === "station"
+      ? [...favorites, ...fallback, ...pool, ...originals]
+      : [...favorites, ...pool, ...fallback, ...originals];
+    return ordered.filter(item => !unavailable.has(item.key));
+  }
+
+  function slot(data) {
+    if (data?.playing) return data.playing;
+    const stage = data?.stage;
+    if (!stage?.track || stage.audio_url) return null;
+    return { ...stage, kind: "track", text: stage.subtitle, started_at: stage.started };
+  }
+
+  function choose(seg, ready) {
+    if (!seg?.track || seg.kind !== "track") {
+      reset();
+      return null;
+    }
+    if (segmentId !== seg.id) {
+      segmentId = seg.id;
+      unavailable.clear();
+    }
+    const choices = options(seg, ready);
+    selected = choices[0] || null;
+    if (selected) selected.hasNext = choices.some(c => c.key !== selected.key);
+    return selected;
+  }
+
+  function failed() {
+    if (!selected?.hasNext) return false;
+    unavailable.add(selected.key);
+    return true;
+  }
+
+  function reset() {
+    segmentId = null;
+    selected = null;
+    unavailable.clear();
+    if (status) status.hidden = true;
+  }
+
+  function render(seg) {
+    if (!status) return;
+    const link = document.getElementById("ext-link");
+    if (link && !link.hidden && seg?.track) {
+      const original = labels[seg.track.source]?.[language];
+      if (original) link.textContent = (language ? "원곡 보기 · " : "Song link · ") + original;
+    }
+    const route = seg?.id === segmentId ? selected : null;
+    status.hidden = !route;
+    if (!route) return;
+    const title = document.getElementById("np-title");
+    const badge = document.getElementById("np-kind");
+    const cue = document.getElementById("np-text");
+    const planned = seg.title || [seg.track.artist, seg.track.title].filter(Boolean).join(" – ");
+    const name = labels[route.provider][language];
+    let note;
+    if (route.substitute) {
+      badge.textContent = language ? "방송국 연주곡" : "STATION ORIGINAL";
+      title.textContent = route.track.title;
+      cue.hidden = true;
+      note = language ? `‘${planned}’ 대신 방송국 연주곡을 들려드려요.` : `Station music in place of “${planned}”.`;
+    } else {
+      badge.textContent = (language ? "음악 · " : "MUSIC · ") + name;
+      title.textContent = planned;
+      cue.hidden = !seg.text;
+      note = route.connected
+        ? (language ? "다음 멘트와 음악도 자동으로 이어집니다." : "Speech and music continue automatically.")
+        : (language ? "이 재생기는 로그인이나 재생 허용이 필요할 수 있어요." : "This player may require sign-in or permission to play.");
+    }
+    if (status.textContent !== note) status.textContent = note;
+  }
+
+  configure(window.navigator?.language || document.documentElement?.lang, false);
+  window.RadioListening = { slot, choose, failed, reset, render, configure, select, tuneLabel, bindControls, closePanel };
+})();

@@ -20,11 +20,12 @@ let selection_of_json = function
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `Assoc _ ->
       Error "tool hooks require an array"
 let prepare ~hooks (tool : Mcp_protocol.Mcp_types.tool) =
+  let* recipient_schema = Lane_addon_call_context.webhook_input_schema tool.input_schema in
   let rec loop checks = function
     | [] -> Ok { name = tool.name; checks = List.rev checks }
     | hook :: rest ->
         let* schema = match hook with
-          | Validate_input -> Ok tool.input_schema
+          | Validate_input -> Ok (Option.value recipient_schema ~default:tool.input_schema)
           | Validate_output -> (match tool.output_schema with
               | Some schema -> Ok schema
               | None -> Error (tool.name ^ ": validate_output requires outputSchema")) in

@@ -369,18 +369,12 @@ val multi_account_health_handler :
   unit
 
 val health_handler : Httpun.Request.t -> Http_reqd.t -> unit
-(** [health_handler request reqd] decides once who the requester is, with
-    {!Server_auth.board_access_for_request}, and answers one of three ways.
-
-    - A requester the server gives a read of its state (a verified credential
-      that may read state, or no credential on a server that asks for none)
-      gets {!make_health_response_body}; its [protocol.listener] is
-      {!listener_of_protocol} of the protocol [reqd] came on.
-    - A requester it gives none, and every requester before a workspace is
-      published, gets {!Server_health_public.health_json} and nothing else;
-      [full] is not read and no snapshot refresh is requested.
-    - A credential the server cannot accept gets
-      {!Server_auth.respond_auth_error}, never either body. *)
+(** Without a multi-account zone, serve the public probe. With a zone,
+    the public response still omits source observations. Once the workspace
+    is available the authenticated probe requires [Read_auth]. A full
+    snapshot requires [CanAdmin]. The listener comes from the protocol of
+    [reqd]. Rejected credentials do not grant access to either private
+    projection. *)
 
 val liveness_handler : Httpun.Request.t -> Http_reqd.t -> unit
 (** [liveness_handler request reqd] always responds [200] as

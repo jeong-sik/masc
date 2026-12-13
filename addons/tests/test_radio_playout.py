@@ -64,6 +64,12 @@ class PlayoutTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.air.public_on_air("main")["finished_voice_ids"])
 
     async def test_idle_stop_revokes_tail_and_clock_rollback_keeps_last_actual_voice(self):
+        # This test needs an idle boundary even with a populated catalogue.
+        self.air.config.station_path.write_text(
+            MULTI_CHANNEL_TOML.replace("[station]", "[station]\nauto_dj_enabled = false"),
+            encoding="utf-8",
+        )
+        self.air.config.reload_strict()
         for correction in (0, -120):
             self.now += correction
             pair = await self.air.speak(actor="host-a", text="잠시 후에 만나요.", consent=True)

@@ -135,8 +135,11 @@ let resolve_impl ~persist_bytes ~max_bytes ~is_bound ~fetch_original ~fetch_byte
 
 let load ~base_path ~clock ~keeper_name (source : Keeper_chat_operation_payload.decoded_source) =
   let attachment_ids =
-    List.map
-      (fun (Keeper_chat_operation_payload.Discord_image { attachment_id }) -> attachment_id)
+    List.filter_map
+      (function
+        | Keeper_chat_operation_payload.Discord_image { attachment_id } ->
+          Some attachment_id
+        | Keeper_chat_operation_payload.Slack_image _ -> None)
       source.connector_attachments
   in
   match attachment_ids, source.continuation_channel with

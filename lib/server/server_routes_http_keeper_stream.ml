@@ -646,14 +646,86 @@ let connector_input ~base_path ~clock ~keeper_name ~operation_id
     in
     (match row_id with
      | None ->
-       let media = Server_discord_inbound_media.load ~base_path ~clock ~keeper_name source in
-       let warnings =
-         List.map (fun (id, failure) ->
-           Printf.sprintf "[Discord image %s unavailable: %s]" id
-             (Server_discord_inbound_media.reason failure)) media.failures
+       let has_discord, slack_ids =
+         List.fold_right
+           (fun attachment (has_discord, slack_ids) ->
+              match attachment with
+              | Keeper_chat_operation_payload.Discord_image _ ->
+                (true, slack_ids)
+              | Keeper_chat_operation_payload.Slack_image { attachment_id } ->
+                (has_discord, attachment_id :: slack_ids))
+           source.connector_attachments (false, [])
        in
+       let discord_images, discord_warnings =
+         if not has_discord then ([], [])
+         else
+           let media =
+             Server_discord_inbound_media.load ~base_path ~clock ~keeper_name source
+           in
+           let warnings =
+             List.map (fun (id, failure) ->
+               Printf.sprintf "[Discord image %s unavailable: %s]" id
+                 (Server_discord_inbound_media.reason failure)) media.failures
+           in
+           (media.images, warnings)
+       in
+       let slack_images, slack_warnings =
+         match slack_ids with
+         | [] -> ([], [])
+         | _ :: _ ->
+           Executor_pool_ref.submit_or_inline ~name:__FUNCTION__ (fun () ->
+             let att_store = Attachment_store.create ~base_path in
+             let rec collect images warnings = function
+               | [] -> (List.rev images, List.rev warnings)
+               | id :: rest ->
+                 let unavailable reason =
+                   Printf.sprintf "[Slack image %s unavailable: %s]" id reason
+                 in
+                 (match Attachment_store.get_meta att_store ~id with
+                  | Error err ->
+                    collect images
+                      (unavailable (Attachment_store.get_error_to_string err) :: warnings)
+                      rest
+                  | Ok None ->
+                    collect images
+                      (unavailable "attachment is missing from the local store" :: warnings)
+                      rest
+                  | Ok (Some (meta : Attachment_store.meta)) ->
+                    (match meta.kind with
+                     | Attachment_store.Image ->
+                       (match Attachment_store.get_bytes att_store ~id:meta.id with
+                        | Ok (Some _) ->
+                          let attachment : Keeper_chat_store.attachment =
+                            { id = meta.id
+                            ; att_type = meta.kind
+                            ; name = Option.value meta.filename ~default:meta.id
+                            ; size = meta.bytes
+                            ; mime_type = meta.mime_type
+                            ; data = Attachment_store.url_of_id meta.id
+                            ; width = meta.width
+                            ; height = meta.height
+                            }
+                          in
+                          collect (attachment :: images) warnings rest
+                        | Ok None ->
+                          collect images
+                            (unavailable "attachment payload is missing" :: warnings)
+                            rest
+                        | Error err ->
+                          collect images
+                            (unavailable (Attachment_store.get_error_to_string err) :: warnings)
+                            rest)
+                     | Attachment_store.Audio | Attachment_store.Video
+                     | Attachment_store.Document ->
+                       collect images
+                         (unavailable "attachment is not a supported image" :: warnings)
+                         rest))
+             in
+             collect [] [] slack_ids)
+       in
+       let warnings = discord_warnings @ slack_warnings in
        let message = String.concat "\n" (input.message :: warnings) in
-       Ok (with_images ~message media.images, false)
+       Ok (with_images ~message (discord_images @ slack_images), false)
      | Some row_id ->
        Executor_pool_ref.submit_or_inline ~name:__FUNCTION__ (fun () ->
          let* captures =
@@ -695,8 +767,10 @@ let connector_input ~base_path ~clock ~keeper_name ~operation_id
                  | Error err -> Error (Attachment_store.get_error_to_string err)
              ) else (
                let* () =
-                 if List.exists (fun (Keeper_chat_operation_payload.Discord_image { attachment_id }) ->
-                      String.equal attachment_id image.id) source.connector_attachments
+                 if List.exists (function
+                      | Keeper_chat_operation_payload.Discord_image { attachment_id }
+                      | Keeper_chat_operation_payload.Slack_image { attachment_id } ->
+                        String.equal attachment_id image.id) source.connector_attachments
                  then Ok () else Error "Accepted Discord image was not admitted on the original operation"
                in
                let* reference =
@@ -3285,6 +3359,13 @@ let operation_executor ~state ~clock : Keeper_owner.operation_executor =
                in
                (match Slack_apps.await_delivery_token ~keeper_name ~shared_target with
                 | Ok token ->
+                  let initial_session_title =
+                    Keeper_chat_slack.initial_session_title_of_turn
+                      ~direct_messages_team_id
+                      ~thread_ts
+                      ~external_message_id:operation_payload.source.external_message_id
+                      ~prompt:payload.message
+                  in
                   fork_adapter (fun () ->
                     Keeper_chat_slack.adapter_loop
                       ~on_visible_reply:(observe_reply Slack)
@@ -3295,8 +3376,13 @@ let operation_executor ~state ~clock : Keeper_owner.operation_executor =
                       ?recipient:
                         (Keeper_chat_slack.stream_recipient ~direct_messages_team_id
                            ~team_id ~user_id)
+                      ?initial_session_title
+                      ?requester_user_id:
+                        (if String.equal (String.trim user_id) "" then None
+                         else Some user_id)
                       ~keeper_name
                       ~events
+                      ~base_path
                       ~on_send_result:(fun result ->
                         settle_delivery
                           (Result.map_error

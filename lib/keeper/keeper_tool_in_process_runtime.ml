@@ -1243,24 +1243,21 @@ let handle_surface_read_with_outcome ~config ~(meta : keeper_meta) ~args =
              | Ok { Channel_gate_discord_state.channels = bound_discord_channels
                   ; servers = bound_discord_servers } ->
                (* The direct-messages file is read only for a "slack" read,
-                  so a broken file never loosens the checks on other labels. *)
-               let bound_slack_direct_messages =
-                 if Keeper_continuation_channel.kind_of_channel_word surface
-                    = Keeper_continuation_channel.Kind_slack
-                 then
-                   Channel_gate_slack_state.bound_direct_messages
-                     ~keeper_name:meta.name
-                 else Ok []
+                  so a broken file never loosens the checks on other labels.
+                  For a Keeper with its own Slack app, neither binding file
+                  is read (RFC a-keeper-has-its-own-slack-app §3.6). *)
+               let read_direct_messages =
+                 Keeper_continuation_channel.kind_of_channel_word surface
+                 = Keeper_continuation_channel.Kind_slack
                in
                (match
-                  Channel_gate_slack_state.bound_channels ~keeper_name:meta.name,
-                  bound_slack_direct_messages
+                  Channel_gate_slack_state.of_keeper ~read_direct_messages
+                    ~keeper_name:meta.name ()
                 with
-                | Error _, _ | _, Error _ -> None
-                | Ok bound_slack_channels, Ok bound_slack_direct_messages ->
+                | Error _ -> None
+                | Ok slack_reach ->
                   Some
-                    { Keeper_surface_read.slack = bound_slack_channels;
-                      slack_direct_messages = bound_slack_direct_messages;
+                    { Keeper_surface_read.slack = slack_reach;
                       discord = bound_discord_channels;
                       discord_servers = bound_discord_servers })
            in
@@ -1295,6 +1292,7 @@ type connector_post_replay = Keeper_connector_post_replay.connector_post_replay 
       ; content : string
       ; blocks : Yojson.Safe.t list
       ; mention_user_ids : string list
+      ; files : Keeper_surface_post.slack_files
       }
 
 include
@@ -1641,6 +1639,62 @@ let slack_post_chat_route
   surface, conversation_id
 ;;
 
+let slack_files_held ~base_path ~keeper = function
+  | Keeper_surface_post.Slack_text_only -> Ok ()
+  | Keeper_surface_post.Slack_files (first, rest) ->
+    Keeper_discord_post_files.held ~base_path ~keeper
+      (Keeper_surface_post.Files (first, rest))
+
+let slack_files_promoted ~base_path = function
+  | Keeper_surface_post.Slack_text_only -> Ok ()
+  | Keeper_surface_post.Slack_files (first, rest) ->
+    Keeper_discord_post_files.promoted ~base_path
+      (Keeper_surface_post.Files (first, rest))
+
+let slack_upload_of_attachment store id =
+  match
+    Attachment_store.get_meta store ~id, Attachment_store.get_bytes store ~id
+  with
+  | Error error, (Ok _ | Error _) | Ok _, Error error ->
+    Error
+      (Printf.sprintf "attachment %s: %s" id
+         (Attachment_store.get_error_to_string error))
+  | Ok None, Ok (Some _ | None) | Ok (Some _), Ok None ->
+    Error (Printf.sprintf "attachment %s is not in the attachment store" id)
+  | Ok (Some (meta : Attachment_store.meta)), Ok (Some bytes) ->
+    if String.length bytes = 0 then
+      Error (Printf.sprintf "attachment %s is empty" id)
+    else
+      let filename =
+        match meta.filename with
+        | Some name when String.trim name <> "" -> name
+        | Some _ | None ->
+          let extension =
+            match Attachment_store.sniff_mime bytes with
+            | Some mime -> Attachment_store.extension_of_mime mime
+            | None -> ".bin"
+          in
+          meta.sha256 ^ extension
+      in
+      Ok
+        { Slack_rest_client.filename
+        ; title = meta.filename
+        ; content_type = meta.mime_type
+        ; bytes
+        }
+
+let slack_files_prepare ~base_path = function
+  | Keeper_surface_post.Slack_text_only -> Ok []
+  | Keeper_surface_post.Slack_files (first, rest) ->
+    let store = Attachment_store.create ~base_path in
+    let rec collect acc = function
+      | [] -> Ok (List.rev acc)
+      | id :: more ->
+        Result.bind (slack_upload_of_attachment store id) (fun spec ->
+          collect (spec :: acc) more)
+    in
+    collect [] (first :: rest)
+
 let replay_connector_post_with_senders
       ~config
       ~(meta : keeper_meta)
@@ -1650,6 +1704,7 @@ let replay_connector_post_with_senders
       ?gate_grant
       ?discord_send
       ?slack_send
+      ?slack_files_send
   =
   let continuation_channel =
     Option.map normalize_discord_continuation_channel continuation_channel
@@ -1838,7 +1893,7 @@ let replay_connector_post_with_senders
             ("message sent, but local chat persistence failed: " ^ detail)
         | Ok () -> succeed Keeper_surface_post.discord_label ~message_id ())))
   | Replay_slack_post
-      { input; channel_id; thread_ts; content; blocks; mention_user_ids } ->
+      { input; channel_id; thread_ts; content; blocks; mention_user_ids; files } ->
     with_connector_post_gate_execution
       ~config
       ~meta
@@ -1849,63 +1904,177 @@ let replay_connector_post_with_senders
       ~call_summary:(connector_post_call_summary replay)
     @@ fun () ->
     let observe = post Slack in
-    let send_result =
-      match slack_send with
-      | Some send -> Ok (send ~thread_ts ~channel:channel_id ~content ~blocks ~mention_user_ids)
-      | None ->
-        Result.map
-          (fun token ->
-             Keeper_chat_slack.send_message_with_blocks
-               ?thread_ts
-               ~token
-               ~channel:channel_id
-               ~content
-               ~blocks
-               ~mention_user_ids
-               ())
-          (Slack_apps.bot_token_for ~keeper_name:meta.name)
+    (* Re-validate the Slack route and channel after approval: a Keeper whose
+       route switched (e.g. Own_app -> Shared_rows) or whose channel/DM row
+       was unbound while approval waited must not post to an unauthorized
+       channel, and the token selected must belong to the validated route. *)
+    let read_direct_messages =
+      Keeper_surface_post.slack_direct_messages_turn continuation_channel
     in
-    (match send_result with
-     | Error token_error ->
+    (match
+       Channel_gate_slack_state.of_keeper ~read_direct_messages
+         ~keeper_name:meta.name ()
+     with
+     | Error detail ->
        observe Not_sent;
        Keeper_tool_execution.failure
          ~class_:Tool_result.Runtime_failure
          ~effect_disposition:Tool_result.Proven_pre_effect
-         (Keeper_surface_post.error_json (Slack_app.token_error_to_string token_error))
-     | Ok (Error send_error) ->
-       observe (match Keeper_chat_slack.effect_disposition send_error with
-         | Tool_result.Proven_pre_effect -> Not_sent
-         | Proven_post_effect | Effect_outcome_unknown -> Unconfirmed);
-       fail
-         Keeper_surface_post.slack_label
-         ~effect_disposition:(Keeper_chat_slack.effect_disposition send_error)
-         (Format.asprintf "%a" Keeper_chat_slack.pp_error send_error)
-     | Ok (Ok ()) ->
-       observe Confirmed;
-       let surface, conversation_id =
-         slack_post_chat_route
-           ~base_dir:config.Workspace.base_path
-           ~keeper_name:meta.name
-           ?continuation_channel
-           ~channel_id
-           ~thread_ts
-           ()
+         (Keeper_surface_post.error_json
+            (Channel_gate_binding_store.binding_store_error_to_string detail))
+     | Ok slack_reach ->
+       let validated_route =
+         match slack_reach with
+         | Channel_gate_slack_state.Unreachable reason ->
+           Error (Slack_app.unreachable_to_string reason)
+         | Channel_gate_slack_state.Through_own_app _ ->
+           Result.map
+             (fun (_ : Keeper_surface_post.post_target) -> Slack_app.Own_app)
+             (Keeper_surface_post.resolve_target
+                ~surface:Keeper_surface_post.slack_label
+                ~channel_id:(Some channel_id)
+                ?continuation_channel
+                ?requested_thread_ts:thread_ts
+                ~slack_reach
+                ())
+         | Channel_gate_slack_state.Through_rows _ ->
+           Result.map
+             (fun (_ : Keeper_surface_post.post_target) -> Slack_app.Shared_rows)
+             (Keeper_surface_post.resolve_target
+                ~surface:Keeper_surface_post.slack_label
+                ~channel_id:(Some channel_id)
+                ?continuation_channel
+                ?requested_thread_ts:thread_ts
+                ~slack_reach
+                ())
        in
-       (match
-          Keeper_chat_store.append_assistant_message_result
-            ~base_dir:config.Workspace.base_path
-            ~keeper_name:meta.name
-            ~content
-            ~surface
-            ?conversation_id
-            ?turn_ref
-            ()
-        with
-        | Error detail ->
-          fail_after_effect
-            Keeper_surface_post.slack_label
-            ("message sent, but local chat persistence failed: " ^ detail)
-        | Ok () -> succeed Keeper_surface_post.slack_label ()))
+       (match validated_route with
+        | Error message ->
+          observe Not_sent;
+          Keeper_tool_execution.failure
+            ~class_:Tool_result.Workflow_rejection
+            ~effect_disposition:Tool_result.Proven_pre_effect
+            (Keeper_surface_post.error_json message)
+        | Ok expected_route ->
+          (match slack_files_prepare ~base_path:config.Workspace.base_path files with
+           | Error detail ->
+             observe Not_sent;
+             fail Keeper_surface_post.slack_label
+               ~effect_disposition:Tool_result.Proven_pre_effect detail
+           | Ok prepared_files ->
+             let route_matches expected actual =
+               match expected, actual with
+               | Slack_app.Own_app, Slack_app.Own_app
+               | Slack_app.Shared_rows, Slack_app.Shared_rows -> true
+               | Slack_app.Own_app, Slack_app.Shared_rows
+               | Slack_app.Shared_rows, Slack_app.Own_app -> false
+             in
+             let validated_token () =
+               match Slack_apps.route_token ~keeper_name:meta.name with
+               | Error token_error ->
+                 Error (Slack_app.token_error_to_string token_error)
+               | Ok (actual_route, token) ->
+                 if route_matches expected_route actual_route then Ok token
+                 else
+                   Error
+                     "Slack route changed between target validation and token \
+                      selection; refusing to send with a mismatched bot token"
+             in
+             let send_result =
+               match prepared_files with
+               | [] ->
+                 (match slack_send with
+                  | Some send ->
+                    Ok
+                      (Result.map (fun () -> None)
+                         (send ~thread_ts ~channel:channel_id ~content ~blocks
+                            ~mention_user_ids))
+                  | None ->
+                    Result.map
+                      (fun token ->
+                         Keeper_chat_slack.send_message_with_blocks
+                           ?clock:(Eio_context.get_clock_opt ())
+                           ?thread_ts
+                           ~token
+                           ~channel:channel_id
+                           ~content
+                           ~blocks
+                           ~mention_user_ids
+                           ()
+                         |> Result.map (fun () -> None))
+                      (validated_token ()))
+               | _ :: _ ->
+                 let initial_comment =
+                   match mention_user_ids with
+                   | [] -> content
+                   | ids ->
+                     let mentions =
+                       ids |> List.map (Printf.sprintf "<@%s>") |> String.concat " "
+                     in
+                     mentions ^ "\n" ^ content
+                 in
+                 (match slack_files_send with
+                  | Some send ->
+                    Ok
+                      (send ~channel_id ~thread_ts ~initial_comment
+                         ~files:prepared_files
+                       |> Result.map (fun ids -> List.nth_opt ids 0))
+                  | None ->
+                    Result.map
+                      (fun token ->
+                         Slack_rest_client.upload_files
+                           ?clock:(Eio_context.get_clock_opt ())
+                           ~token
+                           ~channel_id
+                           ?thread_ts
+                           ~initial_comment
+                           ~files:prepared_files
+                           ()
+                         |> Result.map_error Keeper_chat_slack.error_of_rest_error
+                         |> Result.map (fun ids -> List.nth_opt ids 0))
+                      (validated_token ()))
+             in
+             (match send_result with
+              | Error detail ->
+                observe Not_sent;
+                Keeper_tool_execution.failure
+                  ~class_:Tool_result.Runtime_failure
+                  ~effect_disposition:Tool_result.Proven_pre_effect
+                  (Keeper_surface_post.error_json detail)
+              | Ok (Error send_error) ->
+                observe (match Keeper_chat_slack.effect_disposition send_error with
+                  | Tool_result.Proven_pre_effect -> Not_sent
+                  | Proven_post_effect | Effect_outcome_unknown -> Unconfirmed);
+                fail
+                  Keeper_surface_post.slack_label
+                  ~effect_disposition:(Keeper_chat_slack.effect_disposition send_error)
+                  (Format.asprintf "%a" Keeper_chat_slack.pp_error send_error)
+              | Ok (Ok message_id) ->
+                observe Confirmed;
+                let surface, conversation_id =
+                  slack_post_chat_route
+                    ~base_dir:config.Workspace.base_path
+                    ~keeper_name:meta.name
+                    ?continuation_channel
+                    ~channel_id
+                    ~thread_ts
+                    ()
+                in
+                (match
+                   Keeper_chat_store.append_assistant_message_result
+                     ~base_dir:config.Workspace.base_path
+                     ~keeper_name:meta.name
+                     ~content
+                     ~surface
+                     ?conversation_id
+                     ?turn_ref
+                     ()
+                 with
+                 | Error detail ->
+                   fail_after_effect
+                     Keeper_surface_post.slack_label
+                     ("message sent, but local chat persistence failed: " ^ detail)
+                 | Ok () -> succeed Keeper_surface_post.slack_label ?message_id ())))))
 ;;
 
 let replay_connector_post_with_outcome
@@ -1955,10 +2124,11 @@ let discord_reaction_channel ~meta ?continuation_channel requested =
 ;;
 
 (* The Slack channel a reaction goes to: the one asked for, else the channel
-   of the Slack conversation in hand, else the only bound channel. A direct
-   message is reachable only as the DM this turn came from (RFC
-   a-slack-app-is-one-keepers-agent §3.1), and the direct-messages rows are
-   read only for such a turn. *)
+   of the Slack conversation in hand, else the only bound channel. A Keeper
+   with its own Slack app reaches any channel or DM id its app belongs to
+   (Slack enforces membership); a shared-rows Keeper reaches bound channels
+   and the DM this turn came from (RFC a-slack-app-is-one-keepers-agent §3.1,
+   RFC a-keeper-has-its-own-slack-app §3.6). *)
 let slack_reaction_channel ~(meta : keeper_meta) ?continuation_channel requested =
   let conversation_channel =
     match continuation_channel with
@@ -1973,19 +2143,54 @@ let slack_reaction_channel ~(meta : keeper_meta) ?continuation_channel requested
         | Keeper_continuation_channel.Unrouted _ )
     | None -> None
   in
-  let bound_direct_messages =
-    if Keeper_surface_post.slack_direct_messages_turn continuation_channel then
-      Channel_gate_slack_state.bound_direct_messages ~keeper_name:meta.name
-    else Ok []
+  let read_direct_messages =
+    Keeper_surface_post.slack_direct_messages_turn continuation_channel
   in
   match
-    Channel_gate_slack_state.bound_channels ~keeper_name:meta.name, bound_direct_messages
+    Channel_gate_slack_state.of_keeper ~read_direct_messages
+      ~keeper_name:meta.name ()
   with
-  | Error detail, _ | _, Error detail ->
+  | Error detail ->
     Error
       (Binding_lookup_failed
          (Channel_gate_binding_store.binding_store_error_to_string detail))
-  | Ok bound_channels, Ok bound_slack_direct_messages ->
+  | Ok (Channel_gate_slack_state.Unreachable reason) ->
+    Error (No_channel_binding (Slack_app.unreachable_to_string reason))
+  | Ok (Channel_gate_slack_state.Through_own_app _) ->
+    let requested =
+      match requested with
+      | Some _ -> requested
+      | None -> conversation_channel
+    in
+    (match requested with
+     | None ->
+       Error
+         (Invalid_channel_request
+            "channel_id is required; this keeper uses its own Slack app")
+     | Some "" -> Error (Invalid_channel_request "channel_id must not be empty")
+     | Some channel_id ->
+       let channel_id = String.trim channel_id in
+       if Keeper_surface_post.valid_slack_channel_id channel_id then Ok channel_id
+       else
+         Error
+           (Invalid_channel_request
+              (Printf.sprintf
+                 "channel_id %S is not a Slack channel or DM id; pass an id \
+                  (C…, G…, or D…) from this turn's context or keeper_surface_read"
+                 channel_id)))
+  | Ok
+      (Channel_gate_slack_state.Through_rows
+         { channels = bound_channels
+         ; direct_messages = bound_slack_direct_messages
+         ; app_not_started
+         }) ->
+    let app_not_started_suffix =
+      match app_not_started with
+      | None -> ""
+      | Some reason ->
+        "; its own Slack app did not start: "
+        ^ Slack_app.not_started_to_string reason
+    in
     let turn_direct_message =
       Keeper_surface_post.slack_turn_direct_message ~bound_slack_direct_messages
         continuation_channel
@@ -2005,12 +2210,15 @@ let slack_reaction_channel ~(meta : keeper_meta) ?continuation_channel requested
      | Some channel_id ->
        Error
          (Invalid_channel_request
-            (Printf.sprintf "channel_id %S is not bound to keeper %s" channel_id
-               meta.name))
+            (Printf.sprintf "channel_id %S is not bound to keeper %s%s" channel_id
+               meta.name app_not_started_suffix))
      | None ->
        (match bound_channels with
         | [ channel_id ] -> Ok channel_id
-        | [] -> Error (No_channel_binding "this keeper has no bound Slack channel")
+        | [] ->
+          Error
+            (No_channel_binding
+               ("this keeper has no bound Slack channel" ^ app_not_started_suffix))
         | channels ->
           Error
             (Invalid_channel_request
@@ -2309,6 +2517,182 @@ let handle_surface_start_thread_with_outcome
             { Keeper_surface_thread.channel_id; message_id; name }))
 ;;
 
+let slack_stream_disposition = function
+  | Slack_chat_stream.Not_in_streaming_state
+  | Slack_chat_stream.Stopped_by_user
+  | Slack_chat_stream.Streaming_mode_mismatch
+  | Slack_chat_stream.Rate_limited _
+  | Slack_chat_stream.Rejected _ ->
+    Tool_result.Proven_pre_effect
+  | Slack_chat_stream.Server_error _
+  | Slack_chat_stream.Transport _ ->
+    Tool_result.Effect_outcome_unknown
+;;
+
+let slack_session_thread_ts ?continuation_channel ~channel_id requested =
+  match requested with
+  | Some thread_ts ->
+    let trimmed = String.trim thread_ts in
+    if String.equal trimmed "" then Error "thread_ts must not be empty"
+    else Ok trimmed
+  | None ->
+    (match continuation_channel with
+     | Some
+         (Keeper_continuation_channel.Slack
+            { channel_id = cont_channel_id; thread_ts = Some cont_thread_ts; _ })
+       when String.equal cont_channel_id channel_id
+            && not (String.equal (String.trim cont_thread_ts) "") ->
+       Ok cont_thread_ts
+     | Some
+         ( Keeper_continuation_channel.Slack _
+         | Keeper_continuation_channel.Dashboard _
+         | Keeper_continuation_channel.Discord _
+         | Keeper_continuation_channel.Telegram _
+         | Keeper_continuation_channel.Imessage _
+         | Keeper_continuation_channel.Gate _
+         | Keeper_continuation_channel.Keeper _
+         | Keeper_continuation_channel.Unrouted _ )
+     | None ->
+       Error
+         "thread_ts is required when not acting on the active Slack session thread")
+;;
+
+let default_slack_session_exec ~token (control : Keeper_surface_slack_session.session_control) =
+  let clock = Eio_context.get_clock_opt () in
+  match control.action with
+  | Keeper_surface_slack_session.Rename { title } ->
+    Slack_chat_stream.rename_session ?clock ~wait:Slack_chat_stream.Wait_once
+      ~token ~channel_id:control.channel_id ~thread_ts:control.thread_ts ~title ()
+  | Keeper_surface_slack_session.Close ->
+    Slack_chat_stream.set_session_status ?clock ~wait:Slack_chat_stream.Wait_once
+      ~token ~channel_id:control.channel_id ~thread_ts:control.thread_ts
+      ~status:Slack_chat_stream.Session_closed ()
+;;
+
+let replay_connector_slack_session_impl
+      ~config
+      ~(meta : keeper_meta)
+      ?continuation_channel
+      ?gate_context
+      ?gate_grant
+      ?(exec = default_slack_session_exec)
+      (control : Keeper_surface_slack_session.session_control)
+  =
+  let fail ~class_ ~effect_disposition message =
+    Keeper_tool_execution.failure
+      ~class_
+      ~effect_disposition
+      (Keeper_surface_post.error_json message)
+  in
+  with_external_gate_execution
+    ~config
+    ~meta
+    ?continuation_channel
+    ?gate_context
+    ?gate_grant
+    ~operation:Keeper_gate.connector_slack_session_gate_operation
+    ~input:(Keeper_surface_slack_session.gate_input control)
+    ~call_summary:(Some (Keeper_surface_slack_session.call_summary control))
+  @@ fun () ->
+  (* Re-check channel reachability after Gate approval so a channel or DM
+     unbound while approval waited gets no Slack session mutation. *)
+  match slack_reaction_channel ~meta ?continuation_channel (Some control.channel_id) with
+  | Error selection_error -> channel_selection_refusal selection_error
+  | Ok (_ : string) ->
+    (match Slack_apps.bot_token_for ~keeper_name:meta.name with
+     | Error token_error ->
+       fail
+         ~class_:Tool_result.Runtime_failure
+         ~effect_disposition:Tool_result.Proven_pre_effect
+         ("slack session control failed: no Slack bot token: "
+          ^ Slack_app.token_error_to_string token_error)
+     | Ok token ->
+       (match exec ~token control with
+        | Ok () ->
+          (match control.action with
+           | Keeper_surface_slack_session.Close ->
+             Keeper_chat_slack.mark_session_closed ~keeper_name:meta.name
+               ~channel_id:control.channel_id ~thread_ts:control.thread_ts
+           | Keeper_surface_slack_session.Rename _ -> ());
+          Keeper_tool_execution.success
+            (Keeper_surface_slack_session.result_json control)
+        | Error stream_error ->
+          let detail =
+            Format.asprintf "%a" Slack_chat_stream.pp_error stream_error
+          in
+          fail
+            ~class_:Tool_result.Runtime_failure
+            ~effect_disposition:(slack_stream_disposition stream_error)
+            ("slack session control failed: " ^ detail)))
+;;
+
+let replay_connector_slack_session_with_outcome
+      ~config
+      ~meta
+      ?continuation_channel
+      ?gate_context
+      ?gate_grant
+      control
+  =
+  replay_connector_slack_session_impl
+    ~config
+    ~meta
+    ?continuation_channel
+    ?gate_context
+    ?gate_grant
+    control
+;;
+
+let handle_surface_slack_session_with_outcome
+      ~config
+      ~(meta : keeper_meta)
+      ?continuation_channel
+      ?gate_context
+      ?gate_grant
+      ~args
+      ()
+  =
+  let refuse ~class_ message =
+    Keeper_tool_execution.failure
+      ~class_
+      ~effect_disposition:Tool_result.Proven_pre_effect
+      (Keeper_surface_post.error_json message)
+  in
+  let redact_action = function
+    | Keeper_surface_slack_session.Close -> Ok Keeper_surface_slack_session.Close
+    | Keeper_surface_slack_session.Rename { title } ->
+      let redaction =
+        Keeper_secret_redaction.snapshot
+          ~base_path:config.Workspace.base_path
+          ~keeper_name:meta.name
+      in
+      Result.map
+        (fun title -> Keeper_surface_slack_session.Rename { title })
+        (Keeper_surface_slack_session.normalize_title
+           (Keeper_secret_redaction.redact_text redaction title))
+  in
+  match Keeper_surface_slack_session.request_of_args args with
+  | Error message -> refuse ~class_:Tool_result.Policy_rejection message
+  | Ok { Keeper_surface_slack_session.channel_id; thread_ts; action } ->
+    (match
+       ( redact_action action
+       , slack_reaction_channel ~meta ?continuation_channel channel_id )
+     with
+     | Error message, _ -> refuse ~class_:Tool_result.Policy_rejection message
+     | Ok _, Error selection_error -> channel_selection_refusal selection_error
+     | Ok action, Ok channel_id ->
+       (match slack_session_thread_ts ?continuation_channel ~channel_id thread_ts with
+        | Error message -> refuse ~class_:Tool_result.Policy_rejection message
+        | Ok thread_ts ->
+          replay_connector_slack_session_with_outcome
+            ~config
+            ~meta
+            ?continuation_channel
+            ?gate_context
+            ?gate_grant
+            { Keeper_surface_slack_session.channel_id; thread_ts; action }))
+;;
+
 let handle_surface_post_with_outcome
       ~config
       ~(meta : keeper_meta)
@@ -2379,13 +2763,36 @@ let handle_surface_post_with_outcome
         (List.map (Keeper_secret_redaction.redact_json redaction))
         requested_blocks
     in
-    match Keeper_surface_post.discord_files_of_args ~surface args with
+    let files_result =
+      if
+        Keeper_continuation_channel.kind_of_channel_word surface
+        = Keeper_continuation_channel.Kind_slack
+      then
+        Result.map
+          (fun slack_files -> (Keeper_surface_post.Text_only, slack_files))
+          (Keeper_surface_post.slack_files_of_args ~surface args)
+      else
+        Result.map
+          (fun discord_files -> (discord_files, Keeper_surface_post.Slack_text_only))
+          (Keeper_surface_post.discord_files_of_args ~surface args)
+    in
+    match files_result with
     | Error message ->
       fail
         ~class_:Tool_result.Policy_rejection
         ~effect_disposition:Tool_result.Proven_pre_effect
         (Keeper_surface_post.error_json message)
-    | Ok discord_files ->
+    | Ok (discord_files, slack_files) ->
+    match requested_blocks, slack_files with
+    | Some _, Keeper_surface_post.Slack_files _ ->
+      fail
+        ~class_:Tool_result.Policy_rejection
+        ~effect_disposition:Tool_result.Proven_pre_effect
+        (Keeper_surface_post.error_json
+           "Slack posts cannot combine custom blocks with attachment_ids; \
+            omit blocks to send content as the file comment")
+    | None, (Keeper_surface_post.Slack_text_only | Keeper_surface_post.Slack_files _)
+    | Some _, Keeper_surface_post.Slack_text_only ->
     match Keeper_surface_post.reply_to_message_id_of_args ~surface args with
     | Error message ->
       fail
@@ -2397,8 +2804,12 @@ let handle_surface_post_with_outcome
        a voice message that is not audio, fails here, not after an operator
        approved it. *)
     match
-      Keeper_discord_post_files.held ~base_path:config.Workspace.base_path
-        ~keeper:meta.name discord_files
+      Result.bind
+        (Keeper_discord_post_files.held ~base_path:config.Workspace.base_path
+           ~keeper:meta.name discord_files)
+        (fun () ->
+           slack_files_held ~base_path:config.Workspace.base_path
+             ~keeper:meta.name slack_files)
     with
     | Error message ->
       fail
@@ -2429,39 +2840,53 @@ let handle_surface_post_with_outcome
               Channel_gate_discord_state.server_covers ~servers ~channel_id)
       in
       (* The direct-messages file is read only for a turn a direct-messages
-         row started, so a broken file never refuses a channel post. *)
+         row started, so a broken file never refuses a channel post. For a
+         Keeper with its own Slack app, neither binding file is read (RFC
+         a-keeper-has-its-own-slack-app §3.6). *)
       let slack_direct_messages_turn =
         Keeper_surface_post.slack_direct_messages_turn continuation_channel
       in
-      (match (if (Keeper_continuation_channel.kind_of_channel_word surface = Keeper_continuation_channel.Kind_slack) then
-                Result.bind
-                  (Channel_gate_slack_state.bound_channels ~keeper_name:meta.name)
-                  (fun channels ->
-                     if slack_direct_messages_turn then
-                       Result.map (fun direct_messages -> channels, direct_messages)
-                         (Channel_gate_slack_state.bound_direct_messages
-                            ~keeper_name:meta.name)
-                     else Ok (channels, []))
-              else Ok ([], [])) with
+      (match
+         if Keeper_continuation_channel.kind_of_channel_word surface = Keeper_continuation_channel.Kind_slack
+         then
+           Channel_gate_slack_state.of_keeper
+             ~read_direct_messages:slack_direct_messages_turn
+             ~keeper_name:meta.name ()
+         else
+           Ok
+             (Channel_gate_slack_state.Through_rows
+                { channels = []; direct_messages = []; app_not_started = None })
+       with
        | Error detail ->
          fail
            ~class_:Tool_result.Runtime_failure
            ~effect_disposition:Tool_result.Proven_pre_effect
            (Keeper_surface_post.error_json
               (Channel_gate_binding_store.binding_store_error_to_string detail))
-       | Ok (bound_slack_channels, bound_slack_direct_messages) ->
+       | Ok slack_reach ->
        (* A channel reference may arrive as the bound channel's name instead
           of its id. Resolve it here, before target resolution and before
           the gate input is built, so the approved effect and its replay
           both pin the resolved id. Names come from the connector_names
           projection; a keeper's bound channel is in it once its first
-          inbound event has arrived. Unresolvable references pass through
-          unchanged and resolve_target answers with its binding error. *)
+          inbound event has arrived. A Keeper with its own Slack app posts
+          by channel id only (RFC a-keeper-has-its-own-slack-app §3.6), so
+          name resolution runs only for shared Slack rows and Discord. *)
        let channel_id =
          match channel_id with
          | Some requested
-           when (Keeper_continuation_channel.kind_of_channel_word surface = Keeper_continuation_channel.Kind_slack)
-                || (Keeper_continuation_channel.kind_of_channel_word surface = Keeper_continuation_channel.Kind_discord) ->
+           when (match
+                   Keeper_continuation_channel.kind_of_channel_word surface, slack_reach
+                 with
+                 | Keeper_continuation_channel.Kind_discord, _ -> true
+                 | Keeper_continuation_channel.Kind_slack, Channel_gate_slack_state.Through_rows _ -> true
+                 | Keeper_continuation_channel.Kind_slack, (Channel_gate_slack_state.Through_own_app _ | Channel_gate_slack_state.Unreachable _)
+                 | ( Keeper_continuation_channel.Kind_dashboard
+                   | Keeper_continuation_channel.Kind_telegram
+                   | Keeper_continuation_channel.Kind_imessage
+                   | Keeper_continuation_channel.Kind_keeper
+                   | Keeper_continuation_channel.Kind_gate_label _
+                   | Keeper_continuation_channel.Kind_blank ), _ -> false) ->
            let names =
              Keeper_connector_names.entries
                ~base_dir:config.Workspace.base_path
@@ -2469,9 +2894,20 @@ let handle_surface_post_with_outcome
                ~scope:Keeper_connector_names.Channel
            in
            let bound =
-             if (Keeper_continuation_channel.kind_of_channel_word surface = Keeper_continuation_channel.Kind_slack)
-             then bound_slack_channels
-             else
+             match
+               Keeper_continuation_channel.kind_of_channel_word surface, slack_reach
+             with
+             | Keeper_continuation_channel.Kind_slack, Channel_gate_slack_state.Through_rows { channels; _ } ->
+               channels
+             | Keeper_continuation_channel.Kind_slack, (Channel_gate_slack_state.Through_own_app _ | Channel_gate_slack_state.Unreachable _) ->
+               []
+             | ( Keeper_continuation_channel.Kind_discord
+               | Keeper_continuation_channel.Kind_dashboard
+               | Keeper_continuation_channel.Kind_telegram
+               | Keeper_continuation_channel.Kind_imessage
+               | Keeper_continuation_channel.Kind_keeper
+               | Keeper_continuation_channel.Kind_gate_label _
+               | Keeper_continuation_channel.Kind_blank ), _ ->
                (* A named channel of a bound server resolves too. *)
                match discord_server_covers with
                | None -> bound_discord_channels
@@ -2523,7 +2959,7 @@ let handle_surface_post_with_outcome
            ~discord_thread_parent:(fun channel_id ->
              Channel_gate_discord_state.parent_channel_of_thread ~channel_id)
            ?discord_server_covers
-           ~bound_slack_channels ~bound_slack_direct_messages
+           ~slack_reach
            ~bound_discord_channels ()
        with
       (* One string covers a surface this tool does not post to and two
@@ -2618,38 +3054,49 @@ let handle_surface_post_with_outcome
            })
       |> Keeper_tool_execution.with_surface_post_receipt target)
          | Keeper_surface_post.To_slack { channel_id; thread_ts; blocks } ->
-      let slack_blocks =
-        match blocks with
-        | Some blocks -> blocks
-        | None ->
-          Keeper_chat_slack.message_blocks_of_text ~mention_user_ids safe_content
-      in
-      let input =
-        connector_post_gate_input
-          ~connector:surface
-          ~channel_id
-          ~content:safe_content
-          ~mention_user_ids
-          ?thread_ts
-          ~blocks:slack_blocks
-          ()
-      in
-      replay_connector_post_with_outcome
-        ~config
-        ~meta
-        ?turn_ref
-        ?continuation_channel
-        ?gate_context
-        ?gate_grant
-        (Replay_slack_post
-           { input
-           ; channel_id
-           ; thread_ts
-           ; content = safe_content
-           ; blocks = slack_blocks
-           ; mention_user_ids
-           })
-      |> Keeper_tool_execution.with_surface_post_receipt target))
+      (match
+         slack_files_promoted ~base_path:config.Workspace.base_path slack_files
+       with
+       | Error message ->
+         fail
+           ~class_:Tool_result.Policy_rejection
+           ~effect_disposition:Tool_result.Proven_pre_effect
+           (Keeper_surface_post.error_json message)
+       | Ok () ->
+         let slack_blocks =
+           match blocks with
+           | Some blocks -> blocks
+           | None ->
+             Keeper_chat_slack.message_blocks_of_text ~mention_user_ids safe_content
+         in
+         let input =
+           connector_post_gate_input
+             ~connector:surface
+             ~channel_id
+             ~content:safe_content
+             ~mention_user_ids
+             ?thread_ts
+             ~blocks:slack_blocks
+             ~slack_files
+             ()
+         in
+         replay_connector_post_with_outcome
+           ~config
+           ~meta
+           ?turn_ref
+           ?continuation_channel
+           ?gate_context
+           ?gate_grant
+           (Replay_slack_post
+              { input
+              ; channel_id
+              ; thread_ts
+              ; content = safe_content
+              ; blocks = slack_blocks
+              ; mention_user_ids
+              ; files = slack_files
+              })
+         |> Keeper_tool_execution.with_surface_post_receipt target)))
 ;;
 
 let handle_voice_with_outcome
@@ -3414,6 +3861,8 @@ module For_testing = struct
 
   let discord_files_held = Keeper_discord_post_files.held
   let discord_files_promoted = Keeper_discord_post_files.promoted
+  let slack_files_held = slack_files_held
+  let slack_files_promoted = slack_files_promoted
 
   let replay_connector_post_with_senders
         ~config
@@ -3422,6 +3871,7 @@ module For_testing = struct
         ?continuation_channel
         ?discord_send
         ?slack_send
+        ?slack_files_send
         replay
     =
     replay_connector_post_with_senders
@@ -3431,6 +3881,22 @@ module For_testing = struct
       ?continuation_channel
       ?discord_send
       ?slack_send
+      ?slack_files_send
       replay
+  ;;
+
+  let replay_connector_slack_session_with_exec
+        ~config
+        ~meta
+        ?continuation_channel
+        ~exec
+        control
+    =
+    replay_connector_slack_session_impl
+      ~config
+      ~meta
+      ?continuation_channel
+      ~exec
+      control
   ;;
 end

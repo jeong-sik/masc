@@ -3,22 +3,29 @@
     The channel keeps the turn's answer and nothing else
     (docs/rfc/RFC-a-connector-reply-is-the-turns-answer.md). The reply is one
     streamed Slack message ({!Slack_chat_stream}, RFC
-    a-slack-app-is-one-keepers-agent §3.4). While the run is live it holds a
-    task card per tool call ({!Keeper_chat_slack_cards}); the provider's text
-    stays off it, because a stream only appends and text that turns into a
-    tool call was narration. When the run finishes the answer Reply_details
-    names closes the stream, with rich Block Kit blocks under it, or the
-    stream is deleted when the turn left nothing here. The production
-    adapter marks the reply's agent session [processing] while the run is
-    live and [active] when it ends; the stop button Slack shows meanwhile
-    reaches the turn through the gateway.
+    a-slack-app-is-one-keepers-agent §3.4). While the run is live it streams
+    completed words of the open provider response as [Markdown_text] chunks
+    (coalesced on Slack's rate-limit cadence) and shows tool calls as task
+    cards ({!Keeper_chat_slack_cards}) grouped under live [Plan_update] titles
+    in [Task_display_plan] mode. If a response whose text was already streamed
+    turns into a tool call, switches responses, fails an attempt, or diverges
+    from [Reply_details], that stream is stopped and deleted so zero pre-tool
+    narration survives. When the run finishes, matching streamed text appends
+    only the remaining suffix plus rich blocks and feedback buttons in
+    [chat.stopStream], or the stream is deleted when the turn left nothing
+    here. The production adapter marks the reply's agent session [processing]
+    while the run is live, [suspended] during tool approval waits, [closed]
+    when the turn explicitly closed the session, and [active] otherwise; the
+    stop button Slack shows meanwhile reaches the turn through the gateway.
 
     @since 2.145.0 *)
 
-(** The two agent-session states a turn sets. *)
+(** The agent-session states a turn can set. *)
 type session_status = Slack_chat_stream.session_status =
   | Session_processing
   | Session_active
+  | Session_suspended
+  | Session_closed
 
 type error =
   | Network of string
@@ -27,6 +34,9 @@ type error =
   | Other of string
 
 val pp_error : Format.formatter -> error -> unit
+
+val error_of_rest_error : Slack_rest_client.error -> error
+(** Map a {!Slack_rest_client.error} into {!error}. *)
 
 val effect_disposition : error -> Tool_result.failure_effect_disposition
 (** [effect_disposition error] states what the Slack transport proves about
@@ -55,6 +65,13 @@ val message_blocks_of_text :
     {!content_blocks_of_text}. Ids must already have passed the surface-post
     validator. *)
 
+val mark_session_closed :
+  keeper_name:string -> channel_id:string -> thread_ts:string -> unit
+(** Record that [keeper_name] explicitly closed Slack agent session
+    [(channel_id, thread_ts)] during an active turn so the turn's terminal
+    [chat.stopStream] / [agents.sessions.setStatus] preserves [Session_closed]
+    instead of moving the session back to [Session_active]. *)
+
 val stream_recipient :
   direct_messages_team_id:string option ->
   team_id:string option ->
@@ -66,14 +83,29 @@ val stream_recipient :
     channel message names its sender and workspace; with either missing
     there is no stream. *)
 
+val initial_session_title_of_turn :
+  direct_messages_team_id:string option ->
+  thread_ts:string option ->
+  external_message_id:string option ->
+  prompt:string ->
+  string option
+(** Derive an initial agent session title only for a newly opened root DM
+    thread ([direct_messages_team_id = Some _] and
+    [thread_ts = external_message_id]). Thread replies, channel messages, and
+    blank prompts return [None] so existing session titles are never
+    overwritten. *)
+
 val adapter_loop :
   clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   token:string ->
   channel:string ->
   ?thread_ts:string ->
   ?recipient:Slack_chat_stream.recipient ->
+  ?initial_session_title:string ->
+  ?requester_user_id:string ->
   keeper_name:string ->
   events:Keeper_chat_events.t ->
+  ?base_path:string ->
   ?base_url:string ->
   ?on_visible_reply:((unit, error) result -> unit) ->
   ?on_send_result:((unit, error) result -> unit) ->
@@ -101,6 +133,15 @@ val adapter_loop :
     The answer carries feedback buttons under it ({!Slack_feedback}) naming
     [keeper_name] and the turn Reply_details names. A status, a notice or a
     turn without an answer carries none.
+
+    When a mid-turn [Tool_approval_requested] arrives, the adapter posts an
+    interactive Block Kit Approve/Deny prompt ({!Slack_tool_approval}) in the
+    thread, binds it to [requester_user_id] so bystanders in shared channels
+    cannot settle it, and moves the session to [suspended]. When
+    [Tool_approval_settled] arrives — or when the run ends, errors, restarts,
+    closes, or is interrupted — the adapter updates any open approval prompt
+    via [chat.update] to remove its buttons and resumes [processing] once all
+    waits settle.
 
     Rich events ([Link_block], [Image_block], [Audio_block]) are rendered as
     Slack Block Kit sections under the answer. They go out on their own when
@@ -157,6 +198,28 @@ module For_testing : sig
   (** Merge text-derived blocks with explicitly emitted rich event blocks in
       final delivery order. *)
 
+  val build_session_status_body :
+    channel:string ->
+    thread_ts:string ->
+    ?title:string ->
+    status:session_status ->
+    unit ->
+    string
+  (** Pure agents.sessions.setStatus JSON builder used to prove session status
+      and optional initial session title encoding. *)
+
+  val task_display_mode_of_chunks :
+    Slack_chat_stream.chunk list -> Slack_chat_stream.task_display_mode option
+  (** Production [chat.startStream] task_display_mode selection helper. *)
+
+  val make_initial_title_status_sender :
+    ?initial_session_title:string ->
+    send:(?title:string -> status:session_status -> unit -> (unit, error) result) ->
+    unit ->
+    (status:session_status -> (unit, error) result)
+  (** Production once-only initial session title consumption wrapper used by
+      {!adapter_loop}. *)
+
   val build_message_body :
     channel:string ->
     content:string ->
@@ -166,6 +229,12 @@ module For_testing : sig
     string
   (** Pure chat.postMessage JSON builder used to prove deferred replies retain
       the originating Slack thread. *)
+
+  val is_session_closed :
+    keeper_name:string -> channel_id:string -> thread_ts:string -> bool
+
+  val clear_session_closed :
+    keeper_name:string -> channel_id:string -> thread_ts:string -> unit
 
   type stream_transport =
     { start_stream :
@@ -190,7 +259,20 @@ module For_testing : sig
     ?stream_transport:stream_transport ->
     send_plain:(content:string -> (unit, error) result) ->
     send_blocks:(content:string -> blocks:Yojson.Safe.t list -> (unit, error) result) ->
+    ?post_approval:
+      (content:string -> blocks:Yojson.Safe.t list -> (string, error) result) ->
+    ?update_approval:
+      (ts:string -> content:string -> blocks:Yojson.Safe.t list -> (unit, error) result) ->
     ?set_activity_status:(status:session_status -> (unit, error) result) ->
+    ?session_closed:(unit -> bool) ->
+    ?now:(unit -> float) ->
+    ?base_path:string ->
+    ?upload_file:
+      (filename:string ->
+       title:string option ->
+       content_type:string ->
+       bytes:string ->
+       (string, error) result) ->
     ?base_url:string ->
     ?on_visible_reply:((unit, error) result -> unit) ->
     ?on_send_result:((unit, error) result -> unit) ->

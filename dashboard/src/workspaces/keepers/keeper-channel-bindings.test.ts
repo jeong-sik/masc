@@ -74,8 +74,20 @@ function keeper(name: string): KeeperRosterItem {
 type TargetRow = { kind: string; keeperName: string }
 
 /** A connector as `Query.gateConnectors` answers it, with bindings the server could read. */
-function connector(connectorId: string, displayName: string, connection: string, targets: readonly TargetRow[]) {
-  return { connectorId, displayName, connection, bindings: { __typename: 'GateConnectorBindingsRead', targets } }
+function connector(
+  connectorId: string,
+  displayName: string,
+  connection: string,
+  targets: readonly TargetRow[],
+  slackApps?: readonly { kind: string; keeperName: string | null; phase: string; connected: boolean }[],
+) {
+  return {
+    connectorId,
+    displayName,
+    connection,
+    bindings: { __typename: 'GateConnectorBindingsRead', targets },
+    gateway: slackApps ? { slackApps: { apps: slackApps } } : null,
+  }
 }
 
 function unreadableConnector(connectorId: string, displayName: string, reason: string) {
@@ -330,6 +342,62 @@ describe('Keeper channel bindings', () => {
     await waitFor(() => expect(marks()).toEqual(['discord:stale']))
     expect(notice()).toBeNull()
     expect(asked()).toBe(3)
+  })
+
+  it('marks Keepers using their own Slack app on the roster and header', async () => {
+    await primeBindings([
+      connector('slack', 'Slack', 'CONNECTED', [channel('gamma')], [
+        { kind: 'SHARED', keeperName: null, phase: 'NOT_CONFIGURED', connected: false },
+        { kind: 'KEEPER', keeperName: 'alpha', phase: 'OPEN', connected: true },
+        { kind: 'KEEPER', keeperName: 'beta', phase: 'CLOSED', connected: false },
+        { kind: 'KEEPER', keeperName: 'gamma', phase: 'ROWS_REMAIN', connected: false },
+      ]),
+    ])
+    const view = renderRoster([keeper('alpha'), keeper('beta'), keeper('gamma')])
+    expect(chipsOf(view.container.querySelector('[data-keeper="alpha"]'))).toEqual([
+      ['slack', 'connected', 'Slack · 전용 앱'],
+    ])
+    expect(chipsOf(view.container.querySelector('[data-keeper="beta"]'))).toEqual([
+      ['slack', 'unavailable', 'Slack · 전용 앱 · 사용 불가'],
+    ])
+    // ROWS_REMAIN stays on the shared route and inherits the SHARED app row's offline state,
+    // never the connector-wide CONNECTED aggregate driven by alpha's own app.
+    expect(chipsOf(view.container.querySelector('[data-keeper="gamma"]'))).toEqual([
+      ['slack', 'offline', 'Slack · 채널 1곳 · 오프라인'],
+    ])
+  })
+
+  it('uses the SHARED app row state for shared-route Keepers on a mixed Slack server', async () => {
+    await primeBindings([
+      connector('slack', 'Slack', 'CONNECTED', [channel('bob')], [
+        { kind: 'SHARED', keeperName: null, phase: 'CLOSED', connected: false },
+        { kind: 'KEEPER', keeperName: 'alice', phase: 'OPEN', connected: true },
+      ]),
+    ])
+    const view = renderRoster([keeper('alice'), keeper('bob')])
+    expect(chipsOf(view.container.querySelector('[data-keeper="alice"]'))).toEqual([
+      ['slack', 'connected', 'Slack · 전용 앱'],
+    ])
+    expect(chipsOf(view.container.querySelector('[data-keeper="bob"]'))).toEqual([
+      ['slack', 'unavailable', 'Slack · 채널 1곳 · 사용 불가'],
+    ])
+  })
+
+  it('fails closed when a KEEPER Slack app row has no keeperName or SHARED has an invalid phase', () => {
+    const missingName = decodeKeeperChannelBindings([
+      connector('slack', 'Slack', 'CONNECTED', [], [
+        { kind: 'SHARED', keeperName: null, phase: 'NOT_CONFIGURED', connected: false },
+        { kind: 'KEEPER', keeperName: '  ', phase: 'OPEN', connected: true },
+      ]),
+    ] as never)
+    expect(missingName.ok).toBe(false)
+
+    const badShared = decodeKeeperChannelBindings([
+      connector('slack', 'Slack', 'CONNECTED', [], [
+        { kind: 'SHARED', keeperName: null, phase: 'ROWS_REMAIN', connected: false },
+      ]),
+    ] as never)
+    expect(badShared.ok).toBe(false)
   })
 
   it('sends nothing for a session that is not a member', async () => {

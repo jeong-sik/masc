@@ -1,6 +1,7 @@
 let connector_post_gate_input ~connector ~channel_id ~content ~mention_user_ids
     ?thread_ts ?blocks ?reply_to_message_id
-    ?(discord_files = Keeper_surface_post.Text_only) () =
+    ?(discord_files = Keeper_surface_post.Text_only)
+    ?(slack_files = Keeper_surface_post.Slack_text_only) () =
   let thread_ts_fields =
     match thread_ts with
     | None -> []
@@ -18,7 +19,15 @@ let connector_post_gate_input ~connector ~channel_id ~content ~mention_user_ids
   in
   (* No fields for a text-only post, so its approved input is the one it was
      before files existed. *)
-  let attachment_fields = Keeper_surface_post.discord_files_to_fields discord_files in
+  let attachment_fields =
+    match discord_files, slack_files with
+    | Keeper_surface_post.Text_only, Keeper_surface_post.Slack_text_only -> []
+    | (Keeper_surface_post.Files _ | Keeper_surface_post.Voice_message _),
+      (Keeper_surface_post.Slack_text_only | Keeper_surface_post.Slack_files _) ->
+      Keeper_surface_post.discord_files_to_fields discord_files
+    | Keeper_surface_post.Text_only, Keeper_surface_post.Slack_files _ ->
+      Keeper_surface_post.slack_files_to_fields slack_files
+  in
   `Assoc
     ([ "connector", `String connector
      ; "channel_id", `String channel_id
@@ -49,6 +58,7 @@ type connector_post_replay =
       ; content : string
       ; blocks : Yojson.Safe.t list
       ; mention_user_ids : string list
+      ; files : Keeper_surface_post.slack_files
       }
 
 let connector_post_replay_of_gate_input input =
@@ -215,10 +225,15 @@ let connector_post_replay_of_gate_input input =
             ; "content"
             ; "blocks"
             ; "mention_user_ids"
+            ; "attachment_ids"
             ]
           fields
       in
       let* thread_ts = optional_string "thread_ts" fields in
+      let* files =
+        Keeper_surface_post.slack_files_of_fields fields
+        |> Result.map_error (fun detail -> "approved connector_post " ^ detail)
+      in
       match
         List.filter_map
           (fun (name, value) ->
@@ -228,7 +243,7 @@ let connector_post_replay_of_gate_input input =
       | [ `List blocks ] ->
         Ok
           (Replay_slack_post
-             { input; channel_id; thread_ts; content; blocks; mention_user_ids })
+             { input; channel_id; thread_ts; content; blocks; mention_user_ids; files })
       | [ _ ] ->
         Error "approved connector_post blocks must be an array"
       | [] ->
@@ -282,6 +297,15 @@ let connector_post_call_summary replay =
     Option.map
       (fun summary -> summary ^ files)
       (line ~connector:Keeper_surface_post.discord_label ~channel_id ~content)
-  | Replay_slack_post { channel_id; content; _ } ->
-    line ~connector:Keeper_surface_post.slack_label ~channel_id ~content
+  | Replay_slack_post { channel_id; content; files; _ } ->
+    let files_suffix =
+      match files with
+      | Keeper_surface_post.Slack_text_only -> ""
+      | Keeper_surface_post.Slack_files (_, []) -> " (+1 file)"
+      | Keeper_surface_post.Slack_files (_, rest) ->
+        Printf.sprintf " (+%d files)" (1 + List.length rest)
+    in
+    Option.map
+      (fun summary -> summary ^ files_suffix)
+      (line ~connector:Keeper_surface_post.slack_label ~channel_id ~content)
 ;;

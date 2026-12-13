@@ -89,6 +89,11 @@ val contextualize_message :
     config/prompts/keeper.md comes last before the message: it tells the
     Keeper which of its text the channel keeps. *)
 
+val surface_context_for_metadata :
+  channel:string -> (string * string) list -> Yojson.Safe.t option
+(** Project connector-neutral [viewing_context] metadata into the durable
+    [surface_context] object consumed by {!Keeper_turn.surface_context_to_instructions}. *)
+
 val filesystem_safe_or_unknown : string -> string
 (** Sanitize a value for use as a filesystem path component.
     Replaces everything outside [A-Za-z0-9_-] with '_'.

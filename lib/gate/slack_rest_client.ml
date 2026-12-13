@@ -105,6 +105,82 @@ let send_message ?clock ?(timeout_sec = default_http_timeout_sec) ~token
   | Error msg -> Error (Network msg)
   | Ok (status, body) -> parse_post_response ~status ~body
 
+let build_edit_message_request ~token ~channel_id ~ts ~text ?blocks () =
+  let url = "https://slack.com/api/chat.update" in
+  let headers = ("Content-Type", "application/json") :: auth_headers ~token in
+  let fields =
+    [ ("channel", `String channel_id)
+    ; ("ts", `String ts)
+    ; ("text", `String text)
+    ]
+  in
+  let fields =
+    match blocks with
+    | None -> fields
+    | Some blocks -> fields @ [ ("blocks", `List blocks) ]
+  in
+  let body = Yojson.Safe.to_string (`Assoc fields) in
+  (url, headers, body)
+
+let parse_ok_unit_response ~default_error ~status ~body =
+  if status < 200 || status >= 300 then Error (Http_status { code = status; body })
+  else
+    match parse_json_safe body with
+    | Error msg -> Error (Other (Printf.sprintf "response rejected (%s): %s" msg body))
+    | Ok json ->
+      let ok =
+        match Gate_rest_json.bool_field "ok" json with Some b -> b | None -> false
+      in
+      if ok then Ok ()
+      else
+        let err =
+          match Gate_rest_json.string_field "error" json with
+          | Some e -> e
+          | None -> default_error
+        in
+        Error (Slack_api { error = err })
+
+let parse_edit_message_response ~status ~body =
+  parse_ok_unit_response ~default_error:"chat.update failed" ~status ~body
+
+let edit_message ?clock ?(timeout_sec = default_http_timeout_sec) ~token
+    ~channel_id ~ts ~text ?blocks () =
+  let (url, headers, body) =
+    build_edit_message_request ~token ~channel_id ~ts ~text ?blocks ()
+  in
+  match Masc_http_client.post_sync ?clock ~timeout_sec ~url ~headers ~body () with
+  | Error msg -> Error (Network msg)
+  | Ok (status, body) -> parse_edit_message_response ~status ~body
+
+let build_post_ephemeral_request ~token ~channel_id ~user_id ~text ?thread_ts () =
+  let url = "https://slack.com/api/chat.postEphemeral" in
+  let headers = ("Content-Type", "application/json") :: auth_headers ~token in
+  let fields =
+    [ ("channel", `String channel_id)
+    ; ("user", `String user_id)
+    ; ("text", `String text)
+    ]
+  in
+  let fields =
+    match thread_ts with
+    | None -> fields
+    | Some ts -> fields @ [ ("thread_ts", `String ts) ]
+  in
+  let body = Yojson.Safe.to_string (`Assoc fields) in
+  (url, headers, body)
+
+let parse_post_ephemeral_response ~status ~body =
+  parse_ok_unit_response ~default_error:"chat.postEphemeral failed" ~status ~body
+
+let post_ephemeral ?clock ?(timeout_sec = default_http_timeout_sec) ~token
+    ~channel_id ~user_id ~text ?thread_ts () =
+  let (url, headers, body) =
+    build_post_ephemeral_request ~token ~channel_id ~user_id ~text ?thread_ts ()
+  in
+  match Masc_http_client.post_sync ?clock ~timeout_sec ~url ~headers ~body () with
+  | Error msg -> Error (Network msg)
+  | Ok (status, body) -> parse_post_ephemeral_response ~status ~body
+
 (* auth.test — resolve the bot's own identity. [user_id] gates inbound mention
    detection ([Slack_gateway_state.parse_envelope ~bot_user_id]) and [team_id]
    fills the Slack surface. Called at gateway start with the bot token
@@ -587,3 +663,412 @@ let add_reaction ?clock ?(timeout_sec = default_http_timeout_sec) ~token
     | Error
         (Rate_limited { retry_after_sec = None } | Server_error _ | Rejected _ | Transport _) )
     as result -> result
+
+(* ---- Private file download (files:read) & SSRF guard ---- *)
+
+type downloaded_file = {
+  bytes : string;
+  content_type : string option;
+}
+
+let max_download_redirects = 3
+
+let is_ascii_alnum_lower = function
+  | 'a' .. 'z' | '0' .. '9' -> true
+  | _ -> false
+
+let is_dns_label_char = function
+  | 'a' .. 'z' | '0' .. '9' | '-' -> true
+  | _ -> false
+
+let is_valid_dns_label label =
+  let len = String.length label in
+  len >= 1
+  && len <= 63
+  && is_ascii_alnum_lower label.[0]
+  && is_ascii_alnum_lower label.[len - 1]
+  && String.for_all is_dns_label_char label
+
+let is_slack_host host =
+  let host = String.lowercase_ascii host in
+  let len = String.length host in
+  len > 0
+  && host.[0] <> '.'
+  && host.[len - 1] <> '.'
+  && List.for_all is_valid_dns_label (String.split_on_char '.' host)
+  && (String.equal host "slack.com"
+      || String.ends_with ~suffix:".slack.com" host)
+
+let has_only_url_chars raw =
+  String.length raw > 0
+  && (not (String.contains raw '\\'))
+  && String.for_all (fun c -> Char.code c > 32 && Char.code c <> 127) raw
+
+let validate_slack_file_url raw =
+  if not (has_only_url_chars raw) then
+    Error "Slack file URL contains invalid characters or is empty"
+  else
+    let uri = Uri.of_string raw in
+    let scheme_ok =
+      match Uri.scheme uri with
+      | Some s -> String.equal (String.lowercase_ascii s) "https"
+      | None -> false
+    in
+    let port_ok =
+      match Uri.port uri with
+      | None | Some 443 -> true
+      | Some _ -> false
+    in
+    let host_ok =
+      match Uri.host uri with
+      | Some host -> is_slack_host host
+      | None -> false
+    in
+    if not scheme_ok then Error "Slack file URL must use https"
+    else if Option.is_some (Uri.userinfo uri) then
+      Error "Slack file URL must not contain userinfo"
+    else if Option.is_some (Uri.fragment uri) then
+      Error "Slack file URL must not contain a fragment"
+    else if not port_ok then Error "Slack file URL must use default port 443"
+    else if not host_ok then
+      Error "Slack file URL host must be slack.com or *.slack.com"
+    else if String.equal (Uri.path uri) "" then
+      Error "Slack file URL must carry a non-empty path"
+    else Ok raw
+
+let resolve_redirect_url ~base_url ~location =
+  match validate_slack_file_url base_url with
+  | Error _ as err -> err
+  | Ok _ ->
+    let location = String.trim location in
+    if not (has_only_url_chars location) then
+      Error "Slack redirect Location contains invalid characters or is empty"
+    else
+      let resolved =
+        Uri.resolve "https" (Uri.of_string base_url) (Uri.of_string location)
+        |> Uri.to_string
+      in
+      validate_slack_file_url resolved
+
+let is_redirect_status code =
+  code = 301 || code = 302 || code = 303 || code = 307 || code = 308
+
+let header_value_ci headers name =
+  let target = String.lowercase_ascii name in
+  List.find_map
+    (fun (key, value) ->
+       if String.equal (String.lowercase_ascii key) target then Some value
+       else None)
+    headers
+
+let normalize_content_type raw =
+  let bare =
+    match String.index_opt raw ';' with
+    | Some idx -> String.sub raw 0 idx
+    | None -> raw
+  in
+  let trimmed = String.lowercase_ascii (String.trim bare) in
+  if String.equal trimmed "" then None else Some trimmed
+
+let download_private_file ?clock ?(timeout_sec = default_http_timeout_sec)
+    ~token ~url ~max_bytes () =
+  if max_bytes <= 0 then Error (Other "max_bytes must be positive")
+  else
+    match validate_slack_file_url url with
+    | Error reason -> Error (Other reason)
+    | Ok initial_url ->
+      let deadline =
+        Option.map (fun c -> Eio.Time.now c +. timeout_sec) clock
+      in
+      let rec fetch ~current_url ~remaining_redirects =
+        let hop_timeout =
+          match clock, deadline with
+          | Some c, Some dl ->
+            let remaining = dl -. Eio.Time.now c in
+            if remaining <= 0.0 then
+              Error (Network "Slack file download deadline exceeded")
+            else Ok remaining
+          | Some _, None | None, (Some _ | None) -> Ok timeout_sec
+        in
+        match hop_timeout with
+        | Error _ as err -> err
+        | Ok hop_timeout_sec ->
+          (match
+             Masc_http_client.get_response_sync ?clock ~timeout_sec:hop_timeout_sec
+               ~max_body_bytes:max_bytes ~url:current_url
+               ~headers:(auth_headers ~token) ()
+           with
+           | Error msg -> Error (Network msg)
+           | Ok response ->
+             if is_redirect_status response.status then
+               if remaining_redirects <= 0 then
+                 Error (Other "too many redirects downloading Slack file")
+               else
+                 (match header_value_ci response.headers "location" with
+                  | None ->
+                    Error
+                      (Http_status { code = response.status; body = response.body })
+                  | Some location ->
+                    (match resolve_redirect_url ~base_url:current_url ~location with
+                     | Error reason ->
+                       Error (Other ("refused Slack file redirect: " ^ reason))
+                     | Ok next_url ->
+                       fetch ~current_url:next_url
+                         ~remaining_redirects:(remaining_redirects - 1)))
+             else if response.status < 200 || response.status >= 300 then
+               Error (Http_status { code = response.status; body = response.body })
+             else if String.length response.body > max_bytes then
+               Error
+                 (Other
+                    (Printf.sprintf "Slack file exceeds %d byte limit" max_bytes))
+             else
+               let content_type =
+                 Option.bind
+                   (header_value_ci response.headers "content-type")
+                   normalize_content_type
+               in
+               Ok { bytes = response.body; content_type })
+      in
+      fetch ~current_url:initial_url ~remaining_redirects:max_download_redirects
+
+(* ---- External 3-step file upload (files:write) ---- *)
+
+let max_files_per_upload = 10
+
+type upload_url_ok = {
+  upload_url : string;
+  file_id : string;
+}
+
+type upload_file_spec = {
+  filename : string;
+  title : string option;
+  content_type : string;
+  bytes : string;
+}
+
+type completed_file_ref = {
+  file_id : string;
+  title : string option;
+}
+
+let build_get_upload_url_request ~token ~filename ~length =
+  let url = "https://slack.com/api/files.getUploadURLExternal" in
+  let headers =
+    ("Content-Type", "application/x-www-form-urlencoded; charset=utf-8")
+    :: auth_headers ~token
+  in
+  let body =
+    form_encode
+      [ ("filename", filename); ("length", string_of_int length) ]
+  in
+  (url, headers, body)
+
+let parse_get_upload_url_response ~status ~body =
+  if status < 200 || status >= 300 then
+    Error (Http_status { code = status; body })
+  else
+    match parse_json_safe body with
+    | Error msg ->
+      Error (Other (Printf.sprintf "response rejected (%s): %s" msg body))
+    | Ok json ->
+      let ok =
+        match Gate_rest_json.bool_field "ok" json with
+        | Some b -> b
+        | None -> false
+      in
+      if not ok then
+        let err =
+          match Gate_rest_json.string_field "error" json with
+          | Some e -> e
+          | None -> "files.getUploadURLExternal failed"
+        in
+        Error (Slack_api { error = err })
+      else
+        (match
+           Gate_rest_json.string_field "upload_url" json,
+           Gate_rest_json.string_field "file_id" json
+         with
+         | Some upload_url, Some file_id
+           when String.trim upload_url <> "" && String.trim file_id <> "" ->
+           (match validate_slack_file_url upload_url with
+            | Ok validated_url -> Ok { upload_url = validated_url; file_id }
+            | Error reason -> Error (Other ("invalid upload_url: " ^ reason)))
+         | Some _, (Some _ | None) | None, (Some _ | None) ->
+           Error (Other "ok=true but missing 'upload_url' or 'file_id'"))
+
+let build_upload_binary_request ~upload_url
+    ?(content_type = "application/octet-stream") ~bytes () =
+  match validate_slack_file_url upload_url with
+  | Error reason -> Error (Other ("invalid upload_url: " ^ reason))
+  | Ok validated_url ->
+    let content_type =
+      let trimmed = String.trim content_type in
+      if String.equal trimmed "" then "application/octet-stream" else trimmed
+    in
+    let headers =
+      [ ("Content-Type", content_type); ("User-Agent", user_agent) ]
+    in
+    Ok (validated_url, headers, bytes)
+
+let build_complete_upload_request ~token ~files ~channel_id ?thread_ts
+    ?initial_comment () =
+  let url = "https://slack.com/api/files.completeUploadExternal" in
+  let headers =
+    ("Content-Type", "application/json; charset=utf-8") :: auth_headers ~token
+  in
+  let files_json =
+    `List
+      (List.map
+         (fun ({ file_id; title } : completed_file_ref) ->
+            let fields = [ ("id", `String file_id) ] in
+            let fields =
+              match title with
+              | Some t when String.trim t <> "" ->
+                fields @ [ ("title", `String t) ]
+              | Some _ | None -> fields
+            in
+            `Assoc fields)
+         files)
+  in
+  let fields =
+    [ ("files", files_json); ("channel_id", `String channel_id) ]
+  in
+  let fields =
+    match thread_ts with
+    | Some ts when String.trim ts <> "" ->
+      fields @ [ ("thread_ts", `String ts) ]
+    | Some _ | None -> fields
+  in
+  let fields =
+    match initial_comment with
+    | Some comment when String.trim comment <> "" ->
+      fields @ [ ("initial_comment", `String comment) ]
+    | Some _ | None -> fields
+  in
+  let body = Yojson.Safe.to_string (`Assoc fields) in
+  (url, headers, body)
+
+let parse_complete_upload_response ~status ~body =
+  if status < 200 || status >= 300 then
+    Error (Http_status { code = status; body })
+  else
+    match parse_json_safe body with
+    | Error msg ->
+      Error (Other (Printf.sprintf "response rejected (%s): %s" msg body))
+    | Ok json ->
+      let ok =
+        match Gate_rest_json.bool_field "ok" json with
+        | Some b -> b
+        | None -> false
+      in
+      if not ok then
+        let err =
+          match Gate_rest_json.string_field "error" json with
+          | Some e -> e
+          | None -> "files.completeUploadExternal failed"
+        in
+        Error (Slack_api { error = err })
+      else
+        (match Gate_rest_json.to_yojson json with
+         | `Assoc fields ->
+           (match List.assoc_opt "files" fields with
+            | Some (`List (_ :: _ as items)) ->
+              let rec collect acc = function
+                | [] -> Ok (List.rev acc)
+                | item :: rest ->
+                  (match yojson_string_field "id" item with
+                   | Some id when String.trim id <> "" ->
+                     collect (id :: acc) rest
+                   | Some _ | None ->
+                     Error (Other "completed file entry missing 'id'"))
+              in
+              collect [] items
+            | Some (`List []) -> Error (Other "ok=true but 'files' is empty")
+            | Some _ | None -> Error (Other "ok=true but missing 'files'"))
+         | _ -> Error (Other "ok=true but response is not an object"))
+
+let validate_upload_spec (spec : upload_file_spec) =
+  if String.equal (String.trim spec.filename) "" then
+    Error (Other "Slack file upload requires a non-empty filename")
+  else if String.length spec.bytes = 0 then
+    Error
+      (Other
+         (Printf.sprintf "Slack file upload %S must not be empty" spec.filename))
+  else Ok ()
+
+let upload_files ?clock ?(timeout_sec = default_http_timeout_sec) ~token
+    ~channel_id ?thread_ts ?initial_comment ~files () =
+  if String.equal (String.trim channel_id) "" then
+    Error (Other "Slack file upload requires a non-empty channel_id")
+  else if files = [] then
+    Error (Other "Slack file upload requires at least one file")
+  else if List.length files > max_files_per_upload then
+    Error
+      (Other
+         (Printf.sprintf "Slack file upload supports at most %d files per batch"
+            max_files_per_upload))
+  else
+    let rec validate_all = function
+      | [] -> Ok ()
+      | spec :: rest ->
+        Result.bind (validate_upload_spec spec) (fun () -> validate_all rest)
+    in
+    Result.bind (validate_all files) (fun () ->
+      let upload_one (spec : upload_file_spec) =
+        let url, headers, body =
+          build_get_upload_url_request ~token ~filename:spec.filename
+            ~length:(String.length spec.bytes)
+        in
+        Result.bind
+          (match
+             Masc_http_client.post_sync ?clock ~timeout_sec ~url ~headers ~body
+               ()
+           with
+           | Error msg -> Error (Network msg)
+           | Ok (status, resp_body) ->
+             parse_get_upload_url_response ~status ~body:resp_body)
+          (fun { upload_url; file_id } ->
+             Result.bind
+               (build_upload_binary_request ~upload_url
+                  ~content_type:spec.content_type ~bytes:spec.bytes ())
+               (fun (bin_url, bin_headers, bin_body) ->
+                  match
+                    Masc_http_client.post_sync ?clock ~timeout_sec ~url:bin_url
+                      ~headers:bin_headers ~body:bin_body ()
+                  with
+                  | Error msg -> Error (Network msg)
+                  | Ok (status, resp_body) ->
+                    if status < 200 || status >= 300 then
+                      Error (Http_status { code = status; body = resp_body })
+                    else Ok { file_id; title = spec.title }))
+      in
+      let rec upload_all acc = function
+        | [] -> Ok (List.rev acc)
+        | spec :: rest ->
+          Result.bind (upload_one spec) (fun completed ->
+            upload_all (completed :: acc) rest)
+      in
+      Result.bind (upload_all [] files) (fun completed ->
+        let url, headers, body =
+          build_complete_upload_request ~token ~files:completed ~channel_id
+            ?thread_ts ?initial_comment ()
+        in
+        match
+          Masc_http_client.post_sync ?clock ~timeout_sec ~url ~headers ~body ()
+        with
+        | Error msg -> Error (Network msg)
+        | Ok (status, resp_body) ->
+          parse_complete_upload_response ~status ~body:resp_body))
+
+let upload_file ?clock ?(timeout_sec = default_http_timeout_sec) ~token
+    ~channel_id ?thread_ts ?initial_comment ?title
+    ?(content_type = "application/octet-stream") ~filename ~bytes () =
+  Result.bind
+    (upload_files ?clock ~timeout_sec ~token ~channel_id ?thread_ts
+       ?initial_comment
+       ~files:[ { filename; title; content_type; bytes } ]
+       ())
+    (function
+      | file_id :: _ -> Ok file_id
+      | [] -> Error (Other "files.completeUploadExternal returned no file_id"))

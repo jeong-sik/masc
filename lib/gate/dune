@@ -37,7 +37,9 @@
   slack_socket_client
   slack_rest_client
   slack_chat_stream
+  slack_context_cache
   slack_feedback
+  slack_tool_approval
   telegram_rest_client
   telegram_poll_custody
   slack_user_directory
@@ -87,6 +89,7 @@
   base64
   masc.http_client
   masc.masc_log
+  masc.secret_patterns
   otel_metric_store
   fs_compat
   ; iMessage is in-process like Discord and Slack, but its transport is a

@@ -23,6 +23,7 @@ const CONNECTION_NOTES: Readonly<Record<ChannelConnection, string | null>> = {
 /** What a mark says when pointed at, and what a screen reader reads for it. */
 export function keeperChannelSays(channel: KeeperChannel): string {
   const leads: string[] = []
+  if (channel.ownApp) leads.push('전용 앱')
   if (channel.servers > 0) leads.push(`서버 ${channel.servers}곳`)
   if (channel.channels > 0) leads.push(`채널 ${channel.channels}곳`)
   if (channel.directMessages > 0) leads.push(`DM ${channel.directMessages}곳`)

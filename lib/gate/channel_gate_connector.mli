@@ -50,6 +50,39 @@ type directory = {
   updated_at : string option;
 }
 
+(** Slack's per-app status rows (RFC a-keeper-has-its-own-slack-app §3.9):
+    one row for the server-wide shared app, plus one row per Keeper app file. *)
+type slack_app_status_kind =
+  | Slack_app_shared
+  | Slack_app_keeper
+
+type slack_app_phase =
+  | Slack_app_not_configured
+  | Slack_app_verifying
+  | Slack_app_open
+  | Slack_app_closed
+  | Slack_app_rows_remain
+  | Slack_app_refused
+
+type slack_app_row = {
+  app_kind : slack_app_status_kind;
+  keeper_name : string option;
+  phase : slack_app_phase;
+  connected : bool;
+  gateway_state : gateway_state;
+  bot_user_id : string option;
+  workspace_id : string option;
+  error : string option;
+  remaining_channels : string list;
+  remaining_direct_messages : string list;
+}
+
+type slack_apps_status = {
+  apps : slack_app_row list;
+  stray_files : string list;
+  folder_error : string option;
+}
+
 (** A connector with a gateway socket. [app_token_present] is [None] for a
     connector that has no app token. [last_ready_at] is [None] until the
     transport has been ready once, and keeps its value across reconnects.
@@ -61,6 +94,7 @@ type gateway = {
   trigger_policy : string;
   last_ready_at : string option;
   directory : directory option;
+  slack_apps : slack_apps_status option;
 }
 
 type target_kind =

@@ -304,6 +304,224 @@ let test_build_conversations_history_percent_encodes_cursor () =
      && String_util.contains_substring body "%2B"
      && String_util.contains_substring body "%3D%3D")
 
+let test_validate_slack_file_url_ssrf_guard () =
+  let allowed =
+    [ "https://files.slack.com/files-pri/T123-F456/download/shot.png"
+    ; "https://files-origin.slack.com/upload/v1/abc"
+    ; "https://my-team.slack.com/files/F1"
+    ; "https://slack.com/api/files.info"
+    ; "https://files.slack.com:443/files-pri/T1-F1/a.png"
+    ]
+  in
+  List.iter
+    (fun url ->
+       match R.validate_slack_file_url url with
+       | Ok got -> check string ("accepts " ^ url) url got
+       | Error err -> failf "expected %s to be accepted, got %s" url err)
+    allowed;
+  let rejected =
+    [ ""
+    ; "http://files.slack.com/files-pri/T1-F1/a.png"
+    ; "file:///etc/passwd"
+    ; "https://evilslack.com/files/a.png"
+    ; "https://files.slack.com.evil.com/files/a.png"
+    ; "https://slack.com.attacker.invalid/files/a.png"
+    ; "https://127.0.0.1/files/a.png"
+    ; "https://169.254.169.254/latest/meta-data/"
+    ; "https://localhost/files/a.png"
+    ; "https://files.slack.com@evil.com/files/a.png"
+    ; "https://user:pass@files.slack.com/files/a.png"
+    ; "https://files.slack.com:8443/files/a.png"
+    ; "https://files.slack.com/files/a.png#frag"
+    ; "https://files.slack.com\\@evil.com/a.png"
+    ; "https://files.slack.com"
+    ; "https://.slack.com/a.png"
+    ; "https://files..slack.com/a.png"
+    ; "https://files.slack.com./a.png"
+    ; "https://files.slack.com/a b.png"
+    ]
+  in
+  List.iter
+    (fun url ->
+       check bool ("rejects " ^ url) true
+         (Result.is_error (R.validate_slack_file_url url)))
+    rejected
+
+let test_resolve_redirect_url_blocks_non_slack_targets () =
+  let base_url = "https://files.slack.com/files-pri/T1-F1/download/shot.png" in
+  check bool "allows relative Slack redirect" true
+    (R.resolve_redirect_url ~base_url ~location:"/files-pri/T1-F1/shot.png"
+     = Ok "https://files.slack.com/files-pri/T1-F1/shot.png");
+  check bool "allows subdomain Slack redirect" true
+    (R.resolve_redirect_url ~base_url
+       ~location:"https://files-origin.slack.com/files-pri/T1-F1/shot.png"
+     = Ok "https://files-origin.slack.com/files-pri/T1-F1/shot.png");
+  List.iter
+    (fun location ->
+       check bool ("refuses redirect to " ^ location) true
+         (Result.is_error (R.resolve_redirect_url ~base_url ~location)))
+    [ "https://evil.example.com/steal-token"
+    ; "//evil.example.com/steal-token"
+    ; "http://files.slack.com/downgrade"
+    ; "https://169.254.169.254/latest/meta-data"
+    ; ""
+    ]
+
+let test_upload_step1_get_upload_url_builder_and_parser () =
+  let url, headers, body =
+    R.build_get_upload_url_request ~token:"xoxb-upload"
+      ~filename:"my chart.png" ~length:2048
+  in
+  check string "url" "https://slack.com/api/files.getUploadURLExternal" url;
+  check string "Authorization" "Bearer xoxb-upload"
+    (header_value headers "Authorization");
+  check string "Content-Type"
+    "application/x-www-form-urlencoded; charset=utf-8"
+    (header_value headers "Content-Type");
+  check bool "filename percent-encoded" true
+    (String_util.contains_substring body "filename=my%20chart.png");
+  check bool "length encoded" true
+    (String_util.contains_substring body "length=2048");
+  (match
+     R.parse_get_upload_url_response ~status:200
+       ~body:
+         {|{"ok":true,"upload_url":"https://files.slack.com/upload/v1/tok123","file_id":"F0123456"}|}
+   with
+   | Ok { R.upload_url; file_id } ->
+     check string "upload_url" "https://files.slack.com/upload/v1/tok123" upload_url;
+     check string "file_id" "F0123456" file_id
+   | Error err -> failf "unexpected error: %a" R.pp_error err);
+  (match
+     R.parse_get_upload_url_response ~status:200
+       ~body:{|{"ok":true,"upload_url":"https://evil.example.com/upload","file_id":"F0123456"}|}
+   with
+   | Error (R.Other _) -> ()
+   | Ok _ | Error _ -> fail "non-Slack upload_url must be rejected as Other");
+  (match
+     R.parse_get_upload_url_response ~status:200
+       ~body:{|{"ok":false,"error":"missing_scope"}|}
+   with
+   | Error (R.Slack_api { error = "missing_scope" }) -> ()
+   | Ok _ | Error _ -> fail "missing_scope must be Slack_api")
+
+let test_upload_step2_binary_request_builder () =
+  let bytes = "\x89PNG\r\n\x1a\n" in
+  (match
+     R.build_upload_binary_request
+       ~upload_url:"https://files.slack.com/upload/v1/tok123"
+       ~content_type:"image/png" ~bytes ()
+   with
+   | Ok (url, headers, body) ->
+     check string "url" "https://files.slack.com/upload/v1/tok123" url;
+     check string "Content-Type" "image/png" (header_value headers "Content-Type");
+     check bool "no Authorization header on presigned upload_url" true
+       (Option.is_none (List.assoc_opt "Authorization" headers));
+     check string "raw bytes preserved" bytes body
+   | Error err -> failf "unexpected error: %a" R.pp_error err);
+  check bool "rejects non-Slack upload_url" true
+    (Result.is_error
+       (R.build_upload_binary_request
+          ~upload_url:"https://attacker.invalid/upload" ~bytes ()))
+
+let test_upload_step3_complete_builder_and_parser () =
+  let url, headers, body =
+    R.build_complete_upload_request ~token:"xoxb-upload"
+      ~files:
+        [ { R.file_id = "F1"; title = Some "Chart" }
+        ; { R.file_id = "F2"; title = None }
+        ]
+      ~channel_id:"C999" ~thread_ts:"1700000000.000100"
+      ~initial_comment:"Attached charts" ()
+  in
+  check string "url" "https://slack.com/api/files.completeUploadExternal" url;
+  check string "Authorization" "Bearer xoxb-upload"
+    (header_value headers "Authorization");
+  check string "Content-Type" "application/json; charset=utf-8"
+    (header_value headers "Content-Type");
+  let fields = assoc_fields body in
+  check string "channel_id" "C999" (field_string fields "channel_id");
+  check string "thread_ts" "1700000000.000100" (field_string fields "thread_ts");
+  check string "initial_comment" "Attached charts"
+    (field_string fields "initial_comment");
+  (match List.assoc_opt "files" fields with
+   | Some (`List [ `Assoc f1; `Assoc f2 ]) ->
+     check string "first id" "F1" (field_string f1 "id");
+     check string "first title" "Chart" (field_string f1 "title");
+     check string "second id" "F2" (field_string f2 "id");
+     check_field_absent f2 "title"
+   | _ -> fail "expected two completed file entries");
+  (match
+     R.parse_complete_upload_response ~status:200
+       ~body:{|{"ok":true,"files":[{"id":"F1","title":"Chart"},{"id":"F2"}]}|}
+   with
+   | Ok ids -> check (list string) "returned file ids" [ "F1"; "F2" ] ids
+   | Error err -> failf "unexpected error: %a" R.pp_error err);
+  (match
+     R.parse_complete_upload_response ~status:200 ~body:{|{"ok":true,"files":[]}|}
+   with
+   | Error (R.Other _) -> ()
+   | Ok _ | Error _ -> fail "empty files list must fail");
+  (match
+     R.parse_complete_upload_response ~status:200
+       ~body:{|{"ok":false,"error":"channel_not_found"}|}
+   with
+   | Error (R.Slack_api { error = "channel_not_found" }) -> ()
+   | Ok _ | Error _ -> fail "ok=false must be Slack_api")
+
+let test_edit_message_request_and_response () =
+  let blocks =
+    Slack_tool_approval.settled_blocks ~tool_call_name:"keeper_shell"
+      ~outcome_label:"승인됨" ~actor:(Some "U12345")
+  in
+  let url, headers, body =
+    R.build_edit_message_request ~token:"xoxb-secret" ~channel_id:"C123"
+      ~ts:"1700000020.000100" ~text:"keeper_shell — 승인됨" ~blocks ()
+  in
+  check string "chat.update url" "https://slack.com/api/chat.update" url;
+  check string "Authorization" "Bearer xoxb-secret"
+    (header_value headers "Authorization");
+  check string "Content-Type" "application/json"
+    (header_value headers "Content-Type");
+  let json = Yojson.Safe.from_string body in
+  check string "channel" "C123"
+    Yojson.Safe.Util.(json |> member "channel" |> to_string);
+  check string "ts" "1700000020.000100"
+    Yojson.Safe.Util.(json |> member "ts" |> to_string);
+  check int "blocks included" 1
+    Yojson.Safe.Util.(json |> member "blocks" |> to_list |> List.length);
+  (match R.parse_edit_message_response ~status:200 ~body:{|{"ok":true,"ts":"1700000020.000100"}|} with
+   | Ok () -> ()
+   | Error e -> failf "expected Ok (), got %a" R.pp_error e);
+  (match R.parse_edit_message_response ~status:200 ~body:{|{"ok":false,"error":"message_not_found"}|} with
+   | Error (R.Slack_api { error = "message_not_found" }) -> ()
+   | Ok () | Error _ -> fail "expected Slack_api message_not_found");
+  (match R.parse_edit_message_response ~status:500 ~body:"err" with
+   | Error (R.Http_status { code = 500; _ }) -> ()
+   | Ok () | Error _ -> fail "expected Http_status 500")
+
+let test_post_ephemeral_request_and_response () =
+  let url, headers, body =
+    R.build_post_ephemeral_request ~token:"xoxb-secret" ~channel_id:"C123"
+      ~user_id:"U999" ~text:"unauthorized" ~thread_ts:"1700000000.000001" ()
+  in
+  check string "chat.postEphemeral url"
+    "https://slack.com/api/chat.postEphemeral" url;
+  check string "Authorization" "Bearer xoxb-secret"
+    (header_value headers "Authorization");
+  let json = Yojson.Safe.from_string body in
+  check string "channel" "C123"
+    Yojson.Safe.Util.(json |> member "channel" |> to_string);
+  check string "user" "U999"
+    Yojson.Safe.Util.(json |> member "user" |> to_string);
+  check string "thread_ts" "1700000000.000001"
+    Yojson.Safe.Util.(json |> member "thread_ts" |> to_string);
+  (match R.parse_post_ephemeral_response ~status:200 ~body:{|{"ok":true,"message_ts":"1700000021.000001"}|} with
+   | Ok () -> ()
+   | Error e -> failf "expected Ok (), got %a" R.pp_error e);
+  (match R.parse_post_ephemeral_response ~status:200 ~body:{|{"ok":false,"error":"user_not_in_channel"}|} with
+   | Error (R.Slack_api { error = "user_not_in_channel" }) -> ()
+   | Ok () | Error _ -> fail "expected Slack_api user_not_in_channel")
+
 let () =
   run "Slack_rest_client"
     [
@@ -311,6 +529,19 @@ let () =
         [
           test_case "percent-encodes base64 cursor" `Quick
             test_build_conversations_history_percent_encodes_cursor;
+        ] );
+      ( "file_download_and_upload",
+        [
+          test_case "SSRF guard admits only HTTPS *.slack.com URLs" `Quick
+            test_validate_slack_file_url_ssrf_guard;
+          test_case "redirect guard refuses non-Slack targets" `Quick
+            test_resolve_redirect_url_blocks_non_slack_targets;
+          test_case "step 1 getUploadURLExternal builder and parser" `Quick
+            test_upload_step1_get_upload_url_builder_and_parser;
+          test_case "step 2 binary upload request builder" `Quick
+            test_upload_step2_binary_request_builder;
+          test_case "step 3 completeUploadExternal builder and parser" `Quick
+            test_upload_step3_complete_builder_and_parser;
         ] );
       ( "build_post_message_request",
         [
@@ -361,5 +592,12 @@ let () =
             test_parse_users_info_blank_names_are_absent;
           test_case "failures are typed" `Quick
             test_parse_users_info_failures_are_typed;
+        ] );
+      ( "edit_and_ephemeral",
+        [
+          test_case "chat.update request and response" `Quick
+            test_edit_message_request_and_response;
+          test_case "chat.postEphemeral request and response" `Quick
+            test_post_ephemeral_request_and_response;
         ] );
     ]

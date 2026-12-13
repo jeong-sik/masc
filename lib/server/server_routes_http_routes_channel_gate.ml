@@ -1006,24 +1006,41 @@ let handle_bind_for_connector ~sw ~clock state request reqd ~connector_name
               respond_json_value_with_cors ~status:`Not_found request reqd
                 (Channel_gate.error_json ("unknown keeper: " ^ keeper_name))
           | Ok true -> (
-              let actor_name =
-                sanitized_dashboard_actor_for_request request
-                |> Option.value ~default:"dashboard"
-                |> String.trim
+              let proceed_bind () =
+                let actor_name =
+                  sanitized_dashboard_actor_for_request request
+                  |> Option.value ~default:"dashboard"
+                  |> String.trim
+                in
+                match bind_with_connector connector bind_request ~actor_name with
+                | Ok payload ->
+                    if
+                      String.equal connector_name
+                        Channel_gate_discord_state.connector_id
+                    then
+                      Server_discord_in_process_gateway.request_directory_refresh
+                        ~sw ~clock
+                        ~base_dir:(Mcp_server.workspace_config state).base_path;
+                    respond_json_value_with_cors ~status:`OK request reqd payload
+                | Error err ->
+                    respond_json_value_with_cors ~status:`Internal_server_error
+                      request reqd (Channel_gate.error_json err)
               in
-              match bind_with_connector connector bind_request ~actor_name with
-              | Ok payload ->
-                  if
-                    String.equal connector_name
-                      Channel_gate_discord_state.connector_id
-                  then
-                    Server_discord_in_process_gateway.request_directory_refresh
-                      ~sw ~clock
-                      ~base_dir:(Mcp_server.workspace_config state).base_path;
-                  respond_json_value_with_cors ~status:`OK request reqd payload
-              | Error err ->
-                  respond_json_value_with_cors ~status:`Internal_server_error
-                    request reqd (Channel_gate.error_json err)))))
+              if String.equal connector_name Channel_gate_slack_state.connector_id then (
+                match Slack_apps.keeper_route_status ~keeper_name with
+                | Slack_apps.Discovery_pending ->
+                  respond_json_value_with_cors ~status:`Service_unavailable request reqd
+                    (Channel_gate.error_json
+                       "Slack app discovery has not finished yet; retry after startup completes")
+                | Slack_apps.Route Slack_app.Own_app ->
+                  respond_json_value_with_cors ~status:`Conflict request reqd
+                    (Channel_gate.error_json
+                       (Printf.sprintf
+                          "keeper %s uses its own Slack app; remove its dedicated Slack app \
+                           before binding shared-app rows"
+                          keeper_name))
+                | Slack_apps.Route Slack_app.Shared_rows -> proceed_bind ())
+              else proceed_bind ()))))
 
 (** Shared unbind handler: parse body, dispatch to connector. *)
 let handle_unbind_for_connector state request reqd ~connector_name
@@ -1102,6 +1119,308 @@ let handle_gate_connector_unbind _state request reqd =
         handle_unbind_for_connector _state request reqd ~connector_name
           ~connector
 
+type slack_app_upsert_request = {
+  keeper_name : string;
+  app_token : string;
+  bot_token : string;
+  unbind_shared : bool;
+}
+
+let validate_json_object_keys ~allowed fields =
+  let seen = Hashtbl.create (List.length fields) in
+  let rec check = function
+    | [] -> Ok ()
+    | (key, _) :: rest ->
+      if not (List.mem key allowed) then Error ("unknown field: " ^ key)
+      else if Hashtbl.mem seen key then Error ("duplicate field: " ^ key)
+      else (
+        Hashtbl.add seen key ();
+        check rest)
+  in
+  check fields
+
+let is_valid_slack_token_chars value =
+  String.for_all (fun c -> c > ' ' && c <= '~') value
+
+let parse_slack_token ~field_name ~prefix fields =
+  match List.assoc_opt field_name fields with
+  | None -> Error (field_name ^ " is required")
+  | Some (`String raw) ->
+    let trimmed = String.trim raw in
+    if
+      String.length trimmed > String.length prefix
+      && String.starts_with ~prefix trimmed
+      && is_valid_slack_token_chars trimmed
+    then Ok trimmed
+    else
+      Error
+        (Printf.sprintf "%s must start with %s and contain no whitespace"
+           field_name prefix)
+  | Some (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _) ->
+    Error (field_name ^ " must be a string")
+
+let parse_required_keeper_name fields =
+  match List.assoc_opt "keeper_name" fields with
+  | None -> Error "keeper_name is required"
+  | Some (`String raw) ->
+    let trimmed = String.trim raw in
+    if String.equal trimmed "" then Error "keeper_name is required"
+    else Ok trimmed
+  | Some (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _) ->
+    Error "keeper_name must be a string"
+
+let parse_optional_bool ~field_name fields =
+  match List.assoc_opt field_name fields with
+  | None -> Ok false
+  | Some (`Bool value) -> Ok value
+  | Some (`Null | `Int _ | `Intlit _ | `Float _ | `String _ | `Assoc _ | `List _) ->
+    Error (field_name ^ " must be a boolean")
+
+let parse_slack_app_upsert_json json =
+  let open Result.Syntax in
+  match json with
+  | `Assoc fields ->
+    let* () =
+      validate_json_object_keys
+        ~allowed:[ "keeper_name"; "app_token"; "bot_token"; "unbind_shared" ]
+        fields
+    in
+    let* keeper_name = parse_required_keeper_name fields in
+    let* app_token = parse_slack_token ~field_name:"app_token" ~prefix:"xapp-" fields in
+    let* bot_token = parse_slack_token ~field_name:"bot_token" ~prefix:"xoxb-" fields in
+    let* unbind_shared = parse_optional_bool ~field_name:"unbind_shared" fields in
+    Ok { keeper_name; app_token; bot_token; unbind_shared }
+  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
+    Error "request body must be a JSON object"
+
+let parse_slack_app_delete_request ~query_keeper ~body_str =
+  let query_keeper =
+    match Option.map String.trim query_keeper with
+    | Some value when not (String.equal value "") -> Some value
+    | Some _ | None -> None
+  in
+  let trimmed_body = String.trim body_str in
+  if String.equal trimmed_body "" then
+    match query_keeper with
+    | Some keeper_name -> Ok keeper_name
+    | None -> Error "keeper_name is required"
+  else
+    match Yojson.Safe.from_string trimmed_body with
+    | exception Yojson.Json_error _ -> Error "invalid json"
+    | `Assoc fields ->
+      let open Result.Syntax in
+      let* () = validate_json_object_keys ~allowed:[ "keeper_name" ] fields in
+      let* body_keeper = parse_required_keeper_name fields in
+      (match query_keeper with
+       | Some q when not (String.equal q body_keeper) ->
+         Error "conflicting keeper_name in query and request body"
+       | Some _ | None -> Ok body_keeper)
+    | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
+      Error "request body must be a JSON object"
+
+let duplicate_token_error_message = function
+  | Slack_app.Shared -> "token duplicates the shared Slack app configuration"
+  | Slack_app.Keeper_app { keeper_name } ->
+    Printf.sprintf "token duplicates the Slack app of keeper %s" keeper_name
+
+let remaining_bindings_conflict_json
+    ({ Server_slack_keeper_apps.channels; direct_messages } : Server_slack_keeper_apps.rows) =
+  let reason =
+    Slack_app.not_started_to_string (Slack_app.Rows_remain { channels; direct_messages })
+  in
+  `Assoc
+    [ "ok", `Bool false
+    ; "error", `String reason
+    ; "remaining_channels", `List (List.map (fun id -> `String id) channels)
+    ; "remaining_direct_messages", `List (List.map (fun id -> `String id) direct_messages)
+    ]
+
+let unbind_shared_rows_for_keeper ~keeper_name ~actor_name
+    ({ Server_slack_keeper_apps.channels; direct_messages } : Server_slack_keeper_apps.rows) =
+  let rec unbind_channels = function
+    | [] -> Ok ()
+    | channel_id :: rest ->
+      (match
+         Channel_gate_slack_state.unbind_if_keeper
+           ~channel_id ~expected_keeper_name:keeper_name ~actor_name
+       with
+       | Ok _ | Error ("binding not found" | "binding changed") -> unbind_channels rest
+       | Error err -> Error err)
+  in
+  let rec unbind_dms = function
+    | [] -> Ok ()
+    | team_id :: rest ->
+      (match
+         Channel_gate_slack_state.unbind_direct_messages
+           ~expected_keeper_name:keeper_name ~team_id ~actor_name ()
+       with
+       | Ok _ | Error ("binding not found" | "binding changed") -> unbind_dms rest
+       | Error err -> Error err)
+  in
+  let open Result.Syntax in
+  let* () = unbind_channels channels in
+  unbind_dms direct_messages
+
+(* Serializes concurrent POST/DELETE /api/v1/gate/connector/slack/apps
+   mutations so duplicate-token checks, shared-binding unbinds, atomic TOML
+   writes/deletes, and live fiber reloads never interleave. Every exception is
+   captured inside the critical section and re-raised outside so the mutex can
+   never be poisoned. *)
+let slack_apps_crud_mu = Eio.Mutex.create ()
+
+let with_slack_apps_crud_lock f =
+  match
+    Eio.Mutex.use_rw ~protect:false slack_apps_crud_mu (fun () ->
+      try `Ok (f ()) with
+      | Eio.Cancel.Cancelled _ as exn ->
+        `Cancelled (exn, Printexc.get_raw_backtrace ())
+      | exn ->
+        `Raised (exn, Printexc.get_raw_backtrace ()))
+  with
+  | `Ok result -> result
+  | `Cancelled (exn, bt) -> Printexc.raise_with_backtrace exn bt
+  | `Raised (exn, bt) -> Printexc.raise_with_backtrace exn bt
+
+(** POST /api/v1/gate/connector/slack/apps
+
+    Admin-session-only upsert/rotation for a Keeper's dedicated Slack app.
+    Writes [<base>/.masc/connectors/slack/apps/<keeper>.toml] with [0o600]
+    atomically and live hot-reloads its Socket Mode gateway fiber without
+    restarting the server. Never echoes tokens in responses or errors. *)
+let handle_gate_connector_slack_app_upsert state request reqd =
+  Http.Request.read_body_async reqd (fun body_str ->
+    match Yojson.Safe.from_string body_str with
+    | exception Yojson.Json_error _ ->
+      respond_json_value_with_cors ~status:`Bad_request request reqd
+        (Channel_gate.error_json "invalid json")
+    | json ->
+      (match parse_slack_app_upsert_json json with
+       | Error message ->
+         respond_json_value_with_cors ~status:`Bad_request request reqd
+           (Channel_gate.error_json message)
+       | Ok { keeper_name; app_token; bot_token; unbind_shared } ->
+         let actor_name =
+           sanitized_dashboard_actor_for_request request
+           |> Option.value ~default:"dashboard"
+           |> String.trim
+         in
+         let status, response_json =
+           with_slack_apps_crud_lock (fun () ->
+             if Slack_apps.discovery_pending () then
+               ( `Service_unavailable
+               , Channel_gate.error_json
+                   "Slack app discovery has not finished yet; retry after startup completes" )
+             else
+               match Env_config_slack.unavailable_reason () with
+               | Some reason -> (`Service_unavailable, Channel_gate.error_json reason)
+               | None ->
+                 let config = Mcp_server.workspace_config state in
+                 (match keeper_exists ~config keeper_name with
+                  | Error err -> (`Service_unavailable, Channel_gate.error_json err)
+                  | Ok false ->
+                    (`Not_found, Channel_gate.error_json ("unknown keeper: " ^ keeper_name))
+                  | Ok true ->
+                    let shared =
+                      { Server_slack_keeper_apps.shared_app_token =
+                          Env_config_slack.app_token_opt ()
+                      ; shared_bot_token = Env_config_slack.bot_token_opt ()
+                      }
+                    in
+                    (match
+                       Server_slack_keeper_apps.find_duplicate_token
+                         ~base_path:config.base_path ~shared ~except_keeper:keeper_name
+                         { Server_slack_keeper_apps.app_token; bot_token }
+                     with
+                     | Error detail ->
+                       (`Service_unavailable, Channel_gate.error_json detail)
+                     | Ok (Some owner) ->
+                       (`Conflict, Channel_gate.error_json (duplicate_token_error_message owner))
+                     | Ok None ->
+                       let write_and_reload () =
+                         match
+                           Server_slack_keeper_apps.write_app_file
+                             ~base_path:config.base_path ~keeper_name ~app_token ~bot_token
+                         with
+                         | Error detail ->
+                           (`Internal_server_error, Channel_gate.error_json detail)
+                         | Ok () ->
+                           Server_slack_in_process_gateway.reload_keeper_app
+                             ~state ~keeper_name ~app_token ~bot_token;
+                           (`OK, Channel_gate_slack_state.status_json ())
+                       in
+                       (match Server_slack_keeper_apps.binding_rows_for ~keeper_name with
+                        | Error err ->
+                          ( `Service_unavailable
+                          , Channel_gate.error_json
+                              ("shared Slack binding rows unreadable: "
+                               ^ Channel_gate_binding_store.binding_store_error_to_string err) )
+                        | Ok { Server_slack_keeper_apps.channels = []; direct_messages = [] } ->
+                          write_and_reload ()
+                        | Ok remaining ->
+                          if not unbind_shared then
+                            (`Conflict, remaining_bindings_conflict_json remaining)
+                          else
+                            (match
+                               unbind_shared_rows_for_keeper ~keeper_name ~actor_name remaining
+                             with
+                             | Error err ->
+                               (`Internal_server_error, Channel_gate.error_json err)
+                             | Ok () ->
+                               (match Server_slack_keeper_apps.binding_rows_for ~keeper_name with
+                                | Error err ->
+                                  ( `Service_unavailable
+                                  , Channel_gate.error_json
+                                      ("shared Slack binding rows unreadable: "
+                                       ^ Channel_gate_binding_store.binding_store_error_to_string err) )
+                                | Ok { Server_slack_keeper_apps.channels = []; direct_messages = [] } ->
+                                  write_and_reload ()
+                                | Ok still_remaining ->
+                                  (`Conflict, remaining_bindings_conflict_json still_remaining)))))))
+         in
+         respond_json_value_with_cors ~status request reqd response_json))
+
+(** DELETE /api/v1/gate/connector/slack/apps
+
+    Admin-session-only removal for a Keeper's dedicated Slack app. Deletes its
+    TOML file, stops its running Socket Mode fiber, and removes its
+    {!Slack_apps} entry so the Keeper returns to shared-app routing without
+    restarting the server. *)
+let handle_gate_connector_slack_app_delete state request reqd =
+  Http.Request.read_body_async reqd (fun body_str ->
+    match
+      parse_slack_app_delete_request
+        ~query_keeper:(query_param request "keeper")
+        ~body_str
+    with
+    | Error message ->
+      respond_json_value_with_cors ~status:`Bad_request request reqd
+        (Channel_gate.error_json message)
+    | Ok keeper_name ->
+      let status, response_json =
+        with_slack_apps_crud_lock (fun () ->
+          if Slack_apps.discovery_pending () then
+            ( `Service_unavailable
+            , Channel_gate.error_json
+                "Slack app discovery has not finished yet; retry after startup completes" )
+          else
+            let config = Mcp_server.workspace_config state in
+            match keeper_exists ~config keeper_name with
+            | Error err -> (`Service_unavailable, Channel_gate.error_json err)
+            | Ok false ->
+              (`Not_found, Channel_gate.error_json ("unknown keeper: " ^ keeper_name))
+            | Ok true ->
+              (match
+                 Server_slack_keeper_apps.delete_app_file
+                   ~base_path:config.base_path ~keeper_name
+               with
+               | Error detail ->
+                 (`Internal_server_error, Channel_gate.error_json detail)
+               | Ok (_ : bool) ->
+                 Server_slack_in_process_gateway.stop_keeper_app ~keeper_name;
+                 (`OK, Channel_gate_slack_state.status_json ())))
+      in
+      respond_json_value_with_cors ~status request reqd response_json)
+
 (** Register all gate routes on the router. *)
 let add_gate_keeper_route ~read_candle ~sw ~clock =
   Server_route.get (Server_route.Tool { tool_name = "channel_gate" }) "/api/v1/gate/keepers"
@@ -1172,3 +1491,13 @@ let add_routes ~sw ~clock router =
   |> Server_route.post (Server_route.Permission Masc_domain.CanAdmin) "/api/v1/gate/connector/unbind" (fun _state request reqd ->
          handle_gate_connector_unbind _state request reqd
        )
+
+  |> Server_route.post (Server_route.Permission Masc_domain.CanAdmin) "/api/v1/gate/connector/slack/apps" (fun state request reqd ->
+         handle_gate_connector_slack_app_upsert state request reqd
+       )
+
+  |> Server_route.add (Server_route.Permission Masc_domain.CanAdmin)
+       ~path:"/api/v1/gate/connector/slack/apps" ~methods:[ `DELETE ]
+       (fun state request reqd ->
+          handle_gate_connector_slack_app_delete state request reqd
+        )

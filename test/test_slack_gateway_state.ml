@@ -62,7 +62,7 @@ let mk_event_message ?(channel = "C1") ?(ts = "1700000000.000100")
     ; mentioned_user_ids = []
     ; mentions_bot = mentions
     ; bot_id = None
-    ; files = []; conversation = None; team_id = None
+    ; files = []; conversation = None; team_id = None; context_entities = []
     }
 
 (* ---------------------------------------------------------------- *)
@@ -265,7 +265,7 @@ let test_bot_message_is_not_ambient () =
       ; mentioned_user_ids = []
       ; mentions_bot = false
       ; bot_id = Some "B1"
-      ; files = []; conversation = None; team_id = None
+      ; files = []; conversation = None; team_id = None; context_entities = []
       }
   in
   let env = env_events_api ~envelope_id:"EA3" ev in
@@ -637,6 +637,9 @@ let test_decode_file_with_everything () =
           ; ("size", `Int 4211)
           ; ("permalink", `String "https://x.slack.com/files/F1")
           ; ("file_access", `String "visible")
+          ; ("url_private", `String "https://files.slack.com/files-pri/T1-F1/shot.png")
+          ; ( "url_private_download"
+            , `String "https://files.slack.com/files-pri/T1-F1/download/shot.png" )
           ]
       ]
   with
@@ -648,7 +651,39 @@ let test_decode_file_with_everything () =
       "mimetype" (Some "image/png") f.S.if_mimetype;
     Alcotest.(check bool)
       "access" true
-      (f.S.if_access = Some S.Visible)
+      (f.S.if_access = Some S.Visible);
+    Alcotest.(check (option string))
+      "url_private"
+      (Some "https://files.slack.com/files-pri/T1-F1/shot.png")
+      f.S.if_url_private;
+    Alcotest.(check (option string))
+      "url_private_download"
+      (Some "https://files.slack.com/files-pri/T1-F1/download/shot.png")
+      f.S.if_url_private_download;
+    Alcotest.(check (option string))
+      "download_url prefers url_private_download"
+      (Some "https://files.slack.com/files-pri/T1-F1/download/shot.png")
+      (S.inbound_file_download_url f)
+  | other -> failf "expected one file, got %d" (List.length other)
+
+let test_decode_file_download_url_falls_back_to_url_private () =
+  match
+    files_of
+      [ `Assoc
+          [ ("id", `String "F4")
+          ; ("mimetype", `String "image/jpeg")
+          ; ("url_private", `String "https://files.slack.com/files-pri/T1-F4/photo.jpg")
+          ; ("url_private_download", `String "   ")
+          ]
+      ]
+  with
+  | [ f ] ->
+    Alcotest.(check (option string))
+      "blank url_private_download becomes None" None f.S.if_url_private_download;
+    Alcotest.(check (option string))
+      "falls back to url_private"
+      (Some "https://files.slack.com/files-pri/T1-F4/photo.jpg")
+      (S.inbound_file_download_url f)
   | other -> failf "expected one file, got %d" (List.length other)
 
 (* Only [id] is promised, so an id-only file is kept and described as best we
@@ -719,6 +754,8 @@ let test_file_only_message_is_not_blank () =
           ; if_size = Some 4211
           ; if_permalink = Some "https://x.slack.com/files/F1"
           ; if_access = Some S.Visible
+          ; if_url_private = None
+          ; if_url_private_download = None
           }
         ]
   in
@@ -738,6 +775,8 @@ let test_unnamed_file_still_says_something () =
           ; if_size = None
           ; if_permalink = None
           ; if_access = None
+          ; if_url_private = None
+          ; if_url_private_download = None
           }
         ]
   in
@@ -757,6 +796,8 @@ let test_withheld_file_says_it_is_withheld () =
           ; if_size = None
           ; if_permalink = None
           ; if_access = Some S.Check_file_info
+          ; if_url_private = None
+          ; if_url_private_download = None
           }
         ]
   in
@@ -771,7 +812,8 @@ let test_file_caption_keeps_paragraphs () =
   let text = "    첫 줄\n    둘째 줄  \n\n" in
   let files =
     [ { S.if_id = "F1"; if_name = Some "notes.txt"; if_mimetype = None
-      ; if_size = None; if_permalink = None; if_access = None } ]
+      ; if_size = None; if_permalink = None; if_access = None
+      ; if_url_private = None; if_url_private_download = None } ]
   in
   check string "caption and file boundary" (text ^ "\n[file] notes.txt")
     (S.text_with_files ~text ~files);
@@ -1173,6 +1215,497 @@ let test_keeper_app_problems_name_each_keeper () =
   Apps.set_keeper_apps ~folder_problems:[] [];
   Apps.set_connection (Slack_app.Keeper_app { keeper_name = "closing" }) S.Disconnected
 
+let test_decode_agent_view_events_and_context_entities () =
+  let payload_context =
+    `Assoc
+      [ "channel", `String "D123"
+      ; "channel_type", `String "im"
+      ; "user", `String "U123"
+      ; "text", `String "이 채널 요약해줘"
+      ; "ts", `String "1710000001.000100"
+      ; ( "context"
+        , `Assoc
+            [ ( "entities"
+              , `List
+                  [ `Assoc
+                      [ "type", `String "slack#/types/channel_id"
+                      ; "value", `String "C999"
+                      ; "team_id", `String "T123"
+                      ]
+                  ; `Assoc
+                      [ "type", `String "slack#/types/message_context"
+                      ; ( "value"
+                        , `Assoc
+                            [ "channel_id", `String "C999"
+                            ; "message_ts", `String "1710000000.000001"
+                            ] )
+                      ; "team_id", `String "T123"
+                      ]
+                  ] )
+            ] )
+      ]
+  in
+  (match S.decode_event ~bot_user_id:None ~team_id:(Some "T123") ~event_type:"message" ~payload:payload_context with
+   | Ok (S.Message_create { context_entities; _ }) ->
+     check (list string) "message.im decodes context.entities"
+       [ "channel:C999(team:T123)"; "message:C999@1710000000.000001(team:T123)" ]
+       (List.map S.format_app_context_entity context_entities)
+   | Ok _ | Error _ -> fail "expected Message_create with context_entities");
+  let payload_app_context =
+    `Assoc
+      [ "type", `String "app_context_changed"
+      ; ( "app_context"
+        , `Assoc
+            [ ( "entities"
+              , `List
+                  [ `Assoc
+                      [ "type", `String "slack#/types/channel_id"
+                      ; "value", `String "C777"
+                      ]
+                  ] )
+            ] )
+      ]
+  in
+  (match S.decode_event ~bot_user_id:None ~team_id:(Some "T123") ~event_type:"app_context_changed" ~payload:payload_app_context with
+   | Ok (S.App_context_changed { context_entities; _ }) ->
+     check (list string) "app_context_changed decodes app_context fallback"
+       [ "channel:C777" ]
+       (List.map S.format_app_context_entity context_entities)
+   | Ok _ | Error _ -> fail "expected App_context_changed");
+  let payload_home =
+    `Assoc
+      [ "channel", `String "D123"
+      ; "user", `String "U123"
+      ; "tab", `String "messages"
+      ]
+  in
+  (match S.decode_event ~bot_user_id:None ~team_id:(Some "T123") ~event_type:"app_home_opened" ~payload:payload_home with
+   | Ok (S.App_home_opened { channel_id = "D123"; user_id = "U123"; tab = "messages"; _ }) -> ()
+   | Ok _ | Error _ -> fail "expected App_home_opened");
+  (match S.decode_event ~bot_user_id:None ~team_id:(Some "T123") ~event_type:"app_home_opened"
+           ~payload:(`Assoc [ "channel", `String " "; "user", `String "U123" ]) with
+   | Error _ -> ()
+   | Ok _ -> fail "blank channel in app_home_opened must be rejected");
+  let payload_title =
+    `Assoc
+      [ "channel", `String "D123"
+      ; "thread_ts", `String "1710000001.000100"
+      ; "title", `String "배포 점검"
+      ]
+  in
+  (match S.decode_event ~bot_user_id:None ~team_id:(Some "T123") ~event_type:"agent_session_title_changed" ~payload:payload_title with
+   | Ok (S.Agent_session_title_changed { channel_id = "D123"; thread_ts = "1710000001.000100"; title = "배포 점검"; _ }) -> ()
+   | Ok _ | Error _ -> fail "expected Agent_session_title_changed");
+  match S.decode_event ~bot_user_id:None ~team_id:(Some "T123") ~event_type:"agent_session_title_changed"
+          ~payload:(`Assoc [ "channel", `String "D123"; "thread_ts", `String "" ]) with
+  | Error _ -> ()
+  | Ok _ -> fail "blank thread_ts in agent_session_title_changed must be rejected"
+
+let test_decode_app_context_changed_user_id () =
+  let event_fields ?user () =
+    let user_field =
+      match user with None -> [] | Some uid -> [ "user", `String uid ]
+    in
+    `Assoc
+      ([ "type", `String "app_context_changed"
+       ; ( "app_context"
+         , `Assoc
+             [ ( "entities"
+               , `List
+                   [ `Assoc
+                       [ "type", `String "slack#/types/channel_id"
+                       ; "value", `String "C777"
+                       ]
+                   ] )
+             ] )
+       ]
+       @ user_field)
+  in
+  let envelope ?user ?authorizations () =
+    let auth_field =
+      match authorizations with None -> [] | Some entries -> [ "authorizations", `List entries ]
+    in
+    `Assoc
+      [ "type", `String "events_api"
+      ; "envelope_id", `String "ECTX"
+      ; ( "payload"
+        , `Assoc
+            ([ "type", `String "event_callback"
+             ; "team_id", `String "T123"
+             ; "event", event_fields ?user ()
+             ]
+             @ auth_field) )
+      ]
+  in
+  let parsed_user ~bot_user_id json =
+    match S.parse_envelope ~bot_user_id json with
+    | Ok { S.event = Some (S.App_context_changed { user_id; context_entities; _ }); _ } ->
+      check (list string) "entity preserved" [ "channel:C777" ]
+        (List.map S.format_app_context_entity context_entities);
+      user_id
+    | Ok _ -> fail "expected App_context_changed envelope"
+    | Error detail -> fail detail
+  in
+  check (option string) "explicit event.user decoded" (Some "U123")
+    (parsed_user ~bot_user_id:(Some "UBOT")
+       (envelope ~user:"U123"
+          ~authorizations:[ `Assoc [ "user_id", `String "U999"; "is_bot", `Bool false ] ]
+          ()));
+  check (option string) "non-bot authorizations[0].user_id fallback" (Some "U777")
+    (parsed_user ~bot_user_id:(Some "UBOT")
+       (envelope
+          ~authorizations:[ `Assoc [ "user_id", `String "U777"; "is_bot", `Bool false ] ]
+          ()));
+  check (option string) "bot authorization is ignored so team fallback applies" None
+    (parsed_user ~bot_user_id:(Some "UBOT")
+       (envelope
+          ~authorizations:[ `Assoc [ "user_id", `String "UBOT"; "is_bot", `Bool true ] ]
+          ()));
+  check (option string) "authorization matching bot_user_id is ignored" None
+    (parsed_user ~bot_user_id:(Some "UBOT")
+       (envelope
+          ~authorizations:[ `Assoc [ "user_id", `String "UBOT" ] ]
+          ()));
+  check (option string) "omitted user and authorizations stays None" None
+    (parsed_user ~bot_user_id:None (envelope ()))
+
+let test_context_cache_user_and_fallback_keys () =
+  let cache = Slack_context_cache.create () in
+  let ch id = S.Channel_context { channel_id = id; team_id = Some "T1" } in
+  let fmt entities = List.map S.format_app_context_entity entities in
+  check (list string) "empty cache returns []" []
+    (fmt (Slack_context_cache.lookup cache ~app:Slack_app.Shared ~team_id:(Some "T1") ~user_id:"U1"));
+  Slack_context_cache.update cache ~app:Slack_app.Shared ~team_id:(Some "T1") [ ch "C_TEAM" ];
+  check (list string) "team fallback serves U1" [ "channel:C_TEAM(team:T1)" ]
+    (fmt (Slack_context_cache.lookup cache ~app:Slack_app.Shared ~team_id:(Some "T1") ~user_id:"U1"));
+  check (list string) "team fallback serves U2" [ "channel:C_TEAM(team:T1)" ]
+    (fmt (Slack_context_cache.lookup cache ~app:Slack_app.Shared ~team_id:(Some "T1") ~user_id:"U2"));
+  Slack_context_cache.update cache ~app:Slack_app.Shared ~team_id:(Some "T1") ~user_id:"U1" [ ch "C_U1" ];
+  check (list string) "exact user key overrides team fallback" [ "channel:C_U1(team:T1)" ]
+    (fmt (Slack_context_cache.lookup cache ~app:Slack_app.Shared ~team_id:(Some "T1") ~user_id:"U1"));
+  check (list string) "other user still uses team fallback" [ "channel:C_TEAM(team:T1)" ]
+    (fmt (Slack_context_cache.lookup cache ~app:Slack_app.Shared ~team_id:(Some "T1") ~user_id:"U2"));
+  check (list string) "other app does not share entries" []
+    (fmt
+       (Slack_context_cache.lookup cache
+          ~app:(Slack_app.Keeper_app { keeper_name = "sol" })
+          ~team_id:(Some "T1") ~user_id:"U1"));
+  check (list string) "other team does not share entries" []
+    (fmt (Slack_context_cache.lookup cache ~app:Slack_app.Shared ~team_id:(Some "T2") ~user_id:"U1"));
+  check int "two slots stored" 2 (Slack_context_cache.length cache);
+  Slack_context_cache.update cache ~app:Slack_app.Shared ~team_id:(Some "T1") ~user_id:"U1" [];
+  check int "clearing user slot removes it" 1 (Slack_context_cache.length cache);
+  check (list string) "cleared user falls back to team slot" [ "channel:C_TEAM(team:T1)" ]
+    (fmt (Slack_context_cache.lookup cache ~app:Slack_app.Shared ~team_id:(Some "T1") ~user_id:"U1"));
+  Slack_context_cache.update cache ~app:Slack_app.Shared ~team_id:(Some "T1") ~user_id:"   " [];
+  check int "blank user clears team fallback slot" 0 (Slack_context_cache.length cache);
+  check (list string) "cleared fallback returns []" []
+    (fmt (Slack_context_cache.lookup cache ~app:Slack_app.Shared ~team_id:(Some "T1") ~user_id:"U1"))
+
+let test_context_cache_lru_eviction_and_bounds () =
+  let check_invalid max_entries =
+    match Slack_context_cache.create ~max_entries () with
+    | _ -> failf "max_entries=%d must raise Invalid_argument" max_entries
+    | exception Invalid_argument _ -> ()
+  in
+  check_invalid 0;
+  check_invalid (-5);
+  let cache = Slack_context_cache.create ~max_entries:2 () in
+  check int "configured bound" 2 (Slack_context_cache.max_entries cache);
+  let ch id = S.Channel_context { channel_id = id; team_id = None } in
+  let fmt entities = List.map S.format_app_context_entity entities in
+  let app = Slack_app.Keeper_app { keeper_name = "sol" } in
+  Slack_context_cache.update cache ~app ~team_id:(Some "T1") ~user_id:"U1" [ ch "C1" ];
+  Slack_context_cache.update cache ~app ~team_id:(Some "T1") ~user_id:"U2" [ ch "C2" ];
+  check int "at capacity" 2 (Slack_context_cache.length cache);
+  (* Looking up U1 refreshes its recency, so U2 is evicted when U3 enters. *)
+  check (list string) "lookup refreshes U1" [ "channel:C1" ]
+    (fmt (Slack_context_cache.lookup cache ~app ~team_id:(Some "T1") ~user_id:"U1"));
+  Slack_context_cache.update cache ~app ~team_id:(Some "T1") ~user_id:"U3" [ ch "C3" ];
+  check int "eviction keeps length bounded" 2 (Slack_context_cache.length cache);
+  check (list string) "U2 evicted as LRU" []
+    (fmt (Slack_context_cache.lookup cache ~app ~team_id:(Some "T1") ~user_id:"U2"));
+  check (list string) "U1 retained" [ "channel:C1" ]
+    (fmt (Slack_context_cache.lookup cache ~app ~team_id:(Some "T1") ~user_id:"U1"));
+  check (list string) "U3 retained" [ "channel:C3" ]
+    (fmt (Slack_context_cache.lookup cache ~app ~team_id:(Some "T1") ~user_id:"U3"));
+  Slack_context_cache.clear cache;
+  check int "clear empties cache" 0 (Slack_context_cache.length cache);
+  check (list string) "cleared cache returns []" []
+    (fmt (Slack_context_cache.lookup cache ~app ~team_id:(Some "T1") ~user_id:"U1"))
+
+let test_slack_tool_approval_codec_and_blocks () =
+  let module A = Slack_tool_approval in
+  check string "approve wire" "approve" (A.decision_to_string A.Approve);
+  check string "deny wire" "deny" (A.decision_to_string A.Deny);
+  check bool "decision_of_string approve" true
+    (A.decision_of_string "approve" = Some A.Approve);
+  check bool "decision_of_string deny" true
+    (A.decision_of_string "deny" = Some A.Deny);
+  check bool "decision_of_string rejects unknown" true
+    (A.decision_of_string "yes" = None && A.decision_of_string "APPROVE" = None);
+  check bool "distinct button action_ids" true
+    (not (String.equal A.approve_action_id A.deny_action_id));
+  check bool "classify approve action_id" true
+    (A.button_kind_of_action_id A.approve_action_id = Some A.Approve_button);
+  check bool "classify deny action_id" true
+    (A.button_kind_of_action_id A.deny_action_id = Some A.Deny_button);
+  check bool "reject unknown action_id" true
+    (A.button_kind_of_action_id "masc_tool_approval_other" = None);
+  let blocks =
+    match
+      A.prompt_blocks ~keeper_name:"sol" ~approval_id:"ap-1"
+        ~tool_call_name:"keeper_shell"
+        ~args:{|{"cmd":"deploy","api_key":"sk-live-secret1234567890","note":"```inject``` <@UALL>"}|}
+        ~question:"Run deploy command?"
+        ~because:"shell mutation policy"
+    with
+    | Some bs -> bs
+    | None -> fail "expected prompt blocks"
+  in
+  check int "section + actions" 2 (List.length blocks);
+  let section_json = List.nth blocks 0 in
+  let actions_json = List.nth blocks 1 in
+  let section_text =
+    Yojson.Safe.Util.(section_json |> member "text" |> member "text" |> to_string)
+  in
+  let has needle =
+    let nlen = String.length needle and hlen = String.length section_text in
+    let rec scan i =
+      if i + nlen > hlen then false
+      else if String.sub section_text i nlen = needle then true
+      else scan (i + 1)
+    in
+    scan 0
+  in
+  check bool "tool name rendered" true (has "keeper_shell");
+  check bool "secret api_key value redacted" false (has "sk-live-secret1234567890");
+  check bool "raw mention escaped" false (has "<@UALL>");
+  check bool "embedded fence escaped" false (has "```inject```");
+  let elements = Yojson.Safe.Util.(actions_json |> member "elements" |> to_list) in
+  check int "two buttons" 2 (List.length elements);
+  let approve_btn = List.nth elements 0 in
+  let deny_btn = List.nth elements 1 in
+  check string "approve action_id" A.approve_action_id
+    Yojson.Safe.Util.(approve_btn |> member "action_id" |> to_string);
+  check string "approve style" "primary"
+    Yojson.Safe.Util.(approve_btn |> member "style" |> to_string);
+  check string "deny action_id" A.deny_action_id
+    Yojson.Safe.Util.(deny_btn |> member "action_id" |> to_string);
+  check string "deny style" "danger"
+    Yojson.Safe.Util.(deny_btn |> member "style" |> to_string);
+  let approve_val = Yojson.Safe.Util.(approve_btn |> member "value" |> to_string) in
+  let deny_val = Yojson.Safe.Util.(deny_btn |> member "value" |> to_string) in
+  (match A.of_value approve_val with
+   | Ok { keeper_name = "sol"; approval_id = "ap-1"; decision = A.Approve } -> ()
+   | Ok _ | Error _ -> fail "approve value round-trip failed");
+  (match A.of_value deny_val with
+   | Ok { keeper_name = "sol"; approval_id = "ap-1"; decision = A.Deny } -> ()
+   | Ok _ | Error _ -> fail "deny value round-trip failed");
+  (* Strict value parser rejects malformed / extra / duplicate / empty fields. *)
+  List.iter
+    (fun bad ->
+       match A.of_value bad with
+       | Error _ -> ()
+       | Ok _ -> failf "expected strict rejection for %S" bad)
+    [ "not-json"
+    ; "[]"
+    ; {|{"keeper":"sol","approval_id":"ap-1","decision":"maybe"}|}
+    ; {|{"keeper":"","approval_id":"ap-1","decision":"approve"}|}
+    ; {|{"keeper":"sol","approval_id":"  ","decision":"approve"}|}
+    ; {|{"keeper":"sol","approval_id":"ap-1","decision":"approve","extra":"1"}|}
+    ; {|{"keeper":"sol","keeper":"luna","approval_id":"ap-1","decision":"approve"}|}
+    ; {|{"keeper":"sol","decision":"approve"}|}
+    ];
+  (* Oversized value past 2,000 bytes returns None. *)
+  check bool "oversized approval_id rejected" true
+    (Option.is_none
+       (A.prompt_blocks ~keeper_name:"sol"
+          ~approval_id:(String.make 2001 'x')
+          ~tool_call_name:"t" ~args:"{}" ~question:"q" ~because:"b"));
+  (* Settled blocks remove actions and safely render actor. *)
+  let settled_mention =
+    A.settled_blocks ~tool_call_name:"keeper_shell" ~outcome_label:"승인됨"
+      ~actor:(Some "U09L0RHPW7P")
+  in
+  check int "settled is one section block" 1 (List.length settled_mention);
+  let settled_wire = Yojson.Safe.to_string (`List settled_mention) in
+  check bool "settled has no actions block" false
+    (String.contains settled_wire 'a'
+     &&
+     let needle = "\"actions\"" in
+     let nlen = String.length needle and hlen = String.length settled_wire in
+     let rec scan i =
+       if i + nlen > hlen then false
+       else if String.sub settled_wire i nlen = needle then true
+       else scan (i + 1)
+     in
+     scan 0);
+  check bool "valid Slack user id rendered as mention" true
+    (let needle = "<@U09L0RHPW7P>" in
+     let nlen = String.length needle and hlen = String.length settled_wire in
+     let rec scan i =
+       if i + nlen > hlen then false
+       else if String.sub settled_wire i nlen = needle then true
+       else scan (i + 1)
+     in
+     scan 0);
+  let settled_inject =
+    A.settled_blocks ~tool_call_name:"keeper_shell" ~outcome_label:"거절됨"
+      ~actor:(Some "<!channel>")
+    |> fun bs -> Yojson.Safe.to_string (`List bs)
+  in
+  check bool "channel mention injection is escaped" true
+    (let needle = "&lt;!channel&gt;" in
+     let nlen = String.length needle and hlen = String.length settled_inject in
+     let rec scan i =
+       if i + nlen > hlen then false
+       else if String.sub settled_inject i nlen = needle then true
+       else scan (i + 1)
+     in
+     scan 0);
+  (* Authorization guard matrix. *)
+  check bool "matching requester authorized" true
+    (A.authorize_actor ~only_user_id:None ~requester_user_id:(Some "U_REQ")
+       ~clicking_user_id:"U_REQ" = A.Authorized);
+  (match
+     A.authorize_actor ~only_user_id:None ~requester_user_id:(Some "U_REQ")
+       ~clicking_user_id:"U_BYSTANDER"
+   with
+   | A.Unauthorized _ -> ()
+   | A.Authorized -> fail "bystander must be unauthorized");
+  (match
+     A.authorize_actor ~only_user_id:None ~requester_user_id:None
+       ~clicking_user_id:"U_ANY"
+   with
+   | A.Unauthorized _ -> ()
+   | A.Authorized -> fail "missing requester must fail closed");
+  check bool "user_only operator authorized" true
+    (A.authorize_actor ~only_user_id:(Some "U_OP") ~requester_user_id:None
+       ~clicking_user_id:"U_OP" = A.Authorized);
+  (match
+     A.authorize_actor ~only_user_id:(Some "U_OP")
+       ~requester_user_id:(Some "U_OTHER") ~clicking_user_id:"U_OTHER"
+   with
+   | A.Unauthorized _ -> ()
+   | A.Authorized -> fail "non-operator must be unauthorized under User_only")
+
+let test_tool_approval_interactive_decode_and_routing () =
+  let module A = Slack_tool_approval in
+  let button_value decision =
+    match
+      A.prompt_blocks ~keeper_name:"sol" ~approval_id:"ap-99"
+        ~tool_call_name:"keeper_shell" ~args:"{}" ~question:"q" ~because:"b"
+    with
+    | None -> fail "expected prompt blocks"
+    | Some blocks ->
+      let idx = match decision with A.Approve -> 0 | A.Deny -> 1 in
+      Yojson.Safe.Util.(
+        List.nth blocks 1 |> member "elements" |> index idx |> member "value"
+        |> to_string)
+  in
+  List.iter
+    (fun (decision, action_id) ->
+       let wire =
+         wire_interactive ~action_id ~action_type:"button"
+           ~value:(button_value decision) ()
+       in
+       (match S.parse_envelope ~bot_user_id:None wire with
+        | Ok
+            { S.event =
+                Some
+                  (S.Tool_approval_action
+                     { channel_id = "D1"
+                     ; message_ts = "1700000020.000100"
+                     ; thread_ts = Some "1700000000.000700"
+                     ; user_id = "U9"
+                     ; keeper_name = "sol"
+                     ; approval_id = "ap-99"
+                     ; decision = got_decision
+                     ; team_id = Some "T1"
+                     })
+            ; _ } ->
+          check string "decision decoded"
+            (A.decision_to_string decision)
+            (A.decision_to_string got_decision)
+        | Ok _ -> fail "expected Tool_approval_action"
+        | Error e -> failf "unexpected parse error: %s" e);
+       check (list string) "approval click reaches host under any policy"
+         [ "emit_event" ]
+         (step_wire ~policy:(S.User_only "UOWNER") wire))
+    [ A.Approve, A.approve_action_id; A.Deny, A.deny_action_id ];
+  (* thread_ts falls back to payload.message.thread_ts when container omits it. *)
+  let payload_msg_thread =
+    `Assoc
+      [ "type", `String "block_actions"
+      ; "user", `Assoc [ "id", `String "U9" ]
+      ; "team", `Assoc [ "id", `String "T1" ]
+      ; ( "container"
+        , `Assoc
+            [ "type", `String "message"
+            ; "message_ts", `String "1700000020.000100"
+            ; "channel_id", `String "C1"
+            ] )
+      ; "message", `Assoc [ "thread_ts", `String "1700000000.000500" ]
+      ; ( "actions"
+        , `List
+            [ `Assoc
+                [ "type", `String "button"
+                ; "action_id", `String A.approve_action_id
+                ; "value", `String (button_value A.Approve)
+                ]
+            ] )
+      ]
+  in
+  (match S.decode_interactive payload_msg_thread with
+   | S.Tool_approval_action { thread_ts = Some "1700000000.000500"; _ } -> ()
+   | S.Tool_approval_action _ | S.Message_create _ | S.App_mention _
+   | S.Reaction_added _ | S.Agent_session_stopped _ | S.Feedback_given _
+   | S.App_home_opened _ | S.App_context_changed _
+   | S.Agent_session_title_changed _ | S.Ignored_event _ ->
+     fail "expected thread_ts fallback from payload.message");
+  (* Mismatched action_id vs decision is rejected as Ignored_event. *)
+  let mismatched =
+    wire_interactive ~action_id:A.approve_action_id ~action_type:"button"
+      ~value:(button_value A.Deny) ()
+  in
+  check (list string) "mismatched action_id/decision is ACKed and ignored"
+    [ "send_ack"; "log" ] (step_wire ~policy:S.All mismatched);
+  (* Malformed value is ACKed and ignored. *)
+  let bad_value =
+    wire_interactive ~action_id:A.approve_action_id ~action_type:"button"
+      ~value:"{not-json" ()
+  in
+  check (list string) "malformed value is ACKed and ignored"
+    [ "send_ack"; "log" ] (step_wire ~policy:S.All bad_value);
+  (* Missing user.id is ACKed and ignored. *)
+  let no_user =
+    `Assoc
+      [ "type", `String "block_actions"
+      ; ( "container"
+        , `Assoc
+            [ "type", `String "message"
+            ; "message_ts", `String "1700000020.000100"
+            ; "channel_id", `String "C1"
+            ] )
+      ; ( "actions"
+        , `List
+            [ `Assoc
+                [ "type", `String "button"
+                ; "action_id", `String A.approve_action_id
+                ; "value", `String (button_value A.Approve)
+                ]
+            ] )
+      ]
+  in
+  match S.decode_interactive no_user with
+  | S.Ignored_event _ -> ()
+  | S.Message_create _ | S.App_mention _ | S.Reaction_added _
+  | S.Agent_session_stopped _ | S.Feedback_given _ | S.Tool_approval_action _
+  | S.App_home_opened _ | S.App_context_changed _
+  | S.Agent_session_title_changed _ ->
+    fail "missing user object must decode as Ignored_event"
+
 let () =
   run "Slack_gateway_state"
     [ "trigger_policy"
@@ -1261,6 +1794,8 @@ let () =
             test_parse_envelope_unknown_type_rejected
         ; test_case "decode file with everything" `Quick
             test_decode_file_with_everything
+        ; test_case "decode file download url falls back to url_private" `Quick
+            test_decode_file_download_url_falls_back_to_url_private
         ; test_case "decode file with only an id" `Quick
             test_decode_file_with_only_an_id
         ; test_case "decode file without an id is dropped" `Quick
@@ -1289,7 +1824,21 @@ let () =
             test_decode_event_reaction_missing_item_rejected
         ; test_case "decode unknown -> Ignored_event" `Quick
             test_decode_event_unknown_is_ignored_event
+        ; test_case "decode agent_view events and context entities" `Quick
+            test_decode_agent_view_events_and_context_entities
+        ; test_case "decode app_context_changed user_id and authorization fallback" `Quick
+            test_decode_app_context_changed_user_id
+        ; test_case "Slack_tool_approval codec, redaction, blocks, and auth" `Quick
+            test_slack_tool_approval_codec_and_blocks
+        ; test_case "Tool_approval_action interactive decode and routing" `Quick
+            test_tool_approval_interactive_decode_and_routing
         ]
+    ; ( "context cache"
+      , [ test_case "per-app/team/user keys, fallback, clear and isolation" `Quick
+            test_context_cache_user_and_fallback_keys
+        ; test_case "LRU eviction and max_entries bounds" `Quick
+            test_context_cache_lru_eviction_and_bounds
+        ] )
     ; ( "same phase"
       , [ test_case "a new retry reason is the same phase" `Quick
             test_same_phase_ignores_retry_details

@@ -103,6 +103,7 @@ let surface_tools : Masc_domain.tool_schema list =
     ; "keeper_surface_post"
     ; "keeper_surface_react"
     ; "keeper_surface_start_thread"
+    ; "keeper_surface_slack_session"
     ]
 ;;
 

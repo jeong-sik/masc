@@ -100,6 +100,13 @@ let valid_slack_user_id value =
   && (value.[0] = 'U' || value.[0] = 'W')
   && String.for_all is_ascii_upper_or_digit value
 
+let valid_slack_channel_id value =
+  let value = String.trim value in
+  let length = String.length value in
+  length >= 2
+  && (value.[0] = 'C' || value.[0] = 'D' || value.[0] = 'G')
+  && String.for_all is_ascii_upper_or_digit value
+
 let valid_discord_user_id value =
   value <> ""
   && String.for_all (function '0' .. '9' -> true | _ -> false) value
@@ -194,16 +201,15 @@ let reply_to_message_id_of_args ~surface args =
      | _ -> Error "reply_to_message_id must not be repeated")
   | _ -> Error "keeper_surface_post arguments must be an object"
 
-(* The ids a Discord post attaches, in the order given. Each is a canonical
-   attachment id; a repeat would upload the same file twice. *)
-let attachment_ids_of_json = function
+(* The ids a Discord or Slack post attaches, in the order given. Each is a
+   canonical attachment id; a repeat would upload the same file twice. *)
+let attachment_ids_of_json ~max_files ~surface_label = function
   | `List [] ->
     Error "attachment_ids must not be empty; omit it to post text only"
-  | `List items
-    when List.length items > Discord_rest_client.max_files_per_message ->
+  | `List items when List.length items > max_files ->
     Error
-      (Printf.sprintf "attachment_ids names %d files; a Discord post carries at most %d"
-         (List.length items) Discord_rest_client.max_files_per_message)
+      (Printf.sprintf "attachment_ids names %d files; a %s post carries at most %d"
+         (List.length items) surface_label max_files)
   | `List (first_item :: rest_items) ->
     let decode_id seen index = function
       | `String id ->
@@ -247,14 +253,19 @@ let discord_files_of_fields fields =
     | Ok (Some (`Bool true)) -> Ok true
     | Ok (Some _) -> Error "as_voice_message must be a boolean"
   in
+  let decode_discord_ids =
+    attachment_ids_of_json
+      ~max_files:Discord_rest_client.max_files_per_message
+      ~surface_label:"Discord"
+  in
   match ids, voice with
   | None, false -> Ok Text_only
   | None, true -> Error "as_voice_message needs attachment_ids naming one audio file"
   | Some value, false ->
-    let* first, rest = attachment_ids_of_json value in
+    let* first, rest = decode_discord_ids value in
     Ok (Files (first, rest))
   | Some value, true ->
-    let* ids = attachment_ids_of_json value in
+    let* ids = decode_discord_ids value in
     (match ids with
      | id, [] -> Ok (Voice_message id)
      | _, _ :: _ -> Error "a voice message carries exactly one attachment")
@@ -281,6 +292,53 @@ let discord_files_to_fields = function
     [ "attachment_ids", Json_util.json_string_list [ id ]
     ; "as_voice_message", `Bool true
     ]
+
+type slack_files =
+  | Slack_text_only
+  | Slack_files of string * string list
+
+let slack_files_of_fields fields =
+  let open Result.Syntax in
+  let has_voice =
+    List.exists (fun (field, _) -> String.equal field "as_voice_message") fields
+  in
+  if has_voice then Error "as_voice_message is supported only for Discord posts"
+  else
+    let* ids =
+      match List.filter (fun (field, _) -> String.equal field "attachment_ids") fields with
+      | [] -> Ok None
+      | [ (_, value) ] -> Ok (Some value)
+      | _ :: _ :: _ -> Error "attachment_ids must not be repeated"
+    in
+    match ids with
+    | None -> Ok Slack_text_only
+    | Some value ->
+      let* first, rest =
+        attachment_ids_of_json
+          ~max_files:Slack_rest_client.max_files_per_upload
+          ~surface_label:"Slack"
+          value
+      in
+      Ok (Slack_files (first, rest))
+
+let slack_files_of_args ~surface args =
+  match args with
+  | `Assoc fields ->
+    (match
+       List.filter (fun (name, _) -> List.mem name discord_file_keys) fields
+     with
+     | [] -> Ok Slack_text_only
+     | _ :: _
+       when Keeper_continuation_channel.kind_of_channel_word surface
+            <> Keeper_continuation_channel.Kind_slack ->
+       Error "attachment_ids is supported only for Discord and Slack posts"
+     | _ :: _ -> slack_files_of_fields fields)
+  | _ -> Error "keeper_surface_post arguments must be an object"
+
+let slack_files_to_fields = function
+  | Slack_text_only -> []
+  | Slack_files (first, rest) ->
+    [ "attachment_ids", Json_util.json_string_list (first :: rest) ]
 
 let blocks_of_args ~surface args =
   match args with
@@ -489,7 +547,8 @@ let resolve_target ~surface ~channel_id ?continuation_channel
     ?discord_server_covers
     ?(bound_discord_channels = [])
     ?(bound_slack_channels = [])
-    ?(bound_slack_direct_messages = []) () : (post_target, string) result =
+    ?(bound_slack_direct_messages = [])
+    ?slack_reach () : (post_target, string) result =
   let surface = String.trim surface in
   let surface_kind = Keeper_continuation_channel.kind_of_channel_word surface in
   let ( continuation_channel_id
@@ -537,11 +596,6 @@ let resolve_target ~surface ~channel_id ?continuation_channel
        | Some continuation_id when String.equal channel_id continuation_id ->
          continuation_slack_thread_ts
        | Some _ | None -> None)
-  in
-  let continuation_direct_message =
-    if surface_kind = Keeper_continuation_channel.Kind_slack then
-      slack_turn_direct_message ~bound_slack_direct_messages continuation_channel
-    else None
   in
   let channel_id =
     match channel_id with
@@ -610,7 +664,16 @@ let resolve_target ~surface ~channel_id ?continuation_channel
                    Discord has named its guild"
                 | None -> ""))
   else if surface_kind = Keeper_continuation_channel.Kind_slack then
-    let bound = List.map String.trim bound_slack_channels in
+    let slack_reach =
+      match slack_reach with
+      | Some reach -> reach
+      | None ->
+        Channel_gate_slack_state.Through_rows
+          { channels = bound_slack_channels
+          ; direct_messages = bound_slack_direct_messages
+          ; app_not_started = None
+          }
+    in
     let to_slack channel_id =
       Ok
         (To_slack
@@ -619,50 +682,86 @@ let resolve_target ~surface ~channel_id ?continuation_channel
            ; blocks = None
            })
     in
-    let is_this_turns_direct_message requested =
-      match continuation_direct_message with
-      | Some direct_message -> String.equal requested direct_message
-      | None -> false
-    in
-    match (channel_id, bound, continuation_direct_message) with
-    | _, [], None ->
-        (match bound_slack_direct_messages with
-         | [] ->
+    match slack_reach with
+    | Channel_gate_slack_state.Unreachable reason ->
+      Error (Slack_app.unreachable_to_string reason)
+    | Channel_gate_slack_state.Through_own_app _ ->
+      (match channel_id with
+       | None ->
+         Error
+           "this keeper uses its own Slack app; pass channel_id (a Slack \
+            channel or DM id such as C… or D…) to choose the destination"
+       | Some requested ->
+         let requested = String.trim requested in
+         if valid_slack_channel_id requested then to_slack requested
+         else
            Error
-             "this keeper has no Slack channel binding; bind a channel first \
-              (posting to an unbound surface is an error, not a no-op)"
-         | _ :: _ ->
+             (Printf.sprintf
+                "channel_id %S is not a Slack channel or DM id; a keeper with \
+                 its own Slack app must pass an id (C…, G…, or D…) from this \
+                 turn's context or keeper_surface_read rather than a channel name"
+                requested))
+    | Channel_gate_slack_state.Through_rows
+        { channels; direct_messages; app_not_started } ->
+      let bound = List.map String.trim channels in
+      let continuation_direct_message =
+        slack_turn_direct_message ~bound_slack_direct_messages:direct_messages
+          continuation_channel
+      in
+      let app_not_started_suffix =
+        match app_not_started with
+        | None -> ""
+        | Some reason ->
+          "; its own Slack app did not start: "
+          ^ Slack_app.not_started_to_string reason
+      in
+      let is_this_turns_direct_message requested =
+        match continuation_direct_message with
+        | Some direct_message -> String.equal requested direct_message
+        | None -> false
+      in
+      (match (channel_id, bound, continuation_direct_message) with
+       | _, [], None ->
+         (match direct_messages with
+          | [] ->
+            Error
+              ("this keeper has no Slack channel binding; bind a channel first \
+                (posting to an unbound surface is an error, not a no-op)"
+               ^ app_not_started_suffix)
+          | _ :: _ ->
+            Error
+              ("this keeper has no Slack channel binding; its direct-messages \
+                binding reaches only a direct message that binding gave this \
+                turn, and it gave none"
+               ^ app_not_started_suffix))
+       | None, [ only ], _ -> to_slack only
+       (* Not reached while a Slack continuation also fills [channel_id]; the
+          turn's DM is still the only target the types leave here. *)
+       | None, [], Some direct_message -> to_slack direct_message
+       | None, _ :: _ :: _, _ ->
+         Error
+           (Printf.sprintf
+              "multiple Slack channels are bound (%s); pass channel_id to \
+               pick one"
+              (String.concat ", " bound))
+       | Some requested, bound, _ ->
+         let requested = String.trim requested in
+         if List.exists (String.equal requested) bound
+            || is_this_turns_direct_message requested
+         then to_slack requested
+         else
            Error
-             "this keeper has no Slack channel binding; its direct-messages \
-              binding reaches only a direct message that binding gave this \
-              turn, and it gave none")
-    | None, [ only ], _ -> to_slack only
-    (* Not reached while a Slack continuation also fills [channel_id]; the
-       turn's DM is still the only target the types leave here. *)
-    | None, [], Some direct_message -> to_slack direct_message
-    | None, _ :: _ :: _, _ ->
-        Error
-          (Printf.sprintf
-             "multiple Slack channels are bound (%s); pass channel_id to \
-              pick one"
-             (String.concat ", " bound))
-    | Some requested, bound, _ ->
-        let requested = String.trim requested in
-        if List.exists (String.equal requested) bound
-           || is_this_turns_direct_message requested
-        then to_slack requested
-        else
-          Error
-            (Printf.sprintf
-               "channel_id %s is not bound to this keeper (bound: %s%s)"
-               requested
-               (match bound with
-                | [] -> "no channel"
-                | _ :: _ -> String.concat ", " bound)
-               (match continuation_direct_message with
-                | Some direct_message ->
-                  Printf.sprintf "; this turn's direct message is %s" direct_message
-                | None -> ""))
+             (Printf.sprintf
+                "channel_id %s is not bound to this keeper (bound: %s%s)%s"
+                requested
+                (match bound with
+                 | [] -> "no channel"
+                 | _ :: _ -> String.concat ", " bound)
+                (match continuation_direct_message with
+                 | Some direct_message ->
+                   Printf.sprintf "; this turn's direct message is %s" direct_message
+                 | None -> "")
+                app_not_started_suffix))
   else if
     (match surface_kind with
      | Keeper_continuation_channel.Kind_telegram

@@ -111,6 +111,25 @@ let test_mention_rewrite_malformed_tokens_pass_through () =
     (D.rewrite_mentions t ~self:D.Bot_user_id_unknown "<@U> hi");
   check int "malformed tokens never fetch" 0 !calls
 
+let test_mention_rewrite_other_keeper_app_bot () =
+  let now_ref = ref 0.0 in
+  let t, calls = directory ~now_ref [] in
+  let known_keeper_of_bot = function
+    | "UOTHERBOT" -> Some "luna"
+    | _ -> None
+  in
+  check string "other Keeper app bot mention rewrites without users.info"
+    "@sol 및 @luna 확인"
+    (D.rewrite_mentions t
+       ~self:(D.Bound_keeper { bot_user_id = "USELFBOT"; keeper_name = "sol" })
+       ~known_keeper_of_bot
+       "<@USELFBOT> 및 <@UOTHERBOT> 확인");
+  check string "labelled other Keeper app bot mention prefers Keeper name"
+    "@luna 안녕"
+    (D.rewrite_mentions t ~self:D.Bot_user_id_unknown ~known_keeper_of_bot
+       "<@UOTHERBOT|LunaSlackBot> 안녕");
+  check int "known keeper bots never call users.info" 0 !calls
+
 let () =
   run "slack_user_directory"
     [
@@ -124,6 +143,8 @@ let () =
       ( "mentions",
         [
           test_case "rewrite" `Quick test_mention_rewrite;
+          test_case "rewrite other keeper app bot" `Quick
+            test_mention_rewrite_other_keeper_app_bot;
           test_case "malformed tokens pass through" `Quick
             test_mention_rewrite_malformed_tokens_pass_through;
           test_case "empty user id never fetches" `Quick

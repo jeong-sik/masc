@@ -13,6 +13,12 @@ type gateway_event =
   | Message_create
   | App_mention
   | Reaction_added
+  | Agent_session_stopped
+  | Agent_session_title_changed
+  | App_home_opened
+  | App_context_changed
+  | Feedback_given
+  | Tool_approval_answered
   | Ignored
 
 let gateway_event_label = function
@@ -20,6 +26,12 @@ let gateway_event_label = function
   | Message_create -> "message_create"
   | App_mention -> "app_mention"
   | Reaction_added -> "reaction_added"
+  | Agent_session_stopped -> "agent_session_stopped"
+  | Agent_session_title_changed -> "agent_session_title_changed"
+  | App_home_opened -> "app_home_opened"
+  | App_context_changed -> "app_context_changed"
+  | Feedback_given -> "feedback_given"
+  | Tool_approval_answered -> "tool_approval_answered"
   | Ignored -> "ignored"
 
 let inc name ~labels =

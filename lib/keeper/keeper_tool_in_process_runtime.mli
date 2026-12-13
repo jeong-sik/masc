@@ -58,6 +58,7 @@ type connector_post_replay = Keeper_connector_post_replay.connector_post_replay 
       ; content : string
       ; blocks : Yojson.Safe.t list
       ; mention_user_ids : string list
+      ; files : Keeper_surface_post.slack_files
       }
 
 val connector_post_replay_of_gate_input :
@@ -212,6 +213,28 @@ val replay_connector_thread_with_outcome :
   Keeper_tool_execution.t
 (** Spend the approved grant and start exactly the approved thread, after
     checking again that the channel is bound. *)
+
+val replay_connector_slack_session_with_outcome :
+  config:Workspace.config ->
+  meta:keeper_meta ->
+  ?continuation_channel:Keeper_continuation_channel.t ->
+  ?gate_context:(unit -> Keeper_gate.causal_context) ->
+  ?gate_grant:Keeper_gate.cycle_grant ->
+  Keeper_surface_slack_session.session_control ->
+  Keeper_tool_execution.t
+(** Spend the approved grant and apply exactly the approved Slack session
+    rename or close, after checking again that the channel is reachable. *)
+
+val handle_surface_slack_session_with_outcome
+  :  config:Workspace.config
+  -> meta:keeper_meta
+  -> ?continuation_channel:Keeper_continuation_channel.t
+  -> ?gate_context:(unit -> Keeper_gate.causal_context)
+  -> ?gate_grant:Keeper_gate.cycle_grant
+  -> args:Yojson.Safe.t
+  -> unit
+  -> Keeper_tool_execution.t
+(** Rename or close a Slack agent session ([keeper_surface_slack_session]). *)
 
 val handle_surface_start_thread_with_outcome
   :  config:Workspace.config
@@ -506,6 +529,16 @@ module For_testing : sig
   (** Makes a Discord post's files durable. The post handler calls it last,
       after the binding, target and mention checks, right before the gate. *)
 
+  val slack_files_held :
+    base_path:string -> keeper:string -> Keeper_surface_post.slack_files ->
+    (unit, string) result
+  (** The check a Slack post's files pass before approval: each id is readable
+      by [keeper]. It changes no file. *)
+
+  val slack_files_promoted :
+    base_path:string -> Keeper_surface_post.slack_files -> (unit, string) result
+  (** Makes a Slack post's files durable right before the gate. *)
+
   val replay_connector_post_with_senders :
     config:Workspace.config ->
     meta:keeper_meta ->
@@ -525,6 +558,23 @@ module For_testing : sig
        blocks:Yojson.Safe.t list ->
        mention_user_ids:string list ->
        (unit, Keeper_chat_slack.error) result) ->
+    ?slack_files_send:
+      (channel_id:string ->
+       thread_ts:string option ->
+       initial_comment:string ->
+       files:Slack_rest_client.upload_file_spec list ->
+       (string list, Keeper_chat_slack.error) result) ->
     connector_post_replay ->
+    Keeper_tool_execution.t
+
+  val replay_connector_slack_session_with_exec :
+    config:Workspace.config ->
+    meta:keeper_meta ->
+    ?continuation_channel:Keeper_continuation_channel.t ->
+    exec:
+      (token:string ->
+       Keeper_surface_slack_session.session_control ->
+       (unit, Slack_chat_stream.error) result) ->
+    Keeper_surface_slack_session.session_control ->
     Keeper_tool_execution.t
 end

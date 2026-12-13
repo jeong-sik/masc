@@ -81,6 +81,34 @@ module For_testing : sig
     ?team_id:string ->
     ?user_directory:Slack_user_directory.t ->
     ?bot_user_id:string ->
+    ?context_cache:Slack_context_cache.t ->
+    ?set_suggested_prompts:
+      (token:string ->
+       channel_id:string ->
+       title:string option ->
+       prompts:Slack_chat_stream.suggested_prompt list ->
+       (unit, Slack_chat_stream.error) result) ->
+    ?download_file:
+      (token:string ->
+       url:string ->
+       max_bytes:int ->
+       (Slack_rest_client.downloaded_file, Slack_rest_client.error) result) ->
+    ?approval_registry:Keeper_tool_approval_registry.t ->
+    ?approval_late_store:Keeper_late_approval.t ->
+    ?approval_trigger_policy:Slack_gateway_state.trigger_policy ->
+    ?edit_message:
+      (channel_id:string ->
+       ts:string ->
+       text:string ->
+       blocks:Yojson.Safe.t list ->
+       (unit, string) result) ->
+    ?post_ephemeral:
+      (channel_id:string ->
+       user_id:string ->
+       ?thread_ts:string ->
+       text:string ->
+       unit ->
+       (unit, string) result) ->
     Connector_ingress_lane.t ->
     dispatch_for_delivery:
       (Gate_keeper_backend.connector_delivery -> Channel_gate.dispatch_fn) ->
@@ -94,6 +122,7 @@ module For_testing : sig
     ?binding:chosen_keeper ->
     ?team_id:string -> ?user_directory:Slack_user_directory.t ->
     ?bot_user_id:string ->
+    ?context_cache:Slack_context_cache.t ->
     Connector_ingress_lane.t ->
     dispatch_for_delivery:(Gate_keeper_backend.connector_delivery -> Channel_gate.dispatch_fn) ->
     clock:_ Eio.Time.clock -> base_dir:string -> Slack_gateway_state.slack_event ->
@@ -106,12 +135,22 @@ module For_testing : sig
     ?deliver:(unit -> unit) ->
     ?team_id:string -> ?user_directory:Slack_user_directory.t ->
     ?bot_user_id:string ->
+    ?context_cache:Slack_context_cache.t ->
     Connector_ingress_lane.t ->
     dispatch_for_delivery:(Gate_keeper_backend.connector_delivery -> Channel_gate.dispatch_fn) ->
     clock:_ Eio.Time.clock -> base_dir:string -> Slack_gateway_state.slack_event ->
     (Slack_gateway_state.ingress_receipt, Slack_gateway_state.ingress_refusal) result
   (** A person's channel thread reply the trigger policy left to the host:
       a turn in a thread the Keeper joined, ambient otherwise. *)
+
+  val suggested_prompts_for_keeper :
+    keeper_name:string ->
+    context_entities:Slack_gateway_state.app_context_entity list ->
+    current_task_id:string option ->
+    board_interests:string list ->
+    string * Slack_chat_stream.suggested_prompt list
+  (** Pure builder for Keeper-tailored [assistant.threads.setSuggestedPrompts]
+      starters, exposed for unit tests. *)
 
   val resolve_event_identity :
     ?user_directory:Slack_user_directory.t ->
@@ -158,3 +197,18 @@ val start :
     propagates through [~sw]. Resolves and publishes the configured trigger
     policy before disabled/credential admission. Invalid policy is retained
     as the startup error even when no app token is configured. *)
+
+val reload_keeper_app :
+  state:Mcp_server.server_state ->
+  keeper_name:string ->
+  app_token:string ->
+  bot_token:string ->
+  unit
+(** Live hot-reload for one Keeper's dedicated Slack app: cancels any prior
+    gateway fiber for [keeper_name], updates {!Slack_apps.upsert_keeper_app}
+    to [Starting], and immediately forks a supervised gateway fiber when the
+    in-process gateway supervisor is running. Requires no server restart. *)
+
+val stop_keeper_app : keeper_name:string -> unit
+(** Cancel any running dedicated Slack app fiber for [keeper_name] and remove
+    its entry via {!Slack_apps.remove_keeper_app}. *)

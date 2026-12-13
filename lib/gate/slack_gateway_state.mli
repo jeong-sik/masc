@@ -44,8 +44,9 @@ type file_access =
   | Unknown_access of string
 
 (** A file on an inbound message. Slack guarantees only [id]: [name] may be null
-    for unnamed files, and [permalink]/[url_private] need the files:read scope.
-    Everything else is therefore optional rather than required. *)
+    for unnamed files, and [permalink]/[url_private]/[url_private_download]
+    need the files:read scope. Everything else is therefore optional rather
+    than required. *)
 type inbound_file =
   { if_id : string
   ; if_name : string option
@@ -53,7 +54,13 @@ type inbound_file =
   ; if_size : int option  (** Bytes. *)
   ; if_permalink : string option
   ; if_access : file_access option
+  ; if_url_private : string option
+  ; if_url_private_download : string option
   }
+
+val inbound_file_download_url : inbound_file -> string option
+(** Preferred private download URL for an inbound file:
+    [if_url_private_download] when present, otherwise [if_url_private]. *)
 
 (** The readable body of a message: its text, plus one line per file. A file
     posted with no message arrives with [text] empty, so the files are the whole
@@ -82,6 +89,16 @@ type message_authorship =
   | Room_change of string
 
 val message_authorship : string option -> message_authorship
+
+(** One context entity Slack sends inside [context.entities[]] /
+    [app_context.entities[]] on [app_context_changed], [app_home_opened], and
+    [message.im] (https://docs.slack.dev/reference/events/app_context_changed). *)
+type app_context_entity =
+  | Channel_context of { channel_id : string; team_id : string option }
+  | Message_context of { channel_id : string; message_ts : string; team_id : string option }
+  | Other_context of { entity_type : string }
+
+val format_app_context_entity : app_context_entity -> string
 
 (** A Slack event inside an [events_api] envelope ([payload.event]). Closed sum of
     the events this gateway surfaces to the caller; others are {!Ignored_event}.
@@ -118,6 +135,9 @@ type slack_event =
           (** The workspace the Events API wrapper names ([payload.team_id]).
               [None] when the wrapper names none, or the event was decoded
               without one. *)
+      ; context_entities : app_context_entity list
+          (** What the user is viewing in Slack when [app_context_changed] is
+              subscribed, from [context.entities[]] or [app_context.entities[]]. *)
       }
   | App_mention of
       { channel_id : string
@@ -161,6 +181,52 @@ type slack_event =
           {!Slack_feedback.action_id}). The click starts no turn; the host
           counts it when the channel still belongs to the Keeper the button
           names. *)
+  | Tool_approval_action of
+      { channel_id : string
+      ; message_ts : string  (** The approval prompt message's [ts]. *)
+      ; thread_ts : string option
+          (** Thread containing the prompt, when present in [container] or
+              [message]. *)
+      ; user_id : string  (** Clicking Slack user id ([user.id]). *)
+      ; keeper_name : string
+      ; approval_id : string
+      ; decision : Slack_tool_approval.decision
+      ; team_id : string option
+          (** The workspace the payload names ([team.id]); [None] for an
+              org-wide install. *)
+      }
+      (** A person clicked an Approve or Deny button on a Keeper's tool
+          approval prompt ([block_actions] with a [button] carrying
+          {!Slack_tool_approval.approve_action_id} or
+          {!Slack_tool_approval.deny_action_id}). Starts no turn; the host
+          verifies app ownership, prompt binding, and user authorization before
+          settling the pending wait. *)
+  | App_home_opened of
+      { channel_id : string
+      ; user_id : string
+      ; tab : string
+      ; context_entities : app_context_entity list
+      ; team_id : string option
+      }
+      (** A user opened the app's Messages or Home tab ([app_home_opened]).
+          Observational: logged and counted, starts no turn. *)
+  | App_context_changed of
+      { user_id : string option
+          (** Optional Slack user id from [event.user] or a non-bot
+              [authorizations[0].user_id]. [None] when Slack omits it. *)
+      ; context_entities : app_context_entity list
+      ; team_id : string option
+      }
+      (** The user's active viewing context changed ([app_context_changed]).
+          Updates the viewing-context cache; starts no turn. *)
+  | Agent_session_title_changed of
+      { channel_id : string
+      ; thread_ts : string
+      ; title : string
+      ; team_id : string option
+      }
+      (** A user renamed an agent session thread ([agent_session_title_changed]).
+          Observational: logged and counted, starts no turn. *)
   | Ignored_event of string  (** Known event type we deliberately don't surface. *)
 
 (** An envelope after JSON parse. [envelope_id] is present on every envelope that
@@ -357,3 +423,8 @@ val decode_event :
   payload:Yojson.Safe.t -> (slack_event, string) result
 (** Decode an [events_api] event by [event.type]. Unknown types return
     [Ok (Ignored_event name)] — known unknowns, not a silent swallow. *)
+
+val decode_interactive : Yojson.Safe.t -> slack_event
+(** Decode an [interactive] [block_actions] payload into {!Feedback_given},
+    {!Tool_approval_action}, or {!Ignored_event}. Unknown or malformed payloads
+    become {!Ignored_event} so the gateway ACKs them cleanly. *)

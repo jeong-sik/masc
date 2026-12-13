@@ -291,7 +291,7 @@ let slack_message ?(user_name = Some "operator") ~ts () =
     ; mentioned_user_ids = []
     ; mentions_bot = true
     ; bot_id = None
-    ; files = []; conversation = None; team_id = None
+    ; files = []; conversation = None; team_id = None; context_entities = []
     }
 ;;
 
@@ -727,7 +727,9 @@ let test_transport_refusal_and_exception_withhold_ack () =
     (match event with
      | Gw.Message_create {ts;_} -> check string "original source on retry" "1710000001.000001" ts
      | Gw.App_mention _ | Gw.Reaction_added _ | Gw.Agent_session_stopped _
-     | Gw.Feedback_given _ | Gw.Ignored_event _ -> fail "changed original event");
+     | Gw.Feedback_given _ | Gw.Tool_approval_action _ | Gw.App_home_opened _
+     | Gw.App_context_changed _ | Gw.Agent_session_title_changed _
+     | Gw.Ignored_event _ -> fail "changed original event");
     if !attempts=1 then Error (Gw.Retryable_refusal "host storage refused")
     else Ok Gw.Durable_accepted
   in
@@ -1001,7 +1003,7 @@ let test_a_keeper_app_event_reaches_its_keeper_without_rows () =
          { channel_id; thread_ts = None; user_id = "U123"; user_name = Some "operator"
          ; text = "wake the keeper"; ts; parent_user_id = None; mentioned_user_ids = []
          ; mentions_bot = true; bot_id = None; files = []; conversation = Some conversation
-         ; team_id = Some "TAPP" })
+         ; team_id = Some "TAPP"; context_entities = [] })
     |> expect_ingress
   in
   submit ~channel_id:"C900" ~conversation:Slack_gateway_state.Public_channel ~ts:"1710000900.000001";
@@ -1105,9 +1107,15 @@ let test_resumed_slack_reply_waits_for_its_app () =
       [ keeper_name, Slack_apps.Starting { bot_token = "own-test" } ]
   in
   Slack_apps.begin_keeper_app_load ();
+  check bool "discovery is pending while loading" true (Slack_apps.discovery_pending ());
+  check bool "keeper_route_status reports Discovery_pending while loading" true
+    (Slack_apps.keeper_route_status ~keeper_name = Slack_apps.Discovery_pending);
   let first = resume () in
   check_pending "the app inventory is unknown, so no shared reply" first;
   start ();
+  check bool "discovery settles after set_keeper_apps" false (Slack_apps.discovery_pending ());
+  check bool "keeper_route_status reports Route Own_app after load" true
+    (Slack_apps.keeper_route_status ~keeper_name = Slack_apps.Route Slack_app.Own_app);
   check_pending "a verifying app has no terminal reply yet" first;
   Slack_apps.set_connection app Slack_gateway_state.Awaiting_hello;
   check_pending "a socket alone does not select an app" first;
@@ -1126,6 +1134,9 @@ let test_resumed_slack_reply_waits_for_its_app () =
   Slack_apps.begin_keeper_app_load ();
   let failed = resume () in
   Slack_apps.set_startup_error Slack_app.Shared (Some "test startup error");
+  check bool "startup error settles discovery_pending" false (Slack_apps.discovery_pending ());
+  check bool "startup error settles keeper_route_status" true
+    (Slack_apps.keeper_route_status ~keeper_name = Slack_apps.Route Slack_app.Shared_rows);
   check bool "startup failure is terminal" true
     (Eio.Promise.await_exn failed = Error (Slack_app.Slack_config_invalid "Slack gateway startup failed"));
   Slack_apps.begin_keeper_app_load ();
@@ -1290,7 +1301,7 @@ let thread_reply ?parent_user_id ~thread_ts ts : Gw.slack_event =
   Gw.Message_create { channel_id = "C123"; thread_ts = Some thread_ts; user_id = "U123"
     ; user_name = Some "operator"; text = "이어서 볼게요"; ts; parent_user_id
     ; mentioned_user_ids = []; mentions_bot = false; bot_id = None
-    ; files = []; conversation = None; team_id = None }
+    ; files = []; conversation = None; team_id = None; context_entities = [] }
 
 let thread_lanes env sw base ~dispatched =
   let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
@@ -1340,7 +1351,8 @@ let test_a_reply_to_another_apps_bot_is_ambient () =
     Gw.Message_create { channel_id = "C123"; thread_ts = Some "1710000700.000001"; user_id = "U123"
       ; user_name = Some "operator"; text = "<@USANGSU> 봐 주세요"; ts = "1710000700.000002"
       ; parent_user_id = Some "UBOT"; mentioned_user_ids = [ "USANGSU" ]; mentions_bot = false
-      ; bot_id = None; files = []; conversation = None; team_id = None } in
+      ; bot_id = None; files = []; conversation = None; team_id = None
+      ; context_entities = [] } in
   expect_ingress (reply to_other);
   check int "a reply to the other app's bot starts no turn here" 0 !dispatched;
   check int "it still wakes this Keeper" 1 (List.length (pending_queue base));
@@ -1360,7 +1372,8 @@ let test_a_dropped_mention_still_joins_its_thread () =
     Gw.Message_create { channel_id = "C123"; thread_ts = None; user_id = "U123"
       ; user_name = Some "operator"; text = String.make 64 'x'; ts = "1710000601.000001"
       ; parent_user_id = None; mentioned_user_ids = [ "UBOT" ]; mentions_bot = true
-      ; bot_id = None; files = []; conversation = None; team_id = None } in
+      ; bot_id = None; files = []; conversation = None; team_id = None
+      ; context_entities = [] } in
   (match with_env "MASC_CHANNEL_GATE_MAX_CONTENT_LENGTH" "32" (fun () -> mention long_mention) with
    | Ok (Gw.Intentionally_ignored Gw.Oversized_message) -> ()
    | Ok _ | Error _ -> fail "a mention over the limit is dropped");
@@ -1452,7 +1465,7 @@ let test_own_bot_mention_reads_as_the_bound_keeper () =
     Gw.Message_create { channel_id = "C123"; thread_ts = None; user_id = "U123"
       ; user_name = Some "operator"; text; ts; parent_user_id = None
       ; mentioned_user_ids = [ "UBOT"; "U999" ]; mentions_bot = true; bot_id = None
-      ; files = []; conversation = None; team_id = None } in
+      ; files = []; conversation = None; team_id = None; context_entities = [] } in
   triggered ~bot_user_id:"UBOT" (message "1710000010.000001");
   triggered ~bot_user_id:"UBOT"
     (Gw.App_mention { channel_id = "C123"; thread_ts = None; user_id = "U123"; text
@@ -1492,7 +1505,7 @@ let direct_message ?(conversation = Gw.Direct_message) ~team_id ~channel_id ~ts 
     ; parent_user_id = None; mentioned_user_ids = []
     ; mentions_bot = false; bot_id = None; files = []
     ; conversation = Some conversation
-    ; team_id = Some team_id }
+    ; team_id = Some team_id; context_entities = [] }
 
 let recording_dispatch () =
   let dispatched = ref [] in
@@ -1664,6 +1677,349 @@ let test_a_dm_rows_turn_posts_back_into_its_dm () =
   check bool "once the row is gone the DM is closed" true
     (Result.is_error (post_target ~keeper_name:"sol" dm_turn))
 
+(* RFC a-keeper-has-its-own-slack-app §3.6: a Keeper with its own open Slack
+   app posts to any channel or past DM by id, refuses channel names, and
+   fails closed while verifying or closed. *)
+let test_own_app_keeper_posts_by_id_and_refuses_names () =
+  let own_reach = Channel_gate_slack_state.Through_own_app { team_id = "T999" } in
+  let post ?channel_id ?continuation_channel slack_reach =
+    match
+      Keeper_surface_post.resolve_target ~surface:"slack" ~channel_id
+        ?continuation_channel ~slack_reach ()
+    with
+    | Ok (Keeper_surface_post.To_slack { channel_id; _ }) -> Ok channel_id
+    | Ok Keeper_surface_post.(To_native _ | To_dashboard | To_discord _) ->
+      Error "not a Slack target"
+    | Error message -> Error message
+  in
+  check (result string string) "own app posts to any past DM by id" (Ok "D888")
+    (post ~channel_id:"D888" own_reach);
+  check (result string string) "own app posts to any channel by id" (Ok "C999")
+    (post ~channel_id:"C999" own_reach);
+  check bool "own app refuses channel name with hash" true
+    (Result.is_error (post ~channel_id:"#general" own_reach));
+  check bool "own app refuses bare channel name" true
+    (Result.is_error (post ~channel_id:"general" own_reach));
+  check bool "own app requires channel_id without Slack continuation" true
+    (Result.is_error (post own_reach));
+  check bool "verifying own app refuses post" true
+    (Result.is_error
+       (post ~channel_id:"D888"
+          (Channel_gate_slack_state.Unreachable Slack_app.App_verifying)))
+
+let test_viewing_context_metadata_and_observational_agent_events () =
+  with_bound_slack @@ fun env sw base ->
+  bind_direct_messages ~team_id:"T123" ~keeper_name:"sol";
+  let context_cache = Slack_context_cache.create () in
+  let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
+  let seen_metadata = ref [] in
+  let dispatch ~channel ~channel_user_id:_ ~channel_user_name:_
+      ~channel_workspace_id:_ ~keeper_name ~idempotency_key ~metadata ~content:_ =
+    seen_metadata := metadata :: !seen_metadata;
+    queued_receipt ~channel ~keeper_name ~idempotency_key
+  in
+  let submit ev =
+    G.For_testing.submit_event ~app:G.Shared_gateway ~deliver:(fun () -> ())
+      ~context_cache ingress
+      ~dispatch_for_delivery:(fun _ -> dispatch)
+      ~clock:(Eio.Stdenv.clock env) ~base_dir:base ev
+  in
+  let dm_with_context =
+    Gw.Message_create
+      { channel_id = "D777"; thread_ts = None; user_id = "U123"
+      ; user_name = Some "operator"; text = "이 채널 봐줘"; ts = "1710000033.000001"
+      ; parent_user_id = None; mentioned_user_ids = []
+      ; mentions_bot = false; bot_id = None; files = []
+      ; conversation = Some Gw.Direct_message; team_id = Some "T123"
+      ; context_entities =
+          [ Gw.Channel_context { channel_id = "C999"; team_id = Some "T123" } ]
+      }
+  in
+  expect_ingress (submit dm_with_context);
+  (match !seen_metadata with
+   | [ metadata ] ->
+     check (option string) "viewing context propagated to slack metadata"
+       (Some "channel:C999(team:T123)")
+       (List.assoc_opt "slack.viewing_context" metadata);
+     check (option string) "viewing context propagated to connector-neutral metadata"
+       (Some "channel:C999(team:T123)")
+       (List.assoc_opt "viewing_context" metadata);
+     (match Gate_keeper_backend.surface_context_for_metadata ~channel:"slack" metadata with
+      | Some surface_ctx ->
+        (match Keeper_turn.surface_context_to_instructions surface_ctx with
+         | Some text ->
+           check bool "surface_context renders viewing context into Keeper instructions" true
+             (let needle = "channel:C999(team:T123)" in
+              let nlen = String.length needle in
+              let hlen = String.length text in
+              let rec scan i =
+                if i + nlen > hlen then false
+                else if String.sub text i nlen = needle then true
+                else scan (i + 1)
+              in
+              scan 0)
+         | None -> fail "expected Keeper_turn.surface_context_to_instructions output")
+      | None -> fail "expected Gate_keeper_backend.surface_context_for_metadata output")
+   | _ -> fail "expected one dispatch with viewing context");
+  List.iter
+    (fun (name, ev) ->
+       match submit ev with
+       | Ok (Gw.Intentionally_ignored Gw.Observational_event) -> ()
+       | Ok _ | Error _ -> fail (name ^ " must be ACKed as Observational_event"))
+    [ ( "app_home_opened"
+      , Gw.App_home_opened
+          { channel_id = "D777"; user_id = "U123"; tab = "messages"
+          ; context_entities = []; team_id = Some "T123" } )
+    ; ( "app_context_changed"
+      , Gw.App_context_changed
+          { user_id = None
+          ; context_entities =
+              [ Gw.Channel_context { channel_id = "C999"; team_id = Some "T123" } ]
+          ; team_id = Some "T123" } )
+    ; ( "agent_session_title_changed"
+      , Gw.Agent_session_title_changed
+          { channel_id = "D777"; thread_ts = "1710000033.000001"
+          ; title = "채널 검토"; team_id = Some "T123" } )
+    ]
+
+let test_viewing_context_cache_populated_and_consulted_on_inbound () =
+  with_bound_slack @@ fun env sw base ->
+  bind_direct_messages ~team_id:"T123" ~keeper_name:"sol";
+  let context_cache = Slack_context_cache.create () in
+  let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
+  let latest_metadata = ref None in
+  let dispatch ~channel ~channel_user_id:_ ~channel_user_name:_
+      ~channel_workspace_id:_ ~keeper_name ~idempotency_key ~metadata ~content:_ =
+    latest_metadata := Some metadata;
+    queued_receipt ~channel ~keeper_name ~idempotency_key
+  in
+  let submit ev =
+    G.For_testing.submit_event ~app:G.Shared_gateway ~deliver:(fun () -> ())
+      ~context_cache ingress
+      ~dispatch_for_delivery:(fun _ -> dispatch)
+      ~clock:(Eio.Stdenv.clock env) ~base_dir:base ev
+  in
+  let expect_observed label ev =
+    match submit ev with
+    | Ok (Gw.Intentionally_ignored Gw.Observational_event) -> ()
+    | Ok _ | Error _ -> fail (label ^ " must ACK as Observational_event")
+  in
+  let send_dm ~user_id ~ts ?(context_entities = []) () =
+    latest_metadata := None;
+    expect_ingress
+      (submit
+         (Gw.Message_create
+            { channel_id = "D777"; thread_ts = None; user_id
+            ; user_name = Some "operator"; text = "확인해줘"; ts
+            ; parent_user_id = None; mentioned_user_ids = []
+            ; mentions_bot = false; bot_id = None; files = []
+            ; conversation = Some Gw.Direct_message; team_id = Some "T123"
+            ; context_entities
+            }));
+    match !latest_metadata with
+    | Some metadata -> metadata
+    | None -> fail "expected dispatch metadata"
+  in
+  expect_observed "team-fallback app_context_changed"
+    (Gw.App_context_changed
+       { user_id = None
+       ; context_entities = [ Gw.Channel_context { channel_id = "C111"; team_id = Some "T123" } ]
+       ; team_id = Some "T123"
+       });
+  let m1 = send_dm ~user_id:"U123" ~ts:"1710000040.000001" () in
+  check (option string) "team fallback populates viewing_context when message omits entities"
+    (Some "channel:C111(team:T123)") (List.assoc_opt "viewing_context" m1);
+  check (option string) "team fallback populates slack.viewing_context"
+    (Some "channel:C111(team:T123)") (List.assoc_opt "slack.viewing_context" m1);
+  expect_observed "app_home_opened updates per-user cache"
+    (Gw.App_home_opened
+       { channel_id = "D777"; user_id = "U123"; tab = "messages"
+       ; context_entities = [ Gw.Channel_context { channel_id = "C222"; team_id = Some "T123" } ]
+       ; team_id = Some "T123"
+       });
+  let m2 = send_dm ~user_id:"U123" ~ts:"1710000040.000002" () in
+  check (option string) "user-scoped entry wins over team fallback"
+    (Some "channel:C222(team:T123)") (List.assoc_opt "viewing_context" m2);
+  expect_observed "app_home_opened on home tab preserves cached viewing context"
+    (Gw.App_home_opened
+       { channel_id = "D777"; user_id = "U123"; tab = "home"
+       ; context_entities = []; team_id = Some "T123"
+       });
+  let m2_after_home = send_dm ~user_id:"U123" ~ts:"1710000040.000025" () in
+  check (option string) "home tab with empty entities does not wipe user viewing_context"
+    (Some "channel:C222(team:T123)") (List.assoc_opt "viewing_context" m2_after_home);
+  latest_metadata := None;
+  expect_ingress
+    (submit
+       (Gw.Message_create
+          { channel_id = "C123"; thread_ts = None; user_id = "U123"
+          ; user_name = Some "operator"; text = "공개 채널 질문"; ts = "1710000040.000026"
+          ; parent_user_id = None; mentioned_user_ids = [ "UBOT" ]
+          ; mentions_bot = true; bot_id = None; files = []
+          ; conversation = Some Gw.Public_channel; team_id = Some "T123"
+          ; context_entities = []
+          }));
+  let pub_meta =
+    match !latest_metadata with
+    | Some metadata -> metadata
+    | None -> fail "expected public channel dispatch metadata"
+  in
+  check (option string) "public channel message never inherits cached DM viewing_context"
+    None (List.assoc_opt "viewing_context" pub_meta);
+  check (option string) "public channel message never inherits cached slack.viewing_context"
+    None (List.assoc_opt "slack.viewing_context" pub_meta);
+  let m3 = send_dm ~user_id:"U999" ~ts:"1710000040.000003" () in
+  check (option string) "another user still reads team fallback"
+    (Some "channel:C111(team:T123)") (List.assoc_opt "viewing_context" m3);
+  let m4 =
+    send_dm ~user_id:"U123" ~ts:"1710000040.000004"
+      ~context_entities:[ Gw.Channel_context { channel_id = "C333"; team_id = Some "T123" } ]
+      ()
+  in
+  check (option string) "explicit message context_entities overrides cache"
+    (Some "channel:C333(team:T123)") (List.assoc_opt "viewing_context" m4);
+  expect_observed "empty user app_context_changed clears user slot"
+    (Gw.App_context_changed { user_id = Some "U123"; context_entities = []; team_id = Some "T123" });
+  expect_observed "empty team app_context_changed clears team fallback slot"
+    (Gw.App_context_changed { user_id = None; context_entities = []; team_id = Some "T123" });
+  let m5 = send_dm ~user_id:"U123" ~ts:"1710000040.000005" () in
+  check (option string) "cleared cache emits no viewing_context" None
+    (List.assoc_opt "viewing_context" m5)
+
+let test_app_home_opened_sets_suggested_prompts_best_effort () =
+  let has_substring ~needle haystack =
+    let nlen = String.length needle and hlen = String.length haystack in
+    let rec scan i =
+      if i + nlen > hlen then false
+      else if String.sub haystack i nlen = needle then true
+      else scan (i + 1)
+    in
+    scan 0
+  in
+  let pure_title, pure_prompts =
+    G.For_testing.suggested_prompts_for_keeper
+      ~keeper_name:"sol"
+      ~context_entities:[ Gw.Channel_context { channel_id = "C999"; team_id = Some "T123" } ]
+      ~current_task_id:(Some "task-42")
+      ~board_interests:[ "ops"; "release"; "qa" ]
+  in
+  check bool "title names keeper" true (has_substring ~needle:"sol" pure_title);
+  check int "prompts capped at Slack limit (4)"
+    Slack_chat_stream.max_suggested_prompts (List.length pure_prompts);
+  (match pure_prompts with
+   | [ p1; p2; p3; p4 ] ->
+     check bool "first prompt mentions active task" true
+       (has_substring ~needle:"task-42" p1.Slack_chat_stream.message);
+     check string "second prompt offers viewing channel summary" "보고 있는 채널 요약"
+       p2.Slack_chat_stream.title;
+     check bool "third prompt tailored to first board interest" true
+       (has_substring ~needle:"ops" p3.Slack_chat_stream.title);
+     check bool "fourth prompt tailored to second board interest" true
+       (has_substring ~needle:"release" p4.Slack_chat_stream.title)
+   | _ -> fail "expected 4 suggested prompts");
+  with_temp_base @@ fun () ->
+  with_env "SLACK_BOT_TOKEN" ("xoxb-" ^ "shared-prompts") @@ fun () ->
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  Fun.protect ~finally:Fs_compat.clear_fs @@ fun () ->
+  Eio.Switch.run @@ fun sw ->
+  let requested = Env_config_core.base_path () in
+  Fs_compat.mkdir_p requested;
+  Eio.Switch.on_release sw (fun () -> rm_rf requested);
+  let config = Workspace_core.default_config requested in
+  ignore (Workspace_core.init config ~agent_name:(Some "test"));
+  let base = config.Workspace_utils_backend_setup.base_path in
+  bind_direct_messages ~team_id:"T123" ~keeper_name:"sol";
+  let sol_meta =
+    match
+      Masc_test_deps.meta_of_json_fixture
+        (`Assoc
+           [ "name", `String "sol"
+           ; "current_task_id", `String "task-77"
+           ])
+    with
+    | Ok meta -> meta
+    | Error detail -> fail detail
+  in
+  (match Keeper_meta_store.replace_snapshot config sol_meta with
+   | Ok () -> ()
+   | Error detail -> fail detail);
+  let failures = ref 0 in
+  let ingress =
+    Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> incr failures) ()
+  in
+  let context_cache = Slack_context_cache.create () in
+  let home_called = ref false in
+  let shared_done, resolve_shared = Eio.Promise.create () in
+  let dispatch ~channel ~channel_user_id:_ ~channel_user_name:_
+      ~channel_workspace_id:_ ~keeper_name ~idempotency_key ~metadata:_ ~content:_ =
+    queued_receipt ~channel ~keeper_name ~idempotency_key
+  in
+  (match
+     G.For_testing.submit_event ~app:G.Shared_gateway ~context_cache
+       ~set_suggested_prompts:(fun ~token:_ ~channel_id:_ ~title:_ ~prompts:_ ->
+         home_called := true;
+         Ok ())
+       ingress ~dispatch_for_delivery:(fun _ -> dispatch)
+       ~clock:(Eio.Stdenv.clock env) ~base_dir:base
+       (Gw.App_home_opened
+          { channel_id = "D777"; user_id = "U123"; tab = "home"
+          ; context_entities = []; team_id = Some "T123"
+          })
+   with
+   | Ok (Gw.Intentionally_ignored Gw.Observational_event) -> ()
+   | Ok _ | Error _ -> fail "tab=home must ACK as Observational_event");
+  check bool "tab=home does not set suggested prompts" false !home_called;
+  (match
+     G.For_testing.submit_event ~app:G.Shared_gateway ~context_cache
+       ~set_suggested_prompts:(fun ~token ~channel_id ~title ~prompts ->
+         Eio.Promise.resolve resolve_shared (token, channel_id, title, prompts);
+         Ok ())
+       ingress ~dispatch_for_delivery:(fun _ -> dispatch)
+       ~clock:(Eio.Stdenv.clock env) ~base_dir:base
+       (Gw.App_home_opened
+          { channel_id = "D777"; user_id = "U123"; tab = "messages"
+          ; context_entities = [ Gw.Channel_context { channel_id = "C999"; team_id = Some "T123" } ]
+          ; team_id = Some "T123"
+          })
+   with
+   | Ok (Gw.Intentionally_ignored Gw.Observational_event) -> ()
+   | Ok _ | Error _ -> fail "tab=messages must ACK as Observational_event");
+  let token, channel_id, title, prompts = Eio.Promise.await shared_done in
+  check string "shared app bot token used" ("xoxb-" ^ "shared-prompts") token;
+  check string "DM channel_id passed" "D777" channel_id;
+  check bool "title names sol" true
+    (match title with Some t -> has_substring ~needle:"sol" t | None -> false);
+  check int "4 prompts sent" 4 (List.length prompts);
+  check bool "first prompt reads persisted current_task_id" true
+    (has_substring ~needle:"task-77" (List.hd prompts).Slack_chat_stream.message);
+  (* Best-effort error tolerance on Keeper's own app: Slack rejection never
+     blocks ACK or fails the ingress lane. *)
+  let own_done, resolve_own = Eio.Promise.create () in
+  let own_app =
+    G.Keeper_gateway
+      { keeper_name = "luna"; team_id = "T999"; bot_token = "xoxb-luna-own" }
+  in
+  (match
+     G.For_testing.submit_event ~app:own_app ~context_cache
+       ~set_suggested_prompts:(fun ~token ~channel_id ~title:_ ~prompts:_ ->
+         Eio.Promise.resolve resolve_own (token, channel_id);
+         Error (Slack_chat_stream.Rejected { error = "missing_scope" }))
+       ingress ~dispatch_for_delivery:(fun _ -> dispatch)
+       ~clock:(Eio.Stdenv.clock env) ~base_dir:base
+       (Gw.App_home_opened
+          { channel_id = "D888"; user_id = "U456"; tab = "messages"
+          ; context_entities = []; team_id = Some "T999"
+          })
+   with
+   | Ok (Gw.Intentionally_ignored Gw.Observational_event) -> ()
+   | Ok _ | Error _ -> fail "Own_app app_home_opened must ACK even when prompts fail");
+  let own_token, own_channel = Eio.Promise.await own_done in
+  check string "own app bot token used" "xoxb-luna-own" own_token;
+  check string "own app DM channel passed" "D888" own_channel;
+  check int "best-effort suggested prompts failure never triggers ingress on_failure"
+    0 !failures
+
 (* RFC a-slack-app-is-one-keepers-agent §3.3: the stop button of an agent
    session stops that thread's work and nothing else. Driven through
    [submit_event] with the event Slack sends, against real Owners whose
@@ -1828,6 +2184,585 @@ let test_a_feedback_click_is_counted () =
   check (float 0.) "sol's DM does not rate luna" luna
     (count ~keeper_name:"luna" Slack_feedback.Good)
 
+let test_slack_image_payload_roundtrip () =
+  let module Payload = Keeper_chat_operation_payload in
+  let valid_id = "att_" ^ String.make 64 'a' in
+  let route =
+    Keeper_continuation_channel.slack ~team_id:(Some "T123")
+      ~channel_id:"C123" ~thread_ts:(Some "1700000000.000100") ~user_id:"U123"
+    |> expect_value
+  in
+  let slack_source ~external_message_id =
+    Payload.source_to_json ~submitted_by:"slack-user" ~thread_id:"keeper:luna"
+      ~continuation_channel:route
+      ~surface:
+        (Surface_ref.Slack
+           { team_id = Some "T123"
+           ; channel_id = "C123"
+           ; channel_name = None
+           ; thread_ts = Some "1700000000.000100"
+           })
+      ~channel:"slack" ~channel_user_id:"U123" ~channel_user_name:"alice"
+      ~channel_workspace_id:"T123" ~conversation_id:None ~external_message_id
+      ~workspace_id:(Some "T123") ~extra_mentions:[] ~sender_keeper:None
+      ~user_row_origin:Keeper_chat_store.Needs_append
+    |> expect_value
+  in
+  let ref_ = Payload.Slack_image { attachment_id = valid_id } in
+  let encoded =
+    Payload.with_connector_attachments
+      ~source:(slack_source ~external_message_id:(Some "1700000000.000100"))
+      [ ref_ ]
+    |> expect_value
+  in
+  (match Payload.source_of_json encoded with
+   | Ok decoded ->
+     check bool "Slack_image round-trips cleanly" true
+       (decoded.connector_attachments = [ ref_ ])
+   | Error detail -> fail detail);
+  check bool "rejects Slack_image without external_message_id" true
+    (Result.is_error
+       (Payload.with_connector_attachments
+          ~source:(slack_source ~external_message_id:None) [ ref_ ]));
+  check bool "rejects non-canonical Slack_image id" true
+    (Result.is_error
+       (Payload.with_connector_attachments
+          ~source:(slack_source ~external_message_id:(Some "1700000000.000100"))
+          [ Payload.Slack_image { attachment_id = "F12345" } ]));
+  check bool "rejects duplicate Slack_image id" true
+    (Result.is_error
+       (Payload.with_connector_attachments
+          ~source:(slack_source ~external_message_id:(Some "1700000000.000100"))
+          [ ref_; ref_ ]));
+  check bool "rejects Discord_image on Slack source" true
+    (Result.is_error
+       (Payload.with_connector_attachments
+          ~source:(slack_source ~external_message_id:(Some "1700000000.000100"))
+          [ Payload.Discord_image { attachment_id = "100005" } ]))
+
+let test_inbound_slack_image_download_and_fallback () =
+  let tiny_png =
+    Base64.decode_exn
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jpTcAAAAASUVORK5CYII="
+  in
+  with_slack_owners @@ fun env sw base ->
+  with_env "SLACK_BOT_TOKEN" ("xoxb-" ^ "shared-test") @@ fun () ->
+  let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
+  let clock = Eio.Stdenv.clock env in
+  let mk_event ~ts ~url =
+    Gw.Message_create
+      { channel_id = "C123"
+      ; thread_ts = None
+      ; user_id = "U123"
+      ; user_name = Some "alice"
+      ; text = "look at this"
+      ; ts
+      ; parent_user_id = None
+      ; mentioned_user_ids = [ "U_BOT" ]
+      ; mentions_bot = true
+      ; bot_id = None
+      ; files =
+          [ { Gw.if_id = "F_IMG_1"
+            ; if_name = Some "shot.png"
+            ; if_mimetype = Some "image/png"
+            ; if_size = Some (String.length tiny_png)
+            ; if_permalink = Some "https://team.slack.com/files/F_IMG_1"
+            ; if_access = Some Gw.Visible
+            ; if_url_private = Some "https://files.slack.com/files-pri/T123-F_IMG_1/shot.png"
+            ; if_url_private_download = Some url
+            }
+          ]
+      ; conversation = Some Gw.Public_channel
+      ; team_id = Some "T123"
+      ; context_entities = []
+      }
+  in
+  let accept_dispatch observed (delivery : Gate_keeper_backend.connector_delivery)
+      ~channel ~channel_user_id:_ ~channel_user_name:_ ~channel_workspace_id:_
+      ~keeper_name ~idempotency_key ~metadata:_ ~content =
+    observed := Some (delivery.attachments, content);
+    queued_receipt ~channel ~keeper_name ~idempotency_key
+  in
+  (* 1. Valid PNG downloads with app token, persists in Attachment_store, and
+        attaches as Slack_image on connector_delivery. *)
+  let observed_ok = ref None in
+  let seen_token = ref None in
+  let ok_url = "https://files.slack.com/files-pri/T123-F_IMG_1/download/shot.png" in
+  let receipt_ok =
+    G.For_testing.submit_event ~app:G.Shared_gateway ~deliver:(fun () -> ())
+      ~team_id:"T123"
+      ~download_file:(fun ~token ~url ~max_bytes ->
+        seen_token := Some token;
+        check string "downloads url_private_download" ok_url url;
+        check bool "positive max_bytes budget" true (max_bytes > 0);
+        Ok { Slack_rest_client.bytes = tiny_png; content_type = Some "image/png" })
+      ingress
+      ~dispatch_for_delivery:(accept_dispatch observed_ok)
+      ~clock ~base_dir:base (mk_event ~ts:"1765400100.000100" ~url:ok_url)
+  in
+  check bool "inbound image event accepted" true (receipt_ok = Ok Gw.Durable_accepted);
+  check (option string) "used owning app bot token" (Some ("xoxb-" ^ "shared-test")) !seen_token;
+  (match !observed_ok with
+   | Some ([ Keeper_chat_operation_payload.Slack_image { attachment_id } ], content) ->
+     let store = Attachment_store.create ~base_path:base in
+     (match Attachment_store.get_bytes store ~id:attachment_id with
+      | Ok (Some stored_bytes) ->
+        check string "persisted raw PNG bytes" tiny_png stored_bytes
+      | Ok None | Error _ -> fail "persisted Slack image missing from Attachment_store");
+     check bool "text metadata preserved" true
+       (Astring.String.is_infix ~affix:"[file] shot.png" content)
+   | Some _ | None -> fail "expected exactly one Slack_image attachment");
+  (* 2. missing_scope failure falls back gracefully to text metadata without
+        dropping the message. *)
+  let observed_fallback = ref None in
+  let receipt_fallback =
+    G.For_testing.submit_event ~app:G.Shared_gateway ~deliver:(fun () -> ())
+      ~team_id:"T123"
+      ~download_file:(fun ~token:_ ~url:_ ~max_bytes:_ ->
+        Error (Slack_rest_client.Slack_api { error = "missing_scope" }))
+      ingress
+      ~dispatch_for_delivery:(accept_dispatch observed_fallback)
+      ~clock ~base_dir:base (mk_event ~ts:"1765400100.000200" ~url:ok_url)
+  in
+  check bool "download failure still accepts text message" true
+    (receipt_fallback = Ok Gw.Durable_accepted);
+  (match !observed_fallback with
+   | Some ([], content) ->
+     check bool "keeps caption text" true
+       (Astring.String.is_infix ~affix:"look at this" content);
+     check bool "keeps file metadata fallback" true
+       (Astring.String.is_infix ~affix:"[file] shot.png" content)
+   | Some _ | None -> fail "expected empty attachments with text metadata fallback");
+  (* 3. HTML login redirect response (non-image bytes) is rejected by magic-byte
+        sniffing and falls back to text metadata. *)
+  let observed_html = ref None in
+  let receipt_html =
+    G.For_testing.submit_event ~app:G.Shared_gateway ~deliver:(fun () -> ())
+      ~team_id:"T123"
+      ~download_file:(fun ~token:_ ~url:_ ~max_bytes:_ ->
+        Ok { Slack_rest_client.bytes = "<html>login</html>"; content_type = Some "text/html" })
+      ingress
+      ~dispatch_for_delivery:(accept_dispatch observed_html)
+      ~clock ~base_dir:base (mk_event ~ts:"1765400100.000300" ~url:ok_url)
+  in
+  check bool "HTML login page still accepts text message" true
+    (receipt_html = Ok Gw.Durable_accepted);
+  (match !observed_html with
+   | Some ([], content) ->
+     check bool "keeps file metadata fallback on HTML response" true
+       (Astring.String.is_infix ~affix:"[file] shot.png" content)
+   | Some _ | None -> fail "HTML payload must not persist as Slack_image")
+
+let drain_keeper_lane ingress ~keeper_name =
+  let done_p, done_r = Eio.Promise.create () in
+  (match
+     Connector_ingress_lane.submit ingress
+       ~lane:(Connector_ingress_lane.Keeper_lane keeper_name)
+       ~event_id:{ Connector_ingress_lane.source = "test_barrier"; opaque_id = "drain" }
+       (fun () -> Eio.Promise.resolve done_r ())
+   with
+   | Ok () -> Eio.Promise.await done_p
+   | Error error ->
+     fail (Connector_ingress_lane.submit_error_to_string error))
+
+let contains_substring haystack needle =
+  let hlen = String.length haystack and nlen = String.length needle in
+  let rec scan i =
+    if i + nlen > hlen then false
+    else if String.sub haystack i nlen = needle then true
+    else scan (i + 1)
+  in
+  scan 0
+
+let unused_approval_dispatch _ =
+  fun ~channel:_ ~channel_user_id:_ ~channel_user_name:_ ~channel_workspace_id:_
+      ~keeper_name:_ ~idempotency_key:_ ~metadata:_ ~content:_ ->
+    fail "tool approval clicks start no turn"
+
+let test_tool_approval_authorized_approve_and_deny () =
+  with_slack_owners @@ fun env sw base ->
+  let clock = Eio.Stdenv.clock env in
+  let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
+  let run_case decision expected_outcome expected_label approval_id =
+    let registry = Keeper_tool_approval_registry.create () in
+    let late = Keeper_late_approval.create () in
+    let edits = ref [] in
+    let ephemerals = ref [] in
+    let registered_p, registered_r = Eio.Promise.create () in
+    let outcome_p, outcome_r = Eio.Promise.create () in
+    Eio.Fiber.fork ~sw (fun () ->
+      let outcome =
+        Keeper_tool_approval_registry.await ~base_path:base registry ~clock
+          ~on_registered:(fun () -> Eio.Promise.resolve registered_r ())
+          ~keeper_name:"luna" ~tool_call_id:"tc-1" ~approval_id
+          ~tool_name:"keeper_shell" ~args:{|{"cmd":"ls"}|}
+          ~question:"Allow?" ~because:"policy" ~timeout_sec:5.0
+      in
+      Eio.Promise.resolve outcome_r outcome);
+    Eio.Promise.await registered_p;
+    Slack_tool_approval.register_prompt ~approval_id ~tool_call_id:"tc-1"
+      ~keeper_name:"luna" ~tool_call_name:"keeper_shell" ~channel_id:"C123"
+      ~thread_ts:"1765400000.000001" ~message_ts:"1765400020.000100"
+      ~requester_user_id:"U_REQ" ();
+    Fun.protect
+      ~finally:(fun () -> Slack_tool_approval.remove_prompt ~approval_id)
+      (fun () ->
+         let receipt =
+           G.For_testing.submit_event ~app:G.Shared_gateway
+             ~deliver:(fun () -> fail "tool approval delivers no reply")
+             ~approval_registry:registry ~approval_late_store:late
+             ~approval_trigger_policy:Gw.Mention_or_thread
+             ~edit_message:(fun ~channel_id ~ts ~text ~blocks ->
+               edits := (channel_id, ts, text, blocks) :: !edits;
+               Ok ())
+             ~post_ephemeral:(fun ~channel_id ~user_id ?thread_ts ~text () ->
+               ephemerals := (channel_id, user_id, thread_ts, text) :: !ephemerals;
+               Ok ())
+             ingress ~dispatch_for_delivery:unused_approval_dispatch ~clock
+             ~base_dir:base
+             (Gw.Tool_approval_action
+                { channel_id = "C123"
+                ; message_ts = "1765400020.000100"
+                ; thread_ts = Some "1765400000.000001"
+                ; user_id = "U_REQ"
+                ; keeper_name = "luna"
+                ; approval_id
+                ; decision
+                ; team_id = Some "T123"
+                })
+         in
+         expect_ingress receipt;
+         check bool "registry wait settled with expected decision" true
+           (Eio.Promise.await outcome_p = expected_outcome);
+         drain_keeper_lane ingress ~keeper_name:"luna";
+         check int "no ephemeral error on authorized settlement" 0
+           (List.length !ephemerals);
+         match !edits with
+         | [ (ch, ts, _text, blocks) ] ->
+           check string "updated channel" "C123" ch;
+           check string "updated message_ts" "1765400020.000100" ts;
+           let wire = Yojson.Safe.to_string (`List blocks) in
+           check bool "buttons removed on chat.update" false
+             (contains_substring wire "\"actions\"");
+           check bool "outcome label rendered" true
+             (contains_substring wire expected_label);
+           check bool "requester actor mention rendered" true
+             (contains_substring wire "<@U_REQ>")
+         | _ -> fail "expected exactly one chat.update after settlement")
+  in
+  run_case Slack_tool_approval.Approve
+    (Keeper_tool_approval_registry.Answered Keeper_tool_approval_registry.Approve)
+    "승인됨" "ap-auth-approve";
+  run_case Slack_tool_approval.Deny
+    (Keeper_tool_approval_registry.Answered Keeper_tool_approval_registry.Deny)
+    "거절됨" "ap-auth-deny"
+
+let test_tool_approval_bystander_refused_and_requester_still_settles () =
+  with_slack_owners @@ fun env sw base ->
+  let clock = Eio.Stdenv.clock env in
+  let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
+  let registry = Keeper_tool_approval_registry.create () in
+  let late = Keeper_late_approval.create () in
+  let approval_id = "ap-bystander-guard" in
+  let edits = ref [] in
+  let ephemerals = ref [] in
+  let registered_p, registered_r = Eio.Promise.create () in
+  let outcome_p, outcome_r = Eio.Promise.create () in
+  Eio.Fiber.fork ~sw (fun () ->
+    let outcome =
+      Keeper_tool_approval_registry.await ~base_path:base registry ~clock
+        ~on_registered:(fun () -> Eio.Promise.resolve registered_r ())
+        ~keeper_name:"luna" ~tool_call_id:"tc-priv" ~approval_id
+        ~tool_name:"keeper_shell" ~args:{|{"cmd":"rm -rf /tmp/x"}|}
+        ~question:"Allow?" ~because:"policy" ~timeout_sec:5.0
+    in
+    Eio.Promise.resolve outcome_r outcome);
+  Eio.Promise.await registered_p;
+  Slack_tool_approval.register_prompt ~approval_id ~tool_call_id:"tc-priv"
+    ~keeper_name:"luna" ~tool_call_name:"keeper_shell" ~channel_id:"C123"
+    ~thread_ts:"1765400000.000010" ~message_ts:"1765400020.000200"
+    ~requester_user_id:"U_REQ" ();
+  Fun.protect
+    ~finally:(fun () -> Slack_tool_approval.remove_prompt ~approval_id)
+    (fun () ->
+       let click ~user_id decision =
+         G.For_testing.submit_event ~app:G.Shared_gateway
+           ~deliver:(fun () -> fail "tool approval delivers no reply")
+           ~approval_registry:registry ~approval_late_store:late
+           ~approval_trigger_policy:Gw.Mention_or_thread
+           ~edit_message:(fun ~channel_id ~ts ~text ~blocks ->
+             edits := (channel_id, ts, text, blocks) :: !edits;
+             Ok ())
+           ~post_ephemeral:(fun ~channel_id ~user_id ?thread_ts ~text () ->
+             ephemerals := (channel_id, user_id, thread_ts, text) :: !ephemerals;
+             Ok ())
+           ingress ~dispatch_for_delivery:unused_approval_dispatch ~clock
+           ~base_dir:base
+           (Gw.Tool_approval_action
+              { channel_id = "C123"
+              ; message_ts = "1765400020.000200"
+              ; thread_ts = Some "1765400000.000010"
+              ; user_id
+              ; keeper_name = "luna"
+              ; approval_id
+              ; decision
+              ; team_id = Some "T123"
+              })
+       in
+       (* Bystander in the same shared channel clicks Approve: MUST NOT settle. *)
+       (match click ~user_id:"U_BYSTANDER" Slack_tool_approval.Approve with
+        | Ok (Gw.Intentionally_ignored Gw.Observational_event) -> ()
+        | Ok _ | Error _ -> fail "bystander click must be ignored");
+       drain_keeper_lane ingress ~keeper_name:"luna";
+       check int "wait remains pending after bystander click" 1
+         (List.length (Keeper_tool_approval_registry.pending ~base_path:base registry));
+       check int "shared prompt message not mutated on bystander refusal" 0
+         (List.length !edits);
+       (match !ephemerals with
+        | [ ("C123", "U_BYSTANDER", Some "1765400000.000010", _text) ] -> ()
+        | _ -> fail "expected ephemeral refusal targeted to bystander in thread");
+       (* Real requester can still click Approve and settle the pending wait. *)
+       expect_ingress (click ~user_id:"U_REQ" Slack_tool_approval.Approve);
+       check bool "real requester settles the wait" true
+         (Eio.Promise.await outcome_p
+          = Keeper_tool_approval_registry.Answered
+              Keeper_tool_approval_registry.Approve);
+       drain_keeper_lane ingress ~keeper_name:"luna";
+       check int "chat.update ran once for real requester" 1 (List.length !edits))
+
+let test_tool_approval_user_only_and_fail_closed_unattributed () =
+  with_slack_owners @@ fun env sw base ->
+  let clock = Eio.Stdenv.clock env in
+  let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
+  let registry = Keeper_tool_approval_registry.create () in
+  let late = Keeper_late_approval.create () in
+  let approval_id = "ap-unattributed" in
+  let edits = ref [] in
+  let ephemerals = ref [] in
+  let registered_p, registered_r = Eio.Promise.create () in
+  let outcome_p, outcome_r = Eio.Promise.create () in
+  Eio.Fiber.fork ~sw (fun () ->
+    let outcome =
+      Keeper_tool_approval_registry.await ~base_path:base registry ~clock
+        ~on_registered:(fun () -> Eio.Promise.resolve registered_r ())
+        ~keeper_name:"luna" ~tool_call_id:"tc-u" ~approval_id
+        ~tool_name:"keeper_shell" ~args:"{}" ~question:"Allow?" ~because:"policy"
+        ~timeout_sec:5.0
+    in
+    Eio.Promise.resolve outcome_r outcome);
+  Eio.Promise.await registered_p;
+  (* Prompt has no requester_user_id: fail-closed under Mention_or_thread,
+     authorized ONLY for U_OP under User_only "U_OP". *)
+  Slack_tool_approval.register_prompt ~approval_id ~tool_call_id:"tc-u"
+    ~keeper_name:"luna" ~tool_call_name:"keeper_shell" ~channel_id:"C123"
+    ~message_ts:"1765400020.000300" ();
+  Fun.protect
+    ~finally:(fun () -> Slack_tool_approval.remove_prompt ~approval_id)
+    (fun () ->
+       let click ~policy ~user_id =
+         G.For_testing.submit_event ~app:G.Shared_gateway
+           ~deliver:(fun () -> fail "no reply")
+           ~approval_registry:registry ~approval_late_store:late
+           ~approval_trigger_policy:policy
+           ~edit_message:(fun ~channel_id ~ts ~text ~blocks ->
+             edits := (channel_id, ts, text, blocks) :: !edits;
+             Ok ())
+           ~post_ephemeral:(fun ~channel_id ~user_id ?thread_ts ~text () ->
+             ephemerals := (channel_id, user_id, thread_ts, text) :: !ephemerals;
+             Ok ())
+           ingress ~dispatch_for_delivery:unused_approval_dispatch ~clock
+           ~base_dir:base
+           (Gw.Tool_approval_action
+              { channel_id = "C123"
+              ; message_ts = "1765400020.000300"
+              ; thread_ts = None
+              ; user_id
+              ; keeper_name = "luna"
+              ; approval_id
+              ; decision = Slack_tool_approval.Approve
+              ; team_id = Some "T123"
+              })
+       in
+       (match click ~policy:Gw.Mention_or_thread ~user_id:"U_ANY" with
+        | Ok (Gw.Intentionally_ignored Gw.Observational_event) -> ()
+        | Ok _ | Error _ -> fail "unattributed prompt must fail closed");
+       (match click ~policy:(Gw.User_only "U_OP") ~user_id:"U_OTHER" with
+        | Ok (Gw.Intentionally_ignored Gw.Observational_event) -> ()
+        | Ok _ | Error _ -> fail "non-operator must fail under User_only");
+       drain_keeper_lane ingress ~keeper_name:"luna";
+       check int "still pending after both unauthorized attempts" 1
+         (List.length (Keeper_tool_approval_registry.pending ~base_path:base registry));
+       check int "no chat.update while unauthorized" 0 (List.length !edits);
+       check int "ephemeral refusal sent for both unauthorized clicks" 2
+         (List.length !ephemerals);
+       expect_ingress (click ~policy:(Gw.User_only "U_OP") ~user_id:"U_OP");
+       check bool "configured User_only operator settles the wait" true
+         (Eio.Promise.await outcome_p
+          = Keeper_tool_approval_registry.Answered
+              Keeper_tool_approval_registry.Approve);
+       drain_keeper_lane ingress ~keeper_name:"luna";
+       check int "chat.update ran once for operator" 1 (List.length !edits))
+
+let test_tool_approval_app_channel_keeper_and_spoof_guards () =
+  with_slack_owners @@ fun env sw base ->
+  let clock = Eio.Stdenv.clock env in
+  let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
+  let registry = Keeper_tool_approval_registry.create () in
+  let late = Keeper_late_approval.create () in
+  let approval_id = "ap-spoof-guard" in
+  let edits = ref [] in
+  let ephemerals = ref [] in
+  let registered_p, registered_r = Eio.Promise.create () in
+  let outcome_p, outcome_r = Eio.Promise.create () in
+  Eio.Fiber.fork ~sw (fun () ->
+    let outcome =
+      Keeper_tool_approval_registry.await ~base_path:base registry ~clock
+        ~on_registered:(fun () -> Eio.Promise.resolve registered_r ())
+        ~keeper_name:"sol" ~tool_call_id:"tc-sol" ~approval_id
+        ~tool_name:"keeper_shell" ~args:"{}" ~question:"Allow?" ~because:"policy"
+        ~timeout_sec:5.0
+    in
+    Eio.Promise.resolve outcome_r outcome);
+  Eio.Promise.await registered_p;
+  Slack_tool_approval.register_prompt ~approval_id ~tool_call_id:"tc-sol"
+    ~keeper_name:"sol" ~tool_call_name:"keeper_shell" ~channel_id:"D777"
+    ~message_ts:"1765400020.000400" ~requester_user_id:"U_REQ" ();
+  Fun.protect
+    ~finally:(fun () ->
+      Slack_tool_approval.remove_prompt ~approval_id;
+      Slack_apps.set_keeper_apps ~folder_problems:[] [])
+    (fun () ->
+       let send ?(app = G.Shared_gateway) ~channel_id ~message_ts ~keeper_name
+           ~approval_id ~user_id () =
+         G.For_testing.submit_event ~app ~deliver:(fun () -> fail "no reply")
+           ~approval_registry:registry ~approval_late_store:late
+           ~approval_trigger_policy:Gw.Mention_or_thread
+           ~edit_message:(fun ~channel_id ~ts ~text ~blocks ->
+             edits := (channel_id, ts, text, blocks) :: !edits;
+             Ok ())
+           ~post_ephemeral:(fun ~channel_id ~user_id ?thread_ts ~text () ->
+             ephemerals := (channel_id, user_id, thread_ts, text) :: !ephemerals;
+             Ok ())
+           ingress ~dispatch_for_delivery:unused_approval_dispatch ~clock
+           ~base_dir:base
+           (Gw.Tool_approval_action
+              { channel_id
+              ; message_ts
+              ; thread_ts = None
+              ; user_id
+              ; keeper_name
+              ; approval_id
+              ; decision = Slack_tool_approval.Approve
+              ; team_id = Some "T123"
+              })
+       in
+       (* Wrong channel bound to luna naming sol -> rejected. *)
+       (match
+          send ~channel_id:"C123" ~message_ts:"1765400020.000400"
+            ~keeper_name:"sol" ~approval_id ~user_id:"U_REQ" ()
+        with
+        | Ok (Gw.Intentionally_ignored Gw.Observational_event) -> ()
+        | Ok _ | Error _ -> fail "cross-keeper click on another channel must be ignored");
+       (* Forged message_ts in the right channel -> rejected. *)
+       (match
+          send ~channel_id:"D777" ~message_ts:"1765400099.999999"
+            ~keeper_name:"sol" ~approval_id ~user_id:"U_REQ" ()
+        with
+        | Ok (Gw.Intentionally_ignored Gw.Observational_event) -> ()
+        | Ok _ | Error _ -> fail "forged message_ts must be ignored");
+       (* Unknown approval_id -> ephemeral notice, never calls edit_message. *)
+       (match
+          send ~channel_id:"D777" ~message_ts:"1765400020.000400"
+            ~keeper_name:"sol" ~approval_id:"ap-unknown" ~user_id:"U_REQ" ()
+        with
+        | Ok (Gw.Intentionally_ignored Gw.Observational_event) -> ()
+        | Ok _ | Error _ -> fail "unknown approval_id must be ignored");
+       drain_keeper_lane ingress ~keeper_name:"sol";
+       check int "no chat.update for spoofed or unknown clicks" 0
+         (List.length !edits);
+       check int "ephemeral sent for unknown/expired approval_id" 1
+         (List.length !ephemerals);
+       (* When sol has its own Slack app, Shared_gateway drops the click, and
+          only sol's Keeper_gateway settles it (while rejecting clicks for luna). *)
+       Slack_apps.set_keeper_apps ~folder_problems:[]
+         [ ("sol", Slack_apps.Starting { bot_token = "xoxb-sol" }) ];
+       (match
+          send ~app:G.Shared_gateway ~channel_id:"D777"
+            ~message_ts:"1765400020.000400" ~keeper_name:"sol" ~approval_id
+            ~user_id:"U_REQ" ()
+        with
+        | Ok (Gw.Intentionally_ignored Gw.Keeper_has_own_app) -> ()
+        | Ok _ | Error _ -> fail "shared app must not settle an Own_app keeper");
+       let sol_app =
+         G.Keeper_gateway
+           { keeper_name = "sol"; team_id = "T123"; bot_token = "xoxb-sol" }
+       in
+       (match
+          send ~app:sol_app ~channel_id:"D777"
+            ~message_ts:"1765400020.000400" ~keeper_name:"luna" ~approval_id
+            ~user_id:"U_REQ" ()
+        with
+        | Ok (Gw.Intentionally_ignored Gw.Observational_event) -> ()
+        | Ok _ | Error _ -> fail "dedicated app must reject another keeper name");
+       expect_ingress
+         (send ~app:sol_app ~channel_id:"D777" ~message_ts:"1765400020.000400"
+            ~keeper_name:"sol" ~approval_id ~user_id:"U_REQ" ());
+       check bool "dedicated app settles its own keeper's wait" true
+         (Eio.Promise.await outcome_p
+          = Keeper_tool_approval_registry.Answered
+              Keeper_tool_approval_registry.Approve);
+       drain_keeper_lane ingress ~keeper_name:"sol";
+       check int "chat.update ran once via dedicated app" 1 (List.length !edits))
+
+let test_tool_approval_late_answer_remembered () =
+  with_slack_owners @@ fun env sw base ->
+  let clock = Eio.Stdenv.clock env in
+  let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
+  let registry = Keeper_tool_approval_registry.create () in
+  let late = Keeper_late_approval.create () in
+  let approval_id = "ap-late-1" in
+  let args_json = `Assoc [ "cmd", `String "status" ] in
+  Keeper_late_approval.note_timed_out late ~now:(Eio.Time.now clock)
+    ~base_path:base ~keeper_name:"luna" ~tool_call_id:"tc-late" ~approval_id
+    ~tool_name:"keeper_shell" ~args:args_json ();
+  Slack_tool_approval.register_prompt ~approval_id ~tool_call_id:"tc-late"
+    ~keeper_name:"luna" ~tool_call_name:"keeper_shell" ~channel_id:"C123"
+    ~message_ts:"1765400020.000500" ~requester_user_id:"U_REQ" ();
+  let edits = ref [] in
+  Fun.protect
+    ~finally:(fun () -> Slack_tool_approval.remove_prompt ~approval_id)
+    (fun () ->
+       expect_ingress
+         (G.For_testing.submit_event ~app:G.Shared_gateway
+            ~deliver:(fun () -> fail "no reply")
+            ~approval_registry:registry ~approval_late_store:late
+            ~approval_trigger_policy:Gw.Mention_or_thread
+            ~edit_message:(fun ~channel_id ~ts ~text ~blocks ->
+              edits := (channel_id, ts, text, blocks) :: !edits;
+              Ok ())
+            ~post_ephemeral:(fun ~channel_id:_ ~user_id:_ ?thread_ts:_ ~text:_ () ->
+              Ok ())
+            ingress ~dispatch_for_delivery:unused_approval_dispatch ~clock
+            ~base_dir:base
+            (Gw.Tool_approval_action
+               { channel_id = "C123"
+               ; message_ts = "1765400020.000500"
+               ; thread_ts = None
+               ; user_id = "U_REQ"
+               ; keeper_name = "luna"
+               ; approval_id
+               ; decision = Slack_tool_approval.Approve
+               ; team_id = Some "T123"
+               }));
+       drain_keeper_lane ingress ~keeper_name:"luna";
+       check int "chat.update replaced buttons on late approval" 1
+         (List.length !edits);
+       check bool "late approval remembered for identical retry" true
+         (Keeper_late_approval.take late ~now:(Eio.Time.now clock)
+            ~base_path:base ~keeper_name:"luna" ~tool_name:"keeper_shell"
+            ~args:args_json ()
+          = Some Keeper_tool_approval_registry.Approve))
+
 let () =
   run "server_slack_trigger_policy"
     [ ( "resolved_trigger_policy (env > TOML > default)"
@@ -1917,9 +2852,31 @@ let () =
             test_a_recovered_direct_message_stays_a_direct_message
         ; test_case "a DM row's turn posts back into its DM" `Quick
             test_a_dm_rows_turn_posts_back_into_its_dm
+        ; test_case "an Own_app Keeper posts by id and refuses names" `Quick
+            test_own_app_keeper_posts_by_id_and_refuses_names
+        ; test_case "viewing context metadata and observational agent_view events" `Quick
+            test_viewing_context_metadata_and_observational_agent_events
+        ; test_case "viewing context cache populated by app_context_changed/app_home_opened and consulted on inbound" `Quick
+            test_viewing_context_cache_populated_and_consulted_on_inbound
+        ; test_case "app_home_opened sets Keeper-tailored suggested prompts best-effort" `Quick
+            test_app_home_opened_sets_suggested_prompts_best_effort
         ; test_case "a feedback click is counted" `Quick test_a_feedback_click_is_counted
+        ; test_case "authorized Slack click settles Approve and Deny" `Quick
+            test_tool_approval_authorized_approve_and_deny
+        ; test_case "unauthorized bystander in shared channel cannot settle" `Quick
+            test_tool_approval_bystander_refused_and_requester_still_settles
+        ; test_case "User_only operator and fail-closed unattributed approval" `Quick
+            test_tool_approval_user_only_and_fail_closed_unattributed
+        ; test_case "app, channel, keeper, and message_ts spoof guards" `Quick
+            test_tool_approval_app_channel_keeper_and_spoof_guards
+        ; test_case "late Slack click after timeout remembers once for retry" `Quick
+            test_tool_approval_late_answer_remembered
         ; test_case "the stop button stops only its thread's work" `Quick
             test_the_stop_button_stops_only_its_threads_work
+        ; test_case "Slack_image operation payload roundtrip and validation" `Quick
+            test_slack_image_payload_roundtrip
+        ; test_case "inbound Slack image download, persistence, and text fallback" `Quick
+            test_inbound_slack_image_download_and_fallback
         ] )
     ; ( "params_plane"
       , [ test_case "start without transport publishes configuration and keeps overrides" `Quick

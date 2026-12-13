@@ -22,6 +22,7 @@
  (libraries
   cmarkit
   uucp
+  masc.memory_balance_laws
   masc.shared_types
   masc.lockfree_atomic
   masc.draft_block

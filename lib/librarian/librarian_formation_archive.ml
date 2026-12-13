@@ -39,7 +39,7 @@ let encode segment =
     (`List [ `String "librarian.formation.v1"; previous; `List (List.map Row.to_json segment.rows) ])
 ;;
 
-let decode bytes =
+let decode ?max_rows bytes =
   let previous = function
     | `Null -> Ok None
     | `String sha -> Result.map Option.some (Digest.digest_of_hex sha)
@@ -54,6 +54,11 @@ let decode bytes =
   in
   match Yojson.Safe.from_string bytes with
   | `List [ `String "librarian.formation.v1"; link; `List (_ :: _ as rows) ] ->
+    let* () =
+      match max_rows with
+      | Some n when List.compare_length_with rows n > 0 -> Error "formation row limit"
+      | Some _ | None -> Ok ()
+    in
     let* previous = previous link in
     let* rows = parse_rows [] rows in
     Ok { previous; rows }
@@ -129,26 +134,60 @@ let capture ~log_path ~expected_rows_end ~expected_tail =
          Ok (Some sha))
 ;;
 
-let read ~log_path head =
+let read_chain ~log_path ~bounds head =
   let ownership_root = Filename.dirname log_path in
-  let rec follow seen rows sha =
+  let load remaining path =
+    match remaining with
+    | None ->
+      Fs_compat.load_owned_regular_file ~ownership_root path
+      |> Result.map_error Fs_compat.owned_regular_file_read_error_to_string
+    | Some (bytes, _, _) when bytes <= 0 -> Error "formation byte limit"
+    | Some (bytes, _, _) ->
+      match Fs_compat.load_owned_regular_file_prefix ~ownership_root ~max_bytes:bytes path with
+      | Error e -> Error (Fs_compat.owned_regular_file_read_error_to_string e)
+      | Ok None -> Ok None
+      | Ok (Some file) when file.truncated -> Error "formation byte limit"
+      | Ok (Some file) -> Ok (Some file.content)
+  in
+  let rec follow seen remaining rows sha =
     let key = (sha : Digest.digest :> string) in
     if Set_util.StringSet.mem key seen then Error "cyclic formation segments"
     else
-      let* bytes =
-        Fs_compat.load_owned_regular_file ~ownership_root (segment_path ~log_path sha)
-        |> Result.map_error Fs_compat.owned_regular_file_read_error_to_string
-      in
+      let* bytes = load remaining (segment_path ~log_path sha) in
       match bytes with
       | None -> Error "missing formation segment"
       | Some bytes when not (String.equal (Digest.digest_of_bytes bytes :> string) key) ->
         Error "formation segment digest mismatch"
       | Some bytes ->
-        let* segment = decode bytes in
+        let max_rows = Option.map (fun (_, lines, _) -> lines) remaining in
+        let* segment = decode ?max_rows bytes in
         let rows = List.append segment.rows rows in
-        match segment.previous with
-        | None -> Ok rows
-        | Some previous -> follow (Set_util.StringSet.add key seen) rows previous
+        let continue budget previous =
+          follow (Set_util.StringSet.add key seen) budget rows previous
+        in
+        match remaining with
+        | None ->
+          (match segment.previous with None -> Ok rows | Some previous -> continue None previous)
+        | Some (left, lines, target) ->
+          let lines = lines - List.length segment.rows in
+          let matches = function
+            | Row.Started _ -> target = 0
+            | Row.Committed c -> c.seq = target
+          in
+          if List.exists matches segment.rows then Ok rows
+          else
+            match segment.previous with
+            | None -> Error "missing formation predecessor"
+            | Some _ when lines = 0 -> Error "formation row limit"
+            | Some previous ->
+              continue (Some (left - String.length bytes, lines, target)) previous
   in
-  follow Set_util.StringSet.empty [] head
+  follow Set_util.StringSet.empty bounds [] head
+;;
+
+let read ~log_path head = read_chain ~log_path ~bounds:None head
+
+let read_suffix ~log_path ~max_bytes ~max_rows ~predecessor head =
+  if predecessor < 0 || max_rows <= 0 then Error "invalid formation bounds"
+  else read_chain ~log_path ~bounds:(Some (max_bytes, max_rows, predecessor)) head
 ;;

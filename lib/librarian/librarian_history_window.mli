@@ -28,6 +28,16 @@ type t =
     derived from the sequenced rows. *)
 val read : range:range -> max_bytes:int -> string -> (t, Private_jsonl_scan.error) result
 
+val read_with_formation
+  :  range:range
+  -> max_bytes:int
+  -> string
+  -> (t * Librarian_formation_row.t list option, Private_jsonl_scan.error) result
+(** As [read], with ordinary replay evidence from the same live bytes and
+    any predecessor segments selected by its checkpoint. The optional rows
+    run from the retention boundary to the observed head.
+    Each source is bounded. Failure to prove a balance leaves the diff intact. *)
+
 val undecodable_rows : t -> int
 (** The unreadable rows plus one for each conflicting sequence, saturated
     at the largest representable count. *)

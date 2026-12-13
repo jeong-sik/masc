@@ -126,9 +126,12 @@ let iter tail f =
       loop (index + 1) (stop + 1) in
   loop 0 tail.start
 
-let live_row at raw = match Librarian_log_store.decode raw with
-  | Ok (Librarian_log.Started _) -> None
-  | Ok (Committed c) -> Some (Archive.Detail (Change.of_commit ~line_at:at c))
+let live_row ~observe at raw = match Librarian_log_store.decode raw with
+  | Ok line ->
+    observe line;
+    (match line with
+     | Started _ -> None
+     | Committed c -> Some (Archive.Detail (Change.of_commit ~line_at:at c)))
   | Error _ -> Some Archive.Invalid
 
 let cold_row ~end_offset raw =
@@ -147,16 +150,16 @@ let cold_row ~end_offset raw =
 type observed_change =
   { fingerprint : string; change : Change.t; in_live : bool; in_archive : bool }
 
-let read ~range ~max_bytes path =
+let read_tails ~observe ~range ~max_bytes path =
   let open Result.Syntax in
   Archive.with_path_lock ~log_path:path @@ fun () ->
   let* live = read_tail path ~max_bytes ~max_rows:Archive.max_detailed_rows in
   (* One extra line allows for the archive's retention footer. *)
   let* cold = read_tail (Librarian_log_store.archive_path_of_log_path path)
       ~max_bytes ~max_rows:(Archive.max_detailed_rows + 1) in
-  let each f =
+  let each observe f =
     iter cold (fun index at raw -> f `Cold index at raw (cold_row ~end_offset:cold.end_offset raw));
-    iter live (fun index at raw -> Option.iter (f `Live index at raw) (live_row at raw)) in
+    iter live (fun index at raw -> Option.iter (f `Live index at raw) (live_row ~observe at raw)) in
   (* Materialize out-of-range bodies only for direct successors named in this
      request. Both passes operate on the same two bounded byte snapshots. *)
   let needed = ref Ids.empty and coverage = ref None and folded = ref None in
@@ -165,7 +168,7 @@ let read ~range ~max_bytes path =
     | Librarian_effects.Revised_into target | Superseded_by target | Merged_into target ->
       needed := Ids.add target !needed
     | Dropped _ | Retracted _ | Support_lost _ | Molted _ -> () in
-  each (fun origin index _ _ row ->
+  each ignore (fun origin index _ _ row ->
     (match origin with `Cold -> last_cold_index := index | `Live -> ());
     match row with
     | Archive.Left e when includes range ~at:e.at ~revision:None -> need e.removal
@@ -187,7 +190,7 @@ let read ~range ~max_bytes path =
     | Some _ | None -> Hashtbl.replace observed_damage damage.encoded { damage; exact_identity } in
   let after_fold seq = Option.fold ~none:true
       ~some:(fun (f : Archive.folded) -> seq > f.through_seq) !folded in
-  each (fun origin index at raw row ->
+  each observe (fun origin index at raw row ->
     let head = match origin with `Live -> live_head | `Cold -> cold_head in
     match row with
     | Archive.Folded _ | Coverage _ | Id_counts _ -> ()
@@ -293,3 +296,49 @@ let read ~range ~max_bytes path =
        unreadable = add_counts unreadable (if cold.fragment then 1 else 0);
        unsequenced_count; live_cut = live.cut; archive_cut; details_limited; sequence_suffix;
        input_limited = details_limited || relevant_legacy_cut || overlap_uncertain }
+
+let read ~range ~max_bytes path = read_tails ~observe:ignore ~range ~max_bytes path
+
+let read_with_formation ~range ~max_bytes path =
+  let module Formation = Librarian_formation_archive in
+  let module Row = Librarian_formation_row in
+  let live = ref [] and prior = ref None in
+  let observe line =
+    if List.is_empty !live then prior := Formation.previous_segment line;
+    live := Row.of_log line :: !live
+  in
+  let open Result.Syntax in
+  let* history = read_tails ~observe ~range ~max_bytes path in
+  let first (c : Change.t) = includes range ~at:c.at ~revision:(Some c.revision) in
+  let suffix () =
+    (* Earlier dates influence the cut too. Cross-check every retained
+       coordinate with the checkpoint-selected formation chain. *)
+    let predecessor = Option.fold ~none:0
+        ~some:(fun (f : Archive.folded) -> f.through_seq) history.folded in
+    let rec from = function
+      | [] -> None
+      | (Row.Started _ :: _) as rows when predecessor = 0 -> Some rows
+      | (Row.Committed p :: _) as rows when p.seq = predecessor -> Some rows
+      | (Row.Started _ | Row.Committed _) :: _ when predecessor = 0 -> None
+      | (Row.Started _ | Row.Committed _) :: rest -> from rest
+    in
+    let live = List.rev !live in
+    match from live with
+    | Some _ as found -> found
+    | None ->
+      (* The content-addressed chain is selected by the captured checkpoint.
+         Read it after releasing the path lock, without re-opening the log. *)
+      Option.bind !prior (fun sha ->
+        Formation.read_suffix ~log_path:path ~max_bytes ~max_rows:(Archive.max_detailed_rows + 1)
+          ~predecessor sha
+        |> Result.to_option
+        |> Option.fold ~none:None ~some:(fun previous -> from (previous @ live)))
+  in
+  let formation =
+    if history.input_limited || history.unreadable <> 0 || history.conflicting <> 0
+       || history.unsequenced_count <> 0 || not (List.exists first history.changes)
+    then None
+    else suffix ()
+  in
+  Ok (history, formation)
+;;

@@ -32,3 +32,40 @@ supplies a complete window and a count for that window's end. Checking
 the origin of that count, source coverage, sorting timestamps and
 rendering the result are separate from the arithmetic proof. A locally
 consistent series alone cannot certify those inputs.
+
+## Selecting the count at the end of a past window
+
+The server supplies a snapshot head and two lists in reverse journal
+order. The first list spans the changes after the requested range, the
+second the changes in it. Sequence numbers advance once per commit.
+Several commits may leave the same snapshot revision in place.
+
+`Window.end_total` runs the same bounded inverse step on both lists.
+`Window.cut_iff` characterizes success in terms of two adjacent chains,
+a matching anchor and complete coverage. `Window.contiguous` and
+`Window.no_gap` check every sequence position across their join.
+`Window.projected` gives the same history relation that the TUI uses.
+`Window.exact_endpoint` relates the reported total to both the opening
+balance and the later snapshot count.
+
+The proof takes the source checks as inputs. For Keeper reads,
+`Server_memory_balance.keeper` compares the ordinary snapshot's exact
+bytes and revision with the terminal journal row. It compares all
+retained coordinates with the live log and the ordinary formation
+segments named by the live checkpoint. A folded prefix must be entirely
+before the request. Each preceding recorded change must also have
+occurred before it. From the first selected change onward the reader
+checks predecessor digests, revision steps, timestamps and the ordinary
+IDs added or removed. A snapshot adoption in that suffix breaks the
+calculation. A personal-only write can change the digest while leaving
+the ordinary count unchanged.
+
+The response exposes a nullable `range.end_total`. Lost detail, missing
+proof, output truncation or no selected changes leaves it null. The
+timeline and the separately named current count still describe what
+was observed. Formation reads use an additional bounded byte budget
+equal to the existing history byte limit and a row budget equal to the
+retained detail limit plus one predecessor. A deployment can therefore
+have a readable timeline without enough evidence for a total. Trust
+still rests on the local writer, the retention summary and content
+digests. A coordinated rewrite of every store is outside this model.

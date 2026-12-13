@@ -906,18 +906,23 @@ export function SlackConnectorSection({
         '/api/v1/gate/connector/slack/shared-credentials',
         { app_token: trimmedApp, bot_token: trimmedBot },
       )
-      if (!mountedRef.current || !isEpochCurrent(startEpoch) || sharedCredFlightRef.current !== flightId) return
+      if (!isEpochCurrent(startEpoch)) return
+      const active = mountedRef.current && sharedCredFlightRef.current === flightId
       if (!res.ok) {
+        if (!active) return
         setSharedCredFeedback({ kind: 'err', text: `공용 봇 토큰 저장 실패: ${res.error.message}` })
         return
       }
       if (res.value && typeof res.value === 'object' && res.value.ok === false) {
+        if (!active) return
         const detail = typeof res.value.error === 'string' && res.value.error.trim()
           ? res.value.error.trim()
           : '서버가 요청을 완료하지 못했습니다.'
         setSharedCredFeedback({ kind: 'err', text: `공용 봇 토큰 저장 실패: ${detail}` })
         return
       }
+      onMutated()
+      if (!active) return
       setSharedAppToken('')
       setSharedBotToken('')
       setShowSharedCredForm(false)
@@ -927,7 +932,6 @@ export function SlackConnectorSection({
         text: '공용 Slack 봇 토큰을 보호 파일(0600)에 저장하고 즉시 적용했습니다.',
       })
       pushShellToast('공용 Slack 봇 토큰을 저장하고 바로 연결을 갱신했습니다.', 'success')
-      onMutated()
     } finally {
       if (mountedRef.current && isEpochCurrent(startEpoch) && sharedCredFlightRef.current === flightId) {
         sharedCredBusyRef.current = false
@@ -949,25 +953,31 @@ export function SlackConnectorSection({
         '/api/v1/gate/connector/slack/shared-credentials',
         {},
       )
-      if (!mountedRef.current || !isEpochCurrent(startEpoch) || sharedCredFlightRef.current !== flightId) return
-      setConfirmDeleteSharedCred(false)
+      if (!isEpochCurrent(startEpoch)) return
+      const active = mountedRef.current && sharedCredFlightRef.current === flightId
       if (!res.ok) {
+        if (!active) return
+        setConfirmDeleteSharedCred(false)
         setSharedCredFeedback({ kind: 'err', text: `저장된 공용 토큰 삭제 실패: ${res.error.message}` })
         return
       }
       if (res.value && typeof res.value === 'object' && res.value.ok === false) {
+        if (!active) return
+        setConfirmDeleteSharedCred(false)
         const detail = typeof res.value.error === 'string' && res.value.error.trim()
           ? res.value.error.trim()
           : '서버가 요청을 완료하지 못했습니다.'
         setSharedCredFeedback({ kind: 'err', text: `저장된 공용 토큰 삭제 실패: ${detail}` })
         return
       }
+      onMutated()
+      if (!active) return
+      setConfirmDeleteSharedCred(false)
       setSharedAppToken('')
       setSharedBotToken('')
       setShowSharedCredForm(false)
       setSharedCredFeedback({ kind: 'ok', text: '저장된 공용 Slack 봇 토큰 파일을 삭제했습니다.' })
       pushShellToast('저장된 공용 Slack 봇 토큰을 삭제했습니다.', 'success')
-      onMutated()
     } finally {
       if (mountedRef.current && isEpochCurrent(startEpoch) && sharedCredFlightRef.current === flightId) {
         sharedCredBusyRef.current = false

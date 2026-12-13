@@ -611,15 +611,13 @@ export function SimpleConnectorSection({
         `/api/v1/gate/connector/${encodeURIComponent(startConnectorId)}/enabled`,
         { enabled: nextEnabled },
       )
-      if (
-        !mountedRef.current
-        || !isEpochCurrent(startEpoch)
-        || activeConnectorRef.current !== startConnectorId
-        || toggleFlightRef.current !== flightId
-      ) {
-        return
-      }
+      if (!isEpochCurrent(startEpoch)) return
+      const active =
+        mountedRef.current
+        && activeConnectorRef.current === startConnectorId
+        && toggleFlightRef.current === flightId
       if (!res.ok) {
+        if (!active) return
         setToggleError(
           nextEnabled
             ? `${startDisplayName} 켜기 실패: ${res.error.message}`
@@ -628,6 +626,7 @@ export function SimpleConnectorSection({
         return
       }
       if (res.value && typeof res.value === 'object' && res.value.ok === false) {
+        if (!active) return
         const detail = typeof res.value.error === 'string' && res.value.error.trim()
           ? res.value.error.trim()
           : '서버가 요청을 완료하지 못했습니다.'
@@ -638,6 +637,9 @@ export function SimpleConnectorSection({
         )
         return
       }
+      // A successful mutation may outlive its tab; the parent still owns the shared list.
+      onMutated()
+      if (!active) return
       setConfirmDisable(false)
       setToggleError(null)
       pushShellToast(
@@ -646,7 +648,6 @@ export function SimpleConnectorSection({
           : `${startDisplayName} 커넥터를 껐습니다.`,
         'success',
       )
-      onMutated()
     } finally {
       if (
         mountedRef.current
@@ -680,25 +681,26 @@ export function SimpleConnectorSection({
         '/api/v1/gate/connector/telegram/credentials',
         { bot_token: trimmed },
       )
-      if (
-        !mountedRef.current
-        || !isEpochCurrent(startEpoch)
-        || activeConnectorRef.current !== startConnectorId
-        || tokenFlightRef.current !== flightId
-      ) {
-        return
-      }
+      if (!isEpochCurrent(startEpoch)) return
+      const active =
+        mountedRef.current
+        && activeConnectorRef.current === startConnectorId
+        && tokenFlightRef.current === flightId
       if (!res.ok) {
+        if (!active) return
         setTelegramTokenFeedback({ kind: 'err', text: `Telegram 봇 토큰 저장 실패: ${res.error.message}` })
         return
       }
       if (res.value && typeof res.value === 'object' && res.value.ok === false) {
+        if (!active) return
         const detail = typeof res.value.error === 'string' && res.value.error.trim()
           ? res.value.error.trim()
           : '서버가 요청을 완료하지 못했습니다.'
         setTelegramTokenFeedback({ kind: 'err', text: `Telegram 봇 토큰 저장 실패: ${detail}` })
         return
       }
+      onMutated()
+      if (!active) return
       setTelegramTokenInput('')
       setShowTelegramTokenForm(false)
       setConfirmDeleteTelegramToken(false)
@@ -707,7 +709,6 @@ export function SimpleConnectorSection({
         text: 'Telegram 봇 토큰을 보호 파일(0600)에 저장하고 즉시 적용했습니다.',
       })
       pushShellToast('Telegram 봇 토큰을 저장하고 바로 연결을 갱신했습니다.', 'success')
-      onMutated()
     } finally {
       if (
         mountedRef.current
@@ -735,31 +736,33 @@ export function SimpleConnectorSection({
         '/api/v1/gate/connector/telegram/credentials',
         {},
       )
-      if (
-        !mountedRef.current
-        || !isEpochCurrent(startEpoch)
-        || activeConnectorRef.current !== startConnectorId
-        || tokenFlightRef.current !== flightId
-      ) {
-        return
-      }
-      setConfirmDeleteTelegramToken(false)
+      if (!isEpochCurrent(startEpoch)) return
+      const active =
+        mountedRef.current
+        && activeConnectorRef.current === startConnectorId
+        && tokenFlightRef.current === flightId
       if (!res.ok) {
+        if (!active) return
+        setConfirmDeleteTelegramToken(false)
         setTelegramTokenFeedback({ kind: 'err', text: `저장된 토큰 삭제 실패: ${res.error.message}` })
         return
       }
       if (res.value && typeof res.value === 'object' && res.value.ok === false) {
+        if (!active) return
+        setConfirmDeleteTelegramToken(false)
         const detail = typeof res.value.error === 'string' && res.value.error.trim()
           ? res.value.error.trim()
           : '서버가 요청을 완료하지 못했습니다.'
         setTelegramTokenFeedback({ kind: 'err', text: `저장된 토큰 삭제 실패: ${detail}` })
         return
       }
+      onMutated()
+      if (!active) return
+      setConfirmDeleteTelegramToken(false)
       setTelegramTokenInput('')
       setShowTelegramTokenForm(false)
       setTelegramTokenFeedback({ kind: 'ok', text: '저장된 Telegram 봇 토큰 파일을 삭제했습니다.' })
       pushShellToast('저장된 Telegram 봇 토큰을 삭제했습니다.', 'success')
-      onMutated()
     } finally {
       if (
         mountedRef.current
@@ -808,31 +811,31 @@ export function SimpleConnectorSection({
           cursor_path: imessageCursorPath.trim(),
         },
       )
-      if (
-        !mountedRef.current
-        || !isEpochCurrent(startEpoch)
-        || activeConnectorRef.current !== startConnectorId
-        || imessageFlightRef.current !== flightId
-      ) {
-        return
-      }
+      if (!isEpochCurrent(startEpoch)) return
+      const active =
+        mountedRef.current
+        && activeConnectorRef.current === startConnectorId
+        && imessageFlightRef.current === flightId
       if (!res.ok) {
+        if (!active) return
         setImessageFeedback({ kind: 'err', text: `iMessage 설정 저장 실패: ${res.error.message}` })
         return
       }
       if (res.value && typeof res.value === 'object' && res.value.ok === false) {
+        if (!active) return
         const detail = typeof res.value.error === 'string' && res.value.error.trim()
           ? res.value.error.trim()
           : '서버가 요청을 완료하지 못했습니다.'
         setImessageFeedback({ kind: 'err', text: `iMessage 설정 저장 실패: ${detail}` })
         return
       }
+      onMutated()
+      if (!active) return
       setImessageFeedback({
         kind: 'ok',
         text: 'iMessage 설정을 runtime.toml에 저장하고 즉시 적용했습니다.',
       })
       pushShellToast('iMessage 설정을 저장하고 즉시 적용했습니다.', 'success')
-      onMutated()
     } finally {
       if (
         mountedRef.current

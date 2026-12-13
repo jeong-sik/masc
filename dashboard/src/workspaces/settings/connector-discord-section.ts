@@ -603,8 +603,10 @@ export function DiscordConnectorSection({
         '/api/v1/gate/connector/discord/enabled',
         { enabled: nextEnabled },
       )
-      if (!mountedRef.current || !isEpochCurrent(startEpoch) || toggleFlightRef.current !== flightId) return
+      if (!isEpochCurrent(startEpoch)) return
+      const active = mountedRef.current && toggleFlightRef.current === flightId
       if (!res.ok) {
+        if (!active) return
         setToggleError(
           nextEnabled
             ? `Discord 켜기 실패: ${res.error.message}`
@@ -613,6 +615,7 @@ export function DiscordConnectorSection({
         return
       }
       if (res.value && typeof res.value === 'object' && res.value.ok === false) {
+        if (!active) return
         const detail = typeof res.value.error === 'string' && res.value.error.trim()
           ? res.value.error.trim()
           : '서버가 요청을 완료하지 못했습니다.'
@@ -623,13 +626,15 @@ export function DiscordConnectorSection({
         )
         return
       }
+      // A successful mutation may outlive its tab; the parent still owns the shared list.
+      onMutated()
+      if (!active) return
       setConfirmDisableDiscord(false)
       setToggleError(null)
       pushShellToast(
         nextEnabled ? 'Discord 커넥터를 켜고 즉시 적용했습니다.' : 'Discord 커넥터를 껐습니다.',
         'success',
       )
-      onMutated()
     } finally {
       if (mountedRef.current && isEpochCurrent(startEpoch) && toggleFlightRef.current === flightId) {
         toggleBusyRef.current = false
@@ -657,18 +662,23 @@ export function DiscordConnectorSection({
         '/api/v1/gate/connector/discord/credentials',
         { bot_token: trimmed },
       )
-      if (!mountedRef.current || !isEpochCurrent(startEpoch) || tokenFlightRef.current !== flightId) return
+      if (!isEpochCurrent(startEpoch)) return
+      const active = mountedRef.current && tokenFlightRef.current === flightId
       if (!res.ok) {
+        if (!active) return
         setTokenFeedback({ kind: 'err', text: `Discord 봇 토큰 저장 실패: ${res.error.message}` })
         return
       }
       if (res.value && typeof res.value === 'object' && res.value.ok === false) {
+        if (!active) return
         const detail = typeof res.value.error === 'string' && res.value.error.trim()
           ? res.value.error.trim()
           : '서버가 요청을 완료하지 못했습니다.'
         setTokenFeedback({ kind: 'err', text: `Discord 봇 토큰 저장 실패: ${detail}` })
         return
       }
+      onMutated()
+      if (!active) return
       setBotTokenInput('')
       setShowTokenForm(false)
       setConfirmDeleteToken(false)
@@ -677,7 +687,6 @@ export function DiscordConnectorSection({
         text: 'Discord 봇 토큰을 보호 파일(0600)에 저장하고 즉시 적용했습니다.',
       })
       pushShellToast('Discord 봇 토큰을 저장하고 바로 연결을 갱신했습니다.', 'success')
-      onMutated()
     } finally {
       if (mountedRef.current && isEpochCurrent(startEpoch) && tokenFlightRef.current === flightId) {
         tokenBusyRef.current = false
@@ -699,24 +708,30 @@ export function DiscordConnectorSection({
         '/api/v1/gate/connector/discord/credentials',
         {},
       )
-      if (!mountedRef.current || !isEpochCurrent(startEpoch) || tokenFlightRef.current !== flightId) return
-      setConfirmDeleteToken(false)
+      if (!isEpochCurrent(startEpoch)) return
+      const active = mountedRef.current && tokenFlightRef.current === flightId
       if (!res.ok) {
+        if (!active) return
+        setConfirmDeleteToken(false)
         setTokenFeedback({ kind: 'err', text: `저장된 토큰 삭제 실패: ${res.error.message}` })
         return
       }
       if (res.value && typeof res.value === 'object' && res.value.ok === false) {
+        if (!active) return
+        setConfirmDeleteToken(false)
         const detail = typeof res.value.error === 'string' && res.value.error.trim()
           ? res.value.error.trim()
           : '서버가 요청을 완료하지 못했습니다.'
         setTokenFeedback({ kind: 'err', text: `저장된 토큰 삭제 실패: ${detail}` })
         return
       }
+      onMutated()
+      if (!active) return
+      setConfirmDeleteToken(false)
       setBotTokenInput('')
       setShowTokenForm(false)
       setTokenFeedback({ kind: 'ok', text: '저장된 Discord 봇 토큰 파일을 삭제했습니다.' })
       pushShellToast('저장된 Discord 봇 토큰을 삭제했습니다.', 'success')
-      onMutated()
     } finally {
       if (mountedRef.current && isEpochCurrent(startEpoch) && tokenFlightRef.current === flightId) {
         tokenBusyRef.current = false

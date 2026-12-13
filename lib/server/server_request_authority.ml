@@ -5,6 +5,7 @@ type scheme = Http_origin.scheme =
 type trust_class =
   | Configured_bind
   | Explicit_trusted_host
+  | Webhook_tunnel_host
 
 type listener_scope =
   | Loopback_listener
@@ -266,6 +267,79 @@ let admit_authority
   | None -> explicit_match ()
 ;;
 
+let webhook_tunnel_origin : serialized_origin option Atomic.t = Atomic.make None
+
+let is_dns_label label =
+  let len = String.length label in
+  len >= 1
+  && len <= 63
+  && label.[0] <> '-'
+  && label.[len - 1] <> '-'
+  && String.for_all
+       (function
+         | 'a' .. 'z' | '0' .. '9' | '-' -> true
+         | _ -> false)
+       label
+;;
+
+let is_all_digits s =
+  String.length s > 0
+  && String.for_all
+       (function
+         | '0' .. '9' -> true
+         | _ -> false)
+       s
+;;
+
+let is_public_dns_host host =
+  let lower = String.lowercase_ascii host in
+  not (Host_address.is_loopback_host lower)
+  && not (host_is_unspecified lower)
+  &&
+  match Ipaddr.of_string lower with
+  | Ok _ -> false
+  | Error _ ->
+    let labels = String.split_on_char '.' lower in
+    (match List.rev labels with
+     | last :: _ :: _ ->
+       not (String.equal last "localhost")
+       && not (is_all_digits last)
+       && List.for_all is_dns_label labels
+     | [] | [ _ ] -> false)
+;;
+
+let set_webhook_tunnel_origin raw =
+  match Http_origin.parse raw with
+  | Ok ({ Http_origin.scheme = Http_origin.Https; authority } as origin)
+    when authority.port <> Some 0 && is_public_dns_host authority.host ->
+    Atomic.set webhook_tunnel_origin (Some origin);
+    Ok origin
+  | Ok { Http_origin.scheme = Http_origin.Https | Http_origin.Http; _ }
+  | Error `Malformed -> Error `Malformed
+;;
+
+let current_webhook_tunnel_origin () = Atomic.get webhook_tunnel_origin
+let clear_webhook_tunnel_origin () = Atomic.set webhook_tunnel_origin None
+
+let webhook_tunnel_admission ~(trust_policy : trust_policy) (parsed : host_port) :
+    authority option =
+  match Atomic.get webhook_tunnel_origin with
+  | Some origin
+    when origin.scheme = Https
+         && String.equal origin.authority.host parsed.host
+         && Option.equal Int.equal
+              (effective_host_port ~scheme:Https origin.authority)
+              (effective_host_port ~scheme:Https parsed) ->
+    Some
+      { host = parsed.host
+      ; port = parsed.port
+      ; scheme = Https
+      ; trust_class = Webhook_tunnel_host
+      ; listener_scope = trust_policy.listener_scope
+      }
+  | Some _ | None -> None
+;;
+
 let admit_http1_authority
     ~(trust_policy : trust_policy)
     (parsed : host_port) : authority option =
@@ -290,9 +364,12 @@ let admit_http1_authority
        (* HTTP/1.1 carries no wire scheme: a Host naming the TLS listener is
           that listener's identity, as on HTTP/2 with [:scheme https]. The
           cleartext bind was tried first so a Host naming it stays Http. An
-          explicit trusted host was already matched above for either scheme,
-          so nothing remains to try after the TLS identity. *)
-       configured_identity_admission ~trust_policy ~scheme:Https parsed)
+          explicit trusted host was already matched above for either scheme.
+          Only if none of the server's configured identities matched do we
+          check an active scoped webhook HTTPS tunnel host. *)
+       (match configured_identity_admission ~trust_policy ~scheme:Https parsed with
+        | Some _ as admitted -> admitted
+        | None -> webhook_tunnel_admission ~trust_policy parsed))
 ;;
 
 let classify_http1_request ~(trust_policy : trust_policy) request =
@@ -346,11 +423,19 @@ let classify_h2_request ~(trust_policy : trust_policy) request =
         in
         if not host_cross_check
         then Malformed
-        else
+        else (
+          let admitted =
+            match admit_authority ~trust_policy ~wire_scheme:scheme parsed with
+            | Some _ as ok -> ok
+            | None ->
+              (match scheme with
+               | Https -> webhook_tunnel_admission ~trust_policy parsed
+               | Http -> None)
+          in
           Option.fold
             ~none:Untrusted
             ~some:(fun admitted -> Single admitted)
-            (admit_authority ~trust_policy ~wire_scheme:scheme parsed)
+            admitted)
     in
     H2_authority classification
   | Some _, _ -> H2_authority Malformed
@@ -399,6 +484,17 @@ let of_host_port ~host ~port =
 let parse_serialized_origin = Http_origin.parse
 
 let serialized_origin_host (origin : serialized_origin) = origin.authority.host
+
+let serialized_origin_to_string (origin : serialized_origin) =
+  let scheme = scheme_to_string origin.scheme in
+  let host = rendered_host origin.authority.host in
+  match origin.authority.port with
+  | None -> Printf.sprintf "%s://%s" scheme host
+  | Some port ->
+    if Option.equal Int.equal (Some port) (default_port_for_scheme origin.scheme)
+    then Printf.sprintf "%s://%s" scheme host
+    else Printf.sprintf "%s://%s:%d" scheme host port
+;;
 let serialized_origin_equal
     (left : serialized_origin)
     (right : serialized_origin) =

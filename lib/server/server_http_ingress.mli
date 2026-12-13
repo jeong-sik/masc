@@ -62,6 +62,13 @@ val health_probe_exempt : path:string -> Httpun.Request.t -> bool
     carries one makes the server check it, so it is counted like any other
     request. Every other path is counted. *)
 
+val is_webhook_tunnel_allowed_request : Httpun.Request.t -> bool
+(** Whether a request admitted via {!Server_request_authority.Webhook_tunnel_host}
+    falls inside the strict webhook-only tunnel boundary:
+    [POST /api/v1/lane-webhooks/<installation>/<binding>] with no query string,
+    no fragment, and two non-empty, traversal-free path segments. Every other
+    method or path is refused with [403 webhook_tunnel_scope_refused]. *)
+
 val respond_request_authority_bad_request
   :  error_code:string
   -> message:string

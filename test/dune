@@ -1314,6 +1314,21 @@
  (modules test_server_request_authority)
  (libraries alcotest masc_test_deps eio_main h2 ipaddr))
 
+(test
+ (name test_server_webhook_tunnel)
+ (modules test_server_webhook_tunnel)
+ (libraries
+  alcotest
+  yojson
+  unix
+  masc_test_deps
+  eio
+  eio.unix
+  eio_main
+  httpun
+  httpun-eio
+  gluten))
+
 (include stanzas/test_request_workspace_precondition.inc)
 
 ; Operator snapshot cache: stale-while-revalidate + background refresh.

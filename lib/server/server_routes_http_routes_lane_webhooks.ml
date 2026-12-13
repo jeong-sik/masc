@@ -400,6 +400,80 @@ let poke_inbound_webhook state _actor request reqd =
               respond_no_store ~status:`Service_unavailable request reqd
                 (`Assoc ["error", `String "webhook credential or storage unavailable; save a signing key first"]))
 
+let parse_tunnel_start_body body =
+  let trimmed = String.trim body in
+  if trimmed = "" then Ok None
+  else
+    try
+      match Yojson.Safe.from_string trimmed with
+      | `Assoc [] -> Ok None
+      | `Assoc ["provider", `Null] -> Ok None
+      | `Assoc ["provider", `String raw] ->
+          (match Server_webhook_tunnel.provider_of_string (String.trim raw) with
+           | Some provider -> Ok (Some provider)
+           | None -> Error "provider must be cloudflared or tailscale_funnel")
+      | _ -> Error "expected empty body or JSON object with optional provider"
+    with Yojson.Json_error _ -> Error "invalid tunnel start request JSON"
+
+let max_tunnel_body_bytes = 4_096
+
+let webhook_tunnel_status _state _actor request reqd =
+  let payload =
+    Systhread_host.run ~label:"webhook-tunnel-status" (fun () ->
+      Server_webhook_tunnel.status_json ())
+  in
+  respond_no_store ~status:`OK request reqd payload
+
+let start_webhook_tunnel _state _actor request reqd =
+  let local_target_res = Server_webhook_tunnel.resolve_local_target_origin () in
+  H.Request.read_body_async_with_limit reqd ~max_bytes:max_tunnel_body_bytes
+    ~on_error:(function
+      | H.Request.Too_large _ ->
+          respond_no_store ~status:`Payload_too_large request reqd
+            (`Assoc ["error", `String "request too large"])
+      | Internal _ ->
+          respond_no_store ~status:`Bad_request request reqd
+            (`Assoc ["error", `String "request body unavailable"]))
+    ~on_body:(fun body ->
+      match parse_tunnel_start_body body with
+      | Error reason ->
+          respond_no_store ~status:`Bad_request request reqd (`Assoc ["error", `String reason])
+      | Ok provider ->
+          (match local_target_res with
+           | Error reason ->
+               respond_no_store ~status:`Service_unavailable request reqd (`Assoc ["error", `String reason])
+           | Ok local_target ->
+               let outcome, status =
+                 Systhread_host.run ~label:"webhook-tunnel-start" (fun () ->
+                   let res = Server_webhook_tunnel.start ?provider ~local_target () in
+                   res, Server_webhook_tunnel.status_json ())
+               in
+               (match outcome with
+                | Ok () -> respond_no_store ~status:`OK request reqd status
+                | Error err ->
+                    let http_status =
+                      match err with
+                      | Server_webhook_tunnel.Already_starting
+                      | Server_webhook_tunnel.Different_provider_running _
+                      | Server_webhook_tunnel.Cancelled -> `Conflict
+                      | Server_webhook_tunnel.Invalid_local_target _ -> `Bad_request
+                      | Server_webhook_tunnel.Binary_not_found _
+                      | Server_webhook_tunnel.Start_failed _ -> `Service_unavailable
+                    in
+                    respond_no_store ~status:http_status request reqd
+                      (`Assoc [
+                        "error", `String (Server_webhook_tunnel.start_error_to_string err);
+                        "tunnel", status;
+                      ]))))
+
+let stop_webhook_tunnel _state _actor request reqd =
+  let status =
+    Systhread_host.run ~label:"webhook-tunnel-stop" (fun () ->
+      Server_webhook_tunnel.stop ();
+      Server_webhook_tunnel.status_json ())
+  in
+  respond_no_store ~status:`OK request reqd status
+
 let add_routes router =
   router
   |> Server_route.get (Server_route.Token_permission Masc_domain.CanAdmin)
@@ -410,5 +484,11 @@ let add_routes router =
        "/api/v1/lane-addons/webhook-credentials" provision_installation_credential
   |> Server_route.post (Server_route.Private_token_permission Masc_domain.CanAdmin)
        "/api/v1/lane-addons/webhook-poke" poke_inbound_webhook
+  |> Server_route.get (Server_route.Token_permission Masc_domain.CanAdmin)
+       "/api/v1/lane-addons/webhook-tunnel" webhook_tunnel_status
+  |> Server_route.post (Server_route.Private_token_permission Masc_domain.CanAdmin)
+       "/api/v1/lane-addons/webhook-tunnel/start" start_webhook_tunnel
+  |> Server_route.post (Server_route.Private_token_permission Masc_domain.CanAdmin)
+       "/api/v1/lane-addons/webhook-tunnel/stop" stop_webhook_tunnel
   |> Server_route.prefix_post (Server_route.Self_authenticated Route_access.Signed_addon_webhook) prefix receive
   |> Server_route.prefix_get (Server_route.Tool_actor {tool_name="masc_lane_evidence"}) evidence_path read

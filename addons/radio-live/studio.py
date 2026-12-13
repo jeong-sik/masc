@@ -449,7 +449,10 @@ class Studio:
         if now >= self.panel.retry:
             self.panel.retry = now + 5
             self.panel.flush()
+        opening_from = None
         if start != self.show:
+            if self.signed_off:
+                opening_from = self.link.opening_origin(now)
             self.cut("programme_change")
             self.show = start
             self.signed_off = self.j.closed_show(start)
@@ -469,7 +472,12 @@ class Studio:
         if not self.on:
             # Do not grant an interlude during a start check or the tick it fails.
             checking = self.panel.start_request is not None or (panel_turn and self.panel.offer is None)
-            self.link.send(self.clock(), None, closing=self.signed_off,
+            published = self.clock()
+            if slot(published) != start:
+                # No old grant is valid in the new slot. Let its first tick
+                # verify the previous close before replacing the clock.
+                return
+            self.link.send(published, None, closing=self.signed_off, opening_from=opening_from,
                            stopped=checking or not (self.pending or self.signed_off))
 
     async def run(self):

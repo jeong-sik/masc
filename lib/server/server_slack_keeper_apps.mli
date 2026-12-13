@@ -9,6 +9,12 @@ val read_app_file : string -> (tokens, Slack_app.refusal) result
     unreadable or non-TOML file is [Invalid_file]; a missing or empty key is
     [Missing_token]. *)
 
+val read_app_file_if_present : string -> (tokens option, Slack_app.refusal) result
+(** Single-open optional variant of {!read_app_file} for reconciliation paths.
+    Returns [Ok None] only when the path is genuinely absent ([ENOENT] on both
+    [open] and [lstat]). Permission errors, [ENOTDIR], broken symbolic links,
+    and malformed TOML return [Error] rather than looking absent. *)
+
 type rows = { channels : string list; direct_messages : string list }
 (** The shared-app binding rows that point at a Keeper: channel ids, and the
     team ids of its direct-messages rows. *)
@@ -41,6 +47,10 @@ val load : config:Workspace.config -> shared:shared_tokens -> (loaded, string) r
 (** Reads the app files of the declared Keepers and the binding rows, then
     {!decide}s. [Error] when the Keeper names or the folder cannot be read;
     no Keeper app starts then. *)
+
+val declared_keeper_names : Workspace.config -> (string list, string) result
+(** Sorted unique union of persisted and TOML-configured Keeper names for
+    [config], using the same authority as {!load}. *)
 
 val binding_rows_for :
   keeper_name:string -> (rows, Channel_gate_binding_store.binding_store_error) result

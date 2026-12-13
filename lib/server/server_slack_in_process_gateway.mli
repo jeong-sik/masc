@@ -215,3 +215,14 @@ val reload_keeper_app :
 val stop_keeper_app : keeper_name:string -> unit
 (** Cancel any running dedicated Slack app fiber for [keeper_name] and remove
     its entry via {!Slack_apps.remove_keeper_app}. *)
+
+val reconcile_rows_remain_keeper_apps : state:Mcp_server.server_state -> unit
+(** Re-evaluate every Keeper app currently paused in {!Slack_app.Rows_remain}.
+    Intended to run after a Slack shared-binding unbind or ownership-transfer
+    bind while holding the Slack apps CRUD mutex: skips when discovery is
+    pending, the shared gateway has a startup error, or Slack is unavailable;
+    drops stale entries for undeclared Keepers; refreshes remaining channel/DM
+    lists when rows still exist; and automatically validates and hot-reloads
+    the saved [.toml] file via {!reload_keeper_app} as soon as a declared
+    Keeper has zero remaining shared rows. No-op when no Keeper app is in
+    [Rows_remain]. *)

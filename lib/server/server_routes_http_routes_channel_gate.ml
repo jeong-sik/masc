@@ -1050,7 +1050,9 @@ let handle_bind_for_connector ~sw ~clock state request reqd ~connector_name
                              keeper_name) )
                     | Slack_apps.Route Slack_app.Shared_rows ->
                       (match bind_with_connector connector bind_request ~actor_name with
-                       | Ok payload -> (`OK, payload)
+                       | Ok _payload ->
+                         Server_slack_in_process_gateway.reconcile_rows_remain_keeper_apps ~state;
+                         (`OK, Channel_gate_slack_state.status_json ())
                        | Error err -> (`Internal_server_error, Channel_gate.error_json err)))
                 in
                 respond_json_value_with_cors ~status request reqd response_json)
@@ -1092,7 +1094,11 @@ let handle_unbind_for_connector state request reqd ~connector_name
          in
          let run_unbind () =
            match unbind_with_connector connector unbind_request ~actor_name with
-           | Ok payload -> (`OK, payload)
+           | Ok payload ->
+             if String.equal connector_name Channel_gate_slack_state.connector_id then (
+               Server_slack_in_process_gateway.reconcile_rows_remain_keeper_apps ~state;
+               (`OK, Channel_gate_slack_state.status_json ()))
+             else (`OK, payload)
            | Error "binding not found" ->
              (`Not_found, Channel_gate.error_json "binding not found")
            | Error "binding changed" ->
@@ -1132,7 +1138,7 @@ let handle_gate_connector_bind ~sw ~clock state request reqd =
 (** POST /api/v1/gate/connector/unbind?name=<connector>
 
     Generic connector unbind. *)
-let handle_gate_connector_unbind _state request reqd =
+let handle_gate_connector_unbind state request reqd =
   let connector_name =
     query_param request "name"
     |> Option.map String.trim
@@ -1147,7 +1153,7 @@ let handle_gate_connector_unbind _state request reqd =
         respond_json_value_with_cors ~status:`Not_found request reqd
           (Channel_gate.error_json ("unknown connector: " ^ connector_name))
     | Some connector ->
-        handle_unbind_for_connector _state request reqd ~connector_name
+        handle_unbind_for_connector state request reqd ~connector_name
           ~connector
 
 type slack_app_upsert_request = {
@@ -1515,8 +1521,8 @@ let add_routes ~sw ~clock router =
          handle_gate_connector_bind ~sw ~clock state request reqd
        )
 
-  |> Server_route.post (Server_route.Permission Masc_domain.CanAdmin) "/api/v1/gate/connector/unbind" (fun _state request reqd ->
-         handle_gate_connector_unbind _state request reqd
+  |> Server_route.post (Server_route.Permission Masc_domain.CanAdmin) "/api/v1/gate/connector/unbind" (fun state request reqd ->
+         handle_gate_connector_unbind state request reqd
        )
 
   |> Server_route.post (Server_route.Permission Masc_domain.CanAdmin) "/api/v1/gate/connector/slack/apps" (fun state request reqd ->

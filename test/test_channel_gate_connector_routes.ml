@@ -866,6 +866,355 @@ let test_slack_apps_crud_validation_conflicts_unbind_and_no_token_echo () =
                        check bool "503 does not wedge keeper in Verifying" true
                          (Option.is_none (Slack_apps.keeper_app ~keeper_name:"sol"))))))))))
 
+let test_slack_unbind_reconciles_rows_remain_keeper_app () =
+  init_runtime_default_for_tests ();
+  with_temp_base_path (fun env dir state fx ->
+    with_env Env_config_core.base_path_env_key (Some dir) (fun () ->
+      with_sidecar_paths "slack" dir (fun () ->
+        with_env "SLACK_APP_TOKEN" (Some "xapp-shared-secret-000") (fun () ->
+          with_env "SLACK_BOT_TOKEN" (Some ("xoxb-" ^ "shared-secret-000")) (fun () ->
+            Channel_gate_connector.register (module Channel_gate_slack_state);
+            write_bindable_keeper (Mcp_server.workspace_config state) "sol";
+            write_bindable_keeper (Mcp_server.workspace_config state) "luna";
+            write_bindable_keeper (Mcp_server.workspace_config state) "nova";
+            write_bindable_keeper (Mcp_server.workspace_config state) "peer";
+            write_bindable_keeper (Mcp_server.workspace_config state) "vega";
+            write_bindable_keeper (Mcp_server.workspace_config state) "linky";
+            write_bindable_keeper (Mcp_server.workspace_config state) "gone";
+            write_bindable_keeper (Mcp_server.workspace_config state) "locked";
+            Fun.protect
+              ~finally:(fun () ->
+                Env_config_slack.configure_connector Env_config_slack.Enabled;
+                Channel_gate_slack_state.clear_startup_error ();
+                List.iter
+                  (fun keeper_name ->
+                     Server_slack_in_process_gateway.stop_keeper_app ~keeper_name)
+                  [ "sol"; "luna"; "nova"; "peer"; "vega"; "ghost"; "linky"; "gone"; "locked" ];
+                Slack_apps.set_keeper_apps ~folder_problems:[] [])
+              (fun () ->
+                let clock = Eio.Stdenv.clock env in
+                Eio.Switch.run (fun sw ->
+                  let headers =
+                    Masc_test_rbac_fixture.admin_headers
+                      ~origin:"http://127.0.0.1:8935" ~unsafe:true fx
+                  in
+                  let post_bind body =
+                    let raw =
+                      dispatch_gate_route ~meth:"POST" ~body ~sw ~clock state ~headers
+                        "/api/v1/gate/connector/bind?name=slack"
+                    in
+                    let status, json = parse_http_response raw in
+                    (status, json, raw)
+                  in
+                  let post_unbind body =
+                    let raw =
+                      dispatch_gate_route ~meth:"POST" ~body ~sw ~clock state ~headers
+                        "/api/v1/gate/connector/unbind?name=slack"
+                    in
+                    let status, json = parse_http_response raw in
+                    (status, json, raw)
+                  in
+                  let find_keeper_app json name =
+                    json |> U.member "slack_apps" |> U.member "apps" |> U.to_list
+                    |> List.find_opt (fun row ->
+                         row |> U.member "kind" |> U.to_string = "keeper"
+                         && row |> U.member "keeper_name" |> U.to_string_option = Some name)
+                  in
+                  (* Prepare sol with a saved 0o600 app file blocked by 1 channel + 1 DM row. *)
+                  let sol_app_tok = "xapp-1-sol-auto-start-001" in
+                  let sol_bot_tok = "xoxb-" ^ "sol-auto-start-001" in
+                  (match
+                     Server_slack_keeper_apps.write_app_file ~base_path:dir ~keeper_name:"sol"
+                       ~app_token:sol_app_tok ~bot_token:sol_bot_tok
+                   with
+                   | Ok () -> ()
+                   | Error err -> fail (Server_slack_keeper_apps.write_error_to_string err));
+                  (match
+                     Channel_gate_slack_state.bind ~channel_id:"C123" ~keeper_name:"sol"
+                       ~actor_name:"dashboard"
+                   with
+                   | Ok _ -> ()
+                   | Error err -> fail err);
+                  (match
+                     Channel_gate_slack_state.bind_direct_messages ~team_id:"T123"
+                       ~keeper_name:"sol" ~actor_name:"dashboard"
+                   with
+                   | Ok _ -> ()
+                   | Error err -> fail err);
+                  Slack_apps.upsert_keeper_app ~keeper_name:"sol"
+                    (Slack_apps.Not_starting
+                       (Slack_app.Rows_remain
+                          { channels = [ "C123" ]; direct_messages = [ "T123" ] }));
+
+                  (* Unbinding channel C123 updates remaining_channels live while DM T123 remains. *)
+                  let status, json, raw =
+                    post_unbind {|{"channel_id":"C123","keeper_name":"sol"}|}
+                  in
+                  check int "first unbind returns 200" 200 status;
+                  check bool "first unbind never echoes app_token" false
+                    (contains ~needle:sol_app_tok raw);
+                  check bool "first unbind never echoes bot_token" false
+                    (contains ~needle:sol_bot_tok raw);
+                  (match find_keeper_app json "sol" with
+                   | None -> fail "expected sol row in slack_apps"
+                   | Some row ->
+                     check string "still rows_remain while DM row remains" "rows_remain"
+                       (row |> U.member "phase" |> U.to_string);
+                     check (list string) "remaining_channels updated to empty" []
+                       (row |> U.member "remaining_channels" |> U.to_list |> List.map U.to_string);
+                     check (list string) "remaining_direct_messages keeps T123" [ "T123" ]
+                       (row |> U.member "remaining_direct_messages" |> U.to_list
+                        |> List.map U.to_string));
+
+                  (* Unbinding the last DM row T123 auto-starts sol's dedicated Slack app immediately. *)
+                  let status, json, raw =
+                    post_unbind
+                      {|{"target_kind":"direct_messages","target_id":"T123","keeper_name":"sol"}|}
+                  in
+                  check int "second unbind returns 200" 200 status;
+                  check bool "second unbind never echoes app_token" false
+                    (contains ~needle:sol_app_tok raw);
+                  check bool "second unbind never echoes bot_token" false
+                    (contains ~needle:sol_bot_tok raw);
+                  (match find_keeper_app json "sol" with
+                   | None -> fail "expected sol row in slack_apps after auto-start"
+                   | Some row ->
+                     check string "auto-transitioned from rows_remain to verifying" "verifying"
+                       (row |> U.member "phase" |> U.to_string));
+                  check bool "Slack_apps state moved to Started Verifying" true
+                    (Slack_apps.keeper_app ~keeper_name:"sol"
+                     = Some (Slack_app.Started Slack_app.Verifying));
+
+                  (* Reassigning shared channel & DM ownership via bind?name=slack also reconciles
+                     and auto-starts the displaced rows_remain keeper. *)
+                  let nova_app_tok = "xapp-1-nova-reassign-001" in
+                  let nova_bot_tok = "xoxb-" ^ "nova-reassign-001" in
+                  (match
+                     Server_slack_keeper_apps.write_app_file ~base_path:dir ~keeper_name:"nova"
+                       ~app_token:nova_app_tok ~bot_token:nova_bot_tok
+                   with
+                   | Ok () -> ()
+                   | Error err -> fail (Server_slack_keeper_apps.write_error_to_string err));
+                  (match
+                     Channel_gate_slack_state.bind ~channel_id:"C777" ~keeper_name:"nova"
+                       ~actor_name:"dashboard"
+                   with
+                   | Ok _ -> ()
+                   | Error err -> fail err);
+                  (match
+                     Channel_gate_slack_state.bind_direct_messages ~team_id:"T777"
+                       ~keeper_name:"nova" ~actor_name:"dashboard"
+                   with
+                   | Ok _ -> ()
+                   | Error err -> fail err);
+                  Slack_apps.upsert_keeper_app ~keeper_name:"nova"
+                    (Slack_apps.Not_starting
+                       (Slack_app.Rows_remain
+                          { channels = [ "C777" ]; direct_messages = [ "T777" ] }));
+                  let status, json, _ =
+                    post_bind {|{"channel_id":"C777","keeper_name":"peer"}|}
+                  in
+                  check int "reassign channel via bind returns 200" 200 status;
+                  (match find_keeper_app json "nova" with
+                   | None -> fail "expected nova row after channel reassignment"
+                   | Some row ->
+                     check string "nova stays rows_remain while DM T777 remains" "rows_remain"
+                       (row |> U.member "phase" |> U.to_string);
+                     check (list string) "nova remaining_channels cleared" []
+                       (row |> U.member "remaining_channels" |> U.to_list |> List.map U.to_string));
+                  let status, json, raw =
+                    post_bind
+                      {|{"target_kind":"direct_messages","target_id":"T777","keeper_name":"peer"}|}
+                  in
+                  check int "reassign DM via bind returns 200" 200 status;
+                  check bool "bind reassignment never echoes app_token" false
+                    (contains ~needle:nova_app_tok raw);
+                  check bool "bind reassignment never echoes bot_token" false
+                    (contains ~needle:nova_bot_tok raw);
+                  (match find_keeper_app json "nova" with
+                   | None -> fail "expected nova row after DM reassignment"
+                   | Some row ->
+                     check string "nova auto-started after last row reassigned" "verifying"
+                       (row |> U.member "phase" |> U.to_string));
+                  check bool "nova Slack_apps state moved to Started Verifying" true
+                    (Slack_apps.keeper_app ~keeper_name:"nova"
+                     = Some (Slack_app.Started Slack_app.Verifying));
+
+                  (* Guards: disabled connector, shared startup_error, and discovery_pending must
+                     skip reconciliation rather than starting/mutating Keeper apps. *)
+                  (match
+                     Server_slack_keeper_apps.write_app_file ~base_path:dir ~keeper_name:"vega"
+                       ~app_token:"xapp-1-vega-guard-001" ~bot_token:("xoxb-" ^ "vega-guard-001")
+                   with
+                   | Ok () -> ()
+                   | Error err -> fail (Server_slack_keeper_apps.write_error_to_string err));
+                  let assert_guard_skips_reconcile ~label ~channel_id ~with_guard =
+                    (match
+                       Channel_gate_slack_state.bind ~channel_id ~keeper_name:"vega"
+                         ~actor_name:"dashboard"
+                     with
+                     | Ok _ -> ()
+                     | Error err -> fail err);
+                    let expected =
+                      Slack_app.Not_started
+                        (Slack_app.Rows_remain { channels = [ channel_id ]; direct_messages = [] })
+                    in
+                    with_guard (fun () ->
+                      Slack_apps.upsert_keeper_app ~keeper_name:"vega"
+                        (Slack_apps.Not_starting
+                           (Slack_app.Rows_remain
+                              { channels = [ channel_id ]; direct_messages = [] }));
+                      let status, _, _ =
+                        post_unbind
+                          (Printf.sprintf {|{"channel_id":"%s","keeper_name":"vega"}|} channel_id)
+                      in
+                      check int (label ^ " unbind returns 200") 200 status;
+                      check bool (label ^ " keeps vega paused in rows_remain") true
+                        (Slack_apps.keeper_app ~keeper_name:"vega" = Some expected))
+                  in
+                  assert_guard_skips_reconcile ~label:"disabled Slack connector" ~channel_id:"C801"
+                    ~with_guard:(fun f ->
+                      Env_config_slack.configure_connector Env_config_slack.Disabled;
+                      Fun.protect
+                        ~finally:(fun () ->
+                          Env_config_slack.configure_connector Env_config_slack.Enabled)
+                        f);
+                  assert_guard_skips_reconcile ~label:"shared startup_error" ~channel_id:"C802"
+                    ~with_guard:(fun f ->
+                      Channel_gate_slack_state.record_startup_error "invalid trigger_policy";
+                      Fun.protect
+                        ~finally:(fun () -> Channel_gate_slack_state.clear_startup_error ())
+                        f);
+                  assert_guard_skips_reconcile ~label:"discovery_pending" ~channel_id:"C803"
+                    ~with_guard:(fun f ->
+                      Slack_apps.begin_keeper_app_load ();
+                      Fun.protect
+                        ~finally:(fun () -> Slack_apps.set_keeper_apps ~folder_problems:[] [])
+                        f);
+
+                  (* Undeclared/deleted Keeper: stale rows_remain entry is removed instead of
+                     auto-starting a Socket Mode gateway for a nonexistent Keeper. *)
+                  (match
+                     Server_slack_keeper_apps.write_app_file ~base_path:dir ~keeper_name:"ghost"
+                       ~app_token:"xapp-1-ghost-001" ~bot_token:("xoxb-" ^ "ghost-001")
+                   with
+                   | Ok () -> ()
+                   | Error err -> fail (Server_slack_keeper_apps.write_error_to_string err));
+                  (match
+                     Channel_gate_slack_state.bind ~channel_id:"C804" ~keeper_name:"ghost"
+                       ~actor_name:"dashboard"
+                   with
+                   | Ok _ -> ()
+                   | Error err -> fail err);
+                  Slack_apps.upsert_keeper_app ~keeper_name:"ghost"
+                    (Slack_apps.Not_starting
+                       (Slack_app.Rows_remain { channels = [ "C804" ]; direct_messages = [] }));
+                  let status, _, _ =
+                    post_unbind {|{"channel_id":"C804","keeper_name":"ghost"}|}
+                  in
+                  check int "unbind for deleted keeper returns 200" 200 status;
+                  check bool "deleted keeper entry is removed rather than auto-started" true
+                    (Option.is_none (Slack_apps.keeper_app ~keeper_name:"ghost"));
+
+                  (* Broken symlink app file surfaces Refused (Invalid_file) rather than silently
+                     removing the entry; truly absent ENOENT file removes it cleanly. *)
+                  let linky_path = Slack_apps.app_file ~base_path:dir ~keeper_name:"linky" in
+                  Unix.symlink "/nonexistent/slack-linky.toml" linky_path;
+                  Fun.protect
+                    ~finally:(fun () -> try Unix.unlink linky_path with Unix.Unix_error _ -> ())
+                    (fun () ->
+                      (match
+                         Channel_gate_slack_state.bind ~channel_id:"C805" ~keeper_name:"linky"
+                           ~actor_name:"dashboard"
+                       with
+                       | Ok _ -> ()
+                       | Error err -> fail err);
+                      Slack_apps.upsert_keeper_app ~keeper_name:"linky"
+                        (Slack_apps.Not_starting
+                           (Slack_app.Rows_remain { channels = [ "C805" ]; direct_messages = [] }));
+                      let status, json, _ =
+                        post_unbind {|{"channel_id":"C805","keeper_name":"linky"}|}
+                      in
+                      check int "unbind for broken symlink returns 200" 200 status;
+                      (match find_keeper_app json "linky" with
+                       | None -> fail "broken symlink must not silently remove keeper app entry"
+                       | Some row ->
+                         check string "broken symlink transitions to refused" "refused"
+                           (row |> U.member "phase" |> U.to_string)));
+                  (match
+                     Channel_gate_slack_state.bind ~channel_id:"C806" ~keeper_name:"gone"
+                       ~actor_name:"dashboard"
+                   with
+                   | Ok _ -> ()
+                   | Error err -> fail err);
+                  Slack_apps.upsert_keeper_app ~keeper_name:"gone"
+                    (Slack_apps.Not_starting
+                       (Slack_app.Rows_remain { channels = [ "C806" ]; direct_messages = [] }));
+                  let status, _, _ =
+                    post_unbind {|{"channel_id":"C806","keeper_name":"gone"}|}
+                  in
+                  check int "unbind for genuinely absent file returns 200" 200 status;
+                  check bool "genuinely absent app file removes stale entry" true
+                    (Option.is_none (Slack_apps.keeper_app ~keeper_name:"gone"));
+                  if Unix.geteuid () <> 0 then (
+                    let locked_path = Slack_apps.app_file ~base_path:dir ~keeper_name:"locked" in
+                    (match
+                       Server_slack_keeper_apps.write_app_file ~base_path:dir ~keeper_name:"locked"
+                         ~app_token:"xapp-1-locked-001" ~bot_token:("xoxb-" ^ "locked-001")
+                     with
+                     | Ok () -> ()
+                     | Error err -> fail (Server_slack_keeper_apps.write_error_to_string err));
+                    Unix.chmod locked_path 0o000;
+                    Fun.protect
+                      ~finally:(fun () ->
+                        try Unix.chmod locked_path 0o600 with Unix.Unix_error _ -> ())
+                      (fun () ->
+                        (match
+                           Channel_gate_slack_state.bind ~channel_id:"C807" ~keeper_name:"locked"
+                             ~actor_name:"dashboard"
+                         with
+                         | Ok _ -> ()
+                         | Error err -> fail err);
+                        Slack_apps.upsert_keeper_app ~keeper_name:"locked"
+                          (Slack_apps.Not_starting
+                             (Slack_app.Rows_remain
+                                { channels = [ "C807" ]; direct_messages = [] }));
+                        let status, json, _ =
+                          post_unbind {|{"channel_id":"C807","keeper_name":"locked"}|}
+                        in
+                        check int "unbind for EACCES file returns 200" 200 status;
+                        (match find_keeper_app json "locked" with
+                         | None -> fail "EACCES must not silently remove keeper app entry"
+                         | Some row ->
+                           check string "EACCES file transitions to refused" "refused"
+                             (row |> U.member "phase" |> U.to_string))));
+
+                  (* A rows_remain keeper whose saved file reuses the shared token is refused cleanly. *)
+                  (match
+                     Server_slack_keeper_apps.write_app_file ~base_path:dir ~keeper_name:"luna"
+                       ~app_token:"xapp-shared-secret-000" ~bot_token:("xoxb-" ^ "luna-uniq-2")
+                   with
+                   | Ok () -> ()
+                   | Error err -> fail (Server_slack_keeper_apps.write_error_to_string err));
+                  (match
+                     Channel_gate_slack_state.bind ~channel_id:"C999" ~keeper_name:"luna"
+                       ~actor_name:"dashboard"
+                   with
+                   | Ok _ -> ()
+                   | Error err -> fail err);
+                  Slack_apps.upsert_keeper_app ~keeper_name:"luna"
+                    (Slack_apps.Not_starting
+                       (Slack_app.Rows_remain { channels = [ "C999" ]; direct_messages = [] }));
+                  let status, json, _ =
+                    post_unbind {|{"channel_id":"C999","keeper_name":"luna"}|}
+                  in
+                  check int "unbind for conflicting keeper returns 200" 200 status;
+                  (match find_keeper_app json "luna" with
+                   | None -> fail "expected luna row in slack_apps"
+                   | Some row ->
+                     check string "duplicate shared token transitions to refused" "refused"
+                       (row |> U.member "phase" |> U.to_string)))))))))
+
 let test_keeper_status_http_200_valid_keeper () =
   init_runtime_default_for_tests ();
   with_temp_base_path (fun env _dir state fx ->
@@ -1172,6 +1521,8 @@ let () =
             test_slack_apps_routes_require_admin_session;
           test_case "Slack apps CRUD validates, checks conflicts/unbind_shared, writes 0o600, never echoes tokens" `Quick
             test_slack_apps_crud_validation_conflicts_unbind_and_no_token_echo;
+          test_case "Slack unbind reconciles rows_remain keeper apps and auto-starts when cleared" `Quick
+            test_slack_unbind_reconciles_rows_remain_keeper_app;
           test_case "sandbox reads do not monopolize one worker" `Quick
             test_sandbox_reads_share_a_single_worker_without_waiting_for_each_other;
         ] );

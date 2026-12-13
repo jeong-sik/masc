@@ -2163,6 +2163,95 @@ let stop_keeper_app ~keeper_name =
     stop_keeper_controller ~keeper_name;
     Slack_apps.remove_keeper_app ~keeper_name)
 
+let reconcile_rows_remain_keeper_apps ~state =
+  if
+    Slack_apps.discovery_pending ()
+    || Option.is_some (Slack_apps.find Slack_app.Shared).Slack_apps.startup_error
+    || Option.is_some (Env_config_slack.unavailable_reason ())
+  then ()
+  else
+    let rows_remain_keepers =
+      List.filter_map
+        (fun (snap : Slack_apps.keeper_app_snapshot) ->
+           match snap.entry with
+           | Slack_app.Not_started
+               (Slack_app.Rows_remain { channels; direct_messages }) ->
+             Some (snap.keeper_name, channels, direct_messages)
+           | Slack_app.Not_started (Slack_app.Refused _) | Slack_app.Started _ ->
+             None)
+        (Slack_apps.snapshot ()).keepers
+    in
+    match rows_remain_keepers with
+    | [] -> ()
+    | _ :: _ ->
+      let config = Mcp_server.workspace_config state in
+      let base_path = config.Workspace.base_path in
+      let shared =
+        { Server_slack_keeper_apps.shared_app_token = Env_config_slack.app_token_opt ()
+        ; shared_bot_token = Env_config_slack.bot_token_opt ()
+        }
+      in
+      (match Server_slack_keeper_apps.declared_keeper_names config with
+       | Error detail ->
+         Log.Server.warn
+           "skipping Slack rows_remain reconciliation because Keeper names could not be read: %s"
+           detail
+       | Ok declared_keepers ->
+         List.iter
+           (fun (keeper_name, prev_channels, prev_direct_messages) ->
+              if not (List.exists (String.equal keeper_name) declared_keepers) then (
+                Slack_apps.remove_keeper_app ~keeper_name;
+                Log.Server.info
+                  "removed stale Slack rows_remain entry for undeclared keeper=%s"
+                  keeper_name)
+              else
+                match Server_slack_keeper_apps.binding_rows_for ~keeper_name with
+                | Error err ->
+                  Slack_apps.upsert_keeper_app ~keeper_name
+                    (Slack_apps.Not_starting
+                       (Slack_app.Refused (Slack_app.Rows_unreadable err)))
+                | Ok { Server_slack_keeper_apps.channels; direct_messages }
+                  when not (List.is_empty channels && List.is_empty direct_messages) ->
+                  if
+                    not
+                      (List.equal String.equal channels prev_channels
+                       && List.equal String.equal direct_messages prev_direct_messages)
+                  then
+                    Slack_apps.upsert_keeper_app ~keeper_name
+                      (Slack_apps.Not_starting
+                         (Slack_app.Rows_remain { channels; direct_messages }))
+                | Ok _ ->
+                  let path = Slack_apps.app_file ~base_path ~keeper_name in
+                  (match Server_slack_keeper_apps.read_app_file_if_present path with
+                   | Ok None -> Slack_apps.remove_keeper_app ~keeper_name
+                   | Error refusal ->
+                     Slack_apps.upsert_keeper_app ~keeper_name
+                       (Slack_apps.Not_starting (Slack_app.Refused refusal))
+                   | Ok (Some ({ Server_slack_keeper_apps.app_token; bot_token } as tokens)) ->
+                     (match
+                        Server_slack_keeper_apps.find_duplicate_token ~base_path
+                          ~shared ~except_keeper:keeper_name tokens
+                      with
+                      | Error detail ->
+                        Slack_apps.upsert_keeper_app ~keeper_name
+                          (Slack_apps.Not_starting
+                             (Slack_app.Refused (Slack_app.Invalid_file detail)))
+                      | Ok (Some other) ->
+                        Slack_apps.upsert_keeper_app ~keeper_name
+                          (Slack_apps.Not_starting
+                             (Slack_app.Refused (Slack_app.Same_token_as other)))
+                      | Ok None ->
+                        (match reload_keeper_app ~state ~keeper_name ~app_token ~bot_token with
+                         | Ok () ->
+                           Log.Server.info
+                             "auto-started Slack app of keeper=%s after shared rows cleared"
+                             keeper_name
+                         | Error detail ->
+                           Log.Server.warn
+                             "Slack app of keeper=%s cleared rows_remain but could not start: %s"
+                             keeper_name detail))))
+           rows_remain_keepers)
+
 (* RFC a-keeper-has-its-own-slack-app §3.1, §3.7: what each app file becomes,
    once per start. Each app that does not start says why in the log and in
    the connector's error ({!Slack_apps.keeper_app_problems}). *)

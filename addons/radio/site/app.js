@@ -34,6 +34,102 @@
   let scriptFilter = "all";
   let discoverTimer = null;
   let handoverTimer = null;
+  let sseSource = null;
+  let sseOpen = false;
+  let sseChannel = null;
+  let sseReconnectTimer = null;
+  let sseReconnectDelay = 1500;
+  let sseRefreshTimer = null;
+
+  function closeEvents() {
+    sseOpen = false;
+    sseChannel = null;
+    if (sseReconnectTimer) {
+      window.clearTimeout(sseReconnectTimer);
+      sseReconnectTimer = null;
+    }
+    if (sseRefreshTimer) {
+      window.clearTimeout(sseRefreshTimer);
+      sseRefreshTimer = null;
+    }
+    if (sseSource) {
+      try { sseSource.close(); } catch (_) {}
+      sseSource = null;
+    }
+  }
+
+  function scheduleSseRefresh(mySeq) {
+    if (sseRefreshTimer) return;
+    sseRefreshTimer = window.setTimeout(() => {
+      sseRefreshTimer = null;
+      if (mySeq !== channelSeq) return;
+      refreshOnAir();
+    }, 150);
+  }
+
+  function connectEvents() {
+    if (typeof window.EventSource !== "function") return;
+    const chKey = activeChannel || "";
+    if (sseSource && sseChannel === chKey && sseSource.readyState !== 2) return;
+    closeEvents();
+    const mySeq = channelSeq;
+    const qs = channelQuery();
+    try {
+      const es = new window.EventSource(`/events${qs ? "?" + qs : ""}`);
+      sseSource = es;
+      sseChannel = chKey;
+      es.addEventListener("hello", () => {
+        if (mySeq !== channelSeq || sseSource !== es) return;
+        sseOpen = true;
+        sseReconnectDelay = 1500;
+      });
+      es.addEventListener("open", () => {
+        if (mySeq !== channelSeq || sseSource !== es) return;
+        sseOpen = true;
+        sseReconnectDelay = 1500;
+      });
+      es.addEventListener("error", () => {
+        if (sseSource !== es) return;
+        sseOpen = false;
+        if (es.readyState === 2) {
+          closeEvents();
+          const delay = sseReconnectDelay;
+          sseReconnectDelay = Math.min(30000, Math.round(sseReconnectDelay * 1.8));
+          sseReconnectTimer = window.setTimeout(() => {
+            sseReconnectTimer = null;
+            if (mySeq !== channelSeq) return;
+            connectEvents();
+          }, delay);
+        }
+      });
+      es.addEventListener("cue", (ev) => {
+        if (mySeq !== channelSeq || sseSource !== es) return;
+        sseOpen = true;
+        let parsed = null;
+        try {
+          parsed = JSON.parse(ev.data || "{}");
+        } catch (_) {}
+        const category = parsed && typeof parsed.category === "string" ? parsed.category : "playback";
+        const reason = parsed && typeof parsed.reason === "string" ? parsed.reason : "";
+        if (category === "reaction" && parsed && parsed.reactions && typeof parsed.reactions === "object") {
+          const r = parsed.reactions;
+          $("rc-enjoy").textContent = String(r.enjoy || 0);
+          $("rc-music").textContent = String(r.music || 0);
+          $("rc-talk").textContent = String(r.talk || 0);
+          return;
+        }
+        scheduleSseRefresh(mySeq);
+        if (category === "config") {
+          refreshStation();
+        }
+        if (reason === "segment_start" || reason === "segment_end") {
+          refreshPlaylist(null);
+        }
+      });
+    } catch (_) {
+      closeEvents();
+    }
+  }
 
   const $ = (id) => document.getElementById(id);
 
@@ -137,6 +233,7 @@
     lastShowsKey = "";
     if (window.RadioPlayer) window.RadioPlayer.stop();
     stopSpotifyIfEnabled(prevChannel);
+    closeEvents();
     refreshAll();
   }
 
@@ -212,7 +309,7 @@
     const box = $("shows");
     if (!box) return;
     const key = JSON.stringify([scheduleMode || "", (schedule || []).map((s) => [
-      s.start, s.end, s.start_hour, s.end_hour, s.title, s.credit, s.concept, s.topic, s.sound,
+      s.start, s.end, s.start_hour, s.end_hour, s.title, s.credit, s.concept, s.topic, s.sound, s.panelist_credits,
     ])]);
     if (key === lastShowsKey) return;
     lastShowsKey = key;
@@ -230,7 +327,10 @@
       const det = document.createElement("details");
       const sum = document.createElement("summary");
       const hh = `${String(s.start_hour).padStart(2, "0")}:00-${String(s.end_hour).padStart(2, "0")}:00`;
-      sum.textContent = `${hh}  ${s.title}` + (s.credit ? ` · ${s.credit}` : "");
+      const panels = Array.isArray(s.panelist_credits) && s.panelist_credits.length
+        ? ` · Panel: ${s.panelist_credits.join(", ")}`
+        : "";
+      sum.textContent = `${hh}  ${s.title}` + (s.credit ? ` · ${s.credit}` : "") + panels;
       det.appendChild(sum);
       if (s.concept || s.topic || s.sound) {
         const desc = document.createElement("p");
@@ -873,7 +973,10 @@
   }
 
   async function refreshAll() {
+    const mySeq = channelSeq;
     await refreshStation();
+    if (mySeq !== channelSeq) return;
+    connectEvents();
     await Promise.all([refreshOnAir(), refreshPlaylist(null), refreshScripts(null)]);
   }
 
@@ -1091,11 +1194,20 @@
     window.RadioPlayer.setOnTrackEnded(() => refreshOnAir());
   }
   refreshAll();
-  window.setInterval(refreshOnAir, 3000);
+  window.setInterval(() => {
+    if (!sseOpen || (Date.now() - lastOnAirReceivedAt) >= 10000) {
+      return refreshOnAir();
+    }
+    return undefined;
+  }, 3000);
   window.setInterval(() => {
     refreshStation();
     refreshPlaylist(null);
     refreshScripts(null);
   }, 30000);
   window.setInterval(updateProgress, 1000);
+  if (typeof window.addEventListener === "function") {
+    window.addEventListener("pagehide", closeEvents);
+    window.addEventListener("beforeunload", closeEvents);
+  }
 })();

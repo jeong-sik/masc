@@ -30,6 +30,8 @@ from models import (
     APPLE_SONG_RE,
     KEY_RE,
     AskState,
+    NewsroomKind,
+    NewsroomStatus,
     PlaybackMode,
     ReactionKind,
     RequestStatus,
@@ -37,6 +39,7 @@ from models import (
     SegmentStatus,
     ShiftStatus,
     SignalKind,
+    StandbyState,
     TrackSource,
     apple_song_id,
     directory,
@@ -87,6 +90,23 @@ CREATE TABLE IF NOT EXISTS dynamic_channels (
     updated_at REAL NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS channel_slots (
+    channel_id TEXT NOT NULL,
+    slot_index INTEGER NOT NULL,
+    start_hour INTEGER NOT NULL,
+    end_hour INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    host TEXT,
+    credit TEXT,
+    concept TEXT NOT NULL DEFAULT '',
+    topic TEXT NOT NULL DEFAULT '',
+    sound TEXT NOT NULL DEFAULT '',
+    panelists_json TEXT NOT NULL DEFAULT '[]',
+    updated_at REAL NOT NULL,
+    PRIMARY KEY (channel_id, start_hour)
+);
+CREATE INDEX IF NOT EXISTS idx_channel_slots_ch ON channel_slots(channel_id, start_hour);
+
 CREATE TABLE IF NOT EXISTS tracks (
     id TEXT PRIMARY KEY,
     source TEXT NOT NULL,
@@ -135,6 +155,7 @@ CREATE TABLE IF NOT EXISTS panel_asks (
     turn_index INTEGER NOT NULL DEFAULT 1,
     ask_segment_id TEXT REFERENCES segments(id) ON DELETE SET NULL,
     reply_segment_id TEXT REFERENCES segments(id) ON DELETE SET NULL,
+    callout_guest TEXT,
     state TEXT NOT NULL DEFAULT 'open',
     decline_reason TEXT,
     created_at REAL NOT NULL,
@@ -185,6 +206,39 @@ CREATE TABLE IF NOT EXISTS shifts (
 );
 CREATE INDEX IF NOT EXISTS idx_shifts_host_window ON shifts(host, slot_start, slot_end, status);
 
+CREATE TABLE IF NOT EXISTS standby_offers (
+    id TEXT PRIMARY KEY,
+    channel TEXT NOT NULL,
+    slot_start INTEGER NOT NULL,
+    primary_host TEXT NOT NULL,
+    relief_host TEXT NOT NULL,
+    state TEXT NOT NULL DEFAULT 'open',
+    accepted_segment_id TEXT REFERENCES segments(id) ON DELETE SET NULL,
+    decline_reason TEXT,
+    created_at REAL NOT NULL,
+    expires_at REAL NOT NULL,
+    updated_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_standby_channel_state ON standby_offers(channel, state, created_at);
+CREATE INDEX IF NOT EXISTS idx_standby_relief ON standby_offers(relief_host, state, expires_at);
+
+CREATE TABLE IF NOT EXISTS newsroom_items (
+    id TEXT PRIMARY KEY,
+    channel TEXT NOT NULL DEFAULT 'main',
+    kind TEXT NOT NULL,
+    author TEXT NOT NULL,
+    title TEXT NOT NULL,
+    body TEXT NOT NULL,
+    spoken_text TEXT,
+    priority INTEGER NOT NULL DEFAULT 1,
+    status TEXT NOT NULL DEFAULT 'pending',
+    handled_by TEXT,
+    aired_segment_id TEXT REFERENCES segments(id) ON DELETE SET NULL,
+    created_at REAL NOT NULL,
+    updated_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_newsroom_ch_status ON newsroom_items(channel, status, priority DESC, created_at DESC);
+
 CREATE TABLE IF NOT EXISTS signals (
     id TEXT PRIMARY KEY,
     binding TEXT NOT NULL,
@@ -206,10 +260,18 @@ CREATE INDEX IF NOT EXISTS idx_signals_coalesce ON signals(coalesce_key, deliver
 
 def _signal_priority(kind: SignalKind | str) -> int:
     k = str(kind)
-    if k in (SignalKind.PANEL_ASK, SignalKind.PANEL_REPLY, SignalKind.HUMAN_REQUEST, SignalKind.HUMAN_REPLY):
+    if k in (
+        SignalKind.PANEL_ASK,
+        SignalKind.PANEL_REPLY,
+        SignalKind.STANDBY_OFFER,
+        SignalKind.HUMAN_REQUEST,
+        SignalKind.HUMAN_REPLY,
+    ):
         return 10
-    if k in (SignalKind.SHIFT_START, SignalKind.SHIFT_CLOSING):
+    if k in (SignalKind.SHIFT_START, SignalKind.SHIFT_CLOSING, SignalKind.BREAK_REMINDER):
         return 9
+    if k == SignalKind.NEWSROOM_BRIEF:
+        return 7
     if k == SignalKind.SHIFT_INVITE:
         return 6
     if k in (SignalKind.LISTENER_REQUEST, SignalKind.EXTERNAL_AGENT_REQUEST):
@@ -237,9 +299,27 @@ class RadioStore:
             )
 
         self._close_callbacks: list = []
+        self._signal_listeners: list = []
 
     def register_close(self, callback) -> None:
         self._close_callbacks.append(callback)
+
+    def register_signal_listener(self, callback) -> None:
+        if callback not in self._signal_listeners:
+            self._signal_listeners.append(callback)
+
+    def unregister_signal_listener(self, callback) -> None:
+        try:
+            self._signal_listeners.remove(callback)
+        except ValueError:
+            pass
+
+    def _notify_signal_listeners(self) -> None:
+        for cb in list(self._signal_listeners):
+            try:
+                cb()
+            except Exception:
+                pass
 
     def close(self):
         for cb in reversed(self._close_callbacks):
@@ -402,8 +482,112 @@ class RadioStore:
     def delete_dynamic_channel(self, channel_id: str) -> bool:
         cid = slug(channel_id, "channel")
         with self.transaction():
+            self.db.execute("DELETE FROM channel_slots WHERE channel_id = ?", (cid,))
             cur = self.db.execute("DELETE FROM dynamic_channels WHERE id = ?", (cid,))
             return cur.rowcount == 1
+
+    # ---- Per-Channel Dynamic Timetables ----
+
+    def list_channel_slots(self, channel_id: str | None = None) -> dict[str, list[dict]]:
+        if channel_id is not None:
+            cid = slug(channel_id, "channel")
+            rows = self.db.execute(
+                "SELECT * FROM channel_slots WHERE channel_id = ? ORDER BY start_hour ASC",
+                (cid,),
+            ).fetchall()
+        else:
+            rows = self.db.execute(
+                "SELECT * FROM channel_slots ORDER BY channel_id ASC, start_hour ASC"
+            ).fetchall()
+        grouped: dict[str, list[dict]] = {}
+        for row in rows:
+            try:
+                panels = json.loads(row["panelists_json"] or "[]")
+            except json.JSONDecodeError:
+                panels = []
+            entry: dict = {
+                "index": int(row["slot_index"]),
+                "start_hour": int(row["start_hour"]),
+                "end_hour": int(row["end_hour"]),
+                "title": row["title"],
+                "panelists": panels,
+            }
+            if row["host"]:
+                entry["host"] = row["host"]
+            if row["credit"]:
+                entry["credit"] = row["credit"]
+            if row["concept"]:
+                entry["concept"] = row["concept"]
+            if row["topic"]:
+                entry["topic"] = row["topic"]
+            if row["sound"]:
+                entry["sound"] = row["sound"]
+            grouped.setdefault(row["channel_id"], []).append(entry)
+        return grouped
+
+    def replace_channel_slots(self, channel_id: str, slots: list[dict], now: float | None = None) -> list[dict]:
+        cid = slug(channel_id, "channel")
+        ts = time.time() if now is None else now
+        occupied: set[int] = set()
+        seen_indices: set[int] = set()
+        normalized: list[dict] = []
+        for idx, raw in enumerate(slots):
+            sh = raw["start_hour"]
+            eh = raw["end_hour"]
+            if type(sh) is not int or type(eh) is not int or not (0 <= sh < eh <= 24):
+                raise ValueError(f"Slot {idx}: start_hour and end_hour must satisfy 0 <= start_hour < end_hour <= 24")
+            span = set(range(sh, eh))
+            if occupied & span:
+                raise ValueError(f"Slot {idx}: overlapping hours inside channel '{cid}'")
+            occupied |= span
+            slot_index = raw.get("index", idx)
+            if type(slot_index) is not int or not (0 <= slot_index <= 999):
+                raise ValueError(f"Slot {idx}: invalid slot index")
+            if slot_index in seen_indices:
+                raise ValueError(f"Slot {idx}: duplicate slot index {slot_index} inside channel '{cid}'")
+            seen_indices.add(slot_index)
+            clean_title = plain(raw["title"], 120)
+            clean_host = handle(raw["host"]) if raw.get("host") else None
+            clean_credit = plain(raw["credit"], 40) if raw.get("credit") else None
+            clean_concept = plain(raw["concept"], 160) if raw.get("concept") else ""
+            clean_topic = plain(raw["topic"], 240) if raw.get("topic") else ""
+            clean_sound = plain(raw["sound"], 120) if raw.get("sound") else ""
+            clean_panels = [handle(p) for p in raw.get("panelists", [])]
+            normalized.append({
+                "index": slot_index,
+                "start_hour": sh,
+                "end_hour": eh,
+                "title": clean_title,
+                "host": clean_host,
+                "credit": clean_credit,
+                "concept": clean_concept,
+                "topic": clean_topic,
+                "sound": clean_sound,
+                "panelists": clean_panels,
+            })
+        normalized.sort(key=lambda s: s["start_hour"])
+        with self.transaction():
+            self.db.execute("DELETE FROM channel_slots WHERE channel_id = ?", (cid,))
+            for s in normalized:
+                self.db.execute(
+                    """
+                    INSERT INTO channel_slots(
+                        channel_id, slot_index, start_hour, end_hour, title, host, credit,
+                        concept, topic, sound, panelists_json, updated_at
+                    ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        cid, s["index"], s["start_hour"], s["end_hour"], s["title"], s["host"], s["credit"],
+                        s["concept"], s["topic"], s["sound"], json.dumps(s["panelists"], ensure_ascii=False), ts,
+                    ),
+                )
+        return self.list_channel_slots(cid).get(cid, [])
+
+    def clear_channel_slots(self, channel_id: str) -> int:
+        cid = slug(channel_id, "channel")
+        with self.transaction():
+            cur = self.db.execute("DELETE FROM channel_slots WHERE channel_id = ?", (cid,))
+            return cur.rowcount
 
     # ---- Tracks (Shared Verified Catalog) ----
 
@@ -1005,6 +1189,7 @@ class RadioStore:
         *,
         reply_segment_id: str | None = None,
         decline_reason: str | None = None,
+        callout_guest: str | None = None,
         now: float | None = None,
     ) -> bool:
         """Atomically transition an OPEN panel ask to a terminal state. Returns True iff updated."""
@@ -1014,10 +1199,12 @@ class RadioStore:
                 """
                 UPDATE panel_asks
                 SET state = ?, reply_segment_id = COALESCE(?, reply_segment_id),
-                    decline_reason = COALESCE(?, decline_reason), updated_at = ?
+                    decline_reason = COALESCE(?, decline_reason),
+                    callout_guest = COALESCE(?, callout_guest),
+                    updated_at = ?
                 WHERE id = ? AND state = ?
                 """,
-                (state.value, reply_segment_id, decline_reason, ts, ask_id, AskState.OPEN.value),
+                (state.value, reply_segment_id, decline_reason, callout_guest, ts, ask_id, AskState.OPEN.value),
             )
             return cur.rowcount == 1
 
@@ -1075,6 +1262,80 @@ class RadioStore:
             (thread_id,),
         ).fetchone()
         return dict(row) if row else None
+
+    def thread_participants(self, thread_id: str) -> list[str]:
+        rows = self.db.execute(
+            "SELECT host, guest FROM panel_asks WHERE thread_id = ? ORDER BY turn_index ASC",
+            (thread_id,),
+        ).fetchall()
+        seen: list[str] = []
+        for r in rows:
+            for participant in (r["host"], r["guest"]):
+                if participant and participant not in seen:
+                    seen.append(participant)
+        return seen
+
+    def latest_panel_callout(
+        self,
+        channel: str,
+        *,
+        host: str | None = None,
+        since: float | None = None,
+    ) -> dict | None:
+        """Return the latest unfulfilled typed panelist callout on this channel, if any."""
+        cid = slug(channel, "channel")
+        clauses = ["channel = ?", "state = ?", "callout_guest IS NOT NULL"]
+        params: list = [cid, AskState.ANSWERED.value]
+        if host is not None:
+            clauses.append("host = ?")
+            params.append(handle(host))
+        if since is not None:
+            clauses.append("updated_at >= ?")
+            params.append(float(since))
+        row = self.db.execute(
+            f"""
+            SELECT id, thread_id, host, guest, callout_guest, turn_index, updated_at
+            FROM panel_asks
+            WHERE {' AND '.join(clauses)}
+            ORDER BY updated_at DESC, turn_index DESC LIMIT 1
+            """,
+            params,
+        ).fetchone()
+        if row is None:
+            return None
+        # Superseded if ANY later panel ask was created on this channel (same or different thread)
+        later_ask = self.db.execute(
+            """
+            SELECT 1 FROM panel_asks
+            WHERE channel = ? AND id != ?
+              AND ((thread_id = ? AND turn_index > ?) OR created_at > ?)
+            LIMIT 1
+            """,
+            (cid, row["id"], row["thread_id"], int(row["turn_index"]), float(row["updated_at"])),
+        ).fetchone()
+        if later_ask is not None:
+            return None
+        # Superseded if a music track OR a new non-panel host break was queued on this channel after the reply
+        later_host_or_track = self.db.execute(
+            """
+            SELECT 1 FROM segments
+            WHERE channel = ? AND created_at > ?
+              AND (kind = ? OR (kind = ? AND is_panel = 0))
+            LIMIT 1
+            """,
+            (cid, float(row["updated_at"]), SegmentKind.TRACK.value, SegmentKind.VOICE.value),
+        ).fetchone()
+        if later_host_or_track is not None:
+            return None
+        return {
+            "ask_id": row["id"],
+            "thread_id": row["thread_id"],
+            "host": row["host"],
+            "called_by": row["guest"],
+            "callout_guest": row["callout_guest"],
+            "turn_index": int(row["turn_index"]),
+            "answered_at": float(row["updated_at"]),
+        }
 
     def thread_history(self, thread_id: str, limit: int = 12) -> list[dict]:
         rows = self.db.execute(
@@ -1345,6 +1606,26 @@ class RadioStore:
         ).fetchone()
         return self._row_to_shift(row)
 
+    def active_shift_hosts(self, now: float, *, exclude_channel: str | None = None) -> set[str]:
+        if exclude_channel is not None:
+            cid = slug(exclude_channel, "channel")
+            rows = self.db.execute(
+                """
+                SELECT DISTINCT host FROM shifts
+                WHERE channel != ? AND status IN (?, ?) AND slot_start <= ? AND slot_end > ?
+                """,
+                (cid, ShiftStatus.COMMITTED.value, ShiftStatus.ON_AIR.value, now, now),
+            ).fetchall()
+        else:
+            rows = self.db.execute(
+                """
+                SELECT DISTINCT host FROM shifts
+                WHERE status IN (?, ?) AND slot_start <= ? AND slot_end > ?
+                """,
+                (ShiftStatus.COMMITTED.value, ShiftStatus.ON_AIR.value, now, now),
+            ).fetchall()
+        return {str(r["host"]) for r in rows if r["host"]}
+
     def list_shifts(
         self,
         *,
@@ -1490,6 +1771,279 @@ class RadioStore:
             "last_track": track_row["title"] if track_row else None,
         }
 
+    # ---- Standby 1-Song Relief Failover ----
+
+    def create_standby_offer(
+        self,
+        *,
+        channel: str,
+        slot_start: int,
+        primary_host: str,
+        relief_host: str,
+        expires_at: float,
+        now: float | None = None,
+    ) -> dict:
+        cid = slug(channel, "channel")
+        p_host = handle(primary_host)
+        r_host = handle(relief_host)
+        ts = time.time() if now is None else now
+        offer_id = identity("radio-standby-v1", cid, int(slot_start), p_host, r_host, ts, os.urandom(8).hex())
+        with self.transaction():
+            self.db.execute(
+                """
+                INSERT INTO standby_offers(
+                    id, channel, slot_start, primary_host, relief_host, state,
+                    created_at, expires_at, updated_at
+                ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (offer_id, cid, int(slot_start), p_host, r_host, StandbyState.OPEN.value, ts, float(expires_at), ts),
+            )
+        return self.get_standby_offer(offer_id)
+
+    def get_standby_offer(self, offer_id: str) -> dict | None:
+        if not isinstance(offer_id, str):
+            return None
+        row = self.db.execute("SELECT * FROM standby_offers WHERE id = ?", (offer_id,)).fetchone()
+        return dict(row) if row is not None else None
+
+    def open_standby_offers(
+        self,
+        *,
+        channel: str | None = None,
+        relief_host: str | None = None,
+        active_at: float | None = None,
+        limit: int = 20,
+    ) -> list[dict]:
+        clauses = ["state = ?"]
+        params: list = [StandbyState.OPEN.value]
+        if channel is not None:
+            clauses.append("channel = ?")
+            params.append(slug(channel, "channel"))
+        if relief_host is not None:
+            clauses.append("relief_host = ?")
+            params.append(handle(relief_host))
+        if active_at is not None:
+            clauses.append("expires_at > ?")
+            params.append(float(active_at))
+        params.append(max(1, min(int(limit), 50)))
+        rows = self.db.execute(
+            f"SELECT * FROM standby_offers WHERE {' AND '.join(clauses)} ORDER BY created_at ASC LIMIT ?",
+            params,
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def resolve_standby_offer(
+        self,
+        offer_id: str,
+        state: StandbyState,
+        *,
+        accepted_segment_id: str | None = None,
+        decline_reason: str | None = None,
+        now: float | None = None,
+    ) -> bool:
+        ts = time.time() if now is None else now
+        with self.transaction():
+            cur = self.db.execute(
+                """
+                UPDATE standby_offers
+                SET state = ?,
+                    accepted_segment_id = COALESCE(?, accepted_segment_id),
+                    decline_reason = COALESCE(?, decline_reason),
+                    updated_at = ?
+                WHERE id = ? AND state = ?
+                """,
+                (state.value, accepted_segment_id, decline_reason, ts, offer_id, StandbyState.OPEN.value),
+            )
+            return cur.rowcount == 1
+
+    def expire_stale_standby_offers(self, channel_id: str, now: float) -> list[dict]:
+        cid = slug(channel_id, "channel")
+        with self.transaction():
+            rows = self.db.execute(
+                """
+                SELECT * FROM standby_offers
+                WHERE channel = ? AND state = ? AND expires_at <= ?
+                ORDER BY created_at ASC
+                """,
+                (cid, StandbyState.OPEN.value, float(now)),
+            ).fetchall()
+            if not rows:
+                return []
+            ids = [r["id"] for r in rows]
+            placeholders = ",".join("?" for _ in ids)
+            self.db.execute(
+                f"UPDATE standby_offers SET state = ?, decline_reason = ?, updated_at = ? "
+                f"WHERE id IN ({placeholders}) AND state = ?",
+                (StandbyState.EXPIRED.value, "timeout", now, *ids, StandbyState.OPEN.value),
+            )
+        return [{**dict(r), "state": StandbyState.EXPIRED.value, "decline_reason": "timeout", "updated_at": now} for r in rows]
+
+    def cancel_open_standby_offers(self, channel_id: str, *, reason: str = "primary_returned", now: float | None = None) -> int:
+        cid = slug(channel_id, "channel")
+        ts = time.time() if now is None else now
+        with self.transaction():
+            cur = self.db.execute(
+                """
+                UPDATE standby_offers SET state = ?, decline_reason = ?, updated_at = ?
+                WHERE channel = ? AND state = ?
+                """,
+                (StandbyState.CANCELLED.value, reason[:160], ts, cid, StandbyState.OPEN.value),
+            )
+            return cur.rowcount
+
+    def recent_standby_relief_hosts(self, channel_id: str, since: float) -> set[str]:
+        cid = slug(channel_id, "channel")
+        rows = self.db.execute(
+            """
+            SELECT DISTINCT relief_host FROM standby_offers
+            WHERE channel = ? AND created_at >= ? AND state IN (?, ?, ?)
+            """,
+            (cid, float(since), StandbyState.OPEN.value, StandbyState.DECLINED.value, StandbyState.EXPIRED.value),
+        ).fetchall()
+        return {str(r["relief_host"]) for r in rows if r["relief_host"]}
+
+    def expire_all_stale_standby_offers(self, now: float) -> int:
+        with self.transaction():
+            cur = self.db.execute(
+                """
+                UPDATE standby_offers SET state = ?, decline_reason = ?, updated_at = ?
+                WHERE state = ? AND expires_at <= ?
+                """,
+                (StandbyState.EXPIRED.value, "timeout", float(now), StandbyState.OPEN.value, float(now)),
+            )
+            return cur.rowcount
+
+    def open_standby_relief_hosts(self, now: float | None = None) -> set[str]:
+        if now is not None:
+            rows = self.db.execute(
+                "SELECT DISTINCT relief_host FROM standby_offers WHERE state = ? AND expires_at > ?",
+                (StandbyState.OPEN.value, float(now)),
+            ).fetchall()
+        else:
+            rows = self.db.execute(
+                "SELECT DISTINCT relief_host FROM standby_offers WHERE state = ?",
+                (StandbyState.OPEN.value,),
+            ).fetchall()
+        return {str(r["relief_host"]) for r in rows if r["relief_host"]}
+
+    # ---- Newsroom Editorial Briefs & Live Spots ----
+
+    def create_newsroom_item(
+        self,
+        *,
+        channel: str = "main",
+        kind: NewsroomKind,
+        author: str,
+        title: str,
+        body: str,
+        spoken_text: str | None = None,
+        priority: int = 1,
+        status: NewsroomStatus = NewsroomStatus.PENDING,
+        handled_by: str | None = None,
+        aired_segment_id: str | None = None,
+        now: float | None = None,
+    ) -> dict:
+        cid = slug(channel, "channel")
+        clean_author = handle(author)
+        clean_title = plain(title, 140)
+        clean_body = plain(body, 1200)
+        clean_spoken = plain(spoken_text, 480) if spoken_text else None
+        prio = max(1, min(int(priority), 5))
+        ts = time.time() if now is None else now
+        item_id = identity("radio-newsroom-v1", cid, kind.value, clean_author, clean_title, ts, os.urandom(8).hex())
+        with self.transaction():
+            self.db.execute(
+                """
+                INSERT INTO newsroom_items(
+                    id, channel, kind, author, title, body, spoken_text, priority,
+                    status, handled_by, aired_segment_id, created_at, updated_at
+                ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    item_id, cid, kind.value, clean_author, clean_title, clean_body, clean_spoken, prio,
+                    status.value, handled_by, aired_segment_id, ts, ts,
+                ),
+            )
+        return self.get_newsroom_item(item_id)
+
+    def get_newsroom_item(self, item_id: str) -> dict | None:
+        if not isinstance(item_id, str):
+            return None
+        row = self.db.execute("SELECT * FROM newsroom_items WHERE id = ?", (item_id,)).fetchone()
+        return dict(row) if row is not None else None
+
+    def list_newsroom_items(
+        self,
+        *,
+        channel: str | None = None,
+        status: NewsroomStatus | None = None,
+        kind: NewsroomKind | None = None,
+        limit: int = 30,
+    ) -> list[dict]:
+        clauses: list[str] = []
+        params: list = []
+        if channel is not None:
+            clauses.append("channel = ?")
+            params.append(slug(channel, "channel"))
+        if status is not None:
+            clauses.append("status = ?")
+            params.append(status.value)
+        if kind is not None:
+            clauses.append("kind = ?")
+            params.append(kind.value)
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        params.append(max(1, min(int(limit), 100)))
+        rows = self.db.execute(
+            f"SELECT * FROM newsroom_items {where} ORDER BY priority DESC, created_at DESC LIMIT ?",
+            params,
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def update_newsroom_item(
+        self,
+        item_id: str,
+        *,
+        status: NewsroomStatus,
+        handled_by: str,
+        aired_segment_id: str | None = None,
+        now: float | None = None,
+    ) -> dict | None:
+        ts = time.time() if now is None else now
+        with self.transaction():
+            cur = self.db.execute(
+                """
+                UPDATE newsroom_items
+                SET status = ?, handled_by = ?, aired_segment_id = COALESCE(?, aired_segment_id), updated_at = ?
+                WHERE id = ? AND status IN (?, ?)
+                """,
+                (
+                    status.value,
+                    handled_by,
+                    aired_segment_id,
+                    ts,
+                    item_id,
+                    NewsroomStatus.PENDING.value,
+                    NewsroomStatus.APPROVED.value,
+                ),
+            )
+            if cur.rowcount != 1:
+                return None
+        return self.get_newsroom_item(item_id)
+
+    def pending_newsroom_count(self, channel: str | None = None) -> int:
+        if channel is not None:
+            cid = slug(channel, "channel")
+            row = self.db.execute(
+                "SELECT COUNT(*) AS c FROM newsroom_items WHERE channel = ? AND status = ?",
+                (cid, NewsroomStatus.PENDING.value),
+            ).fetchone()
+        else:
+            row = self.db.execute(
+                "SELECT COUNT(*) AS c FROM newsroom_items WHERE status = ?",
+                (NewsroomStatus.PENDING.value,),
+            ).fetchone()
+        return int(row["c"]) if row else 0
+
     # ---- Patchbay Signal Outbox ----
 
     def enqueue_signal(
@@ -1505,6 +2059,7 @@ class RadioStore:
         ts = time.time() if now is None else now
         sig_id = identity("radio-sig-v2", binding, kind.value, dedup_key)
         prio = _signal_priority(kind)
+        inserted = False
         with self.transaction():
             if self.db.execute("SELECT 1 FROM signals WHERE id = ?", (sig_id,)).fetchone() is not None:
                 return sig_id
@@ -1516,7 +2071,7 @@ class RadioStore:
                     """,
                     (ts, coalesce_key, sig_id),
                 )
-            self.db.execute(
+            cur = self.db.execute(
                 """
                 INSERT OR IGNORE INTO signals(
                     id, binding, kind, priority, coalesce_key, payload_json,
@@ -1525,7 +2080,16 @@ class RadioStore:
                 """,
                 (sig_id, binding, kind.value, prio, coalesce_key, json.dumps(payload, ensure_ascii=False), ts, ts),
             )
+            inserted = cur.rowcount == 1
+        if inserted:
+            self._notify_signal_listeners()
         return sig_id
+
+    def pending_signals_count(self) -> int:
+        row = self.db.execute(
+            "SELECT COUNT(*) AS c FROM signals WHERE delivered_at IS NULL AND terminal_error IS NULL"
+        ).fetchone()
+        return int(row["c"]) if row else 0
 
     def due_signals(self, now: float, limit: int = 20) -> list[dict]:
         rows = self.db.execute(

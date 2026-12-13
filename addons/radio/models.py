@@ -106,6 +106,28 @@ class ShiftStatus(StrEnum):
     RELEASED = "released"
 
 
+class StandbyState(StrEnum):
+    OPEN = "open"
+    ACCEPTED = "accepted"
+    DECLINED = "declined"
+    EXPIRED = "expired"
+    CANCELLED = "cancelled"
+
+
+class NewsroomKind(StrEnum):
+    BULLETIN = "bulletin"
+    SPOT = "spot"
+    PITCH = "pitch"
+    SCHEDULE_NOTE = "schedule_note"
+
+
+class NewsroomStatus(StrEnum):
+    PENDING = "pending"
+    APPROVED = "approved"
+    AIRED = "aired"
+    DISMISSED = "dismissed"
+
+
 class ReactionKind(StrEnum):
     ENJOY = "enjoy"
     MUSIC = "music"
@@ -114,11 +136,14 @@ class ReactionKind(StrEnum):
 
 class SignalKind(StrEnum):
     BREAK_DUE = "radio_break_due"
+    BREAK_REMINDER = "radio_break_reminder"
     SHIFT_START = "radio_shift_start"
     SHIFT_CLOSING = "radio_shift_closing"
     SHIFT_INVITE = "radio_shift_invite"
+    STANDBY_OFFER = "radio_standby_offer"
     PANEL_ASK = "radio_panel_ask"
     PANEL_REPLY = "radio_panel_reply"
+    NEWSROOM_BRIEF = "radio_newsroom_brief"
     LISTENER_REQUEST = "radio_listener_request"
     HUMAN_REQUEST = "radio_human_request"
     HUMAN_REPLY = "radio_human_reply"
@@ -482,6 +507,7 @@ class ShowSlot:
             "topic": self.topic,
             "aim": self.aim,
             "sound": self.sound,
+            "panelist_credits": [credits.get(p, p) for p in self.panelists],
         }
 
     def to_keeper(self, start_ts: int, end_ts: int, credits: dict[str, str]) -> dict:
@@ -581,6 +607,10 @@ class StationConfig:
     country: str = "US"
     device_name: str = "MASC Radio"
     pre_break_seconds: int = 180
+    max_pre_break_seconds: int = 240
+    break_reminder_seconds: int = 75
+    standby_failover_seconds: int = 90
+    standby_offer_timeout_seconds: int = 120
     idle_spot_delay_seconds: int = 12
     panel_ask_timeout_seconds: int = 120
     max_consecutive_spots: int = 3
@@ -591,6 +621,8 @@ class StationConfig:
     credits: dict[str, str] = field(default_factory=dict)
     hosts: tuple[str, ...] = ()
     panelists: tuple[str, ...] = ()
+    standby_hosts: tuple[str, ...] = ()
+    newsroom: tuple[str, ...] = ()
     channels: tuple[ChannelConfig, ...] = (ChannelConfig(id="main", name="Main", frequency="CH 1"),)
     revision: str = ""
 
@@ -632,7 +664,14 @@ class StationConfig:
                 busy.add(h)
         return busy
 
-    def active_panelists(self, channel_id: str, now: float, *, exclude: str | None = None) -> list[dict]:
+    def active_panelists(
+        self,
+        channel_id: str,
+        now: float,
+        *,
+        exclude: str | None = None,
+        extra_busy: set[str] | None = None,
+    ) -> list[dict]:
         ch = self.channel(channel_id)
         tz = self.tz()
         show, _, _ = ch.current_show(now, tz)
@@ -643,7 +682,7 @@ class StationConfig:
         else:
             names = list(self.panelists)
         # Never pull a Keeper who is actively hosting another channel at this hour
-        busy_elsewhere = self.busy_hosts(now, exclude_channel=ch.id)
+        busy_elsewhere = self.busy_hosts(now, exclude_channel=ch.id) | set(extra_busy or set())
         result = []
         seen: set[str] = set()
         for name in names:
@@ -673,6 +712,35 @@ class StationConfig:
                         panel_list.append(p)
         return host_list, panel_list
 
+    def all_standby_hosts(self) -> list[str]:
+        out: list[str] = []
+        for s in self.standby_hosts:
+            if s and s not in out:
+                out.append(s)
+        return out
+
+    def all_newsroom(self) -> list[str]:
+        out: list[str] = []
+        for n in self.newsroom:
+            if n and n not in out:
+                out.append(n)
+        return out
+
+    def standby_candidates(
+        self,
+        channel_id: str,
+        now: float,
+        *,
+        exclude: set[str] | None = None,
+    ) -> list[str]:
+        excluded = set(exclude or set()) | self.busy_hosts(now, exclude_channel=channel_id)
+        hosts, panels = self.all_participants()
+        ordered: list[str] = []
+        for name in (*self.standby_hosts, *hosts, *panels):
+            if name and name not in excluded and name not in ordered:
+                ordered.append(name)
+        return ordered
+
     def is_host(self, actor: str | None) -> bool:
         if actor is None:
             return True
@@ -687,8 +755,18 @@ class StationConfig:
         _, panels = self.all_participants()
         return actor in panels
 
+    def is_standby_host(self, actor: str | None) -> bool:
+        if actor is None:
+            return True
+        return actor in self.standby_hosts or self.is_host(actor) or self.is_panelist(actor)
+
+    def is_newsroom(self, actor: str | None) -> bool:
+        if actor is None:
+            return True
+        return actor in self.newsroom
+
     def is_participant(self, actor: str | None) -> bool:
-        return self.is_host(actor) or self.is_panelist(actor)
+        return self.is_host(actor) or self.is_panelist(actor) or actor in self.standby_hosts or actor in self.newsroom
 
     @staticmethod
     def _parse_shows(shows_raw, default_host: str | None) -> tuple[ShowSlot, ...]:
@@ -700,6 +778,7 @@ class StationConfig:
         }
         shows: list[ShowSlot] = []
         occupied: set[int] = set()
+        seen_indices: set[int] = set()
         for idx, entry in enumerate(shows_raw):
             if not isinstance(entry, dict):
                 raise ValueError("Each show entry must be a table")
@@ -712,6 +791,10 @@ class StationConfig:
             if occupied & span:
                 raise ValueError(f"Show {idx}: overlapping hours inside channel")
             occupied |= span
+            slot_idx = _strict_int(entry.get("index", idx), "index", minimum=0, maximum=999)
+            if slot_idx in seen_indices:
+                raise ValueError(f"Show {idx}: duplicate slot index {slot_idx} inside channel")
+            seen_indices.add(slot_idx)
             host = handle(entry["host"]) if entry.get("host") else default_host
             credit = plain(entry["credit"], 40) if entry.get("credit") else None
             raw_panels = entry.get("panelists", [])
@@ -719,7 +802,7 @@ class StationConfig:
                 raise ValueError(f"Show {idx}: panelists must be a list")
             show_panels = tuple(handle(p) for p in raw_panels)
             shows.append(ShowSlot(
-                index=_strict_int(entry.get("index", idx), "index", minimum=0, maximum=999),
+                index=slot_idx,
                 start_hour=sh,
                 end_hour=eh,
                 title=plain(entry["title"], 120),
@@ -812,6 +895,37 @@ class StationConfig:
         updated = replace(self, channels=new_channels, revision="")
         return replace(updated, revision=identity("station-config-v2", asdict(updated)))
 
+    def with_channel_slots(
+        self,
+        slots_by_channel: dict[str, list[dict]],
+        *,
+        strict_unknown: bool = True,
+    ) -> "StationConfig":
+        if not slots_by_channel:
+            return self
+        known_ids = {ch.id for ch in self.channels}
+        updated_channels: list[ChannelConfig] = []
+        changed = False
+        for ch in self.channels:
+            raw_slots = slots_by_channel.get(ch.id)
+            if raw_slots:
+                parsed_shows = self._parse_shows(raw_slots, ch.default_host)
+                updated_channels.append(replace(ch, shows=parsed_shows))
+                changed = True
+            else:
+                updated_channels.append(ch)
+        for cid, rows in slots_by_channel.items():
+            if cid not in known_ids and rows:
+                if strict_unknown:
+                    raise ValueError(f"Channel schedule references unknown channel '{cid}'")
+                LOG.debug("Ignoring orphaned channel_slots for removed channel '%s'", cid)
+        if not changed:
+            return self
+        new_channels = tuple(updated_channels)
+        self._validate_cross_channel_hosts(new_channels)
+        updated = replace(self, channels=new_channels, revision="")
+        return replace(updated, revision=identity("station-config-v2", asdict(updated)))
+
     @classmethod
     def load(cls, path: Path | None) -> "StationConfig":
         if path is None:
@@ -836,7 +950,9 @@ class StationConfig:
             raise ValueError("[station] must be a table")
         _strict_keys(st, {
             "name", "motto", "timezone", "outlet", "language", "country", "device_name",
-            "pre_break_seconds", "idle_spot_delay_seconds", "panel_ask_timeout_seconds",
+            "pre_break_seconds", "max_pre_break_seconds", "break_reminder_seconds",
+            "standby_failover_seconds", "standby_offer_timeout_seconds",
+            "idle_spot_delay_seconds", "panel_ask_timeout_seconds",
             "max_consecutive_spots", "auto_dj_enabled", "trust_cf_headers",
             "allow_open_hosting", "default_host",
         }, "[station]")
@@ -852,6 +968,31 @@ class StationConfig:
             raise ValueError("station.country must be a 2-letter ISO country code (e.g. US, KR, JP)")
         device_name = plain(st.get("device_name", name), 64)
         pre_break = _strict_int(st.get("pre_break_seconds", 180), "pre_break_seconds", minimum=15, maximum=600)
+        default_max_pre = max(pre_break, 240)
+        max_pre_break = _strict_int(
+            st.get("max_pre_break_seconds", default_max_pre),
+            "max_pre_break_seconds",
+            minimum=pre_break,
+            maximum=600,
+        )
+        break_reminder = _strict_int(
+            st.get("break_reminder_seconds", 75),
+            "break_reminder_seconds",
+            minimum=0,
+            maximum=300,
+        )
+        standby_failover = _strict_int(
+            st.get("standby_failover_seconds", 90),
+            "standby_failover_seconds",
+            minimum=0,
+            maximum=600,
+        )
+        standby_timeout = _strict_int(
+            st.get("standby_offer_timeout_seconds", 120),
+            "standby_offer_timeout_seconds",
+            minimum=30,
+            maximum=600,
+        )
         idle_delay = _strict_int(st.get("idle_spot_delay_seconds", 12), "idle_spot_delay_seconds", minimum=2, maximum=120)
         panel_timeout = _strict_int(
             st.get("panel_ask_timeout_seconds", 120), "panel_ask_timeout_seconds", minimum=30, maximum=900,
@@ -871,13 +1012,18 @@ class StationConfig:
         part = raw.get("participants", {})
         if not isinstance(part, dict):
             raise ValueError("[participants] must be a table")
-        _strict_keys(part, {"hosts", "panelists", "credits"}, "[participants]")
+        _strict_keys(part, {"hosts", "panelists", "standby_hosts", "newsroom", "credits"}, "[participants]")
         raw_hosts = part.get("hosts", [])
         raw_panels = part.get("panelists", [])
-        if not isinstance(raw_hosts, list) or not isinstance(raw_panels, list):
-            raise ValueError("participants.hosts and panelists must be lists")
+        raw_standby = part.get("standby_hosts", [])
+        raw_newsroom = part.get("newsroom", [])
+        if (not isinstance(raw_hosts, list) or not isinstance(raw_panels, list)
+                or not isinstance(raw_standby, list) or not isinstance(raw_newsroom, list)):
+            raise ValueError("participants.hosts, panelists, standby_hosts, and newsroom must be lists")
         hosts = tuple(handle(h) for h in raw_hosts)
         panelists = tuple(handle(p) for p in raw_panels)
+        standby_hosts = tuple(handle(s) for s in raw_standby)
+        newsroom = tuple(handle(n) for n in raw_newsroom)
         credits_raw = part.get("credits", {})
         if not isinstance(credits_raw, dict):
             raise ValueError("[participants.credits] must be a table")
@@ -926,12 +1072,15 @@ class StationConfig:
         cfg = cls(
             name=name, motto=motto, timezone=tz_name, outlet=outlet,
             language=language, country=country, device_name=device_name,
-            pre_break_seconds=pre_break, idle_spot_delay_seconds=idle_delay,
+            pre_break_seconds=pre_break, max_pre_break_seconds=max_pre_break,
+            break_reminder_seconds=break_reminder, standby_failover_seconds=standby_failover,
+            standby_offer_timeout_seconds=standby_timeout, idle_spot_delay_seconds=idle_delay,
             panel_ask_timeout_seconds=panel_timeout,
             max_consecutive_spots=max_spots, auto_dj_enabled=auto_dj,
             trust_cf_headers=trust_cf,
             allow_open_hosting=allow_open, default_host=default_host,
-            credits=credits, hosts=hosts, panelists=panelists, channels=ch_tuple,
+            credits=credits, hosts=hosts, panelists=panelists,
+            standby_hosts=standby_hosts, newsroom=newsroom, channels=ch_tuple,
         )
         return replace(cfg, revision=identity("station-config-v2", asdict(cfg)))
 
@@ -967,13 +1116,16 @@ def load_spots(path: Path | None) -> list[Spot]:
 class LiveConfig:
     """Fail-closed hot-reloading wrapper around external operator station files."""
 
-    def __init__(self, data_dir: Path | None, *, dynamic_provider=None):
+    def __init__(self, data_dir: Path | None, *, dynamic_provider=None, schedule_provider=None):
         self.data_dir = Path(data_dir) if data_dir else None
         self._dynamic_provider = dynamic_provider
+        self._schedule_provider = schedule_provider
         self._station_mtime: tuple[int, int] | None = None
         self._spots_mtime: tuple[int, int] | None = None
         self._has_station_file = bool(self.station_path and self.station_path.exists())
-        self.last_error: str | None = None
+        self._file_error: str | None = None
+        self._dynamic_error: str | None = None
+        self._warned_orphan_channels: set[str] = set()
         if self.data_dir is None:
             self._station: StationConfig = StationConfig.load(None)
         elif self._has_station_file:
@@ -982,9 +1134,19 @@ class LiveConfig:
             # Fail-closed when an operator data-dir was explicitly configured without station.toml
             base = StationConfig(allow_open_hosting=False)
             self._station = replace(base, revision=identity("station-config-v2", asdict(base)))
-            self.last_error = "station.toml missing in configured data directory"
+            self._file_error = "station.toml missing in configured data directory"
         self._spots: list[Spot] = load_spots(self.spots_path)
         self._record_mtimes()
+
+    @property
+    def last_error(self) -> str | None:
+        return self._file_error or self._dynamic_error
+
+    @last_error.setter
+    def last_error(self, value: str | None) -> None:
+        self._file_error = value
+        if value is None:
+            self._dynamic_error = None
 
     @property
     def station_path(self) -> Path | None:
@@ -1017,14 +1179,31 @@ class LiveConfig:
         self._spots_mtime = self._stamp(self.spots_path)
 
     def _apply_dynamic(self, base: StationConfig) -> StationConfig:
-        if self._dynamic_provider is None:
-            return base
-        try:
-            return base.with_dynamic_channels(self._dynamic_provider())
-        except ValueError as exc:
-            self.last_error = f"dynamic channels ignored: {exc}"
-            LOG.warning("Dynamic channel merge skipped: %s", exc)
-            return base
+        merged = base
+        dyn_err: str | None = None
+        if self._dynamic_provider is not None:
+            try:
+                merged = merged.with_dynamic_channels(self._dynamic_provider())
+            except ValueError as exc:
+                dyn_err = f"dynamic channels ignored: {exc}"
+                LOG.warning("Dynamic channel merge skipped: %s", exc)
+        if self._schedule_provider is not None:
+            try:
+                slots = self._schedule_provider()
+                if slots:
+                    known_ids = {ch.id for ch in merged.channels}
+                    orphans = {cid for cid, rows in slots.items() if cid not in known_ids and rows}
+                    for cid in sorted(orphans - self._warned_orphan_channels):
+                        LOG.warning("Ignoring orphaned channel_slots for removed channel '%s'", cid)
+                    self._warned_orphan_channels = orphans
+                    merged = merged.with_channel_slots(slots, strict_unknown=False)
+                else:
+                    self._warned_orphan_channels.clear()
+            except ValueError as exc:
+                dyn_err = f"channel schedules ignored: {exc}"
+                LOG.warning("Channel schedule merge skipped: %s", exc)
+        self._dynamic_error = dyn_err
+        return merged
 
     @property
     def station(self) -> StationConfig:
@@ -1033,29 +1212,33 @@ class LiveConfig:
             if stamp is None and self._has_station_file:
                 # Fail-closed: never fall back to open hosting if station.toml disappears
                 msg = "station.toml missing; retaining last valid configuration"
-                if self.last_error != msg:
+                if self._file_error != msg:
                     LOG.warning(msg)
-                self.last_error = msg
+                self._file_error = msg
             elif stamp is not None:
                 try:
                     loaded = StationConfig.load(self.station_path)
                     dyn_rows = self._dynamic_provider() if self._dynamic_provider is not None else []
                     merged = loaded.with_dynamic_channels(dyn_rows) if dyn_rows else loaded
+                    sched_map = self._schedule_provider() if self._schedule_provider is not None else {}
+                    if sched_map:
+                        merged = merged.with_channel_slots(sched_map, strict_unknown=False)
                     self._station = loaded
                     self._has_station_file = True
                     self._station_mtime = stamp
-                    self.last_error = None
+                    self._file_error = None
+                    self._dynamic_error = None
                     return merged
                 except OSError as exc:
                     msg = f"station.toml reload failed: {exc.strerror or type(exc).__name__}"
-                    if self.last_error != msg:
+                    if self._file_error != msg:
                         LOG.warning(msg)
-                    self.last_error = msg
+                    self._file_error = msg
                 except (ValueError, KeyError) as exc:
                     msg = f"station.toml reload failed: {exc}"
-                    if self.last_error != msg:
+                    if self._file_error != msg:
                         LOG.warning(msg)
-                    self.last_error = msg
+                    self._file_error = msg
         return self._apply_dynamic(self._station)
 
     @property
@@ -1073,9 +1256,12 @@ class LiveConfig:
         if self.data_dir is not None and (self.station_path is None or not self.station_path.exists()):
             raise ValueError("station.toml is missing")
         loaded = StationConfig.load(self.station_path if self.data_dir is not None else None)
-        # Validate dynamic channels strictly BEFORE committing reload so conflicts fail closed
+        # Validate dynamic channels & schedules strictly BEFORE committing reload so conflicts fail closed
         dyn_rows = self._dynamic_provider() if self._dynamic_provider is not None else []
         merged = loaded.with_dynamic_channels(dyn_rows) if dyn_rows else loaded
+        sched_map = self._schedule_provider() if self._schedule_provider is not None else {}
+        if sched_map:
+            merged = merged.with_channel_slots(sched_map, strict_unknown=False)
         try:
             spots = load_spots(self.spots_path) if (self.spots_path and self.spots_path.exists()) else []
         except (KeyError, json.JSONDecodeError) as exc:

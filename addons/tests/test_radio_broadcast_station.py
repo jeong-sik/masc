@@ -738,6 +738,74 @@ class BroadcastStationCoreTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(self.store, "recently_played_track_ids", return_value={direct, topic}):
             self.assertEqual((await offline.search(query, limit=1))[0]["id"], spotify)
 
+    async def test_mixed_search_keeps_artist_boundaries_and_discards_stale_local_suggestions(self):
+        search = TrackSearcher(self.store, allow_youtube=False)
+        for source, track_id, artist, title in (
+            (TrackSource.SPOTIFY, "spotify:track:" + "B" * 22, "North Quartet", "Last Train"),
+            (TrackSource.VAULT, "vault:" + "a" * 64, "North", "Quartet Last Train"),
+            (TrackSource.LOCAL, "local:" + "b" * 64, "North Quartet", "Last Train"),
+        ):
+            self.store.upsert_track(
+                track_id=track_id, source=source, artist=artist, title=title,
+                seconds=184, local_path=str(self.root / "missing.mp3"),
+            )
+        for root in (None, self.root):
+            search.music_dir = root
+            hits = await search.search("North Quartet - Last Train", limit=1)
+            self.assertEqual(hits[0]["source"], "spotify")
+        self.assertEqual((await search.search("North - Quartet Last Train", limit=1))[0]["source"], "vault")
+
+    async def test_mixed_search_prefers_a_live_topic_over_partial_catalog_and_unrelated_uploads(self):
+        self.store.upsert_track(
+            track_id="otherYTube0", source=TrackSource.YOUTUBE, artist="North Quartet",
+            title="Last Train (Live)", seconds=188,
+        )
+        self.store.upsert_track(
+            track_id="spotify:track:" + "B" * 22, source=TrackSource.SPOTIFY,
+            artist="North Quartet", title="Last Train", seconds=184,
+        )
+        search = TrackSearcher(self.store, yt_dlp="yt-dlp", allow_live_network=False)
+        uploads = [
+            {"id": "otherYTube1", "title": "Some other song", "channel": "Verified",
+             "channel_is_verified": True, "duration": 240},
+            {"id": "topicYTube1", "title": "Last Train", "channel": "North Quartet - Topic", "duration": 184},
+        ]
+        with patch("search.subprocess.run", return_value=subprocess.CompletedProcess(
+            [], 0, stdout="\n".join(map(json.dumps, uploads)),
+        )):
+            hits = await search.search("North Quartet - Last Train", limit=1)
+        self.assertEqual(hits[0]["id"], "topicYTube1")
+
+    async def test_short_mixed_search_does_not_pull_unrelated_catalog_rows_into_rotation(self):
+        search = TrackSearcher(self.store, allow_youtube=False)
+        self.store.upsert_track(
+            source=TrackSource.SPOTIFY, track_id="spotify:track:" + "A" * 22, seconds=203,
+            artist="North Quartet", title="A Completely Different Song",
+        )
+        for idx, suffix in enumerate(("Live", "Mix")):
+            self.store.upsert_track(
+                source=TrackSource.APPLE_MUSIC, track_id=f"apple:12345678{idx}", seconds=190,
+                artist="North Quartet", title=f"Last Train ({suffix})",
+            )
+        hits = await search.search("North Quartet - Last Train", limit=1)
+        self.assertEqual(hits[0]["source"], "apple_music")
+
+    async def test_mixed_search_keeps_artist_boundaries_in_provider_cache(self):
+        search = TrackSearcher(self.store, allow_youtube=False, allow_live_network=True)
+
+        def provider(query, limit, country):
+            artist, title = query.split(" - ")
+            sid = "123456781" if artist == "North" else "123456782"
+            return [{"id": f"apple:{sid}", "artist": artist, "title": title, "seconds": 190}]
+
+        with (
+            patch.object(search, "_discover_itunes_sync", side_effect=provider),
+            patch.object(search, "_search_spotify_api_sync", return_value=[]),
+        ):
+            first = await search.search("North - Quartet Last Train", limit=1)
+            second = await search.search("North Quartet - Last Train", limit=1)
+        self.assertEqual([first[0]["artist"], second[0]["artist"]], ["North", "North Quartet"])
+
     async def test_multi_source_live_search_interleaving_vault_tracks_and_host_spotify_sync(self):
         # 1. SoundCloud canonical URL validation rejects reserved/malformed URLs
         self.assertEqual(

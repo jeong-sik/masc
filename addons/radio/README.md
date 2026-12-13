@@ -39,8 +39,8 @@ participating Keepers through Patchbay cables.
   For an artist and full title, mixed searches surface matching station audio
   and artist Topic uploads before other services within each recent-play group.
   These are suggestions. Confirm the uploader and version before selection.
-  Explicit provider searches, track IDs, requests and scheduled recordings
-  keep their selected source.
+  Explicit provider searches and supported direct lookups keep their selected
+  source. Search does not change requests or scheduled recordings.
   After **Tune In**, the receiver waits for the selected Spotify or SoundCloud
   player to become ready, then seeks to the current broadcast position. MusicKit
   reuses a listener's existing grant when the station has configured Apple Music.

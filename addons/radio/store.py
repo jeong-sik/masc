@@ -17,6 +17,7 @@ Patchbay outbox:
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from contextlib import contextmanager
 import json
 import logging
@@ -711,7 +712,10 @@ class RadioStore:
         row = self.db.execute("SELECT * FROM tracks WHERE id = ?", (track_id,)).fetchone()
         return self._row_to_track(row)
 
-    def list_tracks(self, *, query: str = "", source: str | None = None, limit: int = 40) -> list[dict]:
+    def list_tracks(
+        self, *, query: str = "", source: str | None = None, limit: int = 40,
+        priority: Callable[[dict], int] | None = None,
+    ) -> list[dict]:
         lim = max(1, min(int(limit), 200))
         needle = normalize_text(query)
         if not needle:
@@ -768,6 +772,8 @@ class RadioStore:
                 if hits >= min_hits:
                     scored.append((hits * 20, tr))
         scored.sort(key=lambda pair: (-pair[0], -pair[1]["added_at"]))
+        if priority is not None:
+            scored.sort(key=lambda pair: priority(pair[1]))
         return [tr for _, tr in scored[:lim]]
 
     def count_tracks(self) -> int:

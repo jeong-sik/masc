@@ -541,7 +541,7 @@ def build_app(
                 "show_hours": (
                     f"{show.start_hour:02d}:00-{show.end_hour:02d}:00" if show else None
                 ),
-                "next_show": None if show else ch.next_show(now, tz, st.credits),
+                "next_show": None if show else next(iter(air.schedule(ch, now, st)), None),
                 "credit": (
                     (show.credit or st.participant_credit(eff_host))
                     if (show and eff_host == show.host)

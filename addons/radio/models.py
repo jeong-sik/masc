@@ -110,6 +110,7 @@ class ShiftStatus(StrEnum):
     COMPLETED = "completed"
     DECLINED = "declined"
     RELEASED = "released"
+    SUPERSEDED = "superseded"
 
 
 class StandbyState(StrEnum):
@@ -741,6 +742,7 @@ class StationConfig:
         now: float,
         *,
         exclude: str | None = None,
+        busy: set[str] | None = None,
         extra_busy: set[str] | None = None,
     ) -> list[dict]:
         ch = self.channel(channel_id)
@@ -753,7 +755,7 @@ class StationConfig:
         else:
             names = list(self.panelists)
         # Never pull a Keeper who is actively hosting another channel at this hour
-        busy_elsewhere = self.busy_hosts(now, exclude_channel=ch.id) | set(extra_busy or set())
+        busy_elsewhere = self.busy_hosts(now, exclude_channel=ch.id) | set(extra_busy or set()) if busy is None else busy
         result = []
         seen: set[str] = set()
         for name in names:
@@ -811,6 +813,10 @@ class StationConfig:
             if name and name not in excluded and name not in ordered:
                 ordered.append(name)
         return ordered
+
+    def can_host_shift(self, actor: str | None) -> bool:
+        """A named standby can cover a specific accepted booking."""
+        return self.is_host(actor) or actor in self.standby_hosts
 
     def is_host(self, actor: str | None) -> bool:
         if actor is None:

@@ -216,6 +216,7 @@ CREATE TABLE IF NOT EXISTS shifts (
     slot_start INTEGER NOT NULL,
     slot_end INTEGER NOT NULL,
     show_title TEXT NOT NULL DEFAULT '',
+    roster_managed INTEGER NOT NULL DEFAULT 0,
     host TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'committed',
     note TEXT NOT NULL DEFAULT '',
@@ -295,6 +296,26 @@ CREATE TABLE IF NOT EXISTS radio_script_versions (
     PRIMARY KEY(script_id, revision)
 );
 
+-- Keep each displaced commitment and its own contribution counts. A new
+-- invitation never reuses the decision handle of an earlier appearance.
+CREATE TABLE IF NOT EXISTS shift_history (
+    seq INTEGER PRIMARY KEY, id TEXT NOT NULL, channel TEXT NOT NULL,
+    slot_start INTEGER NOT NULL, slot_end INTEGER NOT NULL,
+    show_title TEXT NOT NULL, host TEXT NOT NULL, status TEXT NOT NULL,
+    roster_managed INTEGER NOT NULL,
+    breaks_delivered INTEGER NOT NULL, missed_breaks INTEGER NOT NULL,
+    last_checkin_at REAL, created_at REAL NOT NULL, updated_at REAL NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS shift_history_transition
+BEFORE UPDATE OF id, status ON shifts
+WHEN OLD.id != NEW.id OR OLD.status != NEW.status
+BEGIN
+    INSERT INTO shift_history(id, channel, slot_start, slot_end, show_title, host, status, roster_managed,
+        breaks_delivered, missed_breaks, last_checkin_at, created_at, updated_at)
+    VALUES(OLD.id, OLD.channel, OLD.slot_start, OLD.slot_end, OLD.show_title, OLD.host, OLD.status, OLD.roster_managed,
+        OLD.breaks_delivered, OLD.missed_breaks, OLD.last_checkin_at, OLD.created_at, OLD.updated_at);
+END;
+
 CREATE TABLE IF NOT EXISTS signals (
     id TEXT PRIMARY KEY,
     binding TEXT NOT NULL,
@@ -354,6 +375,10 @@ class RadioStore:
             columns = {row["name"] for row in self.db.execute("PRAGMA table_info(panel_asks)")}
             if "callout_guest" not in columns:
                 self.db.execute("ALTER TABLE panel_asks ADD COLUMN callout_guest TEXT")
+            if "roster_managed" not in {c["name"] for c in self.db.execute("PRAGMA table_info(shifts)")}:
+                # Legacy notes are free text. Preserve existing assignments as
+                # explicit until they expire, even when their note says "scheduled".
+                self.db.execute("ALTER TABLE shifts ADD COLUMN roster_managed INTEGER NOT NULL DEFAULT 0")
             self.db.execute(
                 "INSERT OR IGNORE INTO meta(key, value) VALUES('mode', ?)",
                 (PlaybackMode.LIVE.value,),
@@ -1768,6 +1793,7 @@ class RadioStore:
         show_title: str,
         host: str,
         status: ShiftStatus = ShiftStatus.COMMITTED,
+        roster_managed: bool = False,
         note: str = "",
         now: float | None = None,
     ) -> dict:
@@ -1778,8 +1804,13 @@ class RadioStore:
         clean_title = plain(show_title, 120) if show_title else cid
         clean_note = plain(note, 200) if note else ""
         ts = time.time() if now is None else now
-        shift_id = identity("radio-shift-v1", cid, slot_start)
         with self.transaction():
+            prior = self.get_shift(cid, slot_start)
+            if prior and (prior["host"], prior["status"], prior["slot_end"], prior["show_title"],
+                          prior["note"], prior["roster_managed"]) == (
+                clean_host, status.value, slot_end, clean_title, clean_note, roster_managed,
+            ):
+                return prior
             if status in (ShiftStatus.COMMITTED, ShiftStatus.ON_AIR):
                 conflict = self.db.execute(
                     """
@@ -1795,21 +1826,35 @@ class RadioStore:
                     raise ValueError(
                         f"Host '{clean_host}' already has an overlapping shift commitment on channel '{conflict['channel']}'"
                     )
+                if (prior and prior["status"] in (ShiftStatus.COMMITTED, ShiftStatus.ON_AIR)
+                        and (prior["host"], prior["slot_end"], prior["show_title"]) == (clean_host, slot_end, clean_title)):
+                    # Confirmation and note edits are not handovers. Keep the
+                    # original programme, decision handle and airtime counters.
+                    self.db.execute(
+                        """UPDATE shifts SET status = ?, note = ?, roster_managed = ?, updated_at = ?
+                           WHERE id = ?""",
+                        (status.value, clean_note, roster_managed, ts, prior["id"]),
+                    )
+                    return self.get_shift_by_id(prior["id"])
+            shift_id = identity("radio-shift-v2", cid, slot_start, clean_host, os.urandom(16).hex())
             self.db.execute(
                 """
                 INSERT INTO shifts(
                     id, channel, slot_start, slot_end, show_title, host, status,
-                    note, breaks_delivered, missed_breaks, last_checkin_at, created_at, updated_at
-                ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, 0, 0, NULL, ?, ?)
+                    note, roster_managed, breaks_delivered, missed_breaks, last_checkin_at, created_at, updated_at
+                ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, NULL, ?, ?)
                 ON CONFLICT(channel, slot_start) DO UPDATE SET
+                    id = excluded.id, created_at = excluded.created_at,
+                    roster_managed = excluded.roster_managed,
+                    breaks_delivered = 0, missed_breaks = 0, last_checkin_at = NULL,
                     slot_end = excluded.slot_end,
                     show_title = excluded.show_title,
                     host = excluded.host,
                     status = excluded.status,
-                    note = CASE WHEN excluded.note != '' THEN excluded.note ELSE shifts.note END,
+                    note = excluded.note,
                     updated_at = excluded.updated_at
                 """,
-                (shift_id, cid, slot_start, slot_end, clean_title, clean_host, status.value, clean_note, ts, ts),
+                (shift_id, cid, slot_start, slot_end, clean_title, clean_host, status.value, clean_note, roster_managed, ts, ts),
             )
             row = self.db.execute("SELECT * FROM shifts WHERE channel = ? AND slot_start = ?", (cid, slot_start)).fetchone()
         return dict(row)
@@ -1827,6 +1872,41 @@ class RadioStore:
             return None
         row = self.db.execute("SELECT * FROM shifts WHERE id = ?", (shift_id,)).fetchone()
         return self._row_to_shift(row)
+
+    def outstanding_shifts(self, now: float) -> list[dict]:
+        rows = self.db.execute(
+            "SELECT * FROM shifts WHERE slot_end > ? AND status IN (?, ?, ?)",
+            (now, ShiftStatus.COMMITTED.value, ShiftStatus.ON_AIR.value, ShiftStatus.INVITED.value),
+        )
+        return [dict(row) for row in rows]
+
+    def pending_work_channels(self) -> set[str]:
+        rows = self.db.execute(
+            """SELECT channel FROM segments WHERE status = ?
+               UNION SELECT channel FROM panel_asks WHERE state = ?""",
+            (SegmentStatus.QUEUED.value, AskState.OPEN.value),
+        )
+        return {row["channel"] for row in rows}
+
+    def shift_released(self, row: dict, host: str) -> bool:
+        """A pending or declined replacement does not undo the original release."""
+        if row["status"] == ShiftStatus.RELEASED and row["host"] == host:
+            return True
+        if row["status"] not in (ShiftStatus.INVITED, ShiftStatus.DECLINED, ShiftStatus.RELEASED):
+            return False
+        # A later assignment of this presenter or a replaced programme clears
+        # the old release. Invitations alone do not change the assignment.
+        prior = self.db.execute(
+            """SELECT status FROM shift_history
+               WHERE channel = ? AND slot_start = ?
+                 AND (status = ? OR (slot_end = ? AND show_title = ? AND host = ?
+                                      AND status IN (?, ?, ?)))
+               ORDER BY seq DESC LIMIT 1""",
+            (row["channel"], row["slot_start"], ShiftStatus.SUPERSEDED.value,
+             row["slot_end"], row["show_title"], host, ShiftStatus.RELEASED.value,
+             ShiftStatus.COMMITTED.value, ShiftStatus.ON_AIR.value),
+        ).fetchone()
+        return prior is not None and prior["status"] == ShiftStatus.RELEASED
 
     def active_shift_for_host(self, host: str, now: float) -> dict | None:
         clean_host = handle(host)

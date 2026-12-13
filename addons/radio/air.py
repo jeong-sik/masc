@@ -294,6 +294,7 @@ class AirEngine:
         self._last_idle_key: dict[str, str] = {}
         self._last_shift_start_key: dict[str, str] = {}
         self._last_shift_closing_key: dict[str, str] = {}
+        self._roster: StationConfig | None = None
         self._last_retire: float = 0.0
 
         # Real-time telemetry, adaptive host-latency lookahead, mid-window reminders, and SSE hooks
@@ -654,11 +655,19 @@ class AirEngine:
             tid: until for tid, until in self._fallback_retry_after.items() if tid in wanted
         }
 
-    def _resolve_channel(self, channel_id: str | None, actor: str | None, now: float) -> ChannelConfig:
+    def default_channel(self, actor: str | None, now: float) -> ChannelConfig:
         st = self.config.station
+        if actor:
+            tz = st.tz()
+            for ch in st.channels:
+                if self.effective_host(ch, now, tz)[0] == actor:
+                    return ch
+        return st.channels[0]
+
+    def _resolve_channel(self, channel_id: str | None, actor: str | None, now: float) -> ChannelConfig:
         if channel_id is not None:
-            return st.channel(channel_id)
-        return st.default_channel_for(actor, now)
+            return self.config.station.channel(channel_id)
+        return self.default_channel(actor, now)
 
     def queue_snapshot(self, actor: str | None, channel: str, now: float, st: StationConfig) -> tuple[str, int]:
         host, _, start, end = self.effective_host(st.channel(channel), now, st.tz())
@@ -677,29 +686,151 @@ class AirEngine:
             raise Refusal("queue_changed", "Read radio_status again and review the queue before resubmitting.")
 
     def effective_host(self, ch: ChannelConfig, now: float, tz) -> tuple[str | None, dict | None, int, int]:
-        """Resolve the committed/on-air DJ for the current show slot, honoring booked 2-hour shifts."""
-        show, slot_start, slot_end = ch.current_show(now, tz)
-        shift = self.store.get_shift(ch.id, slot_start)
-        sched_host = ch.active_host(now, tz)
-        if shift is not None:
-            if shift["status"] in (ShiftStatus.COMMITTED.value, ShiftStatus.ON_AIR.value):
-                return shift["host"], shift, slot_start, slot_end
-            if shift["status"] == ShiftStatus.RELEASED.value and shift["host"] == sched_host:
-                return None, shift, slot_start, slot_end
-        return sched_host, shift, slot_start, slot_end
+        """Use the accepted replacement for this exact occurrence, then the recurring roster."""
+        show, start, end = ch.current_show(now, tz)
+        if not ch.enabled or (ch.shows and show is None):
+            return None, None, start, end
+        row = self.store.get_shift(ch.id, start)
+        scheduled = ch.active_host(now, tz)
+        if row and (row["slot_end"] != end or row["show_title"] != (show.title if show else ch.name)
+                    or row["status"] == ShiftStatus.SUPERSEDED
+                    or (row["roster_managed"] and row["status"] == ShiftStatus.ON_AIR
+                        and row["host"] != scheduled)):
+            row = None
+        if (row and row["status"] in (ShiftStatus.INVITED, ShiftStatus.COMMITTED, ShiftStatus.ON_AIR)
+                and not self.config.station.can_host_shift(row["host"])):
+            # Match the next reconciliation without changing the database on read.
+            # Only the cover has gone. Earlier releases still belong to this slot.
+            row = {**row, "status": ShiftStatus.RELEASED.value, "note": "presenter_removed"}
+        if row:
+            state = ShiftStatus(row["status"])
+            if state in (ShiftStatus.COMMITTED, ShiftStatus.ON_AIR):
+                return row["host"], row, start, end
+            if scheduled and self.store.shift_released(row, scheduled):
+                return None, row, start, end
+            if state in (ShiftStatus.DECLINED, ShiftStatus.RELEASED):
+                if row["host"] == scheduled:
+                    return None, row, start, end
+                row = None
+        if scheduled:
+            # A timetable reload may introduce a conflict with an already accepted cover.
+            if self.store.find_shift_conflict(scheduled, ch.id, start, end):
+                return None, row, start, end
+        return scheduled, row, start, end
+
+    def active_shift(self, host: str | None, now: float) -> dict | None:
+        row = self.store.active_shift_for_host(host, now) if host else None
+        if not row:
+            return None
+        st = self.config.station
+        ch = next((c for c in st.channels if c.id == row["channel"]), None)
+        if ch is not None:
+            owner, current, _, _ = self.effective_host(ch, now, st.tz())
+            if owner == host and current and current["id"] == row["id"]:
+                return row
+        return None
+
+    def _reconcile_roster(self, st: StationConfig, now: float):
+        enabled = {c.id: c for c in st.channels if c.enabled}
+        for row in self.store.outstanding_shifts(now):
+            ch = enabled.get(row["channel"])
+            if ch is not None:
+                show, start, end = ch.current_show(row["slot_start"], st.tz())
+                matches_host = not row["roster_managed"] or ch.active_host(start, st.tz()) == row["host"]
+                if (matches_host and (show or not ch.shows) and (start, end, show.title if show else ch.name)
+                        == (row["slot_start"], row["slot_end"], row["show_title"])):
+                    if not st.can_host_shift(row["host"]):
+                        self.store.transition_shift(
+                            row["id"], ShiftStatus.RELEASED, now=now, note="presenter_removed",
+                        )
+                    continue
+            self.store.transition_shift(row["id"], ShiftStatus.SUPERSEDED, now=now, note="programme_removed")
+        # A paused channel may have an intro and a question before its first shift.
+        # Keep enabled channels' work for the normal programme-key check.
+        for channel in self.store.pending_work_channels() - enabled.keys():
+            self.store.close_channel_asks(channel, reason="programme_removed", now=now)
+            self.store.cancel_queued(channel)
+
+    def shift_conflict(self, host: str, channel: str, start: int, end: int) -> str | None:
+        """Include recurring programmes that have no database row yet."""
+        other = self.store.find_shift_conflict(host, channel, start, end)
+        if other:
+            return other["channel"]
+        st = self.config.station
+        tz = st.tz()
+        for ch in st.channels:
+            if not ch.enabled or ch.id == channel:
+                continue
+            at = start
+            while at < end:
+                owner, _, _, until = self.effective_host(ch, at, tz)
+                if owner == host:
+                    return ch.id
+                if until <= at:
+                    raise ValueError("Invalid programme boundary")
+                at = until
+        return None
+
+    def busy_hosts(self, st: StationConfig, now: float, channel: str) -> set[str]:
+        tz = st.tz()
+        return {
+            host for ch in st.channels if ch.enabled and ch.id != channel
+            if (host := self.effective_host(ch, now, tz)[0]) is not None
+        }
+
+    def schedule(self, ch: ChannelConfig, now: float, st: StationConfig) -> list[dict]:
+        tz = st.tz()
+        rows = ch.day_schedule(now, tz, st.credits, for_keeper=False)
+        for row in rows:
+            host, _, _, _ = self.effective_host(ch, row["start"], tz)
+            if host != ch.active_host(row["start"], tz):
+                row["credit"] = st.participant_credit(host) if host else None
+        return rows
 
     def _check_host_authority(self, st: StationConfig, ch: ChannelConfig, actor: str | None, now: float):
         if actor is None:
             return
-        if not st.is_host(actor):
-            raise ValueError(f"'{actor}' is not configured as a broadcast host")
         if not ch.enabled:
             raise ValueError(f"Channel '{ch.id}' is currently disabled")
-        active_host, _, _, _ = self.effective_host(ch, now, st.tz())
-        if active_host is not None and active_host != actor and not st.allow_open_hosting:
+        if actor in self.busy_hosts(st, now, ch.id):
+            raise ValueError(f"'{actor}' is already hosting another channel")
+        active_host, row, _, _ = self.effective_host(ch, now, st.tz())
+        if not st.is_host(actor) and not (
+            active_host == actor and actor in st.standby_hosts and row
+            and row["status"] in (ShiftStatus.COMMITTED, ShiftStatus.ON_AIR)
+        ):
+            raise ValueError(f"'{actor}' is not configured as a broadcast host")
+        if active_host is None and (ch.shows or row):
+            raise ValueError(f"Channel '{ch.id}' has no assigned host for this time")
+        if active_host is not None and active_host != actor and (not st.allow_open_hosting or row):
             raise ValueError(
                 f"Channel '{ch.id}' is currently hosted by '{active_host}', not '{actor}'"
             )
+
+    def _check_guest_duty(self, st: StationConfig, ch: ChannelConfig, ask: dict, now: float):
+        host, _, start, _ = self.effective_host(ch, now, st.tz())
+        if not st.allow_open_hosting and not st.is_panelist(ask["guest"]):
+            raise ValueError("The guest is no longer on the panel roster")
+        if ((ch.shows and ask["created_at"] < start) or (host and host != ask["host"])
+                or (ch.shows and not host)):
+            raise ValueError("The inviting host's programme has ended")
+        if ask["guest"] in self.busy_hosts(st, now, ch.id):
+            raise ValueError("The guest is now hosting another channel")
+
+    def question_live(self, ask: dict, now: float) -> bool:
+        st = self.config.station
+        if ask["state"] != AskState.OPEN:
+            return False
+        origin = self.store.get_segment(ask["ask_segment_id"]) if ask.get("ask_segment_id") else None
+        started = origin["started_at"] if origin else ask["created_at"]
+        if started is not None and started + st.panel_ask_timeout_seconds <= now:
+            return False
+        try:
+            ch = st.channel(ask["channel"])
+            self._check_guest_duty(st, ch, ask, now)
+        except ValueError:
+            return False
+        return ch.enabled
 
     async def tick(self, now: float | None = None):
         t0 = time.monotonic()
@@ -714,11 +845,14 @@ class AirEngine:
         ts = float(self.clock()) if now is None else now
         self._next_boundary = None
         self._fallback_channels.clear()
-        if self._shutting_down or self.store.mode() != PlaybackMode.LIVE:
+        if self._shutting_down:
             self._retire_fallbacks()
             await self._discard_standby(list(self._standby))
             return ("stop", None)
         st = self.config.station
+        if st != self._roster:
+            self._reconcile_roster(st, ts)
+            self._roster = st
         enabled_ids = {c.id for c in st.channels if c.enabled}
         await self._discard_standby(self._standby.keys() - enabled_ids)
         pending_action: tuple[str, dict | None] | None = None
@@ -740,6 +874,10 @@ class AirEngine:
                     pending_action = ("stop", None)
         if self.local.playing_channel is not None and self.local.playing_channel not in enabled_ids:
             pending_action = ("stop", None)
+        if self.store.mode() != PlaybackMode.LIVE:
+            self._retire_fallbacks()
+            await self._discard_standby(list(self._standby))
+            return ("stop", None)
         for ch in st.channels:
             if not ch.enabled:
                 self._clear_channel_wakes(ch.id)
@@ -855,7 +993,9 @@ class AirEngine:
 
         if active_host:
             # Materialize or promote the 2-hour DJ shift commitment to ON_AIR
-            if shift_row is None or shift_row["status"] in (ShiftStatus.DECLINED.value, ShiftStatus.RELEASED.value):
+            if shift_row is None or shift_row["status"] in (
+                ShiftStatus.INVITED, ShiftStatus.DECLINED, ShiftStatus.RELEASED
+            ):
                 try:
                     shift_row = self.store.upsert_shift(
                         channel=ch.id,
@@ -864,19 +1004,22 @@ class AirEngine:
                         show_title=show.title if show else ch.name,
                         host=active_host,
                         status=ShiftStatus.ON_AIR,
+                        roster_managed=True,
                         note="scheduled",
                         now=now,
                     )
                 except ValueError as exc:
                     LOG.warning("Could not materialize shift on %s for %s: %s", ch.id, active_host, exc)
+                    return local_action
             elif shift_row["status"] == ShiftStatus.COMMITTED.value:
                 try:
                     shift_row = self.store.transition_shift(shift_row["id"], ShiftStatus.ON_AIR, now=now)
                 except ValueError as exc:
                     LOG.warning("Could not promote shift %s to on_air: %s", shift_row["id"], exc)
+                    return local_action
 
             # Wake the committed DJ once when their 2-hour shift begins (with previous show baton handover)
-            skey = f"shift-start:{ch.id}:{slot_start}:{active_host}"
+            skey = f"shift-start:{shift_row['id']}"
             if self._last_shift_start_key.get(ch.id) != skey:
                 self._last_shift_start_key[ch.id] = skey
                 handover = self.store.previous_show_handover(ch.id, slot_start)
@@ -902,7 +1045,7 @@ class AirEngine:
 
             # Wake the committed DJ during the final 4 minutes of their 2-hour shift for a clean handover
             if 0 < shift_remaining_sec <= 240:
-                ckey = f"shift-close:{ch.id}:{slot_start}:{active_host}"
+                ckey = f"shift-close:{shift_row['id']}"
                 if self._last_shift_closing_key.get(ch.id) != ckey:
                     self._last_shift_closing_key[ch.id] = ckey
                     self.store.enqueue_signal(
@@ -923,7 +1066,23 @@ class AirEngine:
                     )
 
         panel_cutoff = now - st.panel_ask_timeout_seconds
-        expired_asks = self.store.expire_stale_panel_asks(ch.id, panel_cutoff, now=now)
+        def belongs_to_presenter(ask: dict) -> bool:
+            return ask["host"] == active_host and (not ch.shows or ask["created_at"] >= slot_start)
+
+        withdrawn = []
+        for ask in self.store.open_panel_asks(channel=ch.id, limit=100):
+            try:
+                self._check_guest_duty(st, ch, ask, now)
+            except ValueError:
+                if self.store.resolve_panel_ask(
+                    ask["id"], AskState.WITHDRAWN, decline_reason="programme_changed", now=now,
+                ):
+                    if belongs_to_presenter(ask):
+                        withdrawn.append(ask)
+        expired_asks = self.store.expire_stale_panel_asks(
+            ch.id, now - st.panel_ask_timeout_seconds, now=now,
+        )
+        expired_asks = [ask for ask in expired_asks if belongs_to_presenter(ask)]
         self.store.expire_stale_standby_offers(ch.id, now)
         slot_state = (active_host, slot_start)
         prev_slot_state = self._active_slot_state.get(ch.id)
@@ -946,18 +1105,18 @@ class AirEngine:
             buffer.clear()
             buffer.at_boundary = True
             return local_action
-        if expired_asks and active_host:
+        if (expired_asks or withdrawn) and active_host:
             self._reset_host_wait(ch.id)
             self._host_silent_since[ch.id] = (active_host, slot_start, now)
             self._pending_wake_at[(ch.id, active_host)] = (slot_start, now)
-            last_exp = expired_asks[-1]
+            last_exp = (expired_asks or withdrawn)[-1]
             self.store.enqueue_signal(
                 binding=self._host_binding(active_host),
                 kind=SignalKind.BREAK_DUE,
                 payload={
                     "channel": ch.id,
                     "host": active_host,
-                    "reason": "panel_timeout",
+                    "reason": "panel_timeout" if expired_asks else "panel_unavailable",
                     "panel_missed": {
                         "ask_id": last_exp["id"],
                         "guest": last_exp["guest"],
@@ -1316,7 +1475,7 @@ class AirEngine:
         self._check_host_authority(st, ch, actor, ts)
         self.check_queue(actor, ch.id, ts, queue_revision)
 
-        eff_host, _, _, _ = self.effective_host(ch, ts, st.tz())
+        eff_host, _, issued_start, issued_end = self.effective_host(ch, ts, st.tz())
         speaker = actor or eff_host or st.default_host or "station"
         speaker_name = st.participant_credit(speaker)
 
@@ -1334,8 +1493,7 @@ class AirEngine:
                 raise ValueError("Cannot invite yourself as a panel guest")
             if not st.is_panelist(clean_guest) and not st.allow_open_hosting:
                 raise ValueError(f"'{clean_guest}' is not configured as a panelist")
-            busy_elsewhere = st.busy_hosts(ts, exclude_channel=ch.id) | self.store.active_shift_hosts(ts, exclude_channel=ch.id)
-            if clean_guest in busy_elsewhere:
+            if clean_guest in self.busy_hosts(st, ts, ch.id):
                 raise ValueError(f"'{clean_guest}' is currently hosting another channel")
             clean_prompt = spoken(question, 240) if question else words
 
@@ -1408,12 +1566,10 @@ class AirEngine:
             st_post = self.config.station
             ch_post = st_post.channel(ch.id)
             self._check_host_authority(st_post, ch_post, actor, post_ts)
-            if clean_guest is not None:
-                busy_post = st_post.busy_hosts(post_ts, exclude_channel=ch_post.id) | self.store.active_shift_hosts(
-                    post_ts, exclude_channel=ch_post.id
-                )
-                if clean_guest in busy_post:
-                    raise ValueError(f"'{clean_guest}' is now hosting another channel")
+            if ch.shows and ch_post.current_show(post_ts, st_post.tz())[1:] != (issued_start, issued_end):
+                raise ValueError("Programme changed during speech synthesis")
+            if clean_guest is not None and clean_guest in self.busy_hosts(st_post, post_ts, ch_post.id):
+                raise ValueError(f"'{clean_guest}' is now hosting another channel")
             if self.store.mode() == PlaybackMode.REHEARSAL:
                 if audio_file:
                     _safe_unlink(self.store.audio_dir / audio_file)
@@ -1661,6 +1817,8 @@ class AirEngine:
             raise ValueError("Live panel replies cannot be recorded in rehearsal")
         if not self.store.panel_reply_allowed(aid, ts - st.panel_ask_timeout_seconds):
             raise ValueError("Panel ask expired")
+        if not self.question_live(ask, ts):
+            raise ValueError("Panel question is no longer live")
         if decision == ReplyDecision.DECLINE:
             if consent is True or text is not None or callout_guest is not None:
                 raise ValueError("Declining a panel ask must not include consent=true, spoken text, or callout_guest")
@@ -1699,6 +1857,7 @@ class AirEngine:
         if not text:
             raise ValueError("Accepted panel reply requires spoken text")
         words = spoken(text, 480)
+        self._check_guest_duty(st, ch, ask, ts)
         speaker = ask["guest"]
         speaker_name = st.participant_credit(speaker)
 
@@ -1709,10 +1868,10 @@ class AirEngine:
                 raise ValueError("Cannot call out yourself as the next panel guest")
             if clean_callout == ask["host"]:
                 raise ValueError("Host already holds the next turn; omit callout_guest to return to the host")
-            extra_busy = self.store.active_shift_hosts(ts, exclude_channel=ch_id)
+            extra_busy = self.busy_hosts(st, ts, ch_id)
             eligible_co = {
                 p["handle"]
-                for p in st.active_panelists(ch_id, ts, exclude=speaker, extra_busy=extra_busy)
+                for p in st.active_panelists(ch_id, ts, exclude=speaker, busy=extra_busy)
                 if p["handle"] != ask["host"]
             }
             if clean_callout not in eligible_co:
@@ -1744,13 +1903,14 @@ class AirEngine:
             # Verify channel still exists and is enabled after async TTS
             st_post = self.config.station
             ch_post = st_post.channel(ch_id)
+            self._check_guest_duty(st_post, ch_post, ask, post_ts)
             if not ch_post.enabled:
                 raise ValueError(f"Channel '{ch_id}' was disabled while synthesizing")
             if clean_callout is not None:
-                extra_busy_post = self.store.active_shift_hosts(post_ts, exclude_channel=ch_id)
+                extra_busy_post = self.busy_hosts(st_post, post_ts, ch_id)
                 eligible_post = {
                     p["handle"]
-                    for p in st_post.active_panelists(ch_id, post_ts, exclude=speaker, extra_busy=extra_busy_post)
+                    for p in st_post.active_panelists(ch_id, post_ts, exclude=speaker, busy=extra_busy_post)
                     if p["handle"] != ask["host"]
                 }
                 if clean_callout not in eligible_post:
@@ -1916,6 +2076,9 @@ class AirEngine:
             await self._discard_standby([channel_id])
             self._reset_host_wait(channel_id)
             self._active_slot_state.pop(channel_id, None)
+            for row in self.store.outstanding_shifts(ts):
+                if row["channel"] == channel_id:
+                    self.store.transition_shift(row["id"], ShiftStatus.SUPERSEDED, now=ts, note="channel_closed")
             self.store.stop_handoff(channel_id)
             cancelled = self.scripts.cancel_channel_queue(channel_id)
             closed_asks = self.store.close_channel_asks(channel_id, now=ts)
@@ -1988,7 +2151,7 @@ class AirEngine:
             raise ValueError("Standby offer is no longer valid for the current show slot")
         if not st.is_participant(speaker):
             raise ValueError(f"'{speaker}' is no longer in the station participant roster")
-        busy_elsewhere = st.busy_hosts(ts, exclude_channel=ch_id) | self.store.active_shift_hosts(ts, exclude_channel=ch_id)
+        busy_elsewhere = self.busy_hosts(st, ts, ch_id)
         if speaker in busy_elsewhere:
             raise ValueError(f"'{speaker}' is currently hosting another channel")
 
@@ -2014,9 +2177,7 @@ class AirEngine:
                 raise ValueError("Show slot rolled over while synthesizing standby relief")
             if not st_post.is_participant(speaker):
                 raise ValueError(f"'{speaker}' is no longer in the station participant roster")
-            busy_post = st_post.busy_hosts(post_ts, exclude_channel=ch_id) | self.store.active_shift_hosts(
-                post_ts, exclude_channel=ch_id
-            )
+            busy_post = self.busy_hosts(st_post, post_ts, ch_id)
             if speaker in busy_post:
                 raise ValueError(f"'{speaker}' is now hosting another channel")
             latest = self.store.get_standby_offer(oid)
@@ -2228,16 +2389,7 @@ class AirEngine:
         """Single SSOT public schedule projection reflecting active/committed shift overrides."""
         ts = float(self.clock()) if now is None else now
         st = self.config.station
-        tz = st.tz()
-        shifts = self.store.list_shifts(
-            channel=ch.id, since=ts - 86400.0, until=ts + 172800.0, limit=48,
-        )
-        shift_hosts = {
-            int(s["slot_start"]): s["host"]
-            for s in shifts
-            if s["status"] in (ShiftStatus.COMMITTED.value, ShiftStatus.ON_AIR.value)
-        }
-        return ch.day_schedule(ts, tz, st.credits, for_keeper=False, shift_hosts=shift_hosts)
+        return self.schedule(ch, ts, st)
 
     def next_station_voice(
         self, ch: ChannelConfig, st: StationConfig, now: float, boundary: float,
@@ -2272,7 +2424,7 @@ class AirEngine:
 
         has_schedule = bool(ch.shows)
         on_schedule = (show is not None) if has_schedule else True
-        next_show = None if show is not None else ch.next_show(ts, tz, st.credits)
+        next_show = next(iter(self.schedule(ch, ts, st)), None) if show is None else None
 
         if mode != PlaybackMode.LIVE or not ch.enabled:
             state = "off"
@@ -2310,7 +2462,7 @@ class AirEngine:
             show_payload = {
                 **show.to_public(slot_start, slot_end, st.credits),
                 **(
-                    {"credit": st.participant_credit(eff_host)}
+                    {"credit": st.participant_credit(eff_host) if eff_host else None}
                     if eff_host != show.host else {}
                 ),
             }
@@ -2319,7 +2471,7 @@ class AirEngine:
         elif eff_host or ch.default_host:
             show_payload = {
                 "start": slot_start, "end": slot_end, "title": ch.name,
-                "credit": st.participant_credit(eff_host or ch.active_host(ts, tz)),
+                "credit": st.participant_credit(eff_host) if eff_host else None,
             }
         else:
             show_payload = None

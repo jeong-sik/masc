@@ -170,7 +170,7 @@ class ListeningTests(unittest.IsolatedAsyncioTestCase):
     async def test_expired_segments_do_not_grant_music_before_the_next_tick(self):
         await self.air.tick()
         self.now += 191
-        self.assertNotIn("station_music", await self.on_air())
+        self.assertIsNone(await self.on_air())
         self.assertEqual((await self.client.get(self.url)).status, 404)
         self.assertEqual((await self.client.get("/track/" + LOCAL)).status, 404)
 

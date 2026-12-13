@@ -2843,7 +2843,7 @@ frequency = "FM 98.5"
   start_hour = 20
   end_hour = 22
   title = "Cinema Night"
-  host = "host-b"
+  host = "host-c"
 """
         tz = ZoneInfo("Asia/Seoul")
         cfg_path = self.data_dir / "station.toml"

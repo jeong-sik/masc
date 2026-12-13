@@ -200,7 +200,7 @@ export function connectorResult(name: string, content: string, input?: unknown):
   } catch {
     return null
   }
-  const view = template.decode(masked, asRecord(masked), input)
+  const view = template.decode(masked, asRecord(masked), input, output.images)
   if (!view) return null
   const page = view.kind === 'list' && (view.page ?? pageInfo(template.service, envelope))
   const supplementary = view.kind !== 'images' && output.images

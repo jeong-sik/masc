@@ -81,6 +81,81 @@ describe('Recorded MCP tool results', () => {
     }
   })
 
+  it('reads one projected Drive response beside Keeper media summaries and retains its pagination', () => {
+    const files = JSON.stringify({ files: [{ id: 'poster', name: 'Poster.pdf' }], nextPageToken: 'private-cursor' }, null, 2)
+    const summary = '[MCP image: image/png, 68 bytes]'
+    const drive = (raw: string) => connectorResult('googledrive_search_files', raw)
+    for (const content of [
+      [summary, files], [files, summary], ['Drive', summary, files, '[MCP audio: audio/wav, 24 bytes]'],
+      [files, 'MCP resource reference: {"uri":"attachment:photo"}', summary],
+    ]) {
+      const result = drive(content.join('\n'))
+      expect(result).toMatchObject({ kind: 'list', items: [{ title: 'Poster.pdf' }], page: { more: true } })
+      expect(result?.supplementalImages).toBeUndefined()
+      expect(JSON.stringify(result)).not.toContain('private-cursor')
+    }
+    expect(drive([files, summary, files].join('\n'))).toBeNull()
+    expect(drive(files.replace('"files":', '"files":\n' + summary + '\n'))).toBeNull()
+  })
+
+  it('reads whole SDK text blocks independently and reserves the final marker for Keeper projections', () => {
+    const another = { key: 'ART-22', fields: { summary: 'Other' } }
+    const marker = 'structuredContent: ' + JSON.stringify(another)
+    const sdk = (...texts: string[]) => lookup({ content: texts.map(text => ({ type: 'text', text })) })
+    expect(sdk('{"data":', JSON.stringify(issue) + '}')).toBeNull()
+    expect(sdk(marker)).toBeNull()
+    expect(sdk('Preamble\n' + text.text)).toBeNull()
+    expect(sdk(text.text, marker)).toMatchObject({ items: [{ title: 'ART-15 · Poster' }] })
+    expect(sdk(text.text, JSON.stringify(another))).toBeNull()
+    expect(connectorResult(tool, text.text + '\n' + marker)).toMatchObject({ items: [{ title: 'ART-22 · Other' }] })
+  })
+
+  it('uses public image blocks for screenshots even alongside metadata without selecting another provider', () => {
+    const screenshot = (output: unknown) => connectorResult('playwright_browser_take_screenshot', JSON.stringify(output))
+    const hidden = { ...photo, name: 'Hidden', annotations: { audience: ['assistant'] } }
+    for (const payload of [
+      { content: [photo, { type: 'text', text: '{"width":1}' }] },
+      { content: [hidden, photo], structuredContent: { width: 1 } },
+    ]) {
+      const result = screenshot(payload)
+      expect(result).toMatchObject({ kind: 'images', images: [{ mime: 'image/png', src: 'data:image/png;base64,' + png }] })
+      expect(result?.supplementalImages).toBeUndefined()
+      expect(lookup(payload)).toBeNull()
+      expect(connectorResult('googledrive_search_files', JSON.stringify(payload))).toBeNull()
+    }
+    expect(screenshot({ content: [photo], structuredContent: { error: 'failed' } })).toBeNull()
+    expect(screenshot({ content: [photo], isError: true })).toBeNull()
+    expect(screenshot({ content: [hidden], structuredContent: { width: 1 } })).toBeNull()
+  })
+
+  it('keeps supported rasters across mixed resources and normalizes MIME case and parameters', () => {
+    const resource = (body: object) => ({ type: 'resource', resource: { uri: 'attachment:poster', ...body } })
+    const unsupported = resource({ mimeType: 'image/svg+xml', blob: 'PHN2Zy8+' })
+    const redacted = { ...photo, name: 'ghp_' + 'a'.repeat(36) }
+    const result = lookup({ content: [text, redacted, unsupported] })
+    expect(result?.supplementalImages).toMatchObject([{ title: '이미지 1', mime: 'image/png' }])
+    for (const info of [{ mimeType: 'IMAGE/PNG' }, { mime_type: 'Image/PNG; profile=DisplayP3' }]) {
+      const output = lookup({ content: [text, unsupported, resource({ ...info, blob: png })] })
+      expect(output?.supplementalImages).toMatchObject([{ mime: 'image/png', src: 'data:image/png;base64,' + png }])
+    }
+    for (const malformed of [
+      { text: 42 }, { blob: true }, { blob: png, mimeType: 1 },
+      { blob: png, mimeType: 'image/png', mime_type: 'image/jpeg' },
+      { blob: png, mimeType: 'image/png', mime_type: 'image/png' },
+    ]) expect(lookup({ content: [text, resource(malformed)] })).toBeNull()
+  })
+
+  it('accepts a legacy RPC structured-only reply but requires content when resultType is explicit', () => {
+    const structured = { structuredContent: { data: issue } }
+    const rpc = (result: unknown) => lookup({ jsonrpc: '2.0', id: 1, result })
+    expect(rpc(structured)).toMatchObject({ kind: 'list', items: [{ title: 'ART-15 · Poster' }] })
+    expect(rpc(structured)).toEqual(lookup(structured))
+    expect(rpc({ ...structured, content: null })).toBeNull()
+    expect(rpc({ ...structured, resultType: 'complete' })).toBeNull()
+    expect(rpc({ ...structured, isError: true })).toBeNull()
+    expect(rpc(issue)).toBeNull()
+  })
+
   it('keeps nonfinal results, RPC errors, malformed resources and conflicting projections in the original viewer', () => {
     const valid = { resultType: 'complete', content: [text], structuredContent: issue }
     for (const output of [

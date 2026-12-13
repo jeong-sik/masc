@@ -74,7 +74,8 @@ export function inlineImages(entries: unknown[], drive = false): ImageResult | n
   return images.length ? { kind: 'images', images } : null
 }
 
-const screenshots: Template['decode'] = (value, envelope) => {
+const screenshots: Template['decode'] = (value, envelope, _input, images) => {
+  if (images?.length) return { kind: 'images', images }
   const blocks = Array.isArray(value) ? value : envelope?.content ?? envelope?.images
   return inlineImages(Array.isArray(blocks) ? blocks : [value])
 }

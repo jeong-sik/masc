@@ -1,7 +1,15 @@
 import { asRecord, asString } from '../../lib/json-coerce'
+import { parseWorkspaceRasterMime } from '../../lib/keeper-media'
 import { isSecretJsonValue } from '../../components/primitives/structured-payload'
 import { hasError, type InlineImage, type Row } from './connector-model'
 import { inlineImages, userAudience } from './connector-media'
+
+// Skip only whole metadata lines outside the JSON document. Removing them
+// inside a document could stitch two unrelated fragments together.
+function keeperSummary(line: string) {
+  return /^\[MCP (?:(?:image|audio|document): [^\]\r\n]+, |binary resource: )\d+ bytes\]$/.test(line)
+    || /^MCP resource reference: \{.*\}$/.test(line)
+}
 
 // Keeper_mcp_content.project joins public text blocks with newlines. A
 // structured value repeated by a text block is kept only there, possibly
@@ -14,13 +22,14 @@ function projectedValue(text: string): unknown {
   try {
     if (last.startsWith(prefix)) return JSON.parse(last.slice(prefix.length))
     const first = lines.findIndex(line => {
-      const start = line.trimStart()[0]
-      return start === '{' || start === '['
+      const trimmed = line.trim()
+      return trimmed.startsWith('{') || (trimmed.startsWith('[') && !keeperSummary(trimmed))
     })
     if (first === -1) return null
     let end = lines.length
     while (end > first) {
       const tail = lines[end - 1]!.trim()
+      if (keeperSummary(tail)) { end--; continue }
       if (tail.endsWith('}') || tail.endsWith(']')) break
       if (tail.startsWith('{') || tail.startsWith('[')) return null
       end--
@@ -42,8 +51,13 @@ function callResult(row: Row): Row | null {
   const result = asRecord(row.result)
   if (row.jsonrpc !== '2.0' || !(typeof row.id === 'string' || Number.isSafeInteger(row.id))
     || Object.hasOwn(row, 'method') || Object.hasOwn(row, 'error')
-    || !result || hasError(result) || !Array.isArray(result.content)) return null
+    || !result || hasError(result)
+    || (!Array.isArray(result.content) && !Object.hasOwn(result, 'structuredContent'))) return null
   return result
+}
+
+function stringFields(row: Row, keys: readonly string[]) {
+  return keys.every(key => !Object.hasOwn(row, key) || typeof row[key] === 'string')
 }
 
 function imageName(block: Row) {
@@ -67,29 +81,43 @@ export function publicToolOutput(text: string): PublicResult | null {
     return { value: structured ? result.structuredContent : result }
   }
 
-  const texts: string[] = []
+  // Only the Keeper projection has a structuredContent marker. SDK text
+  // blocks are separate documents, with plain text allowed alongside one.
+  let value: unknown = structured ? result.structuredContent : undefined
   const blocks: Row[] = []
+  const addImage = (block: Row, data: string, mime: unknown) => {
+    const mimeType = parseWorkspaceRasterMime(mime)
+    if (mimeType) blocks.push({ type: 'image', name: imageName(block), data, mimeType })
+  }
   for (const raw of result.content) {
     const block = asRecord(raw)
     if (!block || hasError(block)) return null
     const audience = userAudience(block)
     if (audience === 'invalid') return null
     if (audience === 'skip') continue
+    if (!stringFields(block, ['type', 'text', 'data', 'mimeType', 'uri', 'name', 'description'])) return null
     switch (block.type) {
       case 'text':
         if (typeof block.text !== 'string') return null
-        if (!structured) texts.push(block.text)
+        if (!structured && /^\s*[\[{]/.test(block.text)) {
+          try {
+            const document: unknown = JSON.parse(block.text)
+            if (value !== undefined) return null
+            value = document
+          } catch { /* Not a complete JSON block. */ }
+        }
         break
       case 'image':
-        blocks.push({ type: 'image', name: imageName(block), data: block.data, mimeType: block.mimeType })
+        if (typeof block.data !== 'string' || !asString(block.mimeType)) return null
+        addImage(block, block.data, block.mimeType)
         break
       case 'resource': {
         const resource = asRecord(block.resource)
         if (!resource || hasError(resource) || !asString(resource.uri)
+          || !stringFields(resource, ['uri', 'text', 'blob', 'mimeType', 'mime_type'])
+          || (Object.hasOwn(resource, 'mimeType') && Object.hasOwn(resource, 'mime_type'))
           || Object.hasOwn(resource, 'text') === Object.hasOwn(resource, 'blob')) return null
-        if (typeof resource.blob === 'string' && asString(resource.mimeType)?.startsWith('image/')) {
-          blocks.push({ type: 'image', name: imageName(block), data: resource.blob, mimeType: resource.mimeType })
-        }
+        if (typeof resource.blob === 'string') addImage(block, resource.blob, resource.mimeType ?? resource.mime_type)
         break
       }
       case 'resource_link':
@@ -101,10 +129,8 @@ export function publicToolOutput(text: string): PublicResult | null {
     }
   }
 
-  // Presence matters. A scalar, false, zero or null cannot be replaced by
-  // a different value serialized in text. Never combine separate documents.
-  const value = structured ? result.structuredContent : projectedValue(texts.join('\n'))
-  // An image-only tool still needs its registered screenshot decoder.
-  if (!structured && value === null) return blocks.length ? { value: { content: blocks } } : null
-  return { value, images: blocks.length ? inlineImages(blocks)?.images : undefined }
+  // Validate all supported image blocks together under one byte limit.
+  const images = blocks.length ? inlineImages(blocks)?.images : undefined
+  if (value === undefined && !images) return null
+  return { value, images }
 }

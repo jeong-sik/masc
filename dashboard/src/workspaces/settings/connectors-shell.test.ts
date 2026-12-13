@@ -390,6 +390,65 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     })
   })
 
+  it('shows "설정에서 꺼짐" on Slack selector tile and accurate connected count when gateway.enabled is false', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    resetRouterForTests('/settings/connectors')
+
+    const disabledSlackConnectors = [
+      {
+        ...SAMPLE_CONNECTORS[0]!,
+        status: 'offline',
+        connected: false,
+        error: 'Slack connector disabled by [slack] enabled=false',
+        enabled: false,
+        gateway_state: 'disconnected',
+        bot_token_present: false,
+        app_token_present: false,
+        last_ready_at: '',
+        slack_apps: { apps: [], stray_files: [], folder_error: null },
+      },
+      ...SAMPLE_CONNECTORS.slice(1),
+    ]
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url === '/api/v1/gate/connectors') {
+        return jsonResponse({ connectors: disabledSlackConnectors })
+      }
+      if (url === '/api/v1/gate/keepers') {
+        return jsonResponse({ keepers: [] })
+      }
+      if (url.startsWith('/api/v1/gate/connector/status')) {
+        return jsonResponse({ channel: 'slack', recent_audit: [] })
+      }
+      if (url.startsWith('/api/v1/gate/connector/names')) {
+        return jsonResponse({
+          connector_id: 'slack',
+          kind: 'channel',
+          after_id: null,
+          next_after_id: null,
+          has_more: false,
+          mappings: [],
+        })
+      }
+      return jsonResponse({}, 404)
+    }) as typeof fetch
+
+    const view = render(
+      html`<${SettingsWorkspace} subroute="connectors" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+    )
+
+    await waitFor(() => {
+      expect(view.getByTestId('slack-disabled-callout')).toBeTruthy()
+    })
+
+    const tablist = within(view.getByRole('tablist', { name: '메신저 선택' }))
+    const slackTab = tablist.getByRole('tab', { name: /Slack/ })
+    expect(slackTab.textContent).toContain('설정에서 꺼짐')
+    expect(slackTab.querySelector('.conn-dot.warn')).not.toBeNull()
+    expect(view.getByTestId('settings-connectors-panel').textContent).toContain('연결됨 1/4')
+  })
+
   it('supports /connectors slash command and moves focus to the connectors heading', async () => {
     authSession.value = makeSignedInSession({ role: 'admin' })
     resetRouterForTests(ROUTE.settings)

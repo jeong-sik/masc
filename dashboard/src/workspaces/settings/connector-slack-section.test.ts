@@ -44,11 +44,14 @@ vi.mock('./connectors-shared', async (importOriginal) => {
 import {
   DiscordPolicyPreview,
   DiscordStancePreview,
-  SlackModeVisual,
   SlackPolicyPreview,
 } from './connector-previews'
 import { ConnectorPolicyEditor } from './connector-policy-editor'
-import { SLACK_AGENT_MANIFEST_JSON, SlackConnectorSection } from './connector-slack-section'
+import {
+  isSlackDisabled,
+  SLACK_AGENT_MANIFEST_JSON,
+  SlackConnectorSection,
+} from './connector-slack-section'
 
 const originalFetch = globalThis.fetch
 
@@ -205,24 +208,21 @@ describe('connector-previews', () => {
     expect(view.container.querySelector('.capprove-card')).not.toBeNull()
   })
 
-  it('renders DiscordPolicyPreview with circular avatars, SlackModeVisual, and DiscordStancePreview', () => {
+  it('renders neutral DiscordPolicyPreview and DiscordStancePreview without fictional names', () => {
     const discordPolicy = render(html`<${DiscordPolicyPreview} policyMode="user_only" operatorId="998877" />`)
     expect(discordPolicy.container.querySelectorAll('.cmsg-av.discord').length).toBeGreaterThan(0)
-    expect(discordPolicy.getByTestId('discord-policy-preview').textContent).toContain('998877')
-    cleanup()
-
-    const modeView = render(html`<${SlackModeVisual} mode="dedicated" />`)
-    expect(modeView.getByTestId('slack-mode-visual').textContent).toContain('sangsu')
-    expect(modeView.getByTestId('slack-mode-visual').textContent).toContain('luna')
-    expect(modeView.container.querySelector('.ctool-card')).not.toBeNull()
-    modeView.rerender(html`<${SlackModeVisual} mode="shared" />`)
-    expect(modeView.getByTestId('slack-mode-visual').textContent).toContain('#ops-alerts → luna')
-    expect(modeView.getByTestId('slack-mode-visual').textContent).toContain('MASC 공용 봇')
+    const discordText = discordPolicy.getByTestId('discord-policy-preview').textContent ?? ''
+    expect(discordText).toContain('998877')
+    expect(discordText).toContain('# 채널')
+    expect(discordText).toContain('@keeper')
+    expect(discordText).not.toMatch(/sangsu|luna|sol|민수|지훈|MASC Lab|dev-masc/)
     cleanup()
 
     const stanceView = render(html`<${DiscordStancePreview} stance="passive" />`)
-    expect(stanceView.getByTestId('discord-stance-preview').textContent).toContain('조용히 기억함 (답장 X)')
-    expect(stanceView.getByTestId('discord-stance-preview').textContent).toContain('기억한 맥락으로 답변')
+    const passiveText = stanceView.getByTestId('discord-stance-preview').textContent ?? ''
+    expect(passiveText).toContain('조용히 기억함 (답장 X)')
+    expect(passiveText).toContain('기억한 맥락으로 답변')
+    expect(passiveText).not.toMatch(/sangsu|luna|sol|민수|지훈|MASC Lab|dev-masc/)
 
     stanceView.rerender(html`<${DiscordStancePreview} stance="wake" />`)
     expect(stanceView.getByTestId('discord-stance-preview').textContent).toContain('스스로 깨어나 응답')
@@ -638,6 +638,7 @@ describe('SlackConnectorSection', () => {
     expect(overlapBtn.textContent).toBe('겹치는 공용 연결 해제')
     fireEvent.click(overlapBtn)
     await waitFor(() => expect(onMutated).toHaveBeenCalledTimes(2))
+    expect(view.getByText('luna의 겹치는 공용 연결 2건을 해제했습니다. 전용 봇의 연결 상태를 다시 확인합니다.')).toBeTruthy()
     expect(requests).toEqual([
       {
         url: '/api/v1/gate/connector/unbind?name=slack',
@@ -883,6 +884,8 @@ describe('SlackConnectorSection', () => {
     )
 
     expect(view.queryByTestId('connector-policy-save-btn')).toBeNull()
+    expect(view.queryByTestId('slack-disable-btn')).toBeNull()
+    expect(view.queryByTestId('slack-enable-btn')).toBeNull()
     expect(view.queryByTestId('slack-app-upsert-form')).toBeNull()
     expect(view.queryAllByTestId('slack-app-delete-btn')).toHaveLength(0)
     expect(view.queryAllByTestId('slack-app-rotate-btn')).toHaveLength(0)
@@ -891,6 +894,312 @@ describe('SlackConnectorSection', () => {
     fireEvent.click(view.getByTestId('slack-tab-shared'))
     expect(view.queryByTestId('slack-shared-bind-form')).toBeNull()
     expect(view.queryAllByTestId('slack-shared-unbind-btn')).toHaveLength(0)
+  })
+
+  it('shows friendly disabled callout, hides raw disabled error, disables bot submit, and enables Slack in 1 click', async () => {
+    const requests: { readonly url: string; readonly method: string; readonly body: unknown }[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      requests.push({
+        url: String(input),
+        method: init?.method ?? 'GET',
+        body: init?.body ? JSON.parse(String(init.body)) : null,
+      })
+      return jsonResponse({ ok: true, enabled: true, reload_scope: 'hot_reload' }, 200)
+    }) as typeof fetch
+
+    const base = sampleSlackRow()
+    const disabledRow: GateConnectorRow = {
+      ...base,
+      status: 'offline',
+      connected: false,
+      error: 'Slack connector disabled by [slack] enabled=false',
+      gateway: {
+        ...base.gateway!,
+        enabled: false,
+        gateway_state: 'disconnected',
+        bot_token_present: false,
+        app_token_present: false,
+        last_ready_at: '',
+        slackApps: { apps: [], stray_files: [], folder_error: null },
+      },
+    }
+
+    expect(isSlackDisabled(disabledRow)).toBe(true)
+    expect(isSlackDisabled({ ...disabledRow, gateway: { ...disabledRow.gateway!, enabled: true } })).toBe(false)
+    expect(isSlackDisabled({ ...disabledRow, gateway: { ...disabledRow.gateway!, enabled: undefined } })).toBe(true)
+
+    const onMutated = vi.fn()
+    const view = render(
+      html`
+        <${SlackConnectorSection}
+          row=${disabledRow}
+          canAdmin=${true}
+          keeperNames=${['alpha']}
+          refreshNonce=${0}
+          onMutated=${onMutated}
+        />
+      `,
+    )
+
+    const statusPill = view.getByTestId('slack-status-pill')
+    expect(statusPill.textContent?.trim()).toBe('꺼짐 (설정에서 비활성화됨)')
+    expect(statusPill.getAttribute('data-tone')).toBe('warn')
+
+    const callout = view.getByTestId('slack-disabled-callout')
+    expect(callout.textContent).toContain('Slack 커넥터가 꺼져 있습니다')
+    expect(view.queryByTestId('slack-connector-error')).toBeNull()
+    expect(view.queryByTestId('slack-disable-btn')).toBeNull()
+    expect(view.queryByTestId('slack-mode-visual')).toBeNull()
+    expect(view.getByTestId('slack-mode-desc').textContent).toContain('별도 Slack 앱')
+
+    // Step 3 dedicated bot submit stays disabled with guidance note even when inputs are filled.
+    expect(view.getByTestId('slack-app-disabled-note').textContent).toContain(
+      '위 1단계에서 Slack 커넥터를 먼저 켜면 전용 봇을 바로 등록할 수 있어요.',
+    )
+    fireEvent.change(view.getByTestId('slack-app-keeper-select'), { target: { value: 'alpha' } })
+    fireEvent.change(view.getByTestId('slack-app-token-input'), { target: { value: ['xapp', '1', 'test'].join('-') } })
+    fireEvent.change(view.getByTestId('slack-bot-token-input'), { target: { value: ['xoxb', 'test'].join('-') } })
+    expect((view.getByTestId('slack-app-upsert-submit') as HTMLButtonElement).disabled).toBe(true)
+
+    // 1-click enable sends POST /api/v1/gate/connector/slack/enabled with { enabled: true }.
+    const enableBtn = view.getByTestId('slack-enable-btn')
+    expect(enableBtn.textContent?.trim()).toBe('Slack 커넥터 켜기 (즉시 적용)')
+    fireEvent.click(enableBtn)
+
+    await waitFor(() => expect(onMutated).toHaveBeenCalledTimes(1))
+    expect(requests).toEqual([
+      {
+        url: '/api/v1/gate/connector/slack/enabled',
+        method: 'POST',
+        body: { enabled: true },
+      },
+    ])
+    expect(mockPushShellToast).toHaveBeenCalledWith('Slack 커넥터를 켜고 즉시 적용했습니다.', 'success')
+
+    // Non-redundant errors are still surfaced even while disabled, including compound errors joined with "; ".
+    view.rerender(
+      html`
+        <${SlackConnectorSection}
+          row=${{ ...disabledRow, error: 'invalid [slack] table in runtime.toml' }}
+          canAdmin=${true}
+          keeperNames=${['alpha']}
+          refreshNonce=${0}
+          onMutated=${onMutated}
+        />
+      `,
+    )
+    expect(view.getByTestId('slack-connector-error').textContent).toContain('invalid [slack] table in runtime.toml')
+
+    view.rerender(
+      html`
+        <${SlackConnectorSection}
+          row=${{
+            ...disabledRow,
+            error: 'binding store unreadable; Slack connector disabled by [slack] enabled=false',
+          }}
+          canAdmin=${true}
+          keeperNames=${['alpha']}
+          refreshNonce=${0}
+          onMutated=${onMutated}
+        />
+      `,
+    )
+    const compoundError = view.getByTestId('slack-connector-error')
+    expect(compoundError.textContent?.trim()).toBe('binding store unreadable')
+
+    // Non-admin sees read-only note and no toggle buttons when disabled.
+    view.rerender(
+      html`
+        <${SlackConnectorSection}
+          row=${disabledRow}
+          canAdmin=${false}
+          keeperNames=${[]}
+          refreshNonce=${0}
+          onMutated=${onMutated}
+        />
+      `,
+    )
+    expect(view.queryByTestId('slack-enable-btn')).toBeNull()
+    expect(view.getByTestId('slack-disabled-readonly-note').textContent).toContain(
+      '관리자가 이 화면 또는 Settings → 워크스페이스 설정에서 Slack 커넥터를 켤 수 있습니다.',
+    )
+  })
+
+  it('surfaces inline error when enabling Slack fails and requires 2-step confirmation to disable Slack', async () => {
+    const requests: { readonly url: string; readonly method: string; readonly body: unknown }[] = []
+    let nextResponse: () => Response = () => jsonResponse({ ok: false, error: 'runtime.toml locked' }, 503)
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      requests.push({
+        url: String(input),
+        method: init?.method ?? 'GET',
+        body: init?.body ? JSON.parse(String(init.body)) : null,
+      })
+      return nextResponse()
+    }) as typeof fetch
+
+    const base = sampleSlackRow()
+    const disabledRow: GateConnectorRow = {
+      ...base,
+      status: 'offline',
+      connected: false,
+      error: '',
+      gateway: { ...base.gateway!, enabled: false, gateway_state: 'disconnected' },
+    }
+    const enabledRow: GateConnectorRow = {
+      ...base,
+      gateway: { ...base.gateway!, enabled: true },
+    }
+
+    const onMutated = vi.fn()
+    const view = render(
+      html`
+        <${SlackConnectorSection}
+          row=${disabledRow}
+          canAdmin=${true}
+          keeperNames=${['alpha']}
+          refreshNonce=${0}
+          onMutated=${onMutated}
+        />
+      `,
+    )
+
+    fireEvent.click(view.getByTestId('slack-enable-btn'))
+    const errAlert = await view.findByTestId('slack-toggle-error')
+    expect(errAlert.getAttribute('role')).toBe('alert')
+    expect(errAlert.textContent).toContain('Slack 켜기 실패: runtime.toml locked')
+    expect(onMutated).not.toHaveBeenCalled()
+
+    // Switch to enabled state -> verify 2-step disable confirmation flow.
+    requests.length = 0
+    nextResponse = () => jsonResponse({ ok: true, enabled: false, reload_scope: 'hot_reload' }, 200)
+    view.rerender(
+      html`
+        <${SlackConnectorSection}
+          row=${enabledRow}
+          canAdmin=${true}
+          keeperNames=${['alpha']}
+          refreshNonce=${0}
+          onMutated=${onMutated}
+        />
+      `,
+    )
+
+    fireEvent.click(view.getByTestId('slack-disable-btn'))
+    expect(requests).toHaveLength(0)
+    expect(view.getByTestId('slack-disable-confirm-bar').textContent).toContain(
+      'Slack 커넥터를 끄면 연결된 모든 Slack 봇이 즉시 중단됩니다.',
+    )
+
+    fireEvent.click(view.getByTestId('slack-disable-cancel-btn'))
+    expect(view.queryByTestId('slack-disable-confirm-bar')).toBeNull()
+    expect(requests).toHaveLength(0)
+
+    // Re-open confirm bar and verify role downgrade clears it cleanly.
+    fireEvent.click(view.getByTestId('slack-disable-btn'))
+    expect(view.getByTestId('slack-disable-confirm-bar')).toBeTruthy()
+    view.rerender(
+      html`
+        <${SlackConnectorSection}
+          row=${enabledRow}
+          canAdmin=${false}
+          keeperNames=${['alpha']}
+          refreshNonce=${0}
+          onMutated=${onMutated}
+        />
+      `,
+    )
+    expect(view.queryByTestId('slack-disable-confirm-bar')).toBeNull()
+
+    // Re-enable admin, confirm disable -> sends POST { enabled: false }.
+    view.rerender(
+      html`
+        <${SlackConnectorSection}
+          row=${enabledRow}
+          canAdmin=${true}
+          keeperNames=${['alpha']}
+          refreshNonce=${0}
+          onMutated=${onMutated}
+        />
+      `,
+    )
+    expect(view.queryByTestId('slack-disable-confirm-bar')).toBeNull()
+    fireEvent.click(view.getByTestId('slack-disable-btn'))
+    fireEvent.click(view.getByTestId('slack-disable-confirm-btn'))
+
+    await waitFor(() => expect(onMutated).toHaveBeenCalledTimes(1))
+    expect(requests).toEqual([
+      {
+        url: '/api/v1/gate/connector/slack/enabled',
+        method: 'POST',
+        body: { enabled: false },
+      },
+    ])
+    expect(mockPushShellToast).toHaveBeenCalledWith('Slack 커넥터를 껐습니다.', 'success')
+  })
+
+  it.each([true, false])('refreshes the panel only for a successful Slack toggle after leaving its tab (ok=%s)', async (ok) => {
+    let finish!: (res: Response) => void
+    globalThis.fetch = vi.fn(() => new Promise<Response>((resolve) => { finish = resolve })) as typeof fetch
+    const onMutated = vi.fn()
+    const base = sampleSlackRow()
+    const row: GateConnectorRow = {
+      ...base, status: 'offline', connected: false, gateway: { ...base.gateway!, enabled: false },
+    }
+    const view = render(html`
+      <${SlackConnectorSection}
+        row=${row} canAdmin=${true} keeperNames=${['alpha']} refreshNonce=${0} onMutated=${onMutated}
+      />
+    `)
+    fireEvent.click(view.getByTestId('slack-enable-btn'))
+    view.unmount()
+    await act(async () => { finish(jsonResponse({ ok, enabled: ok }, 200)) })
+    expect(mockPushShellToast).not.toHaveBeenCalled()
+    expect(onMutated).toHaveBeenCalledTimes(ok ? 1 : 0)
+  })
+
+  it('unlocks Slack toggle busy state and drops stale completion on sessionEpoch change', async () => {
+    const pending: { resolve?: (res: Response) => void } = {}
+    globalThis.fetch = vi.fn(
+      () =>
+        new Promise<Response>((resolve) => {
+          pending.resolve = resolve
+        }),
+    ) as typeof fetch
+
+    const base = sampleSlackRow()
+    const disabledRow: GateConnectorRow = {
+      ...base,
+      status: 'offline',
+      connected: false,
+      error: 'Slack connector disabled by [slack] enabled=false',
+      gateway: { ...base.gateway!, enabled: false, gateway_state: 'disconnected' },
+    }
+    const onMutated = vi.fn()
+    const view = render(
+      html`
+        <${SlackConnectorSection}
+          row=${disabledRow}
+          canAdmin=${true}
+          keeperNames=${['alpha']}
+          refreshNonce=${0}
+          onMutated=${onMutated}
+        />
+      `,
+    )
+
+    const enableBtn = view.getByTestId('slack-enable-btn') as HTMLButtonElement
+    fireEvent.click(enableBtn)
+    await waitFor(() => expect(enableBtn.disabled).toBe(true))
+
+    act(() => {
+      bumpSessionEpoch()
+    })
+
+    await waitFor(() => expect(enableBtn.disabled).toBe(false))
+    pending.resolve?.(jsonResponse({ ok: true, enabled: true, reload_scope: 'hot_reload' }, 200))
+    await Promise.resolve()
+    expect(onMutated).not.toHaveBeenCalled()
+    expect(mockPushShellToast).not.toHaveBeenCalled()
   })
 
   it('wipes tokens and unlocks busy state when sessionEpoch changes mid-flight on SlackConnectorSection', async () => {

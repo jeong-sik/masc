@@ -81,6 +81,9 @@ const GatewayStateSchema = picklist([
 ])
 
 const GatewaySchema = object({
+  // Slack only: whether `[slack] enabled` is active in runtime config.
+  // Omitted for connectors without a toggle (Discord) or older servers.
+  enabled: optional(boolean()),
   gateway_state: GatewayStateSchema,
   bot_token_present: boolean(),
   // Slack only: its Socket Mode connection also needs an app token.

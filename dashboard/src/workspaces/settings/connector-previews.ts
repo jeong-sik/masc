@@ -10,10 +10,6 @@ const OPERATOR_AVATAR_STYLE = {
   color: 'var(--info-fg)',
 } as const
 
-const COMPACT_PREVIEW_BODY_STYLE = {
-  padding: 'var(--sp-2)',
-} as const
-
 interface PolicyScenarioMeta {
   readonly tag: string
   readonly foot: string
@@ -26,7 +22,7 @@ const SLACK_POLICY_META: Readonly<Record<TriggerPolicyMode, PolicyScenarioMeta>>
   },
   mention_only: {
     tag: '미리보기 · @멘션만 응답',
-    foot: '이미 대화 중인 스레드라도 @sangsu 를 직접 부르지 않으면 답장하지 않습니다.',
+    foot: '이미 대화 중인 스레드라도 @keeper 를 직접 부르지 않으면 답장하지 않습니다.',
   },
   all: {
     tag: '미리보기 · 모든 글 응답',
@@ -43,10 +39,10 @@ function renderSlackPolicyMessages(policyMode: TriggerPolicyMode, operatorDispla
     case 'mention_or_thread':
       return html`
         <div className="cmsg is-dim">
-          <span className="cmsg-av" aria-hidden="true">민</span>
+          <span className="cmsg-av" aria-hidden="true">팀</span>
           <div className="cmsg-main">
             <div className="cmsg-head">
-              <span className="cmsg-name">민수</span>
+              <span className="cmsg-name">팀원</span>
               <span className="cmsg-time">14:02</span>
               <span className="cmsg-outcome">답장 안 함</span>
             </div>
@@ -54,21 +50,21 @@ function renderSlackPolicyMessages(policyMode: TriggerPolicyMode, operatorDispla
           </div>
         </div>
         <div className="cmsg">
-          <span className="cmsg-av" aria-hidden="true">민</span>
+          <span className="cmsg-av" aria-hidden="true">팀</span>
           <div className="cmsg-main">
             <div className="cmsg-head">
-              <span className="cmsg-name">민수</span>
+              <span className="cmsg-name">팀원</span>
               <span className="cmsg-time">14:05</span>
             </div>
-            <div className="cmsg-text"><span className="cmsg-mention">@sangsu</span> 열린 PR 상태 요약해줘</div>
+            <div className="cmsg-text"><span className="cmsg-mention">@keeper</span> 열린 PR 상태 요약해줘</div>
           </div>
         </div>
         <div className="cthread">
           <div className="cmsg">
-            <span className="cmsg-av bot" aria-hidden="true">S</span>
+            <span className="cmsg-av bot" aria-hidden="true">K</span>
             <div className="cmsg-main">
               <div className="cmsg-head">
-                <span className="cmsg-name">sangsu</span>
+                <span className="cmsg-name">Keeper</span>
                 <span className="cmsg-app">APP</span>
                 <span className="cmsg-time">14:05</span>
                 <span className="cmsg-outcome ok">응답함</span>
@@ -81,10 +77,10 @@ function renderSlackPolicyMessages(policyMode: TriggerPolicyMode, operatorDispla
             </div>
           </div>
           <div className="cmsg">
-            <span className="cmsg-av" aria-hidden="true">민</span>
+            <span className="cmsg-av" aria-hidden="true">팀</span>
             <div className="cmsg-main">
               <div className="cmsg-head">
-                <span className="cmsg-name">민수</span>
+                <span className="cmsg-name">팀원</span>
                 <span className="cmsg-time">14:06</span>
                 <span className="cmsg-outcome info">스레드 후속 질문</span>
               </div>
@@ -92,15 +88,15 @@ function renderSlackPolicyMessages(policyMode: TriggerPolicyMode, operatorDispla
             </div>
           </div>
           <div className="cmsg">
-            <span className="cmsg-av bot" aria-hidden="true">S</span>
+            <span className="cmsg-av bot" aria-hidden="true">K</span>
             <div className="cmsg-main">
               <div className="cmsg-head">
-                <span className="cmsg-name">sangsu</span>
+                <span className="cmsg-name">Keeper</span>
                 <span className="cmsg-app">APP</span>
                 <span className="cmsg-time">14:06</span>
                 <span className="cmsg-outcome ok">멘션 없이 이어서 응답</span>
               </div>
-              <div className="cmsg-text">#58999 하나만 리뷰 대기 중입니다.</div>
+              <div className="cmsg-text">리뷰 대기 중인 PR이 1건 있습니다.</div>
             </div>
           </div>
         </div>
@@ -108,21 +104,21 @@ function renderSlackPolicyMessages(policyMode: TriggerPolicyMode, operatorDispla
     case 'mention_only':
       return html`
         <div className="cmsg">
-          <span className="cmsg-av" aria-hidden="true">민</span>
+          <span className="cmsg-av" aria-hidden="true">팀</span>
           <div className="cmsg-main">
             <div className="cmsg-head">
-              <span className="cmsg-name">민수</span>
+              <span className="cmsg-name">팀원</span>
               <span className="cmsg-time">14:05</span>
             </div>
-            <div className="cmsg-text"><span className="cmsg-mention">@sangsu</span> 열린 PR 상태 요약해줘</div>
+            <div className="cmsg-text"><span className="cmsg-mention">@keeper</span> 열린 PR 상태 요약해줘</div>
           </div>
         </div>
         <div className="cthread">
           <div className="cmsg">
-            <span className="cmsg-av bot" aria-hidden="true">S</span>
+            <span className="cmsg-av bot" aria-hidden="true">K</span>
             <div className="cmsg-main">
               <div className="cmsg-head">
-                <span className="cmsg-name">sangsu</span>
+                <span className="cmsg-name">Keeper</span>
                 <span className="cmsg-app">APP</span>
                 <span className="cmsg-time">14:05</span>
                 <span className="cmsg-outcome ok">@멘션 응답</span>
@@ -131,10 +127,10 @@ function renderSlackPolicyMessages(policyMode: TriggerPolicyMode, operatorDispla
             </div>
           </div>
           <div className="cmsg is-dim">
-            <span className="cmsg-av" aria-hidden="true">민</span>
+            <span className="cmsg-av" aria-hidden="true">팀</span>
             <div className="cmsg-main">
               <div className="cmsg-head">
-                <span className="cmsg-name">민수</span>
+                <span className="cmsg-name">팀원</span>
                 <span className="cmsg-time">14:06</span>
                 <span className="cmsg-outcome">답장 안 함 (@멘션 필요)</span>
               </div>
@@ -146,10 +142,10 @@ function renderSlackPolicyMessages(policyMode: TriggerPolicyMode, operatorDispla
     case 'all':
       return html`
         <div className="cmsg">
-          <span className="cmsg-av" aria-hidden="true">민</span>
+          <span className="cmsg-av" aria-hidden="true">팀</span>
           <div className="cmsg-main">
             <div className="cmsg-head">
-              <span className="cmsg-name">민수</span>
+              <span className="cmsg-name">팀원</span>
               <span className="cmsg-time">14:02</span>
             </div>
             <div className="cmsg-text">오늘 배포 전 체크리스트 뽑아줘</div>
@@ -157,15 +153,15 @@ function renderSlackPolicyMessages(policyMode: TriggerPolicyMode, operatorDispla
         </div>
         <div className="cthread">
           <div className="cmsg">
-            <span className="cmsg-av bot" aria-hidden="true">S</span>
+            <span className="cmsg-av bot" aria-hidden="true">K</span>
             <div className="cmsg-main">
               <div className="cmsg-head">
-                <span className="cmsg-name">sangsu</span>
+                <span className="cmsg-name">Keeper</span>
                 <span className="cmsg-app">APP</span>
                 <span className="cmsg-time">14:02</span>
                 <span className="cmsg-outcome ok">멘션 없이 바로 응답</span>
               </div>
-              <div className="cmsg-text">1) main CI 통과 확인 · 2) 백엔드 바이너리 재시작 · 3) 헬스체크 확인</div>
+              <div className="cmsg-text">1) CI 통과 확인 · 2) 서버 재시작 · 3) 헬스체크 확인</div>
             </div>
           </div>
         </div>
@@ -180,7 +176,7 @@ function renderSlackPolicyMessages(policyMode: TriggerPolicyMode, operatorDispla
               <span className="cmsg-time">14:04</span>
               <span className="cmsg-outcome">무시됨 (지정 관리자 아님)</span>
             </div>
-            <div className="cmsg-text"><span className="cmsg-mention">@sangsu</span> 서버 재시작해줘</div>
+            <div className="cmsg-text"><span className="cmsg-mention">@keeper</span> 서버 재시작해줘</div>
           </div>
         </div>
         <div className="cmsg">
@@ -190,21 +186,21 @@ function renderSlackPolicyMessages(policyMode: TriggerPolicyMode, operatorDispla
               <span className="cmsg-name">관리자 (${operatorDisplay})</span>
               <span className="cmsg-time">14:05</span>
             </div>
-            <div className="cmsg-text"><span className="cmsg-mention">@sangsu</span> 배포 스크립트 실행해줘</div>
+            <div className="cmsg-text"><span className="cmsg-mention">@keeper</span> 배포 스크립트 실행해줘</div>
           </div>
         </div>
         <div className="cthread">
           <div className="cmsg">
-            <span className="cmsg-av bot" aria-hidden="true">S</span>
+            <span className="cmsg-av bot" aria-hidden="true">K</span>
             <div className="cmsg-main">
               <div className="cmsg-head">
-                <span className="cmsg-name">sangsu</span>
+                <span className="cmsg-name">Keeper</span>
                 <span className="cmsg-app">APP</span>
                 <span className="cmsg-time">14:05</span>
                 <span className="cmsg-outcome warn">승인 대기 중</span>
               </div>
               <div className="capprove-card">
-                <div><strong>도구 실행 승인 요청</strong> · <code>deploy.sh --prod</code></div>
+                <div><strong>도구 실행 승인 요청</strong> · <code>deploy.sh</code></div>
                 <div className="capprove-btns">
                   <span className="capprove-yes">✓ 승인</span>
                   <span className="capprove-no">✕ 거절</span>
@@ -229,7 +225,7 @@ export function SlackPolicyPreview({
   return html`
     <div className="chat-preview" data-testid="slack-policy-preview" data-policy-mode=${policyMode} aria-label="Slack 실제 동작 미리보기">
       <div className="chat-preview-bar">
-        <span className="chat-preview-chan"><span aria-hidden="true">#</span> dev-masc</span>
+        <span className="chat-preview-chan"><span aria-hidden="true">#</span> 채널</span>
         <span className="chat-preview-tag">${meta.tag}</span>
       </div>
       <div className="chat-preview-body">
@@ -247,7 +243,7 @@ const DISCORD_POLICY_META: Readonly<Record<TriggerPolicyMode, PolicyScenarioMeta
   },
   mention_only: {
     tag: '미리보기 · @멘션만 응답',
-    foot: '스레드 안에서도 @sangsu 를 직접 부르지 않으면 답장하지 않습니다.',
+    foot: '스레드 안에서도 @keeper 를 직접 부르지 않으면 답장하지 않습니다.',
   },
   all: {
     tag: '미리보기 · 모든 글 응답',
@@ -264,10 +260,10 @@ function renderDiscordPolicyMessages(policyMode: TriggerPolicyMode, operatorDisp
     case 'mention_or_thread':
       return html`
         <div className="cmsg is-dim">
-          <span className="cmsg-av discord" aria-hidden="true">민</span>
+          <span className="cmsg-av discord" aria-hidden="true">팀</span>
           <div className="cmsg-main">
             <div className="cmsg-head">
-              <span className="cmsg-name">민수</span>
+              <span className="cmsg-name">팀원</span>
               <span className="cmsg-time">14:02</span>
               <span className="cmsg-outcome">답장 안 함</span>
             </div>
@@ -275,21 +271,21 @@ function renderDiscordPolicyMessages(policyMode: TriggerPolicyMode, operatorDisp
           </div>
         </div>
         <div className="cmsg">
-          <span className="cmsg-av discord" aria-hidden="true">민</span>
+          <span className="cmsg-av discord" aria-hidden="true">팀</span>
           <div className="cmsg-main">
             <div className="cmsg-head">
-              <span className="cmsg-name">민수</span>
+              <span className="cmsg-name">팀원</span>
               <span className="cmsg-time">14:05</span>
             </div>
-            <div className="cmsg-text"><span className="cmsg-mention">@sangsu</span> 열린 PR 상태 요약해줘</div>
+            <div className="cmsg-text"><span className="cmsg-mention">@keeper</span> 열린 PR 상태 요약해줘</div>
           </div>
         </div>
         <div className="cthread">
           <div className="cmsg">
-            <span className="cmsg-av bot discord" aria-hidden="true">S</span>
+            <span className="cmsg-av bot discord" aria-hidden="true">K</span>
             <div className="cmsg-main">
               <div className="cmsg-head">
-                <span className="cmsg-name">sangsu</span>
+                <span className="cmsg-name">Keeper</span>
                 <span className="cmsg-app">APP</span>
                 <span className="cmsg-time">14:05</span>
                 <span className="cmsg-outcome ok">응답함</span>
@@ -298,10 +294,10 @@ function renderDiscordPolicyMessages(policyMode: TriggerPolicyMode, operatorDisp
             </div>
           </div>
           <div className="cmsg">
-            <span className="cmsg-av discord" aria-hidden="true">민</span>
+            <span className="cmsg-av discord" aria-hidden="true">팀</span>
             <div className="cmsg-main">
               <div className="cmsg-head">
-                <span className="cmsg-name">민수</span>
+                <span className="cmsg-name">팀원</span>
                 <span className="cmsg-time">14:06</span>
                 <span className="cmsg-outcome info">스레드 후속 질문</span>
               </div>
@@ -309,15 +305,15 @@ function renderDiscordPolicyMessages(policyMode: TriggerPolicyMode, operatorDisp
             </div>
           </div>
           <div className="cmsg">
-            <span className="cmsg-av bot discord" aria-hidden="true">S</span>
+            <span className="cmsg-av bot discord" aria-hidden="true">K</span>
             <div className="cmsg-main">
               <div className="cmsg-head">
-                <span className="cmsg-name">sangsu</span>
+                <span className="cmsg-name">Keeper</span>
                 <span className="cmsg-app">APP</span>
                 <span className="cmsg-time">14:06</span>
                 <span className="cmsg-outcome ok">멘션 없이 이어서 응답</span>
               </div>
-              <div className="cmsg-text">#58999 하나만 리뷰 대기 중입니다.</div>
+              <div className="cmsg-text">리뷰 대기 중인 PR이 1건 있습니다.</div>
             </div>
           </div>
         </div>
@@ -325,21 +321,21 @@ function renderDiscordPolicyMessages(policyMode: TriggerPolicyMode, operatorDisp
     case 'mention_only':
       return html`
         <div className="cmsg">
-          <span className="cmsg-av discord" aria-hidden="true">민</span>
+          <span className="cmsg-av discord" aria-hidden="true">팀</span>
           <div className="cmsg-main">
             <div className="cmsg-head">
-              <span className="cmsg-name">민수</span>
+              <span className="cmsg-name">팀원</span>
               <span className="cmsg-time">14:05</span>
             </div>
-            <div className="cmsg-text"><span className="cmsg-mention">@sangsu</span> 열린 PR 상태 요약해줘</div>
+            <div className="cmsg-text"><span className="cmsg-mention">@keeper</span> 열린 PR 상태 요약해줘</div>
           </div>
         </div>
         <div className="cthread">
           <div className="cmsg">
-            <span className="cmsg-av bot discord" aria-hidden="true">S</span>
+            <span className="cmsg-av bot discord" aria-hidden="true">K</span>
             <div className="cmsg-main">
               <div className="cmsg-head">
-                <span className="cmsg-name">sangsu</span>
+                <span className="cmsg-name">Keeper</span>
                 <span className="cmsg-app">APP</span>
                 <span className="cmsg-time">14:05</span>
                 <span className="cmsg-outcome ok">@멘션 응답</span>
@@ -348,10 +344,10 @@ function renderDiscordPolicyMessages(policyMode: TriggerPolicyMode, operatorDisp
             </div>
           </div>
           <div className="cmsg is-dim">
-            <span className="cmsg-av discord" aria-hidden="true">민</span>
+            <span className="cmsg-av discord" aria-hidden="true">팀</span>
             <div className="cmsg-main">
               <div className="cmsg-head">
-                <span className="cmsg-name">민수</span>
+                <span className="cmsg-name">팀원</span>
                 <span className="cmsg-time">14:06</span>
                 <span className="cmsg-outcome">답장 안 함 (@멘션 필요)</span>
               </div>
@@ -363,25 +359,25 @@ function renderDiscordPolicyMessages(policyMode: TriggerPolicyMode, operatorDisp
     case 'all':
       return html`
         <div className="cmsg">
-          <span className="cmsg-av discord" aria-hidden="true">민</span>
+          <span className="cmsg-av discord" aria-hidden="true">팀</span>
           <div className="cmsg-main">
             <div className="cmsg-head">
-              <span className="cmsg-name">민수</span>
+              <span className="cmsg-name">팀원</span>
               <span className="cmsg-time">14:02</span>
             </div>
             <div className="cmsg-text">오늘 배포 전 체크리스트 뽑아줘</div>
           </div>
         </div>
         <div className="cmsg">
-          <span className="cmsg-av bot discord" aria-hidden="true">S</span>
+          <span className="cmsg-av bot discord" aria-hidden="true">K</span>
           <div className="cmsg-main">
             <div className="cmsg-head">
-              <span className="cmsg-name">sangsu</span>
+              <span className="cmsg-name">Keeper</span>
               <span className="cmsg-app">APP</span>
               <span className="cmsg-time">14:02</span>
               <span className="cmsg-outcome ok">멘션 없이 바로 응답</span>
             </div>
-            <div className="cmsg-text">1) main CI 통과 확인 · 2) 백엔드 재시작 · 3) 헬스체크 확인</div>
+            <div className="cmsg-text">1) CI 통과 확인 · 2) 서버 재시작 · 3) 헬스체크 확인</div>
           </div>
         </div>
       `
@@ -395,24 +391,24 @@ function renderDiscordPolicyMessages(policyMode: TriggerPolicyMode, operatorDisp
               <span className="cmsg-time">14:04</span>
               <span className="cmsg-outcome">무시됨 (지정 관리자 아님)</span>
             </div>
-            <div className="cmsg-text"><span className="cmsg-mention">@sangsu</span> 서버 재시작해줘</div>
+            <div className="cmsg-text"><span className="cmsg-mention">@keeper</span> 서버 재시작해줘</div>
           </div>
         </div>
         <div className="cmsg">
           <span className="cmsg-av discord" style=${OPERATOR_AVATAR_STYLE} aria-hidden="true">관</span>
           <div className="cmsg-main">
             <div className="cmsg-head">
-              <span className="cmsg-name">지정 관리자 (${operatorDisplay})</span>
+              <span className="cmsg-name">관리자 (${operatorDisplay})</span>
               <span className="cmsg-time">14:05</span>
             </div>
-            <div className="cmsg-text"><span className="cmsg-mention">@sangsu</span> 오늘 배포 상태 정리해줘</div>
+            <div className="cmsg-text"><span className="cmsg-mention">@keeper</span> 오늘 배포 상태 정리해줘</div>
           </div>
         </div>
         <div className="cmsg">
-          <span className="cmsg-av bot discord" aria-hidden="true">S</span>
+          <span className="cmsg-av bot discord" aria-hidden="true">K</span>
           <div className="cmsg-main">
             <div className="cmsg-head">
-              <span className="cmsg-name">sangsu</span>
+              <span className="cmsg-name">Keeper</span>
               <span className="cmsg-app">APP</span>
               <span className="cmsg-time">14:05</span>
               <span className="cmsg-outcome ok">지정 관리자 요청에 응답</span>
@@ -436,82 +432,13 @@ export function DiscordPolicyPreview({
   return html`
     <div className="chat-preview" data-testid="discord-policy-preview" data-policy-mode=${policyMode} aria-label="Discord 실제 동작 미리보기">
       <div className="chat-preview-bar">
-        <span className="chat-preview-chan"><span aria-hidden="true">#</span> dev-masc · MASC Lab</span>
+        <span className="chat-preview-chan"><span aria-hidden="true">#</span> 채널</span>
         <span className="chat-preview-tag">${meta.tag}</span>
       </div>
       <div className="chat-preview-body">
         ${renderDiscordPolicyMessages(policyMode, operatorDisplay)}
       </div>
       <div className="chat-preview-foot">${meta.foot}</div>
-    </div>
-  `
-}
-
-export function SlackModeVisual({
-  mode,
-}: {
-  readonly mode: 'dedicated' | 'shared'
-}): ReactElement {
-  if (mode === 'dedicated') {
-    return html`
-      <div className="mode-visual" data-testid="slack-mode-visual" data-mode="dedicated" aria-label="전용 봇 Slack 표시 예시">
-        <div className="slack-mini-nav">
-          <span className="slack-mini-section">Slack 앱 목록</span>
-          <span className="slack-mini-item is-hi">
-            <span className="conn-dot ok" aria-hidden="true"></span>
-            <span>sangsu</span>
-            <span className="cmsg-app">APP</span>
-          </span>
-          <span className="slack-mini-item">
-            <span className="conn-dot ok" aria-hidden="true"></span>
-            <span>luna</span>
-            <span className="cmsg-app">APP</span>
-          </span>
-          <span className="slack-mini-section">지원 기능</span>
-          <span className="conn-muted">DM · 실시간 스트리밍 · 파일 · 버튼 승인</span>
-        </div>
-        <div className="chat-preview-body" style=${COMPACT_PREVIEW_BODY_STYLE}>
-          <div className="cmsg">
-            <span className="cmsg-av bot" aria-hidden="true">S</span>
-            <div className="cmsg-main">
-              <div className="cmsg-head">
-                <span className="cmsg-name">sangsu</span>
-                <span className="cmsg-app">APP</span>
-                <span className="cmsg-time">방금 전</span>
-                <span className="cmsg-outcome ok">전용 봇 표시 예시</span>
-              </div>
-              <div className="ctool-card">
-                <span><span className="ctool-ok">✓</span> 코드 검색 완료 · 2개 파일 확인</span>
-                <span className="conn-muted mono">0.8s</span>
-              </div>
-              <div className="cmsg-text">DM이나 초대된 채널에서 <strong>@sangsu</strong>처럼 각 Keeper 이름으로 따로 나타납니다.</div>
-            </div>
-          </div>
-        </div>
-      </div>
-    `
-  }
-
-  return html`
-    <div className="mode-visual" data-testid="slack-mode-visual" data-mode="shared" aria-label="공용 봇 표시 예시">
-      <div className="slack-mini-nav">
-        <span className="slack-mini-section">공용 봇 1개로 분배</span>
-        <span className="slack-mini-item is-hi">#ops-alerts → luna</span>
-        <span className="slack-mini-item">#dev-chat → sol</span>
-      </div>
-      <div className="chat-preview-body" style=${COMPACT_PREVIEW_BODY_STYLE}>
-        <div className="cmsg">
-          <span className="cmsg-av bot-alt" aria-hidden="true">M</span>
-          <div className="cmsg-main">
-            <div className="cmsg-head">
-              <span className="cmsg-name">MASC 공용 봇</span>
-              <span className="cmsg-app">APP</span>
-              <span className="cmsg-outcome">공용 봇 표시 예시</span>
-            </div>
-            <div className="cmsg-text">Slack 앱을 1개만 만들고, 채널마다 어떤 Keeper가 대신 답할지 연결하는 방식입니다.</div>
-          </div>
-        </div>
-      </div>
     </div>
   `
 }
@@ -538,10 +465,10 @@ function renderDiscordStanceMessages(stance: DiscordStance): ReactElement {
     case 'passive':
       return html`
         <div className="cmsg">
-          <span className="cmsg-av discord" aria-hidden="true">지</span>
+          <span className="cmsg-av discord" aria-hidden="true">팀</span>
           <div className="cmsg-main">
             <div className="cmsg-head">
-              <span className="cmsg-name">지훈</span>
+              <span className="cmsg-name">팀원</span>
               <span className="cmsg-time">15:10</span>
               <span className="cmsg-outcome info">조용히 기억함 (답장 X)</span>
             </div>
@@ -549,60 +476,60 @@ function renderDiscordStanceMessages(stance: DiscordStance): ReactElement {
           </div>
         </div>
         <div className="cmsg">
-          <span className="cmsg-av discord" aria-hidden="true">민</span>
+          <span className="cmsg-av discord" style=${OPERATOR_AVATAR_STYLE} aria-hidden="true">관</span>
           <div className="cmsg-main">
             <div className="cmsg-head">
-              <span className="cmsg-name">민수</span>
+              <span className="cmsg-name">관리자</span>
               <span className="cmsg-time">15:25</span>
             </div>
-            <div className="cmsg-text"><span className="cmsg-mention">@sangsu</span> 내일 DB 점검 몇 시였지?</div>
+            <div className="cmsg-text"><span className="cmsg-mention">@keeper</span> 내일 DB 점검 몇 시였지?</div>
           </div>
         </div>
         <div className="cmsg">
-          <span className="cmsg-av bot discord" aria-hidden="true">S</span>
+          <span className="cmsg-av bot discord" aria-hidden="true">K</span>
           <div className="cmsg-main">
             <div className="cmsg-head">
-              <span className="cmsg-name">sangsu</span>
+              <span className="cmsg-name">Keeper</span>
               <span className="cmsg-app">APP</span>
               <span className="cmsg-time">15:25</span>
               <span className="cmsg-outcome ok">기억한 맥락으로 답변</span>
             </div>
-            <div className="cmsg-text">조금 전 지훈님이 내일 오전 10시라고 공유하셨어요.</div>
+            <div className="cmsg-text">조금 전 팀원이 내일 오전 10시라고 공유했어요.</div>
           </div>
         </div>
       `
     case 'wake':
       return html`
         <div className="cmsg">
-          <span className="cmsg-av discord" aria-hidden="true">지</span>
+          <span className="cmsg-av discord" aria-hidden="true">팀</span>
           <div className="cmsg-main">
             <div className="cmsg-head">
-              <span className="cmsg-name">지훈</span>
+              <span className="cmsg-name">팀원</span>
               <span className="cmsg-time">15:10</span>
             </div>
             <div className="cmsg-text">방금 배포하고 API 500 에러가 계속 나는데 로그 보신 분?</div>
           </div>
         </div>
         <div className="cmsg">
-          <span className="cmsg-av bot discord" aria-hidden="true">S</span>
+          <span className="cmsg-av bot discord" aria-hidden="true">K</span>
           <div className="cmsg-main">
             <div className="cmsg-head">
-              <span className="cmsg-name">sangsu</span>
+              <span className="cmsg-name">Keeper</span>
               <span className="cmsg-app">APP</span>
               <span className="cmsg-time">15:10</span>
               <span className="cmsg-outcome ok">스스로 깨어나 응답</span>
             </div>
-            <div className="cmsg-text">최근 로그 확인해 보니 <code>slackApps</code> 스키마 불일치 오류입니다. 백엔드 재시작이 필요합니다.</div>
+            <div className="cmsg-text">최근 오류 로그를 확인해 보니 설정 형식 불일치로 보입니다.</div>
           </div>
         </div>
       `
     case 'ignore':
       return html`
         <div className="cmsg is-dim">
-          <span className="cmsg-av discord" aria-hidden="true">지</span>
+          <span className="cmsg-av discord" aria-hidden="true">팀</span>
           <div className="cmsg-main">
             <div className="cmsg-head">
-              <span className="cmsg-name">지훈</span>
+              <span className="cmsg-name">팀원</span>
               <span className="cmsg-time">15:10</span>
               <span className="cmsg-outcome">읽지 않음 (무시)</span>
             </div>
@@ -610,20 +537,20 @@ function renderDiscordStanceMessages(stance: DiscordStance): ReactElement {
           </div>
         </div>
         <div className="cmsg">
-          <span className="cmsg-av discord" aria-hidden="true">민</span>
+          <span className="cmsg-av discord" style=${OPERATOR_AVATAR_STYLE} aria-hidden="true">관</span>
           <div className="cmsg-main">
             <div className="cmsg-head">
-              <span className="cmsg-name">민수</span>
+              <span className="cmsg-name">관리자</span>
               <span className="cmsg-time">15:15</span>
             </div>
-            <div className="cmsg-text"><span className="cmsg-mention">@sangsu</span> 이 브랜치 테스트 상태 봐줘</div>
+            <div className="cmsg-text"><span className="cmsg-mention">@keeper</span> 이 브랜치 테스트 상태 봐줘</div>
           </div>
         </div>
         <div className="cmsg">
-          <span className="cmsg-av bot discord" aria-hidden="true">S</span>
+          <span className="cmsg-av bot discord" aria-hidden="true">K</span>
           <div className="cmsg-main">
             <div className="cmsg-head">
-              <span className="cmsg-name">sangsu</span>
+              <span className="cmsg-name">Keeper</span>
               <span className="cmsg-app">APP</span>
               <span className="cmsg-time">15:15</span>
               <span className="cmsg-outcome ok">@멘션에만 응답</span>
@@ -644,7 +571,7 @@ export function DiscordStancePreview({
   return html`
     <div className="chat-preview" data-testid="discord-stance-preview" data-stance=${stance} aria-label="Discord 멘션 없는 글 동작 미리보기">
       <div className="chat-preview-bar">
-        <span className="chat-preview-chan"><span aria-hidden="true">#</span> dev-masc · MASC Lab</span>
+        <span className="chat-preview-chan"><span aria-hidden="true">#</span> 채널</span>
         <span className="chat-preview-tag">${meta.tag}</span>
       </div>
       <div className="chat-preview-body">

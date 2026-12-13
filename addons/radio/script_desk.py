@@ -9,7 +9,7 @@ import secrets
 from typing import TYPE_CHECKING
 
 from models import (
-    AIR_TICK_SECONDS, PlaybackMode, RequestStatus, SegmentStatus, SignalKind,
+    AIR_TICK_SECONDS, NewsroomStatus, PlaybackMode, RequestStatus, SegmentStatus, SignalKind,
     binding_id, identity, plain, spoken, token,
 )
 from patchbay_signal import event_id
@@ -57,21 +57,25 @@ class ScriptDesk:
     def db(self):
         return self.store.db
 
-    def _programme(self, channel: str, host: str, now: float) -> tuple[str, dict]:
+    def _programme(self, channel: str, host: str, now: float, newsroom: bool = False) -> tuple[str, dict]:
         station = self.air.config.station
         ch = station.channel(channel)
-        self.air._check_host_authority(station, ch, host, now)
+        via_desk = newsroom and station.is_newsroom(host)
+        if not ch.enabled:
+            raise ValueError("The channel is disabled")
+        if not via_desk:
+            self.air._check_host_authority(station, ch, host, now)
         if self.air.wired_outputs and not {"script_review", binding_id("script", host)} <= self.air.wired_outputs:
             raise ValueError("Install the script review and return outputs before submitting copy")
         show, start, end = ch.current_show(now, station.tz())
         if ch.shows and show is None:
             raise ValueError("The channel is outside its programme")
         actual, _, _, _ = self.air.effective_host(ch, now, station.tz())
-        if actual is not None and actual != host:
+        if not via_desk and actual is not None and actual != host:
             raise ValueError("The script belongs to a different host")
         context = show.to_public(start, end, station.credits) if show else {"title": ch.name}
         context["language"] = station.language
-        return identity("radio-programme", channel, host, actual, context), context
+        return identity("radio-programme", channel, actual, context), context
 
     def _get(self, script_id: str) -> dict:
         row = self.db.execute(
@@ -94,8 +98,7 @@ class ScriptDesk:
         row = self._get(script_id)
         if row["revision"] != revision or State(row["state"]) != state:
             raise ValueError("Stale script revision or decision. Read radio_scripts again.")
-        current, _ = self._programme(row["channel"], row["author"], now)
-        if current != row["programme"] or self._first(current) != script_id:
+        if not self._current(row, now) or self._first(row["programme"]) != script_id:
             raise ValueError("Review the first outstanding script of the current programme")
         return row
 
@@ -126,7 +129,8 @@ class ScriptDesk:
 
     def _current(self, row: dict, now: float) -> bool:
         try:
-            current, _ = self._programme(row["channel"], row["author"], now)
+            current, _ = self._programme(row["channel"], row["author"], now,
+                                         bool(json.loads(row["copy_json"]).get("newsroom")))
         except ValueError:
             return False
         return current == row["programme"]
@@ -156,7 +160,10 @@ class ScriptDesk:
             "voice_segment_id", "track_segment_id", "cancellation_reason",
         )}
         out["delivery"] = self._delivery(row)
-        out["track_id"] = json.loads(row["copy_json"])["track_id"]
+        copy = json.loads(row["copy_json"])
+        out["track_id"] = copy["track_id"]
+        if "newsroom" in copy:
+            out["newsroom_item_id"] = copy["newsroom"]["id"]
         out["next_for_review"] = (
             State(row["state"]) == State.REVIEW and self._first(row["programme"]) == row["script_id"]
         )
@@ -219,13 +226,8 @@ class ScriptDesk:
         )
         items = []
         for row in rows:
-            if not include_closed:
-                try:
-                    key, _ = self._programme(row["channel"], row["author"], self.air.clock())
-                except ValueError:
-                    continue
-                if key != row["programme"]:
-                    continue
+            if not include_closed and not self._current(row, self.air.clock()):
+                continue
             items.append(self._summary(row))
             if len(items) == 50:
                 break
@@ -234,26 +236,46 @@ class ScriptDesk:
 
     def reserved_tracks(self, channel: str, now: float) -> set[str]:
         pending = self.db.execute(
-            """SELECT s.author, s.programme, v.copy_json FROM radio_scripts s
+            """SELECT s.channel, s.author, s.programme, v.copy_json FROM radio_scripts s
                JOIN radio_script_versions v USING(script_id,revision)
                WHERE s.channel=? AND s.state IN (?,?)""", (channel, State.REVIEW, State.CHANGES),
         )
         result = set()
         for row in pending:
-            try:
-                current, _ = self._programme(channel, row["author"], now)
-            except ValueError:
-                continue
-            if row["programme"] == current:
-                track = json.loads(row["copy_json"])["track_id"]
-                if track:
-                    result.add(track)
+            track = json.loads(row["copy_json"])["track_id"]
+            if track and self._current(row, now):
+                result.add(track)
         return result
+
+    def check_newsroom_available(self, item_id: str):
+        pending = self.db.execute(
+            """SELECT 1 FROM radio_scripts s JOIN radio_script_versions v USING(script_id,revision)
+               LEFT JOIN segments seg ON seg.id=s.voice_segment_id
+               WHERE (s.state IN (?,?) OR seg.status=?) AND json_extract(v.copy_json, '$.newsroom.id')=?""",
+            (State.REVIEW, State.CHANGES, SegmentStatus.QUEUED, item_id),
+        ).fetchone()
+        if pending:
+            raise ValueError("This newsroom item already has an outstanding script")
+
+    def _news_item(self, source: dict) -> dict | None:
+        item = self.store.get_newsroom_item(source["id"])
+        if item and item["status"] in (NewsroomStatus.PENDING, NewsroomStatus.APPROVED):
+            return item
+        return None
+
+    def submit_newsroom(self, author: str | None, item: dict, words: str, now: float) -> dict:
+        self.check_newsroom_available(item["id"])
+        copy = {
+            "text": words, "track_id": None, "listen_for": None, "request_id": None,
+            "ask_guest": None, "question": None,
+            "newsroom": {k: item[k] for k in ("id", "title", "kind", "author")},
+        }
+        return self.submit(author, item["channel"], copy, None, now)
 
     def submit(self, author: str | None, channel: str, copy: dict, track: dict | None, now: float) -> dict:
         if author is None:
-            raise ValueError("Scripted speech requires a Keeper host")
-        programme, context = self._programme(channel, author, now)
+            raise ValueError("Scripted speech requires a Keeper author")
+        programme, context = self._programme(channel, author, now, "newsroom" in copy)
         script_id = secrets.token_hex(32)
         with self.store.transaction():
             if copy["request_id"]:
@@ -294,7 +316,7 @@ class ScriptDesk:
             if actor != row["author"]:
                 raise ValueError("Only the author may revise a script")
             copy = json.loads(row["copy_json"])
-            words = spoken(text)
+            words = spoken(text, 480 if "newsroom" in copy else 600)
             if "{song}" in words:
                 raise ValueError("Write out the spoken artist and title in the revision")
             cue = spoken(listen_for, 180) if listen_for is not None else copy["listen_for"]
@@ -365,6 +387,8 @@ class ScriptDesk:
     def _stale_reason(self, row: dict, copy: dict, now: float) -> str | None:
         if not self._current(row, now):
             return "programme_changed"
+        if "newsroom" in copy and not self._news_item(copy["newsroom"]):
+            return "newsroom_closed"
         if self._track(copy) != copy["recording"]:
             return "recording_changed"
         if copy["request_id"] and not self._request_pending(copy["request_id"]):
@@ -412,7 +436,14 @@ class ScriptDesk:
                     self._withdraw(row, reason)
                     continue
                 started = self.store.start_segment(seg["id"], now)
-                if started and voice:
+                if started and "newsroom" in copy:
+                    updated = self.store.update_newsroom_item(
+                        copy["newsroom"]["id"], status=NewsroomStatus.AIRED, handled_by=row["author"],
+                        spoken_text=started["text"], aired_segment_id=started["id"], now=now,
+                    )
+                    if not updated:
+                        raise ValueError("This newsroom item is already closed")
+                elif started and voice:
                     self.air._announce(started, False, guest, copy["question"],
                                        None if row["track_segment_id"] else request, now)
                 elif started and request:
@@ -426,13 +457,17 @@ class ScriptDesk:
         now = float(self.air.clock())
         with self.store.transaction():
             row = self._pending(script_id, revision, State.REVIEW, now)
-            if not actor or actor == row["author"] or not grant or grant != row["review_event_id"]:
+            source = json.loads(row["copy_json"]).get("newsroom")
+            if source and not self._news_item(source):
+                raise ValueError("This newsroom item is already closed")
+            if (not actor or actor == row["author"] or (source and actor == source["author"])
+                    or not grant or grant != row["review_event_id"]):
                 raise ValueError("Only an independent Patchbay recipient for this revision can review it")
             note = plain(feedback, 600) if feedback is not None else None
             if verdict == Verdict.REVISE:
                 if not note:
                     raise ValueError("Give the host a specific reason for the rewrite")
-                example = spoken(suggestion) if suggestion is not None else None
+                example = spoken(suggestion, 480 if source else 600) if suggestion is not None else None
                 self.db.execute(
                     """UPDATE radio_script_versions SET reviewer=?, decision=?, feedback=?, suggestion=?, reviewed_at=?
                        WHERE script_id=? AND revision=?""", (actor, verdict, note, example, now, script_id, revision),
@@ -454,10 +489,21 @@ class ScriptDesk:
             raise ValueError("Cannot queue this recording or programme. Check radio_scripts.")
         if copy["request_id"]:
             self._check_request(copy["request_id"])
-        result = await self.air.speak(
-            actor=row["author"], channel=row["channel"], consent=True, **copy,
-            approval=Approval(script_id, revision, actor, grant, note), mark_effect=mark_effect,
-        )
+        approval = Approval(script_id, revision, actor, grant, note)
+        if source:
+            async with self.air._host_turn(row["channel"], None) as turn:
+                item = self._news_item(source)
+                if not item:
+                    raise ValueError("This newsroom item is already closed")
+                result = await self.air.air_newsroom_item(
+                    item=item, actor=row["author"], consent=True, spoken_text=copy["text"],
+                    approval=approval, turn=turn, mark_effect=mark_effect,
+                )
+        else:
+            result = await self.air.speak(
+                actor=row["author"], channel=row["channel"], consent=True, **copy,
+                approval=approval, mark_effect=mark_effect,
+            )
         if result.get("rehearsal"):
             raise ValueError("The station is rehearsing. No decision was committed.")
         return self._summary(self._get(script_id))
@@ -475,6 +521,8 @@ class ScriptDesk:
                 or voice["text"] != copy["text"] or _recording(track["track"] if track else None) != copy["recording"]
                 or (track["text"] if track else None) != copy["listen_for"]):
             raise ValueError("The programme, recording or approved copy changed")
+        if "newsroom" in copy and not self._news_item(copy["newsroom"]):
+            raise ValueError("This newsroom item is already closed")
         if track and not self._fits_intro(row, voice, now):
             raise ValueError("There is no room to introduce this song in the current programme.")
         if copy["request_id"]:

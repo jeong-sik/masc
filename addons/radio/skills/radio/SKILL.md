@@ -57,7 +57,7 @@ revision=..., decision="revise", feedback=..., suggestion=...)`에 이유와 제
 `decision="approve"`를 보냅니다. 승인하면 그 버전과 선곡이 함께 등록됩니다.
 별도 재생 명령은 필요 없습니다.
 
-**수정 요청을 받은 진행자**는 `radio_scripts()`에서 본인 원고를 찾고
+**수정 요청을 받은 작성자**는 `radio_scripts()`에서 본인 원고를 찾고
 `radio_scripts(script_id=...)`로 피드백을 확인합니다. 바뀐 문구 전체를
 `radio_script_revise(script_id=..., revision=..., text=..., consent=true)`로
 보내세요. 다시 검수할 담당자는 현재 패치가 정합니다. 선곡 자체가 틀렸다면
@@ -112,6 +112,10 @@ Compare the current slot's `channel.panel_recap` with the planned angle. After h
 2. Call `radio_standby_reply(offer_id=..., decision="accept", consent=true, text=..., track_id=...)` to cover one relief break (and optional verified track), or `decision="decline"` to pass to the next candidate.
 
 ## As Newsroom Desk (on `radio_newsroom_brief` or editorial scheduling)
+
+준비한 속보나 홍보 문안은 송출을 요청할 때 `air_now=true`, `consent=true`,
+`delivery="scripted"`를 함께 지정하세요. 수정 요청은 송출을 신청한 작성자가
+받습니다. `in_review`이면 같은 소식을 다시 틀지 말고 위의 검수 절차를 따르세요.
 
 1. Use `radio_newsroom(action="submit"|"list"|"resolve", ...)` to submit bulletins, promo spots, pitches, or schedule notes to a channel's active host and newsroom peers.
 2. Live airing (`air_now=true`) always requires explicit `consent=true`.

@@ -118,7 +118,7 @@ TOOL_SPECS = {
                ("script_id", "revision", "decision", "webhook_event_id")),
     ),
     "radio_script_revise": (
-        "Original host only. Respond to changes_requested with fresh consent and spoken wording for the same song.",
+        "Original author only. Respond to changes_requested with fresh consent and spoken wording for the same song.",
         closed({**SCRIPT_REF, "text": {**STR, "maxLength": 600}, "consent": BOOL,
                 "listen_for": {**STR, "maxLength": 180}}, ("script_id", "revision", "text", "consent")),
     ),
@@ -222,7 +222,8 @@ TOOL_SPECS = {
     ),
     "radio_newsroom": (
         "Newsroom desk tool: submit editorial bulletins, promo spots, topic pitches, or schedule notes; "
-        "list pending items; or approve/air/dismiss an item. Airing live requires explicit consent=true.",
+        "list pending items, approve, air or dismiss an item. Airing requires consent=true. "
+        "Use delivery=scripted with air_now=true to send prepared copy to Patchbay for review.",
         closed({
             "action": {"type": "string", "enum": ["submit", "list", "resolve"]},
             "channel": STR,
@@ -234,6 +235,7 @@ TOOL_SPECS = {
             "spoken_text": {**STR, "maxLength": 480},
             "priority": {"type": "integer", "minimum": 1, "maximum": 5},
             "air_now": BOOL,
+            "delivery": DELIVERY,
             "consent": BOOL,
             "limit": {"type": "integer", "minimum": 1, "maximum": 100},
         }, ("action",)),
@@ -1124,6 +1126,11 @@ class RadioWorker:
 
     async def _handle_newsroom(self, actor: str | None, args: dict, mark_effect) -> dict:
         action = require_enum(args["action"], "action", {"submit", "list", "resolve"})
+        delivery = None
+        if "delivery" in args:
+            if action == "list" or args.get("air_now") is not True:
+                raise ValueError("delivery requires air_now=true on a bulletin or spot")
+            delivery = Delivery(require_enum(args["delivery"], "delivery", set(Delivery)))
         st = self.config.station
         now = float(self.air.clock())
 
@@ -1182,7 +1189,7 @@ class RadioWorker:
                     },
                     actor=actor,
                     consent=consent,
-                    spoken_text=spoken_text,
+                    spoken_text=spoken_text, delivery=delivery,
                     mark_effect=mark_effect,
                 )
 
@@ -1260,7 +1267,7 @@ class RadioWorker:
                     item=existing,
                     actor=actor,
                     consent=consent,
-                    spoken_text=spoken_text,
+                    spoken_text=spoken_text, delivery=delivery,
                     mark_effect=mark_effect,
                 )
             new_status = NewsroomStatus(

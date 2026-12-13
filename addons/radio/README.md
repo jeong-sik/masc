@@ -362,7 +362,7 @@ authorize a review. No editor name or group membership belongs in station data.
    receiving Keeper. Preset 11 illustrates a group. Assign someone other
    than the author. If multiple recipients act, the first committed decision
    closes that revision.
-2. Connect each `script-<host>` return output to its writer. The installer
+2. Connect each `script-<author>` return output to its writer. The installer
    creates those cables and the panel invitation outputs. Use the output
    names printed at install time for handles that require encoding.
    To seed a review cable on a new patch add, for example,
@@ -372,7 +372,11 @@ authorize a review. No editor name or group membership belongs in station data.
    Add the new outputs to existing wiring in Patchbay. Use `--replace-patch`
    only to deliberately regenerate the whole patch.
 3. Send prepared introductions with `delivery="scripted"` on `radio_speak`
-   or `radio_play` with an intro. To make that the station default set
+   or `radio_play` with an intro. For prepared bulletins and promos, the
+   `radio_newsroom` submit and resolve actions accept the same setting
+   with `air_now=true` and `consent=true`. A queued item becomes aired at
+   playout. Its original author and speaker cannot review their own item.
+   To make review the station default set
    `script_delivery = "scripted"` under `[station]` in `station.toml`.
    Without that setting the default is `ad_lib`. Live improvisation
    can explicitly use `delivery="ad_lib"`. A music-only play and a live

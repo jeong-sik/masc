@@ -282,6 +282,64 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.store.queued_segments())
         self.assertEqual((await self.call(None, "radio_scripts"))["scripts"][0]["state"], "in_review")
 
+    def enable_newsroom(self):
+        self.cfg.write_text(STATION.replace("[participants]", '[participants]\nnewsroom = ["producer", "writer"]'))
+        self.cfg_live.reload_strict()
+        self.air.wired_outputs.update({"script-producer", "script-writer"})
+
+    async def test_bulletin_copy_returns_to_its_speaker_and_airs_only_at_the_front(self):
+        self.enable_newsroom()
+        await self.call("host-a", "radio_play", track_id=self.track["id"])
+        initial = await self.call("writer", "radio_newsroom", action="submit", kind="bulletin",
+                                  title="주말 공지", body="내일 공연은 한 시간 늦게 시작합니다.", channel="main")
+        item_id = initial["item"]["id"]
+        resolve = {"action": "resolve", "item_id": item_id, "air_now": True, "consent": True}
+        draft = await self.call("producer", "radio_newsroom", **resolve)
+        ref = {"script_id": draft["script_id"], "revision": 1}
+        await self.call("producer", "radio_newsroom", **resolve, delivery="ad_lib", rejected=True)
+        await self.review("writer", **ref, decision="approve", rejected=True)
+        await self.review("producer", **ref, decision="approve", rejected=True)
+        await self.review(EDITOR, **ref, decision="revise", feedback="몇 시에 시작하는지도 알려 주세요.")
+        changes = [r for r in self.store.due_signals(self.now) if r["kind"] == SignalKind.SCRIPT_CHANGES]
+        self.assertEqual([r["binding"] for r in changes], ["script-producer"])
+        revised = "내일 공연은 한 시간 늦춰서 저녁 여덟 시에 시작합니다."
+        await self.call("producer", "radio_script_revise", **ref, consent=True, text=revised)
+        ref["revision"] = 2
+        await self.review(EDITOR, **ref, decision="approve")
+        self.assertEqual(self.voice.calls, [("producer", revised)])
+        self.assertEqual(self.store.get_newsroom_item(item_id)["status"], "pending")
+        await self.call("producer", "radio_newsroom", **resolve, rejected=True)
+        self.now += 181
+        await self.air.tick()
+        current = self.air.public_on_air("main")["playing"]
+        self.assertTrue(current["is_newsroom"])
+        self.assertEqual(current["text"], revised)
+        self.assertEqual(self.store.get_newsroom_item(item_id)["status"], "aired")
+        self.assertEqual(self.store.get_newsroom_item(item_id)["spoken_text"], revised)
+
+    async def test_newsroom_cannot_queue_withdrawn_items_or_unbound_copy(self):
+        self.enable_newsroom()
+        submit = {"action": "submit", "kind": "spot", "title": "편성 소식", "body": "내일은 한 시간 일찍 만나요.",
+                  "channel": "main", "air_now": True, "consent": True, "delivery": "scripted"}
+        self.air.wired_outputs.remove("script-writer")
+        await self.call("writer", "radio_newsroom", **submit, rejected=True)
+        self.assertEqual(self.store.pending_newsroom_count("main"), 0)
+        self.air.wired_outputs.add("script-writer")
+        first = await self.call("writer", "radio_newsroom", **submit)
+        ref = {"script_id": first["script_id"], "revision": 1}
+        following = await self.draft()
+        self.assertIsNone(self.event(following))
+        await self.call("producer", "radio_newsroom", action="resolve", item_id=first["newsroom_item_id"],
+                        status="dismissed")
+        await self.review(EDITOR, **ref, decision="approve", rejected=True)
+        await self.air.tick()
+        self.assertIsNotNone(self.event(following))
+        self.assertFalse(self.voice.calls)
+        await self.call("host-a", "radio_script_cancel", **following)
+        second = await self.call("writer", "radio_newsroom", **submit)
+        await self.review(EDITOR, script_id=second["script_id"], revision=1, decision="approve")
+        self.assertEqual(self.air.public_on_air("main")["playing"]["kind"], "spot")
+
     async def test_installation_cable_ids_and_guest_routing(self):
         installer = _load_script("install-radio.py")
         self.cfg.write_text(STATION.replace("host-a", "review-1"), encoding="utf-8")

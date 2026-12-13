@@ -2066,6 +2066,9 @@ class AirEngine:
         actor: str | None,
         consent: bool,
         spoken_text: str | None = None,
+        delivery: Delivery | None = None,
+        approval: Approval | None = None,
+        turn: _Booth | None = None,
         now: float | None = None,
         mark_effect=None,
     ) -> dict:
@@ -2096,6 +2099,22 @@ class AirEngine:
         speaker = actor or src["author"] or "station"
         speaker_name = st.participant_credit(speaker)
 
+        if approval is None:
+            if delivery is None:
+                delivery = st.script_delivery if actor else Delivery.AD_LIB
+            if delivery == Delivery.SCRIPTED:
+                with self.store.transaction():
+                    draft_item = item or self.store.create_newsroom_item(
+                        channel=ch.id, kind=kind, author=src["author"], title=src["title"], body=src["body"],
+                        spoken_text=words, priority=int(src.get("priority", 2)), now=ts,
+                    )
+                    draft = self.scripts.submit_newsroom(actor, draft_item, words, ts)
+                if mark_effect:
+                    mark_effect()
+                return {**draft, "item": draft_item}
+            if item:
+                self.scripts.check_newsroom_available(item["id"])
+
         audio_key = f"newsroom:{src.get('id', 'new')}:{os.urandom(6).hex()}"
         if kind == NewsroomKind.SPOT and callable(getattr(type(self.voice), "synthesize_spot", None)):
             audio_file, dur = await self.voice.synthesize_spot(
@@ -2108,6 +2127,12 @@ class AirEngine:
         post_ts = float(self.clock()) if now is None else now
 
         try:
+            if approval is not None:
+                if not audio_file or turn is None:
+                    raise ValueError("The reviewed newsroom recording is unavailable")
+                self._check_turn(ch.id, turn)
+            elif item:
+                self.scripts.check_newsroom_available(item["id"])
             st_post = self.config.station
             ch_post = st_post.channel(ch.id)
             if not ch_post.enabled or self.store.mode() != PlaybackMode.LIVE:
@@ -2126,7 +2151,10 @@ class AirEngine:
                     audio_file=audio_file,
                     now=post_ts,
                 )
-                if create_spec is not None:
+                if approval is not None:
+                    self.scripts.commit(approval, seg, None, post_ts)
+                    updated = item
+                elif create_spec is not None:
                     updated = self.store.create_newsroom_item(
                         channel=ch.id,
                         kind=kind,

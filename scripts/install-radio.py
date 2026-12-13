@@ -450,7 +450,7 @@ def _render_outputs_and_cables(
 
     for name in [*hosts, *standby_hosts]:
         route("mic", name)
-    for name in hosts:
+    for name in [*hosts, *standby_hosts, *newsroom]:
         route("script", name)
     for name in panelists:
         route("panel", name)

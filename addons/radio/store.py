@@ -2246,6 +2246,7 @@ class RadioStore:
         status: NewsroomStatus,
         handled_by: str,
         aired_segment_id: str | None = None,
+        spoken_text: str | None = None,
         now: float | None = None,
     ) -> dict | None:
         ts = time.time() if now is None else now
@@ -2253,13 +2254,15 @@ class RadioStore:
             cur = self.db.execute(
                 """
                 UPDATE newsroom_items
-                SET status = ?, handled_by = ?, aired_segment_id = COALESCE(?, aired_segment_id), updated_at = ?
+                SET status = ?, handled_by = ?, aired_segment_id = COALESCE(?, aired_segment_id),
+                    spoken_text = COALESCE(?, spoken_text), updated_at = ?
                 WHERE id = ? AND status IN (?, ?)
                 """,
                 (
                     status.value,
                     handled_by,
                     aired_segment_id,
+                    spoken_text,
                     ts,
                     item_id,
                     NewsroomStatus.PENDING.value,

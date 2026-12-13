@@ -56,12 +56,13 @@ def installed_options(base_path, declaration):
     ports = {"--listener-port", "--listener-wake-port"}
     strings = {"--keeper", "--voice", "--elevenlabs-voice-id", "--runtime-tts", "--runtime-base-path",
                "--listener-workspace", "--panel-voices"}
+    flags = {"--patchbay", "--prefetch-speech"}
     options = {}
     args = iter(command[len(prefix):])
     for name in args:
-        if name in options or name not in paths | ports | strings | {"--patchbay"}:
+        if name in options or name not in paths | ports | strings | flags:
             raise ValueError("The installed Radio DJ has custom arguments. Use --catalog with explicit options.")
-        if name == "--patchbay":
+        if name in flags:
             options[name] = True
             continue
         value = next(args, None)
@@ -110,6 +111,8 @@ def reuse_installed(args):
     source, declaration, previous, _ = read_installed(declaration_path(args.base_path), args.base_path)
     args.catalog = previous["--catalog"]
     args.patchbay = args.patchbay or previous.get("--patchbay", False)
+    if args.prefetch_speech is None:
+        args.prefetch_speech = previous.get("--prefetch-speech", False)
     hooks = declaration.get("webhooks", [])
     listener = [hook for hook in hooks if hook.get("id") == "listener"]
     standard = tomllib.loads(LISTENER_WEBHOOK)["webhooks"]
@@ -174,7 +177,7 @@ def validate_ports(listener_port, wake_port):
 def prepare(base_path, catalog, keeper, voice, listener_port=0, apple_music_token_file=None,
             spotify_soloist_dir=None, *, elevenlabs_key_file=None, elevenlabs_voice_id=None,
             panel_voices_file=None, runtime_tts=None, patchbay=False, listener_wake_port=None, runtime_guests=None,
-            create_listener_key=True, keep_mail_output=False):
+            create_listener_key=True, keep_mail_output=False, prefetch_speech=False):
     if sys.version_info < (3, 11) or sys.platform != "darwin":
         raise ValueError("Radio DJ requires macOS and Python 3.11 or later")
     sys.dont_write_bytecode = True
@@ -204,6 +207,8 @@ def prepare(base_path, catalog, keeper, voice, listener_port=0, apple_music_toke
     if runtime_guests is not None:
         panel_config = ("keepers = " + json.dumps(runtime_guests, ensure_ascii=False) + "\n").encode("utf-8")
     MacPlayer(selected, panel_voices(panel_config, selected))
+    if prefetch_speech and runtime_voice is None and not isinstance(selected, ElevenLabsVoice):
+        raise ValueError("--prefetch-speech requires runtime TTS or ElevenLabs")
     library = Catalog(catalog)
     for track in library.read().values():
         if not isinstance(track.source, ProviderTrack):
@@ -221,6 +226,8 @@ def prepare(base_path, catalog, keeper, voice, listener_port=0, apple_music_toke
     command = tomllib.loads(manifest)["command"]
     command[0] = str(Path(sys.executable).resolve())
     command += ["--catalog", str(catalog), "--keeper", keeper]
+    if prefetch_speech:
+        command.append("--prefetch-speech")
     if patchbay:
         command.append("--patchbay")
         manifest = manifest.replace('contributions = ["observe"]', 'contributions = ["observe", "act"]', 1)
@@ -253,7 +260,7 @@ def prepare(base_path, catalog, keeper, voice, listener_port=0, apple_music_toke
     manifest = "\n".join("command = " + json.dumps(command, ensure_ascii=False)
                          if line.startswith("command = ") else line for line in manifest.splitlines()) + "\n"
     package_files = ("radio.py", "radio_catalog.py", "radio_mcp.py", "server.py", "listener.py", "media.py", "audience.py", "inputs.py", "mail_signal.py", "patchbay_signal.py",
-                     "playbar.py", "elevenlabs_player.py", "runtime_voice_player.py",
+                     "playbar.py", "elevenlabs_player.py", "runtime_voice_player.py", "speech_queue.py",
                      "skills/radio-dj/SKILL.md",
                      "player/index.html", "player/player.js", "player/playbar.js", "player/player.css")
     files = {name: (PACKAGE / name).read_bytes() for name in package_files}
@@ -341,6 +348,8 @@ def main():
                              "Playback grants operator authority for radio_start.")
     parser.add_argument("--keeper", help="DJ Keeper. Defaults to radio-dj for new installations.")
     parser.add_argument("--patchbay", action="store_true", help="Let Patchbay start the show after the Keeper prepares it.")
+    parser.add_argument("--prefetch-speech", action=argparse.BooleanOptionalAction,
+                        help="Render the next announcement during playback. Unplayed speech can incur charges.")
     parser.add_argument("--voice", help="Installed macOS voice. Defaults to the system voice.")
     parser.add_argument("--elevenlabs-key-file", type=Path, help="Private file containing a local ElevenLabs API key.")
     parser.add_argument("--elevenlabs-voice-id", help="Voice ID for ElevenLabs broadcast announcements.")
@@ -353,8 +362,9 @@ def main():
     parser.add_argument("--spotify-soloist-dir", type=Path, help="Local directory containing Soloist and paired data.")
     parser.add_argument("--write", action="store_true", help="Install a new declaration or cable. Otherwise print it.")
     args = parser.parse_args()
-    if args.connect and any(value is not None and value is not False
-                            for key, value in vars(args).items() if key not in {"base_path", "connect", "write"}):
+    if args.connect and (args.prefetch_speech is not None or any(
+            value is not None and value is not False
+            for key, value in vars(args).items() if key not in {"base_path", "connect", "write"})):
         parser.error("Use --connect with --base-path and optional --write only. Apply installation changes first.")
     if args.write and args.reuse_installed:
         parser.error("Apply the prepared update in the MASC operator editor. --write is for new declarations.")
@@ -380,7 +390,8 @@ def main():
                                     elevenlabs_key_file=elevenlabs_key, elevenlabs_voice_id=args.elevenlabs_voice_id,
                                     panel_voices_file=voices_file, runtime_tts=runtime_tts, patchbay=args.patchbay,
                                     listener_wake_port=args.listener_wake_port, runtime_guests=args.runtime_guests,
-                                    create_listener_key=explicit_listener, keep_mail_output=args.keep_mail_output)
+                                    create_listener_key=explicit_listener, keep_mail_output=args.keep_mail_output,
+                                    prefetch_speech=args.prefetch_speech)
         if original is not None:
             declaration = update_declaration(original, declaration)
         if args.write:

@@ -70,6 +70,32 @@ scripts/install-radio-dj-lane.py --base-path "$base" --reuse-installed
   Keeper 이름만 가져옵니다. DJ와 패널의 목소리는 런타임에서 각각 설정하세요.
 - 선곡 목록을 새 파일로 교체하거나 옵션을 제거하려면 `--catalog`와 유지할 옵션을 명시해 새 선언을 준비합니다.
 
+### 다음 멘트 미리 합성하기
+
+곡이 끝난 뒤 합성을 기다리는 시간이 길다면 ElevenLabs 또는 MASC 런타임 음성 설치에
+`--prefetch-speech`를 추가하세요. 기본값은 꺼짐입니다. 현재 설치에서 켜는 예시입니다.
+
+```sh
+# ElevenLabs
+scripts/install-radio-dj-lane.py --base-path "$base" --reuse-installed --prefetch-speech
+# MASC 런타임
+scripts/install-radio-dj-lane.py --base-path "$base" --reuse-installed --runtime-tts "$(command -v masc)" --prefetch-speech
+```
+
+내 음성 설정에 맞는 명령 하나를 골라 출력된 선언을 방송 종료 후 저장합니다.
+이후 업데이트에도 선택이 유지됩니다. 끄려면 같은 명령에서 `--no-prefetch-speech`로 바꾸세요.
+macOS 시스템 음성은 이 옵션을 지원하지 않습니다.
+
+첫 멘트는 방송을 시작할 때 합성합니다. 재생 중에 바로 다음 차례가 멘트라면 해당 화자의
+목소리로 미리 합성합니다. 브라우저에서 듣는 곡은 실제 재생 신호가 들어와야 준비를 시작합니다.
+합성은 한 번에 한 건씩 진행하며, 재생 순서가 올 때까지 임시 음성 파일은 열어 둡니다.
+청취자 답변이 곡과 다음 소개 사이에 들어오면 준비해 둔 소개는 보관하고 답변부터 읽습니다.
+화면 전용 답변은 합성하지 않습니다. 중지하거나 방송이 끝나면 남은 파일을 닫습니다.
+
+유료 서비스에서는 방송을 중간에 꺼도 이미 요청한 음성에 요금이 붙을 수 있습니다.
+음성 준비가 늦으면 다음 순서에서 기다립니다. 합성에 실패하면 해당 순서에서 방송을 멈추고
+`radio_status`에 원인을 남깁니다. 재생 중인 곡은 끝까지 들을 수 있습니다.
+
 ### ElevenLabs 방송 음성
 
 ElevenLabs에서 목소리의 **Voice ID**를 복사하고 TTS 권한이 있는 API 키를 Mac의 비공개 파일에 저장합니다. `chmod 600 "$key_file"`로 권한을 맞춥니다. 기존 설치 옵션에 `--elevenlabs-key-file "$key_file" --elevenlabs-voice-id "$voice_id"`를 넣고 `--voice` 옵션은 빼세요. 기존 설치라면 `--write` 없이 준비한 선언을 운영자 편집기에 적용합니다.

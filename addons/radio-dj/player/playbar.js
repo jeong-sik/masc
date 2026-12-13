@@ -44,7 +44,7 @@ function createPlaybar(request) {
     get('compose').disabled = !live || sending || !!recent?.mail_error || recent?.phase === 'receipt_unavailable';
     get('skip').hidden = !live || recent.current?.kind !== 'music';
     get('stop').hidden = !available || !recent?.active;
-    get('stop').disabled = operating || recent?.pending_control === 'stop';
+    get('stop').disabled = operating || recent?.pending_control === 'stop' || recent?.pending_control === 'interrupt';
     get('skip').disabled = operating;
   }
 

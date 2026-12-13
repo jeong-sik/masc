@@ -72,6 +72,14 @@ class Listener:
     def origin(self):
         return f"http://127.0.0.1:{self.server.server_port}"
 
+    @property
+    def failed(self):
+        if self.segment is None:
+            return False
+        result = self.segment.finished
+        return result.done() and (result.cancelled() or result.exception() is not None
+                                  or result.result() in (Result.FAILED, Result.DISCONNECTED))
+
     def retire(self):
         self.session = ""
         self.client = None

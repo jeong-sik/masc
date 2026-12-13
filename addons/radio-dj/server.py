@@ -263,6 +263,7 @@ def main(player_factory=MacPlayer):
     parser.add_argument("--catalog", type=Path, required=True)
     parser.add_argument("--keeper", required=True)
     parser.add_argument("--patchbay", action="store_true")
+    parser.add_argument("--prefetch-speech", action="store_true")
     parser.add_argument("--voice")
     parser.add_argument("--elevenlabs-key-file", type=Path)
     parser.add_argument("--elevenlabs-voice-id")
@@ -287,6 +288,8 @@ def main(player_factory=MacPlayer):
     runtime_voice = (RuntimeVoice(options.runtime_tts, options.runtime_base_path, options.keeper)
                      if options.runtime_tts is not None else None)
     voice = speech_voice(options.voice, options.elevenlabs_key_file, options.elevenlabs_voice_id, runtime_voice)
+    if options.prefetch_speech and runtime_voice is None and options.elevenlabs_key_file is None:
+        parser.error("--prefetch-speech requires runtime TTS or ElevenLabs")
     panel = panel_voices(options.panel_voices.read_bytes() if options.panel_voices else None, voice)
     player = player_factory(voice, panel)
     listener = Listener(options.listener_port, options.apple_music_token_file)
@@ -296,7 +299,8 @@ def main(player_factory=MacPlayer):
     receipts = Receipts(options.state_dir)
     notice = (MailSignal(receipts.db, options.keeper, options.listener_workspace, options.listener_wake_port)
               if options.listener_wake_port is not None else None)
-    radio = Radio(catalog, player, receipts, listener, soloist, panel, keeper=options.keeper, mail_signal=notice)
+    radio = Radio(catalog, player, receipts, listener, soloist, panel, keeper=options.keeper, mail_signal=notice,
+                  prefetch_speech=options.prefetch_speech)
     worker = Worker(radio, options.keeper, patchbay=options.patchbay)
     asyncio.run(serve(worker, options.max_reply_bytes))
 

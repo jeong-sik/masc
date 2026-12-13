@@ -20,11 +20,12 @@ import tomllib
 from protocol import InvalidInput, object_value, stable_id
 from audience import Mailbox
 from inputs import Refusal, fields, text
-from elevenlabs_player import ElevenLabsVoice, SpeechProcess
+from elevenlabs_player import ElevenLabsVoice, SpeechProcess, SynthesisError
 from listener import Listener, Result
 from playbar import Playbar
 from media import Provider, ProviderTrack
 from runtime_voice_player import RuntimeVoice, RuntimeVoiceProcess
+from speech_queue import SpeechQueue
 from radio_catalog import Catalog, Track, playable_url
 
 
@@ -52,7 +53,8 @@ def track_selection(entry):
     return text(entry["track_id"], "track_id", 128) if "track_id" in entry else playable_url(entry["url"])
 
 
-@dataclass(frozen=True)
+# Two identical lines at different points in a show are distinct cues.
+@dataclass(frozen=True, eq=False)
 class Speech:
     text: str
     speaker: str | None = None
@@ -113,9 +115,17 @@ class MacPlayer:
         if afplay is None:
             raise InvalidInput("Radio DJ requires the macOS afplay player")
         self.afplay = afplay
-        self.guests = {name: guest.command(afplay) for name, guest in (panel or {}).items()}
         self.elevenlabs = isinstance(voice, ElevenLabsVoice)
         self.runtime_voice = isinstance(voice, RuntimeVoice)
+        guests = panel or {}
+        if not (self.elevenlabs or self.runtime_voice) and any(
+                isinstance(guest, (ElevenLabsVoice, RuntimeVoice)) for guest in guests.values()):
+            raise InvalidInput("Panel voices that require synthesis cannot run with local macOS say")
+        if self.runtime_voice and any(not isinstance(guest, RuntimeVoice) for guest in guests.values()):
+            raise InvalidInput("Panel voices must match the host runtime TTS player")
+        if self.elevenlabs and any(not isinstance(guest, ElevenLabsVoice) for guest in guests.values()):
+            raise InvalidInput("Panel voices must match the host ElevenLabs player")
+        self.guests = {name: guest.command(afplay) for name, guest in guests.items()}
         if self.elevenlabs or self.runtime_voice:
             self.speech = voice.command(afplay)
             return
@@ -133,18 +143,36 @@ class MacPlayer:
                 raise InvalidInput("Choose an installed voice from say -v '?'")
         self.speech = [say, "-f", "-"] if voice is None else [say, "-v", voice, "-f", "-"]
 
+    def speech_command(self, segment: Speech):
+        if segment.speaker is None:
+            return self.speech
+        command = self.guests.get(segment.speaker)
+        if command is None:
+            raise InvalidInput(f"Unknown panel speaker: {segment.speaker}")
+        return command
+
+    def render(self, segment: Speech, log, *, output=None):
+        if not (self.runtime_voice or self.elevenlabs):
+            raise InvalidInput("Prefetch rendering requires runtime TTS or ElevenLabs")
+        command = self.speech_command(segment)
+        process = RuntimeVoiceProcess if self.runtime_voice else SpeechProcess
+        with tempfile.TemporaryFile() as speech:
+            speech.write(segment.text.encode("utf-8"))
+            speech.seek(0)
+            return process(command, speech, log, output=output)
+
     def start(self, segment: Segment, catalog: Catalog, *, speech_log: Path):
         stdio = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
         match segment:
-            case Speech(value, speaker):
-                command = self.speech if speaker is None else self.guests[speaker]
+            case Speech() if self.runtime_voice or self.elevenlabs:
+                self.speech_command(segment)
+                with speech_log.open("wb") as log:
+                    return self.render(segment, log)
+            case Speech(value):
+                command = self.speech_command(segment)
                 with tempfile.TemporaryFile() as speech:
                     speech.write(value.encode("utf-8"))
                     speech.seek(0)
-                    if self.runtime_voice:
-                        return RuntimeVoiceProcess(command, speech, speech_log)
-                    if self.elevenlabs:
-                        return SpeechProcess(command, speech, speech_log)
                     return subprocess.Popen(command, stdin=speech, **stdio)
             case Track():
                 return subprocess.Popen([self.afplay, str(catalog.audio_path(segment))],
@@ -301,18 +329,32 @@ class Playback:
     child: subprocess.Popen | None = None
     control: Control | None = None
     listener_url: str | None = None
+    speech: SpeechQueue | None = None
+    closing: bool = False
+
+    def prepare_next(self, index):
+        if self.speech is not None and index + 1 < len(self.segments):
+            cue = self.segments[index + 1]
+            if isinstance(cue, Speech):
+                self.speech.prepare(cue)
 
     def apply(self, control):
+        if self.closing or self.control in (Control.STOP, Control.INTERRUPT) or (
+                self.speech is not None and self.speech.failed):
+            return
         self.control = control
+        if control is not Control.SKIP and self.speech is not None:
+            self.speech.stop()
         if self.child is not None:
             self.child.kill()
 
 
 class Radio:
     def __init__(self, catalog, player, receipts, listener: Listener, soloist: Soloist | None = None, panel=(),
-                 *, keeper, mail_signal=None):
+                 *, keeper, mail_signal=None, prefetch_speech=False):
         self.catalog = catalog
         self.player = player
+        self.prefetch_speech = prefetch_speech
         self.receipts = receipts
         self.mail = Mailbox(receipts.db, keeper, mail_signal)
         self.listener = listener
@@ -321,8 +363,26 @@ class Radio:
         self.active: Playback | None = None
         self.receipts_unavailable = False
 
+    @property
+    def pending_control(self):
+        active = self.active
+        if active is None:
+            return None
+        if active.control in (Control.STOP, Control.INTERRUPT):
+            return active.control
+        # The host still owns the show until cleanup finishes. Keep the
+        # PlayBar polling but close airtime and disable new controls.
+        if active.closing or self.listener.failed or (active.speech is not None and active.speech.failed):
+            return Control.INTERRUPT
+        # A worker thread can observe the player's failure before play_segments
+        # resumes. A requested skip still has a song break to deliver.
+        if active.child is not None and active.child.returncode not in (None, 0):
+            if active.control is not Control.SKIP or active.child.returncode != -signal.SIGKILL:
+                return Control.INTERRUPT
+        return active.control
+
     def live(self, request):
-        return self.active is not None and self.active.request_id == request and self.active.control not in (
+        return self.active is not None and self.active.request_id == request and self.pending_control not in (
             Control.STOP, Control.INTERRUPT)
 
     def listen(self, args):
@@ -356,8 +416,10 @@ class Radio:
 
     def after_song(self, request):
         if self.live(request):
-            segments = self.active.segments
-            index = self.status(request)["segment_index"]
+            playback = self.active
+            segments = playback.segments
+            current = self.status(request)
+            index = current["segment_index"]
             # Only move future segments. The browser lease and skip commands
             # keep addressing the segment already offered to the listener.
             for song in range(0 if index is None else index, len(segments)):
@@ -366,7 +428,13 @@ class Radio:
                     while (slot < len(segments) and isinstance(segments[slot], Speech)
                            and segments[slot].mail_seq is not None):
                         slot += 1
-                    return lambda answer, seq: segments.insert(slot, Speech(answer, mail_seq=seq))
+
+                    def insert(answer, seq):
+                        segments.insert(slot, Speech(answer, mail_seq=seq))
+                        if index == song and current["phase"] == Phase.PLAYING:
+                            playback.prepare_next(index)
+
+                    return insert
         raise Refusal("no_song_remaining", "There is no song break left. Send a screen answer instead")
 
     def status(self, request_id=None):
@@ -390,7 +458,8 @@ class Radio:
         result = dict(row)
         del result["plan_digest"]
         active = self.active
-        result["pending_control"] = active.control if active is not None and active.request_id == row["request_id"] else None
+        result["pending_control"] = (self.pending_control
+                                     if active is not None and active.request_id == row["request_id"] else None)
         if active is not None and active.request_id == row["request_id"] and active.listener_url is not None:
             result["listener_url"] = active.listener_url
         return result
@@ -578,6 +647,8 @@ class Radio:
         else:
             self.listener.retire()
         self.receipts.accept(request, digest, title, len(segments))
+        if self.prefetch_speech:
+            playback.speech = SpeechQueue(self.player, self.receipts.directory / "speech.log")
         self.active = playback
         playback.task = asyncio.create_task(self.play(playback))
         return self.status(request)
@@ -618,75 +689,94 @@ class Radio:
                 return self.status(request)
             return status
         if control is Control.SKIP:
-            if (active.control in (Control.STOP, Control.INTERRUPT) or status["segment_kind"] != "music"
+            if (not self.live(request) or status["segment_kind"] != "music"
                     or status["segment_index"] != args["segment_index"]):
                 raise Refusal("stale_segment", "Read radio_status for the current music segment")
         active.apply(control)
         self.listener.request_stop()
         return self.status(request)
 
+    async def play_segments(self, playback):
+        request = playback.request_id
+        for index, segment in enumerate(playback.segments):
+            if playback.control in (Control.STOP, Control.INTERRUPT):
+                break
+            source = segment.source if isinstance(segment, Track) else None
+            spotify_uri = source.spotify_track_uri if isinstance(source, ProviderTrack) else None
+            if isinstance(source, ProviderTrack) and spotify_uri is None:
+                self.receipts.begin(request, index, segment, Phase.AWAITING_LISTENER)
+
+                def progress(playing):
+                    self.receipts.begin(request, index, segment,
+                                        Phase.PLAYING if playing else Phase.AWAITING_LISTENER)
+                    if playing:
+                        playback.prepare_next(index)
+
+                result = await self.listener.play(index, segment.title, source, progress)
+                if result is Result.ENDED:
+                    self.receipts.advance(request, skipped=False)
+                elif result is Result.SKIPPED or (result is Result.STOPPED and playback.control is Control.SKIP):
+                    self.receipts.advance(request, skipped=True)
+                elif result is Result.STOPPED:
+                    break
+                else:
+                    return Phase.FAILED, result
+                if playback.control in (Control.STOP, Control.INTERRUPT):
+                    break
+                playback.control = None
+                continue
+            self.receipts.begin(request, index, segment)
+            try:
+                if spotify_uri is not None:
+                    assert self.soloist is not None
+                    playback.child = self.soloist.start(spotify_uri, self.receipts.directory / "soloist.log")
+                elif isinstance(segment, Speech) and playback.speech is not None:
+                    playback.child = await playback.speech.start(segment)
+                    if playback.child is None:
+                        break
+                else:
+                    playback.child = self.player.start(segment, self.catalog,
+                                                       speech_log=self.receipts.directory / "speech.log")
+            except SynthesisError as failure:
+                return Phase.FAILED, failure.code
+            except (OSError, InvalidInput):
+                error = "spotify_start_failed" if spotify_uri is not None else "audio_start_failed"
+                return Phase.FAILED, error
+            child = playback.child
+            playback.prepare_next(index)
+            exit_code = await asyncio.to_thread(child.wait)
+            playback.child = None
+            control = playback.control
+            stop_signal = child.stop_signal if isinstance(child, SpeechProcess) else signal.SIGKILL
+            if exit_code == 0:
+                self.receipts.advance(request, skipped=False,
+                                      mail_seq=segment.mail_seq if isinstance(segment, Speech) else None)
+            elif exit_code == -stop_signal and control is not None:
+                if control is Control.SKIP:
+                    self.receipts.advance(request, skipped=True)
+            else:
+                player = "spotify" if spotify_uri is not None else "audio"
+                error = child.synthesis_error if isinstance(child, SpeechProcess) else None
+                return Phase.FAILED, error or f"{player}_exit_{exit_code}"
+            if control in (Control.STOP, Control.INTERRUPT):
+                break
+            playback.control = None
+        phase = {Control.STOP: Phase.STOPPED, Control.INTERRUPT: Phase.INTERRUPTED}.get(
+            playback.control, Phase.COMPLETED)
+        return phase, None
+
     async def play(self, playback):
         request = playback.request_id
         try:
-            for index, segment in enumerate(playback.segments):
-                if playback.control in (Control.STOP, Control.INTERRUPT):
-                    break
-                source = segment.source if isinstance(segment, Track) else None
-                spotify_uri = source.spotify_track_uri if isinstance(source, ProviderTrack) else None
-                if isinstance(source, ProviderTrack) and spotify_uri is None:
-                    self.receipts.begin(request, index, segment, Phase.AWAITING_LISTENER)
-                    result = await self.listener.play(
-                        index, segment.title, source,
-                        lambda playing: self.receipts.begin(
-                            request, index, segment, Phase.PLAYING if playing else Phase.AWAITING_LISTENER),
-                    )
-                    if result is Result.ENDED:
-                        self.receipts.advance(request, skipped=False)
-                    elif result is Result.SKIPPED or (result is Result.STOPPED and playback.control is Control.SKIP):
-                        self.receipts.advance(request, skipped=True)
-                    elif result is Result.STOPPED:
-                        break
-                    else:
-                        self.receipts.finish(request, Phase.FAILED, result)
-                        return
-                    if playback.control in (Control.STOP, Control.INTERRUPT):
-                        break
-                    playback.control = None
-                    continue
-                self.receipts.begin(request, index, segment)
-                try:
-                    if spotify_uri is not None:
-                        assert self.soloist is not None
-                        playback.child = self.soloist.start(spotify_uri, self.receipts.directory / "soloist.log")
-                    else:
-                        playback.child = self.player.start(segment, self.catalog,
-                                                           speech_log=self.receipts.directory / "speech.log")
-                except (OSError, InvalidInput):
-                    error = "spotify_start_failed" if spotify_uri is not None else "audio_start_failed"
-                    self.receipts.finish(request, Phase.FAILED, error)
-                    return
-                child = playback.child
-                exit_code = await asyncio.to_thread(child.wait)
-                playback.child = None
-                control = playback.control
-                stop_signal = child.stop_signal if isinstance(child, RuntimeVoiceProcess) else signal.SIGKILL
-                if exit_code == 0:
-                    self.receipts.advance(request, skipped=False,
-                                          mail_seq=segment.mail_seq if isinstance(segment, Speech) else None)
-                elif exit_code == -stop_signal and control is not None:
-                    if control is Control.SKIP:
-                        self.receipts.advance(request, skipped=True)
-                else:
-                    player = "spotify" if spotify_uri is not None else "audio"
-                    error = child.synthesis_error if isinstance(child, SpeechProcess) else None
-                    self.receipts.finish(request, Phase.FAILED, error or f"{player}_exit_{exit_code}")
-                    return
-                if control in (Control.STOP, Control.INTERRUPT):
-                    break
-                playback.control = None
-            phase = {Control.STOP: Phase.STOPPED, Control.INTERRUPT: Phase.INTERRUPTED}.get(
-                playback.control, Phase.COMPLETED)
-            self.receipts.finish(request, phase)
+            try:
+                phase, error = await self.play_segments(playback)
+            finally:
+                # No new airtime while the renderer exits. Publish the terminal
+                # receipt and release the host together, without yielding.
+                playback.closing = True
+                if playback.speech is not None:
+                    await playback.speech.close()
+            self.receipts.finish(request, phase, error)
         except sqlite3.Error:
             self.receipts_unavailable = True
             print("Radio DJ could not retain its playback receipt", file=sys.stderr, flush=True)

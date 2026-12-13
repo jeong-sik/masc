@@ -26,7 +26,8 @@ function mount() {
   };
 }
 
-function receiver(overrides = {}, onDecode = () => {}) {
+function receiver(overrides = {}, options = {}) {
+  const { onDecode = () => {} } = options;
   let now = 0;
   const audio = media();
   const video = media();
@@ -47,7 +48,10 @@ function receiver(overrides = {}, onDecode = () => {}) {
   const decodes = [];
   const starts = [];
   const browser = {
-    document: { getElementById: id => elements[id] || null, createElement: mount },
+    document: {
+      getElementById: id => elements[id] || null, createElement: mount,
+      wasDiscarded: options.discarded, visibilityState: options.visibility,
+    },
     performance: { now: () => now * 1000 },
     AbortController, URL, setTimeout, clearTimeout,
     requestAnimationFrame(fn) { frame = fn; return 1; }, addEventListener() {},
@@ -73,7 +77,7 @@ function receiver(overrides = {}, onDecode = () => {}) {
   browser.window = browser;
   player.runInNewContext(browser);
   const radio = browser.RadioPlayer;
-  radio.toggleTune();
+  if (options.tune !== false) radio.toggleTune();
   function readMeter(value) {
     sample = value;
     frame();
@@ -535,8 +539,8 @@ test("an expired Spotify API failure hides the stage instead of leaving an idle 
   assert.equal(stage.hidden, true);
 });
 
-async function finishingVoice() {
-  const r = receiver();
+async function finishingVoice(overrides) {
+  const r = receiver(overrides);
   r.radio.sync({ state: "live", playing: voice(8, 0), up_next: [{ kind: "track" }] });
   await flush();
   r.decodes.shift()(speech(8));
@@ -676,7 +680,7 @@ test("one advance transfer and no decode until live playout releases this segmen
   const { radio, decodes, starts } = receiver({
     crypto: webcrypto, TextEncoder,
     async fetch(url) { requests.push(url); return { ok: true, arrayBuffer: async () => wire }; },
-  }, decoded);
+  }, { onDecode: decoded });
   radio.sync(beforeVoice());
   await flush();
   radio.sync(beforeVoice());
@@ -704,7 +708,7 @@ test("corrupt or unconfirmed buffers fall back to one ordinary live fetch", asyn
         requests.push(url);
         return { ok: true, arrayBuffer: async () => url.startsWith("/voice/") ? new ArrayBuffer(3) : wire };
       },
-    }, decoded);
+    }, { onDecode: decoded });
     radio.sync(beforeVoice());
     await flush();
     radio.sync(liveVoice(key));
@@ -760,7 +764,7 @@ test("an end poll before the station clock advances retains only the matching ne
   const { radio, advance, decodes } = receiver({
     crypto: webcrypto, TextEncoder,
     async fetch(url) { requests.push(url); return { ok: true, arrayBuffer: async () => wire }; },
-  }, decoded);
+  }, { onDecode: decoded });
   const next = [{ id: nextId, kind: "voice" }];
   radio.sync({ ...beforeVoice(), up_next: next });
   await flush();
@@ -1209,7 +1213,7 @@ test("a fallback error after airtime retains the sealed next intro for its sched
       loadVideoById() {}
       stopVideo() {}
     } },
-  }, decoded);
+  }, { onDecode: decoded });
   const snapshot = track("short", { apple_song: "123", fallback_video: "a".repeat(11) });
   snapshot.playing.remaining = 0.25;
   radio.sync({ ...beforeVoice(), ...snapshot, up_next: [{ id: nextId, kind: "voice" }] });
@@ -1390,4 +1394,740 @@ test("a paused or waiting local stream has no measured level", async () => {
   assert.equal(readMeter(0.25).value, "-12 dBFS");
   audio.paused = true;
   assert.equal(readMeter(0.25).lit, 0);
+});
+
+function tabSession(saved, options = {}) {
+  const listeners = {};
+  const history = {
+    state: saved, replaceState(next) { this.state = next; },
+  };
+  const args = {
+    history,
+    performance: { now: () => 0, getEntriesByType: () => [{ type: options.type || "navigate" }] },
+    addEventListener(name, fn) { listeners[name] = fn; },
+  };
+  return { ...receiver(args, { tune: false, discarded: options.discarded }), history, listeners };
+}
+
+test("reloads keep the listener's controls and request live audio without replaying a stale item", async () => {
+  const first = tabSession({ custom: "same history entry" });
+  assert.equal(first.radio.isTuned(), false);
+  first.radio.toggleTune();
+  first.radio.setVolume(31);
+  first.radio.toggleMute();
+  first.listeners.pagehide({ persisted: false });
+  const saved = first.history.state;
+  assert.equal(saved.custom, "same history entry");
+  assert.deepEqual({ ...saved.radioListening }, { tuned: true, volume: 0.31, muted: true });
+  assert.equal(tabSession(saved).radio.isTuned(), false);
+  for (const options of [{ type: "reload" }, { type: "back_forward" }, { discarded: true }]) {
+    const tab = tabSession(saved, options);
+    assert.equal(tab.radio.isTuned(), true);
+    assert.equal(tab.radio.toggleMute(), false);
+    assert.deepEqual(tab.starts, []);
+    tab.radio.sync({ state: "live", playing: voice(40, 16) });
+    await flush();
+    tab.decodes.shift()(speech(40));
+    await flush();
+    assert.equal(tab.starts.length, 1);
+    assert.equal(tab.starts[0].offset, 16);
+    tab.radio.toggleTune();
+    const stopped = tabSession(tab.history.state, options);
+    assert.equal(stopped.radio.isTuned(), false);
+    stopped.radio.toggleTune();
+    assert.deepEqual({ ...stopped.history.state.radioListening }, { tuned: true, volume: 0.31, muted: false });
+  }
+});
+
+test("returning to a tab with running audio does not restart it", async () => {
+  const tab = tabSession(null);
+  tab.radio.toggleTune();
+  tab.radio.sync({ state: "live", playing: voice(40, 4) });
+  await flush();
+  tab.decodes.shift()(speech(40));
+  await flush();
+  tab.radio.onVisible();
+  tab.radio.sync({ state: "live", playing: voice(40, 16) });
+  await flush();
+  assert.equal(tab.decodes.length, 0);
+  assert.equal(tab.starts.length, 1);
+  tab.listeners.pagehide({ persisted: true });
+  assert.equal(tab.radio.isTuned(), false);
+  tab.listeners.pageshow({ persisted: true });
+  assert.equal(tab.radio.isTuned(), true);
+  assert.equal(tab.starts.length, 1);
+  tab.radio.sync({ state: "live", playing: voice(40, 23) });
+  await flush();
+  assert.equal(tab.decodes.length, 0, "the same tab reuses its decoded speech");
+  assert.deepEqual(tab.starts.map(s => s.offset), [4, 23]);
+  tab.radio.toggleTune();
+  tab.listeners.pagehide({ persisted: true });
+  tab.listeners.pageshow({ persisted: true });
+  assert.equal(tab.radio.isTuned(), false);
+});
+
+test("unavailable navigation storage does not prevent tuning or stopping", () => {
+  const { radio } = receiver({ history: { get state() { throw Error("Navigation storage denied"); } } });
+  assert.equal(radio.isTuned(), true);
+  assert.equal(radio.toggleTune(), false);
+});
+
+test("returning at 29 seconds reopens stalled decks only, even for the same live item", async () => {
+  for (const kind of ["audio", "video"]) {
+    for (const state of ["playing", "paused", "pending"]) {
+      const r = receiver();
+      const deck = r[kind];
+      let release;
+      deck.readyState = 4;
+      deck.play = function () {
+        this.paused = false;
+        this.plays.push(this.currentTime);
+        if (state === "pending" && !release) {
+          return new Promise(resolve => { release = resolve; });
+        }
+        return Promise.resolve();
+      };
+      const live = at => kind === "audio"
+        ? { state: "live", playing: song(at) }
+        : { state: "live", stage: stage(at) };
+      r.radio.sync(live(4));
+      await flush();
+      if (state === "paused") deck.paused = true;
+      r.advance(25);
+      if (state === "playing") deck.currentTime = 29;
+      r.radio.onVisible();
+      r.radio.sync(live(29));
+      if (release) release();
+      await flush();
+      assert.deepEqual(deck.plays, state === "playing" ? [4] : [4, 29]);
+      assert.equal(deck.currentTime, 29);
+      deck.paused = true;
+      r.radio.onVisible();
+      r.radio.sync({ state: "off" });
+      assert.equal(deck.plays.at(-1), state === "playing" ? 4 : 29);
+    }
+  }
+});
+
+test("a slow media start advances its playhead and a stalled overlay leaves live speech running", async () => {
+  const r = receiver();
+  let finish;
+  r.audio.play = () => new Promise(resolve => { finish = resolve; });
+  r.radio.sync({ state: "live", playing: song(4) });
+  r.advance(25);
+  finish();
+  await flush();
+  assert.equal(r.audio.currentTime, 29);
+  const live = at => ({ state: "live", playing: voice(40, at), stage: stage(at) });
+  r.radio.sync(live(6));
+  await flush();
+  r.decodes.shift()(speech(40));
+  await flush();
+  r.video.paused = true;
+  r.radio.onVisible();
+  r.radio.sync(live(24));
+  await flush();
+  assert.deepEqual(r.video.plays, [6, 24]);
+  assert.equal(r.starts.length, 1);
+  assert.equal(r.decodes.length, 0);
+});
+
+test("returning to a paused provider seeks only when the latest clock still has airtime", async () => {
+  let update;
+  const seeks = [];
+  const sp = receiver({
+    SpotifyIframeApi: {
+      createController(el, opts, done) {
+        done({
+          addListener(name, listener) {
+            if (name === "ready") listener();
+            if (name === "playback_update") update = listener;
+          },
+          seek(at) { seeks.push(at); }, play() {}, pause() {}, loadUri() {},
+        });
+      },
+    },
+  });
+  const snap = spotify("A");
+  sp.radio.sync(snap);
+  await flush();
+  update({ data: { isPaused: false, playingURI: "spotify:track:" + "A".repeat(22) } });
+  sp.radio.onVisible();
+  sp.radio.sync(snap);
+  await flush();
+  assert.deepEqual(seeks, [2]);
+  update({ data: { isPaused: true, playingURI: "spotify:track:" + "A".repeat(22) } });
+  sp.radio.onVisible();
+  sp.radio.sync({ ...snap, playing: { ...snap.playing, elapsed: 31 } });
+  await flush();
+  assert.deepEqual(seeks, [2, 31]);
+  sp.radio.stop();
+});
+
+test("a late YouTube unlock cannot undo Mute or play an expired selection", async () => {
+  const calls = [];
+  let events, context, unlock;
+  const r = receiver({
+    location: { origin: "http://localhost" },
+    AudioContext: class {
+      constructor() { context = this; this.state = "running"; }
+      createGain() { return { gain: { setValueAtTime() {} }, connect() {} }; }
+      createAnalyser() { return { connect() {} }; }
+      resume() { return new Promise(resolve => { unlock = resolve; }); }
+    },
+    YT: {
+      PlayerState: { PLAYING: 1, PAUSED: 2, ENDED: 0 },
+      Player: class {
+        constructor(el, opts) { events = opts.events; }
+        loadVideoById({ startSeconds }) { calls.push(startSeconds); }
+        stopVideo() {}
+        unMute() { calls.push("unmute"); }
+        mute() { calls.push("mute"); }
+        playVideo() { calls.push("play"); }
+      },
+    },
+  });
+  const video = track("yt", { video: "b".repeat(11) });
+  r.radio.sync(video);
+  await flush();
+  events.onReady();
+  await flush();
+  events.onStateChange({ data: 1 });
+  events.onStateChange({ data: 2 });
+  r.radio.onVisible();
+  r.radio.sync({ ...video, playing: { ...video.playing, elapsed: 31 } });
+  await flush();
+  assert.deepEqual(calls.filter(x => Number.isFinite(x) || x === "play"), [2, "play", 31, "play"]);
+  const plays = calls.filter(x => x === "play").length;
+  context.state = "suspended";
+  r.radio.unmuteNow();
+  r.radio.toggleMute();
+  context.state = "running";
+  unlock();
+  await flush();
+  assert.equal(calls.at(-1), "mute");
+  r.advance(110);
+  r.radio.unmuteNow();
+  await flush();
+  assert.deepEqual(calls.filter(Number.isFinite), [2, 31]);
+  assert.equal(calls.filter(x => x === "play").length, plays);
+  r.radio.stop();
+});
+
+test("restoring an unseekable embed does not autoplay the song from zero", async () => {
+  const saved = { radioListening: { tuned: true, volume: 0.4, muted: false } };
+  for (const item of [apple("111"), track("sc", { soundcloud_url: "https://soundcloud.com/artist/song" })]) {
+    const tab = tabSession(saved, { type: "reload" });
+    tab.radio.sync({ ...item, playing: { ...item.playing, elapsed: 58 } });
+    await flush();
+    assert.doesNotMatch(tab.embed.children[0].src, /autoplay=1|auto_play=true/);
+    tab.radio.sync(apple("222"));
+    assert.match(tab.embed.children[0].src, /autoplay=1/);
+  }
+});
+
+test("a deck that resumed before focus skips the interruption only once without replaying", async () => {
+  for (const position of [30, 48.25, 49.5]) {
+    const { radio, audio, video } = receiver();
+    const live = (trackAt, stageAt) => ({ state: "live", playing: song(trackAt), stage: stage(stageAt) });
+    audio.readyState = video.readyState = 4;
+    const first = live(4, 2);
+    radio.sync(first);
+    await flush();
+    audio.currentTime = position;
+    video.currentTime = position - 2;
+    radio.onVisible();
+    radio.sync(first, 5); // A local control may still be using the old snapshot.
+    radio.sync(live(49, 47));
+    assert.equal(audio.currentTime, position === 30 ? 49 : position);
+    assert.equal(video.currentTime, position === 30 ? 47 : position - 2);
+    assert.deepEqual(audio.plays, [4]);
+    assert.deepEqual(video.plays, [2]);
+    radio.sync(live(65, 63));
+    assert.equal(audio.currentTime, position === 30 ? 49 : position);
+    radio.stop();
+  }
+});
+
+test("a late embed cannot start from zero during or just after a tab switch", async () => {
+  for (const item of [apple("111"), track("sc", { soundcloud_url: "https://soundcloud.com/artist/song" })]) {
+    for (const hidden of [false, true]) {
+      const { radio, embed } = receiver({}, { visibility: hidden ? "hidden" : "visible" });
+      const first = track("local", { audio_url: "/track/local:sample01" });
+      radio.sync(first);
+      if (!hidden) {
+        radio.onVisible();
+        radio.sync(first, 1);
+      }
+      radio.sync({ ...item, playing: { ...item.playing, elapsed: 58 } });
+      await flush();
+      assert.doesNotMatch(embed.children[0].src, /autoplay=1|auto_play=true/);
+      radio.sync({ ...apple("222"), playing: { ...apple("222").playing, elapsed: 0 } });
+      assert.match(embed.children[0].src, /autoplay=1/);
+      radio.stop();
+    }
+  }
+});
+
+test("stopping and retuning during a return poll cannot replay the previous item", async () => {
+  const { radio, audio } = receiver();
+  const previous = { state: "live", playing: song(5) };
+  radio.sync(previous);
+  await flush();
+  radio.onVisible();
+  radio.toggleTune();
+  radio.toggleTune();
+  radio.sync(previous, 15);
+  assert.deepEqual(audio.plays, [5]);
+  radio.sync({ state: "live", playing: { ...song(7), id: "next" } });
+  assert.deepEqual(audio.plays, [5, 7]);
+  radio.stop();
+});
+
+test("a fresh reply received while stopped is usable immediately on Tune In", async () => {
+  const { radio, decodes, starts } = receiver();
+  radio.sync({ state: "live", playing: song(5) });
+  radio.onVisible();
+  radio.toggleTune();
+  const reply = { state: "live", playing: voice(30, 11) };
+  radio.sync(reply);
+  assert.equal(starts.length, 0);
+  radio.toggleTune();
+  radio.sync(reply, 1);
+  await flush();
+  assert.equal(decodes.length, 1);
+  decodes.shift()(speech(30));
+  await flush();
+  assert.deepEqual(starts.map(start => start.offset), [12]);
+  radio.stop();
+});
+
+test("a restored voice with music next joins live instead of repeating the first sentence", async () => {
+  const now = elapsed => ({ state: "live", playing: voice(40, elapsed), up_next: [{ kind: "track" }] });
+  const r = tabSession(null);
+  r.radio.toggleTune();
+  r.radio.sync(now(0));
+  await flush();
+  r.decodes.shift()(speech(40));
+  await flush();
+  r.advance(4);
+  r.listeners.pagehide({ persisted: true });
+  r.listeners.pageshow({ persisted: true });
+  r.radio.sync(now(5));
+  await flush();
+  assert.deepEqual(r.starts.map(s => s.offset), [0, 5]);
+  const reload = tabSession(r.history.state, { type: "reload" });
+  reload.radio.sync(now(5));
+  await flush();
+  reload.decodes.shift()(speech(40));
+  await flush();
+  assert.deepEqual(reload.starts.map(s => s.offset), [5]);
+  // Chrome can require a gesture after the first poll has arrived.
+  reload.radio.unmuteNow();
+  await flush();
+  assert.ok(reload.starts.every(s => s.offset >= 5));
+  reload.radio.stop();
+});
+
+test("the wall clock can outpace a running AudioContext while out of focus", async () => {
+  let wall = 0;
+  const r = receiver({ performance: { now: () => wall * 1000 } });
+  const snap = elapsed => ({ state: "live", playing: voice(60, elapsed) });
+  r.radio.sync(snap(6));
+  await flush();
+  r.decodes.shift()(speech(60));
+  await flush();
+  r.advance(1);
+  wall += 29;
+  r.radio.onVisible();
+  r.radio.sync(snap(35));
+  await flush();
+  assert.deepEqual(r.starts.map(s => s.offset), [6, 35]);
+  r.advance(6);
+  wall += 6;
+  r.radio.onVisible();
+  r.radio.sync(snap(41));
+  await flush();
+  assert.deepEqual(r.starts.map(s => s.offset), [6, 35]);
+});
+
+test("a stale outro cannot publish a card or start the old song before the return poll", async () => {
+  const { radio, displays, audio, video, advance } = await finishingVoice();
+  radio.onVisible();
+  radio.unmuteNow();
+  assert.deepEqual(displays, []);
+  assert.deepEqual(audio.plays, []);
+  assert.deepEqual(video.plays, []);
+  advance(3); // The healthy outro finishes while the live poll is in flight.
+  radio.sync({ state: "live", playing: { ...song(23), id: "new" } });
+  await flush();
+  assert.deepEqual(audio.plays, [23]);
+});
+
+test("the old outro timer cannot consume the return poll or autoplay an unsupported live offset", async () => {
+  let delayed;
+  const r = await finishingVoice({ setTimeout(fn) { delayed = fn; return 1; }, clearTimeout() {} });
+  r.advance(35);
+  r.radio.onVisible();
+  delayed();
+  assert.deepEqual(r.displays, []);
+  assert.deepEqual(r.audio.plays, []);
+  const item = apple("123");
+  r.radio.sync({ ...item, playing: { ...item.playing, elapsed: 0 } }, 35);
+  assert.doesNotMatch(r.embed.children[0].src, /autoplay=1/);
+  r.radio.stop();
+});
+
+test("unmuting a silent embed waits for the new poll and respects a second mute", () => {
+  for (const again of [false, true]) {
+    const r = receiver();
+    r.radio.toggleMute();
+    r.radio.sync(apple("123"));
+    r.radio.onVisible();
+    r.radio.toggleMute();
+    if (again) r.radio.toggleMute();
+    assert.equal(r.embed.children.length, 0);
+    r.radio.sync(apple("123"));
+    assert.equal(r.embed.children.length, again ? 0 : 1);
+    if (!again) assert.doesNotMatch(r.embed.children[0].src, /autoplay=1/);
+    r.radio.stop();
+  }
+});
+
+test("a pending provider unmute uses the next live offset once even on the same song", async () => {
+  for (const initialMute of [false, true]) {
+    const r = spotifySetup();
+    const snap = spotify("A");
+    if (initialMute) r.radio.toggleMute();
+    r.radio.sync(snap);
+    await flush();
+    if (!initialMute) {
+      r.connect();
+      await flush();
+    }
+    r.radio.onVisible();
+    if (!initialMute) r.radio.toggleMute();
+    r.radio.toggleMute();
+    const count = r.events.length;
+    r.radio.sync(snap);
+    await flush();
+    assert.equal(r.events.length, count);
+    r.radio.sync({ ...snap, playing: { ...snap.playing, elapsed: 21 } });
+    await flush();
+    // Each selection owns a new controller, including a restarted song.
+    r.connect();
+    await flush();
+    r.radio.sync({ ...snap, playing: { ...snap.playing, elapsed: 22 } });
+    await flush();
+    assert.deepEqual(r.events.slice(count), [["seek", 21], ["play", "spotify:track:" + "A".repeat(22)]]);
+    r.radio.stop();
+  }
+});
+
+test("a stale playback event from an earlier Spotify URI cannot hide a stalled song", async () => {
+  let update;
+  const seeks = [];
+  const r = receiver({ SpotifyIframeApi: {
+    createController(el, opts, done) {
+      done({
+        addListener(name, listener) {
+            if (name === "ready") listener();
+            if (name === "playback_update") update = listener;
+          },
+        seek(at) { seeks.push(at); }, play() {}, pause() {}, loadUri() {},
+      });
+    },
+  } });
+  r.radio.sync(spotify("A"));
+  await flush();
+  const songB = spotify("B");
+  r.radio.sync(songB);
+  await flush();
+  update({ data: { isPaused: true, playingURI: "spotify:track:" + "B".repeat(22) } });
+  update({ data: { isPaused: false, playingURI: "spotify:track:" + "A".repeat(22) } });
+  r.radio.onVisible();
+  r.radio.sync({ ...songB, playing: { ...songB.playing, elapsed: 32 } });
+  await flush();
+  assert.deepEqual(seeks, [2, 2, 32]);
+  r.radio.stop();
+});
+
+test("late YouTube playback and end events stay with the previous video", async () => {
+  const loads = [];
+  let events;
+  const r = receiver({
+    location: { origin: "http://localhost" },
+    YT: {
+      PlayerState: { PLAYING: 1, PAUSED: 2, ENDED: 0 },
+      Player: class {
+        constructor(el, opts) { events = opts.events; }
+        loadVideoById({ startSeconds }) { loads.push(startSeconds); }
+        stopVideo() {} unMute() {} playVideo() {}
+      },
+    },
+  });
+  let ended = 0;
+  r.radio.setOnTrackEnded(() => { ended += 1; });
+  const clip = id => track(id, { video: id.repeat(11) });
+  const event = (id, data) => ({ target: { getVideoData: () => ({ video_id: id.repeat(11) }) }, data });
+  r.radio.sync(clip("A"));
+  await flush();
+  events.onReady();
+  await flush();
+  const latest = clip("B");
+  r.radio.sync(latest);
+  await flush();
+  events.onStateChange(event("B", 2));
+  events.onStateChange(event("A", 0));
+  events.onStateChange(event("A", 1));
+  r.radio.onVisible();
+  r.radio.sync({ ...latest, playing: { ...latest.playing, elapsed: 33 } });
+  await flush();
+  assert.equal(ended, 0);
+  assert.deepEqual(loads, [2, 2, 33]);
+  r.radio.stop();
+});
+
+test("a decode spanning focus waits for the latest clock without downloading the voice twice", async () => {
+  for (const decodeFirst of [false, true]) {
+    const { key, wire } = await encryptedIntro();
+    const requests = [];
+    let notify;
+    const ready = new Promise(resolve => { notify = resolve; });
+    const r = receiver({
+      crypto: webcrypto, TextEncoder,
+      async fetch(url) { requests.push(url); return { ok: true, arrayBuffer: async () => wire }; },
+    }, { onDecode: notify });
+    r.radio.sync(beforeVoice());
+    await flush();
+    const audible = elapsed => {
+      const snap = liveVoice(key);
+      return { ...snap, playing: { ...snap.playing, elapsed, duration: 40 }, up_next: [{ kind: "track" }] };
+    };
+    r.radio.sync(audible(0));
+    await ready;
+    r.advance(4);
+    r.radio.onVisible();
+    if (decodeFirst) {
+      r.decodes[0](speech(40));
+      await flush();
+      assert.equal(r.starts.length, 0);
+    }
+    r.radio.sync(audible(17));
+    if (!decodeFirst) {
+      r.advance(0.5);
+      r.decodes[0](speech(40));
+    }
+    await flush();
+    assert.deepEqual(r.starts.map(s => s.offset), [decodeFirst ? 17 : 17.5]);
+    assert.equal(r.decodes.length, 1);
+    assert.deepEqual(requests, ["/voice-buffer/" + nextId + "?ch=main"]);
+    r.radio.stop();
+  }
+});
+
+test("a finished deck preserves the sealed next voice through a focus change", async () => {
+  const { key, wire } = await encryptedIntro();
+  const requests = [];
+  let decoded;
+  const ready = new Promise(resolve => { decoded = resolve; });
+  const r = receiver({
+    crypto: webcrypto, TextEncoder,
+    async fetch(url) {
+      requests.push(url);
+      return { ok: url.startsWith("/voice-buffer/"), arrayBuffer: async () => wire };
+    },
+  }, { onDecode: decoded });
+  r.radio.sync(beforeVoice());
+  await flush();
+  r.advance(15);
+  r.audio.ended = r.audio.paused = true;
+  r.audio.onended();
+  r.radio.onVisible();
+  r.radio.sync(liveVoice(key));
+  await flush();
+  assert.deepEqual(requests, ["/voice-buffer/" + nextId + "?ch=main"]);
+  await ready;
+  r.decodes[0](speech(10));
+  await flush();
+  assert.deepEqual(r.starts.map(s => s.offset), [0]);
+  r.radio.stop();
+});
+
+test("provider initialization before focus cannot start an old item during the new poll", async () => {
+  const r = spotifySetup();
+  r.radio.sync(spotify("A"));
+  await flush();
+  r.advance(5);
+  r.radio.onVisible();
+  r.radio.toggleMute();
+  r.radio.toggleMute();
+  r.connect();
+  await flush();
+  assert.deepEqual(r.events.filter(([ev]) => ev !== "pause"), []);
+  r.radio.sync(spotify("B"));
+  await flush();
+  r.connect();
+  await flush();
+  assert.deepEqual(r.events.slice(-2), [["seek", 2], ["play", "spotify:track:" + "B".repeat(22)]]);
+  r.radio.stop();
+  let events;
+  const loads = [];
+  const yt = receiver({
+    location: { origin: "http://localhost" },
+    YT: {
+      PlayerState: { PLAYING: 1, PAUSED: 2, ENDED: 0 },
+      Player: class {
+        constructor(el, opts) { events = opts.events; }
+        loadVideoById({ startSeconds }) { loads.push(startSeconds); }
+        stopVideo() {} unMute() {} playVideo() {}
+      },
+    },
+  });
+  const snap = track("A", { video: "a".repeat(11) });
+  yt.radio.sync(snap);
+  await flush();
+  yt.advance(5);
+  yt.radio.onVisible();
+  events.onReady();
+  await flush();
+  assert.deepEqual(loads, []);
+  yt.radio.sync({ ...snap, playing: { ...snap.playing, elapsed: 18 } });
+  await flush();
+  assert.deepEqual(loads, [18]);
+  yt.radio.stop();
+});
+
+test("MusicKit preparation counts towards the join position if the embed takes over", async () => {
+  let fail;
+  const r = receiver({
+    fetch: async () => ({ ok: true, json: async () => ({ token: "fixture" }) }),
+    MusicKit: { configure: async () => ({
+      isAuthorized: true, authorize() {}, stop() {},
+      setQueue() { return new Promise((_, reject) => { fail = reject; }); },
+    }) },
+  });
+  r.radio.setCapabilities({ apple_music: true });
+  await r.radio.connectAppleMusic();
+  r.radio.onVisible();
+  const item = apple("111");
+  r.radio.sync({ ...item, playing: { ...item.playing, elapsed: 0 } });
+  await flush();
+  r.advance(6);
+  fail(new Error("no subscription"));
+  await flush();
+  assert.doesNotMatch(r.embed.children[0].src, /autoplay=1/);
+  r.radio.stop();
+});
+
+test("a discarded MusicKit queue cannot start a song before the return poll", async () => {
+  let finish;
+  const calls = [];
+  const r = receiver({
+    fetch: async () => ({ ok: true, json: async () => ({ token: "fixture" }) }),
+    MusicKit: { configure: async () => ({
+      isAuthorized: true, authorize() {}, stop() {},
+      setQueue({ song }) {
+        if (song === "111") return new Promise(resolve => { finish = resolve; });
+      },
+      play() { calls.push("play"); },
+      seekToTime(offset) { calls.push(offset); },
+    }) },
+  });
+  r.radio.setCapabilities({ apple_music: true });
+  await r.radio.connectAppleMusic();
+  r.radio.sync(apple("999"));
+  await flush();
+  assert.deepEqual(calls.splice(0), ["play", 2]);
+  r.radio.sync(apple("111"));
+  await flush();
+  r.advance(5);
+  r.radio.onVisible();
+  finish();
+  await flush();
+  assert.deepEqual(calls, []);
+  assert.equal(r.embed.children.length, 0);
+  r.radio.sync(apple("222"));
+  await flush();
+  assert.deepEqual(calls, ["play", 2]);
+  r.radio.stop();
+});
+
+test("listening in a hidden tab retains the start of an uninterrupted guest reply", async () => {
+  for (const visibility of ["visible", "hidden"]) {
+    const r = receiver({}, { visibility });
+    r.radio.sync({ state: "live", playing: song(20) });
+    r.radio.sync({
+      state: "live", up_next: [{ kind: "track" }],
+      playing: { ...voice(25, 1.5), id: "guest", is_panel: true },
+    });
+    await flush();
+    r.decodes[0](speech(25));
+    await flush();
+    assert.ok(r.starts[0].offset <= 1, visibility);
+    r.radio.stop();
+  }
+});
+
+test("a fresh guest handoff is audible when the song ends during the return poll", async () => {
+  const r = receiver();
+  Object.assign(r.audio, { readyState: 4, paused: false });
+  r.radio.sync({ state: "live", playing: { ...song(119.98), duration: 120 } });
+  await flush();
+  r.radio.onVisible();
+  r.advance(0.02);
+  r.radio.sync({ state: "live", up_next: [{ kind: "track" }],
+    playing: { ...voice(10, 0), id: "guest", is_panel: true } });
+  await flush();
+  r.advance(1.5);
+  r.decodes.shift()(speech(10));
+  await flush();
+  assert.ok(r.starts[0].offset <= 1);
+  r.radio.stop();
+});
+
+test("only the latest Apple song can rejoin once an abandoned queue change settles", async () => {
+  for (const action of ["continue", "next", "another return", "mute", "stop", "expire"]) {
+    let finish;
+    const calls = [];
+    const r = receiver({
+      fetch: async () => ({ ok: true, json: async () => ({ token: "fixture" }) }),
+      MusicKit: { configure: async () => ({
+        isAuthorized: true, authorize() {}, stop() {},
+        setQueue({ song }) {
+          calls.push(["queue", song]);
+          if (!finish) return new Promise(resolve => { finish = resolve; });
+        },
+        play() { calls.push("play"); },
+        seekToTime(offset) { calls.push(offset); },
+      }) },
+    });
+    r.radio.setCapabilities({ apple_music: true });
+    await r.radio.connectAppleMusic();
+    const item = apple("222");
+    const update = elapsed => r.radio.sync({ ...item, playing: { ...item.playing, elapsed } });
+    const initial = action === "continue" ? "222" : "111";
+    r.radio.sync(apple(initial));
+    await flush();
+    r.advance(4);
+    r.radio.onVisible();
+    update(19);
+    await flush();
+    if (action === "mute") r.radio.toggleMute();
+    if (action === "stop") r.radio.toggleTune();
+    if (action === "expire") r.advance(120);
+    if (action === "continue" || action === "next") update(23);
+    if (action === "another return") {
+      r.radio.onVisible();
+      r.radio.sync(apple("333"));
+      await flush();
+    }
+    finish();
+    await flush();
+    const expected = [["queue", initial]];
+    if (action === "continue" || action === "next") expected.push(["queue", "222"], "play", 23);
+    if (action === "another return") expected.push(["queue", "333"], "play", 2);
+    assert.deepEqual(calls, expected, action);
+    r.radio.stop();
+  }
 });

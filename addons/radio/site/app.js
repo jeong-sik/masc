@@ -193,7 +193,11 @@
     } else {
       url.searchParams.delete("ch");
     }
-    window.history.replaceState(null, "", url.toString());
+    try {
+      window.history.replaceState(window.history.state ?? null, "", url.toString());
+    } catch (_) {
+      // Even in a restricted frame the listener can still switch channels.
+    }
   }
 
   function syncMuteUi(isMuted) {
@@ -1143,6 +1147,8 @@
     syncMuteUi(res.muted);
   });
 
+  $("volume").addEventListener("change", () => window.RadioPlayer?.rememberListening?.());
+
   $("mute").addEventListener("click", () => {
     if (!window.RadioPlayer) return;
     syncMuteUi(window.RadioPlayer.toggleMute());
@@ -1359,9 +1365,20 @@
     refreshScripts(null);
   }, 30000);
   window.setInterval(updateProgress, 1000);
+  if (typeof document.addEventListener === "function") {
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState !== "visible" || pageSuspended || !window.RadioPlayer?.isTuned?.()) return;
+      window.RadioPlayer.onVisible?.();
+      refreshOnAir();
+    });
+  }
   if (typeof window.addEventListener === "function") {
     window.addEventListener("pagehide", () => {
       pageSuspended = true;
+      lastOnAir = null;
+      lastOnAirReceivedAt = 0;
+      if (handoverTimer) window.clearTimeout(handoverTimer);
+      handoverTimer = null;
       channelSeq += 1; // Ignore responses started before this page was cached.
       closeEvents();
       syncSseUi("polling");

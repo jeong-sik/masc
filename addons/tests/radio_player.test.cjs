@@ -67,7 +67,7 @@ function receiver(overrides = {}, options = {}) {
         const rates = [];
         return {
           playbackRate: { setValueAtTime(rate, at) { rates.push([rate, at]); } },
-          start(at, offset) { starts.push({ offset, rates }); },
+          start(at, offset) { starts.push({ offset, rates, source: this }); },
           stop() {}, connect() {}, disconnect() {},
         };
       }
@@ -191,6 +191,93 @@ test("a short panel reply survives a delayed decode only on a recoverable live h
       assert.deepEqual(starts[0].rates, [], "no speed change needed");
     } else assert.equal(starts[0].offset, 0.55, scenario);
   }
+});
+
+const station = (now, part, finished = null, ch = "main") => ({
+  state: part ? "live" : "waiting", channel: { id: ch }, now,
+  playing: part ? { ...part, started_at: now - part.elapsed } : null,
+  finished_voice_id: finished,
+});
+
+test("tuned listeners hear a quiet first word and finish a short intro before joining the song", async () => {
+  const { radio, decodes, starts, audio, advance } = receiver();
+  radio.sync(station(10, song(5)));
+  const intro = station(13, voice(5, 2));
+  radio.sync(intro);
+  await flush();
+  advance(0.6);
+  const soft = speech(5);
+  const right = new Float32Array(5000);
+  right[213] = 0.0002;
+  decodes.shift()({ ...soft, numberOfChannels: 2, getChannelData: n => n ? right : soft.getChannelData() });
+  await flush();
+  assert.equal(starts.length, 1);
+  assert.ok(starts[0].offset < 0.213);
+  assert.deepEqual(starts[0].rates, []);
+  radio.sync(intro, 0.6, { force: true });
+  await flush();
+  assert.equal(decodes.length, 0);
+  const next = station(16.2, { ...song(0.2), id: "next", remaining: 60 }, "intro");
+  assert.equal(radio.sync(next), "deferred");
+  assert.deepEqual(audio.plays, [5]);
+  advance(0.8);
+  radio.sync(station(17, { ...song(1), id: "next", remaining: 59 }, "intro"));
+  advance(1.1);
+  starts[0].source.onended();
+  assert.deepEqual(audio.plays, [5, 2.1]);
+});
+
+test("a voice already being decoded hands off to another voice, and then to idle", async () => {
+  const { radio, decodes, starts, advance } = receiver();
+  radio.sync(station(9, null));
+  radio.sync(station(12, voice(4, 2)));
+  await flush();
+  advance(2.1);
+  const next = station(14.1, { ...voice(6, 0.1), id: "reply" }, "intro");
+  assert.equal(radio.sync(next), "deferred");
+  decodes.shift()(speech(4));
+  await flush();
+  assert.ok(starts[0].offset < 1);
+  advance(3);
+  starts[0].source.onended();
+  await flush();
+  decodes.shift()(speech(6));
+  await flush();
+  assert.ok(starts[1].offset < 1);
+  assert.equal(radio.sync(station(20, null, "reply")), "deferred");
+  starts[1].source.onended();
+  assert.equal(radio.isTuned(), true);
+});
+
+test("an interrupted voice cannot resurrect a skipped song or bleed into a different station", async () => {
+  for (const interrupt of ["skip", "withdraw", "station", "stop"]) {
+    const { radio, decodes, starts, audio } = receiver();
+    radio.sync(station(9, null));
+    radio.sync(station(12, voice(5, 2)));
+    await flush();
+    decodes.shift()(speech(5));
+    await flush();
+    const ended = starts[0].source.onended;
+    if (interrupt !== "skip") assert.equal(radio.sync(station(15, song(0), "intro")), "deferred");
+    if (interrupt === "stop") radio.toggleTune();
+    else if (interrupt === "withdraw") radio.sync(station(15, null, null));
+    else radio.sync(station(15, { ...song(4), id: "other" },
+                            interrupt === "station" ? "intro" : null, interrupt === "station" ? "fm" : "main"));
+    ended();
+    assert.deepEqual(audio.plays, ["stop", "withdraw"].includes(interrupt) ? [] : [4]);
+  }
+});
+
+test("a fresh tune follows live playout, even with an earlier snapshot on screen", async () => {
+  const { radio, decodes, starts } = receiver();
+  radio.toggleTune();
+  radio.sync(station(8, song(1)));
+  radio.toggleTune();
+  radio.sync(station(18, voice(12, 8)));
+  await flush();
+  decodes.shift()(speech(12));
+  await flush();
+  assert.equal(starts[0].offset, 8);
 });
 
 const track = (id, details) => ({

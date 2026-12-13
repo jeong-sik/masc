@@ -47,6 +47,22 @@ class PlayoutTests(unittest.IsolatedAsyncioTestCase):
             self.now = info["playing"]["ends_at"]
             await self.air.tick()
 
+    async def test_only_a_naturally_finished_adjacent_voice_may_drain(self):
+        pair = await self.air.speak(actor="host-a", text="오늘 첫 곡이에요.", track_id=self.first, consent=True)
+        sid = pair["voice_segment"]["id"]
+        self.assertIsNone(self.air.public_on_air("main")["finished_voice_id"])
+        self.now += 6
+        await self.air.tick()
+        info = self.air.public_on_air("main")
+        self.assertEqual(info["finished_voice_id"], sid)
+        self.assertEqual(info["playing"]["kind"], "track")
+        self.assertIsNone(self.air.public_on_air("cinema")["finished_voice_id"])
+        await self.air.speak(actor="host-a", text="다시 만나요.", consent=True)
+        await self.air.control(actor="host-a", channel="main", command=ControlCommand.SKIP)
+        self.assertIsNone(self.air.public_on_air("main")["finished_voice_id"])
+        await self.air.control(actor="host-a", channel="main", command=ControlCommand.SKIP)
+        self.assertIsNone(self.air.public_on_air("main")["finished_voice_id"])
+
     async def test_fifo_survives_clock_step_restart_and_cancelled_rows(self):
         for sid, when in (("c", 20), ("b", 20), ("a", 19)):
             self.store.enqueue_segment(seg_id=sid, kind=SegmentKind.VOICE, duration=3, now=when)

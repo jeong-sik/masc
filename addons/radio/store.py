@@ -145,6 +145,7 @@ CREATE TABLE IF NOT EXISTS segments (
 );
 CREATE INDEX IF NOT EXISTS idx_segments_channel_status ON segments(channel, status, created_at, id);
 CREATE INDEX IF NOT EXISTS idx_segments_queue ON segments(channel, status);
+CREATE INDEX IF NOT EXISTS idx_segments_air ON segments(channel, started_at);
 CREATE INDEX IF NOT EXISTS idx_segments_channel_kind_started
     ON segments(channel, kind, started_at DESC, id DESC)
     WHERE started_at IS NOT NULL AND TRIM(COALESCE(text, '')) != '';
@@ -1165,6 +1166,19 @@ class RadioStore:
             [*params, lim],
         ).fetchall()
         return [self._row_to_segment(r) for r in rows]
+
+    def finished_voice_id(self, channel: str) -> str | None:
+        """Only the immediate predecessor can finish at a tuned receiver."""
+        row = self.db.execute(
+            """SELECT id, status, kind, audio_file FROM segments
+               WHERE channel=? AND started_at IS NOT NULL AND status!=?
+               ORDER BY started_at DESC, rowid DESC LIMIT 1""",
+            (slug(channel, "channel"), SegmentStatus.PLAYING),
+        ).fetchone()
+        if (row and row["status"] == SegmentStatus.FINISHED and row["audio_file"]
+                and row["kind"] in (SegmentKind.VOICE, SegmentKind.SPOT)):
+            return row["id"]
+        return None
 
     def recent_segments(self, channel: str = "main", limit: int = 10) -> list[dict]:
         cid = slug(channel, "channel")

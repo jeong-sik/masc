@@ -2349,6 +2349,7 @@ class AirEngine:
             "show": show_payload,
             "next_show": next_show,
             "playing": playing,
+            "finished_voice_id": self.store.finished_voice_id(ch.id) if state != "off" else None,
             "up_next": [
                 {
                     "id": s["id"],

@@ -696,16 +696,12 @@
     stageWrap.hidden = !visible;
   }
 
-  function renderOnAir(data, forceResync, skipPlayerSync, extraDrift = 0) {
-    if (!skipPlayerSync && window.RadioPlayer
-        && typeof window.RadioPlayer.shouldDefer === "function"
-        && window.RadioPlayer.shouldDefer(data)) {
-      window.RadioPlayer.sync(data, 0);
-      return;
-    }
+  function renderOnAir(data, forceResync, handoffDrift) {
+    if (handoffDrift === undefined && window.RadioPlayer
+        && window.RadioPlayer.sync(data, 0, forceResync ? { force: true } : undefined) === "deferred") return;
     const firstObservation = lastOnAir === null;
     lastOnAir = data;
-    lastOnAirReceivedAt = Date.now() - Math.round(extraDrift * 1000);
+    lastOnAirReceivedAt = Date.now() - (handoffDrift || 0) * 1000;
 
     const pill = $("live-pill");
     const stateEl = $("live-state");
@@ -875,7 +871,7 @@
       handoverTimer = null;
     }
     const remSec = (data.state === "live" && data.playing && typeof data.playing.remaining === "number")
-      ? data.playing.remaining - extraDrift
+      ? Math.max(0, data.playing.remaining - (handoffDrift || 0))
       : null;
     const tunedWaiting = data.state === "waiting"
       && window.RadioPlayer
@@ -895,9 +891,6 @@
         handoverTimer = null;
         if (!pageSuspended && scheduledChannel === channelSeq) refreshOnAir();
       }, waitMs);
-    }
-    if (!skipPlayerSync && window.RadioPlayer) {
-      window.RadioPlayer.sync(data, 0, forceResync ? { force: true } : undefined);
     }
     const nextSegId = (data.state === "live" && data.playing && data.playing.id) ? data.playing.id : null;
     if (nextSegId !== lastPlayingSegId) {
@@ -1353,10 +1346,11 @@
   if (window.RadioPlayer && typeof window.RadioPlayer.setOnPendingFlushed === "function") {
     window.RadioPlayer.setOnPendingFlushed((deferredData, extraDrift) => {
       if (deferredData && (!activeChannel || !deferredData.channel || deferredData.channel.id === activeChannel)) {
-        renderOnAir(deferredData, false, true, extraDrift);
+        renderOnAir(deferredData, false, extraDrift);
       }
     });
   }
+  window.RadioPlayer?.setOnHandoff?.((data, extra) => renderOnAir(data, false, extra));
   refreshAll();
   window.setInterval(() => {
     if (!sseOpen || !lastOnAir || onAirFailures > 0 || (Date.now() - lastOnAirReceivedAt) >= 10000) {

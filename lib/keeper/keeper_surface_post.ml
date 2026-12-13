@@ -201,16 +201,15 @@ let reply_to_message_id_of_args ~surface args =
      | _ -> Error "reply_to_message_id must not be repeated")
   | _ -> Error "keeper_surface_post arguments must be an object"
 
-(* The ids a Discord post attaches, in the order given. Each is a canonical
-   attachment id; a repeat would upload the same file twice. *)
-let attachment_ids_of_json = function
+(* The ids a Discord or Slack post attaches, in the order given. Each is a
+   canonical attachment id; a repeat would upload the same file twice. *)
+let attachment_ids_of_json ~max_files ~surface_label = function
   | `List [] ->
     Error "attachment_ids must not be empty; omit it to post text only"
-  | `List items
-    when List.length items > Discord_rest_client.max_files_per_message ->
+  | `List items when List.length items > max_files ->
     Error
-      (Printf.sprintf "attachment_ids names %d files; a Discord post carries at most %d"
-         (List.length items) Discord_rest_client.max_files_per_message)
+      (Printf.sprintf "attachment_ids names %d files; a %s post carries at most %d"
+         (List.length items) surface_label max_files)
   | `List (first_item :: rest_items) ->
     let decode_id seen index = function
       | `String id ->
@@ -254,14 +253,19 @@ let discord_files_of_fields fields =
     | Ok (Some (`Bool true)) -> Ok true
     | Ok (Some _) -> Error "as_voice_message must be a boolean"
   in
+  let decode_discord_ids =
+    attachment_ids_of_json
+      ~max_files:Discord_rest_client.max_files_per_message
+      ~surface_label:"Discord"
+  in
   match ids, voice with
   | None, false -> Ok Text_only
   | None, true -> Error "as_voice_message needs attachment_ids naming one audio file"
   | Some value, false ->
-    let* first, rest = attachment_ids_of_json value in
+    let* first, rest = decode_discord_ids value in
     Ok (Files (first, rest))
   | Some value, true ->
-    let* ids = attachment_ids_of_json value in
+    let* ids = decode_discord_ids value in
     (match ids with
      | id, [] -> Ok (Voice_message id)
      | _, _ :: _ -> Error "a voice message carries exactly one attachment")
@@ -288,6 +292,53 @@ let discord_files_to_fields = function
     [ "attachment_ids", Json_util.json_string_list [ id ]
     ; "as_voice_message", `Bool true
     ]
+
+type slack_files =
+  | Slack_text_only
+  | Slack_files of string * string list
+
+let slack_files_of_fields fields =
+  let open Result.Syntax in
+  let has_voice =
+    List.exists (fun (field, _) -> String.equal field "as_voice_message") fields
+  in
+  if has_voice then Error "as_voice_message is supported only for Discord posts"
+  else
+    let* ids =
+      match List.filter (fun (field, _) -> String.equal field "attachment_ids") fields with
+      | [] -> Ok None
+      | [ (_, value) ] -> Ok (Some value)
+      | _ :: _ :: _ -> Error "attachment_ids must not be repeated"
+    in
+    match ids with
+    | None -> Ok Slack_text_only
+    | Some value ->
+      let* first, rest =
+        attachment_ids_of_json
+          ~max_files:Slack_rest_client.max_files_per_upload
+          ~surface_label:"Slack"
+          value
+      in
+      Ok (Slack_files (first, rest))
+
+let slack_files_of_args ~surface args =
+  match args with
+  | `Assoc fields ->
+    (match
+       List.filter (fun (name, _) -> List.mem name discord_file_keys) fields
+     with
+     | [] -> Ok Slack_text_only
+     | _ :: _
+       when Keeper_continuation_channel.kind_of_channel_word surface
+            <> Keeper_continuation_channel.Kind_slack ->
+       Error "attachment_ids is supported only for Discord and Slack posts"
+     | _ :: _ -> slack_files_of_fields fields)
+  | _ -> Error "keeper_surface_post arguments must be an object"
+
+let slack_files_to_fields = function
+  | Slack_text_only -> []
+  | Slack_files (first, rest) ->
+    [ "attachment_ids", Json_util.json_string_list (first :: rest) ]
 
 let blocks_of_args ~surface args =
   match args with

@@ -853,6 +853,7 @@ let test_large_connector_post_preserves_exact_durable_request () =
          ; content = decoded_content
          ; blocks = decoded_blocks
          ; mention_user_ids
+         ; files
          }) ->
     Alcotest.check json "exact durable request retained" input decoded_input;
     Alcotest.check Alcotest.string "channel retained" "C-exact" channel_id;
@@ -868,7 +869,9 @@ let test_large_connector_post_preserves_exact_durable_request () =
       blocks
       decoded_blocks;
     Alcotest.check (Alcotest.list Alcotest.string) "mention ids retained"
-      [ "U123ABC" ] mention_user_ids
+      [ "U123ABC" ] mention_user_ids;
+    Alcotest.check Alcotest.bool "text-only slack post has no files" true
+      (files = Masc.Keeper_surface_post.Slack_text_only)
   | Ok (Replay_native_post _ | Replay_discord_post _) ->
     Alcotest.fail "Slack request decoded as Discord"
   | Error detail -> Alcotest.fail detail
@@ -899,6 +902,32 @@ let test_slack_connector_post_retains_thread_ts () =
       thread_ts
   | Ok (Replay_native_post _ | Replay_discord_post _) ->
     Alcotest.fail "Slack request decoded as Discord"
+  | Error detail -> Alcotest.fail detail
+;;
+
+let test_slack_connector_post_retains_attachment_ids () =
+  let open Masc.Keeper_tool_in_process_runtime in
+  let att_id = "att_" ^ String.make 64 'b' in
+  let input =
+    `Assoc
+      [ "connector", `String "slack"
+      ; "channel_id", `String "C-exact"
+      ; "thread_ts", `String "1700000000.000100"
+      ; "content", `String "chart attached"
+      ; "blocks", `List []
+      ; "mention_user_ids", `List []
+      ; "attachment_ids", `List [ `String att_id ]
+      ]
+  in
+  match
+    Masc.Keeper_tool_in_process_runtime.connector_post_replay_of_gate_input
+      input
+  with
+  | Ok (Replay_slack_post { files; _ }) ->
+    Alcotest.check Alcotest.bool "attachment_ids retained on Slack replay" true
+      (files = Masc.Keeper_surface_post.Slack_files (att_id, []))
+  | Ok (Replay_native_post _ | Replay_discord_post _) ->
+    Alcotest.fail "Slack request decoded as another connector"
   | Error detail -> Alcotest.fail detail
 ;;
 
@@ -1615,6 +1644,10 @@ let () =
             "slack connector request retains thread_ts"
             `Quick
             test_slack_connector_post_retains_thread_ts
+        ; Alcotest.test_case
+            "slack connector request retains attachment_ids"
+            `Quick
+            test_slack_connector_post_retains_attachment_ids
         ; Alcotest.test_case
             "connector replay retains terminal target"
             `Quick

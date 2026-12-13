@@ -285,3 +285,139 @@ val parse_add_reaction_response :
   Masc_http_client.response -> (reaction_outcome, add_reaction_error) result
 (** Classifies a [reactions.add] response, reading [Retry-After] from its
     headers. *)
+
+(** {1 Private file download ([files:read])}
+
+    Strict SSRF guard: only HTTPS URLs on [slack.com] or [*.slack.com]
+    (such as [files.slack.com]) are admitted, on default port 443, with no
+    userinfo, fragment, whitespace, or backslash. Redirect hops are followed
+    explicitly (Piaf does not follow redirects automatically) and every
+    [Location] target is validated through the same guard before sending
+    [Authorization: Bearer]. *)
+
+type downloaded_file = {
+  bytes : string;
+  content_type : string option;
+}
+
+val max_download_redirects : int
+(** Maximum redirect hops followed when downloading a Slack private file. *)
+
+val validate_slack_file_url : string -> (string, string) result
+(** Strict SSRF guard for Slack file download and external upload URLs.
+    Accepts only HTTPS URLs targeting [slack.com] or a valid subdomain of
+    [slack.com] on port 443 with a non-empty path and no userinfo, fragment,
+    whitespace, control characters, or backslashes. *)
+
+val resolve_redirect_url :
+  base_url:string -> location:string -> (string, string) result
+(** Resolve a redirect [Location] header against [base_url] and validate the
+    resulting target with {!validate_slack_file_url}. Refuses any non-Slack or
+    non-HTTPS target so bearer credentials never leave Slack's domain. *)
+
+val download_private_file :
+  ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  ?timeout_sec:float ->
+  token:string ->
+  url:string ->
+  max_bytes:int ->
+  unit ->
+  (downloaded_file, error) result
+(** Download a Slack private file ([url_private_download] / [url_private])
+    authenticated with [token], enforcing {!validate_slack_file_url} on the
+    initial URL and every redirect hop and bounding received bytes to
+    [max_bytes]. *)
+
+(** {1 External 3-step file upload ([files:write])}
+
+    Slack's official 3-step upload flow:
+    1. [POST https://slack.com/api/files.getUploadURLExternal]
+    2. Binary [POST] raw bytes to the returned HTTPS Slack [upload_url]
+    3. [POST https://slack.com/api/files.completeUploadExternal] *)
+
+val max_files_per_upload : int
+(** Maximum number of files shared in one {!upload_files} batch (10). *)
+
+type upload_url_ok = {
+  upload_url : string;
+  file_id : string;
+}
+
+type upload_file_spec = {
+  filename : string;
+  title : string option;
+  content_type : string;
+  bytes : string;
+}
+
+type completed_file_ref = {
+  file_id : string;
+  title : string option;
+}
+
+val build_get_upload_url_request :
+  token:string ->
+  filename:string ->
+  length:int ->
+  string * (string * string) list * string
+(** Pure form-encoded request builder for [files.getUploadURLExternal]. *)
+
+val parse_get_upload_url_response :
+  status:int -> body:string -> (upload_url_ok, error) result
+(** Classifies a [files.getUploadURLExternal] response and validates
+    [upload_url] through {!validate_slack_file_url}. *)
+
+val build_upload_binary_request :
+  upload_url:string ->
+  ?content_type:string ->
+  bytes:string ->
+  unit ->
+  (string * (string * string) list * string, error) result
+(** Pure binary POST builder for step 2. Validates [upload_url] through
+    {!validate_slack_file_url} and omits [Authorization] because Slack's
+    presigned upload URL carries its own capability token. *)
+
+val build_complete_upload_request :
+  token:string ->
+  files:completed_file_ref list ->
+  channel_id:string ->
+  ?thread_ts:string ->
+  ?initial_comment:string ->
+  unit ->
+  string * (string * string) list * string
+(** Pure JSON request builder for [files.completeUploadExternal]. *)
+
+val parse_complete_upload_response :
+  status:int -> body:string -> (string list, error) result
+(** Classifies a [files.completeUploadExternal] response, returning the
+    shared Slack file IDs. *)
+
+val upload_files :
+  ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  ?timeout_sec:float ->
+  token:string ->
+  channel_id:string ->
+  ?thread_ts:string ->
+  ?initial_comment:string ->
+  files:upload_file_spec list ->
+  unit ->
+  (string list, error) result
+(** Execute Slack's 3-step upload flow for one or more files and share them
+    into [channel_id] (and optional [thread_ts] / [initial_comment]) in one
+    [files.completeUploadExternal] call. *)
+
+val upload_file :
+  ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  ?timeout_sec:float ->
+  token:string ->
+  channel_id:string ->
+  ?thread_ts:string ->
+  ?initial_comment:string ->
+  ?title:string ->
+  ?content_type:string ->
+  filename:string ->
+  bytes:string ->
+  unit ->
+  (string, error) result
+(** Convenience wrapper around {!upload_files} for one file, returning its
+    Slack [file_id]. *)

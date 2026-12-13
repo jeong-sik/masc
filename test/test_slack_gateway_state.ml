@@ -637,6 +637,9 @@ let test_decode_file_with_everything () =
           ; ("size", `Int 4211)
           ; ("permalink", `String "https://x.slack.com/files/F1")
           ; ("file_access", `String "visible")
+          ; ("url_private", `String "https://files.slack.com/files-pri/T1-F1/shot.png")
+          ; ( "url_private_download"
+            , `String "https://files.slack.com/files-pri/T1-F1/download/shot.png" )
           ]
       ]
   with
@@ -648,7 +651,39 @@ let test_decode_file_with_everything () =
       "mimetype" (Some "image/png") f.S.if_mimetype;
     Alcotest.(check bool)
       "access" true
-      (f.S.if_access = Some S.Visible)
+      (f.S.if_access = Some S.Visible);
+    Alcotest.(check (option string))
+      "url_private"
+      (Some "https://files.slack.com/files-pri/T1-F1/shot.png")
+      f.S.if_url_private;
+    Alcotest.(check (option string))
+      "url_private_download"
+      (Some "https://files.slack.com/files-pri/T1-F1/download/shot.png")
+      f.S.if_url_private_download;
+    Alcotest.(check (option string))
+      "download_url prefers url_private_download"
+      (Some "https://files.slack.com/files-pri/T1-F1/download/shot.png")
+      (S.inbound_file_download_url f)
+  | other -> failf "expected one file, got %d" (List.length other)
+
+let test_decode_file_download_url_falls_back_to_url_private () =
+  match
+    files_of
+      [ `Assoc
+          [ ("id", `String "F4")
+          ; ("mimetype", `String "image/jpeg")
+          ; ("url_private", `String "https://files.slack.com/files-pri/T1-F4/photo.jpg")
+          ; ("url_private_download", `String "   ")
+          ]
+      ]
+  with
+  | [ f ] ->
+    Alcotest.(check (option string))
+      "blank url_private_download becomes None" None f.S.if_url_private_download;
+    Alcotest.(check (option string))
+      "falls back to url_private"
+      (Some "https://files.slack.com/files-pri/T1-F4/photo.jpg")
+      (S.inbound_file_download_url f)
   | other -> failf "expected one file, got %d" (List.length other)
 
 (* Only [id] is promised, so an id-only file is kept and described as best we
@@ -719,6 +754,8 @@ let test_file_only_message_is_not_blank () =
           ; if_size = Some 4211
           ; if_permalink = Some "https://x.slack.com/files/F1"
           ; if_access = Some S.Visible
+          ; if_url_private = None
+          ; if_url_private_download = None
           }
         ]
   in
@@ -738,6 +775,8 @@ let test_unnamed_file_still_says_something () =
           ; if_size = None
           ; if_permalink = None
           ; if_access = None
+          ; if_url_private = None
+          ; if_url_private_download = None
           }
         ]
   in
@@ -757,6 +796,8 @@ let test_withheld_file_says_it_is_withheld () =
           ; if_size = None
           ; if_permalink = None
           ; if_access = Some S.Check_file_info
+          ; if_url_private = None
+          ; if_url_private_download = None
           }
         ]
   in
@@ -771,7 +812,8 @@ let test_file_caption_keeps_paragraphs () =
   let text = "    첫 줄\n    둘째 줄  \n\n" in
   let files =
     [ { S.if_id = "F1"; if_name = Some "notes.txt"; if_mimetype = None
-      ; if_size = None; if_permalink = None; if_access = None } ]
+      ; if_size = None; if_permalink = None; if_access = None
+      ; if_url_private = None; if_url_private_download = None } ]
   in
   check string "caption and file boundary" (text ^ "\n[file] notes.txt")
     (S.text_with_files ~text ~files);
@@ -1480,6 +1522,8 @@ let () =
             test_parse_envelope_unknown_type_rejected
         ; test_case "decode file with everything" `Quick
             test_decode_file_with_everything
+        ; test_case "decode file download url falls back to url_private" `Quick
+            test_decode_file_download_url_falls_back_to_url_private
         ; test_case "decode file with only an id" `Quick
             test_decode_file_with_only_an_id
         ; test_case "decode file without an id is dropped" `Quick

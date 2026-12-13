@@ -36,7 +36,15 @@ type inbound_file =
   ; if_size : int option
   ; if_permalink : string option
   ; if_access : file_access option
+  ; if_url_private : string option
+  ; if_url_private_download : string option
   }
+
+let inbound_file_download_url (file : inbound_file) =
+  match file.if_url_private_download with
+  | Some _ as url -> url
+  | None -> file.if_url_private
+;;
 
 type conversation_kind =
   | Public_channel
@@ -463,9 +471,15 @@ let file_access_of_string = function
 ;;
 
 (* Slack guarantees only [id] on a file object: [name] may be null for unnamed
-   files, and [url_private] needs the files:read scope, which this app does not
-   hold. So a file is described with whatever came, never dropped for missing
+   files, and [url_private]/[url_private_download] need the files:read scope.
+   So a file is described with whatever came, never dropped for missing
    fields the way a Discord attachment is — here missing is the normal case. *)
+let non_blank_string_field_opt key item =
+  match string_field_opt key item with
+  | Some s when String.trim s <> "" -> Some s
+  | Some _ | None -> None
+;;
+
 let decode_inbound_files payload =
   match Json_util.assoc_member_opt "files" payload with
   | Some (`List items) ->
@@ -489,6 +503,9 @@ let decode_inbound_files payload =
             ; if_access =
                 Option.map file_access_of_string
                   (string_field_opt "file_access" item)
+            ; if_url_private = non_blank_string_field_opt "url_private" item
+            ; if_url_private_download =
+                non_blank_string_field_opt "url_private_download" item
             })
       items
   | Some _ | None -> []

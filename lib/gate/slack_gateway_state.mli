@@ -44,8 +44,9 @@ type file_access =
   | Unknown_access of string
 
 (** A file on an inbound message. Slack guarantees only [id]: [name] may be null
-    for unnamed files, and [permalink]/[url_private] need the files:read scope.
-    Everything else is therefore optional rather than required. *)
+    for unnamed files, and [permalink]/[url_private]/[url_private_download]
+    need the files:read scope. Everything else is therefore optional rather
+    than required. *)
 type inbound_file =
   { if_id : string
   ; if_name : string option
@@ -53,7 +54,13 @@ type inbound_file =
   ; if_size : int option  (** Bytes. *)
   ; if_permalink : string option
   ; if_access : file_access option
+  ; if_url_private : string option
+  ; if_url_private_download : string option
   }
+
+val inbound_file_download_url : inbound_file -> string option
+(** Preferred private download URL for an inbound file:
+    [if_url_private_download] when present, otherwise [if_url_private]. *)
 
 (** The readable body of a message: its text, plus one line per file. A file
     posted with no message arrives with [text] empty, so the files are the whole

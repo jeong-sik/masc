@@ -68,6 +68,32 @@ class Additions(unittest.TestCase):
         self.synth.synthesize.assert_not_awaited()
         self.assertEqual((self.clips / (new["sha256"] + ".mp3")).read_bytes(), b"new")
 
+    def test_plain_spot_may_omit_the_music_offset(self):
+        self.previous[0].pop("music_after")
+        self.active.write_text(json.dumps(dict(version=2, clips=self.previous)))
+        self.stage()
+        self.assertEqual(json.loads(self.candidate.read_bytes())["clips"][:-1], self.previous)
+
+    def test_missing_master_during_render_leaves_the_earlier_review_intact(self):
+        async def remove_master(*_args, **_kwargs):
+            (self.clips / (self.previous[1]["sha256"] + ".mp3")).unlink()
+            return "new.mp3", 3
+
+        self.synth.synthesize_spot.side_effect = remove_master
+        with self.assertRaises(FileNotFoundError):
+            self.stage()
+        self.assertEqual(self.active.read_bytes(), self.original)
+        self.assertEqual(self.candidate.read_bytes(), b"last review")
+
+    def test_base_change_during_candidate_flush_does_not_replace_a_review(self):
+        def publish(_fd):
+            self.active.write_bytes(b"another publication")
+
+        with patch.object(self.build.os, "fsync", side_effect=publish), self.assertRaises(ValueError):
+            self.stage()
+        self.assertEqual(self.active.read_bytes(), b"another publication")
+        self.assertEqual(self.candidate.read_bytes(), b"last review")
+
     def test_damaged_master_blocks_new_synthesis(self):
         (self.clips / (self.previous[0]["sha256"] + ".mp3")).write_bytes(b"broken")
         with self.assertRaises(ValueError):
@@ -85,6 +111,16 @@ class Additions(unittest.TestCase):
             self.stage()
         self.assertEqual(self.active.read_bytes(), b"operator update")
         self.assertEqual(self.candidate.read_bytes(), b"last review")
+
+    def test_second_review_during_render_is_preserved(self):
+        async def edit(*_args, **_kwargs):
+            self.candidate.write_bytes(b"other editor's candidate")
+            return "new.mp3", 3
+
+        self.synth.synthesize_spot.side_effect = edit
+        with self.assertRaises(ValueError):
+            self.stage()
+        self.assertEqual(self.candidate.read_bytes(), b"other editor's candidate")
 
     def test_legacy_base_and_empty_plan_do_not_touch_the_candidate(self):
         self.active.write_text(json.dumps({"version": 1, "clips": self.previous}))

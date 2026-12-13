@@ -76,7 +76,7 @@ def stage_master(path, data):
                 raise ValueError("Stored recording differs from its digest")
 
 
-def publish_json(path, value):
+def publish_json(path, value, *, before_replace=None):
     fd, temp = tempfile.mkstemp(dir=path.parent, prefix=".breaks-")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as out:
@@ -85,9 +85,18 @@ def publish_json(path, value):
             if os.fstat(out.fileno()).st_size > MAX_CONFIG_BYTES:
                 raise ValueError("Prepared library exceeds the worker's configuration size limit")
             os.fsync(out.fileno())
+        if before_replace is not None:
+            before_replace()
         os.replace(temp, path)
     finally:
         Path(temp).unlink(missing_ok=True)
+
+
+def review_copy(path):
+    try:
+        return read_private_file(path)
+    except FileNotFoundError:
+        return None
 
 
 async def main():
@@ -122,7 +131,9 @@ async def main():
     policies = [Rotation.parse(row) for row in plan]
     clips = []
     active = root / "station-breaks.json"
+    target_index = root / "station-breaks.next.json" if args.stage_only or args.stage_additions else active
     if args.stage_additions:
+        reviewing = review_copy(target_index)
         previous = read_private_file(active)
         approved = json.loads(previous)
         if not isinstance(approved, dict) or approved.get("version") != 2:
@@ -194,14 +205,20 @@ async def main():
             raise ValueError("Supply unique announced originals")
         publish_json(dest / "catalog.next.json", clips)
         return
-    if {c["music_after"] is None for c in clips} != {True, False}:
+    if {c.get("music_after") is None for c in clips} != {True, False}:
         raise ValueError("Both plain announcements and introduced music are required")
     if len({c["sha256"] for c in clips}) != len(clips):
         raise ValueError("Duplicate recording")
-    if args.stage_additions and read_private_file(active) != previous:
-        raise ValueError("Station library changed during preparation. Review the active library and retry.")
-    target = root / "station-breaks.next.json" if args.stage_only or args.stage_additions else active
-    publish_json(target, dict(version=2, clips=clips))
+    candidate = dict(version=2, clips=clips)
+
+    def recheck():
+        # Files can change between the first checks and a long synthesis.
+        with tempfile.TemporaryDirectory() as scratch:
+            load_breaks_document(candidate, root, Path(scratch))
+        if review_copy(target_index) != reviewing or read_private_file(active) != previous:
+            raise ValueError("Station library changed during preparation. Review the current files and retry.")
+
+    publish_json(target_index, candidate, before_replace=recheck if args.stage_additions else None)
 
 
 if __name__ == "__main__":

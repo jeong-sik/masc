@@ -10,12 +10,15 @@ signing keys, and writes the Lane Add-on declaration and Patchbay patch TOMLs.
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
+import fcntl
 import hashlib
 import json
 import os
 from pathlib import Path
 import shutil
 import stat
+import subprocess
 import sys
 import tempfile
 import tomllib
@@ -225,6 +228,96 @@ def _package_digest(staging: Path) -> str:
     return h.hexdigest()
 
 
+def _release_source(staging: Path, manifest_source: bytes) -> str:
+    """Admit the exact inputs published by main, including the installer itself."""
+    def git(*args: str) -> str:
+        try:
+            return subprocess.run(
+                ["git", "--no-replace-objects", "-C", str(REPO_ROOT), *args],
+                check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            ).stdout.strip()
+        except (OSError, subprocess.CalledProcessError) as exc:
+            raise ValueError("Cannot verify origin/main for radio publication. Use --dry-run to preview.") from exc
+
+    if git("symbolic-ref", "-q", "HEAD") != "refs/heads/main":
+        raise ValueError("Publish radio only from main. Use --dry-run in development worktrees.")
+    head = git("rev-parse", "--verify", "HEAD")
+    if git("ls-remote", "--exit-code", "origin", "refs/heads/main") != f"{head}\trefs/heads/main":
+        raise ValueError("The radio publisher must be at the current origin/main commit.")
+    inputs = {
+        "scripts/install-radio.py": Path(__file__).read_bytes(),
+        "addons/protocol.py": (staging / "protocol.py").read_bytes(),
+        "addons/radio/lane.toml": manifest_source,
+        **{f"addons/radio/{rel}": (staging / rel).read_bytes() for rel in PACKAGE_FILES},
+    }
+    # Compare the staged bytes, not just the worktree status after copying.
+    tree = git("ls-tree", "-r", head, "--", *inputs)
+    blobs = {}
+    for line in tree.splitlines():
+        meta, name = line.split("\t", 1)
+        mode, kind, oid = meta.split()
+        if kind == "blob" and mode in ("100644", "100755"):
+            blobs[name] = oid
+    algorithm = git("rev-parse", "--show-object-format")
+    for name, contents in inputs.items():
+        blob = hashlib.new(algorithm, b"blob %d\0" % len(contents) + contents).hexdigest()
+        if blobs.get(name) != blob:
+            raise ValueError(f"Radio publication input differs from origin/main: {name}")
+    return head
+
+
+@contextmanager
+def _publication_lock(config_dir: Path, *, dry_run: bool):
+    if dry_run:
+        yield
+        return
+    config_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    fd = os.open(config_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        _ensure_safe_subdir(config_dir, "lane-addons")
+        _ensure_safe_subdir(config_dir, "patches")
+        yield
+    finally:
+        os.close(fd)
+
+
+def _installed_text(path: Path) -> str | None:
+    try:
+        return read_private_file(path).decode("utf-8")
+    except FileNotFoundError:
+        return None
+
+
+def _publish_pair(declaration: Path, patch: Path, next_declaration: str, next_patch: str,
+                  *, dry_run: bool, publish: str | None, prepare) -> tuple[str, bool]:
+    # The preview binds both the current and proposed pair, including the
+    # immutable manifest path. A stale plan must never overwrite a newer one.
+    old_declaration, old_patch = _installed_text(declaration), _installed_text(patch)
+    plan = json.dumps([str(declaration), old_declaration, old_patch, next_declaration, next_patch])
+    publish_id = hashlib.sha256(plan.encode()).hexdigest()
+    changed = (old_declaration, old_patch) != (next_declaration, next_patch)
+    if dry_run:
+        return publish_id, changed
+    existing = old_declaration is not None or old_patch is not None
+    if (publish is not None or (existing and changed)) and publish != publish_id:
+        raise ValueError("Radio update needs the current --publish ID from --dry-run with these options.")
+    prepare()
+    if old_patch != next_patch:
+        _atomic_write_private(patch, next_patch)
+    try:
+        if old_declaration != next_declaration:
+            _atomic_write_private(declaration, next_declaration)
+    except (OSError, ValueError):
+        if old_patch != next_patch:
+            if old_patch is None:
+                patch.unlink()
+            else:
+                _atomic_write_private(patch, old_patch)
+        raise
+    return publish_id, changed
+
+
 def _toml_key(value: str) -> str:
     if value and all(c.isalnum() or c in "-_" for c in value):
         return value
@@ -314,6 +407,7 @@ def _render_outputs_and_cables(installation: str, station: StationConfig) -> tup
 
 def _render_manifest(
     *,
+    source: str,
     installation: str,
     python_bin: str,
     base_path: Path,
@@ -341,7 +435,6 @@ def _render_manifest(
     no_youtube: bool,
     extra_outputs: str,
 ) -> str:
-    source = (RADIO_PKG_DIR / "lane.toml").read_text(encoding="utf-8")
     parsed = tomllib.loads(source)
     cmd = list(parsed["command"])
     cmd[0] = python_bin
@@ -400,7 +493,7 @@ def _render_manifest(
     return "\n".join(lines) + "\n" + extra_outputs
 
 
-def _resolve_config_dir(base_path: Path, workspace: Path, explicit: Path | None, *, create: bool = True) -> Path:
+def _resolve_config_dir(base_path: Path, workspace: Path, explicit: Path | None) -> Path:
     if explicit is not None:
         raw = explicit.expanduser()
     else:
@@ -412,13 +505,11 @@ def _resolve_config_dir(base_path: Path, workspace: Path, explicit: Path | None,
             raw = workspace / "config"
     if raw.is_symlink():
         raise ValueError("config directory must not be a symlink")
-    if create:
-        raw.mkdir(parents=True, exist_ok=True, mode=0o700)
     if raw.exists():
         info = raw.lstat()
         if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o022:
             raise ValueError("config directory must be owner-controlled")
-    return raw
+    return raw.resolve()
 
 
 def _preserve_venv_executable(raw_path: str, label: str) -> str:
@@ -485,7 +576,7 @@ def install_radio(args) -> dict:
 
     base_path = Path(args.base_path).resolve(strict=True)
     workspace = workspace_root(base_path)
-    config_dir = _resolve_config_dir(base_path, workspace, args.config_dir, create=not args.dry_run)
+    config_dir = _resolve_config_dir(base_path, workspace, args.config_dir)
 
     station_toml_path = (data_dir / "station.toml") if data_dir is not None else None
     station = StationConfig.load(station_toml_path)
@@ -493,7 +584,9 @@ def install_radio(args) -> dict:
         station.channel(local_channel)
 
     extra_outputs, webhook_blocks, patch_toml, bindings = _render_outputs_and_cables(installation, station)
+    manifest_source = (RADIO_PKG_DIR / "lane.toml").read_bytes()
     manifest_text = _render_manifest(
+        source=manifest_source.decode("utf-8"),
         installation=installation,
         python_bin=python_bin,
         base_path=base_path,
@@ -522,7 +615,7 @@ def install_radio(args) -> dict:
         extra_outputs=extra_outputs,
     )
 
-    stage_parent = None if args.dry_run else _ensure_safe_subdir(_ensure_safe_subdir(workspace, "packages"), installation)
+    stage_parent = None if args.dry_run else workspace
     with tempfile.TemporaryDirectory(prefix=".stage-", dir=stage_parent) as tmp_stage:
         staging = Path(tmp_stage)
         os.chmod(staging, 0o700)
@@ -546,45 +639,48 @@ def install_radio(args) -> dict:
         os.chmod(manifest_dst, 0o600)
 
         digest = _package_digest(staging)
-        expected_rel_files = sorted(str(p.relative_to(staging)) for p in staging.rglob("*") if p.is_file())
         target = workspace / "packages" / installation / digest
-        if not args.dry_run:
-            if target.exists() or target.is_symlink():
-                if target.is_symlink():
-                    raise ValueError(f"Package target must not be a symlink: {target}")
-                tinfo = target.lstat()
-                if not stat.S_ISDIR(tinfo.st_mode) or tinfo.st_uid != os.geteuid() or tinfo.st_mode & 0o022:
+        manifest_path = target / "lane.toml"
+        declaration_toml = (
+            f"id = {_quote(installation)}\n"
+            f"run_id = {_quote(installation)}\n"
+            "operator_authority = true\n"
+            f"manifest_path = {_quote(str(manifest_path))}\n"
+            + webhook_blocks
+            + "\n[binding]\nsources = []\n"
+        )
+        decl_path = config_dir / "lane-addons" / f"{installation}.toml"
+        patch_path = config_dir / "patches" / f"{installation}.toml"
+
+        def prepare():
+            _ensure_safe_subdir(_ensure_safe_subdir(workspace, "packages"), installation)
+            if target.is_symlink():
+                raise ValueError(f"Package target must not be a symlink: {target}")
+            if target.exists():
+                info = target.lstat()
+                if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o022:
                     raise ValueError(f"Existing package directory has unsafe permissions: {target}")
-                existing_files = sorted(str(p.relative_to(target)) for p in target.rglob("*") if p.is_file())
-                if existing_files != expected_rel_files or _package_digest(target) != digest:
+                if _package_digest(target) != digest:
                     raise ValueError(f"Existing package directory {target.name} does not match expected digest")
             else:
                 os.replace(staging, target)
                 staging.mkdir(mode=0o700)
+            for binding in bindings:
+                signing_key(workspace, installation, binding, create=True)
 
-    manifest_path = target / "lane.toml"
-    declaration_toml = (
-        f"id = {_quote(installation)}\n"
-        f"run_id = {_quote(installation)}\n"
-        "operator_authority = true\n"
-        f"manifest_path = {_quote(str(manifest_path))}\n"
-        + webhook_blocks
-        + "\n[binding]\nsources = []\n"
-    )
-
-    decl_path = config_dir / "lane-addons" / f"{installation}.toml"
-    patch_path = config_dir / "patches" / f"{installation}.toml"
-    if not args.dry_run:
-        for b in bindings:
-            signing_key(workspace, installation, b, create=True)
-        _ensure_safe_subdir(config_dir, "lane-addons")
-        _ensure_safe_subdir(config_dir, "patches")
-        _atomic_write_private(decl_path, declaration_toml)
-        _atomic_write_private(patch_path, patch_toml)
+        release = None if args.dry_run else _release_source(staging, manifest_source)
+        with _publication_lock(config_dir, dry_run=args.dry_run):
+            publish_id, changed = _publish_pair(
+                decl_path, patch_path, declaration_toml, patch_toml,
+                dry_run=args.dry_run, publish=args.publish, prepare=prepare,
+            )
 
     return {
         "installation": installation,
         "digest": digest,
+        "source_commit": release,
+        "publish_id": publish_id,
+        "changed": changed,
         "manifest_path": str(manifest_path),
         "declaration_path": str(decl_path),
         "patch_path": str(patch_path),
@@ -624,7 +720,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--local-channel", type=str, help="Channel slug played on local speaker")
     parser.add_argument("--no-youtube", action="store_true", help="Disable live YouTube search")
     parser.add_argument("--print-preset", action="store_true", help="Print the shipped broadcast-station Patchbay preset TOML and exit")
-    parser.add_argument("--dry-run", action="store_true", help="Stage package and print summary without writing declaration/patch")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--publish", metavar="ID", help="Publish the exact replacement previewed with --dry-run")
+    mode.add_argument("--dry-run", action="store_true", help="Stage package and print summary without writing declaration/patch")
     return parser
 
 
@@ -635,7 +733,10 @@ def main():
         print(preset_path.read_text(encoding="utf-8"), end="")
         return
     args = build_parser().parse_args()
-    result = install_radio(args)
+    try:
+        result = install_radio(args)
+    except (OSError, ValueError) as exc:
+        raise SystemExit(f"Radio installation refused. {exc}") from exc
     summary = {k: v for k, v in result.items() if k not in ("declaration_toml", "patch_toml")}
     print(json.dumps(summary, ensure_ascii=False, indent=2))
 

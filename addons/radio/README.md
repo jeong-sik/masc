@@ -109,11 +109,19 @@ When `--agent-clients` is configured, external Agents sign requests with:
 
 ## Installation & Patchbay Wiring
 
-Provision the Lane Add-on package, webhook signing keys, declaration, and
-Patchbay cables from your external data directory:
+Use `scripts/install-radio.py` for all deployments. Publish from the local
+`main` branch at the current remote `origin/main` commit. The installer checks
+the shipped files, the manifest template, the shared protocol and its own
+source against that commit. If origin is unreachable it leaves the station
+alone. Feature worktrees can preview with `--dry-run`. Use a separate station
+directory, state and ports for rehearsals. Retire older copies of the installer
+before adopting this workflow. They do not participate in the publication lock.
+
+For a first installation, run the following command. Keep the options in the
+operator's private workspace for subsequent updates.
 
 ```bash
-python3 scripts/install-radio.py \
+set -- \
   --base-path /path/to/masc-workspace \
   --masc-port 8935 \
   --data-dir /path/to/radio-data \
@@ -125,9 +133,28 @@ python3 scripts/install-radio.py \
   --ffmpeg /opt/homebrew/bin/ffmpeg \
   --elevenlabs-key-file /path/to/radio-data/elevenlabs.key \
   --agent-clients /path/to/radio-data/agent-clients.json
+python3 scripts/install-radio.py "$@"
 ```
 
-To inspect the shipped Patchbay preset template (`11 · 방송국 운영`):
+For an update, preview with the same options. Review the station, paths,
+package digest and `changed` result. Set the shell variable `publish_id`
+to the reviewed ID and apply it between DJ turns.
+
+```bash
+python3 scripts/install-radio.py "$@" --dry-run
+python3 scripts/install-radio.py "$@" --publish "$publish_id"
+```
+
+The ID covers the existing declaration and patch and their proposed contents.
+If either has changed, inspect a fresh preview. Concurrent publishers serialize
+on the configuration directory. An unchanged installation keeps both files.
+The installer writes the patch first and restores it if the declaration write
+fails. After a process crash, inspect both files and preview again. The
+receipt proves publication on disk. Check the active worker and the live
+queue separately before sending a new segment. To roll back, revert the
+change on main and publish the reviewed revision through the same path.
+
+Inspect the shipped Patchbay preset template (`11 · 방송국 운영`) with this command.
 
 ```bash
 python3 scripts/install-radio.py --print-preset

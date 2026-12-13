@@ -112,6 +112,10 @@ class InstallerAndCliTests(unittest.TestCase):
     def setUp(self):
         self.installer = _load_script("install-radio.py")
         self.ctl = _load_script("radio-ctl.py")
+        # The separate publication tests run the real Git check in a private clone.
+        release = patch.object(self.installer, "_release_source", return_value="test-main")
+        release.start()
+        self.addCleanup(release.stop)
 
     def _base_args(self, root: Path, data_dir: Path, **overrides):
         ns = self.installer.build_parser().parse_args([
@@ -168,11 +172,38 @@ class InstallerAndCliTests(unittest.TestCase):
             # Idempotent reinstall succeeds on same digest
             res2 = self.installer.install_radio(self._base_args(root, data_dir))
             self.assertEqual(res2["digest"], res["digest"])
+            self.assertFalse(res2["changed"])
 
             # Tampering with staged package fails closed on next install
             (manifest_path.parent / "stray.txt").write_text("tamper", encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "digest"):
                 self.installer.install_radio(self._base_args(root, data_dir))
+
+    def test_failed_declaration_write_restores_live_pair(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".masc").mkdir(mode=0o700)
+            data = root / "data"
+            data.mkdir(mode=0o700)
+            cfg = data / "station.toml"
+            cfg.write_text(SAMPLE_STATION_TOML)
+            result = self.installer.install_radio(self._base_args(root, data))
+            declaration = Path(result["declaration_path"])
+            cables = Path(result["patch_path"])
+            old = (declaration.read_bytes(), cables.read_bytes())
+            cfg.write_text(SAMPLE_STATION_TOML.replace("host-a", "host-new"))
+            plan = self.installer.install_radio(self._base_args(root, data, dry_run=True))
+            write = self.installer._atomic_write_private
+
+            def fail_declaration(path, content):
+                if path == declaration:
+                    raise OSError("unwritable declaration")
+                write(path, content)
+
+            with patch.object(self.installer, "_atomic_write_private", side_effect=fail_declaration):
+                with self.assertRaises(OSError):
+                    self.installer.install_radio(self._base_args(root, data, publish=plan["publish_id"]))
+            self.assertEqual((declaration.read_bytes(), cables.read_bytes()), old)
 
     def test_installer_preserves_venv_symlink_handles_dotted_names_and_clean_dry_run(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -1362,7 +1362,8 @@ class RadioStore:
             params.append(float(since))
         row = self.db.execute(
             f"""
-            SELECT id, thread_id, host, guest, callout_guest, turn_index, updated_at
+            SELECT id, thread_id, host, guest, callout_guest, turn_index, updated_at,
+                   (SELECT rowid FROM segments WHERE id = panel_asks.reply_segment_id) AS reply_order
             FROM panel_asks
             WHERE {' AND '.join(clauses)}
             ORDER BY updated_at DESC, turn_index DESC LIMIT 1
@@ -1383,15 +1384,16 @@ class RadioStore:
         ).fetchone()
         if later_ask is not None:
             return None
-        # Superseded if a music track OR a new non-panel host break was queued on this channel after the reply
+        # Follow queue admission order even for tied clocks and an intro's offset song.
+        # Older replies without a linked segment still use the decision time.
         later_host_or_track = self.db.execute(
             """
             SELECT 1 FROM segments
-            WHERE channel = ? AND created_at > ?
+            WHERE channel = ? AND COALESCE(rowid > ?, created_at > ?)
               AND (kind = ? OR (kind = ? AND is_panel = 0))
             LIMIT 1
             """,
-            (cid, float(row["updated_at"]), SegmentKind.TRACK.value, SegmentKind.VOICE.value),
+            (cid, row["reply_order"], float(row["updated_at"]), SegmentKind.TRACK.value, SegmentKind.VOICE.value),
         ).fetchone()
         if later_host_or_track is not None:
             return None

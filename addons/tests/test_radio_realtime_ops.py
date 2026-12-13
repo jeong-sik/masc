@@ -549,6 +549,32 @@ id = "lounge"''',
         )
         self.assertGreaterEqual(len(d_inbox["questions"][0]["thread_history"]), 3)
 
+    async def test_same_tick_callout_survives_an_already_queued_song_but_not_a_later_host_turn(self):
+        turn = await self._keeper("host-a", "radio_speak", {
+            "channel": "main", "text": "What do you hear?", "consent": True,
+            "ask_guest": "guest-c", "track_id": self.track["id"],
+        })
+        ask = turn["structuredContent"]["panel_ask"]
+        reply = await self._keeper("guest-c", "radio_panel_reply", {
+            "ask_id": ask["ask_id"], "decision": "accept", "consent": True,
+            "text": "The bass. What about you?", "callout_guest": "guest-d",
+        })
+        self.assertFalse(reply.get("isError"))
+        status = await self._keeper("host-a", "radio_status", {"channel": "main"})
+        callout = status["structuredContent"]["channel"]["pending_panel_callout"]
+        self.assertIsNotNone(callout)
+        self.assertEqual(callout["suggested_call"]["ask_guest"], "guest-d")
+        self.assertEqual(callout["thread_id"], ask["thread_id"])
+        self.assertEqual([s["kind"] for s in self.store.queued_segments("main")], ["voice", "track"])
+
+        # A real host turn admitted later should clear the callout even at the same timestamp.
+        resumed = await self._keeper("host-a", "radio_speak", {
+            "channel": "main", "text": "On to our next story.", "consent": True,
+        })
+        self.assertFalse(resumed.get("isError"))
+        status = await self._keeper("host-a", "radio_status", {"channel": "main"})
+        self.assertIsNone(status["structuredContent"]["channel"]["pending_panel_callout"])
+
     async def test_callout_excludes_booked_shift_hosts(self):
         # Book guest-d onto lounge for the current 18-20 slot (via operator) -> guest-d is busy hosting lounge!
         op_book = await self._operator("radio_shifts", {

@@ -3,7 +3,7 @@
 
 Reads an external station data directory (never storing personal station files
 inside the MASC repository), stages an immutable package digest under
-`<base>/.masc/packages/<installation>/<digest>/`, creates owner-only webhook
+`<base>/.masc/packages/.<installation>.published/<digest>/`, creates owner-only webhook
 signing keys, and writes the Lane Add-on declaration and Patchbay patch TOMLs.
 """
 
@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 from contextlib import contextmanager
+import errno
 import fcntl
 import hashlib
 import json
@@ -266,6 +267,52 @@ def _release_source(staging: Path, manifest_source: bytes) -> str:
     return head
 
 
+def _exchange_names(left: Path, right: Path):
+    """Keep every installed manifest readable while adopting its directory."""
+    import ctypes
+
+    libc = ctypes.CDLL(None, use_errno=True)
+    if sys.platform == "darwin" and hasattr(libc, "renamex_np"):
+        rename = libc.renamex_np
+        rename.argtypes = (ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint)
+        result = rename(os.fsencode(left), os.fsencode(right), 2)  # RENAME_SWAP
+    elif sys.platform.startswith("linux") and hasattr(libc, "renameat2"):
+        rename = libc.renameat2
+        rename.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint)
+        result = rename(-100, os.fsencode(left), -100, os.fsencode(right), 2)  # AT_FDCWD, RENAME_EXCHANGE
+    else:
+        raise OSError(errno.ENOTSUP, "Atomic radio directory adoption is unavailable")
+    if result != 0:
+        code = ctypes.get_errno()
+        raise OSError(code, os.strerror(code), os.fspath(left))
+
+
+def _adopt_packages(workspace: Path, installation: str, releases: Path):
+    """Older installers require a writable, non-link directory at the public
+    name. They must stop before writing a declaration, even on another branch.
+    The publisher only writes via the real owner-controlled directory.
+    """
+    parent = _ensure_safe_subdir(workspace, "packages")
+    public = parent / installation
+    if public.is_symlink():
+        if public.lstat().st_uid != os.geteuid() or os.readlink(public) != releases.name:
+            raise ValueError("Unexpected radio package directory link")
+    elif public.exists():
+        _ensure_safe_subdir(parent, installation)
+        # The temporary link points to its final relative target. Exchange
+        # never leaves a missing public path, even for a nonempty directory.
+        releases.symlink_to(releases.name)
+        try:
+            _exchange_names(public, releases)
+        except OSError:
+            releases.unlink()
+            raise
+    else:
+        _ensure_safe_subdir(parent, releases.name)
+        public.symlink_to(releases.name)
+    _ensure_safe_subdir(parent, releases.name)
+
+
 @contextmanager
 def _publication_lock(config_dir: Path, *, dry_run: bool):
     if dry_run:
@@ -299,17 +346,30 @@ def _publish_pair(declaration: Path, patch: Path, next_declaration: str, next_pa
     changed = (old_declaration, old_patch) != (next_declaration, next_patch)
     if dry_run:
         return publish_id, changed
+    if old_declaration is not None:
+        old = tomllib.loads(old_declaration)
+        new = tomllib.loads(next_declaration)
+        if (old.get("enabled", True) is not True or old.get("operator_authority") is not True
+                or any(old.get(k) != new[k] for k in ("id", "run_id", "binding"))
+                or old.keys() - new.keys() - {"enabled"}):
+            raise ValueError("Refusing to replace a disabled or operator-customized declaration.")
+    if old_patch is not None and tomllib.loads(old_patch).get("patch", {}).get("enabled") is not True:
+        raise ValueError("Refusing to re-enable a disabled station patch.")
     existing = old_declaration is not None or old_patch is not None
     if (publish is not None or (existing and changed)) and publish != publish_id:
         raise ValueError("Radio update needs the current --publish ID from --dry-run with these options.")
     prepare()
+    if (_installed_text(declaration), _installed_text(patch)) != (old_declaration, old_patch):
+        raise ValueError("Station configuration changed during preparation. Preview again.")
     if old_patch != next_patch:
         _atomic_write_private(patch, next_patch)
     try:
+        if (_installed_text(declaration), _installed_text(patch)) != (old_declaration, next_patch):
+            raise ValueError("Station configuration changed before publication. Preview again.")
         if old_declaration != next_declaration:
             _atomic_write_private(declaration, next_declaration)
     except (OSError, ValueError):
-        if old_patch != next_patch:
+        if old_patch != next_patch and _installed_text(patch) == next_patch:
             if old_patch is None:
                 patch.unlink()
             else:
@@ -639,7 +699,8 @@ def install_radio(args) -> dict:
         os.chmod(manifest_dst, 0o600)
 
         digest = _package_digest(staging)
-        target = workspace / "packages" / installation / digest
+        releases = workspace / "packages" / f".{installation}.published"
+        target = releases / digest
         manifest_path = target / "lane.toml"
         declaration_toml = (
             f"id = {_quote(installation)}\n"
@@ -653,7 +714,7 @@ def install_radio(args) -> dict:
         patch_path = config_dir / "patches" / f"{installation}.toml"
 
         def prepare():
-            _ensure_safe_subdir(_ensure_safe_subdir(workspace, "packages"), installation)
+            _adopt_packages(workspace, installation, releases)
             if target.is_symlink():
                 raise ValueError(f"Package target must not be a symlink: {target}")
             if target.exists():
@@ -668,8 +729,8 @@ def install_radio(args) -> dict:
             for binding in bindings:
                 signing_key(workspace, installation, binding, create=True)
 
-        release = None if args.dry_run else _release_source(staging, manifest_source)
         with _publication_lock(config_dir, dry_run=args.dry_run):
+            release = None if args.dry_run else _release_source(staging, manifest_source)
             publish_id, changed = _publish_pair(
                 decl_path, patch_path, declaration_toml, patch_toml,
                 dry_run=args.dry_run, publish=args.publish, prepare=prepare,

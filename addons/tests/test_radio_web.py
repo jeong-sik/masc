@@ -205,6 +205,36 @@ class InstallerAndCliTests(unittest.TestCase):
                     self.installer.install_radio(self._base_args(root, data, publish=plan["publish_id"]))
             self.assertEqual((declaration.read_bytes(), cables.read_bytes()), old)
 
+            # The operator's editor doesn't take the deployment lock.
+            edit = b"enabled = false\n" + old[0]
+            with patch.object(self.installer, "signing_key", side_effect=lambda *a, **k: declaration.write_bytes(edit)):
+                with self.assertRaises(ValueError):
+                    self.installer.install_radio(self._base_args(root, data, publish=plan["publish_id"]))
+            self.assertEqual((declaration.read_bytes(), cables.read_bytes()), (edit, old[1]))
+
+    def test_publisher_resolves_main_inside_lock(self):
+        from contextlib import contextmanager
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".masc").mkdir(mode=0o700)
+            data = root / "data"
+            data.mkdir(mode=0o700)
+            (data / "station.toml").write_text(SAMPLE_STATION_TOML)
+            main = self.installer._release_source
+            lock = self.installer._publication_lock
+
+            @contextmanager
+            def advanced(*args, **kwargs):
+                with lock(*args, **kwargs):
+                    main.side_effect = ValueError("origin/main moved while waiting")
+                    yield
+
+            with patch.object(self.installer, "_publication_lock", advanced):
+                with self.assertRaises(ValueError):
+                    self.installer.install_radio(self._base_args(root, data))
+            self.assertFalse((root / ".masc/config/lane-addons/radio.toml").exists())
+
     def test_installer_preserves_venv_symlink_handles_dotted_names_and_clean_dry_run(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "ws"

@@ -114,8 +114,15 @@ Use `scripts/install-radio.py` for all deployments. Publish from the local
 the shipped files, the manifest template, the shared protocol and its own
 source against that commit. If origin is unreachable it leaves the station
 alone. Feature worktrees can preview with `--dry-run`. Use a separate station
-directory, state and ports for rehearsals. Retire older copies of the installer
-before adopting this workflow. They do not participate in the publication lock.
+directory, state and ports for rehearsals.
+
+Before the first promotion, finish any in-flight installs. The publisher
+adopts the installation's package directory as `packages/.<id>.published`.
+It retains `packages/<id>` as a relative link so existing manifests remain
+readable. Older installers require a real directory at that name and stop
+before publishing. Adoption of an existing directory requires atomic name
+exchange on macOS or Linux and can refresh the worker's resolved path. Do
+this during a handoff. Keep the declaration and patch as regular files.
 
 For a first installation, run the following command. Keep the options in the
 operator's private workspace for subsequent updates.

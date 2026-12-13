@@ -112,6 +112,32 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(self.declaration.read_bytes(), before)
         self.assertEqual(self.patch.read_bytes(), edit)
 
+    def test_adopted_installation_keeps_manifests_and_refuses_branch_staging(self):
+        public = self.workspace / "packages/radio"
+        prior = public / "prior/lane.toml"
+        prior.parent.mkdir(parents=True, mode=0o700)
+        prior.write_text('id = "radio"\n')
+        result = self.install()
+        self.assertEqual(prior.read_text(), 'id = "radio"\n')
+        self.assertTrue(Path(result["manifest_path"]).is_file())
+        # The pre-publisher installer must open this directory before
+        # staging a package or writing any station configuration.
+        with self.assertRaises(OSError):
+            os.close(os.open(public, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW))
+        before = self.declaration.read_bytes()
+        public.unlink()
+        public.symlink_to(self.base)
+        self.install(refused=True)
+        self.assertEqual(self.declaration.read_bytes(), before)
+
+    def test_operator_disable_wins_even_with_fresh_preview(self):
+        self.install()
+        edit = "enabled = false\n" + self.declaration.read_text()
+        self.declaration.write_text(edit)
+        plan = self.install("--dry-run")
+        self.install("--publish", plan["publish_id"], refused=True)
+        self.assertEqual(self.declaration.read_text(), edit)
+
 
 if __name__ == "__main__":
     unittest.main()

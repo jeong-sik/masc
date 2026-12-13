@@ -125,6 +125,16 @@ def _safe_country(country: str | None) -> str:
     return "US"
 
 
+ITUNES_NO_SONG_STORE = {"KR"}
+
+
+def _itunes_storefronts(country: str | None) -> tuple[str, ...]:
+    cc = _safe_country(country)
+    if cc == "US" or cc in ITUNES_NO_SONG_STORE:
+        return ("US",)
+    return (cc, "US")
+
+
 def _safe_millis_to_seconds(millis: object, default: int = 210) -> int:
     if type(millis) in (int, float) and math.isfinite(millis) and millis > 0:
         return max(30, min(int(round(float(millis) / 1000.0)), 1200))
@@ -564,35 +574,36 @@ class TrackSearcher:
         }
 
     def _verify_apple_lookup_sync(self, aid: str, country: str = "US") -> dict | None:
-        url = "https://itunes.apple.com/lookup?" + urllib.parse.urlencode({
-            "id": aid, "entity": "song", "country": _safe_country(country),
-        })
-        data = _http_get_json_sync(url, timeout=6.0)
-        if not isinstance(data, dict):
-            return None
-        for item in data.get("results", []):
-            if not isinstance(item, dict):
+        for cc in _itunes_storefronts(country):
+            url = "https://itunes.apple.com/lookup?" + urllib.parse.urlencode({
+                "id": aid, "entity": "song", "country": cc,
+            })
+            data = _http_get_json_sync(url, timeout=6.0)
+            if not isinstance(data, dict):
                 continue
-            if item.get("wrapperType") != "track" or str(item.get("trackId")) != aid:
-                continue
-            artist = item.get("artistName")
-            title = item.get("trackName")
-            millis = item.get("trackTimeMillis")
-            if not (isinstance(artist, str) and isinstance(title, str)):
-                continue
-            try:
-                clean_artist = plain(artist, 120)
-                clean_title = plain(title, 180)
-            except ValueError:
-                continue
-            sec = _safe_millis_to_seconds(millis)
-            return {
-                "id": f"apple:{aid}",
-                "artist": clean_artist,
-                "title": clean_title,
-                "seconds": sec,
-                "url": f"https://music.apple.com/us/song/{aid}",
-            }
+            for item in data.get("results", []):
+                if not isinstance(item, dict):
+                    continue
+                if item.get("wrapperType") != "track" or str(item.get("trackId")) != aid:
+                    continue
+                artist = item.get("artistName")
+                title = item.get("trackName")
+                millis = item.get("trackTimeMillis")
+                if not (isinstance(artist, str) and isinstance(title, str)):
+                    continue
+                try:
+                    clean_artist = plain(artist, 120)
+                    clean_title = plain(title, 180)
+                except ValueError:
+                    continue
+                sec = _safe_millis_to_seconds(millis)
+                return {
+                    "id": f"apple:{aid}",
+                    "artist": clean_artist,
+                    "title": clean_title,
+                    "seconds": sec,
+                    "url": f"https://music.apple.com/us/song/{aid}",
+                }
         return None
 
     def _verify_soundcloud_oembed_sync(self, sc_url: str) -> dict | None:
@@ -873,48 +884,51 @@ class TrackSearcher:
         return annotated[:lim]
 
     def _discover_itunes_sync(self, query: str, limit: int, country: str) -> list[dict]:
-        params = urllib.parse.urlencode({
-            "term": query,
-            "media": "music",
-            "entity": "song",
-            "country": _safe_country(country),
-            "limit": max(1, min(limit, 12)),
-        })
-        data = _http_get_json_sync(f"https://itunes.apple.com/search?{params}", timeout=5.0)
-        if not isinstance(data, dict):
-            return []
-        out: list[dict] = []
-        for item in data.get("results", []):
-            if not isinstance(item, dict):
-                continue
-            artist = item.get("artistName")
-            title = item.get("trackName")
-            millis = item.get("trackTimeMillis")
-            if not (isinstance(artist, str) and isinstance(title, str)):
-                continue
-            try:
-                clean_artist = plain(artist, 120)
-                clean_title = plain(title, 180)
-            except ValueError:
-                continue
-            sec = _safe_millis_to_seconds(millis)
-            raw_tid = item.get("trackId")
-            apple_sid = str(raw_tid) if isinstance(raw_tid, int) and not isinstance(raw_tid, bool) and APPLE_SONG_RE.fullmatch(str(raw_tid)) else None
-            out.append({
-                "id": None,
-                "video": None,
-                "apple_song": apple_sid,
-                "source": "itunes",
-                "provider": "itunes",
-                "artist": clean_artist,
-                "title": clean_title,
-                "seconds": sec,
-                "channel": "",
-                "url": f"https://music.apple.com/us/song/{apple_sid}" if apple_sid else "",
-                "store": "Apple Music" if apple_sid else "iTunes",
-                "ref": f"{clean_artist} - {clean_title}",
+        for cc in _itunes_storefronts(country):
+            params = urllib.parse.urlencode({
+                "term": query,
+                "media": "music",
+                "entity": "song",
+                "country": cc,
+                "limit": max(1, min(limit, 12)),
             })
-        return out
+            data = _http_get_json_sync(f"https://itunes.apple.com/search?{params}", timeout=5.0)
+            if not isinstance(data, dict):
+                continue
+            out: list[dict] = []
+            for item in data.get("results", []):
+                if not isinstance(item, dict):
+                    continue
+                artist = item.get("artistName")
+                title = item.get("trackName")
+                millis = item.get("trackTimeMillis")
+                if not (isinstance(artist, str) and isinstance(title, str)):
+                    continue
+                try:
+                    clean_artist = plain(artist, 120)
+                    clean_title = plain(title, 180)
+                except ValueError:
+                    continue
+                sec = _safe_millis_to_seconds(millis)
+                raw_tid = item.get("trackId")
+                apple_sid = str(raw_tid) if isinstance(raw_tid, int) and not isinstance(raw_tid, bool) and APPLE_SONG_RE.fullmatch(str(raw_tid)) else None
+                out.append({
+                    "id": None,
+                    "video": None,
+                    "apple_song": apple_sid,
+                    "source": "itunes",
+                    "provider": "itunes",
+                    "artist": clean_artist,
+                    "title": clean_title,
+                    "seconds": sec,
+                    "channel": "",
+                    "url": f"https://music.apple.com/us/song/{apple_sid}" if apple_sid else "",
+                    "store": "Apple Music" if apple_sid else "iTunes",
+                    "ref": f"{clean_artist} - {clean_title}",
+                })
+            if out:
+                return out
+        return []
 
     async def discover_public(self, query: str, *, limit: int = 8, country: str = "US") -> list[dict]:
         """Public web discovery endpoint: never mutates catalog, never spawns yt-dlp, never leaks private fields."""

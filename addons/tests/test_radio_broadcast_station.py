@@ -955,6 +955,9 @@ class BroadcastStationCoreTests(unittest.IsolatedAsyncioTestCase):
             err_401.close()
 
         # P2-4: _verify_apple_lookup_sync rejects album collectionId mismatch (trackId != requested id)
+        # and KR storefront falls back to US for iTunes Search API (iTunes Song Store absent in KR)
+        self.assertEqual(search_mod._itunes_storefronts("KR"), ("US",))
+        self.assertEqual(search_mod._itunes_storefronts("JP"), ("JP", "US"))
         with patch.object(search_mod, "_http_get_json_sync", return_value={
             "results": [
                 {"wrapperType": "collection", "collectionId": 999999999, "artistName": "Album", "collectionName": "LP"},

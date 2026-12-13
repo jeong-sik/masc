@@ -560,6 +560,56 @@ let test_failed_chat_turn_counts_one_turn_failure () =
            (Option.is_some entry.R.last_failure_reason)
        | None -> Alcotest.fail "expected registered keeper")
 
+let test_expired_k3_stated_wait_stays_zero_duration_rest () =
+  let err =
+    KTD.core_error_of_masc_internal_error
+      (KTD.Provider_paths_waiting
+         { runtime_id = "provider:a"; release_at = 199.5 })
+  in
+  let route = KUF.failure_route err in
+  (match
+     KUF.rest_of_turn_failure
+       ~now:200.0
+       ~assignment_id:"assign-a"
+       ~route
+       ~err
+       None
+   with
+   | KUF.Quota_rest { KTD.release_at; waiting_on; basis } ->
+     (match basis with
+      | KTD.Stated_walk_wait ->
+        Alcotest.(check (float 0.0))
+          "zero-duration rest clamps release_at to now"
+          200.0
+          release_at;
+        Alcotest.(check string) "waiting_on preserved" "provider:a" waiting_on
+      | KTD.Failure_response | KTD.Observed_path_rest ->
+        Alcotest.fail "expected Stated_walk_wait basis")
+   | KUF.Seat_contention_rest _ | KUF.Not_a_rest ->
+     Alcotest.fail "expected zero-duration Quota_rest for expired K3 wait");
+  with_temp_dir "k3-expired-chat-rest" @@ fun base_path ->
+  with_default_runtime @@ fun () ->
+  let config = Workspace.default_config base_path in
+  let meta = make_meta "k3-expired-chat-rest" in
+  Fun.protect
+    ~finally:(fun () -> R.For_testing.clear ())
+    (fun () ->
+       ignore (R.For_testing.register ~base_path meta.name meta);
+       let expired_err =
+         KTD.core_error_of_masc_internal_error
+           (KTD.Provider_paths_waiting
+              { runtime_id = "provider:a"; release_at = 1.0 })
+       in
+       KUF.record_chat_turn_failure
+         ~config
+         ~meta
+         ~deferred_runtime_lane:None
+         expired_err;
+       Alcotest.(check int)
+         "expired K3 stated wait records zero chat turn failures"
+         0
+         (R.get_turn_failures ~base_path meta.name))
+
 (* Exercise the failure producer, the production heartbeat cause refresh and
    public blocker surface, including a later failure and successful reset.
    The live loop's event dispatch and late-event filtering are not run here. *)
@@ -809,6 +859,9 @@ let () =
         Alcotest.test_case
           "a failed chat turn counts one turn failure" `Quick
           test_failed_chat_turn_counts_one_turn_failure;
+        Alcotest.test_case
+          "expired K3 stated wait stays a zero-duration rest" `Quick
+          test_expired_k3_stated_wait_stays_zero_duration_rest;
         Alcotest.test_case
           "an unreadable Gate session keeps the run's error" `Quick
           test_gate_ending_keeps_the_run_error_when_the_session_is_unreadable;

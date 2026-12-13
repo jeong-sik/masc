@@ -30,10 +30,19 @@ let parse path content =
 type file_stamp =
   (Unix.file_kind * int * int * int * float * float) option
 
-let confirm_snapshot_absence path =
+type absence_check =
+  | Absent
+  | Appeared_regular
+
+let confirm_snapshot_absence path : (absence_check, string) result =
   match Unix.lstat path with
-  | _ -> Error (path ^ ": current snapshot entry has no readable target")
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok ()
+  | { Unix.st_kind = Unix.S_REG; _ } -> Ok Appeared_regular
+  | { Unix.st_kind =
+        (Unix.S_LNK | Unix.S_DIR | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK)
+    ; _
+    } ->
+    Error (path ^ ": current snapshot entry has no readable target")
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok Absent
   | exception (Unix.Unix_error _ as exn) -> Error (Printexc.to_string exn)
 ;;
 
@@ -46,41 +55,64 @@ let load_snapshot_bytes path =
          (Fs_compat.regular_file_read_error_to_string failure))
 ;;
 
+let max_locked_absence_retries = 4
+
 let read_snapshot_bytes_locked path =
   File_lock_eio.with_lock path (fun () ->
-    let* bytes = load_snapshot_bytes path in
-    match bytes with
-    | Some _ as bytes -> Ok bytes
-    | None ->
-      let+ () = confirm_snapshot_absence path in
-      None)
+    let rec read attempt =
+      let* bytes = load_snapshot_bytes path in
+      match bytes with
+      | Some _ as bytes -> Ok bytes
+      | None ->
+        let* check = confirm_snapshot_absence path in
+        (match check with
+         | Absent -> Ok None
+         | Appeared_regular when attempt < max_locked_absence_retries ->
+           read (attempt + 1)
+         | Appeared_regular ->
+           Error (path ^ ": current snapshot changed while confirming absence"))
+    in
+    read 0)
 ;;
 
-let stat_identity_result path : (file_stamp, string) result =
+type stat_observation =
+  | Stable_stamp of file_stamp
+  | Concurrent_appearance
+
+let stat_identity_result path : (stat_observation, string) result =
   match Unix.stat path with
   | st ->
     Ok
-      (Some
-         ( st.Unix.st_kind
-         , st.Unix.st_dev
-         , st.Unix.st_ino
-         , st.Unix.st_size
-         , st.Unix.st_mtime
-         , st.Unix.st_ctime ))
+      (Stable_stamp
+         (Some
+            ( st.Unix.st_kind
+            , st.Unix.st_dev
+            , st.Unix.st_ino
+            , st.Unix.st_size
+            , st.Unix.st_mtime
+            , st.Unix.st_ctime )))
   | exception Unix.Unix_error (Unix.ENOENT, _, _) ->
-    let+ () = confirm_snapshot_absence path in
-    None
+    let+ check = confirm_snapshot_absence path in
+    (match check with
+     | Absent -> Stable_stamp None
+     | Appeared_regular -> Concurrent_appearance)
   | exception Unix.Unix_error (code, fn, arg) ->
     Error (Printf.sprintf "%s(%s): %s" fn arg (Unix.error_message code))
 ;;
 
 let sample_bytes path =
   let* before = stat_identity_result path in
-  let* bytes = load_snapshot_bytes path in
-  let+ after = stat_identity_result path in
-  if before = after && Option.is_some bytes = Option.is_some after
-  then `Stable bytes
-  else `Changed
+  match before with
+  | Concurrent_appearance -> Ok `Changed
+  | Stable_stamp before ->
+    let* bytes = load_snapshot_bytes path in
+    let+ after = stat_identity_result path in
+    (match after with
+     | Concurrent_appearance -> `Changed
+     | Stable_stamp after ->
+       if before = after && Option.is_some bytes = Option.is_some after
+       then `Stable bytes
+       else `Changed)
 ;;
 
 let yield_for_concurrent_writer () =

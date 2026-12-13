@@ -4940,7 +4940,13 @@ let test_source_invalidation_committed_turn_retirement () =
    with
    | Error detail ->
      Alcotest.(check bool) "caught error is non-empty" true (String.trim detail <> "")
-   | Ok _ -> Alcotest.fail "non-directory keepers_dir must fail with Error")
+   | Ok _ -> Alcotest.fail "non-directory keepers_dir must fail with Error");
+  (* 7. Revalidation rejects out-of-range RFC 3339 timestamps before touching the store. *)
+  (match Source.revalidate ~config ~meta ~keepers_dir ~now:1e18 () with
+   | Error detail ->
+     Alcotest.(check bool) "out-of-range revalidate error is non-empty" true
+       (String.trim detail <> "")
+   | Ok _ -> Alcotest.fail "out-of-range revalidate timestamp must fail with Error")
 ;;
 
 let () =

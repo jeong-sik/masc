@@ -137,9 +137,9 @@ let valid_sha256 value = Option.is_some (Keeper_memory_file.digest_of_wire value
 
 let finite_nonnegative value = Float.is_finite value && value >= 0.0
 
-(* Both the rendered budget line and the tool receipt need a UTC date.
-   A finite Unix timestamp can still overflow gmtime. *)
-let valid_first_seen value =
+(* Rendered lines, tool receipts, and TUI invalidation timestamps all format
+   UTC dates. A finite Unix timestamp can still overflow gmtime. *)
+let valid_timestamp value =
   finite_nonnegative value && Result.is_ok (Time_codec.rfc3339_of_unix_checked value)
 ;;
 
@@ -213,11 +213,11 @@ let fact_of_json = function
        , List.assoc_opt "source" fields
      with
      | Some (`String claim), Some (`Float first_seen), Some source
-       when non_empty claim && valid_first_seen first_seen ->
+       when non_empty claim && valid_timestamp first_seen ->
        let+ source = source_of_json source in
        { claim; first_seen; source }
      | Some (`String claim), Some (`Int first_seen), Some source
-       when non_empty claim && valid_first_seen (float_of_int first_seen) ->
+       when non_empty claim && valid_timestamp (float_of_int first_seen) ->
        let+ source = source_of_json source in
        { claim; first_seen = float_of_int first_seen; source }
      | _ -> Error "fact needs a non-blank claim and a non-negative first_seen in the RFC 3339 range")
@@ -253,17 +253,17 @@ let invalidation_of_json = function
        , List.assoc_opt "reason" fields
      with
      | Some (`String source_path), Some (`Float invalidated_at), Some (`String reason)
-       when valid_source_path source_path && finite_nonnegative invalidated_at ->
+       when valid_source_path source_path && valid_timestamp invalidated_at ->
        let+ reason = reason_of_string reason in
        { source_path; invalidated_at; reason }
      | Some (`String source_path), Some (`Int invalidated_at), Some (`String reason)
-       when valid_source_path source_path && invalidated_at >= 0 ->
+       when valid_source_path source_path && valid_timestamp (float_of_int invalidated_at) ->
        let+ reason = reason_of_string reason in
        { source_path; invalidated_at = float_of_int invalidated_at; reason }
      | _ ->
        Error
          "invalidation needs a one-line source_path, a non-negative invalidated_at \
-          and a string reason")
+          in the RFC 3339 range and a string reason")
   | _ -> Error "invalidation is not a JSON object"
 ;;
 
@@ -341,8 +341,8 @@ let of_json = function
        in
        if revision < 1
        then Error "revision is below 1"
-       else if not (finite_nonnegative updated_at)
-       then Error "updated_at is negative or not finite"
+       else if not (valid_timestamp updated_at)
+       then Error "updated_at must be non-negative and in the RFC 3339 range"
        else if not (non_empty trace_id)
        then Error "trace_id is blank"
        else if not (paths_are_unique_and_disjoint facts invalidations)
@@ -363,17 +363,46 @@ let parse path content =
     Error (Printf.sprintf "%s: invalid JSON: %s" path message)
 ;;
 
+let max_absence_retries = 4
+
 let read_for_keepers_dir ~keepers_dir ~keeper_id =
   let path = path_for_keepers_dir ~keepers_dir ~keeper_id in
-  match Fs_compat.load_regular_file_opt path with
-  | Ok None -> Ok None
-  | Ok (Some content) ->
-    let+ snapshot = parse path content in
-    Some snapshot
-  | Error failure ->
-    Error
-      (Printf.sprintf "source-bound memory read failed path=%s: %s" path
-         (Fs_compat.regular_file_read_error_to_string failure))
+  let rec read attempt =
+    match Fs_compat.load_regular_file_opt path with
+    | Ok None ->
+      (match Fs_compat.exact_path_kind ~follow:false path with
+       | Fs_compat.Exact_missing -> Ok None
+       | Fs_compat.Exact_kind Unix.S_REG when attempt < max_absence_retries ->
+         read (attempt + 1)
+       | Fs_compat.Exact_kind Unix.S_REG ->
+         Error
+           (Printf.sprintf
+              "source-bound memory read failed path=%s: snapshot changed during absence check"
+              path)
+       | Fs_compat.Exact_kind
+           (Unix.S_LNK | Unix.S_DIR | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK) ->
+         Error
+           (Printf.sprintf
+              "source-bound memory read failed path=%s: current snapshot entry has no readable target"
+              path)
+       | Fs_compat.Exact_unknown ->
+         Error
+           (Printf.sprintf
+              "source-bound memory read failed path=%s: unable to verify absence"
+              path)
+       | exception (Unix.Unix_error _ | Sys_error _ | Eio.Io _ as exn) ->
+         Error
+           (Printf.sprintf "source-bound memory read failed path=%s: %s" path
+              (Printexc.to_string exn)))
+    | Ok (Some content) ->
+      let+ snapshot = parse path content in
+      Some snapshot
+    | Error failure ->
+      Error
+        (Printf.sprintf "source-bound memory read failed path=%s: %s" path
+           (Fs_compat.regular_file_read_error_to_string failure))
+  in
+  read 0
 ;;
 
 let read_budget_lines ~keepers_dir ~keeper_id =
@@ -626,7 +655,7 @@ let upsert_file_fact
   then Error (Source_read_failed (Source_path_rejected "source_path must be non-empty"))
   else if not (non_empty claim)
   then Error (Store_write_failed "source-bound memory claim must be non-empty")
-  else if not (valid_first_seen now)
+  else if not (valid_timestamp now)
   then
     Error
       (Store_write_failed
@@ -782,8 +811,10 @@ let revalidate ?(scope = All_sources) ?clock ~config ~meta ~keepers_dir ~now () 
   let selected fact = match identities with
     | None -> true
     | Some identities -> Source_identity_set.mem fact.source identities in
-  if not (finite_nonnegative now)
-  then Error "source-bound memory timestamp must be finite and non-negative"
+  if not (valid_timestamp now)
+  then
+    Error
+      "source-bound memory timestamp must be non-negative and in the RFC 3339 range"
   else
     let+ snapshot, (unverified_paths, invalidated_sources) =
       with_commit_notification

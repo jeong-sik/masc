@@ -205,11 +205,133 @@ let in_memory_read_eio test () =
     with_memory_read_fs (Some (Eio.Stdenv.fs env)) test ())
 ;;
 
+let test_snapshot_reads_reject_dangling_symlinks () =
+  with_temp_keepers @@ fun keepers_dir ->
+  let paths =
+    [ Current.path_for_keepers_dir ~keepers_dir ~keeper_id:"keeper"
+    ; Masc.Keeper_memory_source_current.path_for_keepers_dir ~keepers_dir ~keeper_id:"keeper"
+    ]
+  in
+  List.iter (fun path -> Unix.symlink (path ^ ".missing-target") path) paths;
+  check_snapshot_read_errors ~keepers_dir
+;;
+
+let test_source_snapshot_rejects_out_of_range_timestamps () =
+  with_temp_keepers @@ fun keepers_dir ->
+  let module Source = Masc.Keeper_memory_source_current in
+  let path = Source.path_for_keepers_dir ~keepers_dir ~keeper_id:"keeper" in
+  let write_raw raw =
+    Out_channel.with_open_bin path (fun channel -> output_string channel raw)
+  in
+  let valid : Source.t =
+    { revision = 1
+    ; updated_at = 200.0
+    ; trace_id = "trace"
+    ; facts = []
+    ; invalidations =
+        [ { source_path = "docs/spec.md"
+          ; invalidated_at = 200.0
+          ; reason = Source.Source_changed
+          }
+        ]
+    }
+  in
+  write_raw (Yojson.Safe.to_string (Source.to_json valid));
+  (match Source.read_for_keepers_dir ~keepers_dir ~keeper_id:"keeper" with
+   | Ok (Some snap) -> check int "valid snapshot loads" 1 snap.revision
+   | Ok None -> fail "expected valid source snapshot"
+   | Error detail -> fail detail);
+  let bad_updated_at =
+    Yojson.Safe.to_string (Source.to_json { valid with updated_at = 1e18 })
+  in
+  let bad_invalidated_float =
+    Yojson.Safe.to_string
+      (Source.to_json
+         { valid with
+           invalidations =
+             [ { source_path = "docs/spec.md"
+               ; invalidated_at = 1e18
+               ; reason = Source.Source_changed
+               }
+             ]
+         })
+  in
+  let bad_invalidated_int =
+    Printf.sprintf
+      {|{"revision":1,"updated_at":200.0,"trace_id":"trace","facts":[],"invalidations":[{"source_path":"docs/spec.md","invalidated_at":%d,"reason":"source_changed"}]}|}
+      Int.max_int
+  in
+  List.iter
+    (fun (label, raw) ->
+      write_raw raw;
+      check bool (label ^ " rejected") true
+        (Result.is_error (Source.read_for_keepers_dir ~keepers_dir ~keeper_id:"keeper")))
+    [ "updated_at=1e18", bad_updated_at
+    ; "invalidated_at=1e18", bad_invalidated_float
+    ; "invalidated_at=Int.max_int", bad_invalidated_int
+    ]
+;;
+
+let test_ordinary_read_survives_concurrent_first_snapshot_creation () =
+  with_temp_keepers @@ fun keepers_dir ->
+  let rounds = 60 in
+  let current_round = Atomic.make (-1) in
+  let stop = Atomic.make false in
+  let writer_done = Atomic.make false in
+  let writer =
+    Domain.spawn (fun () ->
+      Fun.protect
+        ~finally:(fun () -> Atomic.set writer_done true)
+        (fun () ->
+          for i = 0 to rounds - 1 do
+            while Atomic.get current_round < i && not (Atomic.get stop) do
+              Domain.cpu_relax ()
+            done;
+            if not (Atomic.get stop) then (
+              let keeper_id = Printf.sprintf "concurrent-%d" i in
+              ignore (write_snapshot ~keepers_dir ~keeper_id ~revision:1 ~facts:[ fact () ] ()))
+          done))
+  in
+  let failure = ref None in
+  Fun.protect
+    ~finally:(fun () ->
+      Atomic.set stop true;
+      Domain.join writer)
+    (fun () ->
+      for i = 0 to rounds - 1 do
+        if Option.is_none !failure then (
+          let keeper_id = Printf.sprintf "concurrent-%d" i in
+          Atomic.set current_round i;
+          let rec poll () =
+            match Current.read_for_keepers_dir ~keepers_dir ~keeper_id with
+            | Ok None when Atomic.get writer_done ->
+              (match Current.read_for_keepers_dir ~keepers_dir ~keeper_id with
+               | Ok (Some snap) when snap.revision = 1 -> ()
+               | Ok (Some snap) ->
+                 failure := Some (Printf.sprintf "unexpected revision %d" snap.revision)
+               | Ok None -> failure := Some "writer exited before creating snapshot"
+               | Error detail -> failure := Some detail)
+            | Ok None ->
+              Domain.cpu_relax ();
+              poll ()
+            | Ok (Some snap) ->
+              if snap.revision <> 1 then
+                failure := Some (Printf.sprintf "unexpected revision %d" snap.revision)
+            | Error detail -> failure := Some detail
+          in
+          poll ())
+      done);
+  match !failure with
+  | None -> ()
+  | Some detail -> failf "concurrent first-snapshot read failed: %s" detail
+;;
+
 let snapshot_read_cases =
   [ "fresh directories are absent", test_snapshot_reads_preserve_missing_directories
   ; "missing files are absent", test_snapshot_reads_preserve_missing_files
   ; "directory aliases remain readable", test_snapshot_reads_follow_the_writer_directory_alias
   ; "file aliases remain readable", test_snapshot_reads_preserve_file_aliases
+  ; "dangling symlinks are errors", test_snapshot_reads_reject_dangling_symlinks
   ; "non-directory parents are errors", test_snapshot_reads_reject_non_directory_parents
   ; "parent permission failure is an error", test_snapshot_reads_preserve_parent_permission_failure
   ; "leaf permission failure remains an error", test_snapshot_reads_preserve_leaf_permission_failure
@@ -810,6 +932,14 @@ let () =
             "explicit keepers dirs stay isolated"
             `Quick
             test_explicit_keepers_dirs_do_not_cross_contaminate
+        ; test_case
+            "source snapshot rejects out-of-range RFC 3339 timestamps"
+            `Quick
+            test_source_snapshot_rejects_out_of_range_timestamps
+        ; test_case
+            "ordinary read survives concurrent first-snapshot creation"
+            `Quick
+            test_ordinary_read_survives_concurrent_first_snapshot_creation
         ; test_case
             "purge plan removes memory sidecars"
             `Quick

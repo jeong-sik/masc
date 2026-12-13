@@ -149,8 +149,10 @@ val list_keeper_ids_for_keepers_dir : keepers_dir:string -> string list
     so a deploy that changes the shape has to be told before it switches
     over, and nothing else reads the whole store. *)
 
-(** A fact's [first_seen] must be non-negative and renderable as RFC 3339
-    UTC seconds. An invalid fact makes the source measurement unavailable. *)
+(** Snapshot timestamps ([updated_at], fact [first_seen], and invalidation
+    [invalidated_at]) must be non-negative and renderable as RFC 3339 UTC
+    seconds. A dangling symlink or invalid snapshot is returned as [Error],
+    not [Ok None]. *)
 val read_for_keepers_dir :
   keepers_dir:string -> keeper_id:string -> (t option, string) result
 
@@ -200,7 +202,8 @@ val upsert_file_fact :
     turn delivered it.
     Revalidation takes only the source-store lock: its invalidation rendering
     is strictly shorter than the fact it replaces, so it cannot overcommit the
-    aggregate byte reservation. Unselected identities are preserved and
+    aggregate byte reservation. [now] must be non-negative and renderable as
+    RFC 3339 UTC seconds. Unselected identities are preserved and
     reported in [unverified_paths], never read or invalidated by this pass. *)
 val revalidate :
   ?scope:revalidation_scope

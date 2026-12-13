@@ -109,7 +109,9 @@ val try_with_mutex : string -> (unit -> 'a) -> 'a option
     parent's [<basename>.lock] sidecar (leaf symlinks are not dereferenced and
     lock their own [<leaf>.lock] sidecar). The flock uses non-blocking F_TLOCK
     retries — max 200 attempts, ~2s total with default sleeps. A symbolic
-    link at the sidecar path is rejected with [ELOOP]. If the opened inode
+    link to a regular file at the sidecar path is rejected with [ELOOP].
+    The sidecar opens in nonblocking mode to avoid waiting for a FIFO
+    reader before the lock attempt. If the opened inode
     repeatedly stops matching the sidecar, {!Flock_timeout} identifies
     the retry exhaustion with caller [File_lock_eio.stale_inode]. *)
 val with_lock :
@@ -131,7 +133,8 @@ val with_lock_canonical :
     busy-spinning, and unbounded (unlike {!with_lock}'s bounded 200-attempt
     cap); cancellation is masked only after the OS lock is held, through body
     execution and release. The parent directory must exist. I/O failures are
-    typed and body exceptions survive cleanup errors. *)
+    typed and body exceptions survive cleanup errors. A FIFO with no reader
+    fails in [Open_lock_file] without waiting for another process. *)
 type 'a durable_lock_observation =
   | Lock_not_acquired of durable_lock_error
   | Body_completed of

@@ -159,3 +159,56 @@ let set (config : Workspace.config) ~actor ~keeper_name ~provider_id ~enabled =
       ();
     Ok ()
 ;;
+
+let delete_rows_for_keeper (config : Workspace.config) ~actor ~keeper_name =
+  let base_path = config.base_path in
+  let file = path ~base_path in
+  let committed =
+    Workspace_utils_ops.with_file_lock_r config file (fun () ->
+      match disabled_rows ~base_path with
+      | Error _ as error -> error
+      | Ok rows ->
+        let removed, kept =
+          List.partition
+            (fun row -> String.equal row.keeper_name keeper_name)
+            rows
+        in
+        if removed = []
+        then Ok None
+        else (
+          let changed_at = Masc_domain.now_iso () in
+          Fs_compat.mkdir_p (Filename.dirname file);
+          match
+            Fs_compat.save_file_atomic
+              file
+              (Yojson.Safe.pretty_to_string (`List (List.map row_json kept)))
+          with
+          | Error detail ->
+            Error (Printf.sprintf "identity switch store write failed: %s" detail)
+          | Ok () -> Ok (Some (removed, changed_at))))
+    |> Result.map_error (fun error ->
+         Printf.sprintf
+           "identity switch store lock failed: %s"
+           (Masc_domain.masc_error_to_string error))
+    |> Result.join
+  in
+  match committed with
+  | Error _ as error -> error
+  | Ok None -> Ok []
+  | Ok (Some (removed, changed_at)) ->
+    Audit_log.log_action
+      config
+      ~agent_id:actor
+      ~action:(Audit_log.Custom "keeper_identity_switch_purged")
+      ~details:
+        (`Assoc
+           [ "keeper_name", `String keeper_name
+           ; "provider_ids", `List (List.map (fun row -> `String row.provider_id) removed)
+           ; "removed_count", `Int (List.length removed)
+           ; "changed_at", `String changed_at
+           ; "actor", `String actor
+           ])
+      ~outcome:Audit_log.Success
+      ();
+    Ok removed
+;;

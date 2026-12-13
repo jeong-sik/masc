@@ -54,3 +54,15 @@ val set :
     state it already has writes nothing. [enabled:true] removes the row
     rather than storing a synonym for "on", so the file is also the list of
     switches actually thrown. *)
+
+val delete_rows_for_keeper :
+  Workspace.config ->
+  actor:string ->
+  keeper_name:string ->
+  (off_row list, string) result
+(** Remove every switch row belonging to [keeper_name], atomically, leaving
+    other Keepers' rows untouched and returning the removed rows in their
+    prior order. When the store is absent or contains no row for [keeper_name],
+    nothing is written and [Ok []] is returned. An unreadable store returns
+    [Error] without modifying the file. Logs an audit record when at least one
+    row is removed. *)

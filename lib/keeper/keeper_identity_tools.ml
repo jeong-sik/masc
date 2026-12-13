@@ -65,13 +65,22 @@ let keeper_file ~base_path ~keeper_name ~provider_id ~under =
 ;;
 
 let catalogs_dirname = "catalogs"
+let clients_dirname = "clients"
+
+let catalogs_dir ~base_path ~keeper_name =
+  keeper_dir ~base_path ~keeper_name ~under:catalogs_dirname
+;;
+
+let clients_dir ~base_path ~keeper_name =
+  keeper_dir ~base_path ~keeper_name ~under:clients_dirname
+;;
 
 let catalog_path ~base_path ~keeper_name ~provider_id =
   keeper_file ~base_path ~keeper_name ~provider_id ~under:catalogs_dirname
 ;;
 
 let client_binding_path ~base_path ~keeper_name ~provider_id =
-  keeper_file ~base_path ~keeper_name ~provider_id ~under:"clients"
+  keeper_file ~base_path ~keeper_name ~provider_id ~under:clients_dirname
 ;;
 
 (* One directory read per Keeper. A fleet screen asks this of every Keeper it

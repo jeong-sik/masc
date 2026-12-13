@@ -64,6 +64,18 @@ type dashboard_purge_artifact =
   | Keeper_tool_approval_artifact
       (** The Keeper's tool approval override: its row in the gate file and
           its entry in the process registry that turns read. *)
+  | Keeper_approval_rules_artifact
+      (** Every exact Always Allowed rule in [gate/always-allowed.json]
+          belonging to this Keeper. Other Keepers' rules and application
+          receipts stay intact. *)
+  | Keeper_identity_and_secrets_artifact
+      (** Attached external-service tool catalogs, OAuth client bindings,
+          per-Keeper switch rows in [identity/disabled.json], process-local
+          OAuth pending scopes, and the workspace-scoped [secrets/<keeper>/]
+          directory removed as one coupled step so a same-name successor
+          inherits neither credentials, tools, nor prior off-switches. The
+          shared [secrets/base] scope and an external [MASC_SECRET_DIR] are
+          preserved. *)
   | Agent_artifact_bundle of string list
 
 type completion_receipt =

@@ -964,6 +964,95 @@ let test_disconnect_retires_callback_and_slow_start_authority () =
       (Keeper_oauth_pending.remember table earlier_start ~now:2. ~ttl_sec:600. held
        = Error Newer_start_admitted)) [false; true]
 
+let test_retire_keeper_retires_all_scopes_entries_and_slow_starts () =
+  let provider = load_or_fail atlassian_toml in
+  let provider_id = provider.Keeper_oauth_provider.id in
+  List.iter
+    (fun admitted ->
+      let heard = ref [] in
+      Keeper_oauth_pending.install_change_observer (fun ~base_path ~keeper ->
+        heard := (base_path, keeper) :: !heard);
+      Fun.protect
+        ~finally:(fun () ->
+          Keeper_oauth_pending.install_change_observer (fun ~base_path:_ ~keeper:_ -> ()))
+        (fun () ->
+          let table =
+            Keeper_oauth_pending.create ~base_path:"isolated-retire-keeper-test" ()
+          in
+          let held = in_flight_for ~keeper:"oauth-fixture" provider in
+          let attempt_id = remember_held table ~now:0. ~ttl_sec:600. held in
+          let state = held.pending.Keeper_oauth_flow.state in
+          let earlier_start = admit_scope table provider in
+          if admitted then ignore (Keeper_oauth_pending.take table ~now:1. ~state);
+          let second_attachment =
+            Keeper_oauth_pending.capture_attachment table
+              ~keeper:"oauth-fixture" ~provider_id:"other-provider"
+          in
+          let other_held = in_flight_for ~keeper:"other-fixture" provider in
+          let other_attempt_id = remember_held table ~now:0. ~ttl_sec:600. other_held in
+          let other_attachment =
+            Keeper_oauth_pending.capture_attachment table
+              ~keeper:"other-fixture" ~provider_id
+          in
+          heard := [];
+          check (Alcotest.result Alcotest.unit str) "retire_keeper succeeds"
+            (Ok ())
+            (Keeper_oauth_pending.retire_keeper table ~keeper:"oauth-fixture"
+               ~local_delete:(fun () -> Ok ()));
+          check (Alcotest.list (Alcotest.pair str str))
+            "retire_keeper reports once for the retired Keeper"
+            [ "isolated-retire-keeper-test", "oauth-fixture" ]
+            !heard;
+          check Alcotest.bool "retire_keeper supersedes awaiting and admitted callbacks" true
+            (Keeper_oauth_pending.status table ~now:2. ~attempt_id
+               ~keeper:"oauth-fixture" ~provider_id
+             = Some Keeper_oauth_pending.Superseded);
+          check Alcotest.bool "verifier cannot be redeemed after retire_keeper" true
+            (Keeper_oauth_pending.take table ~now:2. ~state = None);
+          check Alcotest.bool "late callback cannot write credentials after retire_keeper" true
+            (Keeper_oauth_pending.publish_credentials table ~state
+               ~write:(fun _ -> Alcotest.fail "retired callback wrote credentials")
+             = Keeper_oauth_pending.Publication_superseded);
+          check Alcotest.bool "late finish is not admitted after retire_keeper" true
+            (Keeper_oauth_pending.finish table ~state
+               (Ok (Keeper_oauth_pending.Tools_discovered 1))
+             = Keeper_oauth_pending.Not_admitted);
+          check Alcotest.bool "slow start admitted before purge cannot remember consent" true
+            (Keeper_oauth_pending.remember table earlier_start ~now:2. ~ttl_sec:600. held
+             = Error Keeper_oauth_pending.Newer_start_admitted);
+          check Alcotest.bool "other provider scope of the retired Keeper is also retired" false
+            (Keeper_oauth_pending.attachment_current second_attachment);
+          check Alcotest.bool "another Keeper's awaiting login stays intact" true
+            (Keeper_oauth_pending.status table ~now:2. ~attempt_id:other_attempt_id
+               ~keeper:"other-fixture" ~provider_id
+             = Some (Keeper_oauth_pending.Awaiting_consent 600.));
+          check Alcotest.bool "another Keeper's attachment stays current" true
+            (Keeper_oauth_pending.attachment_current other_attachment);
+          heard := [];
+          check (Alcotest.result Alcotest.unit str)
+            "retire_keeper for a Keeper with no scopes or entries is a quiet no-op"
+            (Ok ())
+            (Keeper_oauth_pending.retire_keeper table ~keeper:"never-attached"
+               ~local_delete:(fun () -> Ok ()));
+          check (Alcotest.list (Alcotest.pair str str))
+            "no-op retire_keeper fires no change observer notification"
+            []
+            !heard;
+          let before_failed_delete =
+            Keeper_oauth_pending.capture_attachment table
+              ~keeper:"oauth-fixture" ~provider_id
+          in
+          check (Alcotest.result Alcotest.unit str)
+            "retire_keeper surfaces local_delete error"
+            (Error "delete refused")
+            (Keeper_oauth_pending.retire_keeper table ~keeper:"oauth-fixture"
+               ~local_delete:(fun () -> Error "delete refused"));
+          check Alcotest.bool
+            "failed local_delete still retires pre-purge attachment"
+            false
+            (Keeper_oauth_pending.attachment_current before_failed_delete)))
+    [ false; true ]
+
 let test_failed_new_catalog_request_still_retires_older_result () =
   let table = Keeper_oauth_pending.create ~base_path:"isolated-catalog-test" () in
   let attachment = Keeper_oauth_pending.capture_attachment table
@@ -2378,6 +2467,8 @@ let () =
             test_publication_exception_preserves_progress_and_unlocks;
           Alcotest.test_case "disconnect retires callback and slow-start authority" `Quick
             test_disconnect_retires_callback_and_slow_start_authority;
+          Alcotest.test_case "retire_keeper retires all scopes, entries, and slow starts" `Quick
+            test_retire_keeper_retires_all_scopes_entries_and_slow_starts;
           Alcotest.test_case "failed new catalog request retires the older result" `Quick
             test_failed_new_catalog_request_still_retires_older_result;
           Alcotest.test_case "failed renewal and detach invalidate borrowed results" `Quick

@@ -3,7 +3,7 @@ rfc: "deleting-a-keeper-removes-what-was-made-for-it"
 title: "Keeper 를 지우면 그 Keeper 를 위해 만든 것이 같이 지워진다"
 status: Draft
 created: 2026-12-09
-updated: 2026-12-09
+updated: 2026-12-13
 author: claude
 related: ["a-keeper-keeps-its-sandbox-and-names-another-endpoint-per-call", "storage-cleanup-steps-come-from-one-list-and-leave-a-result", "librarian-call-only-proposes-and-one-writer-per-keeper-commits-in-one-line"]
 ---
@@ -123,10 +123,13 @@ related: ["a-keeper-keeps-its-sandbox-and-names-another-endpoint-per-call", "sto
 |---|---|---|---|
 | `keeper_ask/<keeper>.jsonl` | 질문 상태 조회, 답이 왔을 때 Keeper 를 깨우는 길, 대시보드 | 그렇다. 옛 질문이 자기 것으로 보이고, 옛 질문에 답이 오면 깨어난다 | 지운다 |
 | `keepers/tool_usage/<keeper>.json` | Keeper 를 띄울 때 도구 사용 횟수를 되살린다. 이름만 견준다 | 그렇다 | 지운다 |
-| `identity/catalogs/<keeper>/`, `identity/clients/<keeper>/` | 턴마다 외부 도구를 내놓을 때 catalog 를 읽는다 | 그렇다. 옛 Keeper 가 붙인 도구가 다시 나온다 | 지운다 |
+| `identity/catalogs/<keeper>/`, `identity/clients/<keeper>/` | 턴마다 외부 도구를 내놓을 때 catalog 를 읽고, 토큰 갱신 때 client 기록을 읽는다 | 그렇다. 옛 Keeper 가 붙인 도구와 client 기록이 다시 나온다 | `secrets/<keeper>/` 와 한 묶음으로 지우고 프로세스 안의 진행 중 OAuth 스코프(`Keeper_oauth_pending`)도 함께 닫는다. 한쪽만 지우면 새 Keeper 에게 도구는 보이는데 호출이 실패한다. 삭제 길에는 clock 과 네트워크 호출이 없어 provider 쪽 RFC 7009 토큰 폐기(`Server_keeper_oauth.disconnect`)는 하지 않는다 |
+| 외부 서비스 스위치(`identity/disabled.json` 안의 그 Keeper 행) | 턴마다 외부 도구 제공 여부(`Keeper_identity_tools.for_turn`)와 대시보드 연결 화면(`keeperIdentityConnections`)이 읽는다 | 그렇다. 새 Keeper 가 같은 이름으로 서비스를 다시 붙여도 옛 off 스위치가 남아 도구가 숨겨진다 | `secrets/<keeper>/`, `identity/{catalogs,clients}/<keeper>/` 가 지워진 뒤 `Keeper_identity_switch.delete_rows_for_keeper` 로 그 Keeper 행만 원자적으로 지운다. 파일을 읽지 못하면 삭제를 멈춘다 |
+| `identity/disconnects/<keeper>/` | 읽는 코드가 없다. 운영자 연결 해제 영수증이다 | 아니다 | 남긴다(§3.1 삭제·해제 기록 기준) |
 | `config/keepers/<keeper>.compaction.db` 와 곁 파일 | 턴을 시작할 때 압축 기준점을 이름으로 읽는다 | 기준점이 붙는 조건일 때 그렇다(§7) | 지운다 |
 | `config/keepers/<keeper>.memory-archive.jsonl` | Memory 도구, Memory log 압축, 대시보드 Memory 화면. Keeper id 로 읽는다 | 그렇다 | 지운다. Memory log 와 같이 |
 | 도구 승인 방식(`gate/tool-approval-modes.json` 의 행과 프로세스 안의 표) | 턴마다 프로세스 안의 표에서 이름으로 읽는다 | 그렇다. 옛 Keeper 가 승인 없이 돌도록 정해져 있었으면 새 Keeper 도 그렇게 돈다 | `set` 으로 기본값(`Auto`)으로 돌린다. 행과 표가 같이 지워진다. 파일의 행만 지우면 서버를 다시 띄울 때까지 표에 남는다 |
+| 「항상 허용」 규칙(`gate/always-allowed.json` 안의 그 Keeper 규칙) | Gate(`find_matching_rule`)와 대시보드 Gate 화면. Keeper 이름·도구 이름·요청 지문으로 맞춘다 | 그렇다. 만료 시각이 없는 규칙은 계속 남아 새 Keeper 가 승인 없이 통과한다 | 그 Keeper 이름의 규칙만 한 번의 원자적 쓰기로 지우고 Gate 스냅샷 변경을 알린다. 적용 영수증(`applications`)은 유지해 지연 전달이 규칙을 되살리지 못하게 한다. 파일을 읽지 못하면 삭제를 멈춘다 |
 | `external_attention/<이름>.jsonl` | 턴 기록의 끝, Librarian, recall, heartbeat | 그렇다 | 지운다 |
 | `config/keepers/<keeper>.memory-digest.json` | recall, 대시보드 Memory 화면 | 프롬프트는 아니다. 다시 만들어 덮어쓴다. 대시보드는 첫 recall 전까지 옛 값을 보인다 | 지운다 |
 | `config/keepers/<keeper>.memory_fts.db` 와 `-shm`, `-wal` | Memory 검색 | 아니다. 내용이 다르면 다시 만든다. 그 전까지 옛 claim 글이 디스크에 있다 | 지운다 |
@@ -136,7 +139,7 @@ related: ["a-keeper-keeps-its-sandbox-and-names-another-endpoint-per-call", "sto
 | `attachments/ephemeral/<keeper>/` | 첨부 저장소. 이 폴더의 pin 이 임시 첨부를 읽을 자격이다. pin 은 blob 을 살려 두기도 한다 | 그렇다. 옛 pin 을 쥔다 | 첨부 저장소의 길로 pin 을 푼다. 폴더만 지우면 pin 없는 blob 이 남는다 |
 | base path 밖의 공식 클라이언트 폴더 넷(§1.1) | Codex, ACP, Muse 클라이언트가 작업 폴더와 홈으로 쓴다. 이름 해시가 같으면 같은 폴더다 | 그렇다. 옛 작업 폴더의 파일과 옛 홈의 세션을 읽는다 | 지운다. 경로에 base path 해시가 있어 이 설치의 것만 지워진다 |
 | 이름을 해시로 쓰는 저장소 넷(§1.2) | 확인하지 못했다(§7) | 확인하지 못했다 | L1 에서 읽는 쪽을 확인한 뒤 이 표의 기준으로 정한다 |
-| `secrets/<keeper>/` | Keeper 의 secret | 그렇다 | Keeper 자기 범위만 지운다. 이름이 공용 범위 `base` 와 같으면 지우지 않는다 |
+| `secrets/<keeper>/` | Keeper 의 secret(외부 서비스 refresh token·access token env 포함) | 그렇다 | `identity/catalogs/<keeper>/`, `identity/clients/<keeper>/` 와 한 묶음으로 Keeper 자기 범위만 지운다. 이름이 공용 범위 `base` 와 같으면 지우지 않는다 |
 | `$MASC_SECRET_DIR/<keeper>/` | Keeper 의 secret. 같은 변수로 뜬 다른 설치의 같은 이름 Keeper 도 읽는다 | 그렇다 | 지우지 않는다. 지우면 다른 설치의 Keeper 것이 같이 지워진다. 확인 창과 runbook 이 이 폴더가 남는다고 적는다 |
 | `ssh/redaction/<keeper>.token` | 그 이름의 Keeper 출력에서 토큰을 가린다 | 가릴 값으로만 쓰인다 | 이 삭제가 집 기기의 폴더를 비웠을 때만 지운다(§3.3). 아니면 남기고 삭제 기록에 적는다 |
 | 위 저장소의 `.lock` 파일, 삭제가 쥐는 선언 잠금 `config/keepers/<keeper>.toml.lock` | flock 만 잡는다. 빈 파일이다 | 내용이 없다 | 저장소와 같이 지운다. 선언 잠금은 놓은 뒤 `unlink_if_unheld` 로 지운다 |
@@ -256,8 +259,8 @@ D1 이 "지운다"이면 기록 넷은 L1 에 든다. D4 는 L1 에 든다.
 - L1 물려받기: Keeper 를 지우고 서버를 다시 띄우지 않은 채 같은 이름으로 다시 만든다. 다음이 모두 참이면 통과다.
   - 질문 목록이 비어 있다.
   - 도구 사용 횟수가 0 이다.
-  - 외부 도구가 나오지 않는다.
-  - 도구 승인 방식이 기본값이다.
+  - 외부 도구가 나오지 않고, 외부 서비스 토큰과 client 기록·외부 서비스 off 스위치가 없다.
+  - 도구 승인 방식이 기본값이고, 「항상 허용」 규칙으로 승인 없이 지나가지 않는다.
   - 압축 기준점, 바깥 채널 주의 기록, Memory 보관 파일이 없다.
   - 임시 첨부의 pin 이 없다.
   - 공식 클라이언트 작업 폴더와 홈이 비어 있다.
@@ -294,7 +297,7 @@ D1 이 "지운다"이면 기록 넷은 L1 에 든다. D4 는 L1 에 든다.
 - 집이 아닌 기기에 같은 토큰의 로그인이 있는지 모른다. 있으면 토큰 사본을 지운 뒤 그 기기에서 가릴 값이 없다.
 - 선언만 지우는 길에서 멈춘 삭제가 있는 동안 그 Keeper 를 띄우면 삭제 기록은 끝나지 못한다. 그 뒤의 삭제 요청이 어떻게 되는지 따라가지 않았다.
 - 도구 승인 방식 말고 프로세스 안에 Keeper 별로 든 다른 표가 있는지 찾지 않았다.
-- 여러 Keeper 의 행이 든 다른 파일은 보지 않았다. `gate/always-allowed.json`, connector 묶음, Board, World Memory, roster 다.
+- 여러 Keeper 의 행이 든 다른 파일은 보지 않았다. connector 묶음, Board, World Memory, roster 다.
 - 사건 큐의 `.rejected-` 파일, `keeper-efficiency`, `execute_output`, `microvm-shim-recovery`, 대화 미디어, mention outbox 는 보지 않았다.
 - 결정 감사의 늦은 쓰기가 지운 폴더를 다시 만드는지 읽지 않았다.
 - docker Keeper 의 컨테이너와 이름 붙은 볼륨, microVM Keeper 의 볼륨을 재지 않았다. 잰 설치에는 지운 Keeper 이름이 든 microVM 볼륨이 넷 있었다. 크기는 읽지 못했다.

@@ -1290,6 +1290,65 @@ let test_workspace_always_allow_does_not_depend_on_rule_store () =
        | Gate.Unavailable reason -> fail (Gate.unavailable_reason_to_string reason))
 ;;
 
+let test_delete_rules_for_keeper_preserves_other_keepers_and_receipts () =
+  let base_path = temp_dir () in
+  Fun.protect
+    ~finally:(fun () -> cleanup_dir base_path)
+    (fun () ->
+       (* Deleting when the store file does not exist is a no-op and creates no file. *)
+       (match Rules.delete_rules_for_keeper ~base_path ~keeper_name:"alpha" () with
+        | Ok removed -> check int "absent store removes nothing" 0 (List.length removed)
+        | Error error -> fail (Rule_types.rule_store_error_to_string error));
+       check bool "absent store is not created on no-op delete" false
+         (Sys.file_exists (Rules.rules_path ~base_path ()));
+       let upsert ~keeper_name ~input ~approval_id ~resolution_sequence =
+         match
+           Rules.upsert_rule
+             ~base_path
+             ~keeper_name
+             ~tool_name:"external-effect"
+             ~input
+             ~source_approval_id:approval_id
+             ~resolution_sequence
+             ~expires_at:None
+             ()
+         with
+         | Ok (Rules.Applied { rule; _ }) -> rule
+         | Ok (Rules.Already_applied _ | Rules.Superseded _) -> fail "expected rule applied"
+         | Error error -> fail (Rule_types.rule_store_error_to_string error)
+       in
+       let alpha_1 =
+         upsert ~keeper_name:"alpha" ~input:(`Assoc [ "k", `Int 1 ])
+           ~approval_id:"app-a1" ~resolution_sequence:1
+       in
+       let alpha_2 =
+         upsert ~keeper_name:"alpha" ~input:(`Assoc [ "k", `Int 2 ])
+           ~approval_id:"app-a2" ~resolution_sequence:2
+       in
+       let beta_1 =
+         upsert ~keeper_name:"beta" ~input:(`Assoc [ "k", `Int 1 ])
+           ~approval_id:"app-b1" ~resolution_sequence:3
+       in
+       let removed_ids =
+         match Rules.delete_rules_for_keeper ~base_path ~keeper_name:"alpha" () with
+         | Ok removed ->
+           List.sort String.compare
+             (List.map (fun (rule : Rule_types.approval_rule) -> rule.id) removed)
+         | Error error -> fail (Rule_types.rule_store_error_to_string error)
+       in
+       check (list string) "removed both rules owned by alpha"
+         (List.sort String.compare [ alpha_1.id; alpha_2.id ])
+         removed_ids;
+       let stored = read_application_store ~base_path in
+       check (list string) "only beta's rule remains" [ beta_1.id ]
+         (List.map (fun (rule : Rule_types.approval_rule) -> rule.id) stored.rules);
+       check int "all three application receipts remain" 3
+         (List.length stored.applications);
+       match Rules.delete_rules_for_keeper ~base_path ~keeper_name:"alpha" () with
+       | Ok removed -> check int "repeat delete is idempotent" 0 (List.length removed)
+       | Error error -> fail (Rule_types.rule_store_error_to_string error))
+;;
+
 let () =
   run
     "Keeper_approval_queue_rules"
@@ -1381,6 +1440,10 @@ let () =
             "workspace Always Allowed is independent of rule storage"
             `Quick
             test_workspace_always_allow_does_not_depend_on_rule_store
+        ; test_case
+            "delete_rules_for_keeper removes one Keeper's rules and keeps receipts"
+            `Quick
+            test_delete_rules_for_keeper_preserves_other_keepers_and_receipts
         ] )
     ]
 ;;

@@ -1569,6 +1569,82 @@ class SignalTriggersTests(unittest.TestCase):
             midi_stop.set()
             t_m.join(timeout=2)
 
+        # 4. HttpCallPokeListener on ::1 (IPv6 loopback)
+        call_events: list[dict] = []
+        call_stop = threading.Event()
+        call_l = HttpCallPokeListener(("::1", 0), call_events.append, auth_token="v6-call-tok")
+        t_c = threading.Thread(target=call_l.serve, args=(call_stop,), daemon=True)
+        t_c.start()
+        try:
+            req = Request(
+                f"http://[::1]:{call_l.bound_addr[1]}/poke",
+                data=b'{"caller":"v6"}',
+                headers={
+                    "Content-Type": "application/json",
+                    "Authorization": "Bearer v6-call-tok",
+                },
+                method="POST",
+            )
+            with urlopen(req, timeout=2) as resp:
+                self.assertEqual(resp.status, 202)
+            deadline = time.time() + 2.0
+            while not call_events and time.time() < deadline:
+                time.sleep(0.02)
+            self.assertEqual(len(call_events), 1)
+            self.assertEqual(call_events[0]["trigger_kind"], "call_poke")
+            self.assertEqual(call_events[0]["data"]["caller"], "v6")
+        finally:
+            call_stop.set()
+            t_c.join(timeout=2)
+
+    def test_cli_mqtt_topic_prevalidation_nul_rejection_and_ipv6_net_presence_format(self):
+        import bridge
+        from detectors import mqtt_decode_publish, mqtt_encode_publish, mqtt_encode_subscribe
+
+        # 1. Invalid --mqtt-topic fails CLI parsing upfront via SystemExit (never silent daemon crash)
+        for bad_topic in ("bad/#/topic", "bad/+extra", "", "bad/\x00/topic"):
+            with self.assertRaises(SystemExit) as cm:
+                bridge.main([
+                    "--url", "http://127.0.0.1:8935/webhooks/sig",
+                    "--secret", "test-secret",
+                    "--mqtt-broker", "127.0.0.1:1883",
+                    "--mqtt-topic", bad_topic,
+                ])
+            self.assertEqual(cm.exception.code, 2)
+
+        # 2. MQTT NUL byte rejected in subscribe, publish encode, and publish decode (MQTT 3.1.1 §1.5.3 / §4.7.3-2)
+        with self.assertRaises(ValueError):
+            mqtt_encode_subscribe(1, ["sensors/\x00/temp"], qos=0)
+        with self.assertRaises(ValueError):
+            mqtt_encode_publish("sensors/\x00/temp", b"1")
+        bad_topic_bytes = b"a\x00b"
+        raw_pub_body = len(bad_topic_bytes).to_bytes(2, "big") + bad_topic_bytes + b"ok"
+        with self.assertRaises(ValueError):
+            mqtt_decode_publish(0x00, raw_pub_body)
+
+        # 3. IPv6 tcp_target in run_net_presence_watcher formats bracketed host:port via _format_peer_addr
+        ups = iter([True, False])
+        net_events: list[dict] = []
+        net_stop = threading.Event()
+
+        def probe_v6(_target: tuple[str, int]) -> bool:
+            try:
+                return next(ups)
+            except StopIteration:
+                net_stop.set()
+                return False
+
+        run_net_presence_watcher(
+            emit=net_events.append,
+            stop=net_stop,
+            tcp_target=("::1", 9999),
+            watch_wifi=False,
+            poll_interval=0.01,
+            tcp_probe=probe_v6,
+        )
+        self.assertEqual(len(net_events), 1)
+        self.assertEqual(net_events[0]["target"], "[::1]:9999")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -893,8 +893,8 @@ def mqtt_encode_connect(
 
 def _validate_mqtt_topic_filter(topic: str) -> None:
     """Validate an MQTT 3.1.1 §4.7 topic filter."""
-    if not topic:
-        raise ValueError("MQTT SUBSCRIBE topic filter must not be empty")
+    if not topic or "\x00" in topic:
+        raise ValueError("MQTT SUBSCRIBE topic filter must be non-empty and must not contain NUL")
     parts = topic.split("/")
     for i, part in enumerate(parts):
         if "#" in part and (part != "#" or i != len(parts) - 1):
@@ -926,7 +926,7 @@ def mqtt_encode_publish(
     retain: bool = False,
 ) -> bytes:
     """Build an MQTT 3.1.1 PUBLISH packet (QoS 0 or 1)."""
-    if not topic or "+" in topic or "#" in topic:
+    if not topic or "\x00" in topic or "+" in topic or "#" in topic:
         raise ValueError(f"Invalid MQTT publish topic: {topic!r}")
     if qos not in (0, 1):
         raise ValueError(f"Unsupported MQTT QoS: {qos}")
@@ -961,7 +961,7 @@ def mqtt_decode_publish(flags: int, body: bytes) -> dict[str, Any]:
     if pos > len(body):
         raise ValueError("Truncated MQTT PUBLISH topic")
     topic = body[2:pos].decode("utf-8")
-    if not topic or "+" in topic or "#" in topic:
+    if not topic or "\x00" in topic or "+" in topic or "#" in topic:
         raise ValueError(f"Invalid MQTT PUBLISH topic: {topic!r}")
     qos = (flags >> 1) & 0x03
     if qos > 2:

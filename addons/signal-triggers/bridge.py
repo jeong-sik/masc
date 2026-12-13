@@ -707,7 +707,28 @@ class _BoundedThreadingHTTPServer(ThreadingHTTPServer):
         if max_concurrent <= 0:
             raise ValueError("max_concurrent must be positive")
         self._slots = threading.BoundedSemaphore(max_concurrent)
-        super().__init__(server_address, RequestHandlerClass)
+        host, port = server_address
+        cleaned_host = host.strip()
+        if cleaned_host.startswith("[") and cleaned_host.endswith("]"):
+            cleaned_host = cleaned_host[1:-1]
+        infos = socket.getaddrinfo(cleaned_host, port, socket.AF_UNSPEC, socket.SOCK_STREAM)
+        last_err: OSError | None = None
+        for family, _stype, _proto, _canon, sockaddr in infos:
+            self.address_family = family
+            super().__init__(sockaddr, RequestHandlerClass, bind_and_activate=False)
+            try:
+                if family == socket.AF_INET6 and hasattr(socket, "IPV6_V6ONLY"):
+                    try:
+                        self.socket.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+                    except OSError:
+                        pass
+                self.server_bind()
+                self.server_activate()
+                return
+            except OSError as err:
+                last_err = err
+                self.server_close()
+        raise last_err if last_err is not None else OSError(f"Failed to bind HTTP listener on {server_address!r}")
 
     def process_request_thread(self, request: Any, client_address: Any) -> None:
         try:
@@ -1707,6 +1728,10 @@ def run_sse_subscriber(
                 stream_done = threading.Event()
                 stopper: threading.Thread | None = None
                 if isinstance(raw_sock, socket.socket):
+                    try:
+                        raw_sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+                    except OSError:
+                        pass
                     raw_sock.settimeout(None)
 
                     def _close_on_stop(sock_obj: socket.socket = raw_sock) -> None:
@@ -2031,7 +2056,7 @@ def run_net_presence_watcher(
                 emit({
                     "trigger_kind": "net_presence",
                     "event": "online" if now_up else "offline",
-                    "target": f"{tcp_target[0]}:{tcp_target[1]}",
+                    "target": _format_peer_addr(tcp_target),
                     "observed_at": time.time(),
                 })
             prev_up = now_up
@@ -2421,6 +2446,10 @@ def main(argv: list[str] | None = None) -> int:
         _parse_host_port(args.mqtt_broker)
         if args.mqtt_password is not None and args.mqtt_user is None:
             parser.error("--mqtt-password requires --mqtt-user (MQTT 3.1.1 §3.1.2.9)")
+        try:
+            mqtt_encode_subscribe(1, args.mqtt_topic or ["#"], qos=0)
+        except ValueError as err:
+            parser.error(f"Invalid --mqtt-topic filter: {err}")
     if args.sse_url:
         parsed_sse = urlsplit(args.sse_url)
         if parsed_sse.scheme not in ("http", "https") or not parsed_sse.netloc:

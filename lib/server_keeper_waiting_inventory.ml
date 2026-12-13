@@ -737,10 +737,8 @@ let event_queue_action ~config ~keeper_name owner =
    time (for an answered ask, the answer time), so it cannot say how long the
    entry has waited in the queue; the residence comes from the durable first
    admission time instead. *)
-let event_queue_observation ~now ~config ~keeper_name ~owner =
-  let snapshot =
-    Keeper_event_queue_persistence.load_selections_with_errors ~base_path:config.Workspace.base_path ~keeper_name
-  in
+let event_queue_observation ~now ~config ~keeper_name ~owner
+    (snapshot : Keeper_event_queue_persistence.selections_with_errors) =
   let rows =
     (match snapshot.pending with
      | [] -> []
@@ -1607,11 +1605,17 @@ let runtime_quota_spent_rows ~now ~base_path keeper_name =
 
 let keeper_rows ~now ~config ~pending_approvals ~fusion_runs ~pending_confirms keeper_names =
   let base_path = config.Workspace.base_path in
-  Keeper_external_attention.store_read_errors ~base_path keeper_names
-  |> List.map (fun (keeper_name, attention_error) ->
+  (* Both stores preserve positions, including errors and duplicate names.
+     Only the durable reads enter the batch. Owner and registry lookups
+     stay on this fiber, after the worker has released every owner lock. *)
+  let attention = Keeper_external_attention.store_read_errors ~base_path keeper_names in
+  let queues =
+    Keeper_event_queue_persistence.load_selections_for_keepers ~base_path keeper_names
+  in
+  List.map2 (fun (keeper_name, attention_error) snapshot ->
     let owner = Keeper_owner_registry.get ~base_path ~keeper_name in
     let queue_rows, queue_residence =
-      event_queue_observation ~now ~config ~keeper_name ~owner
+      event_queue_observation ~now ~config ~keeper_name ~owner snapshot
     in
     let rows =
       queue_rows
@@ -1624,6 +1628,7 @@ let keeper_rows ~now ~config ~pending_approvals ~fusion_runs ~pending_confirms k
       @ runtime_quota_spent_rows ~now ~base_path keeper_name
     in
     keeper_name, queue_residence, rows)
+    attention queues
 ;;
 
 let rows_for_keeper keeper_name rows =

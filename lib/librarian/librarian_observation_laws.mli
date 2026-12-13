@@ -140,3 +140,19 @@ module Counts :
 
   val select : ('a1 -> int) -> bool -> bool -> int -> int -> 'a1 list -> plan
  end
+
+module Generation :
+ sig
+  type span = { first : int; tip : int }
+
+  val first : span -> int
+
+  type entry =
+  | Started of int
+  | Commit of int
+  | Damage
+
+  val next : span -> entry -> span
+
+  val contains : span -> int -> bool
+ end

@@ -481,7 +481,11 @@ let test_memory_diff_through_compaction () =
   check int "new live damage adds to clipped published cold damage" 2 separate.unreadable;
   check int "the bounded and full readers count the same independent evidence"
     (again ()).unreadable (Window.undecodable_rows separate);
-  save (again ());
+  let only_damage = again () in
+  let lineage = Archive.lineage only_damage in
+  check bool "damage alone cannot certify a detached timeline" true
+    (lineage.counts.lower_bound && List.is_empty lineage.active.changes);
+  save only_damage;
   let overlap = read_range at_last in
   check int "a still-visible live row may already be counted by the clipped publication" 2 overlap.unreadable;
   check bool "possible overlap between live and clipped archived damage is partial" true overlap.input_limited;

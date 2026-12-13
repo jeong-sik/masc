@@ -386,25 +386,37 @@ let test_disconnected_retraction ~checkpoint () =
                          removed = [fact, Librarian_effects.Retracted { by = Keeper; reason = "foreign" }] } in
   require_ok Fun.id (Librarian_archive.write_history ~archive_path { h with changes = h.changes @ [later] });
   let before = Fs_compat.load_file archive_path in
-  let history = read () in
-  let status, raw = get ~router ~headers:admin facts_path in
-  check int "facts remain available" 200 status;
-  let open Yojson.Safe.Util in
-  let body = json_body raw in
-  let row = body |> member "ordinary" |> member "facts" |> to_list
-    |> List.find (fun row -> row |> member "claim" |> to_string = ordinary_claim) in
-  check int "cold-only retraction cannot be credited to the current journal" 0
-    (row |> member "events" |> member "retracted_count" |> to_int);
-  check bool "the missing proof is visible" true
-    (Option.is_some (body |> member "events_read_error" |> to_string_option));
-  let receipt = Keeper_memory_id_history.of_history ~memory_id:(Types.memory_id fact) history in
-  check int "receipt omits the same foreign event" 0 receipt.retracted;
-  check bool "receipt marks partial evidence" true receipt.lower_bound;
-  let _, payload = Keeper_memory_id_history.receipt_field (Ok receipt) in
-  check bool "wire lower bound" true (payload |> member "counts_lower_bound" |> to_bool);
-  check bool "there is no verified fold" false receipt.folded;
-  check bool "checkpoint refused" true (Result.is_error (Librarian_archive.write_history ~archive_path history));
-  check string "evidence preserved" before (Fs_compat.load_file archive_path)
+  let verify () =
+    let history = read () in
+    let status, raw = get ~router ~headers:admin facts_path in
+    check int "facts remain available" 200 status;
+    let open Yojson.Safe.Util in
+    let body = json_body raw in
+    let row = body |> member "ordinary" |> member "facts" |> to_list
+      |> List.find (fun row -> row |> member "claim" |> to_string = ordinary_claim) in
+    check int "cold-only retraction cannot be credited to the current journal" 0
+      (row |> member "events" |> member "retracted_count" |> to_int);
+    check bool "the missing proof is visible" true
+      (Option.is_some (body |> member "events_read_error" |> to_string_option));
+    let receipt = Keeper_memory_id_history.of_history ~memory_id:(Types.memory_id fact) history in
+    check int "receipt omits the same foreign event" 0 receipt.retracted;
+    check bool "receipt marks partial evidence" true receipt.lower_bound;
+    let _, payload = Keeper_memory_id_history.receipt_field (Ok receipt) in
+    check bool "wire lower bound" true (payload |> member "counts_lower_bound" |> to_bool);
+    check bool "there is no verified fold" false receipt.folded;
+    check bool "checkpoint refused" true (Result.is_error (Librarian_archive.write_history ~archive_path history));
+    check string "evidence preserved" before (Fs_compat.load_file archive_path)
+  in
+  verify ();
+  if checkpoint then (
+    (* A damaged physical tail loses the ledger's identity proof. It
+       cannot validate the extra sequence in the archive. *)
+    Out_channel.with_open_gen [ Open_wronly; Open_append; Open_binary ] 0o600 log_path
+      (fun oc -> output_string oc "bad\n");
+    let _, journal = require_ok Private_jsonl_scan.error_to_string
+        (Librarian_archive.read_for_ledger log_path ~current:[]) in
+    check bool "ledger still rejects the physical tail" true (Option.is_none journal.live);
+    verify ())
 ;;
 
 let test_folded_retraction_on_facts_route () =
@@ -472,12 +484,18 @@ let test_folded_retraction_on_facts_route () =
     Some "older history was folded without complete retraction counts"
   in
   let open Yojson.Safe.Util in
-  let check_lower_bound label =
+  let check_lower_bound ?(expected = expected_partial_error) label =
     let status, raw = get ~router ~headers:admin facts_path in
     check int (label ^ " status") 200 status;
-    check (option string) (label ^ " error") expected_partial_error
+    check (option string) (label ^ " error") expected
       (json_body raw |> member "events_read_error" |> to_string_option)
   in
+  write { folded with changes = List.tl folded.changes };
+  let incomplete = Keeper_memory_id_history.of_history ~memory_id:(Types.memory_id fact) (read ()) in
+  check bool "the missing detail limits counts" true incomplete.lower_bound;
+  check bool "the folded counters are still present" false incomplete.folded;
+  check_lower_bound "missing detail after a verified fold"
+    ~expected:(Some "Memory journal coverage is incomplete. Retraction counts are lower bounds.");
   write { folded with id_counts = None };
   check_lower_bound "missing counters";
   (* Re-compacting a legacy fold without counters stores a lower-bound counter

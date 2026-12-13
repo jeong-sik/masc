@@ -1139,6 +1139,13 @@ let test_adopt_after_an_unreadable_tail () =
   check string "boot now opens the store" "booted" (boot_text place);
   let (_ : Store.t), next = committed store ~at:401.0 (remember owner) in
   check int "commits count from the new start" 1 next.seq;
+  let history = Result.get_ok (Masc.Librarian_archive.history (log_path place)) in
+  let receipt claim = Masc.Keeper_memory_id_history.of_history
+      ~memory_id:(Types.memory_id_of_claim claim) history in
+  check int "new sequence one counts despite old sequence one" 1 (receipt owner).inserted;
+  check int "the prior start cannot certify current insertions" 0 (receipt port).inserted;
+  check bool "the adopted generation has no verified prefix" true (receipt owner).lower_bound;
+  check bool "keep the damaged prefix for recovery" true (history.unreadable > 0);
   let no_turn_log = started_place () in
   let (_ : Store.t) = booted no_turn_log in
   append_raw (log_path no_turn_log) "not json\n";

@@ -143,13 +143,7 @@ type Panel = 'keepers' | 'services' | 'scopes' | 'date'
 const empty: TimelineFilters = {}
 const batch = 12
 
-export function ConnectorTimeline({ sources, rows, renderResult, notice, busy, incomplete, moreReceipts, sourcesReady,
-  actions, onKeeper, onService, onSelection, onFilter }: TimelineProps) {
-  const [filters, setFilters] = useState<TimelineFilters>(empty)
-  const [panel, setPanel] = useState<Panel | null>(null)
-  const [needle, setNeedle] = useState('')
-  const [limit, setLimit] = useState(batch)
-  const [compact, setCompact] = useState(false)
+function useExpandedRows() {
   const [openRows, setOpenRows] = useState<ReadonlySet<string>>(() => new Set())
   const toggleRow = (id: string) => setOpenRows(prev => {
     const next = new Set(prev)
@@ -157,6 +151,18 @@ export function ConnectorTimeline({ sources, rows, renderResult, notice, busy, i
     else next.add(id)
     return next
   })
+  return [openRows, toggleRow] as const
+}
+
+export function ConnectorTimeline({ sources, rows, renderResult, notice, busy, incomplete, moreReceipts, sourcesReady,
+  actions, onKeeper, onService, onSelection, onFilter }: TimelineProps) {
+  const [filters, setFilters] = useState<TimelineFilters>(empty)
+  const [panel, setPanel] = useState<Panel | null>(null)
+  const [needle, setNeedle] = useState('')
+  const [limit, setLimit] = useState(batch)
+  const [compact, setCompact] = useState(false)
+  const [openReceipts, toggleReceipt] = useExpandedRows()
+  const [openTools, toggleTool] = useExpandedRows()
   const bar = useRef<HTMLDivElement>(null)
   const returnTo = useRef<HTMLButtonElement | null>(null)
   const panelId = useId()
@@ -248,12 +254,14 @@ export function ConnectorTimeline({ sources, rows, renderResult, notice, busy, i
   const scopes = useMemo(() => scopeIndex(rows), [rows])
   const { results, counts, tools, total, directions, hours } = useMemo(() => timelineOptions(rows, later), [rows, later])
   const shown = useMemo(() => results.slice(0, limit), [results, limit])
-  const lastFilter = useRef(later)
+  const lastChoice = useRef({ later, compact, openTools })
   useEffect(() => {
-    if (lastFilter.current === later) return
-    lastFilter.current = later
-    onFilter?.(shown.filter((row): row is TimelineCall => row.flow === 'tool'))
-  }, [later, shown, onFilter])
+    const prior = lastChoice.current
+    if (prior.later === later && prior.compact === compact && prior.openTools === openTools) return
+    lastChoice.current = { later, compact, openTools }
+    onFilter?.(shown.filter((row): row is TimelineCall =>
+      row.flow === 'tool' && (!compact || openTools.has(row.id))))
+  }, [later, compact, openTools, shown, onFilter])
   const remaining = results.length - shown.length
   useEffect(() => {
     if (remaining <= 0 || !next.current || typeof IntersectionObserver !== 'function') return
@@ -428,7 +436,7 @@ export function ConnectorTimeline({ sources, rows, renderResult, notice, busy, i
           const day = instant ? dateLabel.format(instant) : '시각 미기록'
           return html`<div key=${row.id}>
             ${(i === 0 || shown[i - 1]?.day !== row.day) && html`<h3 className="ct-day">${day}</h3>`}
-            <article className="ct-row" data-flow=${row.flow} aria-label=${(keeper ?? '워크스페이스') + ' · ' + label + ' · ' + row.operation}>
+            <article className="ct-row" data-flow=${row.flow} aria-label=${(keeper ?? '공용') + ' · ' + label + ' · ' + row.operation}>
               <div className="ct-line">
                 <time dateTime=${instant?.toISOString()} title=${instant?.toISOString()}>${instant ? clock.format(instant) : '—'}</time>
                 <button type="button" className="ct-service" data-provider=${connection.providerId} aria-label=${label + '만 보기'}
@@ -464,11 +472,11 @@ export function ConnectorTimeline({ sources, rows, renderResult, notice, busy, i
                   <button
                     type="button"
                     className="ct-go ct-receipt-toggle"
-                    aria-expanded=${openRows.has(row.id)}
-                    onClick=${() => toggleRow(row.id)}
+                    aria-expanded=${openReceipts.has(row.id)}
+                    onClick=${() => toggleReceipt(row.id)}
                   >
                     <${FileCode2} size=${14} aria-hidden="true" />
-                    ${openRows.has(row.id) ? '원문 닫기' : '원문 보기'}
+                    ${openReceipts.has(row.id) ? '원문 닫기' : '원문 보기'}
                   </button>
                 `}
                 ${row.flow !== 'tool' && row.receipt.service === 'webhook' && html`
@@ -478,13 +486,13 @@ export function ConnectorTimeline({ sources, rows, renderResult, notice, busy, i
                 ${row.flow === 'tool' && row.scopes.some(s => s.group === 'task') && row.entry.task_id && html`
                   <a className="ct-webhook-link" href=${'#' + entityPath(ROUTE.workTasks, row.entry.task_id)}>Task 열기</a>`}
                 ${compact && row.flow === 'tool' && html`
-                  <button type="button" className="ct-go" aria-expanded=${openRows.has(row.id)}
-                    onClick=${() => toggleRow(row.id)}>${openRows.has(row.id) ? '결과 닫기' : '결과 보기'}</button>`}
+                  <button type="button" className="ct-go" aria-expanded=${openTools.has(row.id)}
+                    onClick=${() => toggleTool(row.id)}>${openTools.has(row.id) ? '결과 닫기' : '결과 보기'}</button>`}
                 ${onKeeper && keeper !== null && html`<button type="button" className="ct-go" onClick=${() => onKeeper(keeper)}>대화 열기</button>`}
                 ${onService && row.flow === 'tool' && html`<button type="button" className="ct-go" onClick=${() => onService(row)}>서비스별 보기</button>`}
               </div>
-              ${row.flow === 'tool' && (!compact || openRows.has(row.id)) && html`<${TimelineBody} row=${row} renderResult=${renderResult} />`}
-              ${row.flow !== 'tool' && row.receipt.service === 'webhook' && row.receipt.receiptId && openRows.has(row.id) && html`
+              ${row.flow === 'tool' && (!compact || openTools.has(row.id)) && html`<${TimelineBody} row=${row} renderResult=${renderResult} />`}
+              ${row.flow !== 'tool' && row.receipt.service === 'webhook' && row.receipt.receiptId && openReceipts.has(row.id) && html`
                 <${WebhookReceiptPanel} receiptId=${row.receipt.receiptId} />
               `}
             </article>

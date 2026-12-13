@@ -147,9 +147,11 @@
   .ct-line time, .ct-line .ct-keeper { font-size: var(--fs-12); }
   .ct-line .ct-operation { font-size: var(--fs-13); }
 }
-@media (max-height: 515px) {
+/* On a short screen an overlay attached below a multi-line sticky
+   filter bar can extend past the last scrollable pixel of the pane. */
+@media (max-height: 48rem) {
   .ct-controls { position: relative; }
-  .ct-panel { position: static; margin-top: var(--sp-2); }
+  .ct-panel { position: static; margin-top: var(--sp-2); overscroll-behavior: auto; }
 }
 
 .ct-content .connector-frame { container-type: normal; }
@@ -231,9 +233,11 @@
 .ct-notice summary, .ct-notice .ct-partial { color: var(--warn-fg); }
 .ct-notice summary { cursor: pointer; }
 .ct-notice details > div { padding-inline-start: var(--sp-3); }
-@container connector-feed (max-width: 33rem) {
+@container connector-feed (max-width: 52rem) {
   .ct-controls { position: relative; }
   .ct-panel { position: static; margin-top: var(--sp-2); overscroll-behavior: auto; }
+}
+@container connector-feed (max-width: 33rem) {
   .ct-actions button { min-width: 34px; min-height: 34px; }
   .ct-actions button span { display: none; }
   .ct-options select { width: auto; max-width: 9rem; }
@@ -333,8 +337,11 @@
 .ct-hours > div:first-child button { margin-inline-start: auto; padding: 0 6px; min-height: 28px; }
 .ct-hour-bars { display: grid; grid-template-columns: repeat(24, minmax(0, 1fr)); gap: 2px; }
 .ct-hour-bars button {
-  flex-direction: column;
-  justify-content: end;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto;
+  align-items: end;
+  justify-items: stretch;
   height: 82px;
   gap: 4px;
   border-color: transparent;
@@ -343,7 +350,7 @@
   font-variant-numeric: tabular-nums;
 }
 .ct-hour-bars span { display: block; width: 100%; min-height: 2px; background: var(--info-fg); border-radius: 3px 3px 0 0; opacity: .55; }
-.ct-hour-bars button:disabled span { background: var(--line-2); }
+.ct-hour-bars button:disabled span { visibility: hidden; }
 .ct-hour-bars button:is(:hover, [aria-pressed="true"]) span { opacity: 1; }
 .ct-hour-bars small { font-size: 11px; }
 @container connector-feed (max-width: 47rem) {

@@ -1139,7 +1139,7 @@
     }, key, new Uint8Array(entry.data, 12));
   }
 
-  async function playVoice(url, clock, mySeq, isTransition, buffered = null) {
+  async function playVoice(url, clock, mySeq, isTransition, buffered = null, panelHandoff = false) {
     if (!VOICE_PATH_RE.test(url) && !MEDIA_PATH_RE.test(url)) return;
     stopTrackDecks();
     stopVoice();
@@ -1211,10 +1211,14 @@
     if (onset !== null && liveOffset > onset && (liveOffset - onset) <= maxCatchup) {
       const lag = liveOffset - onset;
       const remainingDur = Math.max(0, decoded.duration - onset);
-      if (remainingDur > lag + 1.0) {
+      const airtime = clock.end - liveOffset;
+      // A quick reply can fit in the remaining airtime at its natural speed,
+      // even when less than one second remains after the download.
+      if (panelHandoff && lastSample < Math.floor((onset + airtime) * decoded.sampleRate)) {
+        startOffset = onset;
+      } else if (remainingDur > lag + 1.0) {
         const span = Math.max(4, remainingDur - 0.8);
         const rate = 1 + Math.min(0.06, Math.max(0.03, lag / (span * 0.75)));
-        const airtime = clock.end - liveOffset;
         const speedup = Math.min(lag, airtime * (rate - 1));
         if (canDeferTrack || lastSample < Math.floor((onset + airtime + speedup) * decoded.sampleRate)) {
           startOffset = onset;
@@ -1799,6 +1803,8 @@
 
       if (!force && seg.id === activeSegId && stageYtKey === activeStageYtId && desiredDeckKey === activeDeckKey) return;
 
+      const panelHandoff = seg.is_panel === true && activeKind === "voice"
+        && activeSegId !== null && seg.id !== activeSegId;
       seq += 1;
       const mySeq = seq;
       activeSegId = seg.id;
@@ -1824,7 +1830,7 @@
       hadLiveSegment = true;
       if (segHasVoice) {
         activeSource = "voice";
-        playVoice(seg.audio_url, clock, mySeq, isTransition, buffered).catch(clearOnError);
+        playVoice(seg.audio_url, clock, mySeq, isTransition, buffered, panelHandoff).catch(clearOnError);
       } else if (directUrl) {
         activeSource = tr.source || "local";
         playDirectAudio(directUrl, clock, mySeq);

@@ -58,7 +58,7 @@ class SpeechTiming(StrEnum):
     REPLY = "adelay=300:all=1,apad=pad_dur=0.9"
 
 
-def _layer3_frame_bytes(audio: bytes, pos: int, *, fixed: bool) -> int:
+def _layer3_frame(audio: bytes, pos: int, *, fixed: bool) -> tuple[int, float]:
     """Read an MPEG 1, 2 or 2.5 Layer III frame header, including VBR runtime audio."""
     if pos + 4 > len(audio) or audio[pos] != 0xFF or audio[pos + 1] & 0xE6 != 0xE2:
         raise ValueError("Invalid dialogue frame")
@@ -73,13 +73,14 @@ def _layer3_frame_bytes(audio: bytes, pos: int, *, fixed: bool) -> int:
     hz = (44100, 48000, 32000)[sample]
     if version == 3:
         kbps = (32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320)[rate - 1]
-        return 144000 * kbps // hz + padding
+        return 144000 * kbps // hz + padding, 1152 / hz
     kbps = (8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160)[rate - 1]
-    return 72000 * kbps // (hz // (2 if version == 2 else 4)) + padding
+    hz //= 2 if version == 2 else 4
+    return 72000 * kbps // hz + padding, 576 / hz
 
 
-def _check_dialogue_mp3(audio: bytes, *, fixed: bool = True) -> bytes:
-    """Reject incomplete streams before mastering, including a short final read."""
+def _mp3_frame_duration(audio: bytes, *, fixed: bool = True) -> float:
+    """Sum the complete audio frames, rejecting truncated encodings before mastering."""
     start = 0
     if audio.startswith(b"ID3"):
         if len(audio) < 10 or any(b & 0x80 for b in audio[6:10]):
@@ -89,13 +90,15 @@ def _check_dialogue_mp3(audio: bytes, *, fixed: bool = True) -> bytes:
         start += 10
         if audio[3] == 4 and audio[5] & 0x10:
             start += 10  # Optional ID3v2.4 footer
-    pos = start + _layer3_frame_bytes(audio, start, fixed=fixed)
+    size, seconds = _layer3_frame(audio, start, fixed=fixed)
+    pos = start + size
     # Some encoders declare the full stream size before the first audio frame.
     mono = audio[start + 3] >> 6 == 3
     mpeg1 = audio[start + 1] & 0x18 == 0x18
     side_info = (17 if mono else 32) if mpeg1 else (9 if mono else 17)
     info = start + 4 + side_info
     if audio[info:info + 4] in (b"Info", b"Xing"):
+        seconds = 0.0
         flags = int.from_bytes(audio[info + 4:info + 8], "big")
         if flags & 2:
             offset = info + (12 if flags & 1 else 8)
@@ -105,10 +108,12 @@ def _check_dialogue_mp3(audio: bytes, *, fixed: bool = True) -> bytes:
         if len(audio) <= pos:
             raise ValueError("Missing dialogue frames after metadata")
     while pos < len(audio):
-        pos += _layer3_frame_bytes(audio, pos, fixed=fixed)
+        size, duration = _layer3_frame(audio, pos, fixed=fixed)
+        pos += size
+        seconds += duration
     if pos != len(audio):
         raise ValueError("Truncated dialogue frame")
-    return audio
+    return seconds
 
 
 async def _turbo_dialogue(api_key: str, voice_id: str, words: str) -> bytes:
@@ -145,13 +150,15 @@ async def _turbo_dialogue(api_key: str, voice_id: str, words: str) -> bytes:
                         if len(audio) > MAX_MP3_BYTES:
                             raise ValueError("Oversized dialogue audio")
                     if frame.get("is_final") is True:
-                        return _check_dialogue_mp3(bytes(audio))
+                        result = bytes(audio)
+                        _mp3_frame_duration(result)
+                        return result
     except aiohttp.ClientError as exc:
         raise OSError("Dialogue connection failed") from exc
     raise ValueError("Incomplete dialogue audio")
 
 
-def _probe_mp3_duration(ffprobe: str | None, path: Path) -> float:
+def _probe_mp3_duration(ffprobe: str | None, path: Path, *, dialogue: bool = False) -> float:
     if ffprobe:
         try:
             proc = subprocess.run(
@@ -169,6 +176,11 @@ def _probe_mp3_duration(ffprobe: str | None, path: Path) -> float:
             pass
     try:
         size = path.stat().st_size
+        if dialogue and size <= MAX_MP3_BYTES:
+            try:
+                return _mp3_frame_duration(path.read_bytes(), fixed=False)
+            except ValueError:
+                pass
         # Fallback estimate assuming ~96kbps (~12 KB/s)
         return max(2.0, min(180.0, size / 12000.0))
     except OSError:
@@ -474,7 +486,7 @@ class VoiceSynthesizer:
                     declared = resp.headers.get("Content-Length")
                     if declared is not None and int(declared) != len(data):
                         raise ValueError("Incomplete dialogue audio")
-                    _check_dialogue_mp3(data)
+                    _mp3_frame_duration(data)
                 _atomic_write_mp3(
                     dest,
                     self._master_audio_bytes(data, ".mp3", timing=timing, spot_kind=spot_kind, spot_mood=spot_mood),
@@ -532,7 +544,7 @@ class VoiceSynthesizer:
                 self._runtime_cooldown_until = time.time() + 60.0
                 return False
             if self.dialogue_model is not None and not spot_kind and not self.ffmpeg:
-                _check_dialogue_mp3(proc.stdout, fixed=False)
+                _mp3_frame_duration(proc.stdout, fixed=False)
             _atomic_write_mp3(
                 dest,
                 self._master_audio_bytes(proc.stdout, ".mp3", timing=timing, spot_kind=spot_kind, spot_mood=spot_mood),
@@ -703,7 +715,7 @@ class VoiceSynthesizer:
                 os.utime(dest, None)
             except OSError:
                 pass
-            return filename, _probe_mp3_duration(self.ffprobe, dest)
+            return filename, _probe_mp3_duration(self.ffprobe, dest, dialogue=self.dialogue_model is not None)
         options = dict(timing=timing, spot_kind=resolved_kind, spot_mood=resolved_mood)
         for backend in (
             lambda: self._synth_elevenlabs_sync(
@@ -720,7 +732,7 @@ class VoiceSynthesizer:
             ),
         ):
             if backend():
-                return filename, _probe_mp3_duration(self.ffprobe, dest)
+                return filename, _probe_mp3_duration(self.ffprobe, dest, dialogue=self.dialogue_model is not None)
         return None, max(3.0, min(60.0, len(words) / 8.5))
 
     async def synthesize(

@@ -132,6 +132,37 @@ test("catch up from the first syllable only when the spoken tail still fits", as
   }
 });
 
+test("a short panel reply survives a delayed decode only on a recoverable live handoff", async () => {
+  for (const scenario of ["handoff", "late join", "resync", "non-panel", "tail occupied", "expired"]) {
+    const { radio, starts, decodes, advance } = receiver();
+    const reply = {
+      ...voice(1.4, 0.15), id: "reply", is_panel: scenario !== "non-panel",
+      remaining: scenario === "expired" ? 0.3 : 1.25,
+    };
+    if (scenario !== "late join") {
+      radio.sync({ state: "live", playing: scenario === "resync" ? reply : voice(8, 0) });
+      await flush();
+      decodes.shift()(speech(8));
+      await flush();
+      starts.length = 0;
+    }
+    radio.sync({ state: "live", playing: reply }, 0, { force: scenario === "resync" });
+    await flush();
+    advance(0.4);
+    const first = new Float32Array(1400).fill(0.2, 300, 480);
+    const other = scenario === "tail occupied" ? new Float32Array(1400).fill(0.2, 1150) : first;
+    decodes.shift()({
+      duration: 1.4, sampleRate: 1000, numberOfChannels: 2, getChannelData: ch => ch ? other : first,
+    });
+    await flush();
+    if (scenario === "expired") assert.deepEqual(starts, []);
+    else if (scenario === "handoff") {
+      assert.ok(starts[0].offset <= 0.3, "keep the full reply before the silence");
+      assert.deepEqual(starts[0].rates, [], "no speed change needed");
+    } else assert.equal(starts[0].offset, 0.55, scenario);
+  }
+});
+
 const track = (id, details) => ({
   state: "live", playing: { id, kind: "track", elapsed: 2, duration: 120, track: details },
 });

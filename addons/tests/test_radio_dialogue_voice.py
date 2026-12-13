@@ -137,13 +137,22 @@ class DialogueTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((self.audio / question).read_bytes(), MP3)
         self.assertEqual((self.audio / reply).read_bytes(), MP3)
 
+    async def test_short_reply_duration_uses_samples_on_render_and_cache_hit_without_ffprobe(self):
+        synth = self.renderer(DialogueModel.FLASH)
+        frames = MP3 * 18
+        with patch("voice.urllib.request.urlopen", return_value=response(frames)) as post:
+            for _ in range(2):
+                _, seconds = await synth.synthesize("guest", LINE, timing=voice.SpeechTiming.REPLY)
+                self.assertAlmostEqual(seconds, 54 * 1152 / 44100)
+        post.assert_called_once()
+
     def test_declared_stream_length_detects_eof_between_complete_frames(self):
         # A mono Info frame declares its total byte count including the Info frame.
         stream = MP3[:21] + b"Info" + (2).to_bytes(4, "big") + len(MP3).to_bytes(4, "big") + MP3[33:]
         tagged = b"ID3\x04\0\0\0\0\0\x02ok" + stream
-        self.assertEqual(voice._check_dialogue_mp3(tagged), tagged)
+        self.assertAlmostEqual(voice._mp3_frame_duration(tagged), 2 * 1152 / 44100)
         with self.assertRaises(ValueError):
-            voice._check_dialogue_mp3(tagged[:-417])
+            voice._mp3_frame_duration(tagged[:-417])
 
     @unittest.skipUnless(aiohttp, "aiohttp unavailable")
     async def test_turbo_one_utterance_commits_audio_only_after_final(self):

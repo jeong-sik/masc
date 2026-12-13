@@ -721,9 +721,20 @@ id = "lounge"''',
         self.assertEqual(self.store.get_panel_ask(ask_id)["state"], AskState.OPEN)
         self.assertEqual(self.store.current_segment("main")["kind"], SegmentKind.TRACK)
 
+        other = self.store.enqueue_signal(
+            binding="panel-guest-d", kind=SignalKind.PANEL_ASK, now=self.clock(),
+            dedup_key="other-channel", payload={"channel": "lounge", "ask_id": "other"},
+        )
+
+        def queued_asks():
+            return {item["id"] for item in self.store.due_signals(self.clock())
+                    if item["kind"] == SignalKind.PANEL_ASK}
+
+        self.assertEqual(len(queued_asks()), 2)
         self.clock.advance(1)
         stopped = await self._keeper("host-a", "radio_control", {"channel": "main", "command": "stop"})
         self.assertFalse(stopped.get("isError"), stopped)
+        self.assertEqual(queued_asks(), {other})
         self.assertEqual(self.store.get_panel_ask(ask_id)["state"], AskState.WITHDRAWN)
         self.clock.advance(93)
         await self.air.tick()

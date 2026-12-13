@@ -1312,6 +1312,14 @@ class RadioStore:
                 "WHERE channel = ? AND state = ?",
                 (AskState.WITHDRAWN.value, reason, ts, cid, AskState.OPEN.value),
             )
+            # An undelivered panel cue for a stopped channel would wake the
+            # guest after release. Leave existing delivery receipts intact.
+            self.db.execute(
+                """UPDATE signals SET terminal_error = 'panel_withdrawn'
+                   WHERE delivered_at IS NULL AND terminal_error IS NULL AND kind = ?
+                     AND json_extract(payload_json, '$.channel') = ?""",
+                (SignalKind.PANEL_ASK.value, cid),
+            )
             return cur.rowcount
 
     def expire_stale_panel_asks(

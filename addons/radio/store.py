@@ -2665,10 +2665,27 @@ class RadioStore:
             )
             return row["id"]
 
+    @staticmethod
+    def wire_edition(item: dict) -> str | None:
+        wire = item.get("source")
+        if not wire:
+            return None
+        return identity("reviewed-wire", item["channel"], item["title"], wire["url"], wire["published_at"])
+
     def _select_feed(self, item_id, feed):
         self.db.execute(
             "UPDATE news_sources SET source_id=?,publisher=?,expires_at=? WHERE item_id=?",
             (feed["source_id"], feed["publisher"], feed["expires_at"], item_id),
+        )
+        self.db.execute(
+            """UPDATE segments SET title=? WHERE status='queued' AND id IN (
+                 SELECT aired_segment_id FROM newsroom_items WHERE id=?
+                 UNION ALL
+                 SELECT r.voice_segment_id FROM radio_scripts r
+                 JOIN radio_script_versions v USING(script_id,revision)
+                 JOIN segments line ON line.id=r.voice_segment_id AND line.status='queued'
+                 WHERE json_extract(v.copy_json,'$.newsroom.id')=?
+               )""", (feed["publisher"], item_id, item_id),
         )
 
     def withdraw_feeds(self, sources: dict[str, tuple[str, ...]], now: float):
@@ -2773,7 +2790,13 @@ class RadioStore:
 
     def has_queued_news(self, channel: str) -> bool:
         return self.db.execute(
-            "SELECT 1 FROM newsroom_items WHERE channel=? AND status='queued' LIMIT 1", (channel,),
+            """SELECT 1 FROM newsroom_items WHERE channel=?1 AND status='queued'
+               UNION ALL
+               SELECT 1 FROM segments line
+               JOIN radio_scripts s ON s.voice_segment_id=line.id
+               JOIN radio_script_versions v USING(script_id,revision)
+               WHERE line.channel=?1 AND line.status='queued' AND s.state='queued'
+                 AND json_type(v.copy_json, '$.newsroom') IS NOT NULL LIMIT 1""", (channel,),
         ).fetchone() is not None
 
     @staticmethod
@@ -3100,12 +3123,20 @@ class RadioStore:
 
     AUDIO_RETENTION_SECONDS = 7 * 24 * 3600
 
-    def expire_old_queue(self, now: float):
-        # Continuous channels have no schedule transition to invalidate an abandoned queue.
-        self.db.execute(
-            """UPDATE segments SET status=? WHERE status=? AND created_at < ?""",
-            (SegmentStatus.CANCELLED.value, SegmentStatus.QUEUED.value, now - self.AUDIO_RETENTION_SECONDS),
-        )
+    def expire_old_queue(self, now: float) -> list[str]:
+        # The caller retires the receipts of abandoned, unplayed introductions
+        # in the same transaction, even on a paused continuous channel.
+        cutoff = now - self.AUDIO_RETENTION_SECONDS
+        stale = self.db.execute(
+            "SELECT id FROM segments WHERE status=? AND created_at < ?",
+            (SegmentStatus.QUEUED.value, cutoff),
+        ).fetchall()
+        if stale:
+            self.db.execute(
+                "UPDATE segments SET status=? WHERE status=? AND created_at < ?",
+                (SegmentStatus.CANCELLED.value, SegmentStatus.QUEUED.value, cutoff),
+            )
+        return [row["id"] for row in stale]
 
     def retire_expired_audio(self, max_age_seconds: int = AUDIO_RETENTION_SECONDS, now: float | None = None,
                              *, protected: set[str] | None = None, library: set[str] | None = None) -> int:

@@ -95,3 +95,8 @@ val section : visible:(string -> bool) -> config:Workspace.config -> section
     [keeper_rows ~config] is applied; each row is computed when the Keeper
     is asked for. *)
 val keeper_rows : config:Workspace.config -> string -> Yojson.Safe.t
+
+val keeper_rows_for_binding
+  :  config:Workspace.config -> Keeper_memory_writers.binding -> string -> Yojson.Safe.t
+(** Use the same table as the caller's snapshot and journal reads.
+    Pass the binding captured for [config.base_path]. *)

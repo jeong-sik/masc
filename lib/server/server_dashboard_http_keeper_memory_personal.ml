@@ -92,7 +92,7 @@ let handle_get state ~actor reqd keeper_name =
   else
     let config = Mcp_server.workspace_config state in
     let keepers_dir =
-      Config_dir_resolver.keepers_dir_for_base_path ~base_path:config.Workspace.base_path
+      (Keeper_memory_writers.binding ~base_path:config.Workspace.base_path).keepers_dir
     in
     match Current.read_personal_inventory ~keepers_dir ~keeper_id:keeper_name with
     | Ok inventory ->

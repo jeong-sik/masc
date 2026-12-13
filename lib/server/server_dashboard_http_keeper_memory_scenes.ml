@@ -104,18 +104,24 @@ let generator_identity ~person_config ~keeper (authz : Authz_state.t) =
     |> Option.to_result ~none:(Shared.Scene_generator_unavailable `Person)
 
 let current ?(read_equipment = Candle_equipment.read_persisted ~now:Time_compat.now)
-    ?(read_memories = Current.read_for_keepers_dir) ~config ~reauthorize ~moment target =
+    ?(read_memories = Current.read_for_keepers_dir) ~config ~binding ~reauthorize ~moment target =
   let base_path = config.Workspace.base_path in
   let admit () = Result.map_error (fun e -> Shared.Keeper_access_refused e) (reauthorize ()) in
   let* _ = admit () in
-  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  let same_table () =
+    if Keeper_memory_writers.current ~base_path binding then Ok () else Error Shared.Scene_changed
+  in
+  let* () = same_table () in
+  let keepers_dir = binding.keepers_dir in
   let unavailable = Shared.Current_memory_refused Renderer.Memory_unavailable in
   let* memory_unchanged = guard_file ~unavailable
     (Current.path_for_keepers_dir ~keepers_dir ~keeper_id:target.keeper) in
   let with_memories use =
+    let* () = same_table () in
     let snapshot = read_memories ~keepers_dir ~keeper_id:target.keeper in
     let* _, authz = admit () in
     let* () = memory_unchanged () in
+    let* () = same_table () in
     let* snapshot = Result.map_error (fun _ -> unavailable) snapshot in
     match snapshot with
     | None | Some { Current.facts = []; _ } -> Ok None
@@ -146,6 +152,7 @@ let current ?(read_equipment = Candle_equipment.read_persisted ~now:Time_compat.
                                     `String moment.local_time]) in
       let claim = Yojson.Safe.to_string
         (`Assoc ["local_time", `String moment.local_time; "memories", scene_claims]) in
+      let* () = same_table () in
       Ok (Some { revision; source_revision; claim; equipment; generator })
 
 let descriptor ~now ~moment reqd state source =
@@ -172,7 +179,8 @@ let with_store reqd ~base_path target revision use =
 let handle_get ?(now = Time_compat.now) ?read_memories ?read_equipment ~reauthorize state reqd target =
   with_moment ~now reqd @@ fun moment ->
   let config = Mcp_server.workspace_config state in
-  let read () = current ?read_equipment ?read_memories ~config ~reauthorize ~moment target in
+  let binding = Keeper_memory_writers.binding ~base_path:config.base_path in
+  let read () = current ?read_equipment ?read_memories ~config ~binding ~reauthorize ~moment target in
   with_source reqd read (fun source ->
     match target.view, source with
     | Scene, None -> Shared.respond reqd ~status:`OK (`Assoc ["state", `String "empty"])
@@ -215,7 +223,8 @@ let handle_post ?(now = Time_compat.now) ?render ~reauthorize state reqd target 
       | Error Workspace.Invalid_workspace_precondition -> Shared.error reqd `Bad_request "invalid_workspace_precondition"
       | Error Workspace.Workspace_precondition_failed -> Shared.error reqd `Conflict "workspace_precondition_failed"
       | Ok (`Assoc ["revision", `String revision]) when Store.is_scene_revision revision ->
-        let read () = current ~config ~reauthorize ~moment target in
+        let binding = Keeper_memory_writers.binding ~base_path:config.base_path in
+        let read () = current ~config ~binding ~reauthorize ~moment target in
         let read_source = require_current read revision in
         with_source reqd read_source (fun source ->
           with_store reqd ~base_path:config.base_path target revision (fun store version_id ->
@@ -230,6 +239,6 @@ let handle_post ?(now = Time_compat.now) ?render ~reauthorize state reqd target 
               | Ok _ -> descriptor ~now ~moment reqd "ready" source
               | Error e -> Shared.store_error reqd e in
             Shared.generate ~kind:`Scene ~render:(Option.value render ~default:configured) ~reauthorize
-              ~base_path:config.base_path ~keeper:target.keeper ~source_id:revision
+              ~base_path:config.base_path ~keeper:target.keeper ~binding ~source_id:revision
               ~current ~completed reqd store version_id))
       | Ok _ -> Shared.error reqd `Bad_request "invalid_revision"

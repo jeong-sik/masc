@@ -886,6 +886,49 @@ let test_a_merged_row_is_the_fleet_read_after_the_write () =
     (is_null (member "keeper" (Health.keeper_memory_health_row_http_json ~base_path:base ~keeper:"absent")))
 ;;
 
+let test_health_uses_one_writer_binding () =
+  let base_path = Unix.realpath (fresh_dir "masc-memory-health-binding") in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) @@ fun () ->
+  with_env "MASC_CONFIG_DIR" (Filename.concat base_path "config") @@ fun () ->
+  Eio_main.run @@ fun _ ->
+  Eio.Switch.run @@ fun sw ->
+  let config = Masc.Workspace.default_config base_path in
+  let link = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  let a = Filename.concat base_path "a" and b = Filename.concat base_path "b" in
+  let keeper_id = "solo" in
+  ignore (write_snapshot ~keepers_dir:a ~keeper_id [ fact "first" ]);
+  ignore (write_snapshot ~keepers_dir:a ~keeper_id [ fact "second" ]);
+  ignore (write_snapshot ~keepers_dir:b ~keeper_id [ fact "replacement" ]);
+  Fs_compat.mkdir_p (Filename.dirname link);
+  Unix.symlink a link;
+  let start () =
+    ignore (Masc.Keeper_memory_writers.start ~config ~sw
+      ~ask:(fun _ -> failwith "health asked")
+      ~ask_room:(fun _ -> failwith "health made room")
+      ~start_turn_log:(fun _ -> Error "health started a writer"))
+  in
+  let started = ref false in
+  let keeper_health ~config ~keepers_dir name =
+    if not !started then (started := true; start ());
+    Health.For_testing.keeper_health ~config ~keepers_dir name
+  in
+  let fleet () = keeper_obj keeper_id (Health.keeper_memory_health_http_json ~base_path) in
+  let row () = member "keeper" (Health.keeper_memory_health_row_http_json ~base_path ~keeper:keeper_id) in
+  let check revision writer json =
+    Alcotest.(check int) "revision belongs to the captured directory" revision (int_field "revision" json);
+    Alcotest.(check string) "table captured with the directory" writer (string_field "kind" (member "writer" json))
+  in
+  Health.For_testing.with_runtime ~keeper_health @@ fun () ->
+  check 2 "none_in_process" (fleet ());
+  Unix.unlink link;
+  Unix.symlink b link;
+  check 2 "no_writer" (row ());
+  check 2 "no_writer" (fleet ());
+  start ();
+  check 1 "no_writer" (row ());
+  check 1 "no_writer" (fleet ())
+;;
+
 let test_memory_health_reloads_only_the_changed_keeper () =
   let base = fresh_dir "masc-memory-health-incremental" in
   let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path:base in
@@ -996,6 +1039,7 @@ let () =
             test_row_health_reads_use_cache_and_invalidate
         ; Alcotest.test_case "cold health read and commit do not deadlock" `Quick
             test_cold_health_read_and_commit_do_not_deadlock
+        ; Alcotest.test_case "one directory and table per response" `Quick test_health_uses_one_writer_binding
         ; Alcotest.test_case "one Keeper's row is its fleet row" `Quick
             test_one_keepers_row_is_its_fleet_row
         ; Alcotest.test_case "the totals count the rows" `Quick test_totals_count_the_rows

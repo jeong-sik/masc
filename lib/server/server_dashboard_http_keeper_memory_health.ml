@@ -594,9 +594,8 @@ let register_row_roots ~config ~keepers_dir =
 let keeper_memory_health_http_json ~base_path =
   let generated_at = Time_compat.now () in
   let config = Workspace.default_config base_path in
-  let keepers_dir =
-    Config_dir_resolver.keepers_dir_for_base_path ~base_path
-  in
+  let binding = Keeper_memory_writers.binding ~base_path in
+  let keepers_dir = binding.keepers_dir in
   register_row_roots ~config ~keepers_dir;
   let entries =
     health_keeper_ids ~keepers_dir
@@ -607,7 +606,7 @@ let keeper_memory_health_http_json ~base_path =
         (left.snapshot_bytes + left.source_snapshot_bytes))
   in
   let totals = Keeper_memory_health_totals.of_rows (List.map totals_row entries) in
-  let writer = Keeper_memory_writer_health.keeper_rows ~config in
+  let writer = Keeper_memory_writer_health.keeper_rows_for_binding ~config binding in
   `Assoc
     [ "schema", `String schema
     ; "generated_at", `Float generated_at
@@ -626,7 +625,8 @@ let keeper_memory_health_http_json ~base_path =
    on its own. *)
 let keeper_memory_health_row_http_json ~base_path ~keeper =
   let config = Workspace.default_config base_path in
-  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  let binding = Keeper_memory_writers.binding ~base_path in
+  let keepers_dir = binding.keepers_dir in
   let generated_at = Time_compat.now () in
   register_row_roots ~config ~keepers_dir;
   let row =
@@ -634,7 +634,7 @@ let keeper_memory_health_row_http_json ~base_path ~keeper =
     then
       keeper_health_entry_to_json
         ~now:generated_at
-        ~writer:(Keeper_memory_writer_health.keeper_rows ~config)
+        ~writer:(Keeper_memory_writer_health.keeper_rows_for_binding ~config binding)
         (cached_keeper_health ~config ~keepers_dir keeper)
     else `Null
   in
@@ -650,7 +650,7 @@ module For_testing = struct
 
   let invalidate ~base_path ~keeper =
     invalidate_after_store_write
-      ~keepers_dir:(Config_dir_resolver.keepers_dir_for_base_path ~base_path)
+      ~keepers_dir:(Keeper_memory_writers.binding ~base_path).keepers_dir
       ~keeper_id:keeper
   ;;
 

@@ -522,6 +522,11 @@ let test_the_terminal_client_reads_and_retracts () =
   | Tui_wire.Recovery_required _ | Tui_wire.Unconfirmed _ -> fail "sending it again does not read as not current"
 ;;
 
+let replace_memory_table ~sw state () =
+  ignore (Keeper_memory_writers.start ~sw ~config:(Mcp_server.workspace_config state)
+    ~ask:(fun _ -> fail "unexpected read") ~ask_room:(fun _ -> fail "unexpected room request")
+    ~start_turn_log:(fun _ -> Error "unexpected writer"))
+
 let test_memory_scenes () =
   let module Scenes = Server_dashboard_http_keeper_memory_scenes in
   with_fixture @@ fun ~base_path ~router ~fx ~admin ~worker ->
@@ -832,7 +837,16 @@ supports-image-output = %b
   unavailable "generator_unavailable" (draw ~moment revision (fun () -> configure ~image_output:false));
   configure ~image_output:true;
   check string "a provider result returned after removal stays unpublished" "outcome_unknown"
-    (get ~router ~headers:admin (pin path moment) |> snd |> json_body |> fun info -> field info "state")
+    (get ~router ~headers:admin (pin path moment) |> snd |> json_body |> fun info -> field info "state");
+  clock := !clock +. 1.;
+  let new_frame = fresh () in
+  let status, raw = draw ~moment:(number new_frame "moment") (field new_frame "revision")
+      (replace_memory_table ~sw state) in
+  check int "a new table at the same path prevents publication" 409 status;
+  check string "new table needs a new observation" "scene_changed" (field (json_body raw) "error");
+  check string "old pixels were never stored" "outcome_unknown"
+    (get ~router ~headers:admin (pin path (number new_frame "moment")) |> snd |> json_body
+     |> fun info -> field info "state")
 ;;
 
 let test_memory_postcards () =
@@ -1036,7 +1050,27 @@ let test_memory_postcards () =
   let other = Filename.temp_dir "postcard-workspace" "" in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree other) (fun () ->
     check bool "same owner and memory in a different workspace have no postcard" true
-      (Keeper_memory_postcard_store.image (scoped other) ~version_id:first = Error Missing_version))
+      (Keeper_memory_postcard_store.image (scoped other) ~version_id:first = Error Missing_version));
+  Eio.Switch.run @@ fun sw ->
+  remember_memory (Mcp_server.workspace_config state) ~name:keeper_name ~claim:personal_claim
+    ~basis:(Types.Observed (Types.Personal (observation ())));
+  let version_id = "afb0b9e0-7c51-456e-a94e-41cdccfa94b9" in
+  let refused (status, raw) =
+    check int "a new table at the same path prevents sending" 500 status;
+    check string "recheck lost its table" "memory_unavailable"
+      Yojson.Safe.Util.(json_body raw |> member "error" |> to_string);
+    check bool "failed before sending releases the reservation" true
+      (generation_status store ~version_id = Ok (Available ()))
+  in
+  refused (render ~before_dispatch:(replace_memory_table ~sw state)
+             ~expect_send:false version_id png_a Fun.id);
+  let n = ref 0 in
+  let refuse_when () =
+    incr n;
+    if !n = 4 then replace_memory_table ~sw state ();
+    false
+  in
+  refused (render ~refuse_when ~expect_send:false version_id png_a Fun.id)
 ;;
 
 let test_scene_raster_retention () =

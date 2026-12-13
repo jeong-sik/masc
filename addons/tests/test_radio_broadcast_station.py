@@ -806,6 +806,42 @@ class BroadcastStationCoreTests(unittest.IsolatedAsyncioTestCase):
             second = await search.search("North Quartet - Last Train", limit=1)
         self.assertEqual([first[0]["artist"], second[0]["artist"]], ["North", "North Quartet"])
 
+    async def test_mixed_search_skips_unservable_local_audio_before_limiting_candidates(self):
+        search = TrackSearcher(self.store, allow_youtube=False, music_dir=self.root)
+        self.store.upsert_track(
+            source=TrackSource.YOUTUBE, track_id="ytRecord001", seconds=184,
+            artist="North Quartet", title="Last Train", channel="North Quartet - Topic",
+        )
+        path = self.root / "large.wav"
+        with path.open("wb") as audio:
+            audio.truncate(128 * 1024 * 1024 + 1)
+        for index in range(42):
+            self.store.upsert_track(
+                source=TrackSource.LOCAL, track_id=f"local:{index:064x}", seconds=184,
+                artist="North Quartet", title="Last Train", local_path=str(path),
+            )
+        for query in ("North Quartet", "North Quartet Last Train"):
+            self.assertEqual((await search.search(query, limit=1))[0]["id"], "ytRecord001")
+        path.write_bytes(b"RIFF-test")
+        self.assertEqual((await search.search("North Quartet Last Train", limit=1))[0]["source"], "local")
+
+    async def test_search_returns_the_committed_version_on_the_first_live_refresh(self):
+        search = TrackSearcher(self.store, yt_dlp="yt-dlp", allow_live_network=False)
+        self.store.upsert_track(
+            source=TrackSource.YOUTUBE, track_id="ytRecord001", seconds=200,
+            artist="North Quartet", title="Last Train (Live)", channel="North Quartet - Topic",
+        )
+        self.store.upsert_track(
+            source=TrackSource.SPOTIFY, track_id="spotify:track:" + "A" * 22, seconds=184,
+            artist="North Quartet", title="Last Train",
+        )
+        updated = dict(id="ytRecord001", artist="North Quartet", title="Last Train",
+                       seconds=184, channel="North Quartet - Topic")
+        with patch.object(search, "_fetch_youtube_candidates", return_value=[updated]):
+            hits = await search.search("North Quartet Last Train")
+        self.assertEqual((hits[0]["id"], hits[0]["title"], hits[0]["seconds"]), ("ytRecord001", "Last Train", 184))
+        self.assertEqual(sum(row["id"] == "ytRecord001" for row in hits), 1)
+
     async def test_multi_source_live_search_interleaving_vault_tracks_and_host_spotify_sync(self):
         # 1. SoundCloud canonical URL validation rejects reserved/malformed URLs
         self.assertEqual(

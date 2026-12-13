@@ -25,6 +25,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from audio_files import LOCAL_TRACK_MIME, read_local_track_slice_safe
 from models import (
     APPLE_SONG_RE,
     VIDEO_RE,
@@ -43,7 +44,6 @@ from store import RadioStore
 
 LOG = logging.getLogger("radio.search")
 
-AUDIO_EXTS = {".mp3", ".m4a", ".flac", ".wav", ".ogg", ".opus", ".aac"}
 MIN_TRACK_SECONDS = 45
 MAX_TRACK_SECONDS = 900
 YOUTUBE_CACHE_TTL = 600.0
@@ -243,7 +243,7 @@ class TrackSearcher:
             dirnames[:] = safe_dirs
             for fname in filenames:
                 fpath = Path(dirpath) / fname
-                if fpath.suffix.lower() not in AUDIO_EXTS:
+                if fpath.suffix.lower() not in LOCAL_TRACK_MIME:
                     continue
                 try:
                     linfo = fpath.lstat()
@@ -755,16 +755,21 @@ class TrackSearcher:
                     continue
         return out
 
-    def _local_candidate_available(self, track: dict) -> bool:
-        if self.music_dir is None or not track.get("local_path"):
-            return False
-        path = Path(track["local_path"])
-        try:
-            return (path.is_absolute() and path.suffix.lower() in AUDIO_EXTS and not path.is_symlink()
-                    and path.resolve(strict=True).is_relative_to(self.music_dir)
-                    and path.is_file() and path.stat().st_size > 0)
-        except (OSError, RuntimeError, ValueError):
-            return False
+    def _mixed_catalog(self, rows: list[dict], label: str, shortlist: int) -> list[dict]:
+        """Probe local candidates off the event loop using the receiver's file checks."""
+        rows.sort(key=lambda row: _suggestion_rank(label, row))
+        kept = []
+        for row in rows:
+            if len(kept) >= shortlist and not _matches_label(label, row):
+                break
+            if row["source"] == TrackSource.LOCAL:
+                path = row.get("local_path")
+                if not self.music_dir or not path or read_local_track_slice_safe(self.music_dir, path) is None:
+                    continue
+            kept.append(row)
+            if len(kept) == 40:
+                break
+        return kept
 
     async def search(
         self,
@@ -853,8 +858,7 @@ class TrackSearcher:
             return []
 
         # 1. Local catalog matches (shared station catalog across all sources)
-        results: list[dict] = []
-        seen_ids: set[str] = set()
+        by_id: dict[str, dict] = {}
         src_filter = None if source in ("all", "catalog") else source
         unplayed_by_src: dict[str, int] = {}
         norm_q = _query_label(q)
@@ -866,21 +870,17 @@ class TrackSearcher:
         # further down the catalog must not suppress a provider lookup.
         shortlist = min(lim * 2, 40)
         mixed = source == "all"
-        explicit_label = mixed and any(sep in norm_q for sep in _SEPARATORS)
-        catalog = self.store.list_tracks(
-            query=q, source=src_filter, limit=40 if mixed else shortlist, priority=priority if mixed else None,
+        if mixed:
+            catalog = await asyncio.to_thread(self._mixed_catalog, self.store.matching_tracks(q), norm_q, shortlist)
+        else:
+            catalog = self.store.list_tracks(query=q, source=src_filter, limit=shortlist)
+        full_query = mixed and (
+            any(sep in norm_q for sep in _SEPARATORS) or any(_matches_label(norm_q, t) for t in catalog)
         )
-        for i, tr in enumerate(catalog):
-            matched = _matches_label(norm_q, tr)
-            if i >= shortlist and not matched:
-                continue
-            if mixed and tr["source"] == TrackSource.LOCAL and not self._local_candidate_available(tr):
-                continue
-            if tr["id"] not in seen_ids:
-                seen_ids.add(tr["id"])
-                results.append(dict(tr))
-                if tr["id"] not in recently and (not explicit_label or matched):
-                    unplayed_by_src[tr["source"]] = unplayed_by_src.get(tr["source"], 0) + 1
+        for tr in catalog:
+            by_id[tr["id"]] = tr
+            if tr["id"] not in recently and (not full_query or _matches_label(norm_q, tr)):
+                unplayed_by_src[tr["source"]] = unplayed_by_src.get(tr["source"], 0) + 1
 
         now = time.time()
         safe_cc = _safe_country(country)
@@ -953,13 +953,12 @@ class TrackSearcher:
                 else:
                     committed = self._commit_youtube_candidates(cands, actor)
                 for tr in committed:
-                    if tr["id"] not in seen_ids:
-                        seen_ids.add(tr["id"])
-                        results.append(dict(tr))
+                    # A provider can refresh a partial catalog match in this same search.
+                    by_id[tr["id"]] = tr
 
         # Group by source and round-robin interleave unplayed first, then recently_played,
         # so source="all" always delivers genuine multi-source variety instead of one provider monopolizing!
-        annotated = [{**tr, "recently_played": tr["id"] in recently} for tr in results]
+        annotated = [{**tr, "recently_played": tr["id"] in recently} for tr in by_id.values()]
         if source == "all":
             preferred_order = ("spotify", "apple_music", "youtube", "soundcloud", "vault", "local")
 

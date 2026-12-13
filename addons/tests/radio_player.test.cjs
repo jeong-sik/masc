@@ -28,13 +28,19 @@ function mount() {
 
 function receiver(overrides = {}, onDecode = () => {}) {
   let now = 0;
-  let render;
   const audio = media();
   const video = media();
   const embed = mount();
+  let sample = 128;
+  let frame;
+  let lit = 0;
+  const led = {
+    clearRect() { lit = 0; },
+    fillRect() { if (this.fillStyle !== "#1c212c") lit += 1; },
+  };
   const elements = {
-    "vu-mode": {},
-    "vu-meter": { width: 240, height: 20, getContext() { return { clearRect() {}, fillRect() {} }; } },
+    "vu-meter": { getContext: () => led, width: 240, height: 20 },
+    "vu-db": {}, "vu-mode": {},
     "direct-audio": audio, "vault-video": video, "embed-stage": embed,
     "spotify-stage": mount(), "spotify-player": mount(), "yt-player": mount(),
   };
@@ -44,13 +50,13 @@ function receiver(overrides = {}, onDecode = () => {}) {
     document: { getElementById: id => elements[id] || null, createElement: mount },
     performance: { now: () => now * 1000 },
     AbortController, URL, setTimeout, clearTimeout,
-    requestAnimationFrame(fn) { render = fn; return 1; }, addEventListener() {},
+    requestAnimationFrame(fn) { frame = fn; return 1; }, addEventListener() {},
     fetch: async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(1) }),
     AudioContext: class {
       get state() { return "running"; }
       get currentTime() { return now; }
       createGain() { return { gain: { setValueAtTime() {} }, connect() {} }; }
-      createAnalyser() { return { connect() {} }; }
+      createAnalyser() { return { connect() {}, getByteTimeDomainData(data) { data.fill(sample); } }; }
       decodeAudioData(buf, resolve) { decodes.push(resolve); onDecode(buf); }
       createBufferSource() {
         const rates = [];
@@ -67,10 +73,13 @@ function receiver(overrides = {}, onDecode = () => {}) {
   player.runInNewContext(browser);
   const radio = browser.RadioPlayer;
   radio.toggleTune();
-  return {
-    radio, audio, video, embed, decodes, starts, spotifyFrame: elements["spotify-player"], advance(seconds) { now += seconds; },
-    signal() { render(); return elements["vu-mode"].textContent; },
-  };
+  function readMeter(value) {
+    sample = value;
+    frame();
+    return { value: elements["vu-db"].textContent, mode: elements["vu-mode"].textContent, lit };
+  }
+  return { radio, audio, video, embed, decodes, starts, readMeter, spotifyFrame: elements["spotify-player"],
+    signal() { frame(); return elements["vu-mode"].textContent; }, advance(seconds) { now += seconds; } };
 }
 
 function speech(duration) {
@@ -1332,4 +1341,27 @@ test("Spotify clears a confirmed signal on a late pause at the broadcast cut", a
   advance(118);
   handlers.playback_update({ data: { playingURI, isPaused: true } });
   assert.equal(signal(), idle);
+});
+
+test("only analysed samples drive the decibel meter and LEDs", async () => {
+  const { radio, decodes, readMeter } = receiver({
+    SpotifyIframeApi: {
+      createController(el, options, done) { done({ play() {}, pause() {}, seek() {} }); },
+    },
+  });
+  radio.sync({ state: "live", playing: voice(16, 0) });
+  await flush();
+  decodes.shift()(speech(16));
+  await flush();
+  assert.equal(readMeter(192).value, "-6 dBFS");
+  assert.equal(readMeter(128).value, "−∞ dBFS");
+  assert.ok(readMeter(192).lit > 0);
+  radio.sync(spotify("A"));
+  await flush();
+  for (const volume of [25, 100]) {
+    radio.setVolume(volume);
+    assert.deepEqual(readMeter(240), { mode: "Spotify", value: "EXTERNAL", lit: 0 });
+  }
+  radio.toggleTune();
+  assert.deepEqual(readMeter(200), { mode: "VU OFF", value: "—", lit: 0 });
 });

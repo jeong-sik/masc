@@ -3449,6 +3449,86 @@ test("a failed original is not retried when the announcement no longer fits", as
   assert.deepEqual(audio.plays, [110]);
 });
 
+test("returning from the original needs time for a new station announcement", async t => {
+  for (const remaining of [2, 6, 7]) {
+    const { radio, audio, listening, advance } = timedReceiver();
+    t.after(() => radio.stop());
+    const state = announcedSong(remaining + 8, { track: { audio_url: "/track/local:" + "b".repeat(64) } });
+    radio.sync(state);
+    await flush();
+    audio.onerror();
+    await flush();
+    assert.equal(audio.src, original.audio_url);
+    advance(8);
+    audio.currentTime = 8;
+    listening.select("auto");
+    await flush();
+    assert.equal(audio.src, state.playing.track.audio_url);
+    audio.onerror();
+    await flush();
+    const starts = [state.playing.elapsed, 0, state.playing.elapsed + 8];
+    if (remaining > 6) starts.push(0);
+    assert.deepEqual(audio.plays, starts);
+  }
+});
+
+test("a delayed interval completion hands off once and permits a revised cut", async t => {
+  for (const first of ["play", "ended", "timer"]) {
+    const { radio, audio, timers, advance } = timedReceiver();
+    t.after(() => radio.stop());
+    let release;
+    let ended = 0;
+    radio.setOnTrackEnded(() => { ended++; });
+    if (first !== "ended") audio.play = () => new Promise(resolve => { release = resolve; });
+    audio.duration = 10;
+    const announced_interval = { ...original, manual_only: false, music_after: 6, seconds: 10 };
+    radio.sync(announcedSong(10, { announced_interval }));
+    await flush();
+    const alarm = [...timers].find(([, ms]) => ms === 10000)[0];
+    advance(11);
+    if (first === "timer") alarm();
+    if (release) release();
+    else {
+      audio.currentTime = audio.duration;
+      audio.onended();
+    }
+    await flush();
+    if (first !== "timer") alarm();
+    assert.equal(ended, 1, first);
+    audio.play = media().play;
+    radio.sync(announcedSong(14, { elapsed: 121, duration: 135, announced_interval }));
+    await flush();
+    assert.equal(audio.plays.length, first === "ended" ? 2 : 1, first);
+    assert.ok([...timers.values()].includes(14000), first);
+  }
+});
+
+test("the scheduled cut retires an early EOF or a blocked station player exactly once", async t => {
+  for (const fault of ["early end", "blocked", "late error"]) {
+    const { radio, audio, advance, elements, timers } = timedReceiver();
+    t.after(() => radio.stop());
+    let ended = 0;
+    radio.setOnTrackEnded(() => { ended++; });
+    if (fault === "blocked") audio.play = () => Promise.reject({ name: "NotAllowedError" });
+    audio.duration = 10;
+    radio.sync(announcedSong(10));
+    await flush();
+    const alarm = [...timers].find(([, ms]) => ms === 10000)[0];
+    advance(9.8);
+    if (fault === "early end") {
+      audio.currentTime = 9.8;
+      audio.onended();
+    }
+    assert.equal(ended, 0, fault);
+    assert.equal(elements.hear.hidden, fault !== "blocked", fault);
+    advance(0.3);
+    if (fault === "late error") audio.onerror();
+    alarm();
+    assert.equal(ended, 1, fault);
+    assert.equal(elements.hear.hidden, true, fault);
+  }
+});
+
 test("one failed rendition falls through to station music without retrying every poll", () => {
   const { audio, radio, advance } = receiver();
   const state = withOriginal(apple("111"));

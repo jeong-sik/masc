@@ -20,6 +20,10 @@ let inbound_mode_of_stimulus (stimulus : Keeper_event_queue.stimulus)
   =
   match Keeper_stimulus_wake_policy.effective_urgency stimulus, stimulus.payload with
   | ( Keeper_event_queue.Immediate
+    , Keeper_event_queue.Schedule_due { patchbay = Some receipt; occurrence_id; _ } )
+    when String.equal occurrence_id stimulus.post_id
+         && Option.is_some (Patchbay_engine.steering_output receipt) -> Steer
+  | ( Keeper_event_queue.Immediate
     , ( Keeper_event_queue.Workspace_message _
       | Keeper_event_queue.Connector_attention _
       | Keeper_event_queue.Hitl_resolved _

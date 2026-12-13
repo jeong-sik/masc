@@ -351,7 +351,8 @@ Keeper를 깨우는 순간 엔진은 이번 입력이 어느 케이블로 누구
 ### 7.1 케이블 속성 vs 내장 유틸 모듈 (`[[utilities]]`)
 
 - **케이블 속성** (단일 와이어 위, 간결함 유지):
-  - `wake = "now" | "at_tick" | "carry"` (`RFC-keeper-reaction-and-queue` §4.2 의 세 때를 그대로 쓴다. 셋 다 대상 Keeper 큐로 같은 길을 가고 깨우는 때만 다르다. `now` 는 바로 깨운다. `at_tick` 은 대상 Keeper 의 다음 틱 경계에 깨우고 틱 길이는 `heartbeat.turn_tick_sec` 가 정한다. 출하값은 300초고 `off` 면 바로 깨운다. `carry` 는 깨우지 않고 큐를 읽는 다음 턴이 읽는다. stages RFC §7.7)
+  - `wake = "now" | "steer" | "at_tick" | "carry"`. 기본값인 `now`는 즉시 예약한다. `at_tick`은 다음 틱에 예약하고 틱이 꺼져 있으면 즉시 예약한다. `carry`는 새 턴을 깨우지 않고 다음 턴에 전달한다.
+  - `steer`는 애드온의 지정 출력과 Keeper 한 명의 수신함을 직접 연결할 때만 쓴다. 즉시 예약하고 실행 중인 턴에도 다음 도구 경계에서 신호를 알린다. 이 알림으로 예약이 완료되지는 않는다. [실행과 호환성](../guides/PATCHBAY-WAKE-MODEL-CORRESPONDENCE.md#active-turn-notification)
   - `when = "..."` (닫힌 `cable_filter`: `any`, `verdict:approved`, `verdict:rejected`, `tool:<name>` [`Tool_called | Tool_succeeded | Tool_failed` 모두 매칭], `goal:<id>`, `has_ref:<kind>`)
   - `exclude_actor = true | false`
 - **내장 유틸 모듈** (상태·다중 와이어, 대시보드 랙에서 LED 와 진행률 표시):

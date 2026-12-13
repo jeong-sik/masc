@@ -73,6 +73,8 @@ import {
   renderPatchToml,
   validatePatchSlug,
   wakeModeFromToml,
+  wakeModeToToml,
+  wakeOptionsFor,
   type PatchbayCable,
   type PatchbayGroup,
   type PatchbayInsert,
@@ -347,6 +349,19 @@ describe('server jack grammar in the rack', () => {
 
 describe('patchbay-model', () => {
   const utils = makeUtilities()
+
+  it('offers an active-turn cue only on individual add-on outputs to a Keeper inbox', () => {
+    const signals = (fromJack: string, toJack = 'keeper:dj.in.inbox') =>
+      wakeOptionsFor({ fromJack, toJack }).map(option => option.mode)
+    const source = 'addon:show/live.out.return'
+    expect(signals(source)).toContain('STEER')
+    for (const other of ['addon:show/live.out.all', 'addon:show/live.out.action_completed:send',
+      'schedule:alarm.out.tick', 'keeper:producer.out.all']) {
+      expect(signals(other)).not.toContain('STEER')
+    }
+    expect(signals(source, 'group:hosts.in.dispatch_one')).not.toContain('STEER')
+    expect(wakeModeFromToml(wakeModeToToml('STEER'))).toBe('STEER')
+  })
 
   it('keeps literal IDs distinct from escaped schedule components in cable endpoints', () => {
     for (const [id, address] of [

@@ -59,17 +59,20 @@ let utility_kind_name = function
   | Utility_fusion_output -> "FUSION_OUTPUT"
 
 type wake_mode =
+  | Wake_steer
   | Wake_now
   | Wake_at_tick
   | Wake_carry
 [@@deriving enumerate]
 
 let wake_mode_of = function
+  | Patchbay_first_class.Wake_steer -> Wake_steer
   | Patchbay_first_class.Wake_now -> Wake_now
   | Patchbay_first_class.Wake_at_tick -> Wake_at_tick
   | Patchbay_first_class.Wake_carry -> Wake_carry
 
 let wake_mode_name = function
+  | Wake_steer -> "STEER"
   | Wake_now -> "NOW"
   | Wake_at_tick -> "AT_TICK"
   | Wake_carry -> "CARRY"

@@ -2172,6 +2172,7 @@ enum PatchbayUtilityKind {
 }
 
 enum PatchbayWakeMode {
+  STEER
   NOW
   AT_TICK
   CARRY

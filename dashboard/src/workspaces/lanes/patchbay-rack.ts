@@ -140,7 +140,7 @@ import {
   shortPortLabel,
   utilityKindLabel,
   validatePatchSlug,
-  WAKE_OPTIONS,
+  wakeOptionsFor,
   type GateEvalContext,
   type HookPointKind,
   type ParsedFilterKind,
@@ -5140,7 +5140,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
             <span className="pb-activity-meta" data-testid="pb-cable-activity">${activityMeta}</span>
           `}
           ${wakesKeeper && html`<div className="pb-seg-group" role="group" aria-label="전달 시점">
-            ${WAKE_OPTIONS.map((opt) => html`
+            ${wakeOptionsFor(selectedCable).map((opt) => html`
               <button
                 key=${opt.mode}
                 type="button"

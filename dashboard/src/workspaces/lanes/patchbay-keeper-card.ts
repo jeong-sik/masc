@@ -102,6 +102,8 @@ export function listTellsTurn(facts: KeeperCardFacts): boolean {
 /** The words `WAKE_OPTIONS` gives each wake mode; a mode added to the type is a compile error here. */
 export function wakeModeText(mode: PatchbayWakeMode): string {
   switch (mode) {
+    case 'STEER':
+      return '진행 중인 턴에 알림'
     case 'NOW':
       return '즉시 깨움'
     case 'AT_TICK':

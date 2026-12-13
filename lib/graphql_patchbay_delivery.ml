@@ -53,7 +53,7 @@ let target = function
 let refusal_hint = function
   | E.Keeper { wake = FC.Wake_carry; _ } ->
       "수신 Keeper의 접근 권한과 다음 턴에 동봉할 내용의 저장 상태를 확인하세요."
-  | E.Keeper { wake = FC.Wake_now | FC.Wake_at_tick; _ } ->
+  | E.Keeper { wake = FC.Wake_steer | FC.Wake_now | FC.Wake_at_tick; _ } ->
       "수신 Keeper의 접근 권한과 깨움 예약을 확인하세요."
   | E.Addon_refresh _ ->
       "설치한 Add-on에 실행 중인 인스턴스가 있는지 확인하세요."

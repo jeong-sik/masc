@@ -244,6 +244,7 @@ val patch_edges :
 type validation_error =
   | Empty_cable_id
   | Duplicate_cable_id of string
+  | Invalid_steer_route of string
   | Duplicate_utility_id of string
   | Invalid_join_slots of { utility_id : string; reason : string }
   | Invalid_switch_branches of { utility_id : string; reason : string }

@@ -156,6 +156,7 @@ val required_refs_of_in_port : in_port -> ref_requirement
 
 (** When the receiving Keeper is woken for a cable delivery. *)
 type wake_mode =
+  | Wake_steer
   | Wake_now
   | Wake_at_tick
   | Wake_carry
@@ -173,6 +174,10 @@ type in_jack = {
   target : module_addr;
   port : in_port;
 }
+
+val addon_installation_id : module_addr -> string option
+val allows_steer : out_jack -> in_jack -> bool
+(** Only a direct, named add-on output to a Keeper inbox may signal the active turn. *)
 
 val out_jack_to_string : out_jack -> string
 val parse_out_jack : string -> (out_jack, string) result

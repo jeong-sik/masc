@@ -565,6 +565,7 @@ let patch_edges ~patch_id (cables : cable list) : FC.patch_edges =
 type validation_error =
   | Empty_cable_id
   | Duplicate_cable_id of string
+  | Invalid_steer_route of string
   | Duplicate_utility_id of string
   | Invalid_join_slots of { utility_id : string; reason : string }
   | Invalid_switch_branches of { utility_id : string; reason : string }
@@ -583,6 +584,8 @@ type validation_error =
 
 let validation_error_to_string = function
   | Empty_cable_id -> "cable id must not be empty"
+  | Invalid_steer_route id ->
+      Printf.sprintf "cable '%s': steer requires a direct add-on output to a Keeper inbox" id
   | Duplicate_cable_id id -> Printf.sprintf "duplicate cable id '%s'" id
   | Duplicate_utility_id id -> Printf.sprintf "duplicate utility id '%s'" id
   | Invalid_join_slots { utility_id; reason } ->
@@ -690,6 +693,10 @@ let validate_cable ~utilities (cable : cable) =
   @ payload_errors
   @ validate_filter_refs cable
   @ validate_tool_filter cable
+  @ (if FC.equal_wake_mode cable.wake FC.Wake_steer
+        && not (FC.allows_steer cable.from_jack cable.to_jack)
+     then [Invalid_steer_route cable.id]
+     else [])
 
 let duplicates ~equal ids =
   let rec loop seen reported = function

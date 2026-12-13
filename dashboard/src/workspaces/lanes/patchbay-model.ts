@@ -15,7 +15,7 @@ import { GOAL_PHASES, type GoalPhase } from '../work/types'
 
 export type { LaneArchetype }
 
-export type PatchbayWakeMode = 'NOW' | 'AT_TICK' | 'CARRY'
+export type PatchbayWakeMode = 'STEER' | 'NOW' | 'AT_TICK' | 'CARRY'
 
 export type PatchbayControlKind = 'JOIN' | 'GATE' | 'SWITCH'
 export type FusionUtilityKind = 'FUSION_INPUT' | 'FUSION_PANEL' | 'FUSION_JUDGE' | 'FUSION_FINAL' | 'FUSION_OUTPUT'
@@ -443,6 +443,7 @@ export const DOMAIN_SOURCES: readonly {
 
 export const WAKE_OPTIONS: readonly { readonly mode: PatchbayWakeMode; readonly label: string; readonly toml: string }[] = [
   { mode: 'NOW', label: '즉시 깨움', toml: 'now' },
+  { mode: 'STEER', label: '진행 중인 턴에 알림', toml: 'steer' },
   { mode: 'AT_TICK', label: '주기마다 모아서', toml: 'at_tick' },
   { mode: 'CARRY', label: '다음 턴에 동봉', toml: 'carry' },
 ]
@@ -1260,8 +1261,18 @@ export function evaluateGateState(raw: string | null, ctx: GateEvalContext): Pat
   return 'dynamic'
 }
 
-export function wakeModeToToml(mode: PatchbayWakeMode): 'now' | 'at_tick' | 'carry' {
+export function wakeOptionsFor(cable: Pick<PatchbayCable, 'fromJack' | 'toJack'>): typeof WAKE_OPTIONS {
+  const from = parseOutJack(cable.fromJack)
+  const to = parseInJack(cable.toJack)
+  if (from?.owner.kind === 'addon' && from.port.kind === 'addon_output'
+      && to?.target.kind === 'keeper' && to.port.kind === 'keeper_inbox') return WAKE_OPTIONS
+  return WAKE_OPTIONS.filter(option => option.mode !== 'STEER')
+}
+
+export function wakeModeToToml(mode: PatchbayWakeMode): 'steer' | 'now' | 'at_tick' | 'carry' {
   switch (mode) {
+    case 'STEER':
+      return 'steer'
     case 'NOW':
       return 'now'
     case 'AT_TICK':
@@ -1273,6 +1284,9 @@ export function wakeModeToToml(mode: PatchbayWakeMode): 'now' | 'at_tick' | 'car
 
 export function wakeModeFromToml(raw: string): PatchbayWakeMode | null {
   switch (raw) {
+    case 'steer':
+    case 'STEER':
+      return 'STEER'
     case 'now':
     case 'NOW':
       return 'NOW'

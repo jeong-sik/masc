@@ -1,4 +1,5 @@
 From MascWriterProgress Require Import WriterProgressLaws.
+From MascWriterProgress Require Composition.
 
 Print Assumptions displayed.
 Print Assumptions once.
@@ -99,3 +100,31 @@ Print Assumptions LaneChange.refresh_witness.
 Print Assumptions Head.retains_exactly.
 Print Assumptions Head.adoption_head.
 Print Assumptions Head.discarded_no_adoption.
+Print Assumptions Composition.Drain.valid_preserved.
+Print Assumptions Composition.Drain.reads_all_once_running.
+Print Assumptions Composition.Drain.drain_trace_nonvacuous.
+Print Assumptions Composition.Drain.lost_hint_without_pulse_starves.
+Print Assumptions Composition.OperatorAct.refused_act_keeps_ticket.
+Print Assumptions Composition.OperatorAct.accepted_act_rotates_and_advances.
+Print Assumptions Composition.OperatorAct.refused_act_cancels_mutant.
+Print Assumptions Composition.OperatorAct.skip_keeps_ask_mutant.
+Print Assumptions Composition.JointInvariants.booting_read_flagged_joint.
+Print Assumptions Composition.JointInvariants.unmarked_read_is_checked_joint.
+Print Assumptions Composition.JointInvariants.passed_accounted_joint.
+Print Assumptions Composition.JointInvariants.table_new_writer_commits.
+Print Assumptions Composition.JointInvariants.ImmediateChain.no_ask_loop_combined.
+Print Assumptions Composition.JointInvariants.ImmediateChain.no_ask_loop_tla_bound.
+Print Assumptions Composition.Controls.adopt_at_end_control.
+Print Assumptions Composition.Controls.apply_stale_answer_control.
+Print Assumptions Composition.Controls.e4_reads_any_one_item_end_control.
+Print Assumptions Composition.Controls.e4_reads_no_lane_control.
+Print Assumptions Composition.Controls.e4_reads_end_of_skipped_item_control.
+Print Assumptions Composition.Controls.e4_reads_the_state_control.
+Print Assumptions Composition.Controls.launcher_makes_writer_control.
+Print Assumptions Composition.Controls.launcher_makes_writer_live_control.
+Print Assumptions Composition.Controls.position_first_control.
+Print Assumptions Composition.Controls.read_unmarked_without_writer_control.
+Print Assumptions Composition.Controls.retire_ignores_registry_control.
+Print Assumptions Composition.Controls.split_by_turn_lines_control.
+Print Assumptions Composition.Controls.second_reading_after_adopt_witness.
+Print Assumptions Composition.Controls.write_by_a_new_writer_witness.

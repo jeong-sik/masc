@@ -396,9 +396,28 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     })
 
     expect(view.getByTestId('pb-signal-triggers-hub')).not.toBeNull()
-    for (const kind of ['udp', 'osc', 'tcp', 'unix', 'audio_freq', 'bluetooth', 'thunderbolt_usb', 'fs_watch', 'call_poke']) {
+    for (const kind of [
+      'udp', 'port_knock', 'tcp', 'unix', 'net_presence',
+      'websocket', 'mqtt', 'sse',
+      'audio_freq', 'osc', 'midi',
+      'bluetooth', 'thunderbolt_usb', 'serial_uart', 'fs_watch',
+      'call_poke', 'cron_pulse',
+    ]) {
       expect(view.getByTestId(`pb-sig-card-${kind}`)).not.toBeNull()
     }
+
+    // Category filter narrows to the 3 streaming/IoT transports and restores cleanly on 'all'.
+    await act(async () => {
+      fireEvent.click(view.getByTestId('pb-sig-filter-실시간 스트림/IoT'))
+    })
+    expect(view.queryByTestId('pb-sig-card-mqtt')).not.toBeNull()
+    expect(view.queryByTestId('pb-sig-card-websocket')).not.toBeNull()
+    expect(view.queryByTestId('pb-sig-card-sse')).not.toBeNull()
+    expect(view.queryByTestId('pb-sig-card-udp')).toBeNull()
+    await act(async () => {
+      fireEvent.click(view.getByTestId('pb-sig-filter-all'))
+    })
+    expect(view.queryByTestId('pb-sig-card-udp')).not.toBeNull()
 
     // Wait for initial declaration load to clear lockedReason.
     await vi.waitFor(() => {
@@ -482,5 +501,38 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
       const manifestInput = view.getByTestId('pb-wh-create-form').querySelectorAll('input')[2] as HTMLInputElement
       expect(manifestInput.value).toBe('/auto/packages/webhook-0.1.0/lane.toml')
     })
+  })
+
+  it('pokes a ready inbound webhook directly from the Patchbay canvas strip card in 1 click', async () => {
+    const pokeCalls: Record<string, unknown>[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url === '/api/v1/lane-addons/webhook-poke' && init?.method === 'POST') {
+        pokeCalls.push(JSON.parse(String(init.body)) as Record<string, unknown>)
+        return jsonResponse({ event_id: 'evt-canvas-1', delivery_id: 'poke-canvas-1', state: 'retained' }, 202)
+      }
+      return jsonResponse({}, 404)
+    }) as typeof fetch
+
+    const view = render(html`
+      <${PatchbayRack}
+        isAdmin=${true}
+        canWrite=${true}
+        transport=${makeStubTransport()}
+        initialSnapshot=${snapshotWithWebhook}
+        initialWebhookDeclarations=${[multiPortWebhookDecl]}
+      />
+    `)
+
+    const pokeBtn = view.getByTestId('pb-canvas-poke-webhook-gh-pr')
+    expect(pokeBtn.textContent).toContain('지금 찌르기')
+    await act(async () => {
+      fireEvent.click(pokeBtn)
+    })
+
+    expect(pokeCalls).toHaveLength(1)
+    expect(pokeCalls[0]?.installation_id).toBe('webhook')
+    expect(pokeCalls[0]?.binding_id).toBe('gh-pr')
+    expect((pokeCalls[0]?.payload as Record<string, unknown>)?.source).toBe('patchbay_canvas')
   })
 })

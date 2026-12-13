@@ -4,9 +4,10 @@
  * Two integrated views right inside Patchbay:
  * 1. Webhook 커넥터 (9종): GitHub, Stripe, Slack, Discord, Linear, Standard,
  *    HMAC-SHA256, Bearer/GitLab, MASC + 1-click ⚡ 지금 찌르기 (Poke).
- * 2. 소켓 · 하드웨어 · 주파수 트리거 (9종): UDP/WoL, OSC, TCP, Unix Socket,
- *    Audio Frequency (Hz/DTMF), Bluetooth, Thunderbolt/USB, Filesystem Watch,
- *    Call/Twilio/Poke — with 1-click Patchbay jack provisioning, live Poke,
+ * 2. 소켓 · 하드웨어 · 주파수 트리거 (17종): UDP/WoL, 포트 노킹, TCP, Unix Socket,
+ *    Wi-Fi/Net, WebSocket, MQTT, SSE, Audio Hz/DTMF/Peak, OSC, MIDI, Bluetooth,
+ *    Thunderbolt/USB, Serial/UART, Filesystem Watch, Call/Twilio/Poke, Cron/Pulse
+ *    — with 1-click Patchbay jack provisioning, live Poke, category filters,
  *    and pre-filled `addons/signal-triggers/bridge.py` launcher commands.
  */
 
@@ -33,10 +34,12 @@ import {
   isDynamicWebhookPackage,
   isSafeWebhookComponent,
   pokeInboundWebhook,
+  SIGNAL_TRIGGER_CATEGORIES,
   SIGNAL_TRIGGER_TRANSPORTS,
   WEBHOOK_CREDENTIAL_STATUS_INFO,
   WEBHOOK_PROTOCOL_INFO,
   WEBHOOK_PROTOCOLS,
+  type SignalTriggerCategory,
   type SignalTriggerKind,
   type SignalTriggerTransportInfo,
   type WebhookDeclarationInventory,
@@ -136,6 +139,7 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
   const [createBusy, setCreateBusy] = useState(false)
   const [createError, setCreateError] = useState<string | null>(null)
 
+  const [signalCategory, setSignalCategory] = useState<'all' | SignalTriggerCategory>('all')
   const [signalArgs, setSignalArgs] = useState<Readonly<Record<string, string>>>({})
   const [signalBusyId, setSignalBusyId] = useState<string | null>(null)
 
@@ -144,6 +148,7 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
   const activeSourcePathRef = useRef<string | null>(null)
   const createGenRef = useRef(0)
   const signalGenRef = useRef(0)
+  const signalInFlightRef = useRef(false)
 
   useEffect(() => {
     mountedRef.current = true
@@ -152,6 +157,7 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
       docAbortRef.current?.abort()
       createGenRef.current += 1
       signalGenRef.current += 1
+      signalInFlightRef.current = false
     }
   }, [])
 
@@ -236,6 +242,7 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
   useEffect(() => {
     setEditError(null)
     signalGenRef.current += 1
+    signalInFlightRef.current = false
     setSignalBusyId(null)
     if (!open || pickedSourcePath === null) {
       setDoc(null)
@@ -310,7 +317,8 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
   }
 
   const handleAddSignalJack = async (transport: SignalTriggerTransportInfo) => {
-    if (picked === null || signalBusyId !== null) return
+    if (picked === null || signalInFlightRef.current || signalBusyId !== null) return
+    signalInFlightRef.current = true
     const existingIds = new Set(picked.bindings.map((b) => b.id))
     let bindingId = transport.defaultBindingId
     let n = 2
@@ -334,12 +342,16 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
         },
       })
     } finally {
-      if (mountedRef.current && signalGenRef.current === gen) setSignalBusyId(null)
+      if (signalGenRef.current === gen) {
+        signalInFlightRef.current = false
+        if (mountedRef.current) setSignalBusyId(null)
+      }
     }
   }
 
   const handleQuickPokeSignal = async (bindingId: string, kind: SignalTriggerKind) => {
-    if (picked === null || signalBusyId !== null || !picked.enabled || !picked.operatorAuthority) return
+    if (picked === null || signalInFlightRef.current || signalBusyId !== null || !picked.enabled || !picked.operatorAuthority) return
+    signalInFlightRef.current = true
     const targetPath = picked.sourcePath
     const startEpoch = currentSessionEpoch()
     const gen = ++signalGenRef.current
@@ -362,7 +374,10 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
       pushShellToast(`⚡ ${bindingId} 트리거 신호를 Patchbay로 즉시 쐈습니다.`, 'success')
       onRefreshAll()
     } finally {
-      if (mountedRef.current && signalGenRef.current === gen) setSignalBusyId(null)
+      if (signalGenRef.current === gen) {
+        signalInFlightRef.current = false
+        if (mountedRef.current) setSignalBusyId(null)
+      }
     }
   }
 
@@ -432,7 +447,7 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
           <${Webhook} size=${18} aria-hidden="true" />
           <h3>Patchbay 트리거 & Webhook 허브</h3>
           <span className="pb-wh-drawer-sub">
-            웹훅 9종 + 소켓·UDP·OSC·주파수(Hz)·블루투스·선더볼트/USB·Call·즉시 찌르기까지 한 화면에서 Patchbay에 연결
+            웹훅 9종 + 소켓·포트노크·WebSocket·MQTT·SSE·주파수(Hz)·MIDI·하드웨어·Call·Cron 등 ${SIGNAL_TRIGGER_TRANSPORTS.length}종 시그널을 한 화면에서 Patchbay에 연결
           </span>
         </div>
         <div className="pb-wh-drawer-head-actions">
@@ -488,7 +503,7 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
           }}
         >
           <${Radio} size=${14} aria-hidden="true" />
-          <span>소켓 · UDP · OSC · 주파수(Hz) · 블루투스 · 선더볼트 · Call (9종)</span>
+          <span>소켓 · 포트노크 · WS · MQTT · 주파수(Hz) · MIDI · 하드웨어 · Call (${SIGNAL_TRIGGER_TRANSPORTS.length}종)</span>
         </button>
       </div>
 
@@ -673,11 +688,47 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
           `}
           <div className="rack-wh-banner" data-tone="info" role="note">
             <span>
-              선택된 <code className="mono">${picked.installationId}</code> 모듈에 각 프로토콜 전용 Patchbay 잭(<code className="mono">out.udp</code>, <code className="mono">out.audio_freq</code>, <code className="mono">out.bluetooth</code>, <code className="mono">out.thunderbolt_usb</code> 등)을 1클릭으로 추가하고, <code className="mono">addons/signal-triggers/bridge.py</code> 또는 <strong>⚡ 즉시 찌르기</strong>로 연결된 Keeper·그룹을 바로 깨우세요.
+              선택된 <code className="mono">${picked.installationId}</code> 모듈에 각 프로토콜 전용 Patchbay 잭(<code className="mono">out.udp</code>, <code className="mono">out.port_knock</code>, <code className="mono">out.websocket</code>, <code className="mono">out.mqtt</code>, <code className="mono">out.audio_freq</code>, <code className="mono">out.midi</code> 등 총 ${SIGNAL_TRIGGER_TRANSPORTS.length}종)을 1클릭으로 추가하고, <code className="mono">addons/signal-triggers/bridge.py</code> 또는 <strong>⚡ 즉시 찌르기</strong>로 연결된 Keeper·그룹을 바로 깨우세요.
+            </span>
+          </div>
+          <div className="pb-sig-filters" role="tablist" aria-label="시그널 트리거 카테고리 필터">
+            <button
+              type="button"
+              role="tab"
+              aria-selected=${signalCategory === 'all'}
+              className="pb-wh-tab"
+              data-active=${signalCategory === 'all' ? 'true' : 'false'}
+              data-testid="pb-sig-filter-all"
+              onClick=${() => setSignalCategory('all')}
+            >
+              전체 <small>${SIGNAL_TRIGGER_TRANSPORTS.length}</small>
+            </button>
+            ${SIGNAL_TRIGGER_CATEGORIES.map((cat) => {
+              const count = SIGNAL_TRIGGER_TRANSPORTS.filter((t) => t.category === cat).length
+              const active = signalCategory === cat
+              return html`
+                <button
+                  key=${cat}
+                  type="button"
+                  role="tab"
+                  aria-selected=${active}
+                  className="pb-wh-tab"
+                  data-active=${active ? 'true' : 'false'}
+                  data-testid=${`pb-sig-filter-${cat}`}
+                  onClick=${() => setSignalCategory(cat)}
+                >
+                  ${cat} <small>${count}</small>
+                </button>
+              `
+            })}
+            <span className="pb-sig-filter-count">
+              연결됨 ${SIGNAL_TRIGGER_TRANSPORTS.filter((tr) =>
+                picked.bindings.some((b) => b.direction === 'inbound' && (b.port === tr.defaultPort || b.id === tr.defaultBindingId)),
+              ).length} / ${SIGNAL_TRIGGER_TRANSPORTS.length}
             </span>
           </div>
           <div className="pb-sig-grid">
-            ${SIGNAL_TRIGGER_TRANSPORTS.map((tr) => {
+            ${SIGNAL_TRIGGER_TRANSPORTS.filter((tr) => signalCategory === 'all' || tr.category === signalCategory).map((tr) => {
               const bound = picked.bindings.find(
                 (b) => b.direction === 'inbound' && (b.port === tr.defaultPort || b.id === tr.defaultBindingId),
               ) ?? null

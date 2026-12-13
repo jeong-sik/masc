@@ -15,7 +15,9 @@ import {
   decodeWebhookInventoryPayload,
   generateWebhookKey,
   isDynamicWebhookPackage,
+  SIGNAL_TRIGGER_CATEGORIES,
   SIGNAL_TRIGGER_TRANSPORTS,
+  signalTransportLabelForPort,
   validateWebhookDraft,
   validateWebhookKey,
   WEBHOOK_PROTOCOL_INFO,
@@ -835,17 +837,32 @@ describe('AddonWebhooksPanel and KeeperWebhooksCard UI flows', () => {
     expect(view.getByTestId('addon-webhook-editor-form').textContent).toContain('Discord')
   })
 
-  it('decodes poke receipt, builds safe bridge commands for all 9 signal transports, and pokes ready inbound bindings', async () => {
+  it('decodes poke receipt, builds safe bridge commands for all 17 signal transports, and pokes ready inbound bindings', async () => {
     expect(isDynamicWebhookPackage('webhook')).toBe(true)
     expect(isDynamicWebhookPackage('signal-triggers')).toBe(true)
     expect(isDynamicWebhookPackage('radio-dj')).toBe(false)
 
-    expect(SIGNAL_TRIGGER_TRANSPORTS).toHaveLength(9)
+    expect(SIGNAL_TRIGGER_CATEGORIES).toHaveLength(5)
+    expect(SIGNAL_TRIGGER_TRANSPORTS).toHaveLength(17)
+    expect(signalTransportLabelForPort('port_knock')).toBe('포트노크')
+    expect(signalTransportLabelForPort('midi')).toBe('MIDI')
+    expect(signalTransportLabelForPort('unknown_port')).toBeNull()
     for (const tr of SIGNAL_TRIGGER_TRANSPORTS) {
       const cmd = buildSignalBridgeCommand(tr.id, 'http://127.0.0.1:8935/api/v1/lane-webhooks/s/b', 'github_v1', tr.defaultArgValue)
       expect(cmd).toContain('--protocol github_v1')
       expect(cmd).toContain('addons/signal-triggers/bridge.py')
     }
+    expect(buildSignalBridgeCommand('port_knock', 'http://127.0.0.1:8935/api/v1/lane-webhooks/s/b', 'masc_v1', '127.0.0.1:7001,7002')).toContain("--port-knock '127.0.0.1:7001,7002'")
+    expect(buildSignalBridgeCommand('port_knock', 'http://127.0.0.1:8935/api/v1/lane-webhooks/s/b', 'masc_v1', '-e/bin/sh:7001')).toContain("nc -z -- '127.0.0.1' 7001")
+    expect(buildSignalBridgeCommand('port_knock', 'http://127.0.0.1:8935/api/v1/lane-webhooks/s/b', 'masc_v1', '[::1]:7001')).toContain("nc -z -- '::1' 7001")
+    expect(buildSignalBridgeCommand('websocket', 'http://127.0.0.1:8935/api/v1/lane-webhooks/s/b', 'masc_v1', '127.0.0.1:9103')).toContain('--ws-listen')
+    expect(buildSignalBridgeCommand('mqtt', 'http://127.0.0.1:8935/api/v1/lane-webhooks/s/b', 'masc_v1', '127.0.0.1:1883 home/#')).toContain('--mqtt-broker')
+    expect(buildSignalBridgeCommand('sse', 'http://127.0.0.1:8935/api/v1/lane-webhooks/s/b', 'masc_v1', 'http://127.0.0.1:8080/events')).toContain('--sse-url')
+    expect(buildSignalBridgeCommand('midi', 'http://127.0.0.1:8935/api/v1/lane-webhooks/s/b', 'masc_v1', '127.0.0.1:5004')).toContain('--midi-udp')
+    expect(buildSignalBridgeCommand('serial_uart', 'http://127.0.0.1:8935/api/v1/lane-webhooks/s/b', 'masc_v1', '/dev/cu.usbmodem1@9600')).toContain('--serial-baud 9600')
+    expect(buildSignalBridgeCommand('net_presence', 'http://127.0.0.1:8935/api/v1/lane-webhooks/s/b', 'masc_v1', '192.168.1.10:22')).toContain('--net-watch')
+    expect(buildSignalBridgeCommand('cron_pulse', 'http://127.0.0.1:8935/api/v1/lane-webhooks/s/b', 'masc_v1', '30')).toContain('--interval-sec 30')
+    expect(buildSignalBridgeCommand('cron_pulse', 'http://127.0.0.1:8935/api/v1/lane-webhooks/s/b', 'masc_v1', '*/5 * * * *')).toContain("--cron '*/5 * * * *'")
     const dtmfCmd = buildSignalBridgeCommand('audio_freq', 'http://127.0.0.1:8935/api/v1/lane-webhooks/s/b', 'masc_v1', 'dtmf')
     expect(dtmfCmd).toContain('--audio-dtmf')
     const peakCmd = buildSignalBridgeCommand('audio_freq', 'http://127.0.0.1:8935/api/v1/lane-webhooks/s/b', 'masc_v1', '-20dB')

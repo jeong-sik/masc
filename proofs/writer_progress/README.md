@@ -106,6 +106,12 @@ OCaml adapters and runtime test suites:
   Before the fiber change completes, `Dispatch.pending` recovers the
   previous, taken and newly published reasons. After the change it keeps
   the published reasons alone, including on observer interruption.
+  `Confirmed` combines this rule with ticket identity and first-answer
+  priority. A full molt ticket retains the batch that produced it. Only a
+  new attempt can contribute its batch to recovery before dispatch. The
+  published write or operator answer is settled before starting any new
+  fiber. Dispatch records a fiber start and makes no claim about a remote
+  provider receiving or finishing a question.
   A sealed mailbox rejects late sends, which the table retries. When a
   registration check raises, delivery requires another successful lookup.
   Completed removal, table shutdown and process exit end this in-memory

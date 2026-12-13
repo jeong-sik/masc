@@ -103,7 +103,9 @@ type asked =
 
 (** One allocation shared by an outstanding ask and its callback.
     The positive number shown in health responses can wrap. Only the
-    ticket identifies an ask, including across a stop or resume. *)
+    ticket identifies an ask, including across a stop or resume.
+    A new full molt ticket carries the complete batch until dispatch.
+    The public [issue] constructor makes a ticket with no such work. *)
 module Ticket : sig
   type t
   val issue : after:int -> t

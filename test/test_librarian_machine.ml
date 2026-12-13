@@ -2932,6 +2932,32 @@ let test_growth_expires_before_delivery () =
      | _ -> false)
 ;;
 
+let test_dispatch_after_read_growth () =
+  let module Lattice = Masc.Pending_molt_lattice in
+  let place, reading = asking_place () in
+  let before = Machine.decide place reading ~at:211. (compaction_molt 12) in
+  let published =
+    Masc_test_deps.with_file_owned_values
+      [ Env_config.KeeperMemoryOs.facts_max_bytes_env_key, "200" ] @@ fun () ->
+    Machine.decide place before ~at:212.
+      (ended before 1 (answered (question place before) [ Add (stated (String.make 220 'x')) ]))
+  in
+  (match Machine.fiber_change ~before ~after:published with
+   | Cancel_then_start { asked = Room { molt_trigger = Some
+         (Compaction_epoch_advanced { epoch_id = 12 }); _ }; _ } -> ()
+   | _ -> fail "the read must replace its ticket with an epoch-labelled molt");
+  let interrupt phase state =
+    (Machine.interrupted phase ~before:state ~taken:Lattice.bottom ~published Store.Store_unwritable)
+      .pending_molt
+  in
+  let restored = interrupt Before_follow before in
+  check (option int) "the structural label remains" (Some 12) restored.compaction_epoch;
+  check bool "the read's new growth is present too" true (Option.is_some restored.growth);
+  check bool "a dispatched batch is spent" true (Lattice.is_bottom (interrupt Followed before));
+  check bool "keeping the current ticket cannot resurrect a batch" true
+    (Lattice.is_bottom (interrupt Before_follow published))
+;;
+
 let test_compaction_when_an_alone_read_loses_its_head () =
   let place = started_place () in
   let header = length place in
@@ -3020,6 +3046,12 @@ let test_fits_none_triggers_per_category_chunked_molt () =
       ask
     | _ -> fail "expected first chunked molt for Constraint category"
   in
+  let interrupted =
+    Machine.interrupted Before_follow ~before:molting ~taken:Masc.Pending_molt_lattice.bottom
+      ~published:chunk1 Store.Store_unwritable
+  in
+  check bool "a chunk transition cannot replay the issued full epoch" true
+    (Masc.Pending_molt_lattice.is_bottom interrupted.pending_molt);
   check bool "remaining categories queued in pending_molt_categories" true
     (match chunk1.pending_molt_categories with
      | Some (Some (Masc.Librarian_lifecycle.Compaction_epoch_advanced { epoch_id = 1 }), [ Types.Fact; Types.Lesson ]) ->
@@ -3226,6 +3258,7 @@ let () =
     ; ( "chunked molt"
       , [ test_case "aggregate growth on direct and read commits" `Quick test_combined_growth
         ; test_case "growth expires before delivery" `Quick test_growth_expires_before_delivery
+        ; test_case "dispatch after a growing read" `Quick test_dispatch_after_read_growth
         ; test_case "compaction after a cut" `Quick test_compaction_when_an_alone_read_loses_its_head
         ; test_case "compaction during a parked read" `Quick test_compaction_during_a_parked_read
         ; test_case "Fits_none falls back to per-category chunked molt without looping" `Quick

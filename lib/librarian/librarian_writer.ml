@@ -441,13 +441,15 @@ let live t ~sw =
      via [Domain_pool_ref.submit_io_or_inline]. *)
   let step (state : Machine.t) event ~taken ~phase =
     let dispatch next =
-      publish t ~was:state next;
       follow ~before:state ~after:next;
       phase := Pending_molt_lattice.Followed
     in
     let settle next reply answer =
-      dispatch next;
+      (* This result is final once the new state is published. A closing
+         switch can prevent the next question from being dispatched. *)
+      publish t ~was:state next;
       Eio.Promise.resolve reply answer;
+      dispatch next;
       announce t ~was:(revision state) ~was_promo_seq:(tail_promo_seq state) next;
       Next next
     in
@@ -458,6 +460,7 @@ let live t ~sw =
           Domain_pool_ref.submit_io_or_inline ~name:"librarian_writer.decide" (fun () ->
             Machine.decide t.place state ~at:(t.now ()) event))
       in
+      publish t ~was:state next;
       dispatch next;
       announce t ~was:(revision state) ~was_promo_seq:(tail_promo_seq state) next;
       Next next

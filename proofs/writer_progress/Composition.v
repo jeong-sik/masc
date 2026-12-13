@@ -2028,3 +2028,58 @@ Proof.
     + apply H.aborted_successor.
 Qed.
 End Takeover.
+
+(** Settlement and dispatch are different transitions. A failed Start
+    cannot turn an already published receipt into permission to retry.
+    The primary label of a new full molt may hide a concurrent growth
+    reason. The new ticket carries the entire pre-dispatch batch. *)
+Module Confirmed.
+Module M := P.Molt.
+Module F := P.Dispatch.
+
+Definition staged {A} (batch : A -> M.held) (change : Q.change A) :=
+  match change with
+  | Q.Start a | Q.Replace a => batch a
+  | Q.Keep | Q.Cancel => M.bottom
+  end.
+
+Definition restore {A} (batch : A -> M.held) same before after phase prior taken published :=
+  F.pending phase prior
+    (M.join taken (staged batch (Q.follow same before after))) published.
+
+Theorem receipt_before_follow {A R} (batch : A -> M.held) same before after
+    prior taken published (answer : R) won peek :
+  peek tt = Some answer -> (won = None \/ won = Some answer) ->
+  W.first_answer won peek = Some answer /\
+  M.includes (restore batch same before after F.Before_follow prior taken published)
+    (staged batch (Q.follow same before after)) /\
+  restore batch same before after F.Followed prior taken published = published.
+Proof.
+  intros B C. split; [eapply W.reply_wins; eauto|]. split; [|reflexivity].
+  set (extra := staged batch (Q.follow same before after)).
+  unfold restore. fold extra.
+  destruct (M.recovers_pending prior (M.join taken extra) published) as [_ [I _]].
+  eapply M.inherits; [exact I|apply (proj2 (M.unite taken extra))].
+Qed.
+
+Theorem same_ask_is_spent {A} (batch : A -> M.held) same a :
+  same a a = true ->
+  restore batch same (Some a) (Some a) F.Before_follow M.bottom M.bottom M.bottom = M.bottom.
+Proof. unfold restore, Q.follow, Q.current. intros E. now rewrite E. Qed.
+
+Theorem hidden_growth_preserved epoch growth :
+  let earlier := M.Held (Some epoch) None in
+  let batch := M.Held (Some epoch) (Some growth) in
+  let launch := restore (fun _ : nat => batch) Nat.eqb (Some 1) (Some 2) in
+  P.Schedule.primary batch = Some (P.Schedule.Epoch epoch) /\
+  M.growth (launch F.Before_follow earlier M.bottom M.bottom) = Some growth /\
+  launch F.Followed earlier M.bottom M.bottom = M.bottom.
+Proof. repeat split; reflexivity. Qed.
+
+Theorem primary_only_mutant epoch growth :
+  let label := M.Held (Some epoch) None in
+  let batch := M.Held (Some epoch) (Some growth) in
+  P.Schedule.primary label = P.Schedule.primary batch /\
+  ~ M.includes label batch.
+Proof. split; [reflexivity|]. unfold M.includes. cbn. discriminate. Qed.
+End Confirmed.

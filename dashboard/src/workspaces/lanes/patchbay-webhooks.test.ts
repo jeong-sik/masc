@@ -2949,4 +2949,117 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     expect(view.getByTestId('pb-wiz-endpoint-url').textContent).not.toContain('trycloudflare.com')
     expect(view.getByTestId('pb-wiz-command').textContent).not.toContain('trycloudflare.com')
   })
+
+  it('auto-registers a GitHub webhook from Step 3 without sending secret or URL from the browser', async () => {
+    const baseDoc = {
+      file_name: 'webhook.toml',
+      source_path: '/cfg/lane-addons/webhook.toml',
+      source_text: 'id = "webhook"\nrun_id = "ops"\noperator_authority = true\n',
+      source_revision: 'a'.repeat(64),
+      installation_id: 'webhook',
+      enabled: true,
+      run_id: 'ops',
+      binding: { sources: [] },
+      validation: { valid: true, messages: [] },
+      webhook_ports: [],
+    }
+    const registerPayloads: Record<string, unknown>[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+      const method = (init?.method ?? 'GET').toUpperCase()
+      if (method === 'GET' && url.includes('/api/v1/lane-addons/declaration?')) return jsonResponse(baseDoc)
+      if (method === 'POST' && url.includes('/api/v1/lane-addons/declaration/edit')) {
+        return jsonResponse({ source_text: baseDoc.source_text + '\n[[webhooks]]\n' })
+      }
+      if (method === 'POST' && url.endsWith('/api/v1/lane-addons/declaration')) {
+        return jsonResponse({
+          document: { ...baseDoc, source_revision: 'rev-remote-1' },
+          write: { state: 'saved', durability: 'durable', detail: null },
+        })
+      }
+      if (method === 'POST' && url.endsWith('/api/v1/lane-addons/webhook-credentials')) {
+        const body = JSON.parse(String(init?.body ?? '{}')) as {
+          installation_id: string
+          binding_id: string
+        }
+        return jsonResponse({
+          state: 'provisioned',
+          installation_id: body.installation_id,
+          binding_id: body.binding_id,
+        })
+      }
+      if (method === 'GET' && url.endsWith('/api/v1/lane-addons/webhook-tunnel')) {
+        return jsonResponse({
+          state: 'running',
+          provider: 'cloudflared',
+          public_origin: 'https://auto-gh-42.trycloudflare.com',
+          configured_public_origin: null,
+          effective_public_origin: 'https://auto-gh-42.trycloudflare.com',
+          effective_source: 'tunnel',
+          local_target: 'http://127.0.0.1:8935',
+          started_at: 1734000000,
+          last_error: null,
+          scope: 'POST /api/v1/lane-webhooks/<installation>/<binding>',
+          available_providers: [
+            { id: 'cloudflared', label: 'Cloudflare Quick Tunnel', installed: true, install_hint: 'brew install cloudflared' },
+          ],
+        })
+      }
+      if (method === 'GET' && url.startsWith('/api/v1/lane-addons/webhook-remote/targets?protocol=github_v1')) {
+        return jsonResponse({
+          supported: true,
+          provider: 'github',
+          protocol: 'github_v1',
+          public_origin: 'https://auto-gh-42.trycloudflare.com',
+          repositories: [{ slug: 'jeong-sik/masc', name: 'masc', id: 'repo-1' }],
+          credentials: [{ kind: 'repositories_token', keeper: null, label: '서버 Repositories 토큰 (runtime.toml)' }],
+          default_events: ['push', 'pull_request', 'issues'],
+          available_events: ['push', 'pull_request', 'issues', 'release'],
+          teams: [],
+          teams_error: null,
+        })
+      }
+      if (method === 'POST' && url.endsWith('/api/v1/lane-addons/webhook-remote/register')) {
+        const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+        registerPayloads.push(body)
+        return jsonResponse({
+          provider: 'github',
+          remote_id: '778899',
+          target_label: 'jeong-sik/masc',
+          endpoint_url: 'https://auto-gh-42.trycloudflare.com/api/v1/lane-webhooks/webhook/github-events',
+          events: ['push', 'pull_request', 'issues'],
+          active: true,
+          manage_url: 'https://github.com/jeong-sik/masc/settings/hooks/778899',
+        }, 201)
+      }
+      return jsonResponse({}, 404)
+    }) as typeof fetch
+
+    const view = render(html`
+      <${PatchbayTriggerWizard}
+        declarations=${[multiPortWebhookDecl]}
+        loading=${false}
+        preferredInstallationId="webhook"
+        keepers=${['alice']}
+        groups=${[]}
+        activePatchName="ops-flow"
+        onSelectInstallation=${vi.fn()}
+        onRefreshAll=${vi.fn()}
+        onWireCable=${async (fromJack: string, toJack: string) => ({ state: 'saved', patchName: 'ops-flow', patchEnabled: true, fromJack, toJack })}
+      />
+    `)
+
+    await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-quick-wh-github')) })
+    expect(view.getByTestId('pb-wiz-remote-register')).not.toBeNull()
+    expect((view.getByTestId('pb-wiz-remote-repo') as HTMLInputElement).value).toBe('jeong-sik/masc')
+
+    await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-remote-submit')) })
+    expect(registerPayloads).toHaveLength(1)
+    expect(registerPayloads[0]?.provider).toBe('github')
+    expect(registerPayloads[0]?.repo_slug).toBe('jeong-sik/masc')
+    expect(registerPayloads[0]?.expected_source_revision).toBe('rev-remote-1')
+    expect(registerPayloads[0]?.secret).toBeUndefined()
+    expect(registerPayloads[0]?.url).toBeUndefined()
+    expect(view.getByTestId('pb-wiz-remote-receipt').textContent).toContain('#778899')
+  })
 })

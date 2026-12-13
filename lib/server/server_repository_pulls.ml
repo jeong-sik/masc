@@ -977,6 +977,17 @@ let rest_get ~http_get ~(config : Workspace.config) ~path =
       | Ok response -> Ok response
       | Error message -> Error (Rest_transport_failed message))
 
+let rest_post ~http_post ~(config : Workspace.config) ~path ~body =
+  match resolve_reader ~config with
+  | Error reader -> Error (Reader_not_ready reader)
+  | Ok { token; endpoint } ->
+    if not (String.equal endpoint.github_host default_github_host)
+    then Error (Reader_host_not_github endpoint.github_host)
+    else (
+      match http_post ~url:(rest_api_url ^ path) ~token ~body with
+      | Ok response -> Ok response
+      | Error message -> Error (Rest_transport_failed message))
+
 let reader_state ~config = match resolve_reader ~config with
   | Ok _ -> Reader_ready
   | Error reader -> reader

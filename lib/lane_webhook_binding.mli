@@ -40,6 +40,18 @@ val resolve_inbound_authorized : config:Workspace.config -> installation_id:stri
   allow_keeper:(string -> bool) -> ([ `Authorized of inbound | `Forbidden ], error) result
 (** Like [resolve_inbound], but verifies [allow_keeper] for personal [Keeper]
     connections before reading or decoding any signing secret from disk. *)
+val read_inbound_secret_for_remote_registration :
+  config:Workspace.config ->
+  installation_id:string ->
+  binding_id:string ->
+  expected_source_revision:string ->
+  allow_keeper:(string -> bool) ->
+  ([ `Authorized of inbound * string | `Forbidden | `Declaration_changed ], error) result
+(** Host-only reader used solely when registering an already-provisioned
+    inbound webhook on a remote provider (GitHub/Linear) over TLS. Enforces
+    [expected_source_revision] CAS, [Operator_marked], [allow_keeper], and
+    key validation. Callers must never log, persist, or return the secret to
+    HTTP clients. *)
 val resolve_outbound : config:Workspace.config -> installation_id:string -> binding_id:string -> (outbound, error) result
 val plan_outbound : config:Workspace.config -> run_id:string -> installation_id:string -> action_id:string ->
   (string Lane_addon_runtime.patchbay_executor, error) result

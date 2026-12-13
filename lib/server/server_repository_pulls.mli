@@ -140,6 +140,18 @@ val rest_get :
     change its shape. Any HTTP status is [Ok]: what a status means is the
     caller's to read, for instance with {!failure_of_status}. *)
 
+val rest_post :
+  http_post:http_post ->
+  config:Workspace.config ->
+  path:string ->
+  body:Yojson.Safe.t ->
+  (response, rest_failure) result
+(** One POST of JSON [body] to [path] on [https://api.github.com] with the
+    declared [\[repositories\] github_token_file] token. Callers that send
+    sensitive payloads (such as webhook signing secrets) must supply an
+    in-memory HTTPS [http_post] (e.g. {!Masc_http_client.post_sync}), never
+    a CLI argv transport. *)
+
 val failure_of_status : now_s:float -> response -> Repository_pulls.failure option
 (** The failure an HTTP status stands for. [None] for a 2xx status. *)
 

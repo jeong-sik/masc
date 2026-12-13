@@ -399,3 +399,69 @@ module Stock =
         | None -> None)
      | None -> None)
  end
+
+module Series =
+ struct
+  type link =
+  | Stable
+  | Image of bool
+  | Indirect
+
+  (** val extends : link -> bool **)
+
+  let extends = function
+  | Stable -> true
+  | Image _ -> true
+  | Indirect -> false
+
+  type 'a stream = { supported : bool; all_points : 'a list;
+                     witnessed : 'a list }
+
+  (** val supported : 'a1 stream -> bool **)
+
+  let supported s =
+    s.supported
+
+  (** val all_points : 'a1 stream -> 'a1 list **)
+
+  let all_points s =
+    s.all_points
+
+  (** val witnessed : 'a1 stream -> 'a1 list **)
+
+  let witnessed s =
+    s.witnessed
+
+  (** val start : 'a1 stream **)
+
+  let start =
+    { supported = true; all_points = []; witnessed = [] }
+
+  (** val dated : link -> 'a1 option -> 'a1 option **)
+
+  let dated evidence point =
+    match evidence with
+    | Stable -> point
+    | Image same_time -> if same_time then point else None
+    | Indirect -> point
+
+  (** val keep : 'a1 option -> 'a1 list -> 'a1 list **)
+
+  let keep point acc =
+    match point with
+    | Some x -> x :: acc
+    | None -> acc
+
+  (** val push : 'a1 stream -> link -> 'a1 option -> 'a1 stream **)
+
+  let push state0 evidence point =
+    let item = dated evidence point in
+    { supported = ((&&) state0.supported (extends evidence)); all_points =
+    (keep item state0.all_points); witnessed =
+    (if state0.supported then keep item state0.witnessed else state0.witnessed) }
+
+  (** val finish : bool -> 'a1 stream -> 'a1 list **)
+
+  let finish consistent state0 =
+    if consistent then state0.all_points else state0.witnessed
+ end

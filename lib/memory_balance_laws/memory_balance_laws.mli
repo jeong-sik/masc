@@ -144,3 +144,32 @@ module Stock :
     ('a1 -> 'a2 -> bool) -> ('a1 -> 'a2 -> 'a2) -> ('a1 -> 'a2 -> 'a2) -> int
     -> ('a2 * int) -> 'a1 movement -> ('a2 * int) option
  end
+
+module Series :
+ sig
+  type link =
+  | Stable
+  | Image of bool
+  | Indirect
+
+  val extends : link -> bool
+
+  type 'a stream = { supported : bool; all_points : 'a list;
+                     witnessed : 'a list }
+
+  val supported : 'a1 stream -> bool
+
+  val all_points : 'a1 stream -> 'a1 list
+
+  val witnessed : 'a1 stream -> 'a1 list
+
+  val start : 'a1 stream
+
+  val dated : link -> 'a1 option -> 'a1 option
+
+  val keep : 'a1 option -> 'a1 list -> 'a1 list
+
+  val push : 'a1 stream -> link -> 'a1 option -> 'a1 stream
+
+  val finish : bool -> 'a1 stream -> 'a1 list
+ end

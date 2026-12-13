@@ -149,6 +149,80 @@ let test_contradictory_successor h =
   race h h.one h.first second h.two []
 ;;
 
+let test_older_contradiction h =
+  let write () =
+    let store =
+      match Store.boot ~memory_dir:h.keepers_dir ~turns_dir:h.keepers_dir ~keeper_id ~at:12000. with
+      | Ok s -> s
+      | Error _ -> fail "reopen after the touch"
+    in
+    snd (commit store 14500. "third observation")
+  in
+  let fourth = write () in
+  expect "all four writes" h [1; 2; 2; 3];
+  (* Both rows now say B was new. Undoing the later one appears to
+     leave one fact after the earlier one. The next undo contradicts it. *)
+  let third = { h.third with effects = h.second.effects } in
+  let suffix = [Log.Committed h.first; Committed h.second; Committed third; Committed fourth] in
+  write_log h.journal (h.start :: suffix);
+  expect "keep only counts independently witnessed by the final rewrite" h [2; 3];
+  write_log h.journal suffix;
+  expect "an imported segment also discards the speculative balance" h [2; 3]
+;;
+
+let test_observed_before_replay h =
+  let id = Types.memory_id (List.hd h.second.effects.added) in
+  let old = { h.second with effects = { Masc.Librarian_effects.empty with touched = [id] } } in
+  write_log h.journal [Committed h.first; Committed old; Committed h.third];
+  replace h.snapshot (bytes h.two);
+  expect "replay preserves the preceding snapshot's change as evidence" h [2; 2]
+;;
+
+let test_rewrite_time h =
+  let wrong = { h.third with at = 3750. } in
+  write_log h.journal [h.start; Committed h.first; Committed h.second; Committed wrong];
+  expect "a misplaced rewrite cannot displace a real hour" h [1; 2]
+;;
+
+let answering =
+  let module Q = Masc.Librarian_question_id in
+  let half c = String.make Q.half_length c in
+  let question = Option.get (Q.of_halves ~front:(half 'a') ~back:(half 'b')) in
+  Log.Make_room { question; slot = "journal"; trace = "clock" }
+;;
+
+let test_stable_tail h =
+  let same = { h.third with seq = 4; at = 14500.; basis = h.third.after
+              ; effects = Masc.Librarian_effects.empty; cause = answering } in
+  let history third =
+    write_log h.journal
+      [h.start; Committed h.first; Committed h.second; Committed third; Committed same]
+  in
+  history h.third;
+  expect "a stable answer has its own clock and no new image" h [1; 2; 2; 2];
+  history { h.third with at = 3750. };
+  expect "the stable tail leaves the image for its rewrite" h [1; 2; 2]
+;;
+
+let test_repeated_touch h =
+  let store =
+    match Store.boot ~memory_dir:h.keepers_dir ~turns_dir:h.keepers_dir ~keeper_id ~at:12000. with
+    | Ok s -> s
+    | Error _ -> fail "reopen before reobservation"
+  in
+  let again, _ = commit store 10900. "second observation" in
+  expect "an unchanged last_seen supports a touch" h [1; 2; 2];
+  let _, _ = commit again 7400. "second observation" in
+  expect "a clock correction cannot make a valid touch impossible" h [1; 2; 2]
+;;
+
+let test_touch_identity h =
+  let id = Types.memory_id (List.hd h.first.effects.added) in
+  let wrong = { h.third with cause = answering; effects = { h.third.effects with touched = [id] } } in
+  write_log h.journal [h.start; Committed h.first; Committed h.second; Committed wrong];
+  expect "a held ID cannot stand in for the changed payload" h [2]
+;;
+
 let test_repeated_id h =
   let second = { h.second with effects = { h.second.effects with added = h.first.effects.added } } in
   write_log h.journal [h.start; Committed h.first; Committed second];
@@ -222,6 +296,12 @@ let () =
       ; case "snapshot races a suffix" test_published_after_scan
       ; case "wrong addition" test_wrong_addition
       ; case "different successor delta" test_contradictory_successor
+      ; case "repeated addition before a later rewrite" test_older_contradiction
+      ; case "evidence before replay" test_observed_before_replay
+      ; case "rewrite time" test_rewrite_time
+      ; case "stable tail" test_stable_tail
+      ; case "unchanged last_seen" test_repeated_touch
+      ; case "wrong existing touch" test_touch_identity
       ; case "repeated ID" test_repeated_id
       ; case "phantom removal" test_phantom_removal
       ; case "phantom touch" test_phantom_touch

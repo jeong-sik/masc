@@ -20,4 +20,5 @@ Extraction "memory_balance_laws.ml"
   Hour.follows Hour.attach Hour.choose
   Projection.after_count Projection.successor
   Pending.confirm
-  Stock.update Stock.counts Stock.reverse.
+  Stock.update Stock.counts Stock.reverse
+  Series.start Series.push Series.finish.

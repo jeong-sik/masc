@@ -70,3 +70,10 @@ Print Assumptions Stock.inventory_count.
 Print Assumptions Stock.unknown_withdrawal.
 Print Assumptions Stock.reject_repeat.
 Print Assumptions Stock.count_only_mutant.
+Print Assumptions Series.all_after.
+Print Assumptions Series.witnessed_after.
+Print Assumptions Series.closing_series.
+Print Assumptions Series.conflict_freezes.
+Print Assumptions Series.bad_clock.
+Print Assumptions Series.two_images.
+Print Assumptions Series.overreach_mutant.

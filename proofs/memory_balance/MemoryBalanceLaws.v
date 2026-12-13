@@ -796,3 +796,108 @@ Theorem count_only_mutant :
   update Bool.eqb (fun _ s => s) (fun k _ => k) 1 (false,1) m = None.
 Proof. split; reflexivity. Qed.
 End Stock.
+
+Module Series.
+
+(** Traverse newest first. The image at a rewrite witnesses the previous
+    stock only if its change is consistent. An image with a different
+    timestamp cannot date the row. Stable rows do not consume an image. *)
+Inductive link := Stable | Image (same_time : bool) | Indirect.
+
+Definition extends evidence :=
+  match evidence with Stable | Image _ => true | Indirect => false end.
+
+Section Output.
+Context {A : Type}.
+
+Record stream := {
+  supported : bool;
+  all_points : list A;
+  witnessed : list A
+}.
+
+Definition start := {|supported := true; all_points := []; witnessed := []|}.
+
+Definition dated evidence (point : option A) :=
+  match evidence with Image false => None | Stable | Image true | Indirect => point end.
+
+Definition keep (point : option A) acc :=
+  match point with None => acc | Some x => x :: acc end.
+
+Definition push state evidence point :=
+  let item := dated evidence point in
+  {| supported := supported state && extends evidence;
+     all_points := keep item (all_points state);
+     witnessed := if supported state then keep item (witnessed state)
+                  else witnessed state |}.
+
+Definition finish (consistent : bool) state :=
+  if consistent then all_points state else witnessed state.
+
+Definition step state (event : link * option A) :=
+  push state (fst event) (snd event).
+
+Fixpoint display (events : list (link * option A)) :=
+  match events with
+  | [] => []
+  | (e,p) :: more => keep (dated e p) (display more)
+  end.
+
+(** The point at the first uncorroborated rewrite is still its closing
+    stock. Earlier points require the entire reverse walk to succeed. *)
+Fixpoint backed (events : list (link * option A)) :=
+  match events with
+  | [] => []
+  | (e,p) :: more =>
+    keep (dated e p) (if extends e then backed more else [])
+  end.
+
+Theorem all_after events state :
+  all_points (fold_left step events state) =
+    rev (display events) ++ all_points state.
+Proof.
+  revert state. induction events as [|[e p] more IH]; intro state; [reflexivity|].
+  cbn [fold_left display]. rewrite IH. unfold step, push. cbn [all_points fst snd].
+  destruct (dated e p); cbn [keep rev]; [now rewrite <- app_assoc|reflexivity].
+Qed.
+
+Theorem witnessed_after events state :
+  witnessed (fold_left step events state) =
+  if supported state then rev (backed events) ++ witnessed state else witnessed state.
+Proof.
+  revert state. induction events as [|[e p] more IH]; intro state.
+  - now destruct state as [[] a b].
+  - cbn [fold_left backed]. rewrite IH. unfold step, push.
+    cbn [supported witnessed fst snd].
+    destruct (supported state), (extends e), (dated e p);
+      cbn; try reflexivity; now rewrite <- app_assoc.
+Qed.
+
+Theorem closing_series consistent events :
+  finish consistent (fold_left step events start) =
+  rev (if consistent then display events else backed events).
+Proof.
+  unfold finish. rewrite all_after, witnessed_after.
+  destruct consistent; cbn [supported all_points witnessed start]; apply app_nil_r.
+Qed.
+
+Theorem conflict_freezes events state :
+  supported state = false ->
+  finish false (fold_left step events state) = finish false state.
+Proof. intro F. cbn [finish]. now rewrite witnessed_after, F. Qed.
+
+Theorem bad_clock state point :
+  push state (Image false) point = state.
+Proof. destruct state as [[] a b]; reflexivity. Qed.
+
+Theorem two_images p q :
+  finish false (push (push start (Image true) (Some p)) (Image true) (Some q)) = [q;p].
+Proof. reflexivity. Qed.
+End Output.
+
+Theorem overreach_mutant :
+  let events := [(Image true, Some 3); (Indirect, Some 2); (Indirect, Some 1)] in
+  finish true (fold_left step events start) = [1;2;3] /\
+  finish false (fold_left step events start) = [2;3].
+Proof. split; reflexivity. Qed.
+End Series.

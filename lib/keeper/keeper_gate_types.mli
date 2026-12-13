@@ -42,6 +42,7 @@ val network_read_gate_operation : string
 val connector_post_gate_operation : string
 val connector_reaction_gate_operation : string
 val connector_thread_gate_operation : string
+val connector_slack_session_gate_operation : string
 val identity_call_gate_operation : string
 val voice_speak_gate_operation : string
 val media_read_gate_operation : string
@@ -58,6 +59,7 @@ type replayable =
   | Replay_connector_post
   | Replay_connector_reaction
   | Replay_connector_thread
+  | Replay_connector_slack_session
   | Replay_identity
   | Replay_voice_speak
   | Replay_media_read

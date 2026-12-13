@@ -412,6 +412,20 @@ type accepted_inbound =
   ; outcome : (Channel_gate.outbound_message, Channel_gate.gate_error) result
   }
 
+let default_context_cache = Slack_context_cache.create ()
+
+let effective_team_id ~app ~event_team_id ~gateway_team_id =
+  match event_team_id with
+  | Some _ as id -> id
+  | None ->
+    (match gateway_team_id with
+     | Some _ as id -> id
+     | None ->
+       (match app with
+        | Shared_gateway -> None
+        | Keeper_gateway { team_id; _ } ->
+          if String.equal (String.trim team_id) "" then None else Some team_id))
+
 let viewing_context_metadata = function
   | [] -> []
   | entities ->
@@ -425,9 +439,150 @@ let viewing_context_metadata = function
     ; "viewing_context", formatted
     ]
 
-let accept_inbound ~app ~resolved_binding ~dispatch_for_delivery ~base_dir ~team_id ~channel_id
-    ~thread_ts ~user_id ~user_name ~text ~ts ~mentions_bot ~is_app_mention ~conversation
-    ~context_entities =
+let has_viewable_context entities =
+  List.exists
+    (function
+      | Gw.Channel_context _ | Gw.Message_context _ -> true
+      | Gw.Other_context _ -> false)
+    entities
+
+let suggested_prompts_for_keeper ~keeper_name ~context_entities
+    ~current_task_id ~board_interests =
+  let first =
+    match current_task_id with
+    | Some task_id when not (String.equal (String.trim task_id) "") ->
+      { Slack_chat_stream.title = "진행 중인 작업 확인"
+      ; message =
+          Printf.sprintf "%s, 현재 진행 중인 작업(%s) 상태를 요약해줘."
+            keeper_name task_id
+      }
+    | Some _ | None ->
+      { Slack_chat_stream.title = "현재 상태 요약"
+      ; message =
+          Printf.sprintf "%s, 지금 진행 중인 작업과 최근 맥락을 요약해줘."
+            keeper_name
+      }
+  in
+  let context_prompt =
+    if has_viewable_context context_entities then
+      [ { Slack_chat_stream.title = "보고 있는 채널 요약"
+        ; message = "지금 보고 있는 채널의 최근 대화를 핵심만 요약해줘."
+        }
+      ]
+    else []
+  in
+  let interest_prompts =
+    board_interests
+    |> List.filter_map (fun raw ->
+      let trimmed = String.trim raw in
+      if String.equal trimmed "" then None
+      else
+        Some
+          { Slack_chat_stream.title = Printf.sprintf "%s 현황" trimmed
+          ; message =
+              Printf.sprintf "%s, %s 관련 최신 현황과 확인할 점을 정리해줘."
+                keeper_name trimmed
+          })
+  in
+  let defaults =
+    [ { Slack_chat_stream.title = "오늘 우선순위 정리"
+      ; message =
+          Printf.sprintf "%s, 오늘 우선 처리할 항목을 정리해줘." keeper_name
+      }
+    ; { Slack_chat_stream.title = "새 작업 요청하기"
+      ; message =
+          Printf.sprintf "%s, 새 작업을 맡기고 싶어. 어떤 정보가 필요해?"
+            keeper_name
+      }
+    ]
+  in
+  let rec take n acc = function
+    | [] -> List.rev acc
+    | _ when n <= 0 -> List.rev acc
+    | x :: rest -> take (n - 1) (x :: acc) rest
+  in
+  let title = Printf.sprintf "%s에게 무엇을 물어볼까요?" keeper_name in
+  let prompts =
+    take Slack_chat_stream.max_suggested_prompts []
+      ((first :: context_prompt) @ interest_prompts @ defaults)
+  in
+  (title, prompts)
+
+let read_keeper_prompt_hints ~base_dir ~keeper_name =
+  let hints_of_meta (meta : Keeper_meta_contract.keeper_meta) =
+    ( Option.map Keeper_id.Task_id.to_string meta.current_task_id
+    , meta.board_interests )
+  in
+  match Keeper_registry.get ~base_path:base_dir keeper_name with
+  | Some entry -> hints_of_meta entry.meta
+  | None ->
+    let path =
+      Filename.concat
+        (Common.keepers_runtime_dir_of_base ~base_path:base_dir)
+        (Keeper_runtime_root_entry.keeper_basename ~keeper_name
+           Keeper_runtime_root_entry.Metadata)
+    in
+    (match
+       Keeper_meta_store.read_meta_file_path_read_only ~ownership_root:base_dir path
+     with
+     | Ok (Some meta) -> hints_of_meta meta
+     | Ok None | Error _ -> (None, []))
+
+let schedule_suggested_prompts ~app ?set_suggested_prompts ~ingress ~clock
+    ~base_dir ~channel_id ~team_id ~context_entities () =
+  match gateway_bot_token app with
+  | None -> ()
+  | Some token ->
+    (match
+       choose_keeper ~app ~channel_id ~conversation:(Some Gw.Direct_message)
+         ~team_id
+     with
+     | Ok (Chosen resolution) ->
+       let keeper_name = resolution.State.keeper_name in
+       let send =
+         match set_suggested_prompts with
+         | Some fn -> fn
+         | None ->
+           fun ~token ~channel_id ~title ~prompts ->
+             Slack_chat_stream.set_suggested_prompts ~clock
+               ~wait:Slack_chat_stream.Return_at_once ~token ~channel_id ?title
+               ~prompts ()
+       in
+       let lane = Connector_ingress_lane.Keeper_lane keeper_name in
+       let event_id =
+         Connector_ingress_lane.
+           { source = "slack_suggested_prompts"
+           ; opaque_id = Printf.sprintf "%s:%s" keeper_name channel_id
+           }
+       in
+       let work () =
+         let current_task_id, board_interests =
+           read_keeper_prompt_hints ~base_dir ~keeper_name
+         in
+         let title, prompts =
+           suggested_prompts_for_keeper ~keeper_name ~context_entities
+             ~current_task_id ~board_interests
+         in
+         match send ~token ~channel_id ~title:(Some title) ~prompts with
+         | Ok () -> ()
+         | Error error ->
+           Log.Server.debug
+             "Slack setSuggestedPrompts best-effort failed keeper=%s channel=%s: %s"
+             keeper_name channel_id
+             (Format.asprintf "%a" Slack_chat_stream.pp_error error)
+       in
+       (match Connector_ingress_lane.submit ingress ~lane ~event_id work with
+        | Ok () -> ()
+        | Error error ->
+          Log.Server.debug
+            "Slack setSuggestedPrompts handoff skipped keeper=%s channel=%s: %s"
+            keeper_name channel_id
+            (Connector_ingress_lane.submit_error_to_string error))
+     | Ok (No_row | Row_names_own_app_keeper _) | Error _ -> ())
+
+let accept_inbound ~app ~context_cache ~resolved_binding ~dispatch_for_delivery ~base_dir
+    ~team_id ~event_team_id ~channel_id ~thread_ts ~user_id ~user_name ~text ~ts
+    ~mentions_bot ~is_app_mention ~conversation ~context_entities =
   record_event_workspace app team_id;
   match resolved_binding with
   | None ->
@@ -443,6 +598,23 @@ let accept_inbound ~app ~resolved_binding ~dispatch_for_delivery ~base_dir ~team
        thread at the message's own ts is the intended Slack behavior, so the
        default is total, not permissive. sound-partial: allow *)
     let reply_to_thread_ts = Option.value thread_ts ~default:ts in
+    let effective_context_entities =
+      match context_entities, is_app_mention, conversation with
+      | _ :: _, _, _ -> context_entities
+      | [], false, Some (Gw.Direct_message | Gw.App_home_messages) ->
+        Slack_context_cache.lookup context_cache ~app:(slack_app_of app)
+          ~team_id:(effective_team_id ~app ~event_team_id ~gateway_team_id:team_id)
+          ~user_id
+      | [], true, _
+      | ( []
+        , false
+        , ( None
+          | Some
+              ( Gw.Public_channel
+              | Gw.Private_channel
+              | Gw.Group_direct_message ) ) ) ->
+        []
+    in
     let metadata =
       [ ("conversation_id", slack_conversation_id ~channel_id)
       ; ("external_message_id", ts)
@@ -452,7 +624,7 @@ let accept_inbound ~app ~resolved_binding ~dispatch_for_delivery ~base_dir ~team
       @ binding_metadata resolution.State.matched
       @ metadata_opt "slack.team_id" team_id
       @ metadata_opt "slack.thread_ts" thread_ts
-      @ viewing_context_metadata context_entities
+      @ viewing_context_metadata effective_context_entities
       @ metadata_bool "slack.mentions_bot" mentions_bot
       @ metadata_bool "slack.is_app_mention" is_app_mention
       (* Connector-neutral key consumed by the gate recorder: the message named
@@ -617,12 +789,12 @@ let deliver_inbound ~app ~clock accepted =
            Log.Server.error "slack send_message failed (channel=%s): %s"
              channel_id detail
 
-let accept_event ~app ~resolved_binding ~dispatch_for_delivery ~base_dir ~team_id
+let accept_event ~app ~context_cache ~resolved_binding ~dispatch_for_delivery ~base_dir ~team_id
     (ev : Gw.slack_event) =
   match ev with
   | Gw.Message_create
       { channel_id; thread_ts; user_id; user_name; text; ts; mentions_bot
-      ; bot_id; files; conversation; team_id = _; parent_user_id = _
+      ; bot_id; files; conversation; team_id = event_team_id; parent_user_id = _
       ; mentioned_user_ids = _; context_entities } -> (
     (* Files posted with no message arrive with [text] empty; the files are
        then the whole message. Both lanes compose the same body. *)
@@ -638,15 +810,15 @@ let accept_event ~app ~resolved_binding ~dispatch_for_delivery ~base_dir ~team_i
     | None ->
       Slack_observability.record_gateway_event
         ~route:Slack_observability.Triggered Slack_observability.Message_create;
-      accept_inbound ~app ~resolved_binding ~dispatch_for_delivery ~base_dir ~team_id
-        ~channel_id ~thread_ts ~user_id ~user_name ~text ~ts ~mentions_bot
+      accept_inbound ~app ~context_cache ~resolved_binding ~dispatch_for_delivery ~base_dir ~team_id
+        ~event_team_id ~channel_id ~thread_ts ~user_id ~user_name ~text ~ts ~mentions_bot
         ~is_app_mention:false ~conversation ~context_entities)
   | Gw.App_mention { channel_id; thread_ts; user_id; text; ts; files } ->
     let text = Gw.text_with_files ~text ~files in
     Slack_observability.record_gateway_event ~route:Slack_observability.Triggered
       Slack_observability.App_mention;
-    accept_inbound ~app ~resolved_binding ~dispatch_for_delivery ~base_dir ~team_id
-      ~channel_id ~thread_ts ~user_id
+    accept_inbound ~app ~context_cache ~resolved_binding ~dispatch_for_delivery ~base_dir ~team_id
+      ~event_team_id:None ~channel_id ~thread_ts ~user_id
       ~user_name:None ~text ~ts ~mentions_bot:true ~is_app_mention:true
       ~conversation:None ~context_entities:[]
   | Gw.Reaction_added _ ->
@@ -822,7 +994,8 @@ let remember_joined_thread ~base_dir ~keeper_name (ev : Gw.slack_event) =
   | Gw.App_home_opened _ | Gw.App_context_changed _
   | Gw.Agent_session_title_changed _ | Gw.Ignored_event _ -> ()
 
-let submit_event ~app ?deliver ?binding ?team_id ?user_directory ?bot_user_id ingress
+let submit_event ~app ?deliver ?binding ?team_id ?user_directory ?bot_user_id
+    ?(context_cache = default_context_cache) ?set_suggested_prompts ingress
     ~dispatch_for_delivery ~clock ~base_dir (ev : Gw.slack_event) =
   let ev = resolve_event_identity ?user_directory ev in
   let ev = remember_resolved_names ~base_dir ev in
@@ -845,7 +1018,7 @@ let submit_event ~app ?deliver ?binding ?team_id ?user_directory ?bot_user_id in
           rewrite_event_mentions ?user_directory ?bot_user_id
             ~keeper_name:resolution.State.keeper_name ev
       in
-      match accept_event ~app ~resolved_binding ~dispatch_for_delivery ~base_dir ~team_id ev with
+      match accept_event ~app ~context_cache ~resolved_binding ~dispatch_for_delivery ~base_dir ~team_id ev with
       | None -> Ok (Gw.Intentionally_ignored Gw.Unbound_channel)
       | Some accepted ->
         let* receipt = match accepted.attention_event_id with
@@ -903,7 +1076,7 @@ let submit_event ~app ?deliver ?binding ?team_id ?user_directory ?bot_user_id in
   in
   match ev with
   | Gw.Message_create { bot_id = Some _; _ } ->
-    ignore (accept_event ~app ~resolved_binding:None ~dispatch_for_delivery ~base_dir ~team_id ev);
+    ignore (accept_event ~app ~context_cache ~resolved_binding:None ~dispatch_for_delivery ~base_dir ~team_id ev);
     Ok (Gw.Intentionally_ignored Gw.Bot_echo)
   | Gw.Message_create
       { channel_id; ts; bot_id = None; conversation; team_id = event_team_id; _ } ->
@@ -945,16 +1118,33 @@ let submit_event ~app ?deliver ?binding ?team_id ?user_directory ?bot_user_id in
          (Slack_feedback.rating_label feedback.rating)
          channel_id message_ts;
        Ok (Gw.Intentionally_ignored Gw.Observational_event))
-  | Gw.App_home_opened { channel_id; user_id; tab; context_entities; team_id = _ } ->
+  | Gw.App_home_opened { channel_id; user_id; tab; context_entities; team_id = event_team_id } ->
     Slack_observability.record_gateway_event ~route:Slack_observability.Control
       Slack_observability.App_home_opened;
+    let cache_team_id =
+      effective_team_id ~app ~event_team_id ~gateway_team_id:team_id
+    in
+    if String.equal tab "messages" || context_entities <> [] then
+      Slack_context_cache.update context_cache ~app:(slack_app_of app)
+        ~team_id:cache_team_id ~user_id context_entities;
     Log.Server.info "Slack app_home_opened tab=%s channel=%s user=%s context_entities=%d"
       tab channel_id user_id (List.length context_entities);
+    if String.equal tab "messages"
+       && not (String.equal (String.trim channel_id) "")
+    then
+      schedule_suggested_prompts ~app ?set_suggested_prompts ~ingress ~clock
+        ~base_dir ~channel_id ~team_id:cache_team_id ~context_entities ();
     Ok (Gw.Intentionally_ignored Gw.Observational_event)
-  | Gw.App_context_changed { context_entities; team_id = _ } ->
+  | Gw.App_context_changed { user_id; context_entities; team_id = event_team_id } ->
     Slack_observability.record_gateway_event ~route:Slack_observability.Control
       Slack_observability.App_context_changed;
-    Log.Server.debug "Slack app_context_changed entities=%s"
+    let cache_team_id =
+      effective_team_id ~app ~event_team_id ~gateway_team_id:team_id
+    in
+    Slack_context_cache.update context_cache ~app:(slack_app_of app)
+      ~team_id:cache_team_id ?user_id context_entities;
+    Log.Server.debug "Slack app_context_changed user=%s entities=%s"
+      (Option.value user_id ~default:"(none)")
       (String.concat ", " (List.map Gw.format_app_context_entity context_entities));
     Ok (Gw.Intentionally_ignored Gw.Observational_event)
   | Gw.Agent_session_title_changed { channel_id; thread_ts; title; team_id = _ } ->
@@ -964,7 +1154,7 @@ let submit_event ~app ?deliver ?binding ?team_id ?user_directory ?bot_user_id in
       channel_id thread_ts title;
     Ok (Gw.Intentionally_ignored Gw.Observational_event)
   | Gw.Reaction_added _ | Gw.Ignored_event _ ->
-    ignore (accept_event ~app ~resolved_binding:None ~dispatch_for_delivery ~base_dir ~team_id ev);
+    ignore (accept_event ~app ~context_cache ~resolved_binding:None ~dispatch_for_delivery ~base_dir ~team_id ev);
     Ok (Gw.Intentionally_ignored Gw.Observational_event)
 ;;
 
@@ -1041,7 +1231,8 @@ let on_ambient ~app ~recover_triggered ?binding ?team_id ?user_directory ?bot_us
     Ok (Gw.Intentionally_ignored Gw.Observational_event)
   | Gw.Ignored_event _ -> Ok (Gw.Intentionally_ignored Gw.Observational_event)
 
-let submit_ambient_event ~app ?binding ?team_id ?user_directory ?bot_user_id ingress
+let submit_ambient_event ~app ?binding ?team_id ?user_directory ?bot_user_id
+    ?(context_cache = default_context_cache) ingress
     ~dispatch_for_delivery ~clock ~base_dir ev =
   let ev = resolve_event_identity ?user_directory ev in
   let ev = remember_resolved_names ~base_dir ev in
@@ -1069,8 +1260,8 @@ let submit_ambient_event ~app ?binding ?team_id ?user_directory ?bot_user_id ing
         text=original.content_preview; ts=message.message_id; parent_user_id;
         mentioned_user_ids; mentions_bot; bot_id=None; files=[]; conversation;
         team_id=event_team_id; context_entities=recovered_context_entities} in
-      submit_event ~app ?binding ?team_id:surface.team_id ingress ~dispatch_for_delivery ~clock
-        ~base_dir original_event
+      submit_event ~app ?binding ?team_id:surface.team_id ~context_cache ingress
+        ~dispatch_for_delivery ~clock ~base_dir original_event
     | (Surface_ref.Slack _ | Surface_ref.Dashboard _ | Surface_ref.Discord _ | Surface_ref.Webhook _
       | Surface_ref.Agent | Surface_ref.Broadcast | Surface_ref.Gate _), (Some _ | None), (Some _ | None) ->
       ingress_refusal "original triggered source has no complete Slack route"
@@ -1084,7 +1275,8 @@ let submit_ambient_event ~app ?binding ?team_id ?user_directory ?bot_user_id ing
    Keeper received a turn in it) and the reply mentions no other app's bot.
    Otherwise it is ambient, which still wakes the Keeper. The Keeper is
    chosen once and both paths use it. *)
-let submit_thread_message ~app ?deliver ?team_id ?user_directory ?bot_user_id ingress
+let submit_thread_message ~app ?deliver ?team_id ?user_directory ?bot_user_id
+    ?(context_cache = default_context_cache) ingress
     ~dispatch_for_delivery ~clock ~base_dir (ev : Gw.slack_event) =
   match ev with
   | Gw.Message_create
@@ -1097,8 +1289,8 @@ let submit_thread_message ~app ?deliver ?team_id ?user_directory ?bot_user_id in
       Log.Server.error "Slack ingress binding unavailable channel=%s event=%s: %s" channel_id ts detail;
       ingress_refusal detail
     | Ok No_row ->
-      submit_event ~app ?deliver ~binding:No_row ?team_id ?user_directory ?bot_user_id ingress
-        ~dispatch_for_delivery ~clock ~base_dir ev
+      submit_event ~app ?deliver ~binding:No_row ?team_id ?user_directory ?bot_user_id
+        ~context_cache ingress ~dispatch_for_delivery ~clock ~base_dir ev
     | Ok (Row_names_own_app_keeper resolution) -> drop_row_for_own_app_keeper resolution
     | Ok (Chosen resolution as binding) ->
       let opened_by_this_bot =
@@ -1122,11 +1314,11 @@ let submit_thread_message ~app ?deliver ?team_id ?user_directory ?bot_user_id in
           |> Result.map_error (fun detail -> Gw.Retryable_refusal detail)
       in
       if joined then
-        submit_event ~app ?deliver ~binding ?team_id ?user_directory ?bot_user_id ingress
-          ~dispatch_for_delivery ~clock ~base_dir ev
+        submit_event ~app ?deliver ~binding ?team_id ?user_directory ?bot_user_id
+          ~context_cache ingress ~dispatch_for_delivery ~clock ~base_dir ev
       else
-        submit_ambient_event ~app ~binding ?team_id ?user_directory ?bot_user_id ingress
-          ~dispatch_for_delivery ~clock ~base_dir ev)
+        submit_ambient_event ~app ~binding ?team_id ?user_directory ?bot_user_id
+          ~context_cache ingress ~dispatch_for_delivery ~clock ~base_dir ev)
   | Gw.Message_create { thread_ts = None; _ }
   | Gw.Message_create { bot_id = Some _; _ }
   | Gw.App_mention _ | Gw.Reaction_added _ | Gw.Agent_session_stopped _
@@ -1210,6 +1402,7 @@ module For_testing = struct
   let submit_event = submit_event
   let submit_ambient_event = submit_ambient_event
   let submit_thread_message = submit_thread_message
+  let suggested_prompts_for_keeper = suggested_prompts_for_keeper
   let record_external_attention = record_external_attention
   let resolve_event_identity = resolve_event_identity
 end
@@ -1223,8 +1416,8 @@ let workspace_moved =
 
 (* One app's socket. Its events reach the receiving sites with this app's
    Keeper choice, bot and token (RFC a-keeper-has-its-own-slack-app §3.3). *)
-let run_gateway ~sw ~env ~state ~ingress ~clock ~gateway_base_path ~app ~identity ~app_token
-    ?team_id ?user_directory () =
+let run_gateway ~sw ~env ~state ~ingress ~clock ~gateway_base_path ~context_cache
+    ~app ~identity ~app_token ?team_id ?user_directory () =
   let bot_user_id =
     match (identity : Slack_socket_client.identity) with
     | Slack_socket_client.Shared_identity { bot_user_id } -> bot_user_id
@@ -1243,19 +1436,20 @@ let run_gateway ~sw ~env ~state ~ingress ~clock ~gateway_base_path ~app ~identit
   Slack_socket_client.run ~sw ~env ~identity ~app_token ~trigger_policy:current_trigger_policy
     ~on_event:
       (with_config (fun ~dispatch_for_delivery ~base_dir ev ->
-         submit_event ~app ?team_id ?user_directory ?bot_user_id ingress ~dispatch_for_delivery
-           ~clock ~base_dir ev))
+         submit_event ~app ?team_id ?user_directory ?bot_user_id ~context_cache ingress
+           ~dispatch_for_delivery ~clock ~base_dir ev))
     ~on_ambient:
       (with_config (fun ~dispatch_for_delivery ~base_dir ev ->
-         submit_ambient_event ~app ?team_id ?user_directory ?bot_user_id ingress
+         submit_ambient_event ~app ?team_id ?user_directory ?bot_user_id ~context_cache ingress
            ~dispatch_for_delivery ~clock ~base_dir ev))
     ~on_thread_message:
       (with_config (fun ~dispatch_for_delivery ~base_dir ev ->
-         submit_thread_message ~app ?team_id ?user_directory ?bot_user_id ingress
+         submit_thread_message ~app ?team_id ?user_directory ?bot_user_id ~context_cache ingress
            ~dispatch_for_delivery ~clock ~base_dir ev))
     ()
 
-let start_shared_gateway ~sw ~env ~state ~ingress ~clock ~gateway_base_path ~app_token =
+let start_shared_gateway ~sw ~env ~state ~ingress ~clock ~gateway_base_path
+    ~context_cache ~app_token =
   State.clear_workspace_id ();
   Log.Server.info "starting in-process Slack gateway (policy=%s)"
     (Gw.trigger_policy_to_string (current_trigger_policy ()));
@@ -1264,7 +1458,8 @@ let start_shared_gateway ~sw ~env ~state ~ingress ~clock ~gateway_base_path ~app
       let bot_user_id, team_id, user_directory =
         resolve_shared_identity ~clock ~gateway_base_path
       in
-      run_gateway ~sw ~env ~state ~ingress ~clock ~gateway_base_path ~app:Shared_gateway
+      run_gateway ~sw ~env ~state ~ingress ~clock ~gateway_base_path ~context_cache
+        ~app:Shared_gateway
         ~identity:(Slack_socket_client.Shared_identity { bot_user_id }) ~app_token ?team_id
         ?user_directory ()
     with
@@ -1272,7 +1467,7 @@ let start_shared_gateway ~sw ~env ~state ~ingress ~clock ~gateway_base_path ~app
     | exn -> Log.Server.error "in-process Slack gateway crashed: %s" (Printexc.to_string exn))
 
 let start_keeper_gateway ~sw ~env ~state ~ingress ~clock ~gateway_base_path
-    (keeper_name, (tokens : Server_slack_keeper_apps.tokens)) =
+    ~context_cache (keeper_name, (tokens : Server_slack_keeper_apps.tokens)) =
   let slack_app = Slack_app.Keeper_app { keeper_name } in
   Log.Server.info "starting the Slack app of keeper=%s" keeper_name;
   Eio.Fiber.fork ~sw (fun () ->
@@ -1285,7 +1480,7 @@ let start_keeper_gateway ~sw ~env ~state ~ingress ~clock ~gateway_base_path
           (Slack_app.call_error_to_string error)
       | Ok bot ->
         Slack_apps.set_workspace_id slack_app (Some bot.team_id);
-        run_gateway ~sw ~env ~state ~ingress ~clock ~gateway_base_path
+        run_gateway ~sw ~env ~state ~ingress ~clock ~gateway_base_path ~context_cache
           ~app:(Keeper_gateway { keeper_name; team_id = bot.team_id; bot_token = tokens.bot_token })
           ~identity:(Slack_socket_client.Keeper_identity { keeper_name; bot })
           ~app_token:tokens.app_token ~team_id:bot.team_id
@@ -1398,11 +1593,16 @@ let start_gateways ~sw ~env ~state =
               (Connector_ingress_lane.failure_reason_to_string failure.reason))
           ()
       in
+      let context_cache = Slack_context_cache.create () in
       Option.iter
         (fun app_token ->
-           start_shared_gateway ~sw ~env ~state ~ingress ~clock ~gateway_base_path ~app_token)
+           start_shared_gateway ~sw ~env ~state ~ingress ~clock ~gateway_base_path
+             ~context_cache ~app_token)
         shared_app_token;
-      List.iter (start_keeper_gateway ~sw ~env ~state ~ingress ~clock ~gateway_base_path) keeper_apps
+      List.iter
+        (start_keeper_gateway ~sw ~env ~state ~ingress ~clock ~gateway_base_path
+           ~context_cache)
+        keeper_apps
 
 let start ~sw ~env ~state =
   match start_gateways ~sw ~env ~state with

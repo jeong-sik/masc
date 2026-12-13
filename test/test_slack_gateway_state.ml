@@ -1259,6 +1259,139 @@ let test_decode_agent_view_events_and_context_entities () =
   | Error _ -> ()
   | Ok _ -> fail "blank thread_ts in agent_session_title_changed must be rejected"
 
+let test_decode_app_context_changed_user_id () =
+  let event_fields ?user () =
+    let user_field =
+      match user with None -> [] | Some uid -> [ "user", `String uid ]
+    in
+    `Assoc
+      ([ "type", `String "app_context_changed"
+       ; ( "app_context"
+         , `Assoc
+             [ ( "entities"
+               , `List
+                   [ `Assoc
+                       [ "type", `String "slack#/types/channel_id"
+                       ; "value", `String "C777"
+                       ]
+                   ] )
+             ] )
+       ]
+       @ user_field)
+  in
+  let envelope ?user ?authorizations () =
+    let auth_field =
+      match authorizations with None -> [] | Some entries -> [ "authorizations", `List entries ]
+    in
+    `Assoc
+      [ "type", `String "events_api"
+      ; "envelope_id", `String "ECTX"
+      ; ( "payload"
+        , `Assoc
+            ([ "type", `String "event_callback"
+             ; "team_id", `String "T123"
+             ; "event", event_fields ?user ()
+             ]
+             @ auth_field) )
+      ]
+  in
+  let parsed_user ~bot_user_id json =
+    match S.parse_envelope ~bot_user_id json with
+    | Ok { S.event = Some (S.App_context_changed { user_id; context_entities; _ }); _ } ->
+      check (list string) "entity preserved" [ "channel:C777" ]
+        (List.map S.format_app_context_entity context_entities);
+      user_id
+    | Ok _ -> fail "expected App_context_changed envelope"
+    | Error detail -> fail detail
+  in
+  check (option string) "explicit event.user decoded" (Some "U123")
+    (parsed_user ~bot_user_id:(Some "UBOT")
+       (envelope ~user:"U123"
+          ~authorizations:[ `Assoc [ "user_id", `String "U999"; "is_bot", `Bool false ] ]
+          ()));
+  check (option string) "non-bot authorizations[0].user_id fallback" (Some "U777")
+    (parsed_user ~bot_user_id:(Some "UBOT")
+       (envelope
+          ~authorizations:[ `Assoc [ "user_id", `String "U777"; "is_bot", `Bool false ] ]
+          ()));
+  check (option string) "bot authorization is ignored so team fallback applies" None
+    (parsed_user ~bot_user_id:(Some "UBOT")
+       (envelope
+          ~authorizations:[ `Assoc [ "user_id", `String "UBOT"; "is_bot", `Bool true ] ]
+          ()));
+  check (option string) "authorization matching bot_user_id is ignored" None
+    (parsed_user ~bot_user_id:(Some "UBOT")
+       (envelope
+          ~authorizations:[ `Assoc [ "user_id", `String "UBOT" ] ]
+          ()));
+  check (option string) "omitted user and authorizations stays None" None
+    (parsed_user ~bot_user_id:None (envelope ()))
+
+let test_context_cache_user_and_fallback_keys () =
+  let cache = Slack_context_cache.create () in
+  let ch id = S.Channel_context { channel_id = id; team_id = Some "T1" } in
+  let fmt entities = List.map S.format_app_context_entity entities in
+  check (list string) "empty cache returns []" []
+    (fmt (Slack_context_cache.lookup cache ~app:Slack_app.Shared ~team_id:(Some "T1") ~user_id:"U1"));
+  Slack_context_cache.update cache ~app:Slack_app.Shared ~team_id:(Some "T1") [ ch "C_TEAM" ];
+  check (list string) "team fallback serves U1" [ "channel:C_TEAM(team:T1)" ]
+    (fmt (Slack_context_cache.lookup cache ~app:Slack_app.Shared ~team_id:(Some "T1") ~user_id:"U1"));
+  check (list string) "team fallback serves U2" [ "channel:C_TEAM(team:T1)" ]
+    (fmt (Slack_context_cache.lookup cache ~app:Slack_app.Shared ~team_id:(Some "T1") ~user_id:"U2"));
+  Slack_context_cache.update cache ~app:Slack_app.Shared ~team_id:(Some "T1") ~user_id:"U1" [ ch "C_U1" ];
+  check (list string) "exact user key overrides team fallback" [ "channel:C_U1(team:T1)" ]
+    (fmt (Slack_context_cache.lookup cache ~app:Slack_app.Shared ~team_id:(Some "T1") ~user_id:"U1"));
+  check (list string) "other user still uses team fallback" [ "channel:C_TEAM(team:T1)" ]
+    (fmt (Slack_context_cache.lookup cache ~app:Slack_app.Shared ~team_id:(Some "T1") ~user_id:"U2"));
+  check (list string) "other app does not share entries" []
+    (fmt
+       (Slack_context_cache.lookup cache
+          ~app:(Slack_app.Keeper_app { keeper_name = "sol" })
+          ~team_id:(Some "T1") ~user_id:"U1"));
+  check (list string) "other team does not share entries" []
+    (fmt (Slack_context_cache.lookup cache ~app:Slack_app.Shared ~team_id:(Some "T2") ~user_id:"U1"));
+  check int "two slots stored" 2 (Slack_context_cache.length cache);
+  Slack_context_cache.update cache ~app:Slack_app.Shared ~team_id:(Some "T1") ~user_id:"U1" [];
+  check int "clearing user slot removes it" 1 (Slack_context_cache.length cache);
+  check (list string) "cleared user falls back to team slot" [ "channel:C_TEAM(team:T1)" ]
+    (fmt (Slack_context_cache.lookup cache ~app:Slack_app.Shared ~team_id:(Some "T1") ~user_id:"U1"));
+  Slack_context_cache.update cache ~app:Slack_app.Shared ~team_id:(Some "T1") ~user_id:"   " [];
+  check int "blank user clears team fallback slot" 0 (Slack_context_cache.length cache);
+  check (list string) "cleared fallback returns []" []
+    (fmt (Slack_context_cache.lookup cache ~app:Slack_app.Shared ~team_id:(Some "T1") ~user_id:"U1"))
+
+let test_context_cache_lru_eviction_and_bounds () =
+  let check_invalid max_entries =
+    match Slack_context_cache.create ~max_entries () with
+    | _ -> failf "max_entries=%d must raise Invalid_argument" max_entries
+    | exception Invalid_argument _ -> ()
+  in
+  check_invalid 0;
+  check_invalid (-5);
+  let cache = Slack_context_cache.create ~max_entries:2 () in
+  check int "configured bound" 2 (Slack_context_cache.max_entries cache);
+  let ch id = S.Channel_context { channel_id = id; team_id = None } in
+  let fmt entities = List.map S.format_app_context_entity entities in
+  let app = Slack_app.Keeper_app { keeper_name = "sol" } in
+  Slack_context_cache.update cache ~app ~team_id:(Some "T1") ~user_id:"U1" [ ch "C1" ];
+  Slack_context_cache.update cache ~app ~team_id:(Some "T1") ~user_id:"U2" [ ch "C2" ];
+  check int "at capacity" 2 (Slack_context_cache.length cache);
+  (* Looking up U1 refreshes its recency, so U2 is evicted when U3 enters. *)
+  check (list string) "lookup refreshes U1" [ "channel:C1" ]
+    (fmt (Slack_context_cache.lookup cache ~app ~team_id:(Some "T1") ~user_id:"U1"));
+  Slack_context_cache.update cache ~app ~team_id:(Some "T1") ~user_id:"U3" [ ch "C3" ];
+  check int "eviction keeps length bounded" 2 (Slack_context_cache.length cache);
+  check (list string) "U2 evicted as LRU" []
+    (fmt (Slack_context_cache.lookup cache ~app ~team_id:(Some "T1") ~user_id:"U2"));
+  check (list string) "U1 retained" [ "channel:C1" ]
+    (fmt (Slack_context_cache.lookup cache ~app ~team_id:(Some "T1") ~user_id:"U1"));
+  check (list string) "U3 retained" [ "channel:C3" ]
+    (fmt (Slack_context_cache.lookup cache ~app ~team_id:(Some "T1") ~user_id:"U3"));
+  Slack_context_cache.clear cache;
+  check int "clear empties cache" 0 (Slack_context_cache.length cache);
+  check (list string) "cleared cache returns []" []
+    (fmt (Slack_context_cache.lookup cache ~app ~team_id:(Some "T1") ~user_id:"U1"))
+
 let () =
   run "Slack_gateway_state"
     [ "trigger_policy"
@@ -1377,7 +1510,15 @@ let () =
             test_decode_event_unknown_is_ignored_event
         ; test_case "decode agent_view events and context entities" `Quick
             test_decode_agent_view_events_and_context_entities
+        ; test_case "decode app_context_changed user_id and authorization fallback" `Quick
+            test_decode_app_context_changed_user_id
         ]
+    ; ( "context cache"
+      , [ test_case "per-app/team/user keys, fallback, clear and isolation" `Quick
+            test_context_cache_user_and_fallback_keys
+        ; test_case "LRU eviction and max_entries bounds" `Quick
+            test_context_cache_lru_eviction_and_bounds
+        ] )
     ; ( "same phase"
       , [ test_case "a new retry reason is the same phase" `Quick
             test_same_phase_ignores_retry_details

@@ -4,11 +4,13 @@ type session_status =
   | Session_processing
   | Session_active
   | Session_suspended
+  | Session_closed
 
 let session_status_wire = function
   | Session_processing -> "processing"
   | Session_active -> "active"
   | Session_suspended -> "suspended"
+  | Session_closed -> "closed"
 
 type task_display_mode =
   | Task_display_plan
@@ -23,6 +25,7 @@ type task = { id : string; title : string; status : task_status }
 type chunk =
   | Markdown_text of string
   | Task_update of task
+  | Plan_update of { title : string }
 
 type recipient =
   | Direct_message
@@ -68,6 +71,8 @@ let chunk_json = function
       ; "title", `String title
       ; "status", `String (task_status_wire status)
       ]
+  | Plan_update { title } ->
+    `Assoc [ "type", `String "plan_update"; "title", `String title ]
 
 let chunks_field = function
   | [] -> []
@@ -200,6 +205,92 @@ let stop ?clock ?timeout_sec ~wait ~token ~channel_id ~ts ~chunks ~blocks
   Result.map ignore
     (call ?clock ?timeout_sec ~wait ~token ~meth:"chat.stopStream" fields)
 
+let set_session_status_fields ~channel_id ~thread_ts ?title ~status () =
+  let title_field =
+    match title with
+    | Some value ->
+      let trimmed = String.trim value in
+      if String.equal trimmed "" then [] else [ "title", `String value ]
+    | None -> []
+  in
+  [ "channel_id", `String channel_id
+  ; "thread_ts", `String thread_ts
+  ; "status", `String (session_status_wire status)
+  ]
+  @ title_field
+
+let build_set_session_status_body ~channel_id ~thread_ts ?title ~status () =
+  `Assoc (set_session_status_fields ~channel_id ~thread_ts ?title ~status ())
+
+let set_session_status ?clock ?timeout_sec ~wait ~token ~channel_id ~thread_ts
+    ?title ~status () =
+  let fields =
+    set_session_status_fields ~channel_id ~thread_ts ?title ~status ()
+  in
+  Result.map ignore
+    (call ?clock ?timeout_sec ~wait ~token ~meth:"agents.sessions.setStatus" fields)
+
+let rename_session_fields ~channel_id ~thread_ts ~title =
+  [ "channel_id", `String channel_id
+  ; "thread_ts", `String thread_ts
+  ; "title", `String title
+  ]
+
+let rename_session ?clock ?timeout_sec ~wait ~token ~channel_id ~thread_ts
+    ~title () =
+  let fields = rename_session_fields ~channel_id ~thread_ts ~title in
+  Result.map ignore
+    (call ?clock ?timeout_sec ~wait ~token ~meth:"agents.sessions.rename" fields)
+
+type suggested_prompt =
+  { title : string
+  ; message : string
+  }
+
+let max_suggested_prompts = 4
+
+let normalize_suggested_prompts prompts =
+  let rec take_valid remaining acc = function
+    | [] -> List.rev acc
+    | _ when remaining <= 0 -> List.rev acc
+    | { title; message } :: rest ->
+      let title = String.trim title in
+      let message = String.trim message in
+      if String.equal title "" || String.equal message "" then
+        take_valid remaining acc rest
+      else
+        take_valid (remaining - 1) ({ title; message } :: acc) rest
+  in
+  take_valid max_suggested_prompts [] prompts
+
+let suggested_prompt_json { title; message } =
+  `Assoc [ "title", `String title; "message", `String message ]
+
+let set_suggested_prompts_fields ~channel_id ?title ~prompts () =
+  let normalized = normalize_suggested_prompts prompts in
+  let title_field =
+    match title with
+    | Some value ->
+      let trimmed = String.trim value in
+      if String.equal trimmed "" then [] else [ "title", `String trimmed ]
+    | None -> []
+  in
+  [ "channel_id", `String channel_id ]
+  @ title_field
+  @ [ "prompts", `List (List.map suggested_prompt_json normalized) ]
+
+let set_suggested_prompts ?clock ?timeout_sec ~wait ~token ~channel_id ?title
+    ~prompts () =
+  match normalize_suggested_prompts prompts with
+  | [] -> Error (Rejected { error = "empty_prompts" })
+  | normalized ->
+    let fields =
+      set_suggested_prompts_fields ~channel_id ?title ~prompts:normalized ()
+    in
+    Result.map ignore
+      (call ?clock ?timeout_sec ~wait ~token
+         ~meth:"assistant.threads.setSuggestedPrompts" fields)
+
 let session_title_max_codepoints = 80
 
 let truncate_utf8_codepoints text max_codepoints =
@@ -244,4 +335,10 @@ module For_testing = struct
       ~chunks () =
     `Assoc
       (start_fields ~channel_id ~thread_ts ~recipient ?task_display_mode ~chunks ())
+
+  let build_rename_session_body ~channel_id ~thread_ts ~title =
+    `Assoc (rename_session_fields ~channel_id ~thread_ts ~title)
+
+  let build_set_suggested_prompts_body ~channel_id ?title ~prompts () =
+    `Assoc (set_suggested_prompts_fields ~channel_id ?title ~prompts ())
 end

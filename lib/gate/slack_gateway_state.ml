@@ -111,7 +111,8 @@ type slack_event =
       ; team_id : string option
       }
   | App_context_changed of
-      { context_entities : app_context_entity list
+      { user_id : string option
+      ; context_entities : app_context_entity list
       ; team_id : string option
       }
   | Agent_session_title_changed of
@@ -681,8 +682,15 @@ let decode_event ~bot_user_id ~team_id ~event_type ~payload =
     else
       Ok (App_home_opened { channel_id; user_id; tab; context_entities; team_id })
   | "app_context_changed" ->
+    let user_id =
+      match string_field_opt "user" payload with
+      | Some value ->
+        let trimmed = String.trim value in
+        if String.equal trimmed "" then None else Some trimmed
+      | None -> None
+    in
     let context_entities = decode_context_entities payload in
-    Ok (App_context_changed { context_entities; team_id })
+    Ok (App_context_changed { user_id; context_entities; team_id })
   | "agent_session_title_changed" ->
     let channel_id = string_field "channel" payload in
     let thread_ts = string_field "thread_ts" payload in
@@ -694,6 +702,35 @@ let decode_event ~bot_user_id ~team_id ~event_type ~payload =
   | other -> Ok (Ignored_event other)
 ;;
 
+let non_bot_authorization_user_id ~bot_user_id payload =
+  match Json_util.assoc_member_opt "authorizations" payload with
+  | Some (`List (first :: _)) ->
+    let is_bot =
+      match Json_util.assoc_member_opt "is_bot" first with
+      | Some (`Bool flag) -> Some flag
+      | Some _ | None -> None
+    in
+    (match is_bot, string_field_opt "user_id" first with
+     | Some true, _ -> None
+     | (Some false | None), Some uid ->
+       let trimmed = String.trim uid in
+       if String.equal trimmed "" || is_self bot_user_id trimmed then None
+       else Some trimmed
+     | (Some false | None), None -> None)
+  | Some _ | None -> None
+;;
+
+let attach_app_context_user ~bot_user_id ~wrapper = function
+  | App_context_changed { user_id = None; context_entities; team_id } ->
+    let user_id = non_bot_authorization_user_id ~bot_user_id wrapper in
+    App_context_changed { user_id; context_entities; team_id }
+  | ( App_context_changed { user_id = Some _; _ }
+    | Message_create _ | App_mention _ | Reaction_added _
+    | Agent_session_stopped _ | Feedback_given _ | App_home_opened _
+    | Agent_session_title_changed _ | Ignored_event _ ) as event ->
+    event
+;;
+
 let decode_events_api_payload ~bot_user_id payload =
   match string_field "type" payload with
   | "event_callback" -> (
@@ -702,7 +739,8 @@ let decode_events_api_payload ~bot_user_id payload =
       | Ok event ->
         let event_type = string_field "type" event in
         let team_id = string_field_opt "team_id" payload in
-        decode_event ~bot_user_id ~team_id ~event_type ~payload:event)
+        Result.map (attach_app_context_user ~bot_user_id ~wrapper:payload)
+          (decode_event ~bot_user_id ~team_id ~event_type ~payload:event))
   | "" -> Error "events_api payload missing {type}"
   | other -> Ok (Ignored_event other)
 ;;

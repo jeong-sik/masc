@@ -16,6 +16,7 @@ type session_status =
   | Session_processing
   | Session_active
   | Session_suspended
+  | Session_closed
 
 val session_status_wire : session_status -> string
 
@@ -37,6 +38,9 @@ type task = { id : string; title : string; status : task_status }
 type chunk =
   | Markdown_text of string
   | Task_update of task
+  | Plan_update of { title : string }
+      (** Updates the title of the collapsible plan block when
+          [task_display_mode] is [Task_display_plan]. *)
 
 (** Who a stream answers. A stream into a channel names that person
     ([recipient_user_id], [recipient_team_id]); Slack refuses one without
@@ -124,10 +128,72 @@ val stop :
     most 50) render under it, and the thread's agent session becomes
     [session_status]. *)
 
+val set_session_status :
+  ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  ?timeout_sec:float ->
+  wait:rate_limit_wait ->
+  token:string ->
+  channel_id:string ->
+  thread_ts:string ->
+  ?title:string ->
+  status:session_status ->
+  unit ->
+  (unit, error) result
+(** [agents.sessions.setStatus] (scope [chat:write]): move a thread's agent
+    session to [status], optionally setting [title] when creating a session. *)
+
+val rename_session :
+  ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  ?timeout_sec:float ->
+  wait:rate_limit_wait ->
+  token:string ->
+  channel_id:string ->
+  thread_ts:string ->
+  title:string ->
+  unit ->
+  (unit, error) result
+(** [agents.sessions.rename] (scope [chat:write]): set the recall title for
+    an agent session thread. *)
+
+(** One starter prompt shown in Slack's [agent_view] Messages tab
+    ([assistant.threads.setSuggestedPrompts]). *)
+type suggested_prompt =
+  { title : string
+  ; message : string
+  }
+
+val max_suggested_prompts : int
+(** Maximum number of prompts Slack accepts in one
+    [assistant.threads.setSuggestedPrompts] call (4). *)
+
+val set_suggested_prompts :
+  ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  ?timeout_sec:float ->
+  wait:rate_limit_wait ->
+  token:string ->
+  channel_id:string ->
+  ?title:string ->
+  prompts:suggested_prompt list ->
+  unit ->
+  (unit, error) result
+(** [assistant.threads.setSuggestedPrompts]: set up to {!max_suggested_prompts}
+    dynamic starter prompts for [channel_id], omitting [thread_ts] per Slack's
+    [agent_view] contract. Rejects an empty prompt list without making an HTTP
+    request. *)
+
 val session_title_of_prompt : string -> string option
 (** Derive a compact single-line agent session title (at most 80 UTF-8
     codepoints) from an opening user message. [None] when the message has no
     non-whitespace text. *)
+
+val build_set_session_status_body :
+  channel_id:string ->
+  thread_ts:string ->
+  ?title:string ->
+  status:session_status ->
+  unit ->
+  Yojson.Safe.t
+(** Pure [agents.sessions.setStatus] JSON payload builder. *)
 
 module For_testing : sig
   val build_start_body :
@@ -139,4 +205,19 @@ module For_testing : sig
     unit ->
     Yojson.Safe.t
   (** Pure [chat.startStream] JSON payload builder, exposed for unit tests. *)
+
+  val build_rename_session_body :
+    channel_id:string -> thread_ts:string -> title:string -> Yojson.Safe.t
+  (** Pure [agents.sessions.rename] JSON payload builder, exposed for unit
+      tests. *)
+
+  val build_set_suggested_prompts_body :
+    channel_id:string ->
+    ?title:string ->
+    prompts:suggested_prompt list ->
+    unit ->
+    Yojson.Safe.t
+  (** Pure [assistant.threads.setSuggestedPrompts] JSON payload builder, exposed
+      for unit tests. Omits [thread_ts] and keeps at most
+      {!max_suggested_prompts} non-empty prompts. *)
 end

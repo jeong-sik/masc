@@ -1,0 +1,39 @@
+defer_loading = true
+name = "keeper_surface_slack_session"
+description = """
+Manage a Slack agent session thread (rename its recall title via \
+agents.sessions.rename or explicitly close it via agents.sessions.setStatus \
+closed). Works on a Slack channel bound to this Keeper, the direct message \
+this turn came from, or any Slack channel or DM this Keeper's own Slack app \
+belongs to. Does not post a message and does not end the turn."""
+
+[[params]]
+name = "action"
+type = "string"
+required = true
+enum = ["rename", "close"]
+description = """
+Session action to perform: 'rename' updates the session's title (requires \
+title); 'close' marks the session closed."""
+
+[[params]]
+name = "title"
+type = "string"
+description = """
+New single-line title for the Slack agent session (1 to 120 characters). \
+Required when action is 'rename'; must be omitted when action is 'close'."""
+
+[[params]]
+name = "channel_id"
+type = "string"
+description = """
+Slack channel or DM id (C..., G..., or D...) holding the session thread. \
+Omit to use the Slack channel or DM of the conversation in hand, or the only \
+bound Slack channel."""
+
+[[params]]
+name = "thread_ts"
+type = "string"
+description = """
+Slack thread root timestamp (e.g. 1712345678.123456) of the agent session. \
+Omit to use the active thread of the Slack conversation in hand."""

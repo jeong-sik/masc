@@ -13,6 +13,7 @@
   const TRACK_PATH_RE = /^\/track\/local:[A-Za-z0-9_-]{8,80}$/;
   const LED_COUNT = 24;
   const VOICE_FETCH_TIMEOUT_MS = 12000;
+  const PROVIDER_READY_MS = 8000;
 
   let tuned = false;
   let muted = false;
@@ -58,12 +59,14 @@
   let spController = null;
   let spPlaying = false;
   let spSoloistOwned = false;
-  let spSyncAbort = null;
+  let spCommands = Promise.resolve();
 
   let mkApiPromise = null;
   let mkInitPromise = null;
   let mkInstance = null;
   let mkPlaying = false;
+  let mkQueueChange = null;
+  let mkOwner = null;
 
   let embedPlaying = false;
 
@@ -248,11 +251,44 @@
     if (ytStage) ytStage.hidden = true;
   }
 
-  function stopSpotify() {
-    if (spSyncAbort) {
-      try { spSyncAbort.abort(); } catch (_) {}
-      spSyncAbort = null;
+  async function providerReady(promise) {
+    let timer;
+    const timeout = new Promise((_, reject) => {
+      timer = window.setTimeout(() => reject(new Error("Player startup timed out")), PROVIDER_READY_MS);
+    });
+    try {
+      return await Promise.race([promise, timeout]);
+    } finally {
+      window.clearTimeout(timer);
     }
+  }
+
+  // Stop and sync mutate the same desktop player. Serialize the requests,
+  // including explicit controls, so a delayed stop cannot undo a later tune.
+  function sendSoloist(path, payload, stillWanted = () => true) {
+    spCommands = spCommands.then(async () => {
+      if (!stillWanted()) return;
+      const abort = new AbortController();
+      try {
+        await providerReady(fetch(path, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          credentials: "same-origin",
+          signal: abort.signal,
+          body: JSON.stringify(payload),
+        }));
+      } catch (_) {
+        abort.abort();
+      }
+    });
+    return spCommands;
+  }
+
+  function stopSoloist(channel) {
+    return sendSoloist("/spotify/stop", channel ? { channel } : {});
+  }
+
+  function stopSpotify() {
     const shouldStopSoloist = spSoloistOwned && capabilities.spotify_soloist;
     spSoloistOwned = false;
     spPlaying = false;
@@ -260,25 +296,19 @@
       try { spController.pause(); } catch (_) {}
     }
     if (spotifyStage) {
-      if (!spController) {
+      if (!spController && !spInitPromise) {
         const mount = document.getElementById("spotify-player");
         if (mount) mount.textContent = "";
       }
       spotifyStage.hidden = true;
     }
-    if (shouldStopSoloist) {
-      const payload = activeChannelId ? { channel: activeChannelId } : {};
-      fetch("/spotify/stop", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "same-origin",
-        body: JSON.stringify(payload),
-      }).catch(() => {});
-    }
+    if (shouldStopSoloist) stopSoloist(activeChannelId);
   }
 
   function stopAppleMusic() {
+    mkOwner = null;
     mkPlaying = false;
+    if (mkQueueChange) mkQueueChange.abandoned = true;
     if (mkInstance && typeof mkInstance.stop === "function") {
       try { mkInstance.stop(); } catch (_) {}
     }
@@ -517,7 +547,7 @@
           spApiPromise = null;
           reject(new Error("Spotify IFrame API load timed out"));
         }
-      }, 8000);
+      }, PROVIDER_READY_MS);
       const prev = window.onSpotifyIframeApiReady;
       window.onSpotifyIframeApiReady = (IFrameAPI) => {
         window.SpotifyIframeApi = IFrameAPI;
@@ -546,6 +576,11 @@
     return spApiPromise;
   }
 
+  // Autoplay embeds have no gain control. Silence requires suspending them.
+  function outputSilent() {
+    return muted || volume === 0;
+  }
+
   function mountSpotifyFallbackIframe(spotifyId) {
     if (!spotifyStage) return;
     let mount = document.getElementById("spotify-player");
@@ -570,32 +605,40 @@
     if (!mount || typeof api.createController !== "function") {
       return Promise.reject(new Error("Missing Spotify controller mount"));
     }
-    spInitPromise = new Promise((resolve) => {
-      api.createController(mount, { uri, width: "100%", height: 152 }, (ctrl) => {
-        spController = ctrl;
-        if (ctrl && typeof ctrl.addListener === "function") {
-          try {
-            ctrl.addListener("playback_update", (ev) => {
-              const d = ev && ev.data;
-              if (d && typeof d.isPaused === "boolean") {
-                spPlaying = !d.isPaused && tuned && activeSource === "spotify" && !muted;
-              }
-            });
-          } catch (_) {}
-        }
-        resolve(ctrl);
-      });
+    const ready = new Promise((resolve) => {
+      api.createController(mount, { uri, width: "100%", height: 152 }, resolve);
     });
+    spInitPromise = providerReady(ready).then((ctrl) => {
+      spController = ctrl;
+      if (ctrl && typeof ctrl.addListener === "function") {
+        ctrl.addListener("playback_update", (ev) => {
+          const d = ev && ev.data;
+          if (!d || typeof d.isPaused !== "boolean" || ctrl !== spController) return;
+          if (!tuned || activeSource !== "spotify" || outputSilent() || spSoloistOwned) {
+            if (!d.isPaused) {
+              try { ctrl.pause(); } catch (_) {}
+            }
+            return;
+          }
+          spPlaying = !d.isPaused;
+        });
+      }
+      return ctrl;
+    }).finally(() => { spInitPromise = null; });
     return spInitPromise;
   }
 
-  async function playSpotify(spotifyId, offsetSec, mySeq, syncKey) {
+  async function playSpotify(spotifyId, clock, mySeq, syncKey) {
     if (!SPOTIFY_ID_RE.test(spotifyId)) return;
     stopVoice();
     stopDirectAudio();
     stopYouTube();
     stopAppleMusic();
     stopEmbed();
+    if (outputSilent() || clock.position() >= clock.end) {
+      stopSpotify();
+      return;
+    }
     const uri = `spotify:track:${spotifyId}`;
     if (spotifyStage) spotifyStage.hidden = false;
 
@@ -604,62 +647,41 @@
       && (!capabilities.local_channel || !activeChannelId || activeChannelId === capabilities.local_channel)
     );
 
+    const current = () => mySeq === seq && tuned && activeSource === "spotify" && !outputSilent();
     if (hostHandlesSpotify) {
-      if (spSyncAbort) {
-        try { spSyncAbort.abort(); } catch (_) {}
-      }
-      if (muted) {
-        spPlaying = false;
-        if (spController && typeof spController.pause === "function") {
-          try { spController.pause(); } catch (_) {}
-        }
-        return;
-      }
-      const ctrlAbort = new AbortController();
-      spSyncAbort = ctrlAbort;
       spSoloistOwned = true;
       spPlaying = true;
-      fetch("/spotify/sync", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "same-origin",
-        signal: ctrlAbort.signal,
-        body: JSON.stringify({ uri, key: syncKey || uri }),
-      }).catch(() => {});
+      sendSoloist("/spotify/sync", { uri, key: syncKey || uri },
+        () => current() && clock.position() < clock.end);
       // Display visual card paused so host Spotify desktop app & browser iframe never double-play
       if (spController) {
         try {
           spController.loadUri(uri);
           if (typeof spController.pause === "function") spController.pause();
         } catch (_) {}
-      } else {
+      } else if (!spInitPromise) {
         mountSpotifyFallbackIframe(spotifyId);
       }
       return;
     }
 
-    if (muted) {
-      spPlaying = false;
-      if (spController && typeof spController.pause === "function") {
-        try { spController.pause(); } catch (_) {}
-      }
-      return;
+    if (spSoloistOwned) {
+      stopSpotify();
+      if (spotifyStage) spotifyStage.hidden = false;
     }
-
     try {
       const api = await loadSpotifyAPI();
-      if (mySeq !== seq || !tuned || activeSource !== "spotify" || muted) return;
-      const hadExisting = Boolean(spController);
+      if (!current() || clock.position() >= clock.end) return;
+      // A second segment can join a pending controller initialized for the first.
+      const creating = !spController && !spInitPromise;
       const ctrl = await ensureSpotifyController(api, uri);
-      if (mySeq !== seq || !tuned || activeSource !== "spotify" || muted) {
-        if (ctrl && typeof ctrl.pause === "function") {
-          try { ctrl.pause(); } catch (_) {}
-        }
+      if (!current()) return;
+      const offsetSec = clock.position();
+      if (offsetSec >= clock.end) {
+        stopSpotify();
         return;
       }
-      if (hadExisting && typeof ctrl.loadUri === "function") {
-        ctrl.loadUri(uri);
-      }
+      if (!creating) ctrl.loadUri(uri);
       if (offsetSec > 1 && typeof ctrl.seek === "function") {
         try { ctrl.seek(Math.floor(offsetSec)); } catch (_) {}
       }
@@ -668,9 +690,9 @@
         spPlaying = true;
       }
     } catch (_) {
+      if (!current()) return;
       spController = null;
-      spInitPromise = null;
-      if (mySeq === seq && tuned && activeSource === "spotify" && !muted) {
+      if (clock.position() < clock.end) {
         mountSpotifyFallbackIframe(spotifyId);
         spPlaying = true;
       }
@@ -746,7 +768,7 @@
   }
 
   function mountAppleEmbedIframe(songId) {
-    if (!embedStage || muted) return;
+    if (!embedStage || outputSilent()) return;
     embedStage.textContent = "";
     const iframe = document.createElement("iframe");
     iframe.className = "embed-iframe";
@@ -759,7 +781,7 @@
     embedPlaying = true;
   }
 
-  async function playAppleMusic(songId, offsetSec, mySeq) {
+  async function playAppleMusic(songId, clock, mySeq) {
     if (!APPLE_SONG_RE.test(songId)) return;
     stopVoice();
     stopDirectAudio();
@@ -767,38 +789,54 @@
     stopSpotify();
     stopEmbed();
 
+    const current = () => mySeq === seq && tuned && activeSource === "apple_music"
+      && !outputSilent() && clock.position() < clock.end;
+    if (!current()) {
+      stopAppleMusic();
+      return;
+    }
     if (capabilities.apple_music && mkInstance && mkInstance.isAuthorized) {
+      mkOwner = mySeq;
+      const superseded = () => {
+        if (current()) return false;
+        // The same MusicKit instance may already be playing a newer song.
+        if (mkOwner === null || mkOwner === mySeq) stopAppleMusic();
+        return true;
+      };
       try {
-        await mkInstance.setQueue({ song: songId });
-        if (mySeq !== seq || !tuned || activeSource !== "apple_music") {
-          stopAppleMusic();
-          return;
+        // Serialize queue mutations, but don't let a pending play or seek hold
+        // up the next song. Drop intermediate selections before changing queue.
+        if (mkQueueChange) {
+          // A stopped, unresponsive SDK must not block the new song. Use its
+          // embed until the pending queue mutation has actually settled.
+          if (mkQueueChange.abandoned) throw new Error("MusicKit queue still busy");
+          await providerReady(mkQueueChange.settled);
+          if (superseded()) return;
         }
+        const change = Promise.resolve(mkInstance.setQueue({ song: songId }));
+        const release = () => { mkQueueChange = null; };
+        mkQueueChange = { settled: change.then(release, release), abandoned: false };
+        await providerReady(change);
+        if (superseded()) return;
         applyVolume();
         await mkInstance.play();
-        if (mySeq !== seq || !tuned || activeSource !== "apple_music") {
-          stopAppleMusic();
-          return;
-        }
+        if (superseded()) return;
+        const offsetSec = clock.position();
         if (offsetSec > 1 && typeof mkInstance.seekToTime === "function") {
           try { await mkInstance.seekToTime(Math.floor(offsetSec)); } catch (_) {}
-          if (mySeq !== seq || !tuned || activeSource !== "apple_music") {
-            stopAppleMusic();
-            return;
-          }
+          if (superseded()) return;
         }
         mkPlaying = true;
         return;
       } catch (_) {
-        mkPlaying = false;
+        if (superseded()) return;
+        stopAppleMusic();
       }
     }
-    if (mySeq === seq && tuned && activeSource === "apple_music" && !muted) {
-      mountAppleEmbedIframe(songId);
-    }
+    if (current()) mountAppleEmbedIframe(songId);
   }
 
-  function playSoundCloud(scUrl, mySeq) {
+  function playSoundCloud(scUrl, clock, mySeq) {
     const safe = safeSoundCloudUrl(scUrl);
     if (!safe || !embedStage) return;
     stopVoice();
@@ -806,8 +844,9 @@
     stopYouTube();
     stopSpotify();
     stopAppleMusic();
-    if (mySeq !== seq || !tuned || activeSource !== "soundcloud" || muted) return;
-    embedStage.textContent = "";
+    stopEmbed();
+    if (mySeq !== seq || !tuned || activeSource !== "soundcloud" || outputSilent()
+        || clock.position() >= clock.end) return;
     const iframe = document.createElement("iframe");
     iframe.className = "embed-iframe";
     iframe.height = "166";
@@ -855,13 +894,22 @@
         }
       } catch (_) {}
     }
-    if (muted) {
-      if (spPlaying || spSoloistOwned) {
+    if (outputSilent()) {
+      if (activeSource === "spotify" || spPlaying || spSoloistOwned) {
         stopSpotify();
       }
       if (embedPlaying) {
         stopEmbed();
       }
+    }
+  }
+
+  function updateOutput(wasSilent) {
+    applyVolume();
+    if (wasSilent && !outputSilent() && tuned && lastSyncOnAir
+        && (activeSource === "spotify" || activeSource === "apple_music" || activeSource === "soundcloud")) {
+      const drift = ((performance.now() - lastSyncAt) / 1000) + lastSyncExtraDrift;
+      window.RadioPlayer.sync(lastSyncOnAir, drift, { force: true });
     }
   }
 
@@ -1015,7 +1063,7 @@
     }
   }
 
-  async function playYouTube(videoId, offsetSec, mySeq) {
+  async function playYouTube(videoId, clock, mySeq) {
     if (!VIDEO_RE.test(videoId)) return;
     stopVoice();
     stopDirectAudio();
@@ -1023,12 +1071,15 @@
     stopAppleMusic();
     stopEmbed();
     if (ytStage) ytStage.hidden = false;
-    const t0 = performance.now();
     const p = await ensureYouTubePlayer();
     if (mySeq !== seq || !tuned || activeSource !== "youtube") return;
+    const offset = clock.position();
+    if (offset >= clock.end) {
+      stopYouTube();
+      return;
+    }
     applyVolume();
-    const initDrift = (performance.now() - t0) / 1000;
-    p.loadVideoById({ videoId, startSeconds: Math.max(0, Math.floor((offsetSec || 0) + initDrift)) });
+    p.loadVideoById({ videoId, startSeconds: Math.floor(offset) });
     if (!muted && typeof p.unMute === "function") {
       p.unMute();
     }
@@ -1184,6 +1235,10 @@
     isTuned() {
       return tuned;
     },
+    stopSoloist,
+    syncSoloist(channel) {
+      return sendSoloist("/spotify/sync", { channel, force: true }, () => !outputSilent());
+    },
     setOnTrackEnded(fn) {
       onTrackEndedCb = typeof fn === "function" ? fn : null;
     },
@@ -1220,27 +1275,17 @@
       stopAll();
     },
     setVolume(pct) {
-      const wasMuted = muted;
+      const wasSilent = outputSilent();
       const clamped = Math.max(0, Math.min(100, Number(pct) || 0));
       volume = clamped / 100;
       if (clamped > 0 && muted) muted = false;
-      applyVolume();
-      if (wasMuted && !muted && tuned && lastSyncOnAir
-          && (activeSource === "spotify" || activeSource === "apple_music" || activeSource === "soundcloud")) {
-        const drift = ((performance.now() - lastSyncAt) / 1000) + lastSyncExtraDrift;
-        window.RadioPlayer.sync(lastSyncOnAir, drift, { force: true });
-      }
+      updateOutput(wasSilent);
       return { volume: clamped, muted };
     },
     toggleMute() {
-      const wasMuted = muted;
+      const wasSilent = outputSilent();
       muted = !muted;
-      applyVolume();
-      if (wasMuted && !muted && tuned && lastSyncOnAir
-          && (activeSource === "spotify" || activeSource === "apple_music" || activeSource === "soundcloud")) {
-        const drift = ((performance.now() - lastSyncAt) / 1000) + lastSyncExtraDrift;
-        window.RadioPlayer.sync(lastSyncOnAir, drift, { force: true });
-      }
+      updateOutput(wasSilent);
       return muted;
     },
     unmuteNow() {
@@ -1379,7 +1424,7 @@
           activeKind = "track";
           activeSource = "spotify";
           startMeterLoop();
-          playSpotify(stageSpId, (Number(stage.elapsed) || 0) + lastSyncExtraDrift, seq, spKey);
+          playSpotify(stageSpId, playbackClock(stage), seq, spKey);
           return;
         }
         if (stageApId) {
@@ -1390,7 +1435,7 @@
           activeKind = "track";
           activeSource = "apple_music";
           startMeterLoop();
-          playAppleMusic(stageApId, (Number(stage.elapsed) || 0) + lastSyncExtraDrift, seq);
+          playAppleMusic(stageApId, playbackClock(stage), seq);
           return;
         }
         if (stageStandaloneYt) {
@@ -1402,7 +1447,7 @@
           activeKind = "track";
           activeSource = "youtube";
           startMeterLoop();
-          playYouTube(stageStandaloneYt, (Number(stage.elapsed) || 0) + lastSyncExtraDrift, mySeq).catch(() => {
+          playYouTube(stageStandaloneYt, playbackClock(stage), mySeq).catch(() => {
             if (mySeq === seq) {
               activeSegId = null;
               activeKind = null;
@@ -1428,7 +1473,6 @@
       activeSegId = seg.id;
       activeKind = seg.kind;
       activeStageYtId = stageYtKey;
-      const offset = (Number(seg.elapsed) || 0) + lastSyncExtraDrift;
       startMeterLoop();
 
       const clearOnError = () => {
@@ -1450,20 +1494,20 @@
         playDirectAudio(directUrl, playbackClock(seg), mySeq);
       } else if (segHasYouTube) {
         activeSource = "youtube";
-        playYouTube(tr.video, offset, mySeq).catch(clearOnError);
+        playYouTube(tr.video, playbackClock(seg), mySeq).catch(clearOnError);
       } else if (spId) {
         activeSource = "spotify";
-        playSpotify(spId, offset, mySeq, `seg:${seg.id}`);
+        playSpotify(spId, playbackClock(seg), mySeq, `seg:${seg.id}`);
       } else if (apId) {
         activeSource = "apple_music";
-        playAppleMusic(apId, offset, mySeq);
+        playAppleMusic(apId, playbackClock(seg), mySeq);
       } else if (scUrl) {
         activeSource = "soundcloud";
-        playSoundCloud(scUrl, mySeq);
+        playSoundCloud(scUrl, playbackClock(seg), mySeq);
       } else if (stageYtKey && stage && stage.video) {
         activeKind = "track";
         activeSource = "youtube";
-        playYouTube(stage.video, (Number(stage.elapsed) || 0) + lastSyncExtraDrift, mySeq).catch(clearOnError);
+        playYouTube(stage.video, playbackClock(stage), mySeq).catch(clearOnError);
       } else {
         activeSource = null;
         stopVoice();

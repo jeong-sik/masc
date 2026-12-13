@@ -81,6 +81,17 @@ participating Keepers through Patchbay cables.
   the end of that question plays directly after it, before the song.
   A late answer keeps its original queue position. Music continues if
   the guest declines or withdraws.
+  The [radio skill](skills/radio/SKILL.md) describes how the guest and desk
+  check a source, challenge an angle and review the live exchange.
+  `radio_status.channel.panel_recap` is null until the first question starts
+  in the current slot. It counts started questions, queued and started
+  replies, declines and expirations separately. `last_exchange` pairs the
+  two spoken segments of the same ask once both have started, even after
+  they scroll out of `recent`. Its `gap_seconds` measures the interval from
+  the end of the question to the start of the answer, including interludes.
+  A started clip gives no guarantee of playback on a listener's device.
+  A handover in `channel.active_shift.previous_show_handover` also includes
+  the preceding slot's `panel_recap` for review.
 - **Keeper ↔ Human operator bridge (`radio_ask_human`, `radio_human_requests`, `radio_human_reply`)**:
   Autonomous Keepers can request editorial approvals, rights clearances, custom
   assets, or live answers from the human operator; replies are strictly gated to

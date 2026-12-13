@@ -1838,6 +1838,56 @@ class RadioStore:
                 (now, cid, int(slot_start), ShiftStatus.COMMITTED.value, ShiftStatus.ON_AIR.value),
             )
 
+    def panel_recap(self, channel: str, start: int, end: int) -> dict | None:
+        """Summarize the channel's aired exchanges, even after many intervening spots."""
+        rows = self.db.execute(
+            """
+            SELECT a.id, a.thread_id, a.turn_index, a.host, a.guest, a.state,
+                   q.text AS question, q.started_at AS asked_at, q.ends_at,
+                   r.text AS answer, r.status AS reply_status, r.started_at AS replied_at
+            FROM panel_asks a
+            JOIN segments q ON q.id = a.ask_segment_id AND q.channel = a.channel
+                AND q.kind = 'voice' AND q.speaker = a.host AND q.thread_id = a.thread_id
+            LEFT JOIN segments r ON r.id = a.reply_segment_id AND a.state = 'answered'
+                AND r.channel = a.channel AND r.thread_id = a.thread_id
+                AND r.kind = 'voice' AND r.is_panel = 1 AND r.speaker = a.guest
+                AND (r.status = 'queued' OR (
+                    r.status IN ('playing', 'finished') AND r.started_at >= q.started_at AND r.started_at < ?
+                ))
+            WHERE a.channel = ? AND q.status IN ('playing', 'finished')
+                AND q.started_at >= ? AND q.started_at < ?
+            ORDER BY r.started_at DESC, a.turn_index DESC
+            """,
+            (end, slug(channel, "channel"), start, end),
+        )
+        questions = queued = started = expired = declined = 0
+        exchange = None
+        for row in rows:
+            questions += 1
+            queued += row["reply_status"] == SegmentStatus.QUEUED
+            expired += row["state"] == AskState.EXPIRED
+            declined += row["state"] == AskState.DECLINED
+            if row["replied_at"] is None:
+                continue
+            started += 1
+            if exchange is None:
+                exchange = {
+                    "ask_id": row["id"], "thread_id": row["thread_id"], "turn_index": row["turn_index"],
+                    "host": row["host"], "guest": row["guest"],
+                    "question": row["question"], "asked_at": row["asked_at"],
+                    "answer": row["answer"], "replied_at": row["replied_at"],
+                    "gap_seconds": (
+                        max(0.0, row["replied_at"] - row["ends_at"]) if row["ends_at"] is not None else None
+                    ),
+                }
+        if not questions:
+            return None
+        return {
+            "slot_start": start, "slot_end": end, "questions_started": questions,
+            "answers_queued": queued, "answers_started": started, "expired": expired,
+            "declined": declined, "last_exchange": exchange,
+        }
+
     def previous_show_handover(self, channel: str, before_ts: float) -> dict | None:
         """Return the last spoken segment and track before `before_ts` for smooth baton-pass continuity."""
         cid = slug(channel, "channel")

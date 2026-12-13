@@ -16,7 +16,6 @@
   patchbay_toml
   patchbay_dock
   patchbay_reseat
-  patchbay_wake_laws
   patchbay_code_obligation
   patchbay_goal_input
   patchbay_addon_input
@@ -33,7 +32,7 @@
   masc.patchbay_causes
   masc.patchbay_task_input
   masc.masc_board
-  masc.patchbay_stage
+  (re_export masc.patchbay_stage)
   masc.fusion_core
   ; Goal ids in filters and gates follow the rule the Goal store uses.
   ; The rule has its own library so this one stays below the Goal library.

@@ -581,7 +581,7 @@ let required_refs_of_in_port = function
   | In_utility_trigger ->
       Req_any
 
-type wake_mode =
+type wake_mode = Patchbay_wake_laws.wake_mode =
   | Wake_steer
   | Wake_now
   | Wake_at_tick

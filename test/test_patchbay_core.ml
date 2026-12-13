@@ -2563,6 +2563,14 @@ let test_direct_addon_cue () =
   reject input "group:hosts.in.dispatch_one";
   let cue = cable "return" input inbox "steer" in
   let ordinary = cable "now" input inbox "now" in
+  let model_mode clause =
+    let patch = must_parse_patch ~id:"show" (header ^ clause) in
+    match patch.cables with
+    | [c] -> E.wake_mode_of_cable c
+    | _ -> Alcotest.fail "one direct cable expected"
+  in
+  Alcotest.(check bool) "the model preserves the active-turn cue" false
+    (model_mode cue = model_mode ordinary);
   let envelope = Patchbay_producer.envelope (Addon_output_committed {
     event_id = "cue-1"; run_id = "show"; installation_id = "live";
     parents = None; output_id = "return";
@@ -4893,6 +4901,7 @@ let test_wake_decision_table_matches_extraction () =
     | W.Turnless -> "turnless"
   in
   let label_wake = function
+    | W.Wake_steer -> "steer"
     | W.Wake_now -> "now"
     | W.Wake_at_tick -> "at_tick"
     | W.Wake_carry -> "carry"
@@ -4911,12 +4920,16 @@ let test_wake_decision_table_matches_extraction () =
   let carry = [W.Deliver; W.Block_quiet; W.Block_quiet; W.Deliver] in
   let pending = List.map (fun _ -> W.Coalesce) W.all_holds in
   let rows =
-    [ W.Wake_now, W.Turn_bearing, false, ordinary;
+    [ W.Wake_steer, W.Turn_bearing, false, ordinary;
+      W.Wake_steer, W.Turn_bearing, true, pending;
+      W.Wake_now, W.Turn_bearing, false, ordinary;
       W.Wake_now, W.Turn_bearing, true, pending;
       W.Wake_at_tick, W.Turn_bearing, false, ordinary;
       W.Wake_at_tick, W.Turn_bearing, true, pending;
       W.Wake_carry, W.Turn_bearing, false, carry;
       W.Wake_carry, W.Turn_bearing, true, carry;
+      W.Wake_steer, W.Turnless, false, ordinary;
+      W.Wake_steer, W.Turnless, true, ordinary;
       W.Wake_now, W.Turnless, false, ordinary;
       W.Wake_now, W.Turnless, true, ordinary;
       W.Wake_at_tick, W.Turnless, false, ordinary;
@@ -4940,7 +4953,7 @@ let test_wake_decision_table_matches_extraction () =
           ~to_port:FC.In_keeper_inbox ~wake () in
       Alcotest.(check string) "the engine classifies the actual cable wake"
         (label_wake expected) (label_wake (Patchbay_engine.wake_mode_of_cable cable)))
-    [FC.Wake_steer, W.Wake_now; FC.Wake_now, W.Wake_now; FC.Wake_at_tick, W.Wake_at_tick; FC.Wake_carry, W.Wake_carry];
+    [FC.Wake_steer, W.Wake_steer; FC.Wake_now, W.Wake_now; FC.Wake_at_tick, W.Wake_at_tick; FC.Wake_carry, W.Wake_carry];
   List.iter (fun (label, target, expected) ->
       Alcotest.(check string) label (label_kind expected)
         (label_kind (Patchbay_engine.wake_target_kind target)))

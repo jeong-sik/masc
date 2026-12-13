@@ -5,7 +5,7 @@ of one patch cable in Rocq (Coq 8.20.1). The decision comes from
 [RFC-a-patch-cable-connects-named-jacks-across-modules.md](../rfc/RFC-a-patch-cable-connects-named-jacks-across-modules.md)
 §6.2; [RFC-patchbay-stages-first-class-modules-across-bays.md](../rfc/RFC-patchbay-stages-first-class-modules-across-bays.md)
 §7.14 records the proof and the engine's duties. The decision table is extracted to
-`lib/patchbay/patchbay_wake_laws.{ml,mli}`. The engine calls the extracted
+`lib/patchbay_stage/patchbay_wake_laws.{ml,mli}`. The engine calls the extracted
 `decide` with the cable's wake mode, target kind, `pending=false` and a
 `hold` derived from the actual input. For an active Keeper wake with causes,
 `all_roots_returned` checks each original event and revision against visits
@@ -36,8 +36,11 @@ to = "keeper:host.in.inbox"
 wake = "steer"
 ```
 
-The routing engine passes `Wake_now` to the extracted decision for both `now`
-and `steer`. They share causal holds and one durable Keeper schedule. When
+The routing engine and the extracted table share the four-constructor
+`Patchbay_wake_laws.wake_mode` type. Both `Wake_steer` and `Wake_now` go
+through the table unchanged. For the same target, starting state and
+sequence of arrivals and turn starts, they yield the same decisions and
+final hold state. A steering cue remains available for delivery. When
 multiple cables match one occurrence at one Keeper, the strongest mode wins
 in the order `steer`, `now`, `at_tick`, `carry`. All contributing cables remain
 on the receipt. Existing receipts omit the optional `steer` field.
@@ -70,7 +73,7 @@ migration or restoring a matching backup.
 | `Block_announce` | Blocked. Emit `Patch_stalled` once for this stored value. |
 | `Block_quiet` | Blocked. Emit nothing. |
 | `hold_update_of d` | `Store_new_value` (stored := this value, announced := false), `Mark_announced`, or `Keep_hold`. |
-| `pending_after w t d pending` | The new pending flag. Only `Deliver` to a turn-bearing target with `Wake_now` or `Wake_at_tick` sets it; nothing in the table clears it. |
+| `pending_after w t d pending` | The new pending flag. Only `Deliver` to a turn-bearing target with `Wake_steer`, `Wake_now` or `Wake_at_tick` sets it; nothing in the table clears it. |
 | `progress_of c` | `Skip_progress` for `Content_same`, `Count_progress` otherwise (stages RFC §7.5). |
 
 A turnless target does not read `wake` or `pending`. At `ce019b5dcdd` the Add-on
@@ -143,13 +146,14 @@ extraction, and byte parity with the committed `lib/patchbay` files.
 | `turn_bearing_carry_never_coalesces_or_announces` | Turn-bearing carry never coalesces or announces and ignores `pending`. |
 | `turnless_never_coalesces_and_reads_only_the_hold` | A turnless target never coalesces; `wake` and `pending` do not change its decision. |
 | `hold_update_of_laws`, `pending_after_laws`, `progress_of_skips_only_same_content` | What the caller writes back after a decision, and that only content equal to the last digest is not progress. |
-| `step_state_laws` | Delivery stores the value and clears the mark; only `Block_announce` sets the mark; only a turn-bearing `now`/`at_tick` delivery sets `pending`; a turn start clears only `pending`. |
+| `steer_step`, `steer_trace` | Replacing `now` by `steer` on a cable preserves every hold decision and the final single-slot state. |
+| `step_state_laws` | Delivery stores the value and clears the mark; only `Block_announce` sets the mark; only a turn-bearing `steer`/`now`/`at_tick` delivery sets `pending`; a turn start clears only `pending`. |
 | `empty_loop_delivers_at_most_once` | With one repeated comparison value, at most one delivery, and none when it is already stored. |
 | `empty_loop_announces_stall_at_most_once` | With one repeated comparison value, at most one stall announcement. |
 | `stall_announcement_is_not_missed` | After a delivery, unless the target is turn-bearing with `carry`, the first later arrival of the same value that is not coalesced announces. |
-| `progress_reopens_the_cable` | A new comparison value is delivered unless a turn-bearing `now`/`at_tick` wake is pending. |
+| `progress_reopens_the_cable` | A new comparison value is delivered unless a turn-bearing `steer`/`now`/`at_tick` wake is pending. |
 | `progress_rounds_deliver_every_round` | Starting with `pending` off, rounds of one arrival followed by its turn start all deliver when the value changes every round, for any number of rounds. |
-| `pending_iff_unstarted_delivered_wake`, `coalesce_waits_on_an_unstarted_delivered_wake` | Starting with `pending` off, `pending` holds exactly when a turn-bearing `now`/`at_tick` delivery has no later turn start, and every coalesced arrival has such a delivery before it. |
+| `pending_iff_unstarted_delivered_wake`, `coalesce_waits_on_an_unstarted_delivered_wake` | Starting with `pending` off, `pending` holds exactly when a turn-bearing `steer`/`now`/`at_tick` delivery has no later turn start, and every coalesced arrival has such a delivery before it. |
 | `decisions_depend_only_on_value_equality` | An injective renaming of comparison values changes no decision. |
 | `bug_event_id_compare_delivers_every_empty_round` | The event-id rule delivers every round of an empty loop, more than any bound; v3 delivers the same envelopes at most once. |
 | `bug_announce_every_block_repeats_stall` | Announcing on every block repeats `Patch_stalled` more than any bound; v3 announces the same trace at most once. |

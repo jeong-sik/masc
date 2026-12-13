@@ -1426,13 +1426,7 @@ let wake_target_kind = function
          so a future port change stays quiet instead of dropping a stall. *)
       Patchbay_wake_laws.Turn_bearing
 
-let wake_mode_of_cable (cable : Patchbay_signal.cable) =
-  match cable.wake with
-  (* Steering changes mid-turn presentation only. Causal holds and cycle
-     protection are identical to an ordinary immediate delivery. *)
-  | Patchbay_first_class.Wake_steer | Patchbay_first_class.Wake_now -> Patchbay_wake_laws.Wake_now
-  | Patchbay_first_class.Wake_at_tick -> Patchbay_wake_laws.Wake_at_tick
-  | Patchbay_first_class.Wake_carry -> Patchbay_wake_laws.Wake_carry
+let wake_mode_of_cable (cable : Patchbay_signal.cable) = cable.wake
 
 let hold_scope (cable : Patchbay_signal.cable) (env : Patchbay_signal.trigger_envelope) =
   let target = cable.to_jack.target in

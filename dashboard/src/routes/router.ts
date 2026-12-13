@@ -522,15 +522,17 @@ export function resolveRoute(rawInput: string): ResolvedRoute {
 
   if (head === 'settings') {
     const sub = segments[1]?.toLowerCase() || 'runtime'
-    const isConnectors = sub === 'connectors'
+    const isConnectors =
+      sub === 'connectors' || (sub === 'runtime' && query.section?.toLowerCase() === 'connectors')
+    const effectiveSub = isConnectors ? 'connectors' : sub
     return {
-      path: sub === 'runtime'
+      path: effectiveSub === 'runtime'
         ? ROUTE.settings
         : isConnectors
           ? ROUTE.settingsConnectors
-          : settingsSectionPath(sub),
+          : settingsSectionPath(effectiveSub),
       workspace: 'settings',
-      subroute: sub,
+      subroute: effectiveSub,
       query,
       access: isConnectors ? 'member' : 'admin',
       supportsTimeWindow: false,

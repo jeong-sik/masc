@@ -333,6 +333,70 @@ describe('ConnectorPolicyEditor', () => {
     await Promise.resolve()
     expect(onSaved).not.toHaveBeenCalled()
   })
+
+  it('preserves unsaved dirty edits when background SSE updates currentPolicy and drops stale save on connector switch', async () => {
+    const view = render(
+      html`
+        <${ConnectorPolicyEditor}
+          connector="slack"
+          currentPolicy="mention_or_thread"
+          canAdmin=${true}
+          onSaved=${vi.fn()}
+        />
+      `,
+    )
+
+    // Admin selects 'all' (unsaved dirty draft)
+    fireEvent.click(view.getByTestId('policy-radio-all'))
+    expect((view.getByTestId('policy-radio-all') as HTMLInputElement).checked).toBe(true)
+
+    // Background SSE updates currentPolicy -> dirty draft must NOT be clobbered
+    view.rerender(
+      html`
+        <${ConnectorPolicyEditor}
+          connector="slack"
+          currentPolicy="mention_only"
+          canAdmin=${true}
+          onSaved=${vi.fn()}
+        />
+      `,
+    )
+    expect((view.getByTestId('policy-radio-all') as HTMLInputElement).checked).toBe(true)
+
+    // Switching connector resets draft cleanly and drops any in-flight save completion
+    let resolveSave: (() => void) | undefined
+    mockSetRuntimeParam.mockImplementationOnce(
+      () => new Promise<void>((resolve) => { resolveSave = resolve }),
+    )
+    const onSaved = vi.fn()
+    view.rerender(
+      html`
+        <${ConnectorPolicyEditor}
+          connector="slack"
+          currentPolicy="mention_only"
+          canAdmin=${true}
+          onSaved=${onSaved}
+        />
+      `,
+    )
+    fireEvent.click(view.getByTestId('connector-policy-save-btn'))
+    await waitFor(() => expect(mockSetRuntimeParam).toHaveBeenCalledTimes(1))
+
+    view.rerender(
+      html`
+        <${ConnectorPolicyEditor}
+          connector="discord"
+          currentPolicy="mention_or_thread"
+          canAdmin=${true}
+          onSaved=${onSaved}
+        />
+      `,
+    )
+    resolveSave?.()
+    await Promise.resolve()
+    expect(onSaved).not.toHaveBeenCalled()
+    expect((view.getByTestId('policy-radio-mention_or_thread') as HTMLInputElement).checked).toBe(true)
+  })
 })
 
 describe('SlackConnectorSection', () => {
@@ -350,7 +414,13 @@ describe('SlackConnectorSection', () => {
     )
 
     expect(view.getByTestId('slack-status-pill').textContent?.trim()).toBe('연결됨')
-    expect(view.getByTestId('slack-setup-guide').textContent).toContain('Slack 앱 3단계 만들기 가이드')
+    expect(view.getByTestId('slack-setup-guide').textContent).toContain('Slack Agent 앱(agent_view) 3단계 만들기 가이드')
+    const agentNote = view.getByTestId('slack-agent-features-note').textContent ?? ''
+    expect(agentNote).toContain('chat.startStream')
+    expect(agentNote).toContain('plan')
+    expect(agentNote).toContain('agent_session_stopped')
+    expect(agentNote).toContain('app_context_changed')
+    expect(agentNote).toContain('files:read/write')
 
     fireEvent.click(view.getByTestId('slack-copy-manifest-btn'))
     await waitFor(() => expect(mockCopyToClipboard).toHaveBeenCalledWith(SLACK_AGENT_MANIFEST_JSON))
@@ -485,7 +555,9 @@ describe('SlackConnectorSection', () => {
 
     // 1-click overlap resolution for luna (rows_remain: 1 channel + 1 DM)
     requests.length = 0
-    fireEvent.click(view.getByTestId('slack-app-resolve-overlap-btn'))
+    const overlapBtn = view.getByTestId('slack-app-resolve-overlap-btn')
+    expect(overlapBtn.textContent).toBe('겹치는 공용 연결 해제')
+    fireEvent.click(overlapBtn)
     await waitFor(() => expect(onMutated).toHaveBeenCalledTimes(2))
     expect(requests).toEqual([
       {
@@ -499,6 +571,105 @@ describe('SlackConnectorSection', () => {
         body: { target_kind: 'direct_messages', target_id: 'T0123ABC', keeper_name: 'luna' },
       },
     ])
+  })
+
+  it('tolerates 404 on already-unbound overlap rows, wipes tokens on sub-tab switch, rejects bare prefixes, and hides redundant unbind previousKeeper', async () => {
+    let callIdx = 0
+    const requests: { readonly url: string; readonly body: unknown }[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      callIdx += 1
+      requests.push({
+        url: String(input),
+        body: init?.body ? JSON.parse(String(init.body)) : null,
+      })
+      // First unbind returns 404 (already unbound); loop MUST continue to the second DM row.
+      if (callIdx === 1) {
+        return jsonResponse({ ok: false, error: 'binding not found' }, 404)
+      }
+      return jsonResponse({ ok: true }, 200)
+    }) as typeof fetch
+
+    mockUseConnectorAudit.mockReturnValue({
+      status: 'ready',
+      entries: [
+        {
+          timestamp: '2026-12-13T09:40:00Z',
+          action: 'unbind',
+          targetId: 'C045OPS99',
+          keeperName: 'luna',
+          actorName: 'admin',
+          previousKeeper: 'luna',
+        },
+      ],
+      error: null,
+    })
+
+    const onMutated = vi.fn()
+    const view = render(
+      html`
+        <${SlackConnectorSection}
+          row=${sampleSlackRow()}
+          canAdmin=${true}
+          keeperNames=${['sangsu', 'luna', 'sol']}
+          refreshNonce=${0}
+          onMutated=${onMutated}
+        />
+      `,
+    )
+
+    // 404 tolerance on rows_remain overlap loop
+    fireEvent.click(view.getByTestId('slack-app-resolve-overlap-btn'))
+    await waitFor(() => expect(onMutated).toHaveBeenCalledTimes(1))
+    expect(requests).toHaveLength(2)
+    expect(requests[1]?.body).toEqual({
+      target_kind: 'direct_messages',
+      target_id: 'T0123ABC',
+      keeper_name: 'luna',
+    })
+
+    // Bare prefixes (`xapp-` / `xoxb-`) and spaces are rejected without hitting the network.
+    requests.length = 0
+    const keeperSelect = view.getByTestId('slack-app-keeper-select') as HTMLSelectElement
+    const appInput = view.getByTestId('slack-app-token-input') as HTMLInputElement
+    const botInput = view.getByTestId('slack-bot-token-input') as HTMLInputElement
+    fireEvent.change(keeperSelect, { target: { value: 'sol' } })
+    fireEvent.change(appInput, { target: { value: 'xapp-' } })
+    fireEvent.change(botInput, { target: { value: 'xoxb-valid' } })
+    fireEvent.submit(view.getByTestId('slack-app-upsert-form'))
+    await view.findByTestId('slack-app-feedback')
+    expect(requests).toHaveLength(0)
+
+    // Switching away to Shared tab and back wipes entered raw tokens (secret hygiene).
+    fireEvent.change(appInput, { target: { value: 'xapp-1-secret' } })
+    fireEvent.change(botInput, { target: { value: 'xoxb-secret' } })
+    fireEvent.click(view.getByTestId('slack-tab-shared'))
+    fireEvent.click(view.getByTestId('slack-tab-apps'))
+    expect((view.getByTestId('slack-app-token-input') as HTMLInputElement).value).toBe('')
+    expect((view.getByTestId('slack-bot-token-input') as HTMLInputElement).value).toBe('')
+
+    // When live shared bindings are already cleared, rows_remain button offers honest re-apply guidance.
+    const clearedRow = sampleSlackRow({
+      bindings: { kind: 'read', rows: [] },
+      directMessages: { workspaceId: 'T0123ABC', rows: { kind: 'read', rows: [] } },
+    })
+    view.rerender(
+      html`
+        <${SlackConnectorSection}
+          row=${clearedRow}
+          canAdmin=${true}
+          keeperNames=${['sangsu', 'luna', 'sol']}
+          refreshNonce=${1}
+          onMutated=${onMutated}
+        />
+      `,
+    )
+    expect(view.getByTestId('slack-app-resolve-overlap-btn').textContent).toBe('토큰 다시 적용해 지금 시작')
+
+    // Audit row hides redundant `(이전: luna)` when previousKeeper === keeperName.
+    fireEvent.click(view.getByTestId('slack-tab-audit'))
+    const auditRow = view.getByTestId('slack-audit-row')
+    expect(auditRow.textContent).toContain('luna')
+    expect(auditRow.textContent).not.toContain('이전: luna')
   })
 
   it('binds/unbinds shared channels & DMs with directory name lookup and displays audit history', async () => {

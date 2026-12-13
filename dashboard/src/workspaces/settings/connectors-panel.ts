@@ -44,7 +44,6 @@ const CANONICAL_DISPLAY_NAMES: Readonly<Record<string, string>> = {
 
 const CONNECTOR_SSE_TOPICS: ReadonlySet<string> = new Set([
   'gate_connector_changed',
-  'runtime_param_changed',
 ])
 
 type ConnectorDotTone = 'ok' | 'warn' | 'idle'
@@ -57,9 +56,22 @@ interface ConnectorTileMeta {
   readonly row: GateConnectorRow | null
 }
 
-function summarizeConnectorTile(id: string, row: GateConnectorRow | null): ConnectorTileMeta {
+function summarizeConnectorTile(
+  id: string,
+  row: GateConnectorRow | null,
+  loadFailedWithoutRows: boolean,
+): ConnectorTileMeta {
   const displayName = row?.display_name ?? CANONICAL_DISPLAY_NAMES[id] ?? id
   if (row === null) {
+    if (loadFailedWithoutRows) {
+      return {
+        id,
+        displayName,
+        tone: 'warn',
+        meta: '상태 확인 불가',
+        row: null,
+      }
+    }
     return {
       id,
       displayName,
@@ -129,29 +141,43 @@ function summarizeConnectorTile(id: string, row: GateConnectorRow | null): Conne
 
   if (row.connector_id === 'telegram') {
     const bindCount = row.bindings.kind === 'read' ? row.bindings.rows.length : 0
-    const tone: ConnectorDotTone = row.connected
+    const healthyConnected = row.status === 'connected'
+    const trimmedError = row.error.trim()
+    const isMissingTelegramToken =
+      row.binding_store_read_ok
+      && (trimmedError === '' || /TELEGRAM_BOT_TOKEN.*not configured/i.test(trimmedError))
+    const hasOperationalError = !row.binding_store_read_ok || (trimmedError !== '' && !isMissingTelegramToken)
+    const tone: ConnectorDotTone = healthyConnected
       ? 'ok'
-      : row.error.trim() || row.status === 'disconnected' || row.status === 'stale'
+      : hasOperationalError || row.connected || row.status === 'disconnected' || row.status === 'stale'
         ? 'warn'
         : 'idle'
-    const meta = row.connected
+    const meta = healthyConnected
       ? bindCount > 0
         ? `연결됨 · 대화방 ${bindCount}개`
         : '연결됨 · 대화방 없음'
-      : row.error.trim()
-        ? '확인 필요'
-        : '봇 토큰 미설정'
+      : row.status === 'stale'
+        ? '응답 지연'
+        : hasOperationalError || row.connected
+          ? '확인 필요'
+          : '봇 토큰 미설정'
     return { id, displayName, tone, meta, row }
   }
 
   if (row.connector_id === 'imessage') {
     const bindCount = row.bindings.kind === 'read' ? row.bindings.rows.length : 0
-    const tone: ConnectorDotTone = row.connected ? 'ok' : row.error.trim() ? 'warn' : 'idle'
-    const meta = row.connected
+    const healthyConnected = row.status === 'connected'
+    const hasWarn = !healthyConnected && (row.connected || row.error.trim() !== '' || !row.binding_store_read_ok)
+    const tone: ConnectorDotTone = healthyConnected ? 'ok' : hasWarn ? 'warn' : 'idle'
+    const meta = healthyConnected
       ? bindCount > 0
         ? `연결됨 · 대화방 ${bindCount}개`
         : '연결됨'
-      : 'macOS 전용 · 꺼짐'
+      : row.connected
+        ? '응답 불가 · 확인 필요'
+        : row.error.trim() !== ''
+          ? '권한·설정 확인 필요'
+          : 'macOS 전용 · 꺼짐'
     return { id, displayName, tone, meta, row }
   }
 
@@ -171,7 +197,7 @@ function renderConnectorDetail(sectionProps: ConnectorSectionProps): ReactElemen
       body = html`<${DiscordConnectorSection} ...${sectionProps} />`
       break
     default:
-      body = html`<${SimpleConnectorSection} ...${sectionProps} />`
+      body = html`<${SimpleConnectorSection} key=${sectionProps.row.connector_id} ...${sectionProps} />`
       break
   }
   return html`
@@ -229,9 +255,7 @@ export function ConnectorsPanel({
   }, [])
 
   useEffect(() => {
-    if (normalizedQueryConnector) {
-      setSelectedId(normalizedQueryConnector)
-    }
+    setSelectedId(normalizedQueryConnector || CANONICAL_CONNECTOR_ORDER[0])
   }, [normalizedQueryConnector])
 
   const loadConnectors = useCallback(async (opts?: { readonly bumpNonce?: boolean }) => {
@@ -309,14 +333,18 @@ export function ConnectorsPanel({
     return map
   }, [loadState.rows])
 
+  const loadFailedWithoutRows = loadState.kind === 'error' && loadState.rows === null
+
   const tiles = useMemo<readonly ConnectorTileMeta[]>(() => {
     const orderedIds: string[] = [...CANONICAL_CONNECTOR_ORDER]
     for (const row of loadState.rows ?? []) {
       const lower = row.connector_id.toLowerCase()
       if (!orderedIds.includes(lower)) orderedIds.push(lower)
     }
-    return orderedIds.map((id) => summarizeConnectorTile(id, rowsById.get(id) ?? null))
-  }, [loadState.rows, rowsById])
+    return orderedIds.map((id) =>
+      summarizeConnectorTile(id, rowsById.get(id) ?? null, loadFailedWithoutRows),
+    )
+  }, [loadFailedWithoutRows, loadState.rows, rowsById])
 
   const activeTile = tiles.find((tile) => tile.id === selectedId) ?? tiles[0]!
 
@@ -339,9 +367,17 @@ export function ConnectorsPanel({
     >
       <div className="wka-h">
         <div className="kp-pill-row">
-          <span className="kp-pill" data-tone=${connectedCount > 0 ? 'ok' : 'default'}>
-            연결됨 ${connectedCount}/${tiles.length}
-          </span>
+          ${loadFailedWithoutRows
+            ? html`<span className="kp-pill" data-tone="warn" data-testid="connectors-summary-pill">조회 실패</span>`
+            : html`
+                <span
+                  className="kp-pill"
+                  data-tone=${connectedCount > 0 ? 'ok' : 'default'}
+                  data-testid="connectors-summary-pill"
+                >
+                  연결됨 ${connectedCount}/${tiles.length}
+                </span>
+              `}
           ${preselectedKeeper && html`
             <span className="kp-pill" data-tone="brass">대상 Keeper · ${preselectedKeeper}</span>
           `}
@@ -430,7 +466,21 @@ export function ConnectorsPanel({
       >
         ${loadState.kind === 'loading' && loadState.rows === null
           ? html`<${LoadingState}>커넥터 상태를 불러오는 중…<//>`
-          : activeTile.row !== null
+          : loadFailedWithoutRows
+            ? html`
+                <div className="conn-block" data-testid="connector-load-error-panel">
+                  <div className="conn-block-title">
+                    <div className="kp-pill-row">
+                      <h3>${activeTile.displayName} 연결 상태</h3>
+                      <span className="kp-pill" data-tone="warn">확인 불가</span>
+                    </div>
+                  </div>
+                  <p className="conn-desc">
+                    서버에서 커넥터 목록을 불러오지 못해 ${activeTile.displayName} 상태를 확인할 수 없습니다. 위 <strong>새로고침</strong>으로 다시 시도하세요.
+                  </p>
+                </div>
+              `
+            : activeTile.row !== null
             ? renderConnectorDetail({
                 row: activeTile.row,
                 canAdmin,

@@ -90,7 +90,18 @@ export function KeeperMessengerCard({ keeperName }: KeeperMessengerCardProps): R
         return html`<span className="kp-pill" data-tone="warn">조회 실패</span>`
       case 'value':
         if (channels.length > 0) {
-          return html`<span className="kp-pill" data-tone="ok">연결됨 ${channels.length}</span>`
+          const liveConnected = channels.filter((ch) => ch.connection === 'connected').length
+          if (liveConnected === channels.length) {
+            return html`<span className="kp-pill" data-tone="ok">연결됨 ${liveConnected}</span>`
+          }
+          if (liveConnected > 0) {
+            return html`<span className="kp-pill" data-tone="ok">연결됨 ${liveConnected}/${channels.length}</span>`
+          }
+          const hasAttention = channels.some((ch) => ch.connection !== 'offline')
+          if (hasAttention) {
+            return html`<span className="kp-pill" data-tone="warn">확인 필요 · 등록 ${channels.length}</span>`
+          }
+          return html`<span className="kp-pill">꺼짐 · 등록 ${channels.length}</span>`
         }
         if (unreadConnectors.length > 0) {
           return html`<span className="kp-pill" data-tone="warn">확인 필요</span>`

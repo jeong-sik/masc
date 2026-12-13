@@ -177,6 +177,13 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
       query: { connector: 'discord', keeper: 'sangsu' },
       access: 'member',
     })
+    expect(resolveRoute('#/settings?section=connectors&connector=slack')).toMatchObject({
+      path: ROUTE.settingsConnectors,
+      workspace: 'settings',
+      subroute: 'connectors',
+      query: { section: 'connectors', connector: 'slack' },
+      access: 'member',
+    })
     expect(resolveRoute('/settings').access).toBe('admin')
     expect(resolveRoute('/settings/storage').access).toBe('admin')
 
@@ -243,11 +250,20 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
       if (url === '/api/v1/gate/connectors') {
         return jsonResponse({ connectors: SAMPLE_CONNECTORS })
       }
-      if (url.startsWith('/api/v1/gate/connectors/') && url.endsWith('/audit')) {
-        return jsonResponse({ entries: [] })
+      if (url.startsWith('/api/v1/gate/connector/status')) {
+        const parsed = new URL(url, 'http://localhost')
+        return jsonResponse({ channel: parsed.searchParams.get('name') ?? 'slack', recent_audit: [] })
       }
       if (url.startsWith('/api/v1/gate/connector/names')) {
-        return jsonResponse({ mappings: [], next: null })
+        const parsed = new URL(url, 'http://localhost')
+        return jsonResponse({
+          connector_id: parsed.searchParams.get('name') ?? 'slack',
+          kind: parsed.searchParams.get('scope') ?? 'channel',
+          after_id: null,
+          next_after_id: null,
+          has_more: false,
+          mappings: [],
+        })
       }
       return jsonResponse({ error: 'unexpected' }, 500)
     }) as typeof fetch
@@ -296,11 +312,20 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
       if (url === '/api/v1/gate/keepers') {
         return jsonResponse({ keepers: [{ name: 'sangsu' }, { name: 'luna' }, { name: 'sol' }] })
       }
-      if (url.startsWith('/api/v1/gate/connectors/') && url.endsWith('/audit')) {
-        return jsonResponse({ entries: [] })
+      if (url.startsWith('/api/v1/gate/connector/status')) {
+        const parsed = new URL(url, 'http://localhost')
+        return jsonResponse({ channel: parsed.searchParams.get('name') ?? 'slack', recent_audit: [] })
       }
       if (url.startsWith('/api/v1/gate/connector/names')) {
-        return jsonResponse({ mappings: [], next: null })
+        const parsed = new URL(url, 'http://localhost')
+        return jsonResponse({
+          connector_id: parsed.searchParams.get('name') ?? 'slack',
+          kind: parsed.searchParams.get('scope') ?? 'channel',
+          after_id: null,
+          next_after_id: null,
+          has_more: false,
+          mappings: [],
+        })
       }
       return jsonResponse({ error: 'unexpected' }, 404)
     }) as typeof fetch
@@ -523,5 +548,114 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
       expect(dirView.getByTestId('dir-names').textContent).toBe('1001:dev-masc,1002:general')
     })
     expect(dirView.queryByRole('button', { name: 'more' })).toBeNull()
+  })
+
+  it('shows honest failure state instead of fake 0/4 or unregistered cards when initial fetch fails', async () => {
+    authSession.value = makeSignedInSession({ role: 'worker' })
+    resetRouterForTests('/settings/connectors')
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url === '/api/v1/gate/connectors') {
+        return jsonResponse({ error: 'gateway unreachable' }, 503)
+      }
+      return jsonResponse({}, 404)
+    }) as typeof fetch
+
+    const view = render(
+      html`<${SettingsWorkspace} subroute="connectors" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+    )
+
+    await waitFor(() => {
+      expect(view.getByTestId('connector-load-error-panel')).toBeTruthy()
+    })
+    expect(view.getByTestId('connectors-summary-pill').textContent?.trim()).toBe('조회 실패')
+    expect(view.getByTestId('connectors-summary-pill').getAttribute('data-tone')).toBe('warn')
+    expect(view.queryByTestId('connector-unregistered-slack')).toBeNull()
+    const slackTab = view.getByRole('tab', { name: /Slack/ })
+    expect(slackTab.textContent).toContain('상태 확인 불가')
+  })
+
+  it('resets selected connector back to default Slack when query param clears on browser back', async () => {
+    authSession.value = makeSignedInSession({ role: 'worker' })
+    resetRouterForTests('/settings/connectors?connector=discord')
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url === '/api/v1/gate/connectors') {
+        return jsonResponse({ connectors: SAMPLE_CONNECTORS })
+      }
+      if (url.startsWith('/api/v1/gate/connector/status')) {
+        const parsed = new URL(url, 'http://localhost')
+        return jsonResponse({ channel: parsed.searchParams.get('name') ?? 'discord', recent_audit: [] })
+      }
+      if (url.startsWith('/api/v1/gate/connector/names')) {
+        const parsed = new URL(url, 'http://localhost')
+        return jsonResponse({
+          connector_id: parsed.searchParams.get('name') ?? 'discord',
+          kind: parsed.searchParams.get('scope') ?? 'channel',
+          after_id: null,
+          next_after_id: null,
+          has_more: false,
+          mappings: [],
+        })
+      }
+      return jsonResponse({}, 404)
+    }) as typeof fetch
+
+    function RoutedConnectors() {
+      return html`<${SettingsWorkspace} subroute=${currentRoute.value.subroute} onNavigate=${navigate} onInspect=${vi.fn()} />`
+    }
+    const view = render(html`<${RoutedConnectors} />`)
+
+    await waitFor(() => {
+      expect(view.getByTestId('connector-detail-discord')).toBeTruthy()
+    })
+
+    // Simulate Browser Back returning to bare /settings/connectors (no ?connector= query).
+    navigate('/settings/connectors')
+    await waitFor(() => {
+      expect(view.getByTestId('connector-detail-slack')).toBeTruthy()
+    })
+  })
+
+  it('re-fetches useConnectorNameDirectory automatically when refreshNonce or directoryRevision advances', async () => {
+    authSession.value = makeSignedInSession({ role: 'worker' })
+    let callCount = 0
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://localhost')
+      if (url.pathname === '/api/v1/gate/connector/names') {
+        callCount += 1
+        return jsonResponse({
+          connector_id: 'discord',
+          kind: 'channel',
+          after_id: null,
+          next_after_id: null,
+          has_more: false,
+          mappings: callCount === 1
+            ? []
+            : [{ id: '1001', name: callCount === 2 ? 'dev-masc' : 'ops-alerts' }],
+        })
+      }
+      return jsonResponse({}, 404)
+    }) as typeof fetch
+
+    function Harness({ nonce, rev }: { readonly nonce: number; readonly rev: string }) {
+      const dir = useConnectorNameDirectory('discord', 'channel', true, nonce, rev)
+      return html`<span data-testid="dir-list">${dir.mappings.map((m) => m.name).join(',')}</span>`
+    }
+
+    const view = render(html`<${Harness} nonce=${0} rev="not_started:0" />`)
+    await waitFor(() => expect(callCount).toBe(1))
+    expect(view.getByTestId('dir-list').textContent).toBe('')
+
+    // Backend directory completes -> revision advances -> automatic re-fetch
+    view.rerender(html`<${Harness} nonce=${0} rev="complete:2" />`)
+    await waitFor(() => expect(view.getByTestId('dir-list').textContent).toBe('dev-masc'))
+
+    // Manual refresh bumps refreshNonce -> automatic re-fetch
+    view.rerender(html`<${Harness} nonce=${1} rev="complete:2" />`)
+    await waitFor(() => expect(view.getByTestId('dir-list').textContent).toBe('ops-alerts'))
   })
 })

@@ -1,5 +1,5 @@
 // Reusable Step 2 trigger policy editor paired side-by-side with live Slack/Discord previews.
-// Writes `<connector>.trigger_policy` via setRuntimeParam (immediate hot-apply + runtime.toml persistence).
+// Writes `<connector>.trigger_policy` via setRuntimeParam (immediate hot-apply + .masc/runtime_params.json persistence).
 
 import { useEffect, useId, useRef, useState, type ReactElement, type SyntheticEvent } from 'react'
 import { setRuntimeParam } from '../../api/dashboard-runtime'
@@ -126,6 +126,18 @@ export function ConnectorPolicyEditor({
   // Read signal in render so htm's managed signal scope re-renders on epoch transition.
   const epoch = sessionEpoch.value
   const mountedRef = useRef(true)
+  const activeConnectorRef = useRef(connector)
+  activeConnectorRef.current = connector
+  const savingRef = useRef(false)
+  const saveSeqRef = useRef(0)
+
+  const formattedDraft = formatTriggerPolicy(mode, userId)
+  const isDirty = formattedDraft === null
+    ? true
+    : !knownCurrent || formattedDraft !== trimmedCurrent
+  const isDirtyRef = useRef(isDirty)
+  isDirtyRef.current = isDirty
+
   const lastSyncedRef = useRef<{
     readonly connector: 'slack' | 'discord'
     readonly policy: string
@@ -143,27 +155,35 @@ export function ConnectorPolicyEditor({
   useEffect(() => {
     const prev = lastSyncedRef.current
     const epochChanged = prev.epoch !== epoch
-    const sourceChanged = prev.connector !== connector || prev.policy !== currentPolicy
+    const connectorChanged = prev.connector !== connector
+    const policyChanged = prev.policy !== currentPolicy
     const lostAdmin = prev.canAdmin && !canAdmin
     lastSyncedRef.current = { connector, policy: currentPolicy, epoch, canAdmin }
-    if (!epochChanged && !sourceChanged && !lostAdmin) return
-    const next = parseTriggerPolicy(currentPolicy)
-    setMode(next.mode)
-    setUserId(next.userId)
-    setError(null)
-    if (epochChanged || lostAdmin) {
+    if (!epochChanged && !connectorChanged && !policyChanged && !lostAdmin) return
+
+    if (epochChanged || connectorChanged || lostAdmin) {
+      saveSeqRef.current += 1
+      savingRef.current = false
+      const next = parseTriggerPolicy(currentPolicy)
+      setMode(next.mode)
+      setUserId(next.userId)
+      setError(null)
       setSaving(false)
+      return
+    }
+
+    // Preserve unsaved admin edits if a background SSE update arrives for the same connector.
+    if (policyChanged && !isDirtyRef.current) {
+      const next = parseTriggerPolicy(currentPolicy)
+      setMode(next.mode)
+      setUserId(next.userId)
+      setError(null)
     }
   }, [connector, currentPolicy, epoch, canAdmin])
 
-  const formattedDraft = formatTriggerPolicy(mode, userId)
-  const isDirty = formattedDraft === null
-    ? true
-    : !knownCurrent || formattedDraft !== trimmedCurrent
-
   const handleSave = async (ev: SyntheticEvent) => {
     ev.preventDefault()
-    if (!canAdmin || saving) return
+    if (!canAdmin || saving || savingRef.current) return
 
     const wireValue = formatTriggerPolicy(mode, userId)
     if (wireValue === null) {
@@ -172,19 +192,43 @@ export function ConnectorPolicyEditor({
     }
 
     const startEpoch = currentSessionEpoch()
+    const startConnector = connector
+    const reqSeq = ++saveSeqRef.current
+    savingRef.current = true
     setSaving(true)
     setError(null)
     try {
-      await setRuntimeParam(`${connector}.trigger_policy`, wireValue)
-      if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
+      await setRuntimeParam(`${startConnector}.trigger_policy`, wireValue)
+      if (
+        !mountedRef.current
+        || !isEpochCurrent(startEpoch)
+        || activeConnectorRef.current !== startConnector
+        || saveSeqRef.current !== reqSeq
+      ) {
+        return
+      }
+      isDirtyRef.current = false
       pushShellToast(`${copy.displayName} 응답 설정을 저장하고 즉시 적용했습니다.`, 'success')
       onSaved()
     } catch (cause) {
-      if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
+      if (
+        !mountedRef.current
+        || !isEpochCurrent(startEpoch)
+        || activeConnectorRef.current !== startConnector
+        || saveSeqRef.current !== reqSeq
+      ) {
+        return
+      }
       const detail = cause instanceof Error ? cause.message : String(cause)
       setError(`${copy.displayName} 응답 설정 저장 실패: ${detail}`)
     } finally {
-      if (mountedRef.current && isEpochCurrent(startEpoch)) {
+      if (
+        mountedRef.current
+        && isEpochCurrent(startEpoch)
+        && activeConnectorRef.current === startConnector
+        && saveSeqRef.current === reqSeq
+      ) {
+        savingRef.current = false
         setSaving(false)
       }
     }

@@ -177,16 +177,16 @@ export function NavRail(): ReactElement {
       </div>
 
       <div className="ap-rail-footer" role="group" aria-label="시스템">
-        ${FOOTER_NAV.map((item) =>
-          renderNavItem(
-            item,
-            route.workspace === item.id,
-            expanded,
-            null,
-            null,
-            isRouteLockedForSession(item.access, session),
-          ),
-        )}
+        ${FOOTER_NAV.map((item) => {
+          const isActive = route.workspace === item.id
+          // When a member is already inside a member-accessible subroute of an admin workspace
+          // (e.g. `#/settings/connectors`), do not render a contradictory `is-active is-locked` badge.
+          const isLocked =
+            isActive && route.access === 'member'
+              ? false
+              : isRouteLockedForSession(item.access, session)
+          return renderNavItem(item, isActive, expanded, null, null, isLocked)
+        })}
       </div>
     </nav>
   `

@@ -253,6 +253,8 @@ export function useConnectorNameDirectory(
   connectorId: string,
   scope: 'channel' | 'server',
   enabled: boolean,
+  refreshNonce = 0,
+  directoryRevision = '',
 ): {
   readonly status: 'idle' | 'loading' | 'ready' | 'error'
   readonly mappings: readonly GateConnectorNameMapping[]
@@ -346,10 +348,17 @@ export function useConnectorNameDirectory(
     }
   }, [active, connectorId, epoch, scope, scopeKey])
 
+  const lastRefreshRef = useRef<{
+    readonly scopeKey: string
+    readonly refreshNonce: number
+    readonly directoryRevision: string
+  }>({ scopeKey, refreshNonce, directoryRevision })
+
   useEffect(() => {
     requestRef.current?.abort()
     requestRef.current = null
     pageRef.current = { key: scopeKey, page: null }
+    lastRefreshRef.current = { scopeKey, refreshNonce, directoryRevision }
     if (!active) {
       setState({ key: scopeKey, status: 'idle', page: null, error: null })
       return undefined
@@ -360,6 +369,17 @@ export function useConnectorNameDirectory(
       requestRef.current = null
     }
   }, [active, readPage, scopeKey])
+
+  // Re-read directory when caller bumps refreshNonce or backend directoryRevision advances,
+  // keeping existing mappings visible until the fresh page arrives.
+  useEffect(() => {
+    const prev = lastRefreshRef.current
+    if (prev.scopeKey !== scopeKey) return
+    if (prev.refreshNonce === refreshNonce && prev.directoryRevision === directoryRevision) return
+    lastRefreshRef.current = { scopeKey, refreshNonce, directoryRevision }
+    if (!active) return
+    void readPage(null, true)
+  }, [active, directoryRevision, readPage, refreshNonce, scopeKey])
 
   const loadMore = useCallback(() => {
     if (!active) return

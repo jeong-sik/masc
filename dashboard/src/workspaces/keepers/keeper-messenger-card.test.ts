@@ -99,7 +99,7 @@ describe('KeeperMessengerCard', () => {
     const card = view.getByRole('region', { name: '메신저 연결 (채팅방 대화용)' })
 
     await waitFor(() => {
-      expect(within(card).getByText('연결됨 4').getAttribute('data-tone')).toBe('ok')
+      expect(within(card).getByText('연결됨 2/4').getAttribute('data-tone')).toBe('ok')
     })
 
     expect(card.textContent).toContain('팀원이 Slack·Discord 채팅방에서 sangsu를 불러 직접 대화하는 연결입니다.')
@@ -134,8 +134,85 @@ describe('KeeperMessengerCard', () => {
     // Re-mounting within cache TTL reuses the cached bindings with zero duplicate requests.
     view.unmount()
     const remount = render(html`<${KeeperMessengerCard} keeperName="sangsu" />`)
-    expect(remount.getByText('연결됨 4')).toBeTruthy()
+    expect(remount.getByText('연결됨 2/4')).toBeTruthy()
     expect(vi.mocked(fetchRelayQuery)).toHaveBeenCalledTimes(1)
+  })
+
+  it('never displays green connected header pill when zero bound connectors are live connected', async () => {
+    answerConnectors([
+      connector('telegram', 'Telegram', 'DISCONNECTED', [{ kind: 'CHANNEL', keeperName: 'sangsu' }]),
+      connector('imessage', 'iMessage', 'OFFLINE', [{ kind: 'CHANNEL', keeperName: 'sangsu' }]),
+    ])
+
+    const view = render(html`<${KeeperMessengerCard} keeperName="sangsu" />`)
+    const card = view.getByRole('region', { name: '메신저 연결 (채팅방 대화용)' })
+
+    await waitFor(() => {
+      expect(within(card).getByText('확인 필요 · 등록 2').getAttribute('data-tone')).toBe('warn')
+    })
+    expect(within(card).queryByText(/^연결됨/)).toBeNull()
+    view.unmount()
+
+    resourceCache.clearAll()
+    answerConnectors([
+      connector('imessage', 'iMessage', 'OFFLINE', [{ kind: 'CHANNEL', keeperName: 'sangsu' }]),
+    ])
+    const offlineView = render(html`<${KeeperMessengerCard} keeperName="sangsu" />`)
+    const offlineCard = offlineView.getByRole('region', { name: '메신저 연결 (채팅방 대화용)' })
+    await waitFor(() => {
+      expect(within(offlineCard).getByText('꺼짐 · 등록 1').getAttribute('data-tone')).toBeNull()
+    })
+  })
+
+  it('updates summary when keeperName prop changes and allows read-only worker sessions', async () => {
+    authSession.value = makeSignedInSession({ role: 'worker', csrfToken: 'csrf-worker' })
+    answerConnectors([
+      connector('slack', 'Slack', 'CONNECTED', [], [
+        { kind: 'KEEPER', keeperName: 'sangsu', phase: 'OPEN', connected: true },
+      ]),
+      connector('discord', 'Discord', 'CONNECTED', [{ kind: 'CHANNEL', keeperName: 'luna' }]),
+    ])
+
+    const view = render(html`<${KeeperMessengerCard} keeperName="sangsu" />`)
+    const card = view.getByRole('region', { name: '메신저 연결 (채팅방 대화용)' })
+
+    await waitFor(() => {
+      expect(within(card).getByRole('group', { name: 'Slack' })).toBeTruthy()
+    })
+    expect(within(card).getByText('연결됨 1').getAttribute('data-tone')).toBe('ok')
+    expect(within(card).queryByRole('group', { name: 'Discord' })).toBeNull()
+
+    view.rerender(html`<${KeeperMessengerCard} keeperName="luna" />`)
+    expect(within(card).getByRole('group', { name: 'Discord' })).toBeTruthy()
+    expect(within(card).queryByRole('group', { name: 'Slack' })).toBeNull()
+    expect(within(card).getByRole('link', { name: '관리 →' }).getAttribute('href'))
+      .toBe('#/settings/connectors?connector=discord&keeper=luna')
+  })
+
+  it('retains last successful bindings alongside a warning notice when a manual refresh fails', async () => {
+    answerConnectors([
+      connector('discord', 'Discord', 'CONNECTED', [{ kind: 'CHANNEL', keeperName: 'sangsu' }]),
+    ])
+
+    const view = render(html`<${KeeperMessengerCard} keeperName="sangsu" />`)
+    const card = view.getByRole('region', { name: '메신저 연결 (채팅방 대화용)' })
+
+    await waitFor(() => {
+      expect(within(card).getByRole('group', { name: 'Discord' })).toBeTruthy()
+    })
+
+    // Trigger a failed refresh directly via cache refresh path after initial load.
+    vi.mocked(fetchRelayQuery).mockResolvedValueOnce(
+      err({ kind: 'server', status: 502, code: 'bad_gateway', message: 'upstream timeout', retryable: true }) as never,
+    )
+    const { loadKeeperChannelBindings } = await import('./keeper-channel-bindings')
+    await loadKeeperChannelBindings('manual')
+
+    await waitFor(() => {
+      expect(within(card).getByTestId('keeper-messenger-notice').textContent).toContain('upstream timeout')
+    })
+    // Previously loaded Discord row stays visible instead of vanishing.
+    expect(within(card).getByRole('group', { name: 'Discord' })).toBeTruthy()
   })
 
   it('shows friendly empty guidance and CTA link when Keeper has no messenger connections', async () => {

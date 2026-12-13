@@ -253,6 +253,31 @@ let test_object_json_boundaries () =
     true (O.head_chain restored = O.head_chain plan.head)
 ;;
 
+let test_exact_object_fields () =
+  let plan = plan_ok (O.create_memo ()) O.Turn_closes (checkpoint (turn 1)) in
+  let fields = Yojson.Safe.Util.to_assoc (Yojson.Safe.from_string plan.head_bytes) in
+  let parse fields = O.head_of_string (Yojson.Safe.to_string (`Assoc fields)) in
+  let reordered = Result.get_ok (parse (List.rev fields)) in
+  Alcotest.(check bool) "field order does not affect object references"
+    true (O.head_objects reordered = O.head_objects plan.head);
+  let refused label fields =
+    match parse fields with
+    | Error (O.Head_invalid _) -> ()
+    | Ok _ | Error _ -> Alcotest.fail label
+  in
+  refused "unexpected suffix" (fields @ [ "extra", `Null ]);
+  refused "duplicate suffix" (fields @ [ "history", List.assoc "history" fields ]);
+  refused "missing field" (List.remove_assoc "history" fields);
+  refused "duplicate replacing a missing key"
+    (List.map (fun (key, v) -> (if key = "history" then "header_objects" else key), v) fields);
+  let valid = String.make 64 'a' in
+  Alcotest.(check bool) "lowercase digest" true (Result.is_ok (O.digest_of_hex valid));
+  List.iter
+    (fun text ->
+       Alcotest.(check bool) "malformed digest" true (Result.is_error (O.digest_of_hex text)))
+    [ ""; String.make 63 'b'; valid ^ "a"; "G" ^ String.make 63 'a'; String.make 63 'a' ^ "A" ]
+;;
+
 (* Counts in the head must add up in an [int], even when no objects are
    read. Exactly [max_int] remains representable. *)
 let test_an_overflowing_history_count_is_refused () =
@@ -2771,6 +2796,8 @@ let () =
             test_a_load_refuses_what_it_cannot_prove
         ; Alcotest.test_case "object JSON boundaries and diagnostics" `Quick
             test_object_json_boundaries
+        ; Alcotest.test_case "object key order, multiplicity and digest spelling" `Quick
+            test_exact_object_fields
         ; Alcotest.test_case "an overflowing history count is refused" `Quick
             test_an_overflowing_history_count_is_refused
         ; Alcotest.test_case "an overflowing bundle length is refused" `Quick

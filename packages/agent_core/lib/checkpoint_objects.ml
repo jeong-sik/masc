@@ -10,21 +10,9 @@ let sha256_hex ?off ?len text =
   Agent_core_sha256.to_hex (Agent_core_sha256.digest_string ?off ?len text)
 ;;
 
-let is_lowercase_hex_64 text =
-  String.length text = 64
-  && String.for_all
-       (function
-         | '0' .. '9' | 'a' .. 'f' -> true
-         | _ -> false)
-       text
-;;
+module Fields = Checkpoint_object_fields
 
-let digest_of_hex text =
-  if is_lowercase_hex_64 text
-  then Ok text
-  else Error (Printf.sprintf "not 64 lowercase hex characters: %S" text)
-;;
-
+let digest_of_hex = Fields.digest_of_hex
 let digest_of_bytes bytes = sha256_hex bytes
 let chain_of_hex = digest_of_hex
 let chain_start = sha256_hex "masc.rfc-0476.chain.v1"
@@ -817,36 +805,6 @@ let load_error_to_string = function
     Printf.sprintf "checkpoint header object %s is invalid: %s" digest detail
 ;;
 
-(* Exactly the listed fields, each once, in any order. *)
-let exact_fields ~what expected fields =
-  let names = List.map fst fields in
-  let sorted = List.sort String.compare names in
-  if List.equal String.equal sorted (List.sort String.compare expected)
-  then Ok ()
-  else
-    Error
-      (Printf.sprintf "%s fields are [%s], expected [%s]" what (String.concat "," names)
-         (String.concat "," expected))
-;;
-
-let string_field ~what fields name =
-  match List.assoc_opt name fields with
-  | Some (`String value) -> Ok value
-  | Some _ | None -> Error (Printf.sprintf "%s.%s must be a string" what name)
-;;
-
-let int_field ~what fields name =
-  match List.assoc_opt name fields with
-  | Some (`Int value) -> Ok value
-  | Some _ | None -> Error (Printf.sprintf "%s.%s must be an integer" what name)
-;;
-
-let list_field ~what fields name =
-  match List.assoc_opt name fields with
-  | Some (`List values) -> Ok values
-  | Some _ | None -> Error (Printf.sprintf "%s.%s must be an array" what name)
-;;
-
 let map_result f values =
   let rec go rev = function
     | [] -> Ok (List.rev rev)
@@ -860,10 +818,10 @@ let map_result f values =
 let turn_of_json = function
   | `Assoc fields ->
     let what = "turn" in
-    let* () = exact_fields ~what [ "bundle"; "messages"; "chain" ] fields in
-    let* bundle = Result.bind (string_field ~what fields "bundle") digest_of_hex in
-    let* messages = int_field ~what fields "messages" in
-    let* chain = Result.bind (string_field ~what fields "chain") chain_of_hex in
+    let* () = Fields.exact ~what [ "bundle"; "messages"; "chain" ] fields in
+    let* bundle = Result.bind (Fields.string ~what fields "bundle") digest_of_hex in
+    let* messages = Fields.integer ~what fields "messages" in
+    let* chain = Result.bind (Fields.string ~what fields "chain") chain_of_hex in
     if messages < 1
     then Error "turn.messages must be at least 1"
     else Ok { bundle; messages; chain }
@@ -873,7 +831,7 @@ let turn_of_json = function
 
 let open_of_json ~what fields =
   Result.bind
-    (list_field ~what fields "open")
+    (Fields.list ~what fields "open")
     (map_result (function
        | `String digest -> digest_of_hex digest
        | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `List _ | `Assoc _ ->
@@ -884,10 +842,10 @@ let segment_ref_of_json = function
   | `Null -> Ok None
   | `Assoc fields ->
     let what = "history.segment" in
-    let* () = exact_fields ~what [ "segment"; "messages"; "chain" ] fields in
-    let* segment = Result.bind (string_field ~what fields "segment") digest_of_hex in
-    let* segment_messages = int_field ~what fields "messages" in
-    let* segment_chain = Result.bind (string_field ~what fields "chain") chain_of_hex in
+    let* () = Fields.exact ~what [ "segment"; "messages"; "chain" ] fields in
+    let* segment = Result.bind (Fields.string ~what fields "segment") digest_of_hex in
+    let* segment_messages = Fields.integer ~what fields "messages" in
+    let* segment_chain = Result.bind (Fields.string ~what fields "chain") chain_of_hex in
     if segment_messages < turns_per_segment
     then Error "history.segment holds fewer messages than one segment has turns"
     else Ok (Some { segment; segment_messages; segment_chain })
@@ -900,13 +858,13 @@ let segment_ref_of_json = function
 let history_of_json = function
   | `Assoc fields ->
     let what = "history" in
-    let* () = exact_fields ~what [ "segment"; "turns"; "open" ] fields in
+    let* () = Fields.exact ~what [ "segment"; "turns"; "open" ] fields in
     let* segment =
       match List.assoc_opt "segment" fields with
       | Some segment -> segment_ref_of_json segment
       | None -> Error "history.segment is missing"
     in
-    let* turns = Result.bind (list_field ~what fields "turns") (map_result turn_of_json) in
+    let* turns = Result.bind (Fields.list ~what fields "turns") (map_result turn_of_json) in
     let* open_messages = open_of_json ~what fields in
     if List.length turns >= turns_per_segment
     then Error (Printf.sprintf "history.turns holds %d turns, a segment's worth or more" (List.length turns))
@@ -939,9 +897,9 @@ let history_of_json = function
 let header_objects_of_json = function
   | `Assoc fields ->
     let what = "head.header_objects" in
-    let* () = exact_fields ~what [ system_prompt_field; tools_field ] fields in
-    let* system_prompt = Result.bind (string_field ~what fields system_prompt_field) digest_of_hex in
-    let* tools = Result.bind (string_field ~what fields tools_field) digest_of_hex in
+    let* () = Fields.exact ~what [ system_prompt_field; tools_field ] fields in
+    let* system_prompt = Result.bind (Fields.string ~what fields system_prompt_field) digest_of_hex in
+    let* tools = Result.bind (Fields.string ~what fields tools_field) digest_of_hex in
     Ok { system_prompt; tools }
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
     Error "head.header_objects must be an object"
@@ -954,7 +912,7 @@ let segment_of_string ~digest bytes =
   | `Assoc fields ->
     let what = "segment" in
     (match
-       let* () = exact_fields ~what [ "previous"; "turns" ] fields in
+       let* () = Fields.exact ~what [ "previous"; "turns" ] fields in
        let* previous =
          match List.assoc_opt "previous" fields with
          | None -> Error "segment.previous is missing"
@@ -963,7 +921,7 @@ let segment_of_string ~digest bytes =
          | Some (`Bool _ | `Int _ | `Intlit _ | `Float _ | `List _ | `Assoc _) ->
            Error "segment.previous must be null or a digest"
        in
-       let* segment_turns = Result.bind (list_field ~what fields "turns") (map_result turn_of_json) in
+       let* segment_turns = Result.bind (Fields.list ~what fields "turns") (map_result turn_of_json) in
        if List.length segment_turns <> turns_per_segment
        then
          Error
@@ -996,11 +954,11 @@ let full_header_json ~header_fields ~system_prompt ~tools =
 let head_of_fields fields =
   let invalid detail = Error (Head_invalid detail) in
   let what = "head" in
-  match exact_fields ~what [ "format"; "checkpoint"; "header_objects"; "history" ] fields with
+  match Fields.exact ~what [ "format"; "checkpoint"; "header_objects"; "history" ] fields with
   | Error detail -> invalid detail
   | Ok () ->
     (match
-       ( string_field ~what fields "format"
+       ( Fields.string ~what fields "format"
        , List.assoc_opt "checkpoint" fields
        , List.assoc_opt "header_objects" fields
        , List.assoc_opt "history" fields )
@@ -1083,9 +1041,9 @@ let decode_message ~digest bytes =
 let bundle_header_entry = function
   | `Assoc fields ->
     let what = "bundle message" in
-    let* () = exact_fields ~what [ "sha256"; "bytes" ] fields in
-    let* digest = Result.bind (string_field ~what fields "sha256") digest_of_hex in
-    let* length = int_field ~what fields "bytes" in
+    let* () = Fields.exact ~what [ "sha256"; "bytes" ] fields in
+    let* digest = Result.bind (Fields.string ~what fields "sha256") digest_of_hex in
+    let* length = Fields.integer ~what fields "bytes" in
     if length < 0 then Error "bundle message bytes must not be negative" else Ok (digest, length)
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
     Error "bundle message must be an object"
@@ -1103,8 +1061,8 @@ let bundle_entries_with ~decode_slice ~bundle bytes =
       | exception Yojson.Json_error detail -> Error (invalid ("header is not JSON: " ^ detail))
       | `Assoc fields ->
         Result.map_error invalid
-          (let* () = exact_fields ~what:"bundle" [ "messages" ] fields in
-           Result.bind (list_field ~what:"bundle" fields "messages") (map_result bundle_header_entry))
+          (let* () = Fields.exact ~what:"bundle" [ "messages" ] fields in
+           Result.bind (Fields.list ~what:"bundle" fields "messages") (map_result bundle_header_entry))
       | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
         Error (invalid "header must be an object")
     in

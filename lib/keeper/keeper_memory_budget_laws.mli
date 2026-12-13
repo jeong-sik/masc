@@ -88,3 +88,14 @@ module Revision :
 
   val plan : int -> int -> 'a1 edit -> 'a1 action
  end
+
+module Payload :
+ sig
+  val plus : int -> int -> int -> int
+
+  val join : int -> int option -> int option -> int option
+
+  val bytes : int option -> int
+
+  val retained : int -> int option -> bool
+ end

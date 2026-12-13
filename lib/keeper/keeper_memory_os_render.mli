@@ -7,7 +7,8 @@ val render_fact : Keeper_memory_os_types.fact -> string
 val facts_payload_bytes :
   ordinary_facts:Keeper_memory_os_types.fact list -> source_lines:string list -> int
 (** Bytes of the joined facts lines. Commit callers reserve source lines with
-    [verified=false], the longest rendering recall can emit for them. *)
+    [verified=false], the longest rendering recall can emit for them.
+    Counts saturate at [Int.max_int]. Empty lines still count as lines. *)
 
 (** Whether the file-source store adds lines to the payload. *)
 type facts_source_usage =

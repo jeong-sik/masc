@@ -2788,6 +2788,82 @@ let test_skip_line_passes_no_other_line () =
   check string "a stopped store" "the store is stopped: store unwritable" (act_text answer)
 ;;
 
+(* One source line and one ordinary line each fit, and their joined
+   payload exceeds the limit. *)
+let test_combined_growth () =
+  let module Source = Masc.Keeper_memory_source_current in
+  let module Render = Masc.Keeper_memory_os_render in
+  let claim = String.make 180 'o' in
+  let source : Source.t =
+    { revision = 1; updated_at = 12.; trace_id = "bound"
+    ; facts =
+        [ { claim = String.make 180 's'; first_seen = 10.
+          ; source =
+              { path = "plan.txt"
+              ; sha256 = Masc.Keeper_memory_file.(digest_to_wire (digest "v1"))
+              }
+          } ]
+    ; invalidations = [] }
+  in
+  let source_lines = Source.budget_lines (Some source) in
+  let source_bytes = String.length (String.concat "\n" source_lines) in
+  let run read =
+    let place, state =
+      if read then asking_place () else
+        let place = started_place () in
+        place, booted place ~at:100.
+    in
+    Fun.protect ~finally:(fun () ->
+      Fs_compat.remove_tree place.memory_dir; Fs_compat.remove_tree place.turns_dir)
+    @@ fun () ->
+    let path = Source.path_for_keepers_dir ~keepers_dir:place.memory_dir ~keeper_id in
+    write_file path (Yojson.Safe.to_string (Source.to_json source));
+    let commit () =
+      if read then
+        Machine.decide place state ~at:220.
+          (ended state 1 (answered (question place state) [ Add (stated claim) ]))
+      else
+        let next, answer = write place state ~at:220. (remember ~category:Types.Fact claim) in
+        check string "ordinary commit" "written as commit 1" (write_text answer);
+        next
+    in
+    let after = Masc_test_deps.with_file_owned_values
+        [ Env_config.KeeperMemoryOs.facts_max_bytes_env_key, "500" ] commit in
+    let facts = (Store.memory (open_store after)).facts in
+    let ordinary_bytes = String.length (Render.render_facts facts) in
+    let total = ordinary_bytes + 1 + source_bytes in
+    check bool "neither part triggers alone" true
+      (ordinary_bytes < 500 && source_bytes < 500 && 500 < total);
+    let growth (state : Machine.t) =
+      match state.state with
+      | Asking { asking = { asked = Room { molt_trigger = Some
+          (Memory_growth_molt_requested { current_bytes; threshold_bytes }); _ }; _ }; _ } ->
+        Some (current_bytes, threshold_bytes)
+      | Asking _ | Idle _ | Resting _ | Refused_at_bottom _ | Stopped _ -> None
+    in
+    if read then
+      check (option (pair int int)) "a read commit starts consolidation with the aggregate"
+        (Some (total, 500)) (growth after)
+    else (
+      let held = Option.map (fun (g : Masc.Pending_molt_lattice.growth) ->
+          g.current_bytes, g.threshold_bytes) after.pending_molt.growth in
+      check (option (pair int int)) "direct commit latches aggregate growth" (Some (total, 500)) held;
+      let activate () =
+        Machine.decide place after ~at:221. (Declaration_changed (Some (declared [ fast ])))
+      in
+      check (option (pair int int)) "the same pair still qualifies" held (growth (activate ()));
+      write_file path "{";
+      check (option (pair int int)) "source failure does not discharge pending work" held
+        (growth (activate ()));
+      Sys.remove path;
+      let reduced = activate () in
+      check bool "the source was removed before activation" true
+        (growth reduced = None && Masc.Pending_molt_lattice.is_bottom reduced.pending_molt))
+  in
+  run false;
+  run true
+;;
+
 let test_growth_expires_before_delivery () =
   let place, held = holding_port () in
   let bytes state =
@@ -3117,7 +3193,8 @@ let () =
   run "librarian_machine"
     [ "boot", [ test_case "opens or stops, and asks" `Quick test_boot ]
     ; ( "chunked molt"
-      , [ test_case "growth expires before delivery" `Quick test_growth_expires_before_delivery
+      , [ test_case "aggregate growth on direct and read commits" `Quick test_combined_growth
+        ; test_case "growth expires before delivery" `Quick test_growth_expires_before_delivery
         ; test_case "compaction after a cut" `Quick test_compaction_when_an_alone_read_loses_its_head
         ; test_case "compaction during a parked read" `Quick test_compaction_during_a_parked_read
         ; test_case "Fits_none falls back to per-category chunked molt without looping" `Quick

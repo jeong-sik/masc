@@ -313,12 +313,17 @@ let locked_fd_is_current ~lock_path fd =
   with
   | Unix.Unix_error (Unix.ENOENT, _, _) -> false
 
+(* A FIFO at a sidecar path has no obligation to acquire a reader.
+   Reach the descriptor checks even when the directory entry changes
+   between the caller's observation and open. *)
+let sidecar_flags = [ Unix.O_CREAT; Unix.O_WRONLY; Unix.O_CLOEXEC; Unix.O_NONBLOCK ]
+
 let acquire_flock_fd ?clock lock_path =
   let max_stale_retries = 8 in
   let rec acquire_current_inode remaining =
     let fd =
       acquire_flock_retry_cooperative ?clock ~lock_path
-        ~mode:[ Unix.O_CREAT; Unix.O_WRONLY; Unix.O_CLOEXEC ] ~perm:0o644
+        ~mode:sidecar_flags ~perm:0o644
         ~caller:"File_lock_eio" ()
     in
     let current =
@@ -457,8 +462,7 @@ let open_durable_lock_file ~execution_context lock_path =
     try
       Ok
         (let fd =
-           openfile_no_eintr lock_path
-             [ Unix.O_CLOEXEC; Unix.O_CREAT; Unix.O_WRONLY ] 0o644
+           openfile_no_eintr lock_path sidecar_flags 0o644
          in
          Atomic.set opened_fd (Some fd);
          fd)

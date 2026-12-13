@@ -387,6 +387,46 @@ let test_scoped_lock_reopens_after_unlinked_inode () =
       Ok (File_lock_eio.with_lock ~clock path f))
     ()
 
+module Fresh = Masc_test_deps.Fresh_process
+
+let pipe_cases =
+  let name = function `Scoped -> "scoped" | `Durable -> "durable" | `Try -> "try" in
+  let run mode = with_temp_path @@ fun path ->
+    let lock_path = File_lock_eio.lock_file_path path in
+    Unix.mkfifo lock_path 0o600;
+    let body () = fail "a pipe is not a lock file" in
+    let expect = function
+      | File_lock_eio.Lock_not_acquired { phase = Open_lock_file; cause = { error = Unix.ENXIO; _ }; _ } -> ()
+      | Lock_not_acquired err -> fail (File_lock_eio.durable_lock_error_to_string err)
+      | Body_completed _ -> fail "a pipe was accepted"
+    in
+    (match mode with
+     | `Scoped ->
+       (match File_lock_eio.with_lock path body with
+        | exception Unix.Unix_error (Unix.ENXIO, _, _) -> ()
+        | () -> fail "a pipe was accepted")
+     | `Durable -> expect (File_lock_eio.with_durable_lock_observed ~lock_path body)
+     | `Try ->
+       (match File_lock_eio.try_with_durable_lock_observed ~lock_path body with
+        | Lock_held_elsewhere -> fail "a pipe cannot signal lock contention"
+        | Lock_attempted result -> expect result));
+    check bool "the rejected entry is intact" true ((Unix.lstat lock_path).st_kind = Unix.S_FIFO);
+    Unix.unlink lock_path;
+    let acquired = function
+      | File_lock_eio.Body_completed { value = (); release_error = None } -> ()
+      | Lock_not_acquired err | Body_completed { release_error = Some err; _ } ->
+        fail (File_lock_eio.durable_lock_error_to_string err)
+    in
+    match mode with
+    | `Scoped -> File_lock_eio.with_lock path (fun () -> ())
+    | `Durable -> acquired (File_lock_eio.with_durable_lock_observed ~lock_path ignore)
+    | `Try ->
+      (match File_lock_eio.try_with_durable_lock_observed ~lock_path ignore with
+       | Lock_held_elsewhere -> fail "the failed admission leaked a mutex"
+       | Lock_attempted outcome -> acquired outcome)
+  in
+  { Fresh.all = [ `Scoped; `Durable; `Try ]; name; run }
+
 let test_durable_lock_rejects_symlink_without_spinning () =
   with_temp_path @@ fun path ->
   let target = path ^ ".target" in
@@ -449,10 +489,17 @@ let test_unlink_if_unheld_preserves_bsd_flock_liveness_holder () =
          fail "unlink_if_unheld must remove stale lock once liveness flock is released")
 
 let () =
+  Fresh.run_requested_case pipe_cases;
   run "file_lock_eio"
     [
       ( "locks",
         [
+          test_case "reject scoped lock pipe" `Quick (fun () ->
+            Fresh.check pipe_cases `Scoped ~within_s:5. ~contract:"scoped open waited on FIFO");
+          test_case "reject durable lock pipe" `Quick (fun () ->
+            Fresh.check pipe_cases `Durable ~within_s:5. ~contract:"durable open waited on FIFO");
+          test_case "reject nonblocking lock pipe" `Quick (fun () ->
+            Fresh.check pipe_cases `Try ~within_s:5. ~contract:"try-lock waited on FIFO");
           test_case "works without Eio context" `Quick test_with_lock_without_eio;
           test_case "acquire_flock_retry works without Eio context" `Quick
             test_acquire_flock_retry_without_eio;

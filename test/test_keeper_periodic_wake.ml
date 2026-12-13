@@ -205,7 +205,7 @@ let test_only_a_finished_schedule_turn_serves () =
               (Printf.sprintf "%s acked=%b due_schedule=%b" label stimuli_acked
                  batch_has_due_schedule)
               true
-              (L.due_schedule_service_of_cycle ~cycle_status ~stimuli_acked
+              (L.due_schedule_service_of_cycle ~cycle_status ~receipts_confirmed:stimuli_acked
                  ~batch_has_due_schedule
                = expected))
          [ true, true; true, false; false, true; false, false ])

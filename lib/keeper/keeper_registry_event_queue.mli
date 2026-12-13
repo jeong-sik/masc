@@ -378,6 +378,13 @@ val reprioritize_pending_result :
   urgency:Keeper_event_queue.urgency ->
   (int64, string) result
 
+val retain_checkpoint_batch_report :
+  base_path:string -> string ->
+  selections:Keeper_event_queue_state.pending_selection list ->
+  (Keeper_event_queue_persistence.checkpoint_retention, string) result
+(** Retain and publish the checkpoint once. Return the withdrawals observed
+    by that same locked transaction along with any per-entry failures. *)
+
 val retain_checkpoint_batch_result :
   base_path:string -> string ->
   selections:Keeper_event_queue_state.pending_selection list ->

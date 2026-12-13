@@ -573,3 +573,64 @@ Theorem settled_as_ack_mutant :
   Cadence.served Cadence.Succeeded (complete (summarize ts)) true = false.
 Proof. split; reflexivity. Qed.
 End Receipt.
+
+(** A checkpoint can acknowledge delivered attention. A retained result
+    or scheduled occurrence needs a completed turn. A withdrawal observed
+    in the same transaction ends the wait without supplying a receipt. *)
+Module Checkpoint.
+Module R := Receipt.
+
+Inductive source := Attention_delivered | Preserve_and_rotate.
+Inductive action := Attempt_ack | Keep_pending | Release_withdrawn.
+
+Definition may_ack src :=
+  match src with Attention_delivered => true | Preserve_and_rotate => false end.
+
+Definition decide src (withdrawn : bool) :=
+  if may_ack src then Attempt_ack
+  else if withdrawn then Release_withdrawn else Keep_pending.
+
+Definition terminal src withdrawn (attention : R.terminal) :=
+  match decide src withdrawn with
+  | Attempt_ack => attention
+  | Keep_pending => R.Retained
+  | Release_withdrawn => R.Withdrawn
+  end.
+
+Theorem ack_attention_only src gone :
+  decide src gone = Attempt_ack <-> src = Attention_delivered.
+Proof. destruct src, gone; cbn; intuition discriminate. Qed.
+
+Theorem release_iff src gone :
+  decide src gone = Release_withdrawn <-> src = Preserve_and_rotate /\ gone = true.
+Proof. destruct src, gone; cbn; intuition congruence. Qed.
+
+Theorem unconfirmed_retained attention :
+  terminal Preserve_and_rotate false attention = R.Retained.
+Proof. reflexivity. Qed.
+
+Theorem no_checkpoint_receipt left right gone attention :
+  let ts := left ++ terminal Preserve_and_rotate gone attention :: right in
+  Cadence.served Cadence.Succeeded (R.complete (R.summarize ts)) true = false.
+Proof. apply R.nonreceipt_anywhere. destruct gone; discriminate. Qed.
+
+Theorem checkpoint_queue_check_iff left right gone attention :
+  let ts := left ++ terminal Preserve_and_rotate gone attention :: right in
+  Cadence.next_cycle Cadence.Ordinary false (R.settled (R.summarize ts)) =
+      Cadence.Inspect_pending <->
+  gone = true /\ ~ In R.Retained left /\ ~ In R.Retained right.
+Proof.
+  cbv zeta. rewrite Cadence.consult_queue_iff, R.settled_iff, in_app_iff.
+  assert (N : left ++ terminal Preserve_and_rotate gone attention :: right <> []).
+  { intro E. apply app_eq_nil in E. destruct E as [_ E]. discriminate. }
+  destruct gone; cbn in *; intuition congruence.
+Qed.
+
+Theorem dropped_observation_mutant :
+  let ts := [terminal Preserve_and_rotate true R.Retained; R.Confirmed] in
+  let missed := [R.Retained; R.Confirmed] in
+  R.settled (R.summarize ts) = true /\
+  R.complete (R.summarize ts) = false /\
+  R.settled (R.summarize missed) = false.
+Proof. repeat split; reflexivity. Qed.
+End Checkpoint.

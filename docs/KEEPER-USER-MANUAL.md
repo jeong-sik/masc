@@ -1459,12 +1459,20 @@ a confirmed acknowledgement. The next self-wake is one base interval after
 completion. If the same turn also reacted to a message, that next self-wake
 remembers the reaction and uses the base interval once more.
 
-Cancellation before dispatch removes the withdrawn entry from the batch.
-Cancellation during a turn settles the withdrawn entry without a receipt.
-The remaining entries can still be acknowledged. The schedule cannot reset
+Before provider dispatch, the queue check removes withdrawn entries from
+the list the turn will acknowledge. The prepared request can still contain
+their text. Cancellation cannot recall an input the turn has already read.
+After that check, withdrawal settles the entry without a receipt. The
+remaining entries can still be acknowledged. The schedule cannot reset
 the deadline in this case, or on failure, checkpoint or incomplete
 acknowledgement. The independent timing rules for a reaction or a due
 periodic boundary still apply.
+
+At a checkpoint, unfinished schedules stay in the queue. If the checkpoint
+observes that the only unfinished schedule was withdrawn and all other
+inputs settled, the loop can inspect the next queued request immediately.
+It still records no schedule completion. A replacement with the same ID
+retains its own queue position and requires a new turn.
 
 ## Scheduled work while a Keeper is busy
 

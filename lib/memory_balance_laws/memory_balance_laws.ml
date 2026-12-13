@@ -108,3 +108,87 @@ module Window =
           | None -> None)
     else None
  end
+
+module World =
+ struct
+  type visibility =
+  | Absent
+  | Private
+  | Active
+  | Retired
+
+  type operation =
+  | Insert
+  | Update
+  | Retract
+  | Hidden
+  | Auxiliary
+  | Unresolved
+
+  (** val contribution :
+      operation -> visibility -> visibility -> (int * int) option **)
+
+  let contribution op old new0 =
+    match op with
+    | Insert ->
+      (match old with
+       | Absent ->
+         (match new0 with
+          | Absent -> None
+          | Private -> None
+          | Active -> Some ((Stdlib.Int.succ 0), 0)
+          | Retired -> None)
+       | Private -> None
+       | Active -> None
+       | Retired -> None)
+    | Update ->
+      (match old with
+       | Absent -> None
+       | Private -> None
+       | Active ->
+         (match new0 with
+          | Absent -> None
+          | Private -> None
+          | Active -> Some (0, 0)
+          | Retired -> None)
+       | Retired -> None)
+    | Retract ->
+      (match old with
+       | Absent -> None
+       | Private -> None
+       | Active ->
+         (match new0 with
+          | Absent -> None
+          | Private -> None
+          | Active -> None
+          | Retired -> Some (0, (Stdlib.Int.succ 0)))
+       | Retired -> None)
+    | Hidden ->
+      (match old with
+       | Absent ->
+         (match new0 with
+          | Absent -> None
+          | Private -> Some (0, 0)
+          | Active -> None
+          | Retired -> None)
+       | Private ->
+         (match new0 with
+          | Absent -> None
+          | Private -> Some (0, 0)
+          | Active -> None
+          | Retired -> None)
+       | Active -> None
+       | Retired -> None)
+    | Auxiliary ->
+      (match old with
+       | Absent ->
+         (match new0 with
+          | Absent -> Some (0, 0)
+          | Private -> None
+          | Active -> None
+          | Retired -> None)
+       | Private -> None
+       | Active -> None
+       | Retired -> None)
+    | Unresolved -> None
+ end

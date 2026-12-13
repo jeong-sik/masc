@@ -26,3 +26,10 @@ Print Assumptions Window.exact_endpoint.
 Print Assumptions Window.missing_evidence.
 Print Assumptions Window.no_gap.
 Print Assumptions Window.cut_unique.
+Print Assumptions World.contribution_iff.
+Print Assumptions World.public_stock.
+Print Assumptions World.lifted_transition.
+Print Assumptions World.hidden_neutral.
+Print Assumptions World.changed_visibility.
+Print Assumptions World.missing_version.
+Print Assumptions World.unknown_denied.

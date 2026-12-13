@@ -37,3 +37,23 @@ module Window :
   val end_total :
     int -> bool -> bool -> state -> entry list -> entry list -> int option
  end
+
+module World :
+ sig
+  type visibility =
+  | Absent
+  | Private
+  | Active
+  | Retired
+
+  type operation =
+  | Insert
+  | Update
+  | Retract
+  | Hidden
+  | Auxiliary
+  | Unresolved
+
+  val contribution :
+    operation -> visibility -> visibility -> (int * int) option
+ end

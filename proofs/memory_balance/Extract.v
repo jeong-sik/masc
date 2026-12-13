@@ -13,4 +13,5 @@ Set Extraction Output Directory ".".
 Extraction Language OCaml.
 Extraction "memory_balance_laws.ml"
   reconstruct
-  Window.end_total.
+  Window.end_total
+  World.contribution.

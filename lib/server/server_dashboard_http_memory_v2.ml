@@ -713,29 +713,26 @@ let world_diff_json_from_mvcc_db ~now ~base_path ~keepers_dir ~range =
       | [] -> None
       | first :: _ -> Some first.World_memory_types.seq
     in
-    let active_public_count =
-      List.fold_left
-        (fun count (fact : World_memory_types.world_fact) ->
-           if World_memory_types.is_active_lifecycle fact.lifecycle
-              && not (World_memory_types.is_private_scope fact.scope)
-           then count + 1
-           else count)
-        0 snapshot.facts
-    in
-    let from_unix_opt, to_unix_opt, from_rev_opt, to_rev_opt, window_label, in_range =
+    let from_unix_opt, to_unix_opt, from_rev_opt, to_rev_opt, window_label, filter =
       match range with
       | Range_window window ->
         let from_unix = now -. window_seconds window in
         ( Some from_unix, Some now, None, None, Some (window_to_string window)
-        , fun (event : World_memory_types.change_event) ->
-            event.recorded_at >= from_unix && event.recorded_at <= now )
+        , Librarian_history_window.Time (from_unix, now) )
       | Range_revs { from_rev; to_rev } ->
         let upper = Option.value to_rev ~default:max_seq in
         ( None, None, Some from_rev, Some upper, None
-        , fun (event : World_memory_types.change_event) ->
-            event.seq >= from_rev && event.seq <= upper )
+        , Librarian_history_window.Revisions (from_rev, upper) )
+    in
+    let in_range (event : World_memory_types.change_event) =
+      Librarian_history_window.includes filter ~at:event.recorded_at ~revision:(Some event.seq)
     in
     let classify_change = Store.shared_change_of_snapshot snapshot in
+    let changes = List.map (fun event -> event, classify_change event) events in
+    let active_public_count, end_total =
+      Server_world_balance.counts ~snapshot ~head:max_seq ~range:filter changes
+    in
+    let undated = ref 0 in
     let added = ref [] in
     let updated = ref [] in
     let retracted = ref [] in
@@ -762,6 +759,7 @@ let world_diff_json_from_mvcc_db ~now ~base_path ~keepers_dir ~range =
         | Digest_committed -> "digest_committed"
     end in
     let emit_revision ?replacement (event : World_memory_types.change_event) ~(op : Diff_op.t) =
+      if Option.is_none (Ptime.of_float_s event.recorded_at) then incr undated;
       let fields =
         [ "rev", `Int event.seq
         ; "batch_id", `String (World_memory_types.change_event_kind_to_string event.kind)
@@ -817,10 +815,9 @@ let world_diff_json_from_mvcc_db ~now ~base_path ~keepers_dir ~range =
       destination := `Assoc (fact_fields @ values) :: !destination;
       emit_revision event ~op
     in
-    events
-    |> List.filter in_range
-    |> List.iter (fun event ->
-      match classify_change event with
+    changes
+    |> List.iter (fun (event, kind) ->
+      if in_range event then match kind with
       | Store.Claim_added current -> emit_fact added event ~current ~previous:None ~op:Diff_op.Added
       | Store.Claim_updated { previous; current } ->
         emit_fact updated event ~current ~previous ~op:Diff_op.Updated
@@ -839,6 +836,7 @@ let world_diff_json_from_mvcc_db ~now ~base_path ~keepers_dir ~range =
         ; ( "range"
           , `Assoc
               [ "window", Json_util.string_opt_to_json window_label
+              ; "end_total", Json_util.int_opt_to_json end_total
               ; "from_rev", Json_util.int_opt_to_json from_rev_opt
               ; "to_rev", `Int (Option.value to_rev_opt ~default:max_seq)
               ; "from_unix", Json_util.float_opt_to_json from_unix_opt
@@ -866,7 +864,7 @@ let world_diff_json_from_mvcc_db ~now ~base_path ~keepers_dir ~range =
         ; "added", `List (List.rev !added)
         ; "updated", `List (List.rev !updated)
         ; "retracted", `List (List.rev !retracted)
-        ; "unparseable_timestamps", `Int 0
+        ; "unparseable_timestamps", `Int !undated
         ]
     in
     Ok (Env.ok ~now data)

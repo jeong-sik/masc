@@ -528,8 +528,101 @@ let test_world_routes_answer_by_database_state () =
       (Route.diff_json ~config ~scope:Route.Scope_world
          ~range:(Route.Range_window Route.Window_24h) ()))
 
+let world_endpoint ~base_path ?(now = 1000.) range =
+  let module Route = Server_dashboard_http_memory_v2 in
+  let config = Masc.Workspace.default_config base_path in
+  match Route.diff_json ~config ~now ~scope:Scope_world ~range () with
+  | Error (_, json) -> Alcotest.fail (Yojson.Safe.to_string json)
+  | Ok json -> Yojson.Safe.Util.member "data" json
+
+let check_endpoint name expected data =
+  let open Yojson.Safe.Util in
+  let range = member "range" data in
+  Alcotest.(check bool) "explicit evidence status" true (List.mem_assoc "end_total" (to_assoc range));
+  Alcotest.(check (option int)) name expected (range |> member "end_total" |> to_int_option)
+
+let world_range a b : Server_dashboard_http_memory_v2.diff_range =
+  Range_revs {from_rev = a; to_rev = Some b}
+
+let publish ~base_path ?(scope = "workspace") now claim =
+  let fact_id = World.fact_id_of_claim ~scope:(World.scope_of_string scope |> require) ~claim in
+  world_write ~base_path ~fact_id ~scope ~now ~actor:"writer" claim
+
+let test_world_balance () = with_base @@ fun base_path ->
+  let open Yojson.Safe.Util in
+  let first = publish ~base_path 101. "alpha" in
+  let _ = publish ~base_path ~scope:"keeper:writer" 102. "personal" in
+  let second = publish ~base_path 102. "beta" in
+  let _ = world_write ~base_path ~scope:"workspace" ~fact_id:first.fact_id
+      ~now:103. ~actor:"writer" "edited" in
+  let retired =
+    World_store.transition_fact_lifecycle ~base_path ~now:104. ~actor:"writer"
+      ~fact_id:first.fact_id ~to_lifecycle:Molted ~reason:"old" |> require_world in
+  let r a b = world_endpoint ~base_path (world_range a b) in
+  let past = r first.created_seq second.created_seq in
+  Alcotest.(check int) "current public inventory" 1
+    (past |> member "counts" |> member "total_claims_now" |> to_int);
+  Alcotest.(check int) "the personal write is not a public event" 2
+    (past |> member "revisions" |> to_list |> List.length);
+  check_endpoint "later edit and withdrawal" (Some 2) past;
+  check_endpoint "same snapshot at the end" (Some 1) (r 1 retired.updated_seq);
+  check_endpoint "past time window" (Some 2)
+    (world_endpoint ~base_path ~now:103.5 (Range_window Window_24h));
+  check_endpoint "requested revision has not occurred" None (r 1 (retired.updated_seq + 1));
+  change_history_fixture ~base_path
+    (Printf.sprintf "DELETE FROM world_change_evidence WHERE seq = %d" retired.updated_seq);
+  check_endpoint "missing evidence after the window" None (r 1 second.created_seq)
+
+let test_world_balance_visibility () = with_base @@ fun base_path ->
+  let first = publish ~base_path 101. "alpha" in
+  let old = publish ~base_path 102. "formerly public" in
+  let _ = world_write ~base_path ~scope:"keeper:writer" ~fact_id:old.fact_id
+      ~now:103. ~actor:"writer" "private" in
+  let visible = publish ~base_path 104. "another public fact" in
+  let r a b = world_endpoint ~base_path (world_range a b) in
+  check_endpoint "a hidden transition is not zero public flow" None
+    (r first.created_seq first.created_seq);
+  check_endpoint "the old transition predates this range" (Some 2)
+    (r visible.created_seq visible.created_seq)
+
+let test_world_balance_gaps () = with_base @@ fun base_path ->
+  let a = publish ~base_path 101. "alpha" in
+  let b = publish ~base_path 102. "beta" in
+  let c = publish ~base_path 103. "gamma" in
+  let r a b = world_endpoint ~base_path (world_range a b) in
+  change_history_fixture ~base_path
+    (Printf.sprintf "DELETE FROM world_change_log WHERE seq = %d" b.created_seq);
+  check_endpoint "gap after selected row" None (r a.created_seq a.created_seq);
+  check_endpoint "gap inside selected rows" None (r a.created_seq c.created_seq);
+  change_history_fixture ~base_path
+    (Printf.sprintf "DELETE FROM world_change_log WHERE seq = %d" a.created_seq);
+  check_endpoint "pruned prefix may hide a date" None
+    (world_endpoint ~base_path (Range_window Window_24h));
+  check_endpoint "fully retained revision suffix" (Some 3) (r c.created_seq c.created_seq);
+  change_history_fixture ~base_path
+    (Printf.sprintf "UPDATE world_change_log SET recorded_at = 1e18 WHERE seq = %d" c.created_seq);
+  let undated = r c.created_seq c.created_seq in
+  check_endpoint "unplaced event" None undated;
+  let open Yojson.Safe.Util in
+  Alcotest.(check int) "unavailable timestamps are counted" 1
+    (undated |> member "unparseable_timestamps" |> to_int)
+
+let test_world_balance_anchor () = with_base @@ fun base_path ->
+  let first = publish ~base_path 101. "alpha" in
+  let second = publish ~base_path 102. "beta" in
+  let r () = world_endpoint ~base_path (world_range first.created_seq first.created_seq) in
+  check_endpoint "intact stock" (Some 1) (r ());
+  change_history_fixture ~base_path
+    (Printf.sprintf "UPDATE world_facts SET claim='other' WHERE updated_seq=%d" second.updated_seq);
+  check_endpoint "fact version disagrees with the last recorded write" None (r ())
+
 let () = Alcotest.run "workspace memory ledger view"
-  [ "summary consistency",
+  [ "world window",
+    [ Alcotest.test_case "same snapshot and old public total" `Quick test_world_balance
+    ; Alcotest.test_case "visibility crossing" `Quick test_world_balance_visibility
+    ; Alcotest.test_case "gaps, retention and dates" `Quick test_world_balance_gaps
+    ; Alcotest.test_case "current version" `Quick test_world_balance_anchor ]
+  ; "summary consistency",
     [ Alcotest.test_case "atomic replacement never mixes versions" `Quick
         test_atomic_replacement_never_mixes_summary_versions;
       Alcotest.test_case "missing and corrupt remain distinct" `Quick

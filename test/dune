@@ -2268,7 +2268,7 @@
  (name test_keeper_board_turn_ack)
  (modules test_keeper_board_turn_ack)
  (deps (source_tree %{workspace_root}/config/prompts))
- (libraries masc_test_deps exact_output_fixture eio_main unix))
+ (libraries masc_test_deps masc_schedule exact_output_fixture eio_main unix))
 
 ; Production Board-attention adapter proof over the provider-neutral AGENT_CORE lane.
 (test

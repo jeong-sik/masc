@@ -47,6 +47,20 @@ it('uses the first usable capture without reordering or dropping turn identities
   expect(rows[0]?.appearances.map(t => t.turn.turn_ref)).toEqual(['trace#3', 'trace#2'])
 })
 
+it.each([0, null, undefined])('finds an unlinked fact with last_seen %s by its text', (last_seen) => {
+  const facts = decodeKeeperMemoryFactsGraph({ keeper: 'test', ordinary: { present: true, facts: [
+    { memory_id: a, claim: 'Unlinked archive', last_seen },
+    { memory_id: b, claim: 'Different claim', last_seen: 1720000000 },
+  ] } }, 'test')
+  const dive = vi.fn()
+  const view = render(html`<${KeeperMemoryReading} keeper="test" facts=${facts}
+    journal=${null} captures=${null} query="archive" canReadChat=${false} dive=${dive} />`)
+  expect(view.queryByText('Different claim')).toBeNull()
+  expect(view.getByText(/시각 미상/)).toBeTruthy()
+  fireEvent.click(view.getByRole('button', { name: 'Unlinked archive' }))
+  expect(dive).toHaveBeenCalledWith(a)
+})
+
 it('updates the stored fact date when the reader language changes', async () => {
   const previous = userPrefs.peek().language
   const disposePrefs = initUserPrefs()

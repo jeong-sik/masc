@@ -101,14 +101,85 @@ class NewsHandoffTests(unittest.IsolatedAsyncioTestCase):
     async def test_editor_replaced_while_approving_cannot_overwrite_the_new_desk(self):
         retire = self.store.retire_news
 
-        def replace_editor(now):
-            retire(now)
+        def replace_editor(now, **options):
+            retire(now, **options)
             self.station.write_text(self.schedule.replace('news_editor = "news-ed"', 'news_editor = "news-cal"'))
 
         self.store.retire_news = replace_editor
         self.assertTrue((await self.call())["isError"])
         self.assertEqual(self.store.get_newsroom_item(self.item)["status"], "pending")
         self.assertIsNone((await self.news())["editor_pick"])
+
+    async def test_a_late_recommendation_cannot_replace_a_valid_one(self):
+        self.assertFalse((await self.call())["isError"])
+        before = (await self.news())["editor_pick"]
+        retire = self.store.retire_news
+
+        def advance(now, **options):
+            retire(now, **options)
+            self.clock.advance(2)
+
+        self.store.retire_news = advance
+        result = await self.call(args={**self.recommend, "recommend_until": int(self.clock()) + 1})
+        self.assertTrue(result["isError"])
+        self.assertEqual((await self.news())["editor_pick"], before)
+
+    def cross_post(self):
+        self.feeds.write_text(json.dumps({"version": 1, "channels": {"main": ["seoul", "seoul-culture"]}}))
+        item = self.store.get_newsroom_item(self.item)
+        self.store.accept_lead("main", {
+            **item["source"], "title": item["title"], "expires_at": self.clock() + 900,
+            "publisher": "Seoul culture", "source_id": "seoul-culture",
+        }, self.clock())
+
+    async def test_no_early_retirement_when_the_remaining_feed_has_a_later_known_deadline(self):
+        self.cross_post()
+        self.assertFalse((await self.call())["isError"])
+        self.store.withdraw_feeds({"main": ("seoul",)}, self.clock())
+        self.feeds.write_text('{"version":1,"channels":{"main":["seoul-culture"]}}')
+        self.clock.advance(600)
+        before = self.store.db.total_changes
+        news = await self.news()
+        self.assertEqual(news["leads"][0]["publisher"], "Seoul culture")
+        self.assertEqual(news["editor_pick"]["recommend_until"], self.clock() + 300)
+        self.assertEqual(before, self.store.db.total_changes)
+        await self.air.tick()
+        item = self.store.get_newsroom_item(self.item)
+        self.assertEqual(item["status"], "approved")
+        self.assertEqual(item["source"]["expires_at"], self.clock() + 300)
+        self.clock.advance(300)
+        self.assertIsNone((await self.news())["editor_pick"])
+        await self.air.tick()
+        self.assertEqual(self.store.get_newsroom_item(self.item)["status"], "expired")
+
+    async def test_one_remaining_source_is_projected_on_read_and_committed_at_start(self):
+        self.cross_post()
+        self.assertFalse((await self.call())["isError"])
+        self.assertEqual((await self.news())["editor_pick"]["recommend_until"], self.clock() + 900)
+        basic = json.dumps({"version": 1, "channels": {"main": ["seoul"]}})
+        self.feeds.write_text(basic)
+        before = self.store.db.total_changes
+        news = await self.news()
+        self.assertEqual(news["editor_pick"]["source"]["publisher"], "Seoul")
+        self.assertEqual(news["editor_pick"]["recommend_until"], self.clock() + 600)
+        self.assertEqual(news["leads"][0]["publisher"], "Seoul")
+        self.assertEqual(news["leads"][0]["expires_at"], self.clock() + 600)
+        self.assertEqual(before, self.store.db.total_changes)
+        self.cross_post()
+        self.assertFalse((await self.call("host-a", "radio_speak", {
+            "text": "Good morning.", "channel": "main", "consent": True,
+        }))["isError"])
+        read = await self.call("host-a", args={
+            "action": "resolve", "item_id": self.item, "air_now": True, "consent": True,
+            "spoken_text": "The city reports a new schedule.", "verified_source": True,
+        })
+        self.assertFalse(read.get("isError"), read)
+        self.feeds.write_text(basic)
+        self.clock.advance(8)
+        await self.air.tick()
+        playing = self.air.public_on_air("main")["playing"]
+        self.assertEqual(playing["title"], "Seoul")
+        self.assertEqual(playing["source"]["expires_at"], self.clock() + 592)
 
     async def test_only_the_assigned_desk_or_operator_can_record_a_source_check(self):
         for who in ("host-a", "host-b", "news-cal", "guest-c"):

@@ -66,7 +66,7 @@ from models import (
     video_id,
     workspace_root,
 )
-from news_wire import news_loop, notify_desk, source_selected, sync_feeds
+from news_wire import active_sources, news_loop, notify_desk, retire_news, selected_article, sync_feeds
 from patchbay_signal import deliver
 from protocol import INPUT_SCHEMA, OUTPUT_SCHEMA, InvalidInput, stable_id, validate_json
 from radio_mcp import closed, requests, tool_description, tool_result
@@ -898,7 +898,7 @@ class RadioWorker:
                        if actor is None or st.is_newsroom(actor) else {}),
                     "config_error": self.air.news_config_error,
                     "refresh": self.air.news_updates.get(ch.id),
-                    "leads": self.store.unreported_leads(ch.id, now)
+                    "leads": self.store.unreported_leads(ch.id, now, selected=active_sources(self.config.data_dir, ch.id))
                     if actor is None or actor == active_host or st.is_newsroom(actor) else [],
                     "editor_pick": self._editor_pick(actor, ch.id, st.news_editor, now)
                     if actor is None or actor == active_host or st.is_newsroom(actor) else None,
@@ -1262,9 +1262,9 @@ class RadioWorker:
         if actor is not None and not st.is_newsroom(actor):
             if actor != self.air.effective_host(ch, now, st.tz())[0]:
                 raise Refusal("unauthorized_host", "Only the current presenter and newsroom can read the source")
-        source = item["source"]
-        if (self.config.last_error or not ch.enabled or not source_selected(self.config.data_dir, item)
-                or not source["published_at"] <= now < source["expires_at"]):
+        item = selected_article(self.air, item, now)
+        if (self.config.last_error or not ch.enabled or not item
+                or not item["source"]["published_at"] <= now < item["source"]["expires_at"]):
             raise Refusal("source_unavailable", "This feed or edition is no longer available")
         return item
 
@@ -1278,22 +1278,24 @@ class RadioWorker:
             except Refusal:
                 continue
             if pick.pop("edition") == self.store.wire_edition(item):
+                pick["recommend_until"] = min(pick["recommend_until"], item["source"]["expires_at"])
                 return {**pick, "title": item["title"], "source": item["source"], "untrusted_content": True}
         return None
 
-    def _recommend(self, actor: str | None, item_id: str, args: dict, now: float):
+    def _recommend(self, actor: str | None, item_id: str, args: dict):
         """Pass a dated citation across shifts. The editor's private copy never enters the booth."""
         channel = slug(args["channel"], "channel") if "channel" in args else None
         item = self._readable_lead(actor, item_id, channel)
         self.air.scripts.check_newsroom_available(item_id)
         source = item["source"]
+        if actor is not None and actor != self.config.station.news_editor:
+            raise Refusal("editor_only", "Only the assigned news editor or operator can recommend a story")
+        now = float(self.air.clock())
         start = require_int(args["recommend_from"], "recommend_from") if "recommend_from" in args else now
         end = (require_int(args["recommend_until"], "recommend_until")
                if "recommend_until" in args else source["expires_at"])
         if not source["published_at"] <= start < end <= source["expires_at"] or end <= now:
             raise Refusal("invalid_window", "Choose a live or upcoming window inside the publication period")
-        if actor is not None and actor != self.config.station.news_editor:
-            raise Refusal("editor_only", "Only the assigned news editor or operator can recommend a story")
         self.store.record_editor_pick(item, actor, now, start, end)
 
     def _calendar_materials(self, actor: str | None, args: dict) -> dict:
@@ -1477,7 +1479,7 @@ class RadioWorker:
 
         if action == "resolve":
             item_id = token(require_str(args.get("item_id"), "item_id", max_len=64))
-            self.store.retire_news(now)
+            retire_news(self.air, now)
             existing = self.store.get_newsroom_item(item_id)
             if existing is None:
                 raise Refusal("not_found", "Newsroom item not found")
@@ -1510,7 +1512,7 @@ class RadioWorker:
                 if updated is None:
                     raise Refusal("invalid_state", "Newsroom item was already aired or dismissed")
                 if recommend:
-                    self._recommend(actor, item_id, args, now)
+                    self._recommend(actor, item_id, args)
                 if new_status == NewsroomStatus.DISMISSED:
                     self.air.scripts.dismiss_newsroom(item_id, now)
             mark_effect()

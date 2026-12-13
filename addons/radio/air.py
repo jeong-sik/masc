@@ -63,7 +63,7 @@ from script_desk import Approval, ScriptDesk
 from search import YOUTUBE_CACHE_TTL
 from standby import Standby
 from station_breaks import StationBreaks
-from news_wire import PublisherPreviews, source_selected
+from news_wire import PublisherPreviews, retire_news, selected_article
 from store import RadioStore
 from voice import DialogueChime, SpeechTiming, VoiceSynthesizer, voice_stamp
 
@@ -1125,7 +1125,7 @@ class AirEngine:
         if ts - self._last_news_check >= 10.0:
             self._last_news_check = ts
             self.publisher_previews.retire(ts)
-            self.store.retire_news(ts)
+            retire_news(self, ts)
         self.expire_queue(ts)
         if ts - self._last_retire >= 300.0:
             self._last_retire = ts
@@ -1443,11 +1443,11 @@ class AirEngine:
             return False
         return True
 
-    def _news_fits(self, item: dict, start: float, duration: float, until: float | None) -> bool:
-        if item["status"] != NewsroomStatus.QUEUED:
+    def _news_fits(self, item: dict, start: float, duration: float, until: float | None, *, starting=False) -> bool:
+        item = selected_article(self, item, start, commit=starting)
+        if not item or item["status"] != NewsroomStatus.QUEUED:
             return False
-        if (source := item.get("source")) and (source["verified_at"] is None or start < source["published_at"]
-                                               or not source_selected(self.config.data_dir, item)):
+        if (source := item.get("source")) and (source["verified_at"] is None or start < source["published_at"]):
             return False
         deadline = self.store.news_deadline(item)
         return ((deadline is None or start + duration <= deadline)
@@ -1492,7 +1492,7 @@ class AirEngine:
                     continue
                 news = self.store.segment_news(seg["id"])
                 if news:
-                    if not self._news_fits(news, now, seg["duration"], end if ch.shows else None):
+                    if not self._news_fits(news, now, seg["duration"], end if ch.shows else None, starting=True):
                         self.store.expire_bulletin(seg["id"], now)
                         continue
                 if not self._audio_ready(seg):
@@ -2998,12 +2998,13 @@ class AirEngine:
         issued = self._programme_key(ch, ts)
         if issued is None:
             raise ValueError("Channel is off schedule")
+        src = selected_article(self, src, ts)
+        if src is None:
+            raise ValueError("The original feed is no longer available")
         source = src.get("source")
         expires = self.store.news_deadline({**src, "created_at": src.get("created_at", ts)})
         words = spoken(spoken_text or src.get("spoken_text") or src["body"], 480)
         if source:
-            if not source_selected(self.config.data_dir, src):
-                raise ValueError("The original feed is no longer available")
             if not verified_source or not spoken_text or words in (src["body"], src["title"]):
                 raise ValueError("Read the linked source, confirm verified_source and supply original spoken_text")
             if source["published_at"] > ts:
@@ -3060,9 +3061,10 @@ class AirEngine:
                     if (not latest or latest["status"] not in (NewsroomStatus.PENDING, NewsroomStatus.APPROVED)
                             or self.store.wire_edition(latest) != self.store.wire_edition(item)):
                         raise ValueError("The newsroom item or its edition changed during synthesis")
-                    source = latest.get("source")
-                    if not source_selected(self.config.data_dir, latest):
+                    latest = selected_article(self, latest, post_ts, commit=True)
+                    if latest is None:
                         raise ValueError("The original feed was removed during synthesis")
+                    source = latest.get("source")
                     expires = self.store.news_deadline(latest)
                     if source and source["published_at"] > post_ts:
                         raise ValueError("Publication is in the future")

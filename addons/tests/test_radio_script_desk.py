@@ -1255,6 +1255,34 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(current["title"], current["source"]["publisher"])
         self.assertEqual(current["title"], "서울시")
 
+    async def _change_feed_before_script_start(self, ttl):
+        item_id = self.wire_story(ttl=ttl)
+        self.store.accept_lead("main", {
+            "source_id": "seoul-culture", "title": "공연 시간 변경", "publisher": "서울시 문화",
+            "url": "https://mediahub.seoul.go.kr/archives/42",
+            "published_at": self.now - 60, "expires_at": self.now + 720,
+        }, self.now)
+        await self.call("host-a", "radio_play", track_id=self.track["id"])
+        draft = await self.call("producer", "radio_newsroom", action="resolve", item_id=item_id,
+                                consent=True, air_now=True, verified_source=True, spoken_text="공연 시간이 바뀌었습니다.")
+        await self.review(EDITOR, script_id=draft["script_id"], revision=1, decision="approve")
+        line, = self.store.queued_segments("main")
+        (self.root / "news-feeds.json").write_text('{"version":1,"channels":{"main":["seoul"]}}')
+        self.now += 181
+        await self.air.tick()
+        return self.store.get_segment(line["id"])
+
+    async def test_remaining_publisher_credited_before_the_next_feed_sync(self):
+        line = await self._change_feed_before_script_start(600)
+        self.assertEqual(line["started_at"], self.now)
+        self.assertEqual(line["title"], "서울시")
+        self.assertEqual(self.store.bulletin_source(line["id"])["publisher"], "서울시")
+
+    async def test_shorter_deadline_can_prevent_a_queued_script_from_starting(self):
+        line = await self._change_feed_before_script_start(182)
+        self.assertIsNone(line["started_at"])
+        self.assertIsNone(self.store.bulletin_source(line["id"]))
+
     async def test_a_reviewed_bulletin_reserves_its_reader_while_private(self):
         self.enable_newsroom()
         await self.call("host-a", "radio_play", track_id=self.track["id"])

@@ -105,6 +105,9 @@ type trigger_envelope = {
       upstream cause was observed. Business payload references stay separate. *)
 }
 
+val is_webhook_event_id : string -> bool
+(** Recognize a canonical webhook event identifier. Evidence access still requires its own grant. *)
+
 val is_addon_action_terminal : trigger_envelope -> bool
 val is_fusion_terminal : trigger_envelope -> bool
 

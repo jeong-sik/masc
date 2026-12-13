@@ -193,6 +193,14 @@ type trigger_envelope = {
   causes : causal_root list;
 }
 
+let is_webhook_event_id value =
+  let prefix = "webhook:" in
+  if not (String.starts_with ~prefix value) then false else
+  let hex = String.sub value (String.length prefix) (String.length value - String.length prefix) in
+  match Agent_core_sha256.consistent_of_hex_opt hex with
+  | Some digest -> String.equal (Agent_core_sha256.to_hex digest) hex
+  | None -> false
+
 let is_addon_action_terminal (event : trigger_envelope) =
   match event.fact with
   | Addon_action_completed _ ->

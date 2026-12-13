@@ -2585,6 +2585,31 @@ let test_direct_addon_cue () =
       Alcotest.(check string) "cue wins independently of cable order" "return" receipt.primary.ref_cable_id;
       Alcotest.(check int) "normal delivery keeps its causal visit" 1 (List.length receipt.active_via))
     [cue ^ ordinary; ordinary ^ cue];
+  let persisted target wake =
+    let patch = must_parse_patch ~id:"show" (header ^ cable "signal" input target wake) in
+    let rosters : E.group_roster list =
+      [{group_id = must_id "hosts"; members = ["host", E.Member_busy]}] in
+    let st, effects = E.step_trigger ~patches:[patch] ~eval_gate:(fun _ -> true)
+        ~rosters ~owner_of_subject:(fun ~subject_key:_ -> None) E.empty_state envelope in
+    let staged, _ = E.stage_deliveries ~now:1. ~due_for:(fun _ -> Some 1.) st effects in
+    E.state_to_yojson staged
+  in
+  let rec replace field value (json : Yojson.Safe.t) =
+    match json with
+    | `List xs -> `List (List.map (replace field value) xs)
+    | `Assoc fields -> `Assoc (List.map (fun (name, v) ->
+        name, if String.equal name field then `String value else replace field value v) fields)
+    | _ -> json
+  in
+  let staged = persisted inbox "steer" in
+  Alcotest.(check bool) "original output is recoverable" true (Result.is_ok (E.state_of_yojson staged));
+  let refuses description json =
+    Alcotest.(check bool) description true (Result.is_error (E.state_of_yojson json)) in
+  refuses "a new sender cannot claim a saved cue" (replace "from_jack" "addon:show/live.out.other" staged);
+  refuses "an indirect route cannot claim a saved cue" (replace "to_jack" "group:hosts.in.dispatch_one" staged);
+  let group = persisted "group:hosts.in.dispatch_one" "now" in
+  Alcotest.(check bool) "group wait recovers" true (Result.is_ok (E.state_of_yojson group));
+  refuses "a waiting group member cannot acquire a steer" (replace "wake" "steer" group);
   let normal = deliver ordinary in
   Alcotest.(check bool) "v1 receipt remains ordinary" false normal.steer;
   let invalid = { normal with steer = true; event = close_event "host" "done" [] } in

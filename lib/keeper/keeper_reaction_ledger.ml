@@ -266,11 +266,7 @@ let stimulus_payload_preview (payload : Keeper_event_queue.stimulus_payload) =
     in
     Printf.sprintf "fusion_completed run_id=%s terminal=%s" fc.run_id terminal
   | Keeper_event_queue.Schedule_due sw ->
-    (match Option.bind sw.patchbay Patchbay_engine.steering_output with
-     | Some (installation_id, output_id) ->
-         Printf.sprintf "schedule_due add-on=%S output=%S due_at=%.3f. Check the current state before acting."
-           installation_id output_id sw.due_at
-     | None -> Printf.sprintf "schedule_due schedule_id=%s due_at=%.3f" sw.schedule_id sw.due_at)
+    Printf.sprintf "schedule_due schedule_id=%s due_at=%.3f" sw.schedule_id sw.due_at
   | Keeper_event_queue.Connector_attention ca ->
     Printf.sprintf "connector_attention event_id=%s" ca.event_id
   | Keeper_event_queue.Ask_answered a ->

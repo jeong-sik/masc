@@ -3020,6 +3020,8 @@ let inbox_item_of_yojson ~ctx ~expected_group_id j =
   let* wake_raw = require_string ~ctx fields "wake" in
   let* wake =
     match Patchbay_first_class.wake_mode_of_string wake_raw with
+    | Some w when Patchbay_first_class.equal_wake_mode w Wake_steer ->
+        Error (ctx ^ ": group inbox items cannot steer")
     | Some w -> Ok w
     | None -> Error (Printf.sprintf "%s.wake: unknown wake '%s'" ctx wake_raw)
   in
@@ -3336,6 +3338,17 @@ let delivery_of_json index json =
         let* name = text "name" in
         let* wake = text "wake" in
         let* wake = Option.to_result ~none:(ctx ^ ": unknown wake mode") (Patchbay_first_class.wake_mode_of_string wake) in
+        let* () =
+          let open Patchbay_first_class in
+          if not (equal_wake_mode wake Wake_steer) then Ok ()
+          else match endpoints, addon_output event with
+            | Some (source, target), Some (_, output_id)
+              when allows_steer source target
+                   && equal_module_addr source.owner event.source
+                   && equal_out_port source.port (Out_addon_output output_id) -> Ok ()
+            | (Some _ | None), (Some _ | None) ->
+                Error (ctx ^ ": steer needs its original matching direct output and Keeper inbox")
+        in
         let* raw = require_list ~ctx t "also_via" in
         let* also_via = map_result_indexed (fun n -> cable_ref_of_yojson ~ctx:(Printf.sprintf "%s.also_via[%d]" ctx n)) raw in
         let* active_via = read_active_via ~ctx t also_via in

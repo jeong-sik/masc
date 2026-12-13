@@ -494,6 +494,41 @@ let test_block_and_claim_carry_the_receipt () =
   | None -> Alcotest.fail "claim was expected"
 ;;
 
+let test_backdated_schedule_arriving_during_a_turn () =
+  let event_id = "webhook:" ^ String.make 64 'a' in
+  let event = Patchbay_producer.envelope (Addon_output_committed {
+    event_id; run_id = "show"; installation_id = "live"; output_id = "return";
+    parents = None;
+    output_ref = { Patchbay_first_class.kind = Addon_output_ref;
+                   id = "show/live:return"; revision_digest = "break-1" } }) in
+  let selection ~steer ~admitted_at =
+    let receipt : Patchbay_engine.wake_receipt =
+      { primary = { ref_patch_id = "live"; ref_cable_id = "return" };
+        steer; event; also_via = []; active_via = [] } in
+    let wake : Queue.scheduled_wake =
+      { occurrence_id = "post-1"; schedule_id = "one"; schedule_instance_id = "request-1";
+        due_at = 990.; title = None; message = "Do not copy the body"; result_delivery = None;
+        patchbay = Some receipt; payload_digest = "digest" } in
+    let row = payload_selection ~arrival:1L ~arrived_at:990. ~urgency:Queue.Immediate
+        (Queue.Schedule_due wake) in
+    { row with first_admitted_at = admitted_at }
+  in
+  let tracker = Arrived.create_tracker ~run_started_at in
+  let quiet row = Alcotest.check int64_list "old or ordinary work" [] (arrivals (Arrived.next tracker [row])) in
+  quiet (selection ~steer:true ~admitted_at:None);
+  quiet (selection ~steer:true ~admitted_at:(Some run_started_at));
+  quiet (selection ~steer:false ~admitted_at:(Some 1002.));
+  let row = selection ~steer:true ~admitted_at:(Some 1002.) in
+  let round = Arrived.next tracker [row] in
+  Alcotest.check int64_list "queued after this turn began" [1L] (arrivals round);
+  let cue = List.hd round.listed in
+  Alcotest.(check string) "correct priority" "steer" (Arrived.inbound_queue_mode_to_string cue.mode);
+  Alcotest.(check bool) "the receipt can be looked up" true (contains cue.preview event_id);
+  Alcotest.(check bool) "preview does not copy the body" false (contains cue.preview "Do not copy");
+  Arrived.confirm tracker;
+  quiet row
+;;
+
 (* [Arrived.inbound_mode_of_stimulus] alone decides whether a queued row
    steers the running turn, follows it up, or is coalesced. It reads the row's
    urgency and payload. Each of its four branches is checked here on payloads
@@ -552,7 +587,9 @@ let () =
         ; Alcotest.test_case "row that left the queue" `Quick test_a_row_that_left_the_queue_is_not_listed
         ] )
     ; ( "mode"
-      , [ Alcotest.test_case "urgency and payload decide it" `Quick
+      , [ Alcotest.test_case "a scheduler tick can precede actual admission" `Quick
+            test_backdated_schedule_arriving_during_a_turn
+        ; Alcotest.test_case "urgency and payload decide it" `Quick
             test_urgency_and_payload_decide_the_mode_of_a_row
         ] )
     ; ( "render"

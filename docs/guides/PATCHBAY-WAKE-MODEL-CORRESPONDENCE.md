@@ -44,14 +44,21 @@ on the receipt. Existing receipts omit the optional `steer` field.
 
 Steering adds immediate queue priority and a cue on the system-issued receipt.
 An active Keeper sees which add-on and output need attention at the next tool
-boundary. The cue carries no webhook body. Read the current state before
+boundary that can carry a result. For official clients this requires a
+MASC dynamic tool with room to append the cue. Native client tools and
+terminal responses have no such attachment point. On a direct webhook the
+cue includes its event ID for `masc_lane_evidence`. Evidence access remains
+grant-checked. The cue carries no webhook body. Read the current state before
 acting, since the caller may already have returned or the item may have
 expired. The cue does not cancel inference, take the floor, acknowledge work,
 or guarantee execution by a deadline. A pending row still needs the normal
 queue acknowledgement. An operator-created schedule cannot confer steering
 by copying the priority or receipt. To turn this off on future events, restore
 `wake = "now"`. Upgrade all readers before enabling it, as older readers
-reject the new mode and receipt field. Drain selected cues before rollback.
+reject the new mode and receipt field. Keep a compatible reader even after
+the queue drains. Retained acknowledgements and schedule history may still
+contain the new field. Returning to an older reader requires a verified state
+migration or restoring a matching backup.
 
 ## Extracted decision
 

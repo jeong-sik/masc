@@ -594,6 +594,20 @@ val reprioritize_pending_result :
 (** Source-incarnation-fenced priority change. Unrelated queue mutations do
     not invalidate the selected source. *)
 
+type checkpoint_retention =
+  { withdrawn : Keeper_event_queue_state.pending_selection list
+  ; failures : (Keeper_event_queue_state.pending_selection * string) list
+  }
+
+val retain_checkpoint_batch_report :
+  ?after_commit:(Keeper_event_queue.t -> unit) ->
+  base_path:string -> keeper_name:string ->
+  selections:Keeper_event_queue_state.pending_selection list ->
+  unit -> (checkpoint_retention, string) result
+(** The same transaction as {!retain_checkpoint_batch_result}. Report the
+    original selections found withdrawn under the owner lock in input
+    order. An outer error supplies no confirmed withdrawal. *)
+
 val retain_checkpoint_batch_result :
   ?after_commit:(Keeper_event_queue.t -> unit) ->
   base_path:string -> keeper_name:string ->

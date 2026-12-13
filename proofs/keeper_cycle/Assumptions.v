@@ -58,3 +58,9 @@ Print Assumptions Composition.mid_turn_withdrawal.
 Print Assumptions Composition.retained_blocks_both.
 Print Assumptions Composition.withdrawal_preserves_pulled_deadline.
 Print Assumptions Composition.confirmed_reaction_resets_next.
+Print Assumptions Checkpoint.ack_attention_only.
+Print Assumptions Checkpoint.release_iff.
+Print Assumptions Checkpoint.unconfirmed_retained.
+Print Assumptions Checkpoint.no_checkpoint_receipt.
+Print Assumptions Checkpoint.checkpoint_queue_check_iff.
+Print Assumptions Checkpoint.dropped_observation_mutant.

@@ -11,6 +11,7 @@ open Keeper_keepalive_signal
 module Cycle = Keeper_heartbeat_loop_cycle
 module Cadence = Keeper_cycle_laws.Cadence
 module Receipt = Keeper_cycle_laws.Receipt
+module Checkpoint = Keeper_cycle_laws.Checkpoint
 
 (* Presence/identity sync extracted to
    [Keeper_heartbeat_loop_presence] (godfile decomp). *)
@@ -237,8 +238,8 @@ let cadence_channel = function
   | Some Keeper_world_observation.Scheduled_autonomous -> Cadence.Scheduled
 ;;
 
-let due_schedule_service_of_cycle ~cycle_status ~stimuli_acked ~batch_has_due_schedule =
-  if Cadence.served (cadence_status cycle_status) stimuli_acked batch_has_due_schedule
+let due_schedule_service_of_cycle ~cycle_status ~receipts_confirmed ~batch_has_due_schedule =
+  if Cadence.served (cadence_status cycle_status) receipts_confirmed batch_has_due_schedule
   then Due_schedule_served
   else No_due_schedule_served
 ;;
@@ -251,8 +252,8 @@ type keepalive_turn_outcome = {
   meta : keeper_meta;
   cycle_status : keepalive_cycle_status;
   stimuli_acked : bool;
-      (** The cycle admitted at least one event-queue stimulus and acked
-          every entry of that batch on completion. *)
+      (** A nonempty batch settled, counting both committed receipts and
+          confirmed withdrawals. Only the queue check uses this flag. *)
   after_failure : after_failure option;
       (** What the cycle's turn failure or provider rest leaves the next
           cycle; [None] keeps the plain cadence. *)
@@ -717,9 +718,6 @@ let handle_cycle_exception
     })
 ;;
 
-
-
-
 type turn_terminal_settlement =
   { settled : bool
   ; queue_failure : string option
@@ -732,18 +730,19 @@ type turn_terminal_settlement =
    supersede, a transfer, another terminal, or a removal that writes no
    receipt). Nothing is left for this turn to settle, nothing re-delivers it
    because it is not pending, and it is not a queue failure. *)
+let terminal_settlement ?queue_failure terminal =
+  { settled = Receipt.resolved terminal; queue_failure; terminal }
+;;
+
 let turn_terminal_settlement ~label result =
-  let finish ?queue_failure terminal =
-    { settled = Receipt.resolved terminal; queue_failure; terminal }
-  in
   match result with
-  | Error message -> finish ~queue_failure:message Receipt.Retained
-  | Ok Keeper_registry_event_queue.Turn_selection_withdrawn -> finish Withdrawn
+  | Error message -> terminal_settlement ~queue_failure:message Receipt.Retained
+  | Ok Keeper_registry_event_queue.Turn_selection_withdrawn -> terminal_settlement Withdrawn
   | Ok
       (Keeper_registry_event_queue.Turn_source_acked
          ( Keeper_registry_event_queue.Acked _
          | Keeper_registry_event_queue.Already_acked _ )) ->
-    finish Confirmed
+    terminal_settlement Confirmed
   | Ok
       (Keeper_registry_event_queue.Turn_source_acked
          (Keeper_registry_event_queue.Ack_committed_followup_failed
@@ -754,7 +753,7 @@ let turn_terminal_settlement ~label result =
       | `Wal_compaction -> "wal_compaction"
       | `Projection -> "projection"
     in
-    finish Followup_failed
+    terminal_settlement Followup_failed
       ~queue_failure:(Printf.sprintf "%s receipt committed but %s follow-up failed: %s"
                         label stage detail)
 ;;
@@ -784,7 +783,7 @@ let batch_settled batch = Receipt.settled batch.receipts
 let due_schedule_service_of_batch ~cycle_status batch =
   due_schedule_service_of_cycle
     ~cycle_status
-    ~stimuli_acked:(Receipt.complete batch.receipts)
+    ~receipts_confirmed:(Receipt.complete batch.receipts)
     ~batch_has_due_schedule:batch.has_schedule
 ;;
 
@@ -802,11 +801,7 @@ type batch_disposition =
   | Batch_ack_attention_only
   | Batch_no_action
 
-type checkpoint_source_policy =
-  | Attention_delivered
-  | Preserve_and_rotate
-
-let checkpoint_source_policy : Keeper_event_queue.stimulus_payload -> checkpoint_source_policy = function
+let checkpoint_source_policy : Keeper_event_queue.stimulus_payload -> Checkpoint.source = function
   | Keeper_event_queue.Connector_attention _
   | Keeper_event_queue.Fusion_completed _ | Keeper_event_queue.Delegate_completed _
   | Keeper_event_queue.Composition_completed _ | Keeper_event_queue.Tool_result_ready _
@@ -819,40 +814,55 @@ let checkpoint_source_policy : Keeper_event_queue.stimulus_payload -> checkpoint
   | Keeper_event_queue.Hitl_resolved _ -> Attention_delivered
 ;;
 
-let checkpoint_source_may_ack payload =
-  match checkpoint_source_policy payload with
-  | Attention_delivered -> true
-  | Preserve_and_rotate -> false
-;;
+let checkpoint_source_may_ack payload = Checkpoint.may_ack (checkpoint_source_policy payload)
 
 (* A checkpoint can lose request-only context on provider/session replacement.
    Keep original messages/results until a completed turn, and rotate retained
    sources so old batches cannot exclude every later ready source. Connector
    conversations move as a whole to preserve their unadmitted suffix's FIFO.
    A failed rotation still retains the source; it never authorizes an ACK. *)
-let retain_checkpoint_continuations ~base_path ~keeper_name selections =
-  let selections = List.filter
+let checkpoint_withdrawals ~base_path ~keeper_name selections =
+  let preserved = List.filter
     (fun (selection : Keeper_event_queue_state.pending_selection) ->
-      match checkpoint_source_policy selection.source.payload with
-      | Attention_delivered -> false
-      | Preserve_and_rotate -> true)
+      not (checkpoint_source_may_ack selection.source.payload))
     selections in
-  let retained = match selections with
-    | [] -> Ok []
-    | _ :: _ -> Keeper_registry_event_queue.retain_checkpoint_batch_result
-        ~base_path keeper_name ~selections in
-  match retained with
-  | Error _ as error -> error
-  | Ok failures ->
-    List.iter (fun (selection, detail) ->
+  match preserved with
+  | [] -> Ok []
+  | _ :: _ ->
+    match Keeper_registry_event_queue.retain_checkpoint_batch_report
+            ~base_path keeper_name ~selections:preserved with
+    | Error _ as error -> error
+    | Ok { failures = []; withdrawn } -> Ok withdrawn
+    | Ok { failures = (_ :: _ as failures); withdrawn = _ } ->
+      let details = List.map (fun (selection, detail) ->
+        let post_id = selection.Keeper_event_queue_state.source.post_id in
         Log.Keeper.error
           "turn exit: checkpoint continuation retention failed event_id=%s keeper=%s: %s"
-          selection.Keeper_event_queue_state.source.post_id keeper_name detail) failures;
-    match failures with
-    | [] -> Ok ()
-    | _ :: _ -> Error (String.concat "\n" (List.map
-        (fun (selection, detail) -> selection.Keeper_event_queue_state.source.post_id ^ ": " ^ detail)
-        failures))
+          post_id keeper_name detail;
+        post_id ^ ": " ^ detail) failures in
+      Error (String.concat "\n" details)
+;;
+
+let settle_checkpoint_batch ~base_path ~keeper_name ~record_failure ~complete selections =
+  let withdrawn =
+    match checkpoint_withdrawals ~base_path ~keeper_name selections with
+    | Ok rows -> rows
+    | Error detail ->
+      record_failure ("checkpoint continuation retention failed: " ^ detail);
+      []
+  in
+  (* [withdrawn] is a subset of the original selections, captured under the
+     retention lock. A later queue read could see a different incarnation. *)
+  let finish (selection : Keeper_event_queue_state.pending_selection) =
+    let gone = List.exists (fun prior ->
+      Keeper_event_queue_state.same_entry selection prior
+      && Int64.equal selection.admitted_revision prior.admitted_revision) withdrawn in
+    match Checkpoint.decide (checkpoint_source_policy selection.source.payload) gone with
+    | Attempt_ack -> complete selection
+    | Keep_pending -> None
+    | Release_withdrawn -> Some (terminal_settlement Withdrawn)
+  in
+  settle_turn_batch ~complete:finish selections
 ;;
 
 let batch_disposition_of_cycle_outcome
@@ -1073,7 +1083,7 @@ let pending_stimulus_remains ~ctx ~keeper_name =
   | Error detail ->
     Log.Keeper.warn
       ~keeper_name
-      "event queue peek after acked cycle failed; sleeping the cadence: %s"
+      "event queue peek after settled batch failed; sleeping the cadence: %s"
       detail;
     false
 ;;
@@ -1143,9 +1153,8 @@ let pending_at_tick_stimulus_remains ~ctx ~keeper_name =
 
 (* A serving deferred suffix is the failed turn's unfinished input, so it
    starts the next cycle without an Event Queue row. A path wait and the
-   plain cadence start one only when the cycle acked its batch and more
-   stimuli are pending; a wake does not cut a resting path's wait short
-   (#34653). *)
+   plain cadence require a settled batch and more immediate work. A wake
+   does not cut a resting path's wait short (#34653). *)
 let rolled_over = function Turn_was_rolled_over -> true | No_rollover -> false
 
 let next_cycle_starts_now ~after_failure ~rollover ~stimuli_acked ~pending_stimulus =
@@ -1711,27 +1720,18 @@ let run_keepalive_unified_turn
          their existing quarantine/defer/preserve disposition. *)
       let selections = Keeper_heartbeat_source_batch.selections !source_batch in
       let batch =
-        let complete_if should_ack selection =
-          if should_ack selection
-             && hitl_selection_has_recorded_continuation ~projections selection
+        let complete selection =
+          if hitl_selection_has_recorded_continuation ~projections selection
           then terminalize_completed_selection ~selection
           else None
         in
         match disposition with
-        | Batch_ack_completed ->
-          settle_turn_batch ~complete:(complete_if (fun _ -> true)) selections
+        | Batch_ack_completed -> settle_turn_batch ~complete selections
         | Batch_ack_attention_only ->
-          (match retain_checkpoint_continuations
-             ~base_path:ctx.config.base_path
-             ~keeper_name:meta_after_triage.name selections with
-           | Ok () -> ()
-           | Error detail -> record_event_queue_failure
-               ("checkpoint continuation retention failed: " ^ detail));
-          (* A failed rotation cannot authorize an ACK. *)
-          let may_ack (selection : Keeper_event_queue_state.pending_selection) =
-            checkpoint_source_may_ack selection.source.payload
-          in
-          settle_turn_batch ~complete:(complete_if may_ack) selections
+          settle_checkpoint_batch
+            ~base_path:ctx.config.base_path
+            ~keeper_name:meta_after_triage.name
+            ~record_failure:record_event_queue_failure ~complete selections
         | Batch_no_action ->
           settle_turn_batch ~complete:(fun _ -> None) selections
       in
@@ -2199,11 +2199,11 @@ let run_heartbeat_loop
            turn evaluator can distinguish a broadcast wakeup ([Woken]) from this
            keeper's configured cadence ([Timeout]).
 
-           A cycle that acked its stimulus batch and left more entries pending
-           does not sleep the cadence: the queue is the wake signal, and the
-           next cycle dispatches as [Woken]. A checkpointed, failed, or busy
-           cycle keeps the cadence so a turn that made no progress is not
-           re-run back to back.
+           A nonempty batch can settle at a checkpoint if every admitted
+           source has a receipt or a confirmed withdrawal. The queue can
+           then supply the next [Woken] input. Any retained source keeps
+           that path closed so the loop does not repeat unfinished work
+           back to back.
 
            A failed cycle follows [turn_outcome.after_failure]
            (RFC-provider-path-rest). When the driver deferred the input to a
@@ -2382,7 +2382,11 @@ module For_testing = struct
     record_replay_owned_turn_started_reactions
 
   let provider_wait_interrupt = provider_wait_interrupt
-  let retain_checkpoint_continuations = retain_checkpoint_continuations
+  let retain_checkpoint_continuations ~base_path ~keeper_name selections =
+    checkpoint_withdrawals ~base_path ~keeper_name selections |> Result.map ignore
+  ;;
+  let settle_checkpoint_batch = settle_checkpoint_batch
+  let pending_stimulus_remains = pending_stimulus_remains
   let checkpoint_source_may_ack = checkpoint_source_may_ack
   type deferred_lane_slot = Deferred_lane_slot.t
 

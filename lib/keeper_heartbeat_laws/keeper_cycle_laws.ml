@@ -381,3 +381,28 @@ module Receipt =
   | Released -> false
   | Delivered -> true
  end
+
+module Checkpoint =
+ struct
+  type source =
+  | Attention_delivered
+  | Preserve_and_rotate
+
+  type action =
+  | Attempt_ack
+  | Keep_pending
+  | Release_withdrawn
+
+  (** val may_ack : source -> bool **)
+
+  let may_ack = function
+  | Attention_delivered -> true
+  | Preserve_and_rotate -> false
+
+  (** val decide : source -> bool -> action **)
+
+  let decide src withdrawn =
+    if may_ack src
+    then Attempt_ack
+    else if withdrawn then Release_withdrawn else Keep_pending
+ end

@@ -541,6 +541,94 @@ let test_scheduled_continuation_withdrawal_and_reinsertion () =
       (Batch.selections admitted = current && withdrawn = []))
 ;;
 
+let test_checkpoint_releases_a_withdrawn_schedule () =
+  let module Loop = Keeper_heartbeat_loop in
+  let module Batch = Keeper_heartbeat_source_batch in
+  let module Queue = Keeper_registry_event_queue in
+  let require = function Ok x -> x | Error detail -> fail detail in
+  let run ?(immediate = true) schedule_first admission =
+    with_ctx "checkpoint-schedule-settlement" (fun ~base_path ~keeper_name ~meta ~ctx ->
+      let schedule = scheduled_wake_stimulus ~occurrence:1
+          ~arrived_at:(if schedule_first then 1. else 2.) in
+      let attention : Q.stimulus =
+        { post_id = "admitted-attention"; urgency = Immediate
+        ; arrived_at = (if schedule_first then 2. else 1.); payload = Bootstrap }
+      in
+      let rows = if schedule_first then [schedule; attention] else [attention; schedule] in
+      List.iter (enqueue_exn ~base_path keeper_name) rows;
+      let intake () = Keeper_heartbeat_stimulus_intake.heartbeat_event_intake
+        ~ctx ~meta_after_triage:meta ~pending_board_events:[] in
+      let admitted = (intake ()).source_batch in
+      let ids = List.map (fun (source : Q.stimulus) -> source.post_id) in
+      check (list string) "the dispatched batch has both inputs in order"
+        (ids rows) (ids (Batch.stimuli admitted));
+      let withdrawn () =
+        Queue.cancel_scheduled_wakes_result ~base_path keeper_name ~applied_at:3.
+          ~schedule_ids:["schedule-batch"] ~reason:"cancelled before checkpoint"
+        |> require |> check int "one withdrawal" 1
+      in
+      (match admission with
+       | `Retained -> ()
+       | `Withdrawn -> withdrawn ()
+       | `Reinserted -> withdrawn (); enqueue_exn ~base_path keeper_name schedule);
+      (* A later ready source is already queued without a second wake hint. *)
+      let follow =
+        if immediate then scheduled_wake_stimulus ~occurrence:2 ~arrived_at:4.
+        else board_distractor_stimulus ~post_id:"ambient-board" ~arrived_at:4.
+      in
+      enqueue_exn ~base_path keeper_name follow;
+      let failures = ref [] and visits = ref [] in
+      let record_failure message = failures := message :: !failures in
+      let complete (selection : Keeper_event_queue_state.pending_selection) =
+        visits := selection.source.post_id :: !visits;
+        let result = Queue.terminalize_pending_turn_completed_result
+            ~base_path keeper_name ~selection ~applied_at:5. in
+        let terminal = Loop.turn_terminal_settlement ~label:"checkpoint" result in
+        Option.iter record_failure terminal.queue_failure;
+        Some terminal
+      in
+      let settled = Loop.For_testing.settle_checkpoint_batch
+          ~base_path ~keeper_name ~record_failure ~complete (Batch.selections admitted) in
+      check (list string) "only attention can be acknowledged" [attention.post_id] !visits;
+      check bool "replacement is never mistaken for a withdrawal"
+        (admission = `Reinserted) (not (List.is_empty !failures));
+      let released = Loop.batch_settled settled in
+      check bool "only confirmed withdrawal releases the remaining batch"
+        (admission = `Withdrawn) released;
+      check bool "a checkpoint cannot certify the schedule" true
+        (Loop.due_schedule_service_of_batch ~cycle_status:Loop.Turn_cycle_turn_succeeded
+           settled = Loop.No_due_schedule_served);
+      let reads = ref 0 in
+      let starts = Loop.For_testing.next_cycle_starts_now
+          ~after_failure:None ~rollover:Loop.No_rollover ~stimuli_acked:released
+          ~pending_stimulus:(fun () ->
+            incr reads;
+            Loop.For_testing.pending_stimulus_remains ~ctx ~keeper_name) in
+      check bool "a settled batch still needs an immediate follow-up"
+        (immediate && admission = `Withdrawn) starts;
+      check int "inspect the next row exactly when released"
+        (if admission = `Withdrawn then 1 else 0) !reads;
+      Keeper_event_queue_persistence.For_testing.reset_snapshot_cache_for_testing ();
+      let pending = Queue.pending_selections_result ~base_path keeper_name |> require in
+      let remaining = List.map (fun (s : Keeper_event_queue_state.pending_selection) ->
+        s.source.post_id, s.checkpoint_retentions) pending in
+      let expected =
+        match admission with
+        | `Withdrawn -> [follow.post_id, 0]
+        | `Retained -> [follow.post_id, 0; schedule.post_id, 1]
+        | `Reinserted -> [schedule.post_id, 0; follow.post_id, 0]
+      in
+      check (list (pair string int)) "only the original pending entry can rotate"
+        expected remaining;
+      if starts then
+        check (list string) "only the successor runs next" [follow.post_id]
+          (ids (Batch.stimuli (intake ()).source_batch)))
+  in
+  List.iter (fun order ->
+    List.iter (run order) [`Withdrawn; `Retained; `Reinserted];
+    run ~immediate:false order `Withdrawn) [true; false]
+;;
+
 let test_checkpoint_after_schedule_supersession_preserves_live_sources () =
   with_ctx "schedule-superseded-checkpoint" (fun ~base_path ~keeper_name ~meta ~ctx ->
     let module Batch = Keeper_heartbeat_source_batch in
@@ -1977,6 +2065,8 @@ let () =
             test_scheduled_continuation_withdrawal_and_reinsertion
         ; test_case "checkpoint survives schedule supersession and preserves live sources" `Quick
             test_checkpoint_after_schedule_supersession_preserves_live_sources
+        ; test_case "withdrawal during a checkpoint releases the immediate follow-up" `Quick
+            test_checkpoint_releases_a_withdrawn_schedule
         ; test_case "checkpoint yields preserve requests until exact settlement" `Quick
             test_checkpoint_retention_preserves_unsettled_sources
         ; test_case "checkpoint retains the entire old conversation in FIFO order" `Quick

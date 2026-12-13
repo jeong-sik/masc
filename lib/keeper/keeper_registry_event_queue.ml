@@ -734,10 +734,15 @@ let reprioritize_pending_result
     ()
 ;;
 
-let retain_checkpoint_batch_result ~base_path name ~selections =
-  Keeper_event_queue_persistence.retain_checkpoint_batch_result
+let retain_checkpoint_batch_report ~base_path name ~selections =
+  Keeper_event_queue_persistence.retain_checkpoint_batch_report
     ~base_path ~keeper_name:name ~selections
     ~after_commit:(publish_pending ~base_path name) ()
+;;
+
+let retain_checkpoint_batch_result ~base_path name ~selections =
+  retain_checkpoint_batch_report ~base_path name ~selections
+  |> Result.map (fun report -> report.Keeper_event_queue_persistence.failures)
 ;;
 
 let peek_when_result ~base_path name ~now ~ready =

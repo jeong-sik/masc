@@ -1502,21 +1502,30 @@ let reprioritize_pending_result
     State.reprioritize_pending ~selection ~urgency state)
 ;;
 
-let retain_checkpoint_batch_result
+type checkpoint_retention =
+  { withdrawn : State.pending_selection list
+  ; failures : (State.pending_selection * string) list
+  }
+
+let retain_checkpoint_batch_report
       ?(after_commit = fun _ -> ())
       ~base_path ~keeper_name ~selections () =
   commit_transform ~strict_snapshot_durability:true
     ~base_path ~keeper_name ~after_commit (fun state ->
-      let state, retained, failures = List.fold_left
-        (fun (current, retained, failures) selection ->
+      let state, retained, withdrawn, failures = List.fold_left
+        (fun (current, retained, withdrawn, failures) selection ->
           match State.admitted_selection_standing ~selection current with
-          | Ok State.Admitted_selection_withdrawn -> current, retained, failures
-          | Error detail -> current, retained, (selection, detail)::failures
+          | Ok State.Admitted_selection_withdrawn ->
+            current, retained, selection :: withdrawn, failures
+          | Error detail ->
+            current, retained, withdrawn, (selection, detail) :: failures
           | Ok State.Admitted_selection_pending ->
             (match State.note_checkpoint_retention ~selection current with
-             | Ok (updated, (selection, _)) -> updated, selection::retained, failures
-             | Error detail -> current, retained, (selection, detail)::failures))
-        (state, [], []) selections in
+             | Ok (updated, (selection, _)) ->
+               updated, selection :: retained, withdrawn, failures
+             | Error detail ->
+               current, retained, withdrawn, (selection, detail) :: failures))
+        (state, [], [], []) selections in
       let failed_channels = List.filter_map (fun (selection, _) ->
         Keeper_event_queue.connector_attention_channel
           selection.State.source.Keeper_event_queue.payload) failures in
@@ -1531,7 +1540,13 @@ let retain_checkpoint_batch_result
           not (List.exists (Keeper_continuation_channel.same_conversation channel) failed_channels)) in
       match State.defer_pending_batch ~selections:rotatable state with
       | Error _ as error -> error
-      | Ok (state, _) -> Ok (state, List.rev failures))
+      | Ok (state, _) ->
+        Ok (state, { withdrawn = List.rev withdrawn; failures = List.rev failures }))
+;;
+
+let retain_checkpoint_batch_result ?after_commit ~base_path ~keeper_name ~selections () =
+  retain_checkpoint_batch_report ?after_commit ~base_path ~keeper_name ~selections ()
+  |> Result.map (fun report -> report.failures)
 ;;
 
 type enqueue_stimulus_result =

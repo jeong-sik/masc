@@ -176,12 +176,13 @@ type due_schedule_service =
 
 val due_schedule_service_of_cycle :
   cycle_status:keepalive_cycle_status ->
-  stimuli_acked:bool ->
+  receipts_confirmed:bool ->
   batch_has_due_schedule:bool ->
   due_schedule_service
 (** [Due_schedule_served] only when the turn ran to its end
-    ([Turn_cycle_turn_succeeded]), the cycle acked every queue entry it
-    admitted, and one of them was a due schedule. The channel does not
+    ([Turn_cycle_turn_succeeded]), every admitted entry has a confirmed
+    receipt and one was a due schedule. [receipts_confirmed] excludes
+    withdrawals even when the batch settled. The channel does not
     matter. Every other cycle status, and a batch the cycle did not finish,
     answers [No_due_schedule_served]: the periodic boundary is also how soon
     a turn that made no progress is tried again. *)
@@ -451,6 +452,18 @@ module For_testing : sig
     base_path:string -> keeper_name:string ->
     Keeper_event_queue_state.pending_selection list -> (unit, string) result
 
+  val settle_checkpoint_batch :
+    base_path:string ->
+    keeper_name:string ->
+    record_failure:(string -> unit) ->
+    complete:(Keeper_event_queue_state.pending_selection -> turn_terminal_settlement option) ->
+    Keeper_event_queue_state.pending_selection list -> batch_settlement
+  (** Use the same owner-locked withdrawal evidence as production. Only
+      attention sources may reach [complete]. *)
+
+  val pending_stimulus_remains : ctx:'a context -> keeper_name:string -> bool
+  (** Check for immediate work after a settled batch. *)
+
   val checkpoint_source_may_ack : Keeper_event_queue.stimulus_payload -> bool
   (** The same source policy used by post-checkpoint acknowledgement. *)
 
@@ -485,8 +498,8 @@ module For_testing : sig
   (** Whether the loop starts another cycle without sleeping. A serving
       deferred suffix is itself unfinished input and starts immediately, and
       so does the turn that takes up a rolled-over one. A path wait and the
-      plain cadence start one only when the cycle acked its batch and more
-      stimuli are pending. *)
+      plain cadence start one only when the batch settled and more
+      immediate work is pending. *)
   val next_cycle_starts_now :
     after_failure:after_failure option ->
     rollover:turn_rollover ->

@@ -159,3 +159,19 @@ module Receipt :
 
   val complete : batch -> bool
  end
+
+module Checkpoint :
+ sig
+  type source =
+  | Attention_delivered
+  | Preserve_and_rotate
+
+  type action =
+  | Attempt_ack
+  | Keep_pending
+  | Release_withdrawn
+
+  val may_ack : source -> bool
+
+  val decide : source -> bool -> action
+ end

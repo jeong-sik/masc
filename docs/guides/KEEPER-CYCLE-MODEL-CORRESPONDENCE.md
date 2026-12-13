@@ -53,13 +53,14 @@ adapter calls `pending_stimulus_remains` only on `Inspect_pending`. The
 later tick calculation can check for pending tick work independently. [Cadence tests](../../test/test_keeper_keepalive_helpers.ml)
 exercise these effects with the default 30-minute base and monotonic
 completion times. [The RFC](../rfc/RFC-keeper-reaction-and-queue.md) describes
-the wake policy in section 4.4.
+follow-up work in section 4.3 and idle intervals in section 4.4.
 
 ## What proves schedule service?
 
 Dispatch revalidates the admitted sources. A selection withdrawn before
-that check leaves the batch. Once dispatched, each selection has its own
-terminal. The loop visits every eligible source, even after an earlier
+that check leaves the settlement list. Its text can remain in a request
+prepared from the earlier observation. Each remaining selection has its
+own terminal. The loop visits every eligible source, even after an earlier
 failure. `Receipt.summarize` then makes two separate decisions.
 
 | Final admitted batch | May look for more queued work | Schedule service |
@@ -78,6 +79,27 @@ cover cancellation before and after dispatch, supersession, retirement and
 both orders of a mixed batch. Projection can retire an older turn receipt.
 The loop retains the outcome of each call as it completes this batch.
 A later replay can count a receipt only if the queue still confirms it.
+
+## Why can a checkpoint release the queue?
+
+Only delivered attention can receive a checkpoint ACK. The owner-locked
+retention transaction reports the original selections it found withdrawn
+as well as failures. The loop matches the queue entry and admission revision
+from that transaction. It never infers a withdrawal from a later empty read.
+A replacement, a failed commit or an unconfirmed entry keeps the batch
+incomplete. `Checkpoint.decide` classifies each eligible row before
+`Receipt.summarize` determines whether the batch has settled.
+
+For a dispatched schedule and a bootstrap signal, a concurrent cancellation
+can withdraw the schedule while the signal gets its own ACK. The next cycle
+then checks for immediate work. If only a `Coalesce` input remains, the
+check leaves it for a later turn. When the schedule stays pending, the loop
+waits and the entry rotates for another opportunity.
+[Checkpoint tests](../../test/test_keeper_connector_attention_batch.ml)
+exercise both input orders and same-ID reinsertion. The
+[Board integration test](../../test/test_keeper_board_turn_ack.ml) exercises
+a Board-only request, a completed mixed turn and cancellation while the
+loopback provider holds its request.
 
 ## Boundaries of the proof
 

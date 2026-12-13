@@ -210,6 +210,33 @@ class ShiftLogTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(report["exchanges"][0]["question_from_earlier_slot"])
         self.assertEqual(report["exchanges"][0]["answer"], "Answer")
 
+    async def test_decline_at_cut_and_expiry_after_it_are_recovered_once(self):
+        self.question(-6, state=AskState.DECLINED)
+        self.question(-3)
+        host = self.piece(5)
+        report = await self.report()
+        self.assertEqual(report["questions_started"], 0)
+        self.assertEqual(report["answers_started"], 0)
+        self.assertEqual([x["outcome"] for x in report["exchanges"]], ["declined", "expired"])
+        for row in report["exchanges"]:
+            self.assertEqual(row["next_host_line"]["id"], host)
+            self.assertFalse(row["decision_from_earlier_slot"])
+
+    async def test_first_return_in_later_slot_does_not_repeat_an_earlier_recovery(self):
+        self.question(-52)
+        self.piece(-30)
+        carry = self.question(-9, state=AskState.DECLINED)
+        self.assertFalse((await self.report())["exchanges"])
+        host = self.piece(2)
+        self.piece(15)
+        result = await self.report()
+        row, = result["exchanges"]
+        self.assertEqual(row["ask_id"], carry)
+        self.assertTrue(row["decision_from_earlier_slot"])
+        self.assertEqual(row["next_host_line"]["id"], host)
+        self.assertEqual(row["next_host_line"]["seconds_after_decision"], 5)
+        self.assertEqual(result["questions_started"], 0)
+
     async def test_future_decision_is_not_visible_at_the_cut(self):
         self.question(7196)
         row, = (await self.report())["exchanges"]

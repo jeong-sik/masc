@@ -417,6 +417,9 @@ and old continuous schedules can have incomplete coverage.
   programme can cross an hourly boundary. The next hour can show an earlier
   question alongside the new answer without counting that question again.
   A decision after the cut remains `open_at_cut` in the earlier report.
+  An expiry or decline can also carry a question into the next hour. When
+  only the presenter returns in that hour, `decision_from_earlier_slot` is true.
+  Count the recovery once, at the first matching presenter line.
   Keep production notes separate from the on-air exchange. Reports use durable station
   records and require no audio copies.
 

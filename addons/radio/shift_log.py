@@ -39,6 +39,20 @@ def _events(db, channel, start, end, key):
     )
 
 
+def _prior_host_start(db, channel, key, host, start):
+    """A return in this window can only resolve misses after the last earlier host line."""
+    last = db.execute(
+        """SELECT s.started_at, s.programme_key FROM segments s
+           WHERE s.channel=? AND s.kind='voice' AND s.started_at < ?
+             AND s.speaker=? AND s.is_panel=0 AND NULLIF(TRIM(s.audio_file), '') IS NOT NULL
+             AND s.status IN ('playing', 'finished', 'skipped')
+             AND (NOT EXISTS (SELECT 1 FROM newsroom_items n WHERE n.aired_segment_id=s.id)
+                  OR EXISTS (SELECT 1 FROM newsroom_host_reads r WHERE r.segment_id=s.id))
+           ORDER BY s.started_at DESC, s.rowid DESC LIMIT 1""", (channel, start, host),
+    ).fetchone()
+    return last["started_at"] if last and last["programme_key"] == key else None
+
+
 def _exchange(row, host_lines, start, end):
     """Show only spoken lines that finished and still have consent."""
     state = row["state"]
@@ -72,6 +86,7 @@ def _exchange(row, host_lines, start, end):
         "question": row["question"] if row["question_status"] == SegmentStatus.FINISHED else None,
         "outcome": outcome, "answer": answer, "replied_at": row["replied_at"],
         "decision_at": decided if outcome in (AskState.EXPIRED, AskState.DECLINED) else None,
+        "decision_from_earlier_slot": outcome in (AskState.EXPIRED, AskState.DECLINED) and decided < start,
         "next_host_line": next_line,
     }
 
@@ -117,7 +132,13 @@ def report(store, shift, *, offset, limit):
             if row["speaker"] and row["speaker"] != "station" and (not row["news_kind"] or row["host_read"]):
                 host_lines[row["speaker"]].append((at, row["id"]))
     gap(end)
-    turns = sorted(store.panel_turns(channel, start, end, airtime_key=key), key=lambda r: (r["asked_at"], r["id"]))
+    previous = None
+    if shift["host"] in host_lines:
+        previous = _prior_host_start(store.db, channel, key, shift["host"], start)
+    turns = sorted(
+        store.panel_turns(channel, start, end, airtime_key=key, previous_line=previous),
+        key=lambda r: (r["asked_at"], r["id"]),
+    )
     page = turns[offset:offset + limit]
     return {
         "slot": {key: shift[key] for key in ("id", "channel", "slot_start", "slot_end", "show_title", "host", "status")},

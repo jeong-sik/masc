@@ -214,6 +214,8 @@ CREATE INDEX IF NOT EXISTS idx_asks_thread ON panel_asks(thread_id, turn_index);
 CREATE INDEX IF NOT EXISTS idx_asks_reply ON panel_asks(reply_segment_id) WHERE reply_segment_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_asks_segment ON panel_asks(ask_segment_id);
 CREATE INDEX IF NOT EXISTS idx_asks_open_guest ON panel_asks(created_at, channel, guest) WHERE state = 'open';
+CREATE INDEX IF NOT EXISTS idx_asks_decision ON panel_asks(channel, updated_at)
+    WHERE state IN ('declined','expired');
 
 CREATE TABLE IF NOT EXISTS listener_requests (
     id TEXT PRIMARY KEY,
@@ -2339,21 +2341,30 @@ class RadioStore:
                 (now, cid, int(slot_start), ShiftStatus.COMMITTED.value, ShiftStatus.ON_AIR.value),
             )
 
-    def panel_turns(self, channel: str, start: int, end: int, *, airtime_key: str | None = None) -> sqlite3.Cursor:
+    def panel_turns(self, channel: str, start: int, end: int, *, airtime_key: str | None = None,
+                    previous_line: float | None = None) -> sqlite3.Cursor:
         """Use the same question, consent and airtime checks in handovers and closed reports."""
-        first = start
+        params = {"channel": slug(channel, "channel"), "start": start, "end": end, "key": airtime_key,
+                  "after": start if previous_line is None else previous_line, "first": start}
         if airtime_key:
-            # A continuous programme can start its answer after the hourly cut.
+            # Bound the question scan by the earliest relevant response or
+            # decision from a continuous programme straddling the cut.
             prior = self.db.execute(
-                """SELECT min(q.started_at) FROM segments r
-                   JOIN panel_asks a ON a.reply_segment_id=r.id
-                   JOIN segments q ON q.id=a.ask_segment_id
-                   WHERE r.channel=? AND r.started_at>=? AND r.started_at<?
-                     AND r.programme_key=? AND q.programme_key=r.programme_key""",
-                (channel, start, end, airtime_key),
+                """SELECT min(q.started_at) FROM segments q
+                   JOIN (
+                       SELECT a.ask_segment_id FROM segments r
+                         JOIN panel_asks a ON a.reply_segment_id=r.id
+                         WHERE r.channel=:channel AND r.started_at>=:start AND r.started_at<:end
+                           AND r.programme_key=:key
+                       UNION ALL
+                       SELECT ask_segment_id FROM panel_asks
+                         WHERE channel=:channel AND updated_at>=:after AND updated_at<:end
+                           AND state IN ('declined','expired')
+                   ) earlier ON q.id=earlier.ask_segment_id
+                   WHERE q.programme_key=:key AND q.started_at<:start""", params,
             ).fetchone()[0]
             if prior is not None:
-                first = min(start, prior)
+                params["first"] = prior
         return self.db.execute(
             """
             SELECT a.id, a.thread_id, a.turn_index, a.host, a.guest, a.state, a.updated_at AS decision_at,
@@ -2377,10 +2388,12 @@ class RadioStore:
             WHERE q.channel = :channel AND q.status IN ('playing', 'finished', 'skipped')
                 AND (:key IS NULL OR q.programme_key = :key)
                 AND q.started_at >= :first AND q.started_at < :end
-                AND (q.started_at >= :start OR (:key IS NOT NULL AND r.started_at >= :start))
+                AND (q.started_at >= :start OR (:key IS NOT NULL AND (
+                    r.started_at >= :start OR (a.state IN ('declined','expired') AND a.updated_at < :end
+                      AND (a.updated_at >= :start OR a.updated_at > :after)))))
             ORDER BY r.started_at DESC, a.turn_index DESC
             """,
-            {"channel": slug(channel, "channel"), "start": start, "end": end, "key": airtime_key, "first": first},
+            params,
         )
 
     def panel_recap(self, channel: str, start: int, end: int) -> dict | None:

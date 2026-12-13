@@ -31,9 +31,12 @@
   let activeStageYtId = null;
   let vaultVideoMuteOverride = false;
   let vaultLoadedHandler = null;
+  let vaultAttempt = 0;
+  let vaultPlaying = false;
   let directLoadedHandler = null;
   let directAudioConnected = false;
   let directAudioPlaying = false;
+  let directAudioActive = false;
   let seq = 0;
 
   let capabilities = { stage: false, apple_music: false, spotify_soloist: false, local_channel: null };
@@ -43,6 +46,7 @@
   let gainNode = null;
   let analyser = null;
   let voiceSource = null;
+  let voiceClock = null;
   let voiceData = null;
   let voiceAbort = null;
   let nextVoice = null;
@@ -75,6 +79,7 @@
   let ytInitPromise = null;
   let ytPlayer = null;
   let ytPlaying = false;
+  let ytVideoId = null;
   let ytBlockTimer = null;
   let ytRetrySegId = null;
   let ytRetryCount = 0;
@@ -84,6 +89,7 @@
   let spPlaying = false;
   let spotifyRequest = null;
   let spSoloistOwned = false;
+  let spSyncPending = false;
   let spCommands = Promise.resolve();
 
   let mkApiPromise = null;
@@ -293,6 +299,14 @@
     }
   }
 
+  // A browser may resume the media deck just before visibilitychange.
+  // Only move forward, once. Ordinary clock jitter must not restart playback.
+  function catchUpMedia(media, clock) {
+    const at = clock.position();
+    if (at >= clock.end || at >= media.duration) return false;
+    return at - media.currentTime <= 1 || seekLive(media, clock);
+  }
+
   function decodeAudioCompat(ctx, buf) {
     return new Promise((resolve, reject) => {
       try {
@@ -339,6 +353,7 @@
 
   function stopVoice() {
     clearPendingAfterVoice();
+    voiceClock = null;
     voiceSpeechEndsAt = null;
     voiceChannelId = null;
     if (voiceAbort) {
@@ -356,6 +371,7 @@
   }
 
   function stopDirectAudio() {
+    directAudioActive = false;
     directAudioPlaying = false;
     if (directAudio) {
       directAudio.onended = null;
@@ -373,6 +389,7 @@
   }
 
   function stopYouTube() {
+    ytVideoId = null;
     ytPlaying = false;
     if (ytBlockTimer) {
       window.clearTimeout(ytBlockTimer);
@@ -441,6 +458,7 @@
   function stopSpotify() {
     const shouldStopSoloist = spSoloistOwned && capabilities.spotify_soloist;
     spSoloistOwned = false;
+    spSyncPending = false;
     clearSpotifyFrame();
     if (spotifyStage) spotifyStage.hidden = true;
     if (shouldStopSoloist) stopSoloist(activeChannelId);
@@ -482,6 +500,8 @@
   }
 
   function stopVaultVideo() {
+    vaultAttempt += 1;
+    vaultPlaying = false;
     activeStageVideoId = null;
     vaultVideoMuteOverride = false;
     if (vaultVideo) {
@@ -499,6 +519,7 @@
   }
 
   function retireAudio(keepBuffer = false) {
+    resumeProvider = false;
     seq += 1;
     activeSegId = null;
     activeKind = null;
@@ -517,6 +538,8 @@
   }
 
   function stopAll(keepBuffer = false) {
+    // Stop can be followed by Tune In before the return poll finishes.
+    // Keep rejecting the old card until sync receives its replacement.
     retireAudio(keepBuffer);
     stopVaultVideo();
   }
@@ -579,6 +602,14 @@
     }
   }
 
+  function previousVideoEvent(ev) {
+    if (!ytVideoId) return false;
+    try {
+      const video = ev?.target?.getVideoData?.()?.video_id;
+      return Boolean(video && video !== ytVideoId);
+    } catch (_) { return false; }
+  }
+
   function ensureYouTubePlayer() {
     if (ytPlayer) return Promise.resolve(ytPlayer);
     if (ytInitPromise) return ytInitPromise;
@@ -630,6 +661,7 @@
             resolve(p);
           },
           onStateChange: (ev) => {
+            if ((settled && p !== ytPlayer) || previousVideoEvent(ev)) return;
             const isPlaying = ev.data === YT.PlayerState.PLAYING;
             if (isPlaying && (!tuned || activeSource !== "youtube")) {
               ytPlaying = false;
@@ -656,14 +688,7 @@
             }
           },
           onError: (ev) => {
-            if (settled && p !== ytPlayer) return;
-            // Some API events identify the previous video on the same player.
-            if (activeFallbackMeta && ev?.target?.getVideoData) {
-              try {
-                const id = ev.target.getVideoData()?.video_id;
-                if (id && id !== activeFallbackMeta.videoId) return;
-              } catch (_) {}
-            }
+            if ((settled && p !== ytPlayer) || previousVideoEvent(ev)) return;
             ytPlaying = false;
             if (ytBlockTimer) {
               window.clearTimeout(ytBlockTimer);
@@ -830,15 +855,20 @@
 
     if (desktop) {
       spSoloistOwned = true;
+      spSyncPending = true;
       mountSpotifyFallbackIframe(spotifyId);
       const result = await sendSoloist("/spotify/sync", { uri, key: syncKey || uri }, current);
-      if (current() && spSoloistOwned) spPlaying = result?.synced === true && result.uri === uri;
+      if (mySeq === seq && spSoloistOwned) {
+        spSyncPending = false;
+        spPlaying = current() && result?.synced === true && result.uri === uri;
+      }
       return;
     }
 
     const request = { current: () => spotifyRequest === request && current() };
     spotifyRequest = request;
     try {
+      spPlaying = false;
       const api = await loadSpotifyAPI();
       if (request !== spotifyRequest) return;
       if (!current()) {
@@ -951,9 +981,21 @@
     if (!embed && !(activeSource === "youtube" && activeFallbackMeta?.appleSong
         && activeFallbackMeta.segId === seg?.id && seg.track?.apple_song === activeFallbackMeta.appleSong
         && failedAppleSegId !== seg.id)) return;
+    if (awaitingFirstSnapshot) {
+      // A successful Connect changes the deck of an otherwise identical
+      // Apple card. The current poll still owns the handoff and its offset.
+      if (embed) resumeProvider = true;
+      return;
+    }
     const drift = (performance.now() - lastSyncAt) / 1000 + lastSyncExtraDrift;
     window.RadioPlayer.sync(lastSyncOnAir, drift, { force: embed });
     return true;
+  }
+
+  function restoringEmbed() {
+    const item = lastSyncOnAir?.playing || lastSyncOnAir?.stage;
+    return restoredItem !== null && restoredItem === item?.id
+      && playbackClock(item).position() > 1;
   }
 
   function mountAppleEmbedIframe(songId) {
@@ -964,7 +1006,9 @@
     iframe.height = "175";
     iframe.allow = "autoplay *; encrypted-media *; fullscreen *; clipboard-write";
     iframe.sandbox = "allow-forms allow-popups allow-same-origin allow-scripts allow-top-navigation-by-user-activation";
-    iframe.src = `https://embed.music.apple.com/us/song/${songId}?autoplay=1`;
+    const canStart = !restoringEmbed();
+    if (!canStart) embedStage.textContent = "현재 곡의 재생 위치는 Apple Music 연결 후 맞출 수 있습니다.";
+    iframe.src = "https://embed.music.apple.com/us/song/" + songId + (canStart ? "?autoplay=1" : "");
     embedStage.appendChild(iframe);
     embedStage.hidden = false;
   }
@@ -1004,7 +1048,19 @@
         if (mkQueueChange) {
           // A stopped, unresponsive SDK must not block the new song. Use its
           // embed until the pending queue mutation has actually settled.
-          if (mkQueueChange.abandoned) throw new Error("MusicKit queue still busy");
+          if (mkQueueChange.abandoned) {
+            if (!restoringEmbed()) {
+              throw new Error("MusicKit queue still busy");
+            }
+            // An unseekable card cannot resume this song. Once the previous
+            // queue mutation settles, retry the current selection just once.
+            mountAppleEmbedIframe(songId);
+            await mkQueueChange.settled;
+            if (mkOwner !== mySeq || !current() || awaitingFirstSnapshot || !lastSyncOnAir) return;
+            const drift = (performance.now() - lastSyncAt) / 1000 + lastSyncExtraDrift;
+            window.RadioPlayer.sync(lastSyncOnAir, drift, { force: true });
+            return;
+          }
           await providerReady(mkQueueChange.settled);
           if (superseded()) return;
         }
@@ -1175,12 +1231,34 @@
     }
   }
 
+  function providerStalled() {
+    // The selected URI, ownership of a desktop sync and confirmed playback
+    // are different states. Leave an unobservable manual iframe alone.
+    if (activeSource === "spotify") return Boolean(spotifyRequest || spSoloistOwned) && !spPlaying && !spSyncPending;
+    if (activeSource === "youtube") return !ytPlaying;
+    if (activeSource === "apple_music") {
+      return Boolean(mkInitPromise) || (mkOwner !== null && (!mkPlaying || mkInstance?.isPlaying === false));
+    }
+    if (activeSource === "soundcloud") return !scPlaying && Boolean(scWidget || embedStage?.hidden);
+    return false;
+  }
+
+  function providerNeedsStart() {
+    return activeSource === "spotify" || activeSource === "apple_music" || activeSource === "soundcloud";
+  }
+
   function updateOutput(wasSilent) {
     applyVolume();
+    if (outputSilent()) resumeProvider = false;
     if (wasSilent && activeFallbackMeta?.appleSong) {
-      resumeAuthorizedApple(seq);
-    } else if (wasSilent && !outputSilent() && tuned && lastSyncOnAir
-        && (activeSource === "spotify" || activeSource === "apple_music" || activeSource === "soundcloud")) {
+      if (!awaitingFirstSnapshot) resumeAuthorizedApple(seq);
+      return;
+    }
+    if (wasSilent && !outputSilent() && tuned && lastSyncOnAir && providerNeedsStart()) {
+      if (awaitingFirstSnapshot) {
+        resumeProvider = true;
+        return;
+      }
       const drift = ((performance.now() - lastSyncAt) / 1000) + lastSyncExtraDrift;
       window.RadioPlayer.sync(lastSyncOnAir, drift, { force: true });
     }
@@ -1295,6 +1373,17 @@
       setCachedVoiceBuffer(url, decoded);
     }
 
+    // A tab may have returned during download, decryption or decoding.
+    // Keep the decoded bytes but never start from an unconfirmed poll.
+    if (awaitingFirstSnapshot) {
+      activeSegId = null;
+      activeDeckKey = null;
+      return;
+    }
+    const current = lastSyncOnAir?.playing || lastSyncOnAir?.stage;
+    const restoring = restoredVoice !== null && restoredVoice === current?.id;
+    if (restoring) clock = playbackClock(current);
+
     if (ctx.state !== "running") {
       if (hearBtn) hearBtn.hidden = false;
       if (mySeq === seq) {
@@ -1325,7 +1414,7 @@
     // or an idle station replaces this audio immediately.
     const canDeferTrack = lastSyncOnAir?.up_next?.[0]?.kind === "track";
     const maxCatchup = isTransition ? 6.0 : 5.5;
-    if (onset !== null && liveOffset > onset && (liveOffset - onset) <= maxCatchup) {
+    if (!restoring && onset !== null && liveOffset > onset && (liveOffset - onset) <= maxCatchup) {
       const lag = liveOffset - onset;
       const remainingDur = Math.max(0, decoded.duration - onset);
       const airtime = clock.end - liveOffset;
@@ -1388,6 +1477,7 @@
     };
     src.start(at, startOffset);
     voiceSource = src;
+    voiceClock = hasCtxClock ? { at, wall: performance.now() } : null;
   }
 
   function playDirectAudio(url, clock, mySeq) {
@@ -1400,6 +1490,7 @@
     stopDirectAudio();
     const ctx = ensureAudioContext();
     applyVolume();
+    directAudioActive = true;
     directAudio.src = url;
     const startPlay = async () => {
       if (directLoadedHandler === startPlay) directLoadedHandler = null;
@@ -1418,7 +1509,9 @@
       try {
         await directAudio.play();
         if (mySeq === seq && tuned && !directAudio.paused && !directAudio.ended) {
-          directAudioPlaying = true;
+          // play() can be held for the entire time a tab was hidden.
+          if (!catchUpMedia(directAudio, clock)) stopDirectAudio();
+          else directAudioPlaying = true;
         }
       } catch (_) {
         if (mySeq !== seq) return;
@@ -1466,6 +1559,8 @@
       return;
     }
     applyVolume();
+    ytVideoId = videoId;
+    ytPlaying = false;
     p.loadVideoById({ videoId, startSeconds: Math.floor(offset) });
     if (!muted && typeof p.unMute === "function") {
       p.unMute();
@@ -1498,22 +1593,24 @@
       try { vaultVideo.removeEventListener("loadedmetadata", vaultLoadedHandler); } catch (_) {}
       vaultLoadedHandler = null;
     }
+    const attempt = ++vaultAttempt;
+    const current = () => tuned && attempt === vaultAttempt && activeStageVideoId === stageId;
+    vaultPlaying = false;
     activeStageVideoId = stageId;
     vaultVideo.hidden = false;
     vaultVideo.src = url;
     vaultVideo.volume = volume;
     vaultVideo.muted = muted || vaultVideoMuteOverride;
-    const startPlay = () => {
-      if (vaultLoadedHandler === startPlay) {
-        vaultLoadedHandler = null;
-      }
-      if (!tuned || activeStageVideoId !== stageId) return;
-      if (!seekLive(vaultVideo, clock)) return;
-      const pr = vaultVideo.play();
-      if (pr && typeof pr.catch === "function") {
-        pr.catch(() => {
-          if (tuned && activeStageVideoId === stageId && hearBtn) hearBtn.hidden = false;
-        });
+    const startPlay = async () => {
+      if (vaultLoadedHandler === startPlay) vaultLoadedHandler = null;
+      if (!current() || !seekLive(vaultVideo, clock)) return;
+      try {
+        await vaultVideo.play();
+        if (!current()) return;
+        if (!catchUpMedia(vaultVideo, clock)) stopVaultVideo();
+        else vaultPlaying = true;
+      } catch (_) {
+        if (current() && hearBtn) hearBtn.hidden = false;
       }
     };
     if (vaultVideo.readyState >= 1) {
@@ -1601,18 +1698,76 @@
     loadYouTubeAPI().catch(() => {});
   }
 
-  window.addEventListener("pagehide", () => {
+  // Keep only listener intent on this navigation entry. A restored document
+  // always takes its audio, channel clock and offsets from a fresh /on-air.
+  let returnFromCache = false;
+  let awaitingFirstSnapshot = false;
+  let snapshotBeforeReturn = null;
+  let restoredItem = null;
+  let restoredVoice = null;
+  let resumeProvider = false;
+  function rememberListening() {
+    try {
+      const state = { ...window.history.state };
+      state.radioListening = { tuned, volume, muted };
+      window.history.replaceState(state, "");
+    } catch (_) {
+      // Navigation state can be unavailable in a restricted embedding.
+    }
+  }
+
+  function restoreListening(fromCache) {
+    if (tuned) return;
+    let listen = fromCache;
+    if (!fromCache) {
+      try {
+        const nav = performance.getEntriesByType?.("navigation")?.[0]?.type;
+        if (!document.wasDiscarded && nav !== "reload" && nav !== "back_forward") return;
+        const saved = window.history.state?.radioListening;
+        if (!saved || !Number.isFinite(saved.volume) || saved.volume < 0 || saved.volume > 1
+            || typeof saved.muted !== "boolean" || typeof saved.tuned !== "boolean") return;
+        listen = saved.tuned;
+        volume = saved.volume;
+        muted = saved.muted;
+      } catch (_) { return; }
+    }
+    tuned = listen;
+    awaitingFirstSnapshot = tuned;
+    if (tuned) startMeterLoop();
+    const tune = document.getElementById("tune");
+    if (tune && tuned) {
+      tune.textContent = "Stop";
+      tune.classList.add("is-tuned");
+    }
+    const slider = document.getElementById("volume");
+    const percent = Math.round(100 * volume);
+    if (slider) slider.value = String(percent);
+    const label = document.getElementById("volume-pct");
+    if (label) label.textContent = percent + "%";
+    const mute = document.getElementById("mute");
+    if (mute) {
+      mute.classList.toggle("is-muted", muted);
+      mute.textContent = muted ? "MUTE" : "VOL";
+    }
+  }
+
+  window.addEventListener("pagehide", event => {
+    returnFromCache = Boolean(event?.persisted && tuned);
     tuned = false;
     stopAll();
   });
 
-  window.addEventListener("pageshow", () => {
+  window.addEventListener("pageshow", event => {
+    if (event?.persisted && returnFromCache) restoreListening(true);
+    returnFromCache = false;
     const tuneBtn = document.getElementById("tune");
     if (tuneBtn && !tuned) {
       tuneBtn.textContent = "Tune In";
       tuneBtn.classList.remove("is-tuned");
     }
   });
+
+  restoreListening(false);
 
   window.RadioPlayer = {
     isTuned() {
@@ -1651,8 +1806,47 @@
       resumeAuthorizedApple(target);
       return Boolean(inst.isAuthorized);
     },
+    rememberListening,
+    onVisible() {
+      if (!tuned) return;
+      if (!awaitingFirstSnapshot) snapshotBeforeReturn = lastSyncOnAir;
+      awaitingFirstSnapshot = true;
+      // An outro timer belongs to the poll that queued it. Only a fresh
+      // snapshot can authorize a handover after the tab returns.
+      clearPendingAfterVoice();
+      // A running context does not prove that an individual deck is playing.
+      // Retire stalled attempts separately. The app requests a new /on-air
+      // so a late completion cannot resume the previous position or song.
+      const stalled = (media, playing) =>
+        !playing || media.paused || media.ended || media.readyState < 2;
+      const suspended = audioCtx && audioCtx.state !== "running";
+      if (activeStageVideoId && vaultVideo && stalled(vaultVideo, vaultPlaying)) stopVaultVideo();
+      const retryDirect = directAudioActive && (stalled(directAudio, directAudioPlaying)
+        || (directAudioConnected && suspended));
+      // Invalidate an unfinished start as well as an already paused deck.
+      // Initialization promises may still be reused by the next live item.
+      // A pending desktop sync owns a separate player. Let it settle, then
+      // retry a confirmed failure only on the fresh station response.
+      const retryProvider = !spSoloistOwned && providerStalled();
+      // A tab may already have resumed Web Audio after a long freeze.
+      // Compare elapsed clocks, independent of the speech catch-up rate.
+      const missedAudio = voiceClock && audioCtx &&
+        (performance.now() - voiceClock.wall) / 1000 - (audioCtx.currentTime - voiceClock.at) > 1;
+      if ((voiceSource && (suspended || missedAudio)) || retryDirect || retryProvider) {
+        // The successor may already be buffered. Its channel, ID and live
+        // key are rechecked by updateVoiceBuffer on the next poll.
+        retireAudio(true);
+      }
+      if (!suspended) return;
+      if (audioCtx.state === "closed") {
+        audioCtx = null;
+        directAudioConnected = false;
+      }
+      ensureAudioContext();
+    },
     toggleTune() {
       tuned = !tuned;
+      rememberListening();
       if (tuned) {
         spApiUnavailable = false;
         failedAppleSegId = null;
@@ -1678,17 +1872,22 @@
     toggleMute() {
       const wasSilent = outputSilent();
       muted = !muted;
+      rememberListening();
       updateOutput(wasSilent);
       return muted;
     },
     unmuteNow() {
       muted = false;
+      rememberListening();
       const ctx = ensureAudioContext();
       applyVolume();
       if (hearBtn) hearBtn.hidden = true;
       const resumeSeq = seq;
+      const waiting = awaitingFirstSnapshot;
+      if (waiting && providerNeedsStart()) resumeProvider = true;
       const resync = () => {
-        if (!tuned || resumeSeq !== seq || flushPendingAfterVoice(resumeSeq)) return;
+        if (!tuned || outputSilent() || waiting || awaitingFirstSnapshot || resumeSeq !== seq) return;
+        if (flushPendingAfterVoice(resumeSeq)) return;
         if (!lastSyncOnAir || lastSyncOnAir.state !== "live") return;
         if (!lastSyncOnAir.playing && !lastSyncOnAir.stage) return;
         const drift = ((performance.now() - lastSyncAt) / 1000) + lastSyncExtraDrift;
@@ -1709,13 +1908,6 @@
         }
         ytRetrySegId = null;
         ytRetryCount = 0;
-        if (activeSource === "youtube" && activeSegId && ytPlayer && typeof ytPlayer.playVideo === "function") {
-          try {
-            if (typeof ytPlayer.unMute === "function") ytPlayer.unMute();
-            ytPlayer.playVideo();
-            return;
-          } catch (_) {}
-        }
         activeSegId = null;
         activeKind = null;
         activeSource = null;
@@ -1731,6 +1923,7 @@
       return muted;
     },
     sync(onAir, extraDriftSec, opts) {
+      if (awaitingFirstSnapshot && onAir && snapshotBeforeReturn === onAir) return;
       const receivedAt = performance.now();
       const extraDrift = Math.max(0, Number(extraDriftSec) || 0);
       const remSpeech = remainingVoiceTailSec(onAir);
@@ -1748,6 +1941,9 @@
         return;
       }
       clearPendingAfterVoice();
+      // A poll received while stopped is cached below. Tune In can use
+      // that same object once the pre-return snapshot has been excluded.
+      const fresh = awaitingFirstSnapshot || onAir !== lastSyncOnAir;
       lastSyncOnAir = onAir || null;
       lastSyncAt = receivedAt;
       lastSyncExtraDrift = extraDrift;
@@ -1762,7 +1958,34 @@
       const seg = onAir.playing || null;
       const buffered = updateVoiceBuffer(onAir, seg);
       const stage = onAir.stage || null;
-      const force = Boolean(opts && opts.force);
+      const restoring = fresh && awaitingFirstSnapshot;
+      // A pause event may race the visibility change. Recheck on the first
+      // response as well, without interrupting a deck that stayed healthy.
+      const restartProvider = restoring && !outputSilent()
+        && ((resumeProvider && providerNeedsStart()) || providerStalled());
+      if (restoring) {
+        // A new line after the preceding live deck is a handoff, even if
+        // its first snapshot is also the first poll after regaining focus.
+        const previous = snapshotBeforeReturn?.playing;
+        const handoff = previous && previous.id === activeSegId && seg && seg.id !== previous.id;
+        restoredVoice = handoff ? null : (seg || stage)?.id ?? null;
+        resumeProvider = false;
+        if (directAudioPlaying && seg?.id === activeSegId
+            && !catchUpMedia(directAudio, playbackClock(seg))) stopDirectAudio();
+        if (vaultPlaying && stage?.id === activeStageVideoId
+            && !catchUpMedia(vaultVideo, playbackClock(stage))) stopVaultVideo();
+      }
+      if (fresh && (awaitingFirstSnapshot || document.visibilityState === "hidden")) {
+        // A plain embedded card has no live seek. Do not automatically start
+        // it from zero partway through a restored programme.
+        const item = seg || stage;
+        // Autoplay can wait for Hear. Keep the join point through the
+        // subsequent audio unlock, including a retry of this same poll.
+        restoredItem = item?.id ?? null;
+        awaitingFirstSnapshot = false;
+        snapshotBeforeReturn = null;
+      }
+      const force = restartProvider || Boolean(opts && opts.force);
       const segHasVoice = Boolean(
         seg && (seg.kind === "voice" || seg.kind === "spot") && seg.audio_url
         && (VOICE_PATH_RE.test(seg.audio_url) || MEDIA_PATH_RE.test(seg.audio_url))

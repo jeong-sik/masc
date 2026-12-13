@@ -2088,6 +2088,7 @@ async function run() {
 
   more.click();
   const previousChannel = requests.shift();
+  Object.defineProperty(ctx.history, "state", { get() { throw Error("Storage unavailable"); } });
   els.get("channels").children[1].click();
   assert.strictEqual(log.children.length, 0);
   assert.ok(more.hidden);

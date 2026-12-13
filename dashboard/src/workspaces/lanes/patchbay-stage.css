@@ -183,7 +183,7 @@
   --stage-wire-color: var(--pb-orange);
 }
 
-.pb-stage-wire[data-dimmed="true"] {
+.pb-stage-wire[data-dimmed="true"]:not(:focus-visible) {
   opacity: 0.16;
 }
 
@@ -266,25 +266,13 @@
   stroke-width: 4px;
 }
 
-.pb-stage-wire-flow {
-  fill: none;
-  stroke: var(--pb-flow-ink);
-  stroke-width: 1.85px;
-  stroke-linecap: round;
-  stroke-dasharray: 10 22;
-  pointer-events: none;
-  animation: pb-stage-signal-stream 2.1s linear infinite;
+.pb-stage-wire:focus-visible .pb-stage-wire-glow {
+  opacity: 0.62;
+  stroke-width: 12px;
 }
 
-.pb-stage-wire-flow--pulsing {
-  stroke-width: 2.1px;
-  stroke-dasharray: 12 13;
-  animation-duration: 0.72s;
-}
-
-@keyframes pb-stage-signal-stream {
-  from { stroke-dashoffset: 32; }
-  to { stroke-dashoffset: 0; }
+.pb-stage-wire[data-activity="preview"] .pb-stage-wire-sheen {
+  stroke-dasharray: 6 4;
 }
 
 .pb-stage-plug-ring {
@@ -323,6 +311,9 @@
 }
 
 .pb-stage-link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
   border: 1px solid var(--pb-hairline-strong);
   border-radius: 4px;
   background: transparent;
@@ -678,10 +669,10 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .pb-stage-wire-flow,
-  .pb-stage-bead-group,
-  .pb-stage-pulse-packet {
-    display: none;
+  .pb-stage-wire,
+  .pb-stage-wire-line,
+  .pb-stage-wire-glow {
+    transition: none;
     animation: none;
   }
 }

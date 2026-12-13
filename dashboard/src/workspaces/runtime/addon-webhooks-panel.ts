@@ -24,6 +24,8 @@ import {
   generateWebhookKey,
   isLocalhostUrl,
   pokeInboundWebhook,
+  pokeReceiptLabel,
+  type PokeWebhookReceipt,
   protocolShortLabel,
   protocolSignatureGuide,
   provisionInstallationWebhookKey,
@@ -55,7 +57,6 @@ export interface AddonWebhooksPanelProps {
   readonly onEditDeclaration: (change: DeclarationEditChange, expectedSourceRevision?: string | null) => Promise<boolean>
   readonly onRefreshInventory: () => void
   readonly onCredentialProvisioned: () => void
-  readonly onPokeSucceeded?: (patchbayJack: string, allJack: string | null) => void
 }
 
 async function copyText(label: string, text: string): Promise<void> {
@@ -186,7 +187,7 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
   const [pokePayloadText, setPokePayloadText] = useState('{"trigger_kind":"call_poke","message":"Patchbay 즉시 깨우기"}')
   const [pokeBusy, setPokeBusy] = useState(false)
   const [pokeError, setPokeError] = useState<string | null>(null)
-  const [pokeLastEventId, setPokeLastEventId] = useState<string | null>(null)
+  const [pokeReceipt, setPokeReceipt] = useState<PokeWebhookReceipt | null>(null)
   const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null)
 
   const mountedRef = useRef(true)
@@ -236,7 +237,7 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
     if (!canPokeTarget) {
       setPokeOpenId(null)
       setPokeError(null)
-      setPokeLastEventId(null)
+      setPokeReceipt(null)
     }
   }, [pokeOpenId, inventory])
 
@@ -258,6 +259,7 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
   const handlePokeBinding = async (binding: WebhookBindingInventory, event: SyntheticEvent) => {
     event.preventDefault()
     if (pokeBusy || keyBusy || formBusy || inventory === null || !inventory.enabled || !inventory.operatorAuthority) return
+    setPokeReceipt(null)
     let parsedPayload: unknown
     const trimmed = pokePayloadText.trim()
     if (trimmed !== '') {
@@ -284,12 +286,8 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
         setPokeError(res.error.message)
         return
       }
-      setPokeLastEventId(res.value.eventId)
-      pushShellToast(`⚡ "${binding.id}" (out.${binding.port}) 에 즉시 신호를 쐈습니다.`, 'success')
-      props.onPokeSucceeded?.(
-        binding.patchbayJack,
-        `addon:${inventory.runId}/${inventory.installationId}.out.all`,
-      )
+      setPokeReceipt(res.value)
+      pushShellToast(`${binding.id} (out.${binding.port}) · ${pokeReceiptLabel(res.value)} · ${res.value.eventId}`, 'success')
       props.onCredentialProvisioned()
     } finally {
       if (mountedRef.current && pokeGenRef.current === gen) setPokeBusy(false)
@@ -376,7 +374,7 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
         if (pokeOpenId === webhookId) {
           setPokeOpenId(null)
           setPokeError(null)
-          setPokeLastEventId(null)
+          setPokeReceipt(null)
         }
         props.onRefreshInventory()
       }
@@ -644,7 +642,7 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
                       disabled=${pokeBusy || keyBusy || formBusy}
                       onClick=${() => {
                         setPokeError(null)
-                        setPokeLastEventId(null)
+                        setPokeReceipt(null)
                         setPokeOpenId((cur) => cur === binding.id ? null : binding.id)
                       }}
                     >${pokeOpenId === binding.id ? '찌르기 닫기' : '⚡ 지금 찌르기'}</button>
@@ -715,9 +713,9 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
                         disabled=${pokeBusy}
                       >${pokeBusy ? '전송 중...' : '신호 쏘기'}</button>
                     </div>
-                    ${pokeLastEventId !== null && html`
+                    ${pokeReceipt !== null && html`
                       <div className="rack-wh-key-note" data-testid=${`webhook-poke-receipt-${binding.id}`}>
-                        전달됨 · <code className="mono">${pokeLastEventId}</code> · <a href="#/keepers?view=connectors">커넥터 타임라인에서 원문 보기 →</a>
+                        ${pokeReceiptLabel(pokeReceipt)} · <code className="mono">${pokeReceipt.eventId}</code> · <a href="#/keepers?view=connectors">커넥터 타임라인에서 원문 보기 →</a>
                       </div>
                     `}
                     ${pokeError !== null && html`<div className="ap-error" role="alert">${pokeError}</div>`}

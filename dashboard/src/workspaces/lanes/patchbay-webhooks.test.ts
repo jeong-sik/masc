@@ -14,7 +14,7 @@ import type { PatchbaySnapshot } from './patchbay-model'
 import type { PatchbayTransport } from './patchbay-relay'
 import { shippedPresetTemplates } from './patchbay-server-presets.test-fixture'
 import { PatchbayRack } from './patchbay-rack'
-import { traceCablePulseMulti, traceSignalFlowMulti } from './patchbay-signal-flow'
+import { PULSE_HOP_DURATION_MS } from './patchbay-signal-flow'
 import { PatchbayWebhooksDrawer } from './patchbay-webhooks-drawer'
 import {
   filterWizardTriggers,
@@ -734,7 +734,7 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     })
     expect(view.getByTestId('pb-wiz-poke-evidence').textContent).toContain('"trigger": "sig-udp"')
     expect(view.getByTestId('pb-wiz-poke-evidence').textContent).toContain('out.udp')
-    expect(view.container.querySelector('.pb-wiz-wire-svg')?.getAttribute('data-pulsing')).toBe('false')
+    expect(view.container.querySelector('.pb-wiz-wire-svg [data-activity]')).toBeNull()
     await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-test-poke')) })
     expect(pokeBodies).toHaveLength(2)
     expect(view.queryByTestId('pb-wiz-poke-receipt')).toBeNull()
@@ -2386,50 +2386,42 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     }
   })
 
-  it('traces multi-origin and multi-cable signal waves for direct + wildcard addon jacks', () => {
-    const cables = [
-      {
-        id: 'c-port',
-        fromJack: 'addon:ops/signal-hub.out.udp',
-        toJack: 'keeper:maker.in.inbox',
-        wake: 'NOW' as const,
-        whenFilter: '',
-        excludeActor: false,
-        gate: null,
-        lastDigest: null,
-        lastFiredAt: null,
-      },
-      {
-        id: 'c-all',
-        fromJack: 'addon:ops/signal-hub.out.all',
-        toJack: 'keeper:reviewer.in.inbox',
-        wake: 'NOW' as const,
-        whenFilter: '',
-        excludeActor: false,
-        gate: null,
-        lastDigest: null,
-        lastFiredAt: null,
-      },
-    ]
-    const wave = traceSignalFlowMulti(
-      ['addon:ops/signal-hub.out.udp', 'addon:ops/signal-hub.out.all'],
-      cables,
-      [],
-      { waveId: 3 },
-    )
-    expect(wave.hops.map((h) => h.cableId).sort()).toEqual(['c-all', 'c-port'])
-    expect(wave.reachedModules).toContain('keeper:maker')
-    expect(wave.reachedModules).toContain('keeper:reviewer')
-
-    const multi = traceCablePulseMulti(['c-port', 'c-all'], cables, [], { waveId: 4 })
-    expect(multi.hops.map((h) => h.cableId).sort()).toEqual(['c-all', 'c-port'])
-    expect(traceCablePulseMulti([], cables, []).hops).toEqual([])
+  it('sends the declared signal type when a canvas binding uses a custom port', async () => {
+    const pokeCalls: { payload: { trigger_kind: string } }[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === '/api/v1/lane-addons/webhook-poke' && init?.method === 'POST') {
+        pokeCalls.push(JSON.parse(String(init.body)))
+        return jsonResponse({ event_id: 'evt-custom', delivery_id: 'del-custom', state: 'already_retained' }, 202)
+      }
+      return jsonResponse({}, 404)
+    }) as typeof fetch
+    const decl: WebhookDeclarationInventory = {
+      ...multiPortWebhookDecl, packageId: 'signal-triggers',
+      bindings: [{
+        ...multiPortWebhookDecl.bindings[0]!, id: 'git-watch', port: 'studio_updates',
+        patchbayJack: 'addon:ops/webhook.out.studio_updates',
+      }],
+    }
+    const view = render(html`
+      <${PatchbayRack}
+        isAdmin=${true}
+        canWrite=${true}
+        transport=${makeStubTransport()}
+        initialSnapshot=${snapshotWithWebhook}
+        initialWebhookDeclarations=${[decl]}
+      />
+    `)
+    await act(async () => { fireEvent.click(view.getByTestId('pb-canvas-poke-webhook-git-watch')) })
+    expect(pokeCalls.map((request) => request.payload.trigger_kind)).toEqual(['git_watch'])
+    expect(view.container.querySelector('.pb-pulse-packet')).toBeNull()
   })
 
-  it('pulses wired cables in Stage view on live Poke and auto-pulses when server lastFiredAt advances', async () => {
+  it('separates a Stage Poke receipt from successive server dispatches and opens the wizard', async () => {
+    let stateError: string | null = null
     let lastFiredAt: number | null = 1_760_000_100
     const makeLiveSnapshot = (): PatchbaySnapshot => ({
       ...snapshotWithWebhook,
+      stateError,
       patches: [{
         ...snapshotWithWebhook.patches[0]!,
         cables: [{
@@ -2511,28 +2503,10 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
       expect(view.getByTestId('pb-stage-wire-c-wh-1').getAttribute('data-pulsing')).toBe('false')
       expect(view.getByTestId('pb-stage-trigger-wizard')).not.toBeNull()
 
-      // Clicking 1-click Poke on the Stage webhook card fires a live pulse along the Stage wire
-      // and lights up the target Keeper card.
-      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
-      try {
+      const wire = () => view.getByTestId('pb-stage-wire-c-wh-1')
+      const card = () => view.getByTestId('pb-stage-card-keeper:maker')
+      const refresh = async (token: number) => {
         await act(async () => {
-          fireEvent.click(view.getByTestId('pb-stage-poke-webhook-gh-pr'))
-          await Promise.resolve()
-          await Promise.resolve()
-        })
-        expect(view.getByTestId('pb-stage-wire-c-wh-1').getAttribute('data-pulsing')).toBe('true')
-        expect(view.getByTestId('pb-stage-pulse-c-wh-1')).not.toBeNull()
-        expect(view.getByTestId('pb-stage-card-keeper:maker').getAttribute('data-pulsed')).toBe('true')
-
-        // Advance past the wave timeout & 2s dedup window, then advance `lastFiredAt` on server refresh ->
-        // real external traffic auto-pulses the Stage wire cleanly.
-        await act(async () => {
-          vi.advanceTimersByTime(3000)
-        })
-        expect(view.getByTestId('pb-stage-wire-c-wh-1').getAttribute('data-pulsing')).toBe('false')
-
-        const receiveTraffic = async (time: number, refreshToken: number) => {
-          lastFiredAt = time
           view.rerender(html`
             <${PatchbayRack}
               isAdmin=${true}
@@ -2540,26 +2514,49 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
               transport=${transport}
               initialSnapshot=${makeLiveSnapshot()}
               initialWebhookDeclarations=${[multiPortWebhookDecl]}
-              refreshToken=${refreshToken}
+              refreshToken=${token}
             />
           `)
-          await act(async () => {
-            vi.advanceTimersByTime(50)
-            await Promise.resolve()
-            await Promise.resolve()
-          })
-        }
-        await receiveTraffic(1_760_000_250, 2)
-        expect(view.getByTestId('pb-stage-wire-c-wh-1').getAttribute('data-pulsing')).toBe('true')
-        expect(view.getByTestId('pb-stage-card-keeper:maker').getAttribute('data-pulsed')).toBe('true')
+        })
+      }
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      try {
+        await act(async () => {
+          fireEvent.click(view.getByTestId('pb-stage-poke-webhook-gh-pr'))
+        })
+        expect(transport.loadSnapshot).toHaveBeenCalled()
+        expect(wire().dataset.pulsing).toBe('false')
+        expect(card().dataset.pulsed).toBe('false')
 
-        // Repeated snapshots keep the original pulse. A distinct server event
-        // immediately after the first must start a new animation.
-        const packet = view.getByTestId('pb-stage-pulse-c-wh-1')
-        await receiveTraffic(1_760_000_250, 3)
-        expect(view.getByTestId('pb-stage-pulse-c-wh-1')).toBe(packet)
-        await receiveTraffic(1_760_000_251, 4)
-        expect(view.getByTestId('pb-stage-pulse-c-wh-1')).not.toBe(packet)
+        lastFiredAt = 1_760_000_250
+        await refresh(2)
+        const first = view.getByTestId('pb-stage-observed-c-wh-1')
+        expect(wire().dataset.activity).toBe('observed')
+        expect(card().dataset.pulsed).toBe('true')
+        await refresh(3)
+        expect(view.getByTestId('pb-stage-observed-c-wh-1')).toBe(first)
+        lastFiredAt = 1_760_000_251
+        await refresh(4)
+        expect(view.getByTestId('pb-stage-observed-c-wh-1')).not.toBe(first)
+        await act(async () => { vi.advanceTimersByTime(PULSE_HOP_DURATION_MS) })
+        expect(wire().dataset.pulsing).toBe('false')
+        expect(card().dataset.pulsed).toBe('false')
+
+        stateError = 'unavailable'
+        lastFiredAt = null
+        await refresh(5)
+        stateError = null
+        lastFiredAt = 1_760_000_251
+        await refresh(6)
+        expect(wire().dataset.pulsing).toBe('false')
+        lastFiredAt = 1_760_000_252
+        await refresh(7)
+        expect(wire().dataset.pulsing).toBe('true')
+        await act(async () => { bumpSessionEpoch() })
+        expect(wire().dataset.pulsing).toBe('false')
+        lastFiredAt = 1_760_000_300
+        await refresh(8)
+        expect(wire().dataset.pulsing).toBe('false')
       } finally {
         vi.useRealTimers()
       }

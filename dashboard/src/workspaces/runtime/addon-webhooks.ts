@@ -363,6 +363,14 @@ export interface PokeWebhookReceipt {
   readonly state: 'retained' | 'already_retained'
 }
 
+/** The ingress receipt precedes routing and any Keeper turn. */
+export function pokeReceiptLabel(receipt: PokeWebhookReceipt): string {
+  switch (receipt.state) {
+    case 'retained': return '신호 접수'
+    case 'already_retained': return '이미 접수된 신호'
+  }
+}
+
 export type SignalTriggerKind =
   | 'udp'
   | 'osc'
@@ -1206,11 +1214,12 @@ export function decodePokeReceipt(raw: unknown, context = `POST ${WEBHOOK_POKE_P
   if (state !== 'retained' && state !== 'already_retained') {
     throw new Error(`${context}: 예상치 못한 응답 상태 "${state}" 입니다.`)
   }
-  return {
-    eventId: expectRequiredStringField(rec, 'event_id', context),
-    deliveryId: expectRequiredStringField(rec, 'delivery_id', context),
-    state,
+  const eventId = expectRequiredStringField(rec, 'event_id', context)
+  const deliveryId = expectRequiredStringField(rec, 'delivery_id', context)
+  if (!eventId.trim() || !deliveryId.trim()) {
+    throw new Error(`${context}: event_id와 delivery_id는 비어 있을 수 없습니다.`)
   }
+  return { eventId, deliveryId, state }
 }
 
 export function pokeInboundWebhook(

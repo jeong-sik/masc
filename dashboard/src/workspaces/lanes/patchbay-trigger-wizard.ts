@@ -74,6 +74,7 @@ import {
   isLocalhostUrl,
   isSafeWebhookComponent,
   pokeInboundWebhook,
+  pokeReceiptLabel,
   provisionInstallationWebhookKey,
   provisionKeeperWebhookKey,
   SIGNAL_TRIGGER_CATEGORIES,
@@ -496,7 +497,6 @@ export interface PatchbayTriggerWizardProps {
   readonly onRefreshAll: () => void
   readonly onWireCable?: (fromJack: string, toJack: string) => Promise<WizardWireOutcome>
   readonly onSignalConfigured?: (installation: string, binding: string, port: string, value: string) => void
-  readonly onPokeSucceeded?: (patchbayJack: string, allJack: string | null) => void
   readonly onOpenAdvancedTab?: (tab: 'webhooks' | 'signals' | 'logs') => void
 }
 
@@ -641,8 +641,6 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
   onSelectInstallationRef.current = props.onSelectInstallation
   const onRefreshAllRef = useRef(props.onRefreshAll)
   onRefreshAllRef.current = props.onRefreshAll
-  const onPokeSucceededRef = useRef(props.onPokeSucceeded)
-  onPokeSucceededRef.current = props.onPokeSucceeded
 
   const dynamicDecls = useMemo(() => {
     const rank = (d: WebhookDeclarationInventory) =>
@@ -1391,11 +1389,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
         return
       }
       setPokeReceipt(res.value)
-      pushShellToast(`⚡ ${completion.bindingId} 테스트 신호를 Patchbay로 보냈습니다!`, 'success')
-      onPokeSucceededRef.current?.(
-        completion.patchbayJack,
-        `addon:${completion.runId}/${completion.installationId}.out.all`,
-      )
+      pushShellToast(`${completion.bindingId} · ${pokeReceiptLabel(res.value)} · ${res.value.eventId}`, 'success')
       onRefreshAllRef.current()
     } finally {
       if (pokeGenRef.current === gen) {
@@ -1460,7 +1454,6 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
     readonly fromJack: string
     readonly toJack: string
     readonly patchLabel: string | null
-    readonly pulsing?: boolean
     readonly testId?: string
   }) => {
     const wireColor = params.dir === 'outbound' ? 'var(--pb-orange)' : 'var(--pb-green)'
@@ -1480,7 +1473,6 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
             className="pb-wiz-wire-svg"
             viewBox="0 0 140 36"
             aria-hidden="true"
-            data-pulsing=${params.pulsing ? 'true' : 'false'}
             style=${{ ['--wiz-wire-color' as string]: wireColor }}
           >
             <path className="pb-wiz-wire-shadow" d=${curveD} />
@@ -2113,9 +2105,6 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
   const wire = completion.wireOutcome
   const from = 'fromJack' in wire ? splitJackMarker(wire.fromJack, '.out.') : null
   const to = 'toJack' in wire ? splitJackMarker(wire.toJack, '.in.') : null
-  const canRoute = (wire.state === 'saved' && wire.patchEnabled)
-    || (wire.state === 'already_wired' && wire.patchEnabled && !wire.unsavedDraft && !wire.hooksBlocked)
-
   const wireSummary = (() => {
     const w = completion.wireOutcome
     switch (w.state) {
@@ -2216,13 +2205,12 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
         fromJack: wire.fromJack,
         toJack: wire.toJack,
         patchLabel: wire.patchName,
-        pulsing: canRoute && pokeBusy,
       })}
 
       ${pokeReceipt !== null && html`
         <div className="pb-wiz-status-banner" data-tone="ok" role="status" data-testid="pb-wiz-poke-receipt">
           <span>
-            ⚡ 신호를 접수했습니다. Keeper 실행 여부는 별도로 확인하세요. (event <code className="mono">${pokeReceipt.eventId}</code> · delivery <code className="mono">${pokeReceipt.deliveryId}</code>)
+            ${pokeReceiptLabel(pokeReceipt)} · Keeper 실행 여부는 별도로 확인하세요. (event <code className="mono">${pokeReceipt.eventId}</code> · delivery <code className="mono">${pokeReceipt.deliveryId}</code>)
           </span>
           <div className="pb-wiz-key-btns">
             <button

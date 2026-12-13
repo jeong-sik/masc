@@ -14,6 +14,8 @@ All watchers emit structured dicts to an injected `emit(payload)` callback
 from __future__ import annotations
 
 import codecs
+from collections.abc import Iterator
+from contextlib import closing
 from dataclasses import dataclass
 import hashlib
 import http.client
@@ -34,10 +36,10 @@ import threading
 import time
 from typing import Any, Callable, TextIO
 from urllib.error import HTTPError, URLError
-from urllib.parse import SplitResult, urlsplit
+from urllib.parse import SplitResult, urljoin, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-MAX_STDIN_LINE_BYTES = 65_536
+MAX_STDIN_LINE_CHARS = 65_536
 MAX_PATTERN_LEN = 512
 MAX_HTTP_REDIRECTS = 3
 MAX_TAG_LIST_IN_PAYLOAD = 50
@@ -186,45 +188,64 @@ def compile_line_matcher(pattern: str | None) -> Callable[[str], bool]:
     return lambda line: compiled.search(line) is not None
 
 
-def _read_bounded_line(
-    stream: TextIO,
-    max_chars: int = MAX_STDIN_LINE_BYTES,
-    stop: threading.Event | None = None,
-) -> tuple[str, bool, bool]:
-    """Read one line up to `max_chars` without unbounded memory growth.
+def _stdin_chunks(stream: TextIO, stop: threading.Event) -> Iterator[str]:
+    """Decode fresh CLI stdin the same way for files and pipes.
 
-    Returns `(line_without_eol, truncated, eof)`.
+    Only descriptors that can block waiting for another writer need polling.
+    StringIO and other text-only streams supply their own decoded characters.
     """
-    chunk = stream.readline(max_chars + 1)
-    if chunk == "":
-        return "", False, True
-    if chunk.endswith("\n"):
-        return chunk.rstrip("\r\n"), False, False
-    if len(chunk) <= max_chars:
-        return chunk.rstrip("\r\n"), False, False
-    # Drain remainder of the oversized line until newline, EOF, or stop signal.
-    truncated_text = chunk[:max_chars]
-    while stop is None or not stop.is_set():
-        extra = stream.readline(max_chars)
-        if extra == "" or extra.endswith("\n"):
-            break
-    return truncated_text.rstrip("\r\n"), True, False
-
-
-def _selectable_fd_for_stream(stream: TextIO) -> int | None:
     try:
         fd = stream.fileno()
-    except (AttributeError, io.UnsupportedOperation, ValueError, OSError):
-        return None
+    except (AttributeError, io.UnsupportedOperation):
+        while not stop.is_set():
+            text = stream.read(io.DEFAULT_BUFFER_SIZE)
+            if not text:
+                break
+            yield text
+        return
+
+    mode = os.fstat(fd).st_mode
+    selector = None
+    decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
     try:
-        st = os.fstat(fd)
-    except OSError:
-        return None
-    # Regular files use bounded readline; pipes/sockets/TTYs use selectors so
-    # stop.set() / SIGTERM unblocks cleanly within 0.25s even on idle streams.
-    if stat.S_ISREG(st.st_mode):
-        return None
-    return fd
+        if not stat.S_ISREG(mode):
+            # epoll cannot register all character devices (e.g. /dev/null).
+            selector = selectors.SelectSelector() if stat.S_ISCHR(mode) else selectors.DefaultSelector()
+            selector.register(fd, selectors.EVENT_READ)
+        while not stop.is_set():
+            if selector is not None and not selector.select(timeout=0.25):
+                continue
+            try:
+                raw = os.read(fd, io.DEFAULT_BUFFER_SIZE)
+            except BlockingIOError:
+                continue
+            text = decoder.decode(raw, final=not raw)
+            if text:
+                yield text
+            if not raw:
+                return
+    finally:
+        if selector is not None:
+            selector.close()
+
+
+def _stdin_lines(stream: TextIO, stop: threading.Event, limit: int) -> Iterator[tuple[str, bool]]:
+    # Keep space for a possible trailing CR and one overflow character.
+    capacity = limit + len("\r\n")
+    pending = ""
+    with closing(_stdin_chunks(stream, stop)) as chunks:
+        for chunk in chunks:
+            for index, segment in enumerate(chunk.split("\n")):
+                if stop.is_set():
+                    return
+                if index:
+                    text = pending.removesuffix("\r")
+                    yield text[:limit], len(text) > limit
+                    pending = ""
+                pending += segment[:capacity - len(pending)]
+    if pending and not stop.is_set():
+        text = pending.removesuffix("\r")
+        yield text[:limit], len(text) > limit
 
 
 def run_stdin_pattern_watcher(
@@ -233,122 +254,26 @@ def run_stdin_pattern_watcher(
     emit: Callable[[dict[str, Any]], None],
     stop: threading.Event,
     pattern: str | None = None,
-    max_line_chars: int = MAX_STDIN_LINE_BYTES,
+    max_line_chars: int = MAX_STDIN_LINE_CHARS,
 ) -> None:
-    if max_line_chars < 16 or max_line_chars > MAX_STDIN_LINE_BYTES:
-        raise ValueError(f"max_line_chars must be within 16..{MAX_STDIN_LINE_BYTES}")
+    if max_line_chars < 16 or max_line_chars > MAX_STDIN_LINE_CHARS:
+        raise ValueError(f"max_line_chars must be within 16..{MAX_STDIN_LINE_CHARS}")
     matcher = compile_line_matcher(pattern)
-    line_num = 0
-
-    def emit_line(text: str, truncated: bool) -> None:
-        nonlocal line_num
-        line_num += 1
-        if not stop.is_set() and matcher(text):
-            emit({
-                "trigger_kind": "stdin_pipe",
-                "transport": "stdin_pipe",
-                "event": "line_matched",
-                "line_number": line_num,
-                "line": text,
-                "truncated": truncated,
-                "pattern": pattern or "",
-                "observed_at": time.time(),
-            })
-
-    fd = _selectable_fd_for_stream(stream)
-    if fd is not None:
-        sel = selectors.DefaultSelector()
-        try:
-            sel.register(fd, selectors.EVENT_READ)
-        except (OSError, ValueError):
-            sel.close()
-            # Some kernels cannot register character devices with epoll.
-            # Never fall back to blocking readline on an idle pipe or socket.
-            if not stat.S_ISCHR(os.fstat(fd).st_mode):
-                raise
-        else:
-            decoder = codecs.getincrementaldecoder("utf-8")("replace")
-            buf: list[str] = []
-            buf_len = 0
-            discarding = False
-            truncated = False
-
-            def feed_text(chunk: str) -> None:
-                nonlocal buf, buf_len, discarding, truncated
-                pos = 0
-                total = len(chunk)
-                while pos < total and not stop.is_set():
-                    nl = chunk.find("\n", pos)
-                    if discarding:
-                        if nl == -1:
-                            return
-                        emit_line("".join(buf).rstrip("\r"), True)
-                        buf = []
-                        buf_len = 0
-                        discarding = False
-                        truncated = False
-                        pos = nl + 1
-                        continue
-                    if nl != -1:
-                        segment = chunk[pos:nl]
-                        if segment.endswith("\r"):
-                            segment = segment[:-1]
-                        rem = max_line_chars - buf_len
-                        if len(segment) > rem:
-                            if rem > 0:
-                                buf.append(segment[:rem])
-                            is_trunc = True
-                        else:
-                            if segment:
-                                buf.append(segment)
-                            is_trunc = truncated
-                        emit_line("".join(buf).rstrip("\r"), is_trunc)
-                        buf = []
-                        buf_len = 0
-                        truncated = False
-                        pos = nl + 1
-                    else:
-                        segment = chunk[pos:]
-                        rem = max_line_chars - buf_len
-                        if len(segment) > rem:
-                            if rem > 0:
-                                buf.append(segment[:rem])
-                                buf_len += rem
-                            discarding = True
-                            truncated = True
-                        elif segment:
-                            buf.append(segment)
-                            buf_len += len(segment)
-                        return
-
-            try:
-                while not stop.is_set():
-                    ready = sel.select(timeout=0.25)
-                    if not ready:
-                        continue
-                    try:
-                        raw = os.read(fd, 4096)
-                    except BlockingIOError:
-                        continue
-                    if not raw:
-                        tail = decoder.decode(b"", final=True)
-                        if tail:
-                            feed_text(tail)
-                        if buf or discarding:
-                            emit_line("".join(buf).rstrip("\r"), truncated)
-                        break
-                    decoded = decoder.decode(raw, final=False)
-                    if decoded:
-                        feed_text(decoded)
-            finally:
-                sel.close()
-            return
-
-    while not stop.is_set():
-        text, is_truncated, eof = _read_bounded_line(stream, max_chars=max_line_chars, stop=stop)
-        if eof:
-            break
-        emit_line(text, is_truncated)
+    with closing(_stdin_lines(stream, stop, max_line_chars)) as lines:
+        for line_num, (text, truncated) in enumerate(lines, start=1):
+            if stop.is_set():
+                return
+            if matcher(text):
+                emit({
+                    "trigger_kind": "stdin_pipe",
+                    "transport": "stdin_pipe",
+                    "event": "line_matched",
+                    "line_number": line_num,
+                    "line": text,
+                    "truncated": truncated,
+                    "pattern": pattern or "",
+                    "observed_at": time.time(),
+                })
 
 
 # ── 3. HTTP / RSS / Healthcheck Poll Watcher ────────────────────────────
@@ -380,7 +305,7 @@ def _normalized_origin(parsed: SplitResult) -> tuple[str, str, int]:
 def _ip_is_non_public(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
     if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
         ip = ip.ipv4_mapped
-    return not ip.is_global or ip.is_multicast
+    return not ip.is_global or ip.is_multicast or ip.is_reserved
 
 
 def _is_non_public_host_literal(host: str) -> bool:
@@ -408,16 +333,18 @@ def _host_resolves_non_public(host: str, port: int) -> bool:
         return True
     try:
         infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
-    except (socket.gaierror, OSError):
-        return False
+    except OSError as exc:
+        raise URLError("Could not resolve redirect destination") from exc
+    if not infos:
+        raise URLError("Could not resolve redirect destination")
     for info in infos:
         addr = info[4][0]
         if not isinstance(addr, str):
-            continue
+            raise URLError("Invalid address for redirect destination")
         try:
             ip = ipaddress.ip_address(addr.split("%", 1)[0])
-        except ValueError:
-            continue
+        except ValueError as exc:
+            raise URLError("Invalid address for redirect destination") from exc
         if _ip_is_non_public(ip):
             return True
     return False
@@ -431,6 +358,25 @@ def _request_has_authorization(req: Any) -> bool:
 
 class _SafeHttpRedirectHandler(HTTPRedirectHandler):
     max_redirections = MAX_HTTP_REDIRECTS
+
+    def http_error_302(self, req: Any, fp: Any, code: int, msg: str, headers: Any) -> Any:
+        # A GET poll needs only the final body. Close the previous response
+        # before following or rejecting the redirect, without draining it.
+        fp.close()
+        location = headers.get("location") or headers.get("uri")
+        if not location or _has_control_newline(location):
+            raise URLError("Missing or invalid redirect location")
+        target = urljoin(req.full_url, location)
+        visited = getattr(req, "redirect_dict", {})
+        if target == req.full_url or target in visited or len(visited) >= self.max_redirections:
+            raise URLError("HTTP redirect loop or redirection limit reached")
+        next_req = self.redirect_request(req, fp, code, msg, headers, target)
+        if next_req is None:
+            raise URLError("Unsupported HTTP redirect")
+        next_req.redirect_dict = {**visited, req.full_url: 1}
+        return self.parent.open(next_req, timeout=req.timeout)
+
+    http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
 
     def redirect_request(self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> Any:
         if _has_control_newline(newurl):
@@ -453,9 +399,10 @@ class _SafeHttpRedirectHandler(HTTPRedirectHandler):
         if orig_origin[0] == "https" and new_origin[0] == "http" and _request_has_authorization(req):
             raise URLError("Refused HTTPS-to-HTTP redirect with Authorization header")
 
-        # SSRF guard: refuse redirects from a public host to loopback/private/link-local/metadata
-        # targets, including shorthand/decimal/hex IPv4 literals and DNS resolving to non-public IPs.
-        if not _is_non_public_host_literal(orig_origin[1]) and _host_resolves_non_public(new_origin[1], new_origin[2]):
+        # Same-origin paths keep the configured endpoint, including local
+        # hostnames. A different destination must pass the address checks.
+        if (orig_origin != new_origin and not _is_non_public_host_literal(orig_origin[1])
+                and _host_resolves_non_public(new_origin[1], new_origin[2])):
             raise URLError("Refused redirect from public host to local/private address")
 
         new_req = super().redirect_request(req, fp, code, msg, headers, newurl)

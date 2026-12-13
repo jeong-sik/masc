@@ -20,7 +20,7 @@ import tempfile
 import threading
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
@@ -29,7 +29,7 @@ PACKAGE = ADDONS / "signal-triggers"
 sys.path.insert(0, str(PACKAGE))
 
 from bridge import send_udp  # noqa: E402
-from detectors import encode_osc_packet  # noqa: E402
+from detectors import scan_directory_snapshot, encode_osc_packet  # noqa: E402
 from hub import (  # noqa: E402
     ALL_SIGNAL_KINDS,
     HubRouteSpec,
@@ -147,13 +147,20 @@ class SignalWatchersTest(unittest.TestCase):
 
             emitted: list[dict] = []
             stop = threading.Event()
+            baseline = threading.Event()
+
+            def observe(path: Path) -> GitRepoState:
+                state = probe_git_repo(path)
+                baseline.set()
+                return state
+
             t = threading.Thread(
-                target=lambda: run_git_watcher(repo_path=repo, emit=emitted.append, stop=stop, interval_sec=0.05),
+                target=lambda: run_git_watcher(repo_path=repo, emit=emitted.append, stop=stop, interval_sec=0.05, probe=observe),
                 daemon=True,
             )
             t.start()
             try:
-                time.sleep(0.12)
+                self.assertTrue(baseline.wait(timeout=5), "Git watcher did not read the baseline")
                 subprocess.run(["git", "-C", str(repo), "checkout", "-b", "feat/demo"], check=True, capture_output=True, env=env)
                 (repo / "README.md").write_text("v2\n", encoding="utf-8")
                 subprocess.run(["git", "-C", str(repo), "commit", "-am", "second"], check=True, capture_output=True, env=env)
@@ -267,6 +274,60 @@ class SignalWatchersTest(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 parse_hub_config_text(json.dumps([{**route, **bad}]))
 
+    def test_regular_file_keeps_valid_rows_after_bad_bytes_and_split_utf8(self) -> None:
+        # Force CRLF and the first multibyte character across read boundaries.
+        samples = [
+            b"INFO\nERROR \xff\r\nERROR next\n",
+            b"x" * 32 + b"\r",
+            b"\n" + "한".encode()[:1],
+            "한".encode()[1:] + b"\n" + b"y" * 200 + b"\nERROR \xe2\x82",
+        ]
+        rows: list[dict] = []
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "worker.log"
+            path.write_bytes(b"".join(samples))
+            chunks = iter(len(chunk) for chunk in samples)
+            read = os.read
+            with path.open(encoding="utf-8", errors="strict") as stream, patch(
+                "watchers.os.read", side_effect=lambda fd, n: read(fd, next(chunks, n))
+            ):
+                run_stdin_pattern_watcher(stream=stream, emit=rows.append, stop=threading.Event(), max_line_chars=32)
+        self.assertEqual([row["line"] for row in rows],
+                         ["INFO", "ERROR �", "ERROR next", "x" * 32, "한", "y" * 32, "ERROR �"])
+        self.assertEqual([row["line_number"] for row in rows], [1, 2, 3, 4, 5, 6, 7])
+        self.assertEqual([row["truncated"] for row in rows], [False, False, False, False, False, True, False])
+
+    def test_redirect_releases_response_without_reading_an_unused_body(self) -> None:
+        request = Request("http://fixture.local/status")
+        request.timeout = 1
+        handler = _SafeHttpRedirectHandler()
+        handler.parent = Mock()
+        closed = []
+
+        class UnusedBody(io.BytesIO):
+            def read(self, *_args):
+                raise AssertionError("a redirect body must never be drained")
+
+            def close(self) -> None:
+                closed.append(True)
+                super().close()
+
+        def follow(req, **_kwargs):
+            self.assertTrue(closed)
+            self.assertEqual(req.full_url, "http://fixture.local/current")
+            return "ok"
+
+        handler.parent.open.side_effect = follow
+        body = UnusedBody()
+        with patch("watchers.socket.getaddrinfo", return_value=[]):
+            self.assertEqual(handler.http_error_302(request, body, 302, "Found", {"location": "/current"}), "ok")
+        self.assertTrue(body.closed)
+        refused = UnusedBody()
+        with self.assertRaises(URLError):
+            handler.http_error_307(request, refused, 307, "Rejected", {"location": "invalid:bad"})
+        self.assertTrue(refused.closed)
+        handler.parent.open.assert_called_once()
+
     def test_stdin_pipe_regex_and_bounded_line_length(self) -> None:
         huge_line = "ERROR: " + ("x" * 200) + "\n"
         sample = io.StringIO(f"INFO boot\nWARN retry\n{huge_line}FATAL crash\n")
@@ -348,19 +409,18 @@ class SignalWatchersTest(unittest.TestCase):
         target_url = f"http://127.0.0.1:{srv.server_address[1]}/health"
         emitted: list[dict] = []
         stop = threading.Event()
-        w_t = threading.Thread(
-            target=lambda: run_http_poll_watcher(url=target_url, emit=emitted.append, stop=stop, interval_sec=0.05),
-            daemon=True,
-        )
-        w_t.start()
+        changes = iter([{}, {"body": b'{"version":2}'}, {"status": 503}, {"status": 200}])
+
+        def probe(url: str) -> HttpPollState:
+            change = next(changes, None)
+            if change is None:
+                stop.set()
+            else:
+                state.update(change)
+            return probe_http_endpoint(url)
+
         try:
-            time.sleep(0.12)
-            state["body"] = b'{"version":2}'
-            time.sleep(0.15)
-            state["status"] = 503
-            time.sleep(0.15)
-            state["status"] = 200
-            time.sleep(0.15)
+            run_http_poll_watcher(url=target_url, emit=emitted.append, stop=stop, interval_sec=0.05, probe=probe)
             prefix = b"x" * 300_000
             state["body"] = prefix + b"1"
             old = probe_http_endpoint(target_url)
@@ -371,7 +431,6 @@ class SignalWatchersTest(unittest.TestCase):
             self.assertEqual(diff_http_state(target_url, old, new)[0]["event"], "content_changed")
         finally:
             stop.set()
-            w_t.join(timeout=2.0)
             srv.shutdown()
             srv.server_close()
             srv_t.join(timeout=2.0)
@@ -603,12 +662,14 @@ class SignalWatchersTest(unittest.TestCase):
             "/api/v1/lane-webhooks/hub/http-in": "secret-beta-222",
         })
         poll_state = {"body": b"v1"}
+        sent_baseline = threading.Event()
 
         class PollTarget(BaseHTTPRequestHandler):
             def do_GET(self) -> None:  # noqa: N802
                 self.send_response(200)
                 self.end_headers()
                 self.wfile.write(poll_state["body"])
+                sent_baseline.set()
 
             def log_message(self, _fmt: str, *_args: object) -> None:
                 pass
@@ -646,7 +707,7 @@ class SignalWatchersTest(unittest.TestCase):
         hub_t = threading.Thread(target=lambda: run_hub_routes(routes, env=env, stop=stop), daemon=True)
         hub_t.start()
         try:
-            time.sleep(0.15)
+            self.assertTrue(sent_baseline.wait(timeout=3), "HTTP baseline missing")
             send_udp(f"127.0.0.1:{udp_port}", b'{"ping":"multi-route"}')
             poll_state["body"] = b"v2-updated"
 
@@ -717,14 +778,6 @@ class SignalWatchersTest(unittest.TestCase):
                         "arg": f"127.0.0.1:{osc_port}",
                     },
                     {
-                        "id": "fs-in",
-                        "kind": "fs_watch",
-                        "url": receiver.url("/api/v1/lane-webhooks/hub/fs-in"),
-                        "protocol": "masc_v1",
-                        "secret_env": "TEST_SECRET_FS",
-                        "arg": str(watch_dir),
-                    },
-                    {
                         "id": "call-in",
                         "kind": "call_poke",
                         # Deliberately points to 404 route so upstream delivery fails -> caller gets HTTP 502.
@@ -733,6 +786,14 @@ class SignalWatchersTest(unittest.TestCase):
                         "secret_env": "TEST_SECRET_CALL",
                         "inbound_token_env": "TEST_CALL_TOKEN",
                         "arg": f"127.0.0.1:{call_port}",
+                    },
+                    {
+                        "id": "fs-in",
+                        "kind": "fs_watch",
+                        "url": receiver.url("/api/v1/lane-webhooks/hub/fs-in"),
+                        "protocol": "masc_v1",
+                        "secret_env": "TEST_SECRET_FS",
+                        "arg": str(watch_dir),
                     },
                 ]
             }
@@ -746,9 +807,18 @@ class SignalWatchersTest(unittest.TestCase):
             stop = threading.Event()
             rc_box: list[int] = []
             hub_t = threading.Thread(target=lambda: rc_box.append(run_hub_routes(routes, env=env, stop=stop)), daemon=True)
-            hub_t.start()
+            # The filesystem route starts last, after both listeners bind.
+            scanned = threading.Event()
+
+            def observe_directory(directory, pattern):
+                snapshot = scan_directory_snapshot(directory, pattern)
+                scanned.set()
+                return snapshot
+
             try:
-                time.sleep(0.2)
+                with patch("bridge.scan_directory_snapshot", observe_directory):
+                    hub_t.start()
+                    self.assertTrue(scanned.wait(timeout=3), "filesystem baseline missing")
                 send_udp(f"127.0.0.1:{osc_port}", encode_osc_packet("/masc/wake", 440, "go"))
                 (watch_dir / "note.txt").write_text("hello fs\n", encoding="utf-8")
 

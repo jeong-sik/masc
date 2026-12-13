@@ -501,9 +501,16 @@ let test_settled_invocation_projection () =
   let reopened = projection_value (Agent.open_execution_projection ~runtime ~dir locator) in
   check int "restart projection retains the same settled occurrences" 3
     (List.length (projection_value (Projection.settled_tool_invocations reopened)));
+  let invocations = projection_value (Projection.tool_invocations reopened) in
   check (list string) "every tool a recorded reply asked for is listed, opened or not"
     ["unsettled-tool"; "never-opened-tool"]
-    (projection_value (Projection.tool_invocations reopened)).requested_tool_names
+    invocations.requested_tool_names;
+  check (list (pair string bool)) "an unattempted unsettled invocation is not listed as attempted"
+    []
+    (List.map
+       (fun (attempt : Projection.unsettled_tool_attempt) ->
+          attempt.tool_name, attempt.is_root_run)
+       invocations.unsettled_attempts)
 ;;
 
 let test_cursor_codec_is_closed_and_versioned () =
@@ -1014,7 +1021,14 @@ let test_released_writer_with_unknown_effect () =
          | Execution_owner_lost Retire ->
            fail "a lost writer hid its admitted, unsettled Tool attempt"
          | Execution_awaiting | Execution_terminal _ ->
-           fail "released writer without terminal was not observed as lost"))))
+           fail "released writer without terminal was not observed as lost");
+        let invocations = projection_value (Projection.tool_invocations projection) in
+        check (list (pair string bool)) "unsettled admitted tool attempt is named with root ownership"
+          [ "uncertain-write", true ]
+          (List.map
+             (fun (attempt : Projection.unsettled_tool_attempt) ->
+                attempt.tool_name, attempt.is_root_run)
+             invocations.unsettled_attempts))))
 ;;
 
 let () =

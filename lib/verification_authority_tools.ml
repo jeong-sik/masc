@@ -12,6 +12,7 @@ type tool =
   | Fusion_source
   | Task_source
   | Artifact_source
+[@@deriving enumerate]
 
 let tool_name = function
   | Read_file -> "tool_read_file"
@@ -21,6 +22,10 @@ let tool_name = function
   | Fusion_source -> "masc_fusion_status"
   | Task_source -> "keeper_tasks_list"
   | Artifact_source -> "keeper_artifact_read"
+;;
+
+let of_tool_name name =
+  List.find_opt (fun tool -> String.equal (tool_name tool) name) all_of_tool
 ;;
 
 (* The Board and Fusion readers are always offered. The Task reader comes only

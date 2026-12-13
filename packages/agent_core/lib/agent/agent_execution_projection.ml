@@ -34,9 +34,15 @@ type settled_tool_invocation =
   ; settlement_seq : int
   }
 
+type unsettled_tool_attempt =
+  { tool_name : string
+  ; is_root_run : bool
+  }
+
 type tool_invocations =
   { settled : settled_tool_invocation list
   ; requested_tool_names : string list
+  ; unsettled_attempts : unsettled_tool_attempt list
   }
 
 type output_block_kind =
@@ -788,10 +794,46 @@ let tool_invocations t =
     | Journal.Tool_invocation_state _ | Journal.Tool_attempt_state ->
       invalid "provider attempt holds another node's state"
   in
+  let rec visit_unsettled acc = function
+    | [] -> Ok (List.rev acc)
+    | id :: rest ->
+      Eio.Fiber.yield ();
+      let* view = read id in
+      let* acc =
+        match view.materialized with
+        | Journal.Tool_invocation_state { result = None; _ } ->
+          (match view.children with
+           | [] -> Ok acc
+           | _ :: _ ->
+             (match Event.node_kind view.node with
+              | Event.Tool_invocation { tool_name; _ } ->
+                Ok
+                  ({ tool_name
+                   ; is_root_run =
+                       Event.Run_id.equal (Event.node_run_id view.node) t.locator_run_id
+                   }
+                   :: acc)
+              | Event.Agent_run _ | Event.Agent_turn _ | Event.Provider_attempt _
+              | Event.Output_block _ | Event.Tool_attempt ->
+                invalid "tool invocation state held by non-invocation node"))
+        | Journal.Tool_invocation_state { result = Some _; _ }
+        | Journal.Agent_run_state | Journal.Agent_turn_state
+        | Journal.Provider_attempt_state _ | Journal.Output_block_state _
+        | Journal.Tool_attempt_state -> Ok acc
+      in
+      visit_unsettled acc
+        (List.rev_append
+           (List.rev_map
+              (fun (child : Event.node Journal.event_record) -> Event.node_id child.value)
+              view.children)
+           rest)
+  in
+  let* unsettled_attempts = visit_unsettled [] [ root ] in
   let rec visit records requested = function
     | [] ->
       Ok { settled = List.sort (fun a b -> Int.compare a.settlement_seq b.settlement_seq) records
-         ; requested_tool_names = List.rev requested }
+         ; requested_tool_names = List.rev requested
+         ; unsettled_attempts }
     | (id, turn) :: rest ->
       Eio.Fiber.yield ();
       let* view = read id in

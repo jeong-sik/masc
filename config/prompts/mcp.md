@@ -21,7 +21,8 @@ MASC remote operator profile exposes five operator tools:
 masc_operator_snapshot, masc_operator_digest, masc_operator_action,
 masc_operator_task_recovery_resolve, and masc_operator_confirm.
 masc_operator_task_recovery_resolve accepts only the exact
-task owner and backlog version observed from Task state; it performs no liveness
+task owner, backlog version, and (for awaiting_verification reconciliation)
+verification id observed from Task state; it performs no liveness
 inference. When confirm_required=true, you must call masc_operator_confirm with
 the returned confirm_token before the action executes. Do not assume access to
 any other MASC tool from this endpoint.

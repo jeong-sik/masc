@@ -1259,6 +1259,160 @@ let test_missing_observer_refuses_before_domain_mutation () =
   List.iter (fun phase -> exercise ~observed:false phase;exercise ~observed:true phase)
     [`Judged;`Committing;`Commit_unknown]
 
+let test_operator_reconciliation_unblocks_repair_required_task () =
+  with_workspace_runtime (fun config store clock ->
+    Eio.Switch.run (fun sw ->
+      let task = prepare_domain config in
+      let output =
+        `Assoc
+          [ "completion_note", `String "operator reconciliation fixture"
+          ; "evidence_refs", `List []
+          ; "required_artifacts", `List []
+          ; ( "submitted_evidence"
+            , `List
+                [ Store.submitted_evidence_item_to_yojson
+                    (Store.Evidence_note "fixture evidence") ] )
+          ]
+      in
+      ignore (get (Verification.create_request ~base_path:config.base_path ~task_id
+        ~worker:producer ~request_id:verification_id ~criteria:[] ~output ()));
+      let path = Filename.concat (Workspace_core.masc_dir config) "operator-reconcile-runs.jsonl" in
+      let registry = R.replay path in
+      let attempt0_calls = ref 0 in
+      with_reviewer
+        (fun ~base_path:_ ?sw:_ ?execution_owner ~evaluator_runtime:_ ~candidate_kind:_ ~prompt:_
+             ?system_prompt:_ ?goal_blocks:_ ~report_tool_schema:_ ~lookup:_ ~on_tool_result:_
+             ~attempt_continuation:_ ~on_runtime_attempt_error:_ () ->
+          incr attempt0_calls;
+          (match execution_owner with
+           | Some owner ->
+             get (owner.AR.on_execution_ready
+               ~runtime_id:"fixture-official" ~execution:Types_core.Official_session)
+           | None -> Alcotest.fail "attempt 0 missing execution_owner");
+          raise (Eio.Cancel.Cancelled Exit))
+        (fun () ->
+          match Host.process_original_once ~registry ~config ~sw ~clock ~task
+                  ~assignee:producer ~verification_id with
+          | exception Eio.Cancel.Cancelled Exit -> ()
+          | exception exn -> raise exn
+          | Ok () | Error _ -> Alcotest.fail "attempt 0 cancellation did not propagate");
+      Alcotest.(check int) "attempt 0 invoked reviewer once before cancellation" 1 !attempt0_calls;
+      with_reviewer
+        (fun ~base_path:_ ?sw:_ ?execution_owner:_ ~evaluator_runtime:_ ~candidate_kind:_ ~prompt:_
+             ?system_prompt:_ ?goal_blocks:_ ~report_tool_schema:_ ~lookup:_ ~on_tool_result:_
+             ~attempt_continuation:_ ~on_runtime_attempt_error:_ () ->
+          Alcotest.fail "restart must not invoke a reviewer while original requires repair")
+        (fun () ->
+          match Host.process_original_once ~registry ~config ~sw ~clock ~task
+                  ~assignee:producer ~verification_id with
+          | Error detail ->
+            Alcotest.(check string) "stuck original reports repair required"
+              "original official-client session requires operator reconciliation" detail
+          | Ok () -> Alcotest.fail "stuck official session unexpectedly committed");
+      (match R.get (R.replay path) ~verification_id with
+       | Some { status = R.Completed { outcome = R.Execution_repair_required _; _ }; _ } -> ()
+       | Some _ | None -> Alcotest.fail "registry did not record Execution_repair_required");
+      let version = (get (Workspace_backlog.read_backlog_r config)).version in
+      (match Masc.Completion_authority_agent.reconcile_verification_original_r
+               config ~operator_actor:"operator" ~task_id ~expected_assignee:producer
+               ~expected_version:(version + 1) ~expected_verification_id:verification_id
+               ~reason:"stale version check" () with
+       | Error (Masc_domain.Task (Masc_domain.Task_error.BacklogVersionConflict _)) -> ()
+       | Ok _ | Error _ -> Alcotest.fail "stale backlog version was not rejected");
+      (match Masc.Completion_authority_agent.reconcile_verification_original_r
+               config ~operator_actor:"operator" ~task_id ~expected_assignee:producer
+               ~expected_version:version ~expected_verification_id:"vrf-other"
+               ~reason:"wrong verification check" () with
+       | Error (Masc_domain.Task (Masc_domain.Task_error.VerificationSuperseded _)) -> ()
+       | Ok _ | Error _ -> Alcotest.fail "wrong verification_id was not rejected");
+      (match Masc.Completion_authority_agent.reconcile_verification_original_r
+               config ~operator_actor:"operator" ~task_id ~expected_assignee:"other-agent"
+               ~expected_version:version ~expected_verification_id:verification_id
+               ~reason:"wrong assignee check" () with
+       | Error (Masc_domain.Task (Masc_domain.Task_error.InvalidState _)) -> ()
+       | Ok _ | Error _ -> Alcotest.fail "wrong assignee was not rejected");
+      let report =
+        match Masc.Completion_authority_agent.reconcile_verification_original_r
+                config ~operator_actor:"operator" ~task_id ~expected_assignee:producer
+                ~expected_version:version ~expected_verification_id:verification_id
+                ~reason:"previous runtime exited without verdict" () with
+        | Ok report -> report
+        | Error err -> Alcotest.fail (Masc_domain.masc_error_to_string err)
+      in
+      Alcotest.(check int) "reconciled frontier attempt 0" 0 report.reconciled_attempt;
+      Alcotest.(check bool) "offline runtime reports review_scheduled=false" false report.review_scheduled;
+      (match (task_in_backlog config).Masc_domain.task_status with
+       | Masc_domain.AwaitingVerification { verification_id = current_vid; _ } ->
+         Alcotest.(check string) "reconciliation never silently marks Done" verification_id current_vid
+       | Todo | Claimed _ | InProgress _ | Done _ | Cancelled _ ->
+         Alcotest.fail "reconciliation mutated Task status before real re-verification");
+      let closed_attempt = loaded (O.load_retained ~store ~verification_id ~attempt:0
+        ~installation_id:host_installation ~package_id:host_package) in
+      Alcotest.(check bool) "prior execution Waiting evidence is preserved" true
+        (List.exists (function P.Execution_observed (P.Waiting _) -> true | _ -> false)
+           (P.events (O.progress closed_attempt)));
+      (match Masc.Completion_authority_agent.reconcile_verification_original_r
+               config ~operator_actor:"operator" ~task_id ~expected_assignee:producer
+               ~expected_version:version ~expected_verification_id:verification_id
+               ~reason:"duplicate reconciliation check" () with
+       | Error (Masc_domain.Task (Masc_domain.Task_error.InvalidState _)) -> ()
+       | Ok _ | Error _ -> Alcotest.fail "second reconciliation on already closed attempt succeeded");
+      let calls = ref 0 in
+      with_reviewer
+        (fun ~base_path:_ ?sw:_ ?execution_owner:_ ~evaluator_runtime:_ ~candidate_kind:_ ~prompt:_
+             ?system_prompt:_ ?goal_blocks:_ ~report_tool_schema:_ ~lookup:_ ~on_tool_result:_
+             ~attempt_continuation:_ ~on_runtime_attempt_error:_ () ->
+          incr calls;
+          Ok { AR.selected_runtime_id = "fixture-reviewer"
+             ; evaluator_execution = None
+             ; verdict = Some (AR.Approve "verified on attempt 1 after reconciliation") })
+        (fun () ->
+          get (Host.process_original_once ~registry ~config ~sw ~clock
+                 ~task:(task_in_backlog config) ~assignee:producer ~verification_id);
+          Alcotest.(check int) "fresh review ran once on attempt 1" 1 !calls;
+          ignore (loaded (O.load_retained ~store ~verification_id ~attempt:1
+            ~installation_id:host_installation ~package_id:host_package));
+          (match (task_in_backlog config).Masc_domain.task_status with
+           | Masc_domain.Done _ -> ()
+           | Todo | Claimed _ | InProgress _ | AwaitingVerification _ | Cancelled _ ->
+             Alcotest.fail "task did not leave awaiting_verification after fresh review");
+          (match R.get (R.replay path) ~verification_id with
+           | Some { status = R.Completed { outcome = R.Approved { reason }; _ }; _ } ->
+             Alcotest.(check string) "approved reason recorded"
+               "verified on attempt 1 after reconciliation" reason
+           | Some _ | None -> Alcotest.fail "approved run was not recorded in registry"))))
+
+let test_operator_reconciliation_refuses_non_repair_phases () =
+  with_workspace_runtime (fun config store clock ->
+    let task = prepare_domain config in
+    let a = authority config in
+    let first = original a 0 in
+    retained (O.retain ~store ~verification_id ~attempt:0
+      ~installation_id:host_installation ~package_id:host_package first);
+    let version = (get (Workspace_backlog.read_backlog_r config)).version in
+    (match Masc.Completion_authority_agent.reconcile_verification_original_r
+             config ~operator_actor:"operator" ~task_id ~expected_assignee:producer
+             ~expected_version:version ~expected_verification_id:verification_id
+             ~reason:"cannot reconcile undispatched original" () with
+     | Error (Masc_domain.Task (Masc_domain.Task_error.InvalidState _)) -> ()
+     | Ok _ | Error _ -> Alcotest.fail "undispatched Captured attempt was reconciled");
+    with_reviewer
+      (fun ~base_path:_ ?sw:_ ?execution_owner:_ ~evaluator_runtime:_ ~candidate_kind:_ ~prompt:_
+           ?system_prompt:_ ?goal_blocks:_ ~report_tool_schema:_ ~lookup:_ ~on_tool_result:_
+           ~attempt_continuation:_ ~on_runtime_attempt_error:_ () ->
+        Ok { AR.selected_runtime_id = "fixture-reviewer"
+           ; evaluator_execution = None
+           ; verdict = Some (AR.Approve "already judged") })
+      (fun () ->
+        ignore (loaded (run_observed ~clock ~task ~store ~installation_id:host_installation
+          ~package_id:host_package first a));
+        (match Masc.Completion_authority_agent.reconcile_verification_original_r
+                 config ~operator_actor:"operator" ~task_id ~expected_assignee:producer
+                 ~expected_version:version ~expected_verification_id:verification_id
+                 ~reason:"cannot discard retained judgment" () with
+         | Error (Masc_domain.Task (Masc_domain.Task_error.InvalidState _)) -> ()
+         | Ok _ | Error _ -> Alcotest.fail "Judged original was reconciled")))
+
 let () =
   let prompts = Filename.concat (Masc_test_deps.find_project_root ()) "config/prompts" in
   Prompt_registry.set_markdown_dir prompts;
@@ -1290,4 +1444,6 @@ let () =
     Alcotest.test_case "terminal publication cancellation recovers without Task or retained projection" `Quick test_terminal_publication_cancel_then_boot_without_task;
     Alcotest.test_case "post-atomic observation cancellation recovers through actual host" `Quick test_atomic_observation_cancel_then_actual_host;
     Alcotest.test_case "unpublishable original cannot starve a healthy boot publication" `Quick test_one_unpublishable_original_does_not_starve_boot;
-    Alcotest.test_case "missing actual observer facts refuse before domain mutation" `Quick test_missing_observer_refuses_before_domain_mutation]]
+    Alcotest.test_case "missing actual observer facts refuse before domain mutation" `Quick test_missing_observer_refuses_before_domain_mutation;
+    Alcotest.test_case "operator reconciliation unblocks repair-required awaiting_verification task" `Quick test_operator_reconciliation_unblocks_repair_required_task;
+    Alcotest.test_case "operator reconciliation refuses non-repair and judged phases" `Quick test_operator_reconciliation_refuses_non_repair_phases]]

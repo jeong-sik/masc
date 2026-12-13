@@ -5,6 +5,7 @@ module Agent = Agent_core.Agent
 open Result.Syntax
 
 type reference = {keeper_name:string; runtime_id:string; execution:Types_core.verifier_execution_reference}
+let reference_runtime_id reference = reference.runtime_id
 let schema = "verifier_review_execution/v1"
 
 let keeper_name original =
@@ -119,6 +120,12 @@ let succeeded (call : Agent.Execution_projection.settled_tool_invocation) =
    | ToolResult {outcome=Tool_failed _;_} | Text _ | Thinking _ | ReasoningDetails _
    | RedactedThinking _ | ToolUse _ | ToolReference _ | Image _ | Document _ | Audio _ -> false)
 
+let is_read_only_lookup_attempt ~original
+    (attempt : Agent.Execution_projection.unsettled_tool_attempt) =
+  attempt.is_root_run
+  && Option.is_some (Verification_authority_tools.of_tool_name attempt.tool_name)
+  && List.mem attempt.tool_name (V.lookup_schemas original)
+
 let read_call ~base_path ~original reference =
   match reference.execution with
   | Types_core.Official_session ->
@@ -133,16 +140,28 @@ let read_call ~base_path ~original reference =
      a report the handler settled stays a report whatever ended the run.
      [Retire] means no admitted Tool attempt is left without a result, so a
      report call that was requested and holds no result never reached its
-     handler. The requests are counted from the recorded provider responses:
-     an invocation is opened only when its tool is about to run, so a second
-     report of the same response leaves no invocation when the run is cut
-     after the first. *)
+     handler. When an ended execution has [Operator_repair_required], it is
+     non-effecting only if every unsettled admitted Tool attempt in the tree
+     belongs directly to this root run and names a declared read-only lookup
+     tool granted to this original ({!Verification_authority_tools.of_tool_name});
+     an unsettled [report_review_verdict], ungranted tool, nested run, or empty
+     unsettled list fails closed to [Call_repair]. The requests are counted
+     from the recorded provider responses: an invocation is opened only when
+     its tool is about to run, so a second report of the same response leaves
+     no invocation when the run is cut after the first. *)
   let ended ~recovery ending =
-    match recovery with
-    | Agent.Operator_repair_required Effect_outcome_unknown ->
-      Ok (Call_repair "original execution has an unsettled effect")
-    | Retire ->
-      let* invocations = Agent.Execution_projection.tool_invocations projection |> map_error in
+    let* invocations = Agent.Execution_projection.tool_invocations projection |> map_error in
+    let settled_or_readonly =
+      match recovery, invocations.unsettled_attempts with
+      | Agent.Retire, [] -> true
+      | Agent.Retire, (_ :: _ as unsettled)
+      | Agent.Operator_repair_required Effect_outcome_unknown, (_ :: _ as unsettled) ->
+        List.for_all (is_read_only_lookup_attempt ~original) unsettled
+      | Agent.Operator_repair_required Effect_outcome_unknown, [] -> false
+    in
+    if not settled_or_readonly
+    then Ok (Call_repair "original execution has an unsettled effect")
+    else
       let settled = invocations.settled in
       let reports = List.filter
         (fun (invocation : Agent.Execution_projection.settled_tool_invocation) ->

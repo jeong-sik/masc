@@ -112,7 +112,8 @@ val next_attempt :
     inventory for this verification. Independently bound foreign identities
     are excluded before semantic Original decoding; target failures remain
     errors and never authorize a fresh attempt.
-    New identities require a definite typed terminal retry, or a
+    New identities require a definite typed terminal retry, explicit operator
+    reconciliation of a repair-required attempt, or a
     before-dispatch refusal whose closed evidence says the lookup authority or
     answer format moved, and a durably linked successor that asks the parent's
     question with the lookup authority current at allocation. [lookup] is
@@ -146,8 +147,41 @@ module For_testing : sig
     store:store -> retained -> Lane_addon_request_progress.event list -> (retained, load_error) result
 end
 
+val frontier_retained :
+  store:store -> verification_id:string -> installation_id:string -> package_id:string ->
+  (retained option, load_error) result
+(** Read-only lookup of the frontier attempt for [verification_id] after
+    strictly validating its attempt chain. Returns [Ok None] when no attempt
+    exists yet; never prepares lookup authority or allocates a successor. *)
+
 val result_to_json : Task.Anti_rationalization.review_result -> Yojson.Safe.t
 val result_of_json : Yojson.Safe.t -> (Task.Anti_rationalization.review_result, string) result
+
+type operator_reconciliation =
+  { operator_actor : string
+  ; reason : string
+  ; repair_detail : string
+  ; reconciled_at : float
+  }
+(** Explicit operator resolution recorded on a stuck [Dispatch_pending]
+    attempt whose execution required reconciliation. Preserves all prior
+    dispatch/execution evidence while closing the stuck attempt and authorizing
+    a linked successor attempt under the current lookup authority. *)
+
+val operator_reconciliation_schema : string
+val operator_reconciliation_to_json :
+  operator_reconciliation ->
+  result:Task.Anti_rationalization.review_result ->
+  Yojson.Safe.t
+val operator_reconciliation_of_json :
+  Yojson.Safe.t ->
+  (operator_reconciliation * Task.Anti_rationalization.review_result, string) result
+
+type execution_refusal =
+  | Reviewer_refusal of Task.Anti_rationalization.review_result
+  | Operator_reconciled of operator_reconciliation * Task.Anti_rationalization.review_result
+
+val execution_refusal_of_json : Yojson.Safe.t -> (execution_refusal, string) result
 
 val retained_commits : store:store -> selection:verification_scope ->
   installation_id:string -> package_id:string ->

@@ -1,11 +1,24 @@
 let result_schema = "workspace.task.operator_recovery.result.v1"
 
+let verification_reconciliation_result_schema =
+  "workspace.task.operator_verification_reconciliation.result.v1"
+;;
+
+type mode =
+  | Recover_owned_to_todo
+  | Reconcile_verification of { expected_verification_id : string }
+
 type t =
   { task_id : string
   ; expected_assignee : string
   ; expected_version : int
   ; reason : string
+  ; mode : mode
   }
+
+type execution_result =
+  | Recovered_to_todo of Workspace.operator_task_recovery_result
+  | Reconciled_verification of Completion_authority_agent.operator_reconciliation_result
 
 type input_error =
   | Object_required of string
@@ -60,7 +73,8 @@ let input_error_to_json error =
      @ details)
 ;;
 
-let expected_fields = [ "task_id"; "expected_assignee"; "expected_version"; "reason" ]
+let required_fields = [ "task_id"; "expected_assignee"; "expected_version"; "reason" ]
+let allowed_fields = required_fields @ [ "expected_verification_id" ]
 
 let duplicate_fields fields =
   let rec loop seen duplicates = function
@@ -79,11 +93,11 @@ let validate_exact_fields fields =
   | [] ->
     let unsupported =
       List.filter_map
-        (fun (field, _) -> if List.mem field expected_fields then None else Some field)
+        (fun (field, _) -> if List.mem field allowed_fields then None else Some field)
         fields
     in
     let missing =
-      List.filter (fun field -> not (List.mem_assoc field fields)) expected_fields
+      List.filter (fun field -> not (List.mem_assoc field fields)) required_fields
     in
     if unsupported <> []
     then Error (Unsupported_fields unsupported)
@@ -144,34 +158,67 @@ let parse_tool_command = function
     in
     let* reason_json = required "reason" fields in
     let* reason = exact_nonblank_string ~field:"reason" reason_json in
-    Ok { task_id; expected_assignee; expected_version; reason }
+    let* mode =
+      match List.assoc_opt "expected_verification_id" fields with
+      | None -> Ok Recover_owned_to_todo
+      | Some verification_id_json ->
+        let+ expected_verification_id =
+          exact_nonblank_string
+            ~field:"expected_verification_id"
+            verification_id_json
+        in
+        Reconcile_verification { expected_verification_id }
+    in
+    Ok { task_id; expected_assignee; expected_version; reason; mode }
   | value -> Error (Object_required (Json_util.kind_name value))
 ;;
 
 let execute config ~actor command =
-  Workspace.recover_owned_task_to_todo_r
-    config
-    ~operator_actor:actor
-    ~task_id:command.task_id
-    ~expected_assignee:command.expected_assignee
-    ~expected_version:command.expected_version
-    ~reason:command.reason
-    ()
+  match command.mode with
+  | Recover_owned_to_todo ->
+    Workspace.recover_owned_task_to_todo_r
+      config
+      ~operator_actor:actor
+      ~task_id:command.task_id
+      ~expected_assignee:command.expected_assignee
+      ~expected_version:command.expected_version
+      ~reason:command.reason
+      ()
+    |> Result.map (fun result -> Recovered_to_todo result)
+  | Reconcile_verification { expected_verification_id } ->
+    Completion_authority_agent.reconcile_verification_original_r
+      config
+      ~operator_actor:actor
+      ~task_id:command.task_id
+      ~expected_assignee:command.expected_assignee
+      ~expected_version:command.expected_version
+      ~expected_verification_id
+      ~reason:command.reason
+      ()
+    |> Result.map (fun result -> Reconciled_verification result)
 ;;
 
 let audit config ~actor command ~outcome =
   try
+    let action, extra_details =
+      match command.mode with
+      | Recover_owned_to_todo -> Audit_log.Custom "operator_task_recovery", []
+      | Reconcile_verification { expected_verification_id } ->
+        ( Audit_log.Custom "operator_verification_reconciliation"
+        , [ "expected_verification_id", `String expected_verification_id ] )
+    in
     Audit_log.log_action
       config
       ~agent_id:actor
-      ~action:(Audit_log.Custom "operator_task_recovery")
+      ~action
       ~details:
         (`Assoc
-          [ "task_id", `String command.task_id
-          ; "expected_assignee", `String command.expected_assignee
-          ; "expected_version", `Int command.expected_version
-          ; "reason", `String command.reason
-          ])
+          ([ "task_id", `String command.task_id
+           ; "expected_assignee", `String command.expected_assignee
+           ; "expected_version", `Int command.expected_version
+           ; "reason", `String command.reason
+           ]
+           @ extra_details))
       ~outcome
       ();
     Ok ()
@@ -182,21 +229,41 @@ let audit config ~actor command ~outcome =
 
 let audit_json = Audit_log.write_result_to_json
 
-let success_json ~audit command
-    (result : Workspace.operator_task_recovery_result) =
-  `Assoc
-    [ "schema", `String result_schema
-    ; "task_id", `String result.task_id
-    ; "expected_assignee", `String command.expected_assignee
-    ; "previous_assignee", `String result.previous_assignee
-    ; ( "previous_status"
-      , `String (Masc_domain.task_status_to_string result.previous_status) )
-    ; "status", `String "todo"
-    ; "backlog_version", `Int result.backlog_version
-    ; ( "post_commit_errors"
-      , `List (List.map (fun detail -> `String detail) result.post_commit_errors) )
-    ; "audit", audit
-    ]
+let success_json ~audit ~post_commit_errors command = function
+  | Recovered_to_todo (result : Workspace.operator_task_recovery_result) ->
+    `Assoc
+      [ "schema", `String result_schema
+      ; "task_id", `String result.task_id
+      ; "expected_assignee", `String command.expected_assignee
+      ; "previous_assignee", `String result.previous_assignee
+      ; ( "previous_status"
+        , `String (Masc_domain.task_status_to_string result.previous_status) )
+      ; "status", `String "todo"
+      ; "backlog_version", `Int result.backlog_version
+      ; ( "post_commit_errors"
+        , `List
+            (List.map
+               (fun detail -> `String detail)
+               (result.post_commit_errors @ post_commit_errors)) )
+      ; "audit", audit
+      ]
+  | Reconciled_verification
+      (result : Completion_authority_agent.operator_reconciliation_result) ->
+    `Assoc
+      [ "schema", `String verification_reconciliation_result_schema
+      ; "task_id", `String result.task_id
+      ; "verification_id", `String result.verification_id
+      ; "expected_assignee", `String command.expected_assignee
+      ; "assignee", `String result.assignee
+      ; "status", `String "awaiting_verification"
+      ; "backlog_version", `Int result.backlog_version
+      ; "reconciled_attempt", `Int result.reconciled_attempt
+      ; "repair_detail", `String result.repair_detail
+      ; "review_scheduled", `Bool result.review_scheduled
+      ; ( "post_commit_errors"
+        , `List (List.map (fun detail -> `String detail) post_commit_errors) )
+      ; "audit", audit
+      ]
 ;;
 
 let mutation_error_json ~audit error =

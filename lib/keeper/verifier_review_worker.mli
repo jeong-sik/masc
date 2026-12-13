@@ -20,6 +20,18 @@ type error =
   | Execution_repair_required of string
   | Persistence_unavailable of string
 
+type pending_diagnosis =
+  | Pending_awaiting
+  | Pending_repair_required of string
+  | Pending_no_verdict
+  | Pending_verdict
+
+val diagnose_pending :
+  base_path:string -> Verifier_review_owner.retained -> pending_diagnosis
+(** Read-only observation of a [Dispatch_pending] retained attempt, sharing the
+    exact journal and walk-result classification used by {!run_attempt}. Writes
+    nothing and dispatches no model. *)
+
 val run_attempt :
   ?prepare_observer_registration:(Task.Anti_rationalization.review_result ->
     (Lane_addon_request_receipt.receipt, string) result) ->

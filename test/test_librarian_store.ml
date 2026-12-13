@@ -1807,9 +1807,10 @@ let test_latest_answer variant () =
     (Option.is_none (Masc.Librarian_formation_archive.previous_segment (Store.tail checkpoint)))
 ;;
 
-let test_trace_and_replacements () =
+let test_trace_and_replacements later () =
   with_balance_store @@ fun place read ->
   let store = booted place in
+  let opening = file_bytes (log_path place) in
   let trace = "  imported trace  " in
   let effects =
     match Direct.plan ~by:Effects.Keeper ~at:201. ~trace_id:trace
@@ -1822,10 +1823,29 @@ let test_trace_and_replacements () =
     | Committed {store; line} -> store, line
     | _ -> fail "expected the untrimmed source to commit"
   in
+  let prefix = file_bytes (log_path place) in
   let initial () = read (revisions r1.revision r1.revision) in
+  let check_public_trace () =
+    let module Diff = Masc.Librarian_history_diff in
+    let store = booted place in
+    let current = Store.memory store in
+    let history = Result.get_ok (Masc.Librarian_archive.history (log_path place)) in
+    let diff = Diff.project ~range:(Revisions (r1.revision, r1.revision))
+        ~current:current.facts ~revision:current.revision history in
+    let original (tick : Masc.Librarian_memory_change.t) = tick.seq = r1.seq in
+    match diff.events, List.find_opt original diff.ticks with
+    | [({source = Some origin; _}, _)], Some tick ->
+      check string "event retains the public trace" (String.trim trace) origin.trace_id;
+      check string "the replay input remains exact" trace tick.source.trace_id
+    | _ -> fail "expected the original fact and tick"
+  in
+  check_public_trace ();
   check_total "original source" (Some 1) (initial ());
-  let base, _ = Result.get_ok (Store.compact_log first ~at:201.5) in
-  check_total "archived source uses the stored normalization" (Some 1) (initial ());
+  let base = if later then first else (
+    let base, _ = Result.get_ok (Store.compact_log first ~at:201.5) in
+    check_total "archived source retains the exact trace" (Some 1) (initial ());
+    base)
+  in
   let two, r2 = committed base ~at:202. (remember owner) in
   let replace old claim =
     Direct.Supersede {old = Types.memory_id_of_claim old; claim; category = Constraint;
@@ -1834,8 +1854,62 @@ let test_trace_and_replacements () =
   let four, last = committed three ~at:204. (replace "the port changed" owner) in
   let range = revisions r2.revision last.revision in
   check_total "replacement with a gain followed by one with a touch" (Some 1) (read range);
+  if later then (
+    check_total "replay uses the exact source before compaction" (Some 1) (initial ());
+    let bytes = file_bytes (log_path place) in
+    let n = String.length prefix in
+    let suffix = String.sub bytes n (String.length bytes - n) in
+    let changed = match r1.cause with
+      | Direct fields -> {r1 with cause = Direct {fields with trace = String.trim trace}}
+      | _ -> fail "expected a direct write"
+    in
+    write_file (log_path place) (opening ^ encoded (Committed changed) ^ "\n" ^ suffix);
+    check_total "a differing live trace cannot use a trimmed replay" None (initial ());
+    write_file (log_path place) bytes);
   let _ = Result.get_ok (Store.compact_log four ~at:205.) in
-  check_total "both replacement shapes remain usable" (Some 1) (read range)
+  check_total "both replacement shapes remain usable" (Some 1) (read range);
+  check_total "the archived source witnesses the original request" (Some 1) (initial ());
+  check_public_trace ()
+;;
+
+let test_source_across_capture kind () =
+  with_balance_store @@ fun place read ->
+  let path = log_path place in
+  let store = booted place in
+  let store = match kind with
+    | `Gain -> store
+    | `Touch | `Real_touch -> fst (committed store ~at:200.25 (remember port))
+  in
+  let prefix = file_bytes path in
+  let trace = if kind = `Touch then "turn" else "  turn  " in
+  let write = remember port in
+  let effects = match Direct.plan ~by:Effects.Keeper ~at:201. ~trace_id:trace (Store.memory store).facts write with
+    | Writes plan -> plan.effects
+    | _ -> fail "expected an edit"
+  in
+  let first, row = match Store.commit_direct store ~at:201. ~by:Effects.Keeper ~trace write effects with
+    | Committed {store; line} -> store, line
+    | _ -> fail "commit"
+  in
+  let through = String.length (file_bytes path) in
+  let two, _ = committed first ~at:202. (remember owner) in
+  let _, _ = committed two ~at:203. (remember "later addition") in
+  let range = revisions row.revision row.revision in
+  check_total "exact original replay" (Some 1) (read range);
+  if kind <> `Real_touch then (
+    let bytes = file_bytes path in
+    let suffix = String.sub bytes through (String.length bytes - through) in
+    let changed = match row.cause with
+      | Direct fields ->
+        let trace = if kind = `Gain then " turn   " else " turn " in
+        {row with cause = Direct {fields with trace}}
+      | _ -> fail "expected the direct cause"
+    in
+    write_file path (prefix ^ encoded (Committed changed) ^ "\n" ^ suffix));
+  let expected = if kind = `Real_touch then Some 1 else None in
+  check_total "the original bytes are authoritative" expected (read range);
+  let _ = Result.get_ok (Store.compact_log (booted place) ~at:204.) in
+  check_total "compaction does not change the verdict" expected (read range)
 ;;
 
 let test_archived_edits variant () =
@@ -2476,7 +2550,11 @@ let () =
         ; test_case "support evidence survives compaction" `Quick (test_support_evidence false)
         ; test_case "a false missing premise cannot be archived" `Quick (test_support_evidence true)
         ; test_case "cold missing premise" `Quick (test_archived_edits `Missing)
-        ; test_case "stored trace and two kinds of supersession" `Quick test_trace_and_replacements
+        ; test_case "stored trace and two kinds of supersession" `Quick (test_trace_and_replacements false)
+        ; test_case "untrimmed source at a past boundary" `Quick (test_trace_and_replacements true)
+        ; test_case "altered gain trace across capture" `Quick (test_source_across_capture `Gain)
+        ; test_case "altered touch trace across capture" `Quick (test_source_across_capture `Touch)
+        ; test_case "original touch trace across capture" `Quick (test_source_across_capture `Real_touch)
         ; test_case "answer order in the image" `Quick (test_latest_answer `Order)
         ; test_case "answer trace in the image" `Quick (test_latest_answer `Trace)
         ; test_case "cold withdrawal payload" `Quick (test_archived_edits `Body)

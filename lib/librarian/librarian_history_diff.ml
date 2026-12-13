@@ -122,7 +122,9 @@ let project_rows ~range ~current ~revision ~unsequenced ~changes ~sequence_suffi
     last_rev := c.revision;
     if includes range ~at:c.at ~revision:(Some c.revision) then (
       ticks := c :: !ticks;
-      changes_at { seq = Some c.seq; revision = Some c.revision; at = c.at; source = Some c.source }
+      (* Keep the public event source normalized. Replay uses the exact tick. *)
+      let source = {c.source with trace_id = String.trim c.source.trace_id} in
+      changes_at { seq = Some c.seq; revision = Some c.revision; at = c.at; source = Some source }
         ~added:c.added ~removed:c.removed);
     List.iter (fun (fact, _) -> Hashtbl.remove held (id fact)) c.removed;
     List.iter (fun fact -> if wanted fact then Hashtbl.replace held (id fact) fact) c.added) changes;

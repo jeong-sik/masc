@@ -9,8 +9,15 @@ type t =
   }
 
 let of_commit ~line_at (commit : Librarian_log.commit) =
+  (* The existing source field participates in snapshot hashing. Trimming
+     the trace here would change replay after compaction, including on
+     touches and retractions which have no new fact to identify the source. *)
+  let source = match Librarian_rewrite.source commit.cause commit.effects with
+    | Some source when not (String.equal (String.trim source.trace_id) "") -> source
+    | Some _ | None -> Librarian_log.memory_source commit.cause
+  in
   { seq = commit.seq; revision = commit.revision; at = commit.at; line_at
-  ; source = Librarian_log.memory_source commit.cause
+  ; source
   ; added = commit.effects.added; removed = commit.effects.removed }
 ;;
 

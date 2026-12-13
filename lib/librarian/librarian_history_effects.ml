@@ -42,25 +42,19 @@ module Inventory = Librarian_history_inventory
 module Current = Keeper_memory_os_current_types
 module Detail = Memory_balance_laws.Detail
 
-(* The live log stores the exact trace in the cause. Archived details
-   retain only the normalized source from Librarian_log.memory_source. *)
-type source =
-  { family : Current.source_kind
-  ; trace_hash : string
-  ; normalized : bool
-  }
+(* Only retain the comparison digest in the trend. As for the snapshot
+   digest, source trace bytes matter, including surrounding whitespace. *)
+type source = { family : Current.source_kind; trace_hash : string }
 
 let hash text = Agent_core_sha256.(digest_string text |> to_raw_string)
-let source ~normalized (s : Current.source) =
-  { family = s.kind; trace_hash = hash s.trace_id; normalized }
+let source (s : Current.source) =
+  { family = s.kind; trace_hash = hash s.trace_id }
 ;;
 
 let agrees (image : Current.t) = function
   | None -> false
   | Some s ->
-    let trace = image.source.trace_id in
-    let trace = if s.normalized then String.trim trace else trace in
-    s.family = image.source.kind && String.equal (hash trace) s.trace_hash
+    s.family = image.source.kind && String.equal (hash image.source.trace_id) s.trace_hash
 ;;
 
 type t =
@@ -79,9 +73,15 @@ let valid_loss ((f : Types.fact), (removal : Librarian_effects.removal)) =
 
 let inspect (c : Librarian_log.commit) =
   let expected = Librarian_rewrite.source c.cause c.effects in
+  let matches_origin (fact : Types.fact) =
+    (* A legacy empty origin defers attribution to the journal. *)
+    not (Types.is_ordinary fact) || String.equal fact.origin.trace_id "" ||
+    Option.exists (fun (s : Current.source) -> String.equal fact.origin.trace_id s.trace_id) expected
+  in
   { consistent = command_matches c && List.for_all valid_loss c.effects.removed
+                 && List.for_all matches_origin c.effects.added
   ; edit = Inventory.edit ~at:c.at ~revision:c.revision c.effects
-  ; expected = Option.map (source ~normalized:false) expected }
+  ; expected = Option.map source expected }
 ;;
 
 let movement e = Inventory.movement e.edit
@@ -136,7 +136,7 @@ let detail (c : Librarian_memory_change.t) =
     Types.memory_id fact, why
   in
   { edit = Inventory.edit ~at:c.at ~revision:c.revision ordinary
-  ; source = source ~normalized:true c.source
+  ; source = source c.source
   ; replacements = List.map (fun (_, r) -> Row.removal_of_effect r) ordinary.removed
   ; reasons = List.map reason ordinary.removed
   ; valid = List.for_all valid_loss c.removed }

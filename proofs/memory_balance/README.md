@@ -243,13 +243,17 @@ before the first selected change. It uses no additional log reads.
 
 Formation preserves the action family, full ordinary additions,
 reobservations and replacement IDs. The detailed record supplies
-withdrawn facts, reasons and the normalized source. `Detail.possible_iff`
+withdrawn facts, reasons and the recorded source. `Detail.possible_iff`
 requires a compatible direct request of the recorded kind or an empty
 ordinary edit, which is possible for personal memory. `Detail.unique`
 covers the inferred request's IDs and variant. The original actor and
 reason of the command cannot be recovered independently. The latest
-live rewrite is checked against the exact source and the archived one
-against the normalized trace and source kind.
+live or archived rewrite must agree with the source kind and trace
+of the current image. Snapshot hashing uses the exact source, including
+spaces. Both live and newly archived details retain the original trace
+in the existing source field. Only event presentation trims it. An
+older archive can have lost these bytes. A conflicting trace or a
+failed digest leaves the endpoint unknown, including after compaction.
 
 The writer appends new ordinary facts after survivors. `Detail.appended_iff`
 characterizes that suffix, including the order of multiple additions.

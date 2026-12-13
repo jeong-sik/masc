@@ -852,12 +852,17 @@
     const remSec = (data.state === "live" && data.playing && typeof data.playing.remaining === "number")
       ? data.playing.remaining
       : null;
-    const waitingForHandover = (remSec !== null && remSec <= 3.5)
-      || (data.state === "live" && !data.playing && Array.isArray(data.up_next) && data.up_next.length > 0);
+    const tunedWaiting = data.state === "waiting"
+      && window.RadioPlayer
+      && typeof window.RadioPlayer.isTuned === "function"
+      && window.RadioPlayer.isTuned();
+    const waitingForHandover = (remSec !== null && remSec <= 12.0)
+      || (data.state === "live" && !data.playing && Array.isArray(data.up_next) && data.up_next.length > 0)
+      || tunedWaiting;
     if (waitingForHandover) {
       const waitMs = (remSec !== null && remSec > 0)
         ? Math.max(120, Math.ceil(remSec * 1000) + 180)
-        : 220;
+        : (tunedWaiting ? 1000 : 220);
       handoverTimer = window.setTimeout(() => {
         handoverTimer = null;
         refreshOnAir();
@@ -1087,6 +1092,9 @@
     if (isNowTuned && lastOnAir) {
       const drift = (Date.now() - lastOnAirReceivedAt) / 1000;
       window.RadioPlayer.sync(lastOnAir, drift);
+      if (drift > 2.5) {
+        refreshOnAir();
+      }
     } else if (!isNowTuned) {
       stopSpotifyIfEnabled();
     }

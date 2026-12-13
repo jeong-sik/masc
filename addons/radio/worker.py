@@ -1908,6 +1908,7 @@ async def serve(args):
             local_channel=args.local_channel,
             wired_outputs=wired_outputs,
             stage_active_fn=lambda cid, now: hub.stage.active_cue(cid, now=now) is not None,
+            search=search,
         )
         air.reconcile_on_boot()
         worker = RadioWorker(store, config, search, air, hub=hub)

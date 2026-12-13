@@ -241,11 +241,13 @@ class AirEngine:
         local_channel: str | None = None,
         wired_outputs: set[str] | None = None,
         stage_active_fn=None,
+        search=None,
         clock=None,
     ):
         self.store = store
         self.config = config
         self.voice = voice
+        self.search = search
         self.local = local_playback or LocalPlayback(enabled=False)
         self._local_channel_override = local_channel
         self.wired_outputs: set[str] = set(wired_outputs or set())
@@ -261,6 +263,8 @@ class AirEngine:
         self._recent_auto_tracks: dict[str, list[str]] = {}
         self._auto_dj_source_idx: dict[str, int] = {}
         self._spot_tasks: dict[str, asyncio.Task] = {}
+        self._fallback_tasks: dict[str, asyncio.Task] = {}
+        self._fallback_attempted: set[str] = set()
         self._spot_backoff_until: dict[str, float] = {}
         self._last_break_key: dict[str, str] = {}
         self._last_idle_key: dict[str, str] = {}
@@ -468,12 +472,62 @@ class AirEngine:
         async with self._tick_lock:
             self._shutting_down = True
             tasks = [t for t in self._spot_tasks.values() if not t.done()]
+            tasks.extend(t for t in self._fallback_tasks.values() if not t.done())
             for task in tasks:
                 task.cancel()
             self._spot_tasks.clear()
+            self._fallback_tasks.clear()
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
         await self.local.stop_async()
+
+    async def _resolve_fallback_for_track(self, track: dict | None, *, timeout: float = 8.0) -> dict | None:
+        if track is None or self.search is None:
+            return track
+        if track.get("source") not in (TrackSource.APPLE_MUSIC, TrackSource.SPOTIFY):
+            return track
+        if track.get("fallback_video"):
+            return track
+        resolver = getattr(self.search, "resolve_fallback_video", None)
+        if not callable(resolver):
+            return track
+        try:
+            vid = await asyncio.wait_for(resolver(track), timeout=timeout)
+        except (TimeoutError, asyncio.CancelledError) as exc:
+            if isinstance(exc, asyncio.CancelledError):
+                raise
+            LOG.debug("Fallback video resolution timed out for %s", track.get("id"))
+            return track
+        except Exception as exc:
+            LOG.debug("Fallback video resolution failed for %s: %s", track.get("id"), exc)
+            return track
+        if vid:
+            return self.store.get_track(track["id"]) or {**track, "fallback_video": vid}
+        return track
+
+    def _schedule_fallback_bg(self, track: dict | None):
+        if self._shutting_down or track is None or self.search is None:
+            return
+        if track.get("source") not in (TrackSource.APPLE_MUSIC, TrackSource.SPOTIFY):
+            return
+        if track.get("fallback_video"):
+            return
+        tid = track.get("id")
+        if not isinstance(tid, str) or not tid or tid in self._fallback_attempted or tid in self._fallback_tasks:
+            return
+        if len(self._fallback_tasks) >= 4:
+            return
+        if len(self._fallback_attempted) > 512:
+            self._fallback_attempted.clear()
+        self._fallback_attempted.add(tid)
+
+        async def _run():
+            try:
+                await self._resolve_fallback_for_track(dict(track), timeout=10.0)
+            finally:
+                self._fallback_tasks.pop(tid, None)
+
+        self._fallback_tasks[tid] = asyncio.create_task(_run())
 
     def _resolve_channel(self, channel_id: str | None, actor: str | None, now: float) -> ChannelConfig:
         st = self.config.station
@@ -697,6 +751,13 @@ class AirEngine:
                 now=now,
             )
 
+        if cur is not None and cur.get("track"):
+            self._schedule_fallback_bg(cur["track"])
+        upcoming_rows = self.store.queued_segments(ch.id, limit=2)
+        for up_seg in upcoming_rows:
+            if up_seg.get("track"):
+                self._schedule_fallback_bg(up_seg["track"])
+
         if self.stage_active_fn is not None and self.stage_active_fn(ch.id, now):
             # Also cover cues restored from the station database after restart.
             self._reset_host_wait(ch.id)
@@ -708,7 +769,7 @@ class AirEngine:
             self._reset_host_wait(ch.id)
             return local_action
 
-        has_queued = bool(self.store.queued_segments(ch.id, limit=1))
+        has_queued = bool(upcoming_rows)
         lead = self.adaptive_pre_break_seconds(active_host, st)
 
         if (cur is not None and cur["kind"] == SegmentKind.TRACK and cur["ends_at"] is not None
@@ -805,6 +866,8 @@ class AirEngine:
                     started_auto = self._start_auto_dj_track(ch.id, st, now)
                     if started_auto is not None:
                         cur = started_auto
+                        if cur.get("track"):
+                            self._schedule_fallback_bg(cur["track"])
                         self._idle_since.pop(ch.id, None)
                         self._spot_streak[ch.id] = 0
                         self.notify_change(ch.id, "segment_start")
@@ -905,6 +968,8 @@ class AirEngine:
             if not pool:
                 continue
             fresh = [t for t in pool if t["id"] not in recent] or pool
+            if src in (TrackSource.APPLE_MUSIC.value, TrackSource.SPOTIFY.value):
+                fresh = [t for t in fresh if t.get("fallback_video")] or fresh
             chosen = secrets.choice(fresh)
             self._auto_dj_source_idx[channel_id] = (idx + 1) % len(rotation)
             hist = self._recent_auto_tracks.setdefault(channel_id, [])
@@ -1093,7 +1158,13 @@ class AirEngine:
             }
 
         audio_key = f"speak:{ch.id}:{speaker}:{ts}:{os.urandom(6).hex()}"
-        audio_file, dur = await self.voice.synthesize(speaker, words, key=audio_key, language=st.language)
+        if track is not None:
+            (audio_file, dur), track = await asyncio.gather(
+                self.voice.synthesize(speaker, words, key=audio_key, language=st.language),
+                self._resolve_fallback_for_track(track, timeout=8.0),
+            )
+        else:
+            audio_file, dur = await self.voice.synthesize(speaker, words, key=audio_key, language=st.language)
         post_ts = float(self.clock()) if now is None else now
 
         created_ask = None
@@ -1250,7 +1321,16 @@ class AirEngine:
         if mode == PlaybackMode.REHEARSAL:
             return {"rehearsal": True, "channel": ch.id, "track": keeper_track(track)}
 
-        eff_host, _, _, _ = self.effective_host(ch, ts, st.tz())
+        track = await self._resolve_fallback_for_track(track, timeout=8.0) or track
+        post_ts = float(self.clock()) if now is None else now
+        st = self.config.station
+        ch = st.channel(ch.id)
+        self._check_host_authority(st, ch, actor, post_ts)
+        mode = self.store.mode()
+        if mode == PlaybackMode.REHEARSAL:
+            return {"rehearsal": True, "channel": ch.id, "track": keeper_track(track)}
+
+        eff_host, _, _, _ = self.effective_host(ch, post_ts, st.tz())
         speaker = actor or eff_host or st.default_host or "station"
         if mark_effect is not None:
             mark_effect()
@@ -1263,17 +1343,17 @@ class AirEngine:
                 speaker_name=st.participant_credit(speaker),
                 title=f"{track['artist']} - {track['title']}",
                 track_id=track["id"],
-                now=ts,
+                now=post_ts,
             )
-            _, slot_s, _ = ch.current_show(ts, st.tz())
-            self.store.record_shift_break(ch.id, slot_s, ts)
+            _, slot_s, _ = ch.current_show(post_ts, st.tz())
+            self.store.record_shift_break(ch.id, slot_s, post_ts)
             if req_row is not None:
                 self.store.update_listener_request(
                     req_row["id"],
                     status=RequestStatus.PLAYED,
                     handled_by=speaker,
                     reply_segment_id=seg["id"],
-                    now=ts,
+                    now=post_ts,
                 )
         self.record_host_response(ch.id, speaker, ts, slot_start=slot_s)
         self._pre_break_sent.pop(ch.id, None)
@@ -1281,7 +1361,7 @@ class AirEngine:
         self.store.cancel_open_standby_offers(ch.id, reason="primary_returned", now=ts)
         self.notify_change(ch.id, "play_track")
         if self.store.current_segment(ch.id) is None and mode == PlaybackMode.LIVE:
-            await self.tick(ts)
+            await self.tick(post_ts)
         return {"channel": ch.id, "track_segment": keeper_segment(seg)}
 
     async def panel_reply(

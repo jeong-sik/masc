@@ -2850,6 +2850,377 @@ vm.runInNewContext(PLAYER_JS, sandbox);
             )
             self.assertEqual(proc.returncode, 0, msg=f"Async resume test failed:\n{proc.stdout}\n{proc.stderr}")
 
+    async def test_fallback_video_migration_resolution_and_air_integration(self):
+        import sqlite3
+        from models import public_track
+        # 1. Schema migration: an older DB without `fallback_video` column migrates idempotently on boot
+        legacy_dir = self.root / "legacy_state"
+        legacy_dir.mkdir(mode=0o700)
+        legacy_db = legacy_dir / "radio.sqlite3"
+        conn = sqlite3.connect(str(legacy_db))
+        conn.execute("""
+            CREATE TABLE tracks (
+                id TEXT PRIMARY KEY, source TEXT NOT NULL, artist TEXT NOT NULL,
+                title TEXT NOT NULL, seconds INTEGER NOT NULL, channel TEXT NOT NULL DEFAULT '',
+                url TEXT NOT NULL DEFAULT '', local_path TEXT, tags_json TEXT NOT NULL DEFAULT '[]',
+                added_by TEXT, added_at REAL NOT NULL
+            )
+        """)
+        conn.execute(
+            "INSERT INTO tracks(id, source, artist, title, seconds, url, added_at) VALUES(?, ?, ?, ?, ?, ?, ?)",
+            ("apple:1820264341", "apple_music", "MeloMance", "Love, Maybe", 186, "https://music.apple.com/us/song/1820264341", self.now),
+        )
+        conn.commit()
+        conn.close()
+
+        migrated = RadioStore(legacy_dir)
+        try:
+            self.assertTrue(migrated.set_track_fallback_video("apple:1820264341", "dQw4w9WgXcQ"))
+            tr = migrated.get_track("apple:1820264341")
+            assert tr is not None
+            self.assertEqual(tr["fallback_video"], "dQw4w9WgXcQ")
+            # Subsequent upsert without fallback_video preserves existing fallback_video
+            migrated.upsert_track(
+                track_id="apple:1820264341",
+                source=TrackSource.APPLE_MUSIC,
+                artist="MeloMance",
+                title="Love, Maybe",
+                seconds=186,
+            )
+            tr2 = migrated.get_track("apple:1820264341")
+            assert tr2 is not None
+            self.assertEqual(tr2["fallback_video"], "dQw4w9WgXcQ")
+            proj = public_track(tr2)
+            assert proj is not None
+            self.assertIsNone(proj["video"])
+            self.assertEqual(proj["apple_song"], "1820264341")
+            self.assertEqual(proj["fallback_video"], "dQw4w9WgXcQ")
+        finally:
+            migrated.close()
+
+        # 2. TrackSearcher.resolve_fallback_video reuses local YT match first, then filters yt-dlp candidates
+        self.store.upsert_track(
+            track_id="AbCdEfGhIjK",
+            source=TrackSource.YOUTUBE,
+            artist="Kim Dong Ryul",
+            title="Should I Say I Love You Again",
+            seconds=288,
+        )
+        ap_local = self.store.upsert_track(
+            track_id="apple:1563046470",
+            source=TrackSource.APPLE_MUSIC,
+            artist="Kim Dong Ryul",
+            title="Should I Say I Love You Again",
+            seconds=288,
+        )
+        searcher = TrackSearcher(self.store, yt_dlp="/usr/bin/true", allow_youtube=True, allow_live_network=True)
+        resolved_local = await searcher.resolve_fallback_video(ap_local)
+        self.assertEqual(resolved_local, "AbCdEfGhIjK")
+
+        ap_remote = self.store.upsert_track(
+            track_id="apple:1118228631",
+            source=TrackSource.APPLE_MUSIC,
+            artist="Urban Zakapa",
+            title="I Don't Love You",
+            seconds=255,
+        )
+        fake_cands = [
+            {"id": "11111111111", "artist": "Random Fan", "title": "Urban Zakapa I Don't Love You Piano Cover", "seconds": 250, "channel": "PianoFan", "channel_is_verified": False},
+            {"id": "22222222222", "artist": "Urban Zakapa", "title": "I Don't Love You", "seconds": 256, "channel": "Urban Zakapa - Topic", "channel_is_verified": True},
+            {"id": "33333333333", "artist": "React Guy", "title": "Urban Zakapa I Don't Love You Reaction", "seconds": 600, "channel": "ReactChannel", "channel_is_verified": False},
+        ]
+        with patch.object(searcher, "_fetch_youtube_candidates_sync", return_value=fake_cands):
+            resolved_remote = await searcher.resolve_fallback_video(ap_remote)
+        self.assertEqual(resolved_remote, "22222222222")
+        self.assertEqual(self.store.get_track("apple:1118228631")["fallback_video"], "22222222222")
+
+        # 3. AirEngine.speak resolves fallback_video concurrently with TTS & exposes it in public_on_air
+        sp_track = self.store.upsert_track(
+            track_id="spotify:track:4cOdK2wGLETKBW3PvgPWqT",
+            source=TrackSource.SPOTIFY,
+            artist="Rick Astley",
+            title="Never Gonna Give You Up",
+            seconds=213,
+        )
+        air_with_search = AirEngine(
+            self.store, self.config, self.voice,
+            local_playback=LocalPlayback(enabled=False),
+            search=searcher,
+            clock=lambda: self.now,
+        )
+        with patch.object(searcher, "_fetch_youtube_candidates_sync", return_value=[
+            {"id": "dQw4w9WgXcQ", "artist": "Rick Astley", "title": "Never Gonna Give You Up", "seconds": 213, "channel": "Rick Astley - Topic", "channel_is_verified": True},
+        ]):
+            await air_with_search.speak(
+                actor="host-a",
+                channel="main",
+                text="Here is our next song.",
+                consent=True,
+                track_id=sp_track["id"],
+            )
+        self.assertEqual(self.store.get_track(sp_track["id"])["fallback_video"], "dQw4w9WgXcQ")
+        # Advance past voice to track and verify public_on_air contains fallback_video
+        cur = self.store.current_segment("main")
+        assert cur is not None
+        await air_with_search.tick(cur["ends_at"] + 0.1)
+        on_air = air_with_search.public_on_air("main", now=cur["ends_at"] + 0.5)
+        self.assertEqual(on_air["playing"]["track"]["source"], "spotify")
+        self.assertEqual(on_air["playing"]["track"]["fallback_video"], "dQw4w9WgXcQ")
+
+        # 4. Auto-DJ local action returns "play" (not "start") so LocalPlayback actually starts audio
+        self.store.cancel_queued("main")
+        cur2 = self.store.current_segment("main")
+        if cur2 is not None:
+            self.store.finish_segment(cur2["id"], SegmentStatus.FINISHED, self.now + 500)
+        air_with_search._spot_streak["main"] = 1
+        air_with_search._idle_since["main"] = self.now + 500 - 120
+        action = await air_with_search._tick_channel(self.config.station.channel("main"), self.config.station, self.now + 500)
+        self.assertIsNotNone(action)
+        self.assertEqual(action[0], "play")
+        await air_with_search.shutdown()
+
+    def test_player_fallback_video_voice_cache_catchup_and_tail_handover(self):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node not installed")
+        player_js = (RADIO_DIR / "site" / "player.js").read_text(encoding="utf-8")
+        script = r"""
+const assert = require("assert");
+const vm = require("vm");
+
+function makeEl(id, tag = "div") {
+  const el = {
+    id, tagName: tag.toUpperCase(), hidden: true, _tc: "", src: "",
+    get textContent() { return this._tc; },
+    set textContent(v) { this._tc = String(v); if (this._tc === "") this.children = []; },
+    volume: 1, muted: false, paused: true, readyState: 1, duration: 180, currentTime: 0,
+    children: [], attrs: {}, listeners: {},
+    appendChild(child) { this.children.push(child); return child; },
+    removeAttribute(k) { delete this.attrs[k]; if (k === "src") this.src = ""; },
+    setAttribute(k, v) { this.attrs[k] = v; },
+    getAttribute(k) { return this.attrs[k]; },
+    addEventListener(ev, fn) { this.listeners[ev] = fn; },
+    removeEventListener(ev, fn) { delete this.listeners[ev]; },
+    play() { this.paused = false; return Promise.resolve(); },
+    pause() { this.paused = true; },
+    load() {},
+    getContext() { return { clearRect() {}, fillRect() {}, fillStyle: "" }; },
+  };
+  return el;
+}
+
+const els = {
+  "vu-meter": makeEl("vu-meter", "canvas"),
+  "vu-mode": makeEl("vu-mode"),
+  "vu-db": makeEl("vu-db"),
+  "yt-stage": makeEl("yt-stage"),
+  "yt-player": makeEl("yt-player"),
+  "spotify-stage": makeEl("spotify-stage"),
+  "spotify-player": makeEl("spotify-player"),
+  "embed-stage": makeEl("embed-stage"),
+  "direct-audio": makeEl("direct-audio", "audio"),
+  "vault-video": makeEl("vault-video", "video"),
+  "hear": makeEl("hear", "button"),
+};
+
+let audioState = "suspended";
+let resolveResume;
+let resumePromise = new Promise((r) => { resolveResume = () => { audioState = "running"; r(); }; });
+let fakeClock = 10.0;
+const voiceFetches = [];
+const startedVoices = [];
+const ytLoads = [];
+const ytPlayers = [];
+const soloistPosts = [];
+
+function makeSynthAudio(durationSec, onsetSec, endSpeechSec) {
+  const sr = 1000;
+  const arr = new Float32Array(Math.floor(durationSec * sr));
+  const a = Math.floor(onsetSec * sr);
+  const b = Math.floor(endSpeechSec * sr);
+  for (let i = a; i < b && i < arr.length; i += 1) arr[i] = 0.25;
+  return { duration: durationSec, sampleRate: sr, getChannelData: () => arr };
+}
+
+class FakeAudioContext {
+  constructor() {
+    this.destination = {};
+  }
+  get state() { return audioState; }
+  get currentTime() { return fakeClock; }
+  createGain() { return { gain: { value: 1, setValueAtTime() {} }, connect() {} }; }
+  createAnalyser() { return { fftSize: 256, smoothingTimeConstant: 0.65, connect() {}, getByteTimeDomainData() {} }; }
+  createMediaElementSource() { return { connect() {} }; }
+  createBufferSource() {
+    const rateEvents = [];
+    const src = {
+      buffer: null,
+      playbackRate: { setValueAtTime(val, t) { rateEvents.push({ val, t }); } },
+      connect() {},
+      start(when, offset) { startedVoices.push({ when, offset, rateEvents, src }); },
+      stop() { this.stopped = true; },
+      disconnect() {},
+      onended: null,
+    };
+    return src;
+  }
+  decodeAudioData(_buf, ok) { ok(makeSynthAudio(25, 1.0, 24.0)); }
+  resume() { return resumePromise; }
+}
+
+class FakeYTPlayer {
+  constructor(_target, opts) {
+    this.opts = opts;
+    ytPlayers.push(this);
+    setTimeout(() => opts.events.onReady(), 0);
+  }
+  loadVideoById(arg) { ytLoads.push(arg); }
+  setVolume() {}
+  mute() {}
+  unMute() {}
+  isMuted() { return false; }
+  playVideo() { this.playCalls = (this.playCalls || 0) + 1; }
+  stopVideo() {}
+  destroy() {}
+}
+
+const sandbox = {
+  console,
+  performance: { now: () => fakeClock * 1000 },
+  URL,
+  AbortController,
+  Uint8Array,
+  Float32Array,
+  Math,
+  Number,
+  Promise,
+  Error,
+  fetch: async (url, opts) => {
+    if (url.startsWith("/voice/")) {
+      voiceFetches.push(url);
+      return { ok: true, status: 200, arrayBuffer: async () => new ArrayBuffer(16) };
+    }
+    if (url === "/spotify/sync") {
+      soloistPosts.push(opts && opts.body);
+    }
+    return { ok: true, status: 200, json: async () => ({ ok: true }) };
+  },
+  document: {
+    title: "Radio 24",
+    getElementById: (id) => els[id] || null,
+    createElement: (tag) => makeEl("", tag),
+    head: { appendChild() {} },
+  },
+  window: null,
+  AudioContext: FakeAudioContext,
+  YT: { Player: FakeYTPlayer, PlayerState: { PLAYING: 1, ENDED: 0 } },
+  setTimeout,
+  clearTimeout,
+  requestAnimationFrame: () => 0,
+  addEventListener() {},
+  location: { origin: "https://radio.crying.pictures" },
+};
+sandbox.window = sandbox;
+vm.runInNewContext(PLAYER_JS, sandbox);
+
+(async () => {
+  const P = sandbox.window.RadioPlayer;
+  P.setCapabilities({ stage: false, apple_music: false, spotify_soloist: false, local_channel: null });
+  P.toggleTune();
+
+  // 1. Fresh Tune In ("다시 들으면") 4.5s into a 25s voice ment while AudioContext is suspended:
+  //    must fetch ONCE, cache decoded AudioBuffer, and on resume start at speech onset (~0.92s)
+  //    instead of chopping off the first sentence!
+  P.sync({
+    state: "live",
+    channel: { id: "main" },
+    playing: { id: "seg-v1", kind: "voice", elapsed: 4.5, audio_url: "/voice/voice_retune01.mp3" },
+  }, 0);
+  await new Promise((r) => setTimeout(r, 25));
+  assert.strictEqual(voiceFetches.length, 1, "initial suspended fetch should happen once");
+  assert.strictEqual(startedVoices.length, 0);
+  resolveResume();
+  await new Promise((r) => setTimeout(r, 25));
+  assert.strictEqual(voiceFetches.length, 1, "resumed playback MUST reuse cached decoded AudioBuffer (no double fetch)");
+  assert.strictEqual(startedVoices.length, 1);
+  assert.ok(startedVoices[0].offset >= 0.90 && startedVoices[0].offset <= 0.95,
+    `fresh Tune In at 4.5s must catch up from speech onset ~0.92s, got ${startedVoices[0].offset}`);
+
+  // 2. Tail-safe handover: advance fakeClock so ~2.0s of DJ speech remains, then /on-air flips to an Apple Music track
+  //    with fallback_video -> must NOT cut off the DJ's final words; waits until voice ends, then plays fallback YouTube!
+  const v1 = startedVoices[0];
+  fakeClock = 30.8; // ~2.0s before speechEnd (~32.8s at ~1.06x catchup)
+  const ytLoadsBefore = ytLoads.length;
+  P.sync({
+    state: "live",
+    channel: { id: "main" },
+    playing: {
+      id: "seg-am-1", kind: "track", elapsed: 0.2,
+      track: { source: "apple_music", apple_song: "1820264341", fallback_video: "dQw4w9WgXcQ" },
+    },
+  }, 0);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.strictEqual(v1.src.stopped, undefined, "voice must NOT be interrupted while finishing last 2s");
+  assert.strictEqual(ytLoads.length, ytLoadsBefore, "next track must wait for DJ tail to finish");
+
+  // Natural end of voice immediately flushes pending Apple Music track -> plays via YouTube fallback!
+  fakeClock = 32.8;
+  v1.src.onended();
+  await new Promise((r) => setTimeout(r, 25));
+  assert.strictEqual(ytLoads.length, ytLoadsBefore + 1, "Apple Music track with fallback_video must play via YT.Player");
+  assert.strictEqual(ytLoads[ytLoads.length - 1].videoId, "dQw4w9WgXcQ");
+  assert.ok(ytPlayers[0].playCalls >= 1, "playYouTube must call playVideo()");
+  assert.strictEqual(els["embed-stage"].hidden, true, "blocked Apple embed iframe must stay hidden when fallback plays");
+
+  // 3. If fallback YouTube video is unembeddable (error 150), falls back ONCE to Apple embed and never loops on re-poll
+  const loadsBeforeErr = ytLoads.length;
+  ytPlayers[0].opts.events.onError({ data: 150 });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.strictEqual(els["embed-stage"].hidden, false, "unembeddable fallback must fall back to Apple embed");
+  P.sync({
+    state: "live",
+    channel: { id: "main" },
+    playing: {
+      id: "seg-am-1", kind: "track", elapsed: 5.0,
+      track: { source: "apple_music", apple_song: "1820264341", fallback_video: "dQw4w9WgXcQ" },
+    },
+  }, 0);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.strictEqual(ytLoads.length, loadsBeforeErr, "failed fallback video must not retry in an infinite loop");
+
+  // 4. Spotify track with fallback_video plays via YT.Player on public web,
+  //    but STILL uses Spotify Soloist 2.0 on local host channel!
+  P.sync({
+    state: "live",
+    channel: { id: "main" },
+    playing: {
+      id: "seg-sp-pub", kind: "track", elapsed: 10,
+      track: { source: "spotify", spotify_id: "4cOdK2wGLETKBW3PvgPWqT", spotify_uri: "spotify:track:4cOdK2wGLETKBW3PvgPWqT", fallback_video: "AbCdEfGhIjK" },
+    },
+  }, 0);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.strictEqual(ytLoads[ytLoads.length - 1].videoId, "AbCdEfGhIjK");
+
+  P.setCapabilities({ stage: false, apple_music: false, spotify_soloist: true, local_channel: "main" });
+  P.sync({
+    state: "live",
+    channel: { id: "main" },
+    playing: {
+      id: "seg-sp-local", kind: "track", elapsed: 12,
+      track: { source: "spotify", spotify_id: "4cOdK2wGLETKBW3PvgPWqT", spotify_uri: "spotify:track:4cOdK2wGLETKBW3PvgPWqT", fallback_video: "AbCdEfGhIjK" },
+    },
+  }, 0);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.strictEqual(soloistPosts.length, 1, "local host channel must keep using Spotify Soloist 2.0");
+})().then(() => console.log("FALLBACK_AND_VOICE_OK")).catch((err) => { console.error(err); process.exit(1); });
+"""
+        proc = subprocess.run(
+            [node, "-e", f"const PLAYER_JS = {json.dumps(player_js)};\n" + script],
+            capture_output=True, text=True, timeout=15, check=False,
+        )
+        self.assertEqual(proc.returncode, 0, msg=f"Fallback/voice player test failed:\n{proc.stdout}\n{proc.stderr}")
+        self.assertIn("FALLBACK_AND_VOICE_OK", proc.stdout)
+
 
 @unittest.skipIf(TestClient is None, "aiohttp not installed")
 class BroadcastStationHttpTests(unittest.IsolatedAsyncioTestCase):

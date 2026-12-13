@@ -183,6 +183,7 @@ class TrackSearcher:
         self._spotify_cache: dict[str, tuple[float, list[dict]]] = {}
         self._apple_cache: dict[str, tuple[float, list[dict]]] = {}
         self._discover_cache: dict[str, tuple[float, list[dict]]] = {}
+        self._fallback_cache: dict[str, tuple[float, str | None]] = {}
         self._spotify_token: tuple[str, float] | None = None
         self._spotify_cooldown_until: float = 0.0
         self._spotify_lock = threading.Lock()
@@ -882,6 +883,136 @@ class TrackSearcher:
 
         annotated.sort(key=lambda tr: (bool(tr["recently_played"]),))
         return annotated[:lim]
+
+    @staticmethod
+    def _pick_fallback_candidate(
+        candidates: list[dict],
+        artist: str,
+        title: str,
+        target_seconds: int,
+    ) -> str | None:
+        if not candidates:
+            return None
+        title_norm = normalize_text(title)
+        artist_norm = normalize_text(artist)
+        orig_low = f"{artist} {title}".casefold()
+        noise_words = (
+            "reaction", "review", "interview", "1 hour", "10 hours",
+            "slowed", "sped up", "nightcore", "karaoke", "instrumental",
+            "piano cover", "guitar cover", "dance practice", "teaser",
+        )
+        tol = max(45, int(target_seconds * 0.35)) if target_seconds > 0 else 180
+
+        def _score(cand: dict) -> tuple | None:
+            vid = video_id(cand.get("id") or "")
+            if not vid:
+                return None
+            sec = int(cand.get("seconds") or 0)
+            if not (MIN_TRACK_SECONDS <= sec <= MAX_TRACK_SECONDS):
+                return None
+            raw = f"{cand.get('artist', '')} {cand.get('title', '')}"
+            raw_low = raw.casefold()
+            if any(w in raw_low and w not in orig_low for w in noise_words):
+                return None
+            cand_norm = normalize_text(raw)
+            title_hit = bool(title_norm) and title_norm in cand_norm
+            artist_hit = bool(artist_norm) and artist_norm in cand_norm
+            # Require at least partial token overlap with title or artist
+            if not (title_hit or artist_hit):
+                tokens = [normalize_text(tok) for tok in f"{artist} {title}".split() if len(normalize_text(tok)) >= 2]
+                if tokens and not any(tok in cand_norm for tok in tokens):
+                    return None
+            diff = abs(sec - target_seconds) if target_seconds > 0 else abs(sec - 240)
+            within_tol = diff <= tol
+            is_topic, is_official = _is_official_channel(cand.get("channel") or "")
+            is_verified = bool(cand.get("channel_is_verified"))
+            return (
+                not within_tol,
+                not (title_hit and artist_hit),
+                not title_hit,
+                not is_topic,
+                not is_verified,
+                not is_official,
+                diff,
+            )
+
+        ranked: list[tuple[tuple, str]] = []
+        for cand in candidates:
+            sc = _score(cand)
+            if sc is not None:
+                ranked.append((sc, cand["id"]))
+        if not ranked:
+            return None
+        ranked.sort(key=lambda pair: pair[0])
+        return ranked[0][1]
+
+    def _find_fallback_video_sync(self, artist: str, title: str, target_seconds: int) -> str | None:
+        if not self.yt_dlp:
+            return None
+        for q in (f"{artist} {title} audio", f"{artist} {title}"):
+            cands = self._fetch_youtube_candidates_sync(q, 5)
+            vid = self._pick_fallback_candidate(cands, artist, title, target_seconds)
+            if vid:
+                return vid
+        return None
+
+    async def resolve_fallback_video(self, track: dict) -> str | None:
+        """Resolve and cache a full-length playable YouTube video ID for Apple Music / Spotify tracks."""
+        if not isinstance(track, dict):
+            return None
+        if track.get("source") not in (TrackSource.APPLE_MUSIC, TrackSource.SPOTIFY):
+            return None
+        existing_fv = video_id(track.get("fallback_video") or "")
+        if existing_fv:
+            return existing_fv
+        tid = track.get("id")
+        artist = str(track.get("artist") or "").strip()
+        title = str(track.get("title") or "").strip()
+        if not (isinstance(tid, str) and tid and artist and title):
+            return None
+        target_sec = int(track.get("seconds") or 0)
+
+        # 1. Zero-latency catalog lookup: reuse an already verified YouTube catalog entry if matched
+        title_norm = normalize_text(title)
+        artist_norm = normalize_text(artist)
+        local_yt = self.store.list_tracks(query=f"{artist} {title}", source=TrackSource.YOUTUBE.value, limit=6)
+        tol = max(45, int(target_sec * 0.35)) if target_sec > 0 else 180
+        for yt_tr in local_yt:
+            hay = normalize_text(f"{yt_tr.get('artist', '')} {yt_tr.get('title', '')}")
+            if title_norm and artist_norm and title_norm in hay and artist_norm in hay:
+                sec = int(yt_tr.get("seconds") or 0)
+                if target_sec <= 0 or abs(sec - target_sec) <= tol:
+                    vid = video_id(yt_tr["id"])
+                    if vid:
+                        self.store.set_track_fallback_video(tid, vid)
+                        track["fallback_video"] = vid
+                        return vid
+
+        if not (self.allow_youtube and self.allow_live_network and self.yt_dlp):
+            return None
+
+        now = time.time()
+        expired = [k for k, (ts, _) in self._fallback_cache.items() if now - ts > YOUTUBE_CACHE_TTL]
+        for k in expired:
+            self._fallback_cache.pop(k, None)
+        while len(self._fallback_cache) > MAX_CACHE_ENTRIES:
+            oldest = min(self._fallback_cache.items(), key=lambda kv: kv[1][0])[0]
+            self._fallback_cache.pop(oldest, None)
+
+        cached = self._fallback_cache.get(tid)
+        if cached is not None and now - cached[0] <= YOUTUBE_CACHE_TTL:
+            vid = cached[1]
+            if vid:
+                self.store.set_track_fallback_video(tid, vid)
+                track["fallback_video"] = vid
+            return vid
+
+        vid = await asyncio.to_thread(self._find_fallback_video_sync, artist, title, target_sec)
+        self._fallback_cache[tid] = (now, vid)
+        if vid:
+            self.store.set_track_fallback_video(tid, vid)
+            track["fallback_video"] = vid
+        return vid
 
     def _discover_itunes_sync(self, query: str, limit: int, country: str) -> list[dict]:
         for cc in _itunes_storefronts(country):

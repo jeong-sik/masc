@@ -172,7 +172,9 @@ let test_record_ready_surfaces_bot_identity () =
       (String.length (json |> U.member "last_ready_at" |> U.to_string) > 0);
     (* Identity is observation, not liveness: gateway is still down. *)
     check bool "connected stays false" false
-      (json |> U.member "connected" |> U.to_bool)))
+      (json |> U.member "connected" |> U.to_bool);
+    check bool "discord omits gateway enabled field" true
+      (json |> U.member "enabled" = `Null)))
 
 let test_bind_persists_binding_and_audit () =
   with_temp_dir @@ fun dir ->

@@ -1454,6 +1454,128 @@ let handle_gate_connector_slack_app_delete state request reqd =
       in
       respond_json_value_with_cors ~status request reqd response_json)
 
+let read_optional_runtime_toml ~runtime_path =
+  match Unix.lstat runtime_path with
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok ""
+  | exception Unix.Unix_error (code, _, _) -> Error (Unix.error_message code)
+  | _ -> Safe_ops.read_file_safe runtime_path
+
+let parse_slack_enabled_json json =
+  let open Result.Syntax in
+  match json with
+  | `Assoc fields ->
+    let* () = validate_json_object_keys ~allowed:[ "enabled" ] fields in
+    (match List.assoc_opt "enabled" fields with
+     | Some (`Bool value) -> Ok value
+     | None -> Error "enabled is required"
+     | Some (`Null | `Int _ | `Intlit _ | `Float _ | `String _ | `Assoc _ | `List _) ->
+       Error "enabled must be a boolean")
+  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
+    Error "request body must be a JSON object"
+
+let commit_slack_enabled_config ~runtime_path ~enabled =
+  match Fs_compat.mkdir_p (Filename.dirname runtime_path) with
+  | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
+  | exception exn ->
+    Error
+      ( `Service_unavailable
+      , Channel_gate.error_json
+          ("config directory preparation failed: " ^ Printexc.to_string exn) )
+  | () ->
+    (match
+       Runtime.with_config_lock ~runtime_config_path:runtime_path (fun () ->
+         let inner =
+           match read_optional_runtime_toml ~runtime_path with
+           | Error detail ->
+             Error
+               ( `Service_unavailable
+               , Channel_gate.error_json ("runtime.toml read failed: " ^ detail) )
+           | Ok current_text ->
+             (match
+                Toml_line_editor.edit_nested_scalar current_text
+                  ~path:[ Runtime_toml_namespace.(key Slack) ]
+                  ~key:"enabled"
+                  ~value:(Some (Toml_line_editor.Bool enabled))
+              with
+              | Error err ->
+                Error
+                  ( `Bad_request
+                  , Channel_gate.error_json
+                      ("runtime.toml edit refused: "
+                       ^ Toml_line_editor.nested_edit_error_message err) )
+              | Ok updated_text ->
+                (match
+                   Runtime.commit_config_text_locked
+                     ~runtime_config_path:runtime_path updated_text
+                 with
+                 | Ok _receipt ->
+                   Workspace_dataset_event.announce
+                     Workspace_dataset_event.Runtime_config;
+                   Ok ()
+                 | Error (Runtime.Config_commit_refused detail) ->
+                   Error
+                     ( `Bad_request
+                     , Channel_gate.error_json ("runtime.toml rejected: " ^ detail) )
+                 | Error (Runtime.Config_commit_write_failed failure) ->
+                   Error
+                     ( `Service_unavailable
+                     , Channel_gate.error_json
+                         ("runtime.toml commit failed: "
+                          ^ Fs_compat.atomic_replace_failure_to_string failure) )))
+         in
+         Ok inner)
+     with
+     | Ok inner -> inner
+     | Error detail ->
+       Error
+         ( `Service_unavailable
+         , Channel_gate.error_json ("runtime config lock failed: " ^ detail) ))
+
+(** POST /api/v1/gate/connector/slack/enabled
+
+    Admin-session-only hot-enable / hot-disable toggle for the Slack connector.
+    Atomically updates [[slack] enabled = <bool>] in [runtime.toml] and toggles
+    the in-process Slack gateway supervisor without restarting the server. *)
+let handle_gate_connector_slack_enabled state request reqd =
+  Http.Request.read_body_async reqd (fun body_str ->
+    match Yojson.Safe.from_string body_str with
+    | exception Yojson.Json_error _ ->
+      respond_json_value_with_cors ~status:`Bad_request request reqd
+        (Channel_gate.error_json "invalid json")
+    | json ->
+      (match parse_slack_enabled_json json with
+       | Error message ->
+         respond_json_value_with_cors ~status:`Bad_request request reqd
+           (Channel_gate.error_json message)
+       | Ok enabled ->
+         let status, response_json =
+           with_slack_apps_crud_lock (fun () ->
+             let base_path = (Mcp_server.workspace_config state).Workspace.base_path in
+             let runtime_path =
+               Config_dir_resolver.runtime_toml_path_for_base_path ~base_path
+             in
+             match commit_slack_enabled_config ~runtime_path ~enabled with
+             | Error err -> err
+             | Ok () ->
+               (* Runs outside [Runtime.with_config_lock] to preserve lock
+                  ordering while still serialized under
+                  [with_slack_apps_crud_lock]. *)
+               (match Server_slack_in_process_gateway.set_enabled ~enabled with
+                | Ok () ->
+                  ( `OK
+                  , `Assoc
+                      [ "ok", `Bool true
+                      ; "enabled", `Bool enabled
+                      ; "reload_scope", `String "hot_reload"
+                      ] )
+                | Error detail ->
+                  ( `Service_unavailable
+                  , Channel_gate.error_json
+                      ("runtime.toml updated, but live Slack connector toggle failed: "
+                       ^ detail) )))
+         in
+         respond_json_value_with_cors ~status request reqd response_json))
+
 (** Register all gate routes on the router. *)
 let add_gate_keeper_route ~read_candle ~sw ~clock =
   Server_route.get (Server_route.Tool { tool_name = "channel_gate" }) "/api/v1/gate/keepers"
@@ -1533,4 +1655,10 @@ let add_routes ~sw ~clock router =
        ~path:"/api/v1/gate/connector/slack/apps" ~methods:[ `DELETE ]
        (fun state request reqd ->
           handle_gate_connector_slack_app_delete state request reqd
+        )
+
+  |> Server_route.post (Server_route.Permission Masc_domain.CanAdmin)
+       "/api/v1/gate/connector/slack/enabled"
+       (fun state request reqd ->
+          handle_gate_connector_slack_enabled state request reqd
         )

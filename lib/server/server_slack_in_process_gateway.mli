@@ -226,3 +226,15 @@ val reconcile_rows_remain_keeper_apps : state:Mcp_server.server_state -> unit
     the saved [.toml] file via {!reload_keeper_app} as soon as a declared
     Keeper has zero remaining shared rows. No-op when no Keeper app is in
     [Rows_remain]. *)
+
+val set_enabled : enabled:bool -> (unit, string) result
+(** In-process hot-enable / hot-disable for the Slack connector without
+    restarting the server. Runs on the owner domain and serializes concurrent
+    lifecycle transitions.
+    - When [enabled = true]: installs {!Env_config_slack.Enabled}, validates
+      {!resolved_trigger_policy}, and starts the shared and per-Keeper Socket
+      Mode gateway fibers on the captured host switch when not already running.
+    - When [enabled = false]: installs {!Env_config_slack.Disabled}, cancels
+      and awaits all running shared and per-Keeper gateway fibers, clears
+      in-memory Keeper app state and shared gateway connection state, and
+      announces the connector change. *)

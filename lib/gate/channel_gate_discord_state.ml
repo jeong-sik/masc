@@ -398,6 +398,7 @@ let snapshot_of_status (status : status) : Channel_gate_connector.snapshot =
         { state = gateway_state_of status.gateway_state
         ; bot_token_present = status.token_present
         ; app_token_present = None
+        ; enabled = None
         ; trigger_policy =
             Discord_gateway_state.trigger_policy_to_string status.trigger_policy
         ; last_ready_at = last_ready_at status

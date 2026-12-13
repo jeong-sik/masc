@@ -55,10 +55,12 @@ val classify_runtime_key_reload_scope :
     belongs to a section republished into {!Runtime}'s materialized state by
     {!Runtime.commit_config_text_locked} ([providers], [models], [runtime],
     [media_readers], [browser], [machines], [typesafeai], [lsp.servers], or a
-    declared provider binding table), and {!Restart_required} otherwise
-    (including process-lifetime bind/port/storage/pool/TLS settings and
-    non-reloaded sections such as [sandbox.*], [exec.ssh.*], [slack.*],
-    [voice.*], [turn.*], [memory.*], and [board.*]). *)
+    declared provider binding table), or a connector key synced live after
+    [Target_runtime] patch commit ([slack.enabled], [slack.trigger_policy],
+    [discord.trigger_policy]), and {!Restart_required} otherwise (including
+    process-lifetime bind/port/storage/pool/TLS settings and non-reloaded
+    sections such as [sandbox.*], [exec.ssh.*], [slack.poll_*], [voice.*],
+    [turn.*], [memory.*], and [board.*]). *)
 
 val is_secret_key : string -> bool
 (** True for keys whose raw values must always be masked (API keys, auth

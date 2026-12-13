@@ -478,6 +478,28 @@ let test_write_and_delete_keeper_app_file_0600_and_redaction () =
         | Ok true -> fail "expected second delete_app_file to report absent"
         | Error detail -> fail ("second delete_app_file failed: " ^ detail)))
 
+let test_gateway_enabled_tracks_connector_state () =
+  let previous = Env_config_slack.connector_state () in
+  Fun.protect
+    ~finally:(fun () -> Env_config_slack.configure_connector previous)
+    (fun () ->
+       status_of (fun _ ->
+         Env_config_slack.configure_connector Env_config_slack.Enabled;
+         check bool "status_json emits enabled=true when Enabled" true
+           (bool_field (State.status_json ()) "enabled");
+         check bool "connector_json emits enabled=true when Enabled" true
+           (bool_field (State.connector_json ()) "enabled");
+         Env_config_slack.configure_connector Env_config_slack.Disabled;
+         check bool "status_json emits enabled=false when Disabled" false
+           (bool_field (State.status_json ()) "enabled");
+         check bool "connector_json emits enabled=false when Disabled" false
+           (bool_field (State.connector_json ()) "enabled");
+         Env_config_slack.configure_connector
+           (Env_config_slack.Invalid_configuration "slack.enabled must be a boolean");
+         check bool "status_json emits enabled=false when Invalid_configuration" false
+           (bool_field (State.status_json ()) "enabled")))
+;;
+
 let () =
   run "channel_gate_slack_state"
     [ ( "availability"
@@ -489,6 +511,8 @@ let () =
             test_both_tokens_present_is_available
         ; test_case "startup error => offline, error preserved" `Quick
             test_startup_error_still_offline_with_reason
+        ; test_case "gateway enabled field tracks Env_config_slack.connector_state" `Quick
+            test_gateway_enabled_tracks_connector_state
         ] )
     ; ( "connected field tracks the registry export"
       , [ test_case

@@ -23,15 +23,23 @@ let invalidation_fields ~base_path ~keeper_name ~limit = function
           |> fun artifact -> Tool_output.with_preview artifact "File invalidations from this memory search" in
         fields @ ["invalidated_sources_artifact", Tool_output.normalized_artifact_ref_to_json artifact], [artifact]
       with
-      | Eio.Cancel.Cancelled _ as exn -> raise exn
       | exn ->
+        Llm_provider.Reserved_exn.reraise_if_reserved exn;
         Log.Keeper.warn ~keeper_name "could not retain search invalidations: %s" (Printexc.to_string exn);
         fields @ ["invalidated_sources_artifact_error", `String "The complete receipt could not be retained."], []
 ;;
 
-let fields ~base_path ~keeper_name ~limit { deferred; invalidated } =
+type report =
+  { fields : (string * Yojson.Safe.t) list
+  ; removals : (string * Yojson.Safe.t) list
+  ; artifacts : Tool_output.artifact_ref list
+  }
+
+let empty = { fields = []; removals = []; artifacts = [] }
+
+let report ~base_path ~keeper_name ~limit { deferred; invalidated } =
   match deferred, invalidated with
-  | [], [] -> [], []
+  | [], [] -> empty
   | _ ->
     let status, pending = match deferred with
       | [] -> "complete", []
@@ -42,5 +50,7 @@ let fields ~base_path ~keeper_name ~limit { deferred; invalidated } =
         ; "guidance", `String "Query-matching stored claims could not be verified and were withheld. Retry relevant retrieval before drawing a negative conclusion; no claim body is supplied."
         ] in
     let changes, artifacts = invalidation_fields ~base_path ~keeper_name ~limit invalidated in
-    ["source_verification", `Assoc (("status", `String status) :: pending @ changes)], artifacts
+    let encode status rows = ["source_verification", `Assoc (("status", `String status) :: rows)] in
+    let removals = match changes with [] -> [] | _ -> encode "incomplete" changes in
+    { fields = encode status (pending @ changes); removals; artifacts }
 ;;

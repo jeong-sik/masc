@@ -552,6 +552,83 @@ let test_retargeted_directory () =
   List.iter exercise [ New; Same; Link_only ]
 ;;
 
+let test_replacement_during_verification () =
+  let module Runtime = Masc.Keeper_tool_memory_runtime in
+  let module Events = Masc.Keeper_memory_commit_notifications in
+  let open Yojson.Safe.Util in
+  let exercise scope =
+    with_workspace @@ fun config ->
+    Eio.Switch.run @@ fun sw ->
+    let keeper_id = "revalidating" in
+    let meta =
+      match Masc_test_deps.meta_of_json_fixture
+        (`Assoc [ "name", `String keeper_id; "trace_id", `String "trace-changed" ]) with
+      | Ok meta -> meta
+      | Error detail -> fail detail
+    in
+    let ctx_work = Masc.Keeper_context_runtime.create ~eio:false ~system_prompt:"" in
+    let sandbox = Masc.Keeper_sandbox.host_root_abs_of_meta ~config meta in
+    Fs_compat.mkdir_p sandbox;
+    let source_paths = [ "a/choice.txt"; "b/choice.txt" ] in
+    List.iter (fun source_path ->
+      let path = Filename.concat sandbox source_path in
+      Fs_compat.mkdir_p (Filename.dirname path);
+      Fs_compat.save_file path "before";
+      let args = `Assoc [ "source_path", `String source_path; "content", `String "matching" ] in
+      let result = Runtime.keeper_memory_write_with_outcome ~config ~meta ~args in
+      ignore (Yojson.Safe.from_string result.raw_output |> member "revision" |> to_int))
+      source_paths;
+    let cursor =
+      match scope with
+      | Some (source, true) ->
+        let args = `Assoc [ "query", `String "choice.txt"; "source", `String source; "limit", `Int 1 ] in
+        let page1 = Runtime.keeper_memory_search_with_outcome ~config ~meta ~ctx_work ~args () in
+        Some (Yojson.Safe.from_string page1.raw_output |> member "next_cursor" |> to_string)
+      | Some (_, false) | None -> None
+    in
+    List.iter (fun source_path ->
+      Fs_compat.save_file (Filename.concat sandbox source_path) "after")
+      source_paths;
+    let replace event =
+      if event.Events.store = Source_bound && String.equal event.keeper_id keeper_id then
+        ignore (Host.start ~sw ~config ~ask:Masc_test_deps.never_asks
+          ~ask_room:Masc_test_deps.never_makes_room ~start_turn_log:(fun _ -> Ok ()))
+    in
+    Fun.protect ~finally:(Events.subscribe replace) @@ fun () ->
+    match scope with
+    | None ->
+      check_raises "no counts from a superseded store"
+        (Failure "memory_store_changed")
+        (fun () -> ignore (Runtime.keeper_context_status_json ~config ~meta ~ctx_work))
+    | Some (source, _) ->
+      let cursor_field = match cursor with None -> [] | Some c -> [ "cursor", `String c ] in
+      let args =
+        `Assoc ([ "query", `String "choice.txt"; "source", `String source; "limit", `Int 1 ] @ cursor_field)
+      in
+      let execution = Runtime.keeper_memory_search_with_outcome ~config ~meta ~ctx_work ~args () in
+      let output = Yojson.Safe.from_string execution.raw_output in
+      check string "store changed after verification" "memory_store_changed" (member "error_kind" output |> to_string);
+      check (option string) "dependency unavailable class"
+        (Some (Tool_result.tool_failure_class_to_string Tool_result.Dependency_unavailable))
+        (match execution.disposition with
+         | Tool_result.Failed class_ -> Some (Tool_result.tool_failure_class_to_string class_)
+         | Tool_result.Completed () | Tool_result.Deferred () -> None);
+      check bool "the removal committed" true (execution.failure_effect_disposition = Tool_result.Proven_post_effect);
+      check bool "no search verdict" true (member "matches" output = `Null && member "no_match" output = `Null);
+      let receipt = member "source_verification" output in
+      check string "verification marked incomplete" "incomplete" (member "status" receipt |> to_string);
+      check int "two removals" 2 (member "invalidated_sources_total" receipt |> to_int);
+      check int "one inline" 1 (member "invalidated_sources" receipt |> to_list |> List.length);
+      let ref_json = member "invalidated_sources_artifact" receipt in
+      match Tool_output.normalized_artifact_ref_of_json ref_json with
+      | Tool_output.Decoded_normalized_artifact_ref reference ->
+        check (list string) "same removal receipt retained" [reference.sha256]
+          (List.map (fun (r : Tool_output.artifact_ref) -> r.sha256) execution.retained_artifacts)
+      | _ -> fail "missing removal receipt"
+  in
+  List.iter exercise [ Some ("current", false); Some ("current", true); Some ("all", false); None ]
+;;
+
 let test_backstop_is_local () =
   with_writer_pair @@ fun ~keeper_id ~left ~right ~active:_ ~stopped ~save ->
   check string "other writer cannot open" "store stopped" (write right keeper_id "unavailable");
@@ -590,6 +667,7 @@ let () =
   run "keeper_memory_writers"
     [ ( "table"
       , [ test_case "lives with its switch" `Quick test_table_lives_with_its_switch
+        ; test_case "replace during source verification" `Quick test_replacement_during_verification
         ; test_case "one growth receiver" `Quick test_source_notifies_only_its_workspace
         ; test_case "source wake on callback failure" `Quick test_source_wake_survives_callback_failure
         ; test_case "source mixed failures" `Quick test_source_mixed_failures

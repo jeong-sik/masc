@@ -618,7 +618,7 @@ type search_answer =
   ; durable_candidates : int option
   ; read_errors : bool
   ; matched_memory_ids : string list
-  ; retained_artifacts : Tool_output.artifact_ref list
+  ; verification_report : Keeper_memory_search_verification.report
   ; observed_search : observed_search option
   }
 
@@ -717,7 +717,7 @@ let keeper_memory_search_with_outcome
     let keepers_dir = binding.keepers_dir in
     let source_label = memory_search_source_to_string source in
     let durable_answer ?journal read ~fact_jsons ~fact_total ~coverage ~read_errors ~read_error_fields
-        ~matched_memory_ids ~retained_artifacts ~observed_search =
+        ~matched_memory_ids ~verification_report ~observed_search =
       let match_count = List.length fact_jsons in
       let writer = Observation.finish ?journal read in
       let read_errors =
@@ -734,7 +734,7 @@ let keeper_memory_search_with_outcome
         @ ranking_coverage_fields coverage
         @ read_error_fields @ Observation.fields writer in
       Ok { output; match_count; durable_candidates = Some fact_total; read_errors; matched_memory_ids
-         ; retained_artifacts; observed_search }
+         ; verification_report; observed_search }
     in
     (* A commit log line that does not decode is left out of the results, and
        both the model and the operator are told: what it removed is not known,
@@ -771,7 +771,7 @@ let keeper_memory_search_with_outcome
               ] )
         ]
     in
-    let verification_fields = Keeper_memory_search_verification.fields
+    let report = Keeper_memory_search_verification.report
       ~base_path:config.base_path ~keeper_name:meta.name ~limit in
     let current_stores cursor =
       match search_current ~config ~keepers_dir ~meta ~query ~limit:None with
@@ -807,14 +807,14 @@ let keeper_memory_search_with_outcome
              @ (if truncated then
                   [ "next_cursor", `String (current_page_cursor ~revision ~offset:next_offset) ]
                 else []) in
-           let source_fields, retained_artifacts = verification_fields verification in
+           let verification_report = report verification in
            let matched_memory_ids = List.filter_map (fun (matched : fact_match) ->
              match matched.identity with
              | Ordinary_memory_id { memory_id; _ } -> Some memory_id
              | File_source _ -> None) fact_matches in
            durable_answer read ~fact_jsons:facts
              ~fact_total ~coverage ~read_errors:(verification.deferred <> [])
-             ~read_error_fields:(page_fields @ source_fields) ~matched_memory_ids ~retained_artifacts
+             ~read_error_fields:(page_fields @ verification_report.fields) ~matched_memory_ids ~verification_report
              ~observed_search:(observed_search (Observation.snapshot read) observations))
     in
     (* Source=all combines current facts, absorbed/dropped rows, and history. The match
@@ -878,7 +878,7 @@ let keeper_memory_search_with_outcome
            let selected = take limit (Query_match.items selection) in
            let facts, observations = List.map emitted_all_match selected |> List.split in
            let coverage = Query_match.combine current_coverage (Query_match.combine left_coverage selection.coverage) in
-           let source_fields, retained_artifacts = verification_fields verification in
+           let verification_report = report verification in
            let read_errors =
              verification.deferred <> []
              || history_has_read_errors history
@@ -889,9 +889,9 @@ let keeper_memory_search_with_outcome
              ~fact_total:(fact_total + left_total) ~coverage ~read_errors
              ~read_error_fields:(["left_guidance", `String left_guidance]
                @ left_fields ~left ~unavailable @ history_read_error_fields history
-               @ source_fields)
+               @ verification_report.fields)
              ~matched_memory_ids:(List.filter_map memory_id_of_all_match selected)
-             ~retained_artifacts ~observed_search:(observed_search (Observation.snapshot read) observations))
+             ~verification_report ~observed_search:(observed_search (Observation.snapshot read) observations))
     in
     (* source=absorbed and source=dropped. A fact that left and comes back in
        the answer is a retrieval like a current one, so a later reader can
@@ -909,7 +909,7 @@ let keeper_memory_search_with_outcome
            durable_answer ~journal read ~fact_jsons ~fact_total:total ~coverage
              ~read_errors:(left.Keeper_memory_left.unreadable > 0)
              ~read_error_fields:(["left_guidance", `String left_guidance] @ left_fields ~left:(Some left) ~unavailable:None)
-             ~matched_memory_ids:memory_ids ~retained_artifacts:[] ~observed_search:None)
+             ~matched_memory_ids:memory_ids ~verification_report:Keeper_memory_search_verification.empty ~observed_search:None)
     in
     let result =
       match source, Safe_ops.safe_member "cursor" args with
@@ -935,7 +935,7 @@ let keeper_memory_search_with_outcome
           ; durable_candidates = None
           ; read_errors = history_has_read_errors history
           ; matched_memory_ids = []
-          ; retained_artifacts = []
+          ; verification_report = Keeper_memory_search_verification.empty
           ; observed_search = None
           }
       | All -> all_stores ()
@@ -965,8 +965,28 @@ let keeper_memory_search_with_outcome
           [ "source", source_label; "outcome", memory_search_outcome_to_string outcome ]
         ()
     in
+    let store_changed { Keeper_memory_search_verification.removals; artifacts; _ } =
+      record_search_outcome Store_unavailable;
+      (* Revalidation may already have changed the old file. Do not record
+         retrieval or publish either matches or absence for another table. *)
+      Keeper_tool_execution.failure
+        ~class_:Tool_result.Dependency_unavailable
+        ~effect_disposition:(match removals with
+          | [] -> Tool_result.Effect_outcome_unknown
+          | _ :: _ -> Tool_result.Proven_post_effect)
+        (error_json
+           ~fields:([ "error_kind", `String "memory_store_changed"; "source", `String source_label ] @ removals)
+           "The memory store changed during the search. Search the current store again.")
+      |> Keeper_tool_execution.with_retained_artifacts artifacts
+    in
     match result with
-    | Error error ->
+    | Error (Cursor_stale verification)
+      when not (Keeper_memory_writers.current ~base_path:config.base_path binding) ->
+      store_changed (report verification)
+    | Error
+        (( Cursor_invalid | Cursor_stale _ | Cursor_scope_unsupported
+         | Snapshot_read_failed _ | Source_revalidate_failed _
+         | Memory_log_read_failed _ ) as error) ->
       let rejection = match error with
         | Cursor_invalid | Cursor_stale _ | Cursor_scope_unsupported -> true
         | Snapshot_read_failed _ | Source_revalidate_failed _
@@ -974,7 +994,7 @@ let keeper_memory_search_with_outcome
       if not rejection then record_search_outcome Store_unavailable;
       let effects, source_fields, artifacts = match error with
         | Cursor_stale verification ->
-          let fields, artifacts = verification_fields verification in
+          let { Keeper_memory_search_verification.fields; artifacts; _ } = report verification in
           let disposition = match verification.invalidated with
             | [] -> Tool_result.Effect_outcome_unknown
             | _ :: _ -> Tool_result.Proven_post_effect in
@@ -994,19 +1014,11 @@ let keeper_memory_search_with_outcome
            (if rejection then "keeper_memory_search refused the page cursor"
             else "keeper_memory_search could not read the durable memory store"))
       |> Keeper_tool_execution.with_retained_artifacts artifacts
-    | Ok { retained_artifacts; _ }
+    | Ok { verification_report; _ }
       when source <> History && not (Keeper_memory_writers.current ~base_path:config.base_path binding) ->
-      record_search_outcome Store_unavailable;
-      (* Revalidation may already have changed the old file. Do not record
-         retrieval or publish either matches or absence for another table. *)
-      Keeper_tool_execution.failure
-        ~class_:Tool_result.Dependency_unavailable
-        ~effect_disposition:Tool_result.Effect_outcome_unknown
-        (error_json
-           ~fields:[ "error_kind", `String "memory_store_changed"; "source", `String source_label ]
-           "The memory store changed during the search. Search the current store again.")
-      |> Keeper_tool_execution.with_retained_artifacts retained_artifacts
-    | Ok { output = result; match_count; durable_candidates; read_errors; matched_memory_ids; retained_artifacts
+      store_changed verification_report
+    | Ok { output = result; match_count; durable_candidates; read_errors; matched_memory_ids
+         ; verification_report = { artifacts = retained_artifacts; _ }
          ; observed_search } ->
     record_search_outcome
       (match match_count > 0, read_errors with
@@ -1130,7 +1142,8 @@ let keeper_context_status_json
     | Ok bytes -> bytes
     | Error detail -> failwith ("checkpoint byte count unavailable: " ^ detail)
   in
-  let keepers_dir = (Keeper_memory_writers.binding ~base_path:config.base_path).keepers_dir in
+  let binding = Keeper_memory_writers.binding ~base_path:config.base_path in
+  let keepers_dir = binding.keepers_dir in
   let memory_facts =
     match read_current_facts ~keepers_dir ~keeper_id:meta.name with
     | Ok facts -> facts
@@ -1173,6 +1186,8 @@ let keeper_context_status_json
       ~verbose:false
       ()
   in
+  if not (Keeper_memory_writers.current ~base_path:config.base_path binding) then
+    failwith "memory_store_changed";
   Yojson.Safe.to_string
     (`Assoc
         ([ "name", `String meta.name

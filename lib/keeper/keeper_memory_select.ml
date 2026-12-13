@@ -231,7 +231,9 @@ let handle ?turn_ref ~clock ~config ~(meta : Keeper_meta_contract.keeper_meta) ~
           let io = Io.create ~config ~keeper_id:meta.name ~destinations in
           let outcomes =
             Select.select_resolved_many
-              ~evaluate:(Io.evaluate ~clock io)
+              ~evaluate:(fun ~state ~questions ->
+                if current () then Io.evaluate ~clock io ~state ~questions
+                else Error (Select.Unavailable "The memory store changed during selection."))
               ~purpose
               (List.map (fun row -> row.choice, row.detail) eligible)
           in
@@ -240,8 +242,11 @@ let handle ?turn_ref ~clock ~config ~(meta : Keeper_meta_contract.keeper_meta) ~
           let publication_policy =
             Typesafeai_config.workspace_memory_selection_destinations ~keeper_id:meta.name
           in
-          let assessment = Observation.reconcile before.writer after.writer in
           let same_store = bound && current () in
+          let assessment =
+            if same_store then Observation.reconcile before.writer after.writer
+            else Librarian_observation_laws.warn Changed
+          in
           let ordinary_unchanged =
             same_store && Result.is_ok before.ordinary && Result.is_ok after.ordinary
             && not assessment.incomplete
@@ -327,11 +332,14 @@ let handle ?turn_ref ~clock ~config ~(meta : Keeper_meta_contract.keeper_meta) ~
             | None -> selected
             | Some limit -> List.take limit selected
           in
-          let initial_ids = List.map (fun row -> row.choice.id) before.candidates in
           let newly_visible =
-            List.filter
-              (fun row -> not (List.mem row.choice.id initial_ids))
-              after.candidates
+            if same_store
+            then
+              let initial_ids = List.map (fun row -> row.choice.id) before.candidates in
+              List.filter
+                (fun row -> not (List.mem row.choice.id initial_ids))
+                after.candidates
+            else []
           in
           let unavailable =
             before.unavailable

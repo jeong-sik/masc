@@ -2,7 +2,7 @@
 
 ;; Pure Rocq-extracted laws for Keeper stimulus wake timing and adaptive idle
 ;; backoff stages (proofs/keeper_heartbeat/KeeperHeartbeatLaws.v) and turn
-;; selection after queue intake (proofs/keeper_cycle/KeeperCycleLaws.v).
+;; selection and cadence after intake (proofs/keeper_cycle/KeeperCycleLaws.v).
 
 (library
  (name masc_keeper_heartbeat_laws)

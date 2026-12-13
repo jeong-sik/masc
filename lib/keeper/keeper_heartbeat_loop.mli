@@ -211,8 +211,8 @@ type keepalive_turn_outcome = {
           cycle; [None] keeps the plain cadence. A rested cycle carries the
           [Wait_for_path_release] its rest names. *)
   due_schedule : due_schedule_service;
-      (** The loop reads it to serve the periodic boundary
-          ({!For_testing.periodic_cadence_after_cycle}). *)
+      (** The loop advances the periodic boundary on service. A reaction
+          that served a schedule also counts for the next self-wake. *)
   decided_channel : Keeper_world_observation.keeper_cycle_channel option;
       (** The opened turn's channel, or the scheduled channel for an empty
           self-wake. A rejection before dispatch has no channel. *)
@@ -497,6 +497,8 @@ module For_testing : sig
       interval after that turn. *)
 
   val adaptive_idle_after_cycle :
+    ?rollover:turn_rollover ->
+    ?stall_retry_pending:bool ->
     wake:Keeper_world_observation.cycle_wake ->
     cycle_status:keepalive_cycle_status ->
     decided_channel:Keeper_world_observation.keeper_cycle_channel option ->
@@ -509,9 +511,10 @@ module For_testing : sig
       it finished, failed, crashed or was interrupted. A self-wake at the due
       boundary backs off unless a reaction turn ran since the previous one; a
       reaction turn at the boundary serves it and counts as that reaction; a
-      completed due schedule serves it; a reaction turn off the boundary pulls
-      the next self-wake in and never out; a deferred suffix or an undecided
-      cycle holds the stage. *)
+      completed due schedule serves it and preserves any simultaneous
+      reaction. Other reactions off the boundary can only pull the next
+      self-wake earlier. A deferred suffix or an undecided cycle holds the
+      stage. A rollover or pending stall retry preserves the whole state. *)
 
   val sleeps_to_the_pulled_boundary :
     cycle_status:keepalive_cycle_status ->

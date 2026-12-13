@@ -9,6 +9,7 @@ open Keeper_meta_contract
 open Keeper_types_profile
 open Keeper_keepalive_signal
 module Cycle = Keeper_heartbeat_loop_cycle
+module Cadence = Keeper_cycle_laws.Cadence
 
 (* Presence/identity sync extracted to
    [Keeper_heartbeat_loop_presence] (godfile decomp). *)
@@ -202,7 +203,7 @@ type after_failure =
 
 (* Whether the cycle's turn served a due schedule: the turn ran to its end,
    the cycle acked every queue entry it admitted, and one of them was a due
-   schedule. [periodic_cadence_after_cycle] reads it. The channel does not
+   schedule. [adaptive_idle_after_cycle] reads it. The channel does not
    matter, so a schedule that shared a reactive turn counts too. A failed,
    checkpointed, skipped or busy cycle does not count: the periodic boundary
    is also how soon a turn that made no progress is tried again. *)
@@ -217,20 +218,28 @@ let batch_has_due_schedule (selections : Keeper_event_queue_state.pending_select
     selections
 ;;
 
+let cadence_status = function
+  | Turn_cycle_turn_succeeded -> Cadence.Succeeded
+  | Turn_cycle_turn_failed -> Cadence.Failed
+  | Turn_cycle_without_turn -> Cadence.Without_turn
+  | Turn_cycle_lifecycle_blocked -> Cadence.Blocked
+  | Turn_cycle_owner_rejected -> Cadence.Rejected
+  | Turn_cycle_interrupted -> Cadence.Interrupted
+  | Turn_cycle_crashed -> Cadence.Crashed
+  | Turn_cycle_busy _ -> Cadence.Busy
+  | Turn_cycle_rested -> Cadence.Rested
+;;
+
+let cadence_channel = function
+  | None -> Cadence.Undecided
+  | Some Keeper_world_observation.Reactive -> Cadence.Reactive
+  | Some Keeper_world_observation.Scheduled_autonomous -> Cadence.Scheduled
+;;
+
 let due_schedule_service_of_cycle ~cycle_status ~stimuli_acked ~batch_has_due_schedule =
-  match cycle_status with
-  | Turn_cycle_turn_succeeded ->
-    if stimuli_acked && batch_has_due_schedule
-    then Due_schedule_served
-    else No_due_schedule_served
-  | Turn_cycle_turn_failed
-  | Turn_cycle_without_turn
-  | Turn_cycle_lifecycle_blocked
-  | Turn_cycle_owner_rejected
-  | Turn_cycle_interrupted
-  | Turn_cycle_crashed
-  | Turn_cycle_busy _
-  | Turn_cycle_rested -> No_due_schedule_served
+  if Cadence.served (cadence_status cycle_status) stimuli_acked batch_has_due_schedule
+  then Due_schedule_served
+  else No_due_schedule_served
 ;;
 
 type turn_rollover =
@@ -1109,16 +1118,19 @@ let pending_at_tick_stimulus_remains ~ctx ~keeper_name =
    plain cadence start one only when the cycle acked its batch and more
    stimuli are pending; a wake does not cut a resting path's wait short
    (#34653). *)
+let rolled_over = function Turn_was_rolled_over -> true | No_rollover -> false
+
 let next_cycle_starts_now ~after_failure ~rollover ~stimuli_acked ~pending_stimulus =
-  match after_failure, rollover with
-  | Some (Continue_on_deferred_lane _), (Turn_was_rolled_over | No_rollover) -> true
-  (* The turn that takes up a rolled-over one runs at once (RFC
-     turn-rolls-over-when-one-turn-overflows-the-window, R4). A rolled-over
-     cycle leaves no wait; one that did would keep it. *)
-  | None, Turn_was_rolled_over -> true
-  | Some (Wait_for_path_release _ | Turn_stalled _), (Turn_was_rolled_over | No_rollover)
-  | None, No_rollover ->
-    stimuli_acked && pending_stimulus ()
+  let route =
+    match after_failure with
+    | Some (Continue_on_deferred_lane _) -> Cadence.Resume
+    | Some (Wait_for_path_release _ | Turn_stalled _) -> Cadence.Waiting
+    | None -> Cadence.Ordinary
+  in
+  match Cadence.next_cycle route (rolled_over rollover) stimuli_acked with
+  | Immediately -> true
+  | Inspect_pending -> pending_stimulus ()
+  | Sleep -> false
 ;;
 
 let cycle_wake ~periodic_due ~deferred_runtime_lane =
@@ -1146,66 +1158,28 @@ let periodic_cadence_after_cycle ~periodic_due ~due_schedule ~now cadence =
   | false, No_due_schedule_served -> cadence
 ;;
 
-(* RFC keeper-reaction-and-queue §4.4: a reaction turn is a turn the decision
-   opened on the reactive channel, whether it finished, failed, crashed or was
-   interrupted. A reactive decision whose turn never ran (the phase gate
-   cancelled or skipped it, or the provider rests) is not one. *)
-type idle_cycle =
-  | Reaction_turn
-  | Not_a_reaction
-  | Undecided
-
-let idle_cycle_of ~cycle_status ~decided_channel =
-  match decided_channel with
-  | None -> Undecided
-  | Some Keeper_world_observation.Scheduled_autonomous -> Not_a_reaction
-  | Some Keeper_world_observation.Reactive ->
-    (match cycle_status with
-     | Turn_cycle_turn_succeeded
-     | Turn_cycle_turn_failed
-     | Turn_cycle_crashed
-     | Turn_cycle_interrupted -> Reaction_turn
-     (* Lifecycle block, owner rejection and a busy owner end the cycle before
-        a decision, so they arrive with [None]; they are listed for the
-        exhaustive match. *)
-     | Turn_cycle_without_turn
-     | Turn_cycle_rested
-     | Turn_cycle_lifecycle_blocked
-     | Turn_cycle_owner_rejected
-     | Turn_cycle_busy _ -> Not_a_reaction)
-;;
-
-(* The one transition of the next self-wake. The wake label separates a
-   deferred suffix from a self-wake at the same boundary. A self-wake backs off
-   whether its turn finished, failed or never opened; a reaction that failed
-   leaves its rows in the queue for the pulled-in boundary to retry.
-   The same wake passed to the decision carries the boundary for accounting. *)
+(* RFC keeper-reaction-and-queue §4.4 and #54338. Serving a schedule
+   consumes the boundary, including on a reactive turn. The next self-wake
+   must also see that reaction. Both facts survive one extracted step. *)
 let adaptive_idle_after_cycle
-      ~(wake : Keeper_world_observation.cycle_wake)
+      ?(rollover = No_rollover)
+      ?(stall_retry_pending = false)
+      ~wake
       ~cycle_status
       ~decided_channel
       ~due_schedule
       ~now
-      (state : Keeper_keepalive_signal.adaptive_idle_state)
+      state
   =
-  match due_schedule with
-  | Due_schedule_served ->
-    (* #54338: a completed due schedule fills the boundary. *)
-    Keeper_keepalive_signal.adaptive_idle_after_served_boundary ~now state
-  | No_due_schedule_served ->
-    let open Keeper_world_observation in
-    (match wake, idle_cycle_of ~cycle_status ~decided_channel with
-     | (Periodic_tick | Deferred_runtime_lane { periodic_due = true }), Reaction_turn ->
-       Keeper_keepalive_signal.adaptive_idle_after_reaction_at_boundary ~now
-     | Periodic_tick, Not_a_reaction ->
-       Keeper_keepalive_signal.adaptive_idle_after_self_wake ~now state
-     | Periodic_tick, Undecided
-     | Deferred_runtime_lane { periodic_due = true }, (Not_a_reaction | Undecided) ->
-       Keeper_keepalive_signal.adaptive_idle_hold_stage ~now state
-     | (Attention_wake | Deferred_runtime_lane { periodic_due = false }), Reaction_turn ->
-       Keeper_keepalive_signal.adaptive_idle_pull_in_on_reactive ~now state
-     | (Attention_wake | Deferred_runtime_lane { periodic_due = false }), (Not_a_reaction | Undecided) ->
-       state)
+  let delivered =
+    match due_schedule with Due_schedule_served -> true | No_due_schedule_served -> false
+  in
+  let action =
+    Cadence.settle (rolled_over rollover) stall_retry_pending
+      (Keeper_world_observation.cycle_source wake)
+      (cadence_status cycle_status) (cadence_channel decided_channel) delivered
+  in
+  Keeper_keepalive_signal.adaptive_idle_apply ~now action state
 ;;
 
 (* A reaction turn that took its batch and did not finish leaves that batch in
@@ -1214,20 +1188,7 @@ let adaptive_idle_after_cycle
    the next tick would retry it every tick (RFC keeper-reaction-and-queue
    §4.4). Any other cycle keeps the tick cap. *)
 let sleeps_to_the_pulled_boundary ~cycle_status ~decided_channel =
-  let left_its_batch =
-    match cycle_status with
-    | Turn_cycle_turn_failed | Turn_cycle_crashed | Turn_cycle_interrupted -> true
-    | Turn_cycle_turn_succeeded
-    | Turn_cycle_without_turn
-    | Turn_cycle_lifecycle_blocked
-    | Turn_cycle_owner_rejected
-    | Turn_cycle_busy _
-    | Turn_cycle_rested -> false
-  in
-  match left_its_batch, idle_cycle_of ~cycle_status ~decided_channel with
-  | true, Reaction_turn -> true
-  | true, (Not_a_reaction | Undecided)
-  | false, (Reaction_turn | Not_a_reaction | Undecided) -> false
+  Cadence.retry_at_boundary (cadence_status cycle_status) (cadence_channel decided_channel)
 ;;
 
 (* A cycle that raises leaves no outcome to settle the deferred lane from.
@@ -1896,32 +1857,12 @@ let run_keepalive_unified_turn
 let refresh_work_as_heartbeat = Keeper_heartbeat_loop_refresh_work.refresh_work_as_heartbeat
 
 
-(* Formal contract anchor (OCaml -> Rocq) — plan §19 Cycle 27 anchor for
-   B1 (Heartbeat).  Authoritative contract is
-   proofs/keeper_heartbeat/KeeperHeartbeatLaws.v (replacing the former
-   KeeperHeartbeat.tla).
-
-   The proof suite models [run_heartbeat_loop]'s heartbeat signal protocol:
-
-   Action mapping (Rocq -> OCaml):
-     WakeupSignal     external code sets [wakeup] Atomic to true
-                      (e.g., wakeup_keeper / operator_resume).
-     HeartbeatTick    [Keeper_keepalive_signal.interruptible_sleep]
-                      consumes the wakeup via
-                      [Atomic.compare_and_set wakeup true false], then
-                      the loop body services the pending event.
-     TurnComplete     turn body finishes; loop returns to next sleep
-                      cycle.
-     MissedWakeup     bug action — the wakeup is observed and cleared
-                      but the loop fails to start a turn.  In OCaml
-                      this would be a regression where the
-                      compare_and_set succeeds but the surrounding
-                      branch returns early without dispatching.  The
-                      spec's NoMissedSignals invariant catches that
-                      drift; in code, the structural invariant is
-                      that every successful compare_and_set returns [Woken]
-                      and recurs directly into dispatch without another
-                      policy decision or sleep. *)
+(* KeeperHeartbeatLaws.tla_hb_step models signal accounting. A successful
+   wakeup compare-and-set in [interruptible_sleep] returns [Woken] to the
+   loop. A wake offers an opportunity to run. Admission, stop and the
+   provider can still prevent a turn. KeeperCycleLaws decides the channel
+   after intake and its Cadence module advances the idle state from the
+   actual outcome. See docs/guides/KEEPER-CYCLE-MODEL-CORRESPONDENCE.md. *)
 
 let run_heartbeat_loop
       ~proactive_warmup_sec
@@ -2274,17 +2215,16 @@ let run_heartbeat_loop
         (* The same holds for a stalled turn that runs again: a periodic turn
            with an empty queue finds nothing to run once its boundary is
            consumed, so the retry would end in a cycle without a turn. *)
-        (match turn_outcome.rollover, stall_retry_pending with
-         | Turn_was_rolled_over, (true | false) | No_rollover, true -> ()
-         | No_rollover, false ->
-           adaptive_idle :=
-             adaptive_idle_after_cycle
-               ~wake:turn_outcome.wake
-               ~cycle_status:turn_outcome.cycle_status
-               ~decided_channel:turn_outcome.decided_channel
-               ~due_schedule:turn_outcome.due_schedule
-               ~now:cycle_now
-               !adaptive_idle);
+        adaptive_idle :=
+          adaptive_idle_after_cycle
+            ~rollover:turn_outcome.rollover
+            ~stall_retry_pending
+            ~wake:turn_outcome.wake
+            ~cycle_status:turn_outcome.cycle_status
+            ~decided_channel:turn_outcome.decided_channel
+            ~due_schedule:turn_outcome.due_schedule
+            ~now:cycle_now
+            !adaptive_idle;
         (match turn_outcome.after_failure with
          | Some (Continue_on_deferred_lane { next_runtime_id }) ->
            Log.Keeper.info

@@ -88,3 +88,83 @@ Theorem suppressing_all_work_mutant :
   K.decide s [false] = K.Autonomous false [K.Inspect_backlog; K.Serve_schedule] /\
   K.decide s [false] <> K.Skip K.Reactions_disabled.
 Proof. cbn. intuition discriminate. Qed.
+
+(** The policy supplied by Keeper_keepalive_signal.idle_policy. The
+    monotonic clock value and the boundary made from it are opaque.
+    Nothing here requires a particular configured base duration. *)
+Module C := K.Cadence.
+
+Definition policy : C.policy H.idle_backoff_stage H.idle_activity :=
+  {| C.initial := H.Stage_30m;
+     C.quiet := H.Act_quiet_since_self_wake;
+     C.reacted := H.Act_reacted_since_self_wake;
+     C.effective := H.effective_idle_stage;
+     C.next_stage := H.next_self_wake_stage |}.
+
+Section Timing.
+Context {B T : Type}.
+Notation state := (C.idle B T H.idle_backoff_stage H.idle_activity).
+Variables (now later last : T) (b c d : B) (i : state).
+
+Theorem mixed_turn_resets_twice w :
+  let action := C.settle false false w C.Succeeded C.Reactive
+    (C.served C.Succeeded true true) in
+  let mixed := C.advance policy now b action i in
+  let next := C.advance policy later c C.Self_wake mixed in
+  let after := C.advance policy last d C.Self_wake next in
+  C.boundary mixed = b /\ C.stage policy mixed = H.Stage_30m /\
+  C.boundary next = c /\ C.stage policy next = H.Stage_30m /\
+  C.stage policy after = H.Stage_1h.
+Proof. repeat split; reflexivity. Qed.
+
+Theorem only_a_real_reaction_resets_next w result ch :
+  C.stage policy
+    (C.advance policy later c C.Self_wake
+       (C.advance policy now b
+          (C.settle false false w result ch true) i)) = H.Stage_30m <->
+  C.reaction result ch = true \/
+  C.since_self_wake i = H.Act_reacted_since_self_wake.
+Proof.
+  unfold C.settle. destruct (C.reaction result ch).
+  - cbn. intuition.
+  - cbn. destruct (C.since_self_wake i); cbn; intuition congruence.
+Qed.
+
+Theorem pulled_reaction_resets_next w result ch :
+  C.reaction result ch = true -> K.at_boundary w = false ->
+  let pulled := C.advance policy now b (C.settle false false w result ch false) i in
+  C.stage policy pulled = H.Stage_30m /\
+  C.stage policy (C.advance policy later c C.Self_wake pulled) = H.Stage_30m.
+Proof.
+  intros R W. unfold C.settle. rewrite R, W. cbn.
+  destruct (C.first_reaction_at i); split; reflexivity.
+Qed.
+
+Theorem mixed_turn_uses_admitted_duty {A : Type} s (h : A) t w :
+  K.paused s = false -> K.reactive_enabled s = true ->
+  K.queued_schedule s = true -> K.source s = w ->
+  K.decide s (h :: t) = K.React h t (K.reactive_work s) /\
+  In K.Serve_schedule (K.work (K.decide s (h :: t))) /\
+  (forall result acked due,
+     C.served result acked due = true ->
+     C.advance policy now b
+       (C.settle false false w result C.Reactive (C.served result acked due)) i =
+       C.reset b H.Stage_30m H.Act_reacted_since_self_wake).
+Proof.
+  intros P R Q W. split; [apply K.reaction_iff; auto|].
+  split; [apply K.schedule_once; auto|].
+  intros result acked due D. rewrite C.served_action by assumption. reflexivity.
+Qed.
+
+(** The old schedule-first branch discarded the simultaneous reaction.
+    At a quiet cap this specifically advances one stage too soon. *)
+Theorem schedule_first_mutant w :
+  let quiet : state := C.reset d H.Stage_2h H.Act_quiet_since_self_wake in
+  let actual := C.settle false false w C.Succeeded C.Reactive true in
+  let after action :=
+    C.stage policy (C.advance policy later c C.Self_wake
+      (C.advance policy now b action quiet)) in
+  after actual = H.Stage_30m /\ after C.Schedule_alone = H.Stage_1h /\
+  after actual <> after C.Schedule_alone.
+Proof. cbn. intuition discriminate. Qed.
+End Timing.

@@ -523,6 +523,9 @@ type cycle_wake =
   | Attention_wake
   | Deferred_runtime_lane of { periodic_due : bool }
 
+val cycle_source : cycle_wake -> Keeper_cycle_laws.wake
+(** The same scheduling authority drives intake and the next self-wake. *)
+
 val keeper_cycle_decision :
   ?wake:cycle_wake ->
   ?event_queue_triggers:event_queue_trigger list ->

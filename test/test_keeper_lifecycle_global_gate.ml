@@ -137,10 +137,17 @@ let mention_obs =
   }
 
 (* Drive a real registry flag through a boot override, cleaned up afterwards. *)
-let with_flag name value f =
+let without_overrides f =
   Config_boot_overrides.reset_for_tests ();
+  Config_boot_overrides.declare_file_owned
+    [ Env_config.KeeperReactive.enabled_env; Env_config.KeeperBootstrap.enabled_env ];
+  Fun.protect ~finally:Config_boot_overrides.reset_for_tests f
+;;
+
+let with_flag name value f =
+  without_overrides @@ fun () ->
   Config_boot_overrides.set name value;
-  Fun.protect ~finally:(fun () -> Config_boot_overrides.reset_for_tests ()) f
+  f ()
 ;;
 
 let test_startup_observes_late_toml_override () =
@@ -148,11 +155,6 @@ let test_startup_observes_late_toml_override () =
     check bool "startup sees resolved TOML off" false (Env_config.KeeperBootstrap.enabled ()));
   with_flag "MASC_KEEPER_AUTONOMOUS_ENABLED" "true" (fun () ->
     check bool "startup sees resolved TOML on" true (Env_config.KeeperBootstrap.enabled ()))
-
-let without_overrides f =
-  Config_boot_overrides.reset_for_tests ();
-  Fun.protect ~finally:(fun () -> Config_boot_overrides.reset_for_tests ()) f
-;;
 
 let decide ~meta obs =
   WO.keeper_cycle_decision
@@ -268,8 +270,8 @@ let test_cycle_matrix () =
     let bit n = idx land (1 lsl n) <> 0 in
     let paused = bit 0 and reaction = bit 1 and proactive = bit 2 and mention = bit 3 in
     let queued = bit 4 and observed = bit 5 and approval = bit 6 in
-    Config_boot_overrides.set "MASC_KEEPER_REACTIVE_ENABLED" (string_of_bool reaction);
-    Config_boot_overrides.set "MASC_KEEPER_AUTONOMOUS_ENABLED" (string_of_bool proactive);
+    Config_boot_overrides.set Env_config.KeeperReactive.enabled_env (string_of_bool reaction);
+    Config_boot_overrides.set Env_config.KeeperBootstrap.enabled_env (string_of_bool proactive);
     let obs = { base_obs with
       pending_messages = (if mention then mention_obs.pending_messages else []);
       pending_board_events = include_if approval event;

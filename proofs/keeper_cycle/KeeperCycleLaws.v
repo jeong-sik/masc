@@ -259,3 +259,208 @@ Proof.
     rewrite P, D, W, C, G; reflexivity.
 Qed.
 End Decision.
+
+(** One transition from the outcome recorded by the heartbeat loop to
+    the next self-wake. An admitted schedule and an actual reaction are
+    independent facts. An early decision can still end without a turn. *)
+Module Cadence.
+
+Inductive status :=
+| Succeeded | Failed | Without_turn | Blocked | Rejected
+| Interrupted | Crashed | Busy | Rested.
+
+Inductive channel := Reactive | Scheduled | Undecided.
+
+Definition served result (acked has_schedule : bool) :=
+  match result with
+  | Succeeded => acked && has_schedule
+  | Failed | Without_turn | Blocked | Rejected | Interrupted | Crashed
+  | Busy | Rested => false
+  end.
+
+Definition ran result :=
+  match result with
+  | Succeeded | Failed | Interrupted | Crashed => true
+  | Without_turn | Blocked | Rejected | Busy | Rested => false
+  end.
+
+Definition reaction result ch :=
+  match ch with
+  | Reactive => ran result
+  | Scheduled | Undecided => false
+  end.
+
+Definition retry_at_boundary result ch :=
+  match result with
+  | Failed | Interrupted | Crashed => reaction result ch
+  | Succeeded | Without_turn | Blocked | Rejected | Busy | Rested => false
+  end.
+
+Inductive action :=
+| Keep
+| Pull_in
+| Reaction_at_boundary
+| Schedule_alone
+| Self_wake
+| Hold_stage.
+
+Definition settle (rollover stall_retry : bool) w result ch (delivered : bool) :=
+  if rollover || stall_retry then Keep
+  else if reaction result ch then
+    if delivered || at_boundary w then Reaction_at_boundary else Pull_in
+  else if delivered then Schedule_alone
+  else match w, ch with
+       | Periodic, (Scheduled | Reactive) => Self_wake
+       | Periodic, Undecided | Deferred true, _ => Hold_stage
+       | Attention, _ | Deferred false, _ => Keep
+       end.
+
+(** The pending queue is an effect. Inspect it only on the paths
+    authorized to consume an additional pending signal. *)
+Inductive route := Resume | Waiting | Ordinary.
+Inductive launch := Immediately | Inspect_pending | Sleep.
+
+Definition next_cycle path (rollover acked : bool) :=
+  match path, rollover with
+  | Resume, _ | Ordinary, true => Immediately
+  | Waiting, _ | Ordinary, false => if acked then Inspect_pending else Sleep
+  end.
+
+Theorem served_iff result acked due :
+  served result acked due = true <->
+  result = Succeeded /\ acked = true /\ due = true.
+Proof. destruct result, acked, due; cbn; intuition congruence. Qed.
+
+Theorem reaction_iff result ch :
+  reaction result ch = true <->
+  ch = Reactive /\
+  (result = Succeeded \/ result = Failed \/ result = Interrupted \/ result = Crashed).
+Proof. destruct result, ch; cbn; intuition congruence. Qed.
+
+Theorem retry_iff result ch :
+  retry_at_boundary result ch = true <->
+  ch = Reactive /\ (result = Failed \/ result = Interrupted \/ result = Crashed).
+Proof. destruct result, ch; cbn; intuition congruence. Qed.
+
+Theorem retry_preserves_boundary w result ch delivered rollover stall :
+  rollover = true \/ stall = true ->
+  settle rollover stall w result ch delivered = Keep.
+Proof. destruct rollover, stall; cbn; intuition congruence. Qed.
+
+Theorem served_action w result ch acked due :
+  served result acked due = true ->
+  settle false false w result ch (served result acked due) =
+    match ch with Reactive => Reaction_at_boundary | Scheduled | Undecided => Schedule_alone end.
+Proof.
+  intro S. apply served_iff in S as [-> [-> ->]]. destruct ch; reflexivity.
+Qed.
+
+Theorem pulls_only_before_boundary w result ch delivered :
+  settle false false w result ch delivered = Pull_in <->
+  reaction result ch = true /\ delivered = false /\ at_boundary w = false.
+Proof.
+  unfold settle. cbn [orb]. destruct (reaction result ch), delivered, w as [| |[]], ch; cbn; intuition congruence.
+Qed.
+
+Theorem deferred_never_backs_off periodic result ch delivered :
+  settle false false (Deferred periodic) result ch delivered <> Self_wake.
+Proof.
+  unfold settle. destruct (reaction result ch), delivered, periodic, ch; discriminate.
+Qed.
+
+Theorem next_cycle_immediate_iff path rollover acked :
+  next_cycle path rollover acked = Immediately <->
+  path = Resume \/ (path = Ordinary /\ rollover = true).
+Proof. destruct path, rollover, acked; cbn; intuition congruence. Qed.
+
+Theorem consult_queue_iff path rollover acked :
+  next_cycle path rollover acked = Inspect_pending <->
+  acked = true /\ (path = Waiting \/ (path = Ordinary /\ rollover = false)).
+Proof. destruct path, rollover, acked; cbn; intuition congruence. Qed.
+
+(** The actual idle state is extracted. Time and the origin of the
+    periodic boundary remain opaque. The stage and activity operations
+    are instantiated from the heartbeat suite in Composition.v. *)
+Record policy (Stage Activity : Type) := {
+  initial : Stage;
+  quiet : Activity;
+  reacted : Activity;
+  effective : bool -> Stage -> Stage;
+  next_stage : Activity -> Stage -> Stage
+}.
+Arguments initial {_ _}.
+Arguments quiet {_ _}.
+Arguments reacted {_ _}.
+Arguments effective {_ _}.
+Arguments next_stage {_ _}.
+
+Record idle (B T S A : Type) := {
+  boundary : B;
+  boundary_stage : S;
+  first_reaction_at : option T;
+  since_self_wake : A
+}.
+Arguments boundary {_ _ _ _}.
+Arguments boundary_stage {_ _ _ _}.
+Arguments first_reaction_at {_ _ _ _}.
+Arguments since_self_wake {_ _ _ _}.
+
+Section Update.
+Context {B T S A : Type}.
+Variable p : policy S A.
+
+Definition reset (b : B) (s : S) (a : A) : idle B T S A :=
+  {| boundary := b; boundary_stage := s; first_reaction_at := None; since_self_wake := a |}.
+
+Definition stage (i : idle B T S A) :=
+  effective p (match first_reaction_at i with Some _ => true | None => false end)
+    (boundary_stage i).
+
+Definition advance (now : T) (completed : B) act (i : idle B T S A) :=
+  match act with
+  | Keep => i
+  | Pull_in =>
+      {| boundary := boundary i;
+         boundary_stage := boundary_stage i;
+         first_reaction_at :=
+           match first_reaction_at i with Some t => Some t | None => Some now end;
+         since_self_wake := reacted p |}
+  | Reaction_at_boundary => reset completed (initial p) (reacted p)
+  | Schedule_alone => reset completed (initial p) (since_self_wake i)
+  | Self_wake => reset completed (next_stage p (since_self_wake i) (stage i)) (quiet p)
+  | Hold_stage => reset completed (stage i) (since_self_wake i)
+  end.
+
+Theorem unfinished_unchanged now b w result ch delivered rollover stall i :
+  rollover = true \/ stall = true ->
+  advance now b (settle rollover stall w result ch delivered) i = i.
+Proof. intro E. rewrite retry_preserves_boundary by assumption. reflexivity. Qed.
+
+Theorem pull_in_preserves_origin now b i :
+  let later := advance now b Pull_in i in
+  boundary later = boundary i /\ boundary_stage later = boundary_stage i /\
+  since_self_wake later = reacted p /\
+  first_reaction_at later = Some (match first_reaction_at i with Some t => t | None => now end).
+Proof. cbn. destruct (first_reaction_at i); auto. Qed.
+
+Theorem pull_in_idempotent now later b c i :
+  advance later c Pull_in (advance now b Pull_in i) = advance now b Pull_in i.
+Proof. cbn. destruct (first_reaction_at i); reflexivity. Qed.
+
+Theorem schedule_preserves_activity now b i :
+  advance now b Schedule_alone i = reset b (initial p) (since_self_wake i).
+Proof. reflexivity. Qed.
+
+Theorem any_reaction_remembered now b w result ch delivered i :
+  reaction result ch = true ->
+  since_self_wake (advance now b (settle false false w result ch delivered) i) = reacted p.
+Proof.
+  intro R. unfold settle. rewrite R. destruct (delivered || at_boundary w); reflexivity.
+Qed.
+
+Theorem self_wake_consumes_reaction now b i :
+  since_self_wake (advance now b Self_wake i) = quiet p /\
+  first_reaction_at (advance now b Self_wake i) = None.
+Proof. split; reflexivity. Qed.
+End Update.
+End Cadence.

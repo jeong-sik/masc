@@ -26,12 +26,42 @@ duty to a running turn, including when several occurrences are ready. This
 coalesces a reason only. Queue rows retain their individual identities.
 An approval has policy `Carry` for both kinds of completion authority.
 
+## Which boundary does the next self-wake use?
+
+[The heartbeat loop](../../lib/keeper/keeper_heartbeat_loop.ml) passes the
+wake, actual status, channel and schedule service to `Cadence.settle`.
+[Keeper_keepalive_signal](../../lib/keeper/keeper_keepalive_signal.ml) stores
+the extracted idle state. It instantiates `Cadence.advance` with the
+`keeper_heartbeat` backoff policy. Each Keeper tracks its own boundary,
+stage, first reaction time and activity since the previous self-wake.
+
+| Outcome | Next self-wake |
+| --- | --- |
+| Rollover or pending stall retry | Preserve the whole state for the retry. |
+| Completed schedule with a reaction | Serve the boundary at the base interval. The next self-wake sees the reaction and uses the base interval once more. |
+| Completed schedule alone | Serve the boundary at the base interval. Preserve any earlier reaction. |
+| Reaction at a periodic boundary | Serve it and remember the reaction. |
+| Earlier reaction | Use the earlier of the existing deadline and one base interval after the first reaction. |
+| Ordinary self-wake | Consume the activity flag. Reset after a reaction, otherwise double up to four times the base. |
+| Deferred suffix or undecided cycle at the boundary | Hold the current stage. |
+
+An actual reactive turn counts even on failure, crash or interruption.
+A turn that never started cannot create that activity. A failed reaction
+retries at the pulled boundary. A resumed path or ordinary rollover runs
+immediately. The adapter reads pending queue state only if `next_cycle`
+returns `Inspect_pending`. [Cadence tests](../../test/test_keeper_keepalive_helpers.ml)
+exercise these effects with the default 30-minute base and monotonic
+completion times. [The RFC](../rfc/RFC-keeper-reaction-and-queue.md) describes
+the wake policy in section 4.4.
+
 ## Boundaries of the proof
 
 The adapter reads scope, board, lifecycle flags and the scheduler. It maps
 typed queue events to reasons and supplies the ordered reaction list, the
 backlog counts and the time since the previous autonomous turn. The proof
 takes these observations as input. It permits repeated reactive triggers.
+The time values and boundary origins are opaque to Rocq. OCaml supplies
+monotonic seconds, interval arithmetic, tick alignment and actual sleeping.
 A decision alone gives no evidence of delivery, acknowledgement or model
 output.
 

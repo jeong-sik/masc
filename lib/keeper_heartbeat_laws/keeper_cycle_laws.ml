@@ -114,3 +114,209 @@ let decide s reactions =
           if s.reactive_enabled
           then React (h, t, (reactive_work s))
           else fallback s true)
+
+module Cadence =
+ struct
+  type status =
+  | Succeeded
+  | Failed
+  | Without_turn
+  | Blocked
+  | Rejected
+  | Interrupted
+  | Crashed
+  | Busy
+  | Rested
+
+  type channel =
+  | Reactive
+  | Scheduled
+  | Undecided
+
+  (** val served : status -> bool -> bool -> bool **)
+
+  let served result acked has_schedule =
+    match result with
+    | Succeeded -> (&&) acked has_schedule
+    | Failed -> false
+    | Without_turn -> false
+    | Blocked -> false
+    | Rejected -> false
+    | Interrupted -> false
+    | Crashed -> false
+    | Busy -> false
+    | Rested -> false
+
+  (** val ran : status -> bool **)
+
+  let ran = function
+  | Succeeded -> true
+  | Failed -> true
+  | Without_turn -> false
+  | Blocked -> false
+  | Rejected -> false
+  | Interrupted -> true
+  | Crashed -> true
+  | Busy -> false
+  | Rested -> false
+
+  (** val reaction : status -> channel -> bool **)
+
+  let reaction result = function
+  | Reactive -> ran result
+  | Scheduled -> false
+  | Undecided -> false
+
+  (** val retry_at_boundary : status -> channel -> bool **)
+
+  let retry_at_boundary result ch =
+    match result with
+    | Succeeded -> false
+    | Failed -> reaction result ch
+    | Without_turn -> false
+    | Blocked -> false
+    | Rejected -> false
+    | Interrupted -> reaction result ch
+    | Crashed -> reaction result ch
+    | Busy -> false
+    | Rested -> false
+
+  type action =
+  | Keep
+  | Pull_in
+  | Reaction_at_boundary
+  | Schedule_alone
+  | Self_wake
+  | Hold_stage
+
+  (** val settle :
+      bool -> bool -> wake -> status -> channel -> bool -> action **)
+
+  let settle rollover stall_retry w result ch delivered =
+    if (||) rollover stall_retry
+    then Keep
+    else if reaction result ch
+         then if (||) delivered (at_boundary w)
+              then Reaction_at_boundary
+              else Pull_in
+         else if delivered
+              then Schedule_alone
+              else (match w with
+                    | Periodic ->
+                      (match ch with
+                       | Reactive -> Self_wake
+                       | Scheduled -> Self_wake
+                       | Undecided -> Hold_stage)
+                    | Attention -> Keep
+                    | Deferred periodic_due ->
+                      if periodic_due then Hold_stage else Keep)
+
+  type route =
+  | Resume
+  | Waiting
+  | Ordinary
+
+  type launch =
+  | Immediately
+  | Inspect_pending
+  | Sleep
+
+  (** val next_cycle : route -> bool -> bool -> launch **)
+
+  let next_cycle path rollover acked =
+    match path with
+    | Resume -> Immediately
+    | Waiting -> if acked then Inspect_pending else Sleep
+    | Ordinary ->
+      if rollover
+      then Immediately
+      else if acked then Inspect_pending else Sleep
+
+  type ('stage, 'activity) policy = { initial : 'stage; quiet : 'activity;
+                                      reacted : 'activity;
+                                      effective : (bool -> 'stage -> 'stage);
+                                      next_stage : ('activity -> 'stage ->
+                                                   'stage) }
+
+  (** val initial : ('a1, 'a2) policy -> 'a1 **)
+
+  let initial p =
+    p.initial
+
+  (** val quiet : ('a1, 'a2) policy -> 'a2 **)
+
+  let quiet p =
+    p.quiet
+
+  (** val reacted : ('a1, 'a2) policy -> 'a2 **)
+
+  let reacted p =
+    p.reacted
+
+  (** val effective : ('a1, 'a2) policy -> bool -> 'a1 -> 'a1 **)
+
+  let effective p =
+    p.effective
+
+  (** val next_stage : ('a1, 'a2) policy -> 'a2 -> 'a1 -> 'a1 **)
+
+  let next_stage p =
+    p.next_stage
+
+  type ('b, 't, 's, 'a) idle = { boundary : 'b; boundary_stage : 's;
+                                 first_reaction_at : 't option;
+                                 since_self_wake : 'a }
+
+  (** val boundary : ('a1, 'a2, 'a3, 'a4) idle -> 'a1 **)
+
+  let boundary i =
+    i.boundary
+
+  (** val boundary_stage : ('a1, 'a2, 'a3, 'a4) idle -> 'a3 **)
+
+  let boundary_stage i =
+    i.boundary_stage
+
+  (** val first_reaction_at : ('a1, 'a2, 'a3, 'a4) idle -> 'a2 option **)
+
+  let first_reaction_at i =
+    i.first_reaction_at
+
+  (** val since_self_wake : ('a1, 'a2, 'a3, 'a4) idle -> 'a4 **)
+
+  let since_self_wake i =
+    i.since_self_wake
+
+  (** val reset : 'a1 -> 'a3 -> 'a4 -> ('a1, 'a2, 'a3, 'a4) idle **)
+
+  let reset b s a =
+    { boundary = b; boundary_stage = s; first_reaction_at = None;
+      since_self_wake = a }
+
+  (** val stage : ('a3, 'a4) policy -> ('a1, 'a2, 'a3, 'a4) idle -> 'a3 **)
+
+  let stage p i =
+    p.effective
+      (match i.first_reaction_at with
+       | Some _ -> true
+       | None -> false) i.boundary_stage
+
+  (** val advance :
+      ('a3, 'a4) policy -> 'a2 -> 'a1 -> action -> ('a1, 'a2, 'a3, 'a4) idle
+      -> ('a1, 'a2, 'a3, 'a4) idle **)
+
+  let advance p now completed act i =
+    match act with
+    | Keep -> i
+    | Pull_in ->
+      { boundary = i.boundary; boundary_stage = i.boundary_stage;
+        first_reaction_at =
+        (match i.first_reaction_at with
+         | Some t -> Some t
+         | None -> Some now); since_self_wake = p.reacted }
+    | Reaction_at_boundary -> reset completed p.initial p.reacted
+    | Schedule_alone -> reset completed p.initial i.since_self_wake
+    | Self_wake ->
+      reset completed (p.next_stage i.since_self_wake (stage p i)) p.quiet
+    | Hold_stage -> reset completed (stage p i) i.since_self_wake
+ end

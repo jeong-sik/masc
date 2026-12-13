@@ -1860,6 +1860,12 @@ type cycle_wake =
   | Attention_wake
   | Deferred_runtime_lane of { periodic_due : bool }
 
+let cycle_source = function
+  | Periodic_tick -> Keeper_cycle_laws.Periodic
+  | Attention_wake -> Keeper_cycle_laws.Attention
+  | Deferred_runtime_lane { periodic_due } -> Keeper_cycle_laws.Deferred periodic_due
+;;
+
 let keeper_cycle_decision
       ?(wake = Periodic_tick)
       ?(event_queue_triggers = [])
@@ -1876,14 +1882,9 @@ let keeper_cycle_decision
   let proactive_gate_enabled =
     Keeper_lifecycle_gate_env.enabled Keeper_lifecycle_gate.Proactive meta
   in
-  let source =
-    match wake with
-    | Periodic_tick -> Cycle.Periodic
-    | Attention_wake -> Cycle.Attention
-    | Deferred_runtime_lane { periodic_due } -> Cycle.Deferred periodic_due
-  in
+  let source = cycle_source wake in
   (* A queue schedule can outlive the scheduler's due count. The extracted
-     partition keeps the other triggers in arrival order and carries one
+     partition keeps the other triggers in input order and carries one
      due flag into the same decision as the store observation. *)
   let queued_schedule, event_queue_reactive_triggers =
     List.map turn_reason_of_event_queue_trigger event_queue_triggers

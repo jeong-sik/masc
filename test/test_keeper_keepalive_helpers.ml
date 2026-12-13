@@ -2140,6 +2140,42 @@ let test_adaptive_idle_backs_off_quiet_self_wakes_and_resets_on_reactions () =
     (adaptive_due_at after_schedule);
   check bool "a served due schedule returns the stage to 30m" true
     (KKS.adaptive_idle_stage after_schedule = KKS.Idle_30m);
+  check bool "a schedule alone does not manufacture a reaction" true
+    (KKS.adaptive_idle_stage (self_wake ~now:6800.0 after_schedule) = KKS.Idle_1h);
+  List.iter (fun wake ->
+    let combined =
+      step ~wake ~decided_channel:(Some WO.Reactive)
+        ~due_schedule:L.Due_schedule_served ~now:5000.0 idle_2h_state
+    in
+    check (float 0.01) "serving both consumes the schedule boundary" 6800.0
+      (adaptive_due_at combined);
+    let next = self_wake ~now:6800.0 combined in
+    check bool "the next self-wake sees the simultaneous reaction" true
+      (KKS.adaptive_idle_stage next = KKS.Idle_30m);
+    check (float 0.01) "the second quiet opportunity is still 30m away" 8600.0
+      (adaptive_due_at next);
+    check bool "one self-wake consumes the reaction" true
+      (KKS.adaptive_idle_stage (self_wake ~now:8600.0 next) = KKS.Idle_1h))
+    [ WO.Attention_wake; WO.Periodic_tick
+    ; WO.Deferred_runtime_lane { periodic_due = true }
+    ; WO.Deferred_runtime_lane { periodic_due = false } ];
+  let early_mixed =
+    step ~wake:WO.Attention_wake ~decided_channel:(Some WO.Reactive)
+      ~due_schedule:L.Due_schedule_served ~now:14500.0 reacted
+  in
+  check (float 0.01) "the delivered schedule replaces a previously pulled deadline" 16300.0
+    (adaptive_due_at early_mixed);
+  List.iter (fun (rollover, stall_retry_pending, cycle_status) ->
+    let pending =
+      L.For_testing.adaptive_idle_after_cycle ~rollover ~stall_retry_pending
+        ~wake:WO.Periodic_tick ~cycle_status
+        ~decided_channel:(Some WO.Reactive)
+        ~due_schedule:L.No_due_schedule_served ~now:15000.0 reacted
+    in
+    check bool "unfinished retries preserve even the first reaction time" true
+      (pending = reacted))
+    [ L.Turn_was_rolled_over, false, L.Turn_cycle_turn_succeeded
+    ; L.No_rollover, true, L.Turn_cycle_turn_failed ];
   let reacted_then_schedule =
     step ~wake:WO.Attention_wake
       ~decided_channel:(Some WO.Scheduled_autonomous)

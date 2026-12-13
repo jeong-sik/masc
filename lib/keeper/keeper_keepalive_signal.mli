@@ -235,6 +235,11 @@ val adaptive_idle_interval :
   base_interval_sec:float -> idle_backoff_stage -> float
 
 val adaptive_idle_init : now:float -> warmup_sec:float -> adaptive_idle_state
+val adaptive_idle_apply :
+  now:float -> Keeper_cycle_laws.Cadence.action -> adaptive_idle_state -> adaptive_idle_state
+(** Apply the cycle decision to this Keeper's monotonic boundary, first
+    reaction time, backoff stage and activity since the last self-wake. *)
+
 val adaptive_idle_after_self_wake :
   now:float -> adaptive_idle_state -> adaptive_idle_state
 (** A self-wake served the due boundary. The stage returns to [Idle_30m] when a
@@ -246,11 +251,12 @@ val adaptive_idle_after_served_boundary :
   now:float -> adaptive_idle_state -> adaptive_idle_state
 (** A completed due schedule served the boundary (#54338). The stage returns to
     [Idle_30m] and the next self-wake is one start interval after [now]. A
-    schedule turn is not a reaction, so it preserves any earlier reaction. *)
+    schedule served alone preserves any earlier reaction. When both run,
+    use {!adaptive_idle_after_reaction_at_boundary}. *)
 
 val adaptive_idle_after_reaction_at_boundary :
   now:float -> adaptive_idle_state
-(** A reaction turn opened at the due boundary and served it. The stage
+(** A reaction served a periodic boundary or a due schedule. The stage
     returns to [Idle_30m], the next self-wake is one start interval after
     [now], and that self-wake sees the reaction. *)
 

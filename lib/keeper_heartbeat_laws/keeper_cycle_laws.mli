@@ -49,3 +49,88 @@ val fallback : inputs -> bool -> 'a1 choice
 val pending : 'a1 list -> bool
 
 val decide : inputs -> 'a1 list -> 'a1 choice
+
+module Cadence :
+ sig
+  type status =
+  | Succeeded
+  | Failed
+  | Without_turn
+  | Blocked
+  | Rejected
+  | Interrupted
+  | Crashed
+  | Busy
+  | Rested
+
+  type channel =
+  | Reactive
+  | Scheduled
+  | Undecided
+
+  val served : status -> bool -> bool -> bool
+
+  val ran : status -> bool
+
+  val reaction : status -> channel -> bool
+
+  val retry_at_boundary : status -> channel -> bool
+
+  type action =
+  | Keep
+  | Pull_in
+  | Reaction_at_boundary
+  | Schedule_alone
+  | Self_wake
+  | Hold_stage
+
+  val settle : bool -> bool -> wake -> status -> channel -> bool -> action
+
+  type route =
+  | Resume
+  | Waiting
+  | Ordinary
+
+  type launch =
+  | Immediately
+  | Inspect_pending
+  | Sleep
+
+  val next_cycle : route -> bool -> bool -> launch
+
+  type ('stage, 'activity) policy = { initial : 'stage; quiet : 'activity;
+                                      reacted : 'activity;
+                                      effective : (bool -> 'stage -> 'stage);
+                                      next_stage : ('activity -> 'stage ->
+                                                   'stage) }
+
+  val initial : ('a1, 'a2) policy -> 'a1
+
+  val quiet : ('a1, 'a2) policy -> 'a2
+
+  val reacted : ('a1, 'a2) policy -> 'a2
+
+  val effective : ('a1, 'a2) policy -> bool -> 'a1 -> 'a1
+
+  val next_stage : ('a1, 'a2) policy -> 'a2 -> 'a1 -> 'a1
+
+  type ('b, 't, 's, 'a) idle = { boundary : 'b; boundary_stage : 's;
+                                 first_reaction_at : 't option;
+                                 since_self_wake : 'a }
+
+  val boundary : ('a1, 'a2, 'a3, 'a4) idle -> 'a1
+
+  val boundary_stage : ('a1, 'a2, 'a3, 'a4) idle -> 'a3
+
+  val first_reaction_at : ('a1, 'a2, 'a3, 'a4) idle -> 'a2 option
+
+  val since_self_wake : ('a1, 'a2, 'a3, 'a4) idle -> 'a4
+
+  val reset : 'a1 -> 'a3 -> 'a4 -> ('a1, 'a2, 'a3, 'a4) idle
+
+  val stage : ('a3, 'a4) policy -> ('a1, 'a2, 'a3, 'a4) idle -> 'a3
+
+  val advance :
+    ('a3, 'a4) policy -> 'a2 -> 'a1 -> action -> ('a1, 'a2, 'a3, 'a4) idle ->
+    ('a1, 'a2, 'a3, 'a4) idle
+ end

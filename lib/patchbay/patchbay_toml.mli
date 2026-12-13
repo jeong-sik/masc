@@ -153,6 +153,20 @@ val scan_dir : config_root:string -> scan_result
     cycle's patch IDs and witness path; unaffected and disabled patches stay in
     [active_patches]. *)
 
+(** A cable whose source jack has no runtime producer or engine source. *)
+type unproduced_cable = {
+  cable_id : string;
+  from_jack : Patchbay_first_class.out_jack;
+}
+
+val unproduced_cable_to_string : unproduced_cable -> string
+
+val validate_produced_cables :
+  patch_doc -> (unit, unproduced_cable list) result
+(** Return [Error _] listing each cable in [doc.cables] whose [from_jack] has no
+    runtime producer, stall notice, or declared utility output (for example
+    [tool:<name>.out.called] or any [board:*] output). *)
+
 (** The disk step {!save_atomic} could not finish. *)
 type storage_step =
   | Read_patches_dir
@@ -165,6 +179,9 @@ type save_error =
   | Save_rejected of string
       (** The patch: its id, name, authority, declared [[[inserts]]], graph,
           a canonical round-trip or a cross-patch cycle. *)
+  | Save_unproduced_cables of unproduced_cable list
+      (** One or more cables start from an out jack that has no runtime
+          producer (dead cable). *)
   | Save_storage_failed of { step : storage_step; detail : string }
       (** The disk. [detail] is the system error and names host paths, some
           of them escaped by [Printexc]; only the operator may read it. *)
@@ -175,7 +192,8 @@ val save_atomic :
   existing:patch_doc option ->
   patch_doc ->
   (unit, save_error) result
-(** Validate patch id, 2-tier authority, static graph, canonical TOML round-trip
+(** Validate patch id, 2-tier authority, static graph, source-jack runtime
+    producers via {!validate_produced_cables}, canonical TOML round-trip
     via {!parse_toml}, and — when [doc.enabled = true] — that no cross-patch
     turnless cycle runs through [doc], checked with
     {!Patchbay_first_class.validate_turnless_cycles} against every enabled peer
@@ -185,8 +203,10 @@ val save_atomic :
     [Fs_compat.save_file_atomic]. A cycle among peers alone does not refuse
     the save. A patch that declares [[[inserts]]] is refused with
     [Save_rejected], after the authority check: nothing runs them until
-    RFC-a-patch-cable Stage 3. {!parse_toml} and {!scan_dir} still read such a
-    file. When [doc.enabled = false], union-graph cycle validation is skipped
-    so callers can disable a patch to break an offline cycle; a patch that
-    declares [[[inserts]]] is disabled by deleting it or by saving it without
-    them. *)
+    RFC-a-patch-cable Stage 3. A patch with any dead/unproduced cable is
+    refused with [Save_unproduced_cables], after static graph validation.
+    {!parse_toml} and {!scan_dir} still read pre-existing files on disk. When
+    [doc.enabled = false], union-graph cycle validation is skipped so callers
+    can disable a patch to break an offline cycle; a patch that declares
+    [[[inserts]]] or dead cables is disabled by deleting it or by saving it
+    without them. *)

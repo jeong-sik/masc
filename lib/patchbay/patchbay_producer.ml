@@ -465,3 +465,23 @@ let produces jack =
   &&
   let groups_of_keeper, witnesses = witness_producers_for jack in
   List.exists (fun p -> rings ~groups_of_keeper jack (envelope p)) witnesses
+
+let has_runtime_source ?utilities (jack : FC.out_jack) =
+  Result.is_ok (FC.validate_out_jack ?utilities jack)
+  &&
+  match jack.port with
+  | FC.Out_stalled | FC.Out_utility_fire | FC.Out_switch_branch _ -> true
+  | FC.Out_all | FC.Out_turn_closed | FC.Out_task_submitted
+  | FC.Out_task_created | FC.Out_task_claimed | FC.Out_task_started
+  | FC.Out_task_done | FC.Out_task_cancelled | FC.Out_verdict_approved
+  | FC.Out_verdict_rejected | FC.Out_group_all_idle
+  | FC.Out_goal_phase_changed | FC.Out_goal_executing | FC.Out_goal_verifying
+  | FC.Out_goal_awaiting_confirmation | FC.Out_goal_completed
+  | FC.Out_goal_blocked | FC.Out_goal_paused | FC.Out_goal_dropped
+  | FC.Out_goal_criterion_reviewed | FC.Out_fusion_settled
+  | FC.Out_fusion_degraded | FC.Out_board_post_published
+  | FC.Out_board_comment_published | FC.Out_board_upvoted
+  | FC.Out_schedule_tick | FC.Out_addon_output _
+  | FC.Out_addon_action_completed _ | FC.Out_tool_called
+  | FC.Out_tool_succeeded | FC.Out_tool_failed ->
+      produces jack

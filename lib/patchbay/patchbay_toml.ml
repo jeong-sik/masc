@@ -1688,13 +1688,69 @@ let scan_dir ~config_root =
           @ sort_refused (cycle_refused @ unreadable_ids);
       }
 
-(* Why a save did not write. [Save_rejected] is about the patch the caller
-   sent; [Save_storage_failed] is about the disk under the patches
-   directory. *)
+type unproduced_cable = {
+  cable_id : string;
+  from_jack : Patchbay_first_class.out_jack;
+}
+
+let unproduced_cable_to_string { cable_id; from_jack } =
+  Printf.sprintf
+    "cable '%s' starts from unproduced jack '%s' (no runtime producer rings \
+     this jack)"
+    cable_id
+    (Patchbay_first_class.out_jack_to_string from_jack)
+
+let cable_source_has_runtime_source ~utilities ~utility_specs
+    (jack : Patchbay_first_class.out_jack) =
+  Patchbay_producer.has_runtime_source ~utilities jack
+  &&
+  match jack.owner with
+  | Patchbay_first_class.Mod_utility uid -> (
+      match
+        List.find_opt
+          (fun (id, _) -> Patchbay_first_class.equal_slug id uid)
+          utility_specs
+      with
+      | Some (_, spec) ->
+          List.exists
+            (Patchbay_first_class.equal_out_port jack.port)
+            (Patchbay_signal.utility_out_ports spec)
+      | None -> false)
+  | Patchbay_first_class.Mod_keeper _ | Patchbay_first_class.Mod_group _
+  | Patchbay_first_class.Mod_goal _ | Patchbay_first_class.Mod_tasks
+  | Patchbay_first_class.Mod_verifier | Patchbay_first_class.Mod_fusion _
+  | Patchbay_first_class.Mod_board _ | Patchbay_first_class.Mod_schedule _
+  | Patchbay_first_class.Mod_addon _ | Patchbay_first_class.Mod_tool _ ->
+      true
+
+let validate_produced_cables (doc : patch_doc) =
+  let utilities =
+    List.map
+      (fun (id, spec) -> (id, Patchbay_signal.utility_kind_of_spec spec))
+      doc.utilities
+  in
+  let unproduced =
+    List.filter_map
+      (fun (cable : Patchbay_signal.cable) ->
+        if
+          cable_source_has_runtime_source ~utilities
+            ~utility_specs:doc.utilities cable.from_jack
+        then None
+        else Some { cable_id = cable.id; from_jack = cable.from_jack })
+      doc.cables
+  in
+  match unproduced with
+  | [] -> Ok ()
+  | _ :: _ as errs -> Error errs
+
+(* Why a save did not write. [Save_rejected] and [Save_unproduced_cables] are
+   about the patch the caller sent; [Save_storage_failed] is about the disk
+   under the patches directory. *)
 type storage_step = Read_patches_dir | Make_patches_dir | Write_patch_file
 
 type save_error =
   | Save_rejected of string
+  | Save_unproduced_cables of unproduced_cable list
   | Save_storage_failed of { step : storage_step; detail : string }
 
 let save_atomic ~config_root ~caller ~existing (doc : patch_doc) =
@@ -1728,81 +1784,84 @@ let save_atomic ~config_root ~caller ~existing (doc : patch_doc) =
                     Error
                       (Save_rejected (parse_error_to_string (Invalid_graph errs)))
                 | Ok () -> (
-                    let normalized =
-                      { doc with id = valid_id; name = trimmed_name }
-                    in
-                    let rendered = to_toml_string normalized in
-                    match parse_toml ~id:valid_id rendered with
-                    | Error err -> Error (Save_rejected (parse_error_to_string err))
-                    | Ok _ -> (
-                        let union_check =
-                          if not normalized.enabled then
-                            Ok ()
-                          else
-                            (* Every enabled peer on disk, quarantined ones
-                               too: a cycle with a quarantined peer would
-                               quarantine this patch at the next scan. Only a
-                               cycle through this patch refuses the save; a
-                               cycle among peers alone is the scan's to
-                               quarantine. *)
-                            match read_patch_dir ~config_root with
-                            | Error dir_err ->
-                                Error
-                                  (Save_storage_failed
-                                     { step = Read_patches_dir; detail = dir_err.detail })
-                            | Ok { parsed; invalid_files = _; unreadable_ids = _ }
-                              -> (
-                                let peer_enabled =
-                                  List.filter
-                                    (fun (p : patch_doc) ->
-                                      p.enabled
-                                      && not (String.equal p.id valid_id))
-                                    parsed
-                                in
-                                let union_edges =
-                                  Patchbay_signal.patch_edges
-                                    ~patch_id:valid_id normalized.cables
-                                  :: List.map
-                                       (fun (p : patch_doc) ->
-                                         Patchbay_signal.patch_edges
-                                           ~patch_id:p.id p.cables)
-                                       peer_enabled
-                                in
-                                match
-                                  Patchbay_first_class.validate_turnless_cycles
-                                    union_edges
-                                with
-                                | Ok () -> Ok ()
-                                | Error cycles -> (
-                                    match cycles_naming ~patch_id:valid_id cycles with
-                                    | [] -> Ok ()
-                                    | _ :: _ as own ->
-                                        Error (Save_rejected (cycles_to_string own))))
+                    match validate_produced_cables doc with
+                    | Error errs -> Error (Save_unproduced_cables errs)
+                    | Ok () -> (
+                        let normalized =
+                          { doc with id = valid_id; name = trimmed_name }
                         in
-                        match union_check with
-                        | Error _ as err -> err
-                        | Ok () -> (
-                            let dir = patches_dir ~config_root in
-                            match Fs_compat.mkdir_p dir with
-                            | exception Unix.Unix_error (code, _, _) ->
-                                Error
-                                  (Save_storage_failed
-                                     {
-                                       step = Make_patches_dir;
-                                       detail =
-                                         Printf.sprintf "mkdir %s: %s" dir
-                                           (Unix.error_message code);
-                                     })
-                            | exception Sys_error msg ->
-                                Error
-                                  (Save_storage_failed
-                                     { step = Make_patches_dir; detail = msg })
-                            | () ->
-                                let path =
-                                  patch_file_path ~config_root ~id:valid_id
-                                in
-                                Result.map_error
-                                  (fun detail ->
-                                    Save_storage_failed
-                                      { step = Write_patch_file; detail })
-                                  (Fs_compat.save_file_atomic path rendered)))))))
+                        let rendered = to_toml_string normalized in
+                        match parse_toml ~id:valid_id rendered with
+                        | Error err -> Error (Save_rejected (parse_error_to_string err))
+                        | Ok _ -> (
+                            let union_check =
+                              if not normalized.enabled then
+                                Ok ()
+                              else
+                                (* Every enabled peer on disk, quarantined ones
+                                   too: a cycle with a quarantined peer would
+                                   quarantine this patch at the next scan. Only a
+                                   cycle through this patch refuses the save; a
+                                   cycle among peers alone is the scan's to
+                                   quarantine. *)
+                                match read_patch_dir ~config_root with
+                                | Error dir_err ->
+                                    Error
+                                      (Save_storage_failed
+                                         { step = Read_patches_dir; detail = dir_err.detail })
+                                | Ok { parsed; invalid_files = _; unreadable_ids = _ }
+                                  -> (
+                                    let peer_enabled =
+                                      List.filter
+                                        (fun (p : patch_doc) ->
+                                          p.enabled
+                                          && not (String.equal p.id valid_id))
+                                        parsed
+                                    in
+                                    let union_edges =
+                                      Patchbay_signal.patch_edges
+                                        ~patch_id:valid_id normalized.cables
+                                      :: List.map
+                                           (fun (p : patch_doc) ->
+                                             Patchbay_signal.patch_edges
+                                               ~patch_id:p.id p.cables)
+                                           peer_enabled
+                                    in
+                                    match
+                                      Patchbay_first_class.validate_turnless_cycles
+                                        union_edges
+                                    with
+                                    | Ok () -> Ok ()
+                                    | Error cycles -> (
+                                        match cycles_naming ~patch_id:valid_id cycles with
+                                        | [] -> Ok ()
+                                        | _ :: _ as own ->
+                                            Error (Save_rejected (cycles_to_string own))))
+                            in
+                            match union_check with
+                            | Error _ as err -> err
+                            | Ok () -> (
+                                let dir = patches_dir ~config_root in
+                                match Fs_compat.mkdir_p dir with
+                                | exception Unix.Unix_error (code, _, _) ->
+                                    Error
+                                      (Save_storage_failed
+                                         {
+                                           step = Make_patches_dir;
+                                           detail =
+                                             Printf.sprintf "mkdir %s: %s" dir
+                                               (Unix.error_message code);
+                                         })
+                                | exception Sys_error msg ->
+                                    Error
+                                      (Save_storage_failed
+                                         { step = Make_patches_dir; detail = msg })
+                                | () ->
+                                    let path =
+                                      patch_file_path ~config_root ~id:valid_id
+                                    in
+                                    Result.map_error
+                                      (fun detail ->
+                                        Save_storage_failed
+                                          { step = Write_patch_file; detail })
+                                      (Fs_compat.save_file_atomic path rendered))))))))

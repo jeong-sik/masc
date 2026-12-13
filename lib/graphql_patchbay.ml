@@ -2306,6 +2306,13 @@ let save_patch ~(config : Workspace_utils.config)
                             with
                             | Error (Patchbay_toml.Save_rejected reason) ->
                                 Error (Save_patch_validation_failure reason)
+                            | Error (Patchbay_toml.Save_unproduced_cables errs) ->
+                                Error
+                                  (Save_patch_validation_failure
+                                     (errs
+                                     |> List.map
+                                          Patchbay_toml.unproduced_cable_to_string
+                                     |> String.concat "; "))
                             | Error
                                 (Patchbay_toml.Save_storage_failed { step; detail })
                               ->

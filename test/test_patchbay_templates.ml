@@ -118,7 +118,12 @@ let test_every_template_saves_as_a_patch () =
           | Ok () -> ()
           | Error (Patchbay_toml.Save_rejected detail)
           | Error (Patchbay_toml.Save_storage_failed { detail; step = _ }) ->
-              Alcotest.failf "%s does not save: %s" template.id detail);
+              Alcotest.failf "%s does not save: %s" template.id detail
+          | Error (Patchbay_toml.Save_unproduced_cables errs) ->
+              Alcotest.failf "%s has unproduced cables: %s" template.id
+                (errs
+                |> List.map Patchbay_toml.unproduced_cable_to_string
+                |> String.concat "; "));
           let scan = Patchbay_toml.scan_dir ~config_root in
           List.iter
             (fun r ->

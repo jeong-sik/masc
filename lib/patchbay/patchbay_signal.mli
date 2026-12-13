@@ -224,8 +224,14 @@ val payload_ref_digest : Patchbay_first_class.payload_ref -> string
 
 val envelope_revision_digest : trigger_envelope -> string
 (** Deterministic, length-prefixed digest representing the committed revisions
-    referenced by an envelope (collision-free across [':'], ['@'], and ['|']),
-    used for Sample & Hold feedback loop progression. *)
+    an envelope carries (collision-free across [':'], ['@'], and ['|']), used
+    for Sample & Hold feedback loop progression. Uses committed [refs] when
+    present; otherwise, for ref-less envelopes with causal ancestors, uses the
+    unique [(root_event_id, revision_digest)] identities in [causes] (ignoring
+    traversal visits) so repeated ref-less deliveries of the same causal work
+    into turnless targets or carry cables engage Sample & Hold; for independent
+    ref-less occurrences with empty [causes], falls back to the occurrence
+    [event_id]. *)
 
 val cable_edge : cable -> Patchbay_bay_layout.cable_edge
 (** The cable as the layout and the turnless-cycle check read it. *)

@@ -314,6 +314,7 @@ test("a delayed Soloist stop completes before the next sync", async () => {
 test("a pending browser controller survives a switch to Soloist and back", async () => {
   let connect;
   const played = [];
+  const cards = [];
   const { radio } = receiver({
     SpotifyIframeApi: {
       createController(el, { uri }, ready) {
@@ -321,7 +322,7 @@ test("a pending browser controller survives a switch to Soloist and back", async
         el.appendChild(frame);
         connect = () => {
           assert.ok(el.children.includes(frame));
-          ready({ loadUri(next) { uri = next; }, pause() {}, play() { played.push(uri); } });
+          ready({ loadUri(next) { uri = next; cards.push(next); }, pause() {}, play() { played.push(uri); } });
         };
       },
     },
@@ -335,6 +336,8 @@ test("a pending browser controller survives a switch to Soloist and back", async
   await flush();
   connect();
   await flush();
+  assert.deepEqual(cards, ["spotify:track:" + "B".repeat(22)]);
+  assert.deepEqual(played, []);
   radio.stop();
   play("C", "other");
   await flush();
@@ -423,4 +426,39 @@ test("late YouTube readiness skips the expired track and permits the next one", 
   await flush();
   assert.deepEqual(loaded, ["b".repeat(11)]);
   radio.stop();
+});
+
+test("Spotify expires during startup without leaving the previous song playing", async () => {
+  const { radio, events, connect, advance } = spotifySetup();
+  radio.sync(spotify("A"));
+  await flush();
+  connect();
+  await flush();
+  assert.equal(events.at(-1)[0], "play");
+  const next = spotify("B");
+  next.playing.remaining = 0.1;
+  radio.sync(next);
+  advance(0.25);
+  await flush();
+  assert.deepEqual(events.at(-1), ["pause"]);
+});
+
+test("an expired Spotify API failure hides the stage instead of leaving an idle player", async () => {
+  const stage = mount();
+  let fail;
+  const { radio, advance } = receiver({
+    document: {
+      getElementById: id => id === "spotify-stage" ? stage : null,
+      createElement: mount,
+      head: { appendChild(tag) { fail = tag.onerror; } },
+    },
+  });
+  const song = spotify("A");
+  song.playing.remaining = 0.1;
+  radio.sync(song);
+  assert.equal(stage.hidden, false);
+  advance(0.25);
+  fail();
+  await flush();
+  assert.equal(stage.hidden, true);
 });

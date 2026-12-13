@@ -210,6 +210,7 @@
     if (expectedSeq !== undefined && expectedSeq !== seq) return false;
     const extra = p.extraDrift + Math.max(0, (performance.now() - p.receivedAt) / 1000);
     if (expiredTrack(p.onAir.playing, extra)) {
+      stopVoice();
       if (typeof onTrackEndedCb === "function") onTrackEndedCb();
       return true;
     }
@@ -803,12 +804,22 @@
       sendSoloist("/spotify/sync", { uri, key: syncKey || uri },
         () => current() && clock.position() < clock.end);
       // Display visual card paused so host Spotify desktop app & browser iframe never double-play
-      if (spController) {
+      if (spController || spInitPromise) {
         try {
-          spController.loadUri(uri);
-          if (typeof spController.pause === "function") spController.pause();
-        } catch (_) {}
-      } else if (!spInitPromise) {
+          const ctrl = spController || await spInitPromise;
+          if (!current()) return;
+          if (clock.position() >= clock.end) {
+            stopSpotify();
+            return;
+          }
+          ctrl.loadUri(uri);
+          if (typeof ctrl.pause === "function") ctrl.pause();
+        } catch (_) {
+          if (!current()) return;
+          if (clock.position() >= clock.end) stopSpotify();
+          else mountSpotifyFallbackIframe(spotifyId);
+        }
+      } else {
         mountSpotifyFallbackIframe(spotifyId);
       }
       return;
@@ -820,7 +831,11 @@
     }
     try {
       const api = await loadSpotifyAPI();
-      if (!current() || clock.position() >= clock.end) return;
+      if (!current()) return;
+      if (clock.position() >= clock.end) {
+        stopSpotify();
+        return;
+      }
       // A second segment can join a pending controller initialized for the first.
       const creating = !spController && !spInitPromise;
       const ctrl = await ensureSpotifyController(api, uri);
@@ -840,11 +855,16 @@
       }
     } catch (_) {
       if (!current()) return;
-      spController = null;
-      if (clock.position() < clock.end) {
-        mountSpotifyFallbackIframe(spotifyId);
-        spPlaying = true;
+      if (clock.position() >= clock.end) {
+        stopSpotify();
+        return;
       }
+      if (spController) {
+        try { spController.pause(); } catch (_) {}
+      }
+      spController = null;
+      mountSpotifyFallbackIframe(spotifyId);
+      spPlaying = true;
     }
   }
 

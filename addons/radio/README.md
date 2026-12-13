@@ -52,8 +52,10 @@ participating Keepers through Patchbay cables.
   Runtime TTS (`--runtime-tts` via `masc voice-render`) → local Supertonic ONNX
   (`say_live.py`) → macOS `say` (via stdin) + `ffmpeg` lead-in/tail padding
   (1 second before speech and 0.9 seconds after). On a late join, the receiver
-  replays the intro at up to 1.06× speed only if the speech fits before the
-  next segment. Otherwise it starts at the live position.
+  replays the intro at up to 1.06× speed if the speech fits before the next
+  segment. When music is queued next, it can also wait up to 6.5 seconds for
+  the last words before joining the song at its live position. If the song has
+  already ended, the receiver refreshes the broadcast instead of starting it.
 - **Embedded multi-channel web receiver**: Optional HTTP listener serving a
   station-agnostic web player with a top FM frequency channel bar (`?ch=<id>`),
   multimedia stage (`<video>`, `<img>`, chyron, speaker strip), Web Audio

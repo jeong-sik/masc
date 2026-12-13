@@ -2248,6 +2248,7 @@ class AirEngine:
         )
         speaker_name = st.participant_credit(speaker)
 
+        issued = self._programme_key(ch, ts)
         audio_key = f"standby:{oid}:{os.urandom(6).hex()}"
         audio_file, dur = await self.voice.synthesize(speaker, words, key=audio_key, language=st.language)
         post_ts = float(self.clock()) if now is None else now
@@ -2258,6 +2259,10 @@ class AirEngine:
             ch_post = st_post.channel(ch_id)
             if not ch_post.enabled or self.store.mode() != PlaybackMode.LIVE:
                 raise ValueError(f"Channel '{ch_id}' is no longer live")
+            if not audio_file:
+                raise ValueError("No audio for standby introduction")
+            if issued is None or issued != self._programme_key(ch_post, post_ts):
+                raise ValueError("Show slot rolled over while synthesizing standby relief")
             post_host, _, post_slot_start, _ = self.effective_host(ch_post, post_ts, st_post.tz())
             if post_slot_start != int(offer["slot_start"]) or post_host != offer["primary_host"]:
                 raise ValueError("Show slot rolled over while synthesizing standby relief")
@@ -2281,6 +2286,7 @@ class AirEngine:
                     duration=dur,
                     speaker=speaker,
                     speaker_name=f"{speaker_name} (Standby)",
+                    programme_key=issued,
                     is_panel=False,
                     text=words,
                     title=f"{ch_post.name} · Standby Relief",
@@ -2299,6 +2305,7 @@ class AirEngine:
                         duration=float(track["seconds"]),
                         speaker=speaker,
                         speaker_name=f"{speaker_name} (Standby)",
+                        programme_key=issued,
                         text=clean_listen_for,
                         title=f"{track['artist']} - {track['title']}",
                         track_id=track["id"],
@@ -2364,6 +2371,9 @@ class AirEngine:
         if actor is not None and not st.is_newsroom(actor):
             self._check_host_authority(st, ch, actor, ts)
 
+        issued = self._programme_key(ch, ts)
+        if issued is None:
+            raise ValueError("Channel is off schedule")
         raw_words = spoken_text or src.get("spoken_text") or src["body"]
         words = spoken(raw_words, 480)
         speaker = actor or src["author"] or "station"
@@ -2400,7 +2410,11 @@ class AirEngine:
             ch_post = st_post.channel(ch.id)
             if not ch_post.enabled or self.store.mode() != PlaybackMode.LIVE:
                 raise ValueError(f"Channel '{ch.id}' is no longer live")
+            if not audio_file or self._programme_key(ch_post, post_ts) != issued:
+                raise ValueError("Missing newsroom audio or programme changed during synthesis")
             if actor is not None and not st_post.is_newsroom(actor):
+                if st.is_newsroom(actor):
+                    raise ValueError("Newsroom assignment was withdrawn")
                 self._check_host_authority(st_post, ch_post, actor, post_ts)
             with self.store.transaction():
                 if approval is None and item:
@@ -2408,6 +2422,7 @@ class AirEngine:
                 seg = self.store.enqueue_segment(
                     channel=ch.id,
                     kind=seg_kind,
+                    programme_key=issued,
                     duration=dur,
                     speaker=speaker,
                     speaker_name=speaker_name,

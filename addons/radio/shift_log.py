@@ -54,10 +54,10 @@ def _events(db, channel, start, end, key, after):
     )
 
 
-def _prior_host_start(db, channel, key, host, start):
+def _prior_host_line(db, channel, key, host, start):
     """A return in this window can only resolve misses after the last earlier host line."""
     last = db.execute(
-        """SELECT s.started_at, s.programme_key FROM segments s
+        """SELECT s.id, s.started_at, s.programme_key FROM segments s
            WHERE s.channel=? AND s.kind='voice' AND s.started_at < ?
              AND s.speaker=? AND s.is_panel=0 AND NULLIF(TRIM(s.audio_file), '') IS NOT NULL
              AND s.status IN ('playing', 'finished', 'skipped')
@@ -65,7 +65,7 @@ def _prior_host_start(db, channel, key, host, start):
                   OR EXISTS (SELECT 1 FROM newsroom_host_reads r WHERE r.segment_id=s.id))
            ORDER BY s.started_at DESC, s.rowid DESC LIMIT 1""", (channel, start, host),
     ).fetchone()
-    return last["started_at"] if last and last["programme_key"] == key else None
+    return (last["started_at"], last["id"]) if last and last["programme_key"] == key else None
 
 
 def _exchange(row, host_lines, start, end, continuous):
@@ -97,6 +97,10 @@ def _exchange(row, host_lines, start, end, continuous):
     if state in (AskState.EXPIRED, AskState.DECLINED) and row["asked_at"] <= decided < end:
         entries = host_lines.get(row["host"], ())
         index = bisect_left(entries, (decided,))
+        # A decision can share the question's timestamp. Only another
+        # segment can be the presenter's return.
+        if index < len(entries) and entries[index][1] == row["ask_segment_id"]:
+            index += 1
         if index < len(entries):
             at, segment = entries[index]
             if continuous(asked, at):
@@ -180,7 +184,7 @@ def report(store, shift, *, offset, limit):
     gap(end)
     previous = None
     if shift["host"] in host_lines:
-        previous = _prior_host_start(store.db, channel, key, shift["host"], start)
+        previous = _prior_host_line(store.db, channel, key, shift["host"], start)
     rows = store.panel_turns(channel, start, end, airtime_key=key, previous_line=previous, after_programme=after)
     turns = [turn for row in rows if (turn := _exchange(row, host_lines, start, end, continuous))]
     turns.sort(key=lambda r: (r["asked_at"], r["ask_id"]))

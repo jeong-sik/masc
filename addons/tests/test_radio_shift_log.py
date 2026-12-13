@@ -74,7 +74,8 @@ class ShiftLogTests(unittest.IsolatedAsyncioTestCase):
             self.store.finish_segment(row["id"], status, self.start + at + duration)
         return row["id"]
 
-    def question(self, at, *, answer=None, state=AskState.EXPIRED, reply_status=SegmentStatus.FINISHED):
+    def question(self, at, *, answer=None, state=AskState.EXPIRED, reply_status=SegmentStatus.FINISHED,
+                 decision_delay=6):
         q = self.piece(at, text="Aired question", thread="one")
         ask = self.store.create_panel_ask(
             channel="cinema", host="host-b", guest="guest-c", ask_segment_id=q, prompt="private prompt",
@@ -85,7 +86,7 @@ class ShiftLogTests(unittest.IsolatedAsyncioTestCase):
             reply = self.piece(answer, text="Answer" if answer else "private draft", speaker="guest-c",
                                guest=True, thread="one", status=reply_status)
         self.store.resolve_panel_ask(ask["id"], state, reply_segment_id=reply, decline_reason="private reason",
-                                     now=self.start + at + 6)
+                                     now=self.start + at + decision_delay)
         return ask["id"]
 
     async def report(self, actor="editor", **args):
@@ -223,6 +224,22 @@ class ShiftLogTests(unittest.IsolatedAsyncioTestCase):
         for row in report["exchanges"]:
             self.assertEqual(row["next_host_line"]["id"], host)
             self.assertFalse(row["decision_from_earlier_slot"])
+
+    async def test_a_question_cannot_be_its_own_return_when_a_guest_declines_immediately(self):
+        previous = self.question(-7, state=AskState.DECLINED, decision_delay=0)
+        first = self.piece(2)
+        same = self.question(10, state=AskState.DECLINED, decision_delay=0)
+        second = self.piece(17)
+        report = await self.report()
+        self.assertEqual(report["questions_started"], 1)
+        self.assertEqual([(row["ask_id"], row["next_host_line"]["id"]) for row in report["exchanges"]],
+                         [(previous, first), (same, second)])
+
+    async def test_a_different_line_starting_at_the_decision_is_a_return(self):
+        self.question(-10, state=AskState.DECLINED)
+        self.piece(-4, duration=3)
+        self.piece(1)
+        self.assertEqual((await self.report())["exchanges"], [])
 
     async def test_first_return_in_later_slot_does_not_repeat_an_earlier_recovery(self):
         self.question(-52)

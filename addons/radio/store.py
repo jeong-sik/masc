@@ -2357,11 +2357,11 @@ class RadioStore:
             )
 
     def panel_turns(self, channel: str, start: int, end: int, *, airtime_key: str | None = None,
-                    previous_line: float | None = None, after_programme: float | None = None) -> sqlite3.Cursor:
+                    previous_line: tuple[float, str] | None = None, after_programme: float | None = None) -> sqlite3.Cursor:
         """Use the same question, consent and airtime checks in handovers and closed reports."""
+        after, previous_id = previous_line if previous_line is not None else (start, None)
         params = {"channel": slug(channel, "channel"), "start": start, "end": end, "key": airtime_key,
-                  "after": start if previous_line is None else previous_line, "first": start,
-                  "last_other": after_programme}
+                  "after": after, "previous_id": previous_id, "first": start, "last_other": after_programme}
         if airtime_key:
             # Bound the question scan by the earliest relevant response or
             # decision from a continuous programme straddling the cut.
@@ -2384,7 +2384,7 @@ class RadioStore:
                 params["first"] = prior
         return self.db.execute(
             """
-            SELECT a.id, a.thread_id, a.turn_index, a.host, a.guest, a.state, a.updated_at AS decision_at,
+            SELECT a.id, a.ask_segment_id, a.thread_id, a.turn_index, a.host, a.guest, a.state, a.updated_at AS decision_at,
                    q.text AS question, q.status AS question_status, q.started_at AS asked_at, q.ends_at,
                    r.text AS answer, r.status AS reply_status, r.started_at AS replied_at
             FROM panel_asks a
@@ -2407,7 +2407,8 @@ class RadioStore:
                 AND q.started_at >= :first AND q.started_at < :end
                 AND (q.started_at >= :start OR (:key IS NOT NULL AND (
                     r.started_at >= :start OR (a.state IN ('declined','expired') AND a.updated_at < :end
-                      AND (a.updated_at >= :start OR a.updated_at > :after)))))
+                      AND (a.updated_at >= :start OR a.updated_at > :after
+                           OR (a.updated_at = :after AND a.ask_segment_id = :previous_id))))))
             ORDER BY r.started_at DESC, a.turn_index DESC
             """,
             params,

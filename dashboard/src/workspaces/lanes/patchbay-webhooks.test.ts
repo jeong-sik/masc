@@ -2564,6 +2564,50 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     expect(view.getByRole('status').textContent).toContain('배선을 공유합니다')
   })
 
+  it('keeps the saved module for management without reusing its device cable on Add another', async () => {
+    const git = {
+      ...multiPortWebhookDecl.bindings[0]!, id: 'git-watch', port: 'git_watch', protocol: 'masc_v1' as const,
+      endpointPath: '/api/v1/lane-webhooks/webhook/git-watch', patchbayJack: 'addon:ops/webhook.out.git_watch',
+    }
+    const document = {
+      file_name: 'webhook.toml', source_path: multiPortWebhookDecl.sourcePath, source_text: 'id = "webhook"',
+      source_revision: multiPortWebhookDecl.sourceRevision, installation_id: 'webhook', enabled: true,
+      run_id: 'ops', binding: { sources: [] }, validation: { valid: true, messages: [] }, webhook_ports: [],
+    }
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input)
+      if (path.startsWith('/api/v1/lane-addons/declaration?')) return jsonResponse(document)
+      if (path.endsWith('/declaration/edit')) return jsonResponse({ source_text: document.source_text + '\n[webhooks.git-watch]' })
+      if (path.endsWith('/declaration') && init?.method === 'POST') return jsonResponse({
+        document: { ...document, source_revision: 'b'.repeat(64),
+          webhook_ports: [{ id: git.id, direction: 'inbound', port: git.port }] },
+        write: { state: 'saved', durability: 'durable', detail: null },
+      })
+      if (path.endsWith('/webhook-credentials')) return jsonResponse({ state: 'provisioned', installation_id: 'webhook', binding_id: git.id })
+      return jsonResponse({}, 404)
+    }) as typeof fetch
+
+    const select = vi.fn<(id: string) => void>()
+    const drawer = (seq: number, inventory: WebhookDeclarationInventory) => html`
+      <${PatchbayWebhooksDrawer} open=${true} initialTab="wizard" tabRequestSeq=${seq} initialChoiceId="sig-git_watch"
+        selectedInstallationId=${select.mock.lastCall?.[0] ?? null} declarations=${[inventory]} error=${null} loading=${false}
+        keepers=${['maker']} onSelectInstallation=${select} onClose=${vi.fn()} onRefreshAll=${vi.fn()} />
+    `
+    const view = render(drawer(1, { ...multiPortWebhookDecl, bindings: [] }))
+    await act(async () => { fireEvent.submit(view.getByTestId('pb-trigger-wizard-step2')) })
+    expect(select).toHaveBeenCalledWith('webhook')
+    const refreshed = { ...multiPortWebhookDecl, sourceRevision: 'b'.repeat(64), bindings: [git] }
+    view.rerender(drawer(1, refreshed))
+    fireEvent.click(view.getByTestId('pb-wiz-add-another'))
+    fireEvent.click(view.getByTestId('pb-wiz-choice-sig-git_watch'))
+    expect(view.getByTestId('pb-wiz-route-preview').textContent).toContain('addon:default/signal-hub.out.git_watch')
+
+    // A new navigation explicitly requesting the same module may share the port.
+    view.rerender(drawer(2, refreshed))
+    expect(view.getByTestId('pb-wiz-route-preview').textContent).toContain(git.patchbayJack)
+    expect(view.getByRole('status').textContent).toContain('배선을 공유합니다')
+  })
+
   it('keeps the wizard argument on the new binding when switching tabs and does not confuse a dotted keeper name', async () => {
     const git = (id: string) => ({
       ...multiPortWebhookDecl.bindings[0]!, id, port: 'git_watch', protocol: 'masc_v1' as const,

@@ -1956,6 +1956,10 @@ async def pump_signals_once(
 
     async def _run_one(item: dict) -> None:
         async with sem:
+            if air is not None and item["kind"] in (SignalKind.SCRIPT_REVIEW, SignalKind.SCRIPT_CHANGES):
+                # A shift can end while another delivery holds the semaphore.
+                # Reconcile before the final pending check. Keep approval receipts.
+                air.scripts.reconcile(json.loads(item["payload_json"])["channel"], float(clock()))
             if air is not None and item.get("return_binding"):
                 when = float(clock())
                 ready = air.return_ready(item, json.loads(item["payload_json"]), when)

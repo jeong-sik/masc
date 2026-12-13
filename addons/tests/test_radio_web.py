@@ -315,6 +315,41 @@ class InstallerAndCliTests(unittest.TestCase):
             restored = self.installer.install_radio(self._base_args(root, home, publish=back["publish_id"]))
             self.assertEqual(normal["digest"], restored["digest"])
 
+    def test_steer_upgrade_preserves_reviewers_and_return_routes_once(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "ws"
+            (root / ".masc").mkdir(mode=0o700, parents=True)
+            root.chmod(0o700)
+            home = Path(tmp) / "data"
+            home.mkdir(mode=0o700)
+            station = home / "station.toml"
+            station.write_text(SAMPLE_STATION_TOML, encoding="utf-8")
+            station.chmod(0o600)
+            def install(**options):
+                return self.installer.install_radio(self._base_args(root, home, **options))
+
+            patch_path = Path(install(review_to=["keeper:first.in.inbox"])["patch_path"])
+            manual = patch_path.read_text().replace("keeper:first.in.inbox", "keeper:second.in.inbox")
+            manual += '\n# Drain a return before replacing its receiver.\n[[cables]]\nid = "draining"\n'
+            manual += 'from = "addon:radio/radio.out.return-host-a"\nto = "keeper:host-a.in.inbox"\n'
+            manual += 'wake = "now"\nwhen = "any"\nexclude_actor = false\n'
+            patch_path.write_text(manual)
+            plan = install(steer=True, dry_run=True)
+            self.assertEqual(patch_path.read_text(), manual)
+            self.assertFalse(plan["patch_preserved"])
+            published = install(steer=True, publish=plan["publish_id"])
+            self.assertEqual(published["patch_toml"], plan["patch_toml"])
+            self.assertTrue(published["patch_toml"].startswith(manual))
+            returns = [c for c in tomllib.loads(patch_path.read_text())["cables"] if ".out.return-" in c["from"]]
+            self.assertCountEqual([c["wake"] for c in returns], ["now", "steer", "steer"])
+            repeat = install(steer=True, dry_run=True)
+            self.assertTrue(repeat["patch_preserved"])
+            self.assertEqual(repeat["patch_toml"], published["patch_toml"])
+
+            patch_path.write_text(manual.replace('id = "draining"', 'id = "return-host-b"'))
+            with self.assertRaisesRegex(ValueError, "return-host-b"):
+                install(steer=True, dry_run=True)
+
     def test_installer_preserves_venv_symlink_handles_dotted_names_and_clean_dry_run(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "ws"

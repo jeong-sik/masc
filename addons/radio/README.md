@@ -368,7 +368,10 @@ authorize a review. No editor name or group membership belongs in station data.
    To seed a review cable on a new patch add, for example,
    `--review-to group:evening-desk.in.dispatch_one` or
    `--review-to keeper:copy-editor.in.inbox` to the install command.
-   Subsequent installs preserve an existing patch, including manual edits.
+   Subsequent installs preserve existing routes and manual edits. With
+   `--steer`, the preview adds only missing live return cables. An existing
+   return route keeps its destination and wake mode, including a manual
+   change to `now` for draining deliveries.
    Add the new outputs to existing wiring in Patchbay. Use `--replace-patch`
    only to deliberately regenerate the whole patch.
 3. Send prepared introductions with `delivery="scripted"` on `radio_speak`

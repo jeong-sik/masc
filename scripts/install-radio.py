@@ -418,6 +418,30 @@ def _toml_key(value: str) -> str:
     return _quote(value)
 
 
+def _cable_text(cable_id: str, source: str, target: str, wake: str) -> str:
+    return (
+        f'\n[[cables]]\nid = {_quote(cable_id)}\n'
+        f'from = {_quote(source)}\n'
+        f'to = {_quote(target)}\n'
+        f'wake = {_quote(wake)}\nwhen = "any"\nexclude_actor = false\n'
+    )
+
+
+def _add_return_cables(installed: str, generated: str) -> str:
+    """An explicit steer upgrade adds missing routes without replacing operator wiring."""
+    cables = tomllib.loads(installed).get("cables", [])
+    sources = {c["from"] for c in cables}
+    ids = {c["id"] for c in cables}
+    additions = []
+    for cable in tomllib.loads(generated).get("cables", []):
+        if cable["wake"] != "steer" or cable["from"] in sources:
+            continue
+        if cable["id"] in ids:
+            raise ValueError(f"Patch already uses {cable['id']} for a different output. Check its routing.")
+        additions.append(_cable_text(cable["id"], cable["from"], cable["to"], cable["wake"]))
+    return installed + "".join(additions)
+
+
 def _render_outputs_and_cables(
     installation: str, station: StationConfig, review_to: tuple[str, ...] = (), *, steer: bool = False,
 ) -> tuple[str, str, str, list[str]]:
@@ -430,12 +454,8 @@ def _render_outputs_and_cables(
     bindings: list[str] = ["cue", "requests", "human_requests", "external_requests", "script_review"]
 
     def cable(cable_id: str, output: str, target: str, wake: str = "now"):
-        cable_blocks.append(
-            f'\n[[cables]]\nid = {_quote(cable_id)}\n'
-            f'from = {_quote(f"addon:{installation}/{installation}.out.{output}")}\n'
-            f'to = {_quote(target)}\n'
-            f'wake = {_quote(wake)}\nwhen = "any"\nexclude_actor = false\n'
-        )
+        source = f"addon:{installation}/{installation}.out.{output}"
+        cable_blocks.append(_cable_text(cable_id, source, target, wake))
 
     def route(prefix: str, name: str, wake: str = "now") -> None:
         b = binding_id(prefix, name)
@@ -787,8 +807,12 @@ def install_radio(args) -> dict:
             installed = _installed_text(patch_path)
             preserve_patch = installed is not None and not getattr(args, "replace_patch", False)
             if preserve_patch:
-                tomllib.loads(installed)
-                patch_toml = installed
+                if getattr(args, "steer", False):
+                    patch_toml = _add_return_cables(installed, patch_toml)
+                    preserve_patch = patch_toml == installed
+                else:
+                    tomllib.loads(installed)
+                    patch_toml = installed
             publish_id, changed = _publish_pair(
                 decl_path, patch_path, declaration_toml, patch_toml,
                 dry_run=args.dry_run, publish=args.publish, prepare=prepare,

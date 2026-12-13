@@ -302,6 +302,40 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["delivery"]["status"], "retained")
         self.assertEqual(result["state"], "in_review")
 
+    async def test_delayed_script_notices_expire_before_the_next_air_tick(self):
+        first = await self.draft()
+        await self.review(EDITOR, **first, decision="revise", feedback=NOTE)
+        other = await self.call("host-b", "radio_speak", text=REVISION, channel="cinema", consent=True)
+        self.now += 86400
+        with patch("worker.deliver", return_value=("late", False)) as send:
+            await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+        send.assert_not_called()
+        for ref in (first, other):
+            result = await self.call(None, "radio_scripts", script_id=ref["script_id"])
+            self.assertEqual(result["state"], "cancelled")
+            self.assertEqual(result["delivery"]["status"], "withdrawn")
+
+    async def test_live_return_can_outlast_another_channels_review_window(self):
+        self.air.wired_outputs.update({"panel-guest-c", "return-guest-c"})
+        self.store.configure_returns(self.cfg_live.station, self.air.wired_outputs)
+        await self.call("host-a", "radio_speak", channel="main", text="Thoughts?", consent=True,
+                        ask_guest="guest-c", delivery="ad_lib")
+        self.now += 1
+        ref = await self.call("host-b", "radio_speak", text=REVISION, channel="cinema", consent=True)
+        sent = []
+
+        async def send(_workspace, _port, _installation, binding, _signal_id, kind, **_):
+            sent.append((binding, kind))
+            if kind == SignalKind.PANEL_ASK:
+                self.now = _kst_ts(18, 0)
+            return "receipt", False
+
+        with patch("worker.deliver", side_effect=send):
+            await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air, max_concurrency=1)
+        self.assertIn(("return-guest-c", SignalKind.PANEL_ASK), sent)
+        self.assertNotIn(("script_review", SignalKind.SCRIPT_REVIEW), sent)
+        self.assertIsNone(self.event(ref))
+
     async def test_terminal_outbox_failure_and_duplicate_play_are_actionable(self):
         ref = await self.draft()
         signal, = self.store.due_signals(self.now)
@@ -714,7 +748,10 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_installation_cable_ids_and_guest_routing(self):
         installer = _load_script("install-radio.py")
-        self.cfg.write_text(STATION.replace("host-a", "review-1"), encoding="utf-8")
+        config = STATION.replace("host-a", "review-1").replace(
+            "[participants]", '[participants]\nstandby_hosts = ["relief-e", "host-b"]',
+        )
+        self.cfg.write_text(config, encoding="utf-8")
         self.cfg_live.reload_strict()
         _, _, cable_text, _ = installer._render_outputs_and_cables(
             "radio", self.cfg_live.station, ("group:evening-desk.in.dispatch_one",))
@@ -723,6 +760,7 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         routes = {c["from"]: c["to"] for c in cables}
         self.assertEqual(routes["addon:radio/radio.out.panel-guest-c"], "keeper:guest-c.in.inbox")
         self.assertEqual(routes["addon:radio/radio.out.script-review-1"], "keeper:review-1.in.inbox")
+        self.assertEqual(routes["addon:radio/radio.out.script-relief-e"], "keeper:relief-e.in.inbox")
 
     async def test_auto_dj_does_not_steal_song_while_copy_is_in_review(self):
         other = self.store.upsert_track(

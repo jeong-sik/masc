@@ -34,7 +34,16 @@ import { resourceCache, RETAINED_VALUE_NOTE, type FetchReason, type Observed } f
 import { getRelayEnvironment } from '../../core/relay-environment'
 import type { ApiError } from '../../core/transport'
 import type { Result } from '../../lib/result'
-import { keeperPath, LANES_PATCH_QUERY, LANES_VIEW_QUERY, patchbayPath, ROUTE } from '../../routes/paths'
+import {
+  keeperPath,
+  LANES_PATCH_QUERY,
+  LANES_VIEW_QUERY,
+  patchbayPath,
+  patchbayPracticeOf,
+  patchbayPracticePath,
+  type PatchbayPractice,
+  ROUTE,
+} from '../../routes/paths'
 import { currentRoute, navigate } from '../../routes/router'
 import {
   NO_FLEET_TURN_PREVIEWS,
@@ -399,6 +408,7 @@ const keeperCardSourcesAnswered = computed(() => {
 type LanesViewMode = 'patchbay' | 'flows'
 
 function WorkflowsTabPatchbayHost(props: {
+  readonly practice: PatchbayPractice | null
   readonly isAdmin: boolean
   readonly canWrite: boolean
   readonly isAnswered: boolean
@@ -435,6 +445,7 @@ function WorkflowsTabPatchbayHost(props: {
 
   return html`
     <${PatchbayRack}
+      practice=${props.practice}
       isAdmin=${props.isAdmin}
       canWrite=${props.canWrite}
       goals=${graphql.goals}
@@ -537,7 +548,9 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
   const [relayStoreRev, setRelayStoreRev] = useState(0)
   const routeQuery = currentRoute.value.query
   const viewMode = lanesViewOfQuery(routeQuery)
-  const requestedPatchId = viewMode === 'patchbay' ? nonEmptyQueryValue(routeQuery, LANES_PATCH_QUERY) : null
+  const practice = viewMode === 'patchbay' ? patchbayPracticeOf(routeQuery) : null
+  const requestedPatchId = viewMode === 'patchbay' && practice === null
+    ? nonEmptyQueryValue(routeQuery, LANES_PATCH_QUERY) : null
   // The address names the saved patch the rack shows (`handleShownPatchChange`). A patch named from
   // outside while the patchbay is open, as a pasted link or a flow row does, gets a new rack, so the rack
   // only ever takes a request as its first selection; an address the rack wrote itself mounts nothing.
@@ -554,7 +567,7 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
   const handleShownPatchChange = useCallback((patchId: string | null) => {
     rackShown.value = patchId
     const route = currentRoute.peek()
-    if (route.path !== ROUTE.lanes || lanesViewOfQuery(route.query) !== 'patchbay') return
+    if (route.path !== ROUTE.lanes || lanesViewOfQuery(route.query) !== 'patchbay' || patchbayPracticeOf(route.query) !== null) return
     if (nonEmptyQueryValue(route.query, LANES_PATCH_QUERY) === patchId) return
     navigate(patchbayPath(patchId ?? undefined), { replace: true })
   }, [rackShown])
@@ -810,6 +823,16 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
             </div>
           </div>
           <div className="ln-hero-actions">
+            ${practice === null && html`
+              <a
+                className="ln-view-btn"
+                data-testid="lanes-open-practice"
+                href=${`#${patchbayPracticePath('course-1')}`}
+                target="_blank"
+                rel="noopener"
+                aria-label="패치베이 실습 (새 탭)"
+              >패치베이 실습 <span aria-hidden="true">↗</span></a>
+            `}
             <${RefreshButton}
               onRefresh=${() => {
                 if (isPatchbayView) {
@@ -824,9 +847,13 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
           </div>
         </header>
 
-        ${isPatchbayView && html`
+        ${practice === 'invalid' && html`
+          <p role="alert">올바르지 않은 실습 주소입니다. <a href=${`#${patchbayPracticePath('course-1')}`}>코스 1 열기</a></p>
+        `}
+        ${isPatchbayView && practice !== 'invalid' && html`
           <${WorkflowsTabPatchbayHost}
-            key=${rackMount}
+            key=${practice ?? rackMount}
+            practice=${practice}
             isAdmin=${isAdmin}
             canWrite=${canWrite}
             isAnswered=${isAnswered}

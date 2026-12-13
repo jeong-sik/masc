@@ -535,14 +535,14 @@
 .pb-btn--primary {
   background: var(--pb-orange);
   border-color: var(--pb-orange);
-  color: #ffffff;
+  color: var(--pb-chassis-bg);
   font-weight: 600;
 }
 
 .pb-btn--primary:hover:not(:disabled) {
   background: color-mix(in srgb, var(--pb-orange) 88%, #000000);
   border-color: color-mix(in srgb, var(--pb-orange) 88%, #000000);
-  color: #ffffff;
+  color: var(--pb-chassis-bg);
 }
 
 .pb-btn--pulse {
@@ -2537,6 +2537,32 @@
   --pm-preferred-height: 520px;
 }
 
+.pb-practice {
+  color: var(--pb-ink-soft);
+  font-size: var(--fs-12);
+}
+
+.pb-practice .pb-btn { text-decoration: none; }
+.pb-practice .pb-btn--quiet { margin-inline-start: auto; }
+.pb-practice p { margin: 0; line-height: 1.5; }
+
+.ap-shell[data-mobile="true"] .pb-practice-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+}
+
+.ap-shell[data-mobile="true"] .pb-practice-row .tnum {
+  grid-area: 1 / 2;
+  text-align: end;
+}
+
+.ap-shell[data-mobile="true"] .pb-practice-row .pb-header-line {
+  grid-area: 2 / 1;
+  gap: var(--sp-1);
+}
+
+.ap-shell[data-mobile="true"] .pb-practice-row .pb-btn--quiet { grid-area: 2 / 2; }
+
 /* ── Interactive Hands-On Walkthrough Coach Banner ──────────────────── */
 
 .pb-walkthrough-coach {
@@ -2649,12 +2675,12 @@
 
 .pb-wt-pill[data-state="active"] .pb-wt-pill-num {
   background: var(--pb-blue);
-  color: #ffffff;
+  color: var(--pb-chassis-bg);
 }
 
 .pb-wt-pill[data-state="done"] .pb-wt-pill-num {
   background: var(--pb-green);
-  color: #ffffff;
+  color: var(--pb-chassis-bg);
 }
 
 .pb-wt-actions {

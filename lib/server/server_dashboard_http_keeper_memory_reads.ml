@@ -184,7 +184,7 @@ let read_commit_lineage_from_log ~keepers_dir ~keeper_id =
           Some "Memory archive does not match the active journal. Only active journal events were counted."
         | Lower_bound when history.unreadable > 0 ->
           Some (Printf.sprintf "%d unreadable or conflicting memory history records; retraction counts are lower bounds" history.unreadable)
-        | Lower_bound when Option.is_some history.folded || history.unsequenced <> [] ->
+        | Lower_bound when Librarian_archive.missing_folded_counters history ->
           Some "older history was folded without complete retraction counts"
         | Lower_bound ->
           Some "Memory journal coverage is incomplete. Retraction counts are lower bounds."

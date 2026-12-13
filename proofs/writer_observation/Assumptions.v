@@ -74,3 +74,8 @@ Print Assumptions Counts.detached_only.
 Print Assumptions Counts.exact_iff.
 Print Assumptions Counts.every_detail.
 Print Assumptions Counts.gap_persists.
+Print Assumptions Generation.reset.
+Print Assumptions Generation.damaged_tail.
+Print Assumptions Generation.future_excluded.
+Print Assumptions Generation.boundary_monotone.
+Print Assumptions Generation.active_suffix.

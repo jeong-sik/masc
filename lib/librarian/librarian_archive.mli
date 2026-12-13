@@ -99,6 +99,10 @@ type lineage =
     removals nor revisions to the active view. *)
 val lineage : history -> lineage
 
+(** Whether an earlier folded prefix lacks its own complete counters.
+    This is independent of damaged or missing later detail. *)
+val missing_folded_counters : history -> bool
+
 (** Cumulative counts across both the folded prefix and detailed changes.
     A damaged or incompletely covered history yields lower bounds. *)
 val memory_id_counts : history -> Memory_id_clset.t

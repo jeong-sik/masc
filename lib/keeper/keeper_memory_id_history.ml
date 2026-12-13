@@ -11,23 +11,13 @@ type t =
 let of_history ~memory_id history =
   let { Librarian_archive.active; counts; _ } = Librarian_archive.lineage history in
   let c = Memory_id_clset.find counts memory_id in
-  let folded =
-    match active.folded, active.unsequenced, active.id_counts with
-    | None, [], _ -> false
-    | _, _, None -> true
-    | boundary, _, Some prefix ->
-      let through_seq =
-        Option.fold ~none:0 ~some:(fun (f : Librarian_archive.folded) -> f.through_seq) boundary
-      in
-      not (Memory_id_clset.has_exact_coverage prefix ~through_seq)
-  in
   { inserted = c.inserted
   ; retracted = c.retracted
   ; removed_otherwise = c.removed_otherwise
   ; last_retracted_at = c.last_retracted_at
   ; unreadable = active.unreadable
   ; lower_bound = counts.lower_bound
-  ; folded
+  ; folded = Librarian_archive.missing_folded_counters active
   }
 ;;
 

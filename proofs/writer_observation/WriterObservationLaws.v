@@ -1047,3 +1047,50 @@ Proof.
   exfalso. apply E. apply in_map_iff. now exists r.
 Qed.
 End Counts.
+
+(** A new Started can follow an unreadable physical tail when an
+    operator adopts a surviving snapshot. Offsets and sequence numbers
+    are different coordinates. A damaged line breaks the ledger's
+    witness, but can never move the last known sequence forward. *)
+Module Generation.
+Record span := Span { first : nat; tip : nat }.
+Inductive entry :=
+  | Started (past : nat)
+  | Commit (number : nat)
+  | Damage.
+Definition next s row :=
+  match row with
+  | Started past => Span past 0
+  | Commit number => Span (first s) number
+  | Damage => s
+  end.
+Definition contains s offset := first s <=? offset.
+
+Theorem reset old past later :
+  fold_left next (Started past :: later) old =
+  fold_left next later (Span past 0).
+Proof. reflexivity. Qed.
+Theorem damaged_tail s last folded counted :
+  Counts.foreign (Some (tip (next s Damage))) last folded counted =
+  Counts.foreign (Some (tip s)) last folded counted.
+Proof. reflexivity. Qed.
+Theorem future_excluded s last folded counted :
+  tip s < last ->
+  Counts.foreign (Some (tip (next s Damage))) last folded counted = true.
+Proof.
+  intro H. apply Counts.foreign_iff. right. exists (tip s). now split.
+Qed.
+Theorem boundary_monotone s row :
+  (match row with Started past => first s <= past | _ => True end) ->
+  first s <= first (next s row).
+Proof. destruct row; cbn; auto. Qed.
+Theorem active_suffix past later offset :
+  Forall (fun e => match e with Started _ => False | _ => True end) later ->
+  contains (fold_left next later (Span past 0)) offset = true <-> past <= offset.
+Proof.
+  intro H. unfold contains. rewrite Nat.leb_le.
+  generalize 0 as n. induction H as [|e rest E _ IH]; intro n.
+  - reflexivity.
+  - destruct e; cbn in *; [contradiction|apply IH|apply IH].
+Qed.
+End Generation.

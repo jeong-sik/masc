@@ -30,4 +30,5 @@ Extraction "librarian_observation_laws.ml"
   Turn.send
   Turn.working_state
   standalone
-  Counts.foreign Counts.select.
+  Counts.foreign Counts.select
+  Generation.next Generation.contains.

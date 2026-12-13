@@ -286,6 +286,14 @@ type lineage =
   ; coverage : Laws.Counts.plan
   }
 
+let missing_folded_counters (active : history) =
+  match active.folded, active.unsequenced, active.id_counts with
+  | None, [], _ -> false
+  | _, _, None -> true
+  | boundary, _, Some prefix ->
+    not (Memory_id_clset.has_exact_coverage prefix ~through_seq:(through_seq boundary))
+;;
+
 let lineage (history : history) =
   let retained = history.retained in
   let through = through_seq history.folded in
@@ -295,7 +303,8 @@ let lineage (history : history) =
   in
   let intact = history.unreadable = 0 && retained.counts_match && Option.is_none retained.since in
   let coverage =
-    Laws.Counts.select sequence retained.detached intact through tip history.changes
+    let no_anchor = history.live_lines > 0 && Option.is_none retained.live_tip in
+    Laws.Counts.select sequence (retained.detached || no_anchor) intact through tip history.changes
   in
   match coverage with
   | Live_only ->
@@ -485,9 +494,11 @@ let scan_unlocked path =
   let started = ref false in
   let broken_origin = ref false in
   let checkpoint_first = ref false in
-  let* live, live_opaque, live_lines, _, last =
-    Log_store.fold_with_raw path ~init:([], Opaque_rows.empty, 0, 0, None)
-      ~f:(fun (changes, opaque, count, after_seq, _) row raw ->
+  let module Generation = Laws.Generation in
+  let initial : Generation.span = { first = 0; tip = 0 } in
+  let* live, live_opaque, live_lines, generation, last =
+    Log_store.fold_with_raw path ~init:([], Opaque_rows.empty, 0, initial, None)
+      ~f:(fun (changes, opaque, count, span, _) row raw ->
         let past = row.Log_store.at + String.length raw + 1 in
         match row.Log_store.line with
         | Ok (Log.Started { at; turn_log; revision; snapshot; _ } as line) ->
@@ -496,18 +507,18 @@ let scan_unlocked path =
           let fresh = revision = empty.revision && snapshot = Librarian_envelope.digest empty in
           origin_known :=
             Librarian_observation_laws.inherit_origin !origin_known (count = 0) fresh;
-          changes, opaque, count + 1, after_seq, Some (past, line)
+          changes, opaque, count + 1, Generation.next span (Started past), Some (past, line)
         | Ok (Committed commit as line) ->
           (if count = 0 then
              match commit.cause with
              | Checkpoint _ -> checkpoint_first := true
              | Direct _ | Read _ | Make_room _ | Skip _ | Adopt _ | Molt_and_synthesize _ ->
                origin_known := false; broken_origin := true);
-          Change.of_commit ~line_at:row.at commit :: changes, opaque, count + 1, commit.seq,
-          Some (past, line)
+          Change.of_commit ~line_at:row.at commit :: changes, opaque, count + 1,
+          Generation.next span (Commit commit.seq), Some (past, line)
         | Error _ ->
-          changes, remember_raw ~origin:Live_log ~at:row.at ~after_seq raw opaque,
-          count + 1, after_seq, None)
+          changes, remember_raw ~origin:Live_log ~at:row.at ~after_seq:span.tip raw opaque,
+          count + 1, Generation.next span Damage, None)
   in
   let cold = Log_store.archive_path_of_log_path path in
   let id_counts = ref None in
@@ -646,10 +657,12 @@ let scan_unlocked path =
       let valid = List.length stated = rows && String.equal digest (witness_digest since stated) in
       List.filter not_copied stated, counts_match && valid
   in
-  let live_tip = match last with
-    | Some (_, Log.Committed c) -> Some c.seq
-    | Some (_, Started _) -> Some 0
-    | None -> None
+  (* An undecodable final line invalidates [last] for ledger matching.
+     Its presence does not erase the last known sequence of this start. *)
+  (* Damage alone supplies no competing generation. Keep it available
+     for lossless re-archiving, without treating it as an empty start. *)
+  let live_tip =
+    if generation.first = 0 && generation.tip = 0 then None else Some generation.tip
   in
   let retained =
     { opaque; conflicts; counts_match; since; witnessed; detached = false; live_only = []; live_tip }
@@ -707,7 +720,13 @@ let scan_unlocked path =
   let live_only =
     if not detached then []
     else
-      List.fold_left add_change By_seq.empty live |> By_seq.bindings
+      (* Adoption can start numbering at one again after a broken line.
+         Group only rows after that last start and retain the raw prelude. *)
+      List.fold_left
+        (fun rows (c : Change.t) ->
+          if Generation.contains generation c.line_at then add_change rows c else rows)
+        By_seq.empty live
+      |> By_seq.bindings
       |> List.filter_map (function _, [c] -> Some c | _, _ -> None)
   in
   let retained = { retained with detached; live_only } in

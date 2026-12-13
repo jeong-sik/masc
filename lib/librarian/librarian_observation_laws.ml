@@ -200,26 +200,26 @@ let checked same revision expected = function
 (** val reconcile :
     'a1 assessment -> 'a1 assessment -> bool -> 'a1 assessment **)
 
-let reconcile first last same_file =
-  if first.incomplete
+let reconcile first0 last same_file =
+  if first0.incomplete
   then (match last.warning with
         | Some n ->
           (match n with
-           | Offline -> first
-           | Not_started -> first
-           | Booting -> first
-           | Busy -> first
-           | Retired -> first
+           | Offline -> first0
+           | Not_started -> first0
+           | Booting -> first0
+           | Busy -> first0
+           | Retired -> first0
            | Stopped s -> warn (Stopped s)
-           | Changed -> first
-           | Mismatch -> first
-           | Journal_mismatch -> first)
-        | None -> first)
+           | Changed -> first0
+           | Mismatch -> first0
+           | Journal_mismatch -> first0)
+        | None -> first0)
   else if last.incomplete
        then last
        else if same_file
-            then (match first.warning with
-                  | Some _ -> first
+            then (match first0.warning with
+                  | Some _ -> first0
                   | None -> last)
             else warn Changed
 
@@ -306,7 +306,7 @@ let witnessed restarted count backwards =
 (** val covered_after : int -> int option -> int **)
 
 let covered_after through = function
-| Some first -> Stdlib.Int.max through first
+| Some first0 -> Stdlib.Int.max through first0
 | None -> through
 
 module Front =
@@ -454,7 +454,7 @@ module Counts =
   let foreign live archived folded counted =
     (||) ((<) folded counted)
       (match live with
-       | Some tip -> (<) tip archived
+       | Some tip0 -> (<) tip0 archived
        | None -> false)
 
   type plan =
@@ -465,10 +465,37 @@ module Counts =
   (** val select :
       ('a1 -> int) -> bool -> bool -> int -> int -> 'a1 list -> plan **)
 
-  let select number detached intact through tip changes =
+  let select number detached intact through tip0 changes =
     if detached
     then Live_only
-    else if (&&) intact (covers number through tip changes)
+    else if (&&) intact (covers number through tip0 changes)
          then Complete
          else Lower_bound
+ end
+
+module Generation =
+ struct
+  type span = { first : int; tip : int }
+
+  (** val first : span -> int **)
+
+  let first s =
+    s.first
+
+  type entry =
+  | Started of int
+  | Commit of int
+  | Damage
+
+  (** val next : span -> entry -> span **)
+
+  let next s = function
+  | Started past -> { first = past; tip = 0 }
+  | Commit number -> { first = s.first; tip = number }
+  | Damage -> s
+
+  (** val contains : span -> int -> bool **)
+
+  let contains s offset =
+    (<=) s.first offset
  end

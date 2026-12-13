@@ -2908,6 +2908,7 @@ let test_round2_store_regressions () =
           window = Some "24h";
           from_rev = None;
           to_rev = None;
+          end_total = None;
           from_unix = None;
           to_unix = None;
         };
@@ -6659,6 +6660,7 @@ let test_nav_fix6_work_inbox_filter_and_split_pane_clamping () =
           window = Some "24h";
           from_rev = None;
           to_rev = None;
+          end_total = None;
           from_unix = None;
           to_unix = None;
         };
@@ -9461,7 +9463,7 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
      recorded_at = "2026-12-04T10:00:00Z"; claim_text = Some text; summary = text; payload = `Null} in
   let published : Wire_knowledge.memory_diff =
     { scope = Scope_world;
-      range = {window = Some "24h"; from_rev = None; to_rev = None; from_unix = None; to_unix = None};
+      range = {window = Some "24h"; from_rev = None; to_rev = None; end_total = None; from_unix = None; to_unix = None};
       retrieval_heat = None;
       body = World_diff {counts = {total_claims_now = 1; added = 2; updated = 0; retracted = 1;
                                    incomplete_batches = 0; aborted_batches = 0};
@@ -9809,6 +9811,7 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
           window = Some "24h";
           from_rev = Some 1;
           to_rev = Some 5;
+          end_total = None;
           from_unix = None;
           to_unix = None;
         };
@@ -10007,6 +10010,7 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
           window = Some "24h";
           from_rev = Some 1;
           to_rev = Some 5;
+          end_total = None;
           from_unix = None;
           to_unix = None;
         };
@@ -24935,6 +24939,7 @@ let test_layer2_pane_scroll_nav_wayfinding () =
           window = Some "24h";
           from_rev = Some 1;
           to_rev = Some 4;
+          end_total = None;
           from_unix = None;
           to_unix = None;
         };
@@ -33221,6 +33226,7 @@ let () =
                       window = Some "7d";
                       from_rev = Some 10;
                       to_rev = Some 22;
+                      end_total = None;
                       from_unix = None;
                       to_unix = None;
                     };

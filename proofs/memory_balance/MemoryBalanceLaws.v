@@ -168,3 +168,254 @@ Theorem missing_middle :
   reconstruct 9 3 [Build_change 3 true 1 0; Build_change 2 false 1 0;
                    Build_change 1 true 1 0] = None.
 Proof. reflexivity. Qed.
+
+Module Window.
+(** The database and the Keeper log emit a contiguous sequence, although
+    the snapshot revision need not advance at every step. An unreported
+    private or administrative change still occupies its sequence number. *)
+
+Record entry := {
+  number : nat;
+  linked : bool;
+  delta : change
+}.
+
+Record state := {
+  head : nat;
+  ceiling : nat;
+  count : nat
+}.
+
+Definition back cap s item :=
+  match head s with
+  | 0 => None
+  | S previous =>
+    if linked item && (number item =? head s) && placed (delta item)
+        && (revision (delta item) <=? ceiling s) then
+      match before_count cap (count s) (delta item) with
+      | None => None
+      | Some prior => Some (Build_state previous (revision (delta item)) prior)
+      end
+    else None
+  end.
+
+Fixpoint rewind cap s rows :=
+  match rows with
+  | [] => if count s <=? cap then Some s else None
+  | row :: rest =>
+    match back cap s row with
+    | None => None
+    | Some prior => rewind cap prior rest
+    end
+  end.
+
+(** [future] consists of entries strictly after the window. Both lists
+    start with their newest entry. The caller establishes the cut and
+    compares the emitted deltas with the selected rows. *)
+Definition end_total cap anchor covered s future selected :=
+  if anchor && covered then
+    match rewind cap s future with
+    | None => None
+    | Some at_end =>
+      match rewind cap at_end selected with
+      | None => None
+      | Some _ => Some (count at_end)
+      end
+    end
+  else None.
+
+Inductive chain (cap : nat) : state -> list entry -> state -> Prop :=
+| Base : forall s, count s <= cap -> chain cap s [] s
+| Link : forall s x rows next initial,
+    linked x = true -> number x = head s -> head s = S (head next) ->
+    placed (delta x) = true -> revision (delta x) <= ceiling s ->
+    ceiling next = revision (delta x) ->
+    transition cap (count next) (delta x) (count s) ->
+    chain cap next rows initial -> chain cap s (x :: rows) initial.
+
+Theorem back_iff cap s x next :
+  back cap s x = Some next <->
+  linked x = true /\ number x = head s /\ head s = S (head next) /\
+  placed (delta x) = true /\ revision (delta x) <= ceiling s /\
+  ceiling next = revision (delta x) /\
+  transition cap (count next) (delta x) (count s).
+Proof.
+  destruct s as [[|h] r n], next as [h' r' n']; cbn [back head ceiling count].
+  - split; [discriminate|intros [_ [_ [E _]]]; discriminate].
+  - rewrite <- Nat.eqb_eq, <- Nat.leb_le, <- before_iff.
+    destruct (linked x), (number x =? S h), (placed (delta x)),
+      (revision (delta x) <=? r); cbn [andb]; try (split; [discriminate|intuition discriminate]).
+    destruct (before_count cap n (delta x)) as [v|]; intuition congruence.
+Qed.
+
+Theorem rewind_iff cap rows s initial :
+  rewind cap s rows = Some initial <-> chain cap s rows initial.
+Proof.
+  revert s. induction rows as [|x rest IH]; intros s; cbn [rewind].
+  - split.
+    + destruct (Nat.leb_spec0 (count s) cap); [intro E; inversion E; subst; constructor; auto|discriminate].
+    + intro C. inversion C; subst. destruct (Nat.leb_spec0 (count initial) cap); congruence || lia.
+  - split.
+    + destruct (back cap s x) as [prev|] eqn:B; [|discriminate].
+      rewrite back_iff in B. rewrite IH. intro C. destruct B as [? [? [? [? [? [? ?]]]]]].
+      econstructor; eauto.
+    + intro C. inversion C; subst.
+      match goal with H : chain _ ?prev _ _ |- _ =>
+        assert (B : back cap s x = Some prev) by (apply back_iff; auto 8);
+        rewrite B, IH; exact H end.
+Qed.
+
+Theorem cut_iff cap anchor covered s future selected total :
+  end_total cap anchor covered s future selected = Some total <->
+  anchor = true /\ covered = true /\
+  exists at_end initial, chain cap s future at_end /\
+    chain cap at_end selected initial /\ count at_end = total.
+Proof.
+  unfold end_total. split.
+  - destruct (anchor && covered) eqn:G; [|discriminate].
+    destruct (rewind cap s future) as [at_end|] eqn:F; [|discriminate].
+    destruct (rewind cap at_end selected) as [initial|] eqn:W; [|discriminate].
+    apply andb_true_iff in G. apply rewind_iff in F. apply rewind_iff in W.
+    intro E. inversion E. intuition eauto.
+  - intros [-> [-> [at_end [initial [F [W <-]]]]]].
+    apply rewind_iff in F. apply rewind_iff in W. now rewrite F, W.
+Qed.
+
+Theorem chain_bound cap s rows initial :
+  chain cap s rows initial ->
+  count s <= cap /\ count initial <= cap /\ ceiling initial <= ceiling s.
+Proof. intro C. induction C; unfold transition in *; lia. Qed.
+
+Theorem exact_span cap s rows initial :
+  chain cap s rows initial ->
+  head s = length rows + head initial /\ Forall (fun x => linked x = true) rows.
+Proof. intro C. induction C; cbn; [auto|]. split; [lia|constructor; intuition]. Qed.
+
+Theorem contiguous cap s rows initial :
+  chain cap s rows initial ->
+  forall i x, nth_error rows i = Some x -> number x + i = head s.
+Proof.
+  intro C. induction C; intros [|i] y E; cbn in E; try discriminate.
+  - inversion E; subst. lia.
+  - specialize (IHC _ _ E). lia.
+Qed.
+
+Theorem joined cap s a mid b initial :
+  chain cap s a mid -> chain cap mid b initial -> chain cap s (a ++ b) initial.
+Proof. intros A B. induction A; cbn; eauto using chain. Qed.
+
+Theorem projected cap s rows initial :
+  chain cap s rows initial ->
+  exists posts, history cap (ceiling s) (count s) (map delta rows) (count initial) posts.
+Proof.
+  intro C. induction C.
+  - exists []. constructor. assumption.
+  - destruct IHC as [posts P]. exists (posts ++ [count s]).
+    cbn. econstructor; try eassumption. congruence.
+Qed.
+
+Theorem exact_endpoint cap s future selected total :
+  end_total cap true true s future selected = Some total ->
+  exists prior,
+    prior + sum_by added (map delta selected) =
+      total + sum_by removed (map delta selected) /\
+    total + sum_by added (map delta future) =
+      count s + sum_by removed (map delta future).
+Proof.
+  rewrite cut_iff. intros [_ [_ [edge [initial [F [W <-]]]]]].
+  destruct (projected _ _ _ _ F) as [newer H].
+  destruct (projected _ _ _ _ W) as [older K].
+  eexists. split; eapply conservation; eassumption.
+Qed.
+
+Theorem missing_evidence cap s future rows :
+  end_total cap false true s future rows = None /\
+  end_total cap true false s future rows = None.
+Proof. auto. Qed.
+
+Theorem no_gap cap s future selected i x :
+  nth_error (future ++ selected) i = Some x ->
+  number x + i <> head s ->
+  end_total cap true true s future selected = None.
+Proof.
+  intros H G. destruct (end_total _ _ _ _ _ _) eqn:E; [|reflexivity].
+  apply cut_iff in E as [_ [_ [edge [initial [F [W K]]]]]].
+  exact (False_rect _ (G (contiguous _ _ _ _ (joined _ _ _ _ _ _ F W) i x H))).
+Qed.
+
+Theorem cut_unique cap s future selected edge initial :
+  chain cap s future edge -> chain cap edge selected initial ->
+  end_total cap true true s future selected = Some (count edge).
+Proof. intros. rewrite cut_iff. eauto 8. Qed.
+End Window.
+
+Module World.
+(** Classify one fact event by the change it actually makes to the active
+    public inventory. Auxiliary rows occupy a sequence without affecting
+    that inventory. A visibility crossing is not a public delta. *)
+Inductive visibility := Absent | Private | Active | Retired.
+Inductive operation := Insert | Update | Retract | Hidden | Auxiliary | Unresolved.
+
+Definition stock v :=
+  match v with Active => 1 | Absent | Private | Retired => 0 end.
+
+Definition contribution op old new : option (nat * nat) :=
+  match op, old, new with
+  | Insert, Absent, Active => Some (1, 0)
+  | Update, Active, Active => Some (0, 0)
+  | Retract, Active, Retired => Some (0, 1)
+  | Hidden, Absent, Private | Hidden, Private, Private
+  | Auxiliary, Absent, Absent => Some (0, 0)
+  | _, _, _ => None
+  end.
+
+Inductive accounted : operation -> visibility -> visibility -> nat -> nat -> Prop :=
+| New : accounted Insert Absent Active 1 0
+| Edit : accounted Update Active Active 0 0
+| Retire : accounted Retract Active Retired 0 1
+| Local : accounted Hidden Absent Private 0 0
+| Still_local : accounted Hidden Private Private 0 0
+| Other : accounted Auxiliary Absent Absent 0 0.
+
+Theorem contribution_iff op old new a r :
+  contribution op old new = Some (a, r) <-> accounted op old new a r.
+Proof.
+  split.
+  - destruct op, old, new; cbn; try discriminate; intro H; inversion H; constructor.
+  - intro H. now inversion H.
+Qed.
+
+Theorem public_stock op old new a r :
+  contribution op old new = Some (a, r) ->
+  r <= stock old /\ stock old + a = stock new + r.
+Proof. rewrite contribution_iff. intro H. inversion H; cbn; lia. Qed.
+
+Theorem lifted_transition op old new a r cap others n placed :
+  contribution op old new = Some (a, r) ->
+  others + stock old <= cap -> others + stock new <= cap ->
+  before_count cap (others + stock new) (Build_change n placed a r) =
+    Some (others + stock old).
+Proof.
+  intro H. apply public_stock in H. rewrite before_iff.
+  unfold transition; cbn. lia.
+Qed.
+
+Theorem hidden_neutral old new a r :
+  contribution Hidden old new = Some (a, r) ->
+  a = 0 /\ r = 0 /\ stock old = 0 /\ stock new = 0.
+Proof. rewrite contribution_iff. intro H. inversion H; auto. Qed.
+
+Theorem changed_visibility op :
+  contribution op Active Private = None /\
+  contribution op Private Active = None /\
+  contribution op Private Retired = None /\
+  contribution op Retired Private = None.
+Proof. destruct op; repeat split. Qed.
+
+Theorem missing_version op new :
+  (op = Update \/ op = Retract) -> contribution op Absent new = None.
+Proof. intros [->| ->]; reflexivity. Qed.
+
+Theorem unknown_denied old new : contribution Unresolved old new = None.
+Proof. reflexivity. Qed.
+End World.

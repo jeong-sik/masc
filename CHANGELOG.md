@@ -29,6 +29,8 @@
 - Radio hosts and the next shift can review the most recent panel exchange and tell queued replies, interruptions and missed questions apart (#59160).
 - Expose a matching Rocq run or a reason for missing evidence through GraphQL verificationSpecs (#59171).
 - Inspect Rocq results in Work and keep late replies from overriding a newer comparison (#59173).
+- Let operators send a named add-on signal to a Keeper at the next tool boundary using Patchbay steer (#59167).
+- Route time-sensitive mic returns and active panel conversations through optional Patchbay steer cables (#59168).
 
 ### Changed
 
@@ -95,6 +97,11 @@
 - Retain journal deltas without letting unavailable dates displace the Keeper health trend (#59179).
 - Show only supported memory balances and omit incomplete age distributions in the TUI (#59180).
 - Group simultaneous changes at their actual time and keep undated memory searchable in the dashboard (#59181).
+- Align Keeper health counts with the last journal entry when a snapshot write lags or history has a gap (#59185).
+- Find stored Keeper memories by text even when the observation time is unavailable (#59186).
+- Separate the verified historical Keeper fact count from current inventory and withhold it when the journal cannot support it (#59190).
+- Check World claim balances against the public fact history and the latest allocated sequence (#59191).
+- Use only verified window totals for memory charts and keep a single event at its observed time (#59192).
 
 ### Performance
 

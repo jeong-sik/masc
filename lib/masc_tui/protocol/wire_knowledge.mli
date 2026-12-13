@@ -667,6 +667,9 @@ type memory_scope =
 
 type memory_diff_range = {
   window : string option;
+  end_total : int option;
+  (** A verified count at this range's end. Absent on older servers
+      or when the source cannot establish the entire series. *)
   from_rev : int option;
   to_rev : int option;
   from_unix : float option;

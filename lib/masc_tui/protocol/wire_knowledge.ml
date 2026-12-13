@@ -2296,6 +2296,7 @@ type memory_scope =
 
 type memory_diff_range = {
   window : string option;
+  end_total : int option;
   from_rev : int option;
   to_rev : int option;
   from_unix : float option;
@@ -2779,7 +2780,8 @@ let decode_diff_range json =
   let* to_rev = optional_int_field json "to_rev" in
   let* from_unix = optional_finite_float json "from_unix" in
   let* to_unix = optional_finite_float json "to_unix" in
-  Ok { window; from_rev; to_rev; from_unix; to_unix }
+  let* end_total = optional_nonnegative_count_field json "end_total" in
+  Ok { window; end_total; from_rev; to_rev; from_unix; to_unix }
 
 let decode_complete_retrieval_heat json =
   let* hot = required_nonnegative_int_field json "hot" in
@@ -2953,7 +2955,7 @@ let decode_world_revision_tick json =
   let* rev = required_nonnegative_int_field json "rev" in
   let* batch_id = required_nonblank_string json "batch_id" in
   let* fact_id = required_nonblank_string json "fact_id" in
-  let* recorded_at = required_nonblank_string json "recorded_at" in
+  let* recorded_at = required_string_field json "recorded_at" in
   let* op = required_nonblank_string json "op" in
   Ok { rev; batch_id; fact_id; recorded_at; op }
 
@@ -2964,7 +2966,7 @@ let decode_world_change_entry json =
   let* batch_id = required_nonblank_string json "batch_id" in
   let* fact_id = required_nonblank_string json "fact_id" in
   let* summary = required_string_field json "summary" in
-  let* recorded_at = required_nonblank_string json "recorded_at" in
+  let* recorded_at = required_string_field json "recorded_at" in
   let* claim_text = optional_nonblank_string json "claim_text" in
   let payload = member "payload" json in
   Ok { seq; batch_id; fact_id; summary; recorded_at; claim_id; author_keeper; claim_text; payload }
@@ -2975,7 +2977,7 @@ let decode_world_updated_entry json =
   let* seq = required_nonnegative_int_field json "seq" in
   let* fact_id = required_nonblank_string json "fact_id" in
   let* summary = required_string_field json "summary" in
-  let* recorded_at = required_nonblank_string json "recorded_at" in
+  let* recorded_at = required_string_field json "recorded_at" in
   let* before_text = optional_nonblank_string json "before_text" in
   let* claim_text = optional_nonblank_string json "claim_text" in
   let before = member "before" json in
@@ -3099,7 +3101,7 @@ let decode_memory_diff json =
           required_nonnegative_int_field counts_obj "aborted_batches"
         in
         let* unparseable_timestamps =
-          int_field_or body "unparseable_timestamps" ~default:0
+          optional_nonnegative_count body "unparseable_timestamps"
         in
         let* rev_items = required_list_field body "revisions" in
         let* revisions =

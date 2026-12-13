@@ -577,6 +577,7 @@ let sample_memory_diff : Wire_knowledge.memory_diff =
         window = Some "24h";
         from_rev = Some 3794;
         to_rev = Some 3828;
+        end_total = None;
         from_unix = Some (now_unix -. 86400.0);
         to_unix = Some now_unix;
       };

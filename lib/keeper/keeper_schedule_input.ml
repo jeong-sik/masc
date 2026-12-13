@@ -56,7 +56,7 @@ let for_routed_occurrence
         let event = Patchbay_producer.envelope
             (Schedule_due { schedule_id = request.schedule_id; occurrence_id; keeper_name; message }) in
         let receipt : Patchbay_engine.wake_receipt =
-          { primary = selected.primary_cable; also_via = selected.other_cables;
+          { steer = false; primary = selected.primary_cable; also_via = selected.other_cables;
             active_via = selected.active_cables; event } in
         Ok (Some receipt, Patchbay_runtime.schedule_wake_message ~occurrence_id ~message)
     | Patchbay_route, None -> Error "Patchbay wake is missing its selected cables"

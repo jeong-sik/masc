@@ -22,6 +22,44 @@ these inputs. The correspondence for this handoff is exercised through
 the real queue and scheduler.
 [Scheduler and queue cases](../../test/test_schedule_consumer_dispatch.ml)
 
+## Active-turn notification
+
+A patch owner can set `wake = "steer"` on a named add-on output connected
+directly to a Keeper inbox. Group fanout, wildcard outputs, action completions,
+utilities and schedules cannot select this mode. Keep `now` for normal work.
+
+```toml
+[[cables]]
+id = "return"
+from = "addon:show/live.out.return"
+to = "keeper:host.in.inbox"
+wake = "steer"
+```
+
+The routing engine passes `Wake_now` to the extracted decision for both `now`
+and `steer`. They share causal holds and one durable Keeper schedule. When
+multiple cables match one occurrence at one Keeper, the strongest mode wins
+in the order `steer`, `now`, `at_tick`, `carry`. All contributing cables remain
+on the receipt. Existing receipts omit the optional `steer` field.
+
+Steering adds immediate queue priority and a cue on the system-issued receipt.
+An active Keeper sees which add-on and output need attention at the next tool
+boundary that can carry a result. For official clients this requires a
+MASC dynamic tool with room to append the cue. Native client tools and
+terminal responses have no such attachment point. On a direct webhook the
+cue includes its event ID for `masc_lane_evidence`. Evidence access remains
+grant-checked. The cue carries no webhook body. Read the current state before
+acting, since the caller may already have returned or the item may have
+expired. The cue does not cancel inference, take the floor, acknowledge work,
+or guarantee execution by a deadline. A pending row still needs the normal
+queue acknowledgement. An operator-created schedule cannot confer steering
+by copying the priority or receipt. To turn this off on future events, restore
+`wake = "now"`. Upgrade all readers before enabling it, as older readers
+reject the new mode and receipt field. Keep a compatible reader even after
+the queue drains. Retained acknowledgements and schedule history may still
+contain the new field. Returning to an older reader requires a verified state
+migration or restoring a matching backup.
+
 ## Extracted decision
 
 | OCaml value | Meaning |

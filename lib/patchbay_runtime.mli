@@ -11,6 +11,8 @@
     - [Wake_keeper] with [Wake_now] -> one-shot [masc.keeper_wake] schedule due
       at [now] via {!Keeper_schedule_creation_admission.run} +
       {!Schedule_service.create} ([System_request], [One_shot]).
+    - [Wake_keeper] with [Wake_steer] -> the same one-shot request with an
+      immediate queue priority and an explicit active-turn cue on its receipt.
     - [Wake_keeper] with [Wake_at_tick] -> same schedule path due at the
       receiving Keeper's next tick boundary
       ([Keeper_keepalive_signal.next_turn_tick]), on the tick length the

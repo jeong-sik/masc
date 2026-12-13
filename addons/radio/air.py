@@ -262,6 +262,7 @@ class AirEngine:
         self.local = local_playback or LocalPlayback(enabled=False)
         self._local_channel_override = local_channel
         self.wired_outputs: set[str] = set(wired_outputs or set())
+        self.store.configure_returns(self.config.station, self.wired_outputs)
         self.stage_active_fn = stage_active_fn
         self.vault = vault
         self._incarnation = secrets.token_hex()
@@ -436,6 +437,58 @@ class AirEngine:
         if not self.wired_outputs or specific in self.wired_outputs:
             return specific
         return "cue"
+
+    def return_ready(self, sig: dict, payload: dict, now: float) -> bool | None:
+        """True for the current recipient, False for stale work, None while waiting."""
+        if self.store.mode() != PlaybackMode.LIVE:
+            return None
+        st = self.config.station
+        tz = st.tz()
+        ch = next((c for c in st.channels if c.enabled and c.id == payload.get("channel")), None)
+        if not ch or (ch.shows and not ch.current_show(now, tz)[0]):
+            return False
+        host, row, start, end = self.effective_host(ch, now, tz)
+        if not host or (ch.shows and (sig["created_at"] < start or not row or row["host"] != host
+                                      or row["status"] != ShiftStatus.ON_AIR or row["slot_end"] != end)):
+            return False
+        kind = sig["kind"]
+        if kind in (SignalKind.PANEL_ASK, SignalKind.PANEL_REPLY):
+            ask = self.store.get_panel_ask(payload.get("ask_id"))
+            if not ask or ask["channel"] != ch.id or ask["host"] != host or (ch.shows and ask["created_at"] < start):
+                return False
+            if kind == SignalKind.PANEL_ASK:
+                guest = ask["guest"]
+                if (ask["state"] != AskState.OPEN or payload.get("guest") != guest
+                        or (not st.allow_open_hosting and not st.is_panelist(guest))
+                        or any(c.id != ch.id and c.enabled and self.effective_host(c, now, tz)[0] == guest
+                               for c in st.channels)):
+                    return False
+                source = self.store.get_segment(ask["ask_segment_id"])
+                if not source or source["speaker"] != host or source["channel"] != ch.id:
+                    return False
+                if source["status"] == SegmentStatus.QUEUED:
+                    return None
+                if (source["status"] not in (SegmentStatus.PLAYING, SegmentStatus.FINISHED)
+                        or source["started_at"] is None or now >= source["started_at"] + st.panel_ask_timeout_seconds):
+                    return False
+            elif ask["state"] not in (AskState.DECLINED, AskState.ANSWERED):
+                return False
+        else:
+            if (payload.get("host") != host or payload.get("slot_start", start) != start
+                    or payload.get("slot_end", end) != end):
+                return False
+            if kind == SignalKind.BREAK_REMINDER or payload.get("reason") in ("prepare_script", "pre_break"):
+                playing = self.store.current_segment(ch.id)
+                if (not playing or playing["kind"] != SegmentKind.TRACK or playing["ends_at"] <= now
+                        or playing["started_at"] > sig["created_at"] or self.store.next_queued(ch.id)):
+                    return False
+        participant = ask["guest"] if kind == SignalKind.PANEL_ASK else host
+        role = "panel" if kind == SignalKind.PANEL_ASK else "mic"
+        if (sig["binding"] != binding_id(role, participant)
+                or sig["return_binding"] != binding_id("return", participant)):
+            return False
+        # Reinstalling without an output cannot authorize a retry on a different one.
+        return True if sig["return_binding"] in self.wired_outputs else None
 
     def _requests_binding(self, host: str | None) -> str:
         if not self.wired_outputs or "requests" in self.wired_outputs:

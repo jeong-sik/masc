@@ -37,13 +37,16 @@ type act_authority =
 type cable_ref = { ref_patch_id : string; ref_cable_id : string }
 
 type wake_receipt = {
+  steer : bool;
   primary : cable_ref;
   also_via : cable_ref list;
   active_via : cable_ref list;
   event : Patchbay_signal.trigger_envelope;
 }
 (** One event at one Keeper. [primary] delivered its strongest wake mode.
-    [also_via] names each other cable that delivered it in the routing step. *)
+    [also_via] names each other cable that delivered it in the routing step.
+    [steer] records an explicit active-turn cue on the primary cable.
+    Historical receipts without the field keep normal queue semantics. *)
 
 val wake_receipt_to_yojson : wake_receipt -> Yojson.Safe.t
 val wake_receipt_of_yojson : Yojson.Safe.t -> (wake_receipt, string) result
@@ -65,6 +68,9 @@ type keeper_wake = {
 }
 
 val receipt_of_wake : keeper_wake -> wake_receipt
+
+val steering_output : wake_receipt -> (string * string) option
+(** The add-on installation and named output that requested mid-turn attention. *)
 
 val roots_of_event : Patchbay_signal.trigger_envelope -> Patchbay_signal.causal_root list
 val causal_roots_to_yojson : Patchbay_signal.causal_root list -> Yojson.Safe.t

@@ -791,6 +791,46 @@ let enqueue_causal_schedule ~base_path ~keeper_name (request : Schedule_domain.s
    turn that did its work consumes them as it finishes. The settle runs on the
    finishing turn's fiber, so it needs no patchbay routing running: this test
    sets no root switch. *)
+let test_steer_is_a_property_of_the_selected_output () =
+  let module Arrived = Masc.Keeper_arrived_stimuli in
+  let module Q = Keeper_event_queue in
+  with_workspace @@ fun ~base_path:_ ~config_root ~config ->
+  let cable keeper wake =
+    Printf.sprintf
+      "[[cables]]\nid=%S\nfrom=\"addon:show/live.out.return\"\nto=%S\nwake=%S\n"
+      keeper ("keeper:" ^ keeper ^ ".in.inbox") wake
+  in
+  write_carry_patch ~config_root ~name:"live"
+    [cable "host" "steer"; cable "producer" "now"];
+  let event = Patchbay_producer.envelope (Addon_output_committed {
+    event_id = "cue-1"; run_id = "show"; installation_id = "live";
+    parents = None; output_id = "return";
+    output_ref = { Patchbay_first_class.kind = Addon_output_ref;
+                   id = "show/live:return"; revision_digest = "break-1" } }) in
+  emit ~config ~now:t0 event;
+  let requests = read_schedules config in
+  Alcotest.(check int) "one durable request per recipient" 2 (List.length requests);
+  let find name = List.find (fun request ->
+      Schedule_payload_projection.wake_keeper_name request = Some name) requests in
+  let stimulus (request : Schedule_domain.schedule_request) =
+    let occurrence_id = Schedule_occurrence_id.make
+        ~schedule_id:request.schedule_id ~schedule_instance_id:request.schedule_instance_id
+        ~due_at:request.due_at ~payload_digest:(Schedule_domain.payload_digest request.payload)
+      |> Schedule_occurrence_id.to_string in
+    let _, row = Masc.Keeper_schedule_input.for_occurrence ~request ~occurrence_id
+        ~due_at:request.due_at ~arrived_at:(t0 +. 0.5) |> Result.get_ok in
+    Q.stimulus_to_yojson row |> Q.stimulus_of_yojson |> Result.get_ok
+  in
+  let mode row = Arrived.inbound_mode_of_stimulus row |> Arrived.inbound_queue_mode_to_string in
+  let host = find "host" in
+  Alcotest.(check (float 0.001)) "due immediately" t0 host.due_at;
+  Alcotest.(check string) "a routed cue survives queue recovery" "steer" (mode (stimulus host));
+  let normal = stimulus (find "producer") in
+  Alcotest.(check string) "immediate priority alone remains a follow-up" "follow_up"
+    (mode { normal with urgency = Q.Immediate });
+  Alcotest.(check string) "a copied operator payload has no cable authority" "follow_up"
+    (mode (stimulus { host with source = Operator_request }))
+
 let test_carry_receipts_ride_one_turn () =
   with_workspace @@ fun ~base_path:_ ~config_root ~config ->
   write_carry_patch ~config_root ~name:"carry" [ task_carry_cable ];
@@ -4534,6 +4574,8 @@ let () =
             test_turn_closed_before_the_first_request_gets_a_minted_id
         ; Alcotest.test_case "a verdict event is named by its verification"
             `Quick test_verdict_event_is_named_by_its_verification
+        ; Alcotest.test_case "a direct add-on cue steers only the selected recipient"
+            `Quick test_steer_is_a_property_of_the_selected_output
         ; Alcotest.test_case "a wake and a carry line read one event the same"
             `Quick test_wake_and_carry_read_one_event_the_same
         ; Alcotest.test_case "a move goes to the owner it committed" `Quick

@@ -82,6 +82,27 @@ let skipped_rows_message { count; first_offset; first_reason } =
     reason
 ;;
 
+let starts_history : Librarian_log.cause -> bool = function
+  | Checkpoint _ | Adopt _ -> true
+  | Direct _ | Skip _ | Read _ | Make_room _ | Molt_and_synthesize _ -> false
+;;
+
+(* The log is durable before its snapshot. The snapshot read can also
+   race ahead of the scan. A retry or checkpoint can keep the same revision,
+   so never use the line number or the clock to decide which delta to apply. *)
+let count_at_tail (tail : Librarian_log.commit) delta (snap : Keeper_memory_os_current.t) digest =
+  if snap.revision = tail.revision then Some (List.length snap.facts)
+  else if snap.revision - tail.revision = 1 then
+    Some (snap.change.retained + List.length snap.change.removed)
+  else if tail.revision - snap.revision = 1 && not (starts_history tail.cause) then
+    let module Recovery = Librarian_recovery_laws in
+    match Recovery.recover ( = ) (Some tail.basis)
+            (tail.revision, tail.after) (snap.revision, digest ()) with
+    | Replay -> Some (List.length snap.facts + delta)
+    | Reuse | Conflict | Invalid_revision -> None
+  else None
+;;
+
 let read ~keepers_dir ~keeper_id =
   let log_path = Librarian_log_store.path_for_keepers_dir ~keepers_dir ~keeper_id in
   let previous () = Stdlib.Mutex.protect kept_mu (fun () -> Hashtbl.find_opt kept log_path) in
@@ -100,8 +121,8 @@ let read ~keepers_dir ~keeper_id =
       }
     | _ ->
       (match
-         Librarian_log_store.fold log_path ~init:([], None, None)
-           ~f:(fun (commits_rev, last_success_at, skipped)
+         Librarian_log_store.fold log_path ~init:([], None, None, None, None)
+           ~f:(fun (commits_rev, last_success_at, skipped, latest, from_zero)
                    ({ at; line } : Librarian_log_store.scanned) ->
              match line with
              | Ok (Librarian_log.Committed commit) ->
@@ -116,9 +137,35 @@ let read ~keepers_dir ~keeper_id =
                in
                (* The delta still belongs in both count reconstructions,
                   even if this row cannot anchor the hourly window. *)
-               (commit.at, delta) :: commits_rev, last_success_at, skipped
-             | Ok (Librarian_log.Started _) -> commits_rev, last_success_at, skipped
-             | Error reason -> commits_rev, last_success_at, note_skipped_row skipped ~at ~reason)
+               let previous =
+                 match latest with
+                 | None -> 0
+                 | Some ((prior : Librarian_log.commit), _) -> prior.seq
+               in
+               (* A missing line can change the count on either side of it.
+                  Keep only the suffix we can reconstruct from the snapshot. *)
+               let commits_rev, from_zero =
+                 if starts_history commit.cause || commit.seq - previous <> 1
+                 then [], None
+                 else if previous = 0 && Option.is_none from_zero then
+                   (* A headerless log can start at sequence one on top of
+                      an existing snapshot. Only revision one starts empty. *)
+                   commits_rev, Some (fun () -> commit.revision = 1)
+                 else commits_rev, from_zero
+               in
+               (commit.at, delta) :: commits_rev, last_success_at, skipped, Some (commit, delta), from_zero
+             | Ok (Librarian_log.Started start) ->
+               (* A new log can also start with a pre-existing snapshot.
+                  Only reconstruct from zero if it named the empty image. *)
+               let from_zero =
+                 Some (fun () ->
+                   start.revision = 1
+                   && (let empty = Librarian_envelope.empty ~at:start.at ~turn_log:start.turn_log in
+                       Librarian_envelope.digest empty = start.snapshot))
+               in
+               [], last_success_at, skipped, None, from_zero
+             | Error reason ->
+               commits_rev, last_success_at, note_skipped_row skipped ~at ~reason, latest, from_zero)
        with
        | Error err ->
          let prior = Option.value ~default:empty (previous ()) in
@@ -126,21 +173,23 @@ let read ~keepers_dir ~keeper_id =
            read_error = Some (Private_jsonl_scan.error_to_string err)
          ; skipped_rows = None
          }
-       | Ok ([], last_success_at, skipped_rows) ->
+       | Ok (_, last_success_at, skipped_rows, None, _) ->
          let outcome = { empty with last_success_at; skipped_rows } in
          store outcome;
          outcome
-       | Ok (commits_rev, last_success_at, skipped_rows) ->
+       | Ok (commits_rev, last_success_at, skipped_rows, Some (tail, delta), from_zero) ->
          let points_in_order =
-           match Keeper_memory_os_current.read_for_keepers_dir ~keepers_dir ~keeper_id with
-           | Ok (Some snap) ->
+           match Keeper_memory_os_current.read_with_deferred_snapshot_digest ~keepers_dir ~keeper_id with
+           | Ok (Some (snap, digest)) ->
              let rec walk_back running acc = function
                | [] -> acc
                | (at, delta) :: older ->
                  let count_after = max 0 running in
                  walk_back (max 0 (running - delta)) ((at, count_after) :: acc) older
              in
-             walk_back (List.length snap.facts) [] commits_rev
+             (match count_at_tail tail delta snap digest with
+              | Some count when count >= 0 -> walk_back count [] commits_rev
+              | Some _ | None -> [])
            | Ok None | Error _ ->
              let rec walk_forward running acc = function
                | [] -> List.rev acc
@@ -148,7 +197,9 @@ let read ~keepers_dir ~keeper_id =
                  let count_after = max 0 (running + delta) in
                  walk_forward count_after ((at, count_after) :: acc) newer
              in
-             walk_forward 0 [] (List.rev commits_rev)
+             (match from_zero with
+              | Some confirmed when confirmed () -> walk_forward 0 [] (List.rev commits_rev)
+              | Some _ | None -> [])
          in
          let facts_by_hour =
            List.fold_left

@@ -417,7 +417,9 @@ def _toml_key(value: str) -> str:
     return _quote(value)
 
 
-def _render_outputs_and_cables(installation: str, station: StationConfig) -> tuple[str, str, str, list[str]]:
+def _render_outputs_and_cables(
+    installation: str, station: StationConfig, *, steer: bool = False,
+) -> tuple[str, str, str, list[str]]:
     hosts, panelists = station.all_participants()
     standby_hosts = station.all_standby_hosts()
     newsroom = station.all_newsroom()
@@ -426,41 +428,30 @@ def _render_outputs_and_cables(installation: str, station: StationConfig) -> tup
     cable_blocks: list[str] = []
     bindings: list[str] = ["cue", "requests", "human_requests", "external_requests"]
 
-    for h in [*hosts, *standby_hosts]:
-        b = binding_id("mic", h)
-        if b not in bindings:
-            bindings.append(b)
-            output_blocks.append(f'\n[world.outputs.{_toml_key(b)}]\nlanes = [{_quote(f"radio/{b}")}]\n')
-            cable_blocks.append(
-                f'\n[[cables]]\nid = {_quote(b)}\n'
-                f'from = {_quote(f"addon:{installation}/{installation}.out.{b}")}\n'
-                f'to = {_quote(f"keeper:{h}.in.inbox")}\n'
-                'wake = "now"\nwhen = "any"\nexclude_actor = false\n'
-            )
+    def route(prefix: str, name: str, wake: str = "now") -> None:
+        b = binding_id(prefix, name)
+        if b in bindings:
+            return
+        bindings.append(b)
+        output_blocks.append(f'\n[world.outputs.{_toml_key(b)}]\nlanes = [{_quote(f"radio/{b}")}]\n')
+        cable_blocks.append(
+            f'\n[[cables]]\nid = {_quote(b)}\n'
+            f'from = {_quote(f"addon:{installation}/{installation}.out.{b}")}\n'
+            f'to = {_quote(f"keeper:{name}.in.inbox")}\n'
+            f'wake = {_quote(wake)}\nwhen = "any"\nexclude_actor = false\n'
+        )
 
-    for g in panelists:
-        b = binding_id("panel", g)
-        if b not in bindings:
-            bindings.append(b)
-            output_blocks.append(f'\n[world.outputs.{_toml_key(b)}]\nlanes = [{_quote(f"radio/{b}")}]\n')
-            cable_blocks.append(
-                f'\n[[cables]]\nid = {_quote(b)}\n'
-                f'from = {_quote(f"addon:{installation}/{installation}.out.{b}")}\n'
-                f'to = {_quote(f"keeper:{g}.in.inbox")}\n'
-                'wake = "now"\nwhen = "any"\nexclude_actor = false\n'
-            )
-
-    for m in newsroom:
-        b = binding_id("desk", m)
-        if b not in bindings:
-            bindings.append(b)
-            output_blocks.append(f'\n[world.outputs.{_toml_key(b)}]\nlanes = [{_quote(f"radio/{b}")}]\n')
-            cable_blocks.append(
-                f'\n[[cables]]\nid = {_quote(b)}\n'
-                f'from = {_quote(f"addon:{installation}/{installation}.out.{b}")}\n'
-                f'to = {_quote(f"keeper:{m}.in.inbox")}\n'
-                'wake = "now"\nwhen = "any"\nexclude_actor = false\n'
-            )
+    for name in [*hosts, *standby_hosts]:
+        route("mic", name)
+    for name in panelists:
+        route("panel", name)
+    for name in newsroom:
+        route("desk", name)
+    if steer:
+        # One return line per person across channels and roles. Invitations,
+        # newsroom pitches, listener messages and idle notices stay separate.
+        for name in [*hosts, *standby_hosts, *panelists]:
+            route("return", name, "steer")
 
     for h in hosts:
         req_cid = binding_id("requests", h)
@@ -689,7 +680,9 @@ def install_radio(args) -> dict:
     if local_channel is not None:
         station.channel(local_channel)
 
-    extra_outputs, webhook_blocks, patch_toml, bindings = _render_outputs_and_cables(installation, station)
+    extra_outputs, webhook_blocks, patch_toml, bindings = _render_outputs_and_cables(
+        installation, station, steer=getattr(args, "steer", False),
+    )
     manifest_source = (RADIO_PKG_DIR / "lane.toml").read_bytes()
     manifest_text = _render_manifest(
         source=manifest_source.decode("utf-8"),
@@ -842,6 +835,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--local-audio", action="store_true", help="Enable local host speaker output")
     parser.add_argument("--local-channel", type=str, help="Channel slug played on local speaker")
     parser.add_argument("--no-youtube", action="store_true", help="Disable live YouTube search")
+    parser.add_argument("--steer", action="store_true",
+                        help="Route live mic handovers and panel calls to active turns (needs Patchbay steer)")
     parser.add_argument("--print-preset", action="store_true", help="Print the shipped broadcast-station Patchbay preset TOML and exit")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--publish", metavar="ID", help="Publish the exact replacement previewed with --dry-run")

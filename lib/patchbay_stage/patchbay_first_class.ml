@@ -582,16 +582,19 @@ let required_refs_of_in_port = function
       Req_any
 
 type wake_mode =
+  | Wake_steer
   | Wake_now
   | Wake_at_tick
   | Wake_carry
 
 let wake_mode_to_string = function
+  | Wake_steer -> "steer"
   | Wake_now -> "now"
   | Wake_at_tick -> "at_tick"
   | Wake_carry -> "carry"
 
 let wake_mode_of_string = function
+  | "steer" -> Some Wake_steer
   | "now" -> Some Wake_now
   | "at_tick" -> Some Wake_at_tick
   | "carry" -> Some Wake_carry
@@ -599,12 +602,14 @@ let wake_mode_of_string = function
 
 let equal_wake_mode a b =
   match (a, b) with
-  | Wake_now, Wake_now | Wake_at_tick, Wake_at_tick | Wake_carry, Wake_carry ->
-      true
-  | Wake_now, (Wake_at_tick | Wake_carry)
-  | Wake_at_tick, (Wake_now | Wake_carry)
-  | Wake_carry, (Wake_now | Wake_at_tick) ->
-      false
+  | Wake_steer, Wake_steer
+  | Wake_now, Wake_now
+  | Wake_at_tick, Wake_at_tick
+  | Wake_carry, Wake_carry -> true
+  | Wake_steer, (Wake_now | Wake_at_tick | Wake_carry)
+  | Wake_now, (Wake_steer | Wake_at_tick | Wake_carry)
+  | Wake_at_tick, (Wake_steer | Wake_now | Wake_carry)
+  | Wake_carry, (Wake_steer | Wake_now | Wake_at_tick) -> false
 
 type out_jack = {
   owner : module_addr;
@@ -1629,6 +1634,25 @@ let is_keeper_inbox (jack : in_jack) =
   | Mod_keeper _ -> equal_in_port jack.port In_keeper_inbox
   | Mod_group _ | Mod_goal _ | Mod_tasks | Mod_verifier | Mod_fusion _
   | Mod_board _ | Mod_schedule _ | Mod_addon _ | Mod_tool _ | Mod_utility _ -> false
+
+let addon_installation_id = function
+  | Mod_addon { installation_id; _ } -> Some installation_id
+  | Mod_group _ | Mod_goal _ | Mod_tasks | Mod_verifier | Mod_fusion _
+  | Mod_board _ | Mod_schedule _ | Mod_keeper _ | Mod_tool _ | Mod_utility _ -> None
+
+let allows_steer (source : out_jack) (destination : in_jack) =
+  match source.port with
+  | Out_addon_output _ -> Option.is_some (addon_installation_id source.owner) && is_keeper_inbox destination
+  | Out_all | Out_turn_closed | Out_task_submitted | Out_task_created
+  | Out_task_claimed | Out_task_started | Out_task_done | Out_task_cancelled
+  | Out_verdict_approved | Out_verdict_rejected | Out_group_all_idle | Out_stalled
+  | Out_goal_phase_changed | Out_goal_executing | Out_goal_verifying
+  | Out_goal_awaiting_confirmation | Out_goal_completed | Out_goal_blocked
+  | Out_goal_paused | Out_goal_dropped | Out_goal_criterion_reviewed
+  | Out_fusion_settled | Out_fusion_degraded | Out_board_post_published
+  | Out_board_comment_published | Out_board_upvoted | Out_schedule_tick
+  | Out_addon_action_completed _ | Out_tool_called | Out_tool_succeeded
+  | Out_tool_failed | Out_utility_fire | Out_switch_branch _ -> false
 
 let validate_cable_payload_refs (from_jack : out_jack) (to_jack : in_jack) =
   if requires_keeper_inbox from_jack && not (is_keeper_inbox to_jack) then

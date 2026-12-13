@@ -600,17 +600,18 @@ let make_owner_of_subject ~task_owners :
 let broadcast_patchbay_updated ~effect_count:_ =
   Workspace_dataset_event.announce Workspace_dataset_event.Patchbay
 
-let build_wake_payload_parts ~keeper_name ~receipt ~title ~message =
+let build_wake_payload_parts ~keeper_name ~(receipt : Patchbay_engine.wake_receipt) ~title ~message =
+  let urgency = if receipt.steer then [ "urgency", `String "immediate" ] else [] in
   let base_payload =
     `Assoc
       [ ("kind", `String Schedule_supported_kinds.keeper_wake)
       ; ( "body"
         , `Assoc
-            [ ("keeper_name", `String keeper_name)
+            ([ ("keeper_name", `String keeper_name)
             ; ("title", `String title)
             ; ("message", `String message)
             ; ("patchbay", Patchbay_engine.wake_receipt_to_yojson receipt)
-            ] )
+            ] @ urgency) )
       ]
   in
   match
@@ -1386,7 +1387,7 @@ let log_routing_effect = function
 
 let due_for ~now (wake : Patchbay_engine.keeper_wake) =
   match wake.wake with
-  | Patchbay_first_class.Wake_now -> Some now
+  | Patchbay_first_class.Wake_steer | Wake_now -> Some now
   | Wake_at_tick -> Some (Keeper_keepalive_signal.next_turn_tick ~now ~keeper_name:wake.keeper_name)
   | Wake_carry -> None
 
@@ -1546,7 +1547,9 @@ let rec offer_delivery ~changed ~ended ~config ~config_root id =
       let patch_id = item.primary.ref_patch_id and cable_id = item.primary.ref_cable_id in
       match item.target with
       | E.Keeper { name; wake; also_via; active_via; due_at; evidence_recipient } ->
-          let receipt = { E.primary = item.primary; also_via; active_via; event = item.event } in
+          let receipt =
+            { E.steer = Patchbay_first_class.equal_wake_mode wake Wake_steer;
+              primary = item.primary; also_via; active_via; event = item.event } in
           let deliver publish =
             let grant expected_principal =
               accept (let* () = Lane_webhook_ingress_store.grant_keeper ~config ~keeper:name ~expected_principal item.event in
@@ -1568,7 +1571,7 @@ let rec offer_delivery ~changed ~ended ~config ~config_root id =
                deliver (fun principal ->
                  let* fusion_result = private_result ~schedule_id:None principal in
                  persist_carry_receipt ~config_root ~now:item.planned_at ~keeper_name:name ?fusion_result receipt)
-           | (Wake_now | Wake_at_tick), Some due_at ->
+           | (Wake_steer | Wake_now | Wake_at_tick), Some due_at ->
                deliver (fun principal ->
                  let schedule_id = schedule_id_for_wake ~keeper_name:name ~patch_id ~cable_id ~event_id:item.event.event_id ~due_at in
                  let* result = private_result ~schedule_id:(Some schedule_id) principal in
@@ -1576,7 +1579,7 @@ let rec offer_delivery ~changed ~ended ~config ~config_root id =
                    | None -> Ok ()
                    | Some fusion_result -> persist_carry_receipt ~config_root ~now:item.planned_at ~keeper_name:name ~fusion_result receipt in
                  enqueue_keeper_wake ~config ~now:item.planned_at ~due_at ~keeper_name:name receipt)
-           | (Wake_carry | Wake_now | Wake_at_tick), _ -> Error (refused State_malformed "Keeper delivery timing disagrees with its wake"))
+           | (Wake_carry | Wake_steer | Wake_now | Wake_at_tick), _ -> Error (refused State_malformed "Keeper delivery timing disagrees with its wake"))
       | E.Addon_refresh { run_id; installation_id } ->
           (match refresh_instances ~config ~run_id ~installation_id with
            | Error reason -> accept (Error reason)

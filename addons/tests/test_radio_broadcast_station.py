@@ -2544,5 +2544,99 @@ class BroadcastStationHttpTests(unittest.IsolatedAsyncioTestCase):
         self.store.set_mode(PlaybackMode.OFF)
         self.assertEqual((await self.pub_client.get(f"/track/{big_track['id']}", headers=hdrs)).status, 404)
 
+    async def test_head_ranged_streaming_relative_gen_and_voice_lock_hardening(self):
+        hdrs = {"Host": "radio.example.org"}
+        # 1. HEAD /media/{id} on >256 KiB asset returns accurate Content-Length with 1-byte probe only (no full stream)
+        big_png = TINY_PNG + (b"0123456789ABCDEF" * (24 * 1024))
+        big_file = self.root / "head-test.png"
+        big_file.write_bytes(big_png)
+        os.chmod(big_file, 0o600)
+        asset = self.hub.vault.register_existing("operator", {
+            "title": "Head Visual", "file_path": str(big_file),
+        }, allow_any_path=True)
+        aid = asset["asset_id"]
+        self.hub.stage.cue("host-a", {
+            "channel": "main", "mode": "image_audio", "title": "Head Visual",
+            "visual_asset": aid, "duration": 120,
+        }, vault=self.hub.vault)
+
+        reads: list[tuple[int, int]] = []
+        orig_slice = self.hub.vault.verify_and_read_slice
+
+        def _spy_slice(filename, expected_bytes, expected_hash, start, end):
+            reads.append((start, end))
+            return orig_slice(filename, expected_bytes, expected_hash, start, end)
+
+        with patch.object(self.hub.vault, "verify_and_read_slice", side_effect=_spy_slice):
+            r_head = await self.pub_client.head(f"/media/{aid}", headers=hdrs)
+            self.assertEqual(r_head.status, 200)
+            self.assertEqual(int(r_head.headers["Content-Length"]), len(big_png))
+            self.assertEqual(await r_head.read(), b"")
+            self.assertEqual(reads, [(0, 0)])
+
+            reads.clear()
+            r_head_rng = await self.pub_client.head(f"/media/{aid}", headers={**hdrs, "Range": "bytes=10-99"})
+            self.assertEqual(r_head_rng.status, 206)
+            self.assertEqual(int(r_head_rng.headers["Content-Length"]), 90)
+            self.assertEqual(r_head_rng.headers["Content-Range"], f"bytes 10-99/{len(big_png)}")
+            self.assertEqual(await r_head_rng.read(), b"")
+            self.assertEqual(reads, [(10, 10)])
+
+        # 2. Unexpected post-prepare exception aborts stream cleanly instead of splicing HTTP 500 JSON into 200 body
+        calls = 0
+
+        def _boom_second_chunk(filename, expected_bytes, expected_hash, start, end):
+            nonlocal calls
+            calls += 1
+            if calls >= 2:
+                raise RuntimeError("simulated mid-stream failure")
+            return orig_slice(filename, expected_bytes, expected_hash, start, end)
+
+        with patch.object(self.hub.vault, "verify_and_read_slice", side_effect=_boom_second_chunk):
+            r_err = await self.pub_client.get(f"/media/{aid}", headers=hdrs)
+            self.assertEqual(r_err.status, 200)
+            with self.assertRaises(ClientPayloadError):
+                await r_err.read()
+
+        # 3. MediaVault.verify_and_read_slice catches OSError cleanly and evicts cache
+        meta = self.hub.vault.lookup_file_meta(aid)
+        assert meta is not None
+        with patch.object(self.hub.vault, "_verify_stream_and_cache", side_effect=OSError("disk io error")):
+            self.assertIsNone(self.hub.vault.verify_and_read_slice(meta[0], meta[2], aid, 0, 15))
+        self.assertNotIn(aid, self.hub.vault._verified_cache)
+
+        # 4. Bare relative generator path is rejected pre-effect (never falls back to $PATH lookup)
+        from inputs import Refusal
+        with self.assertRaises(Refusal) as ctx:
+            self.hub.vault._validate_generator_bin(Path("gen.py"))
+        self.assertEqual(ctx.exception.code, "generator_invalid")
+
+        # 5. VoiceSynthesizer._load_voices is thread-safe and fails closed on permission loosening
+        vfile = self.data_dir / "voices.json"
+        vfile.write_text(json.dumps({"host-a": "VoiceId12345678"}), encoding="utf-8")
+        os.chmod(vfile, 0o600)
+        synth = VoiceSynthesizer(self.store.audio_dir, voices_path=vfile)
+        errors: list[Exception] = []
+
+        def _load_loop():
+            try:
+                for _ in range(25):
+                    res = synth._load_voices()
+                    assert isinstance(res, dict)
+            except Exception as exc:
+                errors.append(exc)
+
+        threads = [threading.Thread(target=_load_loop) for _ in range(4)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual(errors, [])
+        self.assertEqual(synth._load_voices(), {"host-a": "VoiceId12345678"})
+        os.chmod(vfile, 0o666)
+        self.assertEqual(synth._load_voices(), {})
+        os.chmod(vfile, 0o600)
+        self.assertEqual(synth._load_voices(), {"host-a": "VoiceId12345678"})
+
 if __name__ == "__main__":
     unittest.main()

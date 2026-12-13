@@ -22,6 +22,7 @@ import shutil
 import stat
 import subprocess
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -121,7 +122,8 @@ class VoiceSynthesizer:
         self.say_live_script = Path(__file__).resolve().parent / "say_live.py"
         self._cooldown_until: float = 0.0
         self._runtime_cooldown_until: float = 0.0
-        self._voices_mtime: tuple[int, int] | None = None
+        self._voices_lock = threading.Lock()
+        self._voices_mtime: tuple[int, ...] | None = None
         self._voices_map: dict[str, str] = {}
 
     def _master_audio_bytes(self, raw: bytes, suffix: str) -> bytes:
@@ -149,43 +151,44 @@ class VoiceSynthesizer:
         return raw
 
     def _load_voices(self) -> dict[str, str]:
-        if self.voices_path is None or not self.voices_path.exists():
-            self._voices_map = {}
-            self._voices_mtime = None
-            return {}
-        try:
-            st = self.voices_path.lstat()
-            pst = self.voices_path.parent.lstat()
-            stamp = (
-                st.st_ino,
-                st.st_mtime_ns,
-                st.st_ctime_ns,
-                st.st_size,
-                st.st_mode,
-                st.st_uid,
-                st.st_nlink,
-                pst.st_ino,
-                pst.st_mode,
-                pst.st_uid,
-            )
-            if stamp == self._voices_mtime:
-                return self._voices_map
-            raw = json.loads(read_private_file(self.voices_path, secret=False).decode("utf-8"))
-            if isinstance(raw, dict):
-                cleaned: dict[str, str] = {}
-                for k, v in raw.items():
-                    if isinstance(k, str) and isinstance(v, str) and VOICE_ID_RE.fullmatch(v.strip()):
-                        cleaned[k.strip()] = v.strip()
-                self._voices_map = cleaned
-                self._voices_mtime = stamp
-            else:
+        with self._voices_lock:
+            if self.voices_path is None or not self.voices_path.exists():
                 self._voices_map = {}
                 self._voices_mtime = None
-        except (OSError, ValueError, json.JSONDecodeError) as exc:
-            self._voices_map = {}
-            self._voices_mtime = None
-            LOG.warning("Could not load voices.json safely: %s", exc)
-        return self._voices_map
+                return {}
+            try:
+                st = self.voices_path.lstat()
+                pst = self.voices_path.parent.lstat()
+                stamp = (
+                    st.st_ino,
+                    st.st_mtime_ns,
+                    st.st_ctime_ns,
+                    st.st_size,
+                    st.st_mode,
+                    st.st_uid,
+                    st.st_nlink,
+                    pst.st_ino,
+                    pst.st_mode,
+                    pst.st_uid,
+                )
+                if stamp == self._voices_mtime:
+                    return dict(self._voices_map)
+                raw = json.loads(read_private_file(self.voices_path, secret=False).decode("utf-8"))
+                if isinstance(raw, dict):
+                    cleaned: dict[str, str] = {}
+                    for k, v in raw.items():
+                        if isinstance(k, str) and isinstance(v, str) and VOICE_ID_RE.fullmatch(v.strip()):
+                            cleaned[k.strip()] = v.strip()
+                    self._voices_map = cleaned
+                    self._voices_mtime = stamp
+                else:
+                    self._voices_map = {}
+                    self._voices_mtime = None
+            except (OSError, ValueError, json.JSONDecodeError) as exc:
+                self._voices_map = {}
+                self._voices_mtime = None
+                LOG.warning("Could not load voices.json safely: %s", exc)
+            return dict(self._voices_map)
 
     def _elevenlabs_key(self) -> str | None:
         if self.elevenlabs_key_file is not None:

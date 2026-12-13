@@ -497,6 +497,8 @@ class MediaVault:
         }
 
     def _validate_generator_bin(self, binary: Path) -> None:
+        if not binary.is_absolute():
+            raise Refusal("generator_invalid", "Configured media generator must be an absolute path")
         if binary.is_symlink():
             raise Refusal("generator_invalid", "Configured media generator must not be a symlink")
         try:
@@ -769,12 +771,17 @@ class MediaVault:
                 self._verified_cache.pop(expected_hash, None)
             return None
         fd, stamp = opened
-        with os.fdopen(fd, "rb") as stream:
-            if not self._verify_stream_and_cache(stream, stamp, expected_bytes, expected_hash):
-                return None
-            length = max(0, end - start + 1)
-            stream.seek(start)
-            return stream.read(length)
+        try:
+            with os.fdopen(fd, "rb") as stream:
+                if not self._verify_stream_and_cache(stream, stamp, expected_bytes, expected_hash):
+                    return None
+                length = max(0, end - start + 1)
+                stream.seek(start)
+                return stream.read(length)
+        except OSError:
+            with self._cache_lock:
+                self._verified_cache.pop(expected_hash, None)
+            return None
 
     def read_verified_file(self, filename: str, mime: str, expected_bytes: int, expected_hash: str) -> tuple[bytes, str] | None:
         if expected_bytes <= 0:

@@ -590,6 +590,36 @@ def build_app(
             resp_headers = dict(extra_headers)
 
         length = end - start + 1
+        if request.method == "HEAD":
+            async with media_sem:
+                probe = await asyncio.to_thread(read_slice, start, start)
+            if probe is None or len(probe) != 1:
+                raise web.HTTPNotFound()
+            head_resp = web.StreamResponse(status=status, headers={
+                "Content-Type": content_type,
+                "Content-Length": str(length),
+                **resp_headers,
+            })
+            _apply_security_headers(head_resp, csp=effective_csp)
+            try:
+                await asyncio.wait_for(head_resp.prepare(request), timeout=MEDIA_WRITE_TIMEOUT)
+                await asyncio.wait_for(head_resp.write_eof(), timeout=MEDIA_WRITE_TIMEOUT)
+            except (TimeoutError, ConnectionError, OSError):
+                head_resp.force_close()
+                if request.transport is not None:
+                    request.transport.close()
+            except asyncio.CancelledError:
+                head_resp.force_close()
+                if request.transport is not None:
+                    request.transport.close()
+                raise
+            except Exception:
+                LOG.exception("Unexpected error during HEAD response for %s", request.path)
+                head_resp.force_close()
+                if request.transport is not None:
+                    request.transport.close()
+            return head_resp
+
         chunk_size = MEDIA_CHUNK_BYTES
         if length <= chunk_size:
             async with media_sem:
@@ -630,6 +660,16 @@ def build_app(
                 pos += len(part)
             await asyncio.wait_for(stream_resp.write_eof(), timeout=MEDIA_WRITE_TIMEOUT)
         except (TimeoutError, ConnectionError, OSError):
+            stream_resp.force_close()
+            if request.transport is not None:
+                request.transport.close()
+        except asyncio.CancelledError:
+            stream_resp.force_close()
+            if request.transport is not None:
+                request.transport.close()
+            raise
+        except Exception:
+            LOG.exception("Unexpected error during media stream for %s", request.path)
             stream_resp.force_close()
             if request.transport is not None:
                 request.transport.close()

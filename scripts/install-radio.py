@@ -74,7 +74,7 @@ def _validate_origin(value: str | None) -> str | None:
         raise ValueError("origin must be a bare scheme://host[:port]")
     if parsed.scheme == "https" and parsed.hostname:
         return raw.rstrip("/")
-    if parsed.scheme == "http" and parsed.hostname in ("127.0.0.1", "localhost"):
+    if parsed.scheme == "http" and parsed.hostname in ("127.0.0.1", "localhost", "::1"):
         return raw.rstrip("/")
     raise ValueError("origin must use https:// or loopback http://127.0.0.1[:port]")
 
@@ -274,18 +274,24 @@ def _render_manifest(
     return "\n".join(lines) + "\n" + extra_outputs
 
 
-def _resolve_config_dir(workspace: Path, explicit: Path | None) -> Path:
+def _resolve_config_dir(base_path: Path, workspace: Path, explicit: Path | None, *, create: bool = True) -> Path:
     if explicit is not None:
-        raw = explicit
+        raw = explicit.expanduser()
     else:
         env_val = os.environ.get("MASC_CONFIG_DIR", "").strip()
-        raw = Path(env_val) if env_val else (workspace / "config")
+        if env_val:
+            env_path = Path(env_val).expanduser()
+            raw = env_path if env_path.is_absolute() else (base_path / env_path)
+        else:
+            raw = workspace / "config"
     if raw.is_symlink():
         raise ValueError("config directory must not be a symlink")
-    raw.mkdir(parents=True, exist_ok=True, mode=0o700)
-    info = raw.lstat()
-    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o022:
-        raise ValueError("config directory must be owner-controlled")
+    if create:
+        raw.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if raw.exists():
+        info = raw.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o022:
+            raise ValueError("config directory must be owner-controlled")
     return raw
 
 
@@ -325,14 +331,10 @@ def install_radio(args) -> dict:
 
     base_path = Path(args.base_path).resolve(strict=True)
     workspace = workspace_root(base_path)
-    config_dir = (
-        (Path(args.config_dir) if args.config_dir else (Path(os.environ.get("MASC_CONFIG_DIR", "").strip()) if os.environ.get("MASC_CONFIG_DIR", "").strip() else workspace / "config"))
-        if args.dry_run
-        else _resolve_config_dir(workspace, args.config_dir)
-    )
+    config_dir = _resolve_config_dir(base_path, workspace, args.config_dir, create=not args.dry_run)
 
-    station_toml_path = (data_dir / "station.toml") if data_dir else None
-    station = StationConfig.load(station_toml_path if (station_toml_path and station_toml_path.exists()) else None)
+    station_toml_path = (data_dir / "station.toml") if data_dir is not None else None
+    station = StationConfig.load(station_toml_path)
     if local_channel is not None:
         station.channel(local_channel)
 

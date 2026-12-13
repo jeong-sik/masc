@@ -11,10 +11,13 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import shutil
+import subprocess
 import sys
 import tempfile
 import tomllib
 import unittest
+from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
 TESTS_DIR = Path(__file__).resolve().parent
@@ -26,17 +29,20 @@ for p in (TESTS_DIR, ADDONS_DIR, RADIO_DIR):
         sys.path.insert(0, str(p))
 
 from air import AirEngine, LocalPlayback
-from models import LiveConfig, TrackSource
+from models import LiveConfig, PlaybackMode, SegmentKind, TrackSource
 from search import TrackSearcher
 from store import RadioStore
 from voice import VoiceSynthesizer
 
 try:
-    from aiohttp.test_utils import TestClient, TestServer
+    from aiohttp.test_utils import TestClient, TestServer, unused_port
     import web as radio_web
-except ModuleNotFoundError:
+except ModuleNotFoundError as exc:
+    if exc.name != "aiohttp":
+        raise
     TestClient = None
     TestServer = None
+    unused_port = None
     radio_web = None
 
 
@@ -208,6 +214,9 @@ class InstallerAndCliTests(unittest.TestCase):
             (root / ".masc").mkdir(mode=0o700)
             data_dir = Path(tmp) / "radio-data"
             data_dir.mkdir(mode=0o700)
+            cfg = data_dir / "station.toml"
+            cfg.write_text(SAMPLE_STATION_TOML, encoding="utf-8")
+            os.chmod(cfg, 0o600)
 
             for bad_slug in ("../escape", 'radio"\n[evil]', "RadioCaps", "a" * 65):
                 with self.assertRaises(ValueError):
@@ -226,6 +235,34 @@ class InstallerAndCliTests(unittest.TestCase):
             link_data.symlink_to(data_dir)
             with self.assertRaises(ValueError):
                 self.installer.install_radio(self._base_args(root, link_data))
+
+            # Missing station.toml and dangling symlink inside --data-dir fail closed
+            empty_data = Path(tmp) / "empty-data"
+            empty_data.mkdir(mode=0o700)
+            with self.assertRaises(OSError):
+                self.installer.install_radio(self._base_args(root, empty_data, dry_run=True))
+            (empty_data / "station.toml").symlink_to(Path(tmp) / "does-not-exist.toml")
+            with self.assertRaises(OSError):
+                self.installer.install_radio(self._base_args(root, empty_data, dry_run=True))
+
+            # Relative MASC_CONFIG_DIR resolves against base_path (not CWD) and --dry-run validates existing config_dir
+            with patch.dict(os.environ, {"MASC_CONFIG_DIR": "rel-cfg"}):
+                dry_rel = self.installer.install_radio(self._base_args(root, data_dir, dry_run=True))
+                self.assertEqual(
+                    Path(dry_rel["declaration_path"]),
+                    root.resolve() / "rel-cfg" / "lane-addons" / "radio.toml",
+                )
+                # Group/world-writable permissions on existing config_dir fail even under --dry-run
+                bad_cfg = root / "rel-cfg"
+                bad_cfg.mkdir(mode=0o700)
+                os.chmod(bad_cfg, 0o775)
+                with self.assertRaisesRegex(ValueError, "owner-controlled"):
+                    self.installer.install_radio(self._base_args(root, data_dir, dry_run=True))
+                bad_cfg.rmdir()
+                bad_cfg.symlink_to(Path(tmp))
+                with self.assertRaisesRegex(ValueError, "symlink"):
+                    self.installer.install_radio(self._base_args(root, data_dir, dry_run=True))
+                bad_cfg.unlink()
 
             # World-readable key file rejected
             key_file = data_dir / "el.key"
@@ -250,6 +287,16 @@ class InstallerAndCliTests(unittest.TestCase):
             os.chmod(sess, 0o600)
             self.assertEqual(self.ctl.read_session_cookie(base), "op." + "a" * 64)
 
+            # RadioOperatorClient MUST verify workspace identity BEFORE loading or sending cookie
+            wrong_owner = json.dumps({"server_answers": True, "status": "other_workspace"}).encode("utf-8")
+            with patch.object(self.ctl.subprocess, "check_output", return_value=wrong_owner), \
+                 patch.object(self.ctl, "read_session_cookie") as mock_cookie, \
+                 patch.object(self.ctl, "HTTPConnection") as mock_http:
+                with self.assertRaisesRegex(self.ctl.RadioCtlError, "different workspace"):
+                    self.ctl.RadioOperatorClient(base, 8935)
+                mock_cookie.assert_not_called()
+                mock_http.assert_not_called()
+
             # Loose permission rejected
             os.chmod(sess, 0o644)
             with self.assertRaises(self.ctl.RadioCtlError):
@@ -269,7 +316,7 @@ class InstallerAndCliTests(unittest.TestCase):
             with self.assertRaises(self.ctl.RadioCtlError):
                 self.ctl._port(0)
 
-    def test_site_assets_include_vu_meter_and_hidden_rule(self):
+    def test_site_assets_and_js_player_behavior(self):
         css = (RADIO_DIR / "site" / "dial.css").read_text(encoding="utf-8")
         html = (RADIO_DIR / "site" / "index.html").read_text(encoding="utf-8")
         js = (RADIO_DIR / "site" / "player.js").read_text(encoding="utf-8")
@@ -279,6 +326,332 @@ class InstallerAndCliTests(unittest.TestCase):
         self.assertIn('id="channels"', html)
         self.assertIn("createAnalyser", js)
         self.assertIn("decodeAudioData", js)
+        self.assertIn("origin: window.location.origin", js)
+
+        node = shutil.which("node")
+        if node is None:
+            return
+        # Syntax check both JS bundles
+        subprocess.run(
+            [node, "--check", str(RADIO_DIR / "site" / "player.js"), str(RADIO_DIR / "site" / "app.js")],
+            check=True, capture_output=True, text=True,
+        )
+        # Executable state-machine verification for P1 #3, P2 #3, P2 #4, P2 #5
+        harness = r"""
+const fs = require("fs");
+const vm = require("vm");
+const assert = require("assert");
+
+function runPlayerTest() {
+  const els = new Map();
+  const makeEl = (id) => {
+    const el = {
+      id,
+      hidden: false,
+      textContent: "",
+      width: 240,
+      height: 20,
+      children: [],
+      classList: { toggle() {}, remove() {}, add() {} },
+      getContext: () => ({ clearRect() {}, fillRect() {}, fillStyle: "" }),
+      appendChild(c) { this.children.push(c); els.set(c.id, c); return c; },
+    };
+    els.set(id, el);
+    return el;
+  };
+  ["vu-meter", "vu-mode", "vu-db", "yt-stage", "yt-player", "hear", "tune"].forEach(makeEl);
+
+  let audioState = "suspended";
+  let startedCount = 0;
+  let resumePromise = new Promise(() => {}); // Never resolves without gesture!
+  let resumeCalls = 0;
+  let abortedSignals = [];
+  let ytStopCalls = 0;
+  let ytDestroyCalls = 0;
+  let ytInstances = [];
+
+  class FakeAudioContext {
+    get state() { return audioState; }
+    get currentTime() { return 0; }
+    createGain() { return { gain: { value: 1, setValueAtTime() {} }, connect() {} }; }
+    createAnalyser() { return { fftSize: 256, smoothingTimeConstant: 0.65, connect() {}, getByteTimeDomainData() {} }; }
+    createBufferSource() {
+      return {
+        buffer: null,
+        connect() {},
+        start() { startedCount += 1; },
+        stop() {},
+        disconnect() {},
+      };
+    }
+    decodeAudioData(buf, ok) { ok({ duration: 10 }); }
+    resume() { resumeCalls += 1; return resumePromise; }
+  }
+
+  class FakeYTPlayer {
+    constructor(target, opts) {
+      this.target = target;
+      this.opts = opts;
+      ytInstances.push(this);
+      els.delete("yt-player"); // Simulate YT replacing #yt-player with iframe
+    }
+    loadVideoById(arg) { this.lastLoad = arg; }
+    setVolume() {}
+    mute() {}
+    unMute() {}
+    isMuted() { return false; }
+    playVideo() {}
+    stopVideo() { ytStopCalls += 1; }
+    destroy() { ytDestroyCalls += 1; }
+  }
+
+  const timers = new Map();
+  let nextTimerId = 1;
+  const ctx = {
+    window: null,
+    document: {
+      getElementById: (id) => els.get(id) || null,
+      createElement: (tag) => ({ id: "", tagName: tag, src: "", async: false }),
+      head: { appendChild() {} },
+    },
+    performance: { now: () => 1000 },
+    AbortController,
+    Uint8Array,
+    Math,
+    Number,
+    Promise,
+    Error,
+    fetch: async (url, init) => {
+      if (init && init.signal) {
+        init.signal.addEventListener("abort", () => abortedSignals.push(url));
+      }
+      return { ok: true, status: 200, arrayBuffer: async () => new ArrayBuffer(16) };
+    },
+    AudioContext: FakeAudioContext,
+    YT: { Player: FakeYTPlayer, PlayerState: { PLAYING: 1, ENDED: 0 } },
+    setTimeout: (fn, ms) => { const id = nextTimerId++; timers.set(id, { fn, ms }); return id; },
+    clearTimeout: (id) => { timers.delete(id); },
+    requestAnimationFrame: () => 0,
+    addEventListener() {},
+    location: { origin: "https://radio.example.org" },
+  };
+  ctx.window = ctx;
+  vm.runInNewContext(fs.readFileSync(process.argv[1], "utf8"), ctx);
+
+  return (async () => {
+    const P = ctx.window.RadioPlayer;
+    assert.strictEqual(P.toggleTune(), true);
+    const voiceOnAir = {
+      state: "live",
+      playing: { id: "seg-v1", kind: "voice", elapsed: 1.0, audio_url: "/voice/voice_a_12345678.mp3" },
+    };
+    P.sync(voiceOnAir, 0);
+    await new Promise((r) => setTimeout(r, 20));
+    // P1 #3: suspended AudioContext must NOT hang playVoice, must show #hear, must NOT call src.start
+    assert.strictEqual(startedCount, 0, "must not start BufferSource while suspended");
+    assert.strictEqual(els.get("hear").hidden, false, "hearBtn must be visible while suspended");
+
+    // User clicks #hear -> resume resolves -> unmuteNow re-syncs and starts voice!
+    audioState = "running";
+    resumePromise = Promise.resolve();
+    P.unmuteNow();
+    await new Promise((r) => setTimeout(r, 20));
+    assert.strictEqual(startedCount, 1, "unmuteNow must resync and start voice");
+    assert.strictEqual(els.get("hear").hidden, true);
+
+    // P2 #5: YT init timeout destroys p and restores #yt-player mount
+    const trackOnAir = {
+      state: "live",
+      playing: { id: "seg-t1", kind: "track", elapsed: 5.0, track: { video: "dQw4w9WgXcQ" } },
+    };
+    P.sync(trackOnAir, 0);
+    await new Promise((r) => setTimeout(r, 10));
+    assert.strictEqual(ytInstances.length, 1);
+    assert.strictEqual(ytInstances[0].opts.playerVars.origin, "https://radio.example.org");
+    // Fire the 10000ms init timeout
+    for (const [id, t] of [...timers.entries()]) {
+      if (t.ms === 10000) { timers.delete(id); t.fn(); }
+    }
+    await new Promise((r) => setTimeout(r, 10));
+    assert.strictEqual(ytDestroyCalls, 1, "timed-out YT player must be destroyed");
+    assert.ok(els.get("yt-player"), "#yt-player mount must be restored after init timeout");
+
+    // Retry succeeds on restored mount; verify post-init onError bounded 1 retry + fallback button
+    P.sync(trackOnAir, 0);
+    await new Promise((r) => setTimeout(r, 10));
+    assert.strictEqual(ytInstances.length, 2);
+    const p2 = ytInstances[1];
+    p2.opts.events.onReady();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.strictEqual(p2.lastLoad.videoId, "dQw4w9WgXcQ");
+
+    // First post-init error clears activeSegId for 1 retry and hides ytBlockTimer
+    p2.opts.events.onError();
+    assert.strictEqual(els.get("hear").hidden, true, "first retry should not yet show fallback");
+    P.sync(trackOnAir, 1.0); // Retry triggers!
+    await new Promise((r) => setTimeout(r, 10));
+    // Second post-init error for same segment exhausts retry and unhides fallback button
+    p2.opts.events.onError();
+    assert.strictEqual(els.get("hear").hidden, false, "exhausted retry must unhide #hear");
+
+    // Late onStateChange(PLAYING) after stopAll must stop YouTube instead of playing over Stop!
+    P.stop();
+    const stopsBefore = ytStopCalls;
+    p2.opts.events.onStateChange({ data: 1 });
+    assert.strictEqual(ytStopCalls, stopsBefore + 1, "late PLAYING after stop must call stopVideo");
+  })();
+}
+
+runPlayerTest().then(() => console.log("PLAYER_JS_OK")).catch((e) => { console.error(e); process.exit(1); });
+"""
+        proc = subprocess.run(
+            [node, "-e", harness, str(RADIO_DIR / "site" / "player.js")],
+            check=True, capture_output=True, text=True, timeout=15,
+        )
+        self.assertIn("PLAYER_JS_OK", proc.stdout)
+
+        # Executable app.js verification: out-of-order /on-air polls never rewind & network failure stops + resyncs
+        app_harness = r"""
+const fs = require("fs");
+const vm = require("vm");
+const assert = require("assert");
+
+async function runAppTest() {
+  const els = new Map();
+  const makeEl = (id) => {
+    const el = {
+      id,
+      hidden: false,
+      disabled: false,
+      value: "",
+      textContent: "",
+      href: "",
+      dataset: {},
+      style: {},
+      classList: { toggle() {}, remove() {}, add() {} },
+      setAttribute() {},
+      getAttribute() { return null; },
+      appendChild() {},
+      addEventListener() {},
+    };
+    els.set(id, el);
+    return el;
+  };
+  [
+    "channels", "shows", "playlist", "more", "progress-fill", "time-elapsed", "time-total",
+    "live-pill", "live-state", "channel-freq", "show-title", "show-meta",
+    "rc-enjoy", "rc-music", "rc-talk", "ext-link", "np-text", "np-kind", "np-speaker", "np-title",
+    "up-next-wrap", "up-next", "station-name", "station-motto", "tune", "hear", "volume", "volume-pct",
+    "mute", "req-query", "req-track-id", "req-video", "discover-results", "request-form",
+    "request-submit", "req-feedback", "req-listener", "req-note",
+  ].forEach(makeEl);
+
+  const syncCalls = [];
+  let stopCalls = 0;
+  let onAirIntervalFn = null;
+  let onAirCallCount = 0;
+  let resolvePoll1 = null;
+
+  const makeOnAir = (segId, title) => ({
+    channel: { id: "main", name: "Main", frequency: "FM 91.9" },
+    state: "live",
+    show: { title: "Show", start: 100 },
+    playing: { id: segId, kind: "voice", title, duration: 10, elapsed: 1 },
+    up_next: [],
+    reactions: {},
+  });
+
+  const ctx = {
+    window: null,
+    document: {
+      title: "",
+      getElementById: (id) => els.get(id) || makeEl(id),
+      querySelectorAll: () => [],
+      createElement: () => makeEl("_dyn_" + Math.random()),
+    },
+    location: { search: "", href: "http://127.0.0.1:19425/" },
+    history: { replaceState() {} },
+    URL,
+    URLSearchParams,
+    AbortController,
+    Date,
+    Math,
+    Number,
+    String,
+    Array,
+    Set,
+    JSON,
+    Promise,
+    Error,
+    encodeURIComponent,
+    setTimeout,
+    clearTimeout,
+    setInterval: (fn, ms) => { if (ms === 3000) onAirIntervalFn = fn; return 1; },
+    RadioPlayer: {
+      sync: (data, drift, opts) => syncCalls.push({ segId: data.playing && data.playing.id, opts }),
+      stop: () => { stopCalls += 1; },
+    },
+    fetch: (path, init) => {
+      if (path.startsWith("/station")) {
+        return Promise.resolve({
+          ok: true, status: 200,
+          json: async () => ({ station: { name: "Test FM", motto: "" }, selected_channel: "main", channels: [], schedule: [] }),
+        });
+      }
+      if (path.startsWith("/playlist")) {
+        return Promise.resolve({ ok: true, status: 200, json: async () => ({ items: [], next_before: null }) });
+      }
+      if (path.startsWith("/on-air")) {
+        onAirCallCount += 1;
+        if (onAirCallCount === 1) {
+          // Slow poll #1 (seg A) — resolves AFTER poll #2 (seg B)!
+          return new Promise((resolve) => {
+            resolvePoll1 = () => resolve({ ok: true, status: 200, json: async () => makeOnAir("seg-A", "Old A") });
+          });
+        }
+        if (onAirCallCount === 2) {
+          return Promise.resolve({ ok: true, status: 200, json: async () => makeOnAir("seg-B", "New B") });
+        }
+        if (onAirCallCount === 3 || onAirCallCount === 4) {
+          return Promise.reject(new Error("network down"));
+        }
+        return Promise.resolve({ ok: true, status: 200, json: async () => makeOnAir("seg-B", "Recovered B") });
+      }
+      return Promise.resolve({ ok: true, status: 200, json: async () => ({}) });
+    },
+  };
+  ctx.window = ctx;
+  vm.runInNewContext(fs.readFileSync(process.argv[1], "utf8"), ctx);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.ok(onAirIntervalFn, "3s on-air interval must be registered");
+  assert.ok(resolvePoll1, "initial poll #1 must be in flight");
+
+  // Trigger poll #2 (fast seg-B), then resolve stale poll #1 (seg-A) late!
+  await onAirIntervalFn();
+  resolvePoll1();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.strictEqual(els.get("np-title").textContent, "New B", "stale poll #1 must NOT overwrite seg-B");
+  assert.deepStrictEqual(syncCalls.map((c) => c.segId), ["seg-B"], "stale poll #1 must NOT rewind RadioPlayer");
+
+  // Two consecutive /on-air network failures must stop stale playback and show RECONNECTING
+  const stopsBefore = stopCalls;
+  await onAirIntervalFn();
+  await onAirIntervalFn();
+  assert.strictEqual(stopCalls, stopsBefore + 1, "consecutive /on-air failures must stop playback");
+  assert.strictEqual(els.get("live-state").textContent, "RECONNECTING");
+
+  // Recovery forces live resync
+  await onAirIntervalFn();
+  assert.strictEqual(syncCalls[syncCalls.length - 1].opts && syncCalls[syncCalls.length - 1].opts.force, true);
+}
+
+runAppTest().then(() => console.log("APP_JS_OK")).catch((e) => { console.error(e); process.exit(1); });
+"""
+        proc2 = subprocess.run(
+            [node, "-e", app_harness, str(RADIO_DIR / "site" / "app.js")],
+            check=True, capture_output=True, text=True, timeout=15,
+        )
+        self.assertIn("APP_JS_OK", proc2.stdout)
 
 
 @unittest.skipIf(TestClient is None, "aiohttp is not installed")
@@ -311,14 +684,15 @@ class MultiChannelWebReceiverTests(unittest.IsolatedAsyncioTestCase):
             channel="Official - Topic",
             added_by="host-b",
         )
-        self.origin = "http://127.0.0.1:19425"
+        self.port = unused_port()
+        self.origin = f"http://127.0.0.1:{self.port}"
         self.app = radio_web.build_app(
             self.store, self.config, self.search, self.air,
             allowed_origin=self.origin, local_only=True,
         )
-        self.server = TestServer(self.app)
+        self.server = TestServer(self.app, port=self.port)
+        await self.server.start_server(auto_decompress=False)
         self.client = TestClient(self.server)
-        await self.client.start_server()
 
     async def asyncTearDown(self):
         await self.client.close()
@@ -329,6 +703,7 @@ class MultiChannelWebReceiverTests(unittest.IsolatedAsyncioTestCase):
     def _assert_security_headers(self, resp):
         self.assertEqual(resp.headers.get("X-Content-Type-Options"), "nosniff")
         self.assertEqual(resp.headers.get("X-Frame-Options"), "DENY")
+        self.assertEqual(resp.headers.get("Referrer-Policy"), "strict-origin-when-cross-origin")
         self.assertIn("default-src 'self'", resp.headers.get("Content-Security-Policy", ""))
 
     async def test_multichannel_station_on_air_and_voice_range(self):
@@ -394,6 +769,47 @@ class MultiChannelWebReceiverTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(r_nan.status, 400)
         self._assert_security_headers(r_nan)
 
+        # Voice endpoint MUST return 404 when broadcast is paused (mode != LIVE),
+        # and /station must hide playing_kind / playing_title while mode != live!
+        cin_voice = c_data["playing"]["audio_url"]
+        self.assertEqual((await self.client.get(cin_voice)).status, 200)
+        self.store.set_mode(PlaybackMode.OFF)
+        self.assertEqual((await self.client.get(cin_voice)).status, 404)
+        st_off = await (await self.client.get("/station?ch=cinema")).json()
+        for ch_row in st_off["channels"]:
+            self.assertEqual(ch_row["state"], "off")
+            self.assertIsNone(ch_row["playing_kind"])
+            self.assertIsNone(ch_row["playing_title"])
+        self.store.set_mode(PlaybackMode.LIVE)
+
+        # Queued (not yet PLAYING) voice file must NOT be downloadable via /voice/<name>
+        queued_mp3 = "voice_queued_only1234.mp3"
+        (self.store.audio_dir / queued_mp3).write_bytes(b"ID3QUEUED")
+        os.chmod(self.store.audio_dir / queued_mp3, 0o600)
+        self.store.enqueue_segment(
+            channel="cinema", kind=SegmentKind.VOICE, duration=5.0, audio_file=queued_mp3, now=self.now,
+        )
+        self.assertEqual((await self.client.get(f"/voice/{queued_mp3}")).status, 404)
+
+        # Disabled channel returns 400 on /station and /on-air so app.js recovers cleanly
+        disabled_cin = SAMPLE_STATION_TOML.replace(
+            'id = "cinema"\nname = "Cinema Wave"',
+            'id = "cinema"\nname = "Cinema Wave"\nenabled = false',
+        )
+        cfg = self.data_dir / "station.toml"
+        cfg.write_text(disabled_cin, encoding="utf-8")
+        os.chmod(cfg, 0o600)
+        st_stat = cfg.stat()
+        os.utime(cfg, ns=(st_stat.st_atime_ns, st_stat.st_mtime_ns + 2_000_000_000))
+        self.assertEqual((await self.client.get("/station?ch=cinema")).status, 400)
+        self.assertEqual((await self.client.get("/on-air?ch=cinema")).status, 400)
+        self.assertEqual((await self.client.get(cin_voice)).status, 404)
+
+        # Spoofed Host header rejected (DNS rebinding guard)
+        r_bad_host = await self.client.get("/station", headers={"Host": "evil.example.com"})
+        self.assertEqual(r_bad_host.status, 403)
+        self._assert_security_headers(r_bad_host)
+
     async def test_request_and_react_security_and_catalog_integrity(self):
         # Missing origin rejected (403)
         r_no_orig = await self.client.post("/request", json={"query": "hello"})
@@ -401,6 +817,30 @@ class MultiChannelWebReceiverTests(unittest.IsolatedAsyncioTestCase):
         self._assert_security_headers(r_no_orig)
 
         headers = {"Origin": self.origin, "Content-Type": "application/json"}
+
+        # Content-Encoding rejected with HTTP 415 before reading body
+        r_ce = await self.client.post(
+            "/request",
+            headers={**headers, "Content-Encoding": "gzip"},
+            data=b"not-actually-gzip",
+        )
+        self.assertEqual(r_ce.status, 415)
+        self._assert_security_headers(r_ce)
+
+        # Multi-line textarea note normalized cleanly (201), while NUL control char stays rejected (400)
+        r_multiline = await self.client.post("/request", headers=headers, json={
+            "channel": "cinema",
+            "listener": "Kim",
+            "query": "Joe Hisaishi - One Summer's Day",
+            "note": "Line one\nLine two\r\n\tLine three",
+        })
+        self.assertEqual(r_multiline.status, 201)
+        r_nul = await self.client.post("/request", headers=headers, json={
+            "channel": "cinema",
+            "query": "Song",
+            "note": "bad\x00note",
+        })
+        self.assertEqual(r_nul.status, 400)
 
         # Verified catalog track_id overrides untrusted client query text
         r_cat = await self.client.post("/request", headers=headers, json={
@@ -421,6 +861,26 @@ class MultiChannelWebReceiverTests(unittest.IsolatedAsyncioTestCase):
         })
         self.assertEqual(r_vid.status, 201)
         self.assertIn("abcdefghijk", (await r_vid.json())["query"])
+
+        # Long verified catalog artist - title (>160 chars) truncates cleanly with exact 201 (BEFORE rate-limit loop!)
+        long_track = self.store.upsert_track(
+            track_id="longVid1234", source=TrackSource.YOUTUBE,
+            artist="A" * 100, title="B" * 120, seconds=180,
+        )
+        r_long = await self.client.post(
+            "/request",
+            headers=headers,
+            json={"channel": "cinema", "track_id": long_track["id"]},
+        )
+        self.assertEqual(r_long.status, 201)
+        long_body = await r_long.json()
+        self.assertLessEqual(len(long_body["query"]), 160)
+
+        # Oversized body returns exact JSON 413 with security headers (BEFORE rate-limit loop!)
+        r_big = await self.client.post("/request", headers=headers, data=("x" * 5000))
+        self.assertEqual(r_big.status, 413)
+        self._assert_security_headers(r_big)
+        self.assertIsInstance(await r_big.json(), dict)
 
         # Non-string track_id rejected (400)
         r_bad_tid = await self.client.post("/request", headers=headers, json={"track_id": 12345})
@@ -446,26 +906,6 @@ class MultiChannelWebReceiverTests(unittest.IsolatedAsyncioTestCase):
             "channel": "cinema", "kind": "music", "start": "not-an-int",
         })
         self.assertEqual(r_bad_start.status, 400)
-
-        # Long verified catalog artist - title (>160 chars) truncates cleanly instead of 400
-        long_track = self.store.upsert_track(
-            track_id="longVid1234", source=TrackSource.YOUTUBE,
-            artist="A" * 100, title="B" * 120, seconds=180,
-        )
-        r_long = await self.client.post(
-            "/request",
-            headers={**headers, "Origin": self.origin},
-            json={"channel": "cinema", "track_id": long_track["id"]},
-        )
-        # Note: prior loop exhausted req_limiter for 127.0.0.1; verify 429 or 201 both return JSON!
-        self.assertIn(r_long.status, (201, 429))
-        self.assertIsInstance(await r_long.json(), dict)
-
-        # Oversized body returns JSON 413 with security headers
-        r_big = await self.client.post("/request", headers=headers, data=("x" * 5000))
-        self.assertIn(r_big.status, (413, 429))
-        self._assert_security_headers(r_big)
-        self.assertIsInstance(await r_big.json(), dict)
 
         # /discover is rate-limited (20/min -> 21st returns 429)
         disc_statuses = []

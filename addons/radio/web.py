@@ -25,6 +25,7 @@ from aiohttp import web
 from air import AirEngine
 from models import (
     LiveConfig,
+    PlaybackMode,
     ReactionKind,
     plain,
     public_track,
@@ -38,7 +39,7 @@ LOG = logging.getLogger("radio.web")
 
 SITE_DIR = Path(__file__).resolve().parent / "site"
 VOICE_FILE_RE = re.compile(r"[A-Za-z0-9_-]{8,80}\.mp3")
-RANGE_RE = re.compile(r"bytes=(\d*)-(\d*)")
+RANGE_RE = re.compile(r"bytes=(\d{0,18})-(\d{0,18})")
 MAX_VOICE_BYTES = 16 * 1024 * 1024
 MAX_JSON_BODY = 4096
 VOICE_CACHE_MAX = 16
@@ -70,7 +71,7 @@ SECURITY_HEADERS = {
     "Content-Security-Policy": CSP,
     "X-Content-Type-Options": "nosniff",
     "X-Frame-Options": "DENY",
-    "Referrer-Policy": "no-referrer",
+    "Referrer-Policy": "strict-origin-when-cross-origin",
     "Cross-Origin-Resource-Policy": "same-origin",
     "Cache-Control": "no-store",
 }
@@ -178,6 +179,14 @@ def _read_voice_safe(audio_dir: Path, name: str) -> tuple[tuple[int, int], bytes
     return (info.st_ino, info.st_mtime_ns), data
 
 
+def _read_static_safe(fname: str) -> bytes | None:
+    site_root = SITE_DIR.resolve()
+    target = (SITE_DIR / fname).resolve()
+    if not target.is_relative_to(site_root) or not target.is_file():
+        return None
+    return target.read_bytes()
+
+
 def _normalize_origin(value: str) -> str:
     return value.strip().lower().rstrip("/")
 
@@ -192,6 +201,18 @@ def build_app(
     local_only: bool = False,
 ) -> web.Application:
     origin_norm = _normalize_origin(allowed_origin)
+    parsed_allowed = urlsplit(origin_norm)
+    allowed_hosts: set[str] = set()
+    if parsed_allowed.netloc:
+        allowed_hosts.add(parsed_allowed.netloc.lower())
+        if parsed_allowed.port is None and parsed_allowed.hostname:
+            default_port = 443 if parsed_allowed.scheme == "https" else 80
+            host_fmt = f"[{parsed_allowed.hostname}]" if ":" in parsed_allowed.hostname else parsed_allowed.hostname
+            allowed_hosts.add(f"{host_fmt.lower()}:{default_port}")
+        if local_only:
+            port_part = f":{parsed_allowed.port}" if parsed_allowed.port else ""
+            for alias in ("127.0.0.1", "localhost", "[::1]"):
+                allowed_hosts.add(f"{alias}{port_part}")
     req_limiter = RateLimiter(limit=10, window_seconds=60.0)
     react_limiter = RateLimiter(limit=30, window_seconds=60.0)
     discover_limiter = RateLimiter(limit=20, window_seconds=60.0)
@@ -228,14 +249,31 @@ def build_app(
             raise web.HTTPForbidden(text=json.dumps({"error": "Origin not permitted"}), content_type="application/json")
 
     async def read_json_body(request: web.Request) -> dict:
-        raw = await request.content.read(MAX_JSON_BODY + 1)
+        if request.headers.get("Content-Encoding") is not None:
+            exc = web.HTTPUnsupportedMediaType(
+                text=json.dumps({"error": "Content-Encoding is not supported"}),
+                content_type="application/json",
+            )
+            exc.force_close()
+            raise exc
+        try:
+            raw = await asyncio.wait_for(request.content.read(MAX_JSON_BODY + 1), timeout=5.0)
+        except TimeoutError:
+            exc = web.HTTPRequestTimeout(
+                text=json.dumps({"error": "Request body read timed out"}),
+                content_type="application/json",
+            )
+            exc.force_close()
+            raise exc
         if len(raw) > MAX_JSON_BODY:
-            raise web.HTTPRequestEntityTooLarge(
+            exc = web.HTTPRequestEntityTooLarge(
                 max_size=MAX_JSON_BODY,
                 actual_size=len(raw),
                 text=json.dumps({"error": "Request body too large"}),
                 content_type="application/json",
             )
+            exc.force_close()
+            raise exc
         try:
             parsed = json.loads(raw.decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
@@ -247,6 +285,21 @@ def build_app(
     @web.middleware
     async def security_middleware(request: web.Request, handler):
         try:
+            hosts = request.headers.getall("Host", [])
+            if allowed_hosts and (len(hosts) != 1 or hosts[0].strip().lower() not in allowed_hosts):
+                exc = web.HTTPForbidden(
+                    text=json.dumps({"error": "Host not permitted"}),
+                    content_type="application/json",
+                )
+                exc.force_close()
+                raise exc
+            if request.headers.get("Content-Encoding") is not None:
+                exc = web.HTTPUnsupportedMediaType(
+                    text=json.dumps({"error": "Content-Encoding is not supported"}),
+                    content_type="application/json",
+                )
+                exc.force_close()
+                raise exc
             resp = await handler(request)
             return _apply_security_headers(resp)
         except web.HTTPException as exc:
@@ -260,17 +313,17 @@ def build_app(
             resp = web.json_response({"error": "Internal server error"}, status=500)
             return _apply_security_headers(resp)
 
-    app = web.Application(middlewares=[security_middleware])
+    app = web.Application(middlewares=[security_middleware], client_max_size=MAX_JSON_BODY * 2)
 
     async def handle_static(request: web.Request) -> web.StreamResponse:
         entry = STATIC_FILES.get(request.path)
         if entry is None:
             raise web.HTTPNotFound()
         fname, ctype = entry
-        target = (SITE_DIR / fname).resolve()
-        if not target.is_relative_to(SITE_DIR.resolve()) or not target.is_file():
+        body = await asyncio.to_thread(_read_static_safe, fname)
+        if body is None:
             raise web.HTTPNotFound()
-        resp = web.Response(body=target.read_bytes(), content_type=ctype.split(";")[0], charset="utf-8" if "charset" in ctype else None)
+        resp = web.Response(body=body, content_type=ctype.split(";")[0], charset="utf-8" if "charset" in ctype else None)
         resp.headers["Cache-Control"] = "no-cache"
         return resp
 
@@ -278,14 +331,16 @@ def build_app(
         now = float(air.clock())
         st = config.station
         tz = st.tz()
-        cid = resolve_channel_id(request.query.get("ch"))
+        cid = resolve_channel_id(request.query.get("ch"), require_enabled=True)
         selected = st.channel(cid)
+        mode_val = store.mode().value
+        is_live = mode_val == PlaybackMode.LIVE.value
         channels_out = []
         for ch in st.channels:
             if not ch.enabled:
                 continue
             show, s_ts, e_ts = ch.current_show(now, tz)
-            cur = store.current_segment(ch.id)
+            cur = store.current_segment(ch.id) if is_live else None
             channels_out.append({
                 "id": ch.id,
                 "name": ch.name,
@@ -297,11 +352,11 @@ def build_app(
                     (show.credit or st.participant_credit(show.host))
                     if show else st.participant_credit(ch.active_host(now, tz))
                 ),
-                "state": "live" if (store.mode().value == "live" and cur is not None) else (
-                    "waiting" if store.mode().value == "live" else "off"
+                "state": "live" if (is_live and cur is not None) else (
+                    "waiting" if is_live else "off"
                 ),
-                "playing_kind": cur["kind"] if cur else None,
-                "playing_title": cur["title"] if cur else None,
+                "playing_kind": cur["kind"] if (is_live and cur) else None,
+                "playing_title": cur["title"] if (is_live and cur) else None,
             })
         return web.json_response({
             "station": {
@@ -309,7 +364,7 @@ def build_app(
                 "motto": st.motto,
                 "timezone": st.timezone,
                 "outlet": st.outlet,
-                "mode": store.mode().value,
+                "mode": mode_val,
             },
             "selected_channel": selected.id,
             "channels": channels_out,
@@ -317,7 +372,7 @@ def build_app(
         })
 
     async def handle_on_air(request: web.Request) -> web.Response:
-        cid = resolve_channel_id(request.query.get("ch"))
+        cid = resolve_channel_id(request.query.get("ch"), require_enabled=True)
         return web.json_response(air.public_on_air(cid))
 
     async def handle_playlist(request: web.Request) -> web.Response:
@@ -388,7 +443,8 @@ def build_app(
         raw_note = body.get("note", "")
         if not isinstance(raw_note, str):
             raise ValueError("note must be a string")
-        note = plain(raw_note, 240) if raw_note.strip() else ""
+        norm_note = re.sub(r"[\r\n\t ]+", " ", raw_note).strip()
+        note = plain(norm_note, 240) if norm_note else ""
 
         raw_track_id = body.get("track_id")
         if raw_track_id is not None and not isinstance(raw_track_id, str):
@@ -465,7 +521,20 @@ def build_app(
         name = request.match_info.get("name", "")
         if not VOICE_FILE_RE.fullmatch(name):
             raise web.HTTPNotFound()
-        live_stat = _stat_voice_safe(store.audio_dir, name)
+        if store.mode() != PlaybackMode.LIVE:
+            voice_cache.pop(name, None)
+            raise web.HTTPNotFound()
+        st = config.station
+        enabled_ids = {ch.id for ch in st.channels if ch.enabled}
+        active_files = {
+            seg["audio_file"]
+            for seg in store.playing_segments()
+            if seg.get("audio_file") and seg["channel"] in enabled_ids
+        }
+        if name not in active_files:
+            voice_cache.pop(name, None)
+            raise web.HTTPNotFound()
+        live_stat = await asyncio.to_thread(_stat_voice_safe, store.audio_dir, name)
         if live_stat is None:
             voice_cache.pop(name, None)
             raise web.HTTPNotFound()
@@ -474,7 +543,7 @@ def build_app(
             data = cached[1]
             voice_cache.move_to_end(name)
         else:
-            loaded = _read_voice_safe(store.audio_dir, name)
+            loaded = await asyncio.to_thread(_read_voice_safe, store.audio_dir, name)
             if loaded is None:
                 voice_cache.pop(name, None)
                 raise web.HTTPNotFound()
@@ -536,9 +605,9 @@ async def start_web_servers(
         primary_app = build_app(
             store, config, search, air,
             allowed_origin=origin,
-            local_only=parsed_origin.hostname in ("127.0.0.1", "localhost"),
+            local_only=parsed_origin.hostname in ("127.0.0.1", "localhost", "::1"),
         )
-        primary_runner = web.AppRunner(primary_app, access_log=None)
+        primary_runner = web.AppRunner(primary_app, access_log=None, auto_decompress=False)
         await primary_runner.setup()
         runners.append(primary_runner)
         await web.TCPSite(primary_runner, "127.0.0.1", port).start()
@@ -551,7 +620,7 @@ async def start_web_servers(
                 allowed_origin=local_origin,
                 local_only=True,
             )
-            local_runner = web.AppRunner(local_app, access_log=None)
+            local_runner = web.AppRunner(local_app, access_log=None, auto_decompress=False)
             await local_runner.setup()
             runners.append(local_runner)
             await web.TCPSite(local_runner, "127.0.0.1", local_port).start()

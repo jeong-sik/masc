@@ -15,6 +15,7 @@ import os
 from pathlib import Path
 import re
 import stat
+import subprocess
 import sys
 
 SLUG_RE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
@@ -99,11 +100,35 @@ def find_applied_instance(snapshot: dict, installation: str) -> dict:
     return inst
 
 
+def verify_workspace_server(base: Path, port: int) -> None:
+    """Confirm that `port` is owned by `base` before reading or transmitting session cookies."""
+    cmd = ["masc", "setup-server", "--base-path", str(base), "--port", str(port)]
+    try:
+        raw = subprocess.check_output(cmd, stderr=subprocess.DEVNULL, timeout=OPERATOR_TIMEOUT)
+    except FileNotFoundError:
+        raise RadioCtlError("Install masc or add it to PATH before connecting") from None
+    except PermissionError:
+        raise RadioCtlError("Check permission to run masc") from None
+    except subprocess.TimeoutExpired:
+        raise RadioCtlError("Workspace check timed out; verify MASC server and port") from None
+    except (subprocess.SubprocessError, OSError):
+        raise RadioCtlError(f"Failed verifying MASC workspace identity on port {port}") from None
+    try:
+        owner = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        raise RadioCtlError("Unexpected response from masc setup-server") from None
+    if not isinstance(owner, dict) or owner.get("server_answers") is not True:
+        raise RadioCtlError(f"MASC server did not answer on port {port}")
+    if owner.get("status") != "same_workspace":
+        raise RadioCtlError("Target MASC server is serving a different workspace")
+
+
 class RadioOperatorClient:
     def __init__(self, base: Path, port: int, installation: str = "radio"):
         self.base = base.resolve(strict=True)
         self.port = _port(port)
         self.installation = _slug(installation, "installation")
+        verify_workspace_server(self.base, self.port)
         try:
             cookie = read_session_cookie(self.base)
         except OSError:
@@ -223,7 +248,7 @@ def main():
                     payload[k] = v
             if args.panelist:
                 for p in args.panelist:
-                    if not HANDLE_RE.fullmatch(p):
+                    if not HANDLE_RE.fullmatch(p) or ".." in p:
                         raise RadioCtlError(f"Invalid panelist handle: {p}")
                 payload["panelists"] = args.panelist
             out = client.invoke("radio_configure", payload)

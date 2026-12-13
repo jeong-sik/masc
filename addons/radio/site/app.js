@@ -5,12 +5,19 @@
   const VIDEO_RE = /^[A-Za-z0-9_-]{11}$/;
   const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
   const PLAYLIST_PAGE_SIZE = 20;
+  const ON_AIR_FAIL_STOP_THRESHOLD = 2;
 
   const params = new URLSearchParams(window.location.search);
   let activeChannel = (params.get("ch") && SLUG_RE.test(params.get("ch"))) ? params.get("ch") : "";
   let channelSeq = 0;
+  let onAirSeq = 0;
+  let stationSeq = 0;
+  let playlistSeq = 0;
   let discoverSeq = 0;
   let activeAbort = null;
+  let onAirAbort = null;
+  let stationAbort = null;
+  let onAirFailures = 0;
   let currentSlotStart = null;
   let lastOnAir = null;
   let lastOnAirReceivedAt = 0;
@@ -73,9 +80,17 @@
   function switchChannel(chId) {
     if (chId === activeChannel) return;
     channelSeq += 1;
-    if (activeAbort) {
-      try { activeAbort.abort(); } catch (_) {}
+    onAirSeq += 1;
+    stationSeq += 1;
+    playlistSeq += 1;
+    onAirFailures = 0;
+    for (const ctrl of [activeAbort, onAirAbort, stationAbort]) {
+      if (ctrl) {
+        try { ctrl.abort(); } catch (_) {}
+      }
     }
+    onAirAbort = null;
+    stationAbort = null;
     activeAbort = new AbortController();
     syncUrlChannel(chId);
     lastOnAir = null;
@@ -223,7 +238,7 @@
     $("time-total").textContent = formatTime(dur);
   }
 
-  function renderOnAir(data) {
+  function renderOnAir(data, forceResync) {
     lastOnAir = data;
     lastOnAirReceivedAt = Date.now();
 
@@ -307,16 +322,24 @@
     }
 
     updateProgress();
-    if (window.RadioPlayer) window.RadioPlayer.sync(data, 0);
+    if (window.RadioPlayer) {
+      window.RadioPlayer.sync(data, 0, forceResync ? { force: true } : undefined);
+    }
   }
 
   async function refreshStation() {
     const mySeq = channelSeq;
-    const sig = activeAbort ? activeAbort.signal : undefined;
+    stationSeq += 1;
+    const myStationSeq = stationSeq;
+    if (stationAbort) {
+      try { stationAbort.abort(); } catch (_) {}
+    }
+    const ctrl = new AbortController();
+    stationAbort = ctrl;
     try {
       const qs = channelQuery();
-      const data = await fetchJson(`/station${qs ? "?" + qs : ""}`, sig);
-      if (mySeq !== channelSeq) return;
+      const data = await fetchJson(`/station${qs ? "?" + qs : ""}`, ctrl.signal);
+      if (mySeq !== channelSeq || myStationSeq !== stationSeq) return;
       if (data.station && data.station.name) {
         $("station-name").textContent = data.station.name;
         document.title = data.station.name;
@@ -328,32 +351,59 @@
       renderChannels(data.channels, data.selected_channel);
       renderSchedule(data.schedule);
     } catch (err) {
-      if (mySeq !== channelSeq) return;
+      if (mySeq !== channelSeq || myStationSeq !== stationSeq) return;
+      if (err && err.name === "AbortError") return;
       if (activeChannel && (err.status === 400 || err.status === 404)) {
         // Recover cleanly when a pop-up channel closes or URL has an unknown ?ch=
         switchChannel("");
       }
+    } finally {
+      if (stationAbort === ctrl) stationAbort = null;
     }
   }
 
   async function refreshOnAir() {
     const mySeq = channelSeq;
-    const sig = activeAbort ? activeAbort.signal : undefined;
+    onAirSeq += 1;
+    const myOnAirSeq = onAirSeq;
+    if (onAirAbort) {
+      try { onAirAbort.abort(); } catch (_) {}
+    }
+    const ctrl = new AbortController();
+    onAirAbort = ctrl;
     try {
       const qs = channelQuery();
-      const data = await fetchJson(`/on-air${qs ? "?" + qs : ""}`, sig);
-      if (mySeq !== channelSeq) return;
-      renderOnAir(data);
+      const data = await fetchJson(`/on-air${qs ? "?" + qs : ""}`, ctrl.signal);
+      if (mySeq !== channelSeq || myOnAirSeq !== onAirSeq) return;
+      const recovering = onAirFailures > 0;
+      onAirFailures = 0;
+      renderOnAir(data, recovering);
     } catch (err) {
-      if (mySeq !== channelSeq) return;
+      if (mySeq !== channelSeq || myOnAirSeq !== onAirSeq) return;
+      if (err && err.name === "AbortError") return;
       if (activeChannel && (err.status === 400 || err.status === 404)) {
+        onAirFailures = 0;
         switchChannel("");
+        return;
       }
+      onAirFailures += 1;
+      if (onAirFailures >= ON_AIR_FAIL_STOP_THRESHOLD) {
+        if (window.RadioPlayer) window.RadioPlayer.stop();
+        const pill = $("live-pill");
+        const stateEl = $("live-state");
+        if (pill) {
+          pill.classList.remove("is-live", "is-waiting");
+        }
+        if (stateEl) stateEl.textContent = "RECONNECTING";
+      }
+    } finally {
+      if (onAirAbort === ctrl) onAirAbort = null;
     }
   }
 
   async function refreshPlaylist(before) {
     const mySeq = channelSeq;
+    const myPlaylistSeq = before ? playlistSeq : (playlistSeq += 1);
     const sig = activeAbort ? activeAbort.signal : undefined;
     try {
       const q = new URLSearchParams();
@@ -361,7 +411,7 @@
       q.set("limit", String(PLAYLIST_PAGE_SIZE));
       if (before) q.set("before", String(before));
       const data = await fetchJson(`/playlist?${q.toString()}`, sig);
-      if (mySeq !== channelSeq) return;
+      if (mySeq !== channelSeq || (!before && myPlaylistSeq !== playlistSeq)) return;
       const hasMore = Array.isArray(data.items) && data.items.length >= PLAYLIST_PAGE_SIZE && Boolean(data.next_before);
       if (before) {
         playlistNextBefore = hasMore ? data.next_before : null;

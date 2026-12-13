@@ -5,6 +5,7 @@
   const VIDEO_RE = /^[A-Za-z0-9_-]{11}$/;
   const VOICE_PATH_RE = /^\/voice\/[A-Za-z0-9_-]{8,80}\.mp3$/;
   const LED_COUNT = 24;
+  const VOICE_FETCH_TIMEOUT_MS = 12000;
 
   let tuned = false;
   let muted = false;
@@ -18,12 +19,19 @@
   let analyser = null;
   let voiceSource = null;
   let voiceData = null;
+  let voiceAbort = null;
+
+  let lastSyncOnAir = null;
+  let lastSyncAt = 0;
+  let lastSyncExtraDrift = 0;
 
   let ytApiPromise = null;
   let ytInitPromise = null;
   let ytPlayer = null;
   let ytPlaying = false;
   let ytBlockTimer = null;
+  let ytRetrySegId = null;
+  let ytRetryCount = 0;
 
   let meterRaf = null;
   let peakLevel = 0;
@@ -70,6 +78,10 @@
   }
 
   function stopVoice() {
+    if (voiceAbort) {
+      try { voiceAbort.abort(); } catch (_) {}
+      voiceAbort = null;
+    }
     if (voiceSource) {
       try {
         voiceSource.onended = null;
@@ -98,6 +110,9 @@
     seq += 1;
     activeSegId = null;
     activeKind = null;
+    lastSyncOnAir = null;
+    ytRetrySegId = null;
+    ytRetryCount = 0;
     stopVoice();
     stopYouTube();
     if (hearBtn) hearBtn.hidden = true;
@@ -146,26 +161,49 @@
     return ytApiPromise;
   }
 
+  function resetYouTubeMount(p) {
+    if (p && typeof p.destroy === "function") {
+      try { p.destroy(); } catch (_) {}
+    }
+    if (ytPlayer === p) {
+      ytPlayer = null;
+    }
+    if (ytStage && !document.getElementById("yt-player")) {
+      const mount = document.createElement("div");
+      mount.id = "yt-player";
+      ytStage.textContent = "";
+      ytStage.appendChild(mount);
+    }
+  }
+
   function ensureYouTubePlayer() {
     if (ytPlayer) return Promise.resolve(ytPlayer);
     if (ytInitPromise) return ytInitPromise;
     ytInitPromise = loadYouTubeAPI().then((YT) => new Promise((resolve, reject) => {
-      const target = document.getElementById("yt-player");
+      let target = document.getElementById("yt-player");
+      if (!target && ytStage) {
+        target = document.createElement("div");
+        target.id = "yt-player";
+        ytStage.textContent = "";
+        ytStage.appendChild(target);
+      }
       if (!target) {
         ytInitPromise = null;
         reject(new Error("Missing yt-player mount"));
         return;
       }
       let settled = false;
+      let p = null;
       const initTimer = window.setTimeout(() => {
         if (!settled) {
           settled = true;
           ytInitPromise = null;
+          resetYouTubeMount(p);
           reject(new Error("YouTube player ready timed out"));
         }
       }, 10000);
 
-      const p = new YT.Player(target, {
+      p = new YT.Player(target, {
         width: "100%",
         height: "100%",
         playerVars: {
@@ -174,10 +212,14 @@
           rel: 0,
           modestbranding: 1,
           playsinline: 1,
+          origin: window.location.origin,
         },
         events: {
           onReady: () => {
-            if (settled) return;
+            if (settled) {
+              resetYouTubeMount(p);
+              return;
+            }
             settled = true;
             window.clearTimeout(initTimer);
             ytPlayer = p;
@@ -185,7 +227,15 @@
             resolve(p);
           },
           onStateChange: (ev) => {
-            ytPlaying = ev.data === YT.PlayerState.PLAYING;
+            const isPlaying = ev.data === YT.PlayerState.PLAYING;
+            if (isPlaying && (!tuned || activeKind !== "track")) {
+              ytPlaying = false;
+              try {
+                if (typeof p.stopVideo === "function") p.stopVideo();
+              } catch (_) {}
+              return;
+            }
+            ytPlaying = isPlaying;
             if (ytPlaying) {
               if (ytBlockTimer) {
                 window.clearTimeout(ytBlockTimer);
@@ -200,11 +250,31 @@
           },
           onError: () => {
             ytPlaying = false;
+            if (ytBlockTimer) {
+              window.clearTimeout(ytBlockTimer);
+              ytBlockTimer = null;
+            }
             if (!settled) {
               settled = true;
               window.clearTimeout(initTimer);
               ytInitPromise = null;
+              resetYouTubeMount(p);
               reject(new Error("YouTube player init error"));
+              return;
+            }
+            if (tuned && activeKind === "track" && activeSegId) {
+              const failedSegId = activeSegId;
+              if (ytRetrySegId !== failedSegId) {
+                ytRetrySegId = failedSegId;
+                ytRetryCount = 0;
+              }
+              if (ytRetryCount < 1) {
+                ytRetryCount += 1;
+                activeSegId = null;
+                activeKind = null;
+              } else if (hearBtn) {
+                hearBtn.hidden = false;
+              }
             }
           },
         },
@@ -241,21 +311,40 @@
     stopVoice();
     const ctx = ensureAudioContext();
     if (!ctx) return;
+    const controller = new AbortController();
+    voiceAbort = controller;
+    const timeoutId = window.setTimeout(() => {
+      try { controller.abort(); } catch (_) {}
+    }, VOICE_FETCH_TIMEOUT_MS);
     const t0 = performance.now();
-    const resp = await fetch(url, { credentials: "same-origin" });
-    if (!resp.ok || mySeq !== seq || !tuned) {
-      throw new Error(`Voice fetch HTTP ${resp.status}`);
+    let buf;
+    try {
+      const resp = await fetch(url, { credentials: "same-origin", signal: controller.signal });
+      if (mySeq !== seq || !tuned) return;
+      if (!resp.ok) {
+        throw new Error(`Voice fetch HTTP ${resp.status}`);
+      }
+      buf = await resp.arrayBuffer();
+    } finally {
+      window.clearTimeout(timeoutId);
+      if (voiceAbort === controller) {
+        voiceAbort = null;
+      }
     }
-    const buf = await resp.arrayBuffer();
     if (mySeq !== seq || !tuned) return;
     const decoded = await decodeAudioCompat(ctx, buf);
     if (mySeq !== seq || !tuned) return;
 
     if (ctx.state !== "running") {
-      try { await ctx.resume(); } catch (_) {}
+      ctx.resume().catch(() => {});
     }
-    if (ctx.state !== "running" && hearBtn) {
-      hearBtn.hidden = false;
+    if (ctx.state !== "running") {
+      if (hearBtn) hearBtn.hidden = false;
+      if (mySeq === seq) {
+        activeSegId = null;
+        activeKind = null;
+      }
+      return;
     }
 
     const fetchDrift = (performance.now() - t0) / 1000;
@@ -277,16 +366,18 @@
     if (!VIDEO_RE.test(videoId)) return;
     stopVoice();
     if (ytStage) ytStage.hidden = false;
+    const t0 = performance.now();
     const p = await ensureYouTubePlayer();
-    if (mySeq !== seq || !tuned) return;
+    if (mySeq !== seq || !tuned || activeKind !== "track") return;
     applyVolume();
-    p.loadVideoById({ videoId, startSeconds: Math.max(0, Math.floor(offsetSec || 0)) });
+    const initDrift = (performance.now() - t0) / 1000;
+    p.loadVideoById({ videoId, startSeconds: Math.max(0, Math.floor((offsetSec || 0) + initDrift)) });
     if (!muted && typeof p.unMute === "function") {
       p.unMute();
     }
     if (ytBlockTimer) window.clearTimeout(ytBlockTimer);
     ytBlockTimer = window.setTimeout(() => {
-      if (mySeq === seq && tuned && !ytPlaying && hearBtn) {
+      if (mySeq === seq && tuned && activeKind === "track" && !ytPlaying && hearBtn) {
         hearBtn.hidden = false;
       }
     }, 1800);
@@ -311,7 +402,7 @@
       modeText = "VU LIVE";
     } else if (tuned && activeKind === "track" && ytPlaying) {
       modeText = "SIG YT";
-      level = muted ? 0 : Math.max(0.08, volume * 0.72);
+      level = (muted || volume <= 0) ? 0 : Math.max(0.08, volume * 0.72);
     } else {
       modeText = tuned ? "VU IDLE" : "VU OFF";
       level = 0;
@@ -409,27 +500,52 @@
     },
     unmuteNow() {
       muted = false;
-      ensureAudioContext();
+      const ctx = ensureAudioContext();
       applyVolume();
-      if (ytPlayer && activeKind === "track" && typeof ytPlayer.playVideo === "function") {
-        try { ytPlayer.playVideo(); } catch (_) {}
-      }
       if (hearBtn) hearBtn.hidden = true;
+      const resync = () => {
+        if (!tuned || !lastSyncOnAir || lastSyncOnAir.state !== "live" || !lastSyncOnAir.playing) return;
+        const drift = ((performance.now() - lastSyncAt) / 1000) + lastSyncExtraDrift;
+        if (activeKind === "track" && ytPlayer && ytPlaying) {
+          return;
+        }
+        ytRetrySegId = null;
+        ytRetryCount = 0;
+        if (activeKind === "track" && activeSegId && ytPlayer && typeof ytPlayer.playVideo === "function") {
+          try {
+            if (typeof ytPlayer.unMute === "function") ytPlayer.unMute();
+            ytPlayer.playVideo();
+            return;
+          } catch (_) {}
+        }
+        activeSegId = null;
+        activeKind = null;
+        window.RadioPlayer.sync(lastSyncOnAir, drift);
+      };
+      if (ctx && ctx.state !== "running" && typeof ctx.resume === "function") {
+        ctx.resume().then(resync, () => {});
+      } else {
+        resync();
+      }
       return muted;
     },
-    sync(onAir, extraDriftSec) {
+    sync(onAir, extraDriftSec, opts) {
+      lastSyncOnAir = onAir || null;
+      lastSyncAt = performance.now();
+      lastSyncExtraDrift = Math.max(0, Number(extraDriftSec) || 0);
       if (!tuned) return;
       if (!onAir || onAir.state !== "live" || !onAir.playing) {
         stopAll();
         return;
       }
       const seg = onAir.playing;
-      if (seg.id === activeSegId) return;
+      const force = Boolean(opts && opts.force);
+      if (!force && seg.id === activeSegId) return;
       seq += 1;
       const mySeq = seq;
       activeSegId = seg.id;
       activeKind = seg.kind;
-      const offset = (Number(seg.elapsed) || 0) + Math.max(0, Number(extraDriftSec) || 0);
+      const offset = (Number(seg.elapsed) || 0) + lastSyncExtraDrift;
       startMeterLoop();
 
       const clearOnError = () => {

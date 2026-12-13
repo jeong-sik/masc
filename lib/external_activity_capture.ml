@@ -5,11 +5,13 @@ type observation = {
   owner : A.owner;
   key : string;
   at : float;
+  receipt_id : string option;
+  detail : A.detail_code option;
   event : A.event;
 }
 
-let write { base_path; owner; key; at; event } =
-  A.observe ~base_path ~owner ~key ~at event
+let write { base_path; owner; key; at; receipt_id; detail; event } =
+  A.observe ~base_path ~owner ~key ~at ?receipt_id ?detail event
 
 let sink = Atomic.make write
 
@@ -59,13 +61,16 @@ let chat ~base_path ~keeper ?room ?key channel =
       observe (fun () ->
         let key = match key with Some id -> id | None -> Random_id.uuid_v7 () in
         { base_path; owner; key; at = Time_compat.now ();
+          receipt_id = None; detail = None;
           event = A.Chat { channel; room; interaction } })) owner
 
-let webhook ~base_path ~(connection : Lane_webhook_binding.connection) ~key ~at delivery =
+let webhook ~base_path ~(connection : Lane_webhook_binding.connection) ~key ~at
+    ?receipt_id ?detail delivery =
   observe (fun () ->
     let owner = match connection.identity with
       | Installation -> A.Installation
       | Keeper name -> A.Keeper { name; principal = connection.principal_fingerprint } in
     let installation = connection.installation_id and binding = connection.binding_id in
     let key = Yojson.Safe.to_string (`List [`String installation; `String binding; `String key]) in
-    { base_path; owner; key; at; event = A.Webhook { installation; binding; delivery } })
+    { base_path; owner; key; at; receipt_id; detail;
+      event = A.Webhook { installation; binding; delivery } })

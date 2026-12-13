@@ -276,7 +276,18 @@
 .ct-destination { overflow-wrap: anywhere; min-width: 0; }
 .ct-row[data-flow="in"] .ct-operation svg { color: var(--ok-fg); }
 .ct-scope, .ct-destination { color: var(--ct-muted); font-size: var(--fs-13); }
-.ct-http { font-size: var(--fs-12); color: var(--ct-muted); background: var(--bg-2); padding: 2px 6px; border-radius: var(--radius-sm); }
+.ct-http { font-size: var(--fs-12); color: var(--ct-muted); background: var(--bg-2); padding: var(--sp-0) var(--sp-2); border-radius: var(--radius-sm); }
+.ct-detail { font-size: var(--fs-12); padding: var(--sp-0) var(--sp-2); border-radius: var(--radius-sm); background: var(--bg-2); color: var(--ct-muted); font-weight: 500; }
+.ct-detail[data-state="failed"] { color: var(--err-fg, #b91c1c); background: color-mix(in srgb, var(--err-fg, #b91c1c) 10%, transparent); }
+.ct-detail[data-state="unsettled"] { color: var(--warn-fg); background: color-mix(in srgb, var(--warn-fg) 10%, transparent); }
+.ct-receipt-toggle { display: inline-flex; align-items: center; gap: var(--sp-1); }
+.ct-receipt-body { margin-bottom: var(--sp-3); padding: var(--sp-3); border-radius: var(--radius-md); background: var(--bg-2); border: 1px solid var(--line-1); font-size: var(--fs-12); }
+.ct-receipt-error { color: var(--err-fg, #b91c1c); }
+.ct-receipt-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin-bottom: var(--sp-2); color: var(--ct-muted); }
+.ct-receipt-meta code { color: var(--fg-1); background: var(--bg-1); padding: var(--sp-0) var(--sp-1); border-radius: var(--radius-sm); }
+.ct-receipt-copy { margin-inline-start: auto; display: inline-flex; align-items: center; gap: var(--sp-1); padding: var(--sp-1) var(--sp-2); border-radius: var(--radius-sm); border: 1px solid var(--line-2); background: var(--bg-1); color: var(--fg-1); font-size: var(--fs-12); cursor: pointer; }
+.ct-receipt-copy:hover { background: var(--bg-3, var(--bg-2)); }
+.ct-receipt-json { margin: 0; padding: var(--sp-2); max-height: 20rem; overflow: auto; border-radius: var(--radius-sm); background: var(--bg-1); border: 1px solid var(--line-1); font-family: var(--font-mono, monospace); font-size: var(--fs-12); line-height: 1.5; white-space: pre-wrap; word-break: break-word; }
 .ct-service svg { flex: none; }
 @container connector-feed (max-width: 32rem) {
   .ct-flows { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(0, 1.35fr); }

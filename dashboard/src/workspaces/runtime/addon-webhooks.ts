@@ -1,7 +1,8 @@
 /**
- * Webhook connector inventory, credential status, client-side validation,
- * cryptographic signing key generation, and write-only key provisioning for
- * both Add-ons (`GET /api/v1/lane-addons/webhooks`,
+ * Webhook connector inventory, protocol catalog (9 protocols), credential
+ * status, client-side validation, cryptographic signing key generation,
+ * curl test snippet generation, and write-only key provisioning for both
+ * Add-ons (`GET /api/v1/lane-addons/webhooks`,
  * `POST /api/v1/lane-addons/webhook-credentials`) and Keeper Config
  * (`GET /api/v1/keepers/:keeper/webhooks`,
  * `POST /api/v1/keepers/:keeper/webhook-credentials`).
@@ -21,7 +22,14 @@ import {
   expectWireRecord,
 } from '../../lib/wire-decode'
 import type { WebhookPort } from './addon-declaration'
-import type { WebhookIdentity, WebhookProtocol, WebhookSpec } from './addon-inputs'
+import {
+  WEBHOOK_PROTOCOLS,
+  type WebhookIdentity,
+  type WebhookProtocol,
+  type WebhookSpec,
+} from './addon-inputs'
+
+export { WEBHOOK_PROTOCOLS }
 
 export const LANE_ADDON_WEBHOOKS_PATH = '/api/v1/lane-addons/webhooks'
 export const INSTALLATION_WEBHOOK_CREDENTIAL_PATH = '/api/v1/lane-addons/webhook-credentials'
@@ -30,6 +38,173 @@ export const DEFAULT_STANDARD_TOLERANCE_SECONDS = 300
 const WEBHOOK_KEY_BYTES = 32
 const STANDARD_KEY_MIN_BYTES = 24
 const STANDARD_KEY_MAX_BYTES = 64
+
+export type ToleranceMode = 'required' | 'optional' | 'forbidden'
+
+export interface WebhookProtocolInfo {
+  readonly shortLabel: string
+  readonly optionLabel: string
+  readonly providers: readonly string[]
+  readonly inboundSupported: boolean
+  readonly outboundSupported: boolean
+  readonly toleranceMode: ToleranceMode
+  readonly headerSpec: string
+  readonly keyPlaceholder: string
+  readonly keyHint: string
+  readonly destinationPlaceholder: string
+  readonly suggestedInboundPort: string
+  readonly suggestedOutboundPort: string
+}
+
+export const WEBHOOK_PROTOCOL_INFO: Readonly<Record<WebhookProtocol, WebhookProtocolInfo>> = {
+  github_v1: {
+    shortLabel: 'GitHub',
+    optionLabel: 'github_v1 — GitHub · Gitea · Forgejo (X-Hub-Signature-256)',
+    providers: ['GitHub', 'Gitea', 'Forgejo', 'Bitbucket', 'Meta'],
+    inboundSupported: true,
+    outboundSupported: true,
+    toleranceMode: 'forbidden',
+    headerSpec: 'X-Hub-Signature-256: sha256=<hex> · X-GitHub-Delivery',
+    keyPlaceholder: 'GitHub Webhook Secret 입력 또는 랜덤 생성',
+    keyHint: 'GitHub 저장소 Settings → Webhooks 의 Secret 값과 동일한 문자열을 저장하세요.',
+    destinationPlaceholder: 'https://receiver.example/github-webhook',
+    suggestedInboundPort: 'github_event',
+    suggestedOutboundPort: 'notify_github',
+  },
+  stripe_v1: {
+    shortLabel: 'Stripe',
+    optionLabel: 'stripe_v1 — Stripe (Stripe-Signature: t=...,v1=...)',
+    providers: ['Stripe'],
+    inboundSupported: true,
+    outboundSupported: true,
+    toleranceMode: 'required',
+    headerSpec: 'Stripe-Signature: t=<unix>,v1=<hex>',
+    keyPlaceholder: 'whsec_... (Stripe Signing Secret)',
+    keyHint: 'Stripe Dashboard → Developers → Webhooks 의 Signing secret (whsec_...) 문자열 그대로 저장하세요.',
+    destinationPlaceholder: 'https://receiver.example/stripe-webhook',
+    suggestedInboundPort: 'stripe_event',
+    suggestedOutboundPort: 'notify_stripe',
+  },
+  slack_v1: {
+    shortLabel: 'Slack',
+    optionLabel: 'slack_v1 — Slack Events API 수신 · Slack Incoming Webhook 발신',
+    providers: ['Slack Events API', 'Slack Incoming Webhook'],
+    inboundSupported: true,
+    outboundSupported: true,
+    toleranceMode: 'required',
+    headerSpec: 'X-Slack-Request-Timestamp + X-Slack-Signature: v0=<hex> (url_verification 자동 응답)',
+    keyPlaceholder: 'Slack Signing Secret 입력 또는 랜덤 생성',
+    keyHint: '수신은 Slack App의 Signing Secret을, Slack Incoming Webhook 발신은 승인용 랜덤 키를 생성해 저장하세요.',
+    destinationPlaceholder: 'https://hooks.slack.com/services/T000/B000/XXXX',
+    suggestedInboundPort: 'slack_event',
+    suggestedOutboundPort: 'notify_slack',
+  },
+  discord_v1: {
+    shortLabel: 'Discord',
+    optionLabel: 'discord_v1 — Discord Webhook 채널 알림 (발신 전용)',
+    providers: ['Discord Webhook'],
+    inboundSupported: false,
+    outboundSupported: true,
+    toleranceMode: 'forbidden',
+    headerSpec: 'Discord Embed JSON (content + embeds) · 발신 전용',
+    keyPlaceholder: '승인 증빙 키 (랜덤 키 생성 클릭)',
+    keyHint: 'Discord Webhook URL 자체에 토큰이 포함됩니다. 랜덤 키를 생성해 저장하면 MASC 호스트 발신 승인이 완료됩니다.',
+    destinationPlaceholder: 'https://discord.com/api/webhooks/123456789/token',
+    suggestedInboundPort: 'received',
+    suggestedOutboundPort: 'alert_discord',
+  },
+  linear_v1: {
+    shortLabel: 'Linear',
+    optionLabel: 'linear_v1 — Linear (Linear-Signature)',
+    providers: ['Linear'],
+    inboundSupported: true,
+    outboundSupported: true,
+    toleranceMode: 'optional',
+    headerSpec: 'Linear-Signature: <hex> · Linear-Delivery (webhookTimestamp 선택 검증)',
+    keyPlaceholder: 'lin_wh_... (Linear Signing Secret)',
+    keyHint: 'Linear Settings → API → Webhooks 의 Signing secret을 그대로 저장하세요.',
+    destinationPlaceholder: 'https://receiver.example/linear-webhook',
+    suggestedInboundPort: 'linear_event',
+    suggestedOutboundPort: 'notify_linear',
+  },
+  standard_v1: {
+    shortLabel: 'Standard',
+    optionLabel: 'standard_v1 — Standard Webhooks 1.0 (Svix · Clerk · Resend · OpenAI)',
+    providers: ['Standard Webhooks', 'Svix', 'Clerk', 'Resend', 'OpenAI'],
+    inboundSupported: true,
+    outboundSupported: true,
+    toleranceMode: 'required',
+    headerSpec: 'webhook-id + webhook-timestamp + webhook-signature (v1,<base64>)',
+    keyPlaceholder: 'whsec_... (Base64 24~64바이트)',
+    keyHint: 'Standard Webhooks 1.0 규격의 whsec_<base64> 대칭 키를 입력하세요.',
+    destinationPlaceholder: 'https://receiver.example/standard-webhook',
+    suggestedInboundPort: 'standard_event',
+    suggestedOutboundPort: 'send_standard',
+  },
+  hmac_sha256_v1: {
+    shortLabel: 'HMAC-256',
+    optionLabel: 'hmac_sha256_v1 — 범용 HMAC-SHA256 (Shopify · Vercel · Sentry · Supabase)',
+    providers: ['Shopify', 'Vercel', 'Sentry', 'Supabase', 'Custom HMAC'],
+    inboundSupported: true,
+    outboundSupported: true,
+    toleranceMode: 'forbidden',
+    headerSpec: 'X-Signature-256 / X-Hub-Signature-256 / X-Shopify-Hmac-Sha256 (Hex 또는 Base64)',
+    keyPlaceholder: '공유 HMAC-SHA256 시크릿 문자열',
+    keyHint: 'Hex·sha256=Hex·Base64 형식의 HMAC-SHA256 서명 헤더를 자동 인식합니다.',
+    destinationPlaceholder: 'https://receiver.example/hmac-webhook',
+    suggestedInboundPort: 'hmac_event',
+    suggestedOutboundPort: 'send_hmac',
+  },
+  bearer_v1: {
+    shortLabel: 'Bearer/Token',
+    optionLabel: 'bearer_v1 — Bearer / 공유 토큰 (GitLab · Grafana · n8n · Zapier · Make)',
+    providers: ['GitLab', 'Grafana', 'Alertmanager', 'n8n', 'Zapier', 'Make'],
+    inboundSupported: true,
+    outboundSupported: true,
+    toleranceMode: 'forbidden',
+    headerSpec: 'Authorization: Bearer <token> / X-Webhook-Token / X-Gitlab-Token / X-Api-Key',
+    keyPlaceholder: '공유 토큰 문자열 입력 또는 랜덤 생성',
+    keyHint: 'GitLab X-Gitlab-Token 또는 Authorization: Bearer 헤더로 전송하는 서비스와 바로 연결됩니다.',
+    destinationPlaceholder: 'https://hooks.zapier.com/hooks/catch/...',
+    suggestedInboundPort: 'token_event',
+    suggestedOutboundPort: 'trigger_webhook',
+  },
+  masc_v1: {
+    shortLabel: 'MASC',
+    optionLabel: 'masc_v1 — MASC 전용 서명 봉투 (X-MASC-Signature)',
+    providers: ['MASC Relay'],
+    inboundSupported: true,
+    outboundSupported: true,
+    toleranceMode: 'forbidden',
+    headerSpec: 'X-MASC-Signature: sha256=<hex> · {"delivery_id","payload"}',
+    keyPlaceholder: '서명 키 문자열 입력 또는 랜덤 생성',
+    keyHint: 'MASC 인스턴스 간 릴레이나 엄격한 delivery_id 서명 봉투가 필요할 때 사용하세요.',
+    destinationPlaceholder: 'https://masc.example/api/v1/lane-webhooks/webhook/incoming',
+    suggestedInboundPort: 'received',
+    suggestedOutboundPort: 'send',
+  },
+}
+
+export interface WebhookPresetTemplate {
+  readonly key: string
+  readonly label: string
+  readonly direction: 'inbound' | 'outbound'
+  readonly protocol: WebhookProtocol
+  readonly defaultId: string
+  readonly defaultPort: string
+  readonly defaultDestination?: string
+}
+
+export const WEBHOOK_QUICK_PRESETS: readonly WebhookPresetTemplate[] = [
+  { key: 'github-in', label: 'GitHub 수신', direction: 'inbound', protocol: 'github_v1', defaultId: 'github-events', defaultPort: 'github_event' },
+  { key: 'stripe-in', label: 'Stripe 수신', direction: 'inbound', protocol: 'stripe_v1', defaultId: 'stripe-events', defaultPort: 'stripe_event' },
+  { key: 'slack-in', label: 'Slack 이벤트 수신', direction: 'inbound', protocol: 'slack_v1', defaultId: 'slack-events', defaultPort: 'slack_event' },
+  { key: 'linear-in', label: 'Linear 수신', direction: 'inbound', protocol: 'linear_v1', defaultId: 'linear-events', defaultPort: 'linear_event' },
+  { key: 'gitlab-in', label: 'GitLab/n8n 토큰 수신', direction: 'inbound', protocol: 'bearer_v1', defaultId: 'token-hook', defaultPort: 'token_event' },
+  { key: 'hmac-in', label: 'Shopify/범용 HMAC 수신', direction: 'inbound', protocol: 'hmac_sha256_v1', defaultId: 'hmac-hook', defaultPort: 'hmac_event' },
+  { key: 'slack-out', label: 'Slack 채널 발신', direction: 'outbound', protocol: 'slack_v1', defaultId: 'notify-slack', defaultPort: 'notify_slack', defaultDestination: 'https://hooks.slack.com/services/' },
+  { key: 'discord-out', label: 'Discord 채널 발신', direction: 'outbound', protocol: 'discord_v1', defaultId: 'alert-discord', defaultPort: 'alert_discord', defaultDestination: 'https://discord.com/api/webhooks/' },
+]
 
 export const WEBHOOK_CREDENTIAL_STATUSES = [
   'ready',
@@ -112,6 +287,7 @@ export interface WebhookDeclarationInventory {
   readonly installationId: string
   readonly runId: string
   readonly packageId: string
+  readonly manifestPath: string | null
   readonly fileName: string
   readonly sourcePath: string
   readonly sourceRevision: string
@@ -119,6 +295,7 @@ export interface WebhookDeclarationInventory {
   readonly operatorAuthority: boolean
   readonly forbidsBindingSources: boolean
   readonly forbidsBindingRecords: boolean
+  readonly allowDynamicPorts: boolean
   readonly availableOutputs: readonly string[]
   readonly availableActions: readonly string[]
   readonly bindings: readonly WebhookBindingInventory[]
@@ -177,6 +354,24 @@ function expectBooleanField(record: Record<string, unknown>, field: string, cont
   return value
 }
 
+function expectOptionalBooleanField(record: Record<string, unknown>, field: string, fallback: boolean, context: string): boolean {
+  const value = record[field]
+  if (value === undefined) return fallback
+  if (typeof value !== 'boolean') {
+    throw new Error(`${context}: "${field}" 필드는 boolean 이어야 합니다 (${describeWireType(value)} 수신).`)
+  }
+  return value
+}
+
+function expectOptionalStringField(record: Record<string, unknown>, field: string, context: string): string | null {
+  const value = record[field]
+  if (value === undefined || value === null) return null
+  if (typeof value !== 'string') {
+    throw new Error(`${context}: "${field}" 필드는 문자열이나 null 이어야 합니다 (${describeWireType(value)} 수신).`)
+  }
+  return value
+}
+
 function expectNullableStringField(record: Record<string, unknown>, field: string, context: string): string | null {
   const value = record[field]
   if (value === null) return null
@@ -201,7 +396,8 @@ function decodeDirection(raw: string, context: string): 'inbound' | 'outbound' {
 }
 
 function decodeProtocol(raw: string, context: string): WebhookProtocol {
-  if (raw === 'masc_v1' || raw === 'standard_v1') return raw
+  const found = WEBHOOK_PROTOCOLS.find((p) => p === raw)
+  if (found !== undefined) return found
   throw new Error(`${context}: 알 수 없는 Webhook 프로토콜 "${raw}" 입니다.`)
 }
 
@@ -248,10 +444,12 @@ export function decodeWebhookInventoryPayload(raw: unknown, context = `GET ${LAN
     declarations: expectRequiredArrayField<unknown>(rec, 'declarations', context).map((item, idx) => {
       const path = `${context} declarations[${idx}]`
       const d = expectWireRecord(item, path)
+      const packageId = expectRequiredStringField(d, 'package_id', path)
       return {
         installationId: expectRequiredStringField(d, 'installation_id', path),
         runId: expectRequiredStringField(d, 'run_id', path),
-        packageId: expectRequiredStringField(d, 'package_id', path),
+        packageId,
+        manifestPath: expectOptionalStringField(d, 'manifest_path', path),
         fileName: expectRequiredStringField(d, 'file_name', path),
         sourcePath: expectRequiredStringField(d, 'source_path', path),
         sourceRevision: expectRequiredStringField(d, 'source_revision', path),
@@ -259,6 +457,7 @@ export function decodeWebhookInventoryPayload(raw: unknown, context = `GET ${LAN
         operatorAuthority: expectBooleanField(d, 'operator_authority', path),
         forbidsBindingSources: expectBooleanField(d, 'forbids_binding_sources', path),
         forbidsBindingRecords: expectBooleanField(d, 'forbids_binding_records', path),
+        allowDynamicPorts: expectOptionalBooleanField(d, 'allow_dynamic_ports', packageId === 'webhook', path),
         availableOutputs: expectStringElements(
           expectRequiredArrayField<unknown>(d, 'available_outputs', path),
           'available_outputs',
@@ -378,6 +577,11 @@ export function isSafeWebhookComponent(value: string): boolean {
   return value !== '' && value !== '.' && value !== '..' && /^[a-zA-Z0-9._-]+$/.test(value)
 }
 
+/** Valid Patchbay jack port segment (disallows `.`, `:`, `/`). */
+export function isSafePatchbayPortName(value: string): boolean {
+  return value !== '' && /^[a-zA-Z0-9_-]+$/.test(value)
+}
+
 /** Outbound destination check matching `Lane_webhook_config.destination`. */
 export function isValidWebhookDestination(raw: string): boolean {
   try {
@@ -398,6 +602,16 @@ export function validateWebhookKey(protocol: WebhookProtocol, rawKey: string): s
     return rawKey.length === 0 ? '서명 키를 입력해 주세요.' : null
   }
   const trimmed = rawKey.endsWith('\n') ? rawKey.slice(0, -1) : rawKey
+  if (protocol === 'bearer_v1') {
+    if (trimmed.length === 0) return '공유 토큰을 입력해 주세요.'
+    if (!/^[\x21-\x7e]+$/.test(trimmed)) {
+      return 'bearer_v1 토큰은 공백·줄바꿈·제어문자가 없는 출력 가능한 ASCII 문자열이어야 합니다.'
+    }
+    return null
+  }
+  if (protocol !== 'standard_v1') {
+    return trimmed.length === 0 ? '서명 키 또는 토큰을 입력해 주세요.' : null
+  }
   const parts = trimmed.split('_')
   const encoded = parts[1]
   if (parts.length !== 2 || parts[0] !== 'whsec' || encoded === undefined || encoded === '') {
@@ -421,12 +635,14 @@ export function validateWebhookKey(protocol: WebhookProtocol, rawKey: string): s
 export function generateWebhookKey(protocol: WebhookProtocol): string {
   const bytes = new Uint8Array(WEBHOOK_KEY_BYTES)
   globalThis.crypto.getRandomValues(bytes)
-  if (protocol === 'masc_v1') {
-    return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
+  if (protocol === 'standard_v1') {
+    let binary = ''
+    for (const byte of bytes) binary += String.fromCharCode(byte)
+    return `whsec_${btoa(binary)}`
   }
-  let binary = ''
-  for (const byte of bytes) binary += String.fromCharCode(byte)
-  return `whsec_${btoa(binary)}`
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
+  if (protocol === 'stripe_v1') return `whsec_${hex}`
+  return hex
 }
 
 export interface WebhookDraft {
@@ -459,8 +675,15 @@ export function validateWebhookDraft(
     return err('시크릿 이름은 영문·숫자·._- 만 사용할 수 있습니다.')
   }
   const port = draft.port.trim()
-  if (!isSafeWebhookComponent(port)) {
-    return err(draft.direction === 'inbound' ? '수신 출력 포트(output_id)를 선택해 주세요.' : '발신 동작 포트(action_id)를 선택해 주세요.')
+  if (!isSafePatchbayPortName(port)) {
+    return err(
+      draft.direction === 'inbound'
+        ? '수신 출력 포트(output_id)는 영문·숫자·_- 만 사용할 수 있습니다 (점 `.` 제외).'
+        : '발신 동작 포트(action_id)는 영문·숫자·_- 만 사용할 수 있습니다 (점 `.` 제외).',
+    )
+  }
+  if (draft.direction === 'inbound' && port === 'all') {
+    return err('수신 출력 포트 이름 "all"은 Patchbay 전체 와일드카드 예약어라 사용할 수 없습니다.')
   }
   let identity: WebhookIdentity
   if (draft.identityKind === 'installation') {
@@ -485,11 +708,15 @@ export function validateWebhookDraft(
     }
   }
 
+  const info = WEBHOOK_PROTOCOL_INFO[draft.protocol]
   if (draft.direction === 'inbound') {
-    if (draft.protocol === 'standard_v1') {
+    if (!info.inboundSupported) {
+      return err(`${draft.protocol} 프로토콜은 발신(outbound) 전용입니다. 수신 연결에는 github_v1, stripe_v1, slack_v1, linear_v1, standard_v1, hmac_sha256_v1, bearer_v1 등을 선택하세요.`)
+    }
+    if (info.toleranceMode === 'required') {
       const rawTol = draft.timestampToleranceSeconds.trim()
       if (!/^\d+$/.test(rawTol)) {
-        return err('standard_v1 수신 연결은 양의 정수 타임스탬프 허용 오차(초)가 필요합니다.')
+        return err(`${draft.protocol} 수신 연결은 양의 정수 타임스탬프 허용 오차(초)가 필요합니다.`)
       }
       const seconds = Number(rawTol)
       if (!Number.isSafeInteger(seconds) || seconds <= 0) {
@@ -506,6 +733,25 @@ export function validateWebhookDraft(
           timestampToleranceSeconds: seconds,
         },
       })
+    }
+    if (info.toleranceMode === 'optional') {
+      const rawTol = draft.timestampToleranceSeconds.trim()
+      if (rawTol !== '') {
+        if (!/^\d+$/.test(rawTol) || Number(rawTol) <= 0 || !Number.isSafeInteger(Number(rawTol))) {
+          return err('타임스탬프 허용 오차는 비워 두거나 1초 이상의 정수로 입력하세요.')
+        }
+        return ok({
+          webhookId,
+          spec: {
+            direction: 'inbound',
+            outputId: port,
+            identity,
+            protocol: draft.protocol,
+            secretName,
+            timestampToleranceSeconds: Number(rawTol),
+          },
+        })
+      }
     }
     return ok({
       webhookId,
@@ -546,12 +792,130 @@ export function fullEndpointUrl(endpointPath: string): string {
   return endpointPath
 }
 
-export function protocolSignatureGuide(protocol: WebhookProtocol, toleranceSeconds: number | null): string {
-  if (protocol === 'standard_v1') {
-    const tol = toleranceSeconds !== null ? ` · 허용 오차 ${toleranceSeconds}초` : ''
-    return `Standard Webhooks (webhook-id, webhook-timestamp, webhook-signature)${tol}`
+export function isLocalhostUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url)
+    return parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1' || parsed.hostname === '::1' || parsed.hostname === '[::1]'
+  } catch {
+    return false
   }
-  return 'MASC HMAC-SHA256 (X-MASC-Signature: sha256=<hex>)'
+}
+
+export function protocolShortLabel(protocol: WebhookProtocol): string {
+  return WEBHOOK_PROTOCOL_INFO[protocol].shortLabel
+}
+
+export function protocolSignatureGuide(protocol: WebhookProtocol, toleranceSeconds: number | null): string {
+  const info = WEBHOOK_PROTOCOL_INFO[protocol]
+  const tol = toleranceSeconds !== null ? ` · 허용 오차 ${toleranceSeconds}초` : ''
+  return `${info.headerSpec}${tol}`
+}
+
+/** Build a ready-to-run shell curl snippet to test an inbound webhook binding locally. */
+export function buildWebhookCurlExample(
+  protocol: WebhookProtocol,
+  url: string,
+  toleranceSeconds?: number | null,
+): string {
+  switch (protocol) {
+    case 'github_v1':
+      return [
+        'SECRET="<저장한-키>"',
+        'BODY=\'{"action":"opened","pull_request":{"number":42,"title":"test"}}\'',
+        'SIG="sha256=$(printf \'%s\' "$BODY" | openssl dgst -sha256 -hmac "$SECRET" -r | awk \'{print $1}\')"',
+        `curl -sS -X POST "${url}" \\`,
+        '  -H "Content-Type: application/json" \\',
+        '  -H "X-GitHub-Delivery: gh-test-001" \\',
+        '  -H "X-Hub-Signature-256: $SIG" \\',
+        '  --data-binary "$BODY"',
+      ].join('\n')
+    case 'stripe_v1':
+      return [
+        'SECRET="<저장한-whsec-키>"',
+        'TS=$(date +%s)',
+        'BODY=\'{"id":"evt_test_001","type":"checkout.session.completed"}\'',
+        'V1=$(printf \'%s.%s\' "$TS" "$BODY" | openssl dgst -sha256 -hmac "$SECRET" -r | awk \'{print $1}\')',
+        `curl -sS -X POST "${url}" \\`,
+        '  -H "Content-Type: application/json" \\',
+        '  -H "Stripe-Signature: t=$TS,v1=$V1" \\',
+        '  --data-binary "$BODY"',
+      ].join('\n')
+    case 'slack_v1':
+      return [
+        'SECRET="<Slack-Signing-Secret>"',
+        'TS=$(date +%s)',
+        'BODY=\'{"event_id":"Ev001","type":"event_callback","event":{"type":"app_mention","text":"hello"}}\'',
+        'SIG="v0=$(printf \'v0:%s:%s\' "$TS" "$BODY" | openssl dgst -sha256 -hmac "$SECRET" -r | awk \'{print $1}\')"',
+        `curl -sS -X POST "${url}" \\`,
+        '  -H "Content-Type: application/json" \\',
+        '  -H "X-Slack-Request-Timestamp: $TS" \\',
+        '  -H "X-Slack-Signature: $SIG" \\',
+        '  --data-binary "$BODY"',
+      ].join('\n')
+    case 'linear_v1':
+      return [
+        'SECRET="<Linear-Signing-Secret>"',
+        ...(toleranceSeconds !== null && toleranceSeconds !== undefined
+          ? [
+              'TS_MS=$(($(date +%s) * 1000))',
+              'BODY="{\\"action\\":\\"create\\",\\"type\\":\\"Issue\\",\\"webhookTimestamp\\":$TS_MS,\\"data\\":{\\"title\\":\\"Fix bug\\"}}"',
+            ]
+          : ['BODY=\'{"action":"create","type":"Issue","data":{"title":"Fix bug"}}\'']),
+        'SIG=$(printf \'%s\' "$BODY" | openssl dgst -sha256 -hmac "$SECRET" -r | awk \'{print $1}\')',
+        `curl -sS -X POST "${url}" \\`,
+        '  -H "Content-Type: application/json" \\',
+        '  -H "Linear-Delivery: lin-test-001" \\',
+        '  -H "Linear-Signature: $SIG" \\',
+        '  --data-binary "$BODY"',
+      ].join('\n')
+    case 'standard_v1':
+      return [
+        'SECRET_B64="<whsec_뒤-base64>" # 예: whsec_XXXX 에서 XXXX 부분',
+        'ID="msg_test_001"; TS=$(date +%s)',
+        'BODY=\'{"event":"demo.ping","ok":true}\'',
+        'KEY_HEX=$(printf \'%s\' "$SECRET_B64" | base64 -d | xxd -p -c 256)',
+        'SIG=$(printf \'%s.%s.%s\' "$ID" "$TS" "$BODY" | openssl dgst -sha256 -mac HMAC -macopt "hexkey:$KEY_HEX" -binary | base64)',
+        `curl -sS -X POST "${url}" \\`,
+        '  -H "Content-Type: application/json" \\',
+        '  -H "webhook-id: $ID" \\',
+        '  -H "webhook-timestamp: $TS" \\',
+        '  -H "webhook-signature: v1,$SIG" \\',
+        '  --data-binary "$BODY"',
+      ].join('\n')
+    case 'hmac_sha256_v1':
+      return [
+        'SECRET="<저장한-키>"',
+        'BODY=\'{"id":"evt-001","event":"order.paid"}\'',
+        'SIG="sha256=$(printf \'%s\' "$BODY" | openssl dgst -sha256 -hmac "$SECRET" -r | awk \'{print $1}\')"',
+        `curl -sS -X POST "${url}" \\`,
+        '  -H "Content-Type: application/json" \\',
+        '  -H "X-Delivery-Id: hmac-test-001" \\',
+        '  -H "X-Signature-256: $SIG" \\',
+        '  --data-binary "$BODY"',
+      ].join('\n')
+    case 'bearer_v1':
+      return [
+        'TOKEN="<저장한-토큰>"',
+        'BODY=\'{"id":"evt-001","event":"pipeline.done"}\'',
+        `curl -sS -X POST "${url}" \\`,
+        '  -H "Content-Type: application/json" \\',
+        '  -H "Authorization: Bearer $TOKEN" \\',
+        '  -H "Idempotency-Key: bearer-test-001" \\',
+        '  --data-binary "$BODY"',
+      ].join('\n')
+    case 'masc_v1':
+      return [
+        'SECRET="<저장한-키>"',
+        'BODY=\'{"delivery_id":"masc-test-001","payload":{"hello":"world"}}\'',
+        'SIG="sha256=$(printf \'%s\' "$BODY" | openssl dgst -sha256 -hmac "$SECRET" -r | awk \'{print $1}\')"',
+        `curl -sS -X POST "${url}" \\`,
+        '  -H "Content-Type: application/json" \\',
+        '  -H "X-MASC-Signature: $SIG" \\',
+        '  --data-binary "$BODY"',
+      ].join('\n')
+    case 'discord_v1':
+      return '# discord_v1 은 발신(outbound) 전용입니다.'
+  }
 }
 
 export interface FallbackWebhookPortRow {

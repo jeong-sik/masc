@@ -17,10 +17,12 @@ import {
   fetchKeeperWebhooks,
   fullEndpointUrl,
   generateWebhookKey,
+  protocolShortLabel,
   protocolSignatureGuide,
   provisionKeeperWebhookKey,
   validateWebhookKey,
   WEBHOOK_CREDENTIAL_STATUS_INFO,
+  WEBHOOK_PROTOCOL_INFO,
   type KeeperWebhookConnection,
   type KeeperWebhooksPayload,
 } from '../runtime/addon-webhooks'
@@ -272,7 +274,9 @@ export function KeeperWebhooksCard(props: KeeperWebhooksCardProps) {
                       <span className="rack-wh-port">${conn.direction === 'inbound' ? '출력' : '동작'} <bdi className="mono">${conn.port}</bdi></span>
                     </div>
                     <div className="rack-wh-row-badges">
-                      <span className="rack-wh-chip mono">${conn.protocol}</span>
+                      <span className="rack-wh-chip" title=${WEBHOOK_PROTOCOL_INFO[conn.protocol].providers.join(', ')}>
+                        ${protocolShortLabel(conn.protocol)} · <span className="mono">${conn.protocol}</span>
+                      </span>
                       <span className="rack-wh-pill" data-tone=${statusInfo.tone} title=${statusInfo.detail}>${statusInfo.label}</span>
                     </div>
                   </div>
@@ -346,7 +350,7 @@ export function KeeperWebhooksCard(props: KeeperWebhooksCardProps) {
                           autoComplete="off"
                           spellCheck=${false}
                           aria-label=${`${conn.bindingId} 서명 키`}
-                          placeholder=${conn.protocol === 'standard_v1' ? 'whsec_... (Base64 24~64바이트)' : '서명 키 문자열 입력 또는 자동 생성'}
+                          placeholder=${WEBHOOK_PROTOCOL_INFO[conn.protocol].keyPlaceholder}
                           value=${keyInput}
                           disabled=${keyBusy}
                           onInput=${(event: SyntheticEvent) => {

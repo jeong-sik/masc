@@ -256,7 +256,9 @@ let decode ~packages ~manifest_scope ~source_path ~source_revision ~id fields =
   let* webhooks = match List.assoc_opt "webhooks" fields with
     | None -> Ok []
     | Some raw -> let* json = json_of_toml ~path:"webhooks" raw in Lane_webhook_config.parse json in
-  let* () = Lane_webhook_config.validate_ports ~run_id ~installation_id:id ~outputs:package.outputs
+  let* () = Lane_webhook_config.validate_ports
+      ~allow_dynamic_ports:(String.equal package.id "webhook")
+      ~run_id ~installation_id:id ~outputs:package.outputs
       ~action_ids:(Option.to_list package.action_tool @ package.exported_tools) webhooks in
   let manifest_path = Unix.realpath manifest_path in
   (* This revision names worker inputs. Desired activity is separate, so an

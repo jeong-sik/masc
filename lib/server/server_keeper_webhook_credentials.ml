@@ -12,9 +12,7 @@ let respond_no_store ?(status = `OK) request reqd json =
   Server_auth.respond_no_store_json_value
     ~cors:(Server_auth.admitted_cors_headers request) ~status request reqd json
 
-let protocol_to_string = function
-  | Lane_webhook_config.Masc_v1 -> "masc_v1"
-  | Lane_webhook_config.Standard_v1 -> "standard_v1"
+let protocol_to_string = Lane_webhook_config.protocol_to_string
 
 let connection_json ~base_path ~can_provision (d : Lane_addon_config.declaration) (item : Lane_webhook_config.t) =
   let owner = Patchbay_first_class.Mod_addon { run_id = d.run_id; installation_id = d.id } in

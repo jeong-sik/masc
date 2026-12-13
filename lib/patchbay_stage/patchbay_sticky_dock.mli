@@ -38,6 +38,7 @@ type addon_catalog_entry = {
   installation_id : string;
   outputs : string list;
   actions : string list;
+  supports_refresh : bool;
 }
 
 type patch_context = {

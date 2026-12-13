@@ -3,7 +3,7 @@ import { recordedToolOutcome, type RecordedToolOutcome } from '../../lib/recorde
 import { canAccessKeeperPrivateContent } from './keeper-access'
 import type { IdentityConnection } from './keeper-identity-connections'
 import { connectorTemplate } from './connector-results'
-import { providerAliases, providers, type Receipt } from './external-activity'
+import { ACTIVITY_DETAIL_LABELS, providerAliases, providers, type Receipt } from './external-activity'
 import type { KeeperRosterItem, KeeperToolCallEntry } from './types'
 
 export interface TimelineSource extends Pick<KeeperRosterItem, 'name' | 'ownership'> {
@@ -40,11 +40,11 @@ export interface TimelineCall {
 }
 
 export const receiptStatus = {
-  received: '수신됨', confirmed: '전송 확인', not_sent: '발신 안 됨', unconfirmed: '전송 미확인',
+  received: '수신됨', rejected: '거부됨', confirmed: '전송 확인', not_sent: '발신 안 됨', unconfirmed: '전송 미확인',
 } as const
 const actions = {
   message: '메시지 수신', ambient: '채널 관찰', reply: '답장', post: '메시지 발신',
-  webhook_in: '수신', webhook_out: '발신',
+  webhook_in: '수신', webhook_rejected: '수신 거부', webhook_out: '발신',
 } as const
 
 export interface TimelineReceipt {
@@ -67,14 +67,15 @@ export function receiptRow(receipt: Receipt): TimelineReceipt {
   const providerLabel = providers[service]
   const instant = new Date(ts * 1000)
   const operation = actions[kind]
-  const direction = state === 'received' ? 'in' : 'out'
+  const direction = state === 'received' || state === 'rejected' ? 'in' : 'out'
+  const detailLabel = service === 'webhook' && receipt.detail ? ACTIVITY_DETAIL_LABELS[receipt.detail] : ''
   const search = [providerLabel, providerAliases[service], keeper ?? '워크스페이스', label, operation,
-    receiptStatus[state], direction === 'in' ? '수신 inbound' : '발신 outbound',
+    receiptStatus[state], detailLabel, direction === 'in' ? '수신 inbound' : '발신 outbound',
     service === 'webhook' ? receipt.installation : '', http === null ? '' : 'HTTP ' + http]
   return {
     id: 'receipt:' + receipt.id, receipt, flow: direction, instant, day: calendarDay(instant),
     connection: { providerId: service, providerLabel }, operation, search: normalize(search.join(' ')),
-    outcome: state === 'unconfirmed' ? 'unsettled' : state === 'not_sent' ? 'failed' : 'succeeded',
+    outcome: state === 'unconfirmed' ? 'unsettled' : (state === 'not_sent' || state === 'rejected') ? 'failed' : 'succeeded',
   }
 }
 

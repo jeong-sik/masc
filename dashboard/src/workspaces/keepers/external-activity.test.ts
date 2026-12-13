@@ -62,4 +62,52 @@ describe('External activity contract', () => {
     expect(() => decode(tooMany)).toThrow()
     expect(decode([incoming, webhook], webhook.id).next).toEqual(webhook.id)
   })
+
+  it('decodes webhook receipt_id, closed diagnostic detail codes, and rejected inbound attempts', () => {
+    const eventId = 'webhook:' + 'f'.repeat(64)
+    const rows = decode([
+      {
+        ...webhook,
+        id: '1'.repeat(64),
+        ts: 420,
+        kind: 'webhook_rejected',
+        state: 'rejected',
+        http_status: 401,
+        receipt_id: null,
+        detail: 'signature_invalid',
+      },
+      {
+        ...webhook,
+        id: '2'.repeat(64),
+        ts: 410,
+        kind: 'webhook_in',
+        state: 'received',
+        http_status: null,
+        receipt_id: eventId,
+        detail: null,
+      },
+      {
+        ...webhook,
+        id: '3'.repeat(64),
+        ts: 400,
+        kind: 'webhook_out',
+        state: 'unconfirmed',
+        http_status: null,
+        receipt_id: null,
+        detail: 'timeout',
+      },
+    ]).entries.map(receiptRow)
+
+    expect(rows[0]?.flow).toBe('in')
+    expect(rows[0]?.outcome).toBe('failed')
+    expect(rows[0]?.receipt.service === 'webhook' && rows[0].receipt.detail).toBe('signature_invalid')
+    expect(rows[1]?.receipt.service === 'webhook' && rows[1].receipt.receiptId).toBe(eventId)
+    expect(timelineOptions(rows, { query: '서명 불일치' }).results).toEqual([rows[0]])
+    expect(timelineOptions(rows, { query: '시간 초과' }).results).toEqual([rows[2]])
+
+    // Rejects non-webhook receipt_id or unknown detail codes.
+    expect(() => decode([{ ...webhook, detail: 'freeform error text' }])).toThrow()
+    expect(() => decode([{ ...webhook, kind: 'webhook_in', state: 'received', http_status: null, receipt_id: 'bad-id' }])).toThrow()
+    expect(() => decode([{ ...webhook, kind: 'webhook_rejected', state: 'rejected', http_status: 200 }])).toThrow()
+  })
 })

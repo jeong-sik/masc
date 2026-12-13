@@ -6,6 +6,9 @@ type error =
   | Binding_not_found | Authentication_failed | Invalid_payload of string
   | Delivery_conflict | Service_unavailable
 type receipt = { event_id : string; acceptance : S.acceptance }
+type http_receipt =
+  | Event_retained of receipt
+  | Challenge_response of Yojson.Safe.t
 
 let binding_error = function
   | B.Binding_unavailable | Direction_mismatch | Operator_authority_required | Owner_mismatch
@@ -13,28 +16,94 @@ let binding_error = function
   | Invalid_signature | Protocol_mismatch -> Authentication_failed
   | Credential_unavailable | Configuration_unavailable -> Service_unavailable
 
-let accept_resolved ~resolve ~after_commit ~config ~now ~headers ~body =
+let rejection_dedup_mutex = Stdlib.Mutex.create ()
+let rejection_dedup : (string, int64) Hashtbl.t = Hashtbl.create 64
+let rejection_dedup_max_entries = 256
+
+let should_emit_rejection ~dedup_key ~bucket =
+  Stdlib.Mutex.protect rejection_dedup_mutex (fun () ->
+    match Hashtbl.find_opt rejection_dedup dedup_key with
+    | Some prev when Int64.equal prev bucket -> false
+    | Some _ | None ->
+        if Hashtbl.length rejection_dedup >= rejection_dedup_max_entries then
+          Hashtbl.clear rejection_dedup;
+        Hashtbl.replace rejection_dedup dedup_key bucket;
+        true)
+
+let record_rejection ~base_path ~(connection : B.connection) ~now ~http_status detail =
+  (* Deduplicate rejected attempts per 10-second bucket in memory AND in SQLite
+     so unauthenticated floods never saturate the activity queue or grow disk. *)
+  let scaled = now /. 10. in
+  let bucket =
+    if Float.is_finite scaled && scaled >= 0. && scaled < Int64.to_float Int64.max_int
+    then Int64.of_float (Float.floor scaled)
+    else 0L
+  in
+  let code = External_activity.detail_code_to_string detail in
+  let dedup_key =
+    String.concat "\000" [base_path; connection.installation_id; connection.binding_id; code]
+  in
+  if should_emit_rejection ~dedup_key ~bucket then
+    let key = Printf.sprintf "rejected:%s:%Ld" code bucket in
+    External_activity_capture.webhook ~base_path ~connection ~key ~at:now ~detail
+      (External_activity.Rejected http_status)
+
+let accept_resolved_http ~allow_challenge ~resolve ~after_commit ~config ~now ~headers ~body =
   let* selected = resolve () |> Result.map_error binding_error in
-  let* authenticated = Lane_webhook_wire.authenticate ~inbound:selected ~now ~headers ~body
-    |> Result.map_error (function Lane_webhook_wire.Invalid_authentication -> Authentication_failed
-                           | Invalid_payload detail -> Invalid_payload detail) in
   let connection = B.inbound_connection selected in
+  let base_path = config.Workspace.base_path in
+  let* authenticated =
+    match Lane_webhook_wire.authenticate ~inbound:selected ~now ~headers ~body with
+    | Ok value -> Ok value
+    | Error Lane_webhook_wire.Invalid_authentication ->
+        record_rejection ~base_path ~connection ~now ~http_status:401
+          External_activity.Signature_invalid;
+        Error Authentication_failed
+    | Error (Invalid_payload detail) ->
+        record_rejection ~base_path ~connection ~now ~http_status:400
+          External_activity.Payload_invalid;
+        Error (Invalid_payload detail)
+  in
   let* current = resolve () |> Result.map_error binding_error in
-  let* () = B.same_authority connection (B.inbound_connection current) |> Result.map_error binding_error in
-  let origin : S.origin = {run_id=connection.run_id;installation_id=connection.installation_id;
-    binding_id=connection.binding_id;output_id=B.output_id selected;identity=connection.identity;
-    protocol=connection.protocol;principal_fingerprint=connection.principal_fingerprint;authority_revision=connection.authority_revision;
-    configuration_revision=connection.configuration_revision} in
-  let* row,acceptance = S.admit ~config ~origin ~observed_at:now ~delivery_id:authenticated.delivery_id ~body
-    |> Result.map_error (function
-      | S.Conflicting_delivery -> Delivery_conflict
-      | Storage_error detail ->
-          Log.Keeper.warn "webhook receipt storage failed: %s" detail;
-          Service_unavailable) in
-  External_activity_capture.webhook ~base_path:config.Workspace.base_path ~connection
-    ~key:row.event_id ~at:row.observed_at Received;
-  after_commit row;
-  Ok {event_id=row.event_id;acceptance}
+  let* () =
+    match B.same_authority connection (B.inbound_connection current) with
+    | Ok () -> Ok ()
+    | Error err ->
+        record_rejection ~base_path ~connection ~now ~http_status:404
+          External_activity.Authority_changed;
+        Error (binding_error err)
+  in
+  match
+    if allow_challenge then
+      Lane_webhook_wire.slack_challenge ~protocol:connection.protocol authenticated.payload
+    else None
+  with
+  | Some challenge ->
+      Ok (Challenge_response (`Assoc ["challenge", `String challenge]))
+  | None ->
+      let origin : S.origin = {run_id=connection.run_id;installation_id=connection.installation_id;
+        binding_id=connection.binding_id;output_id=B.output_id selected;identity=connection.identity;
+        protocol=connection.protocol;principal_fingerprint=connection.principal_fingerprint;authority_revision=connection.authority_revision;
+        configuration_revision=connection.configuration_revision} in
+      let* row,acceptance = S.admit ~config ~origin ~observed_at:now ~delivery_id:authenticated.delivery_id ~body
+        |> Result.map_error (function
+          | S.Conflicting_delivery ->
+              record_rejection ~base_path ~connection ~now ~http_status:409
+                External_activity.Delivery_conflict;
+              Delivery_conflict
+          | Storage_error detail ->
+              Log.Keeper.warn "webhook receipt storage failed: %s" detail;
+              Service_unavailable) in
+      External_activity_capture.webhook ~base_path ~connection
+        ~key:row.event_id ~at:row.observed_at ~receipt_id:row.event_id Received;
+      after_commit row;
+      Ok (Event_retained {event_id=row.event_id;acceptance})
+
+let accept_resolved ~resolve ~after_commit ~config ~now ~headers ~body =
+  match accept_resolved_http ~allow_challenge:false ~resolve ~after_commit ~config ~now ~headers ~body with
+  | Ok (Event_retained receipt) -> Ok receipt
+  | Ok (Challenge_response _) -> Error (Invalid_payload "unexpected challenge response")
+  | Error _ as err -> err
 
 let offer ~config _row =
   match Patchbay_runtime.offer_webhook_sources ~config with
@@ -44,6 +113,11 @@ let offer ~config _row =
 let accept ~config ~installation_id ~binding_id ~headers ~body =
   let resolve () = B.resolve_inbound ~config ~installation_id ~binding_id in
   accept_resolved ~resolve ~after_commit:(offer ~config) ~config ~now:(Time_compat.now ()) ~headers ~body
+
+let accept_http ~config ~installation_id ~binding_id ~headers ~body =
+  let resolve () = B.resolve_inbound ~config ~installation_id ~binding_id in
+  accept_resolved_http ~allow_challenge:true ~resolve ~after_commit:(offer ~config) ~config
+    ~now:(Time_compat.now ()) ~headers ~body
 
 let read_evidence ~config ~access ~event_id =
   S.evidence ~decode:Lane_webhook_wire.payload ~config ~access ~event_id

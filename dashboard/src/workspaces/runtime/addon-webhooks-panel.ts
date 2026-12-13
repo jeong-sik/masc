@@ -1,11 +1,12 @@
 /**
- * Lanes → Add-ons: structured Webhook connector management panel inside
- * `AddonDeclarationCard`.
+ * Lanes → Add-ons & Patchbay inline Webhook drawer: structured Webhook
+ * connector management panel.
  *
- * Shows live per-binding credential readiness (never key bytes), copyable
- * inbound endpoint URLs, Patchbay jack addresses, `operator_authority`
- * activation, inline write-only key provisioning, and structured CRUD for
- * `[[webhooks]]` entries via `POST /api/v1/lane-addons/declaration/edit`.
+ * Supports all 9 webhook protocols (GitHub, Stripe, Slack, Discord, Linear,
+ * Standard Webhooks 1.0, Universal HMAC-SHA256, Bearer/GitLab Token, MASC),
+ * multi-port dynamic Patchbay jacks on `package = "webhook"`, quick SaaS
+ * presets, copyable curl test commands, localhost HTTPS tunnel notice,
+ * live credential readiness, and write-only signing key provisioning.
  */
 
 import { html } from '../../lib/html'
@@ -15,19 +16,26 @@ import { pushShellToast } from '../../shell/shell-state'
 import type { WebhookPort } from './addon-declaration'
 import type { DeclarationEditChange, WebhookProtocol } from './addon-inputs'
 import {
+  buildWebhookCurlExample,
   DEFAULT_STANDARD_TOLERANCE_SECONDS,
   fallbackWebhookRows,
   fullEndpointUrl,
   generateWebhookKey,
+  isLocalhostUrl,
+  protocolShortLabel,
   protocolSignatureGuide,
   provisionInstallationWebhookKey,
   provisionKeeperWebhookKey,
   validateWebhookDraft,
   validateWebhookKey,
   WEBHOOK_CREDENTIAL_STATUS_INFO,
+  WEBHOOK_PROTOCOL_INFO,
+  WEBHOOK_PROTOCOLS,
+  WEBHOOK_QUICK_PRESETS,
   type WebhookBindingInventory,
   type WebhookDeclarationInventory,
   type WebhookDraft,
+  type WebhookPresetTemplate,
 } from './addon-webhooks'
 
 export interface AddonWebhooksPanelProps {
@@ -40,6 +48,7 @@ export interface AddonWebhooksPanelProps {
   readonly inventoryComplete?: boolean
   readonly inventoryError: string | null
   readonly lockedReason: string | null
+  readonly hidePatchbayLink?: boolean
   readonly onEditDeclaration: (change: DeclarationEditChange, expectedSourceRevision?: string | null) => Promise<boolean>
   readonly onRefreshInventory: () => void
   readonly onCredentialProvisioned: () => void
@@ -58,11 +67,46 @@ async function copyText(label: string, text: string): Promise<void> {
   pushShellToast('클립보드에 복사하지 못했습니다. 직접 선택해 복사해 주세요.', 'info')
 }
 
+const DYNAMIC_INBOUND_PORT_SUGGESTIONS = [
+  'received',
+  'github_event',
+  'stripe_event',
+  'slack_event',
+  'linear_event',
+  'hmac_event',
+  'token_event',
+] as const
+
+const DYNAMIC_OUTBOUND_PORT_SUGGESTIONS = [
+  'send',
+  'notify_slack',
+  'alert_discord',
+  'notify_github',
+  'trigger_webhook',
+] as const
+
+function uniqueId(base: string, existing: readonly WebhookBindingInventory[]): string {
+  if (!existing.some((b) => b.id === base)) return base
+  let n = 2
+  while (existing.some((b) => b.id === `${base}-${n}`)) n += 1
+  return `${base}-${n}`
+}
+
+function uniquePort(base: string, direction: 'inbound' | 'outbound', existing: readonly WebhookBindingInventory[]): string {
+  if (direction === 'inbound') return base
+  if (!existing.some((b) => b.direction === 'outbound' && b.port === base)) return base
+  let n = 2
+  while (existing.some((b) => b.direction === 'outbound' && b.port === `${base}_${n}`)) n += 1
+  return `${base}_${n}`
+}
+
 function initialDraft(
   inventory: WebhookDeclarationInventory | null,
   editing: WebhookBindingInventory | null,
+  preset?: WebhookPresetTemplate,
 ): WebhookDraft {
   if (editing !== null) {
+    const info = WEBHOOK_PROTOCOL_INFO[editing.protocol]
     return {
       id: editing.id,
       direction: editing.direction,
@@ -72,10 +116,37 @@ function initialDraft(
       keeperName: editing.identity.kind === 'keeper' ? editing.identity.keeper : '',
       protocol: editing.protocol,
       secretName: editing.secretName,
-      timestampToleranceSeconds: String(editing.timestampToleranceSeconds ?? DEFAULT_STANDARD_TOLERANCE_SECONDS),
+      timestampToleranceSeconds: editing.timestampToleranceSeconds !== null
+        ? String(editing.timestampToleranceSeconds)
+        : info.toleranceMode === 'required'
+          ? String(DEFAULT_STANDARD_TOLERANCE_SECONDS)
+          : '',
     }
   }
-  const existingIdentity = inventory?.bindings[0]?.identity
+  const existingBindings = inventory?.bindings ?? []
+  const existingIdentity = existingBindings[0]?.identity
+  const allowDynamic = inventory?.allowDynamicPorts ?? false
+  if (preset !== undefined) {
+    const id = uniqueId(preset.defaultId, existingBindings)
+    const fallbackPort = preset.direction === 'inbound'
+      ? (inventory?.availableOutputs[0] ?? 'received')
+      : (inventory?.availableActions[0] ?? 'send')
+    const port = allowDynamic
+      ? uniquePort(preset.defaultPort, preset.direction, existingBindings)
+      : fallbackPort
+    const info = WEBHOOK_PROTOCOL_INFO[preset.protocol]
+    return {
+      id,
+      direction: preset.direction,
+      port,
+      destination: preset.defaultDestination ?? '',
+      identityKind: existingIdentity?.kind ?? 'installation',
+      keeperName: existingIdentity?.kind === 'keeper' ? existingIdentity.keeper : '',
+      protocol: preset.protocol,
+      secretName: `${id}_key`,
+      timestampToleranceSeconds: info.toleranceMode === 'required' ? String(DEFAULT_STANDARD_TOLERANCE_SECONDS) : '',
+    }
+  }
   const defaultOutput = inventory?.availableOutputs[0] ?? 'received'
   return {
     id: '',
@@ -84,9 +155,9 @@ function initialDraft(
     destination: '',
     identityKind: existingIdentity?.kind ?? 'installation',
     keeperName: existingIdentity?.kind === 'keeper' ? existingIdentity.keeper : '',
-    protocol: 'standard_v1',
+    protocol: 'github_v1',
     secretName: '',
-    timestampToleranceSeconds: String(DEFAULT_STANDARD_TOLERANCE_SECONDS),
+    timestampToleranceSeconds: '',
   }
 }
 
@@ -106,6 +177,7 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
   const [keyBusy, setKeyBusy] = useState(false)
   const [keyError, setKeyError] = useState<string | null>(null)
 
+  const [curlOpenId, setCurlOpenId] = useState<string | null>(null)
   const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null)
 
   const mountedRef = useRef(true)
@@ -153,6 +225,7 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
   const unreadyCount = bindings !== null
     ? bindings.filter((b) => b.credentialStatus !== 'ready').length
     : 0
+  const allowDynamicPorts = inventory?.allowDynamicPorts ?? false
 
   const openKeyDrawer = (bindingId: string) => {
     setKeyTargetId(bindingId)
@@ -162,13 +235,13 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
     setKeyError(null)
   }
 
-  const openAddForm = () => {
+  const openAddForm = (preset?: WebhookPresetTemplate) => {
     if (inventory === null) return
     closeKeyDrawer()
     setConfirmRemoveId(null)
     setEditingId(null)
     setEditingRevision(null)
-    setDraft(initialDraft(inventory, null))
+    setDraft(initialDraft(inventory, null, preset))
     setFormError(null)
     setFormMode('add')
   }
@@ -230,6 +303,7 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
       if (saved) {
         setConfirmRemoveId(null)
         if (keyTargetId === webhookId) closeKeyDrawer()
+        if (curlOpenId === webhookId) setCurlOpenId(null)
         props.onRefreshInventory()
       }
     } finally {
@@ -292,18 +366,30 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
   const portChoices = draft.direction === 'inbound'
     ? (inventory?.availableOutputs ?? ['received'])
     : (inventory?.availableActions ?? ['send'])
+  const draftProtocolInfo = WEBHOOK_PROTOCOL_INFO[draft.protocol]
+  const protocolOptions = WEBHOOK_PROTOCOLS.filter((p) =>
+    draft.direction === 'inbound' ? WEBHOOK_PROTOCOL_INFO[p].inboundSupported : WEBHOOK_PROTOCOL_INFO[p].outboundSupported,
+  )
+  const portListId = `wh-ports-${props.installationId ?? 'decl'}-${draft.direction}`
+  const portSuggestions = draft.direction === 'inbound'
+    ? [...new Set([...portChoices, ...DYNAMIC_INBOUND_PORT_SUGGESTIONS])]
+    : [...new Set([...portChoices, ...DYNAMIC_OUTBOUND_PORT_SUGGESTIONS])]
+
+  const anyInboundLocalhost = bindings !== null
+    && bindings.some((b) => b.endpointPath !== null && isLocalhostUrl(fullEndpointUrl(b.endpointPath)))
 
   return html`
     <div className="rack-webhooks" data-testid="addon-webhooks-panel">
       <div className="rack-webhooks-head">
         <div>
           <bdi className="mono">${props.fileName}</bdi> 기준 · 수신 ${incomingCount} · 발신 ${outgoingCount}
+          ${allowDynamicPorts && html` · <span className="rack-wh-chip">멀티포트 Patchbay 지원</span>`}
           ${bindings !== null && totalCount > 0 && (unreadyCount === 0
             ? html` · <span className="rack-wh-pill" data-tone="ok">모든 키 준비됨</span>`
             : html` · <span className="rack-wh-pill" data-tone="err">키 점검 필요 ${unreadyCount}건</span>`)}
         </div>
         <div className="rack-webhooks-head-actions">
-          <a className="btn-ghost" href="#/lanes?view=patchbay">Patchbay 연결</a>
+          ${!props.hidePatchbayLink && html`<a className="btn-ghost" href="#/lanes?view=patchbay">Patchbay 연결</a>`}
           ${props.inventoryState !== 'legacy' && html`
             <button
               type="button"
@@ -323,6 +409,21 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
         </div>
       `}
 
+      ${props.inventoryState !== 'legacy' && props.lockedReason === null && inventory !== null && html`
+        <div className="rack-wh-presets" aria-label="빠른 Webhook 프리셋">
+          <span className="rack-wh-presets-label">빠른 추가</span>
+          ${WEBHOOK_QUICK_PRESETS.map((preset) => html`
+            <button
+              key=${preset.key}
+              type="button"
+              className="btn-ghost rack-wh-preset-btn"
+              data-testid=${`webhook-preset-${preset.key}`}
+              disabled=${formBusy || keyBusy}
+              onClick=${() => openAddForm(preset)}
+            >+ ${preset.label}</button>
+          `)}
+        </div>
+      `}
       ${inventory !== null && !inventory.operatorAuthority && html`
         <div className="rack-wh-banner" data-tone="warn" role="status" data-testid="addon-webhook-authority-banner">
           <span>
@@ -338,6 +439,14 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
         </div>
       `}
 
+      ${anyInboundLocalhost && html`
+        <div className="rack-wh-banner" data-tone="info" role="note">
+          <span>
+            현재 로컬 주소(<code className="mono">127.0.0.1 / localhost</code>)로 열려 있습니다. GitHub·Stripe·Slack 같은 외부 서비스에서 수신하려면 Cloudflare Tunnel·ngrok·Tailscale Funnel 등 HTTPS 공개 URL을 연결하고, 로컬 동작은 각 항목의 <strong>curl 테스트</strong>로 바로 검증하세요.
+          </span>
+        </div>
+      `}
+
       ${props.inventoryState === 'legacy' && html`
         <div className="rack-wh-banner" data-tone="info" role="status" data-testid="addon-webhook-legacy-notice">
           실행 중인 서버가 Webhook 자격 증명 조회 API를 아직 노출하지 않아 저장된 포트 요약만 표시합니다. 서버를 재시작하면 키 상태·발급과 구조화 편집을 사용할 수 있습니다.
@@ -350,7 +459,7 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
 
       ${bindings !== null && bindings.length === 0 && formMode === 'closed' && html`
         <div className="dtable-absent" data-testid="addon-webhooks-empty">
-          선언된 Webhook 연결이 없습니다. <strong>+ Webhook 연결 추가</strong>로 수신 또는 발신 연결을 추가하세요.
+          선언된 Webhook 연결이 없습니다. 위의 <strong>빠른 추가</strong> 또는 <strong>+ Webhook 연결 추가</strong>로 GitHub·Stripe·Slack·Discord·Linear·범용 HMAC·Bearer 연결을 추가하세요.
         </div>
       `}
 
@@ -358,10 +467,15 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
         <ul className="rack-wh-list" aria-label="저장된 Webhook 연결">
           ${bindings.map((binding) => {
             const statusInfo = WEBHOOK_CREDENTIAL_STATUS_INFO[binding.credentialStatus]
+            const protoInfo = WEBHOOK_PROTOCOL_INFO[binding.protocol]
             const keyOpen = keyTargetId === binding.id
+            const curlOpen = curlOpenId === binding.id
             const canSaveKeyNow = binding.canProvision && inventory !== null && inventory.enabled && inventory.operatorAuthority
             const keyValidation = keyValue !== '' ? validateWebhookKey(binding.protocol, keyValue) : null
             const fullUrl = binding.endpointPath !== null ? fullEndpointUrl(binding.endpointPath) : null
+            const curlSnippet = fullUrl !== null
+              ? buildWebhookCurlExample(binding.protocol, fullUrl, binding.timestampToleranceSeconds)
+              : null
             return html`
               <li key=${binding.id} className="rack-wh-item" data-webhook-id=${binding.id} data-credential-status=${binding.credentialStatus}>
                 <div className="rack-wh-row-top">
@@ -371,7 +485,7 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
                     <span className="rack-wh-port">${binding.direction === 'inbound' ? '출력' : '동작'} <bdi className="mono">${binding.port}</bdi></span>
                   </div>
                   <div className="rack-wh-row-badges">
-                    <span className="rack-wh-chip mono">${binding.protocol}</span>
+                    <span className="rack-wh-chip" title=${protoInfo.providers.join(', ')}>${protocolShortLabel(binding.protocol)} · <span className="mono">${binding.protocol}</span></span>
                     <span className="rack-wh-chip">
                       ${binding.identity.kind === 'installation' ? '설치 공용' : html`Keeper <bdi className="mono">${binding.identity.keeper}</bdi>`}
                     </span>
@@ -398,6 +512,10 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
                     <span>${protocolSignatureGuide(binding.protocol, binding.timestampToleranceSeconds)} · secret <bdi className="mono">${binding.secretName}</bdi></span>
                   </div>
                   <div className="rack-wh-meta-line">
+                    <span className="rack-wh-meta-k">호환 서비스</span>
+                    <span>${protoInfo.providers.join(' · ')}</span>
+                  </div>
+                  <div className="rack-wh-meta-line">
                     <span className="rack-wh-meta-k">Patchbay</span>
                     <code className="mono rack-wh-code">${binding.patchbayJack}</code>
                     <button type="button" className="btn-ghost rack-wh-mini" onClick=${() => void copyText('Patchbay 잭', binding.patchbayJack)}>복사</button>
@@ -416,6 +534,14 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
                       disabled=${keyBusy || formBusy}
                       onClick=${() => keyOpen ? closeKeyDrawer() : openKeyDrawer(binding.id)}
                     >${keyOpen ? '키 입력 닫기' : binding.credentialStatus === 'ready' ? '키 교체' : '키 설정'}</button>
+                  `}
+                  ${curlSnippet !== null && html`
+                    <button
+                      type="button"
+                      className="btn-ghost"
+                      data-testid=${`webhook-curl-btn-${binding.id}`}
+                      onClick=${() => setCurlOpenId((cur) => cur === binding.id ? null : binding.id)}
+                    >${curlOpen ? 'curl 닫기' : 'curl 테스트'}</button>
                   `}
                   ${!binding.canProvision && binding.identity.kind === 'keeper' && html`
                     <a
@@ -453,6 +579,16 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
                       `}
                 </div>
 
+                ${curlOpen && curlSnippet !== null && html`
+                  <div className="rack-wh-curl-box" data-testid=${`webhook-curl-box-${binding.id}`}>
+                    <div className="rack-wh-key-head">
+                      <strong>${binding.id} 로컬 테스트 명령 (${binding.protocol})</strong>
+                      <button type="button" className="btn-ghost rack-wh-mini" onClick=${() => void copyText('curl 명령', curlSnippet)}>명령 복사</button>
+                    </div>
+                    <pre className="rack-wh-curl-pre"><code>${curlSnippet}</code></pre>
+                  </div>
+                `}
+
                 ${keyOpen && canSaveKeyNow && html`
                   <form
                     className="rack-wh-key-drawer"
@@ -463,6 +599,7 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
                       <strong>${binding.id} 서명 키 저장 (Write-only)</strong>
                       <span className="rack-wh-key-note">저장된 키는 다시 표시되지 않습니다.</span>
                     </div>
+                    <div className="rack-wh-key-note">${protoInfo.keyHint}</div>
                     <div className="rack-wh-key-row">
                       <input
                         type=${keyVisible ? 'text' : 'password'}
@@ -470,7 +607,7 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
                         autoComplete="off"
                         spellCheck=${false}
                         aria-label=${`${binding.id} 서명 키`}
-                        placeholder=${binding.protocol === 'standard_v1' ? 'whsec_... (Base64 24~64바이트)' : '서명 키 문자열 입력 또는 자동 생성'}
+                        placeholder=${protoInfo.keyPlaceholder}
                         value=${keyValue}
                         disabled=${keyBusy}
                         onInput=${(event: SyntheticEvent) => {
@@ -577,10 +714,19 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
                 disabled=${formBusy}
                 onChange=${(event: SyntheticEvent) => {
                   const direction = (event.currentTarget as HTMLSelectElement).value as 'inbound' | 'outbound'
-                  const nextPort = direction === 'inbound'
-                    ? (inventory?.availableOutputs[0] ?? 'received')
-                    : (inventory?.availableActions[0] ?? 'send')
-                  setDraft((cur) => ({ ...cur, direction, port: nextPort }))
+                  setDraft((cur) => {
+                    const nextProtocol: WebhookProtocol = direction === 'inbound' && !WEBHOOK_PROTOCOL_INFO[cur.protocol].inboundSupported
+                      ? 'github_v1'
+                      : cur.protocol
+                    const info = WEBHOOK_PROTOCOL_INFO[nextProtocol]
+                    const nextPort = allowDynamicPorts
+                      ? (direction === 'inbound' ? info.suggestedInboundPort : uniquePort(info.suggestedOutboundPort, 'outbound', bindings ?? []))
+                      : (direction === 'inbound' ? (inventory?.availableOutputs[0] ?? 'received') : (inventory?.availableActions[0] ?? 'send'))
+                    const nextTol = direction === 'inbound' && info.toleranceMode === 'required'
+                      ? (cur.timestampToleranceSeconds || String(DEFAULT_STANDARD_TOLERANCE_SECONDS))
+                      : ''
+                    return { ...cur, direction, protocol: nextProtocol, port: nextPort, timestampToleranceSeconds: nextTol }
+                  })
                 }}
               >
                 <option value="inbound">수신 (inbound → Patchbay 출력)</option>
@@ -589,8 +735,22 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
             </label>
             <label>
               <span>${draft.direction === 'inbound' ? '출력 포트 (output_id)' : '동작 포트 (action_id)'}</span>
-              ${portChoices.length > 0
+              ${allowDynamicPorts || portChoices.length === 0
                 ? html`
+                    <input
+                      type="text"
+                      className="mono"
+                      list=${portListId}
+                      value=${draft.port}
+                      placeholder=${draft.direction === 'inbound' ? '예: github_pr' : '예: notify_slack'}
+                      disabled=${formBusy}
+                      onInput=${(event: SyntheticEvent) => setDraft((cur) => ({ ...cur, port: (event.currentTarget as HTMLInputElement).value }))}
+                    />
+                    <datalist id=${portListId}>
+                      ${portSuggestions.map((port) => html`<option key=${port} value=${port} />`)}
+                    </datalist>
+                  `
+                : html`
                     <select
                       className="mono"
                       value=${draft.port}
@@ -599,15 +759,6 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
                     >
                       ${portChoices.map((port) => html`<option key=${port} value=${port}>${port}</option>`)}
                     </select>
-                  `
-                : html`
-                    <input
-                      type="text"
-                      className="mono"
-                      value=${draft.port}
-                      disabled=${formBusy}
-                      onInput=${(event: SyntheticEvent) => setDraft((cur) => ({ ...cur, port: (event.currentTarget as HTMLInputElement).value }))}
-                    />
                   `}
             </label>
             <label>
@@ -618,11 +769,20 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
                 disabled=${formBusy}
                 onChange=${(event: SyntheticEvent) => {
                   const protocol = (event.currentTarget as HTMLSelectElement).value as WebhookProtocol
-                  setDraft((cur) => ({ ...cur, protocol }))
+                  const info = WEBHOOK_PROTOCOL_INFO[protocol]
+                  setDraft((cur) => {
+                    const nextTol = cur.direction === 'inbound' && info.toleranceMode === 'required'
+                      ? (cur.timestampToleranceSeconds || String(DEFAULT_STANDARD_TOLERANCE_SECONDS))
+                      : info.toleranceMode === 'optional'
+                        ? cur.timestampToleranceSeconds
+                        : ''
+                    return { ...cur, protocol, timestampToleranceSeconds: nextTol }
+                  })
                 }}
               >
-                <option value="standard_v1">standard_v1 (Standard Webhooks · whsec_)</option>
-                <option value="masc_v1">masc_v1 (X-MASC-Signature · sha256=)</option>
+                ${protocolOptions.map((proto) => html`
+                  <option key=${proto} value=${proto}>${WEBHOOK_PROTOCOL_INFO[proto].optionLabel}</option>
+                `)}
               </select>
             </label>
             <label>
@@ -663,14 +823,15 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
                 onInput=${(event: SyntheticEvent) => setDraft((cur) => ({ ...cur, secretName: (event.currentTarget as HTMLInputElement).value }))}
               />
             </label>
-            ${draft.direction === 'inbound' && draft.protocol === 'standard_v1' && html`
+            ${draft.direction === 'inbound' && (draftProtocolInfo.toleranceMode === 'required' || draftProtocolInfo.toleranceMode === 'optional') && html`
               <label>
-                <span>타임스탬프 허용 오차(초)</span>
+                <span>${draftProtocolInfo.toleranceMode === 'required' ? '타임스탬프 허용 오차(초)' : '타임스탬프 허용 오차(초 · 선택)'}</span>
                 <input
                   type="number"
                   min="1"
                   step="1"
                   className="mono"
+                  placeholder=${draftProtocolInfo.toleranceMode === 'optional' ? '비워 두면 생략' : '300'}
                   value=${draft.timestampToleranceSeconds}
                   disabled=${formBusy}
                   onInput=${(event: SyntheticEvent) => setDraft((cur) => ({ ...cur, timestampToleranceSeconds: (event.currentTarget as HTMLInputElement).value }))}
@@ -684,13 +845,21 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
                   type="url"
                   className="mono"
                   value=${draft.destination}
-                  placeholder="https://example.com/hooks/masc"
+                  placeholder=${draftProtocolInfo.destinationPlaceholder}
                   disabled=${formBusy}
                   onInput=${(event: SyntheticEvent) => setDraft((cur) => ({ ...cur, destination: (event.currentTarget as HTMLInputElement).value }))}
                 />
               </label>
             `}
           </div>
+          <div className="rack-wh-key-note">
+            <strong>${draftProtocolInfo.shortLabel}</strong> · 호환: ${draftProtocolInfo.providers.join(', ')} · 규격: <span className="mono">${draftProtocolInfo.headerSpec}</span>
+          </div>
+          ${allowDynamicPorts && html`
+            <div className="rack-wh-key-note">
+              포트 이름(<code className="mono">${draft.direction === 'inbound' ? `out.${draft.port || '<port>'}` : `in.act:${draft.port || '<port>'}`}</code>)을 자유롭게 지정해 하나의 Webhook 선언에서 여러 Patchbay 잭을 분리할 수 있습니다.
+            </div>
+          `}
           ${draft.identityKind === 'keeper' && html`
             <div className="rack-wh-key-note">
               Keeper 전용 연결은 저장 뒤 해당 Keeper의 소유자가 <strong>키 설정</strong>(또는 Keeper Config)에서 서명 키를 저장해야 승인됩니다. 한 선언 파일에는 하나의 소유 주체만 둘 수 있습니다.

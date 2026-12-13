@@ -8,8 +8,13 @@
  */
 
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { Webhook } from 'lucide-react'
 import { html } from '../../lib/html'
 import { shortJackLabel, shortPortLabel, type PatchbayPatch } from './patchbay-model'
+import {
+  protocolShortLabel,
+  type WebhookDeclarationInventory,
+} from '../runtime/addon-webhooks'
 import type { DockAnswer, DockTemplate } from './patchbay-dock'
 import { PatchbayDockQuestions } from './patchbay-dock-questions'
 import {
@@ -72,6 +77,10 @@ export interface PatchbayStageViewProps {
    *  group's seat. A Keeper or group card that is none of them is an empty
    *  seat. With it absent no seat is offered. */
   readonly seatOccupants?: readonly SeatOccupant[]
+  /** Webhook declarations keyed by `addon:<runId>/<installationId>`. */
+  readonly webhookByAddress?: ReadonlyMap<string, WebhookDeclarationInventory>
+  /** Open the inline Patchbay Webhook drawer focused on an installation. */
+  readonly onOpenWebhookDrawer?: (installationId: string) => void
 }
 
 /** The modules a reader can put on the rack, in the order the drawer lists
@@ -82,7 +91,7 @@ const MODULE_TEMPLATES: readonly { readonly template: DockTemplate; readonly not
   { template: 'GROUP', note: '여러 Keeper 의 묶음. 쉬는 한 명이나 전체에게 보내요.' },
   { template: 'TOOL', note: '도구 호출이 성공하거나 실패했을 때 알려요.' },
   { template: 'FUSION', note: '정책에 등록된 프리셋으로 심의를 요청하고 결과를 받습니다.' },
-  { template: 'ADDON', note: '설치한 Add-on 의 산출물을 받고, 실행을 맡겨요.' },
+  { template: 'ADDON', note: '설치한 Add-on · Webhook 의 수신 이벤트를 받고, 외부 발신·실행을 맡겨요.' },
   { template: 'SCHEDULE', note: '회차가 도래하면 예약에 지정한 Keeper의 받은함으로 보내요.' },
   { template: 'UTILITY_JOIN', note: '여러 신호가 다 모이면 통과시켜요.' },
   { template: 'UTILITY_GATE', note: '조건이 맞을 때만 통과시켜요.' },
@@ -328,10 +337,19 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
     const emptySeat = takesSeat && !seatOccupants.some((occupant) => occupant.address === card.address)
     const others = takesSeat ? seatOccupants.filter((occupant) => occupant.address !== card.address) : []
     const reseatHere = reseating.open !== null && reseating.open.seat === card.address ? reseating.open : null
+    const webhookDecl = card.kind === 'ADDON' ? (props.webhookByAddress?.get(card.address) ?? null) : null
+    const isWebhookCard = webhookDecl !== null && (webhookDecl.packageId === 'webhook' || webhookDecl.bindings.length > 0)
+    const webhookUnready = webhookDecl !== null
+      ? webhookDecl.bindings.filter((b) => b.credentialStatus !== 'ready').length
+      : 0
+    const webhookProtocols = webhookDecl !== null
+      ? [...new Set(webhookDecl.bindings.map((b) => protocolShortLabel(b.protocol)))]
+      : []
+    const displayKind = isWebhookCard ? 'Webhook' : kind
     return html`
       <article
         key=${card.address}
-        className="pb-stage-card"
+        className=${`pb-stage-card ${isWebhookCard ? 'pb-stage-card--webhook' : ''}`}
         data-kind=${card.kind}
         data-testid=${`pb-stage-card-${card.address}`}
         data-pb-stage-card=${card.address}
@@ -340,7 +358,7 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
         data-held=${carriedFrom ? 'true' : 'false'}
         data-takes=${dropsHere ? 'true' : takes === null ? undefined : takes.takes ? 'true' : 'false'}
         data-arrived=${arrived === card.address ? 'true' : 'false'}
-        aria-label=${`${kind} ${name.title}`}
+        aria-label=${`${displayKind} ${name.title}`}
       >
         ${card.inSockets.length > 0 && html`
           <ul className="pb-stage-sockets pb-stage-sockets--in" aria-label="받음 잭">
@@ -348,7 +366,10 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
           </ul>
         `}
         <div className="pb-stage-face">
-          <span className="pb-kicker">${kind}</span>
+          <span className="pb-kicker">
+            ${isWebhookCard && html`<${Webhook} size=${12} aria-hidden="true" /> `}
+            ${displayKind}
+          </span>
           <h3 className="pb-stage-title">
             ${roster !== undefined && seated !== null
               ? html`<${StageKeeperTitle}
@@ -361,6 +382,20 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
               : name.title}
           </h3>
           ${name.sub !== null && html`<p className="pb-stage-sub mono">${name.sub}</p>`}
+          ${isWebhookCard && webhookDecl !== null && html`
+            <div className="pb-stage-wh-meta">
+              ${!webhookDecl.operatorAuthority
+                ? html`<span className="pb-wh-badge" data-tone="warn">권한 필요</span>`
+                : webhookUnready > 0
+                  ? html`<span className="pb-wh-badge" data-tone="err">키 점검 ${webhookUnready}</span>`
+                  : webhookDecl.bindings.length > 0
+                    ? html`<span className="pb-wh-badge" data-tone="ok">준비됨 ${webhookDecl.bindings.length}</span>`
+                    : html`<span className="pb-wh-badge" data-tone="idle">연결 없음</span>`}
+              ${webhookProtocols.slice(0, 3).map((label) => html`
+                <span key=${label} className="pb-wh-proto-tag">${label}</span>
+              `)}
+            </div>
+          `}
           ${emptySeat && html`
             <span
               className="pb-stage-seat-note"
@@ -407,7 +442,7 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
               >
                 옮기기
               </button>
-              ${reseating.available && others.length > 0 && html`
+                ${reseating.available && others.length > 0 && html`
                 <button
                   type="button"
                   className="pb-stage-link"
@@ -421,6 +456,16 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
                   onClick=${() => (reseatHere !== null ? reseating.cancel() : reseating.begin(card.address))}
                 >
                   바꾸기
+                </button>
+              `}
+              ${isWebhookCard && webhookDecl !== null && props.onOpenWebhookDrawer !== undefined && html`
+                <button
+                  type="button"
+                  className="pb-stage-link"
+                  data-testid=${`pb-stage-webhook-manage-${webhookDecl.installationId}`}
+                  onClick=${() => props.onOpenWebhookDrawer?.(webhookDecl.installationId)}
+                >
+                  Webhook 설정
                 </button>
               `}
             `}

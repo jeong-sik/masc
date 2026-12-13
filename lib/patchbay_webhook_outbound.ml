@@ -85,26 +85,32 @@ let transport_key : transport Eio.Fiber.key = Eio.Fiber.create_key ()
 type outcome =
   | Acknowledged of int
   | Unconfirmed_response of int
-  | Failed_before_post of string
-  | Post_outcome_unknown of string
+  | Failed_before_post of External_activity.detail_code * string
+  | Post_outcome_unknown of External_activity.detail_code * string
 
 let http_status code =
   if code >= 200 && code < 300 then Acknowledged code else Unconfirmed_response code
 
 let response_outcome = function
   | Ok (reply : Http.response) -> http_status reply.status
-  | Error Http.Pool_unavailable -> Failed_before_post "HTTP client unavailable"
+  | Error Http.Pool_unavailable ->
+      Failed_before_post (External_activity.Transport_unavailable, "HTTP client unavailable")
   | Error (Http.Request_failed reason) ->
       match reason with
-      | Http.Pool.Connect_failed _ -> Failed_before_post "connection could not be established"
-      | Connect_held_back _ -> Failed_before_post "connection was not opened"
-      | Invalid_request _ -> Failed_before_post "HTTP client refused the request"
+      | Http.Pool.Connect_failed _ ->
+          Failed_before_post (External_activity.Connect_failed, "connection could not be established")
+      | Connect_held_back _ ->
+          Failed_before_post (External_activity.Connect_failed, "connection was not opened")
+      | Invalid_request _ ->
+          Failed_before_post (External_activity.Payload_invalid, "HTTP client refused the request")
       | Body_limit_exceeded {status; _} ->
           (* The peer already returned this status. Its response body is never
              evidence for an action or an input to a later cable. *)
           http_status status
-      | Timed_out _ | Idle_timed_out _ -> Post_outcome_unknown "HTTP exchange timed out"
-      | Exchange_failed _ -> Post_outcome_unknown "HTTP exchange lost its response"
+      | Timed_out _ | Idle_timed_out _ ->
+          Post_outcome_unknown (External_activity.Timeout, "HTTP exchange timed out")
+      | Exchange_failed _ ->
+          Post_outcome_unknown (External_activity.Transport_unavailable, "HTTP exchange lost its response")
 
 let result ~delivery_id (connection : Binding.connection) outcome =
   let status, code, detail = match outcome with
@@ -112,8 +118,8 @@ let result ~delivery_id (connection : Binding.connection) outcome =
         Lane_addon_action.Package_confirmed, Some code, "receiver accepted the HTTP request"
     | Unconfirmed_response code ->
         Package_outcome_unknown, Some code, "receiver returned a non-success HTTP status"
-    | Failed_before_post reason -> Package_failed_before_effect, None, reason
-    | Post_outcome_unknown reason -> Package_outcome_unknown, None, reason in
+    | Failed_before_post (_, reason) -> Package_failed_before_effect, None, reason
+    | Post_outcome_unknown (_, reason) -> Package_outcome_unknown, None, reason in
   let result = `Assoc ([
     "delivery_id", `String delivery_id;
     "binding_id", `String connection.binding_id;
@@ -138,14 +144,22 @@ let payload_fields (req : Patchbay_addon_driver.request) (connection : Binding.c
       "principal_fingerprint", `String connection.principal_fingerprint;
       "identity", Binding.identity_to_json connection.identity ] ]
 
+let binding_detail_code = function
+  | Binding.Credential_unavailable -> External_activity.Missing_credential
+  | Binding.Configuration_unavailable | Binding_unavailable | Direction_mismatch
+  | Operator_authority_required | Owner_mismatch | Identity_unavailable
+  | Invalid_signature | Authority_changed | Protocol_mismatch ->
+      External_activity.Authority_changed
+
 let send ~config ~transport ~url ~(admitted : Binding.connection) ~delivery_id
     ~payload ~max_reply_bytes =
-  let refusal reason = Failed_before_post reason in
+  let refusal code reason = Failed_before_post (code, reason) in
   match transport.resolve (Uri.of_string url) with
-  | Error (Outbound_address.Resolver_failed _) -> refusal "destination DNS resolution failed"
+  | Error (Outbound_address.Resolver_failed _) ->
+      refusal External_activity.Dns_failed "destination DNS resolution failed"
   | Error ((Missing_host | Local_host_name | No_address | Refused_address _ | Non_ip_address) as rejection) ->
-      refusal (Outbound_address.host_refusal_to_string rejection)
-  | Ok [] -> refusal "destination has no admitted addresses"
+      refusal External_activity.Dns_failed (Outbound_address.host_refusal_to_string rejection)
+  | Ok [] -> refusal External_activity.Dns_failed "destination has no admitted addresses"
   | Ok resolved_addresses ->
       (* DNS and queue admission both yield. Use the current credential only
          after verifying that this exact destination and principal still own
@@ -153,14 +167,14 @@ let send ~config ~transport ~url ~(admitted : Binding.connection) ~delivery_id
       let current = Binding.resolve_outbound ~config ~installation_id:admitted.installation_id
           ~binding_id:admitted.binding_id in
       match current with
-      | Error reason -> refusal (Binding.error_to_string reason)
+      | Error reason -> refusal (binding_detail_code reason) (Binding.error_to_string reason)
       | Ok current ->
           match Binding.same_authority admitted (Binding.outbound_connection current) with
-          | Error reason -> refusal (Binding.error_to_string reason)
+          | Error reason -> refusal (binding_detail_code reason) (Binding.error_to_string reason)
           | Ok () ->
               match Lane_webhook_wire.encode ~outbound:current ~now:(Time_compat.now ())
                       ~delivery_id ~payload with
-              | Error reason -> refusal reason
+              | Error reason -> refusal External_activity.Payload_invalid reason
               | Ok message ->
                   transport.post ~resolved_addresses ~url ~headers:message.headers
                     ~body:message.body ~max_reply_bytes |> response_outcome
@@ -185,13 +199,15 @@ let prepare_bound ~config ?terminal (req : Patchbay_addon_driver.request) select
   let transport = Option.value ~default:transport (Eio.Fiber.get transport_key) in
   let perform ~max_reply_bytes =
     let outcome = send ~config ~transport ~url ~admitted ~delivery_id ~payload:transmitted ~max_reply_bytes in
+    let detail, delivery =
+      match outcome with
+      | Acknowledged status -> None, External_activity.Acknowledged status
+      | Unconfirmed_response status -> Some External_activity.Http_error, External_activity.Unknown (Some status)
+      | Failed_before_post (code, _) -> Some code, External_activity.Not_dispatched
+      | Post_outcome_unknown (code, _) -> Some code, External_activity.Unknown None
+    in
     External_activity_capture.webhook ~base_path:config.Workspace.base_path ~connection:admitted
-      ~key:delivery_id ~at:(Time_compat.now ())
-      (match outcome with
-       | Acknowledged status -> Acknowledged status
-       | Unconfirmed_response status -> Unknown (Some status)
-       | Failed_before_post _ -> Not_dispatched
-       | Post_outcome_unknown _ -> Unknown None);
+      ~key:delivery_id ~at:(Time_compat.now ()) ?detail delivery;
     result ~delivery_id admitted outcome in
   Ok { Lane_addon_runtime.identity = admitted.identity;
        configuration_revision = admitted.configuration_revision; retained_input; perform }

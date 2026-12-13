@@ -1,6 +1,38 @@
 open Result.Syntax
 
-type protocol = Masc_v1 | Standard_v1
+type protocol =
+  | Masc_v1
+  | Standard_v1
+  | Github_v1
+  | Stripe_v1
+  | Slack_v1
+  | Discord_v1
+  | Linear_v1
+  | Hmac_sha256_v1
+  | Bearer_v1
+
+let protocol_to_string = function
+  | Masc_v1 -> "masc_v1"
+  | Standard_v1 -> "standard_v1"
+  | Github_v1 -> "github_v1"
+  | Stripe_v1 -> "stripe_v1"
+  | Slack_v1 -> "slack_v1"
+  | Discord_v1 -> "discord_v1"
+  | Linear_v1 -> "linear_v1"
+  | Hmac_sha256_v1 -> "hmac_sha256_v1"
+  | Bearer_v1 -> "bearer_v1"
+
+let protocol_of_string = function
+  | "masc_v1" -> Ok Masc_v1
+  | "standard_v1" -> Ok Standard_v1
+  | "github_v1" -> Ok Github_v1
+  | "stripe_v1" -> Ok Stripe_v1
+  | "slack_v1" -> Ok Slack_v1
+  | "discord_v1" -> Ok Discord_v1
+  | "linear_v1" -> Ok Linear_v1
+  | "hmac_sha256_v1" -> Ok Hmac_sha256_v1
+  | "bearer_v1" -> Ok Bearer_v1
+  | _ -> Error "unknown webhook protocol"
 type identity = Keeper of string | Installation
 type direction = Inbound of { output_id : string }
   | Outbound of { action_id : string; destination : string }
@@ -54,16 +86,24 @@ let parse_one json =
         let* url = string f "destination" in let+ destination = destination url in Outbound {action_id;destination}
     | _ -> Error "unknown or inconsistent webhook direction" in
   let* raw_protocol = string f "protocol" in
-  let* protocol = match raw_protocol with "masc_v1" -> Ok Masc_v1 | "standard_v1" -> Ok Standard_v1
-    | _ -> Error "unknown webhook protocol" in
+  let* protocol = protocol_of_string raw_protocol in
   let tolerance = List.assoc_opt "timestamp_tolerance_seconds" f in
   let* timestamp_tolerance_seconds = match protocol,direction with
-    | Standard_v1,Inbound _ ->
+    | Discord_v1, Inbound _ ->
+        Error "discord_v1 is outbound-only; choose another protocol for inbound webhooks"
+    | (Standard_v1 | Stripe_v1 | Slack_v1), Inbound _ ->
         (match tolerance with
          | Some (`Int seconds) when seconds>0 -> Ok (Some seconds)
          | None | Some (`Int _ | `Null | `Bool _ | `Intlit _ | `Float _ | `String _ | `List _ | `Assoc _) ->
-             Error "standard_v1 inbound requires a positive timestamp tolerance")
-    | Masc_v1,(Inbound _ | Outbound _) | Standard_v1,Outbound _ ->
+             Error (protocol_to_string protocol ^ " inbound requires a positive timestamp tolerance"))
+    | Linear_v1, Inbound _ ->
+        (match tolerance with
+         | None -> Ok None
+         | Some (`Int seconds) when seconds>0 -> Ok (Some seconds)
+         | Some (`Int _ | `Null | `Bool _ | `Intlit _ | `Float _ | `String _ | `List _ | `Assoc _) ->
+             Error "linear_v1 inbound timestamp tolerance must be a positive integer")
+    | (Masc_v1 | Github_v1 | Hmac_sha256_v1 | Bearer_v1), Inbound _
+    | (Masc_v1 | Standard_v1 | Github_v1 | Stripe_v1 | Slack_v1 | Discord_v1 | Linear_v1 | Hmac_sha256_v1 | Bearer_v1), Outbound _ ->
         (match tolerance with None -> Ok None | Some _ -> Error "this webhook connection forbids timestamp tolerance") in
   Ok {id;identity;direction;secret_name;protocol;timestamp_tolerance_seconds}
 let keeper_owner items =
@@ -88,10 +128,10 @@ let to_json t =
   let route = match t.direction with
     | Inbound {output_id} -> ["direction",`String "inbound";"output_id",`String output_id]
     | Outbound {action_id;destination} -> ["direction",`String "outbound";"action_id",`String action_id;"destination",`String destination] in
-  let protocol = match t.protocol with Masc_v1 -> "masc_v1" | Standard_v1 -> "standard_v1" in
+  let protocol = protocol_to_string t.protocol in
   let tolerance = Option.fold ~none:[] ~some:(fun seconds -> ["timestamp_tolerance_seconds",`Int seconds]) t.timestamp_tolerance_seconds in
   `Assoc (["protocol",`String protocol;"id",`String t.id;"identity",identity_to_json t.identity;"secret_name",`String t.secret_name] @ route @ tolerance)
-let validate_ports ~run_id ~installation_id ~outputs ~action_ids items =
+let validate_ports ?(allow_dynamic_ports = false) ~run_id ~installation_id ~outputs ~action_ids items =
   let module Jack = Patchbay_first_class in
   let owner = Jack.Mod_addon {run_id;installation_id} in
   let error item reason = Printf.sprintf "webhook %S: %s" item.id reason in
@@ -105,11 +145,11 @@ let validate_ports ~run_id ~installation_id ~outputs ~action_ids items =
     let* () = result in
     match item.direction with
       | Inbound {output_id} ->
-          if List.mem_assoc output_id outputs then
+          if allow_dynamic_ports || List.mem_assoc output_id outputs then
             check_jack item (Jack.validate_out_jack {owner;port=Out_addon_output output_id})
           else Error "webhook output is not declared by the package"
       | Outbound {action_id;_} ->
-          if List.mem action_id action_ids then
+          if allow_dynamic_ports || List.mem action_id action_ids then
             check_jack item (Jack.validate_in_jack {target=owner;port=In_addon_act action_id})
           else Error "webhook action is not declared by the package" in
   List.fold_left check (Ok ()) items

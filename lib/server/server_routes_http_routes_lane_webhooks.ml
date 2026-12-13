@@ -24,10 +24,12 @@ let receive request reqd =
           | H.Request.Too_large _ -> failure request reqd `Payload_too_large "request too large"
           | Internal _ -> failure request reqd `Bad_request "request body unavailable")
         ~on_body:(fun body ->
-          match Ingress.accept ~config ~installation_id ~binding_id ~headers:(Httpun.Headers.to_list request.headers) ~body with
-          | Ok {event_id;acceptance} ->
+          match Ingress.accept_http ~config ~installation_id ~binding_id ~headers:(Httpun.Headers.to_list request.headers) ~body with
+          | Ok (Ingress.Event_retained {event_id;acceptance}) ->
               let status = match acceptance with Lane_webhook_ingress_store.Retained -> "retained" | Already_retained -> "already_retained" in
               reply request reqd `Accepted (`Assoc ["event_id",`String event_id;"state",`String status])
+          | Ok (Ingress.Challenge_response challenge_json) ->
+              reply request reqd `OK challenge_json
           | Error Ingress.Binding_not_found -> failure request reqd `Not_found "webhook binding unavailable"
           | Error Authentication_failed -> failure request reqd `Unauthorized "invalid webhook signature"
           | Error (Invalid_payload _) -> failure request reqd `Bad_request "invalid signed webhook payload"
@@ -109,9 +111,7 @@ let binding_schema_flags = function
       forbids_sources, forbids_records
   | Some _ | None -> false, false
 
-let protocol_to_string = function
-  | Lane_webhook_config.Masc_v1 -> "masc_v1"
-  | Lane_webhook_config.Standard_v1 -> "standard_v1"
+let protocol_to_string = Lane_webhook_config.protocol_to_string
 
 let declaration_webhooks_json ~base_path ~can_provision_installation ~can_provision_keeper
     (d : Lane_addon_config.declaration) =
@@ -126,6 +126,7 @@ let declaration_webhooks_json ~base_path ~can_provision_installation ~can_provis
   in
   let available_outputs = List.map fst d.package.outputs in
   let available_actions = Option.to_list d.package.action_tool @ d.package.exported_tools in
+  let allow_dynamic_ports = String.equal d.package.id "webhook" in
   let bindings =
     List.map
       (fun (item : Lane_webhook_config.t) ->
@@ -181,6 +182,7 @@ let declaration_webhooks_json ~base_path ~can_provision_installation ~can_provis
     "installation_id", `String d.id;
     "run_id", `String d.run_id;
     "package_id", `String d.package.id;
+    "manifest_path", `String d.manifest_path;
     "file_name", `String (Filename.basename d.source_path);
     "source_path", `String d.source_path;
     "source_revision", `String d.source_revision;
@@ -188,6 +190,7 @@ let declaration_webhooks_json ~base_path ~can_provision_installation ~can_provis
     "operator_authority", `Bool operator_authority;
     "forbids_binding_sources", `Bool forbids_binding_sources;
     "forbids_binding_records", `Bool forbids_binding_records;
+    "allow_dynamic_ports", `Bool allow_dynamic_ports;
     "available_outputs", `List (List.map (fun s -> `String s) available_outputs);
     "available_actions", `List (List.map (fun s -> `String s) available_actions);
     "bindings", `List bindings;

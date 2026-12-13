@@ -425,7 +425,19 @@ export type InputChange =
   | { readonly kind: 'remove_record'; readonly sourceId: string; readonly shown: string }
 
 /** Mirrors `Lane_webhook_config.protocol`. */
-export type WebhookProtocol = 'masc_v1' | 'standard_v1'
+export const WEBHOOK_PROTOCOLS = [
+  'standard_v1',
+  'github_v1',
+  'stripe_v1',
+  'slack_v1',
+  'discord_v1',
+  'linear_v1',
+  'hmac_sha256_v1',
+  'bearer_v1',
+  'masc_v1',
+] as const
+
+export type WebhookProtocol = (typeof WEBHOOK_PROTOCOLS)[number]
 
 /** Mirrors `Lane_webhook_config.identity`. */
 export type WebhookIdentity =
@@ -523,13 +535,18 @@ function webhookFields(spec: WebhookSpec): Record<string, unknown> {
     ? { kind: 'installation' }
     : { kind: 'keeper', keeper: spec.identity.keeper }
   if (spec.direction === 'inbound') {
+    const acceptsTolerance =
+      spec.protocol === 'standard_v1'
+      || spec.protocol === 'stripe_v1'
+      || spec.protocol === 'slack_v1'
+      || spec.protocol === 'linear_v1'
     return {
       identity,
       direction: 'inbound',
       output_id: spec.outputId,
       protocol: spec.protocol,
       secret_name: spec.secretName,
-      ...(spec.protocol === 'standard_v1' && spec.timestampToleranceSeconds !== undefined
+      ...(acceptsTolerance && spec.timestampToleranceSeconds !== undefined
         ? { timestamp_tolerance_seconds: spec.timestampToleranceSeconds }
         : {}),
     }

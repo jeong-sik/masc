@@ -68,6 +68,15 @@ let decode_key protocol key = match protocol with
                 && String.equal encoded (Base64.encode_string bytes) -> Ok bytes
             | Ok _ | Error _ -> Error "invalid Standard Webhooks symmetric key")
        | _ -> Error "invalid Standard Webhooks key serialization")
+  | Github_v1 | Stripe_v1 | Slack_v1 | Discord_v1 | Linear_v1 | Hmac_sha256_v1 ->
+      let stripped = Keeper_secret_projection.strip_one_final_newline key in
+      if stripped="" then Error "empty webhook key" else Ok stripped
+  | Bearer_v1 ->
+      let stripped = Keeper_secret_projection.strip_one_final_newline key in
+      if stripped="" then Error "empty webhook key"
+      else if not (String.for_all (fun c -> c >= '!' && c <= '~') stripped) then
+        Error "bearer_v1 token must contain visible ASCII characters without whitespace or control characters"
+      else Ok stripped
 let approval_revision (d:Lane_addon_config.declaration) connection =
   digest (`Assoc ["installation_id",`String d.id;"run_id",`String d.run_id;
       "configuration_revision",`String d.revision;"connection",C.to_json connection])

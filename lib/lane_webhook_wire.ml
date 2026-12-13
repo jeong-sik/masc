@@ -15,12 +15,56 @@ let header_values name headers =
 let one_header name headers =
   match header_values name headers with
   | [value] when value <> "" -> Ok value
-  | _ -> Error Invalid_authentication
+  | [] | [_] | _ :: _ :: _ -> Error Invalid_authentication
+
+let first_auth_header names headers =
+  let rec find = function
+    | [] -> Error Invalid_authentication
+    | name :: rest ->
+        (match header_values name headers with
+         | [] -> find rest
+         | [value] when value <> "" -> Ok value
+         | [_] | _ :: _ :: _ -> Error Invalid_authentication)
+  in
+  find names
 
 let valid_id id =
   id <> "" && String.for_all (fun c -> c >= '!' && c <= '~') id
 
 let valid_standard_id id = valid_id id && not (String.contains id '.')
+
+let first_delivery_id names headers =
+  let rec find = function
+    | [] -> None
+    | name :: rest ->
+        (match header_values name headers with
+         | [] -> find rest
+         | [value] when valid_id value -> Some value
+         | [_] | _ :: _ :: _ -> find rest)
+  in
+  find names
+
+let body_fingerprint body =
+  String.sub (Sha256.to_hex (Sha256.digest_string body)) 0 24
+
+let json_string_field json key =
+  match json with
+  | `Assoc fields ->
+      (match List.assoc_opt key fields with
+       | Some (`String value) when valid_id value -> Some value
+       | Some _ | None -> None)
+  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> None
+
+let json_int64_field json key =
+  match json with
+  | `Assoc fields ->
+      (match List.assoc_opt key fields with
+       | Some (`Int n) -> Some (Int64.of_int n)
+       | Some (`Intlit s) -> Int64.of_string_opt s
+       | Some (`Float f) when Float.is_finite f && f >= 0. && f < Int64.to_float Int64.max_int ->
+           Some (Int64.of_float f)
+       | Some _ | None -> None)
+  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> None
 
 let parse_body body =
   if not (String.is_valid_utf_8 body) then Error "webhook body is not UTF-8"
@@ -39,12 +83,27 @@ let masc_envelope body =
        | ["delivery_id", `String delivery_id; "payload", payload] when valid_id delivery_id ->
            Ok {delivery_id; payload}
        | _ -> Error "expected a signed delivery_id and payload")
-  | _ -> Error "expected a webhook envelope"
+  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
+      Error "expected a webhook envelope"
 
 let payload ~protocol ~body =
   match protocol with
   | Config.Masc_v1 -> Result.map (fun event -> event.payload) (masc_envelope body)
-  | Config.Standard_v1 -> parse_body body
+  | Config.Standard_v1 | Config.Github_v1 | Config.Stripe_v1 | Config.Slack_v1
+  | Config.Discord_v1 | Config.Linear_v1 | Config.Hmac_sha256_v1 | Config.Bearer_v1 ->
+      parse_body body
+
+let slack_challenge ~protocol data =
+  match protocol, data with
+  | Config.Slack_v1, `Assoc fields ->
+      (match List.assoc_opt "type" fields, List.assoc_opt "challenge" fields with
+       | Some (`String "url_verification"), Some (`String challenge)
+         when String.trim challenge <> "" -> Some challenge
+       | _ -> None)
+  | Config.Slack_v1, (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _)
+  | (Config.Masc_v1 | Config.Standard_v1 | Config.Github_v1 | Config.Stripe_v1
+     | Config.Discord_v1 | Config.Linear_v1 | Config.Hmac_sha256_v1 | Config.Bearer_v1), _ ->
+      None
 
 let payload_result result = Result.map_error (fun why -> Invalid_payload why) result
 
@@ -61,7 +120,11 @@ let timestamp_in_window ~now ~tolerance value =
   && match Int64.of_string_opt value with
      | Some timestamp when timestamp >= 0L ->
          Float.abs (Float.floor now -. Int64.to_float timestamp) <= float_of_int tolerance
-     | _ -> false
+     | Some _ | None -> false
+
+let timestamp_ms_in_window ~now ~tolerance ms =
+  Float.is_finite now && ms >= 0L
+  && Float.abs (Float.floor now -. (Int64.to_float ms /. 1000.)) <= float_of_int tolerance
 
 let verify_standard inbound ~now ~tolerance headers body =
   let* delivery_id = one_header "webhook-id" headers in
@@ -84,17 +147,276 @@ let verify_standard inbound ~now ~tolerance headers body =
       let* data = payload_result (parse_body body) in Ok {delivery_id; payload=data}
     else Error Invalid_authentication
 
+let strip_prefix_ci ~prefix value =
+  let plen = String.length prefix in
+  if String.length value >= plen
+     && String.equal (String.lowercase_ascii (String.sub value 0 plen)) prefix
+  then Some (String.sub value plen (String.length value - plen))
+  else None
+
+let verify_github inbound headers body =
+  let* raw_sig = one_header "x-hub-signature-256" headers in
+  match strip_prefix_ci ~prefix:"sha256=" raw_sig with
+  | Some hex when Binding.verify_hex_mac inbound ~message:body ~hex ->
+      let* data = payload_result (parse_body body) in
+      let delivery_id =
+        match first_delivery_id ["x-github-delivery"; "x-gitea-delivery"; "x-forgejo-delivery"; "x-request-id"] headers with
+        | Some id -> id
+        | None -> "github:" ^ body_fingerprint body
+      in
+      Ok {delivery_id; payload=data}
+  | Some _ | None -> Error Invalid_authentication
+
+let verify_stripe inbound ~now ~tolerance headers body =
+  let* raw_sig = one_header "stripe-signature" headers in
+  let timestamps, v1s =
+    List.fold_left (fun (ts_acc, v1_acc) part ->
+      let trimmed = String.trim part in
+      match String.index_opt trimmed '=' with
+      | None -> ts_acc, v1_acc
+      | Some idx ->
+          let k = String.trim (String.sub trimmed 0 idx) in
+          let v = String.trim (String.sub trimmed (idx + 1) (String.length trimmed - idx - 1)) in
+          if String.equal k "t" then (v :: ts_acc), v1_acc
+          else if String.equal k "v1" && v <> "" then ts_acc, (v :: v1_acc)
+          else ts_acc, v1_acc)
+      ([], []) (String.split_on_char ',' raw_sig)
+  in
+  match timestamps with
+  | [ts] when ts <> "" && v1s <> [] && timestamp_in_window ~now ~tolerance ts ->
+      let message = ts ^ "." ^ body in
+      if List.exists (fun hex -> Binding.verify_hex_mac inbound ~message ~hex) v1s then
+        let* data = payload_result (parse_body body) in
+        let delivery_id =
+          match json_string_field data "id" with
+          | Some id -> id
+          | None -> "stripe:" ^ ts ^ ":" ^ body_fingerprint body
+        in
+        Ok {delivery_id; payload=data}
+      else Error Invalid_authentication
+  | [] | [_] | _ :: _ :: _ -> Error Invalid_authentication
+
+let verify_slack inbound ~now ~tolerance headers body =
+  let* ts = one_header "x-slack-request-timestamp" headers in
+  let* raw_sig = one_header "x-slack-signature" headers in
+  if not (timestamp_in_window ~now ~tolerance ts) then Error Invalid_authentication
+  else
+    match strip_prefix_ci ~prefix:"v0=" raw_sig with
+    | Some hex when Binding.verify_hex_mac inbound ~message:("v0:" ^ ts ^ ":" ^ body) ~hex ->
+        let* data = payload_result (parse_body body) in
+        let delivery_id =
+          match json_string_field data "event_id" with
+          | Some id -> id
+          | None -> "slack:" ^ ts ^ ":" ^ body_fingerprint body
+        in
+        Ok {delivery_id; payload=data}
+    | Some _ | None -> Error Invalid_authentication
+
+let verify_linear inbound ~now ~tolerance headers body =
+  let* raw_sig = one_header "linear-signature" headers in
+  if not (Binding.verify_hex_mac inbound ~message:body ~hex:raw_sig) then
+    Error Invalid_authentication
+  else
+    let* data = payload_result (parse_body body) in
+    let* () =
+      match tolerance with
+      | None -> Ok ()
+      | Some seconds ->
+          (match json_int64_field data "webhookTimestamp" with
+           | Some ms when timestamp_ms_in_window ~now ~tolerance:seconds ms -> Ok ()
+           | Some _ | None -> Error Invalid_authentication)
+    in
+    let delivery_id =
+      match first_delivery_id ["linear-delivery"] headers with
+      | Some id -> id
+      | None -> "linear:" ^ body_fingerprint body
+    in
+    Ok {delivery_id; payload=data}
+
+let verify_hmac_sha256 inbound headers body =
+  let* raw_sig =
+    first_auth_header
+      ["x-signature-256"; "x-hub-signature-256"; "x-webhook-signature";
+       "x-shopify-hmac-sha256"; "x-vercel-signature"; "x-sentry-hook-signature";
+       "linear-signature"; "x-signature"]
+      headers
+  in
+  let candidate =
+    match strip_prefix_ci ~prefix:"sha256=" raw_sig with
+    | Some stripped -> stripped
+    | None -> raw_sig
+  in
+  let verified =
+    if Binding.verify_hex_mac inbound ~message:body ~hex:candidate then true
+    else
+      match Base64.decode ~pad:true candidate with
+      | Ok mac when String.length mac = Sha256.digest_size
+                && String.equal candidate (Base64.encode_string mac) ->
+          Binding.verify_mac inbound ~message:body ~mac
+      | Ok _ | Error _ -> false
+  in
+  if not verified then Error Invalid_authentication
+  else
+    let* data = payload_result (parse_body body) in
+    let delivery_id =
+      match first_delivery_id
+        ["idempotency-key"; "x-delivery-id"; "x-github-delivery"; "linear-delivery";
+         "x-shopify-webhook-id"; "x-request-id"; "x-webhook-id"] headers with
+      | Some id -> id
+      | None ->
+          (match json_string_field data "id" with
+           | Some id -> id
+           | None -> "hmac:" ^ body_fingerprint body)
+    in
+    Ok {delivery_id; payload=data}
+
+let verify_bearer inbound headers body =
+  let* candidate =
+    match header_values "authorization" headers with
+    | [raw] ->
+        (match strip_prefix_ci ~prefix:"bearer " raw with
+         | Some token when token <> "" -> Ok token
+         | Some _ | None -> Error Invalid_authentication)
+    | _ :: _ :: _ -> Error Invalid_authentication
+    | [] ->
+        first_auth_header ["x-webhook-token"; "x-gitlab-token"; "x-api-key"] headers
+  in
+  if not (Binding.verify_token inbound ~candidate) then Error Invalid_authentication
+  else
+    let* data = payload_result (parse_body body) in
+    let delivery_id =
+      match first_delivery_id
+        ["idempotency-key"; "x-gitlab-event-uuid"; "x-delivery-id"; "x-request-id"; "x-webhook-id"] headers with
+      | Some id -> id
+      | None ->
+          (match json_string_field data "id" with
+           | Some id -> id
+           | None -> "bearer:" ^ body_fingerprint body)
+    in
+    Ok {delivery_id; payload=data}
+
 let authenticate ~inbound ~now ~headers ~body =
   let connection = Binding.inbound_connection inbound in
   match connection.protocol, connection.timestamp_tolerance_seconds with
-    | Config.Masc_v1, None -> verify_masc inbound headers body
-    | Config.Standard_v1, Some tolerance -> verify_standard inbound ~now ~tolerance headers body
-    | Config.Masc_v1, Some _ | Config.Standard_v1, None -> Error Invalid_authentication
+  | Config.Masc_v1, None -> verify_masc inbound headers body
+  | Config.Standard_v1, Some tolerance -> verify_standard inbound ~now ~tolerance headers body
+  | Config.Github_v1, None -> verify_github inbound headers body
+  | Config.Stripe_v1, Some tolerance -> verify_stripe inbound ~now ~tolerance headers body
+  | Config.Slack_v1, Some tolerance -> verify_slack inbound ~now ~tolerance headers body
+  | Config.Linear_v1, tolerance -> verify_linear inbound ~now ~tolerance headers body
+  | Config.Hmac_sha256_v1, None -> verify_hmac_sha256 inbound headers body
+  | Config.Bearer_v1, None -> verify_bearer inbound headers body
+  | Config.Discord_v1, (None | Some _)
+  | (Config.Masc_v1 | Config.Github_v1 | Config.Hmac_sha256_v1 | Config.Bearer_v1), Some _
+  | (Config.Standard_v1 | Config.Stripe_v1 | Config.Slack_v1), None ->
+      Error Invalid_authentication
 
 let json_body value =
   let bytes = Yojson.Safe.to_string value in
   if String.is_valid_utf_8 bytes then Ok bytes
   else Error "webhook payload contains invalid UTF-8"
+
+let unix_timestamp now =
+  if not (Float.is_finite now && now >= 0. && now < Int64.to_float Int64.max_int)
+  then Error "webhook delivery has no valid attempt timestamp"
+  else Ok (Int64.to_string (Int64.of_float (Float.floor now)))
+
+let truncate_text max_len s =
+  if String.length s <= max_len then s
+  else
+    let rec safe i =
+      if i <= 0 then 0
+      else if (Char.code s.[i] land 0xC0) <> 0x80 then i
+      else safe (i - 1)
+    in
+    String.sub s 0 (safe max_len) ^ "..."
+
+let assoc_text fields key =
+  match List.assoc_opt key fields with
+  | Some (`String v) when String.trim v <> "" -> Some v
+  | Some _ | None -> None
+
+let slack_outbound_payload ~delivery_id payload =
+  match payload with
+  | `Assoc fields when List.mem_assoc "text" fields -> payload
+  | `Assoc fields ->
+      let patch_id = Option.value ~default:"patchbay" (assoc_text fields "patch_id") in
+      let cable_id = Option.value ~default:"cable" (assoc_text fields "cable_id") in
+      let action_id = Option.value ~default:"send" (assoc_text fields "action_id") in
+      let subject = Option.value ~default:"event" (assoc_text fields "subject_key") in
+      let source_event = Option.value ~default:delivery_id (assoc_text fields "source_event_id") in
+      let summary = truncate_text 240 (Printf.sprintf "[MASC] %s · %s (%s)" patch_id action_id subject) in
+      let header_title = truncate_text 140 (Printf.sprintf "MASC Webhook · %s" action_id) in
+      let fusion_blocks =
+        match List.assoc_opt "fusion_result" fields with
+        | None -> []
+        | Some fusion ->
+            let rendered = truncate_text 1800 (Yojson.Safe.to_string fusion) in
+            [`Assoc [
+              "type", `String "section";
+              "text", `Assoc ["type", `String "mrkdwn"; "text", `String ("*Fusion Result*\n```" ^ rendered ^ "```")];
+            ]]
+      in
+      let blocks = [
+        `Assoc ["type", `String "header";
+                "text", `Assoc ["type", `String "plain_text"; "text", `String header_title]];
+        `Assoc ["type", `String "section";
+                "fields", `List [
+                  `Assoc ["type", `String "mrkdwn"; "text", `String (Printf.sprintf "*Patch / Cable*\n`%s` / `%s`" patch_id cable_id)];
+                  `Assoc ["type", `String "mrkdwn"; "text", `String (Printf.sprintf "*Subject*\n`%s`" (truncate_text 200 subject))];
+                ]];
+      ] @ fusion_blocks @ [
+        `Assoc ["type", `String "context";
+                "elements", `List [
+                  `Assoc ["type", `String "mrkdwn"; "text", `String (Printf.sprintf "Event `%s` · Delivery `%s`" (truncate_text 80 source_event) (truncate_text 80 delivery_id))];
+                ]];
+      ] in
+      `Assoc [
+        "text", `String summary;
+        "blocks", `List blocks;
+        "masc_payload", payload;
+      ]
+  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
+      `Assoc [
+        "text", `String (truncate_text 240 (Yojson.Safe.to_string payload));
+        "masc_payload", payload;
+      ]
+
+let discord_outbound_payload ~delivery_id payload =
+  match payload with
+  | `Assoc fields when List.mem_assoc "content" fields || List.mem_assoc "embeds" fields -> payload
+  | `Assoc fields ->
+      let patch_id = Option.value ~default:"patchbay" (assoc_text fields "patch_id") in
+      let cable_id = Option.value ~default:"cable" (assoc_text fields "cable_id") in
+      let action_id = Option.value ~default:"send" (assoc_text fields "action_id") in
+      let subject = Option.value ~default:"event" (assoc_text fields "subject_key") in
+      let source_event = Option.value ~default:delivery_id (assoc_text fields "source_event_id") in
+      let content = truncate_text 300 (Printf.sprintf "**[MASC Patchbay]** `%s` — `%s`" action_id subject) in
+      let fusion_fields =
+        match List.assoc_opt "fusion_result" fields with
+        | None -> []
+        | Some fusion ->
+            let rendered = truncate_text 900 (Yojson.Safe.to_string fusion) in
+            [`Assoc ["name", `String "Fusion Result"; "value", `String ("```json\n" ^ rendered ^ "\n```"); "inline", `Bool false]]
+      in
+      let embed_fields = [
+        `Assoc ["name", `String "Patch / Cable"; "value", `String (Printf.sprintf "`%s` / `%s`" patch_id cable_id); "inline", `Bool true];
+        `Assoc ["name", `String "Subject"; "value", `String (Printf.sprintf "`%s`" (truncate_text 200 subject)); "inline", `Bool true];
+        `Assoc ["name", `String "Event"; "value", `String (Printf.sprintf "`%s`" (truncate_text 120 source_event)); "inline", `Bool false];
+      ] @ fusion_fields in
+      `Assoc [
+        "content", `String content;
+        "embeds", `List [
+          `Assoc [
+            "title", `String (truncate_text 200 (Printf.sprintf "MASC Webhook · %s" action_id));
+            "color", `Int 5793266;
+            "fields", `List embed_fields;
+            "footer", `Assoc ["text", `String ("Delivery " ^ truncate_text 80 delivery_id)];
+          ];
+        ];
+      ]
+  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
+      `Assoc ["content", `String (truncate_text 1800 (Yojson.Safe.to_string payload))]
 
 let encode ~outbound ~now ~delivery_id ~payload =
   let* _ = Lane_addon_json.canonical payload in
@@ -106,13 +428,47 @@ let encode ~outbound ~now ~delivery_id ~payload =
       let* signature = Result.map_error Binding.error_to_string (Binding.sign outbound ~body) in
       Ok {body; headers=("X-MASC-Signature", signature) :: headers}
   | Config.Standard_v1 when valid_standard_id delivery_id ->
-      if not (Float.is_finite now && now >= 0. && now < Int64.to_float Int64.max_int)
-      then Error "webhook delivery has no valid attempt timestamp"
-      else
-        let timestamp = Int64.to_string (Int64.of_float (Float.floor now)) in
-        let* body = json_body payload in
-        let mac = Binding.mac outbound ~message:(signed_message delivery_id timestamp body) in
-        Ok {body; headers=[
-          "webhook-id", delivery_id; "webhook-timestamp", timestamp;
-          "webhook-signature", "v1," ^ Base64.encode_string mac] @ headers}
-  | Config.Masc_v1 | Config.Standard_v1 -> Error "invalid webhook delivery identifier"
+      let* timestamp = unix_timestamp now in
+      let* body = json_body payload in
+      let mac = Binding.mac outbound ~message:(signed_message delivery_id timestamp body) in
+      Ok {body; headers=[
+        "webhook-id", delivery_id; "webhook-timestamp", timestamp;
+        "webhook-signature", "v1," ^ Base64.encode_string mac] @ headers}
+  | Config.Github_v1 when valid_id delivery_id ->
+      let* body = json_body payload in
+      let sig_hex = Binding.hex_mac outbound ~message:body in
+      Ok {body; headers=[
+        "X-Hub-Signature-256", "sha256=" ^ sig_hex;
+        "X-GitHub-Delivery", delivery_id;
+        "X-GitHub-Event", "masc.patchbay"] @ headers}
+  | Config.Stripe_v1 when valid_id delivery_id ->
+      let* timestamp = unix_timestamp now in
+      let* body = json_body payload in
+      let sig_hex = Binding.hex_mac outbound ~message:(timestamp ^ "." ^ body) in
+      Ok {body; headers=("Stripe-Signature", Printf.sprintf "t=%s,v1=%s" timestamp sig_hex) :: headers}
+  | Config.Slack_v1 when valid_id delivery_id ->
+      let* timestamp = unix_timestamp now in
+      let* body = json_body (slack_outbound_payload ~delivery_id payload) in
+      let sig_hex = Binding.hex_mac outbound ~message:("v0:" ^ timestamp ^ ":" ^ body) in
+      Ok {body; headers=[
+        "X-Slack-Request-Timestamp", timestamp;
+        "X-Slack-Signature", "v0=" ^ sig_hex] @ headers}
+  | Config.Discord_v1 when valid_id delivery_id ->
+      let* body = json_body (discord_outbound_payload ~delivery_id payload) in
+      Ok {body; headers}
+  | Config.Linear_v1 when valid_id delivery_id ->
+      let* body = json_body payload in
+      let sig_hex = Binding.hex_mac outbound ~message:body in
+      Ok {body; headers=["Linear-Signature", sig_hex; "Linear-Delivery", delivery_id] @ headers}
+  | Config.Hmac_sha256_v1 when valid_id delivery_id ->
+      let* body = json_body payload in
+      let sig_hex = Binding.hex_mac outbound ~message:body in
+      Ok {body; headers=["X-Signature-256", "sha256=" ^ sig_hex; "X-Delivery-Id", delivery_id] @ headers}
+  | Config.Bearer_v1 when valid_id delivery_id ->
+      let* body = json_body payload in
+      let* auth_headers = Result.map_error Binding.error_to_string (Binding.bearer_headers outbound) in
+      Ok {body; headers=auth_headers @ headers}
+  | Config.Masc_v1 | Config.Standard_v1 | Config.Github_v1 | Config.Stripe_v1
+  | Config.Slack_v1 | Config.Discord_v1 | Config.Linear_v1 | Config.Hmac_sha256_v1
+  | Config.Bearer_v1 ->
+      Error "invalid webhook delivery identifier"

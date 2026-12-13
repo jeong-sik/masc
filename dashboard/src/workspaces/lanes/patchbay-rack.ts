@@ -16,7 +16,16 @@ import { useFocusScope } from '../../../design-system/headless-react/use-focus-s
 import { isDismissEscape, preventRepeatedEnter } from '../../lib/keyboard'
 import { ShellIcon } from '../../shell/icons'
 import { markViewSynced } from '../../core/observer'
+import { currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import { html } from '../../lib/html'
+import { Webhook } from 'lucide-react'
+import {
+  fetchLaneAddonWebhooks,
+  protocolShortLabel,
+  type WebhookBindingInventory,
+  type WebhookDeclarationInventory,
+} from '../runtime/addon-webhooks'
+import { PatchbayWebhooksDrawer } from './patchbay-webhooks-drawer'
 import type { PatchbayPractice } from '../../routes/paths'
 import {
   useCallback,
@@ -279,6 +288,8 @@ export interface PatchbayRackProps {
   readonly keeperNow?: KeeperNowIndex | null
   /** When the list last read the Keepers' turns, for the time a running turn shows on its chip. */
   readonly turnsObservation?: KeeperTurnsObservation | null
+  /** Optional pre-seeded Webhook declarations for deterministic tests. */
+  readonly initialWebhookDeclarations?: readonly WebhookDeclarationInventory[]
 }
 
 type PortTone = 'orange' | 'blue' | 'ochre' | 'green' | 'stalled'
@@ -859,6 +870,83 @@ export function PatchbayRack(input: PatchbayRackProps) {
   // Both rack views show at most one Keeper status card.
   const keeperCardId = useId()
   const [openKeeperKey, setOpenKeeperKey] = useState<string | null>(null)
+
+  // First-class Webhook declarations & inline drawer inside Patchbay.
+  const [webhookDecls, setWebhookDecls] = useState<readonly WebhookDeclarationInventory[]>(
+    props.initialWebhookDeclarations ?? [],
+  )
+  const [webhookLoading, setWebhookLoading] = useState(false)
+  const [webhookError, setWebhookError] = useState<string | null>(null)
+  const [webhookDrawerOpen, setWebhookDrawerOpen] = useState(false)
+  const [webhookDrawerTarget, setWebhookDrawerTarget] = useState<string | null>(null)
+  const webhookAbortRef = useRef<AbortController | null>(null)
+
+  const refreshWebhookInventory = useCallback(async () => {
+    if (!props.isAdmin || practice !== null) return
+    webhookAbortRef.current?.abort()
+    const ctrl = new AbortController()
+    webhookAbortRef.current = ctrl
+    const startEpoch = currentSessionEpoch()
+    setWebhookLoading(true)
+    const res = await fetchLaneAddonWebhooks(undefined, ctrl.signal)
+    if (!mountedRef.current || ctrl.signal.aborted || !isEpochCurrent(startEpoch)) return
+    setWebhookLoading(false)
+    if (res.ok) {
+      setWebhookDecls(res.value.declarations)
+      setWebhookError(null)
+      return
+    }
+    if (res.error.kind === 'aborted' || res.error.kind === 'epoch_stale') return
+    if (res.error.status === 401 || res.error.status === 403 || res.error.status === 404) {
+      setWebhookError(null)
+      return
+    }
+    setWebhookError(res.error.message)
+  }, [props.isAdmin, practice])
+
+  useEffect(() => {
+    if (!props.isAdmin || practice !== null) {
+      webhookAbortRef.current?.abort()
+      setWebhookDrawerOpen(false)
+      if (props.initialWebhookDeclarations === undefined) setWebhookDecls([])
+      return undefined
+    }
+    if (props.initialWebhookDeclarations === undefined && transport === defaultPatchbayTransport) {
+      void refreshWebhookInventory()
+    }
+    return () => {
+      webhookAbortRef.current?.abort()
+    }
+  }, [props.isAdmin, practice, props.initialWebhookDeclarations, transport, props.refreshToken, refreshWebhookInventory])
+
+  const webhookDeclByKey = useMemo(() => {
+    const map = new Map<string, WebhookDeclarationInventory>()
+    for (const decl of webhookDecls) {
+      map.set(`addon:${decl.runId}/${decl.installationId}`, decl)
+    }
+    return map
+  }, [webhookDecls])
+
+  const webhookSummaryStats = useMemo(() => {
+    const relevant = webhookDecls.filter((d) => d.packageId === 'webhook' || d.bindings.length > 0)
+    let bindingsCount = 0
+    let unreadyCount = 0
+    for (const d of relevant) {
+      bindingsCount += d.bindings.length
+      if (!d.operatorAuthority) unreadyCount += Math.max(1, d.bindings.length)
+      else unreadyCount += d.bindings.filter((b) => b.credentialStatus !== 'ready').length
+    }
+    return { installationCount: relevant.length, bindingsCount, unreadyCount }
+  }, [webhookDecls])
+
+  const openWebhookDrawer = useCallback((installationId?: string) => {
+    if (!props.isAdmin || practice !== null) return
+    setWebhookDrawerTarget(installationId ?? null)
+    setWebhookDrawerOpen(true)
+    if (props.initialWebhookDeclarations === undefined) {
+      void refreshWebhookInventory()
+    }
+  }, [props.isAdmin, practice, props.initialWebhookDeclarations, refreshWebhookInventory])
 
   // These fields have not yet reached the patch or its dirty flag. Only the
   // form's own submit or cancel should decide what happens to typed input.
@@ -3477,21 +3565,44 @@ export function PatchbayRack(input: PatchbayRackProps) {
       </article>`
   }
 
-  /** Unified bidirectional Plugin card (renders ONCE per plugin, zero duplicates!). */
+  /** Unified bidirectional Plugin / Webhook card (renders ONCE per installation, zero duplicates!). */
   const renderUnifiedAddonStrip = (addon: PatchbayAddonPort, shelf: JackShelf) => {
     const key = `addon:${addon.runId}/${addon.installationId}`
     const isExpanded = expandedStrips.has(key)
+    const webhookDecl = webhookDeclByKey.get(key) ?? null
+    const isWebhookAddon = webhookDecl !== null && (webhookDecl.packageId === 'webhook' || webhookDecl.bindings.length > 0)
+    const isPureWebhook = webhookDecl?.packageId === 'webhook'
+    const inboundByPort = new Map<string, WebhookBindingInventory>()
+    const outboundByPort = new Map<string, WebhookBindingInventory>()
+    if (webhookDecl !== null) {
+      for (const b of webhookDecl.bindings) {
+        if (b.direction === 'inbound' && !inboundByPort.has(b.port)) inboundByPort.set(b.port, b)
+        if (b.direction === 'outbound' && !outboundByPort.has(b.port)) outboundByPort.set(b.port, b)
+      }
+    }
 
     const inputActions = addon.actions.filter((name) => addon.inPorts.includes(`act:${name}`))
+    const refreshJack = `${key}.in.refresh`
+    const includeRefresh = !isPureWebhook || wiredJacks.has(refreshJack)
     const allIn: BayPort[] = [
-      { jack: `${key}.in.refresh`, label: '새로고침', tone: 'blue', wired: wiredJacks.has(`${key}.in.refresh`), dir: 'in' },
-      ...inputActions.map((act) => ({
-        jack: `${key}.in.act:${act}`,
-        label: `실행: ${act}`,
-        tone: 'blue' as const,
-        wired: wiredJacks.has(`${key}.in.act:${act}`),
-        dir: 'in' as const,
-      })),
+      ...(includeRefresh
+        ? [{ jack: refreshJack, label: '새로고침', tone: 'blue' as const, wired: wiredJacks.has(refreshJack), dir: 'in' as const }]
+        : []),
+      ...inputActions.map((act) => {
+        const bound = outboundByPort.get(act)
+        const label = bound !== undefined
+          ? `발신: ${act} · ${protocolShortLabel(bound.protocol)}`
+          : isPureWebhook
+            ? `발신: ${act}`
+            : `실행: ${act}`
+        return {
+          jack: `${key}.in.act:${act}`,
+          label,
+          tone: 'blue' as const,
+          wired: wiredJacks.has(`${key}.in.act:${act}`),
+          dir: 'in' as const,
+        }
+      }),
     ]
 
     const baseOutNames = [
@@ -3504,9 +3615,13 @@ export function PatchbayRack(input: PatchbayRackProps) {
     )
     const allOut: BayPort[] = allOutNames.map((port) => {
       const jack = `${key}.out.${port}`
+      const bound = inboundByPort.get(port)
+      const label = bound !== undefined
+        ? `수신: ${port} · ${protocolShortLabel(bound.protocol)}`
+        : shortPortLabel(port)
       return {
         jack,
-        label: shortPortLabel(port),
+        label,
         tone: 'blue',
         wired: wiredJacks.has(jack),
         dir: 'out',
@@ -3514,17 +3629,28 @@ export function PatchbayRack(input: PatchbayRackProps) {
     })
 
     const hasAnyWired = allIn.some((p) => p.wired) || allOut.some((p) => p.wired)
-    const inFiltered = filterBayPorts(allIn, isExpanded, armedOutJack, isCompatibleTarget, !hasAnyWired && shelf === 'bot')
-    const outFiltered = filterBayPorts(allOut, isExpanded, armedOutJack, isCompatibleTarget, !hasAnyWired && shelf === 'top')
+    const showWebhookPorts = isWebhookAddon && (allIn.length + allOut.length <= 8)
+    const inFiltered = filterBayPorts(allIn, isExpanded || showWebhookPorts, armedOutJack, isCompatibleTarget, !hasAnyWired && shelf === 'bot')
+    const outFiltered = filterBayPorts(allOut, isExpanded || showWebhookPorts, armedOutJack, isCompatibleTarget, !hasAnyWired && shelf === 'top')
     const hiddenCount = inFiltered.hiddenCount + outFiltered.hiddenCount
     const isBidirectional = allIn.length > 0 && allOut.length > 0
+    const webhookProtocols = webhookDecl !== null
+      ? [...new Set(webhookDecl.bindings.map((b) => protocolShortLabel(b.protocol)))]
+      : []
+    const webhookUnready = webhookDecl !== null
+      ? webhookDecl.bindings.filter((b) => b.credentialStatus !== 'ready').length
+      : 0
+    const kickerText = isWebhookAddon
+      ? (isBidirectional ? 'Webhook · 양방향' : allOut.length > 0 ? 'Webhook · 수신' : 'Webhook · 발신')
+      : (isBidirectional ? 'Add-on · 양방향' : 'Add-on')
     // Two runs can install the same Add-on, so its summary and its jacks name it by both.
     const addonName = `${addon.installationId} (${addon.runId})`
     summaryModules.set(key, {
-      kicker: 'Add-on',
+      kicker: isWebhookAddon ? 'Webhook' : 'Add-on',
       title: addonName,
-      // The server sends no Add-on description yet.
-      description: null,
+      description: isWebhookAddon && webhookDecl !== null
+        ? `Webhook 연결 ${webhookDecl.bindings.length}건 (${webhookProtocols.join(', ') || '미구성'})`
+        : null,
       outPorts: allOut,
       inPorts: allIn,
       outJacks: addon.outJacks,
@@ -3533,7 +3659,10 @@ export function PatchbayRack(input: PatchbayRackProps) {
     const bodyEl = html`
       <div className="pb-strip-body" data-pb-zone=${shelf === 'top' ? 'top-control' : 'bot-voice'}>
         <div className="pb-strip-kicker-row">
-          <span className="pb-kicker">${isBidirectional ? 'Add-on · 양방향' : 'Add-on'}</span>
+          <span className="pb-kicker">
+            ${isWebhookAddon && html`<${Webhook} size=${12} aria-hidden="true" /> `}
+            ${kickerText}
+          </span>
           ${(hiddenCount > 0 || isExpanded) && html`
             <button
               type="button"
@@ -3547,6 +3676,33 @@ export function PatchbayRack(input: PatchbayRackProps) {
         </div>
         <h2 className="pb-strip-title">${addon.installationId}</h2>
         <p className="pb-strip-sub">${addon.runId}</p>
+        ${isWebhookAddon && webhookDecl !== null && html`
+          <div className="pb-wh-card-meta">
+            ${!webhookDecl.operatorAuthority
+              ? html`<span className="pb-wh-badge" data-tone="warn">권한 필요</span>`
+              : webhookUnready > 0
+                ? html`<span className="pb-wh-badge" data-tone="err">키 점검 ${webhookUnready}</span>`
+                : webhookDecl.bindings.length > 0
+                  ? html`<span className="pb-wh-badge" data-tone="ok">준비됨 ${webhookDecl.bindings.length}</span>`
+                  : html`<span className="pb-wh-badge" data-tone="idle">연결 없음</span>`}
+            ${webhookProtocols.slice(0, 3).map((label) => html`
+              <span key=${label} className="pb-wh-proto-tag">${label}</span>
+            `)}
+          </div>
+          ${props.isAdmin && practice === null && html`
+            <button
+              type="button"
+              className="pb-wh-card-btn"
+              data-testid=${`pb-webhook-manage-${addon.installationId}`}
+              onClick=${(e: ReactMouseEvent<HTMLButtonElement>) => {
+                e.stopPropagation()
+                openWebhookDrawer(addon.installationId)
+              }}
+            >
+              Webhook 관리
+            </button>
+          `}
+        `}
         ${inputActions.length > 0 && !props.isAdmin && html`
           <span className="pb-subtle-note">액션 연결은 운영자 전용</span>
         `}
@@ -3557,7 +3713,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
     return html`
       <article
         key=${`addon-${key}`}
-        className=${`pb-strip-card pb-strip-card--${shelf} pb-strip-card--addon`}
+        className=${`pb-strip-card pb-strip-card--${shelf} pb-strip-card--addon ${isWebhookAddon ? 'pb-strip-card--webhook' : ''}`}
         data-testid=${`pb-mod-addon-${addon.runId}-${addon.installationId}`}
         data-dimmed=${stripDimmed([key]) ? 'true' : 'false'}
         data-unused=${unusedCard([key])}
@@ -5583,6 +5739,29 @@ export function PatchbayRack(input: PatchbayRackProps) {
                 </button>
               </div>
             `}
+            ${props.isAdmin && practice === null && html`
+              <button
+                type="button"
+                className="pb-btn pb-btn--sm pb-btn--quiet pb-webhooks-btn"
+                data-testid="pb-webhooks-btn"
+                aria-expanded=${webhookDrawerOpen}
+                title="Patchbay 안에서 모든 Webhook 수신·발신 연결과 서명 키를 관리합니다"
+                onClick=${(e: ReactMouseEvent<HTMLButtonElement>) => {
+                  e.stopPropagation()
+                  if (webhookDrawerOpen) setWebhookDrawerOpen(false)
+                  else openWebhookDrawer()
+                }}
+              >
+                <${Webhook} size=${14} aria-hidden="true" />
+                <span>Webhook</span>
+                ${webhookSummaryStats.bindingsCount > 0 && html`
+                  <span
+                    className="pb-wh-btn-count"
+                    data-tone=${webhookSummaryStats.unreadyCount > 0 ? 'err' : 'ok'}
+                  >${webhookSummaryStats.bindingsCount}</span>
+                `}
+              </button>
+            `}
             <button
               type="button"
               className="pb-btn pb-btn--sm pb-btn--quiet pb-fullscreen-btn"
@@ -5603,6 +5782,22 @@ export function PatchbayRack(input: PatchbayRackProps) {
       `}
 
       ${renderBar2()}
+
+      ${props.isAdmin && practice === null && html`
+        <${PatchbayWebhooksDrawer}
+          open=${webhookDrawerOpen}
+          declarations=${webhookDecls}
+          loading=${webhookLoading}
+          error=${webhookError}
+          selectedInstallationId=${webhookDrawerTarget}
+          onSelectInstallation=${(id: string) => setWebhookDrawerTarget(id)}
+          onClose=${() => setWebhookDrawerOpen(false)}
+          onRefreshAll=${() => {
+            void refreshWebhookInventory()
+            rereads.restart(0)
+          }}
+        />
+      `}
 
       ${pendingMove !== null && editsOnRack && draft !== null && html`
         <div className="pb-bar2 pb-bar2--active" role="group" aria-label="저장하지 않은 변경" data-testid="patchbay-unsaved-ask">
@@ -5944,6 +6139,8 @@ export function PatchbayRack(input: PatchbayRackProps) {
           fusionAvailable=${props.isAdmin && snapshot?.outJacks.some(({ jack }) => parseOutJack(jack)?.owner.kind === 'fusion')}
           reseat=${transport.reseat}
           seatOccupants=${seatOccupants}
+          webhookByAddress=${webhookDeclByKey}
+          onOpenWebhookDrawer=${props.isAdmin && practice === null ? openWebhookDrawer : undefined}
           connectBlockedReason=${editBlockedReason
             ?? (activePreset !== null
               ? '프리셋 미리보기에서는 선반에서 이어요.'

@@ -24,6 +24,7 @@ let catalog : Dock.catalog =
         ; installation_id = "composer"
         ; outputs = [ "rows" ]
         ; actions = [ "compose" ]
+        ; supports_refresh = true
         }
       ]
   ; keepers = [ "scout"; "reader"; "writer" ]

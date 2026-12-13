@@ -35,11 +35,11 @@ let is_event_id value =
   | Some digest -> String.equal (Agent_core_sha256.to_hex digest) hex
   | None -> false
 
-let protocol_name = function Lane_webhook_config.Masc_v1 -> "masc_v1" | Standard_v1 -> "standard_v1"
-let decode_protocol = function
-  | "masc_v1" -> Ok Lane_webhook_config.Masc_v1
-  | "standard_v1" -> Ok Lane_webhook_config.Standard_v1
-  | _ -> Error (Storage_error "unknown retained webhook wire protocol")
+let protocol_name = Lane_webhook_config.protocol_to_string
+let decode_protocol value =
+  match Lane_webhook_config.protocol_of_string value with
+  | Ok protocol -> Ok protocol
+  | Error _ -> Error (Storage_error "unknown retained webhook wire protocol")
 
 let make_row origin ~delivery_id ~body_digest ~previous ~observed_at =
   let event_id = "webhook:" ^ hash [string "lane-webhook-event-v1"; string origin.installation_id;

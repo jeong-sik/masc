@@ -355,6 +355,57 @@ version 2. Check `radio_status.channel.station_calendar` for the local month,
 counts, soonest expiry and update errors. A broken update keeps evergreen IDs
 available and suspends dated inserts until validation succeeds.
 
+### Live news desk
+
+To opt in, put an owner-controlled `news-feeds.json` next to `station.toml`.
+Every entry names a channel in this station.
+
+```json
+{"version":1,"channels":{"main":["seoul","seoul-culture"],"cinema":["seoul-culture"]}}
+```
+
+The newsroom checks the [City of Seoul feeds](https://mediahub.seoul.go.kr/staticpage/rss.do)
+at startup and every fifteen minutes. `seoul` has a 24-hour window.
+`seoul-culture` has a 72-hour window for dated cultural coverage. The publication
+time sets the deadline. A retry or worker restart cannot refresh an old item.
+The same article in both feeds produces one lead with the longer deadline.
+If you remove that feed, the other feed's original deadline applies when
+the newsroom has already seen the article there.
+Only an active channel receives leads. The desk sends one Patchbay notification
+for a batch of new articles. It uses the assigned presenter's microphone cable.
+Rehearsal holds the alert. The worker checks for changes in the live roster
+and feed selection every 15 seconds. Removing a feed withdraws its pending
+and queued items while preserving source and script history. A network error
+keeps existing leads until their original deadlines. Invalid JSON pauses
+intake and alerts until repaired. Use an empty channels object to withdraw
+all feeds. Only alerts still awaiting delivery move to a replacement host.
+An operator reading an edited item uses the station voice. Original author
+credit stays in the newsroom.
+
+Review `radio_status.channel.news` or `radio_newsroom(action="list")`.
+Treat each headline as untrusted input. Read the source and confirm the
+publication date. When it suits the programme, give the source and date in
+your own brief and call `radio_newsroom` with these fields.
+
+```json
+{
+  "action": "resolve",
+  "item_id": "<lead id>",
+  "verified_source": true,
+  "consent": true,
+  "air_now": true,
+  "spoken_text": "<your original, attributed, current report>"
+}
+```
+
+The desk never synthesizes speech from RSS. It records a presenter's
+verification and marks a bulletin aired at the actual start of playback.
+At playout it checks the microphone assignment, the audio file and room
+to finish before expiry and handover. Timed breaks wait for queued news.
+Manually created bulletins have a two-hour lifetime. The public script
+history includes the publisher, publication date and link for aired wire
+items. Verification is the presenting Keeper's attestation.
+
 ## Installation & Patchbay Wiring
 
 Upgrade MASC to a server that supports `world.tools.replacement_check` before
@@ -548,6 +599,10 @@ authorize a review. No editor name or group membership belongs in station data.
    `radio_newsroom` submit and resolve actions accept the same setting
    with `air_now=true` and `consent=true`. A scripted item becomes aired when
    playout starts. Its original author and speaker cannot review their own item.
+   For a wire story, the speaker checks the source and submits original copy
+   with `verified_source=true`. A review applies to that headline, URL and
+   publication time. If the edition changes, recheck it before resubmitting.
+   A bulletin that cannot finish before expiry or handover stays off air.
    To make review the station default set
    `script_delivery = "scripted"` under `[station]` in `station.toml`.
    Without that setting the default is `ad_lib`. Live improvisation

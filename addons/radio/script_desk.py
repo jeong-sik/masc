@@ -327,20 +327,34 @@ class ScriptDesk:
             self._withdraw(row, "newsroom_closed")
             self._wake_next(row["programme"], now)
 
+    @staticmethod
+    def _edition(item: dict) -> str | None:
+        wire = item.get("source")
+        if not wire:
+            return None
+        return identity("reviewed-wire", item["channel"], item["title"], wire["url"], wire["published_at"])
+
     def _news_item(self, source: dict) -> dict | None:
         if "id" not in source:
             return source
         item = self.store.get_newsroom_item(source["id"])
-        if item and item["status"] in (NewsroomStatus.PENDING, NewsroomStatus.APPROVED):
+        if (item and item["status"] in (NewsroomStatus.PENDING, NewsroomStatus.APPROVED)
+                and source.get("edition") == self._edition(item)):
             return item
         return None
 
-    def submit_newsroom(self, author: str | None, item: dict, words: str, now: float) -> dict:
+    def submit_newsroom(
+        self, author: str | None, item: dict, words: str, now: float, *, verified_source: bool = False,
+    ) -> dict:
         copy = {
             "text": words, "track_id": None, "listen_for": None, "request_id": None,
             "ask_guest": None, "question": None,
             "newsroom": {k: item[k] for k in ("id", "channel", "title", "kind", "author", "priority") if k in item},
         }
+        if item.get("source"):
+            if not verified_source:
+                raise ValueError("Check the publisher before submitting this bulletin")
+            copy["newsroom"]["edition"] = self._edition(item)
         return self.submit(author, item["channel"], copy, None, now)
 
     def submit(self, author: str | None, channel: str, copy: dict, track: dict | None, now: float) -> dict:
@@ -488,8 +502,14 @@ class ScriptDesk:
     def _stale_reason(self, row: dict, copy: dict, now: float, *, admitted_voice: str | None = None) -> str | None:
         if not self._current(row, now):
             return "programme_changed"
-        if "newsroom" in copy and not self._news_item(copy["newsroom"]):
-            return "newsroom_closed"
+        if "newsroom" in copy:
+            item = self._news_item(copy["newsroom"])
+            if not item:
+                return "newsroom_closed"
+            if "id" in item:
+                deadline = self.store.news_deadline(item)
+                if deadline is not None and now >= deadline:
+                    return "newsroom_closed"
         if self._track(copy) != copy["recording"]:
             return "recording_changed"
         if copy.get("previous_segment_id") and row["state"] in (State.REVIEW, State.CHANGES):
@@ -518,7 +538,7 @@ class ScriptDesk:
         """Check the exact queue item inside the station's playout transaction."""
         channel = seg["channel"]
         row = self.db.execute(
-            """SELECT s.*, v.copy_json FROM radio_scripts s JOIN radio_script_versions v USING(script_id,revision)
+            """SELECT s.*, v.copy_json, v.submitted_at FROM radio_scripts s JOIN radio_script_versions v USING(script_id,revision)
                WHERE s.voice_segment_id=? OR s.track_segment_id=?""", (seg["id"], seg["id"]),
         ).fetchone()
         if row is None:
@@ -529,6 +549,17 @@ class ScriptDesk:
         station = self.air.config.station
         request = copy["request_id"]
         reason = self._stale_reason(row, copy, now)
+        if not reason and "newsroom" in copy:
+            # The reviewed recording stays private until playout. Recheck
+            # the entire spoken interval if the queue has slipped.
+            item = self._news_item(copy["newsroom"])
+            deadline = self.store.news_deadline({"created_at": row["submitted_at"], **item})
+            finish = now + seg["duration"]
+            if ((deadline is not None and finish > deadline) or (until is not None and finish > until)
+                    or (item.get("source") and item["source"]["published_at"] > now)):
+                reason = "bulletin_too_late"
+            elif row["author"] in self.air.busy_hosts(station, now, channel):
+                reason = "presenter_unavailable"
         if voice and copy.get("previous_segment_id"):
             recent = self.store.recent_segments(channel, limit=1)
             if not recent or recent[0]["id"] != copy["previous_segment_id"]:
@@ -557,6 +588,8 @@ class ScriptDesk:
                 )
                 if not updated:
                     raise ValueError("This newsroom item is already closed")
+                if source.get("edition"):
+                    self.store.record_news_script(source["id"], started["text"], now)
             else:
                 # A new prepared bulletin is private until its approved words air.
                 self.store.create_newsroom_item(
@@ -623,7 +656,7 @@ class ScriptDesk:
                 result = await self.air.air_newsroom_item(
                     item=item if "id" in source else None, create_spec=None if "id" in source else source,
                     actor=row["author"], consent=True, spoken_text=copy["text"],
-                    approval=approval, turn=turn, mark_effect=mark_effect,
+                    verified_source=bool(source.get("edition")), approval=approval, turn=turn, mark_effect=mark_effect,
                 )
         else:
             result = await self.air.speak(

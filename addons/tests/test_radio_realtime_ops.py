@@ -1115,6 +1115,368 @@ id = "lounge"''',
         self.assertEqual(current["id"], issued["structuredContent"]["segment"]["id"])
         self.assertEqual(self.store.segment_role(current["id"]), "newsroom")
 
+    @staticmethod
+    def _rss(at, identifier=42, title="Concert update"):
+        from email.utils import formatdate
+        return (f"<rss><channel><item><link>https://mediahub.seoul.go.kr/archives/{identifier}</link>"
+                f"<title>{title}</title><pubDate>{formatdate(at, usegmt=True)}</pubDate>"
+                "<description>Do not read me on air</description></item></channel></rss>").encode()
+
+    async def _add_lead(self, ttl=600):
+        from news_wire import FEEDS, refresh_news
+        cfg = self.data_dir / "news-feeds.json"
+        cfg.write_text(json.dumps(dict(version=1, channels={"main": ["seoul"]})))
+        published = self.clock() - FEEDS["seoul"].lifetime + ttl
+
+        async def fetch(_):
+            return self._rss(published)
+
+        await refresh_news(self.air, self.data_dir, fetch)
+        await refresh_news(self.air, self.data_dir, fetch)
+        item, = self.store.list_newsroom_items(channel="main")
+        self.assertEqual(self.store.pending_newsroom_count("lounge"), 0)
+        self.assertEqual(item["source"]["published_at"], published)
+        self.assertNotIn("Do not read", str(item))
+        return item
+
+    def test_news_uses_original_date_and_strict_publisher_links(self):
+        from news_wire import parse_feed
+        now = self.clock()
+        good = self._rss(now)
+        self.assertEqual(len(parse_feed("seoul", good, now)), 1)
+        self.assertFalse(parse_feed("seoul", good, now-1))
+        self.assertFalse(parse_feed("seoul", good, now+86400))
+        self.assertEqual(len(parse_feed("seoul-culture", good, now+86400)), 1)
+        self.assertFalse(parse_feed("seoul-culture", good, now+72*3600))
+        self.assertFalse(parse_feed("seoul", good.replace(b"seoul.go.kr", b"seoul.go.kr.example"), now))
+        self.assertFalse(parse_feed("seoul", good.replace(b"GMT", b"").replace(b"-0000", b""), now))
+        with self.assertRaises(ValueError):
+            parse_feed("seoul", b"<!DOCTYPE rss>" + good, now)
+
+    async def test_combined_feed_uses_the_longer_window_without_duplicate_alerts(self):
+        from news_wire import refresh_news
+        cfg = self.data_dir / "news-feeds.json"
+        published = self.clock() - 60
+
+        async def fetch(_):
+            return self._rss(published)
+
+        for keys in (["seoul", "seoul-culture"], ["seoul-culture", "seoul"], ["seoul-culture"]):
+            cfg.write_text(json.dumps(dict(version=1, channels={"main": keys})))
+            await refresh_news(self.air, self.data_dir, fetch)
+            item, = self.store.list_newsroom_items(channel="main")
+            self.assertEqual(item["status"], "pending")
+            self.assertEqual(item["source"]["source_id"], "seoul-culture")
+            self.assertEqual(item["source"]["expires_at"], published + 72 * 3600)
+        self.assertEqual(len(self.store.unreported_leads("main", published + 86400)), 1)
+        self.assertFalse(self.store.unreported_leads("main", published + 72 * 3600))
+        self.assertEqual(await self._pump_news(), ["mic-host-a"])
+        self.assertEqual(await self._pump_news(), [])
+
+    async def test_dropping_the_longer_feed_retains_the_original_short_deadline_offline(self):
+        from news_wire import refresh_news
+        cfg = self.data_dir / "news-feeds.json"
+        published = self.clock() - 60
+
+        async def fetch(_):
+            return self._rss(published)
+
+        async def offline(_):
+            raise OSError("offline")
+
+        cfg.write_text(json.dumps(dict(version=1, channels={"main": ["seoul-culture", "seoul"]})))
+        await refresh_news(self.air, self.data_dir, fetch)
+        item, = self.store.list_newsroom_items(channel="main")
+        cfg.write_text(json.dumps(dict(version=1, channels={"main": ["seoul"]})))
+        await refresh_news(self.air, self.data_dir, offline)
+        selected = self.store.get_newsroom_item(item["id"])
+        self.assertEqual(selected["status"], "pending")
+        self.assertEqual(selected["source"]["source_id"], "seoul")
+        self.assertEqual(selected["source"]["expires_at"], published + 24 * 3600)
+        self.assertFalse(self.store.unreported_leads("main", published + 24 * 3600))
+
+    async def test_wire_leads_are_labelled_and_expire_on_read_without_a_tick(self):
+        item = await self._add_lead(10)
+
+        async def read(tool):
+            args = {"channel": "main"}
+            if tool == "radio_newsroom":
+                args["action"] = "list"
+            return (await self._keeper("host-a", tool, args))["structuredContent"]
+
+        channel = (await read("radio_status"))["channel"]
+        self.assertTrue(channel["news"]["leads"][0]["untrusted_content"])
+        self.assertTrue((await read("radio_newsroom"))["items"][0]["untrusted_content"])
+        self.clock.advance(10)
+        self.assertEqual((await read("radio_newsroom"))["count"], 0)
+        self.assertEqual((await read("radio_status"))["channel"]["pending_newsroom_count"], 0)
+        expired, = self.store.list_newsroom_items(channel="main", now=self.clock())
+        self.assertEqual((expired["id"], expired["status"]), (item["id"], "expired"))
+        # The next tick performs the actual retirement.
+        self.assertEqual(self.store.get_newsroom_item(item["id"])["status"], "pending")
+
+    async def test_status_drops_expired_news_before_next_tick(self):
+        await self._add_lead(10)
+        self.clock.advance(10)
+        status = (await self._keeper("host-a", "radio_status", {"channel": "main"}))["structuredContent"]
+        self.assertEqual(status["channel"]["pending_newsroom_count"], 0)
+        self.assertFalse(status["channel"]["news"]["leads"])
+
+    async def test_wire_intake_is_private_until_verified_script_starts(self):
+        item = await self._add_lead()
+        signals = [s for s in self.store.due_signals(self.clock()) if s["kind"] == SignalKind.NEWSROOM_BRIEF]
+        self.assertEqual(len(signals), 1)
+        sig = signals[0]
+        self.assertEqual(sig["binding"], "mic-host-a")
+        self.assertNotIn("Concert", sig["payload_json"])
+        self.assertTrue(self.air.signal_current(sig, json.loads(sig["payload_json"]), self.clock()))
+        first = await self._keeper("host-a", "radio_speak", {"channel": "main", "text": "Welcome", "consent": True})
+        self.assertFalse(first["isError"])
+        args = {"action": "resolve", "item_id": item["id"], "air_now": True, "consent": True}
+        for bad in ({}, {"verified_source": True}, {"verified_source": True, "spoken_text": item["title"]}):
+            denied = await self._keeper("host-a", "radio_newsroom", {**args, **bad})
+            self.assertTrue(denied["isError"])
+        self.assertTrue((await self._keeper("host-a", "radio_newsroom", {
+            "action": "resolve", "item_id": item["id"], "status": "aired",
+        }))["isError"])
+        approved = {**args, "verified_source": True,
+                    "spoken_text": "The city published a new concert schedule this morning."}
+        result = await self._keeper("host-a", "radio_newsroom", approved)
+        self.assertFalse(result["isError"], result)
+        saved = result["structuredContent"]["item"]
+        self.assertEqual(saved["status"], "queued")
+        self.assertIsNone(self.store.bulletin_source(saved["aired_segment_id"]))
+        self.assertFalse(self.air.signal_current(sig, json.loads(sig["payload_json"]), self.clock()))
+        self.assertTrue((await self._keeper("host-a", "radio_newsroom", approved))["isError"])
+        self.clock.advance(8)
+        await self.air.tick()
+        self.assertEqual(self.store.get_newsroom_item(item["id"])["status"], "aired")
+        playing = self.air.public_on_air("main")["playing"]
+        self.assertEqual(playing["source"]["url"], item["source"]["url"])
+        self.assertEqual(playing["text"], approved["spoken_text"])
+        self.assertNotIn("Concert update", str(playing))
+
+    async def test_source_expiry_after_synthesis_or_delay_prevents_airing(self):
+        item = await self._add_lead(20)
+        args = {"action": "resolve", "item_id": item["id"], "air_now": True,
+                "consent": True, "verified_source": True, "spoken_text": "From the city desk."}
+        first = await self._keeper("host-a", "radio_speak", {"channel": "main", "text": "Welcome", "consent": True})
+        self.assertFalse(first["isError"])
+        result = await self._keeper("host-a", "radio_newsroom", args)
+        self.assertEqual(result["structuredContent"]["item"]["status"], "queued")
+        self.clock.advance(14)
+        await self.air.tick()
+        self.assertEqual(self.store.get_newsroom_item(item["id"])["status"], "expired")
+        self.assertFalse(self.store.bulletin_source(result["structuredContent"]["item"]["aired_segment_id"]))
+        self.assertTrue((await self._keeper("host-a", "radio_newsroom", args))["isError"])
+
+    async def test_wire_network_outage_does_not_reissue_or_extend_headlines(self):
+        from news_wire import refresh_news
+        item = await self._add_lead(10)
+
+        async def offline(_):
+            raise OSError("Publisher offline")
+
+        self.clock.advance(11)
+        await refresh_news(self.air, self.data_dir, offline)
+        await self.air.tick()
+        self.assertFalse(self.store.unreported_leads("main", self.clock()))
+        self.assertEqual(self.store.get_newsroom_item(item["id"])["status"], "expired")
+        self.assertEqual(self.air.news_updates["main"]["unavailable"], ["seoul"])
+        self.assertTrue(all(s["kind"] != SegmentKind.VOICE for s in self.store.playing_segments()))
+
+    async def _queued_desk(self, kind="bulletin"):
+        first = await self._keeper("host-a", "radio_speak", {"channel": "main", "text": "Welcome", "consent": True})
+        self.assertFalse(first["isError"])
+        reply = await self._keeper("news-ed", "radio_newsroom", {
+            "action": "submit", "kind": kind, "channel": "main", "consent": True, "air_now": True,
+            "title": "Local news", "body": "This is the desk.",
+        })
+        self.assertFalse(reply["isError"], reply)
+        item = reply["structuredContent"]["item"]
+        self.assertEqual(item["status"], "queued")
+        return item
+
+    async def test_late_clock_never_starts_a_partial_bulletin(self):
+        self.clock.advance(110 * 60 - 16)
+        item = await self._queued_desk()
+        self.clock.advance(9)
+        await self.air.tick()
+        self.assertEqual(self.store.get_newsroom_item(item["id"])["status"], "expired")
+        self.assertIsNone(self.store.get_segment(item["aired_segment_id"])["started_at"])
+
+    async def test_desk_revoked_while_queued_cannot_go_on_air(self):
+        item = await self._queued_desk()
+        self._write_station(STATION_TOML.replace('newsroom = ["news-cal", "news-ed"]', 'newsroom = ["news-cal"]'))
+        self.config.reload_strict()
+        self.clock.advance(8)
+        await self.air.tick()
+        self.assertEqual(self.store.get_newsroom_item(item["id"])["status"], "dismissed")
+        self.assertIsNone(self.store.get_segment(item["aired_segment_id"])["started_at"])
+
+    async def test_missing_spot_audio_does_not_mark_news_as_aired(self):
+        item = await self._queued_desk("spot")
+        seg = self.store.get_segment(item["aired_segment_id"])
+        (self.store.audio_dir / seg["audio_file"]).unlink()
+        self.clock.advance(8)
+        await self.air.tick()
+        self.assertEqual(self.store.get_segment(seg["id"])["status"], "failed")
+        self.assertEqual(self.store.get_newsroom_item(item["id"])["status"], "dismissed")
+
+    async def test_desk_records_resolved_words_without_becoming_previous_host(self):
+        await self._queued_desk()
+        sub = await self._keeper("news-cal", "radio_newsroom", {
+            "action": "submit", "channel": "main", "kind": "bulletin", "title": "Event", "body": "Original",
+        })
+        item_id = sub["structuredContent"]["item"]["id"]
+        res = await self._keeper("news-ed", "radio_newsroom", {
+            "action": "resolve", "item_id": item_id, "spoken_text": "Revised", "consent": True, "air_now": True,
+        })
+        self.assertFalse(res["isError"], res)
+        for _ in range(2):
+            self.clock.advance(8)
+            await self.air.tick()
+        self.assertEqual(self.store.get_newsroom_item(item_id)["spoken_text"], "Revised")
+        self.assertEqual(self.store.current_segment("main")["text"], "Revised")
+        self.assertEqual(self.store.previous_show_handover("main", self.clock()+1)["previous_host"], "host-a")
+
+    async def test_news_resolution_follows_confirmed_relief_host(self):
+        item = await self._add_lead()
+        args = {"action": "resolve", "item_id": item["id"], "consent": True,
+                "verified_source": True, "air_now": True, "spoken_text": "Tonight's city culture report."}
+        self.assertTrue((await self._keeper("relief-e", "radio_newsroom", args))["isError"])
+        _, start, end = self.config.station.channel("main").current_show(self.clock(), self.config.station.tz())
+        self.store.upsert_shift(channel="main", slot_start=start, slot_end=end, show_title="Evening Talk",
+                                host="relief-e", now=self.clock())
+        self.assertTrue((await self._keeper("host-a", "radio_newsroom", args))["isError"])
+        self.assertTrue((await self._keeper("relief-e", "radio_newsroom", {
+            "action": "submit", "channel": "lounge", "kind": "bulletin", "title": "Event", "body": "A new event.",
+        }))["isError"])
+        result = await self._keeper("relief-e", "radio_newsroom", args)
+        self.assertFalse(result["isError"], result)
+        self.assertEqual(self.store.current_segment("main")["speaker"], "relief-e")
+
+    async def _pump_news(self):
+        with patch("worker.deliver", return_value=("webhook:receipt", False)) as deliver:
+            await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air, now=self.clock())
+            return [c.args[3] for c in deliver.call_args_list if c.args[5] == SignalKind.NEWSROOM_BRIEF]
+
+    async def test_pause_preserves_pending_wire_and_resume_delivers_once(self):
+        await self._add_lead()
+        self.store.set_mode(PlaybackMode.OFF)
+        self.assertEqual(await self._pump_news(), [])
+        self.clock.advance(10)
+        self.store.set_mode(PlaybackMode.LIVE)
+        self.assertEqual(await self._pump_news(), ["mic-host-a"])
+        self.assertEqual(await self._pump_news(), [])
+
+    async def test_reassigned_wire_alert_reaches_only_the_new_presenter(self):
+        await self._add_lead()
+        self.store.set_mode(PlaybackMode.OFF)
+        _, start, end = self.config.station.channel("main").current_show(self.clock(), self.config.station.tz())
+        self.store.upsert_shift(channel="main", slot_start=start, slot_end=end, show_title="Evening Talk",
+                                host="relief-e", now=self.clock())
+        self.store.set_mode(PlaybackMode.LIVE)
+        self.assertEqual(await self._pump_news(), [])
+        self.assertEqual(await self._pump_news(), ["mic-relief-e"])
+        self.assertEqual(await self._pump_news(), [])
+
+    async def test_bad_config_preserves_pending_lead_and_recovers_without_refreshing_expiry(self):
+        from news_wire import refresh_news
+        item = await self._add_lead()
+        cfg = self.data_dir / "news-feeds.json"
+        valid = cfg.read_bytes()
+        cfg.write_text("{")
+        with patch("news_wire.fetch_feed") as fetch:
+            await refresh_news(self.air, self.data_dir, fetch)
+            fetch.assert_not_called()
+        self.assertTrue(self.air.news_config_error)
+        self.assertEqual(await self._pump_news(), [])
+        self.clock.advance(20)
+        cfg.write_bytes(valid)
+        async def fetch(_):
+            return self._rss(item["source"]["published_at"])
+        await refresh_news(self.air, self.data_dir, fetch)
+        self.assertFalse(self.air.news_config_error)
+        self.assertEqual(self.store.get_newsroom_item(item["id"]), item)
+        self.assertEqual(await self._pump_news(), ["mic-host-a"])
+
+    async def test_operator_uses_station_voice_and_keeps_the_real_byline(self):
+        original = await self._keeper("news-ed", "radio_newsroom", {
+            "action": "submit", "channel": "main", "kind": "bulletin", "title": "Concert", "body": "First draft",
+        })
+        result = await self._operator("radio_newsroom", {
+            "action": "resolve", "item_id": original["structuredContent"]["item"]["id"],
+            "consent": True, "air_now": True, "spoken_text": "Operator's revision",
+        })
+        self.assertEqual(result["structuredContent"]["status"], "confirmed")
+        item = result["structuredContent"]["result"]["item"]
+        self.assertEqual(item["author"], "news-ed")
+        self.assertEqual(item["handled_by"], "operator")
+        self.assertEqual(self.voice.calls[-1], ("station", "Operator's revision"))
+        seg = self.store.current_segment("main")
+        self.assertEqual(seg["speaker_name"], self.config.station.name)
+        self.assertEqual(seg["speaker"], "station")
+
+    async def test_host_reading_the_news_counts_toward_shift_handover(self):
+        item = await self._add_lead()
+        result = await self._keeper("host-a", "radio_newsroom", {
+            "action": "resolve", "item_id": item["id"], "consent": True, "verified_source": True,
+            "air_now": True, "spoken_text": "The city desk reports.",
+        })
+        self.assertFalse(result["isError"], result)
+        previous = self.store.previous_show_handover("main", self.clock()+1)
+        self.assertEqual(previous["previous_host"], "host-a")
+        self.assertEqual(previous["closing_words"], "The city desk reports.")
+        self.clock.advance(9)
+        await self.air.tick()
+        cutoff = self.clock()
+        _, start, end = self.config.station.channel("main").current_show(cutoff, self.config.station.tz())
+        self.store.upsert_shift(channel="main", slot_start=start, slot_end=end, show_title="Evening Talk",
+                                host="relief-e", now=self.clock.advance(1))
+        self.assertEqual(self.store.previous_show_handover("main", cutoff), previous)
+
+    async def test_withdrawn_edition_cannot_trigger_an_alert_about_older_news(self):
+        from news_wire import refresh_news
+        await self._add_lead()
+        self.assertEqual(await self._pump_news(), ["mic-host-a"])
+        async def fetch(_):
+            return self._rss(self.clock()-1, identifier=223)
+        await refresh_news(self.air, self.data_dir, fetch)
+        newer = self.store.unreported_leads("main", self.clock())[0]
+        self.store.update_newsroom_item(newer["id"], status=NewsroomStatus.DISMISSED, handled_by="host-a")
+        self.assertEqual(await self._pump_news(), [])
+        self.assertEqual(self.store.pending_newsroom_count("main"), 1)
+
+    async def test_disabling_feed_withdraws_queued_news_and_stale_updates(self):
+        from news_wire import refresh_news
+        item = await self._add_lead()
+        await self._keeper("host-a", "radio_speak", {"channel": "main", "text": "Welcome", "consent": True})
+        result = await self._keeper("host-a", "radio_newsroom", {
+            "action": "resolve", "item_id": item["id"], "consent": True,
+            "verified_source": True, "air_now": True, "spoken_text": "Tonight's city culture report.",
+        })
+        self.assertEqual(result["structuredContent"]["item"]["status"], "queued")
+        (self.data_dir / "news-feeds.json").write_text(json.dumps({"version": 1, "channels": {"gone": ["seoul"]}}))
+        with patch("news_wire.fetch_feed") as unexpected:
+            await refresh_news(self.air, self.data_dir, unexpected)
+            unexpected.assert_not_called()
+        self.assertNotIn("main", self.air.news_updates)
+        self.assertEqual(self.store.get_newsroom_item(item["id"])["status"], "dismissed")
+        self.assertIsNone(self.store.next_queued("main"))
+        self.assertEqual(await self._pump_news(), [])
+
+    async def test_manual_brief_expires_without_sending_a_stale_page_or_approval(self):
+        result = await self._keeper("news-ed", "radio_newsroom", {
+            "action": "submit", "channel": "main", "kind": "bulletin", "title": "Event", "body": "Dated item",
+        })
+        self.clock.advance(7200)
+        self.assertEqual(await self._pump_news(), [])
+        approval = await self._keeper("news-ed", "radio_newsroom", {
+            "action": "resolve", "item_id": result["structuredContent"]["item"]["id"], "status": "approved",
+        })
+        self.assertTrue(approval["isError"])
+
     async def test_newsroom_patchbay_submit_consent_and_live_airing(self):
         # Panelist without newsroom/host role cannot submit
         unauth = await self._keeper("guest-c", "radio_newsroom", {

@@ -726,6 +726,57 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         await self.air.tick()
         self.assertEqual(self.main_wakes(), [])
 
+    def wire_story(self, ttl=600):
+        self.enable_newsroom()
+        return self.store.accept_lead("main", {
+            "source_id": "seoul", "title": "공연 시간 변경", "publisher": "서울시",
+            "url": "https://mediahub.seoul.go.kr/archives/42",
+            "published_at": self.now - 60, "expires_at": self.now + ttl,
+        }, self.now)
+
+    async def test_approved_wire_credits_only_the_confirmed_edition_when_it_starts(self):
+        item_id = self.wire_story()
+        await self.call("host-a", "radio_play", track_id=self.track["id"])
+        args = dict(action="resolve", item_id=item_id, air_now=True, consent=True,
+                    spoken_text="시청 앞 음악회는 오늘 저녁 일곱 시부터 시작합니다.")
+        await self.call("producer", "radio_newsroom", **args, rejected=True)
+        draft = await self.call("producer", "radio_newsroom", **args, verified_source=True)
+        ref = {"script_id": draft["script_id"], "revision": 1}
+        await self.review(EDITOR, **ref, decision="approve")
+        self.assertIsNone(self.store.get_newsroom_item(item_id)["source"]["verified_at"])
+        line, = self.store.queued_segments("main")
+        self.assertIsNone(self.store.bulletin_source(line["id"]))
+        self.now += 181
+        await self.air.tick()
+        item = self.store.get_newsroom_item(item_id)
+        self.assertEqual(item["status"], "aired")
+        self.assertEqual(item["spoken_text"], args["spoken_text"])
+        self.assertEqual(item["handled_by"], "producer")
+        self.assertEqual(self.store.bulletin_source(line["id"])["url"], item["source"]["url"])
+        self.assertEqual(self.air.public_on_air("main")["playing"]["source"]["publisher"], "서울시")
+
+    async def test_reviewed_wire_cannot_start_too_late_to_finish(self):
+        item_id = self.wire_story(ttl=190)
+        await self.call("host-a", "radio_play", track_id=self.track["id"])
+        draft = await self.call("producer", "radio_newsroom", action="resolve", item_id=item_id,
+                                consent=True, air_now=True, verified_source=True, spoken_text="잠시 후 문을 엽니다.")
+        await self.review(EDITOR, script_id=draft["script_id"], revision=1, decision="approve")
+        line, = self.store.queued_segments("main")
+        self.now += 189
+        await self.air.tick()
+        self.assertIsNone(self.store.get_segment(line["id"])["started_at"])
+        self.assertIsNone(self.store.bulletin_source(line["id"]))
+        self.assertNotEqual(self.store.get_newsroom_item(item_id)["status"], "aired")
+
+    async def test_publisher_correction_cannot_reuse_the_original_review(self):
+        item_id = self.wire_story()
+        draft = await self.call("producer", "radio_newsroom", action="resolve", item_id=item_id,
+                                consent=True, air_now=True, verified_source=True, spoken_text="오늘 저녁입니다.")
+        self.store.db.execute("UPDATE news_sources SET published_at=published_at+1 WHERE item_id=?", (item_id,))
+        await self.review(EDITOR, script_id=draft["script_id"], revision=1, decision="approve", rejected=True)
+        self.assertFalse(self.voice.calls)
+        self.assertIsNone(self.store.get_newsroom_item(item_id)["source"]["verified_at"])
+
     async def test_bulletin_copy_returns_to_its_speaker_and_airs_only_at_the_front(self):
         self.enable_newsroom()
         await self.call("host-a", "radio_play", track_id=self.track["id"])

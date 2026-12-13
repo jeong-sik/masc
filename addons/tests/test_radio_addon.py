@@ -963,7 +963,7 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
     async def test_reconfirm_and_edit_do_not_restart_the_shift_or_erase_airtime(self):
         await self.air.tick(self.now)
         start = _kst_ts(16, 0)
-        self.store.record_shift_break("cinema", start, self.now)
+        await self.air.speak(actor="host-b", text="On air", consent=True)
         self.store.record_shift_miss("cinema", start, self.now)
         original = self.store.get_shift("cinema", start)
         self.assertTrue(original["roster_managed"])
@@ -1885,6 +1885,25 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotEqual(self.store.current_segment("main")["title"], "Campaign")
         self.assertEqual(len(self.store.playlist("main", now=self.now)), 2)
         self.assertEqual(self.store.recent_timed_clips("main", self.now - 3600), {"station-campaign.mp3"})
+
+    async def test_timed_insert_does_not_delay_a_verified_bulletin_past_expiry(self):
+        self.now = _kst_ts(16, 27)
+        self._with_campaign()
+        await self.air.speak(actor="host-a", text="This song", track_id=self.track["id"], consent=True)
+        self.now += 6
+        await self.air.tick(self.now)
+        cut = self.store.current_segment("main")["ends_at"]
+        item_id = self.store.accept_lead("main", {
+            "title": "News", "source_id": "seoul", "publisher": "Seoul", "published_at": self.now-1,
+            "expires_at": cut+7, "url": "https://mediahub.seoul.go.kr/archives/42",
+        }, self.now)
+        await self.air.air_newsroom_item(actor="host-a", item=self.store.get_newsroom_item(item_id),
+                                          verified_source=True, consent=True, spoken_text="The city reports.")
+        self.assertTrue(self.air.next_break(self.config.station.channel("main"), self.now)["script_ready"])
+        self.now = cut
+        await self.air.tick(self.now)
+        self.assertEqual(self.store.current_segment("main")["text"], "The city reports.")
+        self.assertEqual(self.store.get_newsroom_item(item_id)["status"], "aired")
 
     async def test_timed_insert_leaves_room_for_the_complete_requested_track(self):
         self.now = _kst_ts(17, 53) + 38

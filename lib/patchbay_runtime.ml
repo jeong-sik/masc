@@ -1937,10 +1937,10 @@ let evaluate_pending_idles ~config =
   let config_root = config_root_of config in
   let* snapshot = load_state_unlocked ~config_root in
   let checks = E.pending_idle_checks snapshot in
-  if checks = [] then Ok () else
+  if checks = [] then Ok [] else
   let base_path = config.Workspace.base_path in
   match available_group_rosters ~base_path ~config_root with
-  | None -> Ok ()
+  | None -> Ok []
   | Some (rosters, unreadable) ->
   let observations = List.filter_map (fun (row:E.pending_source) ->
     Option.map (fun check ->
@@ -1954,19 +1954,23 @@ let evaluate_pending_idles ~config =
               roster, unreadable = [] && Option.is_some roster
         in
         row,roster,complete) row.idle_check) checks in
-  let* due = change_delivery ~config_root (fun state ->
-    List.fold_left (fun (st,deliveries) ((row:E.pending_source),roster,complete) ->
+  let* due, held = change_delivery ~config_root (fun state ->
+    List.fold_left (fun ((st,(deliveries,held)) as prior) ((row:E.pending_source),roster,complete) ->
       let next,wake = E.decide_idle_check st ~expected:row ~roster ~complete in
       match wake with
-      | None -> next,deliveries
+      | None -> next,(deliveries,held)
       | Some wake ->
-        (match stage_deliveries ~now:row.observed_at next [wake] with
-         | Ok (staged,added) -> staged,List.rev_append added deliveries
-         | Error _ -> st,deliveries)) (state,[]) observations) in
+        (match stage_deliveries ~deadline_refusal:Routing_inputs_unavailable ~now:row.observed_at next [wake] with
+         | Ok (staged,added) -> staged,(List.rev_append added deliveries,held)
+         | Error error when equal_emit_refusal error.refusal Routing_inputs_unavailable ->
+             (* The failed check, not the waiting item it tried to deliver,
+                owns the observation time. Keep both in the original state. *)
+             st,(deliveries,(row.envelope.event_id,error)::held)
+         | Error _ -> prior)) (state,([],[])) observations) in
   (match offer_deliveries ~routing_changed:(due <> []) ~config ~config_root (List.rev due) with
    | Ok () -> ()
    | Error error -> Log.Keeper.warn "patchbay_runtime: idle member delivery remains pending: %s" (emit_error_to_string error));
-  Ok ()
+  Ok held
 
 type source_drain_report = { held : (string * emit_error) list }
 
@@ -1978,7 +1982,7 @@ let source_drain_result ?event_id report =
     | Some event_id -> List.assoc_opt event_id report.held in
   match held with None -> Ok () | Some error -> Error error
 
-let drain_ready_sources ~config =
+let drain_ready_sources ~config ~idle_holds_rev =
   let open Result.Syntax in
   let rec drain deferred held =
     let* snapshot = load_state_unlocked ~config_root:(config_root_of config) in
@@ -2004,7 +2008,7 @@ let drain_ready_sources ~config =
                && source.order = Patchbay_engine.Requested_addon_output ->
             drain (source.sequence :: deferred) held
         | Error error -> Error error in
-  drain [] []
+  drain [] idle_holds_rev
 
 let drain_sources_with ~config =
   let open Result.Syntax in
@@ -2019,8 +2023,8 @@ let drain_sources_with ~config =
     | _ :: _ ->
         change_delivery ~config_root (fun state -> List.fold_left Patchbay_engine.settle_measurement state confirmed, ()) in
   let* () = resolve_board_sources ~config in
-  let* () = evaluate_pending_idles ~config in
-  drain_ready_sources ~config
+  let* idle_holds_rev = evaluate_pending_idles ~config in
+  drain_ready_sources ~config ~idle_holds_rev
 
 let drain_sources ~config =
   Result.bind (drain_sources_with ~config) (source_drain_result ?event_id:None)

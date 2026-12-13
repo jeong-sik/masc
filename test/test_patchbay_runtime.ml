@@ -3772,7 +3772,9 @@ let test_group_survives_departing_closer () =
       (Printf.sprintf "[keeper]\nname=%S\ngroup=\"builders\"\ninstructions=\"work\"\n" name))
       ["maker"; "first-peer"; "next-peer"];
     write_carry_patch ~config_root ~name:"handoff" [
-      "[[cables]]\nid=\"submitted\"\nfrom=\"domain:tasks.out.task_submitted\"\nto=\"group:builders.in.dispatch_one\"\nwake=\"now\"\nexclude_actor=true\n";
+      Printf.sprintf "[[cables]]\nid=\"submitted\"\nfrom=\"domain:tasks.out.task_submitted\"\nto=\"group:builders.in.dispatch_one\"\nwake=%S\nexclude_actor=true\n"
+        (if boundary = `Tick_limit then "at_tick" else "now");
+      carry_cable ~id:"closed" ~from:"keeper:maker.out.turn_closed" ~to_:"keeper:close-audit.in.inbox";
       carry_cable ~id:"idle" ~from:"group:builders.out.all_idle" ~to_:"keeper:idle-reader.in.inbox"];
     let event = task_submitted ~event_id:"work-before-close" ~task_id:"original-task" in
     Runtime_account_access.For_testing.with_published (Host_tool {base_path}) (fun () ->
@@ -3784,10 +3786,29 @@ let test_group_survives_departing_closer () =
       | [item] -> item | _ -> Alcotest.fail "the Task did not enter group custody" in
     let account_names = match boundary with
       | `Nobody_left -> ["first-peer"]
-      | `Disabled_restart | `Unregistered | `Busy_restart -> ["first-peer";"next-peer"] in
+      | `Tick_limit | `Disabled_restart | `Unregistered | `Busy_restart -> ["first-peer";"next-peer"] in
     Masc_test_rbac_fixture.with_fixture ~base_path ~operator_keepers:account_names (fun accounts ->
       let recover () = Result.get_ok (Patchbay_runtime.retry_pending_deliveries ~config) in
       (match boundary with
+       | `Tick_limit ->
+           with_turn_tick (Keepalive.Every 60.) (fun () ->
+             let close = Patchbay_runtime.prepare_turn_closure
+                 ~now:Schedule_domain.max_unix_seconds ~keeper_name:"maker" ~started:None in
+             Result.get_ok (Patchbay_runtime.admit_turn_closure ~config close);
+             let retry () =
+               (match Patchbay_runtime.retry_pending_deliveries ~config with
+                | Error {refusal = Routing_inputs_unavailable; _} -> ()
+                | Error error -> Alcotest.fail (Patchbay_runtime.emit_error_to_string error)
+                | Ok () -> Alcotest.fail "idle deadline hold was not reported");
+               Alcotest.(check int) "the same idle check remains" 1
+                 (List.length (E.pending_idle_checks (state ())));
+               Alcotest.(check bool) "the original waiting item remains" true (inbox () = [original]);
+               Alcotest.(check int) "the close remains independent of its idle check" 1
+                 (List.length (read_carry_items (carry_path ~config_root "close-audit")));
+               Alcotest.(check (list string)) "no premature group schedule" [] (woken_keepers config)
+             in
+             retry (); retry ());
+           with_turn_tick Keepalive.Off recover
        | `Unregistered | `Nobody_left ->
            let close = Patchbay_runtime.prepare_turn_closure ~now:t0 ~keeper_name:"maker" ~started:None in
            Result.get_ok (Patchbay_runtime.admit_turn_closure ~config close)
@@ -3841,7 +3862,7 @@ let test_group_survives_departing_closer () =
             Alcotest.(check string) "the receiver retained the original Task event"
               original.envelope.event_id receipt.event.event_id
         | _ -> Alcotest.fail "expected exactly one original group delivery"
-      end))) [`Unregistered;`Disabled_restart;`Busy_restart;`Nobody_left]
+      end))) [`Tick_limit;`Unregistered;`Disabled_restart;`Busy_restart;`Nobody_left]
 
 let cut_after_group_wake_reservation base_path =
   Eio_main.run @@ fun env ->

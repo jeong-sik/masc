@@ -185,6 +185,14 @@
   flex-wrap: wrap;
 }
 
+.conn-block-title .ap-seg { flex-wrap: wrap; }
+.conn-block-title .ap-seg-btn {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 34px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .conn-block-title h3 {
   margin: 0;
   font-size: var(--fs-13);
@@ -708,7 +716,7 @@
 }
 
 @media (max-width: 900px) {
-  .conn-strip,
+  .conn-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .conn-form-grid,
   .conn-kv-grid {
     grid-template-columns: minmax(0, 1fr);

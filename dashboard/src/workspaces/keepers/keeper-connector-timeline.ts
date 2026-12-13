@@ -4,7 +4,7 @@ import { authSession, canAccessAdmin, canManageWorkspaceContent, sessionEpoch } 
 import { html } from '../../lib/html'
 import { createPreloadableLazy } from '../../lib/lazy-component'
 import { connectorTimelineTarget } from '../../routes/paths'
-import { currentRoute } from '../../routes/router'
+import { currentRoute, KEEPER_TIMELINE, navigate } from '../../routes/router'
 import { useConnectorPatchActivity } from './connector-patch-activity'
 import { ConnectorTimeline } from './connector-timeline'
 import { receiptRow, timelineSources, type TimelineCall, type TimelineRow, type TimelineFilters, type TimelineSource } from './connector-timeline-model'
@@ -205,6 +205,7 @@ function ConnectedTimeline(props: ConnectedProps) {
   return html`<${ConnectorTimeline} key=${JSON.stringify(target)} target=${target} sources=${props.sources} rows=${rows} busy=${busy || !!external.pending || props.resolving || patchRead.kind === 'loading'}
     moreReceipts=${!!external.next} sourcesReady=${!props.resolving && !props.unavailable && !external.pending && !external.failed}
     incomplete=${!!props.partial || issues.length > 0 || props.unavailable || !!external.failed || !!patchIssue} notice=${notice}
+    onResetTarget=${() => navigate(KEEPER_TIMELINE.path, { replace: true })}
     renderResult=${render} onSelection=${onSelection} onFilter=${pageReader?.focus}
     onKeeper=${props.onKeeper} actions=${actions} />`
 }

@@ -16,7 +16,7 @@ import {
 } from './external-activity'
 import { calendarDay, receiptStatus, rowKeeper, timelineOptions, type TimelineOutcome, type TimelineCall, type TimelineRow, type TimelineFilters, type TimelineSource } from './connector-timeline-model'
 import { activityScope, webhookScope, type ActivityScope } from './connector-timeline-scope'
-import { HourPicker, hourLabel, scopeIcons, scopeIndex, scopeName, ScopePicker } from './connector-timeline-facets'
+import { displayZone, HourPicker, HourSummary, hourLabel, scopeIcons, scopeIndex, scopeName, ScopePicker } from './connector-timeline-facets'
 import './connector-timeline.css'
 
 const outcomes = {
@@ -51,6 +51,7 @@ interface TimelineProps {
   readonly sourcesReady?: boolean
   readonly notice?: ReactNode
   readonly actions?: ReactNode
+  readonly onResetTarget?: () => void
   readonly onKeeper?: (name: string) => void
   readonly onService?: (row: TimelineCall) => void
   readonly onSelection?: (filters: TimelineFilters) => void
@@ -176,7 +177,7 @@ function useExpandedRows() {
 }
 
 export function ConnectorTimeline({ target, sources, rows, renderResult, notice, busy, incomplete, moreReceipts, sourcesReady,
-  actions, onKeeper, onService, onSelection, onFilter }: TimelineProps) {
+  actions, onKeeper, onService, onSelection, onFilter, onResetTarget }: TimelineProps) {
   const [entry] = useState(() => timelineEntry(target))
   const [filters, setFilters] = useState<TimelineFilters>(entry.filters)
   const [panel, setPanel] = useState<Panel | null>(null)
@@ -210,7 +211,12 @@ export function ConnectorTimeline({ target, sources, rows, renderResult, notice,
     setFilters(prev => ({ ...prev, ...(values.services || 'flow' in values ? { tool: undefined } : {}), ...values }))
     returnToStart()
   }
-  const reset = () => { setFilters(empty); returnToStart(); close() }
+  const reset = () => {
+    setFilters(empty)
+    returnToStart()
+    close()
+    if (target) onResetTarget?.()
+  }
   const recent = (days: number) => {
     const today = new Date()
     const from = new Date(today)
@@ -314,13 +320,14 @@ export function ConnectorTimeline({ target, sources, rows, renderResult, notice,
     <button type="button" key=${key} aria-label=${label + ' 필터 해제'} onClick=${remove}>
       <bdi>${label}</bdi><${X} size=${13} aria-hidden="true" />
     </button>`
+  const togglePanel = (id: Panel, button: HTMLButtonElement) => {
+    returnTo.current = button
+    setNeedle('')
+    setPanel(panel === id ? null : id)
+  }
   const picker = (id: Panel, label: string, count: number, Icon: typeof Users) => html`
     <button type="button" aria-expanded=${panel === id} aria-controls=${panel === id ? panelId : undefined}
-      data-active=${count > 0} onClick=${(e: { currentTarget: HTMLButtonElement }) => {
-        returnTo.current = e.currentTarget
-        setNeedle('')
-        setPanel(panel === id ? null : id)
-      }}>
+      data-active=${count > 0} onClick=${(e: { currentTarget: HTMLButtonElement }) => togglePanel(id, e.currentTarget)}>
       <${Icon} size=${16} aria-hidden="true" />${label} ${count > 0 && html`<b>${count}</b>`}
       <${ChevronDown} size=${14} aria-hidden="true" />
     </button>`
@@ -359,6 +366,8 @@ export function ConnectorTimeline({ target, sources, rows, renderResult, notice,
                 <${Icon} size=${15} aria-hidden="true" />${label} <small>${directions[id].toLocaleString()}</small>
               </button>`)}
           </div>
+          <${HourSummary} counts=${hours} selected=${filters.hour} open=${panel === 'date'} panelId=${panelId}
+            toggle=${(button: HTMLButtonElement) => togglePanel('date', button)} />
           <div className="ct-density" role="group" aria-label="타임라인 표시 방식">
             <button type="button" aria-pressed=${!compact} onClick=${() => setCompact(false)}>
               <${PanelsTopLeft} size=${14} aria-hidden="true" /> 상세
@@ -488,7 +497,9 @@ export function ConnectorTimeline({ target, sources, rows, renderResult, notice,
           const operation = row.flow === 'patch' && row.deliveryId !== null
             ? row.operation + ' #' + row.deliveryId : row.operation
           return html`<div key=${row.id}>
-            ${(i === 0 || shown[i - 1]?.day !== row.day) && html`<h3 className="ct-day">${day}</h3>`}
+            ${(i === 0 || shown[i - 1]?.day !== row.day) && html`<h3 className="ct-day">${day}
+              ${instant && html`<small>${displayZone}</small>`}
+            </h3>`}
             <article className="ct-row" data-flow=${row.flow} aria-label=${(row.flow === 'patch' ? row.patchId : keeper ?? '공용') + ' · ' + label + ' · ' + operation}>
               <div className="ct-line">
                 <time dateTime=${instant?.toISOString()} title=${instant?.toISOString()}>${instant ? clock.format(instant) : '—'}</time>

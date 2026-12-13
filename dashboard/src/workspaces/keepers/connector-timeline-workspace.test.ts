@@ -254,6 +254,29 @@ describe('Keeper workspace connector timeline', () => {
     expect(activity).toHaveBeenCalledTimes(1)
   })
 
+  it('narrows loaded receipts by local hour and restores other hours without another read', async () => {
+    const activity = vi.fn(() => activityPage([
+      { ...hook, ts: new Date(2026, 11, 13, 13, 40).getTime() / 1000 },
+      { ...incoming, ts: new Date(2026, 11, 13, 0, 5).getTime() / 1000 },
+    ]))
+    network({ roster: [{ name: 'unattached', ownership: operator }], activity })
+    resetRouterForTests('/keepers?view=connectors')
+    const view = render(html`<${route} />`)
+    const overview = await view.findByRole('button', { name: '시간대별 활동 열기' })
+    fireEvent.click(overview)
+    fireEvent.click(view.getByRole('button', { name: /^00:00–00:59/ }))
+    await waitFor(() => expect(view.queryByText('HTTP 202')).toBeNull())
+    expect(view.getByText('#product-reviews')).toBeTruthy()
+    fireEvent.click(view.getByRole('button', { name: /^13:00–13:59/ }))
+    await view.findByText('HTTP 202')
+    expect(view.queryByText('#product-reviews')).toBeNull()
+    fireEvent.click(view.getByRole('button', { name: '모든 시간' }))
+    await view.findByText('#product-reviews')
+    fireEvent.click(view.getByRole('button', { name: '완료' }))
+    expect(document.activeElement).toBe(overview)
+    expect(activity).toHaveBeenCalledTimes(1)
+  })
+
   it('picks exact scopes together and opens only the result requested from the compact list', async () => {
     const activity = vi.fn(() => activityPage([
       { ...incoming, tenant_id: 'T1' },
@@ -462,6 +485,7 @@ describe('Keeper workspace connector timeline', () => {
     fireEvent.click(view.getByRole('button', { name: '필터 초기화' }))
     await waitFor(() => expect(view.getAllByRole('article')).toHaveLength(3))
     expect(activity).toHaveBeenCalledTimes(2)
+    expect(currentRoute.value.query).toEqual({ view: 'connectors' })
   })
 
   it('changes between a messenger and Keeper tool history without restarting either source', async () => {

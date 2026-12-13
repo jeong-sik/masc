@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { ArrowLeft, RefreshCw } from 'lucide-react'
 import { authSession, canAccessAdmin, sessionEpoch } from '../../core/auth'
 import { html } from '../../lib/html'
+import { useConnectorPatchActivity } from './connector-patch-activity'
 import { ConnectorTimeline } from './connector-timeline'
 import { receiptRow, timelineSources, type TimelineCall, type TimelineRow, type TimelineFilters, type TimelineSource } from './connector-timeline-model'
 import { readConnectorCalls, timelinePageReader, type KeeperCalls, type TimelineReader } from './connector-timeline-read'
@@ -90,6 +91,10 @@ interface HistoryRead {
 function ConnectedTimeline(props: ConnectedProps) {
   const [readers] = useState(() => new Set(props.readers))
   const external = useExternalActivity()
+  const patches = useConnectorPatchActivity()
+  const patchRead = patches.read
+  const patchIssue = patchRead.kind === 'failed' ? '패치 기록을 읽지 못했습니다.'
+    : patchRead.kind === 'ready' ? patchRead.value.issue : null
   const receipts = useMemo(() => external.entries
     .filter(entry => entry.keeper === null || readers.has(entry.keeper))
     .map(receiptRow), [readers, external.entries])
@@ -131,7 +136,8 @@ function ConnectedTimeline(props: ConnectedProps) {
   }), [sources, pages])
   const rows = useMemo<readonly TimelineRow[]>(() => [
     ...all.flatMap(page => page.rows), ...receipts,
-  ], [all, receipts])
+    ...(patchRead.kind === 'ready' ? patchRead.value.rows : []),
+  ], [all, receipts, patchRead])
   const issues = all.filter(page => page.failed || page.warning)
   const busy = all.length < sources.length
   const refresh = (limit: number) => {
@@ -140,7 +146,7 @@ function ConnectedTimeline(props: ConnectedProps) {
     void loadKeeperIdentityConnections('manual')
   }
   const actions = html`
-    <button type="button" disabled=${busy || !!external.pending} onClick=${() => { external.refresh(); refresh(read.limit) }} aria-label="새로고침" title="새로고침">
+    <button type="button" disabled=${busy || !!external.pending || patchRead.kind === 'loading'} onClick=${() => { external.refresh(); patches.refresh(); refresh(read.limit) }} aria-label="새로고침" title="새로고침">
       <${RefreshCw} size=${14} aria-hidden="true" /><span>새로고침</span>
     </button>
     <button type="button" onClick=${props.back} aria-label="Keeper 목록" title="Keeper 목록">
@@ -157,6 +163,12 @@ function ConnectedTimeline(props: ConnectedProps) {
       <span>Keeper당 최근 ${read.limit}건 기준</span>
     `}
     ${receipts.length > 0 && html`<span>수발신 ${receipts.length.toLocaleString()}건</span>`}
+    ${patchRead.kind === 'loading' && html`<span role="status">패치 조회 중…</span>`}
+    ${patchRead.kind === 'ready' && patchRead.value.rows.length > 0 && html`
+      <span>패치 · 케이블별 마지막 신호와 전달 대기</span>`}
+    ${patchIssue && html`<span role="alert" className="ct-partial">${patchIssue}
+      <button type="button" onClick=${patches.refresh}>패치 다시 읽기</button>
+    </span>`}
     ${external.pending && html`<span role="status">수발신 조회 중…</span>`}
     ${external.failed && html`<span role="alert" className="ct-partial">
       수발신 기록을 읽지 못했습니다.
@@ -173,9 +185,9 @@ function ConnectedTimeline(props: ConnectedProps) {
       ${issues.map(page => html`<div key=${page.name}><bdi>${page.name}</bdi> · ${page.failed ? '조회 실패' : page.warning}</div>`)}
     </details>`}
   `
-  return html`<${ConnectorTimeline} sources=${props.sources} rows=${rows} busy=${busy || !!external.pending || props.resolving}
+  return html`<${ConnectorTimeline} sources=${props.sources} rows=${rows} busy=${busy || !!external.pending || props.resolving || patchRead.kind === 'loading'}
     moreReceipts=${!!external.next} sourcesReady=${!props.resolving && !props.unavailable && !external.pending && !external.failed}
-    incomplete=${!!props.partial || issues.length > 0 || props.unavailable || !!external.failed} notice=${notice}
+    incomplete=${!!props.partial || issues.length > 0 || props.unavailable || !!external.failed || !!patchIssue} notice=${notice}
     renderResult=${render} onSelection=${onSelection} onFilter=${pageReader?.focus}
     onKeeper=${props.onKeeper} actions=${actions} />`
 }

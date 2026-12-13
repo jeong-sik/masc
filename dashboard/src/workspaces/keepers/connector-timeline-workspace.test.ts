@@ -50,6 +50,7 @@ const hook = {
 function network(options: {
   truncated?: boolean; full?: boolean; roster?: typeof keepers; hold?: Promise<void>
   activity?: (url: URL) => Response | Promise<Response>
+  patchbay?: () => Response | Promise<Response>
 } = {}) {
   const calls: string[] = []
   const limits: number[] = []
@@ -58,6 +59,11 @@ function network(options: {
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
     const url = new URL(input instanceof Request ? input.url : String(input), 'http://localhost')
     const { pathname } = url
+    if (pathname === '/graphql' && url.searchParams.get('operationName') === 'ConnectorPatchActivityQuery') {
+      return options.patchbay?.() ?? Response.json({ data: { patchbay: {
+        state: { __typename: 'PatchbayStateAbsent' }, patches: [], pendingDeliveries: null, refusedPatches: [],
+      } } })
+    }
     if (pathname === '/api/v1/external-activity') return options.activity?.(url) ?? activityPage([])
     if (pathname === '/api/v1/gate/keepers') {
       const name = url.searchParams.get('name')
@@ -204,6 +210,59 @@ describe('Keeper workspace connector timeline', () => {
     click('결과 닫기')
     expect(view.queryByText('#1 · studio revision')).toBeNull()
     expect(activity).toHaveBeenCalledTimes(1)
+  })
+
+  it('interleaves the latest signal per patch and the original pending route without reusing local cable IDs', async () => {
+    const cable = (lastFiredAt: number | null, toJack: string) => ({
+      id: 'send', lastFiredAt, fromJack: 'domain:tasks.out.task_done', toJack,
+    })
+    const patchbay = vi.fn(() => Response.json({ data: { patchbay: {
+      state: { __typename: 'PatchbayStateLoaded' }, refusedPatches: [],
+      patches: [
+        { id: 'site', name: '전시 안내', cables: [cable(375, 'keeper:art.in.inbox')] },
+        { id: 'audio', name: '방송', cables: [cable(245, 'keeper:studio.in.inbox')] },
+        { id: 'silent', name: '아직 없음', cables: [cable(null, 'keeper:studio.in.inbox')] },
+      ],
+      pendingDeliveries: [{ deliveryId: 'd1', patchId: 'site', cableId: 'send', plannedAt: 335,
+        status: 'RECEIVER_REFUSED', fromJack: 'domain:tasks.out.task_done', toJack: 'keeper:previous.in.inbox' }],
+    } } }))
+    network({ activity: () => activityPage([incoming, hook]), patchbay })
+    resetRouterForTests('/keepers?view=connectors')
+    const view = render(html`<${route} />`)
+    const article = (text: string) => view.getByText(text).closest('article')
+    await view.findByText('keeper:previous.in.inbox')
+    await view.findByText('#1 · studio revision')
+    expect(article('keeper:previous.in.inbox')?.textContent).toContain('수신 거절')
+    expect(article('keeper:art.in.inbox')?.textContent).toContain('전시 안내')
+    expect(article('keeper:studio.in.inbox')?.textContent).toContain('방송')
+    expect(view.queryByText('아직 없음')).toBeNull()
+    const list = () => view.getAllByRole('article')
+    expect(list()[0]).toBe(article('keeper:art.in.inbox'))
+    expect(list()[1]).toBe(article('#product-reviews'))
+    expect(list()[2]).toBe(article('keeper:previous.in.inbox'))
+    fireEvent.click(view.getByRole('button', { name: '패치' }))
+    await waitFor(() => expect(list()).toHaveLength(3))
+    expect(view.getByRole('link', { name: 'audio 패치 열기' }).getAttribute('href')).toBe('#/lanes?view=patchbay&patch=audio')
+    fireEvent.click(view.getByRole('button', { name: 'audio 범위만 보기' }))
+    await waitFor(() => expect(list()).toHaveLength(1))
+    expect(patchbay).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps channel results if patch state fails and retries only the patch read', async () => {
+    const activity = vi.fn(() => activityPage([incoming]))
+    const patchbay = vi.fn().mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockResolvedValueOnce(Response.json({ data: { patchbay: {
+        state: { __typename: 'PatchbayStateLoaded' }, patches: [], pendingDeliveries: null, refusedPatches: [],
+      } } }))
+    network({ activity, patchbay })
+    resetRouterForTests('/keepers?view=connectors')
+    const view = render(html`<${route} />`)
+    await view.findByText('#product-reviews')
+    fireEvent.click(await view.findByRole('button', { name: '패치 다시 읽기' }))
+    await view.findByText(/패치 전달 대기를 확인할 수 없습니다/)
+    expect(view.getByText('#product-reviews')).toBeTruthy()
+    expect(activity).toHaveBeenCalledTimes(1)
+    expect(patchbay).toHaveBeenCalledTimes(2)
   })
 
   it('links only webhook receipts to their own installation, independent of Keeper and binding', async () => {

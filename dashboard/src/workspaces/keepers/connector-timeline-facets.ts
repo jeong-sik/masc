@@ -1,4 +1,4 @@
-import { Check, Clock3, FolderGit2, Layers3, ListTodo, Webhook } from 'lucide-react'
+import { Cable, Check, Clock3, FolderGit2, Layers3, ListTodo, Webhook } from 'lucide-react'
 import { html } from '../../lib/html'
 import { scopeGroups, type ActivityScope } from './connector-timeline-scope'
 import type { TimelineRow } from './connector-timeline-model'
@@ -20,7 +20,7 @@ export function scopeName(scope: ActivityScope, services: ReadonlyMap<string, st
 }
 
 export const scopeIcons = {
-  tenant: Layers3, project: FolderGit2, installation: Webhook, task: ListTodo,
+  tenant: Layers3, project: FolderGit2, installation: Webhook, task: ListTodo, patch: Cable,
 } satisfies Record<ActivityScope['group'], typeof Layers3>
 
 interface ScopePickerProps {

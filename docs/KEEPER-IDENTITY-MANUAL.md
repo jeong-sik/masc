@@ -201,12 +201,18 @@ or some rows were unreadable. The timeline then covers the returned Keepers.
 
 ### Reading webhooks and channel messages together
 
-**전체** interleaves tool calls and external activity by observation time. Choose
+**전체** interleaves tool calls, external receipts and patch activity by time. Choose
 **수신** for inbound traffic or **발신** for outbound traffic, then choose a
 service. For example, **발신 → Webhook** shows installation and binding names
 and the HTTP status when available. Search a channel name under **수신 → Slack**.
 Use **도구 호출** to return to just the tool result cards.
 
+- Select **패치** to see the latest recorded signal per saved cable and
+  pending deliveries. Filter by patch ID in **범위** or follow **패치 열기**
+  to the current patch. Signal entries show current wiring. Pending entries
+  show the original wiring when recorded, at the delivery plan's reference
+  time. These observations do not establish receipt or completion. Refresh
+  replaces this snapshot, so a settled pending item will disappear.
 - As an admin, follow **Webhook 설정** on a receipt to the installation's
   current declaration. You can also select an installation under **Lanes → Add-ons**
   before it has any activity. **Webhook 설정** shows the saved inbound and

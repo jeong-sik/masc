@@ -8,6 +8,7 @@ export const scopeGroups = {
   project: '프로젝트',
   installation: 'Webhook 설치',
   task: 'Task',
+  patch: '패치',
 } as const
 
 export interface ActivityScope {

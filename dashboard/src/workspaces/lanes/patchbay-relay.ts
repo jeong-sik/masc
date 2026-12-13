@@ -9,11 +9,8 @@
 
 import {
   commitMutation,
-  Environment,
   graphql,
   readInlineData,
-  RecordSource,
-  Store,
   type GraphQLTaggedNode,
   type MutationParameters,
 } from 'relay-runtime'
@@ -44,11 +41,11 @@ import type { PatchbayRelaySetKeeperGroupMutation } from '../../__generated__/Pa
 import { currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import {
   fetchRelayQuery,
-  getRelayEnvironment,
   RelayTransportError,
 } from '../../core/relay-environment'
 import type { ApiError } from '../../core/transport'
 import { err, ok, type Result } from '../../lib/result'
+import { getPatchbayEnvironment } from './patchbay-environment'
 import { decodeCableWakes, patchbayCableWakesQuery, type ReadCableWakes } from './patchbay-cable-wakes'
 import { decodeQueuedWakes, patchbayQueuedWakesQuery, type ReadQueuedWakes } from './patchbay-queued-wakes'
 import {
@@ -925,31 +922,6 @@ function mapRelaySnapshot(data: PatchbayRelayQuery['response']['patchbay']): Pat
     stateError: patchbayStateErrorOf(data.state),
     pendingDeliveries: data.pendingDeliveries?.map(mapPendingDelivery) ?? null,
   }
-}
-
-let cachedBaseEnv: Environment | null = null
-let cachedPatchbayEnv: Environment | null = null
-
-/**
- * Returns an epoch-scoped Relay `Environment` sharing `core/relay-environment`'s
- * network layer (`GET /graphql` with ETag 304 for reads, `POST /graphql` for
- * mutations) whose `getDataID` scopes non-`Node` `Patchbay*` records by parent
- * path. `PatchbayCable`, `PatchbayUtility`, `PatchbayInsert`, `PatchbayPatch`,
- * and `PatchbayGroup` carry local slug `id: String!` fields that may legitimately
- * repeat across patches or between a patch and a group.
- */
-function getPatchbayEnvironment(): Environment {
-  const base = getRelayEnvironment()
-  if (cachedPatchbayEnv !== null && cachedBaseEnv === base) {
-    return cachedPatchbayEnv
-  }
-  cachedBaseEnv = base
-  cachedPatchbayEnv = new Environment({
-    network: base.getNetwork(),
-    store: new Store(new RecordSource()),
-    getDataID: () => undefined,
-  })
-  return cachedPatchbayEnv
 }
 
 function commitRelayMutation<TMutation extends MutationParameters>(

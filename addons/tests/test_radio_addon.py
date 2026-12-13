@@ -1946,6 +1946,131 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.store.current_segment("main")["speaker"], "station")
         self.assertEqual(self.air.active_shift("host-a", self.now)["breaks_delivered"], 0)
 
+    async def test_voice_stamp_detects_in_place_size_change_with_same_mtime(self):
+        import hashlib
+        from voice import voice_stamp
+
+        folder = self.data_dir / "station-breaks"
+        folder.mkdir(mode=0o700)
+        raw_short = b"ID3-SHORT-NOTICE"
+        raw_music = b"ID3-MUSIC-ORIGINAL-PAYLOAD"
+        clips = []
+        for title, offset, raw in (("Short", None, raw_short), ("Music", 5, raw_music)):
+            digest = hashlib.sha256(raw).hexdigest()
+            clips.append(dict(sha256=digest, title=title, notice="Station announcement",
+                              seconds=12, music_after=offset))
+            (folder / (digest + ".mp3")).write_bytes(raw)
+        (self.data_dir / "station-breaks.json").write_text(json.dumps(dict(version=1, clips=clips)))
+        with patch("station_breaks.probe_audio_duration", return_value=12):
+            loaded = load_breaks(self.data_dir, self.store.audio_dir)
+        target = self.store.audio_dir / loaded.music[0].filename
+        before_stat = os.lstat(target)
+        before_stamp = voice_stamp(self.store.audio_dir, target.name)
+        self.assertEqual(before_stamp[-1], before_stat.st_size)
+        # In-place truncation preserving st_ino and restoring exact coarse mtime_ns.
+        with open(target, "wb") as handle:
+            handle.write(b"ID3X")
+        os.utime(target, ns=(before_stat.st_atime_ns, before_stat.st_mtime_ns))
+        after_stamp = voice_stamp(self.store.audio_dir, target.name)
+        self.assertNotEqual(before_stamp, after_stamp)
+        self.assertTrue(loaded.available(target.name))
+        self.assertEqual(target.read_bytes(), raw_music)
+
+    async def test_station_breaks_fallback_respects_delay_panel_cooldown_and_clock(self):
+        self._add_substitute()
+        self.air.breaks = None
+        self.air.breaks_error = True
+        st = self.air.config.station
+        # Initial idle tick before idle_spot_delay_seconds must not spawn station-id.
+        await self.air.tick(self.now)
+        await asyncio.sleep(0)
+        self.assertIsNone(self.store.current_segment("main"))
+        self.assertFalse(self.air._spot_tasks)
+
+        # Even past idle_spot_delay_seconds, an open panel ask blocks fallback station-id.
+        self.now += st.idle_spot_delay_seconds + 5
+        ask = self.store.create_panel_ask(
+            channel="main",
+            host="host-a",
+            guest="guest-c",
+            prompt="Ready?",
+            now=self.now,
+        )
+        await self.air.tick(self.now)
+        await asyncio.sleep(0)
+        self.assertIsNone(self.store.current_segment("main"))
+        self.assertNotIn("main", self.air._spot_tasks)
+
+        # A panel's turn is not idle time. Wait for the new delay after it closes.
+        self.store.resolve_panel_ask(ask["id"], AskState.DECLINED, now=self.now)
+        await self.air.tick(self.now)
+        self.assertNotIn("main", self.air._spot_tasks)
+        self.now += st.idle_spot_delay_seconds
+        await self.air.tick(self.now)
+        task = self.air._spot_tasks.get("main")
+        self.assertIsNotNone(task)
+        await task
+        await self.air.tick(self.now)
+        cur = self.store.current_segment("main")
+        self.assertIsNotNone(cur)
+        self.assertEqual(cur["kind"], "spot")
+        # Backoff uses air.clock(), not wall-clock time.time().
+        self.assertGreaterEqual(self.air._spot_backoff_until["main"], self.now + 60.0)
+        # Immediately after the 2s station-id finishes, cooldown prevents rapid-fire looping.
+        self.now = cur["ends_at"] + 0.5
+        self.air._spot_tasks.pop("main", None)
+        await self.air.tick(self.now)
+        self.assertNotIn("main", self.air._spot_tasks)
+        self.assertIsNone(self.store.current_segment("main"))
+
+    async def test_station_break_leaves_vault_video_audible_but_can_back_a_still_image(self):
+        self._add_breaks()
+        hub = self.worker.hub
+        self.air.stage_active_fn = hub.stage.has_audio
+
+        def show(kind, mime, extension):
+            asset, filename, size = hub.vault._store_bytes(kind.encode(), extension)
+            hub.vault._record(
+                asset_id=asset, kind=kind, origin="fixture", title=kind, artist=None,
+                channel_id="main", creator="operator", mime=mime, filename=filename,
+                external_ref=None, size=size, duration=None, prompt=None, tags=[],
+            )
+            hub.stage.cue("operator", {
+                "channel": "main", "mode": "video" if kind == "video" else "image_audio",
+                "title": kind, "visual_asset": asset,
+            }, vault=hub.vault)
+
+        show("video", "video/mp4", ".mp4")
+        await self.air.tick(self.now)
+        self.assertIsNone(self.store.current_segment("main"))
+        self.now += 1
+        show("image", "image/png", ".png")
+        await self.air.tick(self.now)
+        self.assertEqual(self.store.current_segment("main")["speaker"], "station")
+
+    async def test_station_video_needs_an_introduction_but_the_cover_image_can_stay(self):
+        self._add_breaks()
+        hub = self.worker.hub
+        def add_asset(kind, mime, extension):
+            asset, filename, size = hub.vault._store_bytes(kind.encode(), extension)
+            hub.vault._record(
+                asset_id=asset, kind=kind, origin="fixture", title=kind, artist=None,
+                channel_id="main", creator="operator", mime=mime, filename=filename,
+                external_ref=None, size=size, duration=None, prompt=None, tags=[],
+            )
+            return asset
+
+        image = add_asset("image", "image/png", ".png")
+        video = add_asset("video", "video/mp4", ".mp4")
+        args = {"channel": "main", "mode": "image_audio", "title": "Cover", "visual_asset": image}
+        cover = await self._call_keeper("host-a", "radio_cue", args)
+        self.assertFalse(cover["isError"], cover)
+        for mode in ("video", "image_audio"):
+            result = await self._call_keeper("host-a", "radio_cue", {**args, "mode": mode, "visual_asset": video})
+            self.assertTrue(result["isError"], result)
+            self.assertIn("introduction_required", str(result))
+            self.assertEqual(hub.stage.active_cue("main", self.now)["visual_asset"], image)
+
     async def test_stage_titles_leave_room_for_audio_and_video_cannot_bypass_introduction(self):
         self._add_breaks()
         self.air.stage_active_fn = self.worker.hub.stage.has_audio
@@ -3060,6 +3185,30 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(fake_proc2.terminated)
         self.assertIsNone(local.playing_channel)
         self.assertEqual(self.store.playing_segments(), [])
+
+    async def test_expiring_old_local_channel_does_not_stop_the_new_channel(self):
+        # While main is disabled, cinema is the first local channel. It ends
+        # on the same tick that the re-enabled main starts its first item.
+        self.cfg_path.write_text(MULTI_CHANNEL_TOML.replace(
+            'name = "Channel One"', 'name = "Channel One"\nenabled = false',
+        ))
+        self.config.reload_strict()
+        local = LocalPlayback(enabled=True)
+        self.air.local = local
+        files = []
+        with patch.object(local, "_start_file_sync", side_effect=lambda _, p, root: files.append(p.name)):
+            await self.air.speak(actor="host-b", text="Closing this block", consent=True)
+            self.assertEqual(local.playing_channel, "cinema")
+            ending = self.store.current_segment("cinema")
+            self.cfg_path.write_text(MULTI_CHANNEL_TOML)
+            self.config.reload_strict()
+            self.now = ending["ends_at"]
+            await self.air.speak(actor="host-a", text="Resuming main", consent=True)
+            first = self.store.current_segment("main")
+            self.assertIsNotNone(first)
+            self.assertIsNone(self.store.current_segment("cinema"))
+            self.assertEqual(local.playing_channel, "main")
+            self.assertEqual(files, [ending["audio_file"], first["audio_file"]])
 
     async def test_cas_rejection_reports_proven_pre_effect_and_patchbay_retry_policy(self):
         import patchbay_signal

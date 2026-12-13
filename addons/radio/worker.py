@@ -1748,8 +1748,9 @@ class RadioWorker:
                 now = float(self.air.clock())
                 ch = st.channel(ch_id)
                 self.air._check_host_authority(st, ch, actor, now)
-                if actor and self.air.uses_station_breaks and any(
-                    args.get(field) for field in ("audio_asset", "video_url", "apple_music", "spotify_uri")
+                if actor and self.air.uses_station_breaks and (
+                    any(args.get(field) for field in ("audio_asset", "video_url", "apple_music", "spotify_uri"))
+                    or self.hub.stage.visual_has_audio(args.get("visual_asset"))
                 ):
                     raise Refusal("introduction_required", "Introduce the track through radio_speak with track_id")
                 cue = self.hub.stage.cue(actor or "operator", args, vault=self.hub.vault, mark_effect=mark_effect)

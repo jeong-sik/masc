@@ -2034,6 +2034,7 @@
         attempt.blocked = true;
         if (!vaultVideoMuteOverride && hearBtn) hearBtn.hidden = outputSilent();
       }
+      refreshVisibleMeter();
     };
     if (vaultVideo.readyState >= 1) {
       startPlay();
@@ -2066,7 +2067,8 @@
       youtube: ytPlaying && "YouTube", spotify: spPlaying && "Spotify",
       apple_music: mkPlaying && "Apple Music", soundcloud: scPlaying && "SoundCloud",
     })[activeSource] || (direct && !directAudioConnected ? "Audio" : null)
-      || (activeStageVideo?.id && vaultVideo && !vaultVideo.muted ? "Video" : null);
+      || (vaultPlaying && vaultVideo && !vaultVideo.paused && !vaultVideo.ended
+        && vaultVideo.readyState >= 2 && !vaultVideo.muted && !outputSilent() ? "Video" : null);
     const modeText = !tuned ? "VU OFF" : measured ? "VU LIVE"
       : source || (voiceSource || direct ? "Audio" : "VU IDLE");
     const db = rms > 0 ? 20 * Math.log10(rms) : -Infinity;

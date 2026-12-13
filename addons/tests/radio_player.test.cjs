@@ -2071,8 +2071,30 @@ test("a stalled frame cannot leave stale levels at the interval cut or across a 
   assert.equal(elements["vu-db"].textContent, "—");
 });
 
+test("the fallback meter reports only a playing, audible standalone video", async t => {
+  for (const state of ["pending", "blocked", "playing", "paused", "ended", "waiting", "zero", "muted"]) {
+    const { radio, video, elements, advance } = receiver({}, { visibility: "visible" });
+    t.after(() => radio.stop());
+    video.readyState = 4;
+    if (state === "pending") video.play = () => new Promise(() => {});
+    if (state === "blocked") video.play = () => Promise.reject({ name: "NotAllowedError" });
+    radio.sync({ state: "live", playing: null, stage: stage(3) });
+    await flush();
+    if (state === "paused") video.paused = true;
+    if (state === "ended") video.ended = true;
+    if (state === "waiting") video.readyState = 1;
+    if (state === "zero") radio.setVolume(0);
+    if (state === "muted") radio.toggleMute();
+    advance(1.1);
+    radio.refreshStalledMeter();
+    assert.equal(elements["vu-mode"].textContent, state === "playing" ? "Video" : "VU IDLE", state);
+    assert.equal(elements["vu-db"].textContent, state === "playing" ? "EXTERNAL" : "—", state);
+  }
+});
+
 test("waiting for the local play promise cannot light the meter or claim the next stage", async () => {
-  const { radio, audio, readMeter } = receiver();
+  const { radio, audio, video, readMeter } = receiver();
+  video.readyState = 4;
   let ready;
   audio.play = () => new Promise(resolve => { ready = resolve; });
   radio.sync({ state: "live", playing: song(30) });

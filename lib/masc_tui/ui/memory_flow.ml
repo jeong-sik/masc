@@ -65,7 +65,7 @@ let bucket_count_for ~rev_count = function
   | Window_30d -> 30
   | Window_revs _ -> Int.min 48 (Int.max 1 rev_count)
 
-let finite_pos v = Float.is_finite v && v > 0.0
+let finite_pos = Memory_instant.known
 
 let resolve_time_bounds ~now_unix (inp : input) (valid : revision_tick list) =
   match inp.from_unix, inp.to_unix with

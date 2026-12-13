@@ -1,21 +1,17 @@
-type growth =
+module Laws = Librarian_progress_laws.Molt
+
+type growth = Laws.measurement =
   { current_bytes : int
   ; threshold_bytes : int
   }
 
-type t =
+type t = Laws.held =
   { compaction_epoch : int option
   ; growth : growth option
   }
 
-let bottom = { compaction_epoch = None; growth = None }
-
-let is_bottom t =
-  match t.compaction_epoch, t.growth with
-  | None, None -> true
-  | Some _, (Some _ | None)
-  | None, Some _ -> false
-;;
+let bottom = Laws.bottom
+let is_bottom = Laws.vacant
 
 let equal_growth a b =
   Int.equal a.current_bytes b.current_bytes && Int.equal a.threshold_bytes b.threshold_bytes
@@ -26,31 +22,8 @@ let equal a b =
   && Option.equal equal_growth a.growth b.growth
 ;;
 
-(* Each component is the maximum of a total order, so each join is a
-   semilattice join and the product is one. *)
-let join_epoch a b =
-  match a, b with
-  | None, other | other, None -> other
-  | Some x, Some y -> Some (Int.max x y)
-;;
-
-let compare_growth a b =
-  match Int.compare a.current_bytes b.current_bytes with
-  | 0 -> Int.compare a.threshold_bytes b.threshold_bytes
-  | order -> order
-;;
-
-let join_growth a b =
-  match a, b with
-  | None, other | other, None -> other
-  | Some x, Some y -> if compare_growth x y >= 0 then Some x else Some y
-;;
-
-let join a b =
-  { compaction_epoch = join_epoch a.compaction_epoch b.compaction_epoch
-  ; growth = join_growth a.growth b.growth
-  }
-;;
+let join = Laws.join
+let recover ~before ~taken ~published = Laws.recover before taken published
 
 let leq a b = equal (join a b) b
 
@@ -61,6 +34,7 @@ let of_trigger = function
     { bottom with growth = Some { current_bytes; threshold_bytes } }
 ;;
 
+let offer held trigger = Laws.offer held (of_trigger trigger)
 let latch held trigger = join held (of_trigger trigger)
 
 let triggers t =

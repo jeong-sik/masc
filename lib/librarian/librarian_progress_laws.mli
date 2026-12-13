@@ -3,6 +3,10 @@ val negb : bool -> bool
 
 
 
+module Nat :
+ sig
+ end
+
 val existsb : ('a1 -> bool) -> 'a1 list -> bool
 
 val filter : ('a1 -> bool) -> 'a1 list -> 'a1 list
@@ -100,4 +104,38 @@ module Advance :
     -> 'a1 option) -> 'a1 action
 
   val take : ('a1 -> bool) -> 'a1 list -> ('a1 * 'a1 list) option
+ end
+
+module Molt :
+ sig
+  type measurement = { current_bytes : int; threshold_bytes : int }
+
+  val current_bytes : measurement -> int
+
+  val threshold_bytes : measurement -> int
+
+  type held = { compaction_epoch : int option; growth : measurement option }
+
+  val compaction_epoch : held -> int option
+
+  val growth : held -> measurement option
+
+  val bottom : held
+
+  val vacant : held -> bool
+
+  val above : measurement -> measurement -> bool
+
+  val larger : measurement -> measurement -> measurement
+
+  val join_option :
+    ('a1 -> 'a1 -> 'a1) -> 'a1 option -> 'a1 option -> 'a1 option
+
+  val join : held -> held -> held
+
+  val wake : held -> held -> bool
+
+  val recover : held -> held -> held -> held
+
+  val offer : held -> held -> held * bool
  end

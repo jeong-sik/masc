@@ -75,6 +75,20 @@ let test_compaction_and_growth_are_both_kept () =
     (Lattice.equal (Lattice.without_growth held) (Lattice.of_trigger (compaction 7)))
 ;;
 
+let test_ownership_across_exchange () =
+  let before = Lattice.of_trigger (compaction 7) in
+  let taken, wakes = Lattice.offer Lattice.bottom (growth Int.max_int 200) in
+  let earlier, second = Lattice.offer taken (compaction 8) in
+  let later, wake_next = Lattice.offer Lattice.bottom (compaction 8) in
+  check bool "only an empty mailbox schedules a wake" true (wakes && not second && wake_next);
+  let published = Lattice.of_trigger (growth Int.max_int 201) in
+  let stopped taken = Lattice.recover ~before ~taken ~published in
+  check lattice_testable "racing the exchange preserves the same work"
+    (stopped earlier) (Lattice.join (stopped taken) later);
+  check bool "keep the newer epoch and break equal growth ties by threshold" true
+    (Lattice.triggers (stopped earlier) = [ compaction 8; growth Int.max_int 201 ])
+;;
+
 let test_stopped_machine_keeps_both_reasons () =
   let tmp = Filename.get_temp_dir_name () in
   let place : Machine.place =
@@ -268,6 +282,7 @@ let () =
   run "memory_convergence_invariants"
     [ ( "pending_molt_lattice"
       , [ test_case "join laws" `Quick test_join_laws
+        ; test_case "a second offer races the exchange" `Quick test_ownership_across_exchange
         ; test_case "compaction and growth are both kept" `Quick test_compaction_and_growth_are_both_kept
         ; test_case "stopped machine keeps both reasons" `Quick test_stopped_machine_keeps_both_reasons
         ] )

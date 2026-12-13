@@ -7,6 +7,10 @@ let negb = function
 
 
 
+module Nat =
+ struct
+ end
+
 (** val existsb : ('a1 -> bool) -> 'a1 list -> bool **)
 
 let existsb f =
@@ -249,4 +253,89 @@ module Advance =
     | [] -> None
     | x :: rest -> if nonempty x then Some (x, rest) else take0 rest
     in take0
+ end
+
+module Molt =
+ struct
+  type measurement = { current_bytes : int; threshold_bytes : int }
+
+  (** val current_bytes : measurement -> int **)
+
+  let current_bytes m =
+    m.current_bytes
+
+  (** val threshold_bytes : measurement -> int **)
+
+  let threshold_bytes m =
+    m.threshold_bytes
+
+  type held = { compaction_epoch : int option; growth : measurement option }
+
+  (** val compaction_epoch : held -> int option **)
+
+  let compaction_epoch h =
+    h.compaction_epoch
+
+  (** val growth : held -> measurement option **)
+
+  let growth h =
+    h.growth
+
+  (** val bottom : held **)
+
+  let bottom =
+    { compaction_epoch = None; growth = None }
+
+  (** val vacant : held -> bool **)
+
+  let vacant t =
+    match t.compaction_epoch with
+    | Some _ -> false
+    | None -> (match t.growth with
+               | Some _ -> false
+               | None -> true)
+
+  (** val above : measurement -> measurement -> bool **)
+
+  let above a b =
+    (||) ((<) b.current_bytes a.current_bytes)
+      ((&&) ((=) a.current_bytes b.current_bytes)
+        ((<=) b.threshold_bytes a.threshold_bytes))
+
+  (** val larger : measurement -> measurement -> measurement **)
+
+  let larger a b =
+    if above a b then a else b
+
+  (** val join_option :
+      ('a1 -> 'a1 -> 'a1) -> 'a1 option -> 'a1 option -> 'a1 option **)
+
+  let join_option combine a b =
+    match a with
+    | Some x -> (match b with
+                 | Some y -> Some (combine x y)
+                 | None -> a)
+    | None -> b
+
+  (** val join : held -> held -> held **)
+
+  let join a b =
+    { compaction_epoch =
+      (join_option Stdlib.Int.max a.compaction_epoch b.compaction_epoch);
+      growth = (join_option larger a.growth b.growth) }
+
+  (** val wake : held -> held -> bool **)
+
+  let wake before incoming =
+    (&&) (vacant before) (negb (vacant incoming))
+
+  (** val recover : held -> held -> held -> held **)
+
+  let recover before taken published =
+    join (join before taken) published
+
+  (** val offer : held -> held -> held * bool **)
+
+  let offer before incoming =
+    ((join before incoming), (wake before incoming))
  end

@@ -664,3 +664,180 @@ Proof.
 Qed.
 End Drain.
 End Advance.
+
+(** Structural consolidation and growth share one wake token. Recover
+    both reasons if the owner takes that token and the event then raises.
+    The order on growth is lexicographic, current size first. *)
+Module Molt.
+Record measurement := Growth { current_bytes : nat; threshold_bytes : nat }.
+Record held := Held { compaction_epoch : option nat; growth : option measurement }.
+Definition bottom := Held None None.
+Definition vacant t :=
+  match compaction_epoch t, growth t with None, None => true | _, _ => false end.
+
+Definition above a b :=
+  (current_bytes b <? current_bytes a) ||
+  ((current_bytes a =? current_bytes b) && (threshold_bytes b <=? threshold_bytes a)).
+Definition larger a b := if above a b then a else b.
+
+Lemma above_spec a b :
+  above a b = true <->
+  current_bytes a > current_bytes b \/
+  current_bytes a = current_bytes b /\ threshold_bytes a >= threshold_bytes b.
+Proof.
+  unfold above. rewrite orb_true_iff, andb_true_iff, Nat.ltb_lt, Nat.eqb_eq, Nat.leb_le.
+  tauto.
+Qed.
+
+Lemma above_self x : above x x = true.
+Proof. apply above_spec. lia. Qed.
+Lemma both x y : above x y = true -> above y x = true -> x = y.
+Proof.
+  rewrite !above_spec. destruct x,y; cbn. intros. f_equal; lia.
+Qed.
+Lemma trans x y z : above x y = true -> above y z = true -> above x z = true.
+Proof. rewrite !above_spec. lia. Qed.
+Lemma reverse x y : above x y = false -> above y x = true.
+Proof. rewrite <- not_true_iff_false, !above_spec. lia. Qed.
+
+Lemma larger_comm a b : larger a b = larger b a.
+Proof.
+  unfold larger. destruct (above a b) eqn:A, (above b a) eqn:B;
+    auto using both. apply reverse in A. congruence.
+Qed.
+Lemma larger_assoc a b c : larger a (larger b c) = larger (larger a b) c.
+Proof.
+  unfold larger. destruct (above b c) eqn:B, (above a b) eqn:A, (above a c) eqn:C;
+    try rewrite A; try rewrite B; try rewrite C; auto.
+  - now rewrite (trans a b c A B) in C.
+  - apply reverse in A. now rewrite (trans b a c A C) in B.
+Qed.
+
+Definition join_option {A : Type} (combine : A -> A -> A) (a b : option A) :=
+  match a,b with
+  | None,x | x,None => x
+  | Some x,Some y => Some (combine x y)
+  end.
+
+Definition join a b :=
+  Held (join_option Nat.max (compaction_epoch a) (compaction_epoch b))
+       (join_option larger (growth a) (growth b)).
+
+Lemma join_comm_option A (f : A -> A -> A) (H : forall x y, f x y = f y x) a b :
+  join_option f a b = join_option f b a.
+Proof. destruct a,b; cbn; auto. now rewrite H. Qed.
+
+Lemma join_assoc_option A (f : A -> A -> A)
+    (H : forall x y z, f x (f y z) = f (f x y) z) a b c :
+  join_option f a (join_option f b c) = join_option f (join_option f a b) c.
+Proof. destruct a,b,c; cbn; auto. now rewrite H. Qed.
+
+Theorem comm a b : join a b = join b a.
+Proof.
+  unfold join. f_equal; apply join_comm_option; [apply Nat.max_comm|apply larger_comm].
+Qed.
+Theorem assoc a b c : join a (join b c) = join (join a b) c.
+Proof.
+  unfold join; cbn. f_equal; apply join_assoc_option; [apply Nat.max_assoc|apply larger_assoc].
+Qed.
+Theorem idem a : join a a = a.
+Proof.
+  destruct a as [[n|] [g|]]; unfold join; cbn; unfold larger;
+    try rewrite above_self; try rewrite Nat.max_id; reflexivity.
+Qed.
+Theorem unit_left a : join bottom a = a.
+Proof. now destruct a. Qed.
+
+Definition includes a b := join a b = a.
+Lemma unite a b : includes (join a b) a /\ includes (join a b) b.
+Proof.
+  assert (R : forall x y, includes (join x y) y)
+    by (intros x y; unfold includes; now rewrite <- assoc, idem).
+  split; [rewrite comm|]; apply R.
+Qed.
+Lemma inherits a b c : includes a b -> includes b c -> includes a c.
+Proof.
+  unfold includes. intros U V. now rewrite <- U at 1; rewrite <- assoc,V,U.
+Qed.
+
+Definition wake before incoming := vacant before && negb (vacant incoming).
+Definition recover before taken published := join (join before taken) published.
+
+Theorem recovers_pending before taken published :
+  let h := recover before taken published in
+  includes h before /\ includes h taken /\ includes h published.
+Proof.
+  unfold recover. cbn zeta.
+  destruct (unite before taken). destruct (unite (join before taken) published).
+  repeat split; eauto using inherits.
+Qed.
+
+Theorem unspent_epoch h n :
+  includes h (Held (Some n) None) ->
+  exists k, compaction_epoch h = Some k /\ n <= k.
+Proof.
+  unfold includes. destruct h as [[k|] g]; cbn; unfold join; cbn; [|discriminate].
+  intro H. injection H as E _. exists k. split; [reflexivity|lia].
+Qed.
+
+Theorem unspent_growth h g :
+  includes h (Held None (Some g)) ->
+  exists k, growth h = Some k /\ above k g = true.
+Proof.
+  unfold includes. destruct h as [n [k|]]; unfold join; cbn; [|discriminate].
+  unfold larger. destruct (above k g) eqn:E.
+  - intro. exists k. auto.
+  - intro H. injection H as _ I. subst k. rewrite above_self in E. discriminate.
+Qed.
+
+Theorem vacant_join a b : vacant (join a b) = vacant a && vacant b.
+Proof. destruct a as [[] []], b as [[] []]; reflexivity. Qed.
+
+Theorem wake_exact a b :
+  wake a b = true <-> vacant a = true /\ vacant (join a b) = false.
+Proof.
+  unfold wake. rewrite vacant_join. destruct (vacant a),(vacant b); cbn; intuition discriminate.
+Qed.
+
+Definition offer before incoming := (join before incoming, wake before incoming).
+Fixpoint notifications before arrivals :=
+  match arrivals with
+  | [] => 0
+  | x :: rest =>
+    let '(next, notify) := offer before x in
+    (if notify then 1 else 0) + notifications next rest
+  end.
+
+Theorem coalesces arrivals before :
+  notifications before arrivals =
+    if vacant before && negb (vacant (fold_left join arrivals before)) then 1 else 0.
+Proof.
+  revert before. induction arrivals as [|x rest IH]; intros before0; cbn.
+  - now destruct (vacant before0).
+  - rewrite IH. unfold wake. rewrite vacant_join.
+    assert (M : forall acc, vacant (fold_left join rest acc) = true -> vacant acc = true).
+    { clear IH. induction rest as [|r rs R]; cbn; auto.
+      intros acc E. apply R in E. now rewrite vacant_join, andb_true_iff in E. }
+    destruct (vacant (fold_left join rest (join before0 x))) eqn:E.
+    + apply M in E. rewrite vacant_join in E. destruct (vacant before0),(vacant x); cbn in *; congruence.
+    + now destruct (vacant before0),(vacant x).
+Qed.
+
+(** A concurrent offer either won before the exchange or belongs to
+    the new mailbox. Recovery joins the drained reasons with the owner.
+    The two possible partitions account for the same combined work. *)
+Theorem exchange_race before taken fresh :
+  join (recover before taken before) (join bottom fresh) =
+  recover before (join taken fresh) before.
+Proof.
+  pose proof (fun a b => proj1 (unite a b)) as U. unfold includes in U.
+  unfold recover. now rewrite unit_left, !U, assoc.
+Qed.
+
+Theorem failed_clock :
+  let old := Held (Some 7) None in
+  let incoming := Held None (Some (Growth 900 200)) in
+  recover old incoming old = Held (Some 7) (Some (Growth 900 200)) /\
+  wake bottom incoming = true /\ wake incoming old = false.
+Proof. repeat split; reflexivity. Qed.
+End Molt.

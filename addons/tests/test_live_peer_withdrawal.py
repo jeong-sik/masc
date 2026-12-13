@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from addons.tests.test_live_peers import GUEST, HOST, QUESTION, START, WORDS, Harness, Stage, Worker
 from exchange import packet, publish
-from panel_link import appearance_id, current_panel, panel_path, placed, result_path
+from panel_link import appearance_id, current_panel, leased, panel_path, placed, result_path
 
 
 class WithdrawalTests(Harness, unittest.TestCase):
@@ -62,21 +62,32 @@ class WithdrawalTests(Harness, unittest.TestCase):
         self.assertEqual(packet(self.veto), {"actor": GUEST})
         self.assertFalse(self.status()["veto_pending"])
         self.assertEqual([e["event"] for e in self.status()["history"]].count("withdrawn"), 1)
-        publish(self.path, self.grant)
+        publish(self.path, leased(self.grant, self.now))
         self.assertIsNone(current_panel(self.share, self.office.plan, self.now))
 
     def test_failed_unlink_and_veto_are_retried_without_erasing_a_newer_grant(self):
+        grant = packet(self.path)
         with patch("peer.publish", side_effect=OSError("full")), patch.object(Path, "unlink", side_effect=OSError()):
             self.peers.withdraw(HOST, self.ask, self.now)
             self.assertTrue(self.status()["veto_pending"])
-            self.assertEqual(packet(self.path), self.grant)
+            self.assertEqual(packet(self.path), grant)
         replacement = dict(self.grant, words="새로 합의한 문장입니다.")
         replacement["ticket"] = appearance_id(replacement)
-        publish(self.path, replacement)
+        publish(self.path, leased(replacement, self.now))
         self.sync()
         self.assertEqual(current_panel(self.share, self.office.plan, self.now), replacement)
         self.assertEqual(packet(self.veto), {"actor": HOST})
         self.assertFalse(self.status()["veto_pending"])
+
+    def test_legacy_or_unbound_freshness_cannot_authorize_an_appearance(self):
+        lease = packet(self.path)["lease"]
+        for body in (self.grant, dict(self.grant, lease=dict(lease, ticket="a" * 64)),
+                     dict(self.grant, lease=dict(lease, issued=self.now + 1)),
+                     dict(self.grant, lease=dict(lease, mono=10**400))):
+            publish(self.path, body)
+            self.assertIsNone(current_panel(self.share, self.office.plan, self.now))
+        self.sync()
+        self.assertEqual(current_panel(self.share, self.office.plan, self.now), self.grant)
 
     def test_restoring_peer_configuration_does_not_restore_retired_agreement(self):
         with patch("peer.publish", side_effect=OSError("full")):

@@ -10,7 +10,7 @@ import tempfile
 
 SOURCE = Path(__file__).resolve().parents[1] / "addons/radio-live"
 BUNDLE = (
-    "air_link.py", "handover.py", "panel_link.py", "panel.py", "intervals.py", "station.py", "listener.py", "radio_plan.py", "exchange.py", "journal.py", "selection.py",
+    "air_link.py", "retention.py", "handover.py", "panel_link.py", "panel.py", "intervals.py", "station.py", "listener.py", "radio_plan.py", "exchange.py", "journal.py", "selection.py",
     "microphone.py", "formats.toml", "library.json", "site/index.html", "site/dial.css",
     "site/tune.js", "site/player.js", "site/mark.svg", "studio.py", "stage.py", "speech_service.py", "voice_output.py", "say_live.py",
 )

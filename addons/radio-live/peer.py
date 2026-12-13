@@ -11,7 +11,8 @@ import tomllib
 
 from exchange import assignment, handle, packet, publish, slots, sync_folder, token
 from microphone import UNAVAILABLE, spoken
-from panel_link import appearance_id, panel_path, placed_path, result_path
+from panel_link import (START_REPLY, START_REQUEST, appearance_id, confirmation, current_panel,
+                        leased, needs_renewal, panel_path, placed_path, result_path, timely)
 from radio_plan import SLOT, exact, identity, number, plain, slot
 
 OPEN = ("proposed", "asked", "accepted")
@@ -48,9 +49,13 @@ class Peers:
           CREATE INDEX IF NOT EXISTS peer_shift ON peer_asks(start,guest,issued);
           CREATE UNIQUE INDEX IF NOT EXISTS one_pending_panel ON peer_asks(start)
             WHERE state IN ('proposed','asked','accepted');
+          CREATE TABLE IF NOT EXISTS peer_reads(
+            ask TEXT PRIMARY KEY REFERENCES peer_asks(id),opened INTEGER NOT NULL);
           CREATE TABLE IF NOT EXISTS peer_ledger(
             seq INTEGER PRIMARY KEY,ask TEXT NOT NULL REFERENCES peer_asks(id),
             at REAL NOT NULL,actor TEXT NOT NULL,event TEXT NOT NULL,evidence TEXT);
+          CREATE TABLE IF NOT EXISTS peer_starts(
+            ask TEXT PRIMARY KEY REFERENCES peer_asks(id),approval TEXT NOT NULL,approved INTEGER NOT NULL);
           CREATE TABLE IF NOT EXISTS peer_vetoes(
             ask TEXT PRIMARY KEY REFERENCES peer_asks(id),actor TEXT NOT NULL);
           CREATE INDEX IF NOT EXISTS peer_unfinished ON peer_asks(id)
@@ -141,6 +146,8 @@ class Peers:
             raise ValueError("This question belongs to another pair")
         info = {k: row[k] for k in ("id", "start", "host", "guest", "issued", "asked", "answered",
                                     "deadline", "state", "agreement", "finished")}
+        start = self.db.execute("SELECT approved FROM peer_starts WHERE ask=?", (key,)).fetchone()
+        info["start_authorized"] = start[0] if start else None
         info["veto_pending"] = bool(self.db.execute("SELECT 1 FROM peer_vetoes WHERE ask=?", (key,)).fetchone())
         if actor is not None:
             info.update(question=row["question"], words=row["words"])
@@ -151,6 +158,8 @@ class Peers:
                 event["actor"] = "station"
         wake = self.db.execute("SELECT receipt FROM notifications WHERE ticket=? AND kind='peer'", (key,)).fetchone()
         info["delivery"] = wake[0] if wake else None
+        opened = self.db.execute("SELECT opened FROM peer_reads WHERE ask=?", (key,)).fetchone()
+        info["opened"] = opened[0] if opened else None
         info["patchbay"] = [dict(r) for r in self.db.execute(
             "SELECT kind,receipt FROM notifications WHERE ticket=? AND kind GLOB 'agreement_*' ORDER BY rowid", (key,))]
         return info
@@ -162,6 +171,8 @@ class Peers:
         for row in self.db.execute("SELECT * FROM peer_asks WHERE guest=? AND state='asked'", (actor,)):
             if not self.valid(row, now) or now < row["asked"]:
                 continue
+            with self.office.writing():
+                self.db.execute("INSERT OR IGNORE INTO peer_reads VALUES(?,?)", (row["id"], now))
             detail = self.status(actor, row["id"])
             detail.update(programme=self.office.plan.brief(row["start"]), outlet=self.outlet,
                           role="초대 패널", terms=TERMS,
@@ -308,8 +319,35 @@ class Peers:
             if body["ticket"] != row["agreement"]:
                 self.end(row, now, "cancelled", "station")
                 return
-            if packet(path) != body:
-                publish(path, body)
+            if needs_renewal(packet(path), body, now):
+                publish(path, leased(body, now))
+
+    def authorize_start(self, now):
+        path = self.folder / START_REQUEST
+        if not path.exists():
+            return
+        request = packet(path)
+        if not timely(request):
+            return
+        with self.office.writing():
+            row = self.db.execute("""SELECT * FROM peer_asks WHERE id=? AND agreement=? AND state='accepted'
+                                  AND NOT EXISTS (SELECT 1 FROM peer_vetoes WHERE ask=peer_asks.id)
+                                  AND NOT EXISTS (SELECT 1 FROM peer_starts WHERE ask=peer_asks.id)""",
+                                  (request["ask"], request["ticket"])).fetchone()
+            now = self.mic.time(now)
+            if not row or not self.valid(row, now):
+                return
+            call = self.mic.peek(now)
+            if (not call or call["mode"] != "live" or call["ticket"] != request["microphone"]
+                    or call["context"].get("panel_reply") != {k: row[k] for k in ("guest", "question", "words")}
+                    or current_panel(self.folder, self.office.plan, now) != self.contract(row)
+                    or packet(path) != request or not timely(request)):
+                return
+            # This commit is the final start decision, serialized with withdrawal.
+            # A later withdrawal cuts live audio. A lost reply is never reissued.
+            proof = confirmation(request)
+            self.db.execute("INSERT INTO peer_starts VALUES(?,?,?)", (row["id"], proof, now))
+        publish(self.folder / START_REPLY, proof)
 
     def reconcile(self, now, *, startup=False):
         active = self.db.execute("SELECT id FROM peer_asks WHERE state IN ('proposed','asked','accepted')")
@@ -320,6 +358,9 @@ class Peers:
                     # An unrelated, unavailable packet must not starve a veto.
                     with suppress(*UNAVAILABLE):
                         self.sync(row, self.mic.time(now), startup=startup)
+        if not startup:
+            with suppress(*UNAVAILABLE):
+                self.authorize_start(now)
         for key, in self.db.execute("SELECT ask FROM peer_vetoes").fetchall():
             with suppress(*UNAVAILABLE):
                 self.revoke(key)
@@ -342,8 +383,21 @@ class Peers:
 
     def pages(self, now):
         self.reconcile(now)
+        # A successful wake can be consumed by a different obligation. One
+        # follow-up is allowed only if the invitee has not even opened the ask.
+        for key, guest in self.db.execute("""SELECT p.id,p.guest FROM peer_asks p
+                          JOIN notifications n ON n.ticket=p.id AND n.kind='peer'
+                          LEFT JOIN peer_reads r ON r.ask=p.id
+                          WHERE p.state='asked' AND r.ask IS NULL AND n.receipt IS NOT NULL
+                          AND n.tried<=? AND p.deadline>? AND NOT EXISTS
+                          (SELECT 1 FROM notifications WHERE ticket=p.id AND kind='peer_reminder')""",
+                          (now-60, now)).fetchall():
+            with self.office.writing():
+                self.office.notify(guest, key, "peer_reminder", now)
         for row in self.db.execute("""SELECT n.* FROM notifications n JOIN peer_asks p ON p.id=n.ticket
-            WHERE n.kind='peer' AND p.state='asked' AND p.asked<=? AND p.deadline>? AND n.receipt IS NULL
+            LEFT JOIN peer_reads r ON r.ask=p.id
+            WHERE n.kind IN ('peer','peer_reminder') AND r.ask IS NULL
+            AND p.state='asked' AND p.asked<=? AND p.deadline>? AND n.receipt IS NULL
             AND (n.tried IS NULL OR n.tried<=?) ORDER BY n.issued""", (now, now, now-12)):
             yield dict(row)
 

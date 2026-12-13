@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from air_link import LEASE, Link, cue
 from exchange import directory, packet
 from journal import Journal
-from handover import resume
+from handover import resume, transferring
 from panel import Panel
 from panel_link import current_panel
 from radio_plan import KST, SLOT, Plan, slot
@@ -59,13 +59,13 @@ class Studio:
 
     def begin(self, now):
         self.stage.close()
+        now = self.clock()
         try:
-            transfer = resume(self.link, now)
+            transfer = resume(self.link, now, clock=self.clock)
         except (OSError, ValueError, KeyError, TypeError, RecursionError):
             transfer = None
         if transfer:
             self.on, self.show = transfer, transfer["start"]
-            self.link.send(self.clock(), transfer)
             LOG.info("same running song transferred")
         else:
             self.j.interrupted(now)
@@ -97,7 +97,8 @@ class Studio:
             self.signed_off = False
         now = self.clock()
         try:
-            self.link.send(now, None, stopped=True)
+            if not (reason == "studio_closed" and self.pending is None and transferring(self.link, item, now)):
+                self.link.send(now, None, stopped=True)
         finally:
             try:
                 if item and item.get("appearance"):
@@ -215,8 +216,18 @@ class Studio:
 
     async def synthesize(self, call, reply):
         def authorized():
-            return (self.pending is call and self.answer is reply and reply["mode"] == self.j.mode
-                    and self.clock() >= self.latest and self.stage.matches(call, reply))
+            if self.pending is not call or self.answer is not reply:
+                return False
+            offer = self.panel.offer
+            if offer is not None and not self.panel.active(offer):
+                return False
+            current = self.on
+            if current and current.get("appearance"):
+                agreement = current_panel(self.stage.folder, self.plan, self.clock())
+                if not agreement or agreement["ticket"] != current["ticket"]:
+                    return False
+            return (reply["mode"] == self.j.mode and self.clock() >= self.latest
+                    and self.stage.matches(call, reply) and self.pending is call and self.answer is reply)
 
         if not authorized():
             return None
@@ -238,8 +249,11 @@ class Studio:
                 return
             if guest:
                 self.on = guest
-                LOG.info("panel live %s %s", guest["speaker"], self.voices.provider)
-            return
+                LOG.info("panel live %s %s", guest["speaker"], self.panel.provider)
+            elif not self.panel.job or not self.panel.job.done():
+                return
+            # Once the guest's live render is ready, the DJ can synthesize the
+            # answer during the last seconds of the record. Neither can air early.
         if self.answer is None:
             reply = self.stage.receive()
             if reply is None:
@@ -251,7 +265,7 @@ class Studio:
             if self.on and self.on["until"] - now > VOICE_LEAD:
                 return
             self.render = asyncio.create_task(self.synthesize(self.pending, self.answer))
-        if not self.render.done() or self.on:
+        if not self.render.done() or self.on or self.panel.offer is not None:
             return
         recording = None if self.render.cancelled() else self.render.result()
         if recording is None:
@@ -307,13 +321,16 @@ class Studio:
                 self.cut("booking_withdrawn")
             else:
                 self.advance(now)
+        panel_turn = self.panel.offer is not None
         self.take(now)
         if self.on:
             self.publish()
         self.ask(now, start)
         if not self.on:
+            # Do not grant an interlude during a start check or the tick it fails.
+            checking = self.panel.start_request is not None or (panel_turn and self.panel.offer is None)
             self.link.send(self.clock(), None, closing=self.signed_off,
-                           stopped=not (self.pending or self.signed_off))
+                           stopped=checking or not (self.pending or self.signed_off))
 
     async def run(self):
         try:

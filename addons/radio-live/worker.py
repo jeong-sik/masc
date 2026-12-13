@@ -21,6 +21,7 @@ from exchange import handle
 from inputs import fields
 from microphone import Microphone
 from patchbay_signal import deliver
+from panel_link import PANEL_REFRESH, START_POLL
 from peer import Peers, read_peers
 from protocol import INPUT_SCHEMA, OUTPUT_SCHEMA, stable_id, validate_json
 from radio_mcp import closed, requests, tool_description, tool_result
@@ -240,9 +241,10 @@ async def page(worker, workspace, port):
                 with db:
                     db.execute("UPDATE notifications SET tried=? WHERE id=?", (now, message["id"]))
                 key = (ledger_binding(message["host"]) if message["kind"].startswith("agreement_") else
-                       binding(message["host"], message["kind"] == "peer"))
-                ack = await deliver(workspace, port, NAME, key,
-                                    message["id"], "live_radio_" + message["kind"])
+                       binding(message["host"], message["kind"] in ("peer","peer_reminder")))
+                kind = ("keeper_peer_inbox" if message["kind"] in ("peer","peer_reminder")
+                        else "live_radio_" + message["kind"])
+                ack = await deliver(workspace, port, NAME, key, message["id"], kind)
                 if ack:
                     with db:
                         db.execute("UPDATE notifications SET receipt=? WHERE id=?", (ack, message["id"]))
@@ -252,6 +254,22 @@ async def page(worker, workspace, port):
         await asyncio.sleep(.5)
 
 
+async def refresh_panels(worker):
+    # Patchbay delivery can wait longer than a renewal. Keep the desk on its
+    # own cadence, using its existing event loop and SQLite connection.
+    next_refresh = 0
+    while True:
+        try:
+            if time.monotonic() >= next_refresh:
+                next_refresh = time.monotonic() + PANEL_REFRESH
+                worker.peers.reconcile(int(worker.clock()))
+            else:
+                worker.peers.authorize_start(int(worker.clock()))
+        except (ValueError, TypeError, OSError, sqlite3.Error, KeyError, RecursionError) as exc:
+            logging.warning("Panel refresh unavailable (%s)", type(exc).__name__)
+        await asyncio.sleep(START_POLL)
+
+
 async def serve(args):
     guests = tomllib.loads((HERE / "presenters.toml").read_text())["presenters"]
     version = tomllib.loads((HERE / "lane.toml").read_text())["revision"]
@@ -259,12 +277,14 @@ async def serve(args):
     loop.add_signal_handler(signal.SIGTERM, asyncio.current_task().cancel)
     with contextlib.closing(connect(args.state_dir / "office.db")) as db:
         worker = Worker(Office(db, args.exchange, guests))
-        task = asyncio.create_task(page(worker, args.base_path / ".masc", args.masc_port))
+        tasks = [asyncio.create_task(page(worker, args.base_path / ".masc", args.masc_port)),
+                 asyncio.create_task(refresh_panels(worker))]
         try:
             await requests(worker, args.max_reply_bytes, NAME, version)
         finally:
-            task.cancel()
-            await asyncio.gather(task, return_exceptions=True)
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
 
 
 if __name__ == "__main__":

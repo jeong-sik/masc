@@ -1,13 +1,15 @@
 """A booked guest speaks once, just before the presenter's live reply."""
 
 import asyncio
+from contextlib import suppress
 import json
 import logging
 import sqlite3
 
 from air_link import cue
-from exchange import publish
-from panel_link import current_panel, placed, result_path
+from exchange import packet, publish
+from panel_link import (START_REPLY, START_REQUEST, START_WINDOW, challenge, confirmation,
+                        current_panel, placed, result_path, timely)
 from radio_plan import slot
 
 
@@ -17,7 +19,10 @@ class Panel:
         self.j = journal
         self.voices = voices
         self.offer = None
+        self.start_request = None
+        self.wait_until = 0
         self.job = None
+        self.provider = None
         self.retiring = set()
         self.storage = journal.db
         self.storage.execute("""CREATE TABLE IF NOT EXISTS appearances(
@@ -93,7 +98,27 @@ class Panel:
         return (self.stage.mode == "live" and now >= self.stage.latest
                 and current_panel(self.stage.folder, self.stage.plan, now) == offer)
 
+    def clear_request(self):
+        if self.start_request is not None:
+            self.start_request = None
+            with suppress(OSError):
+                (self.stage.folder / START_REQUEST).unlink(missing_ok=True)
+
+    def approved(self, offer):
+        call = self.stage.call
+        if self.start_request is None:
+            self.wait_until = self.stage.monotonic() + START_WINDOW
+            self.start_request = challenge(offer, call)
+            publish(self.stage.folder / START_REQUEST, self.start_request)
+            return False
+        request = self.start_request
+        if (request["ticket"] != offer["ticket"] or request["microphone"] != call["ticket"]
+                or not timely(request) or self.stage.monotonic() >= self.wait_until):
+            raise ValueError("No timely confirmation for this appearance")
+        return packet(self.stage.folder / START_REPLY) == confirmation(request)
+
     def cancel(self):
+        self.clear_request()
         self.offer = None
         job, self.job = self.job, None
         if job:
@@ -115,7 +140,9 @@ class Panel:
             return self.offer is offer and self.active(offer)
         if not permitted():
             return None
-        return await self.voices.produce(offer["guest"], offer["words"], panel=True, live=permitted)
+        recording = await self.voices.produce(offer["guest"], offer["words"], panel=True, live=permitted)
+        self.provider = self.voices.provider
+        return recording
 
     def take(self, on, lead):
         try:
@@ -139,16 +166,18 @@ class Panel:
             if on and on["until"] - self.stage.clock() > lead:
                 return None
             self.job = asyncio.create_task(self.synthesize(offer))
-        if not self.job.done() or on:
+        if not self.job.done():
             return None
         audio = self.job.result()
         if audio is None or not self.active(offer):
             raise ValueError("Panel consent changed during synthesis")
+        if on or not self.approved(offer):
+            return None
         key = offer["ticket"]
         audio.save(self.j.audio, key)
         try:
             now = self.stage.clock()
-            if now + audio.seconds >= offer["deadline"] or not self.active(offer):
+            if now + audio.seconds >= offer["deadline"] or not self.active(offer) or not self.approved(offer):
                 raise ValueError("Guest no longer available")
             with self.storage:
                 self.storage.execute("""INSERT INTO appearances(ticket,start,source,host,guest,question,words,
@@ -158,6 +187,7 @@ class Panel:
         except (OSError, sqlite3.Error, ValueError, KeyError, TypeError):
             (self.j.audio / (key + ".mp3")).unlink(missing_ok=True)
             raise
+        self.clear_request()
         self.offer = self.job = None
         item = cue("live", key, "voice", now, audio.seconds, offer["host"], offer["invitation"],
                    offer["guest"], offer["words"], None, audio)

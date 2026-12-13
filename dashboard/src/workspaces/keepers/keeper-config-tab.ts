@@ -46,6 +46,7 @@ import { canAccessKeeperPrivateContent, canAdminOperatorKeeper, isOperatorKeeper
 import { KeeperConfigSections } from './keeper-config-sections'
 import { changedKeeperField, hasHiddenListEdit, keeperBootProblems, type KeeperFieldDraft } from './keeper-config-value'
 import { KeeperSchemaRefresh } from './keeper-schema-refresh'
+import { KeeperMessengerCard } from './keeper-messenger-card'
 import { KeeperSchedulesCard } from './keeper-schedules-card'
 import { KeeperWebhooksCard } from './keeper-webhooks-card'
 import {
@@ -512,76 +513,25 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
         `}
       </section>
 
-      <!-- Secrets & OAuth Identity Section -->
+      <!-- Messenger, OAuth Identity, Secrets & Webhooks Section -->
       <div className="kp-grid-2 kp-config-connections">
-        <section className="kp-card" aria-label="Keeper 시크릿 환경변수">
-          ${!canMutateSecrets
-            ? html`
-                <div className="kp-empty" data-testid="keeper-secrets-admin-locked" role="status">
-                  Keeper 시크릿 환경변수 관리는 관리자 전용입니다.
-                </div>
-              `
-            : html`
-                <div className="kp-card-head">
-                  <h3>시크릿</h3>
-                  <span className="kp-pill">쓰기 전용</span>
-                </div>
-                <details className="ap-disclosure">
-                  <summary className="ap-disclosure-trigger">
-                    환경변수 관리
-                    <${ShellIcon} name="chevron" />
-                  </summary>
-                  <div className="ap-disclosure-body">
-                    <p className="ap-card-sub">저장한 값은 다시 표시되지 않습니다.</p>
-                    <select
-                      className="kp-input"
-                      disabled=${secretBusy}
-                      aria-label="시크릿 범위"
-                      value=${secretScope}
-                      onChange=${(e: SyntheticEvent) => setSecretScope((e.currentTarget as HTMLSelectElement).value as 'keeper' | 'shared')}
-                    >
-                      <option value="keeper">이 Keeper (${keeperName})</option>
-                      <option value="shared">워크스페이스 공용</option>
-                    </select>
-                    <input
-                      type="text"
-                      className="kp-input"
-                      placeholder="ENV_VAR_NAME"
-                      readOnly=${secretBusy}
-                      aria-label="시크릿 이름"
-                      value=${secretName}
-                      onInput=${(e: SyntheticEvent) => setSecretName((e.currentTarget as HTMLInputElement).value)}
-                    />
-                    <input
-                      type="password"
-                      className="kp-input"
-                      placeholder="시크릿 값" autoComplete="new-password"
-                      readOnly=${secretBusy}
-                      aria-label="시크릿 값"
-                      value=${secretValue}
-                      onInput=${(e: SyntheticEvent) => setSecretValue((e.currentTarget as HTMLInputElement).value)}
-                    />
-                    <div className="kp-lifecycle-bar">
-                      <button type="button" className="btn-primary" aria-disabled=${secretBusy} onClick=${() => void changeSecret('set_env')}>
-                        ${secretAction === 'set_env' ? '저장 중…' : '시크릿 저장'}
-                      </button>
-                      <button type="button" className="kp-btn-danger" aria-disabled=${secretBusy} onClick=${() => void changeSecret('delete_env')}>
-                        ${secretAction === 'delete_env' ? '삭제 중…' : '시크릿 삭제'}
-                      </button>
-                    </div>
-                  </div>
-                </details>
-                ${secretError && html`<div className="ap-error" role="alert">${secretError}</div>`}
-              `}
-        </section>
+        ${canReadOAuth && html`
+          <${KeeperMessengerCard} keeperName=${keeperName} />
+        `}
 
         <section className="kp-card" aria-label="OAuth 연결 계정 및 도구">
           <div className="kp-card-head">
             <h3 ref=${oauthFocus.heading} tabIndex=${-1}>OAuth 연결</h3>
-            ${canReadOAuth && providers && html`
-              <span className="kp-pill">연결됨 ${providers.filter(p => p.attached).length}</span>
-            `}
+            <div className="kp-pill-row">
+              <span className="kp-pill">외부 도구 호출용</span>
+              ${canReadOAuth && providers && html`
+                <span className="kp-pill">연결됨 ${providers.filter(p => p.attached).length}</span>
+              `}
+            </div>
           </div>
+          <p className="kp-roster-sub kp-wrap-text">
+            ${keeperName}가 작업 중 GitHub·Slack 등 외부 서비스를 도구로 호출할 때 쓰는 계정 연결입니다.
+          </p>
           ${!canReadOAuth
             ? html`
                 <div className="kp-empty" data-testid="keeper-oauth-admin-locked" role="status">
@@ -820,6 +770,68 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
               `}
               `}
         </section>
+
+        <section className="kp-card" aria-label="Keeper 시크릿 환경변수">
+          ${!canMutateSecrets
+            ? html`
+                <div className="kp-empty" data-testid="keeper-secrets-admin-locked" role="status">
+                  Keeper 시크릿 환경변수 관리는 관리자 전용입니다.
+                </div>
+              `
+            : html`
+                <div className="kp-card-head">
+                  <h3>시크릿</h3>
+                  <span className="kp-pill">쓰기 전용</span>
+                </div>
+                <details className="ap-disclosure">
+                  <summary className="ap-disclosure-trigger">
+                    환경변수 관리
+                    <${ShellIcon} name="chevron" />
+                  </summary>
+                  <div className="ap-disclosure-body">
+                    <p className="ap-card-sub">저장한 값은 다시 표시되지 않습니다.</p>
+                    <select
+                      className="kp-input"
+                      disabled=${secretBusy}
+                      aria-label="시크릿 범위"
+                      value=${secretScope}
+                      onChange=${(e: SyntheticEvent) => setSecretScope((e.currentTarget as HTMLSelectElement).value as 'keeper' | 'shared')}
+                    >
+                      <option value="keeper">이 Keeper (${keeperName})</option>
+                      <option value="shared">워크스페이스 공용</option>
+                    </select>
+                    <input
+                      type="text"
+                      className="kp-input"
+                      placeholder="ENV_VAR_NAME"
+                      readOnly=${secretBusy}
+                      aria-label="시크릿 이름"
+                      value=${secretName}
+                      onInput=${(e: SyntheticEvent) => setSecretName((e.currentTarget as HTMLInputElement).value)}
+                    />
+                    <input
+                      type="password"
+                      className="kp-input"
+                      placeholder="시크릿 값" autoComplete="new-password"
+                      readOnly=${secretBusy}
+                      aria-label="시크릿 값"
+                      value=${secretValue}
+                      onInput=${(e: SyntheticEvent) => setSecretValue((e.currentTarget as HTMLInputElement).value)}
+                    />
+                    <div className="kp-lifecycle-bar">
+                      <button type="button" className="btn-primary" aria-disabled=${secretBusy} onClick=${() => void changeSecret('set_env')}>
+                        ${secretAction === 'set_env' ? '저장 중…' : '시크릿 저장'}
+                      </button>
+                      <button type="button" className="kp-btn-danger" aria-disabled=${secretBusy} onClick=${() => void changeSecret('delete_env')}>
+                        ${secretAction === 'delete_env' ? '삭제 중…' : '시크릿 삭제'}
+                      </button>
+                    </div>
+                  </div>
+                </details>
+                ${secretError && html`<div className="ap-error" role="alert">${secretError}</div>`}
+              `}
+        </section>
+
         <${KeeperWebhooksCard}
           key=${keeperName}
           keeperName=${keeperName}

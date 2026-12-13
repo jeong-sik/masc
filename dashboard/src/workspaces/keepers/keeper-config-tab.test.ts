@@ -223,6 +223,7 @@ describe('Keeper connections', () => {
       if (url.includes('/config/schema')) return envelope(CONTEXT_AND_RUNTIME_SCHEMA)
       if (url.includes('/scheduled-automation')) return json({ status: 'ok', requests: [], request_count: 0 })
       if (url.endsWith('/webhooks')) return json({ keeper: 'alpha', complete: true, connections: [] })
+      if (url.includes('/graphql')) return json({ data: { gateConnectors: [] } })
       return request(url)
     })
     return renderAlpha().view

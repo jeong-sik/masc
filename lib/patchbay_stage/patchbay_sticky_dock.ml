@@ -45,6 +45,7 @@ type addon_catalog_entry = {
   installation_id : string;
   outputs : string list;
   actions : string list;
+  supports_refresh : bool;
 }
 
 type patch_context = {
@@ -571,26 +572,43 @@ let candidate_in_options (ctx : patch_context) (addr : FC.module_addr) =
           }
       else
         In_blocked_by_authority
-  | FC.Mod_addon { run_id; installation_id } ->
-      let base = [ { key = "refresh"; label = "관측 새로고침 (refresh)" } ] in
+  | FC.Mod_addon { run_id; installation_id } -> (
+      let entry = find_addon_entry ctx ~run_id ~installation_id in
+      let include_refresh =
+        match entry with
+        | None -> true
+        | Some e -> e.supports_refresh
+      in
+      let base =
+        if include_refresh then
+          [ { key = "refresh"; label = "관측 새로고침 (refresh)" } ]
+        else []
+      in
+      let declared_acts =
+        match entry with
+        | None -> []
+        | Some e -> e.actions
+      in
       let act_opts =
         if can_use_operator_ports ctx then
-          match find_addon_entry ctx ~run_id ~installation_id with
-          | None -> []
-          | Some e ->
-              List.map
-                (fun a -> { key = "act:" ^ a; label = "액션 실행: " ^ a })
-                e.actions
-        else
-          []
+          List.map
+            (fun a -> { key = "act:" ^ a; label = "액션 실행: " ^ a })
+            declared_acts
+        else []
       in
-      In_available
-        {
-          options = base @ act_opts;
-          default_key = Some "refresh";
-          has_operator_option = act_opts <> [];
-          is_group = false;
-        }
+      match base @ act_opts with
+      | [] ->
+          if (not (can_use_operator_ports ctx)) && declared_acts <> [] then
+            In_blocked_by_authority
+          else In_empty
+      | first :: _ as options ->
+          In_available
+            {
+              options;
+              default_key = Some first.key;
+              has_operator_option = act_opts <> [];
+              is_group = false;
+            })
   | FC.Mod_utility uid -> (
       match find_utility_decl ctx.utilities uid with
       | None -> In_empty
@@ -659,10 +677,19 @@ let concrete_card_in_jacks (ctx : patch_context) (dst_addr : FC.module_addr) :
       else
         Card_in_finite []
   | FC.Mod_addon { run_id; installation_id } ->
-      let base = [ { FC.target = dst_addr; FC.port = FC.In_addon_refresh } ] in
+      let entry = find_addon_entry ctx ~run_id ~installation_id in
+      let include_refresh =
+        match entry with
+        | None -> true
+        | Some e -> e.supports_refresh
+      in
+      let base =
+        if include_refresh then [ { FC.target = dst_addr; FC.port = FC.In_addon_refresh } ]
+        else []
+      in
       let acts =
         if can_use_operator_ports ctx then
-          match find_addon_entry ctx ~run_id ~installation_id with
+          match entry with
           | None -> []
           | Some e ->
               List.map

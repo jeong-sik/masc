@@ -230,16 +230,30 @@ let provision_installation ~config ~installation_id ~binding_id ~expected_source
   | Some row when String.equal row.content key -> Ok ()
   | Some _ | None -> Error Lane_webhook_grant.Storage_unavailable
 let raw_mac ~key ~message = Digestif.SHA256.(to_raw_string (hmac_string ~key message))
+let hex_hmac ~key ~message = Digestif.SHA256.(to_hex (hmac_string ~key message))
+let is_hex_64 value =
+  String.length value = 64 && String.for_all (function
+    | '0'..'9' | 'a'..'f' | 'A'..'F' -> true | _ -> false) value
 let verify_mac (value:inbound) ~message ~mac = Eqaf.equal (raw_mac ~key:value.key ~message) mac
+let verify_hex_mac (value:inbound) ~message ~hex =
+  is_hex_64 hex && Eqaf.equal (hex_hmac ~key:value.key ~message) (String.lowercase_ascii hex)
+let verify_token (value:inbound) ~candidate = Eqaf.equal value.key candidate
 let mac (value:outbound) ~message = raw_mac ~key:value.key ~message
+let hex_mac (value:outbound) ~message = hex_hmac ~key:value.key ~message
+let bearer_headers (value:outbound) = match value.connection.protocol with
+  | C.Bearer_v1 -> Ok ["Authorization", "Bearer " ^ value.key; "X-Webhook-Token", value.key]
+  | Standard_v1 | Masc_v1 | Github_v1 | Stripe_v1 | Slack_v1 | Discord_v1 | Linear_v1 | Hmac_sha256_v1 ->
+      Error Protocol_mismatch
 let authenticate (value:inbound) ~body ~signature =
-  let expected = "sha256=" ^ Digestif.SHA256.(to_hex (hmac_string ~key:value.key body)) in
+  let expected = "sha256=" ^ hex_hmac ~key:value.key ~message:body in
   match value.connection.protocol with
   | C.Masc_v1 -> if Eqaf.equal expected signature then Ok () else Error Invalid_signature
-  | Standard_v1 -> Error Protocol_mismatch
+  | Standard_v1 | Github_v1 | Stripe_v1 | Slack_v1 | Discord_v1 | Linear_v1 | Hmac_sha256_v1 | Bearer_v1 ->
+      Error Protocol_mismatch
 let sign (value:outbound) ~body = match value.connection.protocol with
-  | C.Masc_v1 -> Ok ("sha256=" ^ Digestif.SHA256.(to_hex (hmac_string ~key:value.key body)))
-  | Standard_v1 -> Error Protocol_mismatch
+  | C.Masc_v1 -> Ok ("sha256=" ^ hex_hmac ~key:value.key ~message:body)
+  | Standard_v1 | Github_v1 | Stripe_v1 | Slack_v1 | Discord_v1 | Linear_v1 | Hmac_sha256_v1 | Bearer_v1 ->
+      Error Protocol_mismatch
 module For_testing = struct
   let read_secret = read_secret
   let principal ~keeper_admitted identity = match identity with

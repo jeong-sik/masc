@@ -6,7 +6,24 @@ type owner = Installation | Keeper of { name : string; principal : string }
 type channel = Discord | Slack | Telegram | Imessage
 type outcome = Confirmed | Not_sent | Unconfirmed
 type interaction = Message | Ambient | Reply of outcome | Post of outcome
-type webhook = Received | Acknowledged of int | Not_dispatched | Unknown of int option
+type detail_code =
+  | Signature_invalid
+  | Missing_credential
+  | Payload_invalid
+  | Delivery_conflict
+  | Dns_failed
+  | Connect_failed
+  | Timeout
+  | Http_error
+  | Authority_changed
+  | Transport_unavailable
+val detail_code_to_string : detail_code -> string
+type webhook =
+  | Received
+  | Rejected of int
+  | Acknowledged of int
+  | Not_dispatched
+  | Unknown of int option
 type event =
   | Chat of { channel : channel; room : string option; interaction : interaction }
   | Webhook of { installation : string; binding : string; delivery : webhook }
@@ -16,9 +33,12 @@ val keeper : string -> owner option
     uncertain principals are omitted, never promoted to installation access. *)
 
 val observe :
-  base_path:string -> owner:owner -> key:string -> at:float -> event -> unit
+  base_path:string -> owner:owner -> key:string -> at:float ->
+  ?receipt_id:string -> ?detail:detail_code -> event -> unit
 (** Best effort after admission or an actual transport result. The key is
-    hashed with its scope and direction, and retries retain the first row. *)
+    hashed with its scope and direction, and retries retain the first row.
+    [receipt_id] is accepted only on inbound webhook receipts and names the
+    RBAC-protected receipt event ID, never payload bytes or secrets. *)
 
 type error = Invalid_cursor | Unavailable
 val page :

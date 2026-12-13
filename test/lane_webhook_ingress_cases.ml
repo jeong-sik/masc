@@ -46,7 +46,7 @@ let request ~router ~meth ~path ~headers ~body =
 let with_transport ~protocol ~clock ~router use =
   match protocol with
   | Config.Masc_v1 -> use (request ~router)
-  | Standard_v1 ->
+  | Standard_v1 | Github_v1 | Stripe_v1 | Slack_v1 | Discord_v1 | Linear_v1 | Hmac_sha256_v1 | Bearer_v1 ->
       Eio.Switch.run (fun sw ->
         let net = Eio_context.get_net_opt () |> Option.get in
         let host = "127.0.0.1" in
@@ -87,11 +87,31 @@ let wire protocol ~key ~delivery_id ~body ~timestamp =
       let signed = String.concat "." [delivery_id;time;body] in
       let signature = Digestif.SHA256.(to_raw_string (hmac_string ~key signed)) |> Base64.encode_string in
       ["webhook-id",delivery_id;"webhook-timestamp",time;"webhook-signature","v1," ^ signature]
+  | Github_v1 ->
+      ["X-GitHub-Delivery",delivery_id;
+       "X-Hub-Signature-256","sha256=" ^ Digestif.SHA256.(to_hex (hmac_string ~key body))]
+  | Stripe_v1 ->
+      let time = string_of_int timestamp in
+      let sig_hex = Digestif.SHA256.(to_hex (hmac_string ~key (time ^ "." ^ body))) in
+      ["Stripe-Signature","t=" ^ time ^ ",v1=" ^ sig_hex]
+  | Slack_v1 ->
+      let time = string_of_int timestamp in
+      let sig_hex = Digestif.SHA256.(to_hex (hmac_string ~key ("v0:" ^ time ^ ":" ^ body))) in
+      ["X-Slack-Request-Timestamp",time;"X-Slack-Signature","v0=" ^ sig_hex]
+  | Linear_v1 ->
+      ["Linear-Delivery",delivery_id;
+       "Linear-Signature",Digestif.SHA256.(to_hex (hmac_string ~key body))]
+  | Hmac_sha256_v1 ->
+      ["X-Delivery-Id",delivery_id;
+       "X-Signature-256","sha256=" ^ Digestif.SHA256.(to_hex (hmac_string ~key body))]
+  | Bearer_v1 ->
+      ["Idempotency-Key",delivery_id;"Authorization","Bearer " ^ key]
+  | Discord_v1 -> fail "discord_v1 is outbound-only"
 
 let body_for protocol id payload =
   match protocol with
   | Config.Masc_v1 -> Printf.sprintf "{ \"delivery_id\" : %S, \"payload\" : %s }" id payload
-  | Standard_v1 -> payload
+  | Standard_v1 | Github_v1 | Stripe_v1 | Slack_v1 | Discord_v1 | Linear_v1 | Hmac_sha256_v1 | Bearer_v1 -> payload
 
 let cut_after_engine ~base_path =
   Eio_main.run (fun env ->
@@ -201,7 +221,10 @@ let with_unreadable_engine path f =
 let check_installed ~protocol ~await ~one_live ~reconcile clock config directory base_path =
   let installation,port,protocol_id = match protocol with
     | Config.Masc_v1 -> "relay-fixture","received","masc_v1"
-    | Standard_v1 -> "vendor-monitor","incident","standard_v1" in
+    | Standard_v1 -> "vendor-monitor","incident","standard_v1"
+    | Github_v1 | Stripe_v1 | Slack_v1 | Linear_v1 | Hmac_sha256_v1 | Bearer_v1 ->
+        "vendor-monitor","incident",Config.protocol_to_string protocol
+    | Discord_v1 -> fail "discord_v1 is outbound-only" in
   let binding = "incoming" and target = "hook-target" and ordinary = "native-output" in
   let future_keeper = "registered-later" in
   ignore (Workspace.init config ~agent_name:None);
@@ -231,7 +254,9 @@ all_lanes=true
 [world.outputs.ordinary]
 all_lanes=true
 |} (installation ^ "-package") port);
-    let timing = match protocol with Config.Masc_v1 -> "" | Standard_v1 -> "timestamp_tolerance_seconds=300\n" in
+    let timing = match protocol with
+      | Config.Standard_v1 | Stripe_v1 | Slack_v1 -> "timestamp_tolerance_seconds=300\n"
+      | Masc_v1 | Github_v1 | Discord_v1 | Linear_v1 | Hmac_sha256_v1 | Bearer_v1 -> "" in
     let declaration = Printf.sprintf {|id=%S
 run_id="webhook-world"
 manifest_path=%S
@@ -250,7 +275,9 @@ sources=[]
     let secret = List.fold_left Filename.concat (Workspace.masc_dir config)
       [Keeper_secret_projection.secrets_dirname;"lane-webhooks";installation;binding;"test-signature"] in
     let replace_key key =
-      write secret (match protocol with Config.Masc_v1 -> key | Standard_v1 -> "whsec_" ^ Base64.encode_string key);
+      write secret (match protocol with
+        | Config.Standard_v1 -> "whsec_" ^ Base64.encode_string key
+        | Masc_v1 | Github_v1 | Stripe_v1 | Slack_v1 | Discord_v1 | Linear_v1 | Hmac_sha256_v1 | Bearer_v1 -> key);
       Unix.chmod secret 0o600 in
     let key = "isolated-fixture-key-with-32-bytes" in replace_key key;
     let patch = Filename.concat (Filename.concat config_root "patches") "inbound.toml" in
@@ -259,7 +286,10 @@ sources=[]
       id ("addon:webhook-world/" ^ installation ^ ".out." ^ output) ("keeper:" ^ keeper ^ ".in.inbox") wake in
     let routes late = write patch ("[patch]\nname=\"inbound\"\ndescription=\"\"\nenabled=true\noperator_authority=false\n" ^
       cable "accepted" port target ^ cable "ordinary" "ordinary" ordinary ^ cable "future" port future_keeper ^
-      (match protocol with Config.Masc_v1 -> "" | Standard_v1 -> cable ~wake:"now" "active" port "active-target") ^
+      (match protocol with
+       | Config.Masc_v1 -> ""
+       | Standard_v1 | Github_v1 | Stripe_v1 | Slack_v1 | Discord_v1 | Linear_v1 | Hmac_sha256_v1 | Bearer_v1 ->
+           cable ~wake:"now" "active" port "active-target") ^
       (if late then cable "late" port "late-reader" else "")) in
     routes false;
     Runtime.register_active_config config; Runtime.install ();
@@ -375,7 +405,7 @@ sources=[]
     check int "testing a restored account did not publish the original carry" 0 (count target);
     (match protocol with
      | Config.Masc_v1 -> ()
-     | Standard_v1 ->
+     | Standard_v1 | Github_v1 | Stripe_v1 | Slack_v1 | Discord_v1 | Linear_v1 | Hmac_sha256_v1 | Bearer_v1 ->
          let args = [|exe;"--cut-webhook-on-schedule";base_path;fx.store_path|] in
          let child = Unix.create_process exe args Unix.stdin Unix.stdout Unix.stderr in
          (match snd (Masc_test_deps.waitpid_nointr child) with Unix.WEXITED 44 -> () | _ -> fail "original wake did not reach the schedule store");
@@ -387,7 +417,7 @@ sources=[]
     let event = Store.envelope row |> disk in
     (match protocol,active_receipts () with
      | Config.Masc_v1,[] -> ()
-     | Standard_v1,[receipt] ->
+     | (Standard_v1 | Github_v1 | Stripe_v1 | Slack_v1 | Discord_v1 | Linear_v1 | Hmac_sha256_v1 | Bearer_v1),[receipt] ->
          check string "the TCP delivery creates the deployed wake-now scheduler payload" "active" receipt.primary.ref_cable_id;
          check string "the primary belongs to the installed patch" "inbound" receipt.primary.ref_patch_id;
          (* [active_via] contains only secondary active cables. The primary
@@ -481,7 +511,10 @@ sources=[]
     recover ();
     check int "a cable installed later cannot receive the old delivery" 0 (count "late-reader");
     check int "replay through TCP does not add another schedule for the original event"
-      (match protocol with Config.Masc_v1->0|Standard_v1->1) (List.length (active_receipts ()));
+      (match protocol with
+       | Config.Masc_v1 -> 0
+       | Standard_v1 | Github_v1 | Stripe_v1 | Slack_v1 | Discord_v1 | Linear_v1 | Hmac_sha256_v1 | Bearer_v1 -> 1)
+      (List.length (active_receipts ()));
     check int "a different signed body with the same delivery ID conflicts" 409
       (fst (post ~key:rotated (body_for protocol id "{}")));
     let another = "independent-delivery" in

@@ -1239,10 +1239,17 @@ let jack_names names =
   |> List.filter (fun name -> not (String.equal (String.trim name) ""))
   |> List.sort_uniq String.compare
 
+let is_dynamic_webhook_package (decl : Lane_addon_config.declaration) =
+  String.equal decl.package.id "webhook"
+
 (* The outputs whose commits the runtime announces: the package's outputs,
-   not its exact outputs ([Lane_addon_runtime] [notify_observation_committed]). *)
+   not its exact outputs ([Lane_addon_runtime] [notify_observation_committed]).
+   For the dedicated [webhook] package, declared inbound webhook ports become
+   first-class Patchbay output jacks. *)
 let announced_outputs (decl : Lane_addon_config.declaration) =
-  jack_names (List.map fst decl.package.outputs)
+  let webhook_outputs = Lane_webhook_config.inbound_output_ids decl.webhooks in
+  if is_dynamic_webhook_package decl then jack_names webhook_outputs
+  else jack_names (List.map fst decl.package.outputs @ webhook_outputs)
 
 let declared_outputs (decl : Lane_addon_config.declaration) =
   jack_names
@@ -1252,7 +1259,10 @@ let declared_outputs (decl : Lane_addon_config.declaration) =
         decl.package.exact_outputs)
 
 let declared_actions (decl : Lane_addon_config.declaration) =
-  jack_names (Option.to_list decl.package.action_tool @ decl.package.exported_tools)
+  let webhook_actions = Lane_webhook_config.outbound_action_ids decl.webhooks in
+  if is_dynamic_webhook_package decl then jack_names webhook_actions
+  else
+    jack_names (Option.to_list decl.package.action_tool @ decl.package.exported_tools @ webhook_actions)
 
 (* The declarations the reader's access lets it read, narrowed once for a
    request. The add-ons the reader is told about and the ones that ring for
@@ -1274,7 +1284,8 @@ let visible_addon_tools (Visible declarations) =
    jacks do not ring. Narrowing to the reader keeps a draft from asking
    whether an add-on it cannot see is installed. [outputs] are its
    [announced_outputs]. A package action tool accepts actions directly. A
-   plugin without that tool can hand its declared webhook ports to the host. *)
+   plugin without that tool (or the dedicated [webhook] package) hands its
+   declared webhook ports to the host. *)
 let installed_addons (Visible declarations) :
     Patchbay_jack_rings.installed_addon list =
   declarations
@@ -1285,9 +1296,16 @@ let installed_addons (Visible declarations) :
                Patchbay_jack_rings.run_id = decl.run_id;
                installation_id = decl.id;
                outputs = announced_outputs decl;
-               actions = (match decl.package.action_tool with
-                 | Some _ -> Patchbay_jack_rings.Package_actions
-                 | None -> Webhook_actions (Lane_webhook_config.outbound_action_ids decl.webhooks));
+               actions =
+                 if is_dynamic_webhook_package decl then
+                   Patchbay_jack_rings.Webhook_actions
+                     (Lane_webhook_config.outbound_action_ids decl.webhooks)
+                 else
+                   (match decl.package.action_tool with
+                    | Some _ -> Patchbay_jack_rings.Package_actions
+                    | None ->
+                        Webhook_actions
+                          (Lane_webhook_config.outbound_action_ids decl.webhooks));
              }
          else None)
 
@@ -1309,15 +1327,23 @@ let addon_port_views ~rings (Visible declarations) : addon_port_view list =
            Patchbay_first_class.Mod_addon
              { run_id = decl.run_id; installation_id = decl.id }
          in
-         let input_actions = match decl.package.action_tool with
-           | Some _ -> actions
-           | None -> jack_names (Lane_webhook_config.outbound_action_ids decl.webhooks) in
+         let input_actions =
+           if is_dynamic_webhook_package decl then actions
+           else
+             match decl.package.action_tool with
+             | Some _ -> actions
+             | None -> jack_names (Lane_webhook_config.outbound_action_ids decl.webhooks)
+         in
+         let refresh_port =
+           if is_dynamic_webhook_package decl then []
+           else [ Patchbay_first_class.In_addon_refresh ]
+         in
          let addon_in_ports =
            List.filter_map (offered_in_jack owner)
-             (Patchbay_first_class.In_addon_refresh
-             :: List.map
-                  (fun action_id -> Patchbay_first_class.In_addon_act action_id)
-                  input_actions)
+             (refresh_port
+             @ List.map
+                 (fun action_id -> Patchbay_first_class.In_addon_act action_id)
+                 input_actions)
          in
          let addon_out_jacks =
            List.filter_map
@@ -2335,6 +2361,8 @@ let dock_catalog ~(config : Workspace_utils.config) ~access ~visible ~installed 
             installation_id = addon.installation_id;
             outputs = addon.outputs;
             actions = addon.input_actions;
+            supports_refresh =
+              List.exists (String.ends_with ~suffix:".in.refresh") addon.addon_in_ports;
           })
         (addon_port_views ~rings visible);
     keepers =

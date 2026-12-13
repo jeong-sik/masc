@@ -113,10 +113,53 @@ let interleaved () =
   check (list (float 0.)) "global newest first across scopes"
     (List.init 112 (fun i -> float_of_int (112 - i))) times
 
+let webhook_diagnostics_and_v0_migration () =
+  in_workspace @@ fun base_path directory ->
+  (* Seed a legacy v0 database (no receipt_id/detail columns, user_version = 0). *)
+  let db_path = Filename.concat directory "external-activity.sqlite3" in
+  let fd = Unix.openfile db_path [Unix.O_CREAT; Unix.O_EXCL; Unix.O_WRONLY; Unix.O_CLOEXEC] 0o600 in
+  Unix.close fd;
+  let db = Sqlite3.db_open ~mode:`NO_CREATE db_path in
+  Fun.protect ~finally:(fun () -> ignore (Sqlite3.db_close db : bool)) (fun () ->
+    let rc = Sqlite3.exec db {|
+      CREATE TABLE activity (
+        id TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(32)))),
+        event_key TEXT UNIQUE NOT NULL, scope TEXT NOT NULL, at REAL NOT NULL CHECK(at>0),
+        service TEXT NOT NULL, kind TEXT NOT NULL, state TEXT NOT NULL,
+        label TEXT, installation TEXT, http INTEGER
+      ) STRICT;
+      INSERT INTO activity(event_key,scope,at,service,kind,state,label,installation,http)
+        VALUES ('legacy-key-1','installation',10.0,'webhook','webhook_in','received','incoming','webhook',NULL);
+    |} in
+    if not (Sqlite3.Rc.is_success rc) then fail (Sqlite3.errmsg db));
+  (* Read-only page on v0 succeeds without modifying schema. *)
+  let legacy_rows = entries (read ~base_path ~readers:[Installation] None) in
+  check int "legacy v0 row readable" 1 (List.length legacy_rows);
+  check bool "legacy row emits null receipt_id" true
+    (Yojson.Safe.Util.member "receipt_id" (List.hd legacy_rows) = `Null);
+  (* Writing v1 rows migrates atomically and preserves the legacy row. *)
+  let event_id = "webhook:" ^ String.make 64 'a' in
+  A.observe ~base_path ~owner:Installation ~key:"v1-in" ~at:20. ~receipt_id:event_id (webhook Received);
+  A.observe ~base_path ~owner:Installation ~key:"v1-rej" ~at:30. ~detail:A.Signature_invalid (webhook (Rejected 401));
+  A.observe ~base_path ~owner:Installation ~key:"v1-to" ~at:40. ~detail:A.Timeout (webhook (Unknown None));
+  let rows = entries (read ~base_path ~readers:[Installation] None) in
+  check int "all 4 rows present after v0->v1 migration" 4 (List.length rows);
+  check (list string) "kinds newest first"
+    ["webhook_out"; "webhook_rejected"; "webhook_in"; "webhook_in"] (List.map (field "kind") rows);
+  check (option string) "timeout detail code" (Some "timeout")
+    Yojson.Safe.Util.(List.nth rows 0 |> member "detail" |> to_string_option);
+  check (option string) "rejected detail code" (Some "signature_invalid")
+    Yojson.Safe.Util.(List.nth rows 1 |> member "detail" |> to_string_option);
+  check int "rejected http status" 401
+    Yojson.Safe.Util.(List.nth rows 1 |> member "http_status" |> to_int);
+  check (option string) "received receipt_id retained" (Some event_id)
+    Yojson.Safe.Util.(List.nth rows 2 |> member "receipt_id" |> to_string_option)
+
 let () =
   run "external activity" [
     "timeline", [test_case "scoped receipts" `Quick reception_and_dispatch;
                  test_case "resumed reply" `Quick resumed_reply;
                  test_case "workspace cursor" `Quick workspace_cursor;
                  test_case "overlapping time windows" `Quick interleaved;
-                 test_case "private cursor" `Quick continuation]]
+                 test_case "private cursor" `Quick continuation;
+                 test_case "webhook diagnostics and v0 migration" `Quick webhook_diagnostics_and_v0_migration]]

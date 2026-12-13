@@ -496,6 +496,128 @@ let test_installation_http_provision_and_inventory () =
                   check string "inspect reports ready after installation provision" "ready"
                     (B.credential_status_to_string (B.inspect_connection ~base_path ~declaration (List.hd declaration.webhooks))))))))))))
 
+let test_all_webhook_protocols_and_dynamic_ports () =
+  with_declaration (fun ~base_path ~packages:_ ~directory:_ ~path:_ ~load d ->
+    let with_protocol ?tolerance proto =
+      let proto_str = C.protocol_to_string proto in
+      let rewrite item = match C.to_json item with
+        | `Assoc fields ->
+            let fields = List.remove_assoc "protocol" fields |> List.remove_assoc "timestamp_tolerance_seconds" in
+            let extra = match item.C.direction, tolerance with
+              | Inbound _, Some tol -> ["timestamp_tolerance_seconds", `Int tol]
+              | Inbound _, None | Outbound _, (Some _ | None) -> [] in
+            `Assoc (("protocol", `String proto_str) :: fields @ extra)
+        | _ -> fail "connection object" in
+      let webhooks = List.map rewrite d.webhooks |> (fun xs -> `List xs) |> C.parse |> ok in
+      { d with webhooks }
+    in
+    let secret = "multi-protocol-shared-secret-32b" in
+    let reader ~ownership_root:_ ~path:_ = Ok (Some secret) in
+    let now = 1_700_000_000. in
+    let sample_payload = `Assoc [
+      "patch_id", `String "ci-watch";
+      "cable_id", `String "notify";
+      "action_id", `String "lane_act";
+      "subject_key", `String "pr-42";
+      "source_event_id", `String "ev-1";
+    ] in
+    let check_roundtrip ?tolerance proto delivery_id =
+      let decl = with_protocol ?tolerance proto in
+      let inbound = input ~base_path ~read_secret:reader decl |> bound in
+      let outbound = output ~base_path ~read_secret:reader decl |> bound in
+      let encoded = Lane_webhook_wire.encode ~outbound ~now ~delivery_id ~payload:sample_payload |> ok in
+      let accepted =
+        Lane_webhook_wire.authenticate ~inbound ~now ~headers:encoded.headers ~body:encoded.body
+        |> Result.map_error (function
+          | Lane_webhook_wire.Invalid_authentication -> "invalid auth"
+          | Invalid_payload detail -> detail) |> ok in
+      check bool (C.protocol_to_string proto ^ " authenticates") true (accepted.delivery_id <> "");
+      (match proto with
+       | C.Bearer_v1 ->
+           check bool "bearer_v1 rejects wrong token" true
+             (Result.is_error (Lane_webhook_wire.authenticate ~inbound ~now
+                ~headers:["Authorization", "Bearer wrong-token"] ~body:encoded.body))
+       | C.Masc_v1 | C.Standard_v1 | C.Github_v1 | C.Stripe_v1 | C.Slack_v1
+       | C.Discord_v1 | C.Linear_v1 | C.Hmac_sha256_v1 ->
+           check bool (C.protocol_to_string proto ^ " rejects tampered body") true
+             (Result.is_error (Lane_webhook_wire.authenticate ~inbound ~now ~headers:encoded.headers ~body:(encoded.body ^ " "))))
+    in
+    check_roundtrip C.Github_v1 "gh-deliv-1";
+    check_roundtrip ~tolerance:300 C.Stripe_v1 "stripe-deliv-1";
+    check_roundtrip ~tolerance:300 C.Slack_v1 "slack-deliv-1";
+    check_roundtrip C.Linear_v1 "lin-deliv-1";
+    check_roundtrip C.Hmac_sha256_v1 "hmac-deliv-1";
+    check_roundtrip C.Bearer_v1 "bearer-deliv-1";
+    check bool "bearer_v1 rejects CRLF header injection key" true
+      (Result.is_error (Lane_webhook_grant.decode_key C.Bearer_v1 "good\r\nX-Evil: 1"));
+    (* Verify Stripe out-of-window timestamp fails *)
+    let stripe_decl = with_protocol ~tolerance:60 C.Stripe_v1 in
+    let stripe_in = input ~base_path ~read_secret:reader stripe_decl |> bound in
+    let stripe_out = output ~base_path ~read_secret:reader stripe_decl |> bound in
+    let stripe_msg = Lane_webhook_wire.encode ~outbound:stripe_out ~now ~delivery_id:"evt_old" ~payload:sample_payload |> ok in
+    check bool "stripe rejects stale timestamp" true
+      (Result.is_error (Lane_webhook_wire.authenticate ~inbound:stripe_in ~now:(now +. 120.) ~headers:stripe_msg.headers ~body:stripe_msg.body));
+    (* Verify Slack url_verification challenge & outbound Block Kit formatting *)
+    let slack_decl = with_protocol ~tolerance:300 C.Slack_v1 in
+    let slack_out = output ~base_path ~read_secret:reader slack_decl |> bound in
+    let slack_msg = Lane_webhook_wire.encode ~outbound:slack_out ~now ~delivery_id:"sl-1" ~payload:sample_payload |> ok in
+    let slack_json = Yojson.Safe.from_string slack_msg.body in
+    check bool "slack outbound formats text field" true (Yojson.Safe.Util.member "text" slack_json <> `Null);
+    check (option string) "slack challenge detected" (Some "abc-challenge")
+      (Lane_webhook_wire.slack_challenge ~protocol:C.Slack_v1
+         (`Assoc ["type", `String "url_verification"; "challenge", `String "abc-challenge"]));
+    check (option string) "non-slack ignores challenge" None
+      (Lane_webhook_wire.slack_challenge ~protocol:C.Github_v1
+         (`Assoc ["type", `String "url_verification"; "challenge", `String "abc-challenge"]));
+    (* Verify Discord outbound formatting & inbound config refusal *)
+    let discord_outbound_json = `List [`Assoc [
+      "id", `String "alert"; "direction", `String "outbound"; "protocol", `String "discord_v1";
+      "identity", `Assoc ["kind", `String "keeper"; "keeper", `String "maker"];
+      "action_id", `String "lane_act"; "destination", `String "https://discord.com/api/webhooks/1/tok";
+      "secret_name", `String "signing";
+    ]] in
+    let discord_decl = { d with webhooks = C.parse discord_outbound_json |> ok } in
+    let discord_out = B.For_testing.resolve_outbound ~declaration:discord_decl ~owner:(Ok (Some "maker"))
+        ~keeper_admitted:true ~read_secret:reader ~base_path ~binding_id:"alert" |> bound in
+    let discord_msg = Lane_webhook_wire.encode ~outbound:discord_out ~now ~delivery_id:"dc-1" ~payload:sample_payload |> ok in
+    let discord_json = Yojson.Safe.from_string discord_msg.body in
+    check bool "discord outbound formats embeds" true (Yojson.Safe.Util.member "embeds" discord_json <> `Null);
+    check bool "discord inbound refused by parser" true
+      (Result.is_error (C.parse (`List [`Assoc [
+        "id", `String "bad"; "direction", `String "inbound"; "protocol", `String "discord_v1";
+        "identity", `Assoc ["kind", `String "installation"];
+        "output_id", `String "received"; "secret_name", `String "signing";
+      ]])));
+    (* Verify Shopify Base64 HMAC and GitLab X-Gitlab-Token inbound headers *)
+    let hmac_decl = with_protocol C.Hmac_sha256_v1 in
+    let hmac_in = input ~base_path ~read_secret:reader hmac_decl |> bound in
+    let hmac_out = output ~base_path ~read_secret:reader hmac_decl |> bound in
+    let shopify_body = {|{"id":"order-99"}|} in
+    let shopify_sig = B.mac hmac_out ~message:shopify_body |> Base64.encode_string in
+    check bool "hmac_sha256_v1 accepts Shopify Base64 header" true
+      (Result.is_ok (Lane_webhook_wire.authenticate ~inbound:hmac_in ~now
+         ~headers:["X-Shopify-Hmac-Sha256", shopify_sig] ~body:shopify_body));
+    let bearer_decl = with_protocol C.Bearer_v1 in
+    let bearer_in = input ~base_path ~read_secret:reader bearer_decl |> bound in
+    check bool "bearer_v1 accepts X-Gitlab-Token header" true
+      (Result.is_ok (Lane_webhook_wire.authenticate ~inbound:bearer_in ~now
+         ~headers:["X-Gitlab-Token", secret; "X-Gitlab-Event-UUID", "gl-uuid-1"] ~body:{|{"object_kind":"push"}|}));
+    (* Verify dynamic multi-port validation *)
+    let dynamic_hooks = C.parse (`List [
+      `Assoc ["id", `String "gh"; "direction", `String "inbound"; "protocol", `String "github_v1";
+              "identity", `Assoc ["kind", `String "installation"]; "output_id", `String "github_pr"; "secret_name", `String "k1"];
+      `Assoc ["id", `String "sl"; "direction", `String "outbound"; "protocol", `String "slack_v1";
+              "identity", `Assoc ["kind", `String "installation"]; "action_id", `String "notify_slack";
+              "destination", `String "https://hooks.slack.com/services/T/B/X"; "secret_name", `String "k2"];
+    ]) |> ok in
+    check bool "dynamic ports accepted when allow_dynamic_ports=true" true
+      (Result.is_ok (C.validate_ports ~allow_dynamic_ports:true ~run_id:"r1" ~installation_id:"webhook"
+         ~outputs:d.package.outputs ~action_ids:["lane_act"] dynamic_hooks));
+    check bool "dynamic ports rejected when allow_dynamic_ports=false" true
+      (Result.is_error (C.validate_ports ~allow_dynamic_ports:false ~run_id:"r1" ~installation_id:"webhook"
+         ~outputs:d.package.outputs ~action_ids:["lane_act"] dynamic_hooks));
+    ignore (load (source ())))
+
 let () = run "lane webhook binding" ["authority",[
   test_case "owner before exact secret" `Quick test_authority_and_key_selection;
   test_case "signed body and identity" `Quick test_exact_signed_bytes;
@@ -508,4 +630,5 @@ let () = run "lane webhook binding" ["authority",[
   test_case "standard protocol and HMAC vector" `Quick test_standard_keys_and_protocol];
   "wire", [
     test_case "Standard Webhooks v1 accepts an independent sender" `Quick test_standard_webhook_wire;
-    test_case "MASC signs both occurrence and payload" `Quick test_masc_webhook_wire]]
+    test_case "MASC signs both occurrence and payload" `Quick test_masc_webhook_wire;
+    test_case "all 9 webhook protocols and multi-port dynamic jacks" `Quick test_all_webhook_protocols_and_dynamic_ports]]

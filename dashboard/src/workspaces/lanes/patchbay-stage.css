@@ -543,10 +543,22 @@
 
 .pb-stage-seat-note {
   display: inline-block;
-  margin-top: 2px;
-  padding: 0 6px;
+  margin-top: var(--sp-0);
+  padding: 0 var(--sp-2);
   border: 1px dashed var(--pb-orange);
   border-radius: 4px;
   font-size: 10px;
   color: var(--pb-orange);
+}
+
+.pb-stage-card--webhook {
+  border-color: color-mix(in srgb, var(--pb-blue) 45%, var(--pb-hairline-strong));
+}
+
+.pb-stage-wh-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1);
+  margin-top: var(--sp-1);
 }

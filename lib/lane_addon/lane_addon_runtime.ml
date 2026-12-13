@@ -981,7 +981,8 @@ let install_output_request_observer ~committed ~accepted =
   output_request_observer := committed;
   output_request_accepted := accepted
 let named_output_ids e =
-  List.map fst e.package.outputs |> List.filter (fun id -> not (List.mem id e.webhook_outputs))
+  if String.equal e.package.id "webhook" then []
+  else List.map fst e.package.outputs |> List.filter (fun id -> not (List.mem id e.webhook_outputs))
 
 let observation_committed_observer =
   ref (fun ~base_path:_ ~run_id:_ ~installation_id:_ ~instance_id:_ ~seq:_ ~output_ids:_ -> ())

@@ -17,6 +17,21 @@ type Channel = Exclude<keyof typeof providers, 'webhook'>
 type Inbound = { readonly kind: 'message' | 'ambient' | 'webhook_in'; readonly state: 'received' }
 type Outbound = { readonly kind: 'post' | 'reply' | 'webhook_out'; readonly state: 'confirmed' | 'not_sent' | 'unconfirmed' }
 
+export const ACTIVITY_DETAIL_LABELS = {
+  signature_invalid: '서명 불일치',
+  missing_credential: '키 미설정',
+  payload_invalid: '페이로드 오류',
+  delivery_conflict: '중복 ID 충돌',
+  dns_failed: 'DNS/주소 차단',
+  connect_failed: '연결 실패',
+  timeout: '시간 초과',
+  http_error: 'HTTP 오류',
+  authority_changed: '권한 변경',
+  transport_unavailable: '전송 불가',
+} as const
+
+export type ActivityDetailCode = keyof typeof ACTIVITY_DETAIL_LABELS
+
 interface Common {
   readonly id: string
   readonly ts: number
@@ -25,11 +40,27 @@ interface Common {
 
 export type Receipt = Common & (
   | { readonly service: 'webhook'; readonly installation: string; readonly keeper: string | null
-      readonly http: number | null }
-    & ((Inbound & { kind: 'webhook_in' }) | (Outbound & { kind: 'webhook_out' }))
+      readonly http: number | null; readonly receiptId: string | null; readonly detail: ActivityDetailCode | null }
+    & (
+      | (Inbound & { kind: 'webhook_in' })
+      | { readonly kind: 'webhook_rejected'; readonly state: 'rejected'; readonly http: number }
+      | (Outbound & { kind: 'webhook_out' })
+    )
   | { readonly service: Channel; readonly keeper: string; readonly http: null }
     & ((Inbound & { kind: 'message' | 'ambient' }) | (Outbound & { kind: 'post' | 'reply' }))
 )
+
+export interface WebhookReceiptEvidence {
+  readonly eventId: string
+  readonly deliveryId: string
+  readonly protocol: string
+  readonly runId: string
+  readonly installationId: string
+  readonly bindingId: string
+  readonly outputId: string
+  readonly bodySha256: string
+  readonly payload: unknown
+}
 
 function invalid(): never { throw new Error('수발신 기록의 형식을 확인할 수 없습니다.') }
 
@@ -42,6 +73,20 @@ function label(value: unknown): string | null {
   return sanitizeConnectorLabel(value)
 }
 
+function decodeDetail(value: unknown): ActivityDetailCode | null {
+  if (value === undefined || value === null) return null
+  if (typeof value === 'string' && Object.prototype.hasOwnProperty.call(ACTIVITY_DETAIL_LABELS, value)) {
+    return value as ActivityDetailCode
+  }
+  return invalid()
+}
+
+function decodeReceiptId(value: unknown): string | null {
+  if (value === undefined || value === null) return null
+  if (typeof value === 'string' && /^webhook:[0-9a-f]{64}$/.test(value)) return value
+  return invalid()
+}
+
 function decodeReceipt(value: unknown): Receipt {
   if (!isRecord(value)) return invalid()
   const { ts, service, kind, keeper, state, installation, http_status: http } = value
@@ -50,13 +95,22 @@ function decodeReceipt(value: unknown): Receipt {
   const base = { id: id(value.id), ts, label: value.label === null ? null : label(value.label) }
   if (service === 'webhook') {
     if (!base.label) return invalid()
-    const port = { ...base, service, keeper, installation: label(installation) ?? invalid() } as const
-    if (kind === 'webhook_in' && state === 'received' && http === null) return { ...port, kind, state, http }
+    const receiptId = decodeReceiptId(value.receipt_id)
+    const detail = decodeDetail(value.detail)
+    const port = { ...base, service, keeper, installation: label(installation) ?? invalid(), detail } as const
+    if (kind === 'webhook_in' && state === 'received' && http === null) {
+      return { ...port, kind, state, http, receiptId }
+    }
+    if (receiptId !== null) return invalid()
+    if (kind === 'webhook_rejected' && state === 'rejected') {
+      if (typeof http !== 'number' || !Number.isInteger(http) || http < 400 || http > 599) return invalid()
+      return { ...port, kind, state, http, receiptId: null }
+    }
     if (kind !== 'webhook_out') return invalid()
     if (http !== null && (typeof http !== 'number' || !Number.isInteger(http) || http < 100 || http > 599)) return invalid()
     const ok = http !== null && http >= 200 && http < 300
     if ((state === 'confirmed' && ok) || (state === 'unconfirmed' && !ok) || (state === 'not_sent' && http === null)) {
-      return { ...port, kind, state, http }
+      return { ...port, kind, state, http, receiptId: null }
     }
     return invalid()
   }
@@ -67,6 +121,43 @@ function decodeReceipt(value: unknown): Receipt {
     return { ...base, keeper, service, kind, state, http }
   }
   return invalid()
+}
+
+function decodeWebhookReceiptEvidence(raw: unknown): WebhookReceiptEvidence {
+  if (!isRecord(raw) || !('payload' in raw)) throw new Error('수신 영수증 형식을 확인할 수 없습니다.')
+  const str = (key: string) => {
+    const v = raw[key]
+    if (typeof v !== 'string') throw new Error(`수신 영수증 ${key} 형식이 올바르지 않습니다.`)
+    return v
+  }
+  return {
+    eventId: str('event_id'),
+    deliveryId: str('delivery_id'),
+    protocol: str('protocol'),
+    runId: str('run_id'),
+    installationId: str('installation_id'),
+    bindingId: str('binding_id'),
+    outputId: str('output_id'),
+    bodySha256: str('body_sha256'),
+    payload: raw.payload,
+  }
+}
+
+export async function fetchWebhookReceipt(
+  receiptId: string,
+  signal?: AbortSignal,
+): Promise<WebhookReceiptEvidence | null> {
+  const path = `/api/v1/lane-webhook-receipts/${encodeURIComponent(receiptId)}`
+  const result = await apiGet(path, {
+    signal,
+    timeoutMs: DEFAULT_GET_TIMEOUT_MS,
+    decode: decodeWebhookReceiptEvidence,
+  })
+  if (!result.ok) {
+    if (result.error.kind === 'aborted' || result.error.kind === 'epoch_stale') return null
+    throw new Error(result.error.message || '수신 영수증을 불러오지 못했습니다.')
+  }
+  return result.value
 }
 
 interface Page {

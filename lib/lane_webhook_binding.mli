@@ -76,8 +76,16 @@ val same_authority : connection -> connection -> (unit, error) result
     direction/port/destination/principal/key reference and authenticated owner. *)
 val verify_mac : inbound -> message:string -> mac:string -> bool
 (** Constant-time comparison with the raw HMAC-SHA256 digest (32 bytes). *)
+val verify_hex_mac : inbound -> message:string -> hex:string -> bool
+(** Constant-time comparison with the lowercase hex HMAC-SHA256 digest (64 chars). *)
+val verify_token : inbound -> candidate:string -> bool
+(** Constant-time comparison with the resolved shared token. *)
 val mac : outbound -> message:string -> string
 (** Raw HMAC-SHA256 digest. Protocol adapters own authenticated framing. *)
+val hex_mac : outbound -> message:string -> string
+(** Lowercase hex HMAC-SHA256 digest (64 chars). *)
+val bearer_headers : outbound -> ((string * string) list, error) result
+(** Outbound token authentication headers for [Bearer_v1] connections only. *)
 val authenticate : inbound -> body:string -> signature:string -> (unit, error) result
 (** [sha256=<64 lowercase hex>] over the exact raw request body. The consumer's
     signed envelope must include its delivery ID; an unsigned ID is not identity. *)

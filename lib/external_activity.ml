@@ -6,7 +6,37 @@ type owner = Installation | Keeper of { name : string; principal : string }
 type channel = Discord | Slack | Telegram | Imessage
 type outcome = Confirmed | Not_sent | Unconfirmed
 type interaction = Message | Ambient | Reply of outcome | Post of outcome
-type webhook = Received | Acknowledged of int | Not_dispatched | Unknown of int option
+type detail_code =
+  | Signature_invalid
+  | Missing_credential
+  | Payload_invalid
+  | Delivery_conflict
+  | Dns_failed
+  | Connect_failed
+  | Timeout
+  | Http_error
+  | Authority_changed
+  | Transport_unavailable
+
+let detail_code_to_string = function
+  | Signature_invalid -> "signature_invalid"
+  | Missing_credential -> "missing_credential"
+  | Payload_invalid -> "payload_invalid"
+  | Delivery_conflict -> "delivery_conflict"
+  | Dns_failed -> "dns_failed"
+  | Connect_failed -> "connect_failed"
+  | Timeout -> "timeout"
+  | Http_error -> "http_error"
+  | Authority_changed -> "authority_changed"
+  | Transport_unavailable -> "transport_unavailable"
+
+type webhook =
+  | Received
+  | Rejected of int
+  | Acknowledged of int
+  | Not_dispatched
+  | Unknown of int option
+
 type event =
   | Chat of { channel : channel; room : string option; interaction : interaction }
   | Webhook of { installation : string; binding : string; delivery : webhook }
@@ -41,32 +71,60 @@ let fields = function
   | Webhook { installation; binding; delivery } ->
       let kind, state, http = match delivery with
         | Received -> "webhook_in", "received", None
+        | Rejected code -> "webhook_rejected", "rejected", Some code
         | Acknowledged code -> "webhook_out", "confirmed", Some code
         | Not_dispatched -> "webhook_out", "not_sent", None
         | Unknown code -> "webhook_out", "unconfirmed", code in
       "webhook", kind, state, Some binding, Some installation, http
 
-(* No body, URL, headers, user handle, request id or diagnostic text. *)
-let schema = {|
-  CREATE TABLE IF NOT EXISTS activity (
+(* No body, URL, headers, user handle, secrets or freeform diagnostic text.
+   [receipt_id] is restricted to opaque RBAC-guarded webhook event IDs, and
+   [detail] is restricted to closed diagnostic codes. *)
+let table_ddl table_name = Printf.sprintf {|
+  CREATE TABLE IF NOT EXISTS %s (
     id TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(32)))),
     event_key TEXT UNIQUE NOT NULL, scope TEXT NOT NULL, at REAL NOT NULL CHECK(at>0),
     service TEXT NOT NULL, kind TEXT NOT NULL, state TEXT NOT NULL,
     label TEXT, installation TEXT, http INTEGER,
+    receipt_id TEXT, detail TEXT,
     CHECK (service IN ('slack','discord','telegram','imessage','webhook')),
     CHECK (CASE WHEN service='webhook'
-      THEN kind IN ('webhook_in','webhook_out') AND installation IS NOT NULL AND label IS NOT NULL
+      THEN kind IN ('webhook_in','webhook_out','webhook_rejected') AND installation IS NOT NULL AND label IS NOT NULL
       ELSE kind IN ('message','ambient','reply','post') AND installation IS NULL AND http IS NULL END),
     CHECK (CASE WHEN kind IN ('message','ambient','webhook_in')
-      THEN state='received' ELSE state IN ('confirmed','not_sent','unconfirmed') END),
+      THEN state='received'
+      WHEN kind='webhook_rejected'
+      THEN state='rejected'
+      ELSE state IN ('confirmed','not_sent','unconfirmed') END),
     CHECK (CASE WHEN kind='webhook_out' AND state='confirmed'
       THEN http IS NOT NULL AND http BETWEEN 200 AND 299
       WHEN kind='webhook_out' AND state='unconfirmed'
       THEN http IS NULL OR (http BETWEEN 100 AND 599 AND http NOT BETWEEN 200 AND 299)
-      ELSE http IS NULL END)
+      WHEN kind='webhook_rejected'
+      THEN http IS NOT NULL AND http BETWEEN 400 AND 599
+      ELSE http IS NULL END),
+    CHECK (CASE WHEN kind='webhook_in'
+      THEN receipt_id IS NULL OR receipt_id LIKE 'webhook:%%'
+      ELSE receipt_id IS NULL END),
+    CHECK (detail IS NULL OR detail IN (
+      'signature_invalid','missing_credential','payload_invalid','delivery_conflict',
+      'dns_failed','connect_failed','timeout','http_error','authority_changed',
+      'transport_unavailable'))
   ) STRICT;
-  CREATE INDEX IF NOT EXISTS by_scope ON activity(scope, at DESC, id DESC);
-|}
+|} table_name
+
+let schema_v1 =
+  table_ddl "activity"
+  ^ "CREATE INDEX IF NOT EXISTS by_scope ON activity(scope, at DESC, id DESC);\nPRAGMA user_version=1;"
+
+let migrate_v0_to_v1 =
+  "ALTER TABLE activity RENAME TO activity_v0;\n"
+  ^ table_ddl "activity"
+  ^ "INSERT INTO activity(id,event_key,scope,at,service,kind,state,label,installation,http) \
+     SELECT id,event_key,scope,at,service,kind,state,label,installation,http FROM activity_v0;\n\
+     DROP TABLE activity_v0;\n\
+     CREATE INDEX IF NOT EXISTS by_scope ON activity(scope, at DESC, id DESC);\n\
+     PRAGMA user_version=1;"
 
 let storage_failure ~operation ~detail =
   Log.Keeper.warn "external activity %s: %s" operation detail;
@@ -85,6 +143,32 @@ let private_file path =
             && st.st_uid = Unix.geteuid () && st.st_perm land 0o077 = 0 -> Ok true
   | _ -> Error Unavailable
   | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok false
+
+let table_exists db =
+  let* count = Sql.scalar ~error:storage_failure ~on_cleanup:cleanup db
+    "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='activity'" in
+  match Sqlite3.Data.to_int64 count with
+  | Some 0L -> Ok false
+  | Some 1L -> Ok true
+  | Some _ | None -> Error Unavailable
+
+let ensure_v1_schema db =
+  let* () = exec db ~operation:"begin schema check" "BEGIN IMMEDIATE" in
+  let run () =
+    let* version = Sql.scalar ~error:storage_failure ~on_cleanup:cleanup db "PRAGMA user_version" in
+    match Sqlite3.Data.to_int64 version with
+    | Some 1L -> Ok ()
+    | Some 0L ->
+        let* exists = table_exists db in
+        if exists then exec db ~operation:"migrate v0 to v1" migrate_v0_to_v1
+        else exec db ~operation:"initialize" schema_v1
+    | Some _ | None -> Error Unavailable
+  in
+  match run () with
+  | Ok () -> exec db ~operation:"commit schema check" "COMMIT"
+  | Error _ as err ->
+      ignore (exec db ~operation:"rollback schema check" "ROLLBACK" : (unit, error) result);
+      err
 
 let with_store ~base_path ~write ~missing f =
   let path = Filename.concat (Common.masc_dir_from_base_path ~base_path) "external-activity.sqlite3" in
@@ -109,14 +193,23 @@ let with_store ~base_path ~write ~missing f =
               else
                 let* () = Sqlite_file.configure_lock_wait db |> Result.map_error (fun _ -> Unavailable) in
                 let* () = Sqlite_file.set_journal db Delete |> Result.map_error (fun _ -> Unavailable) in
-                exec db ~operation:"initialize" schema in
+                ensure_v1_schema db in
             f db))
   with
   | Eio.Cancel.Cancelled _ as exn -> raise exn
   | Unix.Unix_error _ | Sys_error _ | Sqlite3.Error _ | Sqlite3.SqliteError _
   | Sqlite3.DataTypeError _ | Sqlite3.InternalError _ -> Error Unavailable
 
-let write_row ~base_path ~owner ~key ~at event =
+let is_webhook_receipt_id value =
+  let prefix = "webhook:" in
+  if not (String.starts_with ~prefix value) then false
+  else
+    let hex = String.sub value (String.length prefix) (String.length value - String.length prefix) in
+    match Agent_core_sha256.consistent_of_hex_opt hex with
+    | Some d -> String.equal (Agent_core_sha256.to_hex d) hex
+    | None -> false
+
+let write_row ~base_path ~owner ~key ~at ?receipt_id ?detail event =
   let service, kind, state, label, installation, http = fields event in
   let visibility = scope owner in
   let event_key = digest [visibility; service; kind; key] in
@@ -124,21 +217,28 @@ let write_row ~base_path ~owner ~key ~at event =
     | Installation, Chat _ -> false
     | Installation, Webhook _ -> true
     | Keeper { name; principal }, (Chat _ | Webhook _) -> name <> "" && principal <> "" in
+  let receipt_id =
+    match kind, receipt_id with
+    | "webhook_in", Some id when is_webhook_receipt_id id -> Some id
+    | _, _ -> None
+  in
+  let detail_str = Option.map detail_code_to_string detail in
   if not valid_scope || key = "" || not (Float.is_finite at) then Error Unavailable
   else
     with_store ~base_path ~write:true ~missing:(Error Unavailable) (fun db ->
       let operation = "record" in
       statement db ~operation
-        {|INSERT INTO activity(event_key,scope,at,service,kind,state,label,installation,http)
-          VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(event_key) DO NOTHING|} (fun st ->
+        {|INSERT INTO activity(event_key,scope,at,service,kind,state,label,installation,http,receipt_id,detail)
+          VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(event_key) DO NOTHING|} (fun st ->
         let* () = bind db st [text event_key; text visibility; Sqlite3.Data.FLOAT at;
           text service; text kind; text state; optional text label; optional text installation;
-          optional (fun n -> Sqlite3.Data.INT (Int64.of_int n)) http] in
+          optional (fun n -> Sqlite3.Data.INT (Int64.of_int n)) http;
+          optional text receipt_id; optional text detail_str] in
         Sql.done_ ~error:storage_failure db st ~operation))
 
-let observe ~base_path ~owner ~key ~at event =
+let observe ~base_path ~owner ~key ~at ?receipt_id ?detail event =
   let warn () = Log.Keeper.warn "external activity observation unavailable" in
-  match write_row ~base_path ~owner ~key ~at event with
+  match write_row ~base_path ~owner ~key ~at ?receipt_id ?detail event with
   | Ok () -> ()
   | Error (Unavailable | Invalid_cursor) -> warn ()
   | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
@@ -151,7 +251,7 @@ let response entries next =
   `Assoc ["schema", `String "masc.external_activity.v1"; "entries", `List entries;
           "next", (match next with None -> `Null | Some id -> `String id)]
 
-let row_json scopes st =
+let row_json ~v1 scopes st =
   let col = Sqlite3.column_text st in
   let optional_string i = match Sqlite3.column st i with
     | Sqlite3.Data.TEXT value -> `String value
@@ -161,6 +261,8 @@ let row_json scopes st =
     | Sqlite3.Data.INT code -> `Int (Int64.to_int code)
     | NULL -> `Null
     | NONE | FLOAT _ | TEXT _ | BLOB _ -> raise (Sqlite3.Error "invalid activity status") in
+  let receipt_id = if v1 then optional_string 9 else `Null in
+  let detail = if v1 then optional_string 10 else `Null in
   let at = Sqlite3.column_double st 2 in
   let* owner = Scopes.find_opt (col 1) scopes |> Option.to_result ~none:Unavailable in
   if not (Float.is_finite at) || at <= 0. then Error Unavailable
@@ -168,7 +270,8 @@ let row_json scopes st =
     let keeper = match owner with Installation -> `Null | Keeper { name; _ } -> `String name in
     Ok (`Assoc ["id", `String (col 0); "keeper", keeper; "ts", `Float at;
       "service", `String (col 3); "kind", `String (col 4); "state", `String (col 5);
-      "label", optional_string 6; "installation", optional_string 7; "http_status", http])
+      "label", optional_string 6; "installation", optional_string 7; "http_status", http;
+      "receipt_id", receipt_id; "detail", detail])
 
 let cursor db scopes = function
   | None -> Ok ("", [])
@@ -190,10 +293,15 @@ let newest a b =
   | 0 -> String.compare b.id a.id
   | order -> order
 
-let details db scopes page =
+let details ~v1 db scopes page =
   let operation = "load visible page" in
-  statement db ~operation
-    "SELECT id,scope,at,service,kind,state,label,installation,http FROM activity WHERE id=?"
+  let sql =
+    if v1 then
+      "SELECT id,scope,at,service,kind,state,label,installation,http,receipt_id,detail FROM activity WHERE id=?"
+    else
+      "SELECT id,scope,at,service,kind,state,label,installation,http FROM activity WHERE id=?"
+  in
+  statement db ~operation sql
     (fun st ->
       let rec read acc = function
         | [] -> Ok (List.rev acc)
@@ -203,13 +311,13 @@ let details db scopes page =
             | Failed rc -> Error (Sql.failure ~error:storage_failure db ~operation rc)
             | Done -> Error Unavailable
             | Row ->
-                let* json = row_json scopes st in
+                let* json = row_json ~v1 scopes st in
                 let rc = Sqlite3.reset st in
                 if Sqlite3.Rc.is_success rc then read (json :: acc) tail
                 else Error (Sql.failure ~error:storage_failure db ~operation rc) in
       read [] page)
 
-let window db scopes before =
+let window ~v1 db scopes before =
   let* more, cursor_params = cursor db scopes before in
   let query = "SELECT id,at FROM activity \
     WHERE scope=?" ^ more ^ " ORDER BY at DESC,id DESC LIMIT ?" in
@@ -237,7 +345,7 @@ let window db scopes before =
     let next = match List.rev page with
       | last :: _ when List.length rows > page_size -> Some last.id
       | [] | _ :: _ -> None in
-    let+ entries = details db scopes page in
+    let+ entries = details ~v1 db scopes page in
     response entries next)
 
 let page ~base_path ~readers ~before =
@@ -247,6 +355,14 @@ let page ~base_path ~readers ~before =
   else
     with_store ~base_path ~write:false ~missing:empty (fun db ->
       let* () = exec db ~operation:"begin page" "BEGIN" in
-      let* result = window db scopes before in
+      let read_result =
+        let* version = Sql.scalar ~error:storage_failure ~on_cleanup:cleanup db "PRAGMA user_version" in
+        match Sqlite3.Data.to_int64 version with
+        | Some 1L -> window ~v1:true db scopes before
+        | Some 0L ->
+            let* exists = table_exists db in
+            if not exists then empty else window ~v1:false db scopes before
+        | Some _ | None -> Error Unavailable
+      in
       let* () = exec db ~operation:"end page" "COMMIT" in
-      Ok result)
+      read_result)

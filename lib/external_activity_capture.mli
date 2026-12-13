@@ -20,4 +20,6 @@ val chat :
 
 val webhook :
   base_path:string -> connection:Lane_webhook_binding.connection ->
-  key:string -> at:float -> External_activity.webhook -> unit
+  key:string -> at:float ->
+  ?receipt_id:string -> ?detail:External_activity.detail_code ->
+  External_activity.webhook -> unit

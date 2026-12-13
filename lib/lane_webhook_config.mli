@@ -1,6 +1,17 @@
 (** Host-owned webhook connections in a Lane installation declaration. No key
     bytes belong in this configuration or the worker's binding. *)
-type protocol = Masc_v1 | Standard_v1
+type protocol =
+  | Masc_v1
+  | Standard_v1
+  | Github_v1
+  | Stripe_v1
+  | Slack_v1
+  | Discord_v1
+  | Linear_v1
+  | Hmac_sha256_v1
+  | Bearer_v1
+val protocol_to_string : protocol -> string
+val protocol_of_string : string -> (protocol, string) result
 type identity = Keeper of string | Installation
 type direction = Inbound of { output_id : string }
   | Outbound of { action_id : string; destination : string }
@@ -10,10 +21,11 @@ val parse : Yojson.Safe.t -> (t list, string) result
     path components and destinations with credentials or fragments fail. *)
 val to_json : t -> Yojson.Safe.t
 val identity_to_json : identity -> Yojson.Safe.t
-val validate_ports : run_id:string -> installation_id:string -> outputs:Lane_addon_types.output_ports ->
-  action_ids:string list -> t list -> (unit, string) result
-(** A bound port must belong to the package and identify the installation's
-    named Patchbay output or action. *)
+val validate_ports : ?allow_dynamic_ports:bool -> run_id:string -> installation_id:string ->
+  outputs:Lane_addon_types.output_ports -> action_ids:string list -> t list -> (unit, string) result
+(** A bound port must belong to the package (unless [allow_dynamic_ports] is
+    enabled for the dedicated webhook package) and identify a valid Patchbay
+    output or action jack for the installation. *)
 
 val outbound_action_ids : t list -> string list
 (** Declared outbound action ports, unique and sorted. *)

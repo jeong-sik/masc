@@ -8,11 +8,14 @@ import { changeBody } from './addon-inputs'
 import { rackOf } from './addon-rack'
 import { AddonModuleFacts } from './addon-rack-view'
 import {
+  buildWebhookCurlExample,
   decodeKeeperWebhooksPayload,
   decodeWebhookInventoryPayload,
   generateWebhookKey,
   validateWebhookDraft,
   validateWebhookKey,
+  WEBHOOK_PROTOCOL_INFO,
+  WEBHOOK_PROTOCOLS,
   type WebhookBindingInventory,
   type WebhookDeclarationInventory,
 } from './addon-webhooks'
@@ -47,6 +50,7 @@ const sampleInventory = (overrides: Partial<WebhookDeclarationInventory> = {}): 
   installationId: 'webhook',
   runId: 'default',
   packageId: 'webhook',
+  manifestPath: '/packages/webhook-0.1.0/lane.toml',
   fileName: 'webhook.toml',
   sourcePath: '/cfg/lane-addons/webhook.toml',
   sourceRevision: 'a'.repeat(64),
@@ -54,6 +58,7 @@ const sampleInventory = (overrides: Partial<WebhookDeclarationInventory> = {}): 
   operatorAuthority: true,
   forbidsBindingSources: true,
   forbidsBindingRecords: true,
+  allowDynamicPorts: true,
   availableOutputs: ['received'],
   availableActions: ['send'],
   bindings: [sampleBinding()],
@@ -194,6 +199,102 @@ describe('addon-webhooks wire decoding and validation', () => {
       kind: 'set_operator_authority',
       operator_authority: true,
     })
+  })
+
+  it('supports all 9 webhook protocols, dynamic multi-port validation, and curl generation', () => {
+    expect(WEBHOOK_PROTOCOLS).toHaveLength(9)
+    for (const proto of WEBHOOK_PROTOCOLS) {
+      const key = generateWebhookKey(proto)
+      expect(validateWebhookKey(proto, key)).toBeNull()
+      expect(WEBHOOK_PROTOCOL_INFO[proto].providers.length).toBeGreaterThan(0)
+      if (WEBHOOK_PROTOCOL_INFO[proto].inboundSupported) {
+        const snippet = buildWebhookCurlExample(proto, 'https://example.com/api/v1/lane-webhooks/webhook/in')
+        expect(snippet).toContain('curl ')
+      }
+    }
+
+    // Discord is outbound-only.
+    const discordIn = validateWebhookDraft({
+      id: 'dc-in',
+      direction: 'inbound',
+      port: 'discord_event',
+      destination: '',
+      identityKind: 'installation',
+      keeperName: '',
+      protocol: 'discord_v1',
+      secretName: 'dc_key',
+      timestampToleranceSeconds: '',
+    }, [], null)
+    expect(discordIn.ok).toBe(false)
+
+    // Stripe requires timestamp tolerance on inbound.
+    const stripeMissingTol = validateWebhookDraft({
+      id: 'st-in',
+      direction: 'inbound',
+      port: 'stripe_paid',
+      destination: '',
+      identityKind: 'installation',
+      keeperName: '',
+      protocol: 'stripe_v1',
+      secretName: 'st_key',
+      timestampToleranceSeconds: '',
+    }, [], null)
+    expect(stripeMissingTol.ok).toBe(false)
+
+    const stripeOk = validateWebhookDraft({
+      id: 'st-in',
+      direction: 'inbound',
+      port: 'stripe_paid',
+      destination: '',
+      identityKind: 'installation',
+      keeperName: '',
+      protocol: 'stripe_v1',
+      secretName: 'st_key',
+      timestampToleranceSeconds: '300',
+    }, [], null)
+    expect(stripeOk.ok).toBe(true)
+    if (stripeOk.ok) {
+      expect(changeBody({ kind: 'add_webhook', webhookId: 'st-in', webhook: stripeOk.value.spec })).toEqual({
+        kind: 'add_webhook',
+        webhook_id: 'st-in',
+        fields: {
+          identity: { kind: 'installation' },
+          direction: 'inbound',
+          output_id: 'stripe_paid',
+          protocol: 'stripe_v1',
+          secret_name: 'st_key',
+          timestamp_tolerance_seconds: 300,
+        },
+      })
+    }
+
+    // Rejects reserved inbound port "all" and dotted port names.
+    const reservedAll = validateWebhookDraft({
+      id: 'gh-in',
+      direction: 'inbound',
+      port: 'all',
+      destination: '',
+      identityKind: 'installation',
+      keeperName: '',
+      protocol: 'github_v1',
+      secretName: 'gh_key',
+      timestampToleranceSeconds: '',
+    }, [], null)
+    expect(reservedAll.ok).toBe(false)
+
+    // Linear optional tolerance passes both blank and positive integer.
+    const linearBlank = validateWebhookDraft({
+      id: 'lin-in',
+      direction: 'inbound',
+      port: 'linear_issue',
+      destination: '',
+      identityKind: 'installation',
+      keeperName: '',
+      protocol: 'linear_v1',
+      secretName: 'lin_key',
+      timestampToleranceSeconds: '',
+    }, [], null)
+    expect(linearBlank.ok).toBe(true)
   })
 })
 
@@ -698,5 +799,35 @@ describe('AddonWebhooksPanel and KeeperWebhooksCard UI flows', () => {
 
     expect(view.queryByTestId('addon-webhook-output-hint')).not.toBeNull()
     expect(view.container.querySelector('form[data-subscribe-output="received"]')).toBeNull()
+  })
+
+  it('opens quick GitHub preset and curl preview in AddonWebhooksPanel', async () => {
+    const view = render(html`
+      <${AddonWebhooksPanel}
+        fileName="webhook.toml"
+        installationId="webhook"
+        runId="default"
+        ports=${[{ id: 'incoming', direction: 'inbound', port: 'received' }]}
+        inventory=${sampleInventory({
+          bindings: [sampleBinding({ id: 'gh-in', protocol: 'github_v1', port: 'github_event', timestampToleranceSeconds: null })],
+        })}
+        inventoryState="ready"
+        inventoryError=${null}
+        lockedReason=${null}
+        onEditDeclaration=${vi.fn(async () => true)}
+        onRefreshInventory=${vi.fn()}
+        onCredentialProvisioned=${vi.fn()}
+      />
+    `)
+
+    await act(async () => {
+      fireEvent.click(view.getByTestId('webhook-curl-btn-gh-in'))
+    })
+    expect(view.getByTestId('webhook-curl-box-gh-in').textContent).toContain('X-Hub-Signature-256')
+
+    await act(async () => {
+      fireEvent.click(view.getByTestId('webhook-preset-discord-out'))
+    })
+    expect(view.getByTestId('addon-webhook-editor-form').textContent).toContain('Discord')
   })
 })

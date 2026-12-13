@@ -3,12 +3,17 @@ import {
   type ChangeEvent, type ReactNode,
 } from 'react'
 import {
-  ArrowDownLeft, ArrowUpRight, ArrowDownWideNarrow, Check, ChevronDown, Clock3, ListFilter, Search, Users, Webhook, Wrench, X,
+  ArrowDownLeft, ArrowUpRight, ArrowDownWideNarrow, Check, ChevronDown, Clock3, Copy, FileCode2, ListFilter, Search, Users, Webhook, Wrench, X,
 } from 'lucide-react'
 import { html } from '../../lib/html'
 import { addonSettingsPath } from '../../routes/paths'
 import { IdentityMark } from '../../components/common/identity-mark'
 import type { RecordedToolOutcome } from '../../lib/recorded-tool-outcome'
+import {
+  ACTIVITY_DETAIL_LABELS,
+  fetchWebhookReceipt,
+  type WebhookReceiptEvidence,
+} from './external-activity'
 import { calendarDay, receiptStatus, timelineOptions, type TimelineCall, type TimelineRow, type TimelineFilters, type TimelineSource } from './connector-timeline-model'
 import './connector-timeline.css'
 
@@ -67,6 +72,68 @@ const TimelineBody = memo(function TimelineBody({ row, renderResult }: {
   </div>`
 })
 
+const WebhookReceiptPanel = memo(function WebhookReceiptPanel({ receiptId }: { readonly receiptId: string }) {
+  const [state, setState] = useState<
+    | { readonly kind: 'loading' }
+    | { readonly kind: 'loaded'; readonly data: WebhookReceiptEvidence }
+    | { readonly kind: 'error'; readonly message: string }
+  >({ kind: 'loading' })
+  const [copied, setCopied] = useState(false)
+  const copyTimerRef = useRef<number | null>(null)
+
+  useEffect(() => {
+    const controller = new AbortController()
+    setState({ kind: 'loading' })
+    void fetchWebhookReceipt(receiptId, controller.signal).then(
+      data => {
+        if (!controller.signal.aborted && data !== null) setState({ kind: 'loaded', data })
+      },
+      err => {
+        if (!controller.signal.aborted) {
+          setState({ kind: 'error', message: err instanceof Error ? err.message : '원문을 불러오지 못했습니다.' })
+        }
+      },
+    )
+    return () => {
+      controller.abort()
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
+    }
+  }, [receiptId])
+
+  if (state.kind === 'loading') {
+    return html`<div className="ct-receipt-body" role="status">서명된 Webhook 영수증 원문을 불러오는 중…</div>`
+  }
+  if (state.kind === 'error') {
+    return html`<div className="ct-receipt-body ct-receipt-error" role="alert">${state.message}</div>`
+  }
+  const { data } = state
+  const formatted = JSON.stringify(data.payload, null, 2) ?? 'null'
+  const copyPayload = () => {
+    void navigator.clipboard?.writeText(formatted).then(
+      () => {
+        setCopied(true)
+        if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
+        copyTimerRef.current = window.setTimeout(() => setCopied(false), 1600)
+      },
+      () => {},
+    )
+  }
+  return html`
+    <div className="ct-receipt-body">
+      <div className="ct-receipt-meta">
+        <span>프로토콜 <code>${data.protocol}</code></span>
+        <span>출력 포트 <code>out.${data.outputId}</code></span>
+        <span>전달 ID <code>${data.deliveryId}</code></span>
+        <span>SHA-256 <code>${data.bodySha256.slice(0, 12)}…</code></span>
+        <button type="button" className="ct-receipt-copy" onClick=${copyPayload}>
+          <${Copy} size=${13} aria-hidden="true" /> ${copied ? '복사됨' : 'JSON 복사'}
+        </button>
+      </div>
+      <pre className="ct-receipt-json"><code>${formatted}</code></pre>
+    </div>
+  `
+})
+
 function toggle(items: readonly string[] = [], id: string) {
   return items.includes(id) ? items.filter(item => item !== id) : [...items, id]
 }
@@ -81,6 +148,13 @@ export function ConnectorTimeline({ sources, rows, renderResult, notice, busy, i
   const [panel, setPanel] = useState<Panel | null>(null)
   const [needle, setNeedle] = useState('')
   const [limit, setLimit] = useState(batch)
+  const [openReceipts, setOpenReceipts] = useState<ReadonlySet<string>>(() => new Set())
+  const toggleReceipt = (id: string) => setOpenReceipts(prev => {
+    const next = new Set(prev)
+    if (next.has(id)) next.delete(id)
+    else next.add(id)
+    return next
+  })
   const bar = useRef<HTMLDivElement>(null)
   const returnTo = useRef<HTMLButtonElement | null>(null)
   const panelId = useId()
@@ -351,7 +425,21 @@ export function ConnectorTimeline({ sources, rows, renderResult, notice, busy, i
                       : html`<bdi>#${row.receipt.label}</bdi>`}
                   </span>`}
                 <span className="ct-outcome" data-state=${outcome}>${status}</span>
+                ${row.flow !== 'tool' && row.receipt.service === 'webhook' && row.receipt.detail && html`
+                  <span className="ct-detail" data-state=${outcome}>${ACTIVITY_DETAIL_LABELS[row.receipt.detail]}</span>
+                `}
                 ${row.flow !== 'tool' && row.receipt.http !== null && html`<code className="ct-http">HTTP ${row.receipt.http}</code>`}
+                ${row.flow !== 'tool' && row.receipt.service === 'webhook' && row.receipt.receiptId && html`
+                  <button
+                    type="button"
+                    className="ct-go ct-receipt-toggle"
+                    aria-expanded=${openReceipts.has(row.id)}
+                    onClick=${() => toggleReceipt(row.id)}
+                  >
+                    <${FileCode2} size=${14} aria-hidden="true" />
+                    ${openReceipts.has(row.id) ? '원문 닫기' : '원문 보기'}
+                  </button>
+                `}
                 ${row.flow !== 'tool' && row.receipt.service === 'webhook' && html`
                   <a className="ct-webhook-link" href=${'#' + addonSettingsPath(row.receipt.installation)}
                     aria-label=${'Webhook 설정 · ' + row.receipt.installation + ' / ' + row.receipt.label}>Webhook 설정</a>
@@ -360,6 +448,9 @@ export function ConnectorTimeline({ sources, rows, renderResult, notice, busy, i
                 ${onService && row.flow === 'tool' && html`<button type="button" className="ct-go" onClick=${() => onService(row)}>서비스별 보기</button>`}
               </div>
               ${row.flow === 'tool' && html`<${TimelineBody} row=${row} renderResult=${renderResult} />`}
+              ${row.flow !== 'tool' && row.receipt.service === 'webhook' && row.receipt.receiptId && openReceipts.has(row.id) && html`
+                <${WebhookReceiptPanel} receiptId=${row.receipt.receiptId} />
+              `}
             </article>
           </div>`
         })}

@@ -1,5 +1,128 @@
 ## [Unreleased]
 
+## [0.83.63] - 2026-12-13
+
+### Upgrade notes
+
+- Upgrade MASC before publishing the Radio add-on that declares `world.tools.replacement_check` (#59122).
+
+### Added
+
+- Extend `addons/radio` into a full multi-channel multimedia broadcast station with 6-source mixed search and web/host playout (Spotify oEmbed/Web API + Embed/IFrame API + automatic host Soloist sync, Apple Music iTunes Lookup/Search + MusicKit JS v3 & zero-auth Embed, YouTube, SoundCloud oEmbed + Widget, range-streamed local `--music-dir` tracks via `GET /track/{id}`, and auto-generated/uploaded vault audio `vault:<sha256>`), a SHA-256 media vault and auto-generator (`radio_media`, `radio_generate`), live video/visual stage cues (`radio_cue`, `GET /stage`, `GET /media/{id}`), voice lead-in/tail mastering and MASC Runtime TTS fallback, Keeper-to-human approval bridge (`radio_ask_human`, `radio_human_reply`), replay-protected HMAC-authenticated external Agent intake (`POST /agent/request`, `radio_agent_requests`, `radio_agent_resolve`), and the shipped `11 · 방송국 운영` (`preset-broadcast-station`) Patchbay preset (#59004).
+- Add a live Trigger & Webhook activity logs tab (`실시간 수발신 로그`) with inline signed receipt JSON inspection inside the Patchbay inline drawer, inline Poke receipt verification in Wizard Step 3, and direct deep-links from `#/lanes/addons/webhook` into the Patchbay Trigger Setup Wizard and live logs (#59016).
+- Promote Messenger Connectors into `Settings -> 메신저 커넥터` (`#/settings/connectors`) with read-only member access, `#/connectors` redirect, OAuth-vs-Connector role comparison, 4-messenger tablist strip, and a handoff banner from `Observability -> Tools` (#59023).
+- Add live abstracted Slack and Discord thread previews, a reusable trigger policy editor persisting via `setRuntimeParam`, and a 3-step Slack connector panel covering Manifest setup, dedicated bot hot-reload CRUD with 1-click overlap cleanup, shared bindings, and recent audit logs (#59024).
+- Add a 3-step Discord connector panel with directory name-search channel/server picking, live unmentioned-message stance previews, and 3-step Telegram/iMessage connector panels with plain-Korean setup guides (#59025).
+- Add `KeeperMessengerCard` beside `OAuth 연결` in Keeper Config with direct deep links to `#/settings/connectors?connector=...&keeper=...` and clarify the distinction between chat connectors and external tool OAuth (#59026).
+- Patchbay now supports Git, log pipes, HTTP changes, process events and battery state. Run multiple signal bindings from one copied command, keep each binding's launch settings separate and follow the cable direction in the wizard, shelf and stage (#59034).
+- Add a persistent, filterable broadcast Script History feed (`GET /scripts` with `ch`, `kind=all|voice|spot`, and `before` cursor pagination plus the `Script History` card in the web receiver) so spoken DJ ments, panelist dialogue, and CM/station spot scripts remain readable after playback moves to the next track in `addons/radio` (#59052).
+- Propagate live glowing signal pulses along Patchbay cables in both Shelf and Stage views on 1-click Webhook/Signal Poke and real external traffic (`lastFiredAt` updates), add Stage view plug rings, focus dimming, comet packets, and card pulse glow, and place a `+ 트리거 마법사` shortcut in the Stage toolbar (#59057).
+- Add real-time broadcast guarantees (adaptive host-latency EMA lookahead, mid-window `radio_break_reminder` re-ping, bounded per-IP SSE `GET /events` push, `GET /health` watchdog, wave-based Patchbay signal pump), typed 3-way panel callout routing (`co_panelists`, `callout_guest`, `pending_panel_callout`), 1-break `radio_standby_reply` relief failover (`consent=true`), dynamic per-channel timetables (`channel_slots`, `GET /channels/{channel_id}/schedule`, `radio_configure(set_schedule|clear_schedule)`), `radio_newsroom` Patchbay workflow (`desk-<member>`/`mic-<standby>` wiring), and web receiver UI indicators (`LIVE PUSH` SSE badge, highlighted active show with panelist chips, `STANDBY RELIEF`/`NEWSROOM`/`PANEL` badges) natively inside the unified `addons/radio` Lane Add-on (#59059).
+- Let station operators choose workspace TTS, ElevenLabs Flash or Eleven v4 Turbo for host and panel conversations. Preserve open invitations when synthesis fails and keep rehearsal responses off air (#59065).
+- Expose `[slack] enabled` (plus `slack.trigger_policy`, `slack.poll_enabled`, `slack.poll_interval_sec`, and `discord.trigger_policy`) in the runtime config schema, add `enabled` to Slack's `Channel_gate_connector.gateway` snapshot, and add Admin endpoint `POST /api/v1/gate/connector/slack/enabled` plus `POST /api/v1/config/patch` hot-reload support to enable or disable the Slack connector in-process without restarting the server (#59069).
+- Add 1-click `[Slack 커넥터 켜기 (즉시 적용)]` and 2-step `[Slack 끄기]` hot-toggle controls to `Settings -> 메신저 커넥터` (backed by `POST /api/v1/gate/connector/slack/enabled`), preserve co-occurring errors alongside disabled notices, and remove fake preview bot rows and fictional placeholder names from connector previews (#59070).
+- Promote all 14 remaining non-secret operational env knobs (`transport.sse_*`, `transport.tcp_listen_backlog`, `transport.channel_gate_max_content_bytes`, `board.flusher_inbox_capacity`, `maintenance.full_health_*`, `maintenance.schedule_runner_interval_sec`, `operator.cache_background_revalidate`, `operator.executor_domain_count`, `operator.gc_space_overhead`, `operator.workspace_file_max_read_bytes`, and optional `heartbeat.body_timeout_sec`) into `config/runtime.toml` and `Keeper_runtime_setting_registry` (`Toml_and_env`) so they appear and can be edited in `Settings -> 워크스페이스 설정`, while routing `Env_setting.String_opt_knob` through `Config_boot_overrides` (#59097).
+- Enable `--dialogue-chime` to play the station’s three notes once when a panel reply is late and nothing else is queued. A ready answer or song keeps its place. The station resumes normal programming if the guest needs longer (#59119).
+- Tuned web listeners can buffer one encrypted voice or station spot ahead of playback. Radio releases its key when that segment airs and keeps live playback available without the optional Python `cryptography` dependency (#59124).
+- Promote Discord, Telegram, iMessage, and Slack shared bot configuration and credentials into `config/runtime.toml` (`[discord].enabled`, `[telegram].enabled`, `[imessage]` enabled/reply_mode/poll_interval_sec/chat_db_path/self_chat_guid/cursor_path) and `0600`-protected server credential files under `<base>/.masc/connectors/` with in-process hot-reload, Admin RBAC HTTP CRUD routes, `GET /api/v1/gate/connectors` metadata (`enabled`, `bot_token_present`, `credential_source`, `imessage_config`), and `POST /api/v1/config/patch` hot-reload sync (#59126).
+- Add Dashboard controls in `Settings → 메신저 커넥터` for 1-click enable/disable hot-toggles on Discord, Telegram, and iMessage, `0600` bot token registration/rotation/deletion for Discord, Telegram, and Slack shared bot, and an in-place iMessage `runtime.toml` configuration form with unified disabled-state tiles across all 4 messengers (#59127).
+- Radio hosts and the next shift can review the most recent panel exchange and tell queued replies, interruptions and missed questions apart (#59160).
+- Expose a matching Rocq run or a reason for missing evidence through GraphQL verificationSpecs (#59171).
+- Inspect Rocq results in Work and keep late replies from overriding a newer comparison (#59173).
+
+### Changed
+
+- Radio Lane Add-on loads Spotify Web API client credentials strictly from private `chmod 600` `<data-dir>/spotify.toml` (or `--spotify-toml`) with hot-reload token invalidation and operator `spotify_web_api` readiness status, removing `SPOTIFY_CLIENT_ID`/`SPOTIFY_CLIENT_SECRET` environment variable and JSON credential file lookups (#59058).
+- Upgrade Slack (`features.agent_view`), Discord (Privileged Intents, 7 Bot permissions, and 1-click Agent invite URL builder), and iMessage (macOS Sequoia/Tahoe `chat.db`/`reply_mode` health pills and safe read-only immutable SQLite lookup command copy) setup guidance for Agent-friendly Keeper workflows (#59060).
+- Upgrade the Atlassian Keeper identity declaration (`config/identity/atlassian.toml`) from the deprecated `/v1/mcp/authv2` endpoint to `https://mcp.atlassian.com/v2/mcp`, updating recorded protected-resource discovery fixtures (`*:agent-interface` scopes), test suites, and manual examples (#59063).
+- Radio publication verifies the exact inputs on `origin/main`, serializes installers, and requires a fresh `--publish` ID for changes to an existing station. Development branches can preview with `--dry-run` (#59121).
+
+### Fixed
+
+- Distinguish scheduled channels outside their programmed hours (`off_schedule` state, explicit `OFF HRS`/`OFF SCHEDULE` UI badges, next-show metadata, and off-hours idle-spot guard), eliminate post-track voice opening-syllable cutoff and handover stalls via 1000ms voice lead-in padding, 200ms server tick cadence, tight end-of-track handover polling, track-ended refresh hooks, and PCM onset catch-up playback, and produce commercial/promo spots with exaggerated ElevenLabs delivery profiles, intro/outro jingle chimes, FM commercial vocal EQ/compression, and sidechain-ducked background music beds in `addons/radio` (#59020).
+- Keep an expired K3 `Wait_for_stated_release` boundary in `Keeper_unified_turn_failure.rest_of_turn_failure` as a zero-duration `Quota_rest` (`release_at = now`, `Stated_walk_wait`) instead of falling back to `Not_a_rest` and misclassifying a zero-call rest boundary as an unrecoverable turn failure (#59021).
+- Classify corrupt or conflicting execution reference bindings on a `Dispatch_pending` verifier original as `Inspected_repair_required` (`Pending_repair_required` / `Execution_repair_required`) in `Verifier_review_worker.inspect_pending` instead of conflating them with transient observer unavailability so operators can reconcile wedged Tasks via `masc_operator_task_recovery_resolve` (#59028).
+- Keep late radio listeners at the live position when an intro cannot fit before the next segment. Discard stale voice decodes on visual-only stages and avoid restarting local audio or video at the end of a clip (#59035).
+- Keep the selected radio track through delayed Spotify and Apple Music startup, order desktop playback requests, skip expired media and silence autoplay embeds at 0% volume (#59036).
+- Antigravity Keepers can start or resume with large retained tool results. A failed resume preserves the fresh session’s inline results, and the next turn recognizes the form actually delivered (#59039).
+- Match radio fallback videos to the requested artist, recording and duration, and keep the final words of a voice segment through a handover without replaying a song that has already ended (#59041).
+- Prevent source memory revisions from wrapping and preserve no-op reads at capacity (#59042).
+- Count ordinary and source-bound facts together when the Librarian requests a molt (#59043).
+- Recheck overlapping ordinary and source growth after source publication (#59044).
+- Reject unrenderable source times before they can obscure a successful write (#59045).
+- Retain growth notifications on cancellation and refuse non-regular memory snapshots (#59046).
+- Harden the Settings messenger connectors dashboard and Keeper messenger card: fix iMessage `chat_identifier` guidance with `chat_guid` paste detection, cross-reference and tolerate 404s during Slack `rows_remain` overlap recovery, show honest load-failure and `Connected_unavailable`/`stale`/unreadable-store badges and tab labels, preserve dirty trigger policy edits across SSE refreshes, clear raw Slack tokens on sub-tab switches, refresh connector name directories automatically, invalidate `gate_connector_changed` in `resourceCache` across unmounted writes, reset Discord trigger overrides after bind, use read-only CTA wording for non-admin `worker` sessions, and fix `/settings?section=connectors` member routing and NavRail active lock state (#59060).
+- Reconcile a Keeper's cached identity tool catalog automatically when a bound MCP pre-check finds a catalogued tool absent (`Mcp_client.Tool_not_in_catalog`), reusing the live catalog already fetched on the session instead of repeating `tools/list`, and classify HTTP 403 `insufficient_scope` challenges as non-recoverable re-attach guidance while preserving unknown-effect proofs after send (#59062).
+- Play a guest's accepted reply immediately after its question when ready, ahead of the queued song. The receiver and Keeper now show the same order, and late replies leave music playing (#59064).
+- Shorten the added silence between a host's question and a guest's reply when a dedicated dialogue model is enabled. Preserve short replies during web playback transitions and use MP3 frame durations when FFprobe is missing (#59067).
+- Carry accepted, unissued consolidation work across writer restarts and re-registration (#59071).
+- Route writer retirements through the owning domain and release interrupted reservations (#59072).
+- Keep unissued work when a writer is interrupted and avoid replay after dispatch (#59073).
+- Continue maintenance for other Keepers after a membership lookup fails (#59075).
+- Preserve settled write receipts and unissued growth when the next question cannot start (#59076).
+- Decode macOS Ventura/Sonoma/Sequoia/Tahoe `message.attributedBody` (`typedstream`) BLOBs in `Imessage_chat_db` when `message.text` is `NULL` or empty, filter Tapbacks and stickers (`associated_message_type <> 0`), strip `U+FFFC` inline attachment placeholders without leaking trailing attribute keys, and scan past full 100-row pages of attachment-only rows so the durable cursor never wedges (#59078).
+- Automatically reconcile Slack Keeper apps paused in `rows_remain` after `POST /api/v1/gate/connector/unbind?name=slack` and ownership-transfer `POST /api/v1/gate/connector/bind?name=slack`: refresh remaining channel/DM lists live and hot-start declared Keepers' saved dedicated apps via `reload_keeper_app` as soon as zero shared rows remain without requiring token re-entry or server restart (#59084).
+- Keep radio script history responsive during long broadcasts and let readers page through older scripts or return to the live feed. Disabled channels now behave consistently across the receiver and its history view (#59085).
+- Update shipped Keeper identity MCP declarations for Asana (`https://mcp.asana.com/v2/mcp`, removing the retired v1 `callback = "loopback"` override after Asana v2 moved to operator-created MCP apps), CircleCI (`https://mcp.circleci.com/v1/mcp`, fixing 404 on `/mcp`), and Braze (`https://mcp.braze.com/mcp`, matching Braze's protected-resource metadata and docs), along with EN/KO manual instructions and declaration/OAuth tests (#59093).
+- Patchbay now distinguishes webhook receipts, observed cable dispatches and wiring previews. Stage and Shelf animate only the recorded routes for live traffic and keep keyboard focus stable while a signal passes (#59098).
+- Reject dangling symlinks in `Keeper_memory_source_current.read_for_keepers_dir`, enforce RFC 3339 timestamp bounds across `updated_at`, `invalidated_at`, and `revalidate ~now`, and retry optimistic ordinary memory snapshot reads when a concurrent writer creates the first snapshot during absence confirmation (#59103).
+- Preserve existing radio panel questions during upgrades. Give presenters a fresh response window when a programme begins or a panel times out, and withdraw standby offers when a stage cue takes over. End event streams for closed channels and pause signal retries when a delivery result cannot be saved (#59104).
+- Nonblocking sidecar opens keep scoped and durable file locks from waiting on pipes (#59105).
+- Memory writers refuse unusable lock entries at boot or before a source snapshot replacement (#59106).
+- Committed compaction epochs reach remaining observers even when the first callback is interrupted (#59107).
+- Source write failures report the observed replacement stage and any published revision (#59108).
+- A cancelled pool submission still delivers the compaction epoch its worker committed (#59109).
+- Report the physical line number when a selected Keeper chat row cannot be projected as JSON (#59117).
+- Keeper can refresh a compatible replacement worker that opted into a read-only status check. Radio returns the fresh queue before a new playout decision and preserves uncertain outcomes (#59122).
+- Radio prepares station spots and Auto-DJ tracks off the host queue, hands off at a natural ending without waiting out an idle timer, and preserves an explicit STOP across worker restarts (#59123).
+- Use the active journal to report lower bounds on Memory inserts and retractions in receipts and the facts API (#59138).
+- Retain the last known commit sequence across unreadable tails and reset sequence ownership on adoption (#59139).
+- Preserve damaged evidence and reject attempts to compact a partial history view (#59140).
+- Search exits in the active Memory journal after adoption and preserve inherited withdrawals (#59141).
+- Check folded Memory counter blocks before reuse, retain legacy retraction evidence across interrupted folds, and keep history display failures out of successful receipts (#59142).
+- Distinguish measured audio levels from provider players with no signal measurement (#59156).
+- The radio receiver waits for Spotify and SoundCloud players to be ready, reuses existing Apple Music permission and ignores late callbacks from earlier songs (#59158).
+- Mixed radio searches surface matching station audio and artist Topic uploads when a host looks up an artist and full title (#59158).
+- Radio introductions can name the track currently playing and reject stale song details if playout or the catalog changes during speech synthesis (#59159).
+- Queue pages and playout preserve each radio introduction and song as a pair. Revised recordings no longer inherit a stale video (#59159).
+- Radio skips guests who have a panel question to answer when choosing a standby presenter for any channel (#59160).
+- Stopping a channel withdraws outstanding panel questions so delayed answers cannot air on their own (#59160).
+- Restore live listening at the current position after a tab reload and remember volume, mute and Stop (#59163).
+- Ignore unnamed external specifications so one invalid filename cannot hide Rocq results (#59174).
+- Distinguish a new memory tree from unresolved file races, broken directory bindings and interrupted reads (#59176).
+- Validate journal clocks before publication and preserve verified predecessor times on replacement (#59177).
+- Keep historical memory searchable and preserve fact versions when a date is outside the UTC display range (#59178).
+- Retain journal deltas without letting unavailable dates displace the Keeper health trend (#59179).
+- Show only supported memory balances and omit incomplete age distributions in the TUI (#59180).
+- Group simultaneous changes at their actual time and keep undated memory searchable in the dashboard (#59181).
+
+### Performance
+
+- Read multiple Keeper event queues in order while keeping a busy queue cancellable and finishing each durable transaction under its own lock (#59053).
+- Reduce thread handoffs during fleet waiting reads while keeping pending items and unreadable queue diagnostics with the correct Keeper (#59054).
+- Use one ordered Keeper list for live turns and waiting rows so a concurrent membership change cannot mix two different lists (#59055).
+- Restore recent Keeper turns using one blocking job per worker for the checkpoint objects, retaining file validation and cancellation checks between reads (#59094).
+- Reduce thread handoffs during complete Keeper checkpoint reads for display and for the next save, preserving digest checks and proof handling (#59095).
+- Fleet Keepers start opening their Memory store during prompt preparation, so more first requests after restart can carry the same working state as later turns (#59100).
+- Canonical turn hydration gains a tail entry point: given only the checkpoint tail, it matches from the newest stored turn the tail marks and adds the same turns the whole history would, or answers `Whole_history_required` when an earlier stored turn could end its match after that mark; nothing calls it yet (#59113)
+- Read Keeper transcript rows directly from their bounded slices and build strict error locations only when a row fails (#59114).
+- Keep exact source bytes for selected Keeper transcript rows without copying every unselected line, while still checking every row before selection (#59115).
+- Reuse validated JSON when restoring Keeper transcript captures and keep the original identity and field checks (#59116).
+- Speed up official client session starts by keeping short argument groups that cannot shrink as references, while checking the retained message and preserving mixed groups (#59144).
+- Reduce repeated measurements of plain tool results for official clients while preserving provider encodings, structured result validation and the first error (#59145).
+- Radio reads the live queue, recent airtime and catalog through SQLite indexes, reducing status latency as station history grows. Existing stations build the indexes on first startup after upgrading (#59157).
+
+### Internal
+
+- Measure complete ACP prompts and keep retained tool results readable by address when the host would truncate them (#59038).
+- A registered Keeper can open its Memory store in preparation for a prompt. The Librarian waits for ordinary demand before requesting a model slot (#59099).
+- Check for uncheckpointed frames in the Keeper transcript index corruption test so SQLite can keep an empty write-ahead log after close (#59117).
+- Check every compiler-indexed Rocq proof and verify that the suite list covers proof sources and extractions (#59147).
+- Require each Rocq extraction to produce exactly its registered OCaml module and interface (#59148).
+- Record a verified input digest and per-suite closure counts for read-only Rocq runs with --json (#59149).
+- Check recorded Rocq results against the suite registry and current checkout before exposing closure counts (#59170).
+- Decode Rocq suite counts and reject inconsistent verification results in the TUI (#59172).
+
 ## [0.83.62] - 2026-12-13
 
 ### Added

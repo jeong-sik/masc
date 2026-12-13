@@ -1103,6 +1103,35 @@ class StationConfig:
         return replace(cfg, revision=identity("station-config-v2", asdict(cfg)))
 
 
+def load_spotify_toml(path: Path) -> tuple[str, str]:
+    """Load and strictly validate a private chmod 600 spotify.toml file."""
+    raw_bytes = read_private_file(path, max_bytes=8192, secret=True)
+    try:
+        raw = tomllib.loads(raw_bytes.decode("utf-8"))
+    except (UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
+        raise ValueError(f"Invalid spotify.toml: {exc}") from exc
+    _strict_keys(raw, {"spotify"}, "spotify.toml")
+    sp = raw.get("spotify")
+    if not isinstance(sp, dict):
+        raise ValueError("[spotify] must be a table in spotify.toml")
+    _strict_keys(sp, {"client_id", "client_secret"}, "[spotify]")
+    cid = sp.get("client_id")
+    sec = sp.get("client_secret")
+    if not isinstance(cid, str) or not isinstance(sec, str):
+        raise ValueError("spotify.client_id and spotify.client_secret must be strings")
+    cid = cid.strip()
+    sec = sec.strip()
+    if (
+        not cid
+        or not sec
+        or len(cid) > 256
+        or len(sec) > 256
+        or any(c.isspace() or unicodedata.category(c).startswith("C") for c in cid + sec)
+    ):
+        raise ValueError("spotify.client_id and spotify.client_secret must be non-empty single tokens")
+    return cid, sec
+
+
 def load_spots(path: Path | None) -> list[Spot]:
     if path is None or not path.exists():
         return []
@@ -1181,6 +1210,10 @@ class LiveConfig:
     @property
     def seed_library_path(self) -> Path | None:
         return (self.data_dir / "library.json") if self.data_dir else None
+
+    @property
+    def spotify_path(self) -> Path | None:
+        return (self.data_dir / "spotify.toml") if self.data_dir else None
 
     @staticmethod
     def _stamp(path: Path | None) -> tuple[int, int] | None:

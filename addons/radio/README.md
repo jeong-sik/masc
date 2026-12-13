@@ -29,7 +29,7 @@ participating Keepers through Patchbay cables.
   pre-scripted segments, and live `interrupt=true` ad-lib breaks.
 - **Dynamic multi-source track search & playout (`radio_search`, `radio_play`, `radio_speak`)**:
   Hosts discover, verify, and seamlessly mix tracks across **6 playable sources**:
-  - **Spotify**: Zero-auth live URL/URI verification via Spotify oEmbed, live keyword search via Spotify Web API (`--spotify-credentials-file` or `SPOTIFY_CLIENT_ID`/`SPOTIFY_CLIENT_SECRET`), browser playback via official Spotify Embed / IFrame API, and automatic host-side loopback sync when `--spotify-soloist` is enabled.
+  - **Spotify**: Zero-auth live URL/URI verification via Spotify oEmbed, live keyword search via Spotify Web API (`<data-dir>/spotify.toml` or `--spotify-toml`), browser playback via official Spotify Embed / IFrame API, and automatic host-side loopback sync when `--spotify-soloist` is enabled.
   - **Apple Music**: Zero-auth live URL verification and keyword search via iTunes Lookup/Search API, full synced MusicKit JS v3 playback when `--apple-music-token-file` is configured (`Connect Apple Music`), and zero-auth official Apple Music Embed fallback.
   - **YouTube**: Live official-channel search via `yt-dlp` and oEmbed with synchronized YouTube IFrame playback.
   - **SoundCloud**: Zero-auth live URL verification via SoundCloud oEmbed and official SoundCloud Widget playback.
@@ -88,9 +88,10 @@ Create an owner-only directory (`chmod 700 /path/to/radio-data`) containing:
 - `agent-clients.json` (`chmod 600`, optional): HMAC-SHA256 credentials for
   external Agent clients (`{"agent-id": {"name": "...", "secret": "<64-hex>", "scopes": [...], "rpm": 12}}`).
 - `apple-music.jwt` (`chmod 600`, optional): Apple MusicKit developer JWT.
-- `spotify-creds.json` (`chmod 600`, optional): Spotify Web API Client Credentials
-  JSON (`{"client_id": "...", "client_secret": "..."}`) for live Spotify keyword search
-  (direct Spotify URLs also work zero-auth via Spotify oEmbed).
+- `spotify.toml` (`chmod 600`, optional): Spotify Web API Client Credentials
+  TOML (`[spotify]` with `client_id` and `client_secret`) auto-discovered from
+  `--data-dir` (or overridden via `--spotify-toml`) for live Spotify keyword
+  search (direct Spotify URLs also work zero-auth via Spotify oEmbed).
 
 ### External Agent HTTP Signature Protocol
 

@@ -29,7 +29,7 @@ for p in (str(RADIO_PKG_DIR), str(ADDONS_DIR)):
     if p not in sys.path:
         sys.path.insert(0, p)
 
-from models import StationConfig, binding_id, directory, read_private_file, slug, workspace_root
+from models import StationConfig, binding_id, directory, load_spotify_toml, read_private_file, slug, workspace_root
 from patchbay_signal import signing_key
 
 PACKAGE_FILES = (
@@ -330,7 +330,7 @@ def _render_manifest(
     voice_python: str | None,
     voice_model_dir: Path | None,
     apple_music_token_file: Path | None,
-    spotify_credentials_file: Path | None,
+    spotify_toml: Path | None,
     spotify_soloist: Path | None,
     image_gen: Path | None,
     video_gen: Path | None,
@@ -370,8 +370,8 @@ def _render_manifest(
         cmd.extend(["--voice-model-dir", str(voice_model_dir)])
     if apple_music_token_file is not None:
         cmd.extend(["--apple-music-token-file", str(apple_music_token_file)])
-    if spotify_credentials_file is not None:
-        cmd.extend(["--spotify-credentials-file", str(spotify_credentials_file)])
+    if spotify_toml is not None:
+        cmd.extend(["--spotify-toml", str(spotify_toml)])
     if spotify_soloist is not None:
         cmd.extend(["--spotify-soloist", str(spotify_soloist)])
     if image_gen is not None:
@@ -458,20 +458,18 @@ def install_radio(args) -> dict:
     media_dir = _validate_data_dir(media_dir_raw) if media_dir_raw else None
     apple_raw = getattr(args, "apple_music_token_file", None)
     apple_token_file = _validate_regular_no_symlink(apple_raw, "apple-music-token-file", secret=True, max_bytes=8192) if apple_raw else None
-    sp_creds_raw = getattr(args, "spotify_credentials_file", None)
-    spotify_credentials_file = None
-    if sp_creds_raw:
-        spotify_credentials_file = _validate_regular_no_symlink(
-            sp_creds_raw, "spotify-credentials-file", secret=True, max_bytes=8192
+    sp_toml_raw = getattr(args, "spotify_toml", None)
+    spotify_toml = None
+    if sp_toml_raw:
+        spotify_toml = _validate_regular_no_symlink(
+            sp_toml_raw, "spotify-toml", secret=True, max_bytes=8192
         )
-        try:
-            sp_doc = json.loads(read_private_file(Path(spotify_credentials_file), max_bytes=8192, secret=True).decode("utf-8"))
-        except (OSError, UnicodeDecodeError, ValueError, json.JSONDecodeError) as exc:
-            raise ValueError(f"spotify-credentials-file must contain valid JSON: {exc}") from exc
-        if (not isinstance(sp_doc, dict)
-                or not isinstance(sp_doc.get("client_id"), str) or not sp_doc["client_id"].strip()
-                or not isinstance(sp_doc.get("client_secret"), str) or not sp_doc["client_secret"].strip()):
-            raise ValueError("spotify-credentials-file JSON must include non-empty string 'client_id' and 'client_secret'")
+        load_spotify_toml(Path(spotify_toml))
+    elif data_dir is not None:
+        auto_sp = data_dir / "spotify.toml"
+        if auto_sp.exists() or auto_sp.is_symlink():
+            _validate_regular_no_symlink(auto_sp, "spotify.toml", secret=True, max_bytes=8192)
+            load_spotify_toml(auto_sp)
     soloist_raw = getattr(args, "spotify_soloist", None)
     spotify_soloist = _validate_soloist_dir(soloist_raw) if soloist_raw else None
     image_gen_raw = getattr(args, "image_gen", None)
@@ -510,7 +508,7 @@ def install_radio(args) -> dict:
         voice_python=voice_python,
         voice_model_dir=voice_model_dir,
         apple_music_token_file=apple_token_file,
-        spotify_credentials_file=spotify_credentials_file,
+        spotify_toml=spotify_toml,
         spotify_soloist=spotify_soloist,
         image_gen=image_gen,
         video_gen=video_gen,
@@ -611,7 +609,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--voice-python", type=str, help="Optional Python binary with local Supertonic TTS")
     parser.add_argument("--voice-model-dir", type=Path, help="Optional local Supertonic model directory")
     parser.add_argument("--apple-music-token-file", type=Path, help="Optional chmod 600 Apple MusicKit developer JWT file")
-    parser.add_argument("--spotify-credentials-file", type=Path, help="Optional chmod 600 JSON file with Spotify client_id/client_secret for live Spotify search")
+    parser.add_argument("--spotify-toml", type=Path, help="Optional chmod 600 TOML file with [spotify] client_id/client_secret (defaults to <data-dir>/spotify.toml)")
     parser.add_argument("--spotify-soloist", type=Path, help="Optional chmod 700 Spotify Soloist pairing dir (loopback only)")
     parser.add_argument("--image-gen", type=Path, help="Optional executable image generator hook")
     parser.add_argument("--video-gen", type=Path, help="Optional executable video generator hook")

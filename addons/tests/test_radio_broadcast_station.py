@@ -54,6 +54,7 @@ from models import (
     Spot,
     TrackSource,
     apple_song_id,
+    load_spotify_toml,
     soundcloud_track_url,
 )
 from search import TrackSearcher
@@ -723,14 +724,14 @@ class BroadcastStationCoreTests(unittest.IsolatedAsyncioTestCase):
 
         # 2. Online TrackSearcher verifies direct Spotify / Apple / SoundCloud URLs via zero-auth oEmbed/Lookup
         #    and interleaves Spotify + Apple Music + YouTube on source="all"!
-        sp_creds = self.data_dir / "spotify-creds.json"
-        sp_creds.write_text(json.dumps({"client_id": "cid", "client_secret": "csec"}), encoding="utf-8")
+        sp_creds = self.data_dir / "spotify.toml"
+        sp_creds.write_text('[spotify]\nclient_id = "cid"\nclient_secret = "csec"\n', encoding="utf-8")
         os.chmod(sp_creds, 0o600)
         online_search = TrackSearcher(
             self.store,
             allow_youtube=True,
             allow_live_network=True,
-            spotify_credentials_file=sp_creds,
+            spotify_toml=sp_creds,
         )
         online_search.yt_dlp = "/usr/bin/true"  # stubbed below
 
@@ -924,10 +925,10 @@ class BroadcastStationCoreTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn(TrackSource.YOUTUBE, srcs)
 
         # P2-3: Spotify token handles expires_in=None without crashing AND invalidates cached token on HTTP 401
-        creds_path = self.data_dir / "spotify-creds.json"
-        creds_path.write_text(json.dumps({"client_id": "cid", "client_secret": "csec"}), encoding="utf-8")
+        creds_path = self.data_dir / "spotify.toml"
+        creds_path.write_text('[spotify]\nclient_id = "cid"\nclient_secret = "csec"\n', encoding="utf-8")
         os.chmod(creds_path, 0o600)
-        sp_search = TrackSearcher(self.store, allow_youtube=False, allow_live_network=True, spotify_credentials_file=creds_path)
+        sp_search = TrackSearcher(self.store, allow_youtube=False, allow_live_network=True, spotify_toml=creds_path)
 
         class _FakeResp:
             status = 200
@@ -1321,19 +1322,34 @@ vm.runInNewContext(APP_JS, sandbox);
         solo_cli.write_text("#!/usr/bin/env python3\n", encoding="utf-8")
         os.chmod(solo_cli, 0o700)
 
-        sp_creds = self.data_dir / "spotify-creds.json"
-        sp_creds.write_text(json.dumps({"client_id": "cid", "client_secret": "csec"}), encoding="utf-8")
+        sp_creds = self.data_dir / "spotify.toml"
+        sp_creds.write_text('[spotify]\nclient_id = "cid"\nclient_secret = "csec"\n', encoding="utf-8")
         os.chmod(sp_creds, 0o600)
 
-        bad_sp_creds = self.data_dir / "bad-spotify.json"
-        bad_sp_creds.write_text(json.dumps({"client_id": "only-id"}), encoding="utf-8")
+        bad_sp_creds = self.data_dir / "bad-spotify.toml"
+        bad_sp_creds.write_text('[spotify]\nclient_id = "only-id"\n', encoding="utf-8")
         os.chmod(bad_sp_creds, 0o600)
         bad_sp_args = installer.build_parser().parse_args([
             "--base-path", str(ws), "--masc-port", "8935",
-            "--data-dir", str(self.data_dir), "--spotify-credentials-file", str(bad_sp_creds), "--dry-run",
+            "--data-dir", str(self.data_dir), "--spotify-toml", str(bad_sp_creds), "--dry-run",
         ])
         with self.assertRaises(ValueError):
             installer.install_radio(bad_sp_args)
+
+        # Preflight auto-discovered <data-dir>/spotify.toml fails closed on loose permissions
+        os.chmod(sp_creds, 0o644)
+        auto_sp_args = installer.build_parser().parse_args([
+            "--base-path", str(ws), "--masc-port", "8935",
+            "--data-dir", str(self.data_dir), "--dry-run",
+        ])
+        try:
+            with self.assertRaises(ValueError):
+                installer.install_radio(auto_sp_args)
+        finally:
+            os.chmod(sp_creds, 0o600)
+        # Valid auto-discovered <data-dir>/spotify.toml passes dry-run without needing --spotify-toml
+        auto_res = installer.install_radio(auto_sp_args)
+        self.assertEqual(auto_res["installation"], "radio")
 
         args = installer.build_parser().parse_args([
             "--base-path", str(ws),
@@ -1342,7 +1358,7 @@ vm.runInNewContext(APP_JS, sandbox);
             "--media-dir", str(self.media_dir),
             "--runtime-tts",
             "--apple-music-token-file", str(apple_jwt),
-            "--spotify-credentials-file", str(sp_creds),
+            "--spotify-toml", str(sp_creds),
             "--spotify-soloist", str(soloist_dir),
             "--image-gen", str(gen_hook),
             "--agent-clients", str(clients_file),
@@ -1356,7 +1372,7 @@ vm.runInNewContext(APP_JS, sandbox);
         cmd = manifest["command"]
         for expected in (
             "--media-dir", "--runtime-tts", "--apple-music-token-file",
-            "--spotify-credentials-file", "--spotify-soloist", "--image-gen", "--agent-clients",
+            "--spotify-toml", "--spotify-soloist", "--image-gen", "--agent-clients",
         ):
             self.assertIn(expected, cmd)
         patch_doc = tomllib.loads(Path(res["patch_path"]).read_text(encoding="utf-8"))
@@ -1389,6 +1405,94 @@ vm.runInNewContext(APP_JS, sandbox);
                                        "--channel", "main", "--mode", "ad_lib", "--title", "Break"])
         self.assertIsNone(ns_cue_default.show_video)
         self.assertIsNone(ns_cue_default.interrupt)
+
+    async def test_spotify_toml_auto_discovery_strictness_hot_reload_and_no_env_fallback(self):
+        import search as search_mod
+
+        # 1. LiveConfig auto-discovers <data-dir>/spotify.toml; env vars are never read
+        self.assertEqual(self.config.spotify_path, self.data_dir / "spotify.toml")
+        sp_search = TrackSearcher(
+            self.store,
+            allow_youtube=False,
+            allow_live_network=True,
+            spotify_toml=self.config.spotify_path,
+        )
+        with patch.dict(os.environ, {"SPOTIFY_CLIENT_ID": "env-id", "SPOTIFY_CLIENT_SECRET": "env-sec"}):
+            self.assertIsNone(sp_search._load_spotify_credentials())
+            self.assertFalse(sp_search.has_spotify_credentials())
+            self.assertIsNone(sp_search._spotify_access_token_sync())
+
+        # 2. Strict load_spotify_toml validation: rejects loose perms, unknown keys, whitespace/empty
+        sp_path = self.data_dir / "spotify.toml"
+        sp_path.write_text('[spotify]\nclient_id = "cid1"\nclient_secret = "sec1"\n', encoding="utf-8")
+        os.chmod(sp_path, 0o644)
+        with self.assertRaises(ValueError):
+            load_spotify_toml(sp_path)
+
+        os.chmod(sp_path, 0o600)
+        self.assertEqual(load_spotify_toml(sp_path), ("cid1", "sec1"))
+
+        for bad_toml in (
+            '[spotify]\nclient_id = "cid1"\nclient_secret = "sec1"\nextra = "nope"\n',
+            '[other]\nclient_id = "cid1"\nclient_secret = "sec1"\n',
+            '[spotify]\nclient_id = "cid 1"\nclient_secret = "sec1"\n',
+            '[spotify]\nclient_id = ""\nclient_secret = "sec1"\n',
+        ):
+            sp_path.write_text(bad_toml, encoding="utf-8")
+            os.chmod(sp_path, 0o600)
+            with self.assertRaises(ValueError):
+                load_spotify_toml(sp_path)
+
+        # 3. Hot-reload on mtime/size change invalidates cached token and cooldown automatically
+        sp_path.write_text('[spotify]\nclient_id = "cid-a"\nclient_secret = "sec-a"\n', encoding="utf-8")
+        os.chmod(sp_path, 0o600)
+
+        class _TokResp:
+            status = 200
+            def __init__(self, tok: str):
+                self._payload = json.dumps({"access_token": tok, "expires_in": 3600}).encode("utf-8")
+            def read(self, n=-1):
+                return self._payload[:n] if n > 0 else self._payload
+            def __enter__(self):
+                return self
+            def __exit__(self, *a):
+                return False
+
+        calls = {"n": 0}
+        def _fake_open(_req, timeout=6.0):
+            calls["n"] += 1
+            return _TokResp(f"tok-{calls['n']}")
+
+        with patch.object(search_mod._NO_REDIRECT_OPENER, "open", side_effect=_fake_open):
+            self.assertEqual(sp_search._spotify_access_token_sync(), "tok-1")
+            self.assertEqual(sp_search._spotify_access_token_sync(), "tok-1")
+            self.assertEqual(calls["n"], 1)
+
+            # Simulate cooldown active, then update spotify.toml with new credentials (different size/mtime)
+            sp_search._spotify_cooldown_until = 9e12
+            sp_path.write_text('[spotify]\nclient_id = "cid-rotated"\nclient_secret = "sec-rotated"\n', encoding="utf-8")
+            os.chmod(sp_path, 0o600)
+            self.assertEqual(sp_search._spotify_access_token_sync(), "tok-2")
+            self.assertEqual(calls["n"], 2)
+
+        # 4. Operator radio_configure status/reload exposes spotify_web_api boolean & fails closed on bad spotify.toml
+        w = RadioWorker(self.store, self.config, sp_search, self.air, hub=self.hub)
+        st_res = await w.call("lane_operator", {"tool": "radio_configure", "arguments": {"action": "status"}})
+        self.assertEqual(st_res["structuredContent"]["status"], "confirmed")
+        self.assertTrue(st_res["structuredContent"]["result"]["spotify_web_api"])
+        self.assertNotIn("sec-rotated", json.dumps(st_res))
+
+        rel_ok = await w.call("lane_operator", {"tool": "radio_configure", "arguments": {"action": "reload"}})
+        self.assertEqual(rel_ok["structuredContent"]["status"], "confirmed")
+        self.assertTrue(rel_ok["structuredContent"]["result"]["spotify_web_api"])
+        self.assertIsNone(sp_search._spotify_token)
+
+        os.chmod(sp_path, 0o644)
+        try:
+            rel_bad = await w.call("lane_operator", {"tool": "radio_configure", "arguments": {"action": "reload"}})
+            self.assertEqual(rel_bad["structuredContent"]["status"], "failed_before_effect")
+        finally:
+            os.chmod(sp_path, 0o600)
 
     async def test_panelist_human_reply_with_empty_wired_outputs(self):
         """CR P2: installed/empty wired_outputs must route panelist HUMAN_REPLY to panel-<guest>, not mic-<guest>."""

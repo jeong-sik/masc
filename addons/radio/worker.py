@@ -49,6 +49,7 @@ from models import (
     handle,
     keeper_segment,
     keeper_track,
+    load_spotify_toml,
     plain,
     read_private_file,
     slug,
@@ -1227,20 +1228,35 @@ class RadioWorker:
                 ],
                 "spots": len(self.config.spots),
                 "tracks": self.store.count_tracks(),
+                "spotify_web_api": self.search.has_spotify_credentials(),
             }
         if action == "reload":
-            # Pre-read optional seed library outside event loop before mutating live config
+            # Pre-read optional seed library and validate optional spotify.toml outside event loop before mutating live config
             seed_bytes = None
             if self.config.seed_library_path and self.config.seed_library_path.exists():
                 seed_bytes = await asyncio.to_thread(
                     read_private_file, self.config.seed_library_path, max_bytes=MAX_SEED_BYTES, secret=False
                 )
+            if self.search.spotify_toml is not None:
+                try:
+                    self.search.spotify_toml.lstat()
+                    sp_present = True
+                except FileNotFoundError:
+                    sp_present = False
+                if sp_present:
+                    await asyncio.to_thread(load_spotify_toml, self.search.spotify_toml)
             info = self.config.reload_strict()
             mark_effect()
+            self.search.invalidate_spotify_token()
             seeded = self.store.seed_library_bytes(seed_bytes) if seed_bytes is not None else 0
             local_scanned = await self.search.scan_local_music_async()
             self.air.notify_change(None, "channel_config", category="config")
-            return {**info, "seeded_tracks": seeded, "local_tracks": local_scanned}
+            return {
+                **info,
+                "seeded_tracks": seeded,
+                "local_tracks": local_scanned,
+                "spotify_web_api": self.search.has_spotify_credentials(),
+            }
 
         if action == "open_channel":
             cid = slug(require_str(args.get("channel_id"), "channel_id", max_len=64), "channel_id")
@@ -1853,7 +1869,7 @@ async def serve(args):
             music_dir=args.music_dir,
             allow_youtube=not args.no_youtube,
             allow_live_network=True,
-            spotify_credentials_file=args.spotify_credentials_file,
+            spotify_toml=args.spotify_toml or config.spotify_path,
         )
         if args.music_dir:
             await search.scan_local_music_async()
@@ -1982,7 +1998,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--voice-python", type=str, help="Optional Python binary with local Supertonic TTS installed")
     parser.add_argument("--voice-model-dir", type=Path, help="Optional local Supertonic ONNX model directory")
     parser.add_argument("--apple-music-token-file", type=Path, help="Optional chmod 600 Apple MusicKit developer JWT file")
-    parser.add_argument("--spotify-credentials-file", type=Path, help="Optional chmod 600 JSON file with Spotify client_id/client_secret for live Spotify search")
+    parser.add_argument("--spotify-toml", type=Path, help="Optional chmod 600 TOML file with [spotify] client_id/client_secret (defaults to <data-dir>/spotify.toml)")
     parser.add_argument("--spotify-soloist", type=Path, help="Optional chmod 700 Spotify Soloist pairing dir (loopback only)")
     parser.add_argument("--image-gen", type=Path, help="Optional pluggable image generator executable")
     parser.add_argument("--video-gen", type=Path, help="Optional pluggable video generator executable")

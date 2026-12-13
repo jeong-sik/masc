@@ -56,6 +56,13 @@ let timeline () =
 ;;
 
 let range () =
+  let absolute value expected =
+    check (option (float 0.)) "absolute time" expected (Memory_instant.utc_seconds value)
+  in
+  absolute 0. (Some 0.);
+  absolute (-1.) (Some (-1.));
+  absolute (-0.5) (Some 0.);
+  absolute 1e18 None;
   List.iter (fun t ->
     check (option (float 0.)) "unknown" None (Memory_instant.observed t))
     [Float.infinity; Float.nan; -1.; 0.; 253402300800.; 1e18];
@@ -66,6 +73,25 @@ let range () =
     (Memory_instant.local_date ~tz_offset_sec:3600 end_of_calendar);
   check bool "UTC instant still available" true
     (Memory_instant.local_date ~tz_offset_sec:0 end_of_calendar)
+;;
+
+let removals () =
+  let diff : Wire_knowledge.memory_diff =
+    { scope = Scope_keeper "alpha"; retrieval_heat = None
+    ; range = { window = None; from_rev = Some 1; to_rev = Some 2;
+                from_unix = None; to_unix = None }
+    ; body = Keeper_diff
+        { counts = { total_facts_now = 0; added = 0; updated = 0; retracted = 1
+                   ; invalidated = 1; journal_failures_in_window = 0
+                   ; journal_quarantines_in_window = 0; undecodable_journal_lines = 0
+                   ; history_coverage = Some Complete_history }
+        ; revisions = [{rev = 2; at_unix = 200.; source = "librarian";
+                        added = 0; removed = 2; invalidated = 1}]
+        ; added = []; updated = []; retracted = []; invalidated = []; writer_status = None } }
+  in
+  let input = Knowledge_store.memory_flow_input_of_diff diff
+      (Window_revs { from_rev = 1; to_rev = 2 }) in
+  check int "loss of support counted once" 2 (List.hd input.revisions).removed
 ;;
 
 let coverage () =
@@ -96,5 +122,6 @@ let () =
     ["dates", [test_case "preserve facts and retrievals" `Quick order
              ; test_case "timeline bounds" `Quick timeline
              ; test_case "local and UTC range" `Quick range
+             ; test_case "count support loss once" `Quick removals
              ; test_case "age coverage" `Quick coverage]]
 ;;

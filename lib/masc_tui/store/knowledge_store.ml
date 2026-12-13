@@ -1826,8 +1826,9 @@ let world_change_label ~lang item =
 let reading_sanitize_single_line = Text_util.sanitize_single_line
 
 let memory_date at =
-  if Memory_instant.known at then Wire_common.format_unix_rfc3339 at
-  else Glyph.to_utf8 Glyph.Missing_absent
+  match Memory_instant.utc_seconds at with
+  | Some whole -> Wire_common.format_unix_rfc3339 whole
+  | None -> Glyph.to_utf8 Glyph.Missing_absent
 
 let memory_change_time ~rev ~at =
   match rev, at with
@@ -3206,7 +3207,8 @@ let memory_flow_input_of_diff (diff : Wire_knowledge.memory_diff)
               Masc_tui_ui.Memory_flow.rev = r.rev;
               at_unix = r.at_unix;
               added = r.added;
-              removed = r.removed + r.invalidated;
+              (* The Keeper endpoint counts support loss within removals. *)
+              removed = r.removed;
             })
           revisions
       in

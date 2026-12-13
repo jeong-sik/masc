@@ -127,10 +127,20 @@ let build ~now_unix ~mode (inp : input) =
            let tc = Float.compare a.at_unix b.at_unix in
            if tc <> 0 then tc else Int.compare a.rev b.rev)
   in
+  (* The current total already reflects undated changes. Subtracting
+     only the dated rows would assign that balance to the wrong revision. *)
+  let incomplete = match mode with
+    | Flow_io -> false
+    | Net_total -> List.compare_lengths valid inp.revisions <> 0
+  in
+  let valid = if incomplete then [] else valid in
   let observed_count = List.length valid in
   let window = time_window_of_kind inp.window in
   let subtitle =
     match valid with
+    | [] when incomplete ->
+        Some (Say.make ~ko:"시각을 확인할 수 없는 변경이 있어 총량을 계산할 수 없습니다."
+                ~en:"The total is unavailable because a change has no usable time.")
     | [] ->
         Some
           (Say.make

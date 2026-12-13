@@ -1698,7 +1698,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     expect([...requestedPaths].sort()).toEqual(['/api/v1/memory/diff?scope=world', '/api/v1/memory/world'])
   })
 
-  it('aligns World flow chart brushing by bucket key for Temporal Diff and does NOT show filter banner on the unfiltered World graph', async () => {
+  it.each([null, 3])('aligns World flow chart brushing by bucket key for Temporal Diff with end count %s', async endTotal => {
     stubWorldFlowCanvas()
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = typeof input === 'string' ? input : input.toString()
@@ -1730,7 +1730,11 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
           generated_at_unix: 1_794_700_000,
           data: {
             scope: { kind: 'world' },
-            range: { window: '24h', from_rev: 1, to_rev: 3, from_unix: null, to_unix: null },
+            source: 'world_memory_db', observed_rev: 4, history: { missing_evidence: 0 },
+            range: {
+              window: '24h', from_rev: null, to_rev: 4, end_total: endTotal,
+              from_unix: Date.UTC(2026, 11, 1) / 1000, to_unix: Date.UTC(2026, 11, 2) / 1000,
+            },
             counts: { total_claims_now: 3, added: 3, updated: 0, retracted: 0, incomplete_batches: 0, aborted_batches: 0 },
             retrieval_heat: {
               status: 'incomplete', inventory_unavailable: false,
@@ -1760,6 +1764,11 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     await vi.waitFor(() => expect(container.querySelector('[data-testid="world-mg-shell"]')).not.toBeNull())
     container.querySelector<HTMLButtonElement>('[data-testid="mg-tab-categories"]')!.click()
     await vi.waitFor(() => expect(container.querySelector('.u-over')).not.toBeNull())
+
+    const chart = container.querySelector('.uplot-host')!
+    expect(chart.querySelector('.uplot-title')?.textContent?.includes('Net Total')).toBe(endTotal !== null)
+    expect(chart.querySelector('.u-legend')?.textContent?.includes('Net Total')).toBe(endTotal !== null)
+    expect(chart.textContent?.includes('증감만 표시합니다')).toBe(endTotal === null)
 
     // Open Temporal Diff tab (Added subtab active by default)
     const diffTab = [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')]

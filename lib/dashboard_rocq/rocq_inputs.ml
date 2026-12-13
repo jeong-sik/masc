@@ -25,7 +25,10 @@ let report ~root path =
 
 let relevant proofs name =
   if proofs then String.ends_with ~suffix:".v" name
-  else String.ends_with ~suffix:"_laws.ml" name || String.ends_with ~suffix:"_laws.mli" name
+  else
+    (* Mirror the verifier's *_laws.ml* glob and final extension check. *)
+    (String.ends_with ~suffix:".ml" name || String.ends_with ~suffix:".mli" name)
+    && String_util.contains_substring name "_laws.ml"
 ;;
 
 (* Walk these two trees only. Do not follow symlinks or use registry
@@ -44,7 +47,9 @@ let inventory root =
           let* acc =
             match Unix.lstat (Filename.concat root file) with
             | exception Unix.Unix_error _ -> Error Unreadable
-            | { st_kind = Unix.S_DIR; _ } -> visit proofs (depth + 1) file acc
+            | { st_kind = Unix.S_DIR; _ } ->
+              if relevant proofs name then Error Inventory
+              else visit proofs (depth + 1) file acc
             | { st_kind = S_REG; _ } -> Ok (if relevant proofs name then file :: acc else acc)
             | { st_kind = S_LNK | S_FIFO | S_CHR | S_BLK | S_SOCK; _ } ->
               if relevant proofs name then Error Inventory else Ok acc
@@ -81,8 +86,8 @@ let verify ~root ~registry suites ~digest =
   in
   let* snapshots = collect (32 * 1024 * 1024) [] files in
   let stable (path, before) =
-    match Fs.observe_owned_regular_file ~owner_uid:(Unix.geteuid ()) ~ownership_root:root path with
-    | Ok (Some after) -> Fs.equal_owned_regular_file_snapshot before after
+    match Fs.load_owned_regular_file_range ~ownership_root:root ~offset:0 ~max_bytes:0 path with
+    | Ok (Some after) -> Fs.equal_owned_regular_file_snapshot before after.snapshot
     | Ok None | Error _ -> false
   in
   if not (String.equal (hash (Buffer.contents manifest)) digest) then Error Changed

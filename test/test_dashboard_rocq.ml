@@ -52,6 +52,11 @@ let available () =
    | R.Stale (_, code) | Unavailable code -> fail ("missing artifacts: " ^ R.problem_code code)
    | _ -> fail "missing artifacts directory");
   publish receipt;
+  let cwd = Sys.getcwd () in
+  Fun.protect ~finally:(fun () -> Sys.chdir cwd) (fun () ->
+    Sys.chdir root;
+    match R.read ~root:"." ~report:"report.json" ~now:101. with
+    | R.Verified _ -> () | _ -> fail "relative paths from the launch directory");
   (match R.read ~root ~report:(file "report.json") ~now:101. with
    | R.Verified _ -> () | _ -> fail "trailing slash on the source root");
   match read () with
@@ -114,7 +119,18 @@ let changed () =
   List.iter (fun name ->
     Fs_compat.save_file (file name) "new";
     require_problem "inventory_changed" (read ());
-    Unix.unlink (file name)) ["proofs/demo/Extra.v"; "lib/demo/extra_laws.ml"];
+    Unix.unlink (file name))
+    [ "proofs/demo/Extra.v"; "lib/demo/extra_laws.ml"; "lib/demo/extra_laws.ml.bak.ml"
+    ; "lib/demo/other_laws.mli.old.mli" ];
+  List.iter (fun name ->
+    Unix.mkdir (file name) 0o700;
+    require_problem "inventory_changed" (read ());
+    Unix.rmdir (file name)) ["proofs/demo/Extra.v"; "lib/demo/extra_laws.ml"];
+  Unix.chmod (file "proofs/demo") 0o775;
+  Fs_compat.save_file (file "lib/demo/demo_laws.ml.bak") "ignored";
+  Fs_compat.save_file (file "lib/demo/demo_laws.txt.ml") "ignored";
+  (match read () with
+   | R.Verified _ -> () | _ -> fail "same visibility for initial and final reads");
   Unix.unlink (file "lib/demo/demo_laws.mli");
   require_problem "inventory_changed" (read ())
 ;;

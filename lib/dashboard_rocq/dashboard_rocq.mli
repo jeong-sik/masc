@@ -31,7 +31,8 @@ val read : root:string -> report:string -> now:float -> t
 (** A missing report exposes only the registered suites. Only a
     structurally complete report matching the current manifest can
     return counts of closed proofs. The operator controls both inputs.
-    This comparison does not attest to the installed executable. *)
+    Relative paths resolve from the process working directory. This
+    comparison does not attest to the installed executable. *)
 
 val source_root : unit -> string
 val report_path : root:string -> string

@@ -7,7 +7,13 @@ let utc seconds =
   else None
 ;;
 
-let valid seconds = seconds >= 0. && Option.is_some (utc seconds)
+(* History scans need the same date range without allocating a UTC string
+   for every row. Time_codec's checked formatter uses Ptime.of_float_s. *)
+let displayable seconds =
+  Float.is_finite seconds && Option.is_some (Ptime.of_float_s (Float.trunc seconds))
+;;
+
+let valid seconds = seconds >= 0. && displayable seconds
 
 let json seconds : Yojson.Safe.t =
   match utc seconds with

@@ -110,10 +110,12 @@ let read ~keepers_dir ~keeper_id =
                  List.length effects.added - List.length effects.removed
                in
                let last_success_at =
-                 if is_librarian_cause commit.cause && Float.is_finite commit.at
+                 if is_librarian_cause commit.cause && Keeper_memory_time.displayable commit.at
                  then Some commit.at
                  else last_success_at
                in
+               (* The delta still belongs in both count reconstructions,
+                  even if this row cannot anchor the hourly window. *)
                (commit.at, delta) :: commits_rev, last_success_at, skipped
              | Ok (Librarian_log.Started _) -> commits_rev, last_success_at, skipped
              | Error reason -> commits_rev, last_success_at, note_skipped_row skipped ~at ~reason)
@@ -151,7 +153,7 @@ let read ~keepers_dir ~keeper_id =
          let facts_by_hour =
            List.fold_left
              (fun points (recorded_at, facts) ->
-                if Float.is_finite recorded_at
+                if Keeper_memory_time.displayable recorded_at
                 then keep_newest_hours (place { recorded_at; facts } points)
                 else points)
              []
@@ -163,13 +165,16 @@ let read ~keepers_dir ~keeper_id =
 ;;
 
 let within ~now points =
-  let last = hour now in
-  let first = last - trend_hours + 1 in
-  List.filter
-    (fun point ->
-       let at = hour point.recorded_at in
-       at >= first && at <= last)
-    points
+  if not (Keeper_memory_time.valid now) then []
+  else
+    let last = hour now in
+    let first = last - trend_hours + 1 in
+    List.filter
+      (fun point ->
+         Keeper_memory_time.displayable point.recorded_at &&
+         let at = hour point.recorded_at in
+         at >= first && at <= last)
+      points
 ;;
 
 let facts_by_hour_to_json points =

@@ -504,6 +504,60 @@ let test_journal_failure_keeps_evidence_and_recovers_without_another_commit () =
     (latest_facts recovered)
 ;;
 
+let test_legacy_times_preserve_the_trend () =
+  let module Outcome = Masc.Keeper_memory_journal_outcome in
+  let base = fresh_dir "masc-memory-health-historical-times" in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) @@ fun () ->
+  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path:base in
+  let keeper_id = "old-clock" in
+  let now = Unix.gettimeofday () in
+  let one = fact "one" and two = fact "two" and three = fact "three" in
+  let first = now -. 7200. in
+  ignore (write_snapshot ~now:first ~keepers_dir ~keeper_id [ one ]);
+  ignore (write_snapshot ~now:(now -. 3600.) ~keepers_dir ~keeper_id [ one; two ]);
+  let path = Masc.Librarian_log_store.path_for_keepers_dir ~keepers_dir ~keeper_id in
+  let replace_at revision at =
+    let rows = String.split_on_char '\n' (Fs_compat.load_file path) in
+    let change i row =
+      if i <> revision - 1 then row
+      else
+        let fields = Yojson.Safe.from_string row |> Yojson.Safe.Util.to_assoc in
+        Yojson.Safe.to_string (`Assoc (("at", `Float at) :: List.remove_assoc "at" fields))
+    in
+    Fs_compat.save_file path (String.concat "\n" (List.mapi change rows))
+  in
+  replace_at 2 1e18;
+  let before = Outcome.read ~keepers_dir ~keeper_id in
+  Alcotest.(check (option (float 0.))) "last usable success survives" (Some first)
+    before.last_success_at;
+  ignore (write_snapshot ~now ~keepers_dir ~keeper_id [ one; two; three ]);
+  let check_points () =
+    let observed = Outcome.read ~keepers_dir ~keeper_id in
+    Alcotest.(check bool) "readable historical deltas are not skipped" true
+      (Option.is_none observed.skipped_rows && Option.is_none observed.read_error);
+    let points = Outcome.within ~now observed.facts_by_hour in
+    Alcotest.(check (list int)) "the undated change contributes to the next count" [ 1; 3 ]
+      (List.map (fun (point : Outcome.facts_at_hour) -> point.facts) points);
+    Alcotest.(check bool) "no period with an unusable current time" true
+      (List.is_empty (Outcome.within ~now:1e18 points))
+  in
+  check_points ();
+  let snapshot = Current.path_for_keepers_dir ~keepers_dir ~keeper_id in
+  let old = { one with first_seen = 1e18 } in
+  let current = Option.get (require_ok (Current.read_for_keepers_dir ~keepers_dir ~keeper_id)) in
+  Fs_compat.save_file snapshot
+    (Yojson.Safe.to_string (Current.to_json { current with facts = [ old; two; three ] }));
+  let row = Health.keeper_memory_health_row_http_json ~base_path:base ~keeper:keeper_id
+            |> member "keeper" in
+  Alcotest.(check int) "no missing claims" 3 (int_field "facts" row);
+  Alcotest.(check bool) "no complete age histogram can be claimed" true
+    (is_null (member "age_bins" row));
+  Alcotest.(check (list int)) "valid hours remain visible" [1;3]
+    (List.map (int_field "facts") (list_field "facts_by_hour" row));
+  Unix.unlink snapshot;
+  check_points ()
+;;
+
 let test_journal_skips_reported_rows_and_keeps_valid_commits () =
   let base = fresh_dir "masc-memory-health-journal-skips" in
   let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path:base in
@@ -1111,6 +1165,8 @@ let () =
             test_journal_outcome_distinguishes_unreadable_from_empty
         ; Alcotest.test_case "journal failure retains evidence and recovers" `Quick
             test_journal_failure_keeps_evidence_and_recovers_without_another_commit
+        ; Alcotest.test_case "historical times preserve trend deltas" `Quick
+            test_legacy_times_preserve_the_trend
         ; Alcotest.test_case "journal reports skipped rows and retains valid commits" `Quick
             test_journal_skips_reported_rows_and_keeps_valid_commits
         ; Alcotest.test_case "corrupt snapshot visible" `Quick

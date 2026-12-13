@@ -1,8 +1,34 @@
 (* The opaque cell is identity only, never written. Unlike an immutable box,
    each call has a generative identity even for equal constant instance ids. *)
-type owner = { owner_instance_id : string; generation : unit ref }
-let create_owner ~instance_id = { owner_instance_id = instance_id; generation = ref () }
+type installation = {
+  installation_id : string;
+  run_id : string;
+  source_path : string;
+  package_id : string;
+  hooks : Lane_addon_types.tool_hook list;
+  binding : Yojson.Safe.t;
+  check : Lane_addon_types.replacement_check;
+}
+type owner = { owner_instance_id : string; generation : unit ref; installation : installation option }
+let create_owner ~instance_id = { owner_instance_id = instance_id; generation = ref (); installation = None }
 let equal_owner left right = left.generation == right.generation
+let configured_owner ~owner ~observation_effect ~installation_id ~run_id ~source_path
+      ~(package : Lane_addon_types.package) ~binding =
+  let installation = Option.bind package.replacement_check (fun check ->
+    match observation_effect check.read_tool with
+    | Lane_addon_call_context.May_change -> None
+    | Reads_only ->
+        Some { installation_id; run_id; source_path; package_id=package.id; hooks=package.tool_hooks;
+               binding=Yojson.Safe.sort binding; check }) in
+  {owner with installation}
+let replacement_check owner = Option.map (fun i -> i.check) owner.installation
+let same_installation left right =
+  match left.installation, right.installation with
+  | Some a, Some b ->
+      a.installation_id = b.installation_id && a.run_id = b.run_id
+      && a.source_path = b.source_path && a.package_id = b.package_id
+      && a.hooks = b.hooks && Yojson.Safe.equal a.binding b.binding && a.check = b.check
+  | None, _ | Some _, None -> false
 
 type t = { owner : owner; instance_id : string; tool : Mcp_protocol.Mcp_types.tool }
 

@@ -11,6 +11,7 @@ mode = "persistent"
 
 [world.tools]
 invocation = "host_context"
+replacement_check = { read = "radio_status", scope = "channel", revision = "queue_revision", tools = ["radio_search", "radio_speak", "radio_play"] }
 export = [
   "radio_status",
   "radio_search",

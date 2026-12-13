@@ -119,14 +119,15 @@ let success_observer = Atomic.make (fun ~config:_ ~keeper_name:_ ~tool_name:_ _ 
 
 let install_success_observer observe = Atomic.set success_observer observe
 
-let call ~config ~keeper_name ~(export : Lane_addon_tool_export.t) ~arguments =
-  let start_time = Tool_timing.start () in
-  let tool_name = export.tool.name in
+let invoke ~config ~keeper_name ~export ~arguments =
+  Machine_addon_host.call ~principal:(Lane_addon_call_context.Keeper keeper_name) ~config
+    ~access:(Lane_addon_sources.Keeper keeper_name)
+    ~reserved:(Unified_tool_registry.reserved_tool_names ()) ~export ~arguments
+
+let complete ~config ~keeper_name ~tool_name ~start_time
+    (result:(Mcp_protocol.Mcp_types.tool_result,Lane_addon_runtime.tool_call_error) result) =
   let finish result = Keeper_tool_execution.of_tool_result result in
-  match Machine_addon_host.call ~principal:(Lane_addon_call_context.Keeper keeper_name) ~config
-      ~access:(Lane_addon_sources.Keeper keeper_name)
-      ~reserved:(Unified_tool_registry.reserved_tool_names ())
-      ~export ~arguments with
+  match result with
     | Error (Lane_addon_runtime.Host_refusal refusal) ->
         let class_, message = match refusal with
           | Lane_addon_call_context.Rejected message | Activity_disabled message -> Tool_result.Workflow_rejection, message
@@ -163,3 +164,52 @@ let call ~config ~keeper_name ~(export : Lane_addon_tool_export.t) ~arguments =
             Tool_result.make_ok ~tool_name ~start_time ~data
               ?metadata:result._meta ~content_blocks:(List.map content_block result.content) ()
             |> Keeper_tool_execution.of_tool_result ?already_observed_by
+
+let call ~config ~keeper_name ~(export:Lane_addon_tool_export.t) ~arguments =
+  let start_time = Tool_timing.start () in
+  invoke ~config ~keeper_name ~export ~arguments
+  |> complete ~config ~keeper_name ~tool_name:export.tool.name ~start_time
+
+let call_admitted ~config ~keeper_name ~surface ~(export:Lane_addon_tool_export.t) ~arguments =
+  let start_time = Tool_timing.start () in
+  let finish = complete ~config ~keeper_name ~tool_name:export.tool.name ~start_time in
+  let send = invoke ~config ~keeper_name in
+  let admitted name =
+    Option.bind (Keeper_capability_surface.find_descriptor_by_name surface name)
+      (fun d -> Keeper_tool_descriptor.lane_addon_export d.runtime_handler) in
+  if not (Option.exists (fun held -> held == export) (admitted export.tool.name)) then
+    Keeper_tool_execution.failure ~class_:Tool_result.Policy_rejection
+      ~effect_disposition:Tool_result.Proven_pre_effect
+      "Lane Add-on export is outside the frozen capability surface"
+  else
+  match send ~export ~arguments with
+  | Error (Lane_addon_runtime.Unavailable _) as refused
+    when Option.is_some (Lane_addon_tool_export.replacement_check export.owner) ->
+      let live = (snapshot ~config ~keeper_name).exports in
+      (match Keeper_addon_replacement.plan ~original:export ~arguments ~admitted ~live with
+       | None -> finish refused
+       | Some (Read reader) -> finish (send ~export:reader ~arguments)
+       | Some (Check {reader;scope;candidate;revision_field}) ->
+           (* A second replacement between the check and dispatch is refused
+              by the runtime's owner comparison. Never recurse on that result. *)
+           (match send ~export:reader ~arguments:scope with
+            | Ok {is_error=(None | Some false);structured_content=Some status;_} ->
+                if Keeper_addon_replacement.confirms ~revision_field ~arguments ~status
+                then finish (send ~export:candidate ~arguments)
+                else
+                  let message = Printf.sprintf
+                    "The Add-on worker changed. %s was not sent. Review %s for this scope and include its current %s in a new call only if still needed."
+                    export.tool.name reader.tool.name revision_field in
+                  Keeper_tool_execution.failure_data ~class_:Tool_result.Workflow_rejection
+                    ~effect_disposition:Tool_result.Proven_pre_effect ~message
+                    (`Assoc ["code",`String "replacement_review_required";
+                             "read_tool",`String reader.tool.name; "status",status])
+            | (Error _ | Ok {is_error=Some true;_}) as failed ->
+                complete ~config ~keeper_name ~tool_name:reader.tool.name ~start_time failed
+            | Ok {is_error=(None | Some false);structured_content=None;_} ->
+                Keeper_tool_execution.failure ~class_:Tool_result.Workflow_rejection
+                  ~effect_disposition:Tool_result.Proven_pre_effect
+                  (Printf.sprintf "The Add-on worker changed. %s was not sent. Read %s again before deciding."
+                     export.tool.name reader.tool.name)))
+  | (Ok _ | Error (Lane_addon_runtime.Unavailable _ | Host_refusal _ | Outcome_unknown _)) as result ->
+      finish result

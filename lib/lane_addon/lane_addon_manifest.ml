@@ -3,6 +3,29 @@ open Result.Syntax
 type error = Invalid_manifest of string | Io_failure of string
 type execution_kind = Container_runtime of runtime | Host_runtime
 let error_to_string = function Invalid_manifest detail | Io_failure detail -> detail
+
+let replacement_check ~tool_invocation ~worker_service ~state_storage ~exported_tools fields =
+  let invalid = Error "world.tools.replacement_check needs an exported read, scope and revision fields, and distinct exported tools on a persistent host_context worker" in
+  match List.assoc_opt "replacement_check" fields with
+  | None -> Ok None
+  | Some value ->
+      try
+        let check = Otoml.get_table value in
+        if tool_invocation <> Host_context || worker_service <> Mcp_tools || state_storage <> Persistent
+           || List.sort String.compare (List.map fst check) <> ["read";"revision";"scope";"tools"]
+        then invalid
+        else
+          let field key = Otoml.get_string (List.assoc key check) in
+          let read_tool = field "read" and scope_field = field "scope" and revision_field = field "revision" in
+          let tools = Otoml.get_array Otoml.get_string (List.assoc "tools" check) in
+          let* checked_tools = validate_exported_tools ~action_tool:None tools in
+          if tools = [] || List.mem read_tool tools || scope_field = revision_field
+             || not (List.for_all (fun s -> s <> "" && String.trim s = s) [scope_field;revision_field])
+             || not (List.for_all (fun name -> List.mem name exported_tools) (read_tool :: checked_tools))
+          then invalid
+          else Ok (Some {read_tool;scope_field;revision_field;checked_tools})
+      with Otoml.Type_error _ -> invalid
+
 let output_ports world =
   let parse_port (id, value) =
     let* () = if String.trim id = "" then Error "world.outputs has a blank port name" else Ok () in
@@ -199,13 +222,13 @@ let load ~path =
     let* tool_fields = match List.assoc_opt "tools" world with
       | None -> Ok []
       | Some (Otoml.TomlTable fields | Otoml.TomlInlineTable fields)
-        when List.for_all (fun (key,_) -> List.mem key ["export";"invocation";"hooks"]) fields
+        when List.for_all (fun (key,_) -> List.mem key ["export";"invocation";"hooks";"replacement_check"]) fields
           && List.length fields = List.length (List.sort_uniq String.compare (List.map fst fields)) -> Ok fields
       | Some ( Otoml.TomlString _ | Otoml.TomlInteger _ | Otoml.TomlFloat _
              | Otoml.TomlBoolean _ | Otoml.TomlOffsetDateTime _
              | Otoml.TomlLocalDateTime _ | Otoml.TomlLocalDate _ | Otoml.TomlLocalTime _
              | Otoml.TomlArray _ | Otoml.TomlTable _ | Otoml.TomlInlineTable _
-             | Otoml.TomlTableArray _ ) -> Error "world.tools accepts export, invocation and hooks only" in
+             | Otoml.TomlTableArray _ ) -> Error "world.tools accepts export, invocation, hooks and replacement_check only" in
     let* tool_hooks = match List.assoc_opt "hooks" tool_fields with
       | None -> Ok []
       | Some (Otoml.TomlArray values) ->
@@ -260,6 +283,7 @@ let load ~path =
       | Some (Otoml.TomlLocalDateTime _) | Some (Otoml.TomlLocalDate _)
       | Some (Otoml.TomlLocalTime _) | Some (Otoml.TomlArray _) | Some (Otoml.TomlTable _)
       | Some (Otoml.TomlInlineTable _) | Some (Otoml.TomlTableArray _) -> Error "world.state requires only mode = persistent or ephemeral" in
+    let* replacement_check = replacement_check ~tool_invocation ~worker_service ~state_storage ~exported_tools tool_fields in
     let* outputs = output_ports world in
     let* exact_outputs = exact_outputs ~directory:(Filename.dirname path) world in
     (* RFC server-carries-its-exact-worker-packages 3.4: a package that
@@ -454,7 +478,7 @@ let load ~path =
     else
       let package = { id; revision; title; ui_category; contributions = List.rev contributions; execution; worker_service; command;
         directory = Filename.dirname path; skills_directory; action_tool; state_storage;
-        tool_invocation; exported_tools; tool_hooks; outputs; refresh_policy; model_access;
+        tool_invocation; replacement_check; exported_tools; tool_hooks; outputs; refresh_policy; model_access;
         binding_schema; presentation; exact_outputs; operator_asks; web_search; shared_storage; host_request_listing } in
       match host_request_listing with
       | Pages when not (uses_host_requests package) ->

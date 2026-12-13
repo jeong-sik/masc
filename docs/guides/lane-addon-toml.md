@@ -387,6 +387,33 @@ Claude Code에는 기본 도구 검색 정책을 사용한다. 호스트가 클�
 로딩된 도구도 원래 설치와 export 세대에 묶인다. 끄거나 교체한 설치를 이름만으로
 다시 찾아 실행하지 않으며, 새 턴의 도구 검색은 현재 장착된 설치를 반영한다.
 
+### 같은 턴에서 교체된 작업자의 상태 확인
+
+운영자가 선언한 공유 설치는 다음처럼 패키지의 상태 조회와 재확인할 도구를 지정할 수 있다.
+이 설정을 읽는 서버를 먼저 설치한다. 양쪽 패키지가 모두 같은 규약을 선언한 뒤부터 적용된다.
+
+```toml
+[world.state]
+mode = "persistent"
+[world.tools]
+invocation = "host_context"
+export = ["radio_status", "radio_search", "radio_speak", "radio_play"]
+replacement_check = { read = "radio_status", scope = "channel", revision = "queue_revision", tools = ["radio_search", "radio_speak", "radio_play"] }
+```
+
+Keeper가 이전 연결로 보낸 요청이 실행 전에 거절되면 현재 도구 목록을 다시 읽는다.
+설치 ID, 실행 ID, 선언 경로, 패키지 ID, 바인딩, 도구 Hook과 재확인 규약이 일치해야 한다.
+해당 턴에서 허용한 도구 두 개와 현재 도구의 정의가 각각 같아야 하며, 상태 조회에는
+`readOnlyHint = true`와 두 연결의 비공개 `lane_tool_effects` 응답에서 확인한
+`reads_only` 선언이 모두 필요하다. 설치가 사라졌거나 이름이 충돌하면 호출을 넘기지 않는다.
+
+조회는 새 작업자가 응답한다. 다른 도구는 먼저 `scope`에 지정한 필드만으로 조회한다.
+새 작업자의 `structuredContent` 최상위에 있는 리비전과 요청의 리비전이 다르거나 누락되면
+원래 동작을 실행하지 않고 조회 내용을 돌려준다. Keeper는 대기열을 확인하고 필요할 때만
+현재 리비전을 담아 새로 요청한다. 작업자는 리비전을 실행 세대와 호출자, 대상과 상태에
+묶는다. 라디오는 검색을 시작할 때 검사하고 송출은 비동기 준비 후 대기열 저장 직전에도
+다시 검사한다. 조회를 포함해 전송 결과가 불명인 호출은 자동으로 재시도하지 않는다.
+
 ## 패키지가 선언하는 exact output
 
 패키지는 host 에게 받고 싶은 답의 모양을 이름 붙여 선언할 수 있다. 답의 JSON Schema 는 패키지 안의 파일이다.

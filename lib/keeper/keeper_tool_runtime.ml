@@ -285,7 +285,8 @@ let handle_in_process ctx descriptor args =
     Some
       (if Keeper_capability_surface.admits ctx.capability_surface descriptor
        then
-         Keeper_lane_addon_runtime.call ~config:ctx.config ~keeper_name:ctx.meta.name ~export ~arguments:args
+         Keeper_lane_addon_runtime.call_admitted ~config:ctx.config ~keeper_name:ctx.meta.name
+           ~surface:ctx.capability_surface ~export ~arguments:args
        else
          Keeper_tool_execution.failure ~class_:Tool_result.Policy_rejection
            ~effect_disposition:Tool_result.Proven_pre_effect

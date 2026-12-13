@@ -16,6 +16,13 @@ val call :
   config:Workspace.config -> keeper_name:string ->
   export:Lane_addon_tool_export.t -> arguments:Yojson.Safe.t -> Keeper_tool_execution.t
 
+val call_admitted :
+  config:Workspace.config -> keeper_name:string -> surface:Keeper_capability_surface.t ->
+  export:Lane_addon_tool_export.t -> arguments:Yojson.Safe.t -> Keeper_tool_execution.t
+(** A pre-dispatch refusal may discover a compatible, explicitly enrolled
+    replacement. Both the call and the check must be on the frozen surface.
+    An unconfirmed mutation is never forwarded to the new worker. *)
+
 val install_success_observer :
   (config:Workspace.config -> keeper_name:string -> tool_name:string -> Yojson.Safe.t ->
    Tool_dispatch.observer_id option) ->

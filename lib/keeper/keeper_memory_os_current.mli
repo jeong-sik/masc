@@ -5,7 +5,8 @@
     ({!Librarian_store} / {!Librarian_writer}), which appends to
     [<keeper>.memory-log.jsonl] and rewrites this snapshot atomically.
     Source-bound explicit claims live in {!Keeper_memory_source_current}. A
-    missing file means fresh empty state. *)
+    missing file means fresh empty state. Reads require a regular file at
+    the opened descriptor. A pipe or device is an I/O failure. *)
 
 type source_kind = Keeper_memory_os_current_types.source_kind =
   | Librarian

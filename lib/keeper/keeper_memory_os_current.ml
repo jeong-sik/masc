@@ -37,9 +37,19 @@ let confirm_snapshot_absence path =
   | exception (Unix.Unix_error _ as exn) -> Error (Printexc.to_string exn)
 ;;
 
+(* A post-save budget observation cannot wait for a writer on a pipe.
+   Check the opened descriptor even when stat saw a regular file. *)
+let load_snapshot_bytes path =
+  Fs_compat.load_regular_file_opt path
+  |> Result.map_error (fun failure ->
+       Printf.sprintf "current Memory OS read failed path=%s: %s" path
+         (Fs_compat.regular_file_read_error_to_string failure))
+;;
+
 let read_snapshot_bytes_locked path =
   File_lock_eio.with_lock path (fun () ->
-    match Fs_compat.load_file_opt path with
+    let* bytes = load_snapshot_bytes path in
+    match bytes with
     | Some _ as bytes -> Ok bytes
     | None ->
       let+ () = confirm_snapshot_absence path in
@@ -62,6 +72,15 @@ let stat_identity_result path : (file_stamp, string) result =
     None
   | exception Unix.Unix_error (code, fn, arg) ->
     Error (Printf.sprintf "%s(%s): %s" fn arg (Unix.error_message code))
+;;
+
+let sample_bytes path =
+  let* before = stat_identity_result path in
+  let* bytes = load_snapshot_bytes path in
+  let+ after = stat_identity_result path in
+  if before = after && Option.is_some bytes = Option.is_some after
+  then `Stable bytes
+  else `Changed
 ;;
 
 let yield_for_concurrent_writer () =
@@ -101,16 +120,10 @@ let read_classified_with ~from_content ~keepers_dir ~keeper_id =
     let observed =
       Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
         try
-          match stat_identity_result snapshot_path with
+          match sample_bytes snapshot_path with
           | Error detail -> `Done (Io_unreadable { detail }, None)
-          | Ok snap_before ->
-            let bytes = Fs_compat.load_file_opt snapshot_path in
-            (match stat_identity_result snapshot_path with
-             | Error detail -> `Done (Io_unreadable { detail }, None)
-             | Ok snap_after ->
-               if snap_before = snap_after
-               then `Done (classify_bytes bytes)
-               else `Changed)
+          | Ok (`Stable bytes) -> `Done (classify_bytes bytes)
+          | Ok `Changed -> `Changed
         with
         | Eio.Cancel.Cancelled _ as exn -> raise exn
         | Sys_error message ->
@@ -174,14 +187,12 @@ let read_with_content ~keepers_dir ~keeper_id =
   let rec optimistic attempt =
     let observed =
       Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-        let* snap_before = stat_identity_result snapshot_path in
-        let bytes = Fs_compat.load_file_opt snapshot_path in
-        let* snap_after = stat_identity_result snapshot_path in
-        if snap_before = snap_after
-        then
+        let* sample = sample_bytes snapshot_path in
+        match sample with
+        | `Stable bytes ->
           let+ decoded = decode_bytes bytes in
           `Read decoded
-        else Ok `Changed)
+        | `Changed -> Ok `Changed)
     in
     match observed with
     | Ok (`Read decoded) -> Ok decoded

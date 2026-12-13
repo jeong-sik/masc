@@ -169,7 +169,9 @@ val read_for_keepers_dir :
     outside the lock, to detect a crossing between admission and publication.
     This observation cannot reject an installed snapshot. Delivery runs
     after the lock unwinds, before the attempt observer, even when lock
-    cleanup or the revision callback raises. *)
+    cleanup or the revision callback raises. In a fiber this saved
+    observation and the wake are protected against inherited cancellation.
+    The original notification exception propagates afterwards. *)
 val upsert_file_fact :
   ?clock:float Eio.Time.clock_ty Eio.Resource.t
   -> ?expected_sha256:Keeper_memory_file.digest

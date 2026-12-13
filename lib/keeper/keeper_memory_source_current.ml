@@ -586,7 +586,12 @@ let with_commit_notification ?(on_saved = ignore) ~keepers_dir ~keeper_id write 
         (fun () ->
           Keeper_memory_commit_notifications.notify_committed
             { keepers_dir; keeper_id; store = Source_bound; revision })
-        (fun () -> on_saved outcome)
+        (fun () ->
+          (* A subscriber can cancel this context after publication.
+             Finish the saved observation and wake before propagating it. *)
+          match Fs_compat.execution_context () with
+          | Eio_fiber -> Eio.Cancel.protect (fun () -> on_saved outcome)
+          | Non_eio -> on_saved outcome)
     in
     let attempt () =
       match Atomic.get health_commit_observers with

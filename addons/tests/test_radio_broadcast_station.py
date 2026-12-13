@@ -2754,9 +2754,12 @@ frequency = "FM 98.5"
             track_id="dQw4w9WgXcQ", source=TrackSource.YOUTUBE,
             artist="YT Artist", title="YT Song", seconds=180, added_by="seed",
         )
+        local_song = self.media_dir / "demo.wav"
+        local_song.write_bytes(b"RIFFsample")
+        self.air.local.music_dir = self.media_dir
         self.store.upsert_track(
             track_id=f"local:{'a' * 64}", source=TrackSource.LOCAL,
-            artist="Local Artist", title="Local Song", seconds=180, local_path="demo.wav", added_by="seed",
+            artist="Local Artist", title="Local Song", seconds=180, local_path=str(local_song), added_by="seed",
         )
         self.store.upsert_track(
             track_id="spotify:track:4cOdK2wGLETKBW3PvgPWqT", source=TrackSource.SPOTIFY,
@@ -2781,6 +2784,9 @@ frequency = "FM 98.5"
             self.assertIn("Auto-DJ", cur["speaker_name"])
             seen_sources.append(cur["track"]["source"])
             # Advance past track end to verify next source rotation
+            pending = self.air._standby["main"].track_task
+            if pending:
+                await pending
             self.now += 185.0
             await self.air.tick(self.now)
         self.assertEqual(

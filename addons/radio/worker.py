@@ -1931,6 +1931,7 @@ async def serve(args):
             config,
             voice,
             local_playback=local,
+            vault=hub.vault,
             local_channel=args.local_channel,
             wired_outputs=wired_outputs,
             stage_active_fn=lambda cid, now: hub.stage.active_cue(cid, now=now) is not None,

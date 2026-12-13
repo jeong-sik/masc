@@ -39,6 +39,7 @@ from patchbay_signal import signing_key
 
 PACKAGE_FILES = (
     "air.py",
+    "audio_files.py",
     "external_intake.py",
     "hub.py",
     "human_bridge.py",

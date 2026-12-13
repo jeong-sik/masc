@@ -21,6 +21,7 @@ import threading
 import time
 
 from inputs import Refusal
+from media_vault import MediaVault
 from models import (
     AskState,
     ChannelConfig,
@@ -245,6 +246,7 @@ class AirEngine:
         wired_outputs: set[str] | None = None,
         stage_active_fn=None,
         search=None,
+        vault: MediaVault | None = None,
         clock=None,
     ):
         self.store = store
@@ -255,6 +257,7 @@ class AirEngine:
         self._local_channel_override = local_channel
         self.wired_outputs: set[str] = set(wired_outputs or set())
         self.stage_active_fn = stage_active_fn
+        self.vault = vault
         self._incarnation = secrets.token_hex()
         self.clock = clock or time.time
         self._tick_lock = asyncio.Lock()
@@ -457,18 +460,28 @@ class AirEngine:
         ts = float(self.clock()) if now is None else now
         recovered = self.store.reconcile_orphaned_playing(ts)
         # A restart should cover an already idle scheduled station immediately.
-        for ch in self.config.station.channels:
-            if ch.enabled and self.store.mode() == PlaybackMode.LIVE:
-                current = self.store.current_segment(ch.id)
-                if current:
-                    self._buffer(ch.id).on_start(current)
+        st = self.config.station
+        for ch in st.channels:
+            if not ch.enabled or self.store.mode() != PlaybackMode.LIVE:
+                continue
+            buffer = self._buffer(ch.id)
+            current = self.store.current_segment(ch.id)
+            if current:
+                if current["kind"] == SegmentKind.TRACK and current["speaker"] == "station":
+                    self._auto_dj_segment_ids.append(current["id"])
+            else:
+                stopped = self.store.get_meta(f"stopped_at:{ch.id}")
+                if stopped is not None and ts < float(stopped) + st.idle_spot_delay_seconds:
+                    self._idle_since[ch.id] = min(ts, float(stopped))
                 else:
-                    self._buffer(ch.id).at_boundary = True
+                    buffer.at_boundary = True
         return recovered
 
     def _buffer(self, channel: str) -> Standby:
         if channel not in self._standby:
-            self._standby[channel] = Standby(channel, self.store, self.config, self.voice)
+            self._standby[channel] = Standby(
+                channel, self.store, self.config, self.voice, music_dir=self.local.music_dir, vault=self.vault,
+            )
         return self._standby[channel]
 
     def next_tick_delay(self, interval: float) -> float:
@@ -482,8 +495,7 @@ class AirEngine:
             buffer = self._standby.pop(channel, None)
             if buffer:
                 buffer.clear()
-                if buffer.pending:
-                    tasks.append(buffer.pending)
+                tasks.extend(t for t in (buffer.pending, buffer.track_task) if t)
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
 
@@ -875,6 +887,7 @@ class AirEngine:
                             now=now,
                         )
 
+        started_fill = False
         if not has_queued:
             automatic = st.auto_dj_enabled and active_host is not None
             buffer.prepare(cur, st, now, automatic=automatic)
@@ -885,8 +898,8 @@ class AirEngine:
                 if buffer.at_boundary or now - idle_start >= st.idle_spot_delay_seconds:
                     cur = buffer.take(st, now, automatic=automatic, until=slot_end if ch.shows else None)
                     if cur:
+                        started_fill = True
                         self._idle_since.pop(ch.id, None)
-                        self._last_idle_key.pop(ch.id, None)
                         if cur["kind"] == SegmentKind.TRACK:
                             self._auto_dj_segment_ids.append(cur["id"])
                             if cur.get("track"):
@@ -899,16 +912,18 @@ class AirEngine:
         if cur and cur["ends_at"] is not None:
             if self._next_boundary is None or cur["ends_at"] < self._next_boundary:
                 self._next_boundary = cur["ends_at"]
-        if cur is None and not has_queued:
-            idle_start = self._idle_since.setdefault(ch.id, now)
+        needs_host = started_fill and ch.id not in self._host_silent_since
+        if (cur is None or needs_host) and not has_queued:
+            idle_start = self._idle_since.get(ch.id, now)
             if active_host and not expired_asks:
+                reason = "station_fill" if started_fill else "idle"
                 bucket = int(now // 60)
-                ikey = f"idle:{ch.id}:{active_host}:{bucket}"
+                ikey = f"{reason}:{ch.id}:{active_host}:{slot_start}:{bucket}"
                 if self._last_idle_key.get(ch.id) != ikey:
                     self._last_idle_key[ch.id] = ikey
                     self._pending_wake_at.setdefault((ch.id, active_host), (slot_start, now))
                     self._host_silent_since.setdefault(ch.id, (active_host, slot_start, now))
-                    if now - idle_start >= st.idle_spot_delay_seconds:
+                    if not started_fill and now - idle_start >= st.idle_spot_delay_seconds:
                         self.store.record_shift_miss(ch.id, slot_start, now)
                     self.store.enqueue_signal(
                         binding=self._host_binding(active_host),
@@ -916,7 +931,7 @@ class AirEngine:
                         payload={
                             "channel": ch.id,
                             "host": active_host,
-                            "reason": "idle",
+                            "reason": reason,
                             "shift_remaining_minutes": shift_remaining_min,
                             "duty_mode": "committed_shift",
                             "tools": ["radio_status", "radio_search", "radio_speak"],
@@ -1981,7 +1996,8 @@ class AirEngine:
                 self._fallback_channels.pop(ch.id, None)
                 self._retire_fallbacks()
                 await self._discard_standby([ch.id])
-                self._idle_since.pop(ch.id, None)
+                self._idle_since[ch.id] = ts
+                self.store.set_meta(f"stopped_at:{ch.id}", str(ts))
                 cancelled = self.store.cancel_queued(ch.id)
                 self._reset_host_wait(ch.id)
                 self.store.cancel_open_standby_offers(ch.id, reason="stopped", now=ts)

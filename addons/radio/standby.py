@@ -6,9 +6,12 @@ import asyncio
 from dataclasses import dataclass
 import logging
 import math
+from pathlib import Path
 import secrets
 import subprocess
 
+from audio_files import LOCAL_TRACK_ID_RE, read_local_track_slice_safe, stat_voice_safe
+from media_vault import MediaVault
 from models import LiveConfig, PlaybackMode, SegmentKind, Spot, StationConfig, TrackSource
 from store import RadioStore
 from voice import VoiceSynthesizer
@@ -29,27 +32,38 @@ class PreparedSpot:
 
 
 class Standby:
-    def __init__(self, channel: str, store: RadioStore, config: LiveConfig, voice: VoiceSynthesizer):
+    def __init__(
+        self, channel: str, store: RadioStore, config: LiveConfig, voice: VoiceSynthesizer,
+        *, music_dir: Path | None, vault: MediaVault | None,
+    ):
         self.channel = channel
         self.store = store
         self.config = config
         self.voice = voice
         self.spot: PreparedSpot | None = None
         self.pending: asyncio.Task[PreparedSpot | None] | None = None
-        self.track_id: str | None = None
+        self.music_dir = music_dir
+        self.vault = vault
+        self.track_task: asyncio.Task[dict | None] | None = None
+        self.track: dict | None = None
+        self.alternate: dict | None = None
+        self._track_retry_at = 0.0
         self.source_index = 0
         self.recent_tracks: list[str] = []
         self.recent_spots: list[str] = []
         self.spot_streak = 0
+        for previous in store.recent_segments(channel, limit=20):
+            if previous["kind"] != SegmentKind.SPOT:
+                break
+            self.spot_streak += 1
         self.at_boundary = False
         self._retry_at = 0.0
         self._planned_for: str | None = None
 
     def clear(self):
         self.spot = None
-        self.track_id = None
+        self._reset_track()
         self.at_boundary = False
-        self._planned_for = None
         if self.pending and not self.pending.done():
             self.pending.cancel()
         elif self.pending:
@@ -57,26 +71,97 @@ class Standby:
 
     def on_start(self, segment: dict):
         self.at_boundary = False
-        self._planned_for = None
-        self.track_id = None
+        self._reset_track()
         self.spot_streak = self.spot_streak + 1 if segment["kind"] == SegmentKind.SPOT else 0
 
-    def _pick_track(self, avoid: str | None) -> str | None:
-        tracks = self.store.list_tracks(limit=200)
-        pools: dict[str, list[str]] = {}
-        for track in tracks:
-            if track["seconds"] > 0:
-                pools.setdefault(track["source"], []).append(track["id"])
+    def _reset_track(self):
+        self.track = self.alternate = None
+        self._planned_for = None
+        self._track_retry_at = 0.0
+        if self.track_task and not self.track_task.done():
+            self.track_task.cancel()
+
+    def _candidates(self, avoid: str | None):
+        repeat = None
         for source in ROTATION[self.source_index:] + ROTATION[:self.source_index]:
-            candidates = [t for t in pools.get(source, []) if t != avoid]
-            if candidates:
-                fresh = [t for t in candidates if t not in self.recent_tracks]
-                ready = fresh or candidates
-                if source in (TrackSource.APPLE_MUSIC, TrackSource.SPOTIFY):
-                    prepared = {t["id"] for t in tracks if t.get("fallback_video")}
-                    ready = [tid for tid in ready if tid in prepared] or ready
-                return secrets.choice(ready)
-        return avoid if avoid and any(avoid in pool for pool in pools.values()) else None
+            if source == TrackSource.LOCAL and not self.music_dir:
+                continue
+            if source == TrackSource.VAULT and not self.vault:
+                continue
+            rows = self.store.list_tracks(source=source, limit=200)
+            secrets.SystemRandom().shuffle(rows)
+            prefer_fallback = source in (TrackSource.APPLE_MUSIC, TrackSource.SPOTIFY)
+            for track in sorted(rows, key=lambda t: (
+                t["id"] in self.recent_tracks, prefer_fallback and not t.get("fallback_video"),
+            )):
+                if track["seconds"] <= 0:
+                    continue
+                if track["id"] == avoid:
+                    repeat = track
+                else:
+                    yield track
+        if repeat:
+            yield repeat
+
+    def _file_ready(self, track: dict) -> bool:
+        if track["source"] == TrackSource.LOCAL:
+            return bool(self.music_dir and track["local_path"] and LOCAL_TRACK_ID_RE.fullmatch(track["id"])
+                        and read_local_track_slice_safe(self.music_dir, track["local_path"]))
+        if track["source"] == TrackSource.VAULT:
+            return bool(self.vault and self.vault.audio_ready(track["id"].removeprefix("vault:")))
+        return True
+
+    async def _verify_files(self, files: list[dict]) -> dict | None:
+        for track in files:
+            try:
+                if track["source"] == TrackSource.VAULT and self.vault:
+                    asset_id = track["id"].removeprefix("vault:")
+                    if await self.vault.file_path_async(asset_id) and self.vault.audio_ready(asset_id):
+                        return track
+                elif await asyncio.to_thread(self._file_ready, track):
+                    return track
+            except (OSError, ValueError):
+                continue
+        return None
+
+    def _plan_track(self, current: dict | None, now: float):
+        if self.track_task and self.track_task.done():
+            task, self.track_task = self.track_task, None
+            if not task.cancelled() and not task.cancelling():
+                self.track = task.result()
+                if not self.track and not self.alternate:
+                    self._track_retry_at = now + 1.0
+        if self.track_task:
+            return
+        segment_id = current["id"] if current else None
+        if (self.track or self.alternate) and (not current or self._planned_for == segment_id):
+            return
+        if now < self._track_retry_at:
+            return
+        self._planned_for = segment_id
+        self.track = self.alternate = None
+        files = []
+        for track in self._candidates(current.get("track_id") if current else None):
+            if track["source"] in (TrackSource.LOCAL, TrackSource.VAULT):
+                files.append(track)
+            else:
+                self.alternate = track
+                break
+        if files:
+            self.track_task = asyncio.create_task(self._verify_files(files))
+        elif not self.alternate:
+            self._track_retry_at = now + 1.0
+
+    def _ready_track(self) -> dict | None:
+        for planned in (self.track, self.alternate):
+            if planned:
+                current = self.store.get_track(planned["id"])
+                if (current and current["source"] == planned["source"] and current["seconds"] > 0
+                        and current.get("local_path") == planned.get("local_path") and self._file_ready(current)):
+                    return current
+        if self.track or self.alternate:
+            self._reset_track()
+        return None
 
     async def _render(self, spot: Spot, language: str) -> PreparedSpot | None:
         try:
@@ -101,12 +186,12 @@ class Standby:
                     self._retry_at = now + 60.0
         ready = self.spot
         if ready and (ready.spot not in spots or ready.language != st.language
-                      or not (self.store.audio_dir / ready.audio_file).is_file()):
+                      or not stat_voice_safe(self.store.audio_dir, ready.audio_file)):
             self.spot = None
-        segment_id = current["id"] if current else None
-        if automatic and self._planned_for != segment_id and current:
-            self.track_id = self._pick_track(current.get("track_id"))
-            self._planned_for = segment_id
+        if automatic:
+            self._plan_track(current, now)
+        elif self._planned_for or self.track_task or self.alternate or self.track:
+            self._reset_track()
         if (spots and self.spot is None and self.pending is None
                 and self.spot_streak < st.max_consecutive_spots and now >= self._retry_at):
             choices = [s for s in spots if s.id not in self.recent_spots] or spots
@@ -119,10 +204,7 @@ class Standby:
             spot = None
         track = None
         if automatic and (not spot or self.spot_streak):
-            track = self.store.get_track(self.track_id) if self.track_id else None
-            if not track and self.store.count_tracks():
-                track_id = self._pick_track(None)
-                track = self.store.get_track(track_id) if track_id else None
+            track = self._ready_track()
         if not spot and not track:
             return None
         with self.store.transaction():

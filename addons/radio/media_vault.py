@@ -705,6 +705,19 @@ class MediaVault:
         filename, _mime, expected_bytes = meta
         return await asyncio.to_thread(self.verify_file_path, filename, expected_bytes, asset_id)
 
+    def audio_ready(self, asset_id: str) -> bool:
+        """Confirm that the verified file is still present without hashing on the clock."""
+        meta = self.lookup_file_meta(asset_id)
+        if meta is None or not meta[1].startswith("audio/"):
+            return False
+        opened = self._open_vault_fd(meta[0], meta[2])
+        if opened is None:
+            return False
+        fd, stamp = opened
+        os.close(fd)
+        with self._cache_lock:
+            return self._verified_cache.get(asset_id) == stamp
+
     def lookup_file_meta(self, asset_id: str) -> tuple[str, str, int] | None:
         if not isinstance(asset_id, str) or not HEX64_RE.fullmatch(asset_id):
             return None

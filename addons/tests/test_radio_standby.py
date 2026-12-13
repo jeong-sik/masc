@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from test_radio_addon import FakeVoice, MULTI_CHANNEL_TOML, _kst_ts
 from air import AirEngine
+from media_vault import MediaVault
 from models import ControlCommand, LiveConfig, PlaybackMode, SegmentKind, TrackSource
 from store import RadioStore
 
@@ -225,3 +226,115 @@ class StandbyTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(await self.tick(15))
         self.assertEqual(self.voice.calls, [])
         self.assertEqual(self.store.queued_segments(), [])
+
+    async def test_missing_local_file_gives_way_to_a_valid_alternate(self):
+        self.write("spots.json", "[]")
+        self.air.local.music_dir = self.root
+        song = self.root / "demo.wav"
+        song.write_bytes(b"RIFFtest")
+        local = self.store.upsert_track(
+            track_id="local:" + "a" * 64, source=TrackSource.LOCAL,
+            artist="Station", title="Song", seconds=60, local_path=str(song),
+        )
+        alternate = self.store.upsert_track(
+            track_id="apple:1440857781", source=TrackSource.APPLE_MUSIC,
+            artist="Apple Artist", title="Next", seconds=60,
+        )
+        self.cue()
+        await self.tick()
+        pending = self.air._standby["main"].track_task
+        self.assertEqual((await pending)["id"], local["id"])
+        song.unlink()
+        self.assertEqual((await self.tick(10))["track_id"], alternate["id"])
+
+    async def test_changed_vault_bytes_cannot_be_selected_at_the_boundary(self):
+        self.write("spots.json", "[]")
+        source = self.root / "local.mp3"
+        source.write_bytes(b"ID3existing")
+        vault = MediaVault(self.store.db, self.root / "vault", clock=lambda: self.now)
+        self.air.vault = vault
+        asset = vault.register_existing("operator", {
+            "title": "Station", "file_path": str(source), "duration": 30,
+        }, allow_any_path=True)
+        self.store.upsert_track(
+            track_id="vault:" + asset["asset_id"], source=TrackSource.VAULT,
+            artist="Station", title="Song", seconds=30,
+        )
+        self.cue()
+        await self.tick()
+        await self.air._standby["main"].track_task
+        self.assertTrue(vault.audio_ready(asset["asset_id"]))
+        file = vault.file_path(asset["asset_id"])
+        file.write_bytes(b"ID3modified")
+        self.assertFalse(vault.audio_ready(asset["asset_id"]))
+        self.assertIsNone(await self.tick(10))
+        self.assertFalse(self.store.next_queued())
+
+    async def test_closing_stage_and_expired_panel_cover_immediately(self):
+        self.track()
+        self.cue()
+        await self.tick()
+        stage = True
+        self.air.stage_active_fn = lambda channel, now: stage
+        self.assertIsNone(await self.tick(10))
+        stage = False
+        started = await self.tick(1)
+        self.assertEqual(started["started_at"], self.now)
+        self.now = started["ends_at"] - 1
+        self.store.create_panel_ask(host="host-a", guest="guest-c", prompt="Join?", now=self.now)
+        self.assertIsNone(await self.tick(1))
+        following = await self.tick(self.config.station.panel_ask_timeout_seconds)
+        self.assertEqual(following["started_at"], self.now)
+
+    async def test_scheduled_opening_has_no_extra_idle_grace(self):
+        self.now = _kst_ts(15, 59) + 59
+        self.track()
+        self.assertIsNone(await self.tick(channel="cinema"))
+        opened = await self.tick(1, channel="cinema")
+        self.assertEqual(opened["started_at"], _kst_ts(16, 0))
+
+    async def test_pause_and_restart_retain_the_spot_limit(self):
+        self.write("station.toml", self.station.replace("max_consecutive_spots = 2", "max_consecutive_spots = 1"))
+        self.cue()
+        await self.tick()
+        await self.rendered()
+        spot = await self.tick(10)
+        self.assertEqual(spot["kind"], "spot")
+        await self.air.control(actor=None, command=ControlCommand.PAUSE, channel="main")
+        await self.air.control(actor=None, command=ControlCommand.RESUME, channel="main")
+        await asyncio.sleep(0)
+        self.assertIsNone(await self.tick(6))
+        await self.air.shutdown()
+        self.air = AirEngine(self.store, self.config, self.voice, clock=lambda: self.now)
+        self.addAsyncCleanup(self.air.shutdown)
+        self.air.reconcile_on_boot()
+        await self.tick()
+        await asyncio.sleep(0)
+        self.assertIsNone(await self.tick(15))
+        self.assertEqual(len(self.voice.calls), 1)
+
+    async def test_restart_preserves_the_remaining_stop_grace(self):
+        self.track()
+        self.cue()
+        await self.tick()
+        await self.air.control(actor="host-a", command=ControlCommand.STOP, channel="main")
+        await self.air.shutdown()
+        self.now += 8
+        self.air = AirEngine(self.store, self.config, self.voice, clock=lambda: self.now)
+        self.addAsyncCleanup(self.air.shutdown)
+        self.air.reconcile_on_boot()
+        self.assertIsNone(await self.tick(6))
+        self.assertIsNotNone(await self.tick(1))
+
+    async def test_host_wakes_once_when_the_station_covers_a_voice_ending(self):
+        self.write("spots.json", "[]")
+        self.track(seconds=600)
+        self.cue()
+        await self.tick()
+        self.assertEqual((await self.tick(10))["speaker"], "station")
+        await self.tick(1)
+        await self.tick(1)
+        signals = [json.loads(row["payload_json"]) for row in self.store.due_signals(self.now)]
+        fills = [item for item in signals if item.get("reason") == "station_fill"]
+        self.assertEqual([item["host"] for item in fills], ["host-a"])
+        self.assertEqual(self.air.realtime_status()["channels"]["main"]["idle_seconds"], 0)

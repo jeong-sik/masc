@@ -43,6 +43,17 @@ _SHA = re.compile(r"[0-9a-f]{40}")
 # missed those and skipped the check (#51595), so the list is of what is
 # known not to be read.
 NOT_BUILD_INPUTS = ("changelog.d/", "dashboard/", "docs/", "proofs/")
+# The files no build rule reads. `CHANGELOG.md` is the folded changelog at the
+# root of the tree, and a release refold pull request rewrites it while it
+# deletes fragments, which ran `dune build @check` for 7 to 9 minutes on each
+# of the three heads of #59184 (v0.83.63) while `changes` took 6 seconds.
+# Checked on 2026-12-13: no dune file names the file, no `source_tree` or
+# `glob_files` in a dune file reaches the root, and the `<package>.opam` file
+# that `(generate_opam_files true)` writes is a `write-file` action with no
+# file dependency (`dune rules` prints `(deps ())`). The compile receipts of
+# main-minimal-build.yml and merge-compile.yml leave the file out for the same
+# reason. A rule that starts reading the file has to take it off this list.
+NOT_BUILD_INPUT_FILES = ("CHANGELOG.md",)
 # The dashboard check type-checks and tests what sits under this directory,
 # and validates Relay queries against the root GraphQL schema.
 DASHBOARD = "dashboard/"
@@ -78,11 +89,12 @@ def is_source(path: str) -> bool:
     """True when a change to `path` can change what `dune build @check` reads.
 
     The root `dune` file builds every tracked directory (#48323), so a path is
-    a source unless it sits in a directory no build rule reads. The workflow,
-    this script and the reusable actions are sources by the same rule, so a
-    change to any of them starts the job that runs them.
+    a source unless it sits in a directory no build rule reads or is a file
+    no rule reads. The workflow, this script and the reusable actions are
+    sources by the same rule, so a change to any of them starts the job that
+    runs them.
     """
-    return not path.startswith(NOT_BUILD_INPUTS)
+    return not path.startswith(NOT_BUILD_INPUTS) and path not in NOT_BUILD_INPUT_FILES
 
 
 def needs_type_check(paths: Iterable[str]) -> bool:

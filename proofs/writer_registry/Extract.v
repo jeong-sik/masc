@@ -2,6 +2,7 @@ From Coq Require Import ExtrOcamlBasic.
 From MascWriterRegistry Require Import WriterRegistryLaws.
 
 (* Counts and offsets have been validated before arithmetic. *)
+Extract Inductive sum => "Either.t" [ "Either.Left" "Either.Right" ].
 Extract Inductive nat => int [ "0" "Stdlib.Int.succ" ]
   "(fun z s n -> if n = 0 then z () else s (n - 1))".
 Extract Inlined Constant PeanoNat.Nat.eqb => "(=)".
@@ -19,4 +20,4 @@ Extraction "librarian_registry_laws.ml"
   first_answer
   explain
   recovery_stop recovered_line
-  Owner.route Owner.eligible.
+  Owner.route Owner.eligible Owner.cleanup.

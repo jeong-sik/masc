@@ -52,4 +52,6 @@ module Owner :
   val route : bool -> ('a1, 'a2) work -> ('a1, 'a2) action
 
   val eligible : bool -> bool -> (unit -> bool) -> bool
+
+  val cleanup : ('a1, 'a2) work -> ('a1, 'a2) Either.t
  end

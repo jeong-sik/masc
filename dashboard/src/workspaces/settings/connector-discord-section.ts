@@ -1,9 +1,19 @@
-import { useEffect, useMemo, useRef, useState, type ReactElement, type SyntheticEvent } from 'react'
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactElement,
+  type SyntheticEvent,
+} from 'react'
 import type { DirectoryState, GateConnectorTarget, GatewayState } from '../../api/schemas/gate-connectors'
 import type { GateConnectorNameMapping } from '../../api/schemas/gate-connector-names'
+import { copyToClipboard } from '../../components/common/copyable-code'
 import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { apiMutate } from '../../core/transport'
 import { html } from '../../lib/html'
+import { focusNavigationControl } from '../../lib/keyboard'
 import { pushShellToast } from '../../shell/shell-state'
 import {
   bindRequestBody,
@@ -34,6 +44,17 @@ interface StatusBadge {
 }
 
 const DISCORD_CONNECTOR_ID = 'discord'
+
+// Required Discord Bot permissions for MASC Agent Keepers (docs/CONNECTOR-CONFIG-SCHEMA.md):
+// View Channels (1024) + Send Messages (2048) + Send Messages in Threads (274877906944)
+// + Embed Links (16384) + Attach Files (32768) + Read Message History (65536) + Add Reactions (64).
+export const DISCORD_AGENT_PERMISSIONS_INT = '274878024768'
+
+export function buildDiscordInviteUrl(rawClientId: string): string | null {
+  const trimmed = rawClientId.trim()
+  if (!/^\d{17,22}$/.test(trimmed)) return null
+  return `https://discord.com/oauth2/authorize?client_id=${trimmed}&scope=bot&permissions=${DISCORD_AGENT_PERMISSIONS_INT}`
+}
 
 const DISCORD_SCOPE_OPTIONS: readonly { readonly value: DiscordScope; readonly label: string }[] = [
   { value: 'channel', label: '특정 채널 1개' },
@@ -226,7 +247,7 @@ function renderAuditList(
                   ? html`<strong>${resolved}</strong><span className="conn-muted mono">${entry.targetId}</span>`
                   : html`<strong className="mono">${entry.targetId}</strong>`}
                 <span>→ <strong>${entry.keeperName}</strong></span>
-                ${entry.previousKeeper && html`
+                ${Boolean(entry.previousKeeper) && entry.previousKeeper !== entry.keeperName && html`
                   <span className="conn-muted">(이전: ${entry.previousKeeper})</span>
                 `}
               </div>
@@ -251,9 +272,14 @@ export function DiscordConnectorSection({
 }: ConnectorSectionProps): ReactElement {
   const epoch = sessionEpoch.value
   const mountedRef = useRef(true)
+  const inFlightRef = useRef(false)
+  const mutationSeqRef = useRef(0)
   const lastEpochRef = useRef(epoch)
 
   const [subTab, setSubTab] = useState<DiscordSubTab>('bindings')
+  const [inviteClientId, setInviteClientId] = useState('')
+  const [inviteCopyState, setInviteCopyState] = useState<'idle' | 'copied' | 'failed'>('idle')
+  const inviteCopyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [targetKind, setTargetKind] = useState<DiscordScope>('channel')
   const [searchQuery, setSearchQuery] = useState('')
   const [manualMode, setManualMode] = useState(false)
@@ -271,6 +297,12 @@ export function DiscordConnectorSection({
     mountedRef.current = true
     return () => {
       mountedRef.current = false
+      mutationSeqRef.current += 1
+      inFlightRef.current = false
+      if (inviteCopyTimerRef.current !== null) {
+        clearTimeout(inviteCopyTimerRef.current)
+        inviteCopyTimerRef.current = null
+      }
     }
   }, [])
 
@@ -286,6 +318,8 @@ export function DiscordConnectorSection({
     const epochChanged = lastEpochRef.current !== epoch
     lastEpochRef.current = epoch
     if (canAdmin && !epochChanged) return
+    mutationSeqRef.current += 1
+    inFlightRef.current = false
     setSubmitting(false)
     setUnbindingKey(null)
     setMutationError(null)
@@ -303,9 +337,28 @@ export function DiscordConnectorSection({
 
   const targets: readonly GateConnectorTarget[] = row.targets ?? []
 
-  // Resolve bound target and audit IDs to human-readable names; both scopes stay warm for admin picker.
-  const channelDirectory = useConnectorNameDirectory(DISCORD_CONNECTOR_ID, 'channel', true)
-  const serverDirectory = useConnectorNameDirectory(DISCORD_CONNECTOR_ID, 'server', true)
+  const gateway = row.gateway
+  const directory = gateway?.directory ?? null
+  const directoryRevision = directory
+    ? `${directory.directory_state}:${directory.guild_count}`
+    : ''
+
+  // Resolve bound target and audit IDs to human-readable names; refresh on refreshNonce or
+  // backend directory completion so pickers never stay stuck on an empty boot snapshot.
+  const channelDirectory = useConnectorNameDirectory(
+    DISCORD_CONNECTOR_ID,
+    'channel',
+    true,
+    refreshNonce,
+    directoryRevision,
+  )
+  const serverDirectory = useConnectorNameDirectory(
+    DISCORD_CONNECTOR_ID,
+    'server',
+    true,
+    refreshNonce,
+    directoryRevision,
+  )
   const audit = useConnectorAudit(DISCORD_CONNECTOR_ID, refreshNonce)
 
   const channelNameById = useMemo(() => {
@@ -341,8 +394,6 @@ export function DiscordConnectorSection({
     [activeDirectory.mappings, searchQuery],
   )
 
-  const gateway = row.gateway
-  const directory = gateway?.directory ?? null
   const gatewayBadge = gatewayBadgeOf(
     gateway?.gateway_state ?? null,
     gateway?.bot_token_present ?? false,
@@ -376,19 +427,46 @@ export function DiscordConnectorSection({
       ]
     : []
 
+  const effectiveKeeperName =
+    availableKeepers.length > 0 && !customKeeper
+      ? availableKeepers.includes(keeperName)
+        ? keeperName
+        : ''
+      : keeperName
+
   const bindForm: BindForm = {
     connectorId: DISCORD_CONNECTOR_ID,
     shape: 'discord',
     workspaceId: null,
     targetKind,
     targetId,
-    keeperName,
+    keeperName: effectiveKeeperName,
     trigger,
     triggerUserId,
     unmentioned,
   }
   const busy = submitting || unbindingKey !== null
   const canSubmit = canAdmin && !busy && canSubmitBind(bindForm)
+  const inviteUrl = buildDiscordInviteUrl(inviteClientId)
+
+  const handleCopyInviteUrl = () => {
+    if (!inviteUrl) return
+    void copyToClipboard(inviteUrl).then((ok) => {
+      if (!mountedRef.current) return
+      if (inviteCopyTimerRef.current !== null) clearTimeout(inviteCopyTimerRef.current)
+      setInviteCopyState(ok ? 'copied' : 'failed')
+      if (ok) {
+        pushShellToast('Discord Agent 봇 초대 URL을 복사했습니다.', 'success')
+      } else {
+        pushShellToast('클립보드 복사 권한이 거부되었습니다.', 'error')
+      }
+      inviteCopyTimerRef.current = setTimeout(() => {
+        inviteCopyTimerRef.current = null
+        if (!mountedRef.current) return
+        setInviteCopyState('idle')
+      }, 2000)
+    })
+  }
   const scopeWord = scopeWordKo(targetKind)
   const trimmedTargetId = targetId.trim()
   const selectedInFiltered = filteredMappings.some((m) => m.id === trimmedTargetId)
@@ -410,12 +488,14 @@ export function DiscordConnectorSection({
 
   const handleBindSubmit = async (ev: SyntheticEvent) => {
     ev.preventDefault()
-    if (!canSubmit) return
+    if (!canSubmit || inFlightRef.current) return
     const startEpoch = currentSessionEpoch()
     const body = bindRequestBody(bindForm)
     const submittedKind = targetKind
     const submittedId = trimmedTargetId
-    const submittedKeeper = keeperName.trim()
+    const submittedKeeper = effectiveKeeperName.trim()
+    const reqSeq = ++mutationSeqRef.current
+    inFlightRef.current = true
     setSubmitting(true)
     setMutationError(null)
     try {
@@ -424,7 +504,9 @@ export function DiscordConnectorSection({
         `/api/v1/gate/connector/bind?name=${encodeURIComponent(DISCORD_CONNECTOR_ID)}`,
         body,
       )
-      if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
+      if (!isEpochCurrent(startEpoch)) return
+      if (res.ok) onMutated()
+      if (!mountedRef.current || mutationSeqRef.current !== reqSeq) return
       if (!res.ok) {
         setMutationError(`Discord 연결 추가 실패: ${res.error.message}`)
         return
@@ -436,21 +518,24 @@ export function DiscordConnectorSection({
         ? formatResolvedTargetName(submittedKind, resolved)
         : `${scopeWordKo(submittedKind)} ${submittedId}`
       setTargetId('')
+      setTrigger('')
       setTriggerUserId('')
       setSearchQuery('')
       pushShellToast(`Discord ${label} → ${submittedKeeper} 연결을 추가했습니다.`, 'success')
-      onMutated()
     } finally {
-      if (mountedRef.current && isEpochCurrent(startEpoch)) {
+      if (mountedRef.current && isEpochCurrent(startEpoch) && mutationSeqRef.current === reqSeq) {
+        inFlightRef.current = false
         setSubmitting(false)
       }
     }
   }
 
   const handleUnbind = async (target: GateConnectorTarget, displayLabel: string) => {
-    if (!canAdmin || busy) return
+    if (!canAdmin || busy || inFlightRef.current) return
     const rowKey = `${target.target_kind}:${target.target_id}`
     const startEpoch = currentSessionEpoch()
+    const reqSeq = ++mutationSeqRef.current
+    inFlightRef.current = true
     setUnbindingKey(rowKey)
     setMutationError(null)
     try {
@@ -459,15 +544,17 @@ export function DiscordConnectorSection({
         `/api/v1/gate/connector/unbind?name=${encodeURIComponent(DISCORD_CONNECTOR_ID)}`,
         unbindRequestBody(target),
       )
-      if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
+      if (!isEpochCurrent(startEpoch)) return
+      if (res.ok) onMutated()
+      if (!mountedRef.current || mutationSeqRef.current !== reqSeq) return
       if (!res.ok) {
         setMutationError(`Discord 연결 해제 실패: ${res.error.message}`)
         return
       }
       pushShellToast(`Discord ${displayLabel} 연결을 해제했습니다.`, 'success')
-      onMutated()
     } finally {
-      if (mountedRef.current && isEpochCurrent(startEpoch)) {
+      if (mountedRef.current && isEpochCurrent(startEpoch) && mutationSeqRef.current === reqSeq) {
+        inFlightRef.current = false
         setUnbindingKey(null)
       }
     }
@@ -521,21 +608,57 @@ export function DiscordConnectorSection({
 
         <details className="ap-disclosure" data-testid="discord-setup-checklist">
           <summary className="ap-disclosure-trigger">
-            <span>Discord 봇이 안 보이나요? 초대·권한 체크리스트</span>
+            <span>Discord 봇이 안 보이나요? Agent 필수 권한·초대 URL 체크리스트</span>
             <span className="conn-muted" aria-hidden="true">펼치기 ▾</span>
           </summary>
           <div className="ap-disclosure-body">
             <ol className="conn-step-list">
               <li>
-                Discord Developer Portal → Bot → <strong>Message Content Intent</strong>를 켜야 메시지 본문을 읽을 수 있습니다.
+                Discord Developer Portal → <strong>Bot → Privileged Gateway Intents</strong>에서 2가지를 모두 켜세요:
+                <strong> Message Content Intent</strong>(대화·스레드·이미지 본문 읽기, 1만 명 미만 앱은 심사 없이 즉시 활성) +
+                <strong> Server Members Intent</strong>(서버 멤버 이름 목록 갱신 및 Keeper의 <code>keeper_surface_read mode=members</code> 필수).
               </li>
               <li>
-                봇 초대 시 필수 권한을 부여하세요: <strong>Read Messages/View Channels</strong>(채널 보기), <strong>Send Messages</strong>(메시지 보내기), <strong>Send Messages in Threads</strong>(스레드 답장), <strong>Read Message History</strong>(메시지 기록 읽기).
+                <strong>OAuth2 Bot 필수 권한 7종</strong>(정수 <code className="mono">${DISCORD_AGENT_PERMISSIONS_INT}</code>):
+                <strong> View Channels</strong>, <strong>Send Messages</strong>, <strong>Send Messages in Threads</strong>,
+                <strong> Embed Links</strong>, <strong>Attach Files</strong>(이미지·오디오·악보·음성 메시지 전송 필수),
+                <strong> Read Message History</strong> + <strong>Add Reactions</strong>(텍스트 도배 대신 조용한 👀 접수 표시 필수).
               </li>
               <li>
                 비공개(Private) 채널은 채널 설정 → 권한·멤버에서 봇을 직접 멤버로 초대해야 목록에 표시되고 대화를 받을 수 있습니다.
               </li>
             </ol>
+            <div className="conn-row-actions" style=${{ flexWrap: 'wrap', gap: 'var(--sp-2)', marginTop: 'var(--sp-2)' }}>
+              <input
+                type="text"
+                className="ap-input mono"
+                style=${{ maxWidth: '240px' }}
+                aria-label="Discord Application Client ID"
+                data-testid="discord-invite-client-id"
+                placeholder="Application ID (17~22자리 숫자)"
+                value=${inviteClientId}
+                onChange=${(ev: SyntheticEvent) =>
+                  setInviteClientId((ev.currentTarget as HTMLInputElement).value)
+                }
+              />
+              <button
+                type="button"
+                className="btn-ghost btn-sm"
+                data-testid="discord-copy-invite-url"
+                disabled=${inviteUrl === null}
+                onClick=${handleCopyInviteUrl}
+              >
+                ${inviteCopyState === 'copied'
+                  ? '초대 URL 복사됨'
+                  : inviteCopyState === 'failed'
+                    ? '복사 실패'
+                    : '필수 권한 7종 초대 URL 복사'}
+              </button>
+            </div>
+            <p className="conn-muted" data-testid="discord-agent-features-note" style=${{ marginTop: 'var(--sp-2)' }}>
+              <strong>자동 지원 Agent 기능:</strong> 큐 접수 시 무소음 👀 리액션 · 답장 핑(Reply Ping) 호출 ·
+              <code>passive</code> 채널 최근 대화 8건 + 리액션 8건 자동 문맥 반영 · 이미지 입력 및 파일/Opus 파형 음성 메시지 출력.
+            </p>
           </div>
         </details>
       </div>
@@ -545,6 +668,7 @@ export function DiscordConnectorSection({
         connector="discord"
         currentPolicy=${gateway?.trigger_policy ?? 'mention_or_thread'}
         canAdmin=${canAdmin}
+        refreshNonce=${refreshNonce}
         onSaved=${onMutated}
       />
 
@@ -552,16 +676,24 @@ export function DiscordConnectorSection({
       <div className="conn-block" data-testid="discord-step-bindings">
         <div className="conn-block-title">
           <h3>3. 채널 · 서버별 Keeper 연결</h3>
-          <div className="ap-seg" role="radiogroup" aria-label="Discord 연결 보기">
+          <div
+            className="ap-seg"
+            role="radiogroup"
+            aria-label="Discord 연결 보기"
+            onKeyDown=${(event: ReactKeyboardEvent) => focusNavigationControl(event, '[role="radio"]', 'horizontal')}
+          >
             <button
               type="button"
               role="radio"
               className="ap-seg-btn"
               data-testid="discord-subtab-bindings"
               aria-checked=${subTab === 'bindings'}
+              tabIndex=${subTab === 'bindings' ? 0 : -1}
               onClick=${() => setSubTab('bindings')}
             >
-              연결 목록 (${targets.length})
+              ${row.bindings.kind === 'unreadable'
+                ? '연결 목록 (확인 필요)'
+                : `연결 목록 (${targets.length})`}
             </button>
             <button
               type="button"
@@ -569,6 +701,7 @@ export function DiscordConnectorSection({
               className="ap-seg-btn"
               data-testid="discord-subtab-audit"
               aria-checked=${subTab === 'audit'}
+              tabIndex=${subTab === 'audit' ? 0 : -1}
               onClick=${() => setSubTab('audit')}
             >
               최근 변경 기록
@@ -722,6 +855,11 @@ export function DiscordConnectorSection({
                           placeholder="채널/서버 이름 검색…"
                           value=${searchQuery}
                           disabled=${busy}
+                          onKeyDown=${(e: ReactKeyboardEvent) => {
+                            if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                              e.preventDefault()
+                            }
+                          }}
                           onChange=${(e: SyntheticEvent) =>
                             setSearchQuery((e.currentTarget as HTMLInputElement).value)
                           }
@@ -771,10 +909,23 @@ export function DiscordConnectorSection({
                           </div>
                         `}
 
-                        ${activeDirectory.status === 'ready' && activeDirectory.mappings.length === 0 && html`
-                          <span className="conn-muted">
-                            읽어온 ${scopeWord} 목록이 없습니다. [ID 직접 입력]으로 숫자 ID를 입력할 수 있어요.
-                          </span>
+                        ${activeDirectory.status === 'ready' && html`
+                          <div className="conn-row-actions">
+                            ${activeDirectory.mappings.length === 0 && html`
+                              <span className="conn-muted">
+                                읽어온 ${scopeWord} 목록이 없습니다. [ID 직접 입력]으로 숫자 ID를 입력할 수 있어요.
+                              </span>
+                            `}
+                            <button
+                              type="button"
+                              className="btn-ghost btn-sm"
+                              data-testid="discord-dir-reload"
+                              disabled=${busy}
+                              onClick=${activeDirectory.reload}
+                            >
+                              목록 다시 불러오기
+                            </button>
+                          </div>
                         `}
 
                         ${activeDirectory.status === 'error' && html`
@@ -805,7 +956,15 @@ export function DiscordConnectorSection({
                         className="btn-ghost btn-sm"
                         data-testid="discord-keeper-custom-toggle"
                         disabled=${busy}
-                        onClick=${() => setCustomKeeper((prev) => !prev)}
+                        onClick=${() => {
+                          setCustomKeeper((prev) => {
+                            const next = !prev
+                            if (!next && !availableKeepers.includes(keeperName)) {
+                              setKeeperName('')
+                            }
+                            return next
+                          })
+                        }}
                       >
                         ${customKeeper ? '목록에서 선택' : '직접 입력'}
                       </button>

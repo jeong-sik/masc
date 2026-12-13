@@ -119,6 +119,15 @@ const ServerDirectorySchema = object({
   directory_errors: array(string()),
 })
 
+// iMessage in-process gateway status details (`lib/gate/channel_gate_imessage_state.ml`).
+const IMessageStatusSchema = object({
+  poll_state: picklist(['not_started', 'polling', 'degraded']),
+  reply_mode: picklist(['self-chat', 'source-chat']),
+  self_chat_guid: string(),
+  cursor_rowid: pipe(number(), integer(), minValue(0)),
+  chat_db_readable: boolean(),
+})
+
 const ConnectorsEnvelopeSchema = object({
   connectors: array(record(string(), unknown())),
 })
@@ -132,6 +141,7 @@ export type DirectoryState = ServerDirectory['directory_state']
 export type SlackAppRow = InferOutput<typeof SlackAppRowSchema>
 export type SlackAppPhase = SlackAppRow['phase']
 export type SlackAppsStatus = InferOutput<typeof SlackAppsSchema>
+export type IMessageStatus = InferOutput<typeof IMessageStatusSchema>
 
 export type GateConnectorBindings =
   | { readonly kind: 'read'; readonly rows: readonly GateConnectorBinding[] }
@@ -157,6 +167,8 @@ export type GateConnectorRow = InferOutput<typeof ConnectorRowSchema> & {
   // Only Slack keeps direct-messages rows; null for every other connector.
   readonly directMessages: GateConnectorDirectMessages | null
   readonly gateway: GateConnectorGateway | null
+  // Only iMessage sends macOS chat.db poll & reply_mode diagnostics; null for other connectors.
+  readonly imessage?: IMessageStatus | null
 }
 
 export interface GateConnectorsResponse {
@@ -215,7 +227,10 @@ function parseConnectorRow(raw: Record<string, unknown>): GateConnectorRow {
     ? parseOrThrow(GateConnectorsSchemaDriftError, TargetsSchema, raw).configured_targets
     : null
   const directMessages = parseDirectMessages(raw)
-  return { ...row, bindings, targets, directMessages, gateway }
+  const imessage: IMessageStatus | null = 'poll_state' in raw && 'reply_mode' in raw
+    ? parseOrThrow(GateConnectorsSchemaDriftError, IMessageStatusSchema, raw)
+    : null
+  return { ...row, bindings, targets, directMessages, gateway, imessage }
 }
 
 export function parseGateConnectorsResponse(data: unknown): GateConnectorsResponse {

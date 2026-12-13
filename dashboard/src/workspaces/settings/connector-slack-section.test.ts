@@ -234,6 +234,80 @@ describe('connector-previews', () => {
 })
 
 describe('ConnectorPolicyEditor', () => {
+  it.each(['slack', 'discord'] as const)('updates a clean %s policy and preview on refresh', (connector) => {
+    const onSaved = vi.fn()
+    const editor = (policy: string) => html`
+      <${ConnectorPolicyEditor} connector=${connector} currentPolicy=${policy} canAdmin=${true} onSaved=${onSaved} />
+    `
+    const view = render(editor('mention_or_thread'))
+    const save = view.getByTestId('connector-policy-save-btn') as HTMLButtonElement
+    view.rerender(editor('mention_only'))
+    expect((view.getByTestId('policy-radio-mention_only') as HTMLInputElement).checked).toBe(true)
+    expect(view.getByTestId(`${connector}-policy-preview`).getAttribute('data-policy-mode')).toBe('mention_only')
+    expect(save.disabled).toBe(true)
+
+    // The next refresh may acknowledge a draft, freeing the editor to follow later updates.
+    fireEvent.click(view.getByTestId('policy-radio-all'))
+    expect(save.disabled).toBe(false)
+    view.rerender(editor('all'))
+    expect(save.disabled).toBe(true)
+    view.rerender(editor('user_only:1234'))
+    expect((view.getByTestId('policy-operator-id-input') as HTMLInputElement).value).toBe('1234')
+    expect(save.disabled).toBe(true)
+    expect(mockSetRuntimeParam).not.toHaveBeenCalled()
+  })
+
+  it.each(['slack', 'discord'] as const)('keeps newer %s server values when save finishes late', async (connector) => {
+    let finish!: () => void
+    mockSetRuntimeParam.mockImplementationOnce(() => new Promise<void>((resolve) => { finish = resolve }))
+    const onSaved = vi.fn()
+    const editor = (policy: string) => html`
+      <${ConnectorPolicyEditor} connector=${connector} currentPolicy=${policy} canAdmin=${true} onSaved=${onSaved} />
+    `
+    const view = render(editor('mention_only'))
+    const save = view.getByTestId('connector-policy-save-btn') as HTMLButtonElement
+    fireEvent.click(view.getByTestId('policy-radio-all'))
+    fireEvent.click(save)
+
+    // The stream echoes the write, then reports another change before the HTTP response.
+    view.rerender(editor('all'))
+    view.rerender(editor('user_only:321'))
+    await act(async () => { finish() })
+    expect(onSaved).toHaveBeenCalledTimes(1)
+    expect((view.getByTestId('policy-operator-id-input') as HTMLInputElement).value).toBe('321')
+    expect(save.disabled).toBe(true)
+    view.rerender(editor('mention_or_thread'))
+    expect((view.getByTestId('policy-radio-mention_or_thread') as HTMLInputElement).checked).toBe(true)
+  })
+
+  it.each(['slack', 'discord'] as const)('reconciles %s readbacks without replacing new input', async (connector) => {
+    const onSaved = vi.fn()
+    const editor = (refreshNonce: number) => html`
+      <${ConnectorPolicyEditor}
+        connector=${connector} currentPolicy="mention_only" refreshNonce=${refreshNonce}
+        canAdmin=${true} onSaved=${onSaved}
+      />
+    `
+    const view = render(editor(0))
+    const save = view.getByTestId('connector-policy-save-btn') as HTMLButtonElement
+    fireEvent.click(view.getByTestId('policy-radio-all'))
+    fireEvent.click(save)
+    await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1))
+    expect(save.disabled).toBe(true)
+
+    // A render alone is not a new read. A completed refresh can report the old value again.
+    view.rerender(editor(0))
+    expect((view.getByTestId('policy-radio-all') as HTMLInputElement).checked).toBe(true)
+    view.rerender(editor(1))
+    expect((view.getByTestId('policy-radio-mention_only') as HTMLInputElement).checked).toBe(true)
+    fireEvent.click(view.getByTestId('policy-radio-user_only'))
+    const input = view.getByTestId('policy-operator-id-input') as HTMLInputElement
+    fireEvent.change(input, { target: { value: '456' } })
+    view.rerender(editor(2))
+    expect((view.getByTestId('policy-operator-id-input') as HTMLInputElement).value).toBe('456')
+    expect(save.disabled).toBe(false)
+  })
+
   it('saves mention_only and user_only:U0123 via setRuntimeParam and rejects empty user ID', async () => {
     const onSaved = vi.fn()
     const view = render(
@@ -333,6 +407,75 @@ describe('ConnectorPolicyEditor', () => {
     await Promise.resolve()
     expect(onSaved).not.toHaveBeenCalled()
   })
+
+  it('syncs clean editor to background SSE updates, preserves dirty drafts, and invalidates via onSaved on connector switch', async () => {
+    const onSaved = vi.fn()
+    const view = render(
+      html`
+        <${ConnectorPolicyEditor}
+          connector="slack"
+          currentPolicy="mention_or_thread"
+          canAdmin=${true}
+          onSaved=${onSaved}
+        />
+      `,
+    )
+
+    // Clean editor MUST synchronize to incoming background SSE policy updates immediately.
+    view.rerender(
+      html`
+        <${ConnectorPolicyEditor}
+          connector="slack"
+          currentPolicy="mention_only"
+          canAdmin=${true}
+          onSaved=${onSaved}
+        />
+      `,
+    )
+    expect((view.getByTestId('policy-radio-mention_only') as HTMLInputElement).checked).toBe(true)
+    expect((view.getByTestId('connector-policy-save-btn') as HTMLButtonElement).disabled).toBe(true)
+
+    // Admin selects 'all' (unsaved dirty draft) -> background SSE must NOT clobber local edit.
+    fireEvent.click(view.getByTestId('policy-radio-all'))
+    expect((view.getByTestId('policy-radio-all') as HTMLInputElement).checked).toBe(true)
+    view.rerender(
+      html`
+        <${ConnectorPolicyEditor}
+          connector="slack"
+          currentPolicy="mention_or_thread"
+          canAdmin=${true}
+          onSaved=${onSaved}
+        />
+      `,
+    )
+    expect((view.getByTestId('policy-radio-all') as HTMLInputElement).checked).toBe(true)
+
+    // Switching connector mid-save notifies parent via onSaved (to invalidate caches) while
+    // dropping the stale toast and resetting the new connector's draft cleanly.
+    let resolveSave: (() => void) | undefined
+    mockSetRuntimeParam.mockImplementationOnce(
+      () => new Promise<void>((resolve) => { resolveSave = resolve }),
+    )
+    fireEvent.click(view.getByTestId('connector-policy-save-btn'))
+    await waitFor(() => expect(mockSetRuntimeParam).toHaveBeenCalledTimes(1))
+
+    view.rerender(
+      html`
+        <${ConnectorPolicyEditor}
+          connector="discord"
+          currentPolicy="mention_or_thread"
+          canAdmin=${true}
+          onSaved=${onSaved}
+        />
+      `,
+    )
+    mockPushShellToast.mockClear()
+    resolveSave?.()
+    await Promise.resolve()
+    expect(onSaved).toHaveBeenCalledTimes(1)
+    expect(mockPushShellToast).not.toHaveBeenCalled()
+    expect((view.getByTestId('policy-radio-mention_or_thread') as HTMLInputElement).checked).toBe(true)
+  })
 })
 
 describe('SlackConnectorSection', () => {
@@ -350,7 +493,13 @@ describe('SlackConnectorSection', () => {
     )
 
     expect(view.getByTestId('slack-status-pill').textContent?.trim()).toBe('연결됨')
-    expect(view.getByTestId('slack-setup-guide').textContent).toContain('Slack 앱 3단계 만들기 가이드')
+    expect(view.getByTestId('slack-setup-guide').textContent).toContain('Slack Agent 앱(agent_view) 3단계 만들기 가이드')
+    const agentNote = view.getByTestId('slack-agent-features-note').textContent ?? ''
+    expect(agentNote).toContain('chat.startStream')
+    expect(agentNote).toContain('plan')
+    expect(agentNote).toContain('agent_session_stopped')
+    expect(agentNote).toContain('app_context_changed')
+    expect(agentNote).toContain('files:read/write')
 
     fireEvent.click(view.getByTestId('slack-copy-manifest-btn'))
     await waitFor(() => expect(mockCopyToClipboard).toHaveBeenCalledWith(SLACK_AGENT_MANIFEST_JSON))
@@ -485,7 +634,9 @@ describe('SlackConnectorSection', () => {
 
     // 1-click overlap resolution for luna (rows_remain: 1 channel + 1 DM)
     requests.length = 0
-    fireEvent.click(view.getByTestId('slack-app-resolve-overlap-btn'))
+    const overlapBtn = view.getByTestId('slack-app-resolve-overlap-btn')
+    expect(overlapBtn.textContent).toBe('겹치는 공용 연결 해제')
+    fireEvent.click(overlapBtn)
     await waitFor(() => expect(onMutated).toHaveBeenCalledTimes(2))
     expect(requests).toEqual([
       {
@@ -499,6 +650,160 @@ describe('SlackConnectorSection', () => {
         body: { target_kind: 'direct_messages', target_id: 'T0123ABC', keeper_name: 'luna' },
       },
     ])
+  })
+
+  it('tolerates 404 on already-unbound overlap rows, wipes tokens on sub-tab switch, rejects bare prefixes, and hides redundant unbind previousKeeper', async () => {
+    let callIdx = 0
+    const requests: { readonly url: string; readonly body: unknown }[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      callIdx += 1
+      requests.push({
+        url: String(input),
+        body: init?.body ? JSON.parse(String(init.body)) : null,
+      })
+      // First unbind returns 404 (already unbound); loop MUST continue to the second DM row.
+      if (callIdx === 1) {
+        return jsonResponse({ ok: false, error: 'binding not found' }, 404)
+      }
+      return jsonResponse({ ok: true }, 200)
+    }) as typeof fetch
+
+    mockUseConnectorAudit.mockReturnValue({
+      status: 'ready',
+      entries: [
+        {
+          timestamp: '2026-12-13T09:40:00Z',
+          action: 'unbind',
+          targetId: 'C045OPS99',
+          keeperName: 'luna',
+          actorName: 'admin',
+          previousKeeper: 'luna',
+        },
+      ],
+      error: null,
+    })
+
+    const onMutated = vi.fn()
+    const view = render(
+      html`
+        <${SlackConnectorSection}
+          row=${sampleSlackRow()}
+          canAdmin=${true}
+          keeperNames=${['sangsu', 'luna', 'sol']}
+          refreshNonce=${0}
+          onMutated=${onMutated}
+        />
+      `,
+    )
+
+    // 404 tolerance on rows_remain overlap loop
+    fireEvent.click(view.getByTestId('slack-app-resolve-overlap-btn'))
+    await waitFor(() => expect(onMutated).toHaveBeenCalledTimes(1))
+    expect(requests).toHaveLength(2)
+    expect(requests[1]?.body).toEqual({
+      target_kind: 'direct_messages',
+      target_id: 'T0123ABC',
+      keeper_name: 'luna',
+    })
+
+    // Bare prefixes (`xapp-` / `xoxb-`) and spaces are rejected without hitting the network.
+    requests.length = 0
+    const keeperSelect = view.getByTestId('slack-app-keeper-select') as HTMLSelectElement
+    const appInput = view.getByTestId('slack-app-token-input') as HTMLInputElement
+    const botInput = view.getByTestId('slack-bot-token-input') as HTMLInputElement
+    fireEvent.change(keeperSelect, { target: { value: 'sol' } })
+    fireEvent.change(appInput, { target: { value: 'xapp-' } })
+    fireEvent.change(botInput, { target: { value: 'xoxb-valid' } })
+    fireEvent.submit(view.getByTestId('slack-app-upsert-form'))
+    await view.findByTestId('slack-app-feedback')
+    expect(requests).toHaveLength(0)
+
+    // Switching away to Shared tab and back wipes entered raw tokens (secret hygiene).
+    fireEvent.change(appInput, { target: { value: 'xapp-1-secret' } })
+    fireEvent.change(botInput, { target: { value: 'xoxb-secret' } })
+    fireEvent.click(view.getByTestId('slack-tab-shared'))
+    fireEvent.click(view.getByTestId('slack-tab-apps'))
+    expect((view.getByTestId('slack-app-token-input') as HTMLInputElement).value).toBe('')
+    expect((view.getByTestId('slack-bot-token-input') as HTMLInputElement).value).toBe('')
+
+    // When live shared bindings are already cleared, rows_remain button offers honest re-apply guidance.
+    const clearedRow = sampleSlackRow({
+      bindings: { kind: 'read', rows: [] },
+      directMessages: { workspaceId: 'T0123ABC', rows: { kind: 'read', rows: [] } },
+    })
+    view.rerender(
+      html`
+        <${SlackConnectorSection}
+          row=${clearedRow}
+          canAdmin=${true}
+          keeperNames=${['sangsu', 'luna', 'sol']}
+          refreshNonce=${1}
+          onMutated=${onMutated}
+        />
+      `,
+    )
+    expect(view.getByTestId('slack-app-resolve-overlap-btn').textContent).toBe('토큰 다시 적용해 지금 시작')
+
+    // Audit row hides redundant `(이전: luna)` when previousKeeper === keeperName.
+    fireEvent.click(view.getByTestId('slack-tab-audit'))
+    const auditRow = view.getByTestId('slack-audit-row')
+    expect(auditRow.textContent).toContain('luna')
+    expect(auditRow.textContent).not.toContain('이전: luna')
+  })
+
+  it('flags Slack Connected_unavailable as warn and invalidates cache when unmounted during overlap resolution', async () => {
+    const unavailableRow = sampleSlackRow({
+      status: 'offline',
+      connected: true,
+      binding_store_read_ok: false,
+      bindings: { kind: 'unreadable', error: 'store locked' },
+      gateway: {
+        gateway_state: 'connected',
+        bot_token_present: true,
+        app_token_present: true,
+        trigger_policy: 'mention_or_thread',
+        last_ready_at: '2026-12-13T10:00:00Z',
+        directory: null,
+        slackApps: null,
+      },
+    })
+    const statusView = render(
+      html`
+        <${SlackConnectorSection}
+          row=${unavailableRow}
+          canAdmin=${true}
+          keeperNames=${['luna']}
+          refreshNonce=${0}
+          onMutated=${vi.fn()}
+        />
+      `,
+    )
+    expect(statusView.getByTestId('slack-status-pill').textContent?.trim()).toBe('확인 필요')
+    expect(statusView.getByTestId('slack-status-pill').getAttribute('data-tone')).toBe('warn')
+    statusView.unmount()
+
+    let resolveFirst!: (res: Response) => void
+    globalThis.fetch = vi.fn(
+      () => new Promise<Response>((resolve) => { resolveFirst = resolve }),
+    ) as typeof fetch
+    const onMutated = vi.fn()
+    const view = render(
+      html`
+        <${SlackConnectorSection}
+          row=${sampleSlackRow()}
+          canAdmin=${true}
+          keeperNames=${['luna']}
+          refreshNonce=${0}
+          onMutated=${onMutated}
+        />
+      `,
+    )
+    fireEvent.click(view.getByTestId('slack-app-resolve-overlap-btn'))
+    view.unmount()
+    await act(async () => {
+      resolveFirst(jsonResponse({ ok: true }, 200))
+    })
+    expect(onMutated).toHaveBeenCalledTimes(1)
   })
 
   it('binds/unbinds shared channels & DMs with directory name lookup and displays audit history', async () => {

@@ -115,8 +115,20 @@ function mockTriggerPolicyLabelKo(raw: string | null | undefined): string {
   return value || '@멘션 + 스레드'
 }
 
+const mockCopyToClipboard = vi.fn<(text: string) => Promise<boolean>>()
+
+vi.mock('../../components/common/copyable-code', () => ({
+  copyToClipboard: (text: string) => mockCopyToClipboard(text),
+}))
+
 const useConnectorNameDirectorySpy = vi.fn(
-  (_connectorId: string, scope: 'channel' | 'server', enabled: boolean): MockDirectoryState => {
+  (
+    _connectorId: string,
+    scope: 'channel' | 'server',
+    enabled: boolean,
+    _refreshNonce?: number,
+    _directoryRevision?: string,
+  ): MockDirectoryState => {
     if (!enabled) {
       return {
         status: 'idle',
@@ -144,7 +156,9 @@ vi.mock('./connectors-shared', () => ({
     connectorId: string,
     scope: 'channel' | 'server',
     enabled: boolean,
-  ) => useConnectorNameDirectorySpy(connectorId, scope, enabled),
+    refreshNonce?: number,
+    directoryRevision?: string,
+  ) => useConnectorNameDirectorySpy(connectorId, scope, enabled, refreshNonce, directoryRevision),
 }))
 
 vi.mock('./connector-policy-editor', () => ({
@@ -177,8 +191,16 @@ vi.mock('./connector-previews', () => ({
   `,
 }))
 
-import { DiscordConnectorSection } from './connector-discord-section'
-import { SimpleConnectorSection } from './connector-simple-section'
+import {
+  buildDiscordInviteUrl,
+  DISCORD_AGENT_PERMISSIONS_INT,
+  DiscordConnectorSection,
+} from './connector-discord-section'
+import {
+  extractIMessageChatIdentifier,
+  IMESSAGE_CHAT_LOOKUP_CMD,
+  SimpleConnectorSection,
+} from './connector-simple-section'
 
 const originalFetch = globalThis.fetch
 
@@ -276,11 +298,12 @@ function sampleIMessageRow(overrides: Partial<GateConnectorRow> = {}): GateConne
     binding_store_read_ok: true,
     bindings: {
       kind: 'read',
-      rows: [{ channel_id: 'iMessage;-;+821012345678', keeper_name: 'luna' }],
+      rows: [{ channel_id: '+821012345678', keeper_name: 'luna' }],
     },
     targets: null,
     directMessages: null,
     gateway: null,
+    imessage: null,
     ...overrides,
   }
 }
@@ -288,6 +311,7 @@ function sampleIMessageRow(overrides: Partial<GateConnectorRow> = {}): GateConne
 describe('DiscordConnectorSection', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mockCopyToClipboard.mockResolvedValue(true)
   })
 
   afterEach(() => {
@@ -338,10 +362,18 @@ describe('DiscordConnectorSection', () => {
 
     const checklistText = view.getByTestId('discord-setup-checklist').textContent ?? ''
     expect(checklistText).toContain('Message Content Intent')
-    expect(checklistText).toContain('Read Messages/View Channels')
+    expect(checklistText).toContain('Server Members Intent')
+    expect(checklistText).toContain('View Channels')
     expect(checklistText).toContain('Send Messages in Threads')
+    expect(checklistText).toContain('Embed Links')
+    expect(checklistText).toContain('Attach Files')
     expect(checklistText).toContain('Read Message History')
+    expect(checklistText).toContain('Add Reactions')
+    expect(checklistText).toContain(DISCORD_AGENT_PERMISSIONS_INT)
     expect(checklistText).toContain('비공개(Private)')
+    expect(view.getByTestId('discord-agent-features-note').textContent).toContain('👀')
+    expect(useConnectorNameDirectorySpy).toHaveBeenCalledWith('discord', 'channel', true, 0, 'partial:2')
+    expect(useConnectorNameDirectorySpy).toHaveBeenCalledWith('discord', 'server', true, 0, 'partial:2')
 
     const editor = view.getByTestId('mock-policy-editor')
     expect(editor.getAttribute('data-connector')).toBe('discord')
@@ -436,6 +468,8 @@ describe('DiscordConnectorSection', () => {
         trigger: 'user_only:777888999',
       },
     })
+    // Trigger override resets back to inherit default after a successful bind
+    expect((view.getByTestId('discord-trigger-select') as HTMLSelectElement).value).toBe('')
 
     // Switch scope to server + toggle manual ID fallback
     fireEvent.change(view.getByTestId('discord-scope-select'), { target: { value: 'server' } })
@@ -595,11 +629,67 @@ describe('DiscordConnectorSection', () => {
     await Promise.resolve()
     expect(onMutated).not.toHaveBeenCalled()
   })
+
+  it('builds & copies Agent 7-permission invite URL, blocks search Enter submit, reloads ready directory, and clears stale custom keeper', async () => {
+    expect(buildDiscordInviteUrl('12345')).toBeNull()
+    expect(buildDiscordInviteUrl('123456789012345678')).toBe(
+      `https://discord.com/oauth2/authorize?client_id=123456789012345678&scope=bot&permissions=${DISCORD_AGENT_PERMISSIONS_INT}`,
+    )
+
+    const fetchSpy = vi.fn(async () => jsonResponse({ ok: true }, 200))
+    globalThis.fetch = fetchSpy as typeof fetch
+
+    const view = render(
+      html`
+        <${DiscordConnectorSection}
+          row=${sampleDiscordRow({ targets: [] })}
+          canAdmin=${true}
+          keeperNames=${['sangsu', 'sol']}
+          refreshNonce=${1}
+          onMutated=${vi.fn()}
+        />
+      `,
+    )
+
+    // 1-click Agent invite URL builder
+    const copyBtn = view.getByTestId('discord-copy-invite-url') as HTMLButtonElement
+    expect(copyBtn.disabled).toBe(true)
+    fireEvent.change(view.getByTestId('discord-invite-client-id'), {
+      target: { value: '123456789012345678' },
+    })
+    expect(copyBtn.disabled).toBe(false)
+    fireEvent.click(copyBtn)
+    await waitFor(() =>
+      expect(mockCopyToClipboard).toHaveBeenCalledWith(
+        `https://discord.com/oauth2/authorize?client_id=123456789012345678&scope=bot&permissions=${DISCORD_AGENT_PERMISSIONS_INT}`,
+      ),
+    )
+
+    // Ready-state directory reload button works
+    fireEvent.click(view.getByTestId('discord-dir-reload'))
+    expect(mockReloadChannel).toHaveBeenCalledTimes(1)
+
+    // Pressing Enter inside search input does not submit the form
+    const searchInput = view.getByTestId('discord-target-search')
+    const enterEvent = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+    searchInput.dispatchEvent(enterEvent)
+    expect(enterEvent.defaultPrevented).toBe(true)
+    expect(fetchSpy).not.toHaveBeenCalled()
+
+    // Toggling custom keeper back to select clears hidden stale keeperName
+    fireEvent.change(view.getByTestId('discord-target-select'), { target: { value: '1001' } })
+    fireEvent.click(view.getByTestId('discord-keeper-custom-toggle'))
+    fireEvent.change(view.getByTestId('discord-keeper-input'), { target: { value: 'ghost-keeper' } })
+    expect((view.getByTestId('discord-bind-submit') as HTMLButtonElement).disabled).toBe(false)
+    fireEvent.click(view.getByTestId('discord-keeper-custom-toggle'))
+    expect((view.getByTestId('discord-bind-submit') as HTMLButtonElement).disabled).toBe(true)
+  })
 })
 
 describe('SimpleConnectorSection', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mockCopyToClipboard.mockResolvedValue(true)
   })
 
   afterEach(() => {
@@ -685,11 +775,171 @@ describe('SimpleConnectorSection', () => {
     const guideText = view.getByTestId('simple-setup-guide').textContent ?? ''
     expect(guideText).toContain('전체 디스크 접근 권한')
     expect(guideText).toContain('메시지')
+    expect(guideText).toContain('self-chat')
+    expect(guideText).toContain('MASC_IMESSAGE_REPLY_MODE=source-chat')
 
     expect(view.queryByTestId('simple-bind-form')).toBeNull()
     expect(view.queryAllByTestId('simple-unbind-btn')).toHaveLength(0)
-    expect(view.getByTestId('simple-binding-row').textContent).toContain('iMessage;-;+821012345678')
+    expect(view.getByTestId('simple-binding-row').textContent).toContain('+821012345678')
     expect(view.getByTestId('simple-binding-row').textContent).toContain('luna')
+  })
+
+  it('guards against iMessage chat_guid pastes with 1-click chat_identifier extraction, shows live iMessage health pills, and copies safe lookup command', async () => {
+    expect(extractIMessageChatIdentifier('iMessage;-;+821012345678')).toBe('+821012345678')
+    expect(extractIMessageChatIdentifier('any;+;chat42')).toBe('chat42')
+    expect(extractIMessageChatIdentifier('+821012345678')).toBeNull()
+
+    const view = render(
+      html`
+        <${SimpleConnectorSection}
+          row=${sampleIMessageRow({
+            status: 'offline',
+            connected: true,
+            imessage: {
+              poll_state: 'polling',
+              reply_mode: 'self-chat',
+              self_chat_guid: '',
+              cursor_rowid: 12,
+              chat_db_readable: true,
+            },
+          })}
+          canAdmin=${true}
+          keeperNames=${['luna', 'sangsu']}
+          preselectedKeeper="luna"
+          refreshNonce=${0}
+          onMutated=${vi.fn()}
+        />
+      `,
+    )
+
+    // Connected_unavailable (`connected: true, status: 'offline'`) must show warning, NOT green connected.
+    expect(view.getByTestId('simple-status-pill').textContent).toBe('응답 불가 · 확인 필요')
+    expect(view.getByTestId('simple-status-pill').getAttribute('data-tone')).toBe('warn')
+
+    // Live iMessage health pills reflect backend chat_db_readable, reply_mode, and missing self_chat_guid.
+    expect(view.getByTestId('imessage-chatdb-pill').textContent).toBe('chat.db 읽기 가능')
+    expect(view.getByTestId('imessage-reply-mode-pill').textContent).toContain('self-chat')
+    expect(view.getByTestId('imessage-selfchat-missing-pill').textContent).toBe('나와의 채팅 미감지')
+
+    // Safe read-only lookup command copy
+    fireEvent.click(view.getByTestId('imessage-copy-lookup-cmd'))
+    await waitFor(() => expect(mockCopyToClipboard).toHaveBeenCalledWith(IMESSAGE_CHAT_LOOKUP_CMD))
+
+    // Placeholder uses chat_identifier (never iMessage;-; GUID)
+    const input = view.getByTestId('simple-channel-id-input') as HTMLInputElement
+    expect(input.placeholder).toContain('+821012345678')
+    expect(input.placeholder).not.toContain('iMessage;-;')
+
+    // Pasting a full chat_guid triggers inline warning + 1-click extraction
+    fireEvent.change(input, { target: { value: 'iMessage;-;+821012345678' } })
+    expect(view.getByTestId('imessage-guid-warning')).toBeTruthy()
+    fireEvent.click(view.getByTestId('imessage-extract-identifier-btn'))
+    expect(input.value).toBe('+821012345678')
+    expect(view.queryByTestId('imessage-guid-warning')).toBeNull()
+  })
+
+  it('distinguishes Telegram binding-store error & stale status and clears stale custom keeper on toggle', () => {
+    const view = render(
+      html`
+        <${SimpleConnectorSection}
+          row=${sampleTelegramRow({
+            status: 'offline',
+            connected: false,
+            binding_store_read_ok: false,
+            error: 'bindings.json permission denied',
+            bindings: { kind: 'unreadable', error: 'bindings.json permission denied' },
+          })}
+          canAdmin=${true}
+          keeperNames=${['sangsu']}
+          refreshNonce=${0}
+          onMutated=${vi.fn()}
+        />
+      `,
+    )
+    expect(view.getByTestId('simple-status-pill').textContent).toBe('설정·저장소 확인 필요')
+    expect(view.getByTestId('simple-subtab-bindings').textContent).toBe('연결 목록 (확인 필요)')
+
+    // Stale status renders 응답 지연
+    view.rerender(
+      html`
+        <${SimpleConnectorSection}
+          row=${sampleTelegramRow({ status: 'stale', connected: true, error: '' })}
+          canAdmin=${true}
+          keeperNames=${['sangsu']}
+          refreshNonce=${0}
+          onMutated=${vi.fn()}
+        />
+      `,
+    )
+    expect(view.getByTestId('simple-status-pill').textContent).toBe('응답 지연')
+
+    // Toggling custom keeper back to select clears hidden stale keeperName
+    fireEvent.change(view.getByTestId('simple-channel-id-input'), { target: { value: '-100123' } })
+    fireEvent.click(view.getByTestId('simple-keeper-custom-toggle'))
+    fireEvent.change(view.getByTestId('simple-keeper-input'), { target: { value: 'ghost' } })
+    expect((view.getByTestId('simple-bind-submit') as HTMLButtonElement).disabled).toBe(false)
+    fireEvent.click(view.getByTestId('simple-keeper-custom-toggle'))
+    expect((view.getByTestId('simple-bind-submit') as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('blocks same-tick double submit and guards A->B->A stale settlement on SimpleConnectorSection', async () => {
+    let resolveFirst!: (res: Response) => void
+    const calls: string[] = []
+    globalThis.fetch = vi.fn((input: RequestInfo | URL) => {
+      calls.push(String(input))
+      if (calls.length === 1) {
+        return new Promise<Response>((resolve) => { resolveFirst = resolve })
+      }
+      return Promise.resolve(jsonResponse({ ok: true }))
+    }) as typeof fetch
+
+    const onMutated = vi.fn()
+    const view = render(
+      html`
+        <${SimpleConnectorSection}
+          row=${sampleTelegramRow({ status: 'connected', connected: true, error: '' })}
+          canAdmin=${true}
+          keeperNames=${['sangsu']}
+          preselectedKeeper="sangsu"
+          refreshNonce=${0}
+          onMutated=${onMutated}
+        />
+      `,
+    )
+
+    fireEvent.change(view.getByTestId('simple-channel-id-input'), { target: { value: '-100111' } })
+    const form = view.getByTestId('simple-bind-form')
+    fireEvent.submit(form)
+    fireEvent.submit(form)
+    expect(calls).toHaveLength(1)
+
+    // Switch Telegram -> iMessage -> Telegram before Request #1 resolves, type new draft.
+    view.rerender(
+      html`
+        <${SimpleConnectorSection}
+          row=${sampleIMessageRow()}
+          canAdmin=${true}
+          keeperNames=${['sangsu']}
+          refreshNonce=${0}
+          onMutated=${onMutated}
+        />
+      `,
+    )
+    view.rerender(
+      html`
+        <${SimpleConnectorSection}
+          row=${sampleTelegramRow({ status: 'connected', connected: true, error: '' })}
+          canAdmin=${true}
+          keeperNames=${['sangsu']}
+          refreshNonce=${0}
+          onMutated=${onMutated}
+        />
+      `,
+    )
+    fireEvent.change(view.getByTestId('simple-channel-id-input'), { target: { value: '-100222' } })
+    await act(async () => { resolveFirst(jsonResponse({ ok: true })) })
+    expect(onMutated).toHaveBeenCalledTimes(1)
+    expect((view.getByTestId('simple-channel-id-input') as HTMLInputElement).value).toBe('-100222')
   })
 
   it('surfaces server errors honestly on bind failure without calling onMutated', async () => {

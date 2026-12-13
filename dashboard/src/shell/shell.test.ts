@@ -186,6 +186,27 @@ describe('Proposal A+ Shell components', () => {
     expect(container.querySelector('[data-nav-id="lanes"]')?.hasAttribute('data-rbac-locked')).toBe(false)
     expect(container.querySelector('[data-nav-id="observability"]')?.hasAttribute('data-rbac-locked')).toBe(false)
 
+    // When a worker visits the member-accessible /settings/connectors subroute, Settings must be
+    // active WITHOUT rendering a contradictory data-rbac-locked="true" lock badge.
+    await act(async () => {
+      navigate('/settings/connectors')
+    })
+    const activeSettings = container.querySelector('[data-nav-id="settings"]')
+    expect(activeSettings?.classList.contains('is-active')).toBe(true)
+    expect(activeSettings?.hasAttribute('data-rbac-locked')).toBe(false)
+
+    // Non-member player on /settings/connectors must RETAIN data-rbac-locked="true".
+    const prevSession = authSession.value
+    await act(async () => {
+      authSession.value = makeSignedInSession({ role: 'player', authMethods: AUTH_METHODS })
+    })
+    expect(container.querySelector('[data-nav-id="settings"]')?.getAttribute('data-rbac-locked')).toBe('true')
+    await act(async () => {
+      authSession.value = prevSession
+      navigate('/lanes')
+    })
+    expect(container.querySelector('[data-nav-id="settings"]')?.getAttribute('data-rbac-locked')).toBe('true')
+
     // Opening Quick-Peek at <=1440px auto-collapses rail to 56px
     await act(async () => {
       openInspectDrawer({ title: 'Diff', kind: 'diff', data: {} })

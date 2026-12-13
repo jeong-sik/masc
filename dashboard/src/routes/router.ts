@@ -522,16 +522,26 @@ export function resolveRoute(rawInput: string): ResolvedRoute {
 
   if (head === 'settings') {
     const sub = segments[1]?.toLowerCase() || 'runtime'
-    const isConnectors = sub === 'connectors'
+    const normalizedFromQuery = sub === 'runtime' && query.section?.toLowerCase() === 'connectors'
+    const isConnectors = sub === 'connectors' || normalizedFromQuery
+    const effectiveSub = isConnectors ? 'connectors' : sub
+    let normalizedQuery = query
+    if (normalizedFromQuery) {
+      const rest: Record<string, string> = {}
+      for (const [k, v] of Object.entries(query)) {
+        if (k !== 'section') rest[k] = v
+      }
+      normalizedQuery = rest
+    }
     return {
-      path: sub === 'runtime'
+      path: effectiveSub === 'runtime'
         ? ROUTE.settings
         : isConnectors
           ? ROUTE.settingsConnectors
-          : settingsSectionPath(sub),
+          : settingsSectionPath(effectiveSub),
       workspace: 'settings',
-      subroute: sub,
-      query,
+      subroute: effectiveSub,
+      query: normalizedQuery,
       access: isConnectors ? 'member' : 'admin',
       supportsTimeWindow: false,
       defaultProvenance: 'SYNCED',

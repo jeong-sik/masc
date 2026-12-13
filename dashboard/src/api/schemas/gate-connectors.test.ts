@@ -144,6 +144,39 @@ describe('parseGateConnectorsResponse', () => {
     expect(connectors[0]?.bindings).toEqual({ kind: 'unreadable', error: 'broken' })
   })
 
+  it('parses iMessage poll_state/reply_mode diagnostics and rejects drifted values', () => {
+    const imessageRow = {
+      ...baseRow,
+      connector_id: 'imessage',
+      display_name: 'iMessage',
+      channel: 'imessage',
+      poll_state: 'polling',
+      reply_mode: 'self-chat',
+      self_chat_guid: 'iMessage;-;+821012345678',
+      cursor_rowid: 42,
+      chat_db_readable: true,
+    }
+    const { connectors } = parseGateConnectorsResponse({ connectors: [imessageRow, telegramRow] })
+    expect(connectors[0]?.imessage).toEqual({
+      poll_state: 'polling',
+      reply_mode: 'self-chat',
+      self_chat_guid: 'iMessage;-;+821012345678',
+      cursor_rowid: 42,
+      chat_db_readable: true,
+    })
+    expect(connectors[1]?.imessage).toBeNull()
+    expect(() =>
+      parseGateConnectorsResponse({
+        connectors: [{ ...imessageRow, reply_mode: 'broadcast' }],
+      }),
+    ).toThrow(GateConnectorsSchemaDriftError)
+    expect(() =>
+      parseGateConnectorsResponse({
+        connectors: [{ ...imessageRow, poll_state: 'sleeping' }],
+      }),
+    ).toThrow(GateConnectorsSchemaDriftError)
+  })
+
   it.each([
     ['an unknown gateway_state', { ...discordRow, gateway_state: 'sleeping' }],
     ['a gateway block without bot_token_present', { ...slackRow, bot_token_present: undefined }],

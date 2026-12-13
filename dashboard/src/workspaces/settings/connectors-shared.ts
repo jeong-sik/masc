@@ -253,6 +253,8 @@ export function useConnectorNameDirectory(
   connectorId: string,
   scope: 'channel' | 'server',
   enabled: boolean,
+  refreshNonce = 0,
+  directoryRevision = '',
 ): {
   readonly status: 'idle' | 'loading' | 'ready' | 'error'
   readonly mappings: readonly GateConnectorNameMapping[]
@@ -289,67 +291,87 @@ export function useConnectorNameDirectory(
     }
   }, [])
 
-  const readPage = useCallback(async (previous: DirectoryPage | null, abortExisting = false) => {
-    if (!active || !isEpochCurrent(epoch) || !canAccessMemberWorkspace(authSession.peek())) return
-    if (requestRef.current) {
-      if (!abortExisting) return
-      requestRef.current.abort()
-      requestRef.current = null
-    }
-    const controller = new AbortController()
-    requestRef.current = controller
-    const startEpoch = epoch
-    setState({ key: scopeKey, status: 'loading', page: previous, error: null })
+  const readPage = useCallback(
+    async (
+      previous: DirectoryPage | null,
+      abortExisting = false,
+      keepVisibleOnRefresh = false,
+    ) => {
+      if (!active || !isEpochCurrent(epoch) || !canAccessMemberWorkspace(authSession.peek())) return
+      if (requestRef.current) {
+        if (!abortExisting) return
+        requestRef.current.abort()
+        requestRef.current = null
+      }
+      const controller = new AbortController()
+      requestRef.current = controller
+      const startEpoch = epoch
+      const retainedPage =
+        previous !== null
+          ? previous
+          : keepVisibleOnRefresh && pageRef.current.key === scopeKey
+            ? pageRef.current.page
+            : null
+      setState({ key: scopeKey, status: 'loading', page: retainedPage, error: null })
 
-    const after = previous?.next ?? null
-    const query = new URLSearchParams({ name: connectorId, scope })
-    if (after !== null) query.set('after_id', after)
+      const after = previous?.next ?? null
+      const query = new URLSearchParams({ name: connectorId, scope })
+      if (after !== null) query.set('after_id', after)
 
-    const result = await apiGet<DirectoryPage>(`/api/v1/gate/connector/names?${query}`, {
-      signal: controller.signal,
-      cache: 'no-store',
-      decode: (raw): DirectoryPage => {
-        const page = parseGateConnectorNamesResponse(raw)
-        if (page.connector_id !== connectorId || page.kind !== scope || page.after_id !== after) {
-          throw new Error('서버가 요청한 범위의 대상 목록을 반환하지 않았습니다.')
-        }
-        let lastId = after
-        for (const { id } of page.mappings) {
-          if (lastId !== null && id <= lastId) {
-            throw new Error('대상 목록의 ID 순서가 올바르지 않습니다.')
+      const result = await apiGet<DirectoryPage>(`/api/v1/gate/connector/names?${query}`, {
+        signal: controller.signal,
+        cache: 'no-store',
+        decode: (raw): DirectoryPage => {
+          const page = parseGateConnectorNamesResponse(raw)
+          if (page.connector_id !== connectorId || page.kind !== scope || page.after_id !== after) {
+            throw new Error('서버가 요청한 범위의 대상 목록을 반환하지 않았습니다.')
           }
-          lastId = id
-        }
-        const next = page.has_more ? page.next_after_id : null
-        if (page.has_more && (next === null || next !== page.mappings.at(-1)?.id)) {
-          throw new Error('대상 목록의 다음 페이지를 확인할 수 없습니다.')
-        }
-        return {
-          mappings: [...(previous?.mappings ?? []), ...page.mappings],
-          next,
-        }
-      },
-    })
+          let lastId = after
+          for (const { id } of page.mappings) {
+            if (lastId !== null && id <= lastId) {
+              throw new Error('대상 목록의 ID 순서가 올바르지 않습니다.')
+            }
+            lastId = id
+          }
+          const next = page.has_more ? page.next_after_id : null
+          if (page.has_more && (next === null || next !== page.mappings.at(-1)?.id)) {
+            throw new Error('대상 목록의 다음 페이지를 확인할 수 없습니다.')
+          }
+          return {
+            mappings: [...(previous?.mappings ?? []), ...page.mappings],
+            next,
+          }
+        },
+      })
 
-    if (requestRef.current !== controller || controller.signal.aborted) return
-    requestRef.current = null
-    if (!mountedRef.current || !isEpochCurrent(startEpoch) || !canAccessMemberWorkspace(authSession.peek())) {
-      return
-    }
+      if (requestRef.current !== controller || controller.signal.aborted) return
+      requestRef.current = null
+      if (!mountedRef.current || !isEpochCurrent(startEpoch) || !canAccessMemberWorkspace(authSession.peek())) {
+        return
+      }
 
-    if (result.ok) {
-      pageRef.current = { key: scopeKey, page: result.value }
-      setState({ key: scopeKey, status: 'ready', page: result.value, error: null })
-    } else {
-      pageRef.current = { key: scopeKey, page: previous }
-      setState({ key: scopeKey, status: 'error', page: previous, error: result.error.message })
-    }
-  }, [active, connectorId, epoch, scope, scopeKey])
+      if (result.ok) {
+        pageRef.current = { key: scopeKey, page: result.value }
+        setState({ key: scopeKey, status: 'ready', page: result.value, error: null })
+      } else {
+        pageRef.current = { key: scopeKey, page: retainedPage }
+        setState({ key: scopeKey, status: 'error', page: retainedPage, error: result.error.message })
+      }
+    },
+    [active, connectorId, epoch, scope, scopeKey],
+  )
+
+  const lastRefreshRef = useRef<{
+    readonly scopeKey: string
+    readonly refreshNonce: number
+    readonly directoryRevision: string
+  }>({ scopeKey, refreshNonce, directoryRevision })
 
   useEffect(() => {
     requestRef.current?.abort()
     requestRef.current = null
     pageRef.current = { key: scopeKey, page: null }
+    lastRefreshRef.current = { scopeKey, refreshNonce, directoryRevision }
     if (!active) {
       setState({ key: scopeKey, status: 'idle', page: null, error: null })
       return undefined
@@ -361,6 +383,17 @@ export function useConnectorNameDirectory(
     }
   }, [active, readPage, scopeKey])
 
+  // Re-read directory when caller bumps refreshNonce or backend directoryRevision advances,
+  // keeping existing mappings visible until the fresh page arrives (and on transient error).
+  useEffect(() => {
+    const prev = lastRefreshRef.current
+    if (prev.scopeKey !== scopeKey) return
+    if (prev.refreshNonce === refreshNonce && prev.directoryRevision === directoryRevision) return
+    lastRefreshRef.current = { scopeKey, refreshNonce, directoryRevision }
+    if (!active) return
+    void readPage(null, true, true)
+  }, [active, directoryRevision, readPage, refreshNonce, scopeKey])
+
   const loadMore = useCallback(() => {
     if (!active) return
     const current = pageRef.current.key === scopeKey ? pageRef.current.page : null
@@ -370,8 +403,7 @@ export function useConnectorNameDirectory(
 
   const reload = useCallback(() => {
     if (!active) return
-    pageRef.current = { key: scopeKey, page: null }
-    void readPage(null, true)
+    void readPage(null, true, true)
   }, [active, readPage, scopeKey])
 
   if (!active) {

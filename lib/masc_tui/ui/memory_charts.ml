@@ -1,5 +1,6 @@
 module Format_val = Masc_tui_core.Format_val
 module Glyph = Masc_tui_core.Glyph
+module Memory_instant = Masc_tui_core.Memory_instant
 module Observed = Masc_tui_core.Observed
 module Rect = Masc_tui_core.Rect
 module Say = Masc_tui_core.Say

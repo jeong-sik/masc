@@ -295,6 +295,20 @@ let missing_folded_counters (active : history) =
     not (Memory_id_clset.has_exact_coverage prefix ~through_seq:(through_seq boundary))
 ;;
 
+let live_projection (history : history) =
+  let retained = history.retained in
+  (* A projection has discarded evidence. It can never be a source
+     for rewriting the archive, even when the raw input can be. *)
+  { history with
+    changes = retained.live_only
+  ; unreadable = retained.live_unreadable
+  ; unsequenced = []
+  ; folded = None
+  ; id_counts = None
+  ; retained = { retained with detached = true }
+  }
+;;
+
 let lineage (history : history) =
   let retained = history.retained in
   let through = through_seq history.folded in
@@ -309,18 +323,7 @@ let lineage (history : history) =
   in
   match coverage with
   | Live_only ->
-    let active =
-      (* A projection has discarded evidence. It can never be a source
-         for rewriting the archive, even when the raw input can be. *)
-      { history with
-        changes = retained.live_only
-      ; unreadable = retained.live_unreadable
-      ; unsequenced = []
-      ; folded = None
-      ; id_counts = None
-      ; retained = { retained with detached = true }
-      }
-    in
+    let active = live_projection history in
     let counts = List.fold_left count_change Memory_id_clset.empty active.changes in
     { active; counts = Memory_id_clset.mark_lower_bound counts; coverage }
   | Lower_bound | Complete ->
@@ -772,7 +775,7 @@ let read_projection ~ledger path ~current =
     | false, Some (_, _, inherited) when history.retained.detached ->
       { history with unsequenced = inherited; changes = history.retained.live_only }, false
     | false, None when history.retained.detached ->
-      { history with unsequenced = []; changes = history.retained.live_only }, false
+      live_projection history, false
     | true, Some (rows, unreadable, _) ->
       { history with unsequenced = []; changes = rows; unreadable },
       Laws.covers sequence 0 last_seq rows

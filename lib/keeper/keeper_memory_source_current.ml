@@ -560,7 +560,9 @@ module Revision = Keeper_memory_budget_laws.Revision
 let update_locked ?clock ~store_error ~keepers_dir ~keeper_id ~on_commit build =
   Fs_compat.mkdir_p keepers_dir;
   let path = path_for_keepers_dir ~keepers_dir ~keeper_id in
-  File_lock_eio.with_lock ?clock path (fun () ->
+  let entered = ref false in
+  let update () =
+    entered := true;
     let* previous =
       Result.map_error store_error (read_for_keepers_dir ~keepers_dir ~keeper_id)
     in
@@ -572,7 +574,16 @@ let update_locked ?clock ~store_error ~keepers_dir ~keeper_id ~on_commit build =
     | Save next ->
       let+ snapshot = Result.map_error store_error (save_snapshot path next) in
       on_commit snapshot outcome;
-      snapshot, outcome)
+      snapshot, outcome
+  in
+  (* A callback or release can raise after publication. Its failure
+     must never be described as a refusal to acquire the lock. *)
+  match File_lock_eio.with_lock ?clock path update with
+  | result -> result
+  | exception ((Unix.Unix_error _ | Sys_error _) as exn) when not !entered ->
+    Error (store_error ("source memory lock unavailable: " ^ Printexc.to_string exn))
+  | exception File_lock_eio.Flock_timeout _ when not !entered ->
+    Error (store_error "source memory lock acquisition timed out")
 ;;
 
 type commit_observer = keepers_dir:string -> keeper_id:string -> unit

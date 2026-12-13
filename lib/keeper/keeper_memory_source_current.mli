@@ -162,6 +162,8 @@ val read_for_keepers_dir :
     fact, because the receipt renders the new update time. With [expected_sha256],
     a mismatch returns [Source_changed_since_read] before changing memory. A
     successful replacement clears the pending invalidation for that path.
+    Lock acquisition failures return [Store_write_failed] before publication.
+    Callback and cleanup exceptions remain distinct from that refusal.
 
     [ordinary_facts] reads from the canonical directory used by the locked
     update. Admission uses one observation for both aggregate sizes. Only

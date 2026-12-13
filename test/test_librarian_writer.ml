@@ -399,6 +399,35 @@ let test_the_first_step_runs_before_every_boot () =
       (status_text writer))
 ;;
 
+module Fresh = Masc_test_deps.Fresh_process
+
+let boot_with_pipe =
+  let run () =
+    with_switch (fun sw ->
+      let place = started_place () in
+      let starts = Atomic.make 0 in
+      let start_turn_log () = Atomic.incr starts; Ok () in
+      let path = Writer.lock_path_for_keepers_dir ~keepers_dir:place.memory_dir ~keeper_id in
+      Unix.mkfifo path 0o600;
+      let writer = start ~start_turn_log ~sw place in
+      Writer.compaction_epoch_advanced writer ~epoch_id:7;
+      check string "a bad lock stops the writer" "the store is stopped: store unwritable"
+        (write writer "first attempt");
+      check int "no turn-log mutation without ownership" 0 (Atomic.get starts);
+      check bool "the FIFO is preserved" true ((Unix.lstat path).st_kind = Unix.S_FIFO);
+      (match Writer.held writer with
+       | Held state -> check (option int) "retain the epoch" (Some 7)
+                         state.pending_molt.compaction_epoch
+       | _ -> fail "expected a stopped owner");
+      Unix.unlink path;
+      check string "the same writer can recover" "done" (act_text (Writer.resume writer));
+      check int "one successful start" 1 (Atomic.get starts);
+      check string "the first commit is still available" "written as commit 1"
+        (write writer "first attempt"))
+  in
+  { Fresh.all = [ () ]; name = (fun () -> "writer-lock-fifo"); run }
+;;
+
 let test_one_writer_holds_the_lock () =
   with_switch (fun sw ->
     let place = started_place () in
@@ -483,6 +512,7 @@ let test_says_nothing_while_stopped () =
 ;;
 
 let () =
+  Fresh.run_requested_case boot_with_pipe;
   run "librarian_writer"
     [ ( "writer"
       , [ test_case "a write waits for the boot" `Quick test_write_waits_for_the_boot
@@ -500,6 +530,8 @@ let () =
         ; test_case "stopped until resumed" `Quick test_stopped_until_resumed
         ; test_case "the first step runs before every boot" `Quick
             test_the_first_step_runs_before_every_boot
+        ; test_case "a writer refuses a FIFO lock" `Quick (fun () ->
+            Fresh.check boot_with_pipe () ~within_s:5. ~contract:"writer boot waited for a reader")
         ; test_case "one writer holds the lock" `Quick test_one_writer_holds_the_lock
         ] )
     ; ( "what it says"

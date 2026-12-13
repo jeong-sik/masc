@@ -6,7 +6,9 @@ come from their live calls. Nothing here searches the ordinary song catalog.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections import Counter
+from dataclasses import dataclass, replace
+from datetime import datetime
 import hashlib
 import json
 import math
@@ -15,9 +17,100 @@ import re
 import secrets
 import shutil
 
-from models import plain, read_private_file, spoken
+from models import plain, read_private_file, slug, spoken
 from spot_mix import probe_audio_duration
 from voice import MAX_MP3_BYTES, _atomic_write_mp3, voice_stamp
+
+
+def _instant(value: str) -> float:
+    if not isinstance(value, str):
+        raise ValueError("Use an ISO 8601 date and time with an offset")
+    at = datetime.fromisoformat(value)
+    if at.tzinfo is None:
+        raise ValueError("A start or end timestamp needs a UTC offset")
+    return at.timestamp()
+
+
+@dataclass(frozen=True)
+class Rotation:
+    """Calendar eligibility uses station-local months and absolute campaign limits."""
+    kind: str = "bumper"
+    months: tuple[int, ...] = ()
+    channels: tuple[str, ...] = ()
+    start: float | None = None
+    end: float | None = None
+    minute: int | None = None
+
+    @classmethod
+    def parse(cls, row: dict, *, rendered: bool = False):
+        common = {"kind", "title", "notice", "channels", "months", "starts_at", "ends_at", "minute"}
+        fields = {"sha256", "seconds", "music_after"} if rendered else {
+            "mood", "original_sha256", "station_owned", "excerpt_seconds",
+        }
+        if set(row) - common - fields:
+            raise ValueError("Unknown station calendar field")
+        kind = row.get("kind")
+        if kind not in ("bumper", "promo", "original", "ad", "campaign"):
+            raise ValueError("Unsupported station material")
+        months, channels = row.get("months", []), row.get("channels", [])
+        if (not isinstance(months, list) or any(type(m) is not int or not 1 <= m <= 12 for m in months)
+                or ("months" in row and not months)):
+            raise ValueError("Specify the months from 1 to 12")
+        if not isinstance(channels, list) or ("channels" in row and not channels):
+            raise ValueError("An explicit channel list must not be empty")
+        targets = tuple(slug(name, "channel") for name in channels)
+        start = _instant(row["starts_at"]) if "starts_at" in row else None
+        end = _instant(row["ends_at"]) if "ends_at" in row else None
+        if "minute" in row and row["minute"] is None:
+            raise ValueError("Use a minute number")
+        if start is not None and end is not None and start >= end:
+            raise ValueError("An end time must be later than the start")
+        minute = row.get("minute")
+        if kind in ("ad", "campaign"):
+            if type(minute) is not int or not 0 <= minute < 60:
+                raise ValueError("A campaign or ad needs an hourly minute")
+            if start is None or end is None:
+                raise ValueError("A campaign or ad needs explicit start and end timestamps")
+        elif minute is not None:
+            raise ValueError("Only campaign and ad spots have an hourly minute")
+        return cls(kind, tuple(months), targets, start, end, minute)
+
+    @property
+    def evergreen_notice(self) -> bool:
+        return (self.kind in ("bumper", "promo") and self.start is None and self.end is None
+                and not self.months and not self.channels)
+
+    def eligible(self, channel: str, now: float, tz, seconds: float) -> bool:
+        if self.channels and channel not in self.channels:
+            return False
+        if self.start is not None and now < self.start:
+            return False
+        if self.end is not None and (now >= self.end or now + seconds > self.end):
+            return False
+        if self.months:
+            first = datetime.fromtimestamp(now, tz)
+            last = datetime.fromtimestamp(now + seconds - 0.0001, tz)
+            if first.month not in self.months or last.month not in self.months:
+                return False
+        return True
+
+    def due_at(self, now: float, tz) -> float | None:
+        if self.minute is None:
+            return None
+        # Use the same whole second for the local minute and the slot key.
+        second = math.floor(now)
+        local = datetime.fromtimestamp(second, tz)
+        elapsed = ((local.minute - self.minute) % 60) * 60 + local.second
+        if elapsed >= 8 * 60:
+            return None
+        slot = second - elapsed
+        # A late handoff cannot backdate an ad into the previous campaign.
+        if self.start is not None and slot < self.start:
+            return None
+        scheduled = datetime.fromtimestamp(slot, tz)
+        if scheduled.minute != self.minute or (self.months and scheduled.month not in self.months):
+            return None
+        return slot
 
 
 @dataclass(frozen=True)
@@ -27,12 +120,14 @@ class StationClip:
     filename: str
     duration: float
     music_after: float | None
+    rotation: Rotation = Rotation()
 
 
 class StationBreaks:
     def __init__(self, root: Path, clips: list[StationClip], *, masters: Path | None = None):
         self.root = root
         self.masters = masters
+        self.by_filename = {c.filename: c for c in clips}
         self.verified = {c.filename: voice_stamp(root, c.filename) for c in clips}
 
         self.short = [c for c in clips if c.music_after is None]
@@ -40,6 +135,7 @@ class StationBreaks:
         if not self.short or not self.music:
             raise ValueError("Provide both station notices and announced music")
         self.recent: dict[tuple[str, bool], list[str]] = {}
+        self.suspended = False
 
     @property
     def library(self) -> set[str]:
@@ -67,21 +163,60 @@ class StationBreaks:
     def ready(self) -> bool:
         return all(any(self.available(c.filename) for c in group) for group in (self.short, self.music))
 
-    def select(self, channel: str, *, music: bool, remaining: float | None) -> StationClip | None:
+    def permits_playing(self, segment: dict, tz) -> bool:
+        clip = self.by_filename.get(segment["audio_file"])
+        if not clip or (self.suspended and not clip.rotation.evergreen_notice):
+            return False
+        return clip.rotation.eligible(segment["channel"], segment["started_at"], tz,
+                                      segment["ends_at"] - segment["started_at"])
+
+    def eligible(self, channel: str, now: float, tz):
+        for clip in self.short + self.music:
+            if self.suspended and not (clip.rotation.evergreen_notice and clip.music_after is None):
+                continue
+            if clip.rotation.eligible(channel, now, tz, clip.duration) and self.available(clip.filename):
+                yield clip
+
+    def status(self, channel: str, now: float, tz) -> dict:
+        local = datetime.fromtimestamp(now, tz)
+        clips = list(self.eligible(channel, now, tz))
+        counts = Counter(c.rotation.kind for c in clips)
+        return {
+            "month": local.strftime("%Y-%m"),
+            "eligible": dict(counts),
+            "ready": (not self.suspended and any(c.music_after is not None for c in clips)
+                      and any(c.rotation.minute is None and c.music_after is None for c in clips)),
+            "update_error": self.suspended,
+            "expires_at": min((c.rotation.end for c in clips if c.rotation.end is not None), default=None),
+        }
+
+    def select(self, channel: str, *, music: bool, remaining: float | None,
+               now: float, tz, timed: bool = False, last_slot: float | None = None,
+               recent_timed: set[str] | None = None) -> StationClip | None:
         history = self.recent.setdefault((channel, music), [])
-        clips = self.music if music else self.short
-        valid = [c for c in clips if self.available(c.filename)]
+        valid = []
+        for clip in self.eligible(channel, now, tz):
+            if (clip.music_after is not None) != music or (clip.rotation.minute is not None) != timed:
+                continue
+            if timed:
+                slot = clip.rotation.due_at(now, tz)
+                if (slot is None or (last_slot is not None and slot <= last_slot)
+                        or (recent_timed and clip.filename in recent_timed)):
+                    continue
+            valid.append(clip)
         if remaining is not None:
-            # Never announce an original without time to reach its first bar.
-            if music:
-                valid = [c for c in valid if c.duration <= remaining]
-            else:
-                fitting = [c for c in valid if c.duration <= remaining]
-                valid = fitting or sorted(valid, key=lambda c: c.duration)[:1]
+            # Only an evergreen ID may be shortened at the exact programme cut.
+            fitting = [c for c in valid if c.duration <= remaining]
+            if not fitting and not music and not timed:
+                fitting = sorted((c for c in valid if c.rotation.evergreen_notice), key=lambda c: c.duration)[:1]
+            valid = fitting
         if not valid:
             return None
-        window = min(8, len(valid) - 1)
-        recent = history[-window:] if window else []
+        # Leaving a single candidate turns every small monthly selection
+        # into the same repeating sequence. Keep two choices when possible.
+        window = min(8, max(1, len(valid) - 2))
+        pool = {c.filename for c in valid}
+        recent = [name for name in history if name in pool][-window:]
         return secrets.choice([c for c in valid if c.filename not in recent] or valid)
 
     def started(self, channel: str, clip: StationClip):
@@ -94,16 +229,21 @@ def load_breaks(data_dir: Path | None, audio_dir: Path) -> StationBreaks | None:
     if data_dir is None:
         return None
     index = data_dir / "station-breaks.json"
-    if not index.exists():
+    try:
+        raw = read_private_file(index)
+    except FileNotFoundError:
         return None
-    doc = json.loads(read_private_file(index))
-    if not isinstance(doc, dict) or doc.get("version") != 1 or not isinstance(doc.get("clips"), list):
+    doc = json.loads(raw)
+    if (not isinstance(doc, dict) or type(doc.get("version")) is not int
+            or doc["version"] not in (1, 2) or not isinstance(doc.get("clips"), list)):
         raise ValueError("Invalid station-breaks.json")
     clips: list[StationClip] = []
     seen = set()
     for row in doc["clips"]:
         if not isinstance(row, dict):
             raise ValueError("Invalid station break entry")
+        if doc["version"] == 1 and set(row) - {"title", "notice", "seconds", "music_after", "sha256"}:
+            raise ValueError("A dated or targeted station clip requires calendar version 2")
         digest = row.get("sha256")
         if not isinstance(digest, str) or not re.fullmatch(r"[a-f0-9]{64}", digest) or digest in seen:
             raise ValueError("Invalid or repeated station break digest")
@@ -114,8 +254,12 @@ def load_breaks(data_dir: Path | None, audio_dir: Path) -> StationBreaks | None:
             raise ValueError("Missing station break duration")
         if offset is not None and (type(offset) not in (int, float) or not 0 < offset < duration):
             raise ValueError("Station music needs a spoken introduction")
+        policy = (Rotation.parse(row, rendered=True) if doc["version"] == 2
+                  else Rotation("original" if offset is not None else "bumper"))
+        if (policy.kind == "original") != (offset is not None):
+            raise ValueError("Only an introduced original may contain music")
         clip = StationClip(plain(row.get("title"), 120), spoken(row.get("notice"), 480),
-                           f"station-{digest}.mp3", duration, offset)
+                           f"station-{digest}.mp3", duration, offset, policy)
         audio = read_private_file(data_dir / "station-breaks" / f"{digest}.mp3", max_bytes=MAX_MP3_BYTES)
         if not audio or hashlib.sha256(audio).hexdigest() != digest:
             raise ValueError("Station recording differs from its prepared audio")
@@ -125,5 +269,7 @@ def load_breaks(data_dir: Path | None, audio_dir: Path) -> StationBreaks | None:
         length = probe_audio_duration(shutil.which("ffmpeg") or "ffmpeg", target)
         if length is None or abs(duration - length) > 0.05:
             raise ValueError("Station break duration differs from the audio")
-        clips.append(clip)
+        clips.append(replace(clip, duration=length))
+    if not any(c.rotation.evergreen_notice for c in clips):
+        raise ValueError("Provide at least one evergreen station notice for every channel")
     return StationBreaks(audio_dir, clips, masters=data_dir / "station-breaks")

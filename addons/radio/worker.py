@@ -677,6 +677,9 @@ class RadioWorker:
         show, slot_start, slot_end = ch.current_show(now, tz)
         active_host, shift_row, _, _ = self.air.effective_host(ch, now, tz)
         cur = self.air.current_air(ch, now)
+        calendar = self.air.breaks.status(ch.id, now, tz) if self.air.breaks else {
+            "ready": False, "update_error": self.air.breaks_error,
+        }
         remaining_track = None
         if cur and cur["kind"] == "track" and cur.get("ends_at"):
             remaining_track = max(0, int(round(float(cur["ends_at"]) - now)))
@@ -820,7 +823,8 @@ class RadioWorker:
                 "script_delivery": st.script_delivery.value,
                 "active_shift": active_shift,
                 "next_break": self.air.next_break(ch, now),
-                "station_breaks_ready": bool(self.air.breaks and self.air.breaks.ready()),
+                "station_breaks_ready": calendar["ready"],
+                "station_calendar": calendar,
                 "upcoming_shifts": upcoming_shifts,
                 "show": (
                     {
@@ -2099,6 +2103,50 @@ def _validate_optional_spotify_toml(path: Path | None) -> bool:
         raise ValueError(f"spotify.toml cannot be read safely: {exc.strerror or type(exc).__name__}") from None
 
 
+def _break_revision(data_dir: Path | None):
+    if not data_dir:
+        return None
+    try:
+        info = (data_dir / "station-breaks.json").lstat()
+        return info.st_ino, info.st_mtime_ns, info.st_ctime_ns, info.st_size
+    except FileNotFoundError:
+        return None
+
+
+async def reload_station_breaks(air: AirEngine, data_dir: Path | None, previous):
+    # Validate in the background. Mutate the live pointer only on the air loop.
+    try:
+        revision = _break_revision(data_dir)
+        if revision == previous and not air.breaks_error and (revision is not None or not air.uses_station_breaks):
+            return previous
+        if revision is not None and air.store.get_meta("station_reel_required") != "yes":
+            air.store.set_meta("station_reel_required", "yes")
+        # Validate against the still-playing reel. Suspend it only on failure.
+        replacement = await asyncio.to_thread(load_breaks, data_dir, air.store.audio_dir)
+        if replacement is None and air.uses_station_breaks:
+            raise ValueError("Active station library was removed")
+        if revision != _break_revision(data_dir):
+            raise ValueError("Station library changed during validation")
+        if replacement and air.breaks:
+            replacement.recent = air.breaks.recent
+        air.breaks = replacement
+        air.breaks_error = False
+        return revision
+    except (OSError, ValueError, OverflowError, TypeError, KeyError, RecursionError) as exc:
+        if not air.breaks_error:
+            LOG.error("Station calendar unavailable (%s). Using station IDs.", type(exc).__name__)
+        air.breaks_error = True
+        if air.breaks:
+            air.breaks.suspended = True
+        return previous
+
+
+async def station_break_loop(air, data_dir, revision):
+    while True:
+        await asyncio.sleep(30 if air.breaks_error else 3)
+        revision = await reload_station_breaks(air, data_dir, revision)
+
+
 async def serve(args):
     version, wired_outputs = _load_wired_outputs(HERE / "lane.toml")
     workspace = workspace_root(args.base_path) if args.base_path else None
@@ -2187,16 +2235,8 @@ async def serve(args):
             stage_active_fn=hub.stage.has_audio,
             search=search,
         )
+        revision = await reload_station_breaks(air, args.data_dir, None)
         air.reconcile_on_boot()
-        try:
-            air.breaks = await asyncio.to_thread(load_breaks, args.data_dir, store.audio_dir)
-            if air.breaks is not None:
-                store.set_meta("station_reel_required", "yes")
-                air.breaks_error = False
-        except (OSError, ValueError, KeyError, TypeError) as exc:
-            store.set_meta("station_reel_required", "yes")
-            air.breaks_error = True
-            LOG.error("Station breaks unavailable (%s). Continuing live service.", type(exc).__name__)
         worker = RadioWorker(store, config, search, air, hub=hub)
 
         loop = asyncio.get_running_loop()
@@ -2226,6 +2266,7 @@ async def serve(args):
 
         tasks = [
             asyncio.create_task(air_loop(air)),
+            asyncio.create_task(station_break_loop(air, args.data_dir, revision)),
             asyncio.create_task(signal_loop(air, workspace, args.masc_port, args.installation)),
         ]
 

@@ -175,6 +175,15 @@ CREATE TABLE IF NOT EXISTS track_intros (
     intro_segment_id TEXT NOT NULL REFERENCES segments(id)
 );
 
+CREATE TABLE IF NOT EXISTS station_plays (
+    segment_id TEXT PRIMARY KEY REFERENCES segments(id),
+    channel TEXT NOT NULL,
+    category TEXT NOT NULL,
+    slot REAL,
+    valid_until REAL,
+    UNIQUE(channel, slot)
+);
+
 CREATE TABLE IF NOT EXISTS interludes (
     segment_id TEXT PRIMARY KEY REFERENCES segments(id),
     music_at REAL NOT NULL
@@ -1229,6 +1238,29 @@ class RadioStore:
             (track_segment_id,),
         ).fetchone()
         return row is not None and (row["status"] != SegmentStatus.FINISHED or row["started_at"] is None)
+
+    def last_station_slot(self, channel: str) -> float | None:
+        return self.db.execute(
+            "SELECT max(slot) FROM station_plays WHERE channel=?", (channel,),
+        ).fetchone()[0]
+
+    def reserved_seconds(self, channel: str) -> float:
+        return self.db.execute(
+            "SELECT coalesce(sum(duration), 0) FROM segments WHERE channel=? AND status=?",
+            (channel, SegmentStatus.QUEUED.value),
+        ).fetchone()[0]
+
+    def recent_timed_clips(self, channel: str, since: float) -> set[str]:
+        return {r[0] for r in self.db.execute(
+            """SELECT s.audio_file FROM station_plays p JOIN segments s ON s.id=p.segment_id
+                 WHERE p.channel=? AND p.slot IS NOT NULL AND s.started_at>?""", (channel, since),
+        )}
+
+    def record_station_play(self, seg: dict, category: str, slot: float | None, expires: float | None):
+        self.db.execute(
+            "INSERT INTO station_plays(segment_id, channel, category, slot, valid_until) VALUES (?,?,?,?,?)",
+            (seg["id"], seg["channel"], category, slot, expires),
+        )
 
     def music_offset(self, segment: dict) -> float | None:
         row = self.db.execute("SELECT music_at FROM interludes WHERE segment_id=?", (segment["id"],)).fetchone()

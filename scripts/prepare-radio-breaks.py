@@ -19,6 +19,7 @@ HERE = Path(__file__).resolve().parents[1] / "addons" / "radio"
 sys.path.insert(0, str(HERE))
 from models import directory, plain, read_private_file, spoken
 from spot_mix import probe_audio_duration
+from station_breaks import Rotation
 from voice import MAX_MP3_BYTES, VoiceSynthesizer, _atomic_write_mp3
 
 
@@ -50,6 +51,7 @@ async def main():
     parser.add_argument("--data-dir", type=Path, required=True)
     parser.add_argument("--plan", type=Path, required=True)
     parser.add_argument("--elevenlabs-key-file", type=Path)
+    parser.add_argument("--stage-only", action="store_true", help="Write station-breaks.next.json for review")
     parser.add_argument("--voice-python")
     parser.add_argument("--voice-model-dir", type=Path)
     args = parser.parse_args()
@@ -66,13 +68,16 @@ async def main():
     )
     plan = json.loads(read_private_file(args.plan))
     language = tomllib.loads(read_private_file(root / "station.toml").decode()).get("station", {}).get("language", "ko")
+    if not isinstance(plan, list) or not all(isinstance(r, dict) for r in plan):
+        raise ValueError("Provide a list of station announcements")
+    policies = [Rotation.parse(row) for row in plan]
+    if not any(p.evergreen_notice for p in policies) or not any(p.kind == "original" for p in policies):
+        raise ValueError("Supply an evergreen station ID and an announced station original")
     clips = []
-    for row in plan:
+    for row, policy in zip(plan, policies):
         title = plain(row["title"], 120)
         notice = spoken(row["notice"], 480)
-        kind = row["kind"]
-        if kind not in ("original", "ad", "bumper", "promo"):
-            raise ValueError("Unexpected break type")
+        kind = policy.kind
         offset = None
         key = "break:" + hashlib.sha256(notice.encode()).hexdigest()
         if kind == "original":
@@ -93,7 +98,7 @@ async def main():
         else:
             name, _ = await voice.synthesize_spot(
                 "station", notice, key="no-bed:" + key, language=language,
-                kind=kind, mood=row.get("mood", "jazz"),
+                kind="promo" if kind == "campaign" else kind, mood=row.get("mood", "jazz"),
             )
             if not name:
                 raise ValueError(f"No station audio for {title}")
@@ -106,7 +111,9 @@ async def main():
         length = duration(ffmpeg, target)
         if offset is not None and length < offset + seconds - 0.2:
             raise ValueError("Original excerpt ended early")
-        clips.append(dict(sha256=sha, title=title, notice=notice, seconds=length, music_after=offset))
+        schedule = {k: row[k] for k in ("months", "channels", "starts_at", "ends_at", "minute") if k in row}
+        clips.append(dict(sha256=sha, title=title, notice=notice, seconds=length, music_after=offset,
+                          kind=kind, **schedule))
         print(kind, title, round(length, 2), flush=True)
     if {c["music_after"] is None for c in clips} != {True, False}:
         raise ValueError("Both plain announcements and introduced music are required")
@@ -115,10 +122,10 @@ async def main():
     fd, temp = tempfile.mkstemp(dir=root, prefix=".breaks-")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as out:
-            json.dump(dict(version=1, clips=clips), out, ensure_ascii=False, indent=2)
+            json.dump(dict(version=2, clips=clips), out, ensure_ascii=False, indent=2)
             out.flush()
             os.fsync(out.fileno())
-        os.replace(temp, root / "station-breaks.json")
+        os.replace(temp, root / ("station-breaks.next.json" if args.stage_only else "station-breaks.json"))
     finally:
         Path(temp).unlink(missing_ok=True)
 

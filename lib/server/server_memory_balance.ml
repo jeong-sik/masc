@@ -34,12 +34,18 @@ let at_cut range (history : History.t) (first : Change.t) boundary entries =
     | ([] | _ :: _), ([] | (Row.Started _ | Row.Committed _) :: _) -> false
   in
   let* () = require (align seq history.changes entries) in
-  let rec drop previous = function
-    | (Row.Committed x :: _) as suffix when x.seq = first.seq -> Some (previous, suffix)
-    | (Row.Committed _ as row) :: tail -> drop row tail
+  let rec drop previous prefix = function
+    | (Row.Committed x :: _) as suffix when x.seq = first.seq -> Some (previous, prefix, suffix)
+    | (Row.Committed x as row) :: tail ->
+      let prefix = match x.action with
+        | Adopt -> None
+        | Direct | Skip | Read _ | Make_room _ | Synthesize _ | Checkpoint ->
+          Option.map (fun earlier -> x :: earlier) prefix
+      in
+      drop row prefix tail
     | [] | Row.Started _ :: _ -> None
   in
-  drop boundary entries
+  drop boundary (Some []) entries
 ;;
 
 let same_digest (a : Row.Digest.digest) (b : Row.Digest.digest) =
@@ -87,14 +93,32 @@ let undo ids (c : Row.commit) =
   List.fold_left add (List.fold_left remove ids c.added) c.removed
 ;;
 
+let fact_ids facts =
+  List.fold_left (fun ids f -> Ids.add (Types.memory_id f) ids) Ids.empty facts
+;;
+
+(* The snapshot's change is relative to the last rewrite, even when
+   later commits only move the reader. Reobserving a fact may change its
+   payload: its ID is then in both snapshot lists with no stock change. *)
+let agrees_with_change (snapshot : Keeper_memory_os_current.t) newest =
+  let changed (c : Row.commit) = not (same_digest c.basis c.after) in
+  match List.find_opt changed newest with
+  | None -> true
+  | Some c ->
+    let added = fact_ids c.added and removed = Ids.of_list (List.map fst c.removed) in
+    let gained = fact_ids snapshot.change.added and lost = fact_ids snapshot.change.removed in
+    Ids.equal (Ids.diff added removed) (Ids.diff gained lost)
+    && Ids.equal (Ids.diff removed added) (Ids.diff lost gained)
+;;
+
 let uncons = function [] -> None | x :: xs -> Some (x, xs)
 
-let keeper ~snapshot ~range ~history ~(diff : Librarian_history_diff.t) ~rows =
+let keeper ~snapshot ~range ~history ~(diff : Librarian_history_diff.t) ~formation =
   let* (snapshot, sha) = snapshot in
   let* first, _ = uncons diff.ticks in
-  let* rows = rows in
+  let* {History.rows; starts_empty} = formation in
   let* boundary, entries = uncons rows in
-  let* previous, rest = at_cut range history first boundary entries in
+  let* previous, prefix, rest = at_cut range history first boundary entries in
   let rec scan previous last_at ticks selected future newest = function
     | [] ->
       let* () = require (List.is_empty ticks) in
@@ -132,9 +156,15 @@ let keeper ~snapshot ~range ~history ~(diff : Librarian_history_diff.t) ~rows =
     let state : Window.state =
       { head = tail.seq; ceiling = current.revision; count = List.length current.facts } in
     let* result = Window.end_total Int.max_int anchored complete state future selected in
-    let ids = List.fold_left (fun ids f -> Ids.add (Types.memory_id f) ids)
-        Ids.empty current.facts in
+    let* () = require (agrees_with_change current newest) in
+    let ids = fact_ids current.facts in
     let* () = require (Ids.cardinal ids = state.count) in
-    let* _ = List.fold_left undo (Some ids) newest in
+    let* opening = List.fold_left undo (Some ids) newest in
+    let* () = match starts_empty, prefix with
+      | true, Some earlier ->
+        let* start = List.fold_left undo (Some opening) earlier in
+        require (Ids.is_empty start)
+      | false, _ | true, None -> Some ()
+    in
     Some result
 ;;

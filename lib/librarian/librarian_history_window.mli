@@ -28,11 +28,18 @@ type t =
     derived from the sequenced rows. *)
 val read : range:range -> max_bytes:int -> string -> (t, Private_jsonl_scan.error) result
 
+type formation =
+  { rows : Librarian_formation_row.t list
+  ; starts_empty : bool
+  }
+(** [starts_empty] requires the original Started row to name the exact
+    initial empty snapshot. Imported revision-one snapshots may hold facts. *)
+
 val read_with_formation
   :  range:range
   -> max_bytes:int
   -> string
-  -> (t * Librarian_formation_row.t list option, Private_jsonl_scan.error) result
+  -> (t * formation option, Private_jsonl_scan.error) result
 (** As [read], with ordinary replay evidence from the same live bytes and
     any predecessor segments selected by its checkpoint. The optional rows
     run from the retention boundary to the observed head.

@@ -58,7 +58,14 @@ occurred before it. From the first selected change onward the reader
 checks predecessor digests, revision steps, timestamps and the ordinary
 IDs added or removed. A snapshot adoption in that suffix breaks the
 calculation. A personal-only write can change the digest while leaving
-the ordinary count unchanged.
+the ordinary count unchanged. The latest actual rewrite must agree with
+the snapshot's net change in ordinary IDs. A reobservation can change a
+payload on both sides without changing the count. When the original
+start names the canonical empty snapshot, the reversed IDs must return
+to that empty set. Imported or compacted starts cannot certify emptiness
+by revision alone. A live direct write must name the IDs it affects.
+The cold summary must match the last observed cold sequence even when
+the live head has advanced.
 
 The response exposes a nullable `range.end_total`. Lost detail, missing
 proof, output truncation or no selected changes leaves it null. The

@@ -163,7 +163,7 @@ let read_tails ~observe ~range ~max_bytes path =
   (* Materialize out-of-range bodies only for direct successors named in this
      request. Both passes operate on the same two bounded byte snapshots. *)
   let needed = ref Ids.empty and coverage = ref None and folded = ref None in
-  let last_cold_index = ref (-1) in
+  let last_cold_index = ref (-1) and repeated_footer = ref false in
   let need = function
     | Librarian_effects.Revised_into target | Superseded_by target | Merged_into target ->
       needed := Ids.add target !needed
@@ -175,7 +175,10 @@ let read_tails ~observe ~range ~max_bytes path =
     | Detail c when includes range ~at:c.at ~revision:(Some c.revision) ->
       List.iter (fun (_, removal) -> need removal) c.removed
     | Folded boundary -> folded := Some boundary
-    | Coverage c -> coverage := Some (index, c); folded := c.folded_detail
+    | Coverage c ->
+      if Option.is_some !coverage then repeated_footer := true;
+      coverage := Some (index, c);
+      folded := c.folded_detail
     | Left _ | Detail _ | Id_counts _ | Invalid | Opaque _ -> ());
   let wanted f = Ids.mem (Types.memory_id f) !needed in
   let versions = ref Sequences.empty and old = ref [] in
@@ -259,6 +262,17 @@ let read_tails ~observe ~range ~max_bytes path =
     Librarian_observation_laws.Replay.keep (Option.is_some !folded) (Option.is_some !coverage)
       (Hashtbl.mem cold_events (e.fact, e.removal, e.at))) in
   let cold_limited = is_cut cold.cut in
+  (* Only the cold source attests its footer. The live log may already
+     have advanced or still contain copies awaiting checkpoint rename. *)
+  let inconsistent_head = match !coverage with
+    | None -> false
+    | Some (_, c) ->
+      let highest = Option.fold ~none:!cold_head
+          ~some:(fun (f : Archive.folded) -> max !cold_head f.through_seq) !folded in
+      !repeated_footer || highest > c.last_seq ||
+      (not cold_limited || (c.conflicting_sequences = 0 && !detail_rows = c.detail_rows))
+      && highest <> c.last_seq
+  in
   let cold_detail_limited, relevant_legacy_cut = match !coverage with
     | Some (footer, c) ->
       let legacy_in_range = match range with
@@ -268,7 +282,7 @@ let read_tails ~observe ~range ~max_bytes path =
           | Some f, _ -> lo <= f.max_revision
           | None, Some first -> lo <= first.revision
           | None, None -> true) in
-      footer <> !last_cold_index || !detail_rows <> c.detail_rows,
+      inconsistent_head || footer <> !last_cold_index || !detail_rows <> c.detail_rows,
       cold_limited && !old_count < c.unsequenced_rows && legacy_in_range
     | None ->
       (* A pre-summary archive cannot certify its omitted legacy or damage
@@ -281,7 +295,7 @@ let read_tails ~observe ~range ~max_bytes path =
      sequence. A partial source may still contain any sequence below its first
      agreeing detail, even if the other source already reported older rows. *)
   let cold_suffix = match !coverage with
-    | Some (footer, c) when footer <> !last_cold_index || !detail_rows <> min footer c.detail_rows ->
+    | Some (footer, c) when inconsistent_head || footer <> !last_cold_index || !detail_rows <> min footer c.detail_rows ->
       Unknown_suffix
     | Some _ | None -> source_suffix ~limited:cold_detail_limited !first_archive_seq in
   let sequence_suffix = common_suffix (source_suffix ~limited:(is_cut live.cut) !first_live_seq) cold_suffix in
@@ -299,12 +313,55 @@ let read_tails ~observe ~range ~max_bytes path =
 
 let read ~range ~max_bytes path = read_tails ~observe:ignore ~range ~max_bytes path
 
+type formation = { rows : Librarian_formation_row.t list; starts_empty : bool }
+
+(* A direct write names the ID it adds or observes and any primary
+   removal. Check that independent evidence before reducing the log to
+   ordinary IDs. Other withdrawals can only be consequences of lost support. *)
+let direct_effects (c : Librarian_log.commit) =
+  let module E = Librarian_effects in
+  let statement claim category basis =
+    let origin : Types.origin = { kind = Authored; trace_id = "" } in
+    let fact = Types.observed ~claim ~category ~origin ~now:c.at in
+    let id = Types.memory_id {fact with basis} in
+    match c.effects.added, c.effects.touched with
+    | [added], [] -> String.equal (Types.memory_id added) id
+    | [], [touched] -> String.equal touched id
+    | _ -> false
+  in
+  let removes id =
+    match c.effects.removed with
+    | (fact, _) :: rest ->
+      String.equal (Types.memory_id fact) id &&
+      List.for_all (function
+        | _, E.Support_lost _ -> true
+        | _, (Dropped _ | Merged_into _ | Revised_into _ | Superseded_by _
+             | Retracted _ | Molted _) -> false) rest
+    | [] -> false
+  in
+  match c.cause with
+  | Direct {write = Remember {claim; category; basis}; _} ->
+    statement claim category basis && List.is_empty c.effects.removed
+  | Direct {write = Supersede {old; claim; category; basis}; _} ->
+    removes old && statement claim category basis
+  | Direct {write = Retract {id; _}; _} ->
+    removes id && List.is_empty c.effects.added && List.is_empty c.effects.touched
+  | Adopt _ | Skip _ | Read _ | Make_room _ | Molt_and_synthesize _ | Checkpoint _ -> true
+;;
+
 let read_with_formation ~range ~max_bytes path =
   let module Formation = Librarian_formation_archive in
   let module Row = Librarian_formation_row in
   let live = ref [] and prior = ref None in
+  let starts_empty = ref false and consistent = ref true in
   let observe line =
     if List.is_empty !live then prior := Formation.previous_segment line;
+    (match line with
+     | Librarian_log.Started {at; turn_log; snapshot; revision; _} ->
+       let empty = Librarian_envelope.empty ~at ~turn_log in
+       starts_empty := List.is_empty !live && revision = empty.revision
+                       && snapshot = Librarian_envelope.digest empty
+     | Committed c -> if not (direct_effects c) then consistent := false);
     live := Row.of_log line :: !live
   in
   let open Result.Syntax in
@@ -335,10 +392,10 @@ let read_with_formation ~range ~max_bytes path =
         |> Option.fold ~none:None ~some:(fun previous -> from (previous @ live)))
   in
   let formation =
-    if history.input_limited || history.unreadable <> 0 || history.conflicting <> 0
+    if not !consistent || history.input_limited || history.unreadable <> 0 || history.conflicting <> 0
        || history.unsequenced_count <> 0 || not (List.exists first history.changes)
     then None
-    else suffix ()
+    else Option.map (fun rows -> { rows; starts_empty = !starts_empty }) (suffix ())
   in
   Ok (history, formation)
 ;;

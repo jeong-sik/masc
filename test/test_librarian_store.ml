@@ -1518,6 +1518,9 @@ let test_window_end () =
   check_total "past time window" (Some 2) (read ~now:202.5 (Range_window Window_24h));
   check_total "current window" (Some 3) (read (revisions r2.revision r3.revision));
   check_total "no changes" None (read (revisions 0 0));
+  check_total "unobserved endpoint" None (read (revisions r1.revision (r3.revision + 1)));
+  check_total "open upper bound is the observed revision" (Some 3)
+    (read (Range_revs {from_rev = r1.revision; to_rev = None}));
   let compacted = Result.get_ok (Store.compact_log three ~at:204.) |> fst in
   check_total "one compaction" (Some 2) (read first_two);
   let four, _ = committed compacted ~at:205. (remember "the test is green") in
@@ -1567,6 +1570,97 @@ let test_window_prefix () =
   check string "diff still contains a contiguous sequence" "complete"
     (revised |> member "coverage" |> member "status" |> to_string);
   check_total "the selected segment contradicts the archive prefix" None revised
+;;
+
+let test_window_inconsistent_effects () =
+  with_balance_store @@ fun place read ->
+  let one, r1 = committed (booted place) ~at:201. (remember port) in
+  let two, r2 = committed one ~at:202. (remember owner) in
+  let prefix = file_bytes (log_path place) in
+  let start = List.hd (String.split_on_char '\n' prefix) in
+  let range = revisions r1.revision r1.revision in
+  let check_missing label entries =
+    let rows = List.map (fun c -> encoded (Log.Committed c)) entries in
+    write_file (log_path place) (String.concat "\n" (start :: rows) ^ "\n");
+    check_total label None (read range);
+    write_file (log_path place) prefix
+  in
+  let lost = { r2 with effects = { r2.effects with added = [] } } in
+  check_missing "latest addition missing from effects" [r1; lost];
+  let touched = { lost with effects = {lost.effects with touched = [Types.memory_id (List.hd r1.effects.added)]} } in
+  check_missing "a touch cannot replace a new snapshot ID" [r1; touched];
+  let _, r3 = committed two ~at:203. (remember "third") in
+  check_missing "intermediate addition after known empty start" [r1; touched; r3]
+;;
+
+let test_answer_window_effects () =
+  with_balance_store @@ fun place read ->
+  let one, r1 = committed (booted place) ~at:201. (remember port) in
+  let prefix = file_bytes (log_path place) in
+  let plan =
+    answer_plan one ~at:202. ~working_state:Keep
+      [Add {claim = owner; category = Types.Fact; basis = Types.Observed Types.Transcript;
+            from_units = ["u1"]}]
+  in
+  let two, r2 = read_committed one ~at:202. plan in
+  let range = revisions r1.revision r1.revision in
+  check_total "verified answer" (Some 1) (read range);
+  let touched = [Types.memory_id (List.hd r1.effects.added)] in
+  let changed = { r2 with effects = {Effects.empty with touched} } in
+  let original = file_bytes (log_path place) in
+  let alter later =
+    let rows = List.map (fun row -> encoded (Log.Committed row) ^ "\n") (changed :: later) in
+    write_file (log_path place) (prefix ^ String.concat "" rows)
+  in
+  alter [];
+  check_total "answer contradicts the last snapshot change" None (read range);
+  write_file (log_path place) original;
+  let _, r3 = committed two ~at:203. (remember "third") in
+  alter [r3];
+  check_total "an empty origin cannot contain a leftover ID" None (read range)
+;;
+
+let test_window_footer () =
+  with_balance_store @@ fun place read ->
+  let one, r1 = committed (booted place) ~at:201. (remember port) in
+  let two, r2 = committed one ~at:202. (remember owner) in
+  let range = revisions r1.revision r2.revision in
+  let live = file_bytes (log_path place) in
+  let compacted = Result.get_ok (Store.compact_log two ~at:203.) |> fst in
+  let checkpoint = file_bytes (log_path place) in
+  let path = Log_store.archive_path_of_log_path (log_path place) in
+  let lines = In_channel.with_open_bin path In_channel.input_lines in
+  let rec extend = function
+    | `List [`String "librarian.coverage.v1" as kind; n; m; time; bad; damage; conflicts; `Int seq; folded] ->
+      `List [kind; n; m; time; bad; damage; conflicts; `Int (seq + 3); folded]
+    | `List [`String "librarian.coverage.v2" as kind; since; n; digest; base] ->
+      `List [kind; since; n; digest; extend base]
+    | _ -> fail "missing coverage"
+  in
+  let footer = List.hd (List.rev lines) in
+  let prefix = List.rev (List.tl (List.rev lines)) in
+  let rewrite rows = write_file path (String.concat "\n" rows ^ "\n") in
+  rewrite (prefix @ [Yojson.Safe.to_string (extend (Yojson.Safe.from_string footer))]);
+  let partial label =
+    let open Yojson.Safe.Util in
+    let response = read range in
+    check_total label None response;
+    check string "limited coverage" "partial"
+      (response |> member "coverage" |> member "status" |> to_string);
+    check int "both additions remain alongside the checkpoint" 2
+      (response |> member "revisions" |> to_list
+       |> List.fold_left (fun n row -> n + (row |> member "added" |> to_int)) 0)
+  in
+  partial "unwitnessed archive head";
+  rewrite (footer :: lines);
+  partial "two coverage rows";
+  rewrite lines;
+  check_total "one matching footer" (Some 2) (read range);
+  write_file (log_path place) live;
+  check_total "archive published before live rename" (Some 2) (read range);
+  write_file (log_path place) checkpoint;
+  let _ = committed compacted ~at:204. (remember "further change") in
+  check_total "live can be ahead of cold" (Some 2) (read range)
 ;;
 
 let test_window_undo_removal () =
@@ -1963,6 +2057,9 @@ let () =
     ; ( "window"
       , [ test_case "recorded endpoint across compaction" `Quick test_window_end
         ; test_case "prefix timestamps before the selected range" `Quick test_window_prefix
+        ; test_case "snapshot disagrees with effects" `Quick test_window_inconsistent_effects
+        ; test_case "answer effects need independent evidence" `Quick test_answer_window_effects
+        ; test_case "archive footer is part of the evidence" `Quick test_window_footer
         ; test_case "past withdrawals and an empty count" `Quick test_window_undo_removal
         ; test_case "inconsistent snapshot or successor" `Quick test_window_rejects_mismatch
         ] )

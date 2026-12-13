@@ -6,5 +6,5 @@ val keeper
   -> range:Librarian_history_window.range
   -> history:Librarian_history_window.t
   -> diff:Librarian_history_diff.t
-  -> rows:Librarian_formation_row.t list option
+  -> formation:Librarian_history_window.formation option
   -> int option

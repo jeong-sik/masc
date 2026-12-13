@@ -126,3 +126,32 @@ module Publication =
       else Reject Bad_report
     | None -> Reject Bad_report
  end
+
+module Refresh =
+ struct
+  type ('generation, 'topics, 'failure) event =
+  | Armed of 'generation * bool
+  | Batch of 'topics * bool
+  | Lost
+  | Failed of 'failure
+
+  type ('generation, 'topics, 'failure) action =
+  | Listen of 'generation * 'topics
+  | Rebind
+  | Retry of 'failure
+
+  (** val decide :
+      'a2 -> 'a1 option -> ('a1, 'a2, 'a3) event -> ('a1, 'a2, 'a3) action **)
+
+  let decide all current = function
+  | Armed (fresh, confirmed) ->
+    if confirmed then Listen (fresh, all) else Rebind
+  | Batch (affected, drift) ->
+    if drift
+    then Rebind
+    else (match current with
+          | Some live -> Listen (live, affected)
+          | None -> Rebind)
+  | Lost -> Rebind
+  | Failed why -> Retry why
+ end

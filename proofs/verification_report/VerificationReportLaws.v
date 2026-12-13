@@ -282,3 +282,121 @@ Theorem transient_replacement :
   finish Nat.eqb 1 [(true, 2)] (Some 1) (fun _ => Digest_drift) = Reject Different_inputs.
 Proof. split; reflexivity. Qed.
 End Publication.
+
+Module Refresh.
+(** A generation is a sealed set of native bindings with the inventory
+    used to choose them. An arm carries the result of checking the
+    inventory again after registration. A batch supplies the topics of
+    changed files and whether the watched paths or roster have changed.
+    Neither counts writes nor promises a snapshot across files. *)
+Section Worker.
+Context {Generation Topics Failure : Type} (all : Topics).
+
+Inductive event :=
+| Armed (fresh : Generation) (confirmed : bool)
+| Batch (affected : Topics) (drift : bool)
+| Lost
+| Failed (why : Failure).
+
+Inductive action :=
+| Listen (live : Generation) (announce : Topics)
+| Rebind
+| Retry (why : Failure).
+
+Definition decide (current : option Generation) (e : event) :=
+  match e with
+  | Armed fresh true => Listen fresh all
+  | Batch affected false =>
+    match current with
+    | Some live => Listen live affected
+    | None => Rebind
+    end
+  | Armed _ false | Batch _ true | Lost => Rebind
+  | Failed why => Retry why
+  end.
+
+Definition active (a : action) :=
+  match a with
+  | Listen live _ => Some live
+  | Rebind | Retry _ => None
+  end.
+
+Definition run (start : option Generation) (trace : list event) :=
+  fold_left (fun current e => active (decide current e)) trace start.
+
+Theorem listen_iff current e live topics :
+  decide current e = Listen live topics <->
+  (e = Armed live true /\ topics = all) \/
+  (current = Some live /\ e = Batch topics false).
+Proof.
+  destruct current, e; try destruct confirmed; try destruct drift;
+    simpl; intuition congruence.
+Qed.
+
+Theorem retry_iff current e why :
+  decide current e = Retry why <-> e = Failed why.
+Proof.
+  destruct current, e; try destruct confirmed; try destruct drift;
+    simpl; intuition congruence.
+Qed.
+
+Theorem rebind_iff current e :
+  decide current e = Rebind <->
+  (exists fresh, e = Armed fresh false) \/
+  (exists affected, e = Batch affected true) \/
+  (current = None /\ exists affected, e = Batch affected false) \/ e = Lost.
+Proof.
+  destruct current, e; try destruct confirmed; try destruct drift; simpl; split.
+  all: try solve [intros; discriminate | intros; eauto 8].
+  all: intros [[? H]|[[? H]|[[? [? H]]|H]]]; congruence.
+Qed.
+
+Definition held e := exists topics, e = Batch topics false.
+
+Lemma run_app start first more :
+  run start (first ++ more) = run (run start first) more.
+Proof. apply fold_left_app. Qed.
+
+Lemma hold_live live trace :
+  Forall held trace -> run (Some live) trace = Some live.
+Proof.
+  induction 1 as [|e tail [topics E] _ IH]; [reflexivity|].
+  subst e. exact IH.
+Qed.
+
+Theorem coverage_iff trace live :
+  run None trace = Some live <->
+  exists prefix suffix,
+    trace = prefix ++ Armed live true :: suffix /\ Forall held suffix.
+Proof.
+  split.
+  - induction trace as [|e trace IH] using rev_ind; [discriminate|].
+    rewrite run_app. intros E. change (active (decide (run None trace) e) = Some live) in E.
+    destruct (decide _ _) as [g topics| |why] eqn:A; try discriminate.
+    inversion E; subst g. apply listen_iff in A.
+    destruct A as [[-> _]|[H ->]].
+    + exists trace, []. split; [reflexivity|constructor].
+    + destruct (IH H) as [prefix [suffix [-> F]]].
+      exists prefix, (suffix ++ [Batch topics false]).
+      split.
+      * rewrite <- app_assoc. reflexivity.
+      * apply Forall_app. split; [exact F|]. constructor; [eexists; reflexivity|constructor].
+  - intros [prefix [suffix [-> F]]]. rewrite run_app. exact (hold_live live suffix F).
+Qed.
+
+Theorem unconfirmed_never_live prefix candidate suffix :
+  Forall held suffix ->
+  run None (prefix ++ Armed candidate false :: suffix) = None.
+Proof.
+  intros F. rewrite run_app.
+  change (run None suffix = None).
+  induction F as [|e tail [topics E] _ IH]; [reflexivity|].
+  subst e. exact IH.
+Qed.
+
+Theorem recovery_delivers_all prefix fresh :
+  decide (run None prefix) (Armed fresh true) = Listen fresh all.
+Proof. reflexivity. Qed.
+
+End Worker.
+End Refresh.

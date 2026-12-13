@@ -57,3 +57,20 @@ module Publication :
     ('a1 -> 'a1 -> bool) -> 'a1 -> ('a2 * int) list -> 'a1 option -> (unit ->
     'a1 observation) -> 'a2 verdict
  end
+
+module Refresh :
+ sig
+  type ('generation, 'topics, 'failure) event =
+  | Armed of 'generation * bool
+  | Batch of 'topics * bool
+  | Lost
+  | Failed of 'failure
+
+  type ('generation, 'topics, 'failure) action =
+  | Listen of 'generation * 'topics
+  | Rebind
+  | Retry of 'failure
+
+  val decide :
+    'a2 -> 'a1 option -> ('a1, 'a2, 'a3) event -> ('a1, 'a2, 'a3) action
+ end

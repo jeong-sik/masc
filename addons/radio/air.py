@@ -13,6 +13,7 @@ import inspect
 import logging
 import os
 from pathlib import Path
+import secrets
 import shutil
 import subprocess
 import threading
@@ -253,6 +254,8 @@ class AirEngine:
         self._idle_since: dict[str, float] = {}
         self._spot_streak: dict[str, int] = {}
         self._recent_spots: dict[str, list[str]] = {}
+        self._recent_auto_tracks: dict[str, list[str]] = {}
+        self._auto_dj_source_idx: dict[str, int] = {}
         self._spot_tasks: dict[str, asyncio.Task] = {}
         self._spot_backoff_until: dict[str, float] = {}
         self._last_break_key: dict[str, str] = {}
@@ -558,15 +561,94 @@ class AirEngine:
                         coalesce_key=f"idle:{ch.id}:{active_host}",
                         now=now,
                     )
-            if (not has_open_panel
-                    and now - idle_start >= st.idle_spot_delay_seconds
+            if not has_open_panel and now - idle_start >= st.idle_spot_delay_seconds:
+                streak = self._spot_streak.get(ch.id, 0)
+                spots_ready = (
+                    bool(self.config.spots)
                     and now >= self._spot_backoff_until.get(ch.id, 0.0)
-                    and self._spot_streak.get(ch.id, 0) < st.max_consecutive_spots
-                    and self.config.spots):
-                existing = self._spot_tasks.get(ch.id)
-                if existing is None or existing.done():
-                    self._spot_tasks[ch.id] = asyncio.create_task(self._enqueue_spot(ch.id))
+                    and streak < st.max_consecutive_spots
+                )
+                # Alternate 1 bumper spot -> 1 multi-source Auto-DJ song whenever host is delayed/rate-limited
+                if spots_ready and (streak < 1 or not st.auto_dj_enabled or active_host is None):
+                    existing = self._spot_tasks.get(ch.id)
+                    if existing is None or existing.done():
+                        self._spot_tasks[ch.id] = asyncio.create_task(self._enqueue_spot(ch.id))
+                elif st.auto_dj_enabled and active_host is not None:
+                    started_auto = self._start_auto_dj_track(ch.id, st, now)
+                    if started_auto is not None:
+                        cur = started_auto
+                        self._idle_since.pop(ch.id, None)
+                        self._spot_streak[ch.id] = 0
+                        if ch.id == self.local_channel:
+                            local_action = ("start", started_auto)
+                    elif spots_ready:
+                        existing = self._spot_tasks.get(ch.id)
+                        if existing is None or existing.done():
+                            self._spot_tasks[ch.id] = asyncio.create_task(self._enqueue_spot(ch.id))
+                elif spots_ready:
+                    existing = self._spot_tasks.get(ch.id)
+                    if existing is None or existing.done():
+                        self._spot_tasks[ch.id] = asyncio.create_task(self._enqueue_spot(ch.id))
         return local_action
+
+    def _pick_auto_dj_track(self, channel_id: str) -> dict | None:
+        tracks = self.store.list_tracks(limit=200)
+        if not tracks:
+            return None
+        recent = set(self._recent_auto_tracks.get(channel_id, [])[-16:])
+        rotation = (
+            TrackSource.YOUTUBE.value,
+            TrackSource.LOCAL.value,
+            TrackSource.SPOTIFY.value,
+            TrackSource.APPLE_MUSIC.value,
+            TrackSource.VAULT.value,
+            TrackSource.SOUNDCLOUD.value,
+        )
+        by_source: dict[str, list[dict]] = {}
+        for tr in tracks:
+            if float(tr.get("seconds") or 0) <= 0:
+                continue
+            by_source.setdefault(str(tr.get("source") or ""), []).append(tr)
+        if not by_source:
+            return None
+
+        start_idx = self._auto_dj_source_idx.get(channel_id, 0) % len(rotation)
+        for offset in range(len(rotation)):
+            idx = (start_idx + offset) % len(rotation)
+            src = rotation[idx]
+            pool = by_source.get(src)
+            if not pool:
+                continue
+            fresh = [t for t in pool if t["id"] not in recent] or pool
+            chosen = secrets.choice(fresh)
+            self._auto_dj_source_idx[channel_id] = (idx + 1) % len(rotation)
+            hist = self._recent_auto_tracks.setdefault(channel_id, [])
+            hist.append(chosen["id"])
+            if len(hist) > 32:
+                del hist[:-32]
+            return chosen
+        all_pool = [t for group in by_source.values() for t in group]
+        fresh_all = [t for t in all_pool if t["id"] not in recent] or all_pool
+        return secrets.choice(fresh_all) if fresh_all else None
+
+    def _start_auto_dj_track(self, channel_id: str, st: StationConfig, now: float) -> dict | None:
+        track = self._pick_auto_dj_track(channel_id)
+        if track is None:
+            return None
+        with self.store.transaction():
+            if self.store.current_segment(channel_id) is not None or self.store.queued_segments(channel_id, limit=1):
+                return None
+            seg = self.store.enqueue_segment(
+                channel=channel_id,
+                kind=SegmentKind.TRACK,
+                duration=float(track["seconds"]),
+                speaker="station",
+                speaker_name=f"{st.name} Auto-DJ",
+                title=f"{track['artist']} - {track['title']}",
+                track_id=track["id"],
+                now=now,
+            )
+            return self.store.start_segment(seg["id"], now)
 
     async def _enqueue_spot(self, channel_id: str):
         try:
@@ -574,8 +656,9 @@ class AirEngine:
             if not spots:
                 return
             recent = self._recent_spots.setdefault(channel_id, [])
-            choices = [s for s in spots if s.id not in recent[-4:]] or spots
-            spot = choices[int(time.time()) % len(choices)]
+            window = min(max(4, len(spots) - 2), 10)
+            choices = [s for s in spots if s.id not in recent[-window:]] or spots
+            spot = secrets.choice(choices)
             st = self.config.station
             audio_file, dur = await self.voice.synthesize(
                 "station", spot.words, key=f"spot:{spot.id}", language=st.language

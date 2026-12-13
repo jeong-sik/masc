@@ -564,6 +564,7 @@ class StationConfig:
     idle_spot_delay_seconds: int = 12
     panel_ask_timeout_seconds: int = 120
     max_consecutive_spots: int = 3
+    auto_dj_enabled: bool = True
     trust_cf_headers: bool = False
     allow_open_hosting: bool = False
     default_host: str | None = None
@@ -816,7 +817,8 @@ class StationConfig:
         _strict_keys(st, {
             "name", "motto", "timezone", "outlet", "language", "country", "device_name",
             "pre_break_seconds", "idle_spot_delay_seconds", "panel_ask_timeout_seconds",
-            "max_consecutive_spots", "trust_cf_headers", "allow_open_hosting", "default_host",
+            "max_consecutive_spots", "auto_dj_enabled", "trust_cf_headers",
+            "allow_open_hosting", "default_host",
         }, "[station]")
 
         name = plain(st.get("name", "MASC Radio"), 80)
@@ -835,6 +837,9 @@ class StationConfig:
             st.get("panel_ask_timeout_seconds", 120), "panel_ask_timeout_seconds", minimum=30, maximum=900,
         )
         max_spots = _strict_int(st.get("max_consecutive_spots", 3), "max_consecutive_spots", minimum=0, maximum=20)
+        auto_dj = st.get("auto_dj_enabled", True)
+        if type(auto_dj) is not bool:
+            raise ValueError("auto_dj_enabled must be a boolean")
         trust_cf = st.get("trust_cf_headers", False)
         if type(trust_cf) is not bool:
             raise ValueError("trust_cf_headers must be a boolean")
@@ -903,7 +908,8 @@ class StationConfig:
             language=language, country=country, device_name=device_name,
             pre_break_seconds=pre_break, idle_spot_delay_seconds=idle_delay,
             panel_ask_timeout_seconds=panel_timeout,
-            max_consecutive_spots=max_spots, trust_cf_headers=trust_cf,
+            max_consecutive_spots=max_spots, auto_dj_enabled=auto_dj,
+            trust_cf_headers=trust_cf,
             allow_open_hosting=allow_open, default_host=default_host,
             credits=credits, hosts=hosts, panelists=panelists, channels=ch_tuple,
         )

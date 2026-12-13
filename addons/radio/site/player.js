@@ -834,9 +834,13 @@
     const decoded = await decodeAudioCompat(ctx, buf);
     if (mySeq !== seq || !tuned) return;
 
-    if (ctx.state !== "running") {
-      ctx.resume().catch(() => {});
+    if (ctx.state !== "running" && typeof ctx.resume === "function") {
+      await Promise.race([
+        ctx.resume().catch(() => {}),
+        new Promise((resolve) => window.setTimeout(resolve, 1200)),
+      ]);
     }
+    if (mySeq !== seq || !tuned) return;
     if (ctx.state !== "running") {
       if (hearBtn) hearBtn.hidden = false;
       if (mySeq === seq) {
@@ -874,11 +878,15 @@
     applyVolume();
     directAudio.src = url;
     const seek = Math.max(0, Number(offsetSec) || 0);
-    const startPlay = () => {
+    const startPlay = async () => {
       if (directLoadedHandler === startPlay) directLoadedHandler = null;
       if (mySeq !== seq || !tuned) return;
-      if (directAudioConnected && ctx && ctx.state !== "running") {
-        ctx.resume().catch(() => {});
+      if (directAudioConnected && ctx && ctx.state !== "running" && typeof ctx.resume === "function") {
+        await Promise.race([
+          ctx.resume().catch(() => {}),
+          new Promise((resolve) => window.setTimeout(resolve, 1200)),
+        ]);
+        if (mySeq !== seq || !tuned) return;
         if (ctx.state !== "running" && hearBtn) {
           hearBtn.hidden = false;
         }

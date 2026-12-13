@@ -2741,6 +2741,115 @@ frequency = "FM 98.5"
         })
         self.assertTrue(late.get("isError"))
 
+    async def test_auto_dj_multi_source_rotation_and_async_audio_context_unlock(self):
+        # 1. Seed verified tracks across 4 different sources (YouTube, Local, Spotify, Apple Music)
+        self.store.upsert_track(
+            track_id="dQw4w9WgXcQ", source=TrackSource.YOUTUBE,
+            artist="YT Artist", title="YT Song", seconds=180, added_by="seed",
+        )
+        self.store.upsert_track(
+            track_id=f"local:{'a' * 64}", source=TrackSource.LOCAL,
+            artist="Local Artist", title="Local Song", seconds=180, local_path="demo.wav", added_by="seed",
+        )
+        self.store.upsert_track(
+            track_id="spotify:track:4cOdK2wGLETKBW3PvgPWqT", source=TrackSource.SPOTIFY,
+            artist="Spotify Artist", title="Spotify Song", seconds=180, added_by="seed",
+        )
+        self.store.upsert_track(
+            track_id="apple:1440857781", source=TrackSource.APPLE_MUSIC,
+            artist="Apple Artist", title="Apple Song", seconds=180, added_by="seed",
+        )
+
+        # Idle past idle_spot_delay_seconds (12s) with no spots -> Auto-DJ spins 4 consecutive tracks
+        # rotating cleanly across all 4 distinct sources with ZERO dead air!
+        seen_sources: list[str] = []
+        await self.air.tick(self.now)
+        for _ in range(4):
+            self.now += 15.0
+            await self.air.tick(self.now)
+            cur = self.store.current_segment("main")
+            self.assertIsNotNone(cur, "Auto-DJ must keep air live instead of dead silence")
+            self.assertEqual(cur["kind"], SegmentKind.TRACK.value)
+            self.assertEqual(cur["speaker"], "station")
+            self.assertIn("Auto-DJ", cur["speaker_name"])
+            seen_sources.append(cur["track"]["source"])
+            # Advance past track end to verify next source rotation
+            self.now += 185.0
+            await self.air.tick(self.now)
+        self.assertEqual(
+            seen_sources,
+            [TrackSource.YOUTUBE.value, TrackSource.LOCAL.value, TrackSource.SPOTIFY.value, TrackSource.APPLE_MUSIC.value],
+        )
+
+        # 2. Verify player.js playVoice awaits async AudioContext.resume() instead of dropping voice audio!
+        node = shutil.which("node")
+        if node:
+            player_js = (RADIO_DIR / "site" / "player.js").read_text(encoding="utf-8")
+            async_resume_script = r"""
+const assert = require("assert");
+const vm = require("vm");
+let started = 0;
+let resumeCalls = 0;
+const elements = {
+  "vu-meter": { getContext: () => ({ clearRect() {}, fillRect() {}, fillStyle: "" }), width: 100, height: 12 },
+  "hear": { hidden: true },
+};
+const sandbox = {
+  console, URL, AbortController, Uint8Array,
+  performance: { now: () => 1000 },
+  fetch: async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(16) }),
+  document: { getElementById: (id) => elements[id] || null, head: { appendChild() {} } },
+  window: {
+    location: { origin: "https://radio.crying.pictures" },
+    setTimeout: (fn, ms) => setTimeout(fn, ms),
+    clearTimeout: (id) => clearTimeout(id),
+    requestAnimationFrame: () => 1,
+    addEventListener: () => {},
+    AudioContext: function () {
+      this.state = "suspended";
+      this.currentTime = 0;
+      this.destination = {};
+      this.resume = () => new Promise((resolve) => {
+        resumeCalls += 1;
+        setTimeout(() => { this.state = "running"; resolve(); }, 15);
+      });
+      this.createGain = () => ({ gain: { value: 1, setValueAtTime() {} }, connect() {} });
+      this.createAnalyser = () => ({ fftSize: 256, smoothingTimeConstant: 0.65, connect() {}, getByteTimeDomainData() {} });
+      this.decodeAudioData = (_buf, ok) => ok({ duration: 20 });
+      this.createBufferSource = () => ({
+        buffer: null,
+        connect() {},
+        start() { started += 1; },
+        stop() {},
+        disconnect() {},
+      });
+    },
+  },
+};
+sandbox.window.document = sandbox.document;
+sandbox.window.fetch = sandbox.fetch;
+sandbox.window.performance = sandbox.performance;
+vm.runInNewContext(PLAYER_JS, sandbox);
+(async () => {
+  const P = sandbox.window.RadioPlayer;
+  assert.strictEqual(P.toggleTune(), true);
+  P.sync({
+    state: "live",
+    channel: { id: "main" },
+    playing: { id: "seg-voice-async", kind: "voice", elapsed: 1, audio_url: "/voice/abcdef1234567890.mp3" },
+  });
+  await new Promise((r) => setTimeout(r, 60));
+  assert.ok(resumeCalls >= 1, "expected AudioContext.resume() to be called");
+  assert.strictEqual(started, 1, "expected playVoice to await async resume and start voiceSource!");
+  assert.strictEqual(elements["hear"].hidden, true);
+})().catch((err) => { console.error(err); process.exit(1); });
+"""
+            proc = subprocess.run(
+                [node, "-e", f"const PLAYER_JS = {json.dumps(player_js)};\n" + async_resume_script],
+                capture_output=True, text=True, timeout=10, check=False,
+            )
+            self.assertEqual(proc.returncode, 0, msg=f"Async resume test failed:\n{proc.stdout}\n{proc.stderr}")
+
 
 @unittest.skipIf(TestClient is None, "aiohttp not installed")
 class BroadcastStationHttpTests(unittest.IsolatedAsyncioTestCase):

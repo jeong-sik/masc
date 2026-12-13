@@ -1520,6 +1520,24 @@ id = "lounge"''',
         self.assertEqual(current, "host-a")
         self.assertEqual(self.store.get_shift("main", start)["missed_breaks"], 0)
 
+    async def test_submission_checkin_from_an_older_worker_does_not_hide_absence(self):
+        self._write_station(STATION_TOML.replace('id = "lounge"', 'id = "lounge"\nenabled = false'))
+        self.clock.now = datetime(2026, 12, 13, 19, 56, 10, tzinfo=self.config.station.tz()).timestamp()
+        await self.air.play_track(actor="host-a", channel="main", track_id=self.track["id"])
+        asked = await self._keeper("host-a", "radio_speak", {
+            "channel": "main", "text": "Which scene?", "consent": True, "ask_guest": "guest-c",
+        })
+        self.assertFalse(asked.get("isError"), asked)
+        self.store.db.execute("UPDATE shifts SET last_checkin_at=? WHERE channel='main'", (self.clock(),))
+        stopped = await self._keeper("host-a", "radio_control", {"channel": "main", "command": "stop"})
+        self.assertFalse(stopped.get("isError"), stopped)
+        self._editor_reel()
+        self.clock.advance(15)
+        await self.air.tick()
+        self.clock.advance(95)
+        await self.air.tick()
+        self.assertTrue(self.store.open_standby_offers(channel="main"))
+
     async def test_uncovered_handover_still_invites_relief_only_until_the_cut(self):
         self._write_station(STATION_TOML.replace('id = "lounge"', 'id = "lounge"\nenabled = false'))
         self.clock.now = datetime(2026, 12, 13, 19, 57, 31, tzinfo=self.config.station.tz()).timestamp()

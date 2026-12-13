@@ -2294,6 +2294,20 @@ class RadioStore:
                 (now, ShiftStatus.COMMITTED.value, ShiftStatus.ON_AIR.value, now, cid, int(slot_start)),
             )
 
+    def finished_host_line(self, shift: dict, programme_key: str | None) -> bool:
+        # Older check-ins include script submissions and track selections.
+        # Require the actual finished host line from this occurrence.
+        return self.db.execute(
+            """SELECT 1 FROM segments s
+                WHERE s.channel=? AND s.speaker=? AND s.programme_key=?
+                  AND s.started_at=? AND s.started_at>=? AND s.status='finished'
+                  AND s.kind='voice' AND s.is_panel=0 AND NULLIF(s.audio_file,'') IS NOT NULL
+                  AND NOT EXISTS (SELECT 1 FROM panel_asks a WHERE a.ask_segment_id=s.id)
+                  AND NOT EXISTS (SELECT 1 FROM newsroom_items n WHERE n.aired_segment_id=s.id)
+                LIMIT 1""",
+            (shift["channel"], shift["host"], programme_key, shift["last_checkin_at"], shift["created_at"]),
+        ).fetchone() is not None
+
     def record_shift_miss(self, channel: str, slot_start: int, now: float) -> None:
         cid = slug(channel, "channel")
         with self.transaction():

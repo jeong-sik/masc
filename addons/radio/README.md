@@ -422,8 +422,9 @@ python3 scripts/prepare-radio-breaks.py --data-dir "$RADIO_HOME" \
 ```
 
 The tool checks existing masters before it calls a voice provider. It writes
-a full `station-breaks.next.json` for review. Check the printed base SHA-256
-against the active `station-breaks.json` again before publishing. If another
+a full `station-breaks.next.json` for review. The tool locks the directory
+for the last checks and the file swap. If a competing edit wins, review that
+candidate before trying again. Check the printed base SHA-256 against the active `station-breaks.json` again before publishing. If another
 editor published a change, rerun with the new base. Keep the approved source
 rows with the station's full plan for later rebuilds. Additions preserve
 expired entries and their original deadlines. To retire or revise entries,

@@ -3,6 +3,7 @@
 
 import argparse
 import asyncio
+import fcntl
 import hashlib
 import json
 import math
@@ -85,9 +86,18 @@ def publish_json(path, value, *, before_replace=None):
             if os.fstat(out.fileno()).st_size > MAX_CONFIG_BYTES:
                 raise ValueError("Prepared library exceeds the worker's configuration size limit")
             os.fsync(out.fileno())
-        if before_replace is not None:
-            before_replace()
-        os.replace(temp, path)
+        # Lock a stable inode: the index itself is replaced by each publisher.
+        lock = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as exc:
+                raise ValueError("Another station editor is publishing. Review the current files and retry.") from exc
+            if before_replace is not None:
+                before_replace()
+            os.replace(temp, path)
+        finally:
+            os.close(lock)
     finally:
         Path(temp).unlink(missing_ok=True)
 
@@ -131,9 +141,10 @@ async def main():
     policies = [Rotation.parse(row) for row in plan]
     clips = []
     active = root / "station-breaks.json"
-    target_index = root / "station-breaks.next.json" if args.stage_only or args.stage_additions else active
+    stage = args.stage_only or args.stage_additions
+    target_index = root / "station-breaks.next.json" if stage else active
+    reviewing = review_copy(target_index) if stage else None
     if args.stage_additions:
-        reviewing = review_copy(target_index)
         previous = read_private_file(active)
         approved = json.loads(previous)
         if not isinstance(approved, dict) or approved.get("version") != 2:
@@ -213,12 +224,15 @@ async def main():
 
     def recheck():
         # Files can change between the first checks and a long synthesis.
-        with tempfile.TemporaryDirectory() as scratch:
-            load_breaks_document(candidate, root, Path(scratch))
-        if review_copy(target_index) != reviewing or read_private_file(active) != previous:
-            raise ValueError("Station library changed during preparation. Review the current files and retry.")
+        if args.stage_additions:
+            with tempfile.TemporaryDirectory() as scratch:
+                load_breaks_document(candidate, root, Path(scratch))
+            if read_private_file(active) != previous:
+                raise ValueError("Station library changed during preparation. Review the current files and retry.")
+        if review_copy(target_index) != reviewing:
+            raise ValueError("A different candidate is ready. Review the current files and retry.")
 
-    publish_json(target_index, candidate, before_replace=recheck if args.stage_additions else None)
+    publish_json(target_index, candidate, before_replace=recheck if stage else None)
 
 
 if __name__ == "__main__":

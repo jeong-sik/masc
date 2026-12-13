@@ -100,6 +100,7 @@ python3 scripts/prepare-radio-breaks.py --data-dir "$RADIO_HOME" \
 
 기존 음원을 확인한 뒤 새 항목만 제작합니다. `station-breaks.next.json`에는 기존 목록과 새 항목이
 함께 들어갑니다. 실제 송출은 승인된 `station-breaks.json`을 계속 사용합니다.
+다른 편집자가 먼저 후보를 저장했다면 해당 후보를 검토하고 다시 준비하세요.
 녹음과 기간을 검토하고 게시 직전에 기존 목록의 SHA-256이 명령이 출력한 값과 같은지 확인하세요.
 달라졌다면 새 목록을 기준으로 다시 준비하세요. 기존 항목을 내리거나 기간을 고칠 때는 전체 계획에
 `--stage-only`를 사용하세요.

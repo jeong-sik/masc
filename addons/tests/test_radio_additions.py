@@ -140,6 +140,23 @@ class Additions(unittest.TestCase):
         self.assertEqual(self.active.read_bytes(), self.original)
         self.assertEqual(self.candidate.read_bytes(), b"last review")
 
+    def test_second_writer_cannot_publish_between_check_and_replace(self):
+        real_replace = self.build.os.replace
+
+        def competing_publish(src, dest):
+            if Path(dest) != self.candidate:
+                return real_replace(src, dest)
+            with patch.object(self.build.os, "replace", real_replace):
+                with self.assertRaises(ValueError):
+                    self.build.publish_json(self.candidate, {"clips": []})
+            self.assertEqual(self.candidate.read_bytes(), b"last review")
+            real_replace(src, dest)
+
+        with patch.object(self.build.os, "replace", side_effect=competing_publish):
+            self.stage()
+        self.assertEqual(json.loads(self.candidate.read_bytes())["clips"][:-1], self.previous)
+        self.assertEqual(self.active.read_bytes(), self.original)
+
     def test_duplicate_cannot_replace_an_existing_recording(self):
         old = self.clips / (self.previous[0]["sha256"] + ".mp3")
         old.chmod(0o600)

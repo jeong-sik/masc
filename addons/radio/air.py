@@ -304,6 +304,7 @@ class AirEngine:
         self.news_feeds: dict[str, tuple[str, ...]] | None = None
         self.news_config_error = False
         self._programme_keys: dict[str, str] = {}
+        self._observed_shifts: dict[str, tuple[str, str]] = {}
         self._idle_since: dict[str, float] = {}
         self._standby: dict[str, Standby] = {}
         self._next_boundary: float | None = None
@@ -1550,8 +1551,11 @@ class AirEngine:
                     active_host = None
 
         key = self._programme_key(ch, now)
-        if key and shift_row and shift_row["status"] == ShiftStatus.ON_AIR and not shift_row["airtime_key"]:
-            self.store.record_shift_programme(shift_row["id"], key)
+        if key and shift_row and shift_row["status"] == ShiftStatus.ON_AIR:
+            pair = (shift_row["id"], key)
+            if self._observed_shifts.get(ch.id) != pair:
+                self.store.record_shift_programme(shift_row["id"], key, now)
+                self._observed_shifts[ch.id] = pair
         if key != self._programme_keys.get(ch.id) or key is None:
             for state in (self._idle_since, self._last_idle_key, self._last_break_key, self._spot_streak):
                 state.pop(ch.id, None)

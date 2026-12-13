@@ -6,19 +6,16 @@ from collections import Counter, defaultdict
 from models import AskState, SegmentKind, SegmentStatus, programme_identity
 
 
-def _last_other_start(db, channel, start, key, host):
+def _last_other_start(db, channel, start, key):
     """A recurring continuous presenter may be back after a different show."""
     other = db.execute(
         """SELECT MAX(at) FROM (
                SELECT MAX(started_at) AS at FROM segments WHERE channel=:channel
                  AND started_at<:start AND programme_key IS NOT :key
                UNION ALL
-               SELECT MAX(slot_start) FROM shifts WHERE channel=:channel
-                 AND slot_start<:start AND airtime_key IS NOT NULL AND airtime_key<>:key
-               UNION ALL
-               SELECT MAX(slot_start) FROM shift_history WHERE channel=:channel
-                 AND slot_start<:start AND status='on_air' AND host<>:host
-           )""", {"channel": channel, "start": start, "key": key, "host": host},
+               SELECT MAX(observed_at) FROM shift_airtime WHERE channel=:channel
+                 AND observed_at<:start AND programme_key<>:key
+           )""", {"channel": channel, "start": start, "key": key},
     ).fetchone()[0]
     return other if other is not None else float("-inf")
 
@@ -125,7 +122,8 @@ def report(store, shift, *, offset, limit):
     channel, start, end = shift["channel"], shift["slot_start"], shift["slot_end"]
     # Before airtime keys were saved, only a scheduled occurrence can
     # be reconstructed from the booking itself. Never match by hour alone.
-    key = shift["airtime_key"] or programme_identity(
+    recorded = store.shift_programme(shift["id"])
+    key = recorded or programme_identity(
         channel, shift["show_title"], start, end, shift["host"], shift["programme_booking_id"],
     )
     host_lines = defaultdict(list)
@@ -145,15 +143,14 @@ def report(store, shift, *, offset, limit):
 
     # Earlier shifts and later segments both matter. A second presenter may
     # take the booth and leave within the same hour, replacing its shift row.
-    after = _last_other_start(store.db, channel, start, key, shift["host"])
+    after = _last_other_start(store.db, channel, start, key)
     switches = [r[0] for r in store.db.execute(
         """SELECT started_at FROM segments WHERE channel=:channel AND started_at>=:start AND started_at<:end
              AND programme_key IS NOT :key
            UNION ALL
-           SELECT MAX(slot_start, created_at) FROM shift_history
-             WHERE channel=:channel AND slot_start>=:start AND slot_start<:end
-               AND status='on_air' AND host<>:host
-           ORDER BY 1""", {"channel": channel, "start": start, "end": end, "key": key, "host": shift["host"]},
+           SELECT observed_at FROM shift_airtime
+             WHERE channel=:channel AND observed_at>=:start AND observed_at<:end AND programme_key<>:key
+           ORDER BY 1""", {"channel": channel, "start": start, "end": end, "key": key},
     )]
 
     def continuous(first, last):
@@ -191,7 +188,7 @@ def report(store, shift, *, offset, limit):
     return {
         "slot": {key: shift[key] for key in ("id", "channel", "slot_start", "slot_end", "show_title", "host", "status")},
         "clock": {"starts": starts, "unlogged_seconds": unlogged, "longest_gap": longest,
-                  "identity_source": "airtime" if shift["airtime_key"] else "booking"},
+                  "identity_source": "airtime" if recorded else "booking"},
         "presenter_starts": {host: len(lines) for host, lines in host_lines.items()},
         "tracks_started": tracks, "tracks_with_intro": introduced,
         "station_breaks": dict(breaks), "originals_started": originals, "bulletins_started": bulletins,

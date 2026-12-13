@@ -249,7 +249,6 @@ CREATE TABLE IF NOT EXISTS shifts (
     show_title TEXT NOT NULL DEFAULT '',
     roster_managed INTEGER NOT NULL DEFAULT 0,
     programme_booking_id TEXT,
-    airtime_key TEXT,
     host TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'committed',
     note TEXT NOT NULL DEFAULT '',
@@ -357,6 +356,14 @@ CREATE TABLE IF NOT EXISTS radio_script_versions (
     reviewed_at REAL,
     PRIMARY KEY(script_id, revision)
 );
+
+-- Keep clock observations even when the booking is replaced before its first line.
+CREATE TABLE IF NOT EXISTS shift_airtime (
+    seq INTEGER PRIMARY KEY, shift_id TEXT NOT NULL, channel TEXT NOT NULL,
+    observed_at REAL NOT NULL, programme_key TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_shift_airtime_channel ON shift_airtime(channel, observed_at);
+CREATE INDEX IF NOT EXISTS idx_shift_airtime_id ON shift_airtime(shift_id, seq);
 
 -- Keep each displaced commitment and its own contribution counts. A new
 -- invitation never reuses the decision handle of an earlier appearance.
@@ -471,8 +478,6 @@ class RadioStore:
                 # Legacy notes are free text. Preserve existing assignments as
                 # explicit until they expire, even when their note says "scheduled".
                 self.db.execute("ALTER TABLE shifts ADD COLUMN roster_managed INTEGER NOT NULL DEFAULT 0")
-            if "airtime_key" not in shift_columns:
-                self.db.execute("ALTER TABLE shifts ADD COLUMN airtime_key TEXT")
             if "programme_booking_id" not in shift_columns:
                 # Keep the exact key used by existing broadcasts. A roster
                 # programme starts without a booking, even if confirmed later.
@@ -2101,7 +2106,7 @@ class RadioStore:
                 ON CONFLICT(channel, slot_start) DO UPDATE SET
                     id = excluded.id, created_at = excluded.created_at,
                     roster_managed = excluded.roster_managed,
-                    programme_booking_id = excluded.programme_booking_id, airtime_key = NULL,
+                    programme_booking_id = excluded.programme_booking_id,
                     breaks_delivered = 0, missed_breaks = 0, last_checkin_at = NULL,
                     slot_end = excluded.slot_end,
                     show_title = excluded.show_title,
@@ -2116,12 +2121,22 @@ class RadioStore:
             row = self.db.execute("SELECT * FROM shifts WHERE channel = ? AND slot_start = ?", (cid, slot_start)).fetchone()
         return dict(row)
 
-    def record_shift_programme(self, shift_id: str, key: str) -> None:
-        """Bind the actual occurrence once, without changing the booking or check-in count."""
+    def shift_programme(self, shift_id: str) -> str | None:
+        row = self.db.execute(
+            "SELECT programme_key FROM shift_airtime WHERE shift_id=? ORDER BY seq DESC LIMIT 1", (shift_id,),
+        ).fetchone()
+        return row[0] if row else None
+
+    def record_shift_programme(self, shift_id: str, key: str, now: float) -> None:
+        """Observe the clock's assignment, separately from invitations and actual speech."""
         with self.transaction():
+            if self.shift_programme(shift_id) == key:
+                return
             self.db.execute(
-                "UPDATE shifts SET airtime_key=? WHERE id=? AND status='on_air' AND airtime_key IS NULL",
-                (key, shift_id),
+                """INSERT INTO shift_airtime(shift_id,channel,observed_at,programme_key)
+                   SELECT id,channel,?,? FROM shifts WHERE id=? AND status='on_air'
+                     AND slot_start<=? AND slot_end>?""",
+                (now, key, shift_id, now, now),
             )
 
     def get_shift(self, channel: str, slot_start: int) -> dict | None:

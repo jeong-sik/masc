@@ -202,7 +202,9 @@ class ShiftLogTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_only_the_reply_crosses_the_hour_of_a_continuous_programme(self):
         self.key = programme_identity("cinema", None, self.start, self.end, "host-b", None)
-        self.store.db.execute("UPDATE shifts SET airtime_key=? WHERE id=?", (self.key, self.shift["id"]))
+        self.store.transition_shift(self.shift["id"], ShiftStatus.ON_AIR, now=self.start)
+        self.store.record_shift_programme(self.shift["id"], self.key, self.start)
+        self.store.transition_shift(self.shift["id"], ShiftStatus.COMPLETED, now=self.end)
         self.question(-7, state=AskState.ANSWERED, answer=1)
         report = await self.report()
         self.assertEqual(report["questions_started"], 0)
@@ -269,13 +271,16 @@ class ShiftLogTests(unittest.IsolatedAsyncioTestCase):
     async def test_a_silent_intervening_host_is_preserved_when_the_hour_is_reassigned(self):
         owner = self.key
         self.question(-7, state=AskState.DECLINED)
-        self.store.upsert_shift(channel="cinema", slot_start=self.start, slot_end=self.end, show_title="Other",
-                                host="guest-c", status=ShiftStatus.ON_AIR, now=self.start + 1)
+        temporary = self.store.upsert_shift(
+            channel="cinema", slot_start=self.start, slot_end=self.end, show_title="Other",
+            host="host-b", status=ShiftStatus.ON_AIR, now=self.start + 1,
+        )
+        self.store.record_shift_programme(temporary["id"], "other-programme", self.start + 1)
         self.shift = self.store.upsert_shift(
             channel="cinema", slot_start=self.start, slot_end=self.end, show_title="Old title",
             host="host-b", status=ShiftStatus.ON_AIR, now=self.start + 300,
         )
-        self.store.record_shift_programme(self.shift["id"], owner)
+        self.store.record_shift_programme(self.shift["id"], owner, self.start + 300)
         self.piece(305)
         self.store.transition_shift(self.shift["id"], ShiftStatus.COMPLETED, now=self.end)
         self.assertFalse((await self.report())["exchanges"])
@@ -289,9 +294,32 @@ class ShiftLogTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(len((await self.report())["exchanges"]), 1)
         self.store.transition_shift(gap["id"], ShiftStatus.ON_AIR, now=self.start - 3600)
-        self.store.record_shift_programme(gap["id"], "different")
+        self.store.record_shift_programme(gap["id"], "different", self.start - 3600)
         self.store.transition_shift(gap["id"], ShiftStatus.COMPLETED, now=self.start)
         self.assertFalse((await self.report())["exchanges"])
+
+    async def test_silent_handoff_before_the_hour_uses_the_observed_instant(self):
+        self.question(-8, state=AskState.DECLINED)
+        entry = self.store.upsert_shift(
+            channel="cinema", slot_start=self.start - 3600, slot_end=self.start, show_title="Earlier",
+            host="guest-c", status=ShiftStatus.ON_AIR, now=self.start - 3600,
+        )
+        self.store.record_shift_programme(entry["id"], "temporary", self.start - 1)
+        self.piece(3)
+        self.assertFalse((await self.report())["exchanges"])
+
+    async def test_switching_key_without_changing_the_shift_preserves_transitions(self):
+        sid = self.shift["id"]
+        self.store.transition_shift(sid, ShiftStatus.ON_AIR, now=self.start)
+        for n, key in enumerate(("first", "first", "second", "first")):
+            self.store.record_shift_programme(sid, key, self.start + n)
+        self.assertEqual(self.store.shift_programme(sid), "first")
+        rows = self.store.db.execute(
+            "SELECT observed_at, programme_key FROM shift_airtime WHERE shift_id=? ORDER BY seq", (sid,),
+        )
+        self.assertEqual([tuple(r) for r in rows], [
+            (self.start, "first"), (self.start + 2, "second"), (self.start + 3, "first"),
+        ])
 
     async def test_future_decision_is_not_visible_at_the_cut(self):
         self.question(7196)
@@ -313,8 +341,9 @@ class ShiftLogTests(unittest.IsolatedAsyncioTestCase):
         await self.air.tick()
         b = self.store.get_shift("main", self.start + 3600)
         self.assertNotEqual(a["id"], b["id"])
-        self.assertTrue(a["airtime_key"])
-        self.assertEqual(a["airtime_key"], b["airtime_key"])
+        ka = self.store.shift_programme(a["id"])
+        self.assertTrue(ka)
+        self.assertEqual(ka, self.store.shift_programme(b["id"]))
         self.assertEqual(a["breaks_delivered"], 0)
         self.assertEqual(b["breaks_delivered"], 0)
 
@@ -323,14 +352,15 @@ class ShiftLogTests(unittest.IsolatedAsyncioTestCase):
             channel="main", slot_start=self.start, slot_end=self.end, show_title="First",
             host="host-a", status=ShiftStatus.ON_AIR, now=self.start,
         )
-        self.store.record_shift_programme(offer["id"], "observed")
+        self.store.record_shift_programme(offer["id"], "observed", self.start)
         self.store.transition_shift(offer["id"], ShiftStatus.RELEASED, now=self.start + 1)
         new = self.store.upsert_shift(
             channel="main", slot_start=self.start, slot_end=self.end, show_title="Second",
             host="host-a", status=ShiftStatus.ON_AIR, now=self.start + 2,
         )
         self.assertNotEqual(new["id"], offer["id"])
-        self.assertIsNone(new["airtime_key"])
+        self.assertIsNone(self.store.shift_programme(new["id"]))
+        self.assertEqual(self.store.shift_programme(offer["id"]), "observed")
 
     async def test_only_closed_slots_are_reviewable_and_empty_is_not_success(self):
         self.assertEqual((await self.report())["clock"]["unlogged_seconds"], 7200)

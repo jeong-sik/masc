@@ -33,11 +33,10 @@
   let hadLiveSegment = false;
   let onTrackEndedCb = null;
   let onPendingFlushedCb = null;
-  let activeStageVideoId = null;
+  let activeStageVideo = null;
   let activeStageYtId = null;
   let vaultVideoMuteOverride = false;
   let vaultLoadedHandler = null;
-  let vaultAttempt = 0;
   let vaultPlaying = false;
   let directLoadedHandler = null;
   let directAudioConnected = false;
@@ -643,10 +642,14 @@
     stopEmbed();
   }
 
+  function waitingForVideoAudio() {
+    return activeStageVideo?.blocked && !vaultVideoMuteOverride;
+  }
+
   function stopVaultVideo() {
-    vaultAttempt += 1;
+    if (waitingForVideoAudio() && hearBtn) hearBtn.hidden = true;
+    activeStageVideo = null;
     vaultPlaying = false;
-    activeStageVideoId = null;
     vaultVideoMuteOverride = false;
     if (vaultVideo) {
       if (vaultLoadedHandler) {
@@ -1422,15 +1425,15 @@
   function updateOutput(wasSilent) {
     applyVolume();
     if (outputSilent()) resumeProvider = false;
-    if (wasSilent && activeFallbackMeta?.appleSong && isAppleMusicReady()) {
-      if (!awaitingFirstSnapshot) resumeAuthorizedApple(seq);
+    if (!wasSilent || outputSilent() || !tuned || !lastSyncOnAir) return;
+    if (awaitingFirstSnapshot) {
+      resumeProvider = gestureSeq === seq || providerNeedsStart();
       return;
     }
-    if (wasSilent && !outputSilent() && tuned && lastSyncOnAir && (gestureSeq === seq || providerNeedsStart())) {
-      if (awaitingFirstSnapshot) {
-        resumeProvider = true;
-        return;
-      }
+    if (retryVaultVideo()) return;
+    if (activeFallbackMeta?.appleSong && isAppleMusicReady()) {
+      resumeAuthorizedApple(seq);
+    } else if (gestureSeq === seq || providerNeedsStart()) {
       const drift = ((performance.now() - lastSyncAt) / 1000) + lastSyncExtraDrift;
       window.RadioPlayer.sync(lastSyncOnAir, drift, { force: true });
     }
@@ -1813,8 +1816,11 @@
 
   function playVaultVideo(stageId, url, clock, muteForSegmentAudio, keepTrackEmbed, force) {
     if (!vaultVideo || !MEDIA_PATH_RE.test(url)) return;
+    const same = !force && activeStageVideo && activeStageVideo.id === stageId;
+    if (waitingForVideoAudio() && (!same || muteForSegmentAudio) && hearBtn) hearBtn.hidden = true;
     vaultVideoMuteOverride = Boolean(muteForSegmentAudio);
-    if (!force && activeStageVideoId === stageId) {
+    if (same) {
+      if (waitingForVideoAudio() && hearBtn) hearBtn.hidden = outputSilent();
       try {
         vaultVideo.volume = volume;
         vaultVideo.muted = muted || vaultVideoMuteOverride;
@@ -1828,14 +1834,29 @@
       try { vaultVideo.removeEventListener("loadedmetadata", vaultLoadedHandler); } catch (_) {}
       vaultLoadedHandler = null;
     }
-    const attempt = ++vaultAttempt;
-    const current = () => tuned && attempt === vaultAttempt && activeStageVideoId === stageId;
-    vaultPlaying = false;
-    activeStageVideoId = stageId;
     vaultVideo.hidden = false;
     vaultVideo.src = url;
     vaultVideo.volume = volume;
     vaultVideo.muted = muted || vaultVideoMuteOverride;
+    startVaultVideo(stageId, clock);
+  }
+
+  function retryVaultVideo() {
+    const stage = lastSyncOnAir?.stage;
+    if (!tuned || awaitingFirstSnapshot || !stage || outputSilent() || !waitingForVideoAudio()) return false;
+    if (stage.id !== activeStageVideo.id) return false;
+    if (hearBtn) hearBtn.hidden = true;
+    startVaultVideo(stage.id, playbackClock(stage));
+    return true;
+  }
+
+  function startVaultVideo(stageId, clock) {
+    // A visual-only poll retires audio callbacks. Keep ownership of this
+    // play attempt independently until the stage changes or we try again.
+    const attempt = { id: stageId, blocked: false };
+    activeStageVideo = attempt;
+    vaultPlaying = false;
+    const current = () => tuned && activeStageVideo === attempt;
     const startPlay = async () => {
       if (vaultLoadedHandler === startPlay) vaultLoadedHandler = null;
       if (!current() || !seekLive(vaultVideo, clock)) return;
@@ -1845,7 +1866,9 @@
         if (!catchUpMedia(vaultVideo, clock)) stopVaultVideo();
         else vaultPlaying = true;
       } catch (_) {
-        if (current() && hearBtn) hearBtn.hidden = false;
+        if (!current()) return;
+        attempt.blocked = true;
+        if (!vaultVideoMuteOverride && hearBtn) hearBtn.hidden = outputSilent();
       }
     };
     if (vaultVideo.readyState >= 1) {
@@ -1879,7 +1902,7 @@
       youtube: ytPlaying && "YouTube", spotify: spPlaying && "Spotify",
       apple_music: mkPlaying && "Apple Music", soundcloud: scPlaying && "SoundCloud",
     })[activeSource] || (direct && !directAudioConnected ? "Audio" : null)
-      || (activeStageVideoId && vaultVideo && !vaultVideo.muted ? "Video" : null);
+      || (activeStageVideo?.id && vaultVideo && !vaultVideo.muted ? "Video" : null);
     const modeText = !tuned ? "VU OFF" : measured ? "VU LIVE"
       : source || (voiceSource || direct ? "Audio" : "VU IDLE");
     const db = rms > 0 ? 20 * Math.log10(rms) : -Infinity;
@@ -2073,7 +2096,7 @@
       const stalled = (media, playing) =>
         !playing || media.paused || media.ended || media.readyState < 2;
       const suspended = audioCtx && audioCtx.state !== "running";
-      if (activeStageVideoId && vaultVideo && stalled(vaultVideo, vaultPlaying)) stopVaultVideo();
+      if (activeStageVideo?.id && vaultVideo && stalled(vaultVideo, vaultPlaying)) stopVaultVideo();
       const retryDirect = directAudioActive && (stalled(directAudio, directAudioPlaying)
         || (directAudioConnected && suspended));
       // Invalidate an unfinished start as well as an already paused deck.
@@ -2135,6 +2158,7 @@
       const ctx = ensureAudioContext();
       applyVolume();
       if (hearBtn) hearBtn.hidden = true;
+      if (!pendingAfterVoice && retryVaultVideo()) return muted;
       const resumeSeq = seq;
       const waiting = awaitingFirstSnapshot;
       if (waiting && providerNeedsStart()) resumeProvider = true;
@@ -2150,8 +2174,8 @@
           retireAudio(awaitingHandoff(lastSyncOnAir, true));
           return;
         }
-        if (activeStageVideoId && vaultVideo && vaultVideo.paused) {
-          activeStageVideoId = null;
+        if (activeStageVideo && vaultVideo && vaultVideo.paused) {
+          activeStageVideo = null;
         }
         if (activeFallbackMeta?.appleSong && resumeAuthorizedApple(resumeSeq)) return;
         if (activeSource === "youtube" && ytPlayer && ytPlaying) {
@@ -2242,7 +2266,7 @@
         resumeProvider = false;
         if (directAudioPlaying && seg?.id === activeSegId
             && !catchUpMedia(directAudio, playbackClock(seg), directAudio.loop)) stopDirectAudio();
-        if (vaultPlaying && stage?.id === activeStageVideoId
+        if (vaultPlaying && stage?.id === activeStageVideo?.id
             && !catchUpMedia(vaultVideo, playbackClock(stage))) stopVaultVideo();
       }
       if (fresh && (awaitingFirstSnapshot || document.visibilityState === "hidden")) {

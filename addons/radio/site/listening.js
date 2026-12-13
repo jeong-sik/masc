@@ -145,6 +145,8 @@
     controls.lang = lang;
     element("player-caption").textContent = language ? "재생기" : "Player";
     help.textContent = language ? "듣는 법" : "How to listen";
+    const hear = element("hear");
+    if (hear) hear.textContent = language ? "소리 켜기" : "Unmute Audio";
     const list = element("listen-steps");
     list.textContent = "";
     for (const text of steps[language]) {

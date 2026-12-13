@@ -116,6 +116,74 @@ test("a visual-only stage retires a pending voice decode but keeps the video", a
   assert.equal(video.muted, false);
 });
 
+test("restoring sound retries only the blocked stage video at the current live position", async () => {
+  for (const action of ["mute", "volume", "hear"]) {
+    const { radio, video, elements, advance } = receiver();
+    const state = { state: "live", playing: null, stage: stage(5) };
+    video.paused = true;
+    video.play = async () => { throw Object.assign(new Error(), { name: "NotAllowedError" }); };
+    radio.sync(state);
+    await flush();
+    assert.equal(elements.hear.hidden, false);
+    if (action === "mute") radio.toggleMute();
+    if (action === "volume") radio.setVolume(0);
+    advance(3);
+    radio.sync(state, 3);
+    assert.equal(elements.hear.hidden, action !== "hear");
+    video.play = media().play;
+    if (action === "mute") radio.toggleMute();
+    if (action === "volume") radio.setVolume(55);
+    if (action === "hear") radio.unmuteNow();
+    await flush();
+    radio.sync(state, 3);
+    assert.deepEqual(video.plays, [8]);
+    assert.equal(elements.hear.hidden, true);
+    radio.stop();
+  }
+});
+
+test("a late rejection from an earlier load of the same video cannot request a tap", async () => {
+  const { radio, video, elements } = receiver();
+  const state = { state: "live", playing: null, stage: stage(5) };
+  let reject;
+  video.play = () => new Promise((_, fail) => { reject = fail; });
+  radio.sync(state);
+  video.play = media().play;
+  radio.sync(state, 2, { force: true });
+  reject(new Error("interrupted"));
+  await flush();
+  assert.equal(elements.hear.hidden, true);
+  radio.toggleMute();
+  radio.toggleMute();
+  assert.deepEqual(video.plays, [7]);
+  radio.stop();
+});
+
+test("a blocked video yields to speech and its prompt follows the current stage", async () => {
+  const { radio, video, elements, decodes, starts } = receiver();
+  const cue = { state: "live", playing: null, stage: stage(5) };
+  video.play = async () => { throw new Error("blocked"); };
+  radio.sync(cue);
+  await flush();
+  assert.equal(elements.hear.hidden, false);
+  radio.sync({ ...cue, playing: voice(16, 0) });
+  await flush();
+  decodes.shift()(speech(16));
+  await flush();
+  assert.equal(elements.hear.hidden, true);
+  video.play = media().play;
+  radio.toggleMute();
+  radio.toggleMute();
+  assert.deepEqual(video.plays, []);
+  assert.equal(starts.length, 1);
+  radio.sync(cue, 16);
+  assert.equal(elements.hear.hidden, false);
+  radio.sync({ ...cue, stage: { ...stage(1), id: "replacement" } });
+  assert.equal(elements.hear.hidden, true);
+  assert.deepEqual(video.plays, [1]);
+  radio.stop();
+});
+
 test("the last fraction of a local track and stage video never replays the beginning", () => {
   for (const elapsed of [179.8, 180, 180.1]) {
     const { radio, audio, video } = receiver();

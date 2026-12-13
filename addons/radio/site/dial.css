@@ -479,6 +479,7 @@ body {
 
 #player-caption { color: var(--muted); }
 #listen-help { margin-left: auto; }
+#hear { margin-top: 8px; }
 .listen-controls [aria-expanded="true"],
 .listen-controls [aria-pressed="true"] {
   color: var(--accent);

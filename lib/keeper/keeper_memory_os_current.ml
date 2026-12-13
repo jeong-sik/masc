@@ -273,14 +273,12 @@ let list_keeper_ids_with_suffix ~keepers_dir ~suffix =
       |> fun ids -> Ok ids
   with
   | Unix.Unix_error (Unix.ENOENT, _, _) ->
-    (match Unix.lstat keepers_dir with
-     | exception Unix.Unix_error (Unix.ENOENT, _, _) ->
-       let+ () = Snapshot_file.check_directory (Filename.dirname keepers_dir) in
-       []
-     | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
-     | exception ((Unix.Unix_error _ | Sys_error _) as exn) ->
-       Error (keepers_dir ^ ": " ^ Printexc.to_string exn)
-     | _ -> Error (keepers_dir ^ ": directory target is absent"))
+    (* A trailing slash would make lstat follow the directory link. *)
+    let entry = Filename.dirname (Filename.concat keepers_dir "snapshot") in
+    let* check = Snapshot_file.confirm_absence entry in
+    (match check with
+     | Snapshot_file.Absent -> Ok []
+     | Appeared_regular -> Error (keepers_dir ^ ": directory entry changed"))
   | Eio.Cancel.Cancelled _ as exn -> raise exn
   | (Unix.Unix_error _ | Sys_error _) as exn ->
     Error (keepers_dir ^ ": " ^ Printexc.to_string exn)

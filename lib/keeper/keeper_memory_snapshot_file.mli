@@ -4,10 +4,6 @@
 
 type absence = Absent | Appeared_regular
 
-val check_directory : string -> (unit, string) result
-(** Allow missing directory components above the file when the nearest
-    existing ancestor resolves to a directory. A dangling link fails. *)
-
 val confirm_absence : string -> (absence, string) result
 (** After ENOENT, inspect the entry without following the leaf. An entry
     created by a concurrent writer requires a new read. *)
@@ -23,3 +19,8 @@ val read_locked : string -> (string option, string) result
 val preflight : string -> (string option, string) result
 (** Boot checks a directory already discovered by enumeration. Its
     disappearance is an error. This probe does not create a lock file. *)
+
+module For_testing : sig
+  val read : before_read:(unit -> unit) -> string -> (string option, string) result
+  (** Synchronize a real read after handoff to the blocking worker. *)
+end

@@ -29,9 +29,13 @@ let check_directory_unix ~allow_fresh path =
   io_result path (fun () -> visit path)
 ;;
 
-let check_directory path =
-  Systhread_host.run ~label:"memory-check-directory" (fun () ->
-    check_directory_unix ~allow_fresh:true path)
+(* Once admitted, the system thread returns even if the waiting fiber is
+   cancelled. Observe cancellation after joining, before accepting any
+   result, including a confirmed absence. *)
+let run ~label path f =
+  let result = io_result path (fun () -> Systhread_host.run ~label f) in
+  Eio_guard.check_if_ready ();
+  result
 ;;
 
 let after_miss ~allow_fresh path =
@@ -39,7 +43,7 @@ let after_miss ~allow_fresh path =
   match Unix.lstat path with
   | { Unix.st_kind = S_REG; _ } -> miss Appeared false path
   | { Unix.st_kind = S_DIR | S_LNK | S_CHR | S_BLK | S_FIFO | S_SOCK; _ } ->
-    miss Obstructed false (path ^ ": current snapshot entry has no readable target")
+    miss Obstructed false (path ^ ": entry exists without a readable target")
   | exception Unix.Unix_error (Unix.ENOENT, _, _) ->
     (match check_directory_unix ~allow_fresh (Filename.dirname path) with
      | Ok () -> miss Gone true path
@@ -47,16 +51,14 @@ let after_miss ~allow_fresh path =
 ;;
 
 let confirm_absence path =
-  io_result path @@ fun () ->
-  match Systhread_host.run ~label:"memory-check-absence" (fun () ->
-          after_miss ~allow_fresh:true path) with
+  run ~label:"memory-check-absence" path @@ fun () ->
+  match after_miss ~allow_fresh:true path with
   | Sampling.Empty -> Ok Absent
-  | Changed -> Ok Appeared_regular
+  | Changed | Found _ -> Ok Appeared_regular
   | Fault detail -> Error detail
-  | Found _ -> Ok Appeared_regular
 ;;
 
-let sample ~allow_fresh ~retries path =
+let sample ?(before_read = ignore) ~allow_fresh ~retries path =
   let open Sampling in
   let take _remaining =
     match Fs_compat.load_regular_file_opt path with
@@ -64,8 +66,8 @@ let sample ~allow_fresh ~retries path =
     | Ok None -> after_miss ~allow_fresh path
     | Error reason -> Fault (path ^ ": " ^ Fs_compat.regular_file_read_error_to_string reason)
   in
-  io_result path @@ fun () ->
-  Systhread_host.run ~label:"memory-read-snapshot" @@ fun () ->
+  run ~label:"memory-read-snapshot" path @@ fun () ->
+  before_read ();
   match poll take retries with
   | Found bytes -> Ok (Some bytes)
   | Empty -> Ok None
@@ -79,10 +81,8 @@ let read_locked path =
   io_result path (fun () -> File_lock_eio.with_lock path (fun () -> read path))
 ;;
 
-let preflight path =
-  let result = sample ~allow_fresh:false ~retries:8 path in
-  (match Eio_guard.execution_context () with
-   | Eio_guard.Eio_fiber -> Eio.Fiber.check ()
-   | Eio_guard.Non_eio -> ());
-  result
-;;
+let preflight path = sample ~allow_fresh:false ~retries:8 path
+
+module For_testing = struct
+  let read ~before_read path = sample ~before_read ~allow_fresh:true ~retries:4 path
+end

@@ -117,7 +117,10 @@ let with_readable_memory_stores f =
 
 let test_snapshot_reads_preserve_missing_directories () =
   with_temp_keepers @@ fun parent ->
-  check_snapshot_revisions ~keepers_dir:(Filename.concat parent "fresh/keepers") None
+  let keepers_dir = Filename.concat parent "fresh/keepers/" in
+  check_snapshot_revisions ~keepers_dir None;
+  check (list string) "no owners in a new tree" []
+    (require_ok (Current.list_keeper_ids_with_suffix ~keepers_dir ~suffix:Current.suffix))
 ;;
 
 let test_snapshot_read_attempts () =
@@ -154,7 +157,10 @@ let test_snapshot_reads_follow_the_writer_directory_alias () =
   let alias = Filename.concat keepers_dir "directory-alias" in
   Unix.symlink keepers_dir alias;
   Fun.protect ~finally:(fun () -> Sys.remove alias) (fun () ->
-    check_snapshot_revisions ~keepers_dir:alias (Some 1))
+    check_snapshot_revisions ~keepers_dir:alias (Some 1);
+    check (list string) "a directory alias retains its owners" ["keeper"]
+      (require_ok (Current.list_keeper_ids_with_suffix ~keepers_dir:(alias ^ "/")
+                     ~suffix:Current.suffix)))
 ;;
 
 let test_snapshot_reads_preserve_file_aliases () =
@@ -179,6 +185,11 @@ let test_snapshot_reads_reject_broken_directory_bindings () =
   List.iter
     (fun keepers_dir ->
       check_snapshot_read_errors ~keepers_dir;
+      List.iter (fun path ->
+        check bool "broken directory cannot produce an empty boot inventory" true
+          (Result.is_error
+             (Current.list_keeper_ids_with_suffix ~keepers_dir:path ~suffix:Current.suffix)))
+        [ keepers_dir; keepers_dir ^ "/"; keepers_dir ^ "///" ];
       (match Current.read_classified_with_fingerprint ~keepers_dir ~keeper_id:"keeper" with
        | Current.Io_unreadable _, None -> ()
        | _ -> fail "broken ancestry cannot give an absent or fingerprinted snapshot");
@@ -260,6 +271,37 @@ let with_memory_read_fs fs test () =
 let in_memory_read_eio test () =
   Eio_main.run (fun env ->
     with_memory_read_fs (Some (Eio.Stdenv.fs env)) test ())
+;;
+
+let test_cancel_during_snapshot_read () =
+  let open Masc in
+  with_readable_memory_stores @@ fun keepers_dir ->
+  let path = Keeper_memory_os_current.path_for_keepers_dir ~keepers_dir ~keeper_id:"keeper" in
+  let entered, signal_entered = Eio.Promise.create () in
+  let context, signal_context = Eio.Promise.create () in
+  let release = Semaphore.Binary.make false in
+  let done_reading = Atomic.make false and cancelled = ref false in
+  let before_read () =
+    Eio.Promise.resolve signal_entered ();
+    Semaphore.Binary.acquire release
+  in
+  Eio.Fiber.both
+    (fun () ->
+      Eio.Cancel.sub @@ fun cancel ->
+      Eio.Promise.resolve signal_context cancel;
+      (match Keeper_memory_snapshot_file.For_testing.read ~before_read path with
+       | exception Eio.Cancel.Cancelled _ -> cancelled := true
+       | Ok _ | Error _ -> fail "cancelled snapshot read returned a value");
+      Atomic.set done_reading true)
+    (fun () ->
+      let cancel = Eio.Promise.await context in
+      Eio.Promise.await entered;
+      Fun.protect ~finally:(fun () -> Semaphore.Binary.release release) @@ fun () ->
+      Eio.Cancel.cancel cancel Exit;
+      Eio.Fiber.yield ();
+      check bool "cancellation joins the reader" false (Atomic.get done_reading));
+  check bool "cancellation reached the caller" true !cancelled;
+  check_snapshot_revisions ~keepers_dir (Some 1)
 ;;
 
 let test_snapshot_reads_reject_dangling_symlinks () =
@@ -924,7 +966,9 @@ let () =
       , [ test_case "new category survives persistence" `Quick test_dynamic_category_roundtrip ] )
     ; ( "snapshot sampling"
       , [ test_case "changing membership ends at the first conclusive sample" `Quick
-            test_snapshot_read_attempts ] )
+            test_snapshot_read_attempts
+        ; test_case "handed-off snapshot read joins then observes cancellation" `Quick
+            (in_memory_read_eio test_cancel_during_snapshot_read) ] )
     ; ( "snapshot read failures"
       , List.map (fun (name, test) -> test_case name `Quick (with_memory_read_fs None test))
           snapshot_read_cases )

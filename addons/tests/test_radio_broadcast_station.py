@@ -1053,6 +1053,7 @@ const sandbox = {
     dispatch(ev) { const fn = this._listeners[ev]; if (fn) { delete this._listeners[ev]; fn(); } },
     head: {
       appendChild(tag) {
+        if (tag.src === "https://w.soundcloud.com/player/api.js") tag.onerror();
         if (tag && tag.src && tag.src.includes("musickit.js")) {
           // Simulate MusicKit JS v3 async initialization firing document 'musickitloaded' AFTER tag.onload!
           if (typeof tag.onload === "function") tag.onload();
@@ -1103,7 +1104,7 @@ const sandbox = {
           seek(s) { spCalls.push(["seek", s]); },
           play() { spCalls.push(["play"]); },
           pause() { spCalls.push(["pause"]); },
-          addListener() {},
+          addListener(event, fn) { if (event === "ready") fn(); },
         });
       },
     },
@@ -1176,6 +1177,7 @@ vm.runInNewContext(PLAYER_JS, sandbox);
       track: { source: "soundcloud", soundcloud_url: "https://soundcloud.com/lofi-artist/midnight-tape" },
     },
   });
+  await new Promise((r) => setImmediate(r));
   assert.strictEqual(elements["embed-stage"].hidden, false);
   assert.ok(elements["embed-stage"].children[0].src.startsWith("https://w.soundcloud.com/player/?url="));
 

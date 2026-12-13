@@ -36,6 +36,14 @@ participating Keepers through Patchbay cables.
   - **Local Audio (`--music-dir`)**: Streamed to web listeners via active-playing RFC 7233 range-capable `GET /track/{track_id}` routed through the Web Audio live VU meter, plus local `afplay` on host speakers.
   - **Generated / Uploaded Vault Audio (`vault:<sha256>`)**: Auto-generated FFmpeg/external music and registered vault audio are mirrored into the track catalog, playable via `radio_play` / `radio_speak`, streamed via `GET /media/{asset_id}`, and metered on the live VU display.
   Calling `radio_search(query=..., source="all")` interleaves live results round-robin across available sources while keeping queues, requests, reactions, and `recently_played` deduplication per-channel.
+  After **Tune In**, the receiver waits for the selected Spotify or SoundCloud
+  player to become ready, then seeks to the current broadcast position. MusicKit
+  reuses a listener's existing grant when the station has configured Apple Music.
+  Only **Connect Apple Music** asks for authorization. An embed can still require
+  a click or a subscription. If the provider SDK is unavailable, the receiver
+  leaves the official controls for that recording available. A loaded iframe
+  alone does not light the playback signal. On the host, the Spotify indicator
+  reports Soloist sync for the selected URI.
 - **Multi-turn host ↔ panelist conversations**: Hosts can invite available
   panel Keepers (`ask_guest`, `question`, `thread_id`) for multi-turn banter
   before deciding when to play music or video. Prepare the question during

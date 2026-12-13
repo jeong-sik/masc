@@ -810,6 +810,21 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.store.get_newsroom_item(item_id)["status"], "aired")
         self.assertEqual(self.store.get_newsroom_item(item_id)["spoken_text"], revised)
 
+    async def test_a_reviewed_bulletin_reserves_its_reader_while_private(self):
+        self.enable_newsroom()
+        await self.call("host-a", "radio_play", track_id=self.track["id"])
+        draft = await self.first_bulletin()
+        await self.review(EDITOR, **draft, decision="approve")
+        self.assertFalse(self.store.list_newsroom_items(channel="main"))
+        self.assertIn("writer", self.air._unavailable_for_relief(self.cfg_live.station, self.now, "cinema"))
+        self.now += 181
+        await self.air.tick()
+        live = self.store.current_segment("main")
+        self.assertEqual(live["speaker"], "writer")
+        self.assertIn("writer", self.air._unavailable_for_relief(self.cfg_live.station, self.now, "cinema"))
+        self.now = live["ends_at"]
+        self.assertNotIn("writer", self.air._unavailable_for_relief(self.cfg_live.station, self.now, "cinema"))
+
     async def test_newsroom_cannot_queue_withdrawn_items_or_unbound_copy(self):
         self.enable_newsroom()
         submit = {"action": "submit", "kind": "spot", "title": "편성 소식", "body": "내일은 한 시간 일찍 만나요.",

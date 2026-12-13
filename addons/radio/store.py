@@ -2595,6 +2595,27 @@ class RadioStore:
             )
             return cur.rowcount
 
+    def active_contributors_elsewhere(self, channel: str, now: float) -> list[dict]:
+        """Guests, readers and relief commitments, including the song after its intro."""
+        rows = self.db.execute(
+            """SELECT s.channel, s.speaker, s.programme_key, s.is_panel,
+                      (n.aired_segment_id IS NOT NULL OR v.script_id IS NOT NULL) AS is_news
+               FROM segments s
+               LEFT JOIN track_intros i ON i.track_segment_id=s.id
+               LEFT JOIN standby_offers o ON o.accepted_segment_id=COALESCE(i.intro_segment_id, s.id)
+                     AND o.state='accepted' AND o.channel=s.channel AND o.relief_host=s.speaker
+               LEFT JOIN newsroom_items n ON n.aired_segment_id=s.id AND n.handled_by=s.speaker
+               LEFT JOIN radio_scripts r ON r.voice_segment_id=s.id AND r.state='queued'
+               LEFT JOIN radio_script_versions v ON v.script_id=r.script_id AND v.revision=r.revision
+                     AND json_type(v.copy_json, '$.newsroom') IS NOT NULL
+               WHERE (s.status='queued' OR s.status='playing') AND s.channel <> ?
+                 AND (s.status='queued' OR s.ends_at > ?)
+                 AND (s.is_panel OR n.aired_segment_id IS NOT NULL OR v.script_id IS NOT NULL
+                      OR o.accepted_segment_id IS NOT NULL)""",
+            (channel, float(now)),
+        )
+        return [dict(row) for row in rows]
+
     def open_standby_relief_hosts(self, now: float | None = None) -> set[str]:
         if now is not None:
             rows = self.db.execute(

@@ -241,9 +241,10 @@ let test_direct_messages_row_listed_as_a_workspace_surface () =
    own Slack app with liveness from its own app's socket, not the shared one. *)
 let test_own_slack_app_listed_with_own_liveness () =
   Channel_gate_connector.register (module Channel_gate_slack_state);
-  (* The Discord connector is registered at module init and reads its binding
-     store under MASC_BASE_PATH, so this case needs a base path like the other
-     Slack presence cases. Without one the presence snapshot raises. *)
+  (* Earlier presence cases leave the Discord connector registered, so
+     connected_surfaces_for_keeper also reads the Discord binding store under
+     MASC_BASE_PATH. This case needs a base path like the other Slack presence
+     cases; without one the presence snapshot raises. *)
   let previous = Sys.getenv_opt "MASC_BASE_PATH" in
   let dir = Filename.temp_dir "gate-surface-own-app" "" in
   Unix.putenv "MASC_BASE_PATH" dir;

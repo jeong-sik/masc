@@ -86,12 +86,7 @@ REPORT="$ROOT/proofs/verification_report.py"
 if [[ "$JSON" == 1 && -z "${MASC_ROCQ_SNAPSHOT_SHA256:-}" ]]; then
   # Run the complete verifier from the same snapshot as the proof inputs.
   # A concurrent edit to this script must not affect a later shell read.
-  COPY="$(mktemp -d)"
-  trap 'rm -rf "$COPY"' EXIT
-  initial="$(python3 -B "$REPORT" snapshot "$COPY/source" "${SUITES[@]}")"
-  [[ "$initial" =~ ^[a-f0-9]{64}$ ]]
-  MASC_ROCQ_SNAPSHOT_SHA256="$initial" bash "$COPY/source/proofs/verify.sh" --json
-  exit 0
+  exec python3 -B "$REPORT" run "${SUITES[@]}"
 fi
 
 WORK="$(mktemp -d)"
@@ -167,7 +162,7 @@ verify_suite() {
   # 5. Either bless or verify byte-for-byte parity with committed lib/ files.
   for ext in mli ml; do
     local gen="${stage}/${base}.${ext}"
-    local committed="${SOURCE}/${target_dir}/${base}.${ext}"
+    local committed="${ROOT}/${target_dir}/${base}.${ext}"
     if [[ "$BLESS" -eq 1 ]]; then
       cp "$gen" "$committed"
       echo "Blessed ${target_dir}/${base}.${ext}"

@@ -2,6 +2,7 @@
 
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
+import json
 import os
 import shutil
 import sys
@@ -134,6 +135,44 @@ class VerificationReportTest(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn(b"tab-separated", result.stderr)
             self.assertEqual(result.stdout, b"")
+
+    def test_an_old_verifier_cannot_emit_an_empty_or_unrelated_receipt(self):
+        for script in ("exit 0", "echo ok", "echo '{}'"):
+            (self.root / "proofs/verify.sh").write_text(script + "\n")
+            with self.assertRaises(ValueError):
+                reports.run(self.root, self.suites)
+
+    @unittest.skipUnless(shutil.which("coqc") and shutil.which("ocamlopt"),
+                         "requires the verifier toolchain")
+    def test_each_mode_through_real_extraction(self):
+        for name in reports.CONTROL[1:]:
+            shutil.copyfile(ROOT / name, self.root / name)
+        directory = self.root / "proofs/sample"
+        (directory / "Sample.v").write_text(
+            "Definition accept (n : bool) := n.\n"
+            "Theorem ok : accept true = true. Proof. reflexivity. Qed.\n")
+        (directory / "Composition.v").write_text(
+            "From Sample Require Import Sample.\n"
+            "Theorem other : accept false = false. Proof. reflexivity. Qed.\n")
+        (directory / "Assumptions.v").write_text(
+            "From Sample Require Import Sample.\nFrom Sample Require Import Composition.\n"
+            "Print Assumptions ok.\nPrint Assumptions other.\n")
+        (directory / "Extract.v").write_text(
+            "From Coq Require Import ExtrOcamlBasic.\nFrom Sample Require Import Sample.\n"
+            'Extraction "sample_laws.ml" accept.\n')
+        def verify(*args):
+            result = subprocess.run(
+                ["bash", self.root / "proofs/verify.sh", *args],
+                env=dict(os.environ, MASC_ROCQ_DIRECT="1", SOURCE="/unexpected"),
+                capture_output=True, text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return result.stdout
+        verify("--bless")
+        self.assertIn("OK: proofs/sample", verify())
+        receipt = json.loads(verify("--json"))
+        self.assertEqual(receipt["inputs_sha256"], reports.fingerprint(self.root, self.suites))
+        self.assertEqual(receipt["suites"][0]["closed"], 2)
 
     def test_cannot_publish_while_overwriting_extractions(self):
         result = subprocess.run(

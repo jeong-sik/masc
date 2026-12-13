@@ -2,9 +2,11 @@
 
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 import time
 
 import proof_inventory as inventory
@@ -97,13 +99,37 @@ def version(path, *command):
     return initial.splitlines()[0]
 
 
+def run(root, suites):
+    with TemporaryDirectory() as tmp:
+        source = Path(tmp) / "source"
+        original = fingerprint(root, suites, source)
+        check(source, suites, original)
+        child = subprocess.run(
+            ["bash", source / "proofs/verify.sh", "--json"],
+            env=dict(os.environ, MASC_ROCQ_SNAPSHOT_SHA256=original),
+            stdout=subprocess.PIPE, check=True,
+        )
+        # A different revision of the verifier may have been copied
+        # during a checkout. Require exactly one matching receipt.
+        result = json.loads(child.stdout)
+        if (not isinstance(result, dict)
+                or result.get("schema") != "masc.rocq.verification.v1"
+                or result.get("inputs_sha256") != original
+                or len(result.get("suites", [])) != len(suites)):
+            raise ValueError("expected a verification receipt for this snapshot")
+        check(source, suites, original)
+        return result
+
+
 def main():
     root = Path(__file__).resolve().parents[1]
-    operation, directory, *args = sys.argv[1:]
+    operation, *arguments = sys.argv[1:]
+    if operation == "run":
+        print(json.dumps(run(root, arguments), separators=(",", ":")))
+        return
+    directory, *args = arguments
     work = Path(directory)
-    if operation == "snapshot":
-        print(fingerprint(root, args, work))
-    elif operation == "check":
+    if operation == "check":
         check(work, args[1:], args[0])
     elif operation == "report":
         coqc = version(work / "coqc.version", "coqc", "--version")
@@ -111,7 +137,7 @@ def main():
         print(json.dumps(report(root, work, args[1:], args[0], coqc=coqc,
                                 ocaml=ocaml, now=int(time.time())), separators=(",", ":")))
     else:
-        sys.exit("verification_report: expected snapshot, check or report")
+        sys.exit("verification_report: expected run, check or report")
 
 
 if __name__ == "__main__":

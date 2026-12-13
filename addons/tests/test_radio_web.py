@@ -212,6 +212,30 @@ class InstallerAndCliTests(unittest.TestCase):
                     self.installer.install_radio(self._base_args(root, data, publish=plan["publish_id"]))
             self.assertEqual((declaration.read_bytes(), cables.read_bytes()), (edit, old[1]))
 
+    def test_failed_first_publish_does_not_move_a_live_manifest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            prior = root / ".masc/packages/radio/prior/lane.toml"
+            prior.parent.mkdir(mode=0o700, parents=True)
+            prior.write_text('id = "radio"\n')
+            actual = prior.resolve(strict=True)
+            data = root / "data"
+            data.mkdir(mode=0o700)
+            (data / "station.toml").write_text(SAMPLE_STATION_TOML)
+            with patch.object(self.installer, "signing_key", side_effect=ValueError("key unavailable")):
+                with self.assertRaises(ValueError):
+                    self.installer.install_radio(self._base_args(root, data))
+            self.assertEqual(prior.resolve(strict=True), actual)
+            self.assertFalse((root / ".masc/config/lane-addons/radio.toml").exists())
+            def edit_roster(*args, **kwargs):
+                (data / "station.toml").write_text(SAMPLE_STATION_TOML.replace("host-a", "host-new"))
+
+            with patch.object(self.installer, "signing_key", side_effect=edit_roster):
+                with self.assertRaises(ValueError):
+                    self.installer.install_radio(self._base_args(root, data))
+            self.assertEqual(prior.resolve(strict=True), actual)
+            self.assertFalse((root / ".masc/config/lane-addons/radio.toml").exists())
+
     def test_publisher_resolves_main_inside_lock(self):
         from contextlib import contextmanager
 

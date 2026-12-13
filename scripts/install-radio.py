@@ -287,30 +287,41 @@ def _exchange_names(left: Path, right: Path):
         raise OSError(code, os.strerror(code), os.fspath(left))
 
 
-def _adopt_packages(workspace: Path, installation: str, releases: Path):
-    """Older installers require a writable, non-link directory at the public
-    name. They must stop before writing a declaration, even on another branch.
-    The publisher only writes via the real owner-controlled directory.
+def _stage_publication(workspace: Path, installation: str, releases: Path):
+    """Use a disjoint release root so a refused promotion cannot even change
+    the resolved path of the running worker. Branch installers require a real
+    directory at the public name and cannot stage through a link.
     """
     parent = _ensure_safe_subdir(workspace, "packages")
-    public = parent / installation
-    if public.is_symlink():
-        if public.lstat().st_uid != os.geteuid() or os.readlink(public) != releases.name:
-            raise ValueError("Unexpected radio package directory link")
-    elif public.exists():
-        _ensure_safe_subdir(parent, installation)
-        # The temporary link points to its final relative target. Exchange
-        # never leaves a missing public path, even for a nonempty directory.
-        releases.symlink_to(releases.name)
-        try:
-            _exchange_names(public, releases)
-        except OSError:
-            releases.unlink()
-            raise
-    else:
-        _ensure_safe_subdir(parent, releases.name)
-        public.symlink_to(releases.name)
     _ensure_safe_subdir(parent, releases.name)
+    public = parent / installation
+    archive = parent / f".{installation}.previous"
+    if public.is_symlink():
+        if (public.lstat().st_uid != os.geteuid()
+                or os.readlink(public) not in (releases.name, archive.name)):
+            raise ValueError("Unexpected radio package directory link")
+        _ensure_safe_subdir(parent, os.readlink(public))
+        return
+    if not public.exists():
+        public.symlink_to(releases.name)
+        return
+    _ensure_safe_subdir(parent, installation)
+    if archive.is_symlink() or archive.exists():
+        raise ValueError("Radio package archive path is already occupied")
+
+
+def _retire_branch_staging(public: Path):
+    if public.is_symlink():
+        return
+    # Only after switching the live declaration away from this directory.
+    # Preserve every old absolute path, including during the name exchange.
+    archive = public.with_name(f".{public.name}.previous")
+    archive.symlink_to(archive.name)
+    try:
+        _exchange_names(public, archive)
+    except (ImportError, OSError):
+        archive.unlink()
+        raise
 
 
 @contextmanager
@@ -714,7 +725,7 @@ def install_radio(args) -> dict:
         patch_path = config_dir / "patches" / f"{installation}.toml"
 
         def prepare():
-            _adopt_packages(workspace, installation, releases)
+            _stage_publication(workspace, installation, releases)
             if target.is_symlink():
                 raise ValueError(f"Package target must not be a symlink: {target}")
             if target.exists():
@@ -728,6 +739,8 @@ def install_radio(args) -> dict:
                 staging.mkdir(mode=0o700)
             for binding in bindings:
                 signing_key(workspace, installation, binding, create=True)
+            if StationConfig.load(station_toml_path).revision != station.revision:
+                raise ValueError("The station roster changed during preparation. Preview again.")
 
         with _publication_lock(config_dir, dry_run=args.dry_run):
             release = None if args.dry_run else _release_source(staging, manifest_source)
@@ -735,6 +748,14 @@ def install_radio(args) -> dict:
                 decl_path, patch_path, declaration_toml, patch_toml,
                 dry_run=args.dry_run, publish=args.publish, prepare=prepare,
             )
+            if not args.dry_run:
+                try:
+                    _retire_branch_staging(releases.parent / installation)
+                except (ImportError, OSError) as exc:
+                    raise SystemExit(
+                        "Radio published, but branch staging could not be retired. "
+                        f"Keep other installers stopped and rerun this publisher. {exc}"
+                    ) from exc
 
     return {
         "installation": installation,

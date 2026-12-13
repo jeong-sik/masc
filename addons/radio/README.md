@@ -117,12 +117,12 @@ alone. Feature worktrees can preview with `--dry-run`. Use a separate station
 directory, state and ports for rehearsals.
 
 Before the first promotion, finish any in-flight installs. The publisher
-adopts the installation's package directory as `packages/.<id>.published`.
-It retains `packages/<id>` as a relative link so existing manifests remain
-readable. Older installers require a real directory at that name and stop
+stages new packages in `packages/.<id>.published`. After activation it
+archives the previous directory as `packages/.<id>.previous` and retains
+`packages/<id>` as a relative link so existing manifests remain readable. Older installers require a real directory at that name and stop
 before publishing. Adoption of an existing directory requires atomic name
-exchange on macOS or Linux and can refresh the worker's resolved path. Do
-this during a handoff. Keep the declaration and patch as regular files.
+exchange on macOS or Linux. If this step fails, the new declaration is
+already active. Keep other installers stopped and rerun the publisher. Keep the declaration and patch as regular files.
 
 For a first installation, run the following command. Keep the options in the
 operator's private workspace for subsequent updates.

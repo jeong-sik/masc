@@ -117,7 +117,13 @@ participating Keepers through Patchbay cables.
 - **Voice mastering & synthesis fallback chain**: ElevenLabs API → optional MASC
   Runtime TTS (`--runtime-tts` via `masc voice-render`) → local Supertonic ONNX
   (`say_live.py`) → macOS `say` (via stdin) + `ffmpeg` lead-in/tail padding
-  (1 second before speech and 0.9 seconds after). On a late join, the receiver
+  (1 second before speech and 0.9 seconds after). The macOS fallback selects
+  an installed voice for the station language, preferring the specified locale.
+  For an already tuned listener the receiver keeps the first word, even on a
+  delayed download. Only an immediately preceding voice that the server
+  reports as naturally finished can drain. The next song joins at its current
+  broadcast position. Skip, withdrawal and retuning cancel that handoff.
+  On a late join, the receiver
   replays the intro at up to 1.06× speed if the speech fits before the next
   segment. When music is queued next, it can also wait up to 6.5 seconds for
   the last words before joining the song at its live position. If the song has

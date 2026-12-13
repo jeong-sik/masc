@@ -47,6 +47,10 @@
   let analyser = null;
   let voiceSource = null;
   let voiceClock = null;
+  let observation = null;
+  let continuousVoice = null;
+  let completedVoiceSeq = null;
+  let onHandoffCb = null;
   let voiceData = null;
   let voiceAbort = null;
   let nextVoice = null;
@@ -246,7 +250,7 @@
     return true;
   }
 
-  function speechBounds(decoded) {
+  function speechBounds(decoded, preserveQuiet) {
     const sr = decoded.sampleRate;
     const duration = decoded.duration;
     let first = Infinity;
@@ -257,13 +261,13 @@
         if (!samples) continue;
         const limit = Math.min(samples.length, Math.floor(sr * 4.5), first);
         for (let i = 0; i < limit; i++) {
-          if (Math.abs(samples[i]) >= 0.003) {
+          if (preserveQuiet ? samples[i] !== 0 : Math.abs(samples[i]) >= 0.003) {
             first = i;
             break;
           }
         }
         for (let i = samples.length - 1; i > last; i--) {
-          if (Math.abs(samples[i]) >= 0.003) {
+          if (preserveQuiet ? samples[i] !== 0 : Math.abs(samples[i]) >= 0.003) {
             last = i;
             break;
           }
@@ -272,17 +276,101 @@
     }
     return {
       onset: Number.isFinite(first) ? Math.max(0, first / sr - 0.08) : null,
-      end: last < 0 ? duration : Math.min(duration, last / sr + 0.15),
+      end: last < 0 ? duration : Math.min(duration, preserveQuiet ? (last + 1) / sr + 0.08 : last / sr + 0.15),
       lastSample: last,
     };
   }
 
+  // A listener who witnessed the handoff can finish a delayed introduction.
+  // The server confirms natural completion, never infer it from the song title
+  // or allow a skip, withdrawal, channel switch or stop to drain stale speech.
+  function releaseTurn(turn) {
+    if (turn.timer) window.clearTimeout(turn.timer);
+    if (turn.confirm) turn.confirm(false);
+    continuousVoice = null;
+  }
+
+  function finishHandoff(turn) {
+    if (!turn || turn !== continuousVoice) return false;
+    releaseTurn(turn);
+    // A pending handoff belongs to the old poll until the return poll
+    // confirms it. Do not publish its card or start a stale recording.
+    if (awaitingFirstSnapshot) {
+      turn.next?.download?.controller.abort();
+      return false;
+    }
+    if (!turn.next || !tuned || turn.seq !== seq) return false;
+    const { data, received, drift, download, after } = turn.next;
+    const extra = drift + (performance.now() - received) / 1000;
+    stopVoice();
+    if (!download && data.playing && extra >= data.playing.remaining) {
+      if (onTrackEndedCb) onTrackEndedCb();
+      return true;
+    }
+    if (onHandoffCb) onHandoffCb(data, extra);
+    window.RadioPlayer.sync(data, extra, { force: true, download });
+    if (after) window.RadioPlayer.sync(after.data, after.drift + (performance.now() - after.received) / 1000);
+    return true;
+  }
+
+  function armHandoff(turn) {
+    if (turn.timer) window.clearTimeout(turn.timer);
+    // Bound an outstanding decode. Once the source starts, use its actual end.
+    const remaining = turn.endsAt == null ? VOICE_FETCH_TIMEOUT_MS
+      : Math.max(0, turn.endsAt - audioCtx.currentTime) * 1000;
+    turn.timer = window.setTimeout(() => finishHandoff(turn), Math.ceil(remaining) + 100);
+  }
+
+  function holdForVoice(data, extra) {
+    const turn = continuousVoice;
+    if (!turn || !data || data.channel?.id !== turn.channel
+        || !["live", "waiting", "off_schedule"].includes(data.state)
+        || audioCtx?.state !== "running" || outputSilent()) return false;
+    const snapshot = { data, received: performance.now(), drift: Math.max(0, Number(extra) || 0) };
+    const previous = turn.next;
+    const [last, before] = Array.isArray(data.finished_voice_ids) ? data.finished_voice_ids : [];
+    if (previous?.download && last === previous.data.playing.id) {
+      // Both voices need fresh confirmation. Either participant can retract.
+      if (before !== turn.id) return false;
+      previous.after = snapshot;
+      return true;
+    }
+    if (last !== turn.id) return false;
+    const seg = data.playing;
+    const reuse = previous?.download && previous.data.playing.id === seg?.id
+      && previous.data.playing.audio_url === seg.audio_url;
+    if (previous?.download && !reuse) previous.download.controller.abort();
+    // A voice is downloadable only while it is actually on air. Hold at most
+    // one adjacent reply, never touch queued or withdrawn recordings.
+    if (seg && (seg.kind === "voice" || seg.kind === "spot") && VOICE_PATH_RE.test(seg.audio_url)) {
+      snapshot.download = reuse ? previous.download
+        : downloadVoice(seg.audio_url, playbackClock(seg, snapshot.received, snapshot.drift),
+            updateVoiceBuffer(data, seg, snapshot.drift));
+    }
+    turn.next = snapshot;
+    if (turn.confirm) turn.confirm(true);
+    if (!turn.timer) armHandoff(turn);
+    return true;
+  }
+
+  function confirmHandoff(turn) {
+    return new Promise(resolve => {
+      turn.confirm = ok => {
+        window.clearTimeout(turn.timer);
+        turn.timer = null;
+        turn.confirm = null;
+        resolve(ok);
+      };
+      turn.timer = window.setTimeout(() => finishHandoff(turn), VOICE_FETCH_TIMEOUT_MS);
+      if (onTrackEndedCb) onTrackEndedCb();
+    });
+  }
+
   // Capture this response's airtime. Later polls can arrive before metadata or
   // decoding finishes and must not reset the clock for an in-flight start.
-  function playbackClock(part) {
-    const at = lastSyncAt;
+  function playbackClock(part, at = lastSyncAt, drift = lastSyncExtraDrift) {
     const elapsed = Math.max(0, Number(part.elapsed) || 0);
-    const initial = elapsed + lastSyncExtraDrift;
+    const initial = elapsed + drift;
     const end = Number.isFinite(part.remaining) ? elapsed + part.remaining
       : Number.isFinite(part.duration) ? part.duration : Infinity;
     return { end, position: () => initial + (performance.now() - at) / 1000 };
@@ -356,6 +444,8 @@
     voiceClock = null;
     voiceSpeechEndsAt = null;
     voiceChannelId = null;
+    if (continuousVoice?.next?.download) continuousVoice.next.download.controller.abort();
+    if (continuousVoice) releaseTurn(continuousVoice);
     if (voiceAbort) {
       try { voiceAbort.abort(); } catch (_) {}
       voiceAbort = null;
@@ -527,6 +617,7 @@
     activeDeckKey = null;
     activeFallbackMeta = null;
     hadLiveSegment = false;
+    observation = null;
     activeStageYtId = null;
     lastSyncOnAir = null;
     if (!keepBuffer) discardNextVoice();
@@ -1301,7 +1392,7 @@
     return first ? first.id === nextVoice.id : nextVoice.station;
   }
 
-  function updateVoiceBuffer(onAir, seg) {
+  function updateVoiceBuffer(onAir, seg, drift = lastSyncExtraDrift) {
     const channel = onAir.channel && onAir.channel.id;
     const eligible = channel && seg && !outputSilent() && window.crypto && window.crypto.subtle
       && !(window.navigator && window.navigator.connection && window.navigator.connection.saveData);
@@ -1314,7 +1405,7 @@
       discardNextVoice();
     }
     if (!nextVoice && typeof id === "string" && /^[a-f0-9]{64}$/.test(id) && id !== seg.id) {
-      const remaining = Math.max(0, (Number(seg.remaining) || 0) - lastSyncExtraDrift);
+      const remaining = Math.max(0, (Number(seg.remaining) || 0) - drift);
       nextVoice = {
         id, channel, after: seg.id, station: Array.isArray(onAir.up_next) && !onAir.up_next.length,
         until: performance.now() + (remaining + 2) * 1000,
@@ -1334,48 +1425,69 @@
     }, key, new Uint8Array(entry.data, 12));
   }
 
-  async function playVoice(url, clock, mySeq, isTransition, buffered = null, panelHandoff = false) {
+  function downloadVoice(url, clock, buffered) {
+    const controller = new AbortController();
+    const { signal } = controller;
+    async function read() {
+      const timer = window.setTimeout(() => controller.abort(), VOICE_FETCH_TIMEOUT_MS);
+      try {
+        const response = await fetch(url, { credentials: "same-origin", signal });
+        if (response.ok) return await response.arrayBuffer();
+        if (response.status >= 400 && response.status < 500) controller.abort();
+      } catch (_) {
+        // A short network interruption can recover before the next live event.
+      } finally {
+        window.clearTimeout(timer);
+      }
+      return null;
+    }
+    const active = () => !signal.aborted && tuned && clock.position() < clock.end;
+    const first = buffered
+      ? openVoice(buffered).catch(() => signal.aborted ? null : read())
+      : read();
+    const bytes = first.then(async result => {
+      if (result || !active()) return result;
+      // Include a prefetched reply in this one retry, using its own airtime.
+      await new Promise(resolve => {
+        const timer = window.setTimeout(done, 250);
+        function done() {
+          signal.removeEventListener("abort", done);
+          window.clearTimeout(timer);
+          resolve();
+        }
+        signal.addEventListener("abort", done, { once: true });
+      });
+      return active() ? read() : null;
+    });
+    return { controller, bytes };
+  }
+
+  async function playVoice(url, clock, mySeq, isTransition, fromStart = false, prepared = null, buffered = null, panelHandoff = false) {
     if (!VOICE_PATH_RE.test(url) && !MEDIA_PATH_RE.test(url)) return;
     stopTrackDecks();
     stopVoice();
     const ctx = ensureAudioContext();
     if (!ctx) return;
-    let decoded = getCachedVoiceBuffer(url);
+    const turn = fromStart ? { seq: mySeq, id: activeSegId, channel: activeChannelId } : null;
+    continuousVoice = turn;
+    const cacheKey = `${activeSegId}:${url}`;
+    let decoded = getCachedVoiceBuffer(cacheKey);
     if (!decoded) {
-      let buf = null;
-      if (buffered) {
-        try { buf = await openVoice(buffered); } catch (_) {}
-        if (mySeq !== seq || !tuned || clock.position() >= clock.end) return;
-      }
-      if (!buf) {
-        const controller = new AbortController();
-        voiceAbort = controller;
-        const timeoutId = window.setTimeout(() => {
-          try { controller.abort(); } catch (_) {}
-        }, VOICE_FETCH_TIMEOUT_MS);
-        try {
-          const resp = await fetch(url, { credentials: "same-origin", signal: controller.signal });
-          if (mySeq !== seq || !tuned) return;
-          if (!resp.ok) {
-            throw new Error(`Voice fetch HTTP ${resp.status}`);
-          }
-          buf = await resp.arrayBuffer();
-        } finally {
-          window.clearTimeout(timeoutId);
-          if (voiceAbort === controller) {
-            voiceAbort = null;
-          }
-        }
-      }
+      const download = prepared || downloadVoice(url, clock, buffered);
+      voiceAbort = download.controller;
+      const buf = await download.bytes;
+      if (voiceAbort === download.controller) voiceAbort = null;
       if (mySeq !== seq || !tuned) return;
+      if (!buf) throw new Error("Voice unavailable");
       decoded = await decodeAudioCompat(ctx, buf);
-      if (mySeq !== seq || !tuned) return;
-      setCachedVoiceBuffer(url, decoded);
+      if (mySeq !== seq || !tuned || (turn && turn !== continuousVoice)) return;
+      setCachedVoiceBuffer(cacheKey, decoded);
     }
 
     // A tab may have returned during download, decryption or decoding.
     // Keep the decoded bytes but never start from an unconfirmed poll.
     if (awaitingFirstSnapshot) {
+      if (turn) stopVoice();
       activeSegId = null;
       activeDeckKey = null;
       return;
@@ -1385,6 +1497,7 @@
     if (restoring) clock = playbackClock(current);
 
     if (ctx.state !== "running") {
+      if (turn && finishHandoff(turn)) return;
       if (hearBtn) hearBtn.hidden = false;
       if (mySeq === seq) {
         activeSegId = null;
@@ -1405,16 +1518,21 @@
     }
 
     const liveOffset = clock.position();
-    if (liveOffset >= clock.end) return;
+    if (liveOffset >= clock.end && !turn?.next) {
+      if (!turn || !await confirmHandoff(turn)) return;
+      if (turn !== continuousVoice || mySeq !== seq || !tuned || audioCtx.state !== "running") return;
+    }
     let startOffset = liveOffset;
     let catchupRate = 1.0;
     let catchupSec = 0;
-    const { onset, end: speechEnd, lastSample } = speechBounds(decoded);
+    const { onset, end: speechEnd, lastSample } = speechBounds(decoded, Boolean(turn));
     // Handover can preserve the tail across music, but the next voice
     // or an idle station replaces this audio immediately.
     const canDeferTrack = lastSyncOnAir?.up_next?.[0]?.kind === "track";
     const maxCatchup = isTransition ? 6.0 : 5.5;
-    if (!restoring && onset !== null && liveOffset > onset && (liveOffset - onset) <= maxCatchup) {
+    if (turn && !restoring) {
+      startOffset = Math.min(liveOffset, onset ?? 0);
+    } else if (!restoring && onset !== null && liveOffset > onset && (liveOffset - onset) <= maxCatchup) {
       const lag = liveOffset - onset;
       const remainingDur = Math.max(0, decoded.duration - onset);
       const airtime = clock.end - liveOffset;
@@ -1434,6 +1552,7 @@
       }
     }
     if (startOffset >= decoded.duration - 0.1) {
+      if (turn) finishHandoff(turn);
       return;
     }
     const src = ctx.createBufferSource();
@@ -1444,7 +1563,7 @@
       src.playbackRate.setValueAtTime(catchupRate, at);
       src.playbackRate.setValueAtTime(1.0, at + catchupSec);
     }
-    if (hasCtxClock && Number.isFinite(decoded.duration)) {
+    if (!turn && hasCtxClock && Number.isFinite(decoded.duration)) {
       const targetEnd = Math.max(startOffset, speechEnd);
       const remSpeechAudio = Math.max(0, targetEnd - startOffset);
       let speechPlaySec = remSpeechAudio;
@@ -1460,10 +1579,17 @@
       voiceSpeechEndsAt = null;
       voiceChannelId = null;
     }
+    const end = turn ? speechEnd : decoded.duration;
+    if (turn) {
+      turn.endsAt = at + end - startOffset;
+      if (turn.next) armHandoff(turn);
+    }
     src.connect(gainNode);
     src.onended = () => {
       if (voiceSource === src) {
+        completedVoiceSeq = mySeq;
         voiceSource = null;
+        if (finishHandoff(turn)) return;
         voiceSpeechEndsAt = null;
         voiceChannelId = null;
         if (pendingAfterVoice) {
@@ -1475,7 +1601,8 @@
         }
       }
     };
-    src.start(at, startOffset);
+    if (turn && end > startOffset) src.start(at, startOffset, end - startOffset);
+    else src.start(at, startOffset);
     voiceSource = src;
     voiceClock = hasCtxClock ? { at, wall: performance.now() } : null;
   }
@@ -1777,6 +1904,9 @@
     syncSoloist(channel) {
       return sendSoloist("/spotify/sync", { channel, force: true }, () => !outputSilent());
     },
+    setOnHandoff(fn) {
+      onHandoffCb = typeof fn === "function" ? fn : null;
+    },
     setOnTrackEnded(fn) {
       onTrackEndedCb = typeof fn === "function" ? fn : null;
     },
@@ -1890,6 +2020,7 @@
         if (flushPendingAfterVoice(resumeSeq)) return;
         if (!lastSyncOnAir || lastSyncOnAir.state !== "live") return;
         if (!lastSyncOnAir.playing && !lastSyncOnAir.stage) return;
+        if (activeSource === "voice" && (voiceSource || continuousVoice || completedVoiceSeq === seq)) return;
         const drift = ((performance.now() - lastSyncAt) / 1000) + lastSyncExtraDrift;
         const clock = playbackClock(lastSyncOnAir.playing || lastSyncOnAir.stage);
         if (clock.position() >= clock.end) {
@@ -1924,6 +2055,15 @@
     },
     sync(onAir, extraDriftSec, opts) {
       if (awaitingFirstSnapshot && onAir && snapshotBeforeReturn === onAir) return;
+      if (tuned && (!awaitingFirstSnapshot || voiceSource) && holdForVoice(onAir, extraDriftSec)) {
+        if (awaitingFirstSnapshot) {
+          restoredItem = onAir.playing?.id ?? null;
+          awaitingFirstSnapshot = false;
+          snapshotBeforeReturn = null;
+        }
+        return "deferred";
+      }
+      const previous = observation;
       const receivedAt = performance.now();
       const extraDrift = Math.max(0, Number(extraDriftSec) || 0);
       const remSpeech = remainingVoiceTailSec(onAir);
@@ -1938,7 +2078,7 @@
             flushPendingAfterVoice(deferSeq);
           }, Math.ceil(remSpeech * 1000) + 60);
         }
-        return;
+        return "deferred";
       }
       clearPendingAfterVoice();
       // A poll received while stopped is cached below. Tune In can use
@@ -1951,12 +2091,19 @@
         ? onAir.channel.id
         : activeChannelId;
       if (!tuned) return;
+      const stamp = onAir?.channel?.id && Number.isFinite(onAir.now)
+        ? { channel: onAir.channel.id, now: onAir.now + lastSyncExtraDrift, id: onAir.playing?.id }
+        : null;
       if (!onAir || onAir.state !== "live") {
         stopAll(awaitingHandoff(onAir));
+        if (["waiting", "off_schedule"].includes(onAir?.state)) observation = stamp;
         return;
       }
       const seg = onAir.playing || null;
       const buffered = updateVoiceBuffer(onAir, seg);
+      const witnessed = Boolean(opts?.download || (previous && stamp && previous.channel === stamp.channel
+        && (previous.id === seg?.id ? previous.witnessed : previous.now <= seg?.started_at)));
+      observation = stamp && { ...stamp, witnessed };
       const stage = onAir.stage || null;
       const restoring = fresh && awaitingFirstSnapshot;
       // A pause event may race the visibility change. Recheck on the first
@@ -2116,6 +2263,9 @@
         return;
       }
 
+      // Reconnects can arrive in the trailing silence after natural completion.
+      if (segHasVoice && seg.id === activeSegId && activeChannelId === previous?.channel
+          && (voiceSource || continuousVoice || completedVoiceSeq === seq)) return;
       if (expiredTrack(seg, lastSyncExtraDrift)) {
         // A forced resync may use a stale response while the next poll is pending.
         retireAudio(awaitingHandoff(onAir, true));
@@ -2162,7 +2312,9 @@
       hadLiveSegment = true;
       if (segHasVoice) {
         activeSource = "voice";
-        playVoice(seg.audio_url, clock, mySeq, isTransition, buffered, panelHandoff).catch(clearOnError);
+        playVoice(seg.audio_url, clock, mySeq, isTransition, witnessed, opts?.download, buffered, panelHandoff).catch(() => {
+          if (mySeq === seq && !finishHandoff(continuousVoice)) clearOnError();
+        });
       } else if (directUrl) {
         activeSource = tr.source || "local";
         playDirectAudio(directUrl, clock, mySeq);

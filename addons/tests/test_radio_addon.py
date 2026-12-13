@@ -422,6 +422,35 @@ class StoreAndVoiceSecurityTests(unittest.TestCase):
             finally:
                 store.close()
 
+    def test_macos_fallback_uses_station_locale_including_for_cached_copy(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            synth = VoiceSynthesizer(root, ffmpeg="/usr/bin/ffmpeg")
+            synth.ffprobe = None
+            chosen = []
+
+            def fake_run(cmd, **kwargs):
+                if cmd[-1] == "?":
+                    listing = "English voice  en_US # Hi\nA (한국어)  ko_KR # 안녕\nUK voice  en_GB # Hello"
+                    return subprocess.CompletedProcess(cmd, 0, listing, "")
+                if cmd[0].endswith("say"):
+                    chosen.append((cmd[cmd.index("-v") + 1], kwargs["input"]))
+                    Path(cmd[cmd.index("-o") + 1]).write_bytes(b"AIFF")
+                else:
+                    Path(cmd[-1]).write_bytes(b"MP3DATA")
+                return subprocess.CompletedProcess(cmd, 0, b"", b"")
+
+            with patch("voice.shutil.which", return_value="/usr/bin/say"), \
+                 patch("voice.subprocess.run", side_effect=fake_run):
+                def render(locale):
+                    return synth._synthesize_sync("host", "하나", "same-copy", locale)[0]
+                kr = render("ko")
+                self.assertIsNotNone(kr)
+                self.assertEqual(render("ko"), kr)
+                self.assertNotEqual(render("en-GB"), kr)
+                self.assertIsNone(render("fr"))
+            self.assertEqual(chosen, [("A (한국어)", "하나"), ("UK voice", "하나")])
+
     def test_macos_say_passes_text_via_stdin_not_argv(self):
         with tempfile.TemporaryDirectory() as tmp:
             audio_dir = Path(tmp) / "audio"

@@ -67,7 +67,7 @@ function receiver(overrides = {}, options = {}) {
         const rates = [];
         return {
           playbackRate: { setValueAtTime(rate, at) { rates.push([rate, at]); } },
-          start(at, offset) { starts.push({ offset, rates }); },
+          start(at, offset) { starts.push({ offset, rates, source: this }); },
           stop() {}, connect() {}, disconnect() {},
         };
       }
@@ -191,6 +191,273 @@ test("a short panel reply survives a delayed decode only on a recoverable live h
       assert.deepEqual(starts[0].rates, [], "no speed change needed");
     } else assert.equal(starts[0].offset, 0.55, scenario);
   }
+});
+
+const station = (now, part, finished = null, ch = "main") => ({
+  state: part ? "live" : "waiting", channel: { id: ch }, now,
+  playing: part ? { ...part, started_at: now - part.elapsed } : null,
+  finished_voice_ids: Array.isArray(finished) ? finished : (finished ? [finished] : []),
+});
+
+test("tuned listeners hear a quiet first word and finish a short intro before joining the song", async () => {
+  const { radio, decodes, starts, audio, advance } = receiver();
+  radio.sync(station(10, song(5)));
+  const intro = station(13, voice(5, 2));
+  radio.sync(intro);
+  await flush();
+  advance(0.6);
+  const soft = speech(5);
+  const right = new Float32Array(5000);
+  right[213] = 0.0002;
+  decodes.shift()({ ...soft, numberOfChannels: 2, getChannelData: n => n ? right : soft.getChannelData() });
+  await flush();
+  assert.equal(starts.length, 1);
+  assert.ok(starts[0].offset < 0.213);
+  assert.deepEqual(starts[0].rates, []);
+  radio.sync(intro, 0.6, { force: true });
+  await flush();
+  assert.equal(decodes.length, 0);
+  const next = station(16.2, { ...song(0.2), id: "next", remaining: 60 }, "intro");
+  assert.equal(radio.sync(next), "deferred");
+  assert.deepEqual(audio.plays, [5]);
+  advance(0.8);
+  radio.sync(station(17, { ...song(1), id: "next", remaining: 59 }, "intro"));
+  advance(1.1);
+  starts[0].source.onended();
+  assert.deepEqual(audio.plays, [5, 2.1]);
+});
+
+test("a voice already being decoded hands off to another voice, and then to idle", async () => {
+  const { radio, decodes, starts, advance } = receiver();
+  radio.sync(station(9, null));
+  radio.sync(station(12, voice(4, 2)));
+  await flush();
+  advance(2.1);
+  const next = station(14.1, { ...voice(6, 0.1), id: "reply" }, "intro");
+  assert.equal(radio.sync(next), "deferred");
+  decodes.shift()(speech(4));
+  await flush();
+  assert.ok(starts[0].offset < 1);
+  advance(3);
+  starts[0].source.onended();
+  await flush();
+  decodes.shift()(speech(6));
+  await flush();
+  assert.ok(starts[1].offset < 1);
+  assert.equal(radio.sync(station(20, null, "reply")), "deferred");
+  starts[1].source.onended();
+  assert.equal(radio.isTuned(), true);
+});
+
+test("an interrupted voice cannot resurrect a skipped song or bleed into a different station", async () => {
+  for (const interrupt of ["skip", "withdraw", "station", "stop"]) {
+    const { radio, decodes, starts, audio } = receiver();
+    radio.sync(station(9, null));
+    radio.sync(station(12, voice(5, 2)));
+    await flush();
+    decodes.shift()(speech(5));
+    await flush();
+    const ended = starts[0].source.onended;
+    if (interrupt !== "skip") assert.equal(radio.sync(station(15, song(0), "intro")), "deferred");
+    if (interrupt === "stop") radio.toggleTune();
+    else if (interrupt === "withdraw") radio.sync(station(15, null, null));
+    else radio.sync(station(15, { ...song(4), id: "other" },
+                            interrupt === "station" ? "intro" : null, interrupt === "station" ? "fm" : "main"));
+    ended();
+    assert.deepEqual(audio.plays, ["stop", "withdraw"].includes(interrupt) ? [] : [4]);
+  }
+});
+
+test("a fresh tune follows live playout, even with an earlier snapshot on screen", async () => {
+  const { radio, decodes, starts } = receiver();
+  radio.toggleTune();
+  radio.sync(station(8, song(1)));
+  radio.toggleTune();
+  radio.sync(station(18, voice(12, 8)));
+  await flush();
+  decodes.shift()(speech(12));
+  await flush();
+  assert.equal(starts[0].offset, 8);
+});
+
+test("decode before the transition poll waits for proof, skip and stop never replay it", async () => {
+  for (const action of ["natural", "skip", "stop", "switch"]) {
+    const { radio, decodes, starts, advance } = receiver();
+    let refreshes = 0;
+    radio.setOnTrackEnded(() => { refreshes++; });
+    radio.sync({ ...station(9, null), state: "off_schedule" });
+    radio.sync(station(12, voice(4, 2)));
+    await flush();
+    advance(2.05);
+    decodes.shift()(speech(4));
+    await flush();
+    assert.equal(refreshes, 1);
+    assert.equal(starts.length, 0);
+    if (action === "stop") radio.stop();
+    else radio.sync(station(14.1, song(0.1), action === "skip" ? null : "intro",
+                            action === "switch" ? "elsewhere" : "main"));
+    await flush();
+    assert.equal(starts.length, action === "natural" ? 1 : 0);
+    if (action === "natural") {
+      assert.ok(starts[0].offset < 1);
+      starts[0].source.onended();
+    }
+  }
+});
+
+test("buffer a short panel reply only while active and require the matching natural end", async () => {
+  for (const outcome of ["finished", "withdrawn", "previous-withdrawn"]) {
+    const urls = [];
+    const { radio, decodes, starts, audio, advance } = receiver({
+      fetch: async url => {
+        urls.push(url);
+        return { ok: true, arrayBuffer: async () => new ArrayBuffer(8) };
+      },
+    });
+    radio.sync(station(10, null));
+    radio.sync(station(14, voice(5, 4)));
+    await flush();
+    decodes.shift()(speech(5));
+    await flush();
+    advance(1);
+    const reply = station(15, { ...voice(2, 0), id: "reply", remaining: 2,
+                              is_panel: true, audio_url: "/voice/voice_reply002.mp3" }, "intro");
+    assert.equal(radio.sync(reply), "deferred");
+    assert.equal(radio.sync(reply), "deferred");
+    assert.deepEqual(urls, ["/voice/voice_sample01.mp3", "/voice/voice_reply002.mp3"]);
+    advance(2);
+    const proof = outcome === "finished" ? ["reply", "intro"] : outcome === "previous-withdrawn" ? ["reply"] : [];
+    const next = station(17, { ...song(0), remaining: 30 }, proof);
+    radio.sync(next);
+    if (outcome === "finished") {
+      starts[0].source.onended();
+      await flush();
+      decodes.shift()(speech(2));
+      await flush();
+      assert.ok(starts[1].offset < 1);
+      advance(0.4);
+      starts[1].source.onended();
+      assert.deepEqual(audio.plays, [0.4]);
+    } else {
+      assert.deepEqual(audio.plays, [0]);
+      assert.equal(starts.length, 1);
+      assert.equal(decodes.length, 0);
+    }
+    assert.equal(urls.length, 2);
+  }
+});
+
+test("a failed attempt preserves the opening and a resumed decoder renews the tail timer", async () => {
+  let requests = 0;
+  const timers = new Map();
+  const { radio, decodes, starts, advance } = receiver({
+    fetch: async () => ({ ok: ++requests > 1, arrayBuffer: async () => new ArrayBuffer(1) }),
+    setTimeout(fn, ms) { timers.set(fn, ms); return fn; },
+    clearTimeout(fn) { timers.delete(fn); },
+  });
+  radio.sync(station(9, null));
+  radio.sync(station(10, voice(5, 0)));
+  await flush();
+  advance(4);
+  const [retry] = timers.keys();
+  retry();
+  await flush();
+  assert.equal(requests, 2);
+  radio.sync(station(14, voice(5, 4)));
+  await flush();
+  advance(1);
+  radio.sync(station(15, { ...song(0), remaining: 30 }, "intro"));
+  const before = Array.from(timers.keys());
+  advance(10);
+  decodes.shift()(speech(5));
+  await flush();
+  assert.ok(starts[0].offset < 1);
+  assert.equal(before.length, 1);
+  assert.ok(!timers.has(before[0]));
+  assert.equal(timers.size, 1);
+  starts[0].source.onended();
+  assert.equal(timers.size, 0);
+});
+
+test("an automatic resync in trailing silence leaves completed speech alone", async () => {
+  const { radio, starts, decodes, advance } = receiver();
+  radio.sync(station(9, null));
+  radio.sync(station(10, voice(5, 0)));
+  await flush();
+  decodes.shift()(speech(5));
+  await flush();
+  advance(4.3);
+  starts[0].source.onended();
+  radio.unmuteNow();
+  radio.sync(station(14.3, voice(5, 4.3)), 0, { force: true });
+  await flush();
+  assert.equal(decodes.length, 0);
+  assert.equal(starts.length, 1);
+});
+
+test("an active voice can recover before the next event, but expiry and stopping retire the retry", async () => {
+  for (const outcome of ["retry", "stop", "expire", "failed"]) {
+    const timers = new Set();
+    let attempts = 0;
+    const { radio, starts, decodes, advance } = receiver({
+      fetch: async () => ({ ok: ++attempts > 1 && outcome !== "failed", arrayBuffer: async () => new ArrayBuffer(1) }),
+      setTimeout(fn) { timers.add(fn); return fn; },
+      clearTimeout(fn) { timers.delete(fn); },
+    });
+    radio.sync(station(9, null));
+    radio.sync(station(10, voice(5, 0)));
+    await flush();
+    assert.equal(timers.size, 1);
+    if (outcome === "stop") radio.toggleTune();
+    advance(outcome === "expire" ? 5.1 : 0.3);
+    for (const fn of [...timers]) { timers.delete(fn); fn(); }
+    await flush();
+    assert.equal(attempts, ["retry", "failed"].includes(outcome) ? 2 : 1);
+    assert.equal(timers.size, 0);
+    if (outcome === "retry") {
+      decodes.shift()(speech(5));
+      await flush();
+      assert.ok(starts[0].offset < 1);
+    } else {
+      assert.equal(decodes.length, 0);
+    }
+  }
+});
+
+test("a short adjacent reply retries its own fetch even when the previous voice is past its slot", async () => {
+  const timers = new Map();
+  let requests = 0;
+  const { radio, advance, starts, decodes } = receiver({
+    fetch: async () => ({ ok: ++requests !== 2, arrayBuffer: async () => new ArrayBuffer(1) }),
+    setTimeout(fn, ms) { timers.set(fn, ms); return fn; },
+    clearTimeout(fn) { timers.delete(fn); },
+  });
+  radio.sync(station(10, null));
+  const intro = station(14, voice(5, 4));
+  radio.sync(intro);
+  await flush();
+  decodes.shift()(speech(5));
+  await flush();
+  advance(1);
+  const reply = station(15, { ...voice(2, 0), id: "reply", remaining: 2,
+                            audio_url: "/voice/voice_reply002.mp3" }, "intro");
+  radio.sync(reply);
+  await flush();
+  advance(0.3);
+  const retry = [...timers].sort((a, b) => a[1] - b[1])[0][0];
+  retry();
+  await flush();
+  assert.equal(requests, 3);
+  radio.sync(intro, 1.3, { force: true });
+  advance(1.7);
+  radio.sync(station(17, { ...song(0), remaining: 30 }, ["reply", "intro"]));
+  starts[0].source.onended();
+  await flush();
+  decodes.shift()(speech(2));
+  await flush();
+  assert.equal(starts.length, 2);
+  starts[1].source.onended();
+  assert.equal(timers.size, 0);
 });
 
 const track = (id, details) => ({
@@ -2301,4 +2568,86 @@ test("Apple Connect completing during a return poll follows the next fresh respo
     assert.deepEqual(calls, ["stop", "mute"].includes(action) ? [] : [id, "play", 32], action);
     r.radio.stop();
   }
+});
+
+test("a restored guest joins the live word when the station actually supplies a clock", async () => {
+  const { radio, starts, decodes } = receiver();
+  radio.sync(station(10, song(1)));
+  radio.onVisible();
+  radio.sync(station(46, { ...voice(40, 15), is_panel: true }));
+  await flush();
+  decodes.shift()(speech(40));
+  await flush();
+  assert.deepEqual(starts.map(s => s.offset), [15]);
+  radio.stop();
+});
+
+test("a completed guest cannot send stale voice handoff data before the return poll", async () => {
+  const { radio, decodes, starts, audio, advance } = receiver();
+  const shown = [];
+  radio.setOnHandoff(data => shown.push(data.playing.id));
+  radio.sync(station(10, null));
+  radio.sync(station(14, { ...voice(5, 4), is_panel: true }));
+  await flush();
+  decodes.shift()(speech(5));
+  await flush();
+  advance(1);
+  assert.equal(radio.sync(station(15, { ...song(0), remaining: 100 }, "intro")), "deferred");
+  radio.onVisible();
+  starts[0].source.onended();
+  await flush();
+  assert.deepEqual(shown, []);
+  assert.deepEqual(audio.plays, []);
+  radio.sync(station(21, { ...song(6), remaining: 94 }, "intro"));
+  assert.deepEqual(audio.plays, [6]);
+  radio.stop();
+});
+
+test("a restore poll following a voice decode has no phantom voice to drain", async () => {
+  const { radio, decodes, advance, audio, starts } = receiver();
+  radio.sync(station(10, null));
+  radio.sync(station(14, voice(5, 4)));
+  await flush();
+  radio.onVisible();
+  decodes.shift()(speech(5));
+  await flush();
+  assert.equal(starts.length, 0);
+  advance(2);
+  const result = radio.sync(station(16, { ...song(1), remaining: 60 }, "intro"));
+  radio.stop();
+  assert.notEqual(result, "deferred");
+  assert.deepEqual(audio.plays, [1]);
+});
+
+test("a guest already on air when the listener returns from an idle station starts at live time", async () => {
+  const { radio, starts, decodes } = receiver();
+  radio.sync(station(10, null));
+  radio.onVisible();
+  radio.sync(station(46, { ...voice(40, 15), is_panel: true }));
+  await flush();
+  decodes.shift()(speech(40));
+  await flush();
+  assert.deepEqual(starts.map(s => s.offset), [15]);
+  radio.stop();
+});
+
+test("a deferred natural end takes the new poll if the listener returns while speech is playing", async () => {
+  const { radio, decodes, starts, audio, advance } = receiver();
+  const shown = [];
+  radio.setOnHandoff(data => shown.push(data.playing.id));
+  radio.sync(station(10, null));
+  radio.sync(station(14, { ...voice(5, 4), is_panel: true }));
+  await flush();
+  decodes.shift()(speech(5));
+  await flush();
+  advance(1);
+  assert.equal(radio.sync(station(15, { ...song(0), remaining: 100 }, "intro")), "deferred");
+  radio.onVisible();
+  const latest = { ...song(3), id: "next", remaining: 97 };
+  assert.equal(radio.sync(station(18, latest, "intro")), "deferred");
+  starts[0].source.onended();
+  await flush();
+  assert.deepEqual(shown, ["next"]);
+  assert.deepEqual(audio.plays, [3]);
+  radio.stop();
 });

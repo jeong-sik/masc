@@ -63,7 +63,9 @@ val carry_file_path :
 (** Why {!emit_trigger} did not route an event. Each leaves
     [<config_root>/patchbay-state.json] as it was. *)
 type emit_refusal =
-  | Routing_inputs_unavailable (** A relevant routing declaration could not be read. *)
+  | Routing_inputs_unavailable
+      (** A required declaration could not be read or a queued observation
+          cannot supply a valid Keeper deadline. Only that source waits. *)
   | Task_input_unavailable
   | Webhook_input_unavailable
   | Terminal_routes_unavailable
@@ -91,8 +93,7 @@ val emit_trigger :
     updated engine state to [<config_root>/patchbay-state.json], execute
     dispatched effects outside the durable state lock, and broadcast an SSE refresh
     event when state changed or effects were dispatched. When routing, [now]
-    must be a finite observation and new schedule deadlines must fit the
-    scheduler's Unix seconds range.
+    and new schedule deadlines must fit the scheduler's Unix seconds range.
 
     Returns [Ok []] immediately without locking or reading
     [<config_root>/patchbay-state.json] when a complete patch scan has no active

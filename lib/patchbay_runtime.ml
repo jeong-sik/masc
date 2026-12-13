@@ -1390,13 +1390,13 @@ let log_routing_effect = function
 
 let valid_schedule_time time = Result.is_ok (Schedule_domain.valid_unix_seconds "deadline" time)
 
-let check_window ~start wake =
+let check_window ?(refusal=State_malformed) ~start wake =
   if Patchbay_wake_laws.Occurrence.accepts valid_schedule_time ( <= ) start wake then Ok ()
-  else Error (refused State_malformed "Keeper deadline is outside the scheduling window")
+  else Error (refused refusal "Keeper deadline is outside the scheduling window")
 
 let check_observed_at now =
-  if Float.is_finite now then Ok ()
-  else Error (refused State_malformed "Patchbay observation time must be finite")
+  Schedule_domain.valid_unix_seconds "Patchbay observation time" now
+  |> Result.map ignore |> Result.map_error (refused State_malformed)
 
 let due_for ~now (wake : Patchbay_engine.keeper_wake) =
   Patchbay_wake_laws.Delivery.plan wake.wake now (fun () ->
@@ -1422,7 +1422,7 @@ let private_wake (wake:Patchbay_engine.keeper_wake) =
 
 (* These identities come from the native account zone's published in-memory
    snapshot. No storage or receiver call occurs while the engine holds its lock. *)
-let stage_deliveries ?goal_event ?addon_executor_for ~now state effects =
+let stage_deliveries ?goal_event ?addon_executor_for ?(deadline_refusal=State_malformed) ~now state effects =
   let open Result.Syntax in
   let module E = Patchbay_engine in
   let rec resolve seen = function
@@ -1444,11 +1444,12 @@ let stage_deliveries ?goal_event ?addon_executor_for ~now state effects =
     E.stage_deliveries ?goal_event ?addon_executor_for ~recipient_for ~now ~due_for:(due_for ~now) state effects in
   let rec validate = function
     | [] -> Ok (next, staged)
-    | item :: rest ->
-        let* () = E.check_delivery item |> Result.map_error (refused State_malformed) in
+    | (item : E.pending_delivery) :: rest ->
         let* () = match item.target with
-          | Keeper {due_at = Some wake; _} -> check_window ~start:item.planned_at wake
+          | Keeper {due_at = Some wake; _} ->
+              check_window ~refusal:deadline_refusal ~start:item.planned_at wake
           | Keeper {due_at = None; _} | Addon_refresh _ | Addon_observation _ | Addon_act _ | Fusion _ -> Ok () in
+        let* () = E.check_delivery item |> Result.map_error (refused State_malformed) in
         validate rest in
   validate staged
 
@@ -1746,7 +1747,12 @@ let stage_trigger ~config ~config_root ~enabled_patches ~now ~from_goal_ledger
   | [], _ | _ :: _, _ -> (
       let open Result.Syntax in
       let now = match now with Some t -> t | None -> Time_compat.now () in
-      let* () = check_observed_at now in
+      (* A legacy observation can be finite but outside the scheduler's
+         range. Keep it readable. If it needs an impossible schedule, hold
+         its exact sequence and still route independent sources. *)
+      let* deadline_refusal = match queued_source with
+        | None -> let+ () = check_observed_at now in State_malformed
+        | Some _ -> Ok Routing_inputs_unavailable in
       let needs = preload_needs_of_patches enabled_patches in
       let step = prepare_trigger_step ~config ~now ~subject_owner ~needs enabled_patches in
       let module E = Patchbay_engine in
@@ -1784,7 +1790,7 @@ let stage_trigger ~config ~config_root ~enabled_patches ~now ~from_goal_ledger
                 (* Resolve private recipients before committing the Join slots
                    and the native delivery obligations. *)
                 (match stage_deliveries ?goal_event:(if from_goal_ledger then Some envelope else None)
-                         ~addon_executor_for ~now routed effects with
+                         ~addon_executor_for ~deadline_refusal ~now routed effects with
                  | Error error when not from_goal_ledger && Option.is_none queued_source
                                     && (equal_emit_refusal error.refusal Webhook_input_unavailable
                                      || equal_emit_refusal error.refusal Keeper_recipient_unavailable) ->
@@ -2275,6 +2281,8 @@ let persist_source ~config ?now ?idle_check ?required_task ?(required_measuremen
   let config_root = config_root_of config in
   let now = Option.value ~default:(Time_compat.now ()) now in
   if patches_known_absent ~config_root then Ok false else
+  let open Result.Syntax in
+  let* () = check_observed_at now in
   let order = match required_task with
     | None -> Patchbay_engine.Independent_source
     | Some sequence ->
@@ -2739,6 +2747,7 @@ type code_source_resolution =
 
 let park_code_source ~config closed source =
   let open Result.Syntax in
+  let* () = check_observed_at closed.observed_at in
   let idle_check = group_check_for_close ~config ~profile_group:closed.profile_group closed.event in
   let+ () = change_delivery ~config_root:(config_root_of config) (fun state ->
     let row : Patchbay_engine.pending_code_source = {

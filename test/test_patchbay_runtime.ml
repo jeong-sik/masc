@@ -199,7 +199,8 @@ let test_emit_trigger_wake_modes_and_persistence () =
     [Float.infinity; -1.; 1_700_000_000_000.];
   Runtime_account_access.For_testing.with_published (Host_tool {base_path}) (fun () ->
     let private_input = { env with event_id = "webhook:" ^ String.make 64 'a' } in
-    refuses (Patchbay_runtime.emit_trigger ~config ~now:Float.infinity private_input));
+    List.iter (fun now -> refuses (Patchbay_runtime.emit_trigger ~config ~now private_input))
+      [Float.infinity; -1.; 1_700_000_000_000.]);
   Alcotest.(check bool) "a failed plan leaves no corrupt checkpoint" false (Sys.file_exists state_path);
   Alcotest.(check int) "a failed plan cannot schedule a Keeper" 0 (List.length (read_schedules config));
   let effects =
@@ -213,9 +214,11 @@ let test_emit_trigger_wake_modes_and_persistence () =
   (* Durable patchbay-state.json exists and records cable_last_activity with now_unix. *)
   Alcotest.(check bool) "state file created" true (Sys.file_exists state_path);
   let before = read_raw state_path in
-  let pending = Patchbay_runtime.prepare_turn_closure ~now:Float.nan ~keeper_name:"alpha" ~started:None in
-  refuses (Patchbay_runtime.admit_turn_closure ~config pending);
-  Alcotest.(check string) "a nonfinite deferred source preserves the checkpoint" before (read_raw state_path);
+  List.iter (fun now ->
+      let pending = Patchbay_runtime.prepare_turn_closure ~now ~keeper_name:"alpha" ~started:None in
+      refuses (Patchbay_runtime.admit_turn_closure ~config pending))
+    [Float.nan; -1.; 1_700_000_000_000.];
+  Alcotest.(check string) "an invalid deferred source preserves the checkpoint" before (read_raw state_path);
   let persisted =
     match Patchbay_engine.state_of_yojson (Yojson.Safe.from_string (read_raw state_path)) with
     | Ok st -> st
@@ -784,6 +787,49 @@ let with_installed_runtime ~config f =
 
 (* Recorded-at times for these tests. *)
 let t0 = 1_700_000_100.0
+
+let test_invalid_deadline_holds_only_its_source () =
+  let module E = Patchbay_engine in
+  with_workspace @@ fun ~base_path:_ ~config_root ~config ->
+  with_turn_tick (Keepalive.Every 60.) @@ fun () ->
+  write_carry_patch ~config_root ~name:"stagger"
+    [{|[[cables]]
+id="reader"
+from="domain:tasks.out.task_submitted"
+to="keeper:gamma.in.inbox"
+wake="at_tick"
+|}];
+  let add event_id now st =
+    E.enqueue_source st ~now ~owner:Owner_in_backlog (task_submitted ~event_id ~task_id:event_id) in
+  let original = E.empty_state
+      |> add "before-epoch" (-1.)
+      |> add "unreachable-tick" Schedule_domain.max_unix_seconds
+      |> add "independent" t0 in
+  let path = Patchbay_runtime.state_file_path ~config_root in
+  write_raw path (E.state_to_yojson original |> Yojson.Safe.to_string);
+  let held st =
+    let first = Option.get (E.first_ready_source st) in
+    let second = Option.get (E.first_ready_source ~deferred:[first.sequence] st) in
+    [first; second] in
+  let expected = held original in
+  let check () =
+    let result = Patchbay_runtime.retry_pending_deliveries ~config in
+    let after = read_raw path |> Yojson.Safe.from_string |> E.state_of_yojson |> Result.get_ok in
+    Alcotest.(check bool) "both exact observations remain in custody" true (held after = expected);
+    let deferred = List.map (fun (row:E.pending_source) -> row.sequence) expected in
+    Alcotest.(check bool) "the independent source advanced" true
+      (Option.is_none (E.first_ready_source ~deferred after));
+    let events = read_schedules config |> List.map (fun req ->
+        let receipt = Schedule_payload_projection.patchbay_wake_receipt req |> Result.get_ok |> Option.get in
+        receipt.event.event_id) in
+    Alcotest.(check (list string)) "independent schedule appears once" ["independent"] events;
+    match result with
+    | Error { Patchbay_runtime.refusal = Routing_inputs_unavailable; _ } -> ()
+    | Error error -> Alcotest.fail (Patchbay_runtime.emit_error_to_string error)
+    | Ok () -> Alcotest.fail "the held observations must be reported"
+  in
+  check ();
+  check ()
 
 let enqueue_causal_schedule ~base_path ~keeper_name (request : Schedule_domain.schedule_request) =
     let occurrence_id = Schedule_occurrence_id.make ~schedule_instance_id:request.schedule_instance_id
@@ -4598,6 +4644,8 @@ let () =
             test_turn_closed_before_the_first_request_gets_a_minted_id
         ; Alcotest.test_case "a verdict event is named by its verification"
             `Quick test_verdict_event_is_named_by_its_verification
+        ; Alcotest.test_case "one invalid deadline holds only its source"
+            `Quick test_invalid_deadline_holds_only_its_source
         ; Alcotest.test_case "a direct add-on cue steers only the selected recipient"
             `Quick test_steer_is_a_property_of_the_selected_output
         ; Alcotest.test_case "a wake and a carry line read one event the same"

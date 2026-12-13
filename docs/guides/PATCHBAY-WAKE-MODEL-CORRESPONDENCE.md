@@ -73,6 +73,11 @@ a schedule, Patchbay checks both times against the scheduler's Unix seconds
 range. Existing finite outbox rows remain decodable under the timing rules
 above. The v3 checkpoint writer emits compact JSON and rejects non-finite
 numbers before replacing the previous file, including for deferred inputs.
+An older pending source can have a finite observation that cannot produce
+a valid schedule. Even a valid observation at the scheduler's upper bound
+can have an unrepresentable next tick. In either case the drainer keeps the
+original source, reports the held routing input and continues with independent
+work. Dependent Task and turn inputs retain their ordering constraints.
 
 Steering adds immediate queue priority and a cue on the system-issued receipt.
 An active Keeper sees which add-on and output need attention at the next tool

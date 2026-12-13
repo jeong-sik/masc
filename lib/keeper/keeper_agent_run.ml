@@ -916,6 +916,9 @@ let run_turn
        } -> Keeper_turn_log_turn.note_resumable_operation turn_log
    | Some { Keeper_turn_driver.continuation = Restart_cycle; on_deferred = _ } | None -> ());
   let turn_start = Mtime_clock.now () in
+  (match walk_owner with
+   | Keeper_turn_driver.Fleet_keeper_turn _ -> Keeper_turn_log_turn.prepare_memory_read turn_log
+   | Person_keeper_turn _ | One_shot_walk -> ());
   let seq_ref = Atomic.make 0 in
   let runtime_manifest_context =
     Turn_helpers.runtime_manifest_context

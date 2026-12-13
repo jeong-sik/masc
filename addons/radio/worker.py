@@ -717,7 +717,7 @@ class RadioWorker:
                     },
                 }
 
-        rt = self.air.realtime_status(now)
+        rt = self.air.realtime_status(now, station=st)
         ch_rt = rt["channels"].get(ch.id, {})
         return {
             "queue_revision": revision,

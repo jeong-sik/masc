@@ -382,9 +382,9 @@ class AirEngine:
             "last_tick_ms": round(self._last_tick_ms, 2),
         }
 
-    def realtime_status(self, now: float | None = None) -> dict:
+    def realtime_status(self, now: float | None = None, *, station: StationConfig | None = None) -> dict:
         ts = float(self.clock()) if now is None else now
-        st = self.config.station
+        st = station if station is not None else self.config.station
         tz = st.tz()
         hb = self.heartbeat_summary(ts)
         ch_metrics: dict[str, dict] = {}

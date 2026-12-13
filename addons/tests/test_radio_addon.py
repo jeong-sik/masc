@@ -1406,6 +1406,7 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
         await self.finish_current()
         self.assertEqual(self.store.get_segment(question["id"])["status"], "failed")
         self.assertEqual(self.store.get_panel_ask(invite["panel_ask"]["ask_id"])["state"], "withdrawn")
+        self.assertFalse(any(s["kind"] == SignalKind.PANEL_ASK for s in self.store.due_signals(self.now)))
         self.assertEqual(self.air.active_shift("host-a", self.now)["breaks_delivered"], 0)
 
     async def test_missing_speech_does_not_generate_a_fake_break_or_voice(self):

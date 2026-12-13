@@ -764,7 +764,7 @@ class RadioWorker:
             if (active_host and not open_asks) else None
         )
         pending_callout = None
-        if raw_callout is not None:
+        if raw_callout is not None and self.air.thread_current(raw_callout["thread_id"], ch, now):
             eligible_handles = {
                 p["handle"]
                 for p in st.active_panelists(ch.id, now, exclude=raw_callout["called_by"], busy=extra_busy)
@@ -836,7 +836,7 @@ class RadioWorker:
                 "available_panelists": avail_panelists,
                 "panel_recap": self.store.panel_recap(ch.id, slot_start, slot_end),
                 "pending_panel_callout": pending_callout,
-                "standby_offers": self.store.open_standby_offers(channel=ch.id, active_at=now, limit=5),
+                "standby_offers": self.air.standby_offers(now, channel=ch.id, limit=5),
                 "pending_newsroom_count": self.store.pending_newsroom_count(ch.id),
                 "now_playing": keeper_segment(cur) if cur else None,
                 "stage": self.hub.stage.active_cue(ch.id, now=now),
@@ -922,7 +922,7 @@ class RadioWorker:
                 ]
             items.append(entry)
         my_shift = self.air.active_shift(actor, now)
-        standby_list = self.store.open_standby_offers(channel=cid, relief_host=actor, active_at=now, limit=10)
+        standby_list = self.air.standby_offers(now, channel=cid, relief_host=actor, limit=10)
         return {
             "guest": actor,
             "outlet": st.outlet or st.name,

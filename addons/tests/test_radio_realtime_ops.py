@@ -1307,6 +1307,99 @@ id = "lounge"''',
         self.assertEqual(send.call_args.args[5], SignalKind.EXTERNAL_AGENT_REQUEST)
         self.assertEqual(self.store.pending_signals_count(), 20)
 
+    async def test_accepted_relief_voice_and_song_yield_to_another_live_shift(self):
+        self._write_station(STATION_TOML.replace("auto_dj_enabled = false", "auto_dj_enabled = true"))
+        self.config.reload_strict()
+        await self.air.tick()
+        self.clock.advance(15)
+        await self.air.tick()
+        song = self.store.current_segment("main")
+        self.clock.advance(160)
+        await self.air.tick()
+        offer, = self.store.open_standby_offers(channel="main")
+        response = await self._keeper("relief-e", "radio_standby_reply", {
+            "offer_id": offer["id"], "decision": "accept", "consent": True,
+            "text": "잠시 대신 진행합니다. {song} 함께 들어요.", "track_id": self.track["id"],
+        })
+        self.assertFalse(response.get("isError"), response)
+        pair = self.store.queued_segments("main")
+        self.assertEqual([self.store.segment_role(s["id"]) for s in pair], ["standby", "standby"])
+        _, start, end = self.config.station.channel("lounge").current_show(self.clock(), self.config.station.tz())
+        self.store.upsert_shift(channel="lounge", slot_start=start, slot_end=end, show_title="Lounge Hour",
+                                host="relief-e", now=self.clock())
+        self.assertFalse(self.air.queued_air(self.config.station.channel("main"), self.clock(), limit=2))
+        self.clock.advance(song["ends_at"] - self.clock())
+        await self.air.tick()
+        for item in pair:
+            current = self.store.get_segment(item["id"])
+            self.assertEqual(current["status"], "cancelled")
+            self.assertIsNone(current["started_at"])
+
+    async def test_upgrade_cancels_unbound_offers_but_keeps_the_accepted_song_with_its_intro(self):
+        await self.air.tick()
+        self.clock.advance(95)
+        await self.air.tick()
+        main, = self.store.open_standby_offers(channel="main")
+        other, = self.store.open_standby_offers(channel="lounge")
+        accepted = await self._keeper("relief-e", "radio_standby_reply", {
+            "offer_id": main["id"], "decision": "accept", "consent": True,
+            "text": "잠시 대신 진행합니다.", "track_id": self.track["id"],
+        })
+        self.assertFalse(accepted.get("isError"), accepted)
+        song = accepted["structuredContent"]["track_segment"]["id"]
+        self.store.db.execute("DELETE FROM track_intros")
+        self.store.db.execute("ALTER TABLE standby_offers DROP COLUMN programme_key")
+        upgraded = RadioStore(self.state_dir)
+        try:
+            self.assertEqual(upgraded.get_standby_offer(other["id"])["state"], "cancelled")
+            self.assertEqual(upgraded.get_standby_offer(main["id"])["state"], "accepted")
+            self.assertEqual(upgraded.segment_role(song), "standby")
+        finally:
+            upgraded.close()
+
+    async def test_renaming_show_with_the_same_host_drops_old_relief_offer_before_tick(self):
+        await self.air.tick()
+        self.clock.advance(95)
+        await self.air.tick()
+        offer, = self.store.open_standby_offers(channel="main")
+        sig = next(s for s in self.store.due_signals(self.clock()) if s["kind"] == SignalKind.STANDBY_OFFER
+                   and json.loads(s["payload_json"])["offer_id"] == offer["id"])
+        self._write_station(STATION_TOML.replace("Evening Talk", "New programme"))
+        self.config.reload_strict()
+        self.assertFalse(self.air.signal_current(sig, json.loads(sig["payload_json"]), self.clock()))
+        inbox = await self._keeper("relief-e", "radio_inbox", {})
+        self.assertEqual(inbox["structuredContent"]["standby_offers"], [])
+        calls = len(self.voice.calls)
+        refused = await self._keeper("relief-e", "radio_standby_reply", {
+            "offer_id": offer["id"], "decision": "accept", "consent": True, "text": "Outdated offer",
+        })
+        self.assertTrue(refused.get("isError"))
+        self.assertEqual(len(self.voice.calls), calls)
+        await self.air.tick()
+        self.assertEqual(self.store.get_standby_offer(offer["id"])["state"], "cancelled")
+
+    async def test_renamed_show_does_not_carry_forward_a_cancelled_panel_exchange(self):
+        invite = await self._keeper("host-a", "radio_speak", {
+            "channel": "main", "text": "오늘의 곡은요?", "consent": True, "ask_guest": "guest-c",
+        })
+        ask = invite["structuredContent"]["panel_ask"]
+        reply = await self._keeper("guest-c", "radio_panel_reply", {
+            "ask_id": ask["ask_id"], "decision": "accept", "consent": True,
+            "text": "델타 씨 의견도 궁금합니다.", "callout_guest": "guest-d",
+        })
+        self.assertFalse(reply.get("isError"))
+        self._write_station(STATION_TOML.replace("Evening Talk", "New programme"))
+        self.config.reload_strict()
+        for _ in range(2):
+            status = await self._keeper("host-a", "radio_status", {"channel": "main"})
+            self.assertIsNone(status["structuredContent"]["channel"]["pending_panel_callout"])
+            refused = await self._keeper("host-a", "radio_speak", {
+                "channel": "main", "text": "이전 방송 질문", "consent": True,
+                "thread_id": ask["thread_id"], "ask_guest": "guest-d",
+            })
+            self.assertTrue(refused.get("isError"))
+            await self.air.tick()
+
     async def test_panel_guest_is_released_from_relief_and_does_not_receive_another_offer(self):
         from worker import deliver_signal
         await self.air.tick()
